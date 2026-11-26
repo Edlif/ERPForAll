@@ -32,6 +32,7 @@ mod impex;
 mod live;
 mod mail_delivery;
 mod mail_outgoing;
+mod manager;
 pub mod module;
 pub mod native_addons;
 pub mod node;
@@ -251,6 +252,7 @@ fn execute(cli: &Cli) -> Result<()> {
             println!("{}", cluster::execute(&cmd.action)?);
             Ok(())
         }
+        Commands::Manager(ref cmd) => manager::execute(&cmd.action),
         Commands::Dev(ref args) => {
             dev::run_dev(args)?;
             println!(
