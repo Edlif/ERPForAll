@@ -11,6 +11,9 @@
 
 mod users_support;
 
+#[path = "support/purge_cost.rs"]
+mod purge_cost;
+
 use erp_data::load::{LoadErrorKind, purge_module_data};
 use erp_data::model_data::UNLINK_HOOK;
 use erp_registry::{AddonDescriptor, FieldDecl, ModelDecl};
@@ -308,10 +311,15 @@ async fn copied_view_counts_follow_the_cascade() {
     bind(&mut tx, VIEW, "__export__.ir_ui_view_9_abc", exported).await;
     let kept = view(&mut tx, &form("t_gone.kept")).await;
     bind(&mut tx, VIEW, "t_keep.view_kept", kept).await;
-    let before = tx.query_count();
+    tx.capture_statements(true);
     let report = purge_module_data(&mut tx, &["t_gone"]).await.unwrap();
     assert!(report.unavailable_models.is_empty());
-    assert_eq!(tx.query_count() - before, 10, "purge with copies");
+    assert_eq!(
+        purge_cost::data_statements(tx.captured()),
+        10,
+        "purge with copies: {:#?}",
+        tx.captured()
+    );
     assert_eq!(report.copied_views_removed, 4);
     assert_eq!(report.copied_views_kept, 1);
     // reported, and its external id went with it (review A3-S3)
@@ -427,12 +435,15 @@ async fn the_views_a_removed_modules_view_takes_with_it_are_reported() {
     let shared = view(&mut tx, &under(parent, "after")).await;
     bind(&mut tx, VIEW, "t_gone.view_shared", shared).await;
     bind(&mut tx, VIEW, "t_keep.view_shared", shared).await;
-    let before = tx.query_count();
+    tx.capture_statements(true);
     let report = purge_module_data(&mut tx, &["t_gone"]).await.unwrap();
     assert!(report.unavailable_models.is_empty());
-    let statements = tx.query_count() - before;
-    eprintln!("OWNED_VIEW_PURGE_STATEMENTS={statements}");
-    assert_eq!(statements, 14);
+    assert_eq!(
+        purge_cost::data_statements(tx.captured()),
+        14,
+        "{:#?}",
+        tx.captured()
+    );
     assert_eq!(report.deleted, [(VIEW.to_owned(), 2)]);
     assert_eq!(report.kept_shared, 0);
     assert_eq!(report.views_cascaded, 3);

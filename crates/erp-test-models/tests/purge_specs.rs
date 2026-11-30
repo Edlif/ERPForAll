@@ -10,6 +10,9 @@
     reason = "tests"
 )]
 
+#[path = "support/purge_cost.rs"]
+mod purge_cost;
+
 use std::sync::Arc;
 
 use erp_data::load::{LoadSession, NoFiles, SessionOptions, purge_module_data};
@@ -345,12 +348,17 @@ async fn the_purge_costs_a_fixed_number_of_statements_per_model() {
             .collect();
         bind(&mut tx, RECORD, &pairs).await;
         tx.flush().await.unwrap();
-        let used = assert_query_count!(tx, >= 1, <= 10, {
-            let before = tx.query_count();
-            let report = purge_module_data(&mut tx, &["m1"]).await.unwrap();
-            assert_eq!(report.deleted, [(RECORD.to_owned(), n)]);
-            tx.query_count() - before
-        });
+        tx.capture_statements(true);
+        let before = tx.query_count();
+        let report = purge_module_data(&mut tx, &["m1"]).await.unwrap();
+        let used = tx.query_count() - before;
+        assert_eq!(report.deleted, [(RECORD.to_owned(), n)]);
+        let work = purge_cost::data_statements(tx.captured());
+        assert!(
+            (1..=10).contains(&work),
+            "{n} records used {work} data statements: {:#?}",
+            tx.captured()
+        );
         costs.push(used);
         assert_eq!(module_xids(&mut tx, "m1").await, 0);
         tx.rollback().await.unwrap();

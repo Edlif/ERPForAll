@@ -316,6 +316,12 @@ fn shipped_pairs_whose_company_confinement_is_only_in_permissions() {
         pair("write", "res.company", company_all),
         pair("create", "res.company", company_all),
         pair("unlink", "res.company", company_all),
+        // Preview authorization follows the target document's read access via email_preview_access.
+        pair(
+            "read",
+            "mail.document.preview",
+            "mail.access_mail_document_preview",
+        ),
         pair(
             "read",
             "mail.message",
