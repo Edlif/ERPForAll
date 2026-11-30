@@ -135,15 +135,28 @@ async fn run(
     let system = Arc::new(builder.build().map_err(operation_error)?);
     // Settings module toggles resolve against this composition's install catalogue, as when serving.
     crate::module::bind_settings_catalogue(Arc::clone(&system))?;
-    // A load of the stored packages and the installed set first: it refuses an uninitialized
-    // database and finishes operations a crashed run left pending; its ORM is the
-    // caller of the operation. It runs no `_register_hook`: the operation runs them on its final
-    // registry, after its addons loaded their data (a group an upgraded addon creates).
-    let loaded = WasmLifecycle::new(Arc::clone(&system), packages)
-        .load_before_operation()
-        .await
-        .map_err(operation_error)?;
-    let mut caller = loaded.orm.env(SUPERUSER_ID, Context::new());
+    let lifecycle = WasmLifecycle::new(Arc::clone(&system), packages);
+    let mut caller =
+        if operation == ModuleOperation::Upgrade && !has_pending_operations(&demo_pool).await? {
+            // An installed addon can gain a dependency which the locked upgrade will install.
+            // Its candidate code may extend that dependency, so the old installed set cannot
+            // even be composed first. Admit packages and let the upgrade plan validate the
+            // complete candidate graph and its previous-release identities under the lock.
+            lifecycle
+                .admit_installed_packages()
+                .await
+                .map_err(operation_error)?;
+            system.system_env(Context::new())
+        } else {
+            // Recover scheduled work before accepting a new request. This pre-operation registry
+            // omits register hooks until the final registry has loaded its new data.
+            lifecycle
+                .load_before_operation()
+                .await
+                .map_err(operation_error)?
+                .orm
+                .env(SUPERUSER_ID, Context::new())
+        };
     let mut demo_loaded = None;
     if let Some(asked) = request.demo {
         // the database's choice is `base`'s demo flag, set when it was initialized
@@ -204,6 +217,25 @@ async fn run(
         report.post_commit_stopped = report.post_commit_stopped.or(before.post_commit_stopped);
     }
     Ok(report)
+}
+
+async fn has_pending_operations(pool: &deadpool_postgres::Pool) -> Result<bool> {
+    let client = pool.get().await.map_err(|error| {
+        erp_fields::Error::db("could not acquire a connection to check scheduled module work")
+            .with_source(error)
+    })?;
+    let row = client
+        .query_one(
+            "SELECT EXISTS (SELECT FROM ir_module_module WHERE state IN ('to install','to upgrade','to remove'))",
+            &[],
+        )
+        .await
+        .map_err(|error| erp_fields::Error::db("could not inspect scheduled module work").with_source(error))?;
+    row.try_get(0).map_err(|error| {
+        erp_fields::Error::db("invalid scheduled module state")
+            .with_source(error)
+            .into()
+    })
 }
 
 /// The demo data choice of `database`: `base`'s demo flag, set when it was initialized.

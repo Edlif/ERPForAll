@@ -215,6 +215,132 @@ async fn install_upgrade_and_uninstall_run_through_the_module_system() {
     db.cleanup().await.unwrap();
 }
 
+/// Package a verified previous-release receipt for the live CLI's real identity transition.
+fn previous_release(addons: &TempDir, names: &[&str]) -> TempDir {
+    use erp_modules::artifact_identity::ArtifactSnapshot;
+    use sha2::{Digest, Sha256};
+
+    let previous = tempfile::tempdir_in(addons.path().parent().unwrap()).unwrap();
+    let mut identities = serde_json::Map::new();
+    let mut hashes = serde_json::Map::new();
+    for &name in names {
+        let copy = previous.path().join("addons").join(name);
+        copy_dir(&addons.path().join(name), &copy);
+        let source = ArtifactSnapshot::capture(name, &copy).unwrap();
+        identities.insert(name.into(), source.digest().into());
+        for (path, bytes) in source.files() {
+            let digest: String = Sha256::digest(bytes)
+                .iter()
+                .map(|b| format!("{b:02x}"))
+                .collect();
+            hashes.insert(format!("addons/{name}/{path}"), digest.into());
+        }
+    }
+    let revision = "a".repeat(40);
+    fs::write(previous.path().join("REVISION"), &revision).unwrap();
+    fs::write(
+        previous.path().join("PACKAGE.json"),
+        serde_json::to_vec(&serde_json::json!({
+            "source": revision, "sha256": hashes, "addon_identities": identities
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+    previous
+}
+
+#[tokio::test]
+async fn upgrade_admits_and_installs_a_new_dependency_only_for_its_requested_closure() {
+    let addons = addons();
+    let dep = addons.path().join("live_new");
+    fs::create_dir(&dep).unwrap();
+    let manifest = "name = 'New dependency'\ndepends = ['base']\n";
+    fs::write(dep.join("manifest.toml"), manifest).unwrap();
+    let db = initialized(&addons).await;
+    let installed = erp(&db, &addons, "install", &["live_child"]);
+    assert!(installed.status.success(), "{}", text(&installed.stderr));
+
+    let previous = previous_release(&addons, &["base", "live_demo", "live_child", "live_new"]);
+    let previous = previous.path().to_str().unwrap();
+    fs::write(
+        addons.path().join("live_demo/manifest.toml"),
+        "name = 'Live Demo'\nversion = '2.0'\ndepends = ['base', 'live_new']\n",
+    )
+    .unwrap();
+    let initial = states(&db).await;
+
+    // Selecting the downstream child cannot install its parent's newly required dependency.
+    // Without evidence of the previous identity, even the correct target must be refused.
+    for args in [
+        vec!["live_child", "--identity-previous", previous],
+        vec!["live_demo"],
+    ] {
+        let refused = erp(&db, &addons, "upgrade", &args);
+        assert!(!refused.status.success(), "{}", text(&refused.stdout));
+        assert_eq!(states(&db).await, initial);
+    }
+    let forward = ["live_demo", "--identity-previous", previous];
+    fs::remove_file(dep.join("manifest.toml")).unwrap();
+    let missing = erp(&db, &addons, "upgrade", &forward);
+    assert!(!missing.status.success(), "{}", text(&missing.stdout));
+    assert_eq!(states(&db).await, initial);
+    fs::write(
+        dep.join("manifest.toml"),
+        format!("{manifest}installable = false\n"),
+    )
+    .unwrap();
+    let disabled = erp(&db, &addons, "upgrade", &forward);
+    assert!(!disabled.status.success(), "{}", text(&disabled.stdout));
+    assert_eq!(states(&db).await, initial);
+
+    fs::write(dep.join("manifest.toml"), manifest).unwrap();
+    let upgraded = erp(&db, &addons, "upgrade", &forward);
+    assert!(upgraded.status.success(), "{}", text(&upgraded.stderr));
+    assert!(text(&upgraded.stdout).contains("installed: live_new"));
+    assert_eq!(
+        states(&db).await,
+        pairs(&[
+            ("live_child", "installed"),
+            ("live_demo", "installed"),
+            ("live_new", "installed"),
+        ])
+    );
+    db.cleanup().await.unwrap();
+}
+
+#[tokio::test]
+async fn upgrade_recovers_scheduled_work_before_a_new_request_is_refused() {
+    let addons = addons();
+    let db = initialized(&addons).await;
+    let node = Node::open(db.pool().clone(), &[addons.path().to_owned()], None).unwrap();
+    let system = node.system();
+    let caller = system.system_env(erp_orm::Context::new());
+    system
+        .button_install(
+            &caller,
+            &[ModuleName::new("live_demo").unwrap()],
+            &erp_modules::InstallOptions::default(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        states(&db).await,
+        pairs(&[("live_child", "uninstalled"), ("live_demo", "to install"),])
+    );
+    let refused = erp(&db, &addons, "upgrade", &["live_child"]);
+    assert!(!refused.status.success(), "{}", text(&refused.stdout));
+    assert!(
+        text(&refused.stderr).contains("not installed"),
+        "{}",
+        text(&refused.stderr)
+    );
+    assert_eq!(
+        states(&db).await,
+        pairs(&[("live_child", "uninstalled"), ("live_demo", "installed"),])
+    );
+    db.cleanup().await.unwrap();
+}
+
 /// The live rows of each attachment schedule kind, as `(kind, count)` sorted by kind.
 async fn attachment_schedules(db: &TestDb) -> Vec<(String, i64)> {
     db.client()
