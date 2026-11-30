@@ -38,6 +38,36 @@ async fn ui_views(tx: &mut Transaction, model: &str, kinds: &[&str]) {
     }
 }
 
+async fn approval_receipt(tx: &mut Transaction, source: i64) -> (i64, Records) {
+    let Value::Map(action) = call(tx, "hr.leave.request", source, "action_approval_history")
+        .await
+        .unwrap()
+    else {
+        panic!("expected approval form action")
+    };
+    assert_eq!(
+        action.get("res_model"),
+        Some(&Value::str("approval.request.view"))
+    );
+    let Some(Value::Int(id)) = action.get("res_id") else {
+        panic!("missing approval request id")
+    };
+    let receipt = records(tx, "approval.request.view", *id);
+    let Cell::Int(step) = receipt.cell(tx, "current_step").await.unwrap() else {
+        panic!("missing approval stage")
+    };
+    let Cell::Str(digest) = receipt.cell(tx, "payload_sha256").await.unwrap() else {
+        panic!("missing approval digest")
+    };
+    (
+        *id,
+        receipt.with_env(receipt.env().with_context([
+            ("approval_step", Value::Int(i64::from(step))),
+            ("approval_digest", Value::Str(digest)),
+        ])),
+    )
+}
+
 #[test]
 fn approved_leave_respects_holidays_balances_calendar_privacy_and_cancellation() {
     run(|| async {
@@ -233,6 +263,71 @@ fn approved_leave_respects_holidays_balances_calendar_privacy_and_cancellation()
         tx.rollback().await.unwrap();
         drop(tx);
 
+        // An HR officer can file on behalf of a colleague. A different reviewer must decide.
+        let mut delegated = orm
+            .begin(erp_sdk::UserId::new(officer).unwrap())
+            .await
+            .unwrap();
+        let on_behalf = create(
+            &mut delegated,
+            "hr.leave.request",
+            named("Filed by HR")
+                .set_cell("type_id", Cell::Id(ty))
+                .set_cell("employee_id", Cell::Id(person))
+                .set_cell("start_on", Cell::Date(date(2026, 12, 21)))
+                .set_cell("end_on", Cell::Date(date(2026, 12, 21))),
+        )
+        .await;
+        call(
+            &mut delegated,
+            "hr.leave.request",
+            on_behalf,
+            "action_submit",
+        )
+        .await
+        .unwrap();
+        assert!(
+            call(
+                &mut delegated,
+                "hr.leave.request",
+                on_behalf,
+                "action_approve"
+            )
+            .await
+            .is_err()
+        );
+        assert_eq!(
+            cell(&mut delegated, "hr.leave.request", on_behalf, "may_review").await,
+            Cell::Bool(false)
+        );
+        let (_, receipt) = approval_receipt(&mut delegated, on_behalf).await;
+        assert!(
+            receipt
+                .call::<_, ()>(&mut delegated, "action_approve", ())
+                .await
+                .is_err()
+        );
+        delegated.commit().await.unwrap();
+        drop(delegated);
+        let mut worker_tx = orm
+            .begin(erp_sdk::UserId::new(worker).unwrap())
+            .await
+            .unwrap();
+        call(
+            &mut worker_tx,
+            "hr.leave.request",
+            on_behalf,
+            "action_cancel",
+        )
+        .await
+        .unwrap();
+        let (_, withdrawn) = approval_receipt(&mut worker_tx, on_behalf).await;
+        assert_eq!(
+            withdrawn.cell(&mut worker_tx, "state").await.unwrap(),
+            Cell::Str("cancelled".into())
+        );
+        worker_tx.commit().await.unwrap();
+        drop(worker_tx);
         let admin: i64 = db
             .client()
             .await
@@ -387,6 +482,55 @@ fn approved_leave_respects_holidays_balances_calendar_privacy_and_cancellation()
         tx.commit().await.unwrap();
         drop(tx);
 
+        // The inbox follows a real HR manager reassignment, including a newly linked manager user.
+        let mut hr = orm
+            .begin(erp_sdk::UserId::new(admin).unwrap())
+            .await
+            .unwrap();
+        let replacement = create(
+            &mut hr,
+            "hr.employee",
+            employee("Temporary manager", company, None),
+        )
+        .await;
+        let request = records(&hr, "hr.employee", person);
+        request
+            .write(
+                &mut hr,
+                RawVals::new().set_cell("parent_id", Cell::Id(replacement)),
+            )
+            .await
+            .unwrap();
+        records(&hr, "hr.employee", replacement)
+            .write(
+                &mut hr,
+                RawVals::new().set_cell("user_id", Cell::Id(officer)),
+            )
+            .await
+            .unwrap();
+        let eligible=hr.query("SELECT s.viewer_id FROM approval_request_scope s JOIN ir_approval_request r ON r.id=s.request_id WHERE r.target_model='hr.leave.request' AND r.document_id=$1 AND s.to_review ORDER BY s.viewer_id", &[&req]).await.unwrap();
+        assert_eq!(
+            eligible
+                .iter()
+                .map(|r| r.get::<_, i64>(0))
+                .collect::<Vec<_>>(),
+            vec![officer]
+        );
+        records(&hr, "hr.employee", replacement)
+            .unlink(&mut hr)
+            .await
+            .unwrap();
+        let fallback=hr.query("SELECT document_stages->0->>'group' FROM ir_approval_request WHERE target_model='hr.leave.request' AND document_id=$1 AND state='pending'",&[&req]).await.unwrap();
+        assert!(fallback[0].get::<_, Option<String>>(0).is_some());
+        request
+            .write(
+                &mut hr,
+                RawVals::new().set_cell("parent_id", Cell::Id(manager)),
+            )
+            .await
+            .unwrap();
+        hr.commit().await.unwrap();
+        drop(hr);
         // HR cannot bypass the direct manager when there is one.
         let mut tx = orm
             .begin(erp_sdk::UserId::new(officer).unwrap())
@@ -405,9 +549,46 @@ fn approved_leave_respects_holidays_balances_calendar_privacy_and_cancellation()
             .begin(erp_sdk::UserId::new(other).unwrap())
             .await
             .unwrap();
-        call(&mut tx, "hr.leave.request", req, "action_approve")
+        let (receipt_id, receipt) = approval_receipt(&mut tx, req).await;
+        let stale = receipt.with_env(
+            receipt
+                .env()
+                .with_context([("approval_digest", Value::str("a-stale-receipt"))]),
+        );
+        assert!(
+            stale
+                .call::<_, ()>(&mut tx, "action_approve", ())
+                .await
+                .is_err()
+        );
+        assert_eq!(
+            cell(&mut tx, "hr.leave.request", req, "state").await,
+            Cell::Str("submitted".into())
+        );
+        let before = tx
+            .query(
+                "SELECT count(*) FROM ir_approval_decision WHERE request_id=$1",
+                &[&receipt_id],
+            )
             .await
             .unwrap();
+        assert_eq!(before[0].get::<_, i64>(0), 0);
+        receipt
+            .call::<_, ()>(&mut tx, "action_approve", ())
+            .await
+            .unwrap();
+        receipt
+            .call::<_, ()>(&mut tx, "action_approve", ())
+            .await
+            .unwrap();
+        let decisions = tx
+            .query(
+                "SELECT count(*) FROM ir_approval_decision WHERE request_id=$1",
+                &[&receipt_id],
+            )
+            .await
+            .unwrap();
+        assert_eq!(decisions[0].get::<_, i64>(0), 1);
         assert_eq!(
             cell(&mut tx, "hr.leave.request", req, "state").await,
             Cell::Str("hr".into())
@@ -419,6 +600,55 @@ fn approved_leave_respects_holidays_balances_calendar_privacy_and_cancellation()
         );
         tx.commit().await.unwrap();
         drop(tx);
+        // A 1.0 database can already be waiting for its second signature. Run the module upgrade with only the original source data.
+        let mut legacy = orm.begin(SUPERUSER_ID).await.unwrap();
+        legacy
+            .execute(
+                "DELETE FROM ir_approval_decision WHERE request_id=$1",
+                &[&receipt_id],
+            )
+            .await
+            .unwrap();
+        legacy
+            .execute(
+                "DELETE FROM ir_approval_request WHERE id=$1",
+                &[&receipt_id],
+            )
+            .await
+            .unwrap();
+        legacy
+            .execute(
+                "UPDATE hr_leave_request SET has_approval=false,additional_hr=false WHERE id=$1",
+                &[&req],
+            )
+            .await
+            .unwrap();
+        legacy
+            .execute(
+                "UPDATE ir_module_module SET latest_version='1.0.0' WHERE name='hr_leave'",
+                &[],
+            )
+            .await
+            .unwrap();
+        legacy.commit().await.unwrap();
+        drop(legacy);
+        let system = system_for_pool(db.pool().clone());
+        let module = [ModuleName::new("hr_leave").unwrap()];
+        let outcome =
+            Box::pin(system.button_immediate_upgrade(&system.system_env(Context::new()), &module))
+                .await
+                .unwrap();
+        assert!(outcome.post_commit.is_clean(), "{:?}", outcome.post_commit);
+        let orm = policy_orm(&db).await;
+        let mut legacy = orm.begin(SUPERUSER_ID).await.unwrap();
+        let signed=legacy.query("SELECT r.current_step,d.reviewer_id FROM ir_approval_request r JOIN ir_approval_decision d ON r.id=d.request_id WHERE r.target_model='hr.leave.request' AND r.document_id=$1",&[&req]).await.unwrap();
+        assert_eq!(signed.len(), 1);
+        assert_eq!(
+            (signed[0].get::<_, i32>(0), signed[0].get::<_, i64>(1)),
+            (2, other)
+        );
+        legacy.commit().await.unwrap();
+        drop(legacy);
         let mut tx = orm
             .begin(erp_sdk::UserId::new(officer).unwrap())
             .await

@@ -9,11 +9,14 @@
     <field name="name">request_form</field><field name="model">hr.leave.request</field>
     <field name="arch" type="xml"><form string="Leave request">
       <header>
-        <button name="action_preview" type="object" string="Preview duration and balance" invisible="state != 'draft'"/>
-        <button name="action_submit" type="object" string="Submit request" invisible="state != 'draft'"/>
-        <button name="action_approve" type="object" string="Approve" invisible="state != 'submitted' and state != 'hr'"/>
-        <button name="action_decline" type="object" string="Decline" invisible="state != 'submitted' and state != 'hr'"/>
-        <button name="action_cancel" type="object" string="Cancel request" invisible="state == 'declined' or state == 'cancelled'"/>
+        <field name="may_submit" invisible="1"/><field name="may_review" invisible="1"/><field name="may_cancel" invisible="1"/>
+        <button name="action_preview" type="object" string="Preview duration and balance" invisible="not may_submit"/>
+        <button name="action_submit" type="object" string="Submit request" invisible="not may_submit"/>
+        <button name="action_approve" type="object" string="Approve" invisible="not may_review"/>
+        <button name="action_decline_with_reason" type="object" string="Decline" prompt="text" prompt-label="Reason for declining" prompt-required="1" prompt-max="2000" invisible="not may_review"/>
+        <button name="action_cancel" type="object" string="Cancel request" invisible="not may_cancel"/>
+        <field name="approval_visible" invisible="1"/>
+        <button name="action_approval_history" type="object" string="Approval history" invisible="not approval_visible"/>
         <field name="state" widget="statusbar"/>
       </header>
       <sheet><group><field name="id" invisible="1"/><field name="company_id" readonly="1"/><field name="employee_id" readonly="id"/><field name="type_id" readonly="state != 'draft'" domain="[('company_id','=',company_id)]"/>
@@ -33,8 +36,13 @@
     <field name="view_mode">list,form</field><field name="domain">[('employee_id.user_id','=',uid)]</field>
   </record>
   <record id="approval_queue" model="ir.actions.act_window">
-    <field name="name">Approval queue</field><field name="res_model">hr.leave.request</field>
-    <field name="view_mode">list,form</field><field name="domain">[('state','in',['submitted','hr']),('employee_id.user_id','!=',uid)]</field>
+    <field name="name">Leave approvals</field>
+    <field name="res_model">approval.request.view</field>
+    <field name="view_mode">list,form</field>
+    <field name="view_id" ref="approvals.request_list"/>
+    <field name="search_view_id" ref="approvals.request_search"/>
+    <field name="domain">[('target_model','=','hr.leave.request')]</field>
+    <field name="context">{'search_default_to_review': 1}</field>
   </record>
   <record id="new_request" model="ir.actions.act_window">
     <field name="name">Request leave</field><field name="res_model">hr.leave.request</field>

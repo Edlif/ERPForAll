@@ -64,6 +64,16 @@ async function recordAction(page, label, model, method) {
   await response.finished();
 }
 
+async function reviewFromInbox(page, action, title, reviewStage, evidenceName) {
+  await open(page, action);
+  const row = page.getByRole("row").filter({ hasText: title });
+  await row.getByText(title, { exact: true }).click();
+  await page.getByText(reviewStage, { exact: true }).first().waitFor();
+  await button(page, "Open document").waitFor();
+  await screenshot(page, evidenceName);
+  await recordAction(page, "Approve", "approval.request.view", "action_approve");
+}
+
 async function xid(page, module, name) {
   const records = await rpc(page, "ir.model.data", "search_read", {
     domain: [
@@ -142,22 +152,25 @@ try {
   const admin = await signIn(login, password);
   active = admin;
   stage = "provisioning employees";
-  const [company, group, finance, schedule, leave, weeks, expenses, analysis, spend] = await Promise.all(
+  const [company, group, finance, hr, schedule, leave, weeks, expenses, analysis, spend, inbox] = await Promise.all(
     [
       ["base", "main_company"],
       ["base", "group_user"],
       ["account", "group_account_user"],
+      ["hr", "group_hr_user"],
       ["hr_leave", "office_schedule"],
       ["hr_leave", "dashboard_action"],
       ["hr_timesheet", "weekly"],
       ["hr_expense", "action_claims"],
       ["hr_expense", "action_actuals"],
       ["hr_expense", "spend_action"],
+      ["approvals", "requests_window"],
     ].map(([m, n]) => xid(admin, m, n)),
   );
   const lead = await staff(admin, company, schedule, "Manager", [group]);
   const employee = await staff(admin, company, schedule, "Employee", [group], lead.employee);
   const accounting = await staff(admin, company, schedule, "Finance", [group, finance]);
+  const reviewer = await staff(admin, company, schedule, "HR", [group, hr]);
   const worker = await signIn(employee.name, secret);
   const manager = await signIn(lead.name, secret);
   const accountant = await signIn(accounting.name, secret);
@@ -224,7 +237,7 @@ try {
       name: "Field leave " + suffix,
       company_id: company,
       needs_balance: false,
-      needs_hr: false,
+      needs_hr: true,
     });
     const future = new Date();
     future.setUTCDate(future.getUTCDate() + 14 + ((8 - future.getUTCDay()) % 7));
@@ -241,8 +254,18 @@ try {
     await open(worker, action, "?id=" + request + "&view_type=form");
     await recordAction(worker, "Submit request", "hr.leave.request", "action_submit");
     const approval = await xid(admin, "hr_leave", "approval_queue");
-    await open(manager, approval, "?id=" + request + "&view_type=form");
-    await recordAction(manager, "Approve", "hr.leave.request", "action_approve");
+    const title = "Leave request #" + request;
+    await reviewFromInbox(manager, approval, title, "Line manager", "approval-leave-manager");
+    const pending = await rpc(worker, "hr.leave.request", "read", { ids: [request], fields: ["state"] });
+    assert.equal(pending[0].state, "hr");
+    const hrOfficer = await signIn(reviewer.name, secret);
+    try {
+      active = hrOfficer;
+      await reviewFromInbox(hrOfficer, inbox, title, "Additional HR approval", "approval-leave-hr");
+    } finally {
+      await hrOfficer.close();
+      active = worker;
+    }
     const verify = await rpc(manager, "hr.leave.request", "read", {
       ids: [request],
       fields: ["state", "minutes"],
@@ -334,7 +357,12 @@ try {
     assert.equal(claims[0].merchant, "Transit Services");
     assert.equal(Number(claims[0].amount_total), 25000);
     await rpc(worker, "hr.expense", "action_submit", { ids: [claim] });
-    await rpc(manager, "hr.expense", "action_approve", { ids: [claim] });
+    active = manager;
+    const expenseQueue = await xid(admin, "hr_expense", "action_queue");
+    await reviewFromInbox(manager, expenseQueue, "Expense #" + claim, "Line manager", "approval-expense");
+    const signed = await rpc(worker, "hr.expense", "read", { ids: [claim], fields: ["state"] });
+    assert.equal(signed[0].state, "approved");
+    active = accountant;
     await rpc(accountant, "hr.expense", "action_post", { ids: [claim] });
     const booked = await rpc(accountant, "hr.expense.posting", "search_read", {
       domain: [["expense_id", "=", claim]],

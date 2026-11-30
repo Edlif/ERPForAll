@@ -10,9 +10,9 @@ Link each claimant's employee record to a user, link that user to its contact an
 
 Open **Expenses → My expenses**, create a claim and enter the merchant, receipt date, category, currency and receipt total. The total includes recoverable tax. Select who paid, attach the receipt or choose **Take photo** on a mobile device. Save the draft. With Receipt Recognition installed, review the OCR suggestions and apply the fields after checking them against the original. This uses the local Documents worker and its configured model. Manual entry is available when recognition is unavailable.
 
-Assign a project for customer work. For management reporting, select a single cost center or distribute the net cost among cost centers with percentages totaling 100. Select **Bill customer** before submission if Sales should recover the cost.
+Assign a project for customer work. For management reporting, enter a percentage for each allocation and select one account per applicable dimension, such as cost center, project and region. The percentages across allocation rows must total 100. Select **Bill customer** before submission if Sales should recover the cost.
 
-Choose **Submit expense**. A manager uses **Team approvals** to approve the expense or enter a reason and return it to the claimant. Finance uses **Preview journal** to inspect the account, debit, credit and currency conversion before choosing **Post to Accounting**.
+Choose **Submit expense**. The line manager receives the claim in **Approvals → To review**. **Expenses → Team approvals** opens the same inbox filtered to expenses. Open the request to view its review stage, open the expense, approve it, or decline it with a reason. The claimant can inspect the decision under **Approval history** on the expense. A returned claim can be corrected and resubmitted for a new decision. Finance uses **Preview journal** to inspect the account, debit, credit and currency conversion before choosing **Post to Accounting**.
 
 ## Reimbursements and advances
 

@@ -1,7 +1,11 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 //! Employee leave, working capacity and company holidays.
-erp_sdk::addon!(name = "hr_leave", depends = ["base", "web", "hr", "mail"]);
+erp_sdk::addon!(
+    name = "hr_leave",
+    depends = ["approvals", "base", "web", "hr", "mail"]
+);
 
+mod approvals;
 mod entitlement;
 mod holiday;
 mod models;

@@ -93,6 +93,9 @@
     <field name="arch" type="xml">
       <form string="Expense">
         <header>
+          <field name="approval_visible" invisible="1"/>
+          <button name="action_approval_history" type="object" string="Approval history" invisible="not approval_visible"/>
+          <button name="action_withdraw" type="object" string="Withdraw submission" invisible="state != 'submitted' or not may_submit"/>
           <button name="action_submit" type="object" string="Submit expense" class="btn-primary" invisible="state != 'draft' or not may_submit" />
           <button name="action_approve" type="object" string="Approve" class="btn-primary" invisible="state != 'submitted' or not may_review" />
           <button name="action_return" type="object" string="Return for changes" invisible="state != 'submitted' or not may_review" />
@@ -371,11 +374,13 @@
     <field name="search_view_id" ref="claim_search" />
   </record>
   <record id="action_queue" model="ir.actions.act_window">
-    <field name="name">Team approvals</field>
-    <field name="res_model">hr.expense</field>
+    <field name="name">Expense approvals</field>
+    <field name="res_model">approval.request.view</field>
     <field name="view_mode">list,form</field>
-    <field name="domain">[('employee_id.parent_id.user_id','=',uid),('state','=','submitted')]</field>
-    <field name="search_view_id" ref="claim_search" />
+    <field name="view_id" ref="approvals.request_list"/>
+    <field name="search_view_id" ref="approvals.request_search"/>
+    <field name="domain">[('target_model','=','hr.expense')]</field>
+    <field name="context">{'search_default_to_review': 1}</field>
   </record>
   <record id="action_review" model="ir.actions.act_window">
     <field name="name">Finance review</field>

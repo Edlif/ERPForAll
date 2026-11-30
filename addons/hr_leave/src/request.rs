@@ -172,7 +172,7 @@ fn can_decide(state: &str, who: &Actor) -> bool {
         && ((state == "submitted" && (who.manages || (who.hr && !who.has_manager)))
             || (state == "hr" && who.hr))
 }
-async fn apply(tx: &mut Transaction, rec: &Records, command: &str) -> Result<Value> {
+async fn apply(tx: &mut Transaction, rec: &Records, command: &str, reason: &str) -> Result<Value> {
     rec.ensure_one()?.check_access(tx, Operation::Read).await?;
     rec.lock_for_update(tx, true).await?;
     let person = id(tx, rec, "employee_id").await?;
@@ -183,7 +183,7 @@ async fn apply(tx: &mut Transaction, rec: &Records, command: &str) -> Result<Val
     let state = text(tx, rec, "state").await?;
     let kind = rec.related(tx, "type_id").await?;
     if state == "hr"
-        && command == "approve"
+        && matches!(command, "approve" | "decline")
         && rec.cell(tx, "first_approver_id").await? == Cell::Id(rec.env().uid())
     {
         return Err(Error::access(
@@ -194,7 +194,7 @@ async fn apply(tx: &mut Transaction, rec: &Records, command: &str) -> Result<Val
         "preview" if state == "draft" && (who.owns || who.hr) => "draft",
         "submit" if state == "draft" && (who.owns || who.hr) => "submitted",
         "approve" if can_decide(&state, &who) => {
-            if state == "submitted" && kind.cell(tx, "needs_hr").await? == Cell::Bool(true) {
+            if state == "submitted" && rec.cell(tx, "additional_hr").await? == Cell::Bool(true) {
                 "hr"
             } else {
                 "approved"
@@ -246,17 +246,29 @@ async fn apply(tx: &mut Transaction, rec: &Records, command: &str) -> Result<Val
                 .await?;
         }
     }
+    if command == "submit" {
+        vals = vals.set_cell("has_approval", Cell::Bool(true));
+        vals = vals.set_cell(
+            "additional_hr",
+            Cell::Bool(kind.cell(tx, "needs_hr").await? == Cell::Bool(true)),
+        );
+    }
     if command == "approve" && state == "submitted" {
         vals = vals.set_cell("first_approver_id", Cell::Id(rec.env().uid()));
     }
     if state != next {
         let history = text(tx, rec, "audit").await?;
+        let detail = if reason.trim().is_empty() {
+            String::new()
+        } else {
+            format!(" · {}", reason.trim())
+        };
         let now = tx.now().unwrap_or_else(DateTime::now);
         vals = vals.set_cell(
             "audit",
             Cell::Str(
                 format!(
-                    "{history}{now} UTC · user {} · {state} → {next}\n",
+                    "{history}{now} UTC · user {} · {state} → {next}{detail}\n",
                     rec.env().uid()
                 )
                 .into(),
@@ -269,6 +281,38 @@ async fn apply(tx: &mut Transaction, rec: &Records, command: &str) -> Result<Val
 
 #[methods(Request, addon = "hr_leave")]
 impl Request {
+    #[compute(depends=["company_id","employee_id","employee_id.user_id","employee_id.parent_id.user_id","state","first_approver_id"],depends_context=["uid","allowed_company_ids"])]
+    async fn _role_actions(
+        this: &RecordSet<Request>,
+        tx: &mut Transaction,
+        out: &mut Assign<'_, Request>,
+    ) -> Result<()> {
+        let current = company(tx, this.env()).await?;
+        let eligible =
+            erp_addon_approvals::documents::reviewable_sources(tx, this.as_records()).await?;
+        for (index, rec) in this.as_records().iter().enumerate() {
+            let mut submit = false;
+            let mut review = false;
+            let mut cancel = false;
+            if rec.cell(tx, "company_id").await? == Cell::Id(current)
+                && let Cell::Id(person) = rec.cell(tx, "employee_id").await?
+            {
+                let who = actor(tx, this.env(), person).await?;
+                let state = text(tx, &rec, "state").await?;
+                submit = (who.owns || who.hr) && state == "draft";
+                cancel = (who.owns || who.hr)
+                    && matches!(state.as_str(), "draft" | "submitted" | "hr" | "approved");
+                review = eligible.contains(&rec.rec_ids()[0].get())
+                    && can_decide(&state, &who)
+                    && !(state == "hr"
+                        && rec.cell(tx, "first_approver_id").await? == Cell::Id(this.env().uid()));
+            }
+            out.set(index, Request::MAY_SUBMIT, submit)?;
+            out.set(index, Request::MAY_REVIEW, review)?;
+            out.set(index, Request::MAY_CANCEL, cancel)?;
+        }
+        Ok(())
+    }
     #[method(override)]
     async fn default_get(
         this: &RecordSet<Request>,
@@ -315,6 +359,8 @@ impl Request {
             vals.insert("state".into(), Cell::Str("draft".into()));
             vals.insert("minutes".into(), Cell::Int(0));
             vals.insert("first_approver_id".into(), Cell::Null);
+            vals.insert("additional_hr".into(), Cell::Bool(false));
+            vals.insert("has_approval".into(), Cell::Bool(false));
             vals.insert("audit".into(), Cell::Null);
             vals.insert("summary".into(), Cell::Null);
         }
@@ -340,6 +386,8 @@ impl Request {
             "summary",
             "audit",
             "first_approver_id",
+            "additional_hr",
+            "has_approval",
             "company_id",
             "employee_id",
         ]
@@ -401,31 +449,105 @@ impl Request {
     #[method]
     #[rpc(effect=write)]
     async fn action_preview(this: &RecordSet<Request>, tx: &mut Transaction) -> Result<Value> {
-        tx.savepoint(async |tx| apply(tx, this.as_records(), "preview").await)
+        tx.savepoint(async |tx| apply(tx, this.as_records(), "preview", "").await)
             .await
     }
     #[method]
     #[rpc(effect=write)]
     async fn action_submit(this: &RecordSet<Request>, tx: &mut Transaction) -> Result<Value> {
-        tx.savepoint(async |tx| apply(tx, this.as_records(), "submit").await)
-            .await
+        let rec = this.as_records();
+        tx.savepoint(async |tx| {
+            let result = apply(tx, rec, "submit", "").await?;
+            crate::approvals::submit(tx, rec).await?;
+            Ok(result)
+        })
+        .await
     }
     #[method]
     #[rpc(effect=write)]
     async fn action_approve(this: &RecordSet<Request>, tx: &mut Transaction) -> Result<Value> {
-        tx.savepoint(async |tx| apply(tx, this.as_records(), "approve").await)
-            .await
+        let rec = this.as_records();
+        rec.ensure_one()?.check_access(tx, Operation::Read).await?;
+        if text(tx, rec, "state").await? == "hr"
+            && rec.cell(tx, "first_approver_id").await? == Cell::Id(rec.env().uid())
+        {
+            return Err(Error::access(
+                "A second HR approver must finalize this request.",
+            ));
+        }
+        erp_addon_approvals::documents::decide(tx, rec, true, "").await?;
+        Ok(Value::Bool(true))
     }
     #[method]
     #[rpc(effect=write)]
     async fn action_decline(this: &RecordSet<Request>, tx: &mut Transaction) -> Result<Value> {
-        tx.savepoint(async |tx| apply(tx, this.as_records(), "decline").await)
-            .await
+        erp_addon_approvals::documents::decide(tx, this.as_records(), false, "").await?;
+        Ok(Value::Bool(true))
+    }
+    #[method]
+    #[rpc(effect=write)]
+    async fn action_decline_with_reason(
+        this: &RecordSet<Request>,
+        tx: &mut Transaction,
+        prompt_value: String,
+    ) -> Result<Value> {
+        if prompt_value.trim().is_empty() {
+            return Err(Error::validation(
+                "Enter the reason for declining this leave request.",
+            ));
+        }
+        erp_addon_approvals::documents::decide(tx, this.as_records(), false, prompt_value.trim())
+            .await?;
+        Ok(Value::Bool(true))
     }
     #[method]
     #[rpc(effect=write)]
     async fn action_cancel(this: &RecordSet<Request>, tx: &mut Transaction) -> Result<Value> {
-        tx.savepoint(async |tx| apply(tx, this.as_records(), "cancel").await)
-            .await
+        let rec = this.as_records();
+        tx.savepoint(async |tx| {
+            rec.ensure_one()?.check_access(tx, Operation::Read).await?;
+            rec.lock_for_update(tx, true).await?;
+            let state = text(tx, rec, "state").await?;
+            let result = apply(tx, rec, "cancel", "").await?;
+            if matches!(state.as_str(), "submitted" | "hr") {
+                erp_addon_approvals::documents::cancel(tx, rec, "Leave request withdrawn").await?;
+            }
+            Ok(result)
+        })
+        .await
+    }
+    #[method]
+    async fn _approval_apply(
+        this: &RecordSet<Request>,
+        tx: &mut Transaction,
+        stage: i64,
+        approved: bool,
+        reason: String,
+    ) -> Result<()> {
+        let rec = this.as_records();
+        rec.ensure_one()?.check_access(tx, Operation::Read).await?;
+        rec.lock_for_update(tx, true).await?;
+        let state = text(tx, rec, "state").await?;
+        if !matches!((stage, state.as_str()), (1, "submitted") | (2, "hr")) {
+            return Err(Error::user(
+                "This leave request has already moved to another stage.",
+            ));
+        }
+        apply(
+            tx,
+            rec,
+            if approved { "approve" } else { "decline" },
+            &reason,
+        )
+        .await?;
+        Ok(())
+    }
+    #[method]
+    #[rpc(effect=read)]
+    async fn action_approval_history(
+        this: &RecordSet<Request>,
+        tx: &mut Transaction,
+    ) -> Result<Value> {
+        erp_addon_approvals::documents::open(tx, this.as_records()).await
     }
 }

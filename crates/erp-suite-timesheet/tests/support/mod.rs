@@ -25,6 +25,7 @@ pub async fn installed(modules: &[&str], demo: bool) -> (TestDb, Orm) {
         &erp_addon_hr::ADDON,
         &erp_addon_web_gantt::ADDON,
         &erp_addon_hr_timesheet::ADDON,
+        &erp_addon_approvals::ADDON,
         &erp_addon_hr_leave::ADDON,
         &erp_addon_hr_leave_timesheet::ADDON,
         &erp_addon_hr_expense::ADDON,

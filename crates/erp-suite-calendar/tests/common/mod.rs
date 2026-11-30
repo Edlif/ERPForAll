@@ -22,13 +22,15 @@ pub async fn installed(modules: &[&str], demo: bool) -> (TestDb, Orm) {
         &erp_addon_mail::ADDON,
         &erp_addon_calendar::ADDON,
         &erp_addon_calendar_leave::ADDON,
+        &erp_addon_approvals::ADDON,
         &erp_addon_hr_leave::ADDON,
         &erp_addon_hr::ADDON,
         &erp_addon_uom::ADDON,
         &erp_addon_web_gantt::ADDON,
     ];
-    let addons = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../addons")
+    let addons = std::env::var_os("ERP_TEST_ADDONS_ROOT")
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|| Path::new(env!("CARGO_MANIFEST_DIR")).join("../../addons"))
         .canonicalize()
         .unwrap();
     let mut index = AddonIndex::new(true);

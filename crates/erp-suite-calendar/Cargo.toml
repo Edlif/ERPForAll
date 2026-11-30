@@ -12,6 +12,7 @@ erp-addon-web.workspace = true
 erp-addon-mail.workspace = true
 erp-addon-calendar.workspace = true
 erp-addon-calendar-leave.workspace = true
+erp-addon-approvals.workspace = true
 erp-addon-hr-leave.workspace = true
 erp-addon-hr.workspace = true
 erp-addon-uom.workspace = true

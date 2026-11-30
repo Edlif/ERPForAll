@@ -14,6 +14,7 @@ erp-addon-hr.workspace = true
 erp-addon-project.workspace = true
 erp-addon-mail.workspace = true
 erp-addon-hr-timesheet.workspace = true
+erp-addon-approvals.workspace = true
 erp-addon-hr-leave.workspace = true
 erp-addon-hr-leave-timesheet.workspace = true
 erp-addon-hr-expense.workspace = true

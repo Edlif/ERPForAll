@@ -67,6 +67,15 @@ pub struct Category {
 
 #[model(name = "hr.expense", description = "Expense", company_access = direct(field = "company_id", branch = "exact", empty = "deny"), inherit = [MailThread], check_company_auto = true, order = "date desc, id desc", indexes = [("_company_date_state","(company_id,date,state)")], constraints = [("_amounts","CHECK(amount_total >= 0 AND recoverable_tax >= 0 AND recoverable_tax <= amount_total)","Recoverable tax cannot exceed the receipt total.")])]
 pub struct Expense {
+    #[field(boolean, readonly, copy = false, string = "Has approval history")]
+    pub has_approval: bool,
+    #[field(
+        boolean,
+        readonly,
+        compute = "_approval_visible",
+        string = "Can view approval history"
+    )]
+    pub approval_visible: bool,
     #[field(boolean, compute = "_review_roles", string = "May submit")]
     pub may_submit: bool,
     #[field(boolean, compute = "_review_roles", string = "May review")]
