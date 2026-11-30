@@ -9,9 +9,9 @@
         <field name="position" string="Stage" width="80px" options="{'enable_formatting': False}"/>
         <field name="name" string="Review stage" width="[160px]"/>
         <field name="state" string="Status" widget="badge"
-               options="{'tone_success': ['approved'], 'tone_warning': ['pending'], 'tone_danger': ['denied'], 'tone_muted': ['waiting', 'expired']}"/>
+               options="{'tone_success': ['approved'], 'tone_warning': ['pending'], 'tone_danger': ['denied', 'cancelled'], 'tone_muted': ['waiting', 'expired']}"/>
         <field name="decider_name" string="Decided by"/>
-        <field name="decided_at" string="Decided at"/>
+        <field name="decided_at" string="Decided at"/><field name="reason" string="Reason"/>
       </list>
     </field>
   </record>
@@ -26,11 +26,11 @@
             <group string="Stage">
               <field name="position" string="Stage number" options="{'enable_formatting': False}"/>
               <field name="state" string="Status" widget="badge"
-                     options="{'tone_success': ['approved'], 'tone_warning': ['pending'], 'tone_danger': ['denied'], 'tone_muted': ['waiting', 'expired']}"/>
+                     options="{'tone_success': ['approved'], 'tone_warning': ['pending'], 'tone_danger': ['denied', 'cancelled'], 'tone_muted': ['waiting', 'expired']}"/>
             </group>
             <group string="Decision">
               <field name="decider_name" string="Decided by"/>
-              <field name="decided_at" string="Decided at"/>
+              <field name="decided_at" string="Decided at"/><field name="reason" string="Reason"/>
             </group>
           </group>
         </sheet>
@@ -46,7 +46,7 @@
         <field name="policy_name" string="Workflow" width="[180px]"/>
         <field name="requester_name" string="Requested by" width="[140px]"/>
         <field name="state" string="Status" widget="badge"
-               options="{'tone_success': ['approved', 'executed'], 'tone_warning': ['pending'], 'tone_danger': ['denied'], 'tone_muted': ['expired']}"/>
+               options="{'tone_success': ['approved', 'executed'], 'tone_warning': ['pending'], 'tone_danger': ['denied', 'cancelled'], 'tone_muted': ['expired']}"/>
         <field name="current_step" string="Stage" width="80px" options="{'enable_formatting': False}"/>
         <field name="current_step_name" string="Review stage" width="[150px]"/>
         <field name="expires_at" string="Expires" width="[150px]"/>
@@ -63,9 +63,14 @@
                   invisible="state != 'pending' or not can_decide"
                   context="{'approval_step': current_step, 'approval_digest': payload_sha256}"/>
           <button name="action_deny" type="object" string="Deny" class="btn-danger"
-                  invisible="state != 'pending' or not can_decide"
+                  invisible="is_document or state != 'pending' or not can_decide"
                   confirm="Deny this approval request?"
                   context="{'approval_step': current_step, 'approval_digest': payload_sha256}"/>
+          <button name="action_deny_document" type="object" string="Decline" class="btn-danger"
+                  invisible="not is_document or state != 'pending' or not can_decide"
+                  prompt="text" prompt-label="Reason for declining" prompt-required="1" prompt-max="2000"
+                  context="{'approval_step': current_step, 'approval_digest': payload_sha256}"/>
+          <button name="action_open_document" type="object" string="Open document" invisible="not is_document"/>
         </header>
         <sheet>
           <div class="oe_title"><h1><field name="policy_name"/></h1></div>
@@ -73,24 +78,25 @@
             <group string="Request">
               <field name="name" string="Request"/>
               <field name="requester_name" string="Requested by"/>
+              <field name="submitter_name" string="Submitted by" invisible="not submitter_name"/>
               <field name="company_names" string="Companies"/>
-              <field name="expires_at" string="Expires"/>
+              <field name="expires_at" string="Expires" invisible="is_document"/>
             </group>
             <group string="Progress">
               <field name="state" string="Status" widget="badge"
-                     options="{'tone_success': ['approved', 'executed'], 'tone_warning': ['pending'], 'tone_danger': ['denied'], 'tone_muted': ['expired']}"/>
+                     options="{'tone_success': ['approved', 'executed'], 'tone_warning': ['pending'], 'tone_danger': ['denied', 'cancelled'], 'tone_muted': ['expired']}"/>
               <field name="current_step" string="Current stage" options="{'enable_formatting': False}"/>
               <field name="step_count" string="Total stages" options="{'enable_formatting': False}"/>
               <field name="current_step_name" string="Review stage"/>
             </group>
           </group>
-          <field name="can_decide" invisible="1"/>
+          <field name="can_decide" invisible="1"/><field name="is_document" invisible="1"/>
           <notebook>
             <page name="approval_stages" string="Approval stages">
               <field name="stage_ids" string="Approval stages" nolabel="1" readonly="1"
                      context="{'list_view_ref': 'approvals.request_stage_list', 'form_view_ref': 'approvals.request_stage_form'}"/>
             </page>
-            <page name="technical_details" string="Technical details">
+            <page name="technical_details" string="Technical details" invisible="is_document">
               <group>
                 <field name="target_model" string="Target model"/>
                 <field name="target_method" string="Operation"/>
@@ -131,7 +137,7 @@
         <field name="name" string="Request" width="[100px]"/>
         <field name="policy_name" string="Workflow" width="[180px]"/>
         <field name="state" string="Status" widget="badge"
-               options="{'tone_success': ['approved', 'executed'], 'tone_warning': ['pending'], 'tone_danger': ['denied'], 'tone_muted': ['expired']}"/>
+               options="{'tone_success': ['approved', 'executed'], 'tone_warning': ['pending'], 'tone_danger': ['denied', 'cancelled'], 'tone_muted': ['expired']}"/>
         <field name="current_step_name" string="Review stage"/>
         <field name="requester_name" string="Requested by"/>
         <field name="expires_at" string="Expires"/>

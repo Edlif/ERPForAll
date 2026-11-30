@@ -17,7 +17,7 @@ WITH RECURSIVE configured AS (
     SELECT DISTINCT revision_id, companies, excluded, step, NULL::bigint AS viewer FROM candidates
 ), {eligibility}, grants AS (
     SELECT id, requester_id AS viewer_id, true AS is_mine, false AS to_review, false AS is_reviewed
-    FROM ir_approval_request
+    FROM ir_approval_request WHERE revision_id IS NOT NULL
     UNION ALL
     SELECT c.id, member.uid, false,
            c.step=c.current_step AND c.state='pending' AND c.live,
@@ -26,12 +26,14 @@ WITH RECURSIVE configured AS (
     CROSS JOIN LATERAL unnest(e.users) member(uid), limits
     WHERE c.requester_id<>member.uid AND e.named<=limits.bound AND cardinality(e.users)<=limits.bound
       AND (c.step=c.current_step OR member.uid=coalesce(c.reviewer_id,c.final_decider,0))
-), viewers AS (
+), {document_scopes}, viewers AS (
     SELECT id AS request_id, viewer_id, bool_or(is_mine) AS is_mine,
            bool_or(to_review) AS to_review, bool_or(is_reviewed) AS is_reviewed
     FROM grants GROUP BY id,viewer_id
 )
 -- One slot per current reviewer (at most 64), prior signer (at most 15), and owner.
 -- Partitioning by request allows a form or a history lookup to restrict the input first.
-SELECT (request_id-1)*80 + row_number() OVER (PARTITION BY request_id ORDER BY viewer_id) AS id,
-       viewers.* FROM viewers
+SELECT 2*((request_id-1)*80 + row_number() OVER (PARTITION BY request_id ORDER BY viewer_id)) AS id,
+       viewers.*,NULL::bigint AS document_company_id FROM viewers
+UNION ALL
+SELECT 2*row_number() OVER (ORDER BY request_id,viewer_id)-1,v.* FROM business_scopes v

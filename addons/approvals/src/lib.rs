@@ -16,3 +16,5 @@ static APPROVAL_METHOD: erp_sdk::views::WidgetDecl =
     erp_sdk::views::WidgetDecl::new("approvals.method", &["char"]);
 
 mod request_views;
+
+pub mod documents;

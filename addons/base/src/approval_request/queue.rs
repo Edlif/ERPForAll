@@ -73,7 +73,7 @@ pub(super) async fn queue(
     let rows = match scope {
         "mine" => {
             let sql = page(
-                "visible AS (SELECT id, false AS can_decide FROM ir_approval_request WHERE requester_id = $1)",
+                "visible AS (SELECT id, false AS can_decide FROM ir_approval_request WHERE requester_id = $1 AND revision_id IS NOT NULL)",
                 "LIMIT $2 OFFSET $3",
             );
             tx.query(&sql, &[&uid, &limit, &offset]).await?
