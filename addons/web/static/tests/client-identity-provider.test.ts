@@ -32,6 +32,7 @@ test("administrator can inspect cached keys, enable the provider and refresh its
     .mockResolvedValueOnce(Response.json({ ...ready, enabled: true }));
   vi.stubGlobal("fetch", fetcher);
   const { host, handle, pending } = await open();
+  expect(host.querySelector('.operator-panel [role="status"]')?.textContent).toBe("Disabled");
   expect(host.textContent).toContain("HTTPS key set");
   expect(host.textContent).toContain(ready.callback_url);
   const toggle = Array.from(host.querySelectorAll("button")).find(b => b.textContent === "Enable provider");
@@ -41,6 +42,7 @@ test("administrator can inspect cached keys, enable the provider and refresh its
   expect(request.method).toBe("POST");
   expect(new URLSearchParams(String(request.body)).get("csrf_token")).toBe("fixture");
   expect(host.textContent).toContain("Disable provider");
+  expect(host.querySelector('.operator-panel [role="status"]')?.textContent).toBe("Enabled");
   handle.dispose();
 });
 
@@ -51,6 +53,10 @@ test.each([
   vi.stubGlobal("fetch", vi.fn().mockResolvedValue(Response.json(status)));
   const { host, handle } = await open();
   expect(host.textContent).toContain(expected);
+  if (!status.configured) {
+    expect(host.querySelector('.operator-panel [role="status"]')?.textContent).toBe("Not configured");
+    expect(host.querySelector("code")?.textContent).toBe("/erp/login/external/callback");
+  }
   expect(host.querySelectorAll("button")).toHaveLength(1);
   handle.dispose();
 });

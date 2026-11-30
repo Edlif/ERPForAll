@@ -20,11 +20,12 @@ test("queue monitor refreshes the current worker and distinguishes an empty back
     action: { id: 1, name: "Outgoing Mail Queue", tag: "mail.queue_health", params: {} },
     restored: null, open: async () => {},
   });
-  expect(host.textContent).toContain("Stopped");
+  expect(host.querySelector(".operator-panel [role=status]")?.textContent).toContain("Stopped");
   expect(host.textContent).toContain("None due");
   host.querySelector("button")!.click();
   await Promise.all(pending);
   expect(call).toHaveBeenLastCalledWith("mail.outgoing", "queue_health", {});
+  expect(host.querySelector(".operator-panel [role=status]")?.textContent).toContain("Running");
   expect(host.textContent).toContain("14 s");
   expect(host.textContent).toContain("transient");
   handle.dispose();

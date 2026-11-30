@@ -18,7 +18,7 @@ test("a session row opens and returns after the shell moves the mounted action",
   const messages = new MessageServices(feedback, error => { throw error; });
   staging.append(panel);
   const when = "2026-11-01T10:00:00Z";
-  const entry = { id: "browser-session", user: "Operator", trusted: true, created: when, last_seen: when, expires: when, agent: "Chrome" };
+  const entry = { id: "browser-session", user: "Operator", trusted: true, created: when, last_seen: when, expires: when, agent: "Mozilla/5.0 Chrome/120.0 Safari/537.36 Edg/120.0" };
   const call = vi.fn(async () => ({ sessions: [entry], next: null }));
   const jobs: Promise<void>[] = [];
   const handle = await clientActions.get("base.technical_sessions").create({
@@ -29,6 +29,11 @@ test("a session row opens and returns after the shell moves the mounted action",
     restored: null, open: async () => {},
   });
   content.replaceChildren(...staging.childNodes);
+  const cells = content.querySelectorAll(".session-inventory tbody td");
+  expect(cells[1]?.textContent).toBe("Edge");
+  expect(cells[4]?.textContent).toBe("Trusted");
+  expect(content.querySelector(".operator-panel-heading")?.textContent).toContain("UTC");
+  expect(content.querySelector("footer")?.textContent).toContain("Page 1 · 1 session");
   content.querySelector<HTMLButtonElement>(".technical-session-open")!.click();
   await jobs.shift();
   expect(call).toHaveBeenLastCalledWith("res.users", "erp_technical_sessions", { session: entry.id });
