@@ -1213,6 +1213,12 @@ fn discuss_workspace_reuses_direct_messages_and_limits_search_and_bookmarks_to_m
             success(&actor.rpc_on(port, model, "conversation_summary", json!({"ids":[left]})))
         };
         assert_eq!(one(a)["name"], "Workspace Peer");
+        for actor in [a, &peer] {
+            let empty = one(actor);
+            assert_eq!(empty["unread"], 0);
+            assert_eq!(empty["preview"], "");
+            assert!(empty["latest"].is_null());
+        }
         let response = b.rpc_on(port, model, "conversation_summary", json!({"ids":[left]}));
         assert!(response.status == 403 || success(&response).is_null());
         assert_ne!(

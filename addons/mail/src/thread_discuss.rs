@@ -174,6 +174,17 @@ pub(crate) async fn recipient_partners(
 
 #[methods(DiscussChannel, addon = "mail")]
 impl DiscussChannel {
+    // Opening a conversation does not deliver a message to its participants.
+    // The first posted message establishes its preview and unread count.
+    #[method(override)]
+    async fn _creation_message(
+        _this: &RecordSet<DiscussChannel>,
+        _tx: &mut Transaction,
+        _sup: Super,
+    ) -> Result<std::collections::BTreeMap<i64, String>> {
+        Ok(std::collections::BTreeMap::new())
+    }
+
     #[method(override, sealed)]
     async fn _mail_post_access(
         _this: &RecordSet<DiscussChannel>,
