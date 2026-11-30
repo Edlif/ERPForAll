@@ -13,7 +13,7 @@ export type FlowSpec = {
   steps: FlowStep[];
 };
 
-export function renderWorkflowFlow(spec: FlowSpec): HTMLElement {
+export function renderWorkflowFlow(spec: FlowSpec, panel?: HTMLElement): HTMLElement {
   const container = document.createElement("div");
   container.className = "canvas-flow-container";
 
@@ -29,12 +29,67 @@ export function renderWorkflowFlow(spec: FlowSpec): HTMLElement {
   const timeline = document.createElement("div");
   timeline.className = "canvas-flow-timeline";
 
+  const stepNodes: HTMLElement[] = [];
+  const nav = document.createElement("div"); nav.className = "canvas-flow-player";
+  const position = document.createElement("span"); position.setAttribute("role", "status");
+  const control = (name: string, action: () => void) => {
+    const button = document.createElement("button"); button.type = "button"; button.className = "erp-button";
+    button.textContent = name; button.onclick = action; return button;
+  };
+  const progress = document.createElement("div"), fill = document.createElement("span");
+  progress.className = "canvas-flow-progress"; progress.setAttribute("aria-hidden", "true"); progress.append(fill);
+  let current = 0, playing = false, animation: Animation | undefined;
+  const prev = control("Sebelumnya", () => go(current - 1));
+  const play = control("Putar", () => {
+    if (playing) { pause(); return; }
+    if (current === steps.length - 1) go(0);
+    playing = true; draw();
+    document.addEventListener("visibilitychange", onVisibility);
+    if (animation) animation.play(); else animateStep();
+  });
+  const next = control("Berikutnya", () => go(current + 1));
+  function onVisibility() { if (document.hidden) pause(); }
+  function draw() {
+    position.textContent = "Langkah " + (current + 1) + " dari " + steps.length;
+    play.textContent = playing ? "Jeda" : "Putar";
+    prev.disabled = current === 0; next.disabled = current === steps.length - 1;
+    stepNodes.forEach((node, i) => {
+      if (i === current) node.setAttribute("aria-current", "step"); else node.removeAttribute("aria-current");
+    });
+  }
+  function pause() {
+    playing = false; animation?.pause(); document.removeEventListener("visibilitychange", onVisibility); draw();
+  }
+  function cancel() {
+    if (animation) { animation.onfinish = null; animation.cancel(); animation = undefined; }
+  }
+  function go(index: number) {
+    pause(); cancel(); current = Math.min(steps.length - 1, Math.max(0, index)); draw();
+  }
+  function animateStep() {
+    const reduced = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+    const frames = reduced ? [{opacity: 1}, {opacity: 1}] : [{transform: "scaleX(0)"}, {transform: "scaleX(1)"}];
+    animation = fill.animate(frames, {duration: 2800, fill: "forwards"});
+    animation.onfinish = () => {
+      cancel();
+      if (!playing || !container.isConnected || container.closest("[hidden]") || current === steps.length - 1) { pause(); return; }
+      current++; draw(); animateStep();
+    };
+  }
+  // Pausing a hidden or removed panel also releases its document listener.
+  panel?.addEventListener("canvas-deactivate", () => { pause(); cancel(); });
+  play.hidden = typeof fill.animate !== "function";
+  nav.append(position, prev, play, next);
+  if (steps.length > 1) container.append(nav, progress);
   steps.forEach((step, idx) => {
     const stepEl = document.createElement("div");
     stepEl.className = `canvas-flow-step step-${step.state}`;
 
     // Node icon / badge
-    const nodeBadge = document.createElement("div");
+    stepNodes.push(stepEl);
+    const nodeBadge = document.createElement("button");
+    nodeBadge.type = "button"; nodeBadge.setAttribute("aria-label", "Langkah " + (idx + 1) + " · " + step.label);
+    nodeBadge.onclick = () => go(idx);
     nodeBadge.className = `canvas-flow-badge badge-${step.state}`;
     nodeBadge.textContent = String(idx + 1);
 
@@ -86,6 +141,6 @@ export function renderWorkflowFlow(spec: FlowSpec): HTMLElement {
     }
   });
 
-  container.append(timeline);
+  draw(); container.append(timeline);
   return container;
 }

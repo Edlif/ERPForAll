@@ -332,3 +332,10 @@
   .ai-workspace-fullpage[data-pane="chat"] > .ai-workspace-canvas-stage,
   .ai-workspace-fullpage[data-pane="canvas"] > .ai-workspace-conversation { display: none; }
 }
+
+.ai-model-picker > label { display: grid; gap: .35rem; }
+.ai-model-picker > [role="status"] { color: var(--muted); }
+.ai-model-selection { display: flex; flex-wrap: wrap; gap: .35rem; padding: 0; margin: .35rem 0; list-style: none; }
+.ai-model-selection[hidden] { display: none; }
+.ai-model-selection li { display: inline-flex; align-items: center; gap: .35rem; border: 1px solid var(--line); border-radius: var(--radius-panel); padding: .2rem .45rem; overflow-wrap: anywhere; }
+.ai-model-selection button { background: transparent; border: 0; padding: .1rem .3rem; color: var(--muted); cursor: pointer; }

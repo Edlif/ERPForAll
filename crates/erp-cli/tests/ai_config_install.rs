@@ -22,6 +22,8 @@ fn addons() -> PathBuf {
 }
 #[path = "ai_config_install/aggregate_turn.rs"]
 mod aggregate_turn;
+#[path = "ai_config_install/consolidated_sales.rs"]
+mod consolidated_sales;
 #[path = "ai_config_install/conversation.rs"]
 mod conversation;
 #[path = "ai_config_install/correction_turn.rs"]
@@ -40,6 +42,8 @@ mod insights;
 )]
 #[path = "support/native_http.rs"]
 mod native_http;
+#[path = "ai_config_install/provider_models.rs"]
+mod provider_models;
 #[path = "ai_config_install/quotation_tool.rs"]
 mod quotation_tool;
 #[path = "ai_config_install/retail.rs"]
@@ -48,6 +52,8 @@ mod retail;
 mod search_records;
 #[path = "ai_config_install/text_turn.rs"]
 mod text_turn;
+#[path = "ai_config_install/tool_http.rs"]
+mod tool_http;
 
 async fn install(db: &TestDb) -> Orm {
     install_modules(

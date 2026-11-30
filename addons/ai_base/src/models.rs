@@ -83,6 +83,9 @@ pub(crate) fn id(cell: Cell, field: &str) -> Result<i64> {
         ))),
     }
 }
+pub(crate) fn valid_model_id(name: &str) -> bool {
+    !name.is_empty() && name.len() <= 1024 && name.bytes().all(|b| b.is_ascii_graphic())
+}
 pub(crate) fn model_names(cell: Cell, limit: i32) -> Result<BTreeSet<String>> {
     let invalid = || {
         Error::validation(
@@ -104,11 +107,7 @@ pub(crate) fn model_names(cell: Cell, limit: i32) -> Result<BTreeSet<String>> {
         let Some(name) = value.as_str() else {
             return Err(invalid());
         };
-        if name.is_empty()
-            || name.len() > 1024
-            || !name.bytes().all(|b| b.is_ascii_graphic())
-            || !models.insert(name.to_owned())
-        {
+        if !valid_model_id(name) || !models.insert(name.to_owned()) {
             return Err(invalid());
         }
     }

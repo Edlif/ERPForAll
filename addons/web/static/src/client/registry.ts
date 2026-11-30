@@ -101,7 +101,8 @@ export interface DraftWidgetLifecycle {
   /** Validate a replacement without changing the editor or its history. */
   admit(value: unknown): void;
   flush(): void;
-  update(value: unknown, field: Field): void;
+  /** Current sibling values allow dependent selectors to follow the form draft. */
+  update(value: unknown, field: Field, values?: Readonly<Record<string, unknown>>): void;
   validate(): boolean;
   focus(): void;
   setDisabled(value: boolean): void;

@@ -337,7 +337,7 @@ export class RecordForm {
       const widget = resolveFieldWidget(node.widget, "form");
       let handle = this.retained.get(source);
       const subscriptions = { stops: [] as (() => void)[], closed: false };
-      if (handle) handle.draft!.update(state.values[node.field.name], { ...node.field, widget: node.widget, label: node.label });
+      if (handle) handle.draft!.update(state.values[node.field.name], { ...node.field, widget: node.widget, label: node.label }, state.values);
       else handle = widget.render({
         ...this.recordEventsFor(subscriptions),
         columnScope: this.env.uid === undefined ? undefined : JSON.stringify([this.env.uid, "form", state.model, this.env.view.id]),
@@ -358,7 +358,7 @@ export class RecordForm {
             for (const [other, retained] of this.retained) {
               if (other === source || other.kind !== "field" || other.field.name !== node.field.name) continue;
               const occurrence = this.effective.get(other) ?? other;
-              retained.draft?.update(value, { ...occurrence.field, widget: occurrence.widget, label: occurrence.label });
+              retained.draft?.update(value, { ...occurrence.field, widget: occurrence.widget, label: occurrence.label }, state.values);
             }
           },
           commit: () => {

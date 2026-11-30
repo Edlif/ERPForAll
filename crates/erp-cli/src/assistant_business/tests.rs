@@ -105,3 +105,23 @@ fn write_verification_has_no_tools_and_keeps_proposals_out_of_user_instructions(
     assert_eq!(user.as_str(), "Show quotation 5");
     assert_eq!(proposal.value()["action"], "sale.order.action_confirm");
 }
+
+#[test]
+fn large_sales_breakdown_keeps_all_currency_totals() {
+    let totals = json!([{"currency":"IDR","order_count":200,"amount_total":"234567890000"}]);
+    let body = serde_json::to_vec(&json!({"company_count":200,"order_count":200,
+        "totals_by_currency":totals,"companies":vec!["large company".repeat(20); 200]}))
+    .unwrap();
+    let report = action_result(company_scope::CONSOLIDATED_SALES, &body)
+        .unwrap()
+        .unwrap();
+    assert_eq!(report["company_count"], 200);
+    assert_eq!(report["totals_by_currency"], totals);
+    assert_eq!(report["company_breakdown_omitted"], true);
+    assert!(report.get("companies").is_none());
+    assert!(
+        action_result("sale.order.quotation_expiry_summary", &body)
+            .unwrap()
+            .is_none()
+    );
+}

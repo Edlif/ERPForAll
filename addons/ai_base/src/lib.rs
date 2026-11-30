@@ -16,6 +16,7 @@ pub mod ledger;
 pub mod memory;
 pub mod models;
 pub mod operation;
+pub mod provider_models;
 pub mod routing;
 pub mod search;
 pub mod session;
@@ -39,3 +40,8 @@ fn ordinary_user(env: &erp_sdk::prelude::Env) -> bool {
 #[linkme(crate = erp_sdk::__private::linkme)]
 static MODEL_LIST_WIDGET: erp_sdk::views::WidgetDecl =
     erp_sdk::views::WidgetDecl::new("ai_base.model_list", &["text"]);
+
+#[erp_sdk::__private::linkme::distributed_slice(erp_sdk::views::FIELD_WIDGETS)]
+#[linkme(crate = erp_sdk::__private::linkme)]
+static PROVIDER_MODEL_WIDGET: erp_sdk::views::WidgetDecl =
+    erp_sdk::views::WidgetDecl::new("ai_base.provider_model", &["char"]);

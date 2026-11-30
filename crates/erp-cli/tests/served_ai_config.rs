@@ -298,6 +298,8 @@ async fn served_ai_configuration_is_installable_and_never_returns_credentials() 
             assert!(!views.to_string().contains(key.to_str().unwrap()));
             if model == "ai.provider" {
                 assert!(views.to_string().contains("ai_base.model_list"));
+            } else {
+                assert!(views.to_string().contains("ai_base.provider_model"));
             }
         }
         let fields = rpc(&fixture, model, "fields_get", serde_json::json!({}));

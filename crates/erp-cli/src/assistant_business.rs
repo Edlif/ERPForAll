@@ -17,6 +17,7 @@ use serde_json::{Value as Json, json};
 use sha2::{Digest, Sha256};
 use std::{collections::BTreeMap, sync::Arc};
 
+mod company_scope;
 pub(crate) mod meter;
 
 #[cfg(test)]
@@ -87,9 +88,20 @@ fn labelled(
 pub(crate) struct Catalog {
     offers: BTreeMap<String, bool>,
     sealed: bool,
+    all_companies: bool,
 }
 impl Catalog {
+    pub(crate) fn for_question(question: &str) -> Self {
+        Self {
+            all_companies: company_scope::all_companies(question),
+            ..Self::default()
+        }
+    }
+
     fn observe(&mut self, name: &str, read_only: bool) {
+        if name == company_scope::CONSOLIDATED_SALES && !self.all_companies {
+            return;
+        }
         if read_only || !self.sealed {
             self.offers.insert(name.to_owned(), read_only);
         }
@@ -298,6 +310,30 @@ impl AttemptHook for Claim {
     }
 }
 
+// Other operations can omit large record/detail payloads. Keep the aggregate answer for
+// consolidated sales even when the optional per-company breakdown exceeds the tool limit.
+fn action_result(name: &str, body: &[u8]) -> Result<Option<Json>> {
+    const MAX_BYTES: usize = 16_384;
+    if body.len() > MAX_BYTES && name != company_scope::CONSOLIDATED_SALES {
+        return Ok(None);
+    }
+    let mut value: Json =
+        serde_json::from_slice(body).map_err(|_| Error::invariant("Invalid ERP action result."))?;
+    if body.len() > MAX_BYTES {
+        let report = value
+            .as_object_mut()
+            .ok_or_else(|| Error::invariant("Invalid consolidated sales result."))?;
+        report.remove("companies");
+        report.insert("company_breakdown_omitted".to_owned(), Json::Bool(true));
+        if serde_json::to_vec(&value).map_err(spec_error)?.len() > MAX_BYTES {
+            return Err(Error::validation(
+                "The sales totals exceed the assistant result size. Open the native report through RPC.",
+            ));
+        }
+    }
+    Ok(Some(value))
+}
+
 // Keep result text and editable wizard context inside the transient tool exchange.
 fn public_receipt(mut receipt: Json) -> Json {
     let target = operation::destination(&receipt["result"])
@@ -360,9 +396,8 @@ impl Business<'_> {
         match (reply.status(), reply.approval_request_id()) {
             (200, _) => {
                 receipt["status"] = json!("completed");
-                if reply.body().len() <= 16384 {
-                    receipt["result"] = serde_json::from_slice(reply.body())
-                        .map_err(|_| Error::invariant("Invalid ERP action result."))?;
+                if let Some(result) = action_result(name, reply.body())? {
+                    receipt["result"] = result;
                 } else {
                     receipt["result_omitted"] = json!(true);
                 }

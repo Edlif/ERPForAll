@@ -1,76 +1,158 @@
 /*! SPDX-License-Identifier: MIT OR Apache-2.0 */
 import type { WidgetEnvironment, WidgetHandle } from "@erpforall/client";
 
-let nextEditorId = 0;
+type Values = Readonly<Record<string, unknown>>;
+type Provider = { provider_id: number } | { name: string; family: string; base_url: string };
+interface Catalog { models: string[]; allowed_models: string[] }
+
+function providerOf(values: Values, multiple: boolean): Provider | undefined {
+  if (multiple) {
+    const { name, family, base_url } = values;
+    if (typeof name === "string" && name && typeof family === "string" && family && typeof base_url === "string" && base_url)
+      return { name, family, base_url };
+    return undefined;
+  }
+  const ref = values["provider_id"];
+  const id = Array.isArray(ref) ? ref[0] : ref !== null && typeof ref === "object" && "id" in ref ? ref.id : ref;
+  return typeof id === "number" && Number.isSafeInteger(id) && id > 0 ? { provider_id: id } : undefined;
+}
 
 function identifiers(value: unknown): string[] {
-  if (value === null || value === undefined || value === false) return [];
-  if (!Array.isArray(value) || !value.every(id => typeof id === "string")) {
-    throw new Error("The saved model list must contain model identifiers.");
-  }
+  if (!Array.isArray(value) || !value.every(id => typeof id === "string" && /^[!-~]{1,1024}$/.test(id))
+      || new Set(value).size !== value.length) throw new Error("The provider returned an invalid model list.");
   return value;
 }
 
-/** Stage exact model identifiers through the form's existing Save/Discard lifecycle. */
-export function modelList(env: WidgetEnvironment): WidgetHandle {
-  if (!env.draft) throw new Error("The model list requires the record form draft lifecycle.");
-  const draft = env.draft;
-  let field = env.field, disabled = false, dead = false, validated = false;
-  const editorId = `ai-model-list-${++nextEditorId}`;
-  const node = document.createElement("label");
-  node.className = "field-label";
-  const caption = document.createElement("span");
-  caption.textContent = field.label;
-  caption.id = `${editorId}-label`;
-  const input = document.createElement("textarea");
-  input.name = field.name;
-  input.rows = 4;
-  input.spellcheck = false;
-  input.readOnly = field.readonly;
-  input.required = field.required;
-  input.value = identifiers(env.value).join("\n");
-  const note = document.createElement("span");
-  note.className = "field-error";
-  note.id = `${editorId}-error`;
-  input.setAttribute("aria-labelledby", caption.id);
-  input.setAttribute("aria-describedby", note.id);
-  note.hidden = true;
-  function read(): string[] { return input.value.split("\n").filter(line => line !== ""); }
-  function validate(): boolean {
-    validated = true;
-    const ids = read();
-    let error = "";
-    if (!field.readonly) {
-      if (!ids.length) error = "Enter at least one model identifier.";
-      else if (ids.some(id => !/^[!-~]{1,1024}$/.test(id))) error = "Use one model identifier per line, without spaces (maximum 1024 characters each).";
-      else if (new Set(ids).size !== ids.length) error = "Each model identifier must appear only once.";
-    }
-    input.setCustomValidity(error);
-    input.setAttribute("aria-invalid", String(Boolean(error)));
-    node.classList.toggle("field-invalid", Boolean(error));
-    note.textContent = error; note.hidden = !error;
-    return !error;
+async function fetchCatalog(provider: Provider, token: string | undefined, signal: AbortSignal): Promise<Catalog> {
+  if (!token) throw new Error("Reload the page to renew the settings session.");
+  const response = await fetch("/erp/ai/provider/models", { method: "POST", credentials: "same-origin", redirect: "error",
+    headers: { "Content-Type": "application/json", "X-CSRF-Token": token }, body: JSON.stringify(provider), signal });
+  if (!response.ok) {
+    if (response.status === 401 || response.status === 403) throw new Error("A Settings administrator session is required to load models.");
+    throw new Error("Could not retrieve models. Check the provider connection and server credentials, then retry.");
   }
-  input.oninput = () => {
-    if (dead || field.readonly || disabled) return;
-    validate();
-    // Invalid arrays remain local drafts: they mark the record dirty, but validation blocks Save.
-    draft.stage(read());
+  const data = await response.json() as Catalog;
+  return { models: identifiers(data.models), allowed_models: identifiers(data.allowed_models) };
+}
+
+function picker(env: WidgetEnvironment, multiple: boolean): WidgetHandle {
+  const draft = env.draft;
+  if (!draft) throw new Error("The model selector requires a record form.");
+  let values = env.values ?? {}, field = env.field;
+  function selected(raw: unknown): string[] {
+    if (raw === false || raw == null || raw === "") return [];
+    if (multiple) return identifiers(raw);
+    if (typeof raw !== "string") throw new Error("Invalid saved model.");
+    return [raw];
+  }
+  let choice = selected(env.value);
+  const initialChoice = [...choice], initialProvider = JSON.stringify(providerOf(values, multiple));
+  const node = document.createElement("div");
+  node.className = "field-label ai-model-picker";
+  const label = document.createElement("label");
+  const caption = document.createElement("span");
+  const select = document.createElement("select");
+  select.name = field.name;
+  label.append(caption, select);
+  const selectedList = document.createElement("ul");
+  selectedList.className = "ai-model-selection";
+  const status = document.createElement("span");
+  status.setAttribute("role", "status");
+  const retry = document.createElement("button");
+  retry.type = "button"; retry.className = "link"; retry.textContent = "Retry";
+  const note = document.createElement("span");
+  note.className = "field-error"; note.setAttribute("role", "alert");
+  node.append(label, selectedList, status, retry, note);
+
+  let busy = false, invalid = false, dead = false, failure = "";
+  let key: string | undefined, request: AbortController | undefined, catalog: Catalog | undefined;
+  const isOriginal = () => initialProvider === key && choice.length === initialChoice.length && choice.every((id, i) => id === initialChoice[i]);
+  const offered = (id: string) => Boolean(catalog?.models.includes(id) && (multiple || catalog.allowed_models.includes(id)));
+
+  function validate(): boolean {
+    let message = "";
+    if (!field.readonly) {
+      if (field.required && !choice.length) message = multiple ? "Select at least one allowed model." : "Select a model for this provider.";
+      else if (multiple && typeof values["model_limit"] === "number" && choice.length > values["model_limit"])
+        message = "The selection exceeds the maximum model count.";
+      else if (!multiple && !isOriginal() && choice.some(id => !offered(id))) message = "Choose an available model for the selected provider.";
+    }
+    select.setCustomValidity(message); select.setAttribute("aria-invalid", String(Boolean(message)));
+    note.textContent = message; note.hidden = !message;
+    invalid = Boolean(message);
+    return !invalid;
+  }
+
+  function change(next: string[]) {
+    choice = next;
+    draft!.stage(multiple ? [...next] : next[0] ?? false);
+    validate(); draw(); draft!.commit();
+  }
+  function draw() {
+    caption.textContent = field.label;
+    const edit = !field.readonly && !busy;
+    const options = [new Option(multiple ? "Add a model…" : "Select a model…", "")];
+    const permitted = catalog?.models.filter(id => offered(id)) ?? [];
+    for (const id of permitted) {
+      if (!multiple || !choice.includes(id)) options.push(new Option(id, id));
+    }
+    const current = choice[0];
+    if (!multiple && current && !permitted.includes(current)) {
+      const saved = new Option(catalog ? current + " (unavailable)" : current, current);
+      saved.disabled = true; options.push(saved);
+    }
+    select.replaceChildren(...options);
+    select.value = multiple ? "" : current ?? "";
+    select.disabled = !edit || !catalog || permitted.length === 0;
+    selectedList.hidden = !multiple || !choice.length;
+    selectedList.replaceChildren();
+    if (multiple) for (const id of choice) {
+      const item = document.createElement("li"); item.textContent = id;
+      if (!field.readonly) {
+        const remove = document.createElement("button");
+        remove.type = "button"; remove.textContent = "×"; remove.disabled = !edit;
+        remove.setAttribute("aria-label", "Remove " + id); remove.onclick = () => change(choice.filter(name => name !== id));
+        item.append(remove);
+      }
+      selectedList.append(item);
+    }
+    const message = !key ? (multiple ? "Enter the provider name and endpoint to load its models." : "Select a provider to load its models.")
+      : failure || (!catalog ? "Loading models…" : !catalog.models.length ? "This provider returned no models."
+      : !multiple && !permitted.length ? "Allow an available model in AI Providers first." : "");
+    status.textContent = message; status.hidden = !message;
+    retry.textContent = failure ? "Retry" : "Refresh models";
+    retry.hidden = !key || (!catalog && !failure); retry.disabled = !edit;
+    if (invalid) validate();
+  }
+
+  function load(force = false) {
+    const provider = providerOf(values, multiple), next = JSON.stringify(provider);
+    if (!force && next === key) { draw(); return; }
+    request?.abort(); key = next; catalog = undefined; failure = "";
+    if (provider) {
+      const controller = new AbortController(); request = controller;
+      void fetchCatalog(provider, env.rpc.csrfToken, controller.signal).then(result => {
+        if (!dead && !controller.signal.aborted) { catalog = result; draw(); }
+      }).catch((error: unknown) => {
+        if (!dead && !controller.signal.aborted) {
+          failure = error instanceof Error ? error.message : "Could not retrieve models."; draw();
+        }
+      });
+    }
+    draw();
+  }
+  select.onchange = () => {
+    const id = select.value;
+    if (!dead && !select.disabled && id && offered(id)) change(multiple ? [...choice, id] : [id]);
   };
-  input.onchange = () => { if (!dead && !field.readonly && !disabled && validate()) draft.commit(); };
-  node.append(caption, input, note);
-  return { node, dispose() { dead = true; input.oninput = null; input.onchange = null; }, draft: {
-    admit: value => { identifiers(value); },
-    flush() {},
-    update(value, next) {
-      const ids = identifiers(value);
-      if (JSON.stringify(ids) !== JSON.stringify(read())) input.value = ids.join("\n");
-      field = next; input.readOnly = field.readonly; input.required = field.required;
-      caption.textContent = field.label;
-      if (validated) validate();
-    },
-    validate,
-    focus: () => input.focus(),
-    setDisabled(value) { disabled = value; input.disabled = value; },
+  retry.onclick = () => load(true);
+  load();
+  return { node, dispose() { dead = true; request?.abort(); }, draft: {
+    admit(raw) { selected(raw); }, flush() {},
+    update(raw, nextField, siblings) { choice = selected(raw); field = nextField; values = siblings ?? values; load(); },
+    validate, focus: () => select.focus(), setDisabled(value) { busy = value; draw(); },
   } };
 }
+
+export const modelList = (env: WidgetEnvironment): WidgetHandle => picker(env, true);
+export const providerModel = (env: WidgetEnvironment): WidgetHandle => picker(env, false);

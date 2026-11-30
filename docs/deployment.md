@@ -182,6 +182,12 @@ After upgrading the server and client assets, upgrade the installed `ai_base` ad
 using the module upgrade procedure below. In **Settings → Technical → AI**,
 configure the provider, company route and budget before sending the first question.
 
+In **AI Providers**, enter the name, protocol and endpoint registered on the server. Choose the permitted model IDs from **Allowed models** and save. The server requests the provider's model list with its configured credential. **AI Routes** and **Assistant Budgets** offer the selected provider's available, permitted models in a dropdown. **Refresh models** reloads the list after the provider changes. The existing selection remains visible if the provider is temporarily unavailable.
+
+For a consolidated sales report, ask for confirmed sales across all accessible companies and specify a period. The Sales addon totals the signed-in user's readable orders per company and order currency. The user's time zone sets the calendar boundaries. The active company's route and budget pay for the chat.
+
+Short comparisons can appear as a table directly in the chat. Search across its rows or expand a longer result. For a guided walkthrough, ask for a workflow on Canvas. Play, pause or step through the explanation. Playback changes the displayed step only.
+
 A budget can use a separate billing currency for provider pricing. Enter the cost limit in micro-units of that currency. For USD, a monthly limit of 10,000,000 micro-units is US$10. Usage keeps the currency in effect when each request was admitted. When transferring an allowance partway through a month, set a temporary cost limit to the remaining balance and select the final UTC date of that month. The regular monthly limit applies after that date.
 
 The workspace and header chat share a conversation for the signed-in user and active

@@ -442,7 +442,8 @@ export class HumanApp {
       if (this.expired || this.lifetime.signal.aborted) return;
       this.panelRecovery.observe(event, options);
       this.messages.network.observe(event, options);
-    }, id => waitForApproval(this.messages.dialogs, this.rpc, id, this.lifetime.signal, this.approvalsMenu() !== undefined));
+    }, id => waitForApproval(this.messages.dialogs, this.rpc, id, this.lifetime.signal, this.approvalsMenu() !== undefined),
+    text(object(bootstrap["csrf"])["logout"], "session token"));
     this.listenForMenuIntent();
     initializeAttachmentPolicy(
       this.rpc,

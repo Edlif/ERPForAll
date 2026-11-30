@@ -367,7 +367,7 @@ export function createCanvasStage(
       switcher.hidden = true;
     } else if (canvasType === "flow") {
       const steps = (data["steps"] as any[]) || [];
-      body.append(renderWorkflowFlow({ title, steps }));
+      body.append(renderWorkflowFlow({ title, steps }, card));
       switcher.hidden = true;
     } else if (canvasType === "simulation") {
       const variables = (data["variables"] as any[]) || [];

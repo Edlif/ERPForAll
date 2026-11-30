@@ -55,6 +55,7 @@ export function artifactIndex(panels: HTMLElement, empty: HTMLElement, changed: 
     if (!next) return false;
     const old = entries.get(selected);
     if (old && old !== next) {
+      old.panel.dispatchEvent(new Event("canvas-deactivate"));
       old.panel.hidden = true; old.tab.tabIndex = -1; old.tab.setAttribute("aria-selected","false");
     }
     selected = id; picker.value = id; next.panel.hidden = false;
@@ -102,6 +103,7 @@ export function artifactIndex(panels: HTMLElement, empty: HTMLElement, changed: 
     const entry = entries.get(id);
     if (!entry) return;
     const order = ordered(), index = order.indexOf(id);
+    entry.panel.dispatchEvent(new Event("canvas-deactivate"));
     entry.panel.remove(); entry.tab.remove(); entry.option.remove(); entries.delete(id);
     if (selected === id) {
       selected = "";
@@ -115,6 +117,7 @@ export function artifactIndex(panels: HTMLElement, empty: HTMLElement, changed: 
     updateCount();
   }
   function clear() {
+    for (const entry of entries.values()) entry.panel.dispatchEvent(new Event("canvas-deactivate"));
     entries.clear(); tabs.replaceChildren(); picker.replaceChildren(); selected = dragging = "";
     panels.replaceChildren(empty); updateCount();
   }

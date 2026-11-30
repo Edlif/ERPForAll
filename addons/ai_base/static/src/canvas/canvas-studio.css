@@ -151,3 +151,13 @@
 .studio-metrics dt { font-size: 13px; color: var(--muted); }
 .studio-metrics dd { margin: 8px 0 0; font-size: clamp(22px,4cqw,36px); font-weight: 600; line-height: 1.15; letter-spacing: -0.03em; font-variant-numeric: tabular-nums; }
 .canvas-studio :is(.canvas-bar-chart,.canvas-line-chart) svg { display: block; height: auto; max-height: 380px; }
+
+.canvas-flow-player { display: flex; align-items: center; gap: .4rem; flex-wrap: wrap; margin-bottom: .55rem; }
+.canvas-flow-player [role="status"] { margin-inline-end: auto; font-size: .85rem; color: var(--muted); font-variant-numeric: tabular-nums; }
+.canvas-flow-progress { height: 3px; margin-bottom: .8rem; overflow: hidden; background: var(--line); }
+.canvas-flow-progress span { display: block; height: 100%; background: var(--accent); transform-origin: left; transform: scaleX(0); }
+.canvas-flow-step[aria-current="step"] .canvas-flow-content { box-shadow: inset 3px 0 var(--accent); }
+.canvas-flow-badge[type="button"] { cursor: pointer; }
+@media (prefers-reduced-motion: no-preference) {
+  .canvas-flow-step .canvas-flow-content { transition: box-shadow var(--motion-fast) ease-out; }
+}

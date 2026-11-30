@@ -283,6 +283,7 @@ export function assistantChat(env: SystrayEnvironment, request: typeof fetch = (
     }
     const atBottom = thread.scrollTop + thread.clientHeight >= thread.scrollHeight - 1;
     const visible = new Set(session.messages);
+    const awaitingReply = [...rendered.keys()].some(message => message.state === "pending");
     for (const [item, part] of rendered) {
       if (!visible.has(item)) { part.remove(); rendered.delete(item); }
     }
@@ -304,6 +305,7 @@ export function assistantChat(env: SystrayEnvironment, request: typeof fetch = (
       content.classList.toggle("ai-chat-error", item.state === "error");
       if (item.role === "assistant" && item.state === "ready") {
         renderChatReply(content, item.text);
+        if (awaitingReply) part.classList.add("ai-message-arrival");
         renderOperations(content, item.operations, session, env.openRecord && env.run
           ? action => env.run!(() => env.openRecord!(action.res_model, action.res_id))
           : undefined);

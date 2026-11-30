@@ -514,3 +514,28 @@ describe("Canvas Visual Components", () => {
     stage.dispose();
   });
 });
+
+test("workflow playback starts on demand, advances, pauses, and stops when the artifact is hidden", () => {
+  const animations: {pause: ReturnType<typeof vi.fn>; play: ReturnType<typeof vi.fn>; cancel: ReturnType<typeof vi.fn>; onfinish: (()=>void) | null}[] = [];
+  const animate = vi.fn(() => {
+    const clock = {pause:vi.fn(),play:vi.fn(),cancel:vi.fn(),onfinish:null}; animations.push(clock); return clock;
+  });
+  const descriptor = Object.getOwnPropertyDescriptor(HTMLElement.prototype,"animate");
+  Object.defineProperty(HTMLElement.prototype,"animate",{configurable:true,value:animate});
+  try {
+    const panel=document.createElement("section"); document.body.append(panel);
+    const flow=renderWorkflowFlow({steps:["Pesan","Periksa","Kirim"].map((label,i)=>({id:String(i),label,state:"pending"}))},panel); panel.append(flow);
+    const btn=(label:string)=>[...flow.querySelectorAll("button")].find(b=>b.textContent===label)!;
+    expect(animate).not.toHaveBeenCalled(); btn("Putar").click(); expect(animations).toHaveLength(1);
+    animations[0]!.onfinish!(); expect(flow.querySelector("[aria-current=step]")?.textContent).toContain("Periksa");
+    btn("Jeda").click(); expect(animations[1]!.pause).toHaveBeenCalled();
+    btn("Putar").click(); expect(animations[1]!.play).toHaveBeenCalled();
+    panel.dispatchEvent(new Event("canvas-deactivate")); expect(animations[1]!.cancel).toHaveBeenCalled();
+    btn("Berikutnya").click(); expect(btn("Berikutnya").disabled).toBe(true);
+    expect(flow.querySelectorAll(".step-pending")).toHaveLength(3);
+    panel.remove();
+  } finally {
+    if(descriptor) Object.defineProperty(HTMLElement.prototype,"animate",descriptor);
+    else Reflect.deleteProperty(HTMLElement.prototype,"animate");
+  }
+});

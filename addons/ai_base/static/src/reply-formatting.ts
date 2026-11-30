@@ -85,6 +85,41 @@ function fitsFormattingBudget(text: string): boolean {
   return true;
 }
 
+/** The text and totals supplied by the assistant stay intact while filtering a flat data table. */
+function tableControls(scroll: HTMLElement, table: HTMLTableElement): void {
+  const body = table.tBodies.length === 1 ? table.tBodies[0] : undefined;
+  if (!body || body.rows.length < 2 || body.querySelector("[rowspan]:not([rowspan='1'])")) return;
+  const rows = Array.from(body.rows, element => ({ element, text: element.textContent?.toLocaleLowerCase() ?? "" }));
+  const section = document.createElement("div"), toolbar = document.createElement("div");
+  section.className = "ai-chat-data"; toolbar.className = "ai-chat-data-tools";
+  const field = document.createElement("input");
+  field.type = "search"; field.placeholder = "Cari di tabel"; field.setAttribute("aria-label", "Cari di tabel");
+  const counter = document.createElement("span");
+  counter.setAttribute("role", "status");
+  const more = document.createElement("button");
+  more.type = "button"; more.className = "link ai-chat-data-more";
+  const previewRows = 6;
+  let expanded = false;
+  function apply() {
+    const query = field.value.trim().toLocaleLowerCase();
+    let matches = 0;
+    for (const row of rows) {
+      const match = row.text.includes(query);
+      row.element.hidden = !match || (!expanded && matches >= previewRows);
+      if (match) matches++;
+    }
+    if (table.tFoot) table.tFoot.hidden = Boolean(query);
+    counter.textContent = query ? matches + " dari " + rows.length + " baris" : rows.length + " baris";
+    more.hidden = matches <= previewRows;
+    more.setAttribute("aria-expanded", String(expanded));
+    more.textContent = expanded ? "Tampilkan lebih sedikit" : "Tampilkan " + (matches - previewRows) + " baris lagi";
+  }
+  field.oninput = () => { expanded = false; apply(); };
+  more.onclick = () => { expanded = !expanded; apply(); };
+  scroll.replaceWith(section);
+  toolbar.append(field, counter); section.append(toolbar, scroll, more); apply();
+}
+
 /** Format prose only. Session storage, ERP views and operation controls consume the original reply. */
 export function renderConversationText(container: HTMLElement, text: string): void {
   if (!fitsFormattingBudget(text)) {
@@ -121,6 +156,7 @@ export function renderConversationText(container: HTMLElement, text: string): vo
       scroll.setAttribute("aria-label", table.caption?.textContent?.trim() || "Conversation table");
       table.replaceWith(scroll);
       scroll.append(table);
+      tableControls(scroll, table);
     }
     const prose = document.createElement("div");
     prose.className = "ai-reply-prose";

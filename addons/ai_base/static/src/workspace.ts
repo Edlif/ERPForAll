@@ -138,6 +138,7 @@ export async function workspace(env: ClientActionEnvironment): Promise<ClientAct
     const atBottom = nearLatest();
     let newReply = false;
     const messages = new Set(chat.messages);
+    const awaitingReply = [...rendered.keys()].some(message => message.state === "pending");
     for (const [item, node] of rendered) {
       if (!messages.has(item)) { node.remove(); rendered.delete(item); }
     }
@@ -155,6 +156,7 @@ export async function workspace(env: ClientActionEnvironment): Promise<ClientAct
       part.append(author, body);
       if (item.role === "assistant" && item.state === "ready") {
         renderChatReply(body, item.text, env, lookup);
+        if (awaitingReply) part.classList.add("ai-message-arrival");
         newReply = true;
         const artifacts = messageCanvases(item);
         const kindOf = (artifact: unknown) => artifact && typeof artifact === "object" && "canvas_type" in artifact

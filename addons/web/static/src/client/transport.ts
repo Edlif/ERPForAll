@@ -85,7 +85,9 @@ export class RpcClient {
     /** Runs after every write attempt, whatever its outcome: a failed or ambiguous write may still have changed data. */
     private readonly written?: (model: string) => void,
     private readonly connection?: (event: ConnectionEvent, options: CallOptions) => void,
-    private readonly awaitApproval?: (requestId: number) => Promise<boolean>
+    private readonly awaitApproval?: (requestId: number) => Promise<boolean>,
+    /** Session-bound token used by same-origin addon endpoints. */
+    readonly csrfToken?: string
   ) {}
   call(model: string, method: string, args: Record<string, unknown>, options: CallOptions = {}): Promise<unknown> {
     if (!/^[a-z][a-z0-9_]*(?:\.[a-z][a-z0-9_]*)*$/.test(model) || !/^[a-z][a-z0-9_]*$/.test(method)) {

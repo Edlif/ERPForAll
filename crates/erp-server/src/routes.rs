@@ -96,6 +96,8 @@ pub const PIVOT_EXPORT: &str = "/erp/pivot/export";
 pub const REPORTING_EXPORT: &str = "/erp/reporting/export";
 /// Interactive assistant availability for this user.
 pub const ASSISTANT_STATUS: &str = "/erp/ai/assistant/status";
+/// Fetch vendor model IDs for an authorized Settings editor.
+pub const PROVIDER_MODELS: &str = "/erp/ai/provider/models";
 /// Authenticated streamable HTTP endpoint for assistant tool discovery and invocation.
 pub const MCP: &str = "/erp/mcp";
 /// A single authenticated assistant text turn.
@@ -134,6 +136,7 @@ pub const ROUTES: &[RouteMatch] = &[
     RouteMatch::Exact("/erp/reporting/export"),
     RouteMatch::Exact("/erp/bus/websocket"),
     RouteMatch::Exact("/erp/ai/assistant/status"),
+    RouteMatch::Exact("/erp/ai/provider/models"),
     RouteMatch::Exact("/erp/mcp"),
     RouteMatch::Exact("/erp/ai/assistant/turn"),
     RouteMatch::Exact("/erp/ai/assistant/resume"),
@@ -213,6 +216,7 @@ mod tests {
         PIVOT_EXPORT,
         REPORTING_EXPORT,
         ASSISTANT_STATUS,
+        PROVIDER_MODELS,
         MCP,
         ASSISTANT_TURN,
         MODULE_INSTALL,

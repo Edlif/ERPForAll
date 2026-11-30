@@ -840,6 +840,7 @@ impl WebApp {
         let navigation = !matches!(
             classified_path.as_ref(),
             routes::THREAD_SOCKET
+                | routes::PROVIDER_MODELS
                 | routes::ASSISTANT_STATUS
                 | routes::ASSISTANT_TURN
                 | routes::SESSION_API_KEY
@@ -1174,7 +1175,10 @@ impl WebApp {
         }
         if matches!(
             path,
-            routes::ASSISTANT_TURN | routes::ASSISTANT_STATUS | routes::ASSISTANT_RESUME
+            routes::ASSISTANT_TURN
+                | routes::PROVIDER_MODELS
+                | routes::ASSISTANT_STATUS
+                | routes::ASSISTANT_RESUME
         ) {
             return self
                 .assistant(&parts, body, &auth, path, services.rpc.as_ref())

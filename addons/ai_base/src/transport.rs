@@ -95,6 +95,78 @@ pub struct ProviderTransport<'route> {
     response_bytes: usize,
 }
 
+pub(crate) enum Endpoint {
+    Models,
+    Completion,
+}
+
+/// Use the node-bound API base, checked DNS and fixed headers for both model discovery and inference.
+pub(crate) fn bound_client(
+    credentials: &Credentials,
+    provider: &str,
+    family: &str,
+    base_url: &str,
+    endpoint: Endpoint,
+) -> Result<(Client, Url), ProviderError> {
+    let invalid = |message: &str| ProviderError::InvalidRequest {
+        provider: provider.to_owned(),
+        message: message.to_owned(),
+    };
+    let base = trusted_base(base_url).ok_or_else(|| invalid("unsupported provider endpoint"))?;
+    let key = credentials
+        .bound_key(provider, &base)
+        .ok_or_else(|| invalid("node credential is not bound to the selected provider endpoint"))?;
+    let mut headers = header::HeaderMap::new();
+    let (suffix, name, value) = match family {
+        "anthropic" => {
+            headers.insert(
+                "anthropic-version",
+                header::HeaderValue::from_static("2023-06-01"),
+            );
+            (
+                "messages",
+                header::HeaderName::from_static("x-api-key"),
+                header::HeaderValue::from_bytes(key),
+            )
+        }
+        "openai_compatible" => {
+            let mut token = Zeroizing::new(b"Bearer ".to_vec());
+            token.extend_from_slice(key);
+            (
+                "chat/completions",
+                header::AUTHORIZATION,
+                header::HeaderValue::from_bytes(&token),
+            )
+        }
+        _ => return Err(invalid("unsupported configured provider protocol family")),
+    };
+    let mut value = value.map_err(|_| invalid("invalid provider credential"))?;
+    value.set_sensitive(true);
+    headers.insert(name, value);
+    headers.insert(
+        header::CONTENT_TYPE,
+        header::HeaderValue::from_static("application/json"),
+    );
+    let endpoint = base
+        .join(match endpoint {
+            Endpoint::Models => "models",
+            Endpoint::Completion => suffix,
+        })
+        .map_err(|_| invalid("unsupported provider endpoint"))?;
+    let client = Client::builder()
+        .default_headers(headers)
+        .dns_resolver(Arc::new(CheckedDns))
+        .no_proxy()
+        .redirect(reqwest::redirect::Policy::none())
+        .retry(reqwest::retry::never())
+        .build()
+        .map_err(|_| ProviderError::Unavailable {
+            provider: provider.to_owned(),
+            message: "could not initialize the provider HTTP client".into(),
+        })?;
+    Ok((client, endpoint))
+}
+
 impl ConfiguredRoute {
     /// Prepare the provider configured for this unprivileged, non-impersonated user.
     /// The operator must bind the credential to this exact API base in node configuration.
@@ -115,58 +187,13 @@ impl ConfiguredRoute {
                 "provider transport requires an unprivileged interactive user",
             ));
         }
-        let base = trusted_base(self.base_url())
-            .ok_or_else(|| invalid("unsupported provider endpoint"))?;
-        let key = credentials
-            .bound_key(self.provider(), &base)
-            .ok_or_else(|| {
-                invalid("node credential is not bound to the selected provider endpoint")
-            })?;
-        let mut headers = header::HeaderMap::new();
-        let (suffix, name, value) = match self.family() {
-            "anthropic" => {
-                headers.insert(
-                    "anthropic-version",
-                    header::HeaderValue::from_static("2023-06-01"),
-                );
-                (
-                    "messages",
-                    header::HeaderName::from_static("x-api-key"),
-                    header::HeaderValue::from_bytes(key),
-                )
-            }
-            "openai_compatible" => {
-                let mut token = Zeroizing::new(b"Bearer ".to_vec());
-                token.extend_from_slice(key);
-                (
-                    "chat/completions",
-                    header::AUTHORIZATION,
-                    header::HeaderValue::from_bytes(&token),
-                )
-            }
-            _ => return Err(invalid("unsupported configured provider protocol family")),
-        };
-        let mut value = value.map_err(|_| invalid("invalid provider credential"))?;
-        value.set_sensitive(true);
-        headers.insert(name, value);
-        headers.insert(
-            header::CONTENT_TYPE,
-            header::HeaderValue::from_static("application/json"),
-        );
-        let endpoint = base
-            .join(suffix)
-            .map_err(|_| invalid("unsupported provider endpoint"))?;
-        let client = Client::builder()
-            .default_headers(headers)
-            .dns_resolver(Arc::new(CheckedDns))
-            .no_proxy()
-            .redirect(reqwest::redirect::Policy::none())
-            .retry(reqwest::retry::never())
-            .build()
-            .map_err(|_| ProviderError::Unavailable {
-                provider: self.provider().to_owned(),
-                message: "could not initialize the provider HTTP client".into(),
-            })?;
+        let (client, endpoint) = bound_client(
+            credentials,
+            self.provider(),
+            self.family(),
+            self.base_url(),
+            Endpoint::Completion,
+        )?;
         Ok(ProviderTransport {
             provider: self.provider(),
             encoder: self.request_encoder()?,
@@ -233,50 +260,60 @@ impl ProviderTransport<'_> {
         .map_err(|_| self.unavailable("could not complete the HTTP exchange"))?;
         let status = response.status();
         if !status.is_success() {
-            return Err(self.status_error(status));
+            return Err(status_error(self.provider, status));
         }
-        let body = self.read_body(response).await?;
+        let body = read_body(self.provider, self.response_bytes, response).await?;
         self.encoder.decode_response(&body)
     }
+}
 
-    fn status_error(&self, status: StatusCode) -> ProviderError {
-        let provider = self.provider.to_owned();
-        let message = format!("HTTP {}", status.as_u16());
-        match status {
-            StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN => {
-                ProviderError::AuthenticationFailed { provider, message }
-            }
-            StatusCode::TOO_MANY_REQUESTS => ProviderError::RateLimitExceeded { provider, message },
-            _ if status.is_redirection() => self.unavailable("unexpected HTTP redirection"),
-            _ if status.is_server_error() => self.unavailable(message),
-            _ => ProviderError::InvalidRequest { provider, message },
+pub(crate) fn status_error(provider: &str, status: StatusCode) -> ProviderError {
+    let provider = provider.to_owned();
+    let message = format!("HTTP {}", status.as_u16());
+    match status {
+        StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN => {
+            ProviderError::AuthenticationFailed { provider, message }
         }
+        StatusCode::TOO_MANY_REQUESTS => ProviderError::RateLimitExceeded { provider, message },
+        _ if status.is_redirection() => ProviderError::Unavailable {
+            provider,
+            message: "unexpected HTTP redirection".into(),
+        },
+        _ if status.is_server_error() => ProviderError::Unavailable { provider, message },
+        _ => ProviderError::InvalidRequest { provider, message },
     }
+}
 
-    async fn read_body(&self, mut response: Response) -> Result<Vec<u8>, ProviderError> {
-        let oversized = || ProviderError::InvalidResponse {
-            provider: self.provider.to_owned(),
-            message: "response exceeds configured byte limit".into(),
-        };
-        if response
-            .content_length()
-            .is_some_and(|size| size > self.response_bytes as u64)
-        {
+pub(crate) async fn read_body(
+    provider: &str,
+    limit: usize,
+    mut response: Response,
+) -> Result<Vec<u8>, ProviderError> {
+    let oversized = || ProviderError::InvalidResponse {
+        provider: provider.to_owned(),
+        message: "response exceeds configured byte limit".into(),
+    };
+    if response
+        .content_length()
+        .is_some_and(|size| size > limit as u64)
+    {
+        return Err(oversized());
+    }
+    let mut body = Vec::new();
+    while let Some(chunk) = response
+        .chunk()
+        .await
+        .map_err(|_| ProviderError::Unavailable {
+            provider: provider.to_owned(),
+            message: "incomplete response body".into(),
+        })?
+    {
+        if chunk.len() > limit - body.len() {
             return Err(oversized());
         }
-        let mut body = Vec::new();
-        while let Some(chunk) = response
-            .chunk()
-            .await
-            .map_err(|_| self.unavailable("incomplete response body"))?
-        {
-            if chunk.len() > self.response_bytes - body.len() {
-                return Err(oversized());
-            }
-            body.extend_from_slice(&chunk);
-        }
-        Ok(body)
+        body.extend_from_slice(&chunk);
     }
+    Ok(body)
 }
 
 // A second identical POST is safe only when the first attempt never established a connection.

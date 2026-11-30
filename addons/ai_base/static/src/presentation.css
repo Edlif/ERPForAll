@@ -45,3 +45,15 @@
 .ai-reply-table tbody:last-child tr:last-child td { border-bottom: 0; }
 .ai-reply-prose :is(.ai-reply-table, summary, a):focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
 .ai-reply-notice { display: block; color: var(--muted); }
+
+.ai-chat-data { min-width: 0; max-width: 100%; }
+.ai-chat-data-tools { display: flex; align-items: center; flex-wrap: wrap; gap: .5rem; margin-bottom: .35rem; }
+.ai-chat-data-tools input { flex: 1 1 8rem; width: 0; min-width: 6rem; max-width: 16rem; font: inherit; font-size: .875em; border: 1px solid var(--input-line); border-radius: var(--radius-control); padding: .35rem .55rem; background: var(--surface); color: var(--text); }
+.ai-chat-data-tools [role="status"] { font-size: .8em; color: var(--muted); font-variant-numeric: tabular-nums; }
+.ai-chat-data-more { margin-top: .35rem; }
+.ai-chat-data [hidden] { display: none; }
+
+@media (prefers-reduced-motion: no-preference) {
+  .ai-message-arrival { animation: ai-reply-arrive var(--motion-fast) ease-out; }
+  @keyframes ai-reply-arrive { from { opacity: .4; transform: translateY(3px); } to { opacity: 1; transform: none; } }
+}

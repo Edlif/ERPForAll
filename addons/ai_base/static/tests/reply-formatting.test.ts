@@ -62,3 +62,18 @@ test("only allowed formatting reaches the document and oversized replies stay re
   expect(show(sparse).querySelector("table")).toBeNull();
   expect(show(sparse).textContent).toContain(sparse);
 });
+
+test("inline tables filter all rows and expand without changing the original numbers or order", () => {
+  const source = "| Perusahaan | Nilai |\n|---|---:|\n" + Array.from({length:9},(_,i) => "| Cabang " + (i+1) + " | " + (i+1)*1000 + " |").join("\n");
+  const reply = show(source);
+  const visible = () => [...reply.querySelectorAll<HTMLTableRowElement>("tbody tr")].filter(row => !row.hidden);
+  const field = reply.querySelector<HTMLInputElement>("input[type=search]")!;
+  const more = reply.querySelector<HTMLButtonElement>(".ai-chat-data-more")!;
+  expect(visible()).toHaveLength(6);
+  more.click(); expect(visible()).toHaveLength(9);
+  field.value = "cabang 9"; field.dispatchEvent(new Event("input"));
+  expect(visible().map(row=>[...row.cells].map(cell=>cell.textContent))).toEqual([["Cabang 9", "9000"]]); expect(more.hidden).toBe(true);
+  field.value = "missing"; field.dispatchEvent(new Event("input"));
+  expect(reply.querySelector("[role=status]")?.textContent).toBe("0 dari 9 baris");
+  field.value = ""; field.dispatchEvent(new Event("input")); expect(visible()).toHaveLength(6);
+});

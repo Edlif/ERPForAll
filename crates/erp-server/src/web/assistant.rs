@@ -40,6 +40,20 @@ impl HistoryEntry {
 /// Application composition for one explicitly submitted message. The service authenticates the
 /// session again with the selected company. A provider call must run outside a database transaction.
 pub trait WebAssistant: Send + Sync {
+    /// Discover models through a node-bound provider credential for a Settings administrator.
+    fn provider_models<'a>(
+        &'a self,
+        _auth: &'a Arc<Auth>,
+        _secret: &'a SessionSecret,
+        _selection: Value,
+    ) -> erp_orm::BoxFuture<'a, erp_fields::Result<Value>> {
+        Box::pin(async {
+            Err(erp_fields::Error::user(
+                "erp.ai.model_catalog: Model discovery is unavailable.",
+            ))
+        })
+    }
+
     /// Check a pending approval and retry the exact original operation under current rights.
     fn resume_operation<'a>(
         &'a self,
@@ -312,34 +326,40 @@ impl WebApp {
             })?;
             return json_response(StatusCode::OK, &result);
         }
-        let request: Input = serde_json::from_slice(&bytes).map_err(|_| {
-            refusal(
-                StatusCode::BAD_REQUEST,
-                "Enter one message, an optional conversation history, and select a company.",
-            )
-        })?;
-        let company = erp_orm::CompanyId::new(request.company_id)
-            .map_err(|_| refusal(StatusCode::BAD_REQUEST, "Select an active company."))?;
-        let conversation = request.conversation().map_err(|_| {
-            refusal(
-                StatusCode::BAD_REQUEST,
-                "Invalid saved conversation request.",
-            )
-        })?;
-        let result = if let Some(turn) = conversation {
-            engine
-                .session_turn(auth, &secret, company, request.message, turn, rpc.cloned())
-                .await
+        let result = if path == routes::PROVIDER_MODELS {
+            let selection = serde_json::from_slice(&bytes)
+                .map_err(|_| refusal(StatusCode::BAD_REQUEST, "Select a valid model provider."))?;
+            engine.provider_models(auth, &secret, selection).await
         } else {
-            engine
-                .turn(
-                    auth,
-                    &secret,
-                    company,
-                    request.message,
-                    request.history.unwrap_or_default(),
+            let request: Input = serde_json::from_slice(&bytes).map_err(|_| {
+                refusal(
+                    StatusCode::BAD_REQUEST,
+                    "Enter one message, an optional conversation history, and select a company.",
                 )
-                .await
+            })?;
+            let company = erp_orm::CompanyId::new(request.company_id)
+                .map_err(|_| refusal(StatusCode::BAD_REQUEST, "Select an active company."))?;
+            let conversation = request.conversation().map_err(|_| {
+                refusal(
+                    StatusCode::BAD_REQUEST,
+                    "Invalid saved conversation request.",
+                )
+            })?;
+            if let Some(turn) = conversation {
+                engine
+                    .session_turn(auth, &secret, company, request.message, turn, rpc.cloned())
+                    .await
+            } else {
+                engine
+                    .turn(
+                        auth,
+                        &secret,
+                        company,
+                        request.message,
+                        request.history.unwrap_or_default(),
+                    )
+                    .await
+            }
         };
         match result {
             Ok(reply) => json_response(StatusCode::OK, &reply),
