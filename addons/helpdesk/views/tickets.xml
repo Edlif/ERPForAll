@@ -161,6 +161,15 @@
       <field name="ended_at"/><field name="met"/><field name="working_minutes"/>
     </list></field>
   </record>
+  <record id="view_cycle_form" model="ir.ui.view">
+    <field name="name">helpdesk.sla.cycle.form</field><field name="model">helpdesk.sla.cycle</field>
+    <field name="arch" type="xml"><form string="Completed SLA cycle" create="0" edit="0" delete="0">
+      <sheet><group>
+        <group><field name="ticket_id" readonly="1"/><field name="team_id" readonly="1"/><field name="met" readonly="1"/><field name="working_minutes" readonly="1"/></group>
+        <group><field name="started_at" readonly="1"/><field name="due_at" readonly="1"/><field name="ended_at" readonly="1"/></group>
+      </group></sheet>
+    </form></field>
+  </record>
   <record id="view_cycle_pivot" model="ir.ui.view">
     <field name="name">helpdesk.sla.cycle.pivot</field><field name="model">helpdesk.sla.cycle</field>
     <field name="arch" type="xml"><pivot string="Resolution history" display_quantity="1">
@@ -170,6 +179,6 @@
   </record>
   <record id="action_cycle_history" model="ir.actions.act_window">
     <field name="name">Resolution history</field><field name="res_model">helpdesk.sla.cycle</field>
-    <field name="view_mode">pivot,list</field><field name="view_id" ref="view_cycle_pivot"/>
+    <field name="view_mode">pivot,list,form</field><field name="view_id" ref="view_cycle_pivot"/>
   </record>
 </erp>
