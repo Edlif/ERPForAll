@@ -18,6 +18,7 @@ pub const BUDGET_AVC_GROUP: &str = "account.group_budget_avc";
 pub const CONSOLIDATION_GROUP: &str = "account.group_group_consolidation";
 
 pub mod asset;
+mod assistant_skills;
 pub mod bank;
 pub mod budget;
 pub mod company;

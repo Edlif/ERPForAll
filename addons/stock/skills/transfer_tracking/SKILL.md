@@ -1,0 +1,1 @@
+For shipment or receipt tracking use stock.picking. Search by the requested reference, partner, state or scheduled_date. Distinguish scheduled transfers from completed transfers and identify the records supporting your answer.

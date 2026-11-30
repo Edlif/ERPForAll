@@ -93,6 +93,68 @@ async fn check_lock_group(tx: &mut Transaction, records: &Records) -> Result<()>
 
 #[methods(SaleOrder, addon = "sale")]
 impl SaleOrder {
+    /// Count the caller's readable open quotations by expiry date in the selected company.
+    /// The inclusive window starts on the caller's local date and spans at most 31 dates.
+    #[method]
+    #[rpc(effect = read, model, assistant = offer)]
+    async fn quotation_expiry_summary(
+        this: &RecordSet<SaleOrder>,
+        tx: &mut Transaction,
+        days_ahead: i64,
+        only_mine: bool,
+    ) -> Result<Value> {
+        let days = i32::try_from(days_ahead)
+            .ok()
+            .filter(|days| (0..=30).contains(days))
+            .ok_or_else(|| {
+                Error::validation("Choose a quotation window from 0 to 30 days ahead.")
+            })?;
+        let env = this.env();
+        let company = env
+            .company_id()?
+            .ok_or_else(|| Error::validation("Select a sales company."))?;
+        let user_zone = env
+            .records("res.users")?
+            .browse([env.uid()])?
+            .cell(tx, "tz")
+            .await?;
+        let zone = match &user_zone {
+            Cell::Str(zone) if !zone.is_empty() => zone.as_ref(),
+            Cell::Null | Cell::Str(_) => env.tz(),
+            _ => return Err(Error::invariant("Invalid salesperson time zone.")),
+        };
+        let start = Date::context_today_at(zone, tx.now().unwrap_or_else(DateTime::now))?;
+        let end = Date::from_days(start.days() + days);
+        let validity = Domain::field("validity_date")?;
+        let mut domain = Domain::field("company_id")?.eq(company)
+            & Domain::field("state")?.in_(vec!["draft", "sent"])
+            & validity.ge(start.to_string())
+            & validity.le(end.to_string());
+        if only_mine {
+            domain = domain & Domain::field("user_id")?.eq(env.uid());
+        }
+        let groups = env
+            .records("sale.order")?
+            ._read_group(
+                tx,
+                ReadGroup::new(domain)
+                    .groupby(["validity_date:day"])
+                    .aggregates(["__count"])
+                    .order("validity_date:day asc"),
+            )
+            .await?;
+        let mut by_deadline = Vec::with_capacity(groups.len());
+        for row in groups.rows() {
+            let [GroupValue::Date(date), GroupValue::Int(count)] = row.as_slice() else {
+                return Err(Error::invariant("Invalid quotation expiry group."));
+            };
+            by_deadline.push(erp_sdk::serde_json::json!({"date":date.to_string(),"count":count}));
+        }
+        Ok(Value::Json(Arc::new(erp_sdk::serde_json::json!({
+            "from_date":start.to_string(), "through_date":end.to_string(), "by_deadline":by_deadline
+        }))))
+    }
+
     /// Draft an ordinary quotation for a readable customer using the selected company's defaults.
     #[method]
     #[rpc(effect = write, model, assistant = offer)]

@@ -1084,3 +1084,13 @@ node web/scripts/browser-oidc-keycloak.mjs < /private/fixture/oidc-input.json
 - External inbox. Ingest inbound email, deduplicate provider deliveries and route replies to an
   authorized record thread. Discuss notifications already use the internal messaging store.
 - LDAP. Add directory sign-in and identity mapping with an explicit group and company policy.
+
+### Extend the native AI Assistant
+
+A trusted native addon can contribute a Markdown skill and a callable ERP operation independently. A skill guides the model for a relevant question. A tool reads or changes ERP state through the normal RPC action path.
+
+For a skill, place a short instruction in `skills/<purpose>/SKILL.md` in the addon. Register it from the addon's Rust source with `erp_sdk::assistant_skill!`. The declaration in `addons/sale/src/assistant_skills.rs` and the sales skill are a working example. Use a name qualified by the addon, English or Indonesian matching phrases, the required readable models, the names of the tools the skill needs, and `include_str!` for the instruction. The server checks the installed addon, available tools and the signed-in user's read access before including the instruction. It selects up to three relevant skills with a combined limit of 1,800 instruction bytes per turn. Each instruction is limited to 900 UTF-8 bytes.
+
+To offer a read tool, mark a model method with `#[rpc(effect = read, assistant = offer)]` and give it a clear description and bounded arguments. In the implementation, apply model and field access and read through the caller's ORM environment. The assistant searches the installed action catalog with `find_actions`, then invokes the qualified method with `run_action`. Test discovery and execution for both an authorized role and a role that lacks access. Operations that change records use the write-action intent and approval flow.
+
+Ship the addon with the server build and upgrade or install it on the target database. Start a new chat under the intended company and verify the answer against a native report or list.

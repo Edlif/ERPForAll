@@ -127,10 +127,6 @@ impl Ranking {
         }))
     }
 
-    pub(super) fn scoped_year(&self) -> bool {
-        !matches!(self.period, Period::All)
-    }
-
     pub(super) fn query(&self, zone: &str, now: DateTime) -> Result<ToolCall> {
         let mut domain = vec![
             json!(["state", "=", "sale"]),

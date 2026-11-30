@@ -1,0 +1,1 @@
+For customer invoice balances use account.move with move_type = out_invoice and state = posted. Use invoice_date for invoices issued, invoice_date_due for due dates and amount_residual for outstanding balances. Group amounts by currency_id. Keep credit notes separate and state which document types the figures cover.

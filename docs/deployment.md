@@ -179,8 +179,10 @@ Omitting the access object retains the existing delegated tool and approval beha
 ### AI Assistant and implementation projects
 
 After upgrading the server and client assets, upgrade the installed `ai_base` addon
-to 0.5.1 using the module upgrade procedure below. In **Settings → Technical → AI**,
+using the module upgrade procedure below. In **Settings → Technical → AI**,
 configure the provider, company route and budget before sending the first question.
+
+A budget can use a separate billing currency for provider pricing. Enter the cost limit in micro-units of that currency. For USD, a monthly limit of 10,000,000 micro-units is US$10. Usage keeps the currency in effect when each request was admitted. When transferring an allowance partway through a month, set a temporary cost limit to the remaining balance and select the final UTC date of that month. The regular monthly limit applies after that date.
 
 The workspace and header chat share a conversation for the signed-in user and active
 company. Opening Canvas Studio moves the draft and any pending reply into the workspace.

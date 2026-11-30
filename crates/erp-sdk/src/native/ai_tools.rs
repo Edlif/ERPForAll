@@ -508,6 +508,7 @@ impl ToolCall {
 enum InstructionPiece {
     Text(&'static str),
     Integer(i64),
+    UtcDateTime(erp_fields::DateTime),
     Flag(bool),
 }
 
@@ -542,6 +543,13 @@ impl Instruction {
         self
     }
 
+    /// Appends a UTC datetime in the canonical representation accepted by ERP datetime domains.
+    #[must_use]
+    pub fn then_utc_datetime(mut self, value: erp_fields::DateTime) -> Self {
+        self.pieces.push(InstructionPiece::UtcDateTime(value));
+        self
+    }
+
     /// Appends a flag, rendered as `true` or `false`.
     #[must_use]
     pub fn then_flag(mut self, value: bool) -> Self {
@@ -564,6 +572,7 @@ impl Instruction {
             let width = match piece {
                 InstructionPiece::Text(text) => text.len(),
                 InstructionPiece::Integer(_) => 20,
+                InstructionPiece::UtcDateTime(_) => 26,
                 InstructionPiece::Flag(_) => 5,
             };
             bytes = bytes.checked_add(width)?;
@@ -582,6 +591,7 @@ impl Instruction {
             match piece {
                 InstructionPiece::Text(text) => out.push_str(text),
                 InstructionPiece::Integer(value) => out.push_str(&value.to_string()),
+                InstructionPiece::UtcDateTime(value) => out.push_str(&value.to_string()),
                 InstructionPiece::Flag(value) => {
                     out.push_str(if *value { "true" } else { "false" })
                 }

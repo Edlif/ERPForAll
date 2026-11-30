@@ -7,6 +7,7 @@ erp_sdk::addon!(
     exact_only = true
 );
 
+mod assistant_skills;
 mod bill_buttons;
 pub use bill_buttons::{counts, flat, readable_links, window};
 mod bill_history;

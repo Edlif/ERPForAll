@@ -26,6 +26,10 @@
 use erp_orm::BoxFuture;
 use std::pin::Pin;
 
+/// Static skill contributions from native addons.
+#[path = "ai_skills.rs"]
+pub mod skills;
+
 /// Tool calling: typed content parts, tool specs and the tool-turn provider trait.
 #[path = "ai_tools.rs"]
 pub mod tools;

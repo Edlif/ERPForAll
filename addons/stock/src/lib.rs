@@ -34,6 +34,7 @@ erp_sdk::addon!(
     depends = ["product", "barcodes_gs1_nomenclature", "reporting"]
 );
 
+mod assistant_skills;
 mod barcode;
 pub mod batch;
 pub mod error;

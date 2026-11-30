@@ -1,0 +1,1 @@
+For procurement questions use purchase.order. Confirm which states and period the request covers. Distinguish requests for quotation from confirmed purchases. Use date_order for order dates and amount_total for tax-inclusive value. Return totals by currency_id.

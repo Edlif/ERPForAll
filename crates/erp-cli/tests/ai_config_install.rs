@@ -40,6 +40,8 @@ mod insights;
 )]
 #[path = "support/native_http.rs"]
 mod native_http;
+#[path = "ai_config_install/quotation_tool.rs"]
+mod quotation_tool;
 #[path = "ai_config_install/retail.rs"]
 mod retail;
 #[path = "ai_config_install/search_records.rs"]

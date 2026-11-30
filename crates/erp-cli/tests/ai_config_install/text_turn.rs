@@ -194,6 +194,11 @@ fn browser_text_turn_requires_csrf_and_budget_then_returns_metered_provider_text
                         let doc: Value = serde_json::from_slice(&buffer[pos + 4..]).unwrap();
                         assert_eq!(doc["model"], "local-model");
                         assert!(doc.to_string().contains("Synthetic ping."));
+                        let system = doc["messages"][0]["content"][0]["text"].as_str().unwrap();
+                        assert!(system.contains(&format!("Active company ID: {company}.")));
+                        assert!(
+                            system.contains("Current year, month and day in the user's time zone:")
+                        );
                         break;
                     }
                 }

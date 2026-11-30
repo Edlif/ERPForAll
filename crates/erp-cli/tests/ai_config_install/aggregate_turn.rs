@@ -5,7 +5,7 @@ use erp_sdk::ai::{ToolCall, ToolCallId};
 use erp_security::auth::{Auth, AuthConfig, ClientAddr, HashPool, LoginRequest, SessionSecret};
 use serde_json::{Value, json};
 
-struct Host;
+pub(super) struct Host;
 impl erp_rpc::RpcHost for Host {
     fn language_active(&self, code: &str) -> erp_fields::Result<bool> {
         Ok(code == "en_US")

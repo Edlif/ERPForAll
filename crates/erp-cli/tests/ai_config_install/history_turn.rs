@@ -11,6 +11,35 @@ async fn provider_exchange(
     expect_ordered: &[&str],
     reply: &str,
 ) {
+    let doc = exchange(
+        provider,
+        json!({"role":"assistant","content":reply}),
+        "stop",
+    )
+    .await;
+    let wire = doc.to_string();
+    for text in expect {
+        assert!(wire.contains(text), "missing {text:?} in {wire}");
+    }
+    if !expect_ordered.is_empty() {
+        // The resent transcript reaches the provider oldest first, before the
+        // current question: the message texts appear in that order on the wire.
+        let positions: Vec<usize> = expect_ordered
+            .iter()
+            .map(|text| wire.find(text).unwrap_or(usize::MAX))
+            .collect();
+        assert!(
+            positions.windows(2).all(|w| w[0] <= w[1]),
+            "history order wrong: {positions:?} in {wire}"
+        );
+    }
+}
+
+pub(super) async fn exchange(
+    provider: &tokio::net::TcpListener,
+    message: Value,
+    finish: &str,
+) -> Value {
     let (mut io, _) = tokio::time::timeout(std::time::Duration::from_secs(12), provider.accept())
         .await
         .unwrap()
@@ -35,26 +64,10 @@ async fn provider_exchange(
                 let doc: Value =
                     serde_json::from_slice(&buffer[pos + 4..pos + 4 + length]).unwrap();
                 assert_eq!(doc["model"], "local-model");
-                let wire = doc.to_string();
-                for text in expect {
-                    assert!(wire.contains(text), "missing {text:?} in {wire}");
-                }
-                if !expect_ordered.is_empty() {
-                    // The resent transcript reaches the provider oldest first, before the
-                    // current question: the message texts appear in that order on the wire.
-                    let positions: Vec<usize> = expect_ordered
-                        .iter()
-                        .map(|text| wire.find(text).unwrap_or(usize::MAX))
-                        .collect();
-                    assert!(
-                        positions.windows(2).all(|w| w[0] <= w[1]),
-                        "history order wrong: {positions:?} in {wire}"
-                    );
-                }
-                let payload = json!({"object":"chat.completion","id":"fake-chat","model":"local-model","choices":[{"index":0,"message":{"role":"assistant","content":reply},"finish_reason":"stop"}],"usage":{"prompt_tokens":100,"completion_tokens":3,"total_tokens":103}});
+                let payload = json!({"object":"chat.completion","id":"fake-chat","model":"local-model","choices":[{"index":0,"message":message,"finish_reason":finish}],"usage":{"prompt_tokens":100,"completion_tokens":3,"total_tokens":103}});
                 let payload = payload.to_string();
                 io.write_all(format!("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",payload.len(),payload).as_bytes()).await.unwrap();
-                break;
+                return doc;
             }
         }
     }

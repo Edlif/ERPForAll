@@ -18,6 +18,7 @@ erp_sdk::addon!(
 );
 
 mod amounts;
+mod assistant_skills;
 mod create_invoice;
 pub mod discount;
 pub mod downpayment;

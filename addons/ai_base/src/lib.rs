@@ -21,6 +21,7 @@ pub mod search;
 pub mod session;
 pub mod session_rpc;
 mod settings;
+pub mod skills;
 pub mod transport;
 mod workspace;
 
