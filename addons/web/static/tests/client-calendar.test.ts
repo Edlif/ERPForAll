@@ -172,7 +172,7 @@ test("the scale and the day travel in the page address", () => {
 
 // ---- the DOM ----
 
-async function mounted(options: Parameters<typeof made>[0] = {}, view: { remove?: boolean; mutations?: Partial<Pick<Parameters<typeof mountCalendar>[0], "access" | "update" | "create">> } = {}) {
+async function mounted(options: Parameters<typeof made>[0] = {}, view: { remove?: boolean; mutations?: Partial<Pick<Parameters<typeof mountCalendar>[0], "access" | "update" | "create" | "canOpen" | "createInEditor" | "controls">> } = {}) {
   const { model } = made(options);
   await model.load();
   const host = document.createElement("div");
@@ -414,4 +414,32 @@ test("the hourly grid uses local clock labels on spring-forward and fall-back da
     const placed = layoutDay([event], DateTime.fromISO(date, {zone}));
     expect([placed[0]!.top, placed[0]!.height]).toEqual([615,30]);
   }
+});
+
+test("a projected calendar uses the native scales, custom editor and read-only overlays", async () => {
+  const createInEditor=vi.fn(async (_initial: Date)=>{}), controls=document.createElement("div");
+  controls.dataset["test"]="projection-controls";
+  const {element,settle,open}=await mounted({}, {mutations:{controls,createInEditor,canOpen:()=>false}});
+  const toolbar=element.querySelector("[role=toolbar]")!;
+  expect(toolbar.contains(controls)).toBe(true);
+  const create=[...toolbar.querySelectorAll("button")].find(b=>b.textContent==="New event")!;
+  create.click();await settle();
+  expect(createInEditor).toHaveBeenCalledTimes(1);
+  expect(document.querySelector(".calendar-editor")).toBeNull();
+  element.querySelector<HTMLElement>(".calendar-event.is-timed")!.click();
+  expect(document.querySelector(".calendar-popover-title")).toBeTruthy();
+  expect(document.querySelector(".calendar-popover-actions .erp-button-primary")).toBeNull();
+  expect(open).not.toHaveBeenCalled();
+});
+
+test("a rejected superseded range cannot replace the newer successful calendar", async () => {
+  let rejectRange!: (reason: unknown) => void;
+  const read = vi.fn<() => Promise<unknown>>().mockImplementationOnce(() => new Promise((_resolve, reject) => { rejectRange = reject; }))
+    .mockResolvedValue({ records });
+  const model = new CalendarModel(config(), read, () => [], { maxEvents: 50 }, ZONE, { scale: "week", date: day("2026-11-18") });
+  const obsolete = model.load();
+  await model.load();
+  rejectRange(new ClientError("validation", "Too many team meetings."));
+  await expect(obsolete).resolves.toBeUndefined();
+  expect(model.events).toHaveLength(records.length);
 });

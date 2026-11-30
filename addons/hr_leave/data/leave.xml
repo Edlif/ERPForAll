@@ -1,0 +1,60 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: MIT OR Apache-2.0 -->
+<erp noupdate="1">
+  <record id="type_annual" model="hr.leave.type">
+    <field name="name">Annual leave</field><field name="company_id" ref="base.main_company"/>
+    <field name="needs_balance" eval="True"/><field name="needs_hr" eval="False"/>
+  </record>
+  <record id="type_sick" model="hr.leave.type">
+    <field name="name">Sick leave</field><field name="company_id" ref="base.main_company"/>
+    <field name="needs_balance" eval="False"/><field name="needs_hr" eval="True"/>
+  </record>
+  <record id="type_unpaid" model="hr.leave.type">
+    <field name="name">Unpaid leave</field><field name="company_id" ref="base.main_company"/>
+    <field name="needs_balance" eval="False"/><field name="needs_hr" eval="True"/>
+  </record>
+  <record id="office_schedule" model="hr.work.schedule">
+    <field name="name">Jakarta office · Monday–Friday 08:00–17:00</field>
+    <field name="tz">Asia/Jakarta</field><field name="hours_per_day">8.0</field><field name="hours_per_week">40.0</field>
+  </record>
+  <record id="office_1_am" model="hr.leave.interval">
+    <field name="schedule_id" ref="office_schedule"/><field name="weekday">1</field>
+    <field name="start_minute">480</field><field name="end_minute">720</field>
+  </record>
+  <record id="office_1_pm" model="hr.leave.interval">
+    <field name="schedule_id" ref="office_schedule"/><field name="weekday">1</field>
+    <field name="start_minute">780</field><field name="end_minute">1020</field>
+  </record>
+  <record id="office_2_am" model="hr.leave.interval">
+    <field name="schedule_id" ref="office_schedule"/><field name="weekday">2</field>
+    <field name="start_minute">480</field><field name="end_minute">720</field>
+  </record>
+  <record id="office_2_pm" model="hr.leave.interval">
+    <field name="schedule_id" ref="office_schedule"/><field name="weekday">2</field>
+    <field name="start_minute">780</field><field name="end_minute">1020</field>
+  </record>
+  <record id="office_3_am" model="hr.leave.interval">
+    <field name="schedule_id" ref="office_schedule"/><field name="weekday">3</field>
+    <field name="start_minute">480</field><field name="end_minute">720</field>
+  </record>
+  <record id="office_3_pm" model="hr.leave.interval">
+    <field name="schedule_id" ref="office_schedule"/><field name="weekday">3</field>
+    <field name="start_minute">780</field><field name="end_minute">1020</field>
+  </record>
+  <record id="office_4_am" model="hr.leave.interval">
+    <field name="schedule_id" ref="office_schedule"/><field name="weekday">4</field>
+    <field name="start_minute">480</field><field name="end_minute">720</field>
+  </record>
+  <record id="office_4_pm" model="hr.leave.interval">
+    <field name="schedule_id" ref="office_schedule"/><field name="weekday">4</field>
+    <field name="start_minute">780</field><field name="end_minute">1020</field>
+  </record>
+  <record id="office_5_am" model="hr.leave.interval">
+    <field name="schedule_id" ref="office_schedule"/><field name="weekday">5</field>
+    <field name="start_minute">480</field><field name="end_minute">720</field>
+  </record>
+  <record id="office_5_pm" model="hr.leave.interval">
+    <field name="schedule_id" ref="office_schedule"/><field name="weekday">5</field>
+    <field name="start_minute">780</field><field name="end_minute">1020</field>
+  </record>
+</erp>

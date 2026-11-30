@@ -1,0 +1,11 @@
+name = "Expenses"
+summary = "Employee expenses, advances, cost analysis and reimbursement"
+version = "1.0.0"
+license = "MIT OR Apache-2.0"
+author = "ERPForAll"
+category = "Human Resources"
+application = true
+icon = "lucide:receipt"
+depends = ["base", "web", "hr", "mail", "account", "project", "reporting"]
+data = ["security/ir.access.csv", "views/expenses.xml", "views/analysis.xml"]
+demo = ["demo/categories.xml"]

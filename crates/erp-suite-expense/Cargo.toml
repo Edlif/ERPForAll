@@ -1,0 +1,39 @@
+[package]
+name = "erp-suite-expense"
+description = "Installed employee expense ledger and bridge workflows"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[dev-dependencies]
+erp-addon-account.workspace = true
+erp-addon-analytic.workspace = true
+erp-addon-barcodes.workspace = true
+erp-addon-barcodes_gs1_nomenclature.workspace = true
+erp-addon-base.workspace = true
+erp-addon-hr.workspace = true
+erp-addon-hr-expense.workspace = true
+erp-addon-mail.workspace = true
+erp-addon-product.workspace = true
+erp-addon-project.workspace = true
+erp-addon-reporting.workspace = true
+erp-addon-sale.workspace = true
+erp-addon-sales_team.workspace = true
+erp-addon-uom.workspace = true
+erp-addon-web = { workspace = true, features = ["test-support"] }
+erp-addon-web-gantt.workspace = true
+erp-addon-sale-expense.workspace = true
+erp-addon-documents.workspace = true
+erp-addon-documents-expense.workspace = true
+erp-testkit.workspace = true
+erp-fields.workspace = true
+erp-modules.workspace = true
+erp-orm.workspace = true
+erp-security.workspace = true
+erp-views.workspace = true
+serde_json.workspace = true
+tokio = {workspace = true,features = ["macros","rt-multi-thread"]}
+
+[lints]
+workspace = true

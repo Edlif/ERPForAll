@@ -1,5 +1,6 @@
 /*! SPDX-License-Identifier: MIT OR Apache-2.0 */
 // The trusted addon entry surface. Registration precedes shell boot; identities are unique.
+export { registerCalendarProjection, type CalendarProjection, type CalendarProjectionFactory, type CalendarProjectionEnvironment } from "./calendar-projection.js";
 export { registerPivotVariant, type PivotVariant } from "./pivot-view.js";
 export { Component, signal, onMounted, onWillDestroy } from "@erpforall/elang";
 export {

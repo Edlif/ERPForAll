@@ -1650,6 +1650,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "erp-addon-calendar"
+version = "0.1.0"
+dependencies = [
+ "erp-sdk",
+]
+
+[[package]]
+name = "erp-addon-calendar-leave"
+version = "0.1.0"
+dependencies = [
+ "erp-sdk",
+]
+
+[[package]]
 name = "erp-addon-crm"
 version = "0.1.0"
 dependencies = [
@@ -1688,6 +1702,13 @@ dependencies = [
 
 [[package]]
 name = "erp-addon-documents-business"
+version = "0.1.0"
+dependencies = [
+ "erp-sdk",
+]
+
+[[package]]
+name = "erp-addon-documents-expense"
 version = "0.1.0"
 dependencies = [
  "erp-sdk",
@@ -1743,6 +1764,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "erp-addon-helpdesk-timesheet"
+version = "0.1.0"
+dependencies = [
+ "erp-sdk",
+]
+
+[[package]]
 name = "erp-addon-hr"
 version = "0.1.0"
 dependencies = [
@@ -1752,6 +1780,34 @@ dependencies = [
  "erp-addon-web-gantt",
  "erp-sdk",
  "toml 0.8.23",
+]
+
+[[package]]
+name = "erp-addon-hr-expense"
+version = "0.1.0"
+dependencies = [
+ "erp-sdk",
+]
+
+[[package]]
+name = "erp-addon-hr-leave"
+version = "0.1.0"
+dependencies = [
+ "erp-sdk",
+]
+
+[[package]]
+name = "erp-addon-hr-leave-timesheet"
+version = "0.1.0"
+dependencies = [
+ "erp-sdk",
+]
+
+[[package]]
+name = "erp-addon-hr-timesheet"
+version = "0.1.0"
+dependencies = [
+ "erp-sdk",
 ]
 
 [[package]]
@@ -1927,6 +1983,20 @@ dependencies = [
  "erp-testkit",
  "tokio",
  "toml 0.8.23",
+]
+
+[[package]]
+name = "erp-addon-sale-expense"
+version = "0.1.0"
+dependencies = [
+ "erp-sdk",
+]
+
+[[package]]
+name = "erp-addon-sale-timesheet"
+version = "0.1.0"
+dependencies = [
+ "erp-sdk",
 ]
 
 [[package]]
@@ -2361,11 +2431,14 @@ dependencies = [
  "erp-addon-barcodes",
  "erp-addon-barcodes_gs1_nomenclature",
  "erp-addon-base",
+ "erp-addon-calendar",
+ "erp-addon-calendar-leave",
  "erp-addon-crm",
  "erp-addon-delivery",
  "erp-addon-documents",
  "erp-addon-documents-approvals",
  "erp-addon-documents-business",
+ "erp-addon-documents-expense",
  "erp-addon-documents-hr",
  "erp-addon-documents-sign",
  "erp-addon-helpdesk",
@@ -2373,7 +2446,12 @@ dependencies = [
  "erp-addon-helpdesk-project",
  "erp-addon-helpdesk-sale",
  "erp-addon-helpdesk-stock",
+ "erp-addon-helpdesk-timesheet",
  "erp-addon-hr",
+ "erp-addon-hr-expense",
+ "erp-addon-hr-leave",
+ "erp-addon-hr-leave-timesheet",
+ "erp-addon-hr-timesheet",
  "erp-addon-mail",
  "erp-addon-membership",
  "erp-addon-point_of_sale",
@@ -2390,6 +2468,8 @@ dependencies = [
  "erp-addon-quality_control",
  "erp-addon-reporting",
  "erp-addon-sale",
+ "erp-addon-sale-expense",
+ "erp-addon-sale-timesheet",
  "erp-addon-sale_crm",
  "erp-addon-sale_stock",
  "erp-addon-sales_team",
@@ -2890,6 +2970,29 @@ dependencies = [
 ]
 
 [[package]]
+name = "erp-suite-calendar"
+version = "0.1.0"
+dependencies = [
+ "erp-addon-base",
+ "erp-addon-calendar",
+ "erp-addon-calendar-leave",
+ "erp-addon-hr",
+ "erp-addon-hr-leave",
+ "erp-addon-mail",
+ "erp-addon-uom",
+ "erp-addon-web",
+ "erp-addon-web-gantt",
+ "erp-fields",
+ "erp-modules",
+ "erp-orm",
+ "erp-security",
+ "erp-testkit",
+ "erp-views",
+ "serde_json",
+ "tokio",
+]
+
+[[package]]
 name = "erp-suite-documents"
 version = "0.1.0"
 dependencies = [
@@ -2922,6 +3025,39 @@ dependencies = [
  "erp-testkit",
  "erp-views",
  "tempfile",
+ "tokio",
+]
+
+[[package]]
+name = "erp-suite-expense"
+version = "0.1.0"
+dependencies = [
+ "erp-addon-account",
+ "erp-addon-analytic",
+ "erp-addon-barcodes",
+ "erp-addon-barcodes_gs1_nomenclature",
+ "erp-addon-base",
+ "erp-addon-documents",
+ "erp-addon-documents-expense",
+ "erp-addon-hr",
+ "erp-addon-hr-expense",
+ "erp-addon-mail",
+ "erp-addon-product",
+ "erp-addon-project",
+ "erp-addon-reporting",
+ "erp-addon-sale",
+ "erp-addon-sale-expense",
+ "erp-addon-sales_team",
+ "erp-addon-uom",
+ "erp-addon-web",
+ "erp-addon-web-gantt",
+ "erp-fields",
+ "erp-modules",
+ "erp-orm",
+ "erp-security",
+ "erp-testkit",
+ "erp-views",
+ "serde_json",
  "tokio",
 ]
 
@@ -2963,6 +3099,7 @@ version = "0.1.0"
 dependencies = [
  "erp-addon-base",
  "erp-addon-hr",
+ "erp-addon-hr-leave",
  "erp-addon-mail",
  "erp-addon-uom",
  "erp-addon-web",
@@ -3130,6 +3267,44 @@ dependencies = [
  "serde_json",
  "sha2 0.11.1",
  "tempfile",
+ "tokio",
+]
+
+[[package]]
+name = "erp-suite-timesheet"
+version = "0.1.0"
+dependencies = [
+ "erp-addon-account",
+ "erp-addon-analytic",
+ "erp-addon-barcodes",
+ "erp-addon-barcodes_gs1_nomenclature",
+ "erp-addon-base",
+ "erp-addon-helpdesk",
+ "erp-addon-helpdesk-project",
+ "erp-addon-helpdesk-timesheet",
+ "erp-addon-hr",
+ "erp-addon-hr-expense",
+ "erp-addon-hr-leave",
+ "erp-addon-hr-leave-timesheet",
+ "erp-addon-hr-timesheet",
+ "erp-addon-mail",
+ "erp-addon-product",
+ "erp-addon-project",
+ "erp-addon-reporting",
+ "erp-addon-sale",
+ "erp-addon-sale-expense",
+ "erp-addon-sale-timesheet",
+ "erp-addon-sales_team",
+ "erp-addon-uom",
+ "erp-addon-web",
+ "erp-addon-web-gantt",
+ "erp-fields",
+ "erp-modules",
+ "erp-orm",
+ "erp-sdk",
+ "erp-security",
+ "erp-testkit",
+ "erp-views",
  "tokio",
 ]
 

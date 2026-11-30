@@ -1,0 +1,83 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: MIT OR Apache-2.0 -->
+<erp>
+  <record id="spend_report" model="reporting.report">
+    <field name="name">Expense review and posted spend</field>
+    <field name="date_default">this_month</field>
+    <field name="multi_company" eval="False" />
+    <field name="comparison" eval="True" />
+    <field name="search_bar" eval="True" />
+  </record>
+  <record id="spend_amount" model="reporting.report.column">
+    <field name="report_id" ref="spend_report" />
+    <field name="name">Company currency</field>
+    <field name="label">amount</field>
+    <field name="kind">monetary</field>
+  </record>
+  <record id="spend_submitted" model="reporting.report.line">
+    <field name="report_id" ref="spend_report" />
+    <field name="name">Awaiting manager · gross</field>
+    <field name="code">SUBMITTED</field>
+    <field name="sequence">10</field>
+    <field name="groupby">department_id,employee_id</field>
+  </record>
+  <record id="spend_submitted_actual" model="reporting.report.expression">
+    <field name="line_id" ref="spend_submitted" />
+    <field name="label">amount</field>
+    <field name="model">hr.expense</field>
+    <field name="field">submitted_amount</field>
+    <field name="date_field">date</field>
+    <field name="domain">[["state","=","submitted"]]</field>
+  </record>
+  <record id="spend_approved" model="reporting.report.line">
+    <field name="report_id" ref="spend_report" />
+    <field name="name">Awaiting Finance · gross</field>
+    <field name="code">APPROVED</field>
+    <field name="sequence">20</field>
+    <field name="groupby">category_id,employee_id</field>
+  </record>
+  <record id="spend_approved_actual" model="reporting.report.expression">
+    <field name="line_id" ref="spend_approved" />
+    <field name="label">amount</field>
+    <field name="model">hr.expense</field>
+    <field name="field">submitted_amount</field>
+    <field name="date_field">date</field>
+    <field name="domain">[["state","=","approved"]]</field>
+  </record>
+  <record id="spend_posted" model="reporting.report.line">
+    <field name="report_id" ref="spend_report" />
+    <field name="name">Posted expense · net</field>
+    <field name="code">POSTED</field>
+    <field name="sequence">30</field>
+    <field name="groupby">category_id,center_id</field>
+  </record>
+  <record id="spend_posted_actual" model="reporting.report.expression">
+    <field name="line_id" ref="spend_posted" />
+    <field name="label">amount</field>
+    <field name="model">hr.expense.posting</field>
+    <field name="field">actual</field>
+    <field name="date_field">date</field>
+    <field name="domain">[]</field>
+  </record>
+  <record id="spend_billable" model="reporting.report.line">
+    <field name="report_id" ref="spend_report" />
+    <field name="name">Billable portion of posted expense · net</field>
+    <field name="code">BILLABLE</field>
+    <field name="sequence">40</field>
+    <field name="groupby">project_id,expense_id</field>
+  </record>
+  <record id="spend_billable_actual" model="reporting.report.expression">
+    <field name="line_id" ref="spend_billable" />
+    <field name="label">amount</field>
+    <field name="model">hr.expense.posting</field>
+    <field name="field">actual</field>
+    <field name="date_field">date</field>
+    <field name="domain">[["expense_id.billable","=",true]]</field>
+  </record>
+  <record id="spend_action" model="ir.actions.client">
+    <field name="name">Expense review and posted spend</field>
+    <field name="tag">reporting.report</field>
+    <field name="params" eval="{'report': ref('spend_report')}" />
+  </record>
+  <menuitem id="menu_spend" name="Expense review and posted spend" parent="menu_analyse" action="spend_action" groups="account.group_account_user" sequence="12" />
+</erp>

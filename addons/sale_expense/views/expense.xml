@@ -1,0 +1,37 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: MIT OR Apache-2.0 -->
+<erp>
+  <record id="expense_sale_form" model="ir.ui.view">
+    <field name="name">hr.expense.form.rebilling</field><field name="model">hr.expense</field>
+    <field name="inherit_id" ref="hr_expense.claim_form"/>
+    <field name="arch" type="xml">
+      <xpath expr="//header" position="inside"><button name="action_release_to_sales" type="object" string="Release to Sales" invisible="not billable or state != 'posted'" groups="account.group_account_user"/></xpath>
+      <xpath expr="//page[@name='accounting']" position="inside"><field name="charge_ids" readonly="1" groups="account.group_account_user"/></xpath>
+    </field>
+  </record>
+  <record id="order_line_trace" model="ir.ui.view">
+    <field name="name">sale.order.line.form.expenses</field><field name="model">sale.order.line</field>
+    <field name="inherit_id" ref="sale.sale_order_line_view_form"/>
+    <field name="arch" type="xml">
+      <xpath expr="//sheet" position="inside"><field name="expense_charge_ids" readonly="1" invisible="not expense_charge_ids" groups="sales_team.group_sale_salesman"/></xpath>
+    </field>
+  </record>
+  <record id="charge_form" model="ir.ui.view"><field name="name">sale.expense.charge.form</field><field name="model">sale.expense.charge</field>
+    <field name="arch" type="xml"><form string="Billable project expense" create="0"><header>
+      <button name="action_add_to_order" type="object" string="Add to order" groups="sales_team.group_sale_salesman" invisible="sale_line_id"/>
+      <button name="action_invoice" type="object" string="Prepare or open invoice" groups="sales_team.group_sale_salesman" class="btn-primary"/>
+      <button name="action_withdraw" type="object" string="Withdraw charge" groups="sales_team.group_sale_salesman"/>
+    </header><sheet><group>
+      <field name="name" readonly="sale_line_id"/><field name="customer_id"/><field name="project_id"/><field name="currency_id"/><field name="cost"/>
+      <field name="order_id" domain="[('state','=','sale'),('company_id','=',company_id)]" readonly="sale_line_id"/>
+      <field name="product_id" domain="[('type','=','service')]" readonly="sale_line_id"/>
+      <field name="company_id" readonly="1"/><field name="sale_line_id"/><field name="expense_id" groups="account.group_account_user"/>
+    </group></sheet></form></field>
+  </record>
+  <record id="charge_list" model="ir.ui.view"><field name="name">sale.expense.charge.list</field><field name="model">sale.expense.charge</field><field name="arch" type="xml">
+    <list string="Billable project expenses" create="0"><field name="name"/><field name="customer_id"/><field name="project_id"/><field name="cost"/><field name="currency_id"/><field name="order_id"/><field name="sale_line_id"/></list>
+  </field></record>
+  <record id="charge_action" model="ir.actions.act_window"><field name="name">Billable project expenses</field><field name="res_model">sale.expense.charge</field><field name="view_mode">list,form</field></record>
+  <menuitem id="charges_sale" name="Billable project expenses" parent="sale.sale_order_menu" action="charge_action" groups="sales_team.group_sale_salesman" sequence="35"/>
+  <menuitem id="charges_expense" name="Released to Sales" parent="hr_expense.menu_analyse" action="charge_action" groups="account.group_account_user" sequence="40"/>
+</erp>

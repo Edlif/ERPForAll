@@ -1,0 +1,13 @@
+[package]
+name = "erp-addon-hr-leave"
+description = "Employee leave, working capacity and holiday calendars"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+erp-sdk.workspace = true
+
+[lints]
+workspace = true

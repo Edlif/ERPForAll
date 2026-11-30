@@ -1,0 +1,7 @@
+author = "ERPForAll"
+name = "Calendar and Time Off"
+summary = "Show time off and public holidays in the team agenda"
+version = "1.0.0"
+license = "MIT OR Apache-2.0"
+depends = ["base","calendar","hr_leave"]
+auto_install = true

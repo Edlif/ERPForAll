@@ -1,0 +1,9 @@
+name = "Expense Rebilling"
+summary = "Bill approved project expenses through Sales"
+version = "1.0.0"
+license = "MIT OR Apache-2.0"
+author = "ERPForAll"
+category = "Human Resources"
+auto_install = true
+depends = ["base", "hr_expense", "sale"]
+data = ["security/ir.access.csv","views/expense.xml"]

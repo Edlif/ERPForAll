@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="utf-8"?>
+<erp>
+  <record id="weekly" model="ir.actions.client"><field name="name">My Timesheet</field><field name="tag">hr_timesheet.weekly</field></record>
+  <record id="week_list" model="ir.ui.view"><field name="name">hr.timesheet.week.list</field><field name="model">hr.timesheet.week</field>
+    <field name="arch" type="xml"><list string="Weekly timesheets" create="0"><field name="week_start"/><field name="employee_id"/><field name="state"/><field name="company_id"/></list></field></record>
+  <record id="week_form" model="ir.ui.view"><field name="name">hr.timesheet.week.form</field><field name="model">hr.timesheet.week</field>
+    <field name="arch" type="xml"><form string="Weekly timesheet" create="0" edit="0"><header><button name="action_review" type="object" string="Open week" class="oe_highlight"/><field name="state" widget="statusbar"/></header>
+      <sheet><group><field name="employee_id"/><field name="week_start"/><field name="reason"/></group><notebook><page string="Time entries" name="entries"><field name="entry_ids"/></page>
+      <page string="Review history" name="reviews"><field name="review_ids"/></page></notebook></sheet></form></field></record>
+  <record id="week_action" model="ir.actions.act_window"><field name="name">Weekly Timesheets</field><field name="res_model">hr.timesheet.week</field><field name="view_mode">list,form</field></record>
+  <record id="review_action" model="ir.actions.act_window"><field name="name">Awaiting My Approval</field><field name="res_model">hr.timesheet.week</field><field name="view_mode">list,form</field><field name="domain">[('state','=','submitted'),('employee_id.parent_id.user_id','=',uid)]</field></record>
+  <record id="entry_list" model="ir.ui.view"><field name="name">hr.timesheet.entry.list</field><field name="model">hr.timesheet.entry</field>
+    <field name="arch" type="xml"><list string="Time entries" create="0"><field name="work_date"/><field name="employee_id"/><field name="project_id"/><field name="task_id"/><field name="name"/><field name="minutes"/><field name="billable"/><field name="state"/></list></field></record>
+  <record id="entry_form" model="ir.ui.view"><field name="name">hr.timesheet.entry.form</field><field name="model">hr.timesheet.entry</field>
+    <field name="arch" type="xml"><form string="Time entry" create="0" edit="0"><header><field name="state" widget="statusbar"/></header>
+    <sheet><group><field name="name"/><field name="work_date"/><field name="minutes"/><field name="employee_id"/><field name="week_id"/><field name="project_id"/><field name="task_id"/><field name="billable"/><field name="correction_id"/></group>
+    <group string="Approved cost" groups="hr_timesheet.group_cost"><field name="hourly_cost"/><field name="labour_cost"/><field name="currency_id"/></group></sheet></form></field></record>
+  <record id="review_list" model="ir.ui.view"><field name="name">hr.timesheet.review.list</field><field name="model">hr.timesheet.review</field>
+    <field name="arch" type="xml"><list string="Review history"><field name="create_date"/><field name="actor_id"/><field name="name"/><field name="reason"/></list></field></record>
+  <record id="review_form" model="ir.ui.view"><field name="name">hr.timesheet.review.form</field><field name="model">hr.timesheet.review</field>
+    <field name="arch" type="xml"><form string="Review decision"><sheet><group><field name="create_date"/><field name="actor_id"/><field name="name"/><field name="reason"/></group></sheet></form></field></record>
+  <record id="entry_action" model="ir.actions.act_window"><field name="name">Time Entries</field><field name="res_model">hr.timesheet.entry</field><field name="view_mode">list,form</field></record>
+  <record id="entry_cost_pivot" model="ir.ui.view"><field name="name">hr.timesheet.entry.cost</field><field name="model">hr.timesheet.entry</field>
+  <field name="arch" type="xml"><pivot string="Labour costs"><field name="project_id" type="row"/><field name="work_date" type="col" interval="month"/><field name="minutes" type="measure"/><field name="labour_cost" type="measure"/></pivot></field></record>
+  <record id="cost_action" model="ir.actions.act_window"><field name="name">Approved Labour Costs</field><field name="res_model">hr.timesheet.entry</field><field name="view_mode">pivot,list,form</field><field name="domain">[('state','=','approved'),('company_id','=',context['allowed_company_ids'][0])]</field></record>
+  <menuitem id="root" name="Timesheets" sequence="76" web_icon="lucide:timer" groups="base.group_user"/>
+  <menuitem id="mine" name="My Timesheet" parent="root" action="weekly" sequence="10"/>
+  <menuitem id="approvals" name="Awaiting My Approval" parent="root" action="review_action" sequence="20"/>
+  <menuitem id="weeks" name="Weekly Timesheets" parent="root" action="week_action" sequence="30"/>
+  <menuitem id="entries" name="Time Entries" parent="root" action="entry_action" sequence="40"/>
+  <menuitem id="cost" name="Labour Cost Analysis" parent="root" action="cost_action" groups="hr_timesheet.group_cost" sequence="50"/>
+  <record id="project_timesheet_form" model="ir.ui.view"><field name="name">project.project.form.timesheet</field><field name="model">project.project</field><field name="inherit_id" ref="project.project_project_view_form"/>
+    <field name="arch" type="xml"><xpath expr="//sheet" position="before"><header><button type="object" name="action_log_time" string="Log time"/></header></xpath></field></record>
+  <record id="task_timesheet_form" model="ir.ui.view"><field name="name">project.task.form.timesheet</field><field name="model">project.task</field><field name="inherit_id" ref="project.project_task_view_form"/>
+    <field name="arch" type="xml"><xpath expr="//sheet" position="before"><header><button type="object" name="action_log_time" string="Log time"/></header></xpath></field></record>
+</erp>

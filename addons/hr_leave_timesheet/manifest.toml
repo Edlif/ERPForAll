@@ -1,0 +1,9 @@
+name = "Timesheet Capacity"
+summary = "Leave and holiday capacity for weekly timesheets"
+category = "Services/Timesheets"
+version = "1.0.0"
+license = "MIT OR Apache-2.0"
+author = "ERPForAll"
+auto_install = true
+depends = ["base","hr_timesheet","hr_leave"]
+data = []

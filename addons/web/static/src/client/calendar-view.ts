@@ -32,6 +32,10 @@ export interface CalendarViewOptions {
   run: (job: () => Promise<void>) => void;
   /** Open the event's record (the form view). */
   open: (event: CalendarEvent) => Promise<void>;
+  /** Controls for a model-specific projection, rendered alongside native navigation. */
+  controls?: HTMLElement;
+  canOpen?: (event: CalendarEvent) => boolean;
+  createInEditor?: (initial: Date) => Promise<void>;
   /** Ask and delete the event's record; true when it was deleted. Absent: no Delete button. */
   create?: (values: Record<string, string>, title?: string) => Promise<void>;
   update?: (event: CalendarEvent, values: Record<string, string>) => Promise<void>;
@@ -126,7 +130,7 @@ export function mountCalendar(options: CalendarViewOptions): CalendarView {
     }
     const actions = el("div", undefined, "calendar-popover-actions");
     const record = button(root.edit && !options.access ? "Edit" : "Open", () => { closePopover(); run(() => options.open(event)); }, "erp-button erp-button-primary");
-    actions.append(record);
+    if (!options.canOpen || options.canOpen(event)) actions.append(record);
     const permitted = (edit: boolean, unlink: boolean): void => {
       record.textContent = edit ? "Edit" : "Open";
       if (options.update && edit && (!root.dateStart.readonly || (root.dateStop && !root.dateStop.readonly))) {
@@ -220,7 +224,13 @@ export function mountCalendar(options: CalendarViewOptions): CalendarView {
     const label = el("h2", rangeLabel(), "calendar-range-label");
     label.setAttribute("aria-live", "polite");
     bar.append(today, previous, next, label);
-    if (root.create && options.create && !root.dateStart.readonly) {
+    if (options.createInEditor) {
+      const create = button("New event", () => {
+        closePopover();
+        run(() => options.createInEditor!(model.state.date.startOf("day").set({ hour: 9 }).toJSDate()));
+      }, "erp-button erp-button-primary");
+      bar.prepend(create);
+    } else if (root.create && options.create && !root.dateStart.readonly) {
       const create = button("New event", () => {
         closePopover();
         const form = calendarEditor(root, locale, model.state.date.startOf("day").set({ hour: root.dateStart.kind === "date" ? 0 : 9 }), undefined, async (values, name) => {
@@ -253,6 +263,7 @@ export function mountCalendar(options: CalendarViewOptions): CalendarView {
     toggle.setAttribute("aria-label", sideOpen ? "Hide the side panel" : "Show the side panel");
     toggle.setAttribute("aria-expanded", String(sideOpen)); toggle.setAttribute("aria-controls", sideId);
     end.append(toggle);
+    if (options.controls) bar.append(options.controls);
     bar.append(end);
     return bar;
   };

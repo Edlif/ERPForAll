@@ -1,0 +1,949 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+#![allow(clippy::unwrap_used, reason = "test database fixtures")]
+use erp_modules::{AddonIndex, InitOptions, ModuleName, ModuleSystem};
+use erp_orm::{Context, Orm, SUPERUSER_ID};
+use erp_testkit::TestDb;
+use std::path::Path;
+
+pub fn run<F: Future<Output = ()> + 'static>(test: impl FnOnce() -> F + Send + 'static) {
+    std::thread::Builder::new()
+        .stack_size(16 * 1024 * 1024)
+        .spawn(move || tokio::runtime::Runtime::new().unwrap().block_on(test()))
+        .unwrap()
+        .join()
+        .unwrap();
+}
+
+pub async fn installed(modules: &[&str], demo: bool) -> (TestDb, Orm) {
+    let db = TestDb::create().await.unwrap();
+    let pool = db.pool().clone();
+    let linked = [
+        &erp_addon_account::ADDON,
+        &erp_addon_analytic::ADDON,
+        &erp_addon_barcodes::ADDON,
+        &erp_addon_barcodes_gs1_nomenclature::ADDON,
+        &erp_addon_base::ADDON,
+        &erp_addon_hr::ADDON,
+        &erp_addon_hr_expense::ADDON,
+        &erp_addon_mail::ADDON,
+        &erp_addon_product::ADDON,
+        &erp_addon_project::ADDON,
+        &erp_addon_reporting::ADDON,
+        &erp_addon_sale::ADDON,
+        &erp_addon_sales_team::ADDON,
+        &erp_addon_uom::ADDON,
+        &erp_addon_web::ADDON,
+        &erp_addon_web_gantt::ADDON,
+        &erp_addon_sale_expense::ADDON,
+        &erp_addon_documents::ADDON,
+        &erp_addon_documents_expense::ADDON,
+    ];
+    let root = std::env::var_os("ERP_TEST_ADDONS_ROOT").map(std::path::PathBuf::from);
+    let addons = root
+        .unwrap_or_else(|| Path::new(env!("CARGO_MANIFEST_DIR")).join("../../addons"))
+        .canonicalize()
+        .unwrap();
+    let mut index = AddonIndex::new(true);
+    for descriptor in linked {
+        index.add_dev_path(addons.join(descriptor.name));
+    }
+    let identities = index
+        .discover_entries()
+        .unwrap()
+        .into_iter()
+        .map(|(name, entry)| {
+            let snapshot = erp_modules::artifact_identity::ArtifactSnapshot::capture(
+                name.as_str(),
+                Path::new(entry.source_location()),
+            )
+            .unwrap();
+            (name, snapshot.digest().to_owned())
+        })
+        .collect();
+    let system = ModuleSystem::builder(pool, index)
+        .native_artifact_identities(identities)
+        .view_types(erp_addon_web::view_type_contributions())
+        .view_types(erp_addon_web_gantt::view_type_contributions())
+        .require_core_tables(erp_security::auth::core_tables())
+        .require_core_tables(erp_addon_base::partner_hierarchy::core_tables())
+        .require_sql_objects([&erp_addon_account::reconcile::history_guard::MANIFEST])
+        .require_sql_uninstall_guards([&erp_addon_account::reconcile::history_guard::UNINSTALL])
+        .code(linked)
+        .build()
+        .unwrap();
+    let init = Box::pin(
+        system.initialize(
+            InitOptions::new()
+                .with_skip_auto_install(true)
+                .with_demo(demo),
+        ),
+    )
+    .await
+    .unwrap();
+    assert!(init.data_notices.is_empty(), "{:?}", init.data_notices);
+    let env = init.orm.env(SUPERUSER_ID, Context::new());
+    let names = modules
+        .iter()
+        .map(|n| ModuleName::new(*n).unwrap())
+        .collect::<Vec<_>>();
+    let outcome = Box::pin(system.button_immediate_install(&env, &names))
+        .await
+        .unwrap();
+    assert!(outcome.post_commit.is_clean(), "{:?}", outcome.post_commit);
+    assert!(
+        outcome.data_notices.is_empty(),
+        "{:?}",
+        outcome.data_notices
+    );
+    let loaded = Box::pin(system.load()).await.unwrap();
+    (db, loaded.orm.clone())
+}
+
+use erp_fields::{Cell, Date, Decimal, Value};
+use erp_orm::{RawVals, Records, Transaction};
+
+async fn external(tx: &mut Transaction, module: &str, name: &str) -> i64 {
+    tx.query(
+        "SELECT res_id::bigint FROM ir_model_data WHERE module=$1 AND name=$2",
+        &[&module, &name],
+    )
+    .await
+    .unwrap()[0]
+        .get(0)
+}
+async fn create(tx: &mut Transaction, model: &str, values: RawVals) -> Records {
+    tx.env()
+        .records(model)
+        .unwrap()
+        .create(tx, vec![values])
+        .await
+        .unwrap()
+}
+#[test]
+fn million_advance_eight_hundred_thousand_claim_and_cash_return_clear_the_ledger() {
+    run(|| async {
+        let (db, orm) = installed(&["hr_expense", "documents_expense", "sale_expense"], true).await;
+        let mut tx = orm.begin(SUPERUSER_ID).await.unwrap();
+        let company = external(&mut tx, "base", "main_company").await;
+        drop(tx);
+        let mut tx = orm
+            .begin_with(SUPERUSER_ID, Context::new().with_company_id(company))
+            .await
+            .unwrap();
+        let alice = external(&mut tx, "hr", "hr_demo_emp_nadia").await;
+        // HR can link an existing user to an employee. Use an existing demo login with a posted-contact identity.
+        let admin = ensure_admin(&mut tx, company).await;
+        let actor: i64 = tx
+            .query(
+                "SELECT id FROM res_users WHERE partner_id IS NOT NULL AND company_id=$1 LIMIT 1",
+                &[&company],
+            )
+            .await
+            .unwrap()
+            .first()
+            .map(|r| r.get(0))
+            .unwrap_or(0);
+        let user = if actor != 0 {
+            actor
+        } else {
+            let partner = create(
+                &mut tx,
+                "res.partner",
+                RawVals::new().set_cell("name", Cell::Str("Expense claimant".into())),
+            )
+            .await;
+            create(
+                &mut tx,
+                "res.users",
+                RawVals::new()
+                    .set_cell("name", Cell::Str("Expense claimant".into()))
+                    .set_cell("login", Cell::Str("expense-claimant".into()))
+                    .set_cell("company_id", Cell::Id(company))
+                    .set_cell("partner_id", Cell::Id(partner.int().unwrap())),
+            )
+            .await
+            .int()
+            .unwrap()
+        };
+        tx.env()
+            .records("hr.employee")
+            .unwrap()
+            .browse([alice])
+            .unwrap()
+            .write(&mut tx, RawVals::new().set_cell("user_id", Cell::Id(user)))
+            .await
+            .unwrap();
+        let currency = tx
+            .env()
+            .records("res.company")
+            .unwrap()
+            .browse([company])
+            .unwrap()
+            .related(&mut tx, "currency_id")
+            .await
+            .unwrap()
+            .int()
+            .unwrap();
+        let bank = external(&mut tx, "account", "account_demo_bank").await;
+        let asset = external(&mut tx, "account", "account_demo_prepaid_rent").await;
+        tx.env()
+            .records("account.account")
+            .unwrap()
+            .browse([asset])
+            .unwrap()
+            .write(
+                &mut tx,
+                RawVals::new().set_cell("reconcile", Cell::Bool(true)),
+            )
+            .await
+            .unwrap();
+        let expense = external(&mut tx, "account", "account_demo_purchases").await;
+        let ap = external(&mut tx, "account", "account_demo_payable").await;
+        let bank_journal = external(&mut tx, "account", "journal_demo_bank").await;
+        let journal = external(&mut tx, "account", "journal_demo_general").await;
+        let day = Cell::Date(Date::from_ymd(2026, 11, 30).unwrap());
+        let amount = |n: i64| Cell::Decimal(Decimal::from(n));
+        let category = create(
+            &mut tx,
+            "hr.expense.category",
+            RawVals::new()
+                .set_cell("company_id", Cell::Id(company))
+                .set_cell("name", Cell::Str("Travel".into()))
+                .set_cell("journal_id", Cell::Id(journal))
+                .set_cell("account_id", Cell::Id(expense))
+                .set_cell("payable_id", Cell::Id(ap))
+                .set_cell("clearing_id", Cell::Id(bank))
+                .set_cell("requires_receipt", Cell::Bool(false)),
+        )
+        .await;
+        let advance = create(
+            &mut tx,
+            "hr.expense.advance",
+            RawVals::new()
+                .set_cell("employee_id", Cell::Id(alice))
+                .set_cell("name", Cell::Str("Test travel advance".into()))
+                .set_cell("date", day.clone())
+                .set_cell("amount", amount(1000000))
+                .set_cell("journal_id", Cell::Id(bank_journal))
+                .set_cell("asset_id", Cell::Id(asset))
+                .set_cell("liquidity_id", Cell::Id(bank)),
+        )
+        .await;
+        let _: Value = advance.call(&mut tx, "action_issue", ()).await.unwrap();
+        let claim = create(
+            &mut tx,
+            "hr.expense",
+            RawVals::new()
+                .set_cell("employee_id", Cell::Id(alice))
+                .set_cell("currency_id", Cell::Id(currency))
+                .set_cell("amount_total", amount(800000))
+                .set_cell("category_id", Cell::Id(category.int().unwrap()))
+                .set_cell("advance_id", Cell::Id(advance.int().unwrap()))
+                .set_cell("date", day.clone())
+                .set_cell("name", Cell::Str("Trip receipts".into())),
+        )
+        .await;
+        claim
+            .call::<_, ()>(&mut tx, "action_submit", ())
+            .await
+            .unwrap();
+        claim
+            .call::<_, ()>(&mut tx, "action_approve", ())
+            .await
+            .unwrap();
+        for _ in 0..2 {
+            claim
+                .call::<_, Value>(&mut tx, "action_post", ())
+                .await
+                .unwrap();
+        }
+        assert_eq!(
+            advance.cell(&mut tx, "available_balance").await.unwrap(),
+            amount(200000)
+        );
+        let settlement = create(
+            &mut tx,
+            "hr.expense.settlement",
+            RawVals::new()
+                .set_cell("company_id", Cell::Id(company))
+                .set_cell("name", Cell::Str("Return balance".into()))
+                .set_cell("date", day)
+                .set_cell("advance_id", Cell::Id(advance.int().unwrap()))
+                .set_cell("amount", amount(200000))
+                .set_cell("journal_id", Cell::Id(bank_journal))
+                .set_cell("liquidity_id", Cell::Id(bank)),
+        )
+        .await;
+        for _ in 0..2 {
+            settlement
+                .call::<_, Value>(&mut tx, "action_post", ())
+                .await
+                .unwrap();
+        }
+        assert_eq!(
+            advance.cell(&mut tx, "available_balance").await.unwrap(),
+            amount(0)
+        );
+        let sum: Decimal = tx
+            .query(
+                "SELECT sum(actual) FROM hr_expense_posting WHERE expense_id=$1",
+                &[&claim.int().unwrap()],
+            )
+            .await
+            .unwrap()[0]
+            .get(0);
+        assert_eq!(sum, Decimal::from(800000));
+        let entry = claim.related(&mut tx, "move_id").await.unwrap();
+        assert!(
+            entry
+                .call::<_, ()>(&mut tx, "button_draft", ())
+                .await
+                .is_err()
+        );
+        assert!(
+            advance
+                .call::<_, Value>(&mut tx, "action_reverse", ())
+                .await
+                .is_err()
+        );
+        assert!(
+            claim
+                .write(&mut tx, RawVals::new().set_cell("amount_total", amount(1)))
+                .await
+                .is_err()
+        );
+        settlement
+            .call::<_, Value>(&mut tx, "action_reverse", ())
+            .await
+            .unwrap();
+        assert_eq!(
+            advance.cell(&mut tx, "available_balance").await.unwrap(),
+            amount(200000)
+        );
+        claim
+            .call::<_, Value>(&mut tx, "action_reverse", ())
+            .await
+            .unwrap();
+        assert_eq!(
+            advance.cell(&mut tx, "available_balance").await.unwrap(),
+            amount(1000000)
+        );
+        let after: Decimal = tx
+            .query(
+                "SELECT sum(actual) FROM hr_expense_posting WHERE expense_id=$1",
+                &[&claim.int().unwrap()],
+            )
+            .await
+            .unwrap()[0]
+            .get(0);
+        assert_eq!(after, Decimal::ZERO);
+        advance
+            .call::<_, Value>(&mut tx, "action_reverse", ())
+            .await
+            .unwrap();
+        assert_eq!(
+            advance.cell(&mut tx, "available_balance").await.unwrap(),
+            amount(0)
+        );
+        billing_and_partial_reimbursement(&mut tx, company, alice, currency, &category).await;
+        verify_spend_report(&mut tx, company).await;
+        let mut grants = Vec::new();
+        for (module, name) in [
+            ("account", "group_account_manager"),
+            ("sales_team", "group_sale_manager"),
+            ("project", "group_project_manager"),
+            ("hr", "group_hr_manager"),
+        ] {
+            grants.push(erp_orm::Command::link(
+                erp_fields::RecId::from_real(external(&mut tx, module, name).await).unwrap(),
+            ));
+        }
+        tx.env()
+            .records("res.users")
+            .unwrap()
+            .browse([admin])
+            .unwrap()
+            .write(&mut tx, RawVals::new().set_commands("group_ids", grants))
+            .await
+            .unwrap();
+        let internal = external(&mut tx, "base", "group_user").await;
+        tx.env()
+            .records("res.users")
+            .unwrap()
+            .browse([user])
+            .unwrap()
+            .write(
+                &mut tx,
+                RawVals::new()
+                    .set_commands(
+                        "group_ids",
+                        [erp_orm::Command::link(
+                            erp_fields::RecId::from_real(internal).unwrap(),
+                        )],
+                    )
+                    .set_commands(
+                        "company_ids",
+                        [erp_orm::Command::link(
+                            erp_fields::RecId::from_real(company).unwrap(),
+                        )],
+                    ),
+            )
+            .await
+            .unwrap();
+        let actors = ExpenseActors::create(&mut tx, company).await;
+        let category_id = category.int().unwrap();
+        tx.commit().await.unwrap();
+        drop(tx);
+        let policy = ui_orm(&db, &orm).await;
+        verify_separate_roles(&policy, &actors, company, category_id).await;
+        for (id, finance) in [(admin, true), (user, false)] {
+            let mut tx = policy
+                .begin_with(
+                    erp_orm::UserId::new(id).unwrap(),
+                    Context::new().with_company_id(company),
+                )
+                .await
+                .unwrap();
+            verify_expense_views(&mut tx, finance).await;
+        }
+    });
+}
+async fn ensure_admin(tx: &mut erp_orm::Transaction, company: i64) -> i64 {
+    use erp_fields::{Cell, RecId};
+    use erp_orm::{Command, RawVals};
+    let existing = tx
+        .query(
+            "SELECT u.id FROM res_users u JOIN res_groups_users_rel r ON r.uid=u.id
+         JOIN ir_model_data x ON x.res_id=r.gid AND x.model='res.groups'
+         WHERE u.active AND x.module='base' AND x.name='group_system' ORDER BY u.id LIMIT 1",
+            &[],
+        )
+        .await
+        .unwrap();
+    if let Some(row) = existing.first() {
+        return row.get(0);
+    }
+    let groups = tx
+        .query(
+            "SELECT res_id FROM ir_model_data WHERE module='base' AND model='res.groups'
+         AND name IN ('group_system','group_user') ORDER BY res_id",
+            &[],
+        )
+        .await
+        .unwrap();
+    assert_eq!(groups.len(), 2);
+    let roles = groups.iter().map(|r| RecId::from_real(r.get(0)).unwrap());
+    let row = RawVals::new()
+        .set_cell("name", Cell::Str("Expense test administrator".into()))
+        .set_cell("login", Cell::Str("expense-test-admin".into()))
+        .set_cell("company_id", Cell::Id(company))
+        .set_commands(
+            "company_ids",
+            [Command::link(RecId::from_real(company).unwrap())],
+        )
+        .set_commands("group_ids", [Command::set(roles)]);
+    tx.env()
+        .records("res.users")
+        .unwrap()
+        .create(tx, vec![row])
+        .await
+        .unwrap()
+        .int()
+        .unwrap()
+}
+
+/// One invoice line at net actual cost, a reusable linked credit, and a partial cash reimbursement.
+async fn billing_and_partial_reimbursement(
+    tx: &mut Transaction,
+    company: i64,
+    employee: i64,
+    currency: i64,
+    category: &Records,
+) {
+    let amount = |n: i64| Cell::Decimal(Decimal::from(n));
+    let date = Cell::Date(Date::from_ymd(2026, 11, 30).unwrap());
+    let customer = external(tx, "base", "partner_demo_griya_persada").await;
+    let project = create(
+        tx,
+        "project.project",
+        RawVals::new()
+            .set_cell("name", Cell::Str("Cost reimbursement contract".into()))
+            .set_cell("company_id", Cell::Id(company))
+            .set_cell("partner_id", Cell::Id(customer)),
+    )
+    .await;
+    let input = external(tx, "account", "account_demo_tax_receivable").await;
+    category
+        .write(
+            tx,
+            RawVals::new().set_cell("tax_account_id", Cell::Id(input)),
+        )
+        .await
+        .unwrap();
+    let claim = create(
+        tx,
+        "hr.expense",
+        RawVals::new()
+            .set_cell("employee_id", Cell::Id(employee))
+            .set_cell("currency_id", Cell::Id(currency))
+            .set_cell("amount_total", amount(110))
+            .set_cell("recoverable_tax", amount(10))
+            .set_cell("billable", Cell::Bool(true))
+            .set_cell("project_id", Cell::Id(project.int().unwrap()))
+            .set_cell("category_id", Cell::Id(category.int().unwrap()))
+            .set_cell("date", date.clone())
+            .set_cell("name", Cell::Str("Billable supplies".into())),
+    )
+    .await;
+    for (center_name, percent) in [("demo_cc_sales", 60), ("demo_cc_it", 40)] {
+        let center = external(tx, "account", center_name).await;
+        create(
+            tx,
+            "hr.expense.split",
+            RawVals::new()
+                .set_cell("expense_id", Cell::Id(claim.int().unwrap()))
+                .set_cell("center_id", Cell::Id(center))
+                .set_cell("percent", amount(percent)),
+        )
+        .await;
+    }
+    claim.call::<_, ()>(tx, "action_submit", ()).await.unwrap();
+    claim.call::<_, ()>(tx, "action_approve", ()).await.unwrap();
+    let preview: Value = claim.call(tx, "preview_posting", ()).await.unwrap();
+    assert!(format!("{preview:?}").contains("Recoverable input tax"));
+    claim.call::<_, Value>(tx, "action_post", ()).await.unwrap();
+    assert_eq!(claim.cell(tx, "booked_cost").await.unwrap(), amount(100));
+    assert_eq!(claim.cell(tx, "outstanding").await.unwrap(), amount(110));
+    let amounts = tx
+        .query(
+            "SELECT actual FROM hr_expense_posting WHERE expense_id=$1 ORDER BY actual",
+            &[&claim.int().unwrap()],
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        amounts
+            .iter()
+            .map(|r| r.get::<_, Decimal>(0))
+            .collect::<Vec<_>>(),
+        [Decimal::from(40), Decimal::from(60)]
+    );
+    let bank = external(tx, "account", "account_demo_bank").await;
+    let journal = external(tx, "account", "journal_demo_bank").await;
+    let payment = create(
+        tx,
+        "hr.expense.settlement",
+        RawVals::new()
+            .set_cell("company_id", Cell::Id(company))
+            .set_cell("expense_id", Cell::Id(claim.int().unwrap()))
+            .set_cell("date", date)
+            .set_cell("amount", amount(40))
+            .set_cell("journal_id", Cell::Id(journal))
+            .set_cell("liquidity_id", Cell::Id(bank))
+            .set_cell("name", Cell::Str("Part payment".into())),
+    )
+    .await;
+    payment
+        .call::<_, Value>(tx, "action_post", ())
+        .await
+        .unwrap();
+    assert_eq!(claim.cell(tx, "outstanding").await.unwrap(), amount(70));
+    let template = external(tx, "product", "product_demo_konsultasi").await;
+    let product: i64 = tx
+        .query(
+            "SELECT id FROM product_product WHERE product_tmpl_id=$1 ORDER BY id LIMIT 1",
+            &[&template],
+        )
+        .await
+        .unwrap()[0]
+        .get(0);
+    let order = create(
+        tx,
+        "sale.order",
+        RawVals::new()
+            .set_cell("partner_id", Cell::Id(customer))
+            .set_cell("company_id", Cell::Id(company)),
+    )
+    .await;
+    create(
+        tx,
+        "sale.order.line",
+        RawVals::new()
+            .set_cell("order_id", Cell::Id(order.int().unwrap()))
+            .set_cell("product_id", Cell::Id(product))
+            .set_cell("product_uom_qty", amount(1))
+            .set_cell("price_unit", amount(90)),
+    )
+    .await;
+    order.call::<_, ()>(tx, "action_confirm", ()).await.unwrap();
+    for withdraw in [true, false] {
+        for _ in 0..2 {
+            claim
+                .call::<_, Value>(tx, "action_release_to_sales", ())
+                .await
+                .unwrap();
+        }
+        let charge = claim.related(tx, "charge_ids").await.unwrap();
+        charge
+            .write(
+                tx,
+                RawVals::new()
+                    .set_cell("order_id", Cell::Id(order.int().unwrap()))
+                    .set_cell("product_id", Cell::Id(product)),
+            )
+            .await
+            .unwrap();
+        charge
+            .call::<_, Value>(tx, "action_add_to_order", ())
+            .await
+            .unwrap();
+        let line = charge.related(tx, "sale_line_id").await.unwrap();
+        assert_eq!(line.cell(tx, "price_unit").await.unwrap(), amount(100));
+        if withdraw {
+            charge
+                .call::<_, Value>(tx, "action_withdraw", ())
+                .await
+                .unwrap();
+            assert_eq!(line.cell(tx, "product_uom_qty").await.unwrap(), amount(0));
+            assert_eq!(line.cell(tx, "qty_delivered").await.unwrap(), amount(0));
+        } else {
+            for _ in 0..2 {
+                charge
+                    .call::<_, Value>(tx, "action_invoice", ())
+                    .await
+                    .unwrap();
+            }
+            let count: i64 = tx
+                .query(
+                    "SELECT COUNT(*) FROM sale_invoice_item WHERE sale_line_id=$1",
+                    &[&line.int().unwrap()],
+                )
+                .await
+                .unwrap()[0]
+                .get(0);
+            assert_eq!(count, 1);
+            assert!(
+                charge
+                    .call::<_, Value>(tx, "action_withdraw", ())
+                    .await
+                    .is_err()
+            );
+        }
+    }
+}
+
+async fn verify_spend_report(tx: &mut Transaction, company: i64) {
+    let report = external(tx, "hr_expense", "spend_report").await;
+    let env = tx.env().with_company(company).unwrap();
+    let input = serde_json::json!({"report":report,"companies":[company],"date":{"preset":"custom","from":"2026-11-01","to":"2026-11-30"}});
+    let opts = erp_addon_reporting::runtime::report_options(&env, tx, report, &input)
+        .await
+        .unwrap();
+    let answer = erp_addon_reporting::runtime::report_lines(&env, tx, &opts["options"])
+        .await
+        .unwrap();
+    let rows = answer["lines"].as_array().unwrap();
+    let actual = rows
+        .iter()
+        .find(|row| row["name"] == "Posted expense · net")
+        .unwrap();
+    assert_eq!(
+        actual["cells"][0]["value"]
+            .as_str()
+            .unwrap()
+            .parse::<Decimal>()
+            .unwrap(),
+        Decimal::from(100)
+    );
+}
+
+async fn verify_expense_views(tx: &mut Transaction, finance: bool) {
+    let mut errors = Vec::new();
+    for (model, kinds) in [
+        ("hr.expense", &["list", "form", "search"][..]),
+        ("hr.expense.category", &["list", "form"][..]),
+        ("hr.expense.split", &["list", "form"][..]),
+        ("hr.expense.advance", &["list", "form"][..]),
+        ("hr.expense.settlement", &["list", "form"][..]),
+        ("hr.expense.preview", &["form"][..]),
+        ("hr.expense.receipt.review", &["form"][..]),
+        (
+            "hr.expense.posting",
+            &["list", "form", "pivot", "graph", "search"][..],
+        ),
+        ("sale.expense.charge", &["list", "form"][..]),
+        ("sale.order.line", &["form"][..]),
+    ] {
+        if !finance
+            && !matches!(
+                model,
+                "hr.expense"
+                    | "hr.expense.category"
+                    | "hr.expense.split"
+                    | "hr.expense.advance"
+                    | "hr.expense.receipt.review"
+            )
+        {
+            continue;
+        }
+        for kind in kinds {
+            let requests = vec![Value::list([Value::False, Value::str(*kind)])];
+            if let Err(err) = erp_addon_web::metadata_test_support::test_get_views(
+                &tx.env(),
+                tx,
+                model,
+                requests,
+                32 * 1024 * 1024,
+            )
+            .await
+            {
+                errors.push(format!("{model}.{kind}: {err}"));
+            }
+        }
+    }
+    assert!(errors.is_empty(), "{errors:?}");
+}
+
+async fn ui_orm(db: &TestDb, installed: &Orm) -> Orm {
+    use std::sync::Arc;
+    let policy = erp_security::source::PolicySource::build(
+        Arc::clone(installed.registry()),
+        db.pool().clone(),
+    )
+    .await
+    .unwrap();
+    Orm::builder(Arc::clone(installed.registry()), db.pool().clone())
+        .generation_attachment(erp_orm::GenerationAttachment::new(
+            Arc::clone(installed.registry()),
+            installed
+                .env(SUPERUSER_ID, Context::new())
+                .generation_attachment::<erp_views::PublishedViewTypes>()
+                .unwrap(),
+        ))
+        .require_core_tables(erp_security::auth::core_tables())
+        .require_core_tables(erp_addon_base::partner_hierarchy::core_tables())
+        .resolver(erp_security::resolver::Resolver::for_registry(installed.registry()).unwrap())
+        .policy(Arc::new(policy) as Arc<dyn erp_orm::PolicyProvider>)
+        .impls(erp_modules::base_models::IMPLS.iter().copied())
+        .constraints(erp_modules::base_models::CONSTRAINTS.iter().copied())
+        .build()
+        .unwrap()
+}
+
+struct ExpenseActors {
+    claimant: i64,
+    manager: i64,
+    accountant: i64,
+    employee: i64,
+    partner: i64,
+}
+impl ExpenseActors {
+    async fn create(tx: &mut Transaction, company: i64) -> Self {
+        use erp_fields::RecId;
+        use erp_orm::Command;
+        let internal = RecId::from_real(external(tx, "base", "group_user").await).unwrap();
+        let finance =
+            RecId::from_real(external(tx, "account", "group_account_user").await).unwrap();
+        let mut identities = Vec::new();
+        for (name, accounting) in [
+            ("UAT expense claimant", false),
+            ("UAT expense manager", false),
+            ("UAT expense finance", true),
+        ] {
+            let partner = create(
+                tx,
+                "res.partner",
+                RawVals::new().set_cell("name", Cell::Str(name.into())),
+            )
+            .await
+            .int()
+            .unwrap();
+            let mut groups = vec![internal];
+            if accounting {
+                groups.push(finance);
+            }
+            let user = create(
+                tx,
+                "res.users",
+                RawVals::new()
+                    .set_cell("name", Cell::Str(name.into()))
+                    .set_cell("login", Cell::Str(name.replace(' ', "-").into()))
+                    .set_cell("company_id", Cell::Id(company))
+                    .set_cell("partner_id", Cell::Id(partner))
+                    .set_commands(
+                        "company_ids",
+                        [Command::link(RecId::from_real(company).unwrap())],
+                    )
+                    .set_commands("group_ids", [Command::set(groups)]),
+            )
+            .await
+            .int()
+            .unwrap();
+            identities.push((user, partner));
+        }
+        let manager = create(
+            tx,
+            "hr.employee",
+            RawVals::new()
+                .set_cell("name", Cell::Str("Claim manager".into()))
+                .set_cell("company_id", Cell::Id(company))
+                .set_cell("user_id", Cell::Id(identities[1].0)),
+        )
+        .await;
+        let employee = create(
+            tx,
+            "hr.employee",
+            RawVals::new()
+                .set_cell("name", Cell::Str("Claimant".into()))
+                .set_cell("company_id", Cell::Id(company))
+                .set_cell("user_id", Cell::Id(identities[0].0))
+                .set_cell("parent_id", Cell::Id(manager.int().unwrap())),
+        )
+        .await;
+        Self {
+            claimant: identities[0].0,
+            manager: identities[1].0,
+            accountant: identities[2].0,
+            employee: employee.int().unwrap(),
+            partner: identities[0].1,
+        }
+    }
+}
+
+async fn verify_separate_roles(orm: &Orm, people: &ExpenseActors, company: i64, category: i64) {
+    let actor = |id: i64| {
+        orm.begin_with(
+            erp_orm::UserId::new(id).unwrap(),
+            Context::new().with_company_id(company),
+        )
+    };
+    let amount = |n: i64| Cell::Decimal(Decimal::from(n));
+    let date = Cell::Date(Date::from_ymd(2026, 11, 30).unwrap());
+    let mut tx = actor(people.accountant).await.unwrap();
+    let claimant = tx
+        .env()
+        .records("res.users")
+        .unwrap()
+        .browse([people.claimant])
+        .unwrap();
+    assert!(claimant.cell(&mut tx, "partner_id").await.is_err());
+    let asset = external(&mut tx, "account", "account_demo_prepaid_rent").await;
+    let journal = external(&mut tx, "account", "journal_demo_bank").await;
+    let bank = external(&mut tx, "account", "account_demo_bank").await;
+    let currency = external(&mut tx, "base", "USD").await;
+    let advance = create(
+        &mut tx,
+        "hr.expense.advance",
+        RawVals::new()
+            .set_cell("employee_id", Cell::Id(people.employee))
+            .set_cell("name", Cell::Str("Staff travel float".into()))
+            .set_cell("date", date.clone())
+            .set_cell("amount", amount(20))
+            .set_cell("asset_id", Cell::Id(asset))
+            .set_cell("liquidity_id", Cell::Id(bank))
+            .set_cell("journal_id", Cell::Id(journal)),
+    )
+    .await;
+    advance
+        .call::<_, Value>(&mut tx, "action_issue", ())
+        .await
+        .unwrap();
+    let advance_id = advance.int().unwrap();
+    tx.commit().await.unwrap();
+    drop(tx);
+    let mut tx = actor(people.claimant).await.unwrap();
+    let claim = create(
+        &mut tx,
+        "hr.expense",
+        RawVals::new()
+            .set_cell("name", Cell::Str("Real claimant supplies".into()))
+            .set_cell("employee_id", Cell::Id(people.employee))
+            .set_cell("date", date.clone())
+            .set_cell("advance_id", Cell::Id(advance_id))
+            .set_cell("category_id", Cell::Id(category))
+            .set_cell("currency_id", Cell::Id(currency))
+            .set_cell("amount_total", amount(50)),
+    )
+    .await;
+    let id = claim.int().unwrap();
+    claim
+        .call::<_, ()>(&mut tx, "action_submit", ())
+        .await
+        .unwrap();
+    assert!(
+        claim
+            .call::<_, ()>(&mut tx, "action_approve", ())
+            .await
+            .is_err()
+    );
+    tx.commit().await.unwrap();
+    drop(tx);
+    let mut tx = actor(people.manager).await.unwrap();
+    let claim = tx
+        .env()
+        .records("hr.expense")
+        .unwrap()
+        .browse([id])
+        .unwrap();
+    claim
+        .call::<_, ()>(&mut tx, "action_approve", ())
+        .await
+        .unwrap();
+    assert!(
+        claim
+            .call::<_, Value>(&mut tx, "action_post", ())
+            .await
+            .is_err()
+    );
+    tx.commit().await.unwrap();
+    drop(tx);
+    let mut tx = actor(people.accountant).await.unwrap();
+    let claim = tx
+        .env()
+        .records("hr.expense")
+        .unwrap()
+        .browse([id])
+        .unwrap();
+    claim
+        .call::<_, Value>(&mut tx, "action_post", ())
+        .await
+        .unwrap();
+    let item = claim.related(&mut tx, "payable_line_id").await.unwrap();
+    assert_eq!(
+        item.cell(&mut tx, "partner_id").await.unwrap(),
+        Cell::Id(people.partner)
+    );
+    assert_eq!(
+        claim.cell(&mut tx, "outstanding").await.unwrap(),
+        amount(30)
+    );
+    let settlement = create(
+        &mut tx,
+        "hr.expense.settlement",
+        RawVals::new()
+            .set_cell("name", Cell::Str("Company pays employee".into()))
+            .set_cell("company_id", Cell::Id(company))
+            .set_cell("date", date)
+            .set_cell("expense_id", Cell::Id(id))
+            .set_cell("liquidity_id", Cell::Id(bank))
+            .set_cell("journal_id", Cell::Id(journal))
+            .set_cell("amount", amount(30)),
+    )
+    .await;
+    settlement
+        .call::<_, Value>(&mut tx, "action_post", ())
+        .await
+        .unwrap();
+    assert_eq!(claim.cell(&mut tx, "outstanding").await.unwrap(), amount(0));
+    assert!(
+        tx.env()
+            .records("res.users")
+            .unwrap()
+            .browse([people.claimant])
+            .unwrap()
+            .cell(&mut tx, "partner_id")
+            .await
+            .is_err()
+    );
+    tx.commit().await.unwrap();
+}

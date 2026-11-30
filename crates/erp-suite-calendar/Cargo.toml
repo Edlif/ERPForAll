@@ -1,0 +1,29 @@
+[package]
+name = "erp-suite-calendar"
+description = "Installed calendar workflows and privacy boundaries"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[dev-dependencies]
+erp-addon-base.workspace = true
+erp-addon-web.workspace = true
+erp-addon-mail.workspace = true
+erp-addon-calendar.workspace = true
+erp-addon-calendar-leave.workspace = true
+erp-addon-hr-leave.workspace = true
+erp-addon-hr.workspace = true
+erp-addon-uom.workspace = true
+erp-addon-web-gantt.workspace = true
+erp-modules.workspace = true
+erp-orm.workspace = true
+erp-views.workspace = true
+erp-fields.workspace = true
+erp-security = {workspace=true,features=["test-support"]}
+erp-testkit.workspace = true
+tokio = {workspace=true,features=["rt-multi-thread","macros"]}
+serde_json.workspace = true
+
+[lints]
+workspace = true

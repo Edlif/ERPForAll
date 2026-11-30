@@ -1,0 +1,438 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: MIT OR Apache-2.0 -->
+<erp>
+  <record id="category_list" model="ir.ui.view">
+    <field name="name">hr.expense.category.category_list</field>
+    <field name="model">hr.expense.category</field>
+    <field name="arch" type="xml">
+      <list string="Expense categories">
+        <field name="name" />
+        <field name="company_id" />
+        <field name="account_id" />
+        <field name="requires_receipt" />
+      </list>
+    </field>
+  </record>
+  <record id="category_form" model="ir.ui.view">
+    <field name="name">hr.expense.category.category_form</field>
+    <field name="model">hr.expense.category</field>
+    <field name="arch" type="xml">
+      <form string="Expense categories">
+        <sheet>
+          <group>
+            <field name="name" />
+            <field name="company_id" />
+            <field name="journal_id" />
+            <field name="account_id" />
+            <field name="tax_account_id" />
+            <field name="payable_id" />
+            <field name="clearing_id" />
+            <field name="requires_receipt" />
+            <field name="active" />
+          </group>
+        </sheet>
+      </form>
+    </field>
+  </record>
+  <record id="claim_search" model="ir.ui.view">
+    <field name="name">hr.expense.claim_search</field>
+    <field name="model">hr.expense</field>
+    <field name="arch" type="xml">
+      <search string="Expenses">
+        <field name="name" />
+        <field name="employee_id" />
+        <field name="merchant" />
+        <field name="category_id" />
+        <field name="project_id" />
+        <field name="center_id" />
+        <field name="date" />
+        <filter name="mine" string="My expenses" domain="[('employee_id.user_id','=',uid)]" />
+        <filter name="draft" string="To submit" domain="[('state','=','draft')]" />
+        <filter name="approval" string="Awaiting manager" domain="[('state','=','submitted')]" />
+        <filter name="approved" string="Awaiting Finance" domain="[('state','=','approved')]" />
+        <filter name="posted" string="Posted" domain="[('state','=','posted')]" />
+        <filter name="billable" string="Billable" domain="[('billable','=',True)]" />
+        <group>
+          <filter name="by_state" string="Status" context="{'group_by':'state'}" />
+          <filter name="by_category_id" string="Category" context="{'group_by':'category_id'}" />
+          <filter name="by_project_id" string="Project" context="{'group_by':'project_id'}" />
+          <filter name="by_department_id" string="Department" context="{'group_by':'department_id'}" />
+          <filter name="by_employee_id" string="Employee" context="{'group_by':'employee_id'}" />
+          <filter name="by_date_month" string="Month" context="{'group_by':'date:month'}" />
+        </group>
+      </search>
+    </field>
+  </record>
+  <record id="claim_list" model="ir.ui.view">
+    <field name="name">hr.expense.claim_list</field>
+    <field name="model">hr.expense</field>
+    <field name="arch" type="xml">
+      <list string="Expenses">
+        <dashboard>
+          <count name="draft" string="To submit" filter="draft" color="info" />
+          <count name="approval" string="Awaiting manager" filter="approval" color="warning" />
+          <count name="approved" string="Awaiting Finance" filter="approved" color="warning" />
+          <count name="posted" string="Posted" filter="posted" color="success" />
+        </dashboard>
+        <field name="date" />
+        <field name="employee_id" />
+        <field name="name" />
+        <field name="merchant" />
+        <field name="category_id" />
+        <field name="paid_by" />
+        <field name="currency_id" />
+        <field name="amount_total" />
+        <field name="state" />
+        <field name="outstanding" />
+      </list>
+    </field>
+  </record>
+  <record id="claim_form" model="ir.ui.view">
+    <field name="name">hr.expense.claim_form</field>
+    <field name="model">hr.expense</field>
+    <field name="arch" type="xml">
+      <form string="Expense">
+        <header>
+          <button name="action_submit" type="object" string="Submit expense" class="btn-primary" invisible="state != 'draft' or not may_submit" />
+          <button name="action_approve" type="object" string="Approve" class="btn-primary" invisible="state != 'submitted' or not may_review" />
+          <button name="action_return" type="object" string="Return for changes" invisible="state != 'submitted' or not may_review" />
+          <button name="action_return" type="object" string="Return for changes" groups="account.group_account_user" invisible="state != 'approved'" />
+          <button name="preview_posting" type="object" string="Preview journal" groups="account.group_account_user" invisible="state != 'approved'" />
+          <button name="action_post" type="object" string="Post to Accounting" groups="account.group_account_user" class="btn-primary" invisible="state != 'approved'" />
+          <button name="action_reverse" type="object" string="Reverse expense" groups="account.group_account_user" invisible="state != 'posted'" />
+          <field name="state" widget="statusbar" />
+        </header>
+        <sheet>
+          <group>
+          <field name="may_submit" invisible="1" />
+          <field name="may_review" invisible="1" />
+            <field name="name" readonly="state != 'draft'" />
+            <field name="employee_id" readonly="state != 'draft'" />
+          </group>
+          <group string="Receipt">
+            <field name="date" readonly="state != 'draft'" />
+            <field name="merchant" readonly="state != 'draft'" />
+            <field name="category_id" readonly="state != 'draft'" />
+            <field name="paid_by" readonly="state != 'draft'" />
+            <field name="currency_id" readonly="state != 'draft'" />
+            <field name="amount_total" readonly="state != 'draft'" />
+            <field name="recoverable_tax" readonly="state != 'draft'" />
+            <field name="receipt_name" invisible="1" />
+            <field name="receipt" widget="hr_expense.receipt" readonly="state != 'draft'" />
+            <field name="return_reason" invisible="state not in ['submitted','approved'] and not return_reason" readonly="state not in ['submitted','approved']" />
+          </group>
+          <notebook>
+            <page name="allocation" string="Allocation">
+              <group>
+                <field name="project_id" readonly="state != 'draft'" />
+                <field name="center_id" readonly="state != 'draft'" />
+                <field name="billable" readonly="state != 'draft'" />
+                <field name="advance_id" readonly="state != 'draft'" />
+              </group>
+              <field name="split_ids" readonly="state != 'draft'" />
+            </page>
+            <page name="accounting" string="Accounting">
+              <group>
+                <field name="company_id" readonly="1" />
+                <field name="department_id" readonly="1" />
+                <field name="approved_by" readonly="1" />
+                <field name="posted_by" readonly="1" />
+                <field name="company_currency_id" readonly="1" />
+                <field name="submitted_amount" readonly="1" />
+                <field name="booked_cost" readonly="1" />
+                <field name="booked_tax" readonly="1" />
+                <field name="exchange_factor" readonly="1" />
+                <field name="outstanding" readonly="1" />
+                <field name="move_id" readonly="1" groups="account.group_account_user" />
+                <field name="reversal_id" readonly="1" groups="account.group_account_user" />
+                <field name="payable_line_id" readonly="1" groups="account.group_account_user" />
+              </group>
+              <field name="settlement_ids" readonly="1" />
+            </page>
+          </notebook>
+        </sheet>
+        <chatter />
+      </form>
+    </field>
+  </record>
+  <record id="distribution_list" model="ir.ui.view">
+    <field name="name">hr.expense.split.distribution_list</field>
+    <field name="model">hr.expense.split</field>
+    <field name="arch" type="xml">
+      <list string="Cost distribution">
+        <field name="center_id" />
+        <field name="percent" />
+      </list>
+    </field>
+  </record>
+  <record id="distribution_form" model="ir.ui.view">
+    <field name="name">hr.expense.split.distribution_form</field>
+    <field name="model">hr.expense.split</field>
+    <field name="arch" type="xml">
+      <form string="Cost distribution">
+        <sheet>
+          <group>
+            <field name="expense_id" />
+            <field name="center_id" />
+            <field name="percent" />
+          </group>
+        </sheet>
+      </form>
+    </field>
+  </record>
+  <record id="advance_list" model="ir.ui.view">
+    <field name="name">hr.expense.advance.advance_list</field>
+    <field name="model">hr.expense.advance</field>
+    <field name="arch" type="xml">
+      <list string="Travel advances">
+        <field name="date" />
+        <field name="employee_id" />
+        <field name="name" />
+        <field name="amount" />
+        <field name="available_balance" />
+        <field name="age_days" />
+        <field name="state" />
+      </list>
+    </field>
+  </record>
+  <record id="advance_form" model="ir.ui.view">
+    <field name="name">hr.expense.advance.advance_form</field>
+    <field name="model">hr.expense.advance</field>
+    <field name="arch" type="xml">
+      <form string="Travel advances">
+        <header>
+          <button name="action_issue" type="object" string="Issue advance" groups="account.group_account_user" class="btn-primary" invisible="state != 'draft'" />
+          <button name="action_reverse" type="object" string="Reverse transaction" groups="account.group_account_user" invisible="state != 'issued'" />
+          <field name="state" widget="statusbar" />
+        </header>
+        <sheet>
+          <group>
+            <field name="name" readonly="state != 'draft'" />
+            <field name="date" readonly="state != 'draft'" />
+            <field name="employee_id" readonly="state != 'draft'" />
+            <field name="company_currency_id" readonly="state != 'draft'" />
+            <field name="amount" readonly="state != 'draft'" />
+            <field name="journal_id" readonly="state != 'draft'" />
+            <field name="asset_id" readonly="state != 'draft'" />
+            <field name="liquidity_id" readonly="state != 'draft'" />
+            <field name="move_id" readonly="1" groups="account.group_account_user" />
+            <field name="reversal_id" readonly="1" invisible="not reversal_id" groups="account.group_account_user" />
+            <field name="available_balance" readonly="1" />
+            <field name="age_days" readonly="1" />
+          </group>
+          <field name="expense_ids" readonly="1" />
+          <field name="settlement_ids" readonly="1" />
+        </sheet>
+        <chatter />
+      </form>
+    </field>
+  </record>
+  <record id="payment_list" model="ir.ui.view">
+    <field name="name">hr.expense.settlement.payment_list</field>
+    <field name="model">hr.expense.settlement</field>
+    <field name="arch" type="xml">
+      <list string="Payments and cash returns">
+        <field name="date" />
+        <field name="name" />
+        <field name="expense_id" />
+        <field name="advance_id" />
+        <field name="amount" />
+        <field name="state" />
+      </list>
+    </field>
+  </record>
+  <record id="payment_form" model="ir.ui.view">
+    <field name="name">hr.expense.settlement.payment_form</field>
+    <field name="model">hr.expense.settlement</field>
+    <field name="arch" type="xml">
+      <form string="Payments and cash returns">
+        <header>
+          <button name="action_post" type="object" string="Post and reconcile" groups="account.group_account_user" class="btn-primary" invisible="state != 'draft'" />
+          <button name="action_reverse" type="object" string="Reverse transaction" groups="account.group_account_user" invisible="state != 'posted'" />
+          <field name="state" widget="statusbar" />
+        </header>
+        <sheet>
+          <group>
+            <field name="name" readonly="state != 'draft'" />
+            <field name="company_id" readonly="state != 'draft'" />
+            <field name="date" readonly="state != 'draft'" />
+            <field name="expense_id" readonly="state != 'draft'" />
+            <field name="advance_id" readonly="state != 'draft'" />
+            <field name="company_currency_id" readonly="state != 'draft'" />
+            <field name="amount" readonly="state != 'draft'" />
+            <field name="journal_id" readonly="state != 'draft'" />
+            <field name="liquidity_id" readonly="state != 'draft'" />
+            <field name="move_id" readonly="1" groups="account.group_account_user" />
+            <field name="reversal_id" readonly="1" invisible="not reversal_id" groups="account.group_account_user" />
+          </group>
+        </sheet>
+        <chatter />
+      </form>
+    </field>
+  </record>
+  <record id="preview_form" model="ir.ui.view">
+    <field name="name">hr.expense.preview.preview_form</field>
+    <field name="model">hr.expense.preview</field>
+    <field name="arch" type="xml">
+      <form string="Journal preview">
+        <sheet>
+          <field name="summary" readonly="1" />
+        </sheet>
+        <footer>
+          <button special="cancel" string="Close" />
+        </footer>
+      </form>
+    </field>
+  </record>
+  <record id="actual_list" model="ir.ui.view">
+    <field name="name">hr.expense.posting.actual_list</field>
+    <field name="model">hr.expense.posting</field>
+    <field name="arch" type="xml">
+      <list string="Posted expense items" create="0" edit="0">
+        <field name="date" />
+        <field name="expense_id" />
+        <field name="category_id" />
+        <field name="department_id" />
+        <field name="project_id" />
+        <field name="center_id" />
+        <field name="actual" />
+        <field name="move_id" />
+      </list>
+    </field>
+  </record>
+  <record id="actual_form" model="ir.ui.view">
+    <field name="name">hr.expense.posting.actual_form</field>
+    <field name="model">hr.expense.posting</field>
+    <field name="arch" type="xml">
+      <form string="Posted expense item" create="0" edit="0">
+        <sheet>
+          <group>
+            <field name="date" readonly="1" />
+            <field name="expense_id" readonly="1" />
+            <field name="employee_id" readonly="1" />
+            <field name="category_id" readonly="1" />
+            <field name="department_id" readonly="1" />
+            <field name="project_id" readonly="1" />
+            <field name="center_id" readonly="1" />
+            <field name="currency_id" readonly="1" />
+            <field name="actual" readonly="1" />
+            <field name="move_id" readonly="1" />
+            <field name="item_id" readonly="1" />
+          </group>
+        </sheet>
+      </form>
+    </field>
+  </record>
+  <record id="actual_pivot" model="ir.ui.view">
+    <field name="name">hr.expense.posting.actual_pivot</field>
+    <field name="model">hr.expense.posting</field>
+    <field name="arch" type="xml">
+      <pivot string="Posted expense analysis">
+        <field name="category_id" type="row" />
+        <field name="date" type="col" interval="month" />
+        <field name="actual" type="measure" />
+      </pivot>
+    </field>
+  </record>
+  <record id="actual_graph" model="ir.ui.view">
+    <field name="name">hr.expense.posting.actual_graph</field>
+    <field name="model">hr.expense.posting</field>
+    <field name="arch" type="xml">
+      <graph string="Expense by category" type="bar">
+        <field name="category_id" />
+        <field name="actual" type="measure" />
+      </graph>
+    </field>
+  </record>
+  <record id="actual_search" model="ir.ui.view">
+    <field name="name">hr.expense.posting.actual_search</field>
+    <field name="model">hr.expense.posting</field>
+    <field name="arch" type="xml">
+      <search string="Expense analysis">
+        <field name="date" />
+        <field name="expense_id" />
+        <field name="category_id" />
+        <field name="employee_id" />
+        <field name="department_id" />
+        <field name="project_id" />
+        <field name="center_id" />
+        <field name="company_id" />
+      </search>
+    </field>
+  </record>
+  <record id="action_claims" model="ir.actions.act_window">
+    <field name="name">My expenses</field>
+    <field name="res_model">hr.expense</field>
+    <field name="view_mode">list,form</field>
+    <field name="domain">[('employee_id.user_id','=',uid)]</field>
+    <field name="search_view_id" ref="claim_search" />
+  </record>
+  <record id="action_queue" model="ir.actions.act_window">
+    <field name="name">Team approvals</field>
+    <field name="res_model">hr.expense</field>
+    <field name="view_mode">list,form</field>
+    <field name="domain">[('employee_id.parent_id.user_id','=',uid),('state','=','submitted')]</field>
+    <field name="search_view_id" ref="claim_search" />
+  </record>
+  <record id="action_review" model="ir.actions.act_window">
+    <field name="name">Finance review</field>
+    <field name="res_model">hr.expense</field>
+    <field name="view_mode">list,form</field>
+    <field name="search_view_id" ref="claim_search" />
+  </record>
+  <record id="action_rebillable" model="ir.actions.act_window">
+    <field name="name">Billable expenses</field>
+    <field name="res_model">hr.expense</field>
+    <field name="view_mode">list,form</field>
+    <field name="domain">[('billable','=',True),('state','=','posted')]</field>
+    <field name="search_view_id" ref="claim_search" />
+  </record>
+  <record id="action_advances" model="ir.actions.act_window">
+    <field name="name">Travel advances</field>
+    <field name="res_model">hr.expense.advance</field>
+    <field name="view_mode">list,form</field>
+  </record>
+  <record id="action_payments" model="ir.actions.act_window">
+    <field name="name">Payments and cash returns</field>
+    <field name="res_model">hr.expense.settlement</field>
+    <field name="view_mode">list,form</field>
+  </record>
+  <record id="action_unpaid" model="ir.actions.act_window">
+    <field name="name">Reimbursements due</field>
+    <field name="res_model">hr.expense</field>
+    <field name="view_mode">list,form</field>
+    <field name="domain">[('state','=','posted'),('payable_line_id','!=',False),('payable_line_id.full_reconcile_id','=',False)]</field>
+    <field name="search_view_id" ref="claim_search"/>
+  </record>
+  <record id="action_categories" model="ir.actions.act_window">
+    <field name="name">Expense categories</field>
+    <field name="res_model">hr.expense.category</field>
+    <field name="view_mode">list,form</field>
+  </record>
+  <record id="action_actuals" model="ir.actions.act_window">
+    <field name="name">Posted expenses</field>
+    <field name="res_model">hr.expense.posting</field>
+    <field name="view_mode">pivot,graph,list,form</field>
+    <field name="domain">[('company_id','=',context['allowed_company_ids'][0])]</field>
+    <field name="search_view_id" ref="actual_search" />
+  </record>
+  <record id="action_budgets" model="ir.actions.act_window">
+    <field name="name">Budget versus actual</field>
+    <field name="res_model">account.budget.line</field>
+    <field name="view_mode">list,form</field>
+  </record>
+  <menuitem id="root" name="Expenses" groups="base.group_user" web_icon="lucide:receipt" sequence="51" />
+  <menuitem id="menu_my" name="My expenses" sequence="10" action="action_claims" parent="root" />
+  <menuitem id="menu_team" name="Team approvals" sequence="11" action="action_queue" parent="root" />
+  <menuitem id="menu_finance" name="Finance" sequence="12" groups="account.group_account_user" parent="root" />
+  <menuitem id="menu_review" name="Finance review" sequence="13" action="action_review" groups="account.group_account_user" parent="menu_finance" />
+  <menuitem id="menu_advances" name="Travel advances" sequence="14" action="action_advances" parent="root" />
+  <menuitem id="menu_unpaid" name="Reimbursements due" parent="menu_finance" action="action_unpaid" groups="account.group_account_user" sequence="14"/>
+  <menuitem id="menu_payments" name="Payments and cash returns" sequence="15" action="action_payments" groups="account.group_account_user" parent="menu_finance" />
+  <menuitem id="menu_analyse" name="Reporting" sequence="16" groups="account.group_account_user" parent="root" />
+  <menuitem id="menu_actuals" name="Expense analysis" sequence="17" action="action_actuals" groups="account.group_account_user" parent="menu_analyse" />
+  <menuitem id="menu_rebill" name="Billable expenses" sequence="18" action="action_rebillable" groups="account.group_account_user" parent="menu_analyse" />
+  <menuitem id="menu_budget" name="Budget versus actual" sequence="19" action="action_budgets" groups="account.group_account_user" parent="menu_analyse" />
+  <menuitem id="menu_config" name="Configuration" sequence="20" groups="account.group_account_manager" parent="root" />
+  <menuitem id="menu_category" name="Expense categories" sequence="21" action="action_categories" groups="account.group_account_manager" parent="menu_config" />
+</erp>

@@ -1,0 +1,73 @@
+/*! SPDX-License-Identifier: MIT OR Apache-2.0 */
+import { expect, test, vi } from "vitest";
+import type { ClientActionEnvironment } from "@erpforall/client";
+import { weekly, clockMinutes } from "../src/client.js";
+
+const open = {
+  week_id: 8,
+  start: "2026-11-23",
+  end: "2026-11-29",
+  date: "2026-11-26",
+  owner: true,
+  manager: false,
+  state: "draft",
+  entries: [],
+  running: null,
+};
+function mount(data: Record<string, unknown>, failCapacity = false) {
+  const call = vi.fn(async (_model: string, method: string) => {
+    if (method === "weekly") return data;
+    if (method === "weekly_capacity") {
+      if (failCapacity) throw Error("Complete the weekly schedule.");
+      return [{ date: "2026-11-23", available_minutes: 210, leave_minutes: 120, holiday_minutes: 0 }];
+    }
+    return 11;
+  });
+  const env = {
+    host: document.createElement("div"),
+    editorLocale: { lang: "en_US", tz: "Asia/Jakarta" },
+    currentCompanyId: 1,
+    action: { params: {} },
+    rpc: { call },
+    run: (f: () => Promise<void>) => {
+      void f();
+    },
+    messages: { dialogs: { confirm: () => ({ result: Promise.resolve("confirm") }) } },
+  } as unknown as ClientActionEnvironment;
+  return { env, call };
+}
+test("the weekly grid separates leave, logged work and the remaining working capacity", async () => {
+  const { env } = mount({
+    ...open,
+    entries: [{ id: 4, name: "Repair", date: "2026-11-23", minutes: 60, running: false, billable: true }],
+  });
+  const handle = await weekly(env);
+  expect(env.host.querySelectorAll(".ts-day")).toHaveLength(7);
+  expect(env.host.querySelector(".ts-day")?.textContent).toContain("Leave 2h 00");
+  expect(env.host.querySelector(".ts-day")?.textContent).toContain("Remaining capacity 2h 30");
+  expect(env.host.querySelector(".ts-entries")?.textContent).toContain("Repair");
+  handle.dispose();
+});
+test("manager reviews a submitted week while missing capacity does not hide the entries", async () => {
+  const { env, call } = mount(
+    {
+      ...open,
+      owner: false,
+      manager: true,
+      state: "submitted",
+      entries: [{ id: 4, name: "Ticket", date: "2026-11-23", minutes: 120, billable: true }],
+    },
+    true,
+  );
+  const handle = await weekly(env);
+  expect(env.host.textContent).toContain("Complete the weekly schedule.");
+  const action = [...env.host.querySelectorAll("button")].find((b) => b.textContent === "Approve week");
+  expect(action).toBeDefined();
+  action!.click();
+  await vi.waitFor(() => expect(call.mock.calls.some((c) => c[1] === "decide")).toBe(true));
+  expect(env.host.querySelector(".ts-day button")).toBeNull();
+  handle.dispose();
+});
+test("negative linked adjustments retain their sign below one hour", () => {
+  expect(clockMinutes(-30)).toBe("−0h 30");
+});

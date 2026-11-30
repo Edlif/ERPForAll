@@ -23,6 +23,14 @@ class MailError(ValueError):
     """An operator-facing error safe to log."""
 
 
+class TemporaryOAuthError(MailError):
+    """The provider token endpoint requested a later retry."""
+
+    def __init__(self, retry_after=None):
+        super().__init__("The OAuth token service is temporarily unavailable.")
+        self.retry_after = int(retry_after) if retry_after and retry_after.isdecimal() else None
+
+
 def secret(path):
     path = Path(path)
     fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
@@ -74,6 +82,8 @@ def exchange(config, fields):
             result = json.loads(response.read(65536))
     except HTTPError as exc:
         with exc:
+            if exc.code in (408, 429, 500, 502, 503, 504):
+                raise TemporaryOAuthError(exc.headers.get("Retry-After")) from None
             if exc.code == 400:
                 detail = json.loads(exc.read(8192))
                 if detail.get("error") == "invalid_grant":
@@ -104,7 +114,8 @@ def bearer(c):
     return result["access_token"]
 
 
-def connect(c):
+def connect(c, *, oauth_scope=None, callback_path="/mailbox/callback"):
+    """Authorize this connector with its protocol-specific delegated scope."""
     state = secrets.token_urlsafe(32)
     verifier = secrets.token_urlsafe(64)
     digest = hashlib.sha256(verifier.encode("ascii")).digest()
@@ -118,7 +129,7 @@ def connect(c):
         def do_GET(self):
             query = urlsplit(self.path)
             values = parse_qs(query.query, max_num_fields=20)
-            valid = (query.path == "/mailbox/callback" and values.get("state") == [state]
+            valid = (query.path == callback_path and values.get("state") == [state]
                      and len(values.get("code", [])) == 1)
             if valid:
                 result["code"] = values["code"][0]
@@ -128,10 +139,10 @@ def connect(c):
             self.wfile.write(b"Return to the connector." if valid else b"Invalid authorization response.")
 
     with HTTPServer(("127.0.0.1", int(c.get("callback_port", 8765))), Callback) as server:
-        redirect = f"http://127.0.0.1:{server.server_port}/mailbox/callback"
+        redirect = f"http://127.0.0.1:{server.server_port}{callback_path}"
         endpoint, _, scope, _ = provider(c)
         args = dict(client_id=c["client_id"], response_type="code", redirect_uri=redirect,
-                    scope=scope, state=state, code_challenge=challenge, code_challenge_method="S256")
+                    scope=oauth_scope or scope, state=state, code_challenge=challenge, code_challenge_method="S256")
         if c["provider"] == "google":
             args.update(access_type="offline", prompt="consent")
         url = endpoint + "?" + urlencode(args)

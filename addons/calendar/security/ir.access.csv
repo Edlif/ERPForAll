@@ -1,0 +1,3 @@
+id,name,model_id/id,group_id/id,operation,domain
+own_meetings,Own meetings,model_calendar_event,base.group_user,r,"[('owner_id','=',user.id)]"
+own_invites,Own meeting invitations,model_calendar_invitation,base.group_user,r,"[('user_id','=',user.id)]"

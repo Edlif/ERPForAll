@@ -17,12 +17,22 @@ const STACK_SIZE: usize = 16 * 1024 * 1024;
 
 fn system_for_pool(pool: erp_testkit::deadpool_postgres::Pool) -> ModuleSystem {
     let mut index = AddonIndex::new(true);
-    index.add_dev_path(
-        Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../../addons")
-            .canonicalize()
-            .unwrap(),
-    );
+    let addons = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../addons")
+        .canonicalize()
+        .unwrap();
+    let linked = [
+        &erp_addon_base::ADDON,
+        &erp_addon_web::ADDON,
+        &erp_addon_web_gantt::ADDON,
+        &erp_addon_mail::ADDON,
+        &erp_addon_uom::ADDON,
+        &erp_addon_hr::ADDON,
+        &erp_addon_hr_leave::ADDON,
+    ];
+    for addon in linked {
+        index.add_dev_path(addons.join(addon.name));
+    }
     let identities = index
         .discover_entries()
         .unwrap()
@@ -42,14 +52,7 @@ fn system_for_pool(pool: erp_testkit::deadpool_postgres::Pool) -> ModuleSystem {
         .view_types(erp_addon_web_gantt::view_type_contributions())
         .require_core_tables(erp_security::auth::core_tables())
         .require_core_tables(erp_addon_base::partner_hierarchy::core_tables())
-        .code([
-            &erp_addon_base::ADDON,
-            &erp_addon_web::ADDON,
-            &erp_addon_web_gantt::ADDON,
-            &erp_addon_mail::ADDON,
-            &erp_addon_uom::ADDON,
-            &erp_addon_hr::ADDON,
-        ])
+        .code(linked)
         .build()
         .unwrap()
 }
@@ -73,13 +76,26 @@ async fn cloned_installed() -> (TestDb, Orm) {
     })
     .await
     .unwrap();
+    let orm = policy_orm(&db).await;
+    (db, orm)
+}
+
+async fn policy_orm(db: &TestDb) -> Orm {
     let system = system_for_pool(db.pool().clone());
     let loaded = Box::pin(system.load()).await.unwrap();
     let registry = Arc::clone(loaded.orm.registry());
     let source = PolicySource::build(Arc::clone(&registry), db.pool().clone())
         .await
         .unwrap();
-    let orm = Orm::builder(Arc::clone(&registry), db.pool().clone())
+    Orm::builder(Arc::clone(&registry), db.pool().clone())
+        .generation_attachment(erp_orm::GenerationAttachment::new(
+            Arc::clone(&registry),
+            loaded
+                .orm
+                .env(SUPERUSER_ID, Context::new())
+                .generation_attachment::<erp_views::PublishedViewTypes>()
+                .unwrap(),
+        ))
         .require_core_tables(erp_security::auth::core_tables())
         .require_core_tables(erp_addon_base::partner_hierarchy::core_tables())
         .resolver(Resolver::for_registry(&registry).unwrap())
@@ -87,8 +103,7 @@ async fn cloned_installed() -> (TestDb, Orm) {
         .impls(erp_modules::base_models::IMPLS.iter().copied())
         .constraints(erp_modules::base_models::CONSTRAINTS.iter().copied())
         .build()
-        .unwrap();
-    (db, orm)
+        .unwrap()
 }
 
 async fn xid(db: &TestDb, module: &str, name: &str) -> i64 {
@@ -803,3 +818,6 @@ fn officer_fields_and_default_time_zone() {
 mod attendance;
 #[path = "hr_actions/shift.rs"]
 mod shift;
+
+#[path = "hr_actions/leave.rs"]
+mod leave;

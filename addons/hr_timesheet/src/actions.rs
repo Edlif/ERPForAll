@@ -1,0 +1,98 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+use crate::{models::Week, week::result};
+use erp_sdk::prelude::*;
+use erp_sdk::{Operation, client_actions::ClientActionDecl, serde_json::json};
+
+fn declarations() -> Result<Vec<ClientActionDecl>> {
+    Ok(vec![ClientActionDecl::new(
+        "hr_timesheet.weekly",
+        "Weekly timesheet",
+        |env, tx, params| {
+            Box::pin(async move {
+                crate::week::company(env, tx).await?;
+                let mut output = params.clone();
+                match params.len() {
+                    0 => {}
+                    1 if params
+                        .get("week_id")
+                        .and_then(|v| v.as_i64())
+                        .is_some_and(|id| id > 0) =>
+                    {
+                        let id = params["week_id"]
+                            .as_i64()
+                            .ok_or_else(crate::week::invalid)?;
+                        env.records("hr.timesheet.week")?
+                            .browse([id])?
+                            .check_access(tx, Operation::Read)
+                            .await?;
+                    }
+                    2 => {
+                        let source = params
+                            .get("source")
+                            .and_then(|v| v.as_str())
+                            .ok_or_else(|| Error::validation("Choose a time source."))?;
+                        let id = params
+                            .get("source_id")
+                            .and_then(|v| v.as_i64())
+                            .ok_or_else(|| Error::validation("Choose a time source."))?;
+                        env.records("hr.timesheet.entry")?
+                            .call::<_, RawVals>(tx, "_timesheet_source", (source.to_owned(), id))
+                            .await?;
+                        let source_record = env.records(source)?.browse([id])?;
+                        if let Cell::Str(name) = source_record.cell(tx, "name").await? {
+                            output.insert("source_name".into(), name.to_string().into());
+                        }
+                    }
+                    _ => return Err(Error::validation("Invalid timesheet action parameters.")),
+                }
+                Ok(output)
+            })
+        },
+    )?])
+}
+erp_sdk::client_action_declarations!(declarations);
+
+erp_sdk::model_ref!(Project = "project.project");
+erp_sdk::model_ref!(Task = "project.task");
+
+async fn open(tx: &mut Transaction, row: &Records) -> Result<Value> {
+    row.ensure_one()?.check_access(tx, Operation::Read).await?;
+    Ok(result(
+        json!({"type":"ir.actions.client","tag":"hr_timesheet.weekly","name":"Log project time",
+        "params":{"source":row.model_name(),"source_id":row.int()?}}),
+    ))
+}
+#[extend(Project, addon = "hr_timesheet")]
+pub struct ProjectTime {}
+#[methods(Project, addon = "hr_timesheet")]
+impl ProjectTime {
+    #[method]
+    #[rpc(effect=read)]
+    async fn action_log_time(this: &RecordSet<Project>, tx: &mut Transaction) -> Result<Value> {
+        open(tx, this.as_records()).await
+    }
+}
+#[extend(Task, addon = "hr_timesheet")]
+pub struct TaskTime {}
+#[methods(Task, addon = "hr_timesheet")]
+impl TaskTime {
+    #[method]
+    #[rpc(effect=read)]
+    async fn action_log_time(this: &RecordSet<Task>, tx: &mut Transaction) -> Result<Value> {
+        open(tx, this.as_records()).await
+    }
+}
+#[methods(Week, addon = "hr_timesheet")]
+impl Week {
+    #[method]
+    #[rpc(effect=read)]
+    async fn action_review(this: &RecordSet<Week>, tx: &mut Transaction) -> Result<Value> {
+        this.ensure_one()?
+            .as_records()
+            .check_access(tx, Operation::Read)
+            .await?;
+        Ok(result(
+            json!({"type":"ir.actions.client","tag":"hr_timesheet.weekly","name":"Review timesheet","params":{"week_id":this.as_records().int()?}}),
+        ))
+    }
+}

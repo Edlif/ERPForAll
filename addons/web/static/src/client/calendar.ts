@@ -117,7 +117,7 @@ function filterKey(field: Field, value: unknown): { key: string; label: string }
 
 /** The bounds the calendar reads under, from Settings. */
 export interface CalendarLimits { maxEvents: number }
-export type CalendarRead = (request: { domain: unknown[]; limit: number }) => Promise<unknown>;
+export type CalendarRead = (request: { domain: unknown[]; searchDomain: unknown[]; start: string; end: string; limit: number }) => Promise<unknown>;
 export interface CalendarState { scale: CalendarScale; date: DateTime }
 
 export class CalendarModel {
@@ -138,8 +138,19 @@ export class CalendarModel {
   /** Reads the events of the visible range; a read that a newer one overtook changes nothing. */
   async load(): Promise<void> {
     const mine = ++this.request, { maxEvents } = this.limits;
-    const answer = object(await this.read({ domain: [...this.domain(), ...rangeDomain(this.config.root, this.range)], limit: maxEvents + 1 }), "calendar read");
+    const range = this.range, searchDomain = this.domain();
+    let response: unknown;
+    try {
+      response = await this.read({
+        domain: [...searchDomain, ...rangeDomain(this.config.root, range)], searchDomain, limit: maxEvents + 1,
+        start: utcWire(range.start), end: utcWire(range.end),
+      });
+    } catch (error) {
+      if (mine !== this.request) return;
+      throw error;
+    }
     if (mine !== this.request) return;
+    const answer = object(response, "calendar read");
     const records = array(answer["records"], "calendar records");
     if (records.length > maxEvents) {
       this.events = [];

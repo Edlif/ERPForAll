@@ -1,0 +1,697 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    reason = "disposable installed database fixtures"
+)]
+mod support;
+use erp_fields::{Cell, Decimal, RecId, Value};
+use erp_orm::{Command, Context, RawVals, Records, SUPERUSER_ID, Transaction};
+
+async fn xid(tx: &mut Transaction, module: &str, name: &str) -> i64 {
+    tx.query(
+        "SELECT res_id::bigint FROM ir_model_data WHERE module=$1 AND name=$2",
+        &[&module, &name],
+    )
+    .await
+    .unwrap()[0]
+        .get(0)
+}
+async fn create(tx: &mut Transaction, model: &str, vals: RawVals) -> Records {
+    tx.env()
+        .records(model)
+        .unwrap()
+        .create(tx, vec![vals])
+        .await
+        .unwrap()
+}
+/// Compile each view with the human web contract and its real user's access rules.
+async fn form(tx: &mut Transaction, model: &str, view: Value, kind: &str, control: &str) {
+    let r = tx.env().records(model).unwrap();
+    let views = vec![Value::list([view, Value::str(kind)])];
+    let Value::Json(result) = r
+        .call(
+            tx,
+            "get_views",
+            (views, 1_u64, None::<erp_fields::ValueMap>),
+        )
+        .await
+        .unwrap_or_else(|e| panic!("get_views {model} {kind}: {e}"))
+    else {
+        panic!("expected a compiled view");
+    };
+    assert!(
+        result.to_string().contains(control),
+        "{model} {kind} has no {control}"
+    );
+}
+async fn user(tx: &mut Transaction, company: i64, name: &str, roles: &[i64]) -> i64 {
+    let contact = create(
+        tx,
+        "res.partner",
+        RawVals::new()
+            .set_cell("name", Cell::Str(name.into()))
+            .set_cell("company_id", Cell::Id(company)),
+    )
+    .await;
+    create(
+        tx,
+        "res.users",
+        RawVals::new()
+            .set_cell("login", Cell::Str(name.into()))
+            .set_cell("partner_id", Cell::Id(contact.int().unwrap()))
+            .set_cell("name", Cell::Str(name.into()))
+            .set_cell("company_id", Cell::Id(company))
+            .set_commands(
+                "company_ids",
+                [Command::set([RecId::from_real(company).unwrap()])],
+            )
+            .set_commands(
+                "group_ids",
+                [Command::set(
+                    roles.iter().map(|g| RecId::from_real(*g).unwrap()),
+                )],
+            ),
+    )
+    .await
+    .int()
+    .unwrap()
+}
+#[test]
+fn ticket_hours_are_reviewed_privately_valued_and_invoiced_once() {
+    support::run(|| async {
+        let (db, installed) = support::installed(
+            &[
+                "sale_timesheet",
+                "helpdesk_timesheet",
+                "sale_expense",
+                "hr_leave_timesheet",
+            ],
+            true,
+        )
+        .await;
+        let mut tx = installed.begin(SUPERUSER_ID).await.unwrap();
+        let c = xid(&mut tx, "base", "main_company").await;
+        support::ensure_admin(&mut tx, c).await;
+        let project_group = xid(&mut tx, "project", "group_project_user").await;
+        let agent_group = xid(&mut tx, "helpdesk", "group_helpdesk_agent").await;
+        let seller = xid(&mut tx, "sales_team", "group_sale_manager").await;
+        let finance = xid(&mut tx, "account", "group_account_user").await;
+        let representative = xid(&mut tx, "sales_team", "group_sale_salesman").await;
+        let other_rep = user(&mut tx, c, "unrelated-sales-rep", &[representative]).await;
+        let user_id = user(&mut tx, c, "time-worker", &[project_group, agent_group]).await;
+        let lead_id = user(
+            &mut tx,
+            c,
+            "time-lead",
+            &[project_group, agent_group, seller, finance],
+        )
+        .await;
+        let office = xid(&mut tx, "hr_leave", "office_schedule").await;
+        create(
+            &mut tx,
+            "hr.leave.holiday",
+            RawVals::new()
+                .set_cell("name", Cell::Str("Office holiday".into()))
+                .set_cell("company_id", Cell::Id(c))
+                .set_cell(
+                    "day",
+                    Cell::Date(erp_fields::Date::from_ymd(2020, 2, 4).unwrap()),
+                ),
+        )
+        .await;
+        let employee = |uid, name: &'static str| {
+            RawVals::new()
+                .set_cell("name", Cell::Str(name.into()))
+                .set_cell("company_id", Cell::Id(c))
+                .set_cell("user_id", Cell::Id(uid))
+                .set_cell("work_schedule_id", Cell::Id(office))
+                .set_cell("tz", Cell::Str("Asia/Jakarta".into()))
+        };
+        let lead = create(&mut tx, "hr.employee", employee(lead_id, "Review manager")).await;
+        let worker = create(
+            &mut tx,
+            "hr.employee",
+            employee(user_id, "Support engineer")
+                .set_cell("parent_id", Cell::Id(lead.int().unwrap()))
+                .set_cell("hourly_cost", Cell::Decimal(Decimal::from(42))),
+        )
+        .await;
+        let customer = xid(&mut tx, "base", "partner_demo_griya_persada").await;
+        let project = create(
+            &mut tx,
+            "project.project",
+            RawVals::new()
+                .set_cell("name", Cell::Str("Support project".into()))
+                .set_cell("company_id", Cell::Id(c))
+                .set_cell("partner_id", Cell::Id(customer)),
+        )
+        .await;
+        let pid = project.int().unwrap();
+        let task = create(
+            &mut tx,
+            "project.task",
+            RawVals::new()
+                .set_cell("name", Cell::Str("Resolve incident".into()))
+                .set_cell("project_id", Cell::Id(pid)),
+        )
+        .await;
+        let team = xid(&mut tx, "helpdesk", "team_support").await;
+        let ticket = create(
+            &mut tx,
+            "helpdesk.ticket",
+            RawVals::new()
+                .set_cell("name", Cell::Str("Incident".into()))
+                .set_cell("partner_id", Cell::Id(customer))
+                .set_cell("team_id", Cell::Id(team))
+                .set_cell("followup_task_id", Cell::Id(task.int().unwrap())),
+        )
+        .await;
+        let ticket_id = ticket.int().unwrap();
+        let template_id = xid(&mut tx, "product", "product_demo_konsultasi").await;
+        let template = tx
+            .env()
+            .records("product.template")
+            .unwrap()
+            .browse([template_id])
+            .unwrap();
+        template
+            .write(
+                &mut tx,
+                RawVals::new().set_cell("invoice_policy", Cell::Str("delivery".into())),
+            )
+            .await
+            .unwrap();
+        let product:i64=tx.query("SELECT id::bigint FROM product_product WHERE product_tmpl_id=$1 ORDER BY id LIMIT 1",&[&template_id]).await.unwrap()[0].get(0);
+        let order = create(
+            &mut tx,
+            "sale.order",
+            RawVals::new()
+                .set_cell("user_id", Cell::Id(lead_id))
+                .set_cell("partner_id", Cell::Id(customer))
+                .set_cell("company_id", Cell::Id(c)),
+        )
+        .await;
+        let oid = order.int().unwrap();
+        let rate = create(
+            &mut tx,
+            "sale.order.line",
+            RawVals::new()
+                .set_cell("order_id", Cell::Id(oid))
+                .set_cell("product_id", Cell::Id(product))
+                .set_cell("product_uom_qty", Cell::Decimal(Decimal::from(20)))
+                .set_cell("price_unit", Cell::Decimal(Decimal::from(90))),
+        )
+        .await;
+        order
+            .call::<_, ()>(&mut tx, "action_confirm", ())
+            .await
+            .unwrap();
+        create(
+            &mut tx,
+            "sale.timesheet.contract",
+            RawVals::new()
+                .set_cell("company_id", Cell::Id(c))
+                .set_cell("project_id", Cell::Id(pid))
+                .set_cell("rate_line_id", Cell::Id(rate.int().unwrap())),
+        )
+        .await;
+        tx.commit().await.unwrap();
+        drop(tx);
+        let orm = support::policy_orm(&db, &installed).await;
+        let mut tx = orm
+            .begin(erp_orm::UserId::new(user_id).unwrap())
+            .await
+            .unwrap();
+        for (model, control) in [
+            ("hr.timesheet.week", "action_review"),
+            ("hr.timesheet.review", "actor_id"),
+            ("hr.timesheet.entry", "minutes"),
+            ("helpdesk.ticket", "action_log_time"),
+            ("project.project", "action_log_time"),
+            ("project.task", "action_log_time"),
+        ] {
+            form(&mut tx, model, Value::False, "form", control).await;
+        }
+        let entries = tx.env().records("hr.timesheet.entry").unwrap();
+        let args = (
+            "2020-02-05".to_string(),
+            "helpdesk.ticket".to_string(),
+            ticket_id,
+            "Repair customer installation".to_string(),
+            120_i64,
+            true,
+        );
+        let id: i64 = entries.call(&mut tx, "log_work", args).await.unwrap();
+        let entry = entries.browse([id]).unwrap();
+        assert_eq!(
+            entry.cell(&mut tx, "task_id").await.unwrap(),
+            Cell::Id(task.int().unwrap())
+        );
+        assert!(entry.cell(&mut tx, "hourly_cost").await.is_err());
+        let week = entry.related(&mut tx, "week_id").await.unwrap();
+        let wid = week.int().unwrap();
+        let model = tx.env().records("hr.timesheet.week").unwrap();
+        let Value::Json(grid) = model
+            .call(&mut tx, "weekly", ("2020-02-05".to_owned(), 0_i64))
+            .await
+            .unwrap()
+        else {
+            panic!("expected weekly grid");
+        };
+        assert_eq!(grid["start"], "2020-02-03");
+        assert_eq!(grid["entries"][0]["minutes"], 120);
+        let Value::Json(capacity) = model
+            .call(&mut tx, "weekly_capacity", ("2020-02-03".to_owned(), wid))
+            .await
+            .unwrap()
+        else {
+            panic!("expected daily capacity")
+        };
+        assert_eq!(capacity.as_array().unwrap().len(), 7);
+        assert_eq!(capacity[1]["holiday_minutes"], 480);
+        assert_eq!(capacity[1]["available_minutes"], 0);
+
+        assert!(grid["entries"][0].get("hourly_cost").is_none());
+        let Value::Json(present) = model
+            .call(&mut tx, "weekly", (String::new(), 0_i64))
+            .await
+            .unwrap()
+        else {
+            panic!("expected weekly grid");
+        };
+        let today = present["date"].as_str().unwrap().to_owned();
+        let timer_args = || {
+            (
+                today.clone(),
+                "internal".to_owned(),
+                0_i64,
+                "Incident handover".to_owned(),
+                0_i64,
+                false,
+            )
+        };
+        let timer_id: i64 = entries
+            .call(&mut tx, "log_work", timer_args())
+            .await
+            .unwrap();
+        assert!(
+            entries
+                .call::<_, i64>(&mut tx, "log_work", timer_args())
+                .await
+                .is_err()
+        );
+        let timer = entries.browse([timer_id]).unwrap();
+        timer
+            .call::<_, ()>(&mut tx, "stop_timer", ())
+            .await
+            .unwrap();
+        timer
+            .call::<_, ()>(&mut tx, "stop_timer", ())
+            .await
+            .unwrap();
+        assert!(matches!(timer.cell(&mut tx,"minutes").await.unwrap(),Cell::Int(x) if x>0));
+        assert!(
+            week.call::<_, ()>(&mut tx, "decide", ("approve".to_owned(), String::new()))
+                .await
+                .is_err()
+        );
+        week.call::<_, ()>(&mut tx, "decide", ("submit".to_owned(), String::new()))
+            .await
+            .unwrap();
+        assert!(
+            entry
+                .call::<_, ()>(&mut tx, "edit_entry", ("More hours".to_owned(), 250_i64))
+                .await
+                .is_err()
+        );
+        tx.commit().await.unwrap();
+        drop(tx);
+        let mut tx = orm
+            .begin(erp_orm::UserId::new(lead_id).unwrap())
+            .await
+            .unwrap();
+
+        for (model, control) in [
+            ("sale.timesheet.contract", "rate_line_id"),
+            ("sale.timesheet.release", "entry_id"),
+            ("sale.order.line", "timesheet_release_ids"),
+        ] {
+            form(&mut tx, model, Value::False, "form", control).await;
+        }
+        let billing_form = xid(&mut tx, "sale_timesheet", "time_entry_sales_form").await;
+        form(
+            &mut tx,
+            "hr.timesheet.entry",
+            Value::Int(billing_form),
+            "form",
+            "action_release_hours",
+        )
+        .await;
+        let lead_entries = tx.env().records("hr.timesheet.entry").unwrap();
+        let lead_log: i64 = lead_entries
+            .call(
+                &mut tx,
+                "log_work",
+                (
+                    "2020-02-05".to_owned(),
+                    "internal".to_owned(),
+                    0_i64,
+                    "Team review".to_owned(),
+                    15_i64,
+                    false,
+                ),
+            )
+            .await
+            .unwrap();
+        let orphan_week = lead_entries
+            .browse([lead_log])
+            .unwrap()
+            .related(&mut tx, "week_id")
+            .await
+            .unwrap();
+        assert!(
+            orphan_week
+                .call::<_, ()>(&mut tx, "decide", ("submit".to_owned(), String::new()))
+                .await
+                .is_err()
+        );
+        let week = tx
+            .env()
+            .records("hr.timesheet.week")
+            .unwrap()
+            .browse([wid])
+            .unwrap();
+        week.call::<_, ()>(&mut tx, "decide", ("approve".to_owned(), String::new()))
+            .await
+            .unwrap();
+        let entry = tx
+            .env()
+            .records("hr.timesheet.entry")
+            .unwrap()
+            .browse([id])
+            .unwrap();
+        let _: Value = entry
+            .call(&mut tx, "action_release_hours", ())
+            .await
+            .unwrap();
+        let _: Value = entry
+            .call(&mut tx, "action_release_hours", ())
+            .await
+            .unwrap();
+        tx.commit().await.unwrap();
+        drop(tx);
+        let mut tx = orm
+            .begin(erp_orm::UserId::new(other_rep).unwrap())
+            .await
+            .unwrap();
+        let other_entry = tx
+            .env()
+            .records("hr.timesheet.entry")
+            .unwrap()
+            .browse([id])
+            .unwrap();
+        assert!(other_entry.cell(&mut tx, "name").await.is_err());
+        drop(tx);
+        let mut tx = orm
+            .begin_with(SUPERUSER_ID, Context::new().with_company_id(c))
+            .await
+            .unwrap();
+        let entry = tx
+            .env()
+            .records("hr.timesheet.entry")
+            .unwrap()
+            .browse([id])
+            .unwrap();
+        assert_eq!(
+            entry.cell(&mut tx, "labour_cost").await.unwrap(),
+            Cell::Decimal(Decimal::from(84))
+        );
+        let charge_id = release_expense(&mut tx, c, worker.int().unwrap(), pid).await;
+        tx.commit().await.unwrap();
+        drop(tx);
+        let mut tx = orm
+            .begin_with(
+                erp_orm::UserId::new(lead_id).unwrap(),
+                Context::new().with_company_id(c),
+            )
+            .await
+            .unwrap();
+        let order = tx
+            .env()
+            .records("sale.order")
+            .unwrap()
+            .browse([oid])
+            .unwrap();
+        let entry = tx
+            .env()
+            .records("hr.timesheet.entry")
+            .unwrap()
+            .browse([id])
+            .unwrap();
+        let expense_line = bill_expense(&mut tx, charge_id, oid, product).await;
+        order
+            .call::<_, Value>(&mut tx, "action_create_draft_invoice", ())
+            .await
+            .unwrap();
+        assert!(
+            order
+                .call::<_, Value>(&mut tx, "action_create_draft_invoice", ())
+                .await
+                .is_err()
+        );
+        let items=tx.query("SELECT i.quantity,i.price_unit FROM sale_timesheet_release r JOIN sale_invoice_item x ON x.sale_line_id=r.sale_line_id JOIN account_move_line i ON i.id=x.invoice_item_id WHERE r.entry_id=$1",&[&id]).await.unwrap();
+        assert_eq!(items.len(), 1);
+        let invoice_lines=tx.query("SELECT v.move_id::bigint,v.quantity,v.price_unit FROM account_move_line v JOIN sale_invoice_item it ON it.invoice_item_id=v.id WHERE it.sale_line_id=$1 OR it.sale_line_id IN (SELECT sale_line_id FROM sale_timesheet_release WHERE entry_id=$2) ORDER BY v.price_unit",&[&expense_line,&id]).await.unwrap();
+        assert_eq!(invoice_lines.len(), 2);
+        let re_open = tx
+            .env()
+            .records("sale.expense.charge")
+            .unwrap()
+            .browse([charge_id])
+            .unwrap();
+        let Value::Map(action) = re_open.call(&mut tx, "action_invoice", ()).await.unwrap() else {
+            panic!("expected invoice action");
+        };
+        assert_eq!(
+            action.get("res_id"),
+            Some(&Value::Int(invoice_lines[0].get(0)))
+        );
+
+        assert_eq!(
+            invoice_lines[0].get::<_, i64>(0),
+            invoice_lines[1].get::<_, i64>(0)
+        );
+        assert_eq!(invoice_lines[0].get::<_, Decimal>(1), Decimal::ONE);
+        assert_eq!(invoice_lines[0].get::<_, Decimal>(2), Decimal::from(25));
+        assert_eq!(items[0].get::<_, Decimal>(0), Decimal::from(2));
+        assert_eq!(items[0].get::<_, Decimal>(1), Decimal::from(90));
+        assert_eq!(
+            worker.int().unwrap(),
+            entry
+                .related(&mut tx, "employee_id")
+                .await
+                .unwrap()
+                .int()
+                .unwrap()
+        );
+        tx.commit().await.unwrap();
+        drop(tx);
+        let mut tx = orm
+            .begin(erp_orm::UserId::new(user_id).unwrap())
+            .await
+            .unwrap();
+        let original = tx
+            .env()
+            .records("hr.timesheet.entry")
+            .unwrap()
+            .browse([id])
+            .unwrap();
+        let correction_args = |minutes: i64| {
+            (
+                "2020-02-12".to_owned(),
+                minutes,
+                "Correct recorded duration".to_owned(),
+            )
+        };
+        assert!(
+            original
+                .call::<_, i64>(&mut tx, "correct_entry", correction_args(-121))
+                .await
+                .is_err()
+        );
+        let adjustment: i64 = original
+            .call(&mut tx, "correct_entry", correction_args(-30))
+            .await
+            .unwrap();
+        assert!(
+            original
+                .call::<_, i64>(&mut tx, "correct_entry", correction_args(-91))
+                .await
+                .is_err()
+        );
+        let adjusted = tx
+            .env()
+            .records("hr.timesheet.entry")
+            .unwrap()
+            .browse([adjustment])
+            .unwrap();
+        assert_eq!(
+            adjusted.cell(&mut tx, "minutes").await.unwrap(),
+            Cell::Int(-30)
+        );
+        assert_eq!(
+            adjusted.cell(&mut tx, "ticket_id").await.unwrap(),
+            Cell::Id(ticket_id)
+        );
+        assert_eq!(
+            original.cell(&mut tx, "minutes").await.unwrap(),
+            Cell::Int(120)
+        );
+        let correction_week = adjusted.related(&mut tx, "week_id").await.unwrap();
+        let correction_week_id = correction_week.int().unwrap();
+        correction_week
+            .call::<_, ()>(&mut tx, "decide", ("submit".to_owned(), String::new()))
+            .await
+            .unwrap();
+        tx.commit().await.unwrap();
+        drop(tx);
+        let mut tx = orm
+            .begin_with(
+                erp_orm::UserId::new(lead_id).unwrap(),
+                Context::new().with_company_id(c),
+            )
+            .await
+            .unwrap();
+        let correction_week = tx
+            .env()
+            .records("hr.timesheet.week")
+            .unwrap()
+            .browse([correction_week_id])
+            .unwrap();
+        correction_week
+            .call::<_, ()>(&mut tx, "decide", ("approve".to_owned(), String::new()))
+            .await
+            .unwrap();
+        let adjustment = tx
+            .env()
+            .records("hr.timesheet.entry")
+            .unwrap()
+            .browse([adjustment])
+            .unwrap();
+        adjustment
+            .call::<_, Value>(&mut tx, "action_release_hours", ())
+            .await
+            .unwrap();
+        let order = tx
+            .env()
+            .records("sale.order")
+            .unwrap()
+            .browse([oid])
+            .unwrap();
+        order
+            .call::<_, Value>(&mut tx, "action_create_draft_invoice", ())
+            .await
+            .unwrap();
+        let credit=tx.query("SELECT m.move_type, i.quantity, i.price_unit, e.labour_cost FROM sale_timesheet_release r
+            JOIN hr_timesheet_entry e ON e.id=r.entry_id
+            JOIN sale_invoice_item s ON s.sale_line_id=r.sale_line_id
+            JOIN account_move_line i ON i.id=s.invoice_item_id JOIN account_move m ON m.id=i.move_id
+            WHERE r.entry_id=$1",&[&adjustment.int().unwrap()]).await.unwrap();
+        assert_eq!(credit.len(), 1);
+        assert_eq!(credit[0].get::<_, String>(0), "out_refund");
+        assert_eq!(credit[0].get::<_, Decimal>(1), Decimal::new(5, 1));
+        assert_eq!(credit[0].get::<_, Decimal>(2), Decimal::from(90));
+        assert_eq!(credit[0].get::<_, Decimal>(3), Decimal::from(-21));
+    });
+}
+async fn release_expense(tx: &mut Transaction, company: i64, person: i64, project: i64) -> i64 {
+    let company_record = tx
+        .env()
+        .records("res.company")
+        .unwrap()
+        .browse([company])
+        .unwrap();
+    let currency = company_record
+        .related(tx, "currency_id")
+        .await
+        .unwrap()
+        .int()
+        .unwrap();
+    let journal = xid(tx, "account", "journal_demo_general").await;
+    let account = xid(tx, "account", "account_demo_purchases").await;
+    let payable = xid(tx, "account", "account_demo_payable").await;
+    let clearing = xid(tx, "account", "account_demo_bank").await;
+    let category = create(
+        tx,
+        "hr.expense.category",
+        RawVals::new()
+            .set_cell("name", Cell::Str("Travel receipts".into()))
+            .set_cell("company_id", Cell::Id(company))
+            .set_cell("journal_id", Cell::Id(journal))
+            .set_cell("account_id", Cell::Id(account))
+            .set_cell("payable_id", Cell::Id(payable))
+            .set_cell("clearing_id", Cell::Id(clearing))
+            .set_cell("requires_receipt", Cell::Bool(false)),
+    )
+    .await;
+    let claim = create(
+        tx,
+        "hr.expense",
+        RawVals::new()
+            .set_cell("name", Cell::Str("Customer visit receipt".into()))
+            .set_cell("date", Cell::Date(erp_fields::Date::today()))
+            .set_cell("employee_id", Cell::Id(person))
+            .set_cell("currency_id", Cell::Id(currency))
+            .set_cell("amount_total", Cell::Decimal(Decimal::from(25)))
+            .set_cell("category_id", Cell::Id(category.int().unwrap()))
+            .set_cell("paid_by", Cell::Str("company".into()))
+            .set_cell("project_id", Cell::Id(project))
+            .set_cell("billable", Cell::Bool(true)),
+    )
+    .await;
+    claim.call::<_, ()>(tx, "action_submit", ()).await.unwrap();
+    claim.call::<_, ()>(tx, "action_approve", ()).await.unwrap();
+    claim.call::<_, Value>(tx, "action_post", ()).await.unwrap();
+    claim
+        .call::<_, Value>(tx, "action_release_to_sales", ())
+        .await
+        .unwrap();
+    tx.query(
+        "SELECT id FROM sale_expense_charge WHERE expense_id=$1",
+        &[&claim.int().unwrap()],
+    )
+    .await
+    .unwrap()[0]
+        .get(0)
+}
+async fn bill_expense(tx: &mut Transaction, id: i64, order: i64, product: i64) -> i64 {
+    let charge = tx
+        .env()
+        .records("sale.expense.charge")
+        .unwrap()
+        .browse([id])
+        .unwrap();
+    charge
+        .write(
+            tx,
+            RawVals::new()
+                .set_cell("order_id", Cell::Id(order))
+                .set_cell("product_id", Cell::Id(product)),
+        )
+        .await
+        .unwrap();
+    for _ in 0..2 {
+        charge
+            .call::<_, Value>(tx, "action_add_to_order", ())
+            .await
+            .unwrap();
+    }
+    charge
+        .related(tx, "sale_line_id")
+        .await
+        .unwrap()
+        .int()
+        .unwrap()
+}

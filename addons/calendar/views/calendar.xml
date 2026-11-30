@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<erp>
+  <record id="action_agenda" model="ir.actions.client"><field name="name">Calendar</field><field name="tag">calendar.agenda</field></record>
+  <record id="event_calendar" model="ir.ui.view">
+    <field name="name">Meeting calendar</field><field name="model">calendar.event</field>
+    <field name="arch" type="xml">
+      <calendar string="Calendar" date_start="start_at" date_stop="end_at" all_day="all_day" color="owner_id" mode="week" scales="day,week,month" create="0" edit="0" delete="0" quick_create="0">
+        <field name="owner_id" string="Calendar owner" filters="1"/>
+      </calendar>
+    </field>
+  </record>
+  <record id="event_search" model="ir.ui.view">
+    <field name="name">Calendar search</field><field name="model">calendar.event</field>
+    <field name="arch" type="xml"><search string="Calendar"><field name="name" string="Subject"/></search></field>
+  </record>
+  <record id="action_meeting_calendar" model="ir.actions.act_window">
+    <field name="name">Calendar</field><field name="res_model">calendar.event</field>
+    <field name="view_mode">calendar</field>
+  </record>
+  <menuitem id="menu_root" name="Calendar" sequence="48" web_icon="lucide:calendar-days" groups="base.group_user"/>
+  <menuitem id="menu_agenda" name="My Calendar" parent="menu_root" action="action_meeting_calendar" groups="base.group_user"/>
+</erp>

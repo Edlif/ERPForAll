@@ -55,6 +55,16 @@ members = [
     "addons/helpdesk_sale",
     "addons/helpdesk_stock",
     "addons/helpdesk_account",
+    "addons/calendar",
+    "addons/hr_leave",
+    "addons/hr_expense",
+    "addons/documents_expense",
+    "addons/sale_expense",
+    "addons/hr_timesheet",
+    "addons/helpdesk_timesheet",
+    "addons/sale_timesheet",
+    "addons/hr_leave_timesheet",
+    "addons/calendar_leave",
     "addons/documents",
     "addons/sign",
     "addons/documents_approvals",
@@ -178,6 +188,16 @@ erp-addon-helpdesk-project = { path = "addons/helpdesk_project" }
 erp-addon-helpdesk-sale = { path = "addons/helpdesk_sale" }
 erp-addon-helpdesk-stock = { path = "addons/helpdesk_stock" }
 erp-addon-helpdesk-account = { path = "addons/helpdesk_account" }
+erp-addon-calendar = { path = "addons/calendar" }
+erp-addon-hr-leave = { path = "addons/hr_leave" }
+erp-addon-hr-expense = { path = "addons/hr_expense" }
+erp-addon-documents-expense = { path = "addons/documents_expense" }
+erp-addon-sale-expense = { path = "addons/sale_expense" }
+erp-addon-hr-timesheet = { path = "addons/hr_timesheet" }
+erp-addon-helpdesk-timesheet = { path = "addons/helpdesk_timesheet" }
+erp-addon-sale-timesheet = { path = "addons/sale_timesheet" }
+erp-addon-hr-leave-timesheet = { path = "addons/hr_leave_timesheet" }
+erp-addon-calendar-leave = { path = "addons/calendar_leave" }
 erp-addon-documents = { path = "addons/documents" }
 erp-sign-worker = { path = "crates/erp-sign-worker" }
 erp-addon-sign = { path = "addons/sign" }

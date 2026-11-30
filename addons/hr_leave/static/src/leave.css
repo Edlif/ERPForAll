@@ -1,0 +1,51 @@
+/*! SPDX-License-Identifier: MIT OR Apache-2.0 */
+.leave-dashboard {
+  max-width: 52rem;
+  margin-inline: auto;
+  padding: clamp(1rem, 3vw, 2.5rem);
+}
+.leave-dashboard header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  flex-wrap: wrap;
+}
+.leave-dashboard h1 {
+  margin-block: 0;
+}
+.leave-dashboard p {
+  margin-block: 1.4rem 0.5rem;
+}
+.leave-balances {
+  margin-block: 0.5rem 1.5rem;
+}
+.leave-balances div {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 1rem;
+  padding-block: 0.85rem;
+  border-bottom: 1px solid var(--erp-border, #bcc5d0);
+}
+.leave-balances dd {
+  margin: 0;
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+  text-align: end;
+}
+.leave-dashboard button {
+  min-height: 2.75rem;
+}
+@media (max-width: 34rem) {
+  .leave-dashboard header {
+    align-items: stretch;
+  }
+  .leave-balances div {
+    flex-wrap: wrap;
+  }
+}
+
+.leave-dashboard [hidden] {
+  display: none;
+}

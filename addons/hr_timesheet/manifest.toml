@@ -1,0 +1,10 @@
+name = "Timesheets"
+summary = "Weekly project time, approvals and labour costs"
+category = "Services/Timesheets"
+version = "1.0.0"
+license = "MIT OR Apache-2.0"
+author = "ERPForAll"
+application = true
+icon = "lucide:timer"
+depends = ["base","web","hr","project"]
+data = ["security/groups.xml","security/ir.access.csv","views/timesheets.xml"]

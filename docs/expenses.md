@@ -1,0 +1,33 @@
+# Expenses
+
+## Set up Finance and employee access
+
+In **Expenses → Configuration → Expense categories**, an Accounting manager chooses the company, posting journal, expense account, recoverable input tax account, employee payable account and company payment clearing account for each category. Enable **Receipt required** for categories that need supporting evidence. The employee payable account must support reconciliation. Demo installations include an Office supplies category.
+
+Link each claimant's employee record to a user, link that user to its contact and set the employee's line manager. The claimant submits expenses, the direct manager reviews them and an Accounting user posts them. Finance configures an exchange rate in Accounting for the receipt date when the receipt currency differs from the company currency.
+
+## Record and review a receipt
+
+Open **Expenses → My expenses**, create a claim and enter the merchant, receipt date, category, currency and receipt total. The total includes recoverable tax. Select who paid, attach the receipt or choose **Take photo** on a mobile device. Save the draft. With Receipt Recognition installed, review the OCR suggestions and apply the fields after checking them against the original. This uses the local Documents worker and its configured model. Manual entry is available when recognition is unavailable.
+
+Assign a project for customer work. For management reporting, select a single cost center or distribute the net cost among cost centers with percentages totaling 100. Select **Bill customer** before submission if Sales should recover the cost.
+
+Choose **Submit expense**. A manager uses **Team approvals** to approve the expense or enter a reason and return it to the claimant. Finance uses **Preview journal** to inspect the account, debit, credit and currency conversion before choosing **Post to Accounting**.
+
+## Reimbursements and advances
+
+For employee-paid expenses, posting debits the expense account and any recoverable tax, then credits the employee payable. **Finance → Reimbursements due** shows open claims. In **Payments and cash returns**, choose the expense, payment journal, bank or cash account, date and amount. **Post and reconcile** updates the claim's open amount. Multiple payments can settle a claim. Company-paid expenses credit the configured clearing account directly.
+
+To issue an advance, open **Travel advances**, select the employee, a reconcilable employee advance asset, a bank or cash journal and the disbursement account. **Issue advance** records the transfer. The claimant selects the advance on an employee-paid expense. Posting uses the open advance first, and any excess becomes an employee payable.
+
+For an advance of 1,000,000 and a receipt of 800,000, the advance shows 200,000 outstanding. Create a cash return against the advance for 200,000 and choose **Post and reconcile**. The remaining balance becomes zero. Advance age counts calendar days while a balance remains outstanding.
+
+Finance can reverse posted payments and cash returns from their source. Reverse repayments before reversing the associated claim, and reverse applied claims and cash returns before reversing their advance. Each reversal keeps its original journal link and updates open items.
+
+## Analyze costs and bill customers
+
+**Reporting → Expense review and posted spend** compares manager and Finance backlogs at gross receipt values with posted net expense and its billable portion. Open a period, compare it to a prior period and unfold a line to inspect the source. The backlog uses the current approval state and the expense date. Posted amounts use the accounting date and the selected company's currency.
+
+**Reporting → Expense analysis** opens the journal-backed pivot. Group posted costs by employee, department at posting, category, project or cost center. Open its underlying journal items to check an amount. Reversals offset the original cost. **Budget versus actual** opens Accounting budget lines, where authorized controllers review plan, actual and availability for the same cost centers.
+
+With Sales installed, Finance opens a posted billable expense and chooses **Release to Sales**. Sales selects a service and a confirmed order for the project's customer. **Add to order** creates a single charge at posted net cost converted to the order currency. **Prepare or open invoice** uses ordinary Sales invoicing, so approved time and other eligible order items can appear on the same document. Repeating the action opens the existing invoice. A charge can be withdrawn before invoicing. Use Accounting's customer credit-note workflow for billed corrections.

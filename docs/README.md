@@ -13,5 +13,7 @@ deploying ERPForAll from this repository.
 
 The [Helpdesk guide](helpdesk.md) covers ticket operations, the customer portal and connecting a support mailbox.
 
+The [Workforce guide](workforce.md) covers Leave, Expenses, Timesheets, shared availability and calendar connections.
+
 Contributing rules (licence, sign-off, build and test commands) are in [CONTRIBUTING.md](../CONTRIBUTING.md);
 reporting a security problem is in [SECURITY.md](../SECURITY.md).

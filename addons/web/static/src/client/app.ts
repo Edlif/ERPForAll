@@ -1,4 +1,5 @@
 /*! SPDX-License-Identifier: MIT OR Apache-2.0 */
+import { calendarProjections } from "./calendar-projection.js";
 import { setClientLanguage, t } from "./translate.js";
 import { clearProtectedTabState } from "./session-boundary.js";
 import { PanelCompatibilityError, PanelRecoverySafety, attemptPanelRecovery } from "./panel-recovery.js";
@@ -2602,6 +2603,7 @@ export class HumanApp {
           stagedDisposers.push(nextDispose);
         } else if (view.type === "calendar") {
           const calendar = await this.calendarView(staging, panel, actionTitle, description, view, route, generation, views as [number | null, string][], {baseDomain: actionDomain, context, searchDefaults});
+          nextService = calendar.service;
           nextDispose = calendar.dispose;
           stagedDisposers.push(nextDispose);
         } else if (view.type === "graph") {
@@ -2969,7 +2971,7 @@ export class HumanApp {
   }
 
   /** The calendar view: the search bar's domain, the events of the visible range, the grids and the side panel, and the scale and day in the address. */
-  private async calendarView(staging: HTMLElement, panel: HTMLElement, actionTitle: string, description: Description, view: View, route: Route, generation: number, availableViews: [number | null, string][], scope: { baseDomain: unknown[]; context: Record<string, unknown>; searchDefaults?: ReadonlyMap<string, unknown> }): Promise<{ dispose: () => void }> {
+  private async calendarView(staging: HTMLElement, panel: HTMLElement, actionTitle: string, description: Description, view: View, route: Route, generation: number, availableViews: [number | null, string][], scope: { baseDomain: unknown[]; context: Record<string, unknown>; searchDefaults?: ReadonlyMap<string, unknown> }): Promise<{ dispose: () => void; service?: ServiceController }> {
     const { context, baseDomain } = scope;
     if (route.id !== undefined) throw new ClientError("validation", "The calendar view shows a range of records; the address cannot name one record.");
     const config = readCalendarView(view), zone = this.editorLocale.tz;
@@ -3012,13 +3014,24 @@ export class HumanApp {
       searchModel.addFieldFacet(field.name, route.search);
     }
     const read = { display_name: {}, ...specification(config.readFields) };
-    const model = new CalendarModel(config, ({ domain, limit }) => this.rpc.call(description.model, "web_search_read", {
-      domain, specification: read, limit, order: `${config.root.dateStart.name} asc, id asc`, context
-    }), () => searchModel.getDomain(), { maxEvents }, zone, initial);
+    const current = (): boolean => generation === this.generation && !this.expired;
+    const projection = calendarProjections.has(description.model)
+      ? calendarProjections.get(description.model)({
+          rpc: this.rpc, context, editorLocale: this.editorLocale, messages: this.messages, run: this.run,
+          userId: this.userId, reload: async () => { if (current()) await calendar.reload(current); },
+          date: () => model.state.date.toISODate()!,
+        }) : undefined;
+    const model: CalendarModel = new CalendarModel(config, request => projection
+      ? projection.read({start:request.start, end:request.end, limit:request.limit, domain:request.searchDomain})
+      : this.rpc.call(description.model, "web_search_read", {
+        domain: request.domain, specification: read, limit: request.limit, order: `${config.root.dateStart.name} asc, id asc`, context
+      }), () => searchModel.getDomain(), { maxEvents }, zone, initial);
     let refused: unknown;
     try { await model.load(); }
-    catch (error) { if (!(error instanceof ClientError) || error.kind !== "validation") throw error; refused = error; } // the bound: the view opens and says why it is empty
-    const current = (): boolean => generation === this.generation && !this.expired;
+    catch (error) {
+      if (!(error instanceof ClientError) || error.kind !== "validation") { projection?.dispose(); throw error; }
+      refused = error;
+    } // the bound: the view opens and says why it is empty
     const writeAddress = (): void => {
       if (!current()) return; // the user left this calendar: the address is the next page's
       const proposed = { ...route, ...paramsFromState(model.state) };
@@ -3064,6 +3077,10 @@ export class HumanApp {
         await this.rpc.call(description.model, "unlink", { ids: [event.id], context }, { write: true });
         return true;
       },
+      ...(projection ? {
+        controls: projection.controls, createInEditor: projection.create, canOpen: event => projection.canOpen(event.record),
+        open: event => projection.open(event.record), access: undefined, update: undefined, create: undefined, remove: undefined,
+      } : {}),
       failed: refused === undefined ? undefined : (refused as ClientError).message,
     });
 
@@ -3100,7 +3117,7 @@ export class HumanApp {
     if (toolsArea) toolsArea.replaceChildren(switcher);
     else (panel.querySelector(".control-panel-heading") || panel).append(el("div", undefined, "control-panel-tools"), switcher);
     staging.append(calendar.element);
-    return { dispose: () => { calendar.dispose(); searchBar.dispose(); } };
+    return { dispose: () => { projection?.dispose(); calendar.dispose(); searchBar.dispose(); }, ...(projection?.edits ? { service: projection.edits } : {}) };
   }
 
   /** The graph view: the search bar's domain and Group By (two levels), one grouped read per change of what is drawn, the chart, and its state in the address. */
