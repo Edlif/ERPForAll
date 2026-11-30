@@ -893,13 +893,19 @@ async fn drafts_read_references_only_through_readable_origins() {
         .await
         .unwrap();
     let link = erp_orm::RawVals::new().set_cell("null_id", Cell::Id(unsaved.rec_ids()[0].get()));
+    draft.write(&mut tx, link.clone()).await.unwrap();
+    assert_eq!(
+        draft.cell(&mut tx, "null_id").await.unwrap(),
+        Cell::Id(unsaved.rec_ids()[0].get())
+    );
+    let persisted = holders.browse([shown]).unwrap();
     let result = tx
-        .savepoint(async |tx| draft.write(tx, link.clone()).await)
+        .savepoint(async |tx| persisted.write(tx, link).await)
         .await;
     error(
         result.unwrap_err(),
         ErrorKind::Validation,
-        "prel.holder.null_id: a company-dependent many2one to an unsaved record is not supported until a later release",
+        "prel.holder.null_id: save the related record before writing a company-dependent many2one",
     );
     // a hidden origin: the draft's read is refused like the stored record's, twice
     let secret = tx

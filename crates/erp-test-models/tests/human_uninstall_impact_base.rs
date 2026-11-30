@@ -99,35 +99,36 @@ async fn installed_note_with_base() -> (TestDb, Addons, ModuleSystem, OperationO
 }
 
 #[tokio::test]
-async fn production_base_unsupported_schema_is_explicitly_refused() {
+async fn production_base_previews_note_and_rejects_an_outdated_confirmation() {
     let (db, _addons, system, installed) = installed_note_with_base().await;
     let before = rows(
         &installed.orm,
         "SELECT id::text, model FROM ir_model_fields WHERE model='test.note' ORDER BY id",
     )
     .await;
-    let diagnostic = "Uninstall impact cannot describe custom index support on table 'ir_dated_parameter'; unsupported until a later release";
-    for error in [
-        system
-            .preview_uninstall_authorized(&[n("note")], &allowed())
-            .await
-            .unwrap_err(),
-        system
-            .uninstall_authorized(
-                &[n("note")],
-                &format!("uninstall-v1:{}", "0".repeat(64)),
-                &allowed(),
-            )
-            .await
-            .unwrap_err(),
-    ] {
-        match error {
-            erp_modules::Error::Orm(source) => {
-                assert_eq!(source.kind(), erp_fields::ErrorKind::Validation);
-                assert_eq!(source.message(), diagnostic);
-            }
-            other => panic!("expected unsupported base-schema refusal, got {other:?}"),
+    let preview = system
+        .preview_uninstall_authorized(&[n("note")], &allowed())
+        .await
+        .unwrap();
+    assert_eq!(preview.resolved(), &[n("note")]);
+    assert_eq!(preview.dropped_models()[0].row_count(), "1");
+    let err = system
+        .uninstall_authorized(
+            &[n("note")],
+            &format!("uninstall-v1:{}", "0".repeat(64)),
+            &allowed(),
+        )
+        .await
+        .unwrap_err();
+    match err {
+        erp_modules::Error::Orm(source) => {
+            assert_eq!(source.kind(), erp_fields::ErrorKind::Conflict);
+            assert_eq!(
+                source.message(),
+                "Uninstall impact changed; preview again before confirming"
+            );
         }
+        other => panic!("expected stale confirmation, got {other:?}"),
     }
     assert_eq!(
         rows(
