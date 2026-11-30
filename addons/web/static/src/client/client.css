@@ -2450,7 +2450,7 @@ input[type="file"][hidden] { display: none; }
 .erp-mail-chatter .erp-mail-thread { padding: 0 12px 12px; }
 .erp-mail-chatter .erp-mail-message.is-note { margin: 8px 0; }
 .erp-mail-day { margin: 8px 0 0; padding: 8px 0 4px; font-weight: 500; border-bottom: 0; }
-.erp-mail-chatter .erp-mail-message { position: relative; }
+.erp-mail-chatter .erp-mail-message-row { position: relative; }
 .erp-mail-chatter .erp-mail-message-head { margin-bottom: 4px; }
 .erp-mail-chatter .erp-mail-toolbar { position: absolute; top: 4px; inset-inline-end: 0; margin: 0; padding: 2px; gap: 2px; background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius-control); box-shadow: var(--shadow-sm); }
 .erp-mail-chatter .erp-mail-toolbar[hidden] { display: none; }

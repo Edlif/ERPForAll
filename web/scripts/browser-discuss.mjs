@@ -93,7 +93,14 @@ try {
   const chat = second.getByRole("region", { name: "Chat with Live meeting" });
   await chat.locator(".erp-mail-message").filter({ hasText: text }).waitFor();
   await message(first).hover();
-  await button(message(first), "Save message").click();
+  const saveMessage = button(message(first), "Save message");
+  assert.ok(await saveMessage.evaluate((control) => {
+    const date = control.closest("article").querySelector(".erp-mail-day").getBoundingClientRect();
+    const bounds = control.getBoundingClientRect();
+    const hit = document.elementFromPoint(bounds.x + bounds.width / 2, bounds.y + bounds.height / 2);
+    return bounds.top >= date.bottom && control.contains(hit);
+  }), "The day separator must leave the message's Save control visible and clickable");
+  await saveMessage.click();
   await button(sidebar(second), "Saved").click();
   await channel(second, name).getByText(text, { exact: true }).waitFor();
   await channel(second, name).click();
