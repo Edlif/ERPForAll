@@ -6,7 +6,11 @@
 use erp_sdk::prelude::*;
 
 use super::{db, refresh_budget_lines};
+mod allocation;
 mod procurement;
+use allocation::Basis;
+use erp_addon_analytic::dimensions::{Share, parse_distribution};
+use erp_sdk::serde_json::{Value as Json, json};
 pub use procurement::{ReservationRequest, sync_pre_po_reservations, sync_procurement_exposure};
 
 /// Group allowed to bypass Hard-Stop AVC budget refusals for authorized overrides.
@@ -95,6 +99,7 @@ pub struct CommitmentRequest {
     pub company_id: i64,
     pub account_id: Option<i64>,
     pub analytic_account_id: Option<i64>,
+    pub analytic_distribution: Option<erp_sdk::serde_json::Value>,
     pub asset_id: Option<i64>,
     pub date: Date,
     pub amount: Decimal,
@@ -172,6 +177,28 @@ pub struct AccountBudgetCommitment {
         string = "Cost Center"
     )]
     pub analytic_account_id: Option<RecId>,
+    /// Exact share weights and matching portions for liquidation of partial bills and credits.
+    #[field(json, readonly = true, copy = false)]
+    pub allocation_basis: Option<Json>,
+    /// Unsplit PO exposure. Reporting counts once per company, source model and source id.
+    #[field(json, readonly = true, copy = false, string = "Source distribution")]
+    pub source_distribution: Option<Json>,
+    #[field(
+        monetary,
+        currency_field = "currency_id",
+        readonly = true,
+        copy = false,
+        string = "Source ordered amount"
+    )]
+    pub source_ordered_amount: Decimal,
+    #[field(
+        monetary,
+        currency_field = "currency_id",
+        readonly = true,
+        copy = false,
+        string = "Source open amount"
+    )]
+    pub source_open_amount: Decimal,
     /// CIP Asset if applicable.
     #[field(
         many2one,
@@ -250,6 +277,8 @@ impl AccountBudgetCommitment {
 struct MatchedBudgetLine {
     id: i64,
     check_commitments: bool,
+    basis: Basis,
+    rounding: Decimal,
 }
 
 async fn verdict_on_change(
@@ -292,67 +321,41 @@ async fn verdict_on_change(
     ))
 }
 
-async fn find_and_lock_matching_budget_lines(
-    tx: &mut Transaction,
-    company_id: i64,
-    date: Date,
-    account_id: Option<i64>,
-    analytic_account_id: Option<i64>,
-    asset_id: Option<i64>,
-) -> Result<Vec<MatchedBudgetLine>> {
-    matching_budget_lines(
-        tx,
-        company_id,
-        date,
-        account_id,
-        analytic_account_id,
-        asset_id,
-        &[],
-    )
-    .await
-}
-
 async fn matching_budget_lines(
     tx: &mut Transaction,
     company_id: i64,
     date: Date,
     account_id: Option<i64>,
-    analytic_account_id: Option<i64>,
+    shares: &[Share],
     asset_id: Option<i64>,
     carried_from: &[i64],
 ) -> Result<Vec<MatchedBudgetLine>> {
-    // Match active validated OPEX/CAPEX budget lines covering `date` and matching
-    // asset_id, Cost Center (exact or parent group via parent_path), and/or GL account.
+    // An uncoded source still matches GL-only and asset-only budgets.
+    let slices = if shares.is_empty() {
+        json!([[]])
+    } else {
+        json!(shares.iter().map(|s| &s.accounts).collect::<Vec<_>>())
+    };
     let rows = tx
         .query(
-            "SELECT l.id::int8, COALESCE(p.check_commitments,true) \
-             FROM account_budget_line l \
-             JOIN account_budget b ON b.id = l.budget_id \
-             LEFT JOIN account_budget_profile p ON p.id = b.profile_id \
-             LEFT JOIN account_analytic_account req_cc ON req_cc.id = $4 \
-             LEFT JOIN account_analytic_account bl_cc ON bl_cc.id = l.analytic_account_id \
-             WHERE b.company_id = $1 \
-               AND (b.state = 'validate' OR l.id=ANY($6::int8[])) \
-               AND COALESCE(b.budget_type, 'opex') IN ('opex', 'capex') \
-               AND l.date_from <= $2 AND l.date_to >= $2 \
-               AND (l.account_id IS NOT NULL OR l.analytic_account_id IS NOT NULL OR l.asset_id IS NOT NULL) \
-               AND (l.asset_id IS NULL OR l.asset_id = $5) \
-               AND (l.account_id IS NULL OR l.account_id = $3) \
-               AND (l.analytic_account_id IS NULL \
-                    OR (req_cc.id IS NOT NULL AND (req_cc.id = bl_cc.id \
-                        OR (bl_cc.parent_path IS NOT NULL AND req_cc.parent_path IS NOT NULL \
-                            AND starts_with(req_cc.parent_path, bl_cc.parent_path))))) \
-             ORDER BY l.id \
-             FOR UPDATE OF l",
-            &[&company_id, &date, &account_id, &analytic_account_id, &asset_id, &carried_from],
+            include_str!("avc/matching.sql"),
+            &[
+                &company_id,
+                &date,
+                &account_id,
+                &slices,
+                &asset_id,
+                &carried_from,
+            ],
         )
         .await?;
-
     rows.iter()
         .map(|r| {
             Ok(MatchedBudgetLine {
                 id: r.try_get(0).map_err(db)?,
                 check_commitments: r.try_get(1).map_err(db)?,
+                basis: Basis::new(shares, &r.try_get::<_, Vec<i32>>(2).map_err(db)?)?,
+                rounding: r.try_get(3).map_err(db)?,
             })
         })
         .collect()
@@ -388,7 +391,7 @@ pub async fn release_commitments_for_source(
     let rows = tx
         .query(
             "UPDATE account_budget_commitment \
-             SET state = 'cancelled', open_amount = 0, write_date = now() AT TIME ZONE 'UTC' \
+             SET state = 'cancelled', open_amount = 0, source_open_amount=0, write_date = now() AT TIME ZONE 'UTC' \
              WHERE source_model = $1 AND source_id = ANY($2::int8[]) \
                AND state IN ('open','partially_billed','closed') \
              RETURNING budget_line_id::int8",
@@ -403,8 +406,11 @@ pub async fn release_commitments_for_source(
         }
     }
     if !touched.is_empty() {
-        tx.invalidate_model("account.budget.commitment", Some(&["open_amount", "state"]))
-            .await?;
+        tx.invalidate_model(
+            "account.budget.commitment",
+            Some(&["source_open_amount", "open_amount", "state"]),
+        )
+        .await?;
         touched.sort_unstable();
         touched.dedup();
         refresh_budget_lines(tx, &touched).await?;
@@ -425,11 +431,12 @@ async fn reconcile_linked_bills(
         return Ok(released);
     }
     let rows=tx.query(
-        "SELECT c.id::int8,c.source_id::int8,c.budget_line_id::int8,c.ordered_amount,c.open_amount
-         FROM account_budget_commitment c WHERE c.source_model='purchase.order.line'
+        "SELECT c.id::int8,c.source_id::int8,c.budget_line_id::int8,c.ordered_amount,c.open_amount,c.allocation_basis,cur.rounding,CASE WHEN c.allocation_basis IS NULL THEN c.ordered_amount ELSE c.source_ordered_amount END,c.source_open_amount
+         FROM account_budget_commitment c JOIN res_currency cur ON cur.id=c.currency_id WHERE c.source_model='purchase.order.line'
          AND c.state IN ('open','partially_billed','closed') AND c.source_id IN (
            SELECT purchase_line_id FROM purchase_direct_bill_line WHERE bill_id=ANY($1::int8[]))
          ORDER BY c.source_id,c.id FOR UPDATE OF c", &[&changed_moves]).await?;
+    let mut changed_source = false;
     let mut previous = None;
     let mut net = Decimal::ZERO;
     for row in rows {
@@ -447,21 +454,37 @@ async fn reconcile_linked_bills(
             net = procurement::posted_purchase_amount(tx, po, posting_moves).await?;
             previous = Some(po);
         }
-        let (billed, open, state) = procurement::commitment_balance(ordered, net);
-        if prior != open {
+        let (billed, open, state) = procurement::commitment_balance(
+            ordered,
+            Basis::read(row.try_get::<_, Option<Json>>(5).map_err(db)?.as_ref())?
+                .amount(net, row.try_get(6).map_err(db)?)?,
+        );
+        let source_ordered: Decimal = row.try_get(7).map_err(db)?;
+        let (_, source_open, _) = procurement::commitment_balance(source_ordered, net);
+        let previous_source: Option<Decimal> = row.try_get(8).map_err(db)?;
+        if prior != open || previous_source != Some(source_open) {
+            changed_source = true;
             tx.execute(
-                "UPDATE account_budget_commitment SET liquidated_amount=$2,open_amount=$3,state=$4,
+                "UPDATE account_budget_commitment SET liquidated_amount=$2,open_amount=$3,state=$4,source_open_amount=$5,source_ordered_amount=$6,
                          write_date=now() AT TIME ZONE 'UTC' WHERE id=$1",
-                &[&id, &billed, &open, &state],
+                &[&id, &billed, &open, &state,&source_open,&source_ordered],
             )
             .await?;
-            *released.entry(budget).or_default() += prior - open;
+            if prior != open {
+                *released.entry(budget).or_default() += prior - open;
+            }
         }
     }
-    if !released.is_empty() {
+    if changed_source {
         tx.invalidate_model(
             "account.budget.commitment",
-            Some(&["liquidated_amount", "open_amount", "state"]),
+            Some(&[
+                "liquidated_amount",
+                "open_amount",
+                "state",
+                "source_ordered_amount",
+                "source_open_amount",
+            ]),
         )
         .await?;
     }
@@ -522,7 +545,7 @@ pub async fn check_and_apply_move_avc(
             "WITH md AS (SELECT * FROM unnest($1::int8[], $2::date[]) AS t(move_id, eff_date)) \
              SELECT l.id::int8, l.company_id::int8, md.eff_date, l.account_id::int8, \
                     l.analytic_account_id::int8, l.asset_id::int8, COALESCE(l.balance, 0), \
-                    COALESCE(a.internal_group, '')::text, l.move_id::int8 \
+                    COALESCE(a.internal_group, '')::text, l.move_id::int8, l.analytic_distribution \
              FROM md \
              JOIN account_move_line l ON l.move_id = md.move_id \
              JOIN account_account a ON a.id = l.account_id \
@@ -555,18 +578,21 @@ pub async fn check_and_apply_move_avc(
         let asset_id: Option<i64> = row.try_get(5).map_err(db)?;
         let spend: Decimal = row.try_get(6).map_err(db)?;
         let move_id: i64 = row.try_get(8).map_err(db)?;
-        for bl in find_and_lock_matching_budget_lines(
+        let raw: Option<Json> = row.try_get(9).map_err(db)?;
+        let shares = parse_distribution(raw.as_ref(), analytic_id)?;
+        for bl in matching_budget_lines(
             tx,
             company_id,
             date,
             Some(account_id),
-            analytic_id,
+            &shares,
             asset_id,
+            &[],
         )
         .await?
         {
             let (sum, docs) = postings.entry(bl.id).or_default();
-            *sum += spend;
+            *sum += bl.basis.amount(spend, bl.rounding)?;
             docs.insert(move_id);
         }
     }

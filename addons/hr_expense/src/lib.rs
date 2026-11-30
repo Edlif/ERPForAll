@@ -3,6 +3,7 @@
 erp_sdk::addon!(
     name = "hr_expense",
     depends = [
+        "approvals",
         "base",
         "web",
         "hr",
@@ -14,6 +15,8 @@ erp_sdk::addon!(
 );
 
 mod accounting;
+mod analysis;
+mod approvals;
 mod models;
 mod move_guard;
 mod workflow;

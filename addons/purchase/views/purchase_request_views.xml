@@ -5,14 +5,14 @@
     <field name="name">purchase.request.line.list</field><field name="model">purchase.request.line</field>
     <field name="arch" type="xml"><list>
       <field name="product_id"/><field name="product_qty"/><field name="uom_id"/><field name="price_unit"/>
-      <field name="analytic_account_id" groups="account.group_cost_center_controlling"/><field name="asset_id" groups="account.group_asset_cip"/>
+      <field name="analytic_account_id" groups="account.group_cost_center_controlling"/><field name="company_id" invisible="1" readonly="1"/><field name="analytic_distribution" widget="analytic_distribution" groups="account.group_cost_center_controlling"/><field name="asset_id" groups="account.group_asset_cip"/>
     </list></field>
   </record>
   <record id="view_purchase_request_line_form" model="ir.ui.view">
     <field name="name">purchase.request.line.form</field><field name="model">purchase.request.line</field>
     <field name="arch" type="xml"><form string="Requested Item"><sheet><group>
       <group><field name="product_id"/><field name="product_qty"/><field name="uom_id"/><field name="price_unit"/></group>
-      <group><field name="analytic_account_id" groups="account.group_cost_center_controlling"/><field name="asset_id" groups="account.group_asset_cip"/></group>
+      <group><field name="analytic_account_id" groups="account.group_cost_center_controlling"/><field name="company_id" invisible="1" readonly="1"/><field name="analytic_distribution" widget="analytic_distribution" groups="account.group_cost_center_controlling"/><field name="asset_id" groups="account.group_asset_cip"/></group>
     </group></sheet></form></field>
   </record>
   <record id="view_purchase_request_list" model="ir.ui.view">

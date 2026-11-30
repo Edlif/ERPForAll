@@ -423,7 +423,8 @@ async fn sale_line(tx: &mut Transaction, charge: &Records) -> Result<Records> {
             ),
         )
         .await?;
-    let vals = RawVals::new()
+    let analytics: RawVals = claim.call(tx, "_billing_analytics", ()).await?;
+    let vals = analytics
         .set_cell("order_id", Cell::Id(order.int()?))
         .set_cell("product_id", Cell::Id(product.int()?))
         .set_cell("name", charge.cell(tx, "name").await?)
@@ -479,6 +480,8 @@ impl ExpenseOrderLine {
             "qty_delivered",
             "price_unit",
             "discount",
+            "analytic_distribution",
+            "analytic_account_id",
             "expense_charge_ids",
         ]
         .iter()

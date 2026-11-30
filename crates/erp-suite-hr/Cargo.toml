@@ -11,6 +11,7 @@ publish.workspace = true
 [dev-dependencies]
 erp-addon-base = { workspace = true }
 erp-addon-hr = { workspace = true }
+erp-addon-approvals.workspace = true
 erp-addon-hr-leave.workspace = true
 erp-addon-mail = { workspace = true }
 erp-addon-uom = { workspace = true }

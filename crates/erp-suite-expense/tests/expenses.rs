@@ -14,16 +14,17 @@ pub fn run<F: Future<Output = ()> + 'static>(test: impl FnOnce() -> F + Send + '
         .unwrap();
 }
 
-pub async fn installed(modules: &[&str], demo: bool) -> (TestDb, Orm) {
-    let db = TestDb::create().await.unwrap();
+fn system_for_db(db: &TestDb) -> ModuleSystem {
     let pool = db.pool().clone();
     let linked = [
         &erp_addon_account::ADDON,
+        &erp_addon_account_reporting::ADDON,
         &erp_addon_analytic::ADDON,
         &erp_addon_barcodes::ADDON,
         &erp_addon_barcodes_gs1_nomenclature::ADDON,
         &erp_addon_base::ADDON,
         &erp_addon_hr::ADDON,
+        &erp_addon_approvals::ADDON,
         &erp_addon_hr_expense::ADDON,
         &erp_addon_mail::ADDON,
         &erp_addon_product::ADDON,
@@ -60,17 +61,25 @@ pub async fn installed(modules: &[&str], demo: bool) -> (TestDb, Orm) {
             (name, snapshot.digest().to_owned())
         })
         .collect();
-    let system = ModuleSystem::builder(pool, index)
+    ModuleSystem::builder(pool, index)
         .native_artifact_identities(identities)
         .view_types(erp_addon_web::view_type_contributions())
         .view_types(erp_addon_web_gantt::view_type_contributions())
         .require_core_tables(erp_security::auth::core_tables())
         .require_core_tables(erp_addon_base::partner_hierarchy::core_tables())
-        .require_sql_objects([&erp_addon_account::reconcile::history_guard::MANIFEST])
+        .require_sql_objects([
+            &erp_addon_account::reconcile::history_guard::MANIFEST,
+            &erp_addon_account_reporting::schema::MANIFEST,
+        ])
         .require_sql_uninstall_guards([&erp_addon_account::reconcile::history_guard::UNINSTALL])
         .code(linked)
         .build()
-        .unwrap();
+        .unwrap()
+}
+
+pub async fn installed(modules: &[&str], demo: bool) -> (TestDb, Orm) {
+    let db = TestDb::create().await.unwrap();
+    let system = system_for_db(&db);
     let init = Box::pin(
         system.initialize(
             InitOptions::new()
@@ -346,6 +355,21 @@ fn million_advance_eight_hundred_thousand_claim_and_cash_return_clear_the_ledger
             amount(0)
         );
         billing_and_partial_reimbursement(&mut tx, company, alice, currency, &category).await;
+        let before = posted_allocation_totals(&mut tx).await;
+        assert_eq!(before.0, Decimal::from(100));
+        tx.execute("DELETE FROM hr_expense_posting_share", &[])
+            .await
+            .unwrap();
+        let step = erp_modules::migrations::MIGRATIONS
+            .iter()
+            .find(|m| m.addon() == "hr_expense" && m.name() == "backfill_posted_shares")
+            .unwrap();
+        for _ in 0..2 {
+            (step.run())(&mut tx, &erp_modules::SemverVersion::new(1, 0, 0))
+                .await
+                .unwrap();
+        }
+        assert_eq!(before, posted_allocation_totals(&mut tx).await);
         verify_spend_report(&mut tx, company).await;
         let mut grants = Vec::new();
         for (module, name) in [
@@ -395,7 +419,7 @@ fn million_advance_eight_hundred_thousand_claim_and_cash_return_clear_the_ledger
         tx.commit().await.unwrap();
         drop(tx);
         let policy = ui_orm(&db, &orm).await;
-        verify_separate_roles(&policy, &actors, company, category_id).await;
+        verify_separate_roles(&db, &policy, &actors, company, category_id).await;
         for (id, finance) in [(admin, true), (user, false)] {
             let mut tx = policy
                 .begin_with(
@@ -632,6 +656,17 @@ async fn billing_and_partial_reimbursement(
     }
 }
 
+async fn posted_allocation_totals(tx: &mut Transaction) -> (Decimal, i64) {
+    let rows = tx
+        .query(
+            "SELECT SUM(actual), COUNT(*) FROM hr_expense_posting_share",
+            &[],
+        )
+        .await
+        .unwrap();
+    (rows[0].get(0), rows[0].get(1))
+}
+
 async fn verify_spend_report(tx: &mut Transaction, company: i64) {
     let report = external(tx, "hr_expense", "spend_report").await;
     let env = tx.env().with_company(company).unwrap();
@@ -671,6 +706,7 @@ async fn verify_expense_views(tx: &mut Transaction, finance: bool) {
             "hr.expense.posting",
             &["list", "form", "pivot", "graph", "search"][..],
         ),
+        ("hr.expense.posting.share", &["list", "form"][..]),
         ("sale.expense.charge", &["list", "form"][..]),
         ("sale.order.line", &["form"][..]),
     ] {
@@ -810,7 +846,49 @@ impl ExpenseActors {
     }
 }
 
-async fn verify_separate_roles(orm: &Orm, people: &ExpenseActors, company: i64, category: i64) {
+async fn approval_receipt(tx: &mut Transaction, claim: &Records) -> (i64, Records) {
+    let Value::Map(action) = claim
+        .call::<_, Value>(tx, "action_approval_history", ())
+        .await
+        .unwrap()
+    else {
+        panic!("expected approval form")
+    };
+    let Some(Value::Int(id)) = action.get("res_id") else {
+        panic!("missing expense approval")
+    };
+    assert_eq!(
+        action.get("res_model"),
+        Some(&Value::str("approval.request.view"))
+    );
+    let receipt = tx
+        .env()
+        .records("approval.request.view")
+        .unwrap()
+        .browse([*id])
+        .unwrap();
+    let Cell::Int(step) = receipt.cell(tx, "current_step").await.unwrap() else {
+        panic!("missing current stage")
+    };
+    let Cell::Str(digest) = receipt.cell(tx, "payload_sha256").await.unwrap() else {
+        panic!("missing approval digest")
+    };
+    (
+        *id,
+        receipt.with_env(receipt.env().with_context([
+            ("approval_step", Value::Int(i64::from(step))),
+            ("approval_digest", Value::Str(digest)),
+        ])),
+    )
+}
+
+async fn verify_separate_roles(
+    db: &TestDb,
+    orm: &Orm,
+    people: &ExpenseActors,
+    company: i64,
+    category: i64,
+) {
     let actor = |id: i64| {
         orm.begin_with(
             erp_orm::UserId::new(id).unwrap(),
@@ -876,6 +954,139 @@ async fn verify_separate_roles(orm: &Orm, people: &ExpenseActors, company: i64, 
             .await
             .is_err()
     );
+    assert_eq!(
+        claim.cell(&mut tx, "approval_visible").await.unwrap(),
+        Cell::Bool(true)
+    );
+    let (first, _) = approval_receipt(&mut tx, &claim).await;
+    claim
+        .call::<_, ()>(&mut tx, "action_withdraw", ())
+        .await
+        .unwrap();
+    assert_eq!(
+        claim.cell(&mut tx, "state").await.unwrap(),
+        Cell::Str("draft".into())
+    );
+    let (withdrawn, receipt) = approval_receipt(&mut tx, &claim).await;
+    assert_eq!(first, withdrawn);
+    assert_eq!(
+        receipt.cell(&mut tx, "state").await.unwrap(),
+        Cell::Str("cancelled".into())
+    );
+    claim
+        .call::<_, ()>(&mut tx, "action_submit", ())
+        .await
+        .unwrap();
+    let (active, _) = approval_receipt(&mut tx, &claim).await;
+    assert_ne!(active, first);
+    tx.commit().await.unwrap();
+    drop(tx);
+    // Upgrade pending source data without a native receipt from the previous installed version.
+    let mut legacy = orm.begin(SUPERUSER_ID).await.unwrap();
+    legacy
+        .execute("DELETE FROM ir_approval_request WHERE id=$1", &[&active])
+        .await
+        .unwrap();
+    legacy
+        .execute(
+            "UPDATE hr_expense SET has_approval=false WHERE id=$1",
+            &[&id],
+        )
+        .await
+        .unwrap();
+    legacy
+        .execute(
+            "UPDATE ir_module_module SET latest_version='1.1.0' WHERE name='hr_expense'",
+            &[],
+        )
+        .await
+        .unwrap();
+    legacy.commit().await.unwrap();
+    drop(legacy);
+    let system = system_for_db(db);
+    let module = [ModuleName::new("hr_expense").unwrap()];
+    let outcome =
+        Box::pin(system.button_immediate_upgrade(&system.system_env(Context::new()), &module))
+            .await
+            .unwrap();
+    assert!(outcome.post_commit.is_clean(), "{:?}", outcome.post_commit);
+    let loaded = Box::pin(system.load()).await.unwrap();
+    let orm = ui_orm(db, &loaded.orm).await;
+    let actor = |id: i64| {
+        orm.begin_with(
+            erp_orm::UserId::new(id).unwrap(),
+            Context::new().with_company_id(company),
+        )
+    };
+    let mut legacy = orm.begin(SUPERUSER_ID).await.unwrap();
+    let pending=legacy.query("SELECT id FROM ir_approval_request WHERE target_model='hr.expense' AND document_id=$1 AND state='pending'", &[&id]).await.unwrap();
+    assert_eq!(pending.len(), 1);
+    let pending_id: i64 = pending[0].get(0);
+    legacy.commit().await.unwrap();
+    drop(legacy);
+    let mut tx = actor(people.accountant).await.unwrap();
+    let claim = tx
+        .env()
+        .records("hr.expense")
+        .unwrap()
+        .browse([id])
+        .unwrap();
+    assert!(
+        claim
+            .call::<_, Value>(&mut tx, "action_post", ())
+            .await
+            .is_err()
+    );
+    let pending = tx
+        .env()
+        .records("approval.request.view")
+        .unwrap()
+        .browse([pending_id])
+        .unwrap();
+    assert!(pending.cell(&mut tx, "name").await.is_err());
+    assert_eq!(
+        claim.cell(&mut tx, "approval_visible").await.unwrap(),
+        Cell::Bool(false)
+    );
+    tx.rollback().await.unwrap();
+    drop(tx);
+    let mut tx = actor(people.manager).await.unwrap();
+    let claim = tx
+        .env()
+        .records("hr.expense")
+        .unwrap()
+        .browse([id])
+        .unwrap();
+    let (_, receipt) = approval_receipt(&mut tx, &claim).await;
+    receipt
+        .call::<_, ()>(
+            &mut tx,
+            "action_deny_document",
+            ("Missing the itemized receipt".to_string(),),
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        claim.cell(&mut tx, "return_reason").await.unwrap(),
+        Cell::Str("Missing the itemized receipt".into())
+    );
+    assert_eq!(
+        claim.cell(&mut tx, "state").await.unwrap(),
+        Cell::Str("draft".into())
+    );
+    tx.commit().await.unwrap();
+    drop(tx);
+    let mut tx = actor(people.claimant).await.unwrap();
+    let claim = tx
+        .env()
+        .records("hr.expense")
+        .unwrap()
+        .browse([id])
+        .unwrap();
+    claim
+        .call::<_, ()>(&mut tx, "action_submit", ())
+        .await
+        .unwrap();
     tx.commit().await.unwrap();
     drop(tx);
     let mut tx = actor(people.manager).await.unwrap();
@@ -885,10 +1096,15 @@ async fn verify_separate_roles(orm: &Orm, people: &ExpenseActors, company: i64, 
         .unwrap()
         .browse([id])
         .unwrap();
-    claim
+    let (_, receipt) = approval_receipt(&mut tx, &claim).await;
+    receipt
         .call::<_, ()>(&mut tx, "action_approve", ())
         .await
         .unwrap();
+    assert_eq!(
+        claim.cell(&mut tx, "approved_by").await.unwrap(),
+        Cell::Id(people.manager)
+    );
     assert!(
         claim
             .call::<_, Value>(&mut tx, "action_post", ())
@@ -947,3 +1163,6 @@ async fn verify_separate_roles(orm: &Orm, people: &ExpenseActors, company: i64, 
     );
     tx.commit().await.unwrap();
 }
+
+#[path = "expenses/dimensional_performance.rs"]
+mod dimensional_performance;

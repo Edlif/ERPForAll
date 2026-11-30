@@ -64,6 +64,9 @@ pub struct Entry {
         index = true
     )]
     pub project_id: Option<RecId>,
+    /// Snapshot of the project's allocation when the employee logs the work.
+    #[field(json, readonly, string = "Analytic distribution")]
+    pub analytic_distribution: Option<erp_sdk::serde_json::Value>,
     #[field(
         many2one,
         comodel = "project.task",

@@ -43,6 +43,8 @@ test("the weekly grid separates leave, logged work and the remaining working cap
   });
   const handle = await weekly(env);
   expect(env.host.querySelectorAll(".ts-day")).toHaveLength(7);
+  expect(env.host.querySelector(".ts-week-summary")?.textContent).toContain("Logged time1h 00");
+  expect(env.host.querySelector(".ts-week-summary")?.textContent).toContain("Available capacity—");
   expect(env.host.querySelector(".ts-day")?.textContent).toContain("Leave 2h 00");
   expect(env.host.querySelector(".ts-day")?.textContent).toContain("Remaining capacity 2h 30");
   expect(env.host.querySelector(".ts-entries")?.textContent).toContain("Repair");

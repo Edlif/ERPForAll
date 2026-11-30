@@ -7,7 +7,7 @@
 use erp_sdk::Operation;
 use erp_sdk::prelude::*;
 
-use crate::{db, is_center_valid_on, split_proportional_exact, strip_default_context};
+use crate::{db, is_center_valid_on, split_proportional_increment, strip_default_context};
 
 /// `account.cost.allocation.cycle`: reusable period-end cost center allocation definition
 /// supporting Distribution (primary costs) and Assessment (primary + secondary overhead).
@@ -432,430 +432,450 @@ impl AccountCostAllocationRun {
         this: &RecordSet<AccountCostAllocationRun>,
         tx: &mut Transaction,
     ) -> Result<()> {
-        let run = this.ensure_one()?;
-        run.as_records().check_access(tx, Operation::Write).await?;
-        let run_id = run.as_records().ids()[0];
-        tx.flush().await?;
-
-        let cycle_id = run
-            .get(tx, AccountCostAllocationRun::CYCLE_ID)
-            .await?
-            .ok_or_else(|| Error::validation("Select an allocation cycle."))?
-            .get();
-
-        // Lock cycle first, then run, to serialize concurrent executions on the same cycle.
-        let cyc_rows = tx
-            .query(
-                "SELECT allocation_method::text, tracing_basis::text, skf_id::int8, company_id::int8 \
-                 FROM account_cost_allocation_cycle WHERE id = $1 FOR UPDATE",
-                &[&cycle_id],
-            )
-            .await?;
-        let Some(cyc) = cyc_rows.first() else {
-            return Err(Error::missing("Allocation cycle no longer exists."));
-        };
-        let method: String = cyc.try_get(0).map_err(db)?;
-        let basis: String = cyc.try_get(1).map_err(db)?;
-        let skf_id: Option<i64> = cyc.try_get(2).map_err(db)?;
-        let run_company_id: i64 = cyc.try_get(3).map_err(db)?;
-
-        let run_rows = tx
-            .query(
-                "SELECT state::text, cycle_id::int8, date_from, date_to, posting_date, name::text \
-                 FROM account_cost_allocation_run WHERE id = $1 FOR UPDATE",
-                &[&run_id],
-            )
-            .await?;
-        let Some(rrow) = run_rows.first() else {
-            return Err(Error::missing("Allocation run no longer exists."));
-        };
-        let state: String = rrow.try_get(0).map_err(db)?;
-        if state != "draft" {
-            return Err(Error::user("Only a draft allocation run can be executed."));
-        }
-        let locked_cycle_id: i64 = rrow.try_get(1).map_err(db)?;
-        if locked_cycle_id != cycle_id {
-            return Err(Error::conflict(
-                "The allocation run's cycle changed while executing; retry.",
-            ));
-        }
-        let date_from: Date = rrow
-            .try_get::<_, Option<Date>>(2)
-            .map_err(db)?
-            .ok_or_else(|| Error::validation("Period Start is required."))?;
-        let date_to: Date = rrow
-            .try_get::<_, Option<Date>>(3)
-            .map_err(db)?
-            .ok_or_else(|| Error::validation("Period End is required."))?;
-        if date_to.days() < date_from.days() {
-            return Err(Error::validation(
-                "Period End cannot be earlier than Period Start.",
-            ));
-        }
-        let posting_date: Date = rrow
-            .try_get::<_, Option<Date>>(4)
-            .map_err(db)?
-            .ok_or_else(|| Error::validation("Posting Date is required."))?;
-        let run_name: Arc<str> = rrow
-            .try_get::<_, Option<String>>(5)
-            .map_err(db)?
-            .filter(|s| !s.trim().is_empty())
-            .map(Arc::from)
-            .ok_or_else(|| Error::validation("Allocation Run Name is required."))?;
-
-        // Idempotency guard: prevent double allocation for the same cycle & overlapping dates.
-        let dup_rows = tx
-            .query(
-                "SELECT id::int8, name::text FROM account_cost_allocation_run \
-                 WHERE cycle_id = $1 AND id <> $2 AND state = 'posted' \
-                   AND date_from <= $4 AND date_to >= $3 \
-                 LIMIT 1",
-                &[&cycle_id, &run_id, &date_from, &date_to],
-            )
-            .await?;
-        if let Some(dup) = dup_rows.first() {
-            let dup_name: String = dup.try_get(1).map_err(db)?;
-            return Err(Error::user(format!(
-                "An active posted allocation run ('{dup_name}') already covers this cycle and period. Reverse it before re-running."
-            )));
-        }
-
-        let cost_kind = match method.as_str() {
-            "distribution" => "secondary_distribution",
-            "assessment" => "secondary_assessment",
-            other => {
-                return Err(Error::validation(format!(
-                    "Unknown allocation method '{other}'."
-                )));
-            }
-        };
-
-        let scale_rows = tx
-            .query(
-                "SELECT cur.decimal_places::int4 \
-                 FROM res_company c \
-                 JOIN res_currency cur ON cur.id = c.currency_id \
-                 WHERE c.id = $1",
-                &[&run_company_id],
-            )
-            .await?;
-        let scale_i32: i32 = scale_rows
-            .first()
-            .ok_or_else(|| Error::missing("Company currency not found for allocation run."))?
-            .try_get(0)
-            .map_err(db)?;
-        let scale = u32::try_from(scale_i32).map_err(|_| {
-            Error::validation(format!(
-                "Invalid currency decimal_places ({scale_i32}) for allocation run."
-            ))
-        })?;
-
-        let hoisted_skf = if basis == "skf" {
-            let sid = skf_id.ok_or_else(|| {
-                Error::validation("Select a Statistical Key Figure on the allocation cycle.")
-            })?;
-            let skf_rows = tx
-                .query(
-                    "SELECT skf_type::text, company_id::int8 FROM account_analytic_skf WHERE id = $1",
-                    &[&sid],
-                )
-                .await?;
-            let Some(skf_row) = skf_rows.first() else {
-                return Err(Error::missing(format!(
-                    "Statistical Key Figure {sid} does not exist."
-                )));
-            };
-            let skf_type: String = skf_row
-                .try_get::<_, Option<String>>(0)
-                .map_err(db)?
-                .ok_or_else(|| {
-                    Error::validation(format!("Statistical Key Figure {sid} has no category."))
-                })?;
-            let skf_company_id: i64 = skf_row.try_get(1).map_err(db)?;
-            if skf_company_id != run_company_id {
-                return Err(Error::validation(
-                    "Statistical Key Figure must belong to the same company as the allocation cycle.",
-                ));
-            }
-            if !matches!(skf_type.as_str(), "fixed" | "total") {
-                return Err(Error::validation(format!(
-                    "Unknown Statistical Key Figure category '{skf_type}'."
-                )));
-            }
-            Some((sid, skf_type))
-        } else {
-            None
-        };
-
-        let rules = tx
-            .query(
-                "SELECT id::int8, name::text, sender_center_id::int8, COALESCE(sender_share_pct, 100) \
-                 FROM account_cost_allocation_rule \
-                 WHERE cycle_id = $1 ORDER BY sequence, id",
-                &[&cycle_id],
-            )
-            .await?;
-        if rules.is_empty() {
-            return Err(Error::user(
-                "The allocation cycle has no sender rules configured.",
-            ));
-        }
-
-        let clean_env = strip_default_context(run.env());
-        let mut grand_total = Decimal::ZERO;
-
-        for rule_row in rules {
-            let rule_id: i64 = rule_row.try_get(0).map_err(db)?;
-            let rule_name: String = rule_row.try_get(1).map_err(db)?;
-            let sender_id: i64 = rule_row.try_get(2).map_err(db)?;
-            let sender_share_pct: Decimal = rule_row.try_get(3).map_err(db)?;
-
-            check_secondary_allowed(tx, sender_id, posting_date).await?;
-
-            // In assessment mode, include secondary lines posted earlier in this same step-down run
-            // even when `posting_date` lies outside `[date_from, date_to]`.
-            let sender_rows = if method == "distribution" {
-                tx.query(
-                    "SELECT COALESCE(SUM(-amount), 0) FROM account_analytic_line \
-                     WHERE account_id = $1 AND company_id = $4 \
-                       AND date >= $2 AND date <= $3 \
-                       AND COALESCE(cost_kind, 'primary') = 'primary'",
-                    &[&sender_id, &date_from, &date_to, &run_company_id],
-                )
-                .await?
-            } else {
-                tx.query(
-                    "SELECT COALESCE(SUM(-amount), 0) FROM account_analytic_line \
-                     WHERE account_id = $1 AND company_id = $4 \
-                       AND ((date >= $2 AND date <= $3) OR allocation_run_id = $5)",
-                    &[&sender_id, &date_from, &date_to, &run_company_id, &run_id],
-                )
-                .await?
-            };
-            let sender_pool: Decimal = sender_rows
-                .first()
-                .ok_or_else(|| Error::invariant("Sender cost pool aggregate returned no row."))?
-                .try_get(0)
-                .map_err(db)?;
-
-            let allocable = (sender_pool * sender_share_pct / Decimal::from(100)).round_dp(scale);
-            if allocable <= Decimal::ZERO {
-                continue;
-            }
-
-            let receivers = tx
-                .query(
-                    "SELECT receiver_center_id::int8, COALESCE(fixed_pct, 0) \
-                     FROM account_cost_allocation_receiver \
-                     WHERE rule_id = $1 ORDER BY id",
-                    &[&rule_id],
-                )
-                .await?;
-            if receivers.is_empty() {
-                return Err(Error::user(format!(
-                    "Allocation rule '{rule_name}' has no receiver cost centers."
-                )));
-            }
-
-            let mut weights = Vec::with_capacity(receivers.len());
-            for rec in &receivers {
-                let recv_id: i64 = rec.try_get(0).map_err(db)?;
-                let fixed_pct: Decimal = rec.try_get(1).map_err(db)?;
-                if recv_id == sender_id {
-                    return Err(Error::validation(format!(
-                        "Allocation rule '{rule_name}' cannot allocate a cost center to itself."
-                    )));
-                }
-                check_secondary_allowed(tx, recv_id, posting_date).await?;
-                let w = match basis.as_str() {
-                    "fixed_pct" => fixed_pct,
-                    "skf" => {
-                        let (sid, skf_type) = hoisted_skf
-                            .as_ref()
-                            .ok_or_else(|| Error::invariant("SKF metadata was not loaded."))?;
-                        read_skf_weight(
-                            tx,
-                            *sid,
-                            skf_type,
-                            recv_id,
-                            run_company_id,
-                            date_from,
-                            date_to,
-                        )
-                        .await?
-                    }
-                    "variable_actual" => {
-                        let arows = tx
-                            .query(
-                                "SELECT COALESCE(SUM(-amount), 0) FROM account_analytic_line \
-                                 WHERE account_id = $1 AND company_id = $4 \
-                                   AND date >= $2 AND date <= $3 \
-                                   AND COALESCE(cost_kind, 'primary') = 'primary'",
-                                &[&recv_id, &date_from, &date_to, &run_company_id],
-                            )
-                            .await?;
-                        let val: Decimal = arows
-                            .first()
-                            .ok_or_else(|| {
-                                Error::invariant("Variable actual aggregate returned no row.")
-                            })?
-                            .try_get(0)
-                            .map_err(db)?;
-                        val.max(Decimal::ZERO)
-                    }
-                    other => {
-                        return Err(Error::validation(format!(
-                            "Unknown tracing basis '{other}'."
-                        )));
-                    }
-                };
-                weights.push((recv_id, w));
-            }
-
-            let shares = split_proportional_exact(allocable, &weights, scale)?;
-            let mut vals_list = Vec::with_capacity(shares.len() * 2);
-            for (recv_id, share) in shares {
-                if share.is_zero() {
-                    continue;
-                }
-                let mut credit = RawVals::new();
-                credit.insert("account_id".into(), Cell::Id(sender_id));
-                credit.insert("partner_center_id".into(), Cell::Id(recv_id));
-                credit.insert("date".into(), Cell::Date(posting_date));
-                credit.insert(
-                    "name".into(),
-                    Cell::Str(format!("Allocation Out: {rule_name}").into()),
-                );
-                credit.insert("ref".into(), Cell::Str(run_name.clone()));
-                credit.insert("amount".into(), Cell::Decimal(share));
-                credit.insert("cost_kind".into(), Cell::Str(cost_kind.into()));
-                credit.insert("allocation_run_id".into(), Cell::Id(run_id));
-                vals_list.push(credit);
-
-                let mut debit = RawVals::new();
-                debit.insert("account_id".into(), Cell::Id(recv_id));
-                debit.insert("partner_center_id".into(), Cell::Id(sender_id));
-                debit.insert("date".into(), Cell::Date(posting_date));
-                debit.insert(
-                    "name".into(),
-                    Cell::Str(format!("Allocation In: {rule_name}").into()),
-                );
-                debit.insert("ref".into(), Cell::Str(run_name.clone()));
-                debit.insert("amount".into(), Cell::Decimal(-share));
-                debit.insert("cost_kind".into(), Cell::Str(cost_kind.into()));
-                debit.insert("allocation_run_id".into(), Cell::Id(run_id));
-                vals_list.push(debit);
-
-                grand_total += share;
-            }
-            if !vals_list.is_empty() {
-                clean_env
-                    .records("account.analytic.line")?
-                    .create(tx, vals_list)
-                    .await?;
-            }
-        }
-
-        if grand_total.is_zero() {
-            return Err(Error::user(
-                "No positive sender costs were found in the selected period to allocate.",
-            ));
-        }
-
-        let uid = run.env().uid();
-        let updated = tx
-            .execute(
-                "UPDATE account_cost_allocation_run \
-                 SET state = 'posted', total_allocated = $2, write_uid = $3, \
-                     write_date = now() AT TIME ZONE 'UTC' \
-                 WHERE id = $1 AND state = 'draft'",
-                &[&run_id, &grand_total, &uid],
-            )
-            .await?;
-        if updated != 1 {
-            return Err(Error::conflict(
-                "Allocation run state changed concurrently; retry.",
-            ));
-        }
-        tx.invalidate_records(
-            run.as_records(),
-            Some(&["state", "total_allocated", "line_ids"]),
-        )
-        .await?;
-        tx.invalidate_model(
-            "account.analytic.account",
-            Some(&[
-                "debit",
-                "credit",
-                "balance",
-                "subtree_debit",
-                "subtree_credit",
-                "subtree_balance",
-            ]),
-        )
-        .await
+        tx.savepoint(async |tx| execute_run(this, tx).await).await
     }
 
-    /// Reverses a posted allocation run by removing its secondary analytic items atomically.
+    /// Reverse a posted allocation using equal, opposite facts with the original dimension snapshot.
     #[method]
     #[rpc(effect = write)]
     pub async fn action_reverse_allocation(
         this: &RecordSet<AccountCostAllocationRun>,
         tx: &mut Transaction,
     ) -> Result<()> {
-        let run = this.ensure_one()?;
-        run.as_records().check_access(tx, Operation::Write).await?;
-        let run_id = run.as_records().ids()[0];
-        tx.flush().await?;
+        tx.savepoint(async |tx| reverse_run(this, tx).await).await
+    }
+}
 
-        let rows = tx
-            .query(
-                "SELECT state::text FROM account_cost_allocation_run WHERE id = $1 FOR UPDATE",
-                &[&run_id],
-            )
-            .await?;
-        let Some(row) = rows.first() else {
-            return Err(Error::missing("Allocation run no longer exists."));
-        };
-        let state: String = row.try_get(0).map_err(db)?;
-        if state != "posted" {
-            return Err(Error::user("Only a posted allocation run can be reversed."));
-        }
-        tx.execute(
-            "DELETE FROM account_analytic_line WHERE allocation_run_id = $1",
+async fn execute_run(
+    this: &RecordSet<AccountCostAllocationRun>,
+    tx: &mut Transaction,
+) -> Result<()> {
+    let run = this.ensure_one()?;
+    run.as_records().check_access(tx, Operation::Write).await?;
+    let run_id = run.as_records().ids()[0];
+    tx.flush().await?;
+
+    let cycle_id = run
+        .get(tx, AccountCostAllocationRun::CYCLE_ID)
+        .await?
+        .ok_or_else(|| Error::validation("Select an allocation cycle."))?
+        .get();
+
+    // Lock cycle first, then run, to serialize concurrent executions on the same cycle.
+    let cyc_rows = tx
+        .query(
+            "SELECT allocation_method::text, tracing_basis::text, skf_id::int8, company_id::int8 \
+                 FROM account_cost_allocation_cycle WHERE id = $1 FOR UPDATE",
+            &[&cycle_id],
+        )
+        .await?;
+    let Some(cyc) = cyc_rows.first() else {
+        return Err(Error::missing("Allocation cycle no longer exists."));
+    };
+    let method: String = cyc.try_get(0).map_err(db)?;
+    let basis: String = cyc.try_get(1).map_err(db)?;
+    let skf_id: Option<i64> = cyc.try_get(2).map_err(db)?;
+    let run_company_id: i64 = cyc.try_get(3).map_err(db)?;
+
+    let run_rows = tx
+        .query(
+            "SELECT state::text, cycle_id::int8, date_from, date_to, posting_date, name::text \
+                 FROM account_cost_allocation_run WHERE id = $1 FOR UPDATE",
             &[&run_id],
         )
         .await?;
-        let uid = run.env().uid();
-        let updated = tx
-            .execute(
-                "UPDATE account_cost_allocation_run \
-                 SET state = 'reversed', write_uid = $2, write_date = now() AT TIME ZONE 'UTC' \
-                 WHERE id = $1 AND state = 'posted'",
-                &[&run_id, &uid],
+    let Some(rrow) = run_rows.first() else {
+        return Err(Error::missing("Allocation run no longer exists."));
+    };
+    let state: String = rrow.try_get(0).map_err(db)?;
+    if state != "draft" {
+        return Err(Error::user("Only a draft allocation run can be executed."));
+    }
+    let locked_cycle_id: i64 = rrow.try_get(1).map_err(db)?;
+    if locked_cycle_id != cycle_id {
+        return Err(Error::conflict(
+            "The allocation run's cycle changed while executing; retry.",
+        ));
+    }
+    let date_from: Date = rrow
+        .try_get::<_, Option<Date>>(2)
+        .map_err(db)?
+        .ok_or_else(|| Error::validation("Period Start is required."))?;
+    let date_to: Date = rrow
+        .try_get::<_, Option<Date>>(3)
+        .map_err(db)?
+        .ok_or_else(|| Error::validation("Period End is required."))?;
+    if date_to.days() < date_from.days() {
+        return Err(Error::validation(
+            "Period End cannot be earlier than Period Start.",
+        ));
+    }
+    let posting_date: Date = rrow
+        .try_get::<_, Option<Date>>(4)
+        .map_err(db)?
+        .ok_or_else(|| Error::validation("Posting Date is required."))?;
+    let run_name: Arc<str> = rrow
+        .try_get::<_, Option<String>>(5)
+        .map_err(db)?
+        .filter(|s| !s.trim().is_empty())
+        .map(Arc::from)
+        .ok_or_else(|| Error::validation("Allocation Run Name is required."))?;
+
+    // Idempotency guard: prevent double allocation for the same cycle & overlapping dates.
+    let dup_rows = tx
+        .query(
+            "SELECT id::int8, name::text FROM account_cost_allocation_run \
+                 WHERE cycle_id = $1 AND id <> $2 AND state = 'posted' \
+                   AND date_from <= $4 AND date_to >= $3 \
+                 LIMIT 1",
+            &[&cycle_id, &run_id, &date_from, &date_to],
+        )
+        .await?;
+    if let Some(dup) = dup_rows.first() {
+        let dup_name: String = dup.try_get(1).map_err(db)?;
+        return Err(Error::user(format!(
+            "An active posted allocation run ('{dup_name}') already covers this cycle and period. Reverse it before re-running."
+        )));
+    }
+
+    let cost_kind = match method.as_str() {
+        "distribution" => "secondary_distribution",
+        "assessment" => "secondary_assessment",
+        other => {
+            return Err(Error::validation(format!(
+                "Unknown allocation method '{other}'."
+            )));
+        }
+    };
+
+    let currency=tx.query("SELECT cur.rounding FROM res_company c JOIN res_currency cur ON cur.id=c.currency_id WHERE c.id=$1",&[&run_company_id]).await?;
+    let rounding = erp_sdk::money::Increment::new(
+        currency
+            .first()
+            .ok_or_else(|| Error::validation("Configure a currency on the allocation company."))?
+            .try_get::<_, Decimal>(0)
+            .map_err(db)?,
+    )?;
+    let share_of_pool = |pool: Decimal, percent: Decimal| -> Result<Decimal> {
+        Ok(erp_sdk::money::ExactRatio::from_decimal(pool)?
+            .checked_mul(&erp_sdk::money::ExactRatio::quotient(
+                percent,
+                Decimal::from(100),
+            )?)?
+            .quantize(&rounding, erp_sdk::money::RoundingMode::HalfAwayFromZero)?)
+    };
+    let hoisted_skf = if basis == "skf" {
+        let sid = skf_id.ok_or_else(|| {
+            Error::validation("Select a Statistical Key Figure on the allocation cycle.")
+        })?;
+        let skf_rows = tx
+            .query(
+                "SELECT skf_type::text, company_id::int8 FROM account_analytic_skf WHERE id = $1",
+                &[&sid],
             )
             .await?;
-        if updated != 1 {
-            return Err(Error::conflict(
-                "Allocation run state changed concurrently; retry.",
+        let Some(skf_row) = skf_rows.first() else {
+            return Err(Error::missing(format!(
+                "Statistical Key Figure {sid} does not exist."
+            )));
+        };
+        let skf_type: String = skf_row
+            .try_get::<_, Option<String>>(0)
+            .map_err(db)?
+            .ok_or_else(|| {
+                Error::validation(format!("Statistical Key Figure {sid} has no category."))
+            })?;
+        let skf_company_id: i64 = skf_row.try_get(1).map_err(db)?;
+        if skf_company_id != run_company_id {
+            return Err(Error::validation(
+                "Statistical Key Figure must belong to the same company as the allocation cycle.",
             ));
         }
-        tx.invalidate_records(run.as_records(), Some(&["state", "line_ids"]))
-            .await?;
-        tx.invalidate_model("account.analytic.line", None).await?;
-        tx.invalidate_model(
-            "account.analytic.account",
-            Some(&[
-                "debit",
-                "credit",
-                "balance",
-                "subtree_debit",
-                "subtree_credit",
-                "subtree_balance",
-            ]),
+        if !matches!(skf_type.as_str(), "fixed" | "total") {
+            return Err(Error::validation(format!(
+                "Unknown Statistical Key Figure category '{skf_type}'."
+            )));
+        }
+        Some((sid, skf_type))
+    } else {
+        None
+    };
+
+    let rules = tx
+        .query(
+            "SELECT id::int8, name::text, sender_center_id::int8, COALESCE(sender_share_pct, 100) \
+                 FROM account_cost_allocation_rule \
+                 WHERE cycle_id = $1 ORDER BY sequence, id",
+            &[&cycle_id],
         )
-        .await
+        .await?;
+    if rules.is_empty() {
+        return Err(Error::user(
+            "The allocation cycle has no sender rules configured.",
+        ));
     }
+
+    let clean_env = strip_default_context(run.env());
+    let mut grand_total = Decimal::ZERO;
+
+    for rule_row in rules {
+        let rule_id: i64 = rule_row.try_get(0).map_err(db)?;
+        let rule_name: String = rule_row.try_get(1).map_err(db)?;
+        let sender_id: i64 = rule_row.try_get(2).map_err(db)?;
+        let sender_share_pct: Decimal = rule_row.try_get(3).map_err(db)?;
+
+        check_secondary_allowed(tx, sender_id, posting_date).await?;
+
+        // In assessment mode, include secondary lines posted earlier in this same step-down run
+        // even when `posting_date` lies outside `[date_from, date_to]`.
+        let sender_rows=tx.query(
+                "SELECT ARRAY(SELECT d.account_id FROM account_analytic_line_dimension d WHERE d.line_id=f.id AND d.account_id<>$1 ORDER BY d.account_id) AS other_values, SUM(-f.amount)
+                 FROM account_analytic_line f JOIN account_analytic_line_dimension sender ON sender.line_id=f.id AND sender.account_id=$1
+                 WHERE f.active AND f.company_id=$4 AND ((f.date BETWEEN $2 AND $3) OR ($6 AND f.allocation_run_id=$5))
+                 AND ($6 OR COALESCE(f.cost_kind,'primary')='primary') GROUP BY other_values ORDER BY other_values",
+                &[&sender_id,&date_from,&date_to,&run_company_id,&run_id,&(method!="distribution")]).await?;
+        let mut buckets = Vec::new();
+        let mut sender_pool = Decimal::ZERO;
+        for row in sender_rows {
+            let values: Vec<i64> = row.try_get(0).map_err(db)?;
+            let value: Decimal = row.try_get(1).map_err(db)?;
+            sender_pool += value;
+            buckets.push((values, value));
+        }
+        let allocable = share_of_pool(sender_pool, sender_share_pct)?;
+        if allocable <= Decimal::ZERO {
+            continue;
+        }
+        let receivers = tx
+            .query(
+                "SELECT receiver_center_id::int8, COALESCE(fixed_pct, 0) \
+                     FROM account_cost_allocation_receiver \
+                     WHERE rule_id = $1 ORDER BY id",
+                &[&rule_id],
+            )
+            .await?;
+        if receivers.is_empty() {
+            return Err(Error::user(format!(
+                "Allocation rule '{rule_name}' has no receiver cost centers."
+            )));
+        }
+
+        let mut weights = Vec::with_capacity(receivers.len());
+        for rec in &receivers {
+            let recv_id: i64 = rec.try_get(0).map_err(db)?;
+            let fixed_pct: Decimal = rec.try_get(1).map_err(db)?;
+            if recv_id == sender_id {
+                return Err(Error::validation(format!(
+                    "Allocation rule '{rule_name}' cannot allocate a cost center to itself."
+                )));
+            }
+            let different=tx.query("SELECT 1 FROM account_analytic_account s JOIN account_analytic_account r ON r.id=$2 WHERE s.id=$1 AND (s.plan_id<>r.plan_id OR s.company_id<>$3 OR r.company_id<>$3)",&[&sender_id,&recv_id,&run_company_id]).await?;
+            if !different.is_empty() {
+                return Err(Error::validation(
+                    "Sender and receiver must belong to the same company and analytic dimension.",
+                ));
+            }
+            check_secondary_allowed(tx, recv_id, posting_date).await?;
+            let w = match basis.as_str() {
+                "fixed_pct" => fixed_pct,
+                "skf" => {
+                    let (sid, skf_type) = hoisted_skf
+                        .as_ref()
+                        .ok_or_else(|| Error::invariant("SKF metadata was not loaded."))?;
+                    read_skf_weight(
+                        tx,
+                        *sid,
+                        skf_type,
+                        recv_id,
+                        run_company_id,
+                        date_from,
+                        date_to,
+                    )
+                    .await?
+                }
+                "variable_actual" => {
+                    let arows = tx
+                            .query(
+                                "SELECT COALESCE(SUM(-amount), 0) FROM account_analytic_line \
+                                 WHERE active AND EXISTS(SELECT 1 FROM account_analytic_line_dimension d WHERE d.line_id=account_analytic_line.id AND d.account_id=$1) AND company_id = $4 \
+                                   AND date >= $2 AND date <= $3 \
+                                   AND COALESCE(cost_kind, 'primary') = 'primary'",
+                                &[&recv_id, &date_from, &date_to, &run_company_id],
+                            )
+                            .await?;
+                    let val: Decimal = arows
+                        .first()
+                        .ok_or_else(|| {
+                            Error::invariant("Variable actual aggregate returned no row.")
+                        })?
+                        .try_get(0)
+                        .map_err(db)?;
+                    val.max(Decimal::ZERO)
+                }
+                other => {
+                    return Err(Error::validation(format!(
+                        "Unknown tracing basis '{other}'."
+                    )));
+                }
+            };
+            weights.push((recv_id, w));
+        }
+
+        // Preserve every other dimension when redistributing the sender's value.
+        // Credit balances inside a positive pool receive their signed share too.
+        let mut buckets_left = allocable;
+        let last = buckets.len() - 1;
+        for (i, (other, pool)) in buckets.into_iter().enumerate() {
+            let part = if i == last {
+                buckets_left
+            } else {
+                share_of_pool(pool, sender_share_pct)?
+            };
+            buckets_left -= part;
+            for (receiver, amount) in
+                split_proportional_increment(part, &weights, rounding.clone())?
+            {
+                if amount.is_zero() {
+                    continue;
+                }
+                for (account, partner, signed, label) in [
+                    (sender_id, receiver, amount, "Out"),
+                    (receiver, sender_id, -amount, "In"),
+                ] {
+                    let mut members = other.clone();
+                    members.push(account);
+                    members.sort_unstable();
+                    let share = crate::dimensions::Share {
+                        accounts: members.clone(),
+                        percentage: Decimal::from(100),
+                    };
+                    crate::dimensions::validate_distribution(
+                        tx,
+                        run.env(),
+                        run_company_id,
+                        posting_date,
+                        &[share],
+                        crate::dimensions::Usage::Secondary,
+                    )
+                    .await?;
+                    let value = RawVals::new()
+                        .set_cell("account_id", Cell::Id(account))
+                        .set_cell("partner_center_id", Cell::Id(partner))
+                        .set_cell("date", Cell::Date(posting_date))
+                        .set_cell(
+                            "name",
+                            Cell::Str(format!("Allocation {label}: {rule_name}").into()),
+                        )
+                        .set_cell("ref", Cell::Str(run_name.clone()))
+                        .set_cell("amount", Cell::Decimal(signed));
+                    let facts =
+                        crate::dimensions::create_generated(tx, &clean_env, vec![value]).await?;
+                    let fact = facts.int()?;
+                    crate::dimensions::snapshot(tx, &vec![fact; members.len()], &members).await?;
+                    tx.execute("UPDATE account_analytic_line SET allocation_run_id=$2,cost_kind=$3,sealed=true WHERE id=$1",&[&fact,&run_id,&cost_kind]).await?;
+                    tx.invalidate_records(&facts, None).await?;
+                }
+                grand_total += amount;
+            }
+        }
+    }
+
+    if grand_total.is_zero() {
+        return Err(Error::user(
+            "No positive sender costs were found in the selected period to allocate.",
+        ));
+    }
+
+    let uid = run.env().uid();
+    let updated = tx
+        .execute(
+            "UPDATE account_cost_allocation_run \
+                 SET state = 'posted', total_allocated = $2, write_uid = $3, \
+                     write_date = now() AT TIME ZONE 'UTC' \
+                 WHERE id = $1 AND state = 'draft'",
+            &[&run_id, &grand_total, &uid],
+        )
+        .await?;
+    if updated != 1 {
+        return Err(Error::conflict(
+            "Allocation run state changed concurrently; retry.",
+        ));
+    }
+    tx.invalidate_records(
+        run.as_records(),
+        Some(&["state", "total_allocated", "line_ids"]),
+    )
+    .await?;
+    tx.invalidate_model(
+        "account.analytic.account",
+        Some(&[
+            "debit",
+            "credit",
+            "balance",
+            "subtree_debit",
+            "subtree_credit",
+            "subtree_balance",
+        ]),
+    )
+    .await
+}
+
+async fn reverse_run(
+    this: &RecordSet<AccountCostAllocationRun>,
+    tx: &mut Transaction,
+) -> Result<()> {
+    let run = this.ensure_one()?;
+    run.as_records().check_access(tx, Operation::Write).await?;
+    let run_id = run.as_records().ids()[0];
+    tx.flush().await?;
+
+    let rows = tx
+        .query(
+            "SELECT state::text FROM account_cost_allocation_run WHERE id = $1 FOR UPDATE",
+            &[&run_id],
+        )
+        .await?;
+    let Some(row) = rows.first() else {
+        return Err(Error::missing("Allocation run no longer exists."));
+    };
+    let state: String = row.try_get(0).map_err(db)?;
+    if state != "posted" {
+        return Err(Error::user("Only a posted allocation run can be reversed."));
+    }
+    let uid = run.env().uid();
+    tx.execute("WITH reversed AS (
+          INSERT INTO account_analytic_line (active,name,ref,date,account_id,plan_id,company_id,currency_id,partner_center_id,partner_id,amount,unit_amount,cost_kind,allocation_run_id,reversal_of_id,sealed,dimension_key,create_uid,write_uid,create_date,write_date)
+          SELECT true,'Reversal: '||name,ref,date,account_id,plan_id,company_id,currency_id,partner_center_id,partner_id,-amount,-unit_amount,cost_kind,allocation_run_id,id,true,dimension_key,$2,$2,now() AT TIME ZONE 'UTC',now() AT TIME ZONE 'UTC'
+          FROM account_analytic_line WHERE allocation_run_id=$1 AND reversal_of_id IS NULL RETURNING id,reversal_of_id)
+          INSERT INTO account_analytic_line_dimension (line_id,plan_id,account_id,company_id) SELECT r.id,d.plan_id,d.account_id,d.company_id FROM reversed r JOIN account_analytic_line_dimension d ON d.line_id=r.reversal_of_id",&[&run_id,&uid]).await?;
+    let updated = tx
+        .execute(
+            "UPDATE account_cost_allocation_run \
+                 SET state = 'reversed', write_uid = $2, write_date = now() AT TIME ZONE 'UTC' \
+                 WHERE id = $1 AND state = 'posted'",
+            &[&run_id, &uid],
+        )
+        .await?;
+    if updated != 1 {
+        return Err(Error::conflict(
+            "Allocation run state changed concurrently; retry.",
+        ));
+    }
+    tx.invalidate_records(run.as_records(), Some(&["state", "line_ids"]))
+        .await?;
+    tx.invalidate_model("account.analytic.line", None).await?;
+    tx.invalidate_model(
+        "account.analytic.account",
+        Some(&[
+            "debit",
+            "credit",
+            "balance",
+            "subtree_debit",
+            "subtree_credit",
+            "subtree_balance",
+        ]),
+    )
+    .await
 }
 
 async fn check_secondary_allowed(

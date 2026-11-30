@@ -1165,3 +1165,50 @@ async fn check_definitions(tx: &mut Transaction) -> Result<()> {
     }
     Ok(())
 }
+
+/// The two legacy navigation entries used to update on every module load. Preserve their
+/// stored labels before data synchronization, including titles set by the administrator.
+#[erp_sdk::migration(addon = "account_reporting", version = "1.18", stage = pre)]
+async fn preserve_primary_report_labels(tx: &mut Transaction, _from: &SemverVersion) -> Result<()> {
+    tx.execute("UPDATE ir_model_data SET noupdate=true WHERE module='account_reporting' AND
+      ((model='ir.actions.client' AND name='action_analytic_report') OR (model='ir.ui.menu' AND name='menu_analytic_report'))",&[]).await?;
+    Ok(())
+}
+/// Give the selected-axis report its precise built-in label while retaining customized titles.
+#[erp_sdk::migration(addon = "account_reporting", version = "1.18", stage = post)]
+async fn label_primary_assignment_report(
+    tx: &mut Transaction,
+    _from: &SemverVersion,
+) -> Result<()> {
+    set_if(
+        tx,
+        REPORT,
+        "report_analytic_report",
+        "name",
+        Some("Analytic Report"),
+        Some("Primary Assignment Report"),
+    )
+    .await?;
+    for (table, model, xid) in [
+        (
+            "ir_act_client",
+            "ir.actions.client",
+            "action_analytic_report",
+        ),
+        ("ir_ui_menu", "ir.ui.menu", "menu_analytic_report"),
+    ] {
+        tx.execute(&format!("UPDATE {table} r SET name='Primary Assignment Report' FROM ir_model_data d WHERE d.module='account_reporting'
+             AND d.model=$1 AND d.name=$2 AND d.res_id=r.id AND r.name='Analytic Report'"),&[&model,&xid]).await?;
+    }
+    for (name, sign) in [
+        ("analytic_rep_rev_qty", ">"),
+        ("analytic_rep_rev_amt", ">"),
+        ("analytic_rep_cost_qty", "<"),
+        ("analytic_rep_cost_amt", "<"),
+    ] {
+        let old = format!(r#"[["amount","{sign}",0]]"#);
+        let current = format!(r#"[["active","=",true],["amount","{sign}",0]]"#);
+        set_if(tx, EXPR, name, "domain", Some(&old), Some(&current)).await?;
+    }
+    Ok(())
+}

@@ -1,11 +1,16 @@
 name = "Expenses"
 summary = "Employee expenses, advances, cost analysis and reimbursement"
-version = "1.0.0"
+version = "1.2.0"
+required_migrations = [
+    "migrations/1.2/post-restore_pending_approvals.sql",
+    "migrations/1.1/pre-prepare_posted_report.sql",
+    "migrations/1.1/post-backfill_posted_shares.sql",
+]
 license = "MIT OR Apache-2.0"
 author = "ERPForAll"
 category = "Human Resources"
 application = true
 icon = "lucide:receipt"
-depends = ["base", "web", "hr", "mail", "account", "project", "reporting"]
+depends = ["approvals", "base", "web", "hr", "mail", "account", "project", "reporting"]
 data = ["security/ir.access.csv", "views/expenses.xml", "views/analysis.xml"]
 demo = ["demo/categories.xml"]

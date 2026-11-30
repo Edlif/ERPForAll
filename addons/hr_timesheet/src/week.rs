@@ -370,8 +370,6 @@ impl Week {
                 let Cell::Decimal(rounding) = currency.cell(tx, "rounding").await? else {
                     return Err(invalid());
                 };
-                let increment = erp_sdk::money::Increment::new(rounding)
-                    .map_err(|e| Error::validation(e.to_string()))?;
                 for entry in lines.iter() {
                     let Cell::Int(minutes) = entry.cell(tx, "minutes").await? else {
                         return Err(invalid());
@@ -385,12 +383,15 @@ impl Week {
                             _ => return Err(invalid()),
                         }
                     };
-                    let cost = increment
-                        .quantize(
-                            hourly * Decimal::from(minutes) / Decimal::from(60),
-                            erp_sdk::money::RoundingMode::HalfAwayFromZero,
-                        )
-                        .map_err(|e| Error::validation(e.to_string()))?;
+                    let cost = crate::valuation::publish(
+                        tx,
+                        &entry,
+                        original.ids().first().copied(),
+                        minutes,
+                        hourly,
+                        rounding,
+                    )
+                    .await?;
                     entry
                         .write(
                             tx,

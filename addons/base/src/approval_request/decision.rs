@@ -6,7 +6,7 @@ use erp_sdk::{Operation, TimestampTz};
 #[model(
     name = "ir.approval.decision",
     description = "Approval Stage Decision",
-    company_access = unrestricted(reason = "Private audit rows are exposed only by the authorized approval receipt"),
+    company_access = unrestricted(reason = "Private signatures follow the receipt visibility of the reviewer and business document"),
     unique_indexes = [("_request_stage_uniq", "(request_id, position)", "This stage already has a decision.")],
     indexes = [("_reviewer_request_idx", "(reviewer_id, request_id)")],
     constraints = [("_stage", "CHECK (position BETWEEN 1 AND 16)", "Invalid approval stage.")]
@@ -25,7 +25,9 @@ pub struct IrApprovalDecision {
     pub reviewer_id: Option<RecId>,
     #[field(boolean, required)]
     pub approved: bool,
-    #[field(timestamptz, required)]
+    #[field(text, readonly)]
+    pub reason: Option<Arc<str>>,
+    #[field(timestamptz)]
     pub decided_at: Option<TimestampTz>,
 }
 

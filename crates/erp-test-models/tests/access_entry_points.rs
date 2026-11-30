@@ -1095,6 +1095,311 @@ const AUDIT_ELEVATION: &str = "returns the given environment in superuser mode, 
 /// leave the engine. replaces them with scoped elevation blocks where it can.
 const SUDO_SITES: &[(&str, usize, &str)] = &[
     (
+        "calendar/conflicts.rs::conflict_choice",
+        1,
+        "After locking the attendee's calendar event by company and organizer, records only the chosen resolution of its conflict; no foreign event or attendee is writable.",
+    ),
+    (
+        "calendar/conflicts.rs::sync_conflict",
+        1,
+        "Synchronizes conflict rows belonging to the organizer's locked event in the selected company; the server derives the conflict and issue targets.",
+    ),
+    (
+        "calendar/meetings.rs::admin",
+        1,
+        "Binds writes to the selected company. Creation sets the session user as organizer; update/cancel lock the organizer's event and revision; RSVP locks the caller's own attendee on that event.",
+    ),
+    (
+        "crm/history.rs::close",
+        1,
+        "Closes the open stage-history interval for the lead being transitioned by its authorized caller, using the lead ID and server timestamp.",
+    ),
+    (
+        "crm/history.rs::open",
+        1,
+        "Adds a stage-history interval for the freshly created or transitioned lead. The source lead, stage and time come from that authorized operation.",
+    ),
+    (
+        "crm/lifecycle.rs::create",
+        1,
+        "Reads the freshly created lead to capture its routing result; checks linked objects in the caller's environment before recording the initial stage.",
+    ),
+    (
+        "crm/reporting.rs::track_changes",
+        1,
+        "Appends the fixed before/after reporting snapshot derived from an authorized lead mutation, without allowing a client to supply history rows.",
+    ),
+    (
+        "crm/routing.rs::route_new",
+        1,
+        "Routes the new lead within its company using eligible active internal members of the selected team; its private lookup does not expose the directory.",
+    ),
+    (
+        "crm/routing.rs::user_in_company",
+        1,
+        "Checks only whether a routing candidate belongs to the lead's company; returns a boolean to the rule evaluator.",
+    ),
+    (
+        "crm/routing/membership.rs::apply_member",
+        1,
+        "Applies the internal team membership operation after validation of the team, active internal candidate and salesperson role; the caller does not acquire user administration access.",
+    ),
+    (
+        "documents_sign/lib.rs::action_request_signature",
+        1,
+        "After checking the sealed version is readable and its document writable, asks Sign under the caller's rights to create the request, then inserts only the request/document/version link with cleared defaults.",
+    ),
+    (
+        "helpdesk/bridge.rs::_helpdesk_finish_followup",
+        1,
+        "Checks ticket and linked-document write access and organization equality before serializing and saving the fixed follow-up association.",
+    ),
+    (
+        "helpdesk/bridge.rs::_helpdesk_public_milestones",
+        1,
+        "Private callback used after portal ticket admission; rechecks ticket scope and reads only the supported linked documents' public milestones.",
+    ),
+    (
+        "helpdesk/inbound.rs::notify_customer",
+        1,
+        "Resolves portal membership for the contacts of this ticket to deliver its notification; no user directory is returned.",
+    ),
+    (
+        "helpdesk/inbound/delivery.rs::receive",
+        1,
+        "The authenticated mailbox fixes the company. The delivery service deduplicates mail and validates sender and reply associations before storing a ticket update or quarantining the message.",
+    ),
+    (
+        "helpdesk/policy.rs::assign",
+        1,
+        "Ranks only candidates already eligible for the target company and team; protected workload reads determine assignment on that ticket.",
+    ),
+    (
+        "helpdesk/policy.rs::company_agents",
+        1,
+        "Finds active internal Helpdesk agents in the ticket's company for restricted routing and staffing operations.",
+    ),
+    (
+        "helpdesk/policy.rs::eligible",
+        1,
+        "Checks that the candidate is active, internal and belongs to the authorized company/team before including them in an assignment.",
+    ),
+    (
+        "helpdesk/portal.rs::public_env",
+        1,
+        "Builds a new company-scoped service context for the explicit portal projection; ticket access is established by reporter identity or an authorized customer grant, and staff-only fields are excluded.",
+    ),
+    (
+        "helpdesk/staffing.rs::action_apply",
+        1,
+        "Rechecks actor and target write access and eligible teams before saving the specific staffing fields from the wizard.",
+    ),
+    (
+        "helpdesk/staffing.rs::picker",
+        2,
+        "Checks target write access and the team fence; resolves user labels for eligible candidates without exposing unrestricted staff records.",
+    ),
+    (
+        "helpdesk/workflow.rs::managed_write",
+        1,
+        "Writes only server-maintained fields after the ticket workflow's actor, record and transition checks.",
+    ),
+    (
+        "helpdesk/workflow.rs::transition",
+        1,
+        "Creates the transition's service-level cycle from the locked and authorized ticket; direct cycle writes remain protected.",
+    ),
+    (
+        "hr_expense/accounting.rs::publish_actuals",
+        1,
+        "After Finance posts or reverses the locked claim, links only its own generated expense ledger items to that claim and department with defaults stripped.",
+    ),
+    (
+        "hr_expense/workflow.rs::residual",
+        1,
+        "Reads the residual on the service-maintained payable or advance asset journal item of a readable claim or advance and returns only the outstanding amount.",
+    ),
+    (
+        "hr_expense/workflow.rs::update",
+        1,
+        "Private mutation after the submitter, approver or Finance actor, company, state and locked source checks; each caller supplies only its transition's fixed managed fields.",
+    ),
+    (
+        "hr_leave/request.rs::owned",
+        1,
+        "Applies checked workflow changes to one locked request in its employee's company; ownership, reviewer role, separation of approvers and request state restrict the operation, whose slots and fields are server computed.",
+    ),
+    (
+        "hr_timesheet/actions.rs::_check_timesheet_analytics",
+        1,
+        "The project constraint reads its own protected distribution solely to validate its selected accounts for the project's company in the caller's environment.",
+    ),
+    (
+        "hr_timesheet/entry.rs::log_work",
+        1,
+        "Reads the protected default distribution of the already admitted source project for the current employee's entry. The company, date and dimensions are checked before storing the snapshot.",
+    ),
+    (
+        "hr_timesheet/week.rs::service",
+        1,
+        "Creates a fresh company-pinned context for protected time, week and cost mutations. Their callers resolve the employee from the session or check authority on the locked week; the workflow sets rates, approval and quantities.",
+    ),
+    (
+        "membership/ledger.rs::elevated",
+        1,
+        "Private helper drops caller defaults for fixed ledger, reward, voucher and settlement operations. Their entry points check program and company participation, role or card admission before locks and service-owned writes; ledger rows are anchored to their sources.",
+    ),
+    (
+        "membership/settlement.rs::post",
+        1,
+        "A settlement admitted and locked by the membership and accounting manager selects the participant/operator entities; the posting helper reads only the counterparty company's partner for its journal entry.",
+    ),
+    (
+        "point_of_sale/checkout.rs::accept_late_v1",
+        3,
+        "A manager must read the pending receipt and target open shift of its original register. Uses its stored payload and quote and updates the locked receipt's processing state in the same transaction.",
+    ),
+    (
+        "point_of_sale/checkout.rs::receipt_v1",
+        1,
+        "After cashier-role, readable receipt and company checks, renders the permitted reprint data from the stored quote; internal prices and ledger identifiers are filtered by public_quote.",
+    ),
+    (
+        "point_of_sale/checkout.rs::record",
+        1,
+        "Creates the receipt for the authorized shift using its company, validated cart and server-calculated totals or original refund allocation; the caller cannot set arbitrary receipt fields.",
+    ),
+    (
+        "point_of_sale/checkout.rs::refund",
+        3,
+        "Requires returns access to the original receipt and an authorized open shift in the same company. Locks original lines, limits returned quantities and uses their stored allocations for refund and settlement updates.",
+    ),
+    (
+        "point_of_sale/checkout.rs::replay",
+        1,
+        "Compares the payload of a receipt found by the authorized session and retry key; a mismatch is refused, and the reply contains only the normal receipt result.",
+    ),
+    (
+        "point_of_sale/checkout.rs::save_lines",
+        1,
+        "Writes receipt lines only for a service-created receipt and its calculated price/tax rows or validated original refund slices, selecting the destination record and fields internally.",
+    ),
+    (
+        "point_of_sale/checkout.rs::settle",
+        3,
+        "Completes the admitted receipt using the validated register tenders, posting and loyalty references derived from its sale/refund, then updates its state and its shift totals atomically.",
+    ),
+    (
+        "point_of_sale/finance.rs::close",
+        3,
+        "Requires the cashier's assigned shift or a manager, locks the open shift and validates cash rounding and differences. Reads its receipt clearing accounts and posts the shift's configured journal/reconciliation before marking it closed.",
+    ),
+    (
+        "point_of_sale/finance.rs::invoice",
+        1,
+        "Posts an invoice or credit only for the accepted receipt under its register's company, journal and customer, and verifies lines, totals and tax accounts against the saved quote.",
+    ),
+    (
+        "point_of_sale/inventory.rs::fulfil",
+        1,
+        "Clears defaults and generates the receipt's stock operation from validated item/UoM, register route and company; a return additionally checks the original completed transfer and locations.",
+    ),
+    (
+        "point_of_sale/operations.rs::_check_assignment",
+        1,
+        "Checks only the assigned cashier's allowed companies during shift validation, together with the employee/cashier/company match; no restricted user fields are returned.",
+    ),
+    (
+        "point_of_sale/operations.rs::action_open",
+        1,
+        "After checking the scheduled shift's cashier or manager, company, state and employee assignment, locks the register and writes the derived live-register and opening state.",
+    ),
+    (
+        "point_of_sale/operations.rs::advance",
+        1,
+        "Locks the register, shift or receipt and increments only its server-owned revision to serialize admitted operations and configuration updates.",
+    ),
+    (
+        "point_of_sale/operations.rs::cash_movement_v1",
+        1,
+        "An authorized cashier or manager on the open shift records its checked cash amount and reason; the shift and operator identity are set by the server.",
+    ),
+    (
+        "point_of_sale/operations.rs::inactive_register",
+        1,
+        "On a configuration write admitted on the register or its payment method, checks only whether this register has a live shift, regardless of the writer's visibility of individual shifts.",
+    ),
+    (
+        "point_of_sale/operations.rs::write",
+        1,
+        "Checks write access first; on a register company change reads only whether that register has historical shifts, so its accounting history cannot be moved to another company.",
+    ),
+    (
+        "point_of_sale/pricing.rs::catalog",
+        1,
+        "Stores a private catalog version for the authorized shift from its configured assortment, pricelist, tenders and promotion rules; the client receives the filtered item projection.",
+    ),
+    (
+        "point_of_sale/pricing.rs::item",
+        4,
+        "Checks product read access, selects sale taxes for the register's company, snapshots its tax factors and reads the matching product/template supplier in that company or shared scope for private pricing attribution.",
+    ),
+    (
+        "point_of_sale/pricing.rs::price",
+        1,
+        "Calls the internal unit-price calculation on the register's selected pricelist and admitted item, quantity and quote timestamp; returns the calculated unit price.",
+    ),
+    (
+        "point_of_sale/pricing.rs::stored_catalog",
+        1,
+        "Checks read access to the selected catalog and exact session match before reading its private frozen document for pricing or public projection.",
+    ),
+    (
+        "point_of_sale/pricing.rs::tiers",
+        1,
+        "Reads rules only from the chain of pricelists referenced by the register to collect quantity breakpoints for its catalog, with limits on list and tier counts.",
+    ),
+    (
+        "pos_restaurant/service.rs::privileged",
+        1,
+        "Drops caller defaults for server-owned room, check and kitchen workflows. Private callers check the selected company and register, session ownership, state/revision and related table, station or product before fixed writes.",
+    ),
+    (
+        "promotion/service.rs::privileged",
+        1,
+        "Drops defaults for offer balances, redemption and reversal. The caller's offer creation or the company/role/currency checks, rule eligibility and locked receipt/retry key bound each operation.",
+    ),
+    (
+        "purchase/migrations.rs::backfill_order_currency_rate",
+        1,
+        "Non-RPC module upgrade computes missing rates using persisted order company, currency and date, paged by order ID; updates only each selected order's rate.",
+    ),
+    (
+        "sale_expense/lib.rs::action_release_to_sales",
+        1,
+        "After Accounting checks the locked posted billable claim and its project/customer, inserts the charge with only the authorized claim's identity and approved costs; caller defaults are stripped.",
+    ),
+    (
+        "sale_expense/lib.rs::existing",
+        1,
+        "Looks for the single existing Sales charge for the exact expense already admitted and locked by the release workflow, to preserve idempotence.",
+    ),
+    (
+        "sale_expense/lib.rs::sale_line",
+        2,
+        "Requires write access to the charge and its confirmed open order, same company/customer and a valid service; reads the linked posted claim's state/date and associates the line created under the caller's ordinary Sales rights.",
+    ),
+    (
+        "sale_expense/lib.rs::withdraw",
+        2,
+        "After locking the admitted charge and order and checking invoice history, detaches only that source and removes its held charge. Sales quantity changes retain the caller's rights in the same savepoint.",
+    ),
+    (
+        "sale_timesheet/lib.rs::action_release_hours",
+        1,
+        "Requires Sales access to the approved entry, readable contract and writable order with matching company, customer and currency; creates the order line as the caller, then writes only its immutable link to the locked time entry.",
+    ),
+    (
         "hr/attendance.rs::punch",
         1,
         "write the interval and immutable retry receipt for the current internal user's active employee in the validated company; no caller-supplied employee, times, or record IDs",

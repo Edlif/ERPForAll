@@ -164,6 +164,21 @@ pub struct Allocation {
 
 #[model(name = "hr.leave.request", description = "Leave Request", company_access = direct(field = "company_id", branch = "exact", empty = "deny"), check_company_auto = true, order = "start_on desc,id desc", constraints=[("_range","CHECK(end_on >= start_on AND end_on-start_on <= 365)","Choose a leave period of up to 366 days.")])]
 pub struct Request {
+    #[field(boolean, compute = "_role_actions", readonly, string = "Can submit")]
+    pub may_submit: bool,
+    #[field(boolean, compute = "_role_actions", readonly, string = "Can review")]
+    pub may_review: bool,
+    #[field(boolean, compute = "_role_actions", readonly, string = "Can withdraw")]
+    pub may_cancel: bool,
+    #[field(boolean, readonly, copy = false, string = "Has approval history")]
+    pub has_approval: bool,
+    #[field(
+        boolean,
+        readonly,
+        compute = "_approval_visible",
+        string = "Can view approval history"
+    )]
+    pub approval_visible: bool,
     #[field(char, required, default = "Leave request", string = "Description")]
     pub name: Option<Arc<str>>,
     #[field(
@@ -225,6 +240,8 @@ pub struct Request {
         string = "First approver"
     )]
     pub first_approver_id: Option<RecId>,
+    #[field(boolean, readonly, copy = false, string = "Additional HR approval")]
+    pub additional_hr: bool,
 }
 
 #[model(name = "hr.leave.slot", description = "Approved Working Interval", company_access = parent(edge = "request_id"), rec_name = "request_id", indexes=[("_day_request","(day,request_id)")],constraints=[("_ordered","CHECK(end_at > start_at)","A leave interval must end after it starts.")])]

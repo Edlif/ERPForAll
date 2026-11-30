@@ -108,6 +108,7 @@ struct JournalLine {
     account: i64,
     balance: Decimal,
     center: Option<i64>,
+    distribution: Cell,
     label: &'static str,
 }
 impl JournalLine {
@@ -116,6 +117,7 @@ impl JournalLine {
             account,
             balance,
             center: None,
+            distribution: Cell::Null,
             label,
         }
     }
@@ -155,6 +157,9 @@ async fn post_entry(
                 .set_cell("balance", Cell::Decimal(line.balance))
                 .set_cell("partner_id", Cell::Id(partner))
                 .set_cell("currency_id", currency.clone());
+            if !matches!(line.distribution, Cell::Null) {
+                vals.insert("analytic_distribution".into(), line.distribution.clone());
+            }
             if let Some(center) = line.center {
                 vals.insert("analytic_account_id".into(), Cell::Id(center));
             }
@@ -182,6 +187,18 @@ pub(crate) async fn distribution(
     claim: &Records,
 ) -> Result<Vec<(Option<i64>, Decimal)>> {
     let splits = claim.related(tx, "split_ids").await?;
+    if matches!(
+        claim.cell(tx, "analytic_distribution").await?,
+        Cell::Json(_)
+    ) {
+        if !splits.is_empty() {
+            return Err(Error::validation(
+                "Use analytic distribution or legacy cost center splits on an expense.",
+            ));
+        }
+        // Finance allocates this single cost line exactly once across the selected intersections.
+        return Ok(vec![(None, Decimal::from(100))]);
+    }
     if splits.is_empty() {
         return Ok(vec![(
             claim.related(tx, "center_id").await?.ids().first().copied(),
@@ -298,6 +315,7 @@ pub(crate) async fn expense(tx: &mut Transaction, claim: &Records, post: bool) -
     )
     .await?;
     let shares = distribution(tx, claim).await?;
+    let allocation = claim.cell(tx, "analytic_distribution").await?;
     let rounding = amount(tx, &home, "rounding").await?;
     let portions = split_amount(cost, &shares, erp_sdk::money::Increment::new(rounding)?)?;
     let mut lines = Vec::new();
@@ -305,6 +323,7 @@ pub(crate) async fn expense(tx: &mut Transaction, claim: &Records, post: bool) -
         lines.push(JournalLine {
             account: exp,
             center,
+            distribution: allocation.clone(),
             balance,
             label: "Expense",
         });
@@ -724,13 +743,14 @@ async fn publish_actuals(
         })
         .collect::<Vec<_>>();
     if !rows.is_empty() {
-        claim
+        let postings = claim
             .env()
             .without_default_overrides()
             .sudo(true)
             .records("hr.expense.posting")?
             .create(tx, rows)
             .await?;
+        crate::analysis::publish(tx, Some(&postings.ids())).await?;
     }
     Ok(())
 }

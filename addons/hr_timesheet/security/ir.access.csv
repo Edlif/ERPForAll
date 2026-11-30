@@ -6,3 +6,4 @@ entry_own,Employee time,model_hr_timesheet_entry,base.group_user,r,"[('employee_
 entry_team,Direct reports time,model_hr_timesheet_entry,base.group_user,r,"[('employee_id.parent_id.user_id','=',user.id)]"
 entry_cost,Analyst time,model_hr_timesheet_entry,hr_timesheet.group_cost,r,
 review_history,Visible week decisions,model_hr_timesheet_review,base.group_user,r,"[('week_id','access','read')]"
+approved_cost_shares,Approved labour cost allocations,model_hr_timesheet_cost_share,hr_timesheet.group_cost,r,

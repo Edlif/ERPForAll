@@ -7,6 +7,9 @@ license.workspace = true
 publish = false
 
 [dependencies]
+erp-addon-analytic.workspace = true
+erp-addon-approvals.workspace = true
+erp-addon-hr.workspace = true
 erp-sdk.workspace = true
 
 [lints]

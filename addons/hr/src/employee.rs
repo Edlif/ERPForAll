@@ -552,8 +552,82 @@ pub struct HrEmployee {
     pub barcode: Option<Arc<str>>,
 }
 
+/// Serialize a newly submitted review with HR updates to the employee's manager or either
+/// linked user. Updating both row versions also makes an older repeatable-read writer retry.
+pub async fn fence_review_contacts(tx: &mut Transaction, employee: i64) -> Result<()> {
+    tx.execute(
+        "WITH contacts AS MATERIALIZED (
+            SELECT id FROM hr_employee
+            WHERE id=$1 OR id=(SELECT parent_id FROM hr_employee WHERE id=$1)
+            ORDER BY id FOR NO KEY UPDATE
+         )
+         UPDATE hr_employee e SET write_date=e.write_date FROM contacts WHERE e.id=contacts.id",
+        &[&employee],
+    )
+    .await?;
+    Ok(())
+}
+
 #[methods(HrEmployee, addon = "hr")]
 impl HrEmployee {
+    #[method(override)]
+    async fn write(
+        this: &RecordSet<HrEmployee>,
+        tx: &mut Transaction,
+        vals: RawVals,
+        sup: Super,
+    ) -> Result<()> {
+        let routes_changed = vals.contains("parent_id") || vals.contains("user_id");
+        let employees = this.as_records();
+        let _: () = sup.call(tx, employees, (vals,)).await?;
+        if routes_changed && employees.rec_ids().iter().all(|id| !id.is_new()) {
+            let _: () = employees
+                .call(tx, "_refresh_document_reviewers", ())
+                .await?;
+        }
+        Ok(())
+    }
+
+    #[method(override)]
+    async fn unlink(this: &RecordSet<HrEmployee>, tx: &mut Transaction, sup: Super) -> Result<()> {
+        let employees = this.as_records();
+        employees.check_access(tx, Operation::Unlink).await?;
+        let ids = employees.ids();
+        let reports = this
+            .env()
+            .records("hr.employee")?
+            .search(
+                tx,
+                &Domain::field("parent_id")?.in_(erp_sdk::domain::Value::set(ids.iter().copied())),
+            )
+            .await?;
+        let remaining: Vec<_> = reports
+            .ids()
+            .into_iter()
+            .filter(|id| !ids.contains(id))
+            .collect();
+        let _: () = sup.call(tx, employees, ()).await?;
+        if !remaining.is_empty() {
+            let _: () = this
+                .env()
+                .records("hr.employee")?
+                .browse(remaining)?
+                .call(tx, "_refresh_document_reviewers", ())
+                .await?;
+        }
+        Ok(())
+    }
+
+    /// Optional source addons update only pending requests after an authorized HR reassignment.
+    #[method]
+    async fn _refresh_document_reviewers(
+        this: &RecordSet<HrEmployee>,
+        tx: &mut Transaction,
+    ) -> Result<()> {
+        let _ = (this, tx);
+        Ok(())
+    }
+
     /// `tz` defaults to the creating user's time zone, else the current company's.
     #[method(override)]
     async fn default_get(

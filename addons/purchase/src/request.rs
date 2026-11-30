@@ -285,6 +285,12 @@ impl PurchaseRequest {
                 if let Some(cc) = s.reservation.analytic_account_id {
                     vals.insert("analytic_account_id".into(), Cell::Id(cc));
                 }
+                if let Some(distribution) = &s.reservation.analytic_distribution {
+                    vals.insert(
+                        "analytic_distribution".into(),
+                        Cell::Json(Arc::new(distribution.clone())),
+                    );
+                }
                 if let Some(asset) = s.reservation.asset_id {
                     vals.insert("asset_id".into(), Cell::Id(asset));
                 }
@@ -375,7 +381,10 @@ async fn transition(
                 .await?.into_iter().map(|s| s.reservation).collect();
             if target == "approved" {
                 for req in &amounts {
-                    if let Some(cc) = req.analytic_account_id {
+                    if let Some(raw) = &req.analytic_distribution {
+                        let shares = erp_addon_analytic::dimensions::parse_distribution(Some(raw), req.analytic_account_id)?;
+                        erp_addon_analytic::dimensions::validate_distribution(tx, records.env(), req.company_id, req.date, &shares, erp_addon_analytic::dimensions::Usage::Commitment).await?;
+                    } else if let Some(cc) = req.analytic_account_id {
                         erp_addon_account::controlling::validate_center_for_commitment(tx, cc, req.date).await?;
                     }
                     if let Some(asset) = req.asset_id {
@@ -460,6 +469,9 @@ pub struct PurchaseRequestLine {
         string = "Cost Center"
     )]
     pub analytic_account_id: Option<RecId>,
+    /// Percentages keyed by combinations of analytic accounts from distinct plans.
+    #[field(json, string = "Analytic distribution")]
+    pub analytic_distribution: Option<erp_sdk::serde_json::Value>,
     #[field(
         many2one,
         comodel = "account.asset",
@@ -472,6 +484,28 @@ pub struct PurchaseRequestLine {
 
 #[methods(PurchaseRequestLine, addon = "purchase")]
 impl PurchaseRequestLine {
+    #[constrains("analytic_distribution", "request_id")]
+    async fn _check_analytic_distribution(
+        this: &RecordSet<PurchaseRequestLine>,
+        tx: &mut Transaction,
+    ) -> Result<()> {
+        use erp_addon_analytic::dimensions::{Usage, validate_record};
+        for row in this.as_records().iter() {
+            if !matches!(row.cell(tx, "analytic_distribution").await?, Cell::Json(_)) {
+                continue;
+            }
+            let parent = row.related(tx, "request_id").await?;
+            let company = parent.related(tx, "company_id").await?.int()?;
+            let date = match parent.cell(tx, "date").await? {
+                Cell::DateTime(at) => at.date(),
+                Cell::Date(date) => date,
+                _ => row.env().context_today()?,
+            };
+            validate_record(tx, &row, company, date, Usage::Assignment).await?;
+        }
+        Ok(())
+    }
+
     #[onchange("product_id")]
     async fn _onchange_product_id(
         this: &RecordSet<PurchaseRequestLine>,

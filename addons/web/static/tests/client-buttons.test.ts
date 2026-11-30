@@ -80,6 +80,9 @@ describe("metadata", () => {
     const node = (view.nodes[0] as { children: { children: ButtonNode[] }[] }).children[0]!.children[0]!;
     const state = { name: "state", kind: "selection", label: "State", required: false, readonly: false, selection: [], relation: null, relationField: null } satisfies Field;
     expect(view.fields.map(f => f.name)).toEqual(["name"]);
+    const allocations = { ...state, name: "analytic_distribution", kind: "text" } satisfies Field;
+    const record = { state: "draft", analytic_distribution: { "12,19": 100 } };
+    expect(buttonHidden(node, [state, allocations], record)).toBe(buttonHidden(node, [state], record));
     expect(buttonHidden(node, [state], { state: "available" })).toBe(false);
     expect(buttonHidden(node, [state], { state: "lent" })).toBe(true);
     expect(buttonHidden(node, [state], { state: false })).toBe(true);
@@ -95,7 +98,10 @@ describe("metadata", () => {
     const values = { state: "available", loan_ids: [{ id: 3, borrower_id: { id: 7, display_name: "Ani" } }, { __key: "line_1", borrower_id: { id: 8, display_name: "Budi" } }] };
     expect(buttonHidden(node, [state, loans], values)).toBe(false);
     expect(buttonHidden(node, [state, loans], { ...values, state: "lent" })).toBe(true);
-    expect(() => buttonHidden(node, [state, loans], { state: "available", loan_ids: [{ borrower_id: false }] }))
+    const loanView = describeViews(descriptionOf(headerForm(buttonNode({ modifiers: modifiers({ schema: 1, nodes: [{ kind: "name", name: "loan_ids" }] }) }))), "test.book", "r1").views.get("form")!;
+    const loanButton = (loanView.nodes[0] as { children: { children: ButtonNode[] }[] }).children[0]!.children[0]!;
+    expect(buttonHidden(loanButton, [loans], values)).toBe(true);
+    expect(() => buttonHidden(loanButton, [state, loans], { state: "available", loan_ids: [{ borrower_id: false }] }))
       .toThrow("Field loan_ids holds a line without an id or a client key.");
   });
 });

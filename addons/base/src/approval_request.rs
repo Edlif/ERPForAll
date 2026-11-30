@@ -16,41 +16,56 @@ use crate::ir_approval_policy::{ApprovalCall, PolicyOutcome, current_effect, req
 #[model(
     name = "ir.approval.request",
     description = "Approval Request",
-    company_access = unrestricted(reason = "The lifecycle gates the request by its authenticated requester and the approver's current rights across every company of the call"),
     constraints = [
         (
             "_state",
             "CHECK ((state = 'pending' AND decider_id IS NULL AND operation IS NULL) OR \
              (state IN ('approved','denied') AND decider_id IS NOT NULL AND operation IS NULL) OR \
-             (state = 'executed' AND decider_id IS NOT NULL AND operation IS NOT NULL))",
+             (state='cancelled' AND document_id IS NOT NULL AND operation IS NULL) OR (state = 'executed' AND document_id IS NULL AND decider_id IS NOT NULL AND operation IS NOT NULL))",
             "Invalid approval request state."
         ),
+        ("_document_origin", "CHECK ((revision_id IS NOT NULL AND requester_id IS NOT NULL AND document_id IS NULL AND request_key IS NOT NULL AND binding IS NOT NULL AND expires_at IS NOT NULL) OR (revision_id IS NULL AND request_key IS NULL AND binding IS NULL AND expires_at IS NULL AND document_id IS NOT NULL AND document_id > 0 AND document_company_id IS NOT NULL AND document_title IS NOT NULL AND document_stages IS NOT NULL AND jsonb_typeof(document_stages)='array' AND jsonb_array_length(document_stages) BETWEEN 1 AND 16))", "Review requests require a technical policy or a business document."),
         ("_step", "CHECK (current_step BETWEEN 1 AND 16)", "Invalid current approval stage."),
         ("_finite_expiry", "CHECK (isfinite(expires_at))", "Invalid approval request expiry."),
     ],
     indexes = [
+        ("_document_history_idx", "(target_model, document_id, id DESC) WHERE document_id IS NOT NULL"),
         ("_pending_expiry_idx", "(expires_at) WHERE state = 'pending'"),
         ("_decider_history_idx", "(decider_id, id DESC) WHERE decider_id IS NOT NULL"),
     ],
-    unique_indexes = [(
+    unique_indexes = [
+        ("_document_pending","(target_model, document_id) WHERE document_id IS NOT NULL AND state='pending'", "A document already has a pending review."),
+        (
         "_submission_uniq",
         "(requester_id, request_key)",
         "An approval request already uses this key."
     )]
 )]
 pub struct IrApprovalRequest {
+    #[field(many2one, comodel = "res.users", ondelete = "restrict")]
+    pub requester_id: Option<RecId>,
     #[field(
         many2one,
         comodel = "res.users",
-        required = true,
-        ondelete = "restrict"
+        ondelete = "restrict",
+        readonly,
+        groups = "."
     )]
-    pub requester_id: Option<RecId>,
+    pub document_owner_id: Option<RecId>,
+    /// Known actor of a business submission. Historical imports carry no invented submitter.
+    #[field(
+        many2one,
+        comodel = "res.users",
+        ondelete = "restrict",
+        readonly,
+        groups = "."
+    )]
+    pub document_submitter_id: Option<RecId>,
     #[field(many2one, comodel = "res.users", ondelete = "restrict")]
     pub decider_id: Option<RecId>,
-    #[field(char, required = true, groups = ".")]
+    #[field(char, groups = ".")]
     pub request_key: Option<Arc<str>>,
-    #[field(char, required = true, groups = ".")]
+    #[field(char, groups = ".")]
     pub binding: Option<Arc<str>>,
     #[field(char, required = true, groups = ".")]
     pub payload: Option<Arc<str>>,
@@ -58,13 +73,25 @@ pub struct IrApprovalRequest {
     pub target_model: Option<Arc<str>>,
     #[field(char, required = true)]
     pub target_method: Option<Arc<str>>,
+    #[field(many2one, comodel = "ir.approval.policy", ondelete = "restrict")]
+    pub revision_id: Option<RecId>,
+    #[field(bigint, readonly, groups = ".")]
+    pub document_id: erp_sdk::BigInt,
     #[field(
         many2one,
-        comodel = "ir.approval.policy",
-        required = true,
-        ondelete = "restrict"
+        comodel = "res.company",
+        ondelete = "restrict",
+        readonly,
+        groups = "."
     )]
-    pub revision_id: Option<RecId>,
+    pub document_company_id: Option<RecId>,
+    #[field(char, readonly, groups = ".")]
+    pub document_title: Option<Arc<str>>,
+    #[field(json, readonly, groups = ".")]
+    pub document_stages: Option<Json>,
+    #[field(text, readonly, groups = ".")]
+    pub cancellation_reason: Option<Arc<str>>,
+
     #[field(timestamptz, readonly, groups = ".")]
     pub revision_archived_at: Option<TimestampTz>,
     #[field(json, required = true)]
@@ -75,7 +102,7 @@ pub struct IrApprovalRequest {
     pub current_step: i32,
     #[field(char, required = true)]
     pub state: Option<Arc<str>>,
-    #[field(timestamptz, required = true, groups = ".")]
+    #[field(timestamptz, groups = ".")]
     pub expires_at: Option<TimestampTz>,
     #[field(char)]
     pub operation: Option<Arc<str>>,
@@ -223,7 +250,7 @@ async fn already_submitted(tx: &mut Transaction, requester: UserId, key: &str) -
     }
     let rows = tx
         .query(
-            "SELECT EXISTS (SELECT FROM ir_approval_request WHERE requester_id = $1 AND request_key = $2)",
+            "SELECT EXISTS (SELECT FROM ir_approval_request WHERE revision_id IS NOT NULL AND requester_id = $1 AND request_key = $2)",
             &[&requester.get(), &key],
         )
         .await?;
@@ -338,7 +365,7 @@ pub async fn admit(tx: &mut Transaction, call: Call<'_>) -> Result<Admission> {
     let rows = tx
         .query(
             "SELECT id, binding, payload, revision_id, companies, state, decider_id \
-             FROM ir_approval_request WHERE requester_id = $1 AND request_key = $2 FOR UPDATE",
+             FROM ir_approval_request WHERE revision_id IS NOT NULL AND requester_id = $1 AND request_key = $2 FOR UPDATE",
             &[&requester, &key],
         )
         .await?;

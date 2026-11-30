@@ -2,11 +2,12 @@
 //! Weekly project time, approvals and labour costs.
 erp_sdk::addon!(
     name = "hr_timesheet",
-    depends = ["base", "web", "hr", "project"]
+    depends = ["base", "web", "hr", "project", "analytic"]
 );
 mod actions;
 mod entry;
 mod models;
+mod valuation;
 mod week;
 
 #[cfg(test)]

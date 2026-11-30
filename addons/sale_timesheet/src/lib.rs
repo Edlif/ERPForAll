@@ -271,8 +271,17 @@ impl BillableTime {
                 "price_unit",
                 "discount",
                 "analytic_account_id",
+                "analytic_distribution",
             ] {
                 vals = vals.set_cell(f, terms.cell(tx, f).await?);
+            }
+            if original.is_empty() {
+                let distribution = source.cell(tx, "analytic_distribution").await?;
+                if matches!(distribution, Cell::Json(_)) {
+                    vals = vals
+                        .set_cell("analytic_account_id", Cell::Null)
+                        .set_cell("analytic_distribution", distribution);
+                }
             }
             vals = vals.set_commands(
                 "tax_ids",
@@ -339,6 +348,8 @@ impl ReleasedLine {
             "price_unit",
             "discount",
             "tax_ids",
+            "analytic_distribution",
+            "analytic_account_id",
             "timesheet_release_ids",
         ]
         .iter()

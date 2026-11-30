@@ -605,6 +605,27 @@ impl AccountBudgetAmendment {
                     if let Some(cc) = bl_cc {
                         new_bl.insert("analytic_account_id".into(), Cell::Id(cc));
                     }
+                    let dimensions = env
+                        .records("account.budget.line")?
+                        .browse([bl_id])?
+                        .related(tx, "dimension_account_ids")
+                        .await?;
+                    if !dimensions.is_empty() {
+                        new_bl.insert_commands(
+                            "dimension_account_ids".into(),
+                            vec![erp_sdk::Command::set(
+                                dimensions
+                                    .ids()
+                                    .into_iter()
+                                    .map(|id| {
+                                        RecId::from_real(id).ok_or_else(|| {
+                                            Error::invariant("Invalid saved budget dimension.")
+                                        })
+                                    })
+                                    .collect::<Result<Vec<_>>>()?,
+                            )],
+                        );
+                    }
                     if let Some(aid) = bl_asset {
                         new_bl.insert("asset_id".into(), Cell::Id(aid));
                     }

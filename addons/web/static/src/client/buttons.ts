@@ -43,7 +43,10 @@ function lineId(field: Field, item: unknown): ExprValue {
 export function buttonHidden(node: ButtonNode | CancelNode, fields: readonly Field[], values: Record<string, unknown>): boolean {
   if (node.invisible === null) return false;
   const names: Record<string, ExprValue> = {};
-  for (const field of fields) names[field.name] = recordExpressionValue(field, values[field.name]);
+  const used = new Set(node.invisible.nodes.filter(part => part.kind === "name").map(part => part.name));
+  for (const field of fields) {
+    if (used.has(field.name)) names[field.name] = recordExpressionValue(field, values[field.name]);
+  }
   return isTruthy(evalAst(node.invisible, createContext({ names })));
 }
 

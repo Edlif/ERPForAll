@@ -279,6 +279,9 @@ pub struct SaleOrderLine {
         string = "Profit / Cost Center"
     )]
     pub analytic_account_id: Option<RecId>,
+    /// Percentages keyed by combinations of analytic accounts from distinct plans.
+    #[field(json, string = "Analytic distribution")]
+    pub analytic_distribution: Option<erp_sdk::serde_json::Value>,
     /// The order's currency.
     #[field(
         many2one,
@@ -648,6 +651,28 @@ fn named(env: &Env, vals: &RawVals) -> bool {
 
 #[methods(SaleOrderLine, addon = "sale")]
 impl SaleOrderLine {
+    #[constrains("analytic_distribution", "order_id")]
+    async fn _check_analytic_distribution(
+        this: &RecordSet<SaleOrderLine>,
+        tx: &mut Transaction,
+    ) -> Result<()> {
+        use erp_addon_analytic::dimensions::{Usage, validate_record};
+        for row in this.as_records().iter() {
+            if !matches!(row.cell(tx, "analytic_distribution").await?, Cell::Json(_)) {
+                continue;
+            }
+            let parent = row.related(tx, "order_id").await?;
+            let company = parent.related(tx, "company_id").await?.int()?;
+            let date = match parent.cell(tx, "date_order").await? {
+                Cell::DateTime(at) => at.date(),
+                Cell::Date(date) => date,
+                _ => row.env().context_today()?,
+            };
+            validate_record(tx, &row, company, date, Usage::Assignment).await?;
+        }
+        Ok(())
+    }
+
     /// Proposes taxes, pricelist price and line amounts when the product changes in a form.
     #[onchange("product_id")]
     async fn _onchange_product_id(
@@ -1008,6 +1033,7 @@ impl SaleOrderLine {
             .with(SaleOrderLine::DISCOUNT)
             .with(SaleOrderLine::TAX_IDS)
             .with(SaleOrderLine::ANALYTIC_ACCOUNT_ID)
+            .with(SaleOrderLine::ANALYTIC_DISTRIBUTION)
             .with(SaleOrderLine::ORDER_ID))
     }
 

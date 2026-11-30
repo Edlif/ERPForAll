@@ -1,0 +1,483 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+//! Business documents use the native approval receipt, stage signatures and inbox. Source
+//! adapters validate their own transition before applying it in the review transaction.
+use erp_sdk::{
+    Operation, PrincipalKind, ValueMap,
+    prelude::*,
+    serde_json::{Value as Json, json},
+};
+
+pub struct Stage {
+    name: String,
+    reviewer: Reviewer,
+}
+enum Reviewer {
+    User(i64),
+    Group(String),
+    Unassigned,
+}
+impl Stage {
+    pub fn user(name: &str, id: i64) -> Self {
+        Self {
+            name: name.into(),
+            reviewer: Reviewer::User(id),
+        }
+    }
+    pub fn group(name: &str, xmlid: &str) -> Self {
+        Self {
+            name: name.into(),
+            reviewer: Reviewer::Group(xmlid.into()),
+        }
+    }
+    pub fn unassigned(name: &str) -> Self {
+        Self {
+            name: name.into(),
+            reviewer: Reviewer::Unassigned,
+        }
+    }
+}
+fn db(e: impl std::fmt::Display) -> Error {
+    Error::db(format!("Document approval: {e}"))
+}
+/// A source opts in with a private callback. The receipt never supplies a public method
+/// name, and callers cannot use the inbox to invoke operations on arbitrary records.
+fn source_model(tx: &Transaction, source: &Records) -> Result<&'static str> {
+    use erp_sdk::rpc::Exposure;
+    match tx.exposure().get(source.model_id(), "_approval_apply") {
+        Some(Exposure::Internal | Exposure::Hidden { .. }) => Ok(source.model_name()),
+        _ => Err(Error::validation(
+            "This document does not implement a private approval workflow.",
+        )),
+    }
+}
+async fn stages_json(tx: &mut Transaction, stages: &[Stage]) -> Result<Vec<Json>> {
+    if !(1..=16).contains(&stages.len()) {
+        return Err(Error::validation(
+            "Choose between one and sixteen approval stages.",
+        ));
+    }
+    let mut list = Vec::new();
+    for stage in stages {
+        if stage.name.trim().is_empty() {
+            return Err(Error::validation("Name each review stage."));
+        }
+        let mut info = json!({"name":stage.name});
+        match &stage.reviewer {
+            Reviewer::User(id) if *id > 0 => info["user"] = json!(id),
+            Reviewer::User(_) => return Err(Error::validation("Choose a valid reviewer.")),
+            Reviewer::Group(xid) => {
+                let (module, name) = xid
+                    .split_once('.')
+                    .ok_or_else(|| Error::validation("Use an external id for the review group."))?;
+                let row=tx.query("SELECT res_id FROM ir_model_data WHERE model='res.groups' AND module=$1 AND name=$2",&[&module,&name]).await?;
+                info["group"] = json!(
+                    row.first()
+                        .ok_or_else(|| Error::validation(format!("Missing approval group {xid}.")))?
+                        .try_get::<_, i64>(0)
+                        .map_err(db)?
+                );
+            }
+            Reviewer::Unassigned => {}
+        }
+        list.push(info);
+    }
+    Ok(list)
+}
+async fn user_identity(tx: &mut Transaction, id: i64) -> Result<Option<i64>> {
+    if id <= 0 {
+        return Ok(None);
+    }
+    let rows = tx
+        .query("SELECT id FROM res_users WHERE id=$1", &[&id])
+        .await?;
+    if rows.is_empty() && id != 1 {
+        return Err(Error::validation("The approval requester is unavailable."));
+    }
+    Ok(rows.first().map(|_| id))
+}
+
+/// Publish the source's current submitted cycle; callers authorize the submission on the source.
+pub async fn submit(
+    tx: &mut Transaction,
+    source: &Records,
+    company: i64,
+    requester: i64,
+    title: &str,
+    stages: &[Stage],
+) -> Result<i64> {
+    let submitter =
+        (source.env().principal().kind() != PrincipalKind::System).then(|| source.env().uid());
+    publish(
+        tx,
+        source,
+        company,
+        Origin {
+            requester,
+            submitter,
+        },
+        title,
+        stages,
+        &[],
+    )
+    .await
+}
+/// Reconstruct a pending cycle and any historical signatures with known reviewers. Migration
+/// code may use this entry only after selecting an actual submitted source document.
+pub async fn restore(
+    tx: &mut Transaction,
+    source: &Records,
+    company: i64,
+    requester: i64,
+    title: &str,
+    stages: &[Stage],
+    completed: &[(i64, i64)],
+) -> Result<i64> {
+    publish(
+        tx,
+        source,
+        company,
+        Origin {
+            requester,
+            submitter: None,
+        },
+        title,
+        stages,
+        completed,
+    )
+    .await
+}
+
+struct Origin {
+    requester: i64,
+    submitter: Option<i64>,
+}
+
+async fn publish(
+    tx: &mut Transaction,
+    source: &Records,
+    company: i64,
+    origin: Origin,
+    title: &str,
+    stages: &[Stage],
+    completed: &[(i64, i64)],
+) -> Result<i64> {
+    let model = source_model(tx, source)?;
+    let id = source.ensure_one()?.int()?;
+    if company <= 0 || title.trim().is_empty() || completed.len() >= stages.len() {
+        return Err(Error::validation("Invalid document approval metadata."));
+    }
+    source.check_access(tx, Operation::Read).await?;
+    if source.related(tx, "company_id").await?.int()? != company {
+        return Err(Error::validation(
+            "The approval company must match the source document.",
+        ));
+    }
+    let title = title.trim();
+    tx.savepoint(async |tx| {
+        source.lock_for_update(tx, true).await?;
+        let pending = tx.query(
+            "SELECT id FROM ir_approval_request
+              WHERE target_model=$1 AND document_id=$2 AND state='pending' FOR UPDATE",
+            &[&model, &id],
+        ).await?;
+        if let Some(row) = pending.first() {
+            return row.try_get(0).map_err(db);
+        }
+        let owner = user_identity(tx, origin.requester).await?;
+        let steps = Json::Array(stages_json(tx, stages).await?);
+        let position = i32::try_from(completed.len() + 1).map_err(db)?;
+        let inserted = tx.query(
+            "WITH seed AS (SELECT gen_random_uuid()::text AS token)
+             INSERT INTO ir_approval_request(
+                requester_id,document_owner_id,document_id,document_company_id,document_title,
+                document_stages,payload,target_model,target_method,companies,excluded,current_step,state,document_submitter_id)
+             SELECT $1,$1,$2,$3,$4,$5,encode(sha256(convert_to(token,'UTF8')),'hex'),
+                $6,'_approval_apply',jsonb_build_array($3::bigint),'[]',$7,'pending',$8
+               FROM seed RETURNING id",
+            &[&owner, &id, &company, &title, &steps, &model, &position, &origin.submitter],
+        ).await?;
+        let request: i64 = inserted[0].try_get(0).map_err(db)?;
+        let mut signers = std::collections::BTreeSet::new();
+        for (index, &(stage, signer)) in completed.iter().enumerate() {
+            if stage != index as i64 + 1 || signer <= 0 || !signers.insert(signer) {
+                return Err(Error::validation("Each historical stage must identify its own reviewer."));
+            }
+            tx.execute(
+                "INSERT INTO ir_approval_decision(request_id,position,reviewer_id,approved,decided_at)
+                 VALUES($1,$2,$3,true,NULL)",
+                &[&request, &i32::try_from(stage).map_err(db)?, &signer],
+            ).await?;
+        }
+        invalidate(tx).await?;
+        Ok(request)
+    }).await
+}
+/// Called by trusted employee relationship maintenance. Signed stages and the original
+/// submitter stay intact, while the current owner and unsigned reviewers follow the source.
+pub async fn refresh(
+    tx: &mut Transaction,
+    source: &Records,
+    owner: Option<i64>,
+    stages: &[Stage],
+) -> Result<()> {
+    let model = source_model(tx, source)?;
+    let id = source.int()?;
+    let rows=tx.query("SELECT id,current_step,document_stages FROM ir_approval_request WHERE target_model=$1 AND document_id=$2 AND state='pending' FOR UPDATE",&[&model,&id]).await?;
+    if let Some(row) = rows.first() {
+        let req: i64 = row.try_get(0).map_err(db)?;
+        let pos: i32 = row.try_get(1).map_err(db)?;
+        let old: Json = row.try_get(2).map_err(db)?;
+        let mut next = stages_json(tx, stages).await?;
+        let old = old
+            .as_array()
+            .ok_or_else(|| Error::invariant("Invalid recorded approval route."))?;
+        if old.len() != next.len() {
+            return Err(Error::validation(
+                "The number of stages of a submitted approval is fixed.",
+            ));
+        }
+        let signed = usize::try_from(pos - 1).map_err(db)?;
+        if signed >= next.len() {
+            return Err(Error::invariant("Invalid current approval stage."));
+        }
+        next[..signed].clone_from_slice(&old[..signed]);
+        let owner = user_identity(tx, owner.unwrap_or_default()).await?;
+        tx.execute(
+            "UPDATE ir_approval_request SET document_stages=$2,document_owner_id=$3 WHERE id=$1",
+            &[&req, &Json::Array(next), &owner],
+        )
+        .await?;
+        invalidate(tx).await?;
+    }
+    Ok(())
+}
+async fn invalidate(tx: &mut Transaction) -> Result<()> {
+    for model in [
+        "approval.request.view",
+        "approval.request.scope",
+        "approval.request.stage",
+    ] {
+        tx.invalidate_model(model, None).await?;
+    }
+    Ok(())
+}
+async fn latest(tx: &mut Transaction, source: &Records) -> Result<i64> {
+    let id = source.int()?;
+    let model = source_model(tx, source)?;
+    let rows=tx.query("SELECT id FROM ir_approval_request WHERE target_model=$1 AND document_id=$2 ORDER BY id DESC LIMIT 1",&[&model,&id]).await?;
+    rows.first()
+        .ok_or_else(|| Error::user("This document has no approval request."))?
+        .try_get(0)
+        .map_err(db)
+}
+/// Resolve navigation on a source form under its reader's actual receipt access. Only the
+/// most recent submission for each source is linked, including after a return and resubmit.
+pub async fn visible_sources(
+    tx: &mut Transaction,
+    sources: &Records,
+) -> Result<std::collections::BTreeSet<i64>> {
+    matching_sources(tx, sources, Domain::TRUE).await
+}
+
+/// The same current-stage eligibility predicate as the native To Review queue.
+pub async fn reviewable_sources(
+    tx: &mut Transaction,
+    sources: &Records,
+) -> Result<std::collections::BTreeSet<i64>> {
+    matching_sources(tx, sources, Domain::field("to_review")?.eq(true)).await
+}
+
+async fn matching_sources(
+    tx: &mut Transaction,
+    sources: &Records,
+    filter: Domain,
+) -> Result<std::collections::BTreeSet<i64>> {
+    let ids = sources.ids();
+    if ids.is_empty() {
+        return Ok(Default::default());
+    }
+    let model = source_model(tx, sources)?;
+    sources.check_access(tx, Operation::Read).await?;
+    let rows = tx
+        .query(
+            "SELECT max(id),document_id FROM ir_approval_request
+          WHERE target_model=$1 AND document_id=ANY($2::bigint[]) GROUP BY document_id",
+            &[&model, &ids],
+        )
+        .await?;
+    let mut links = std::collections::BTreeMap::new();
+    for row in rows {
+        links.insert(
+            row.try_get::<_, i64>(0).map_err(db)?,
+            row.try_get::<_, i64>(1).map_err(db)?,
+        );
+    }
+    if links.is_empty() {
+        return Ok(Default::default());
+    }
+    let authorized = sources
+        .env()
+        .records("approval.request.view")?
+        .search(
+            tx,
+            &(Domain::field("id")?.in_(erp_sdk::domain::Value::set(links.keys().copied()))
+                & filter),
+        )
+        .await;
+    match authorized {
+        Ok(records) => Ok(records
+            .ids()
+            .iter()
+            .filter_map(|id| links.get(id).copied())
+            .collect()),
+        Err(error) if error.kind() == erp_sdk::ErrorKind::Access => Ok(Default::default()),
+        Err(error) => Err(error),
+    }
+}
+
+pub async fn can_open(tx: &mut Transaction, source: &Records) -> Result<bool> {
+    let id = source.ensure_one()?.int()?;
+    Ok(visible_sources(tx, source).await?.contains(&id))
+}
+
+pub async fn open(tx: &mut Transaction, source: &Records) -> Result<Value> {
+    source.check_access(tx, Operation::Read).await?;
+    let id = latest(tx, source).await?;
+    source
+        .env()
+        .records("approval.request.view")?
+        .browse([id])?
+        .check_access(tx, Operation::Read)
+        .await?;
+    Ok(Value::Map(Arc::new(ValueMap::from([
+        ("type".into(), Value::str("ir.actions.act_window")),
+        ("res_model".into(), Value::str("approval.request.view")),
+        ("res_id".into(), Value::Int(id)),
+        (
+            "views".into(),
+            Value::list([Value::list([Value::False, Value::str("form")])]),
+        ),
+    ]))))
+}
+pub async fn cancel(tx: &mut Transaction, source: &Records, reason: &str) -> Result<()> {
+    let model = source_model(tx, source)?;
+    let id = source.ensure_one()?.int()?;
+    source.check_access(tx, Operation::Read).await?;
+    source.lock_for_update(tx, true).await?;
+    let actor = user_identity(tx, source.env().uid()).await?;
+    tx.execute("UPDATE ir_approval_request SET state='cancelled',decider_id=coalesce($3,requester_id),cancellation_reason=$4 WHERE target_model=$1 AND document_id=$2 AND state='pending'", &[&model,&id,&actor,&reason]).await?;
+    invalidate(tx).await
+}
+pub async fn decide(
+    tx: &mut Transaction,
+    source: &Records,
+    approve: bool,
+    reason: &str,
+) -> Result<()> {
+    source.check_access(tx, Operation::Read).await?;
+    source.lock_for_update(tx, true).await?;
+    let id = latest(tx, source).await?;
+    decide_request(tx, source, id, None, approve, reason).await
+}
+pub(crate) async fn decide_request(
+    tx: &mut Transaction,
+    source: &Records,
+    id: i64,
+    expected: Option<(i64, String)>,
+    approve: bool,
+    reason: &str,
+) -> Result<()> {
+    let env = source.env().clone();
+    let actor = env.uid();
+    let system = env.su() && env.principal().kind() == PrincipalKind::System;
+    if !system
+        && (env.principal().kind() != PrincipalKind::User
+            || env.principal().actor().is_some()
+            || env.principal().scope().is_some())
+    {
+        return Err(Error::access(
+            "An individual reviewer must decide this request.",
+        ));
+    }
+    let model = source_model(tx, source)?;
+    let document = source.int()?;
+    if reason.chars().count() > 2000 {
+        return Err(Error::validation(
+            "The review reason is limited to 2,000 characters.",
+        ));
+    }
+    tx.savepoint(async |tx| {
+        source.check_access(tx, Operation::Read).await?;
+        source.lock_for_update(tx, true).await?;
+        let rows = tx.query(
+            "SELECT current_step,state,document_company_id,jsonb_array_length(document_stages),
+                    payload,requester_id,document_owner_id,document_submitter_id
+               FROM ir_approval_request WHERE id=$1 AND target_model=$2 AND document_id=$3 FOR UPDATE",
+            &[&id, &model, &document],
+        ).await?;
+        let request = rows.first().ok_or_else(|| Error::access("This approval is unavailable."))?;
+        let step: i32 = request.try_get(0).map_err(db)?;
+        let state: String = request.try_get(1).map_err(db)?;
+        let company: i64 = request.try_get(2).map_err(db)?;
+        let stage_count: i32 = request.try_get(3).map_err(db)?;
+        let digest: String = request.try_get(4).map_err(db)?;
+        let requester: Option<i64> = request.try_get(5).map_err(db)?;
+        let owner: Option<i64> = request.try_get(6).map_err(db)?;
+        let submitter: Option<i64> = request.try_get(7).map_err(db)?;
+        if !system && [requester, owner, submitter].contains(&Some(actor)) {
+            return Err(Error::access("You cannot decide your own request."));
+        }
+        if !system && !tx.companies(&env).await?.iter().any(|c| c.get() == company) {
+            return Err(Error::access("This request belongs to another company."));
+        }
+        let position = match &expected {
+            Some((_, hash)) if *hash != digest => {
+                return Err(Error::conflict("The displayed request changed. Reopen it."));
+            }
+            Some((shown, _)) => i32::try_from(*shown).map_err(db)?,
+            None => step,
+        };
+        let previous = tx.query(
+            "SELECT position,approved FROM ir_approval_decision WHERE request_id=$1 AND reviewer_id=$2",
+            &[&id, &actor],
+        ).await?;
+        if let Some(signed) = previous.first() {
+            let at: i32 = signed.try_get(0).map_err(db)?;
+            let decision: bool = signed.try_get(1).map_err(db)?;
+            if decision == approve && at == position {
+                return Ok(());
+            }
+            return Err(Error::access("The next stage requires a different reviewer."));
+        }
+        if step != position || state != "pending" {
+            return Err(Error::conflict("This approval has changed. Reopen the request."));
+        }
+        if !system {
+            let eligible = tx.query(
+                "SELECT 1 FROM approval_request_scope WHERE request_id=$1 AND viewer_id=$2 AND to_review",
+                &[&id, &actor],
+            ).await?;
+            if eligible.is_empty() {
+                return Err(Error::access("This stage belongs to another reviewer."));
+            }
+        }
+        source.call::<_, ()>(tx, "_approval_apply", (i64::from(step), approve, reason.to_owned())).await?;
+        let next_state = match (approve, step == stage_count) {
+            (false, _) => "denied",
+            (true, true) => "approved",
+            (true, false) => "pending",
+        };
+        let next_step = if next_state == "pending" { step + 1 } else { step };
+        let decider = (next_state != "pending").then_some(actor);
+        tx.execute(
+            "UPDATE ir_approval_request SET state=$2,current_step=$3,decider_id=$4 WHERE id=$1",
+            &[&id, &next_state, &next_step, &decider],
+        ).await?;
+        tx.execute(
+            "INSERT INTO ir_approval_decision(request_id,position,reviewer_id,approved,reason,decided_at)
+             VALUES($1,$2,$3,$4,NULLIF($5,''),clock_timestamp())",
+            &[&id, &step, &actor, &approve, &reason],
+        ).await?;
+        invalidate(tx).await
+    }).await
+}

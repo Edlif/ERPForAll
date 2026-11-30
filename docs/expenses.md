@@ -10,9 +10,9 @@ Link each claimant's employee record to a user, link that user to its contact an
 
 Open **Expenses → My expenses**, create a claim and enter the merchant, receipt date, category, currency and receipt total. The total includes recoverable tax. Select who paid, attach the receipt or choose **Take photo** on a mobile device. Save the draft. With Receipt Recognition installed, review the OCR suggestions and apply the fields after checking them against the original. This uses the local Documents worker and its configured model. Manual entry is available when recognition is unavailable.
 
-Assign a project for customer work. For management reporting, select a single cost center or distribute the net cost among cost centers with percentages totaling 100. Select **Bill customer** before submission if Sales should recover the cost.
+Assign a project for customer work. For management reporting, enter a percentage for each allocation and select one account per applicable dimension, such as cost center, project and region. The percentages across allocation rows must total 100. Select **Bill customer** before submission if Sales should recover the cost.
 
-Choose **Submit expense**. A manager uses **Team approvals** to approve the expense or enter a reason and return it to the claimant. Finance uses **Preview journal** to inspect the account, debit, credit and currency conversion before choosing **Post to Accounting**.
+Choose **Submit expense**. The line manager receives the claim in **Approvals → To review**. **Expenses → Team approvals** opens the same inbox filtered to expenses. Open the request to view its review stage, open the expense, approve it, or decline it with a reason. The claimant can inspect the decision under **Approval history** on the expense. A returned claim can be corrected and resubmitted for a new decision. Finance uses **Preview journal** to inspect the account, debit, credit and currency conversion before choosing **Post to Accounting**.
 
 ## Reimbursements and advances
 
@@ -31,3 +31,5 @@ Finance can reverse posted payments and cash returns from their source. Reverse 
 **Reporting → Expense analysis** opens the journal-backed pivot. Group posted costs by employee, department at posting, category, project or cost center. Open its underlying journal items to check an amount. Reversals offset the original cost. **Budget versus actual** opens Accounting budget lines, where authorized controllers review plan, actual and availability for the same cost centers.
 
 With Sales installed, Finance opens a posted billable expense and chooses **Release to Sales**. Sales selects a service and a confirmed order for the project's customer. **Add to order** creates a single charge at posted net cost converted to the order currency. **Prepare or open invoice** uses ordinary Sales invoicing, so approved time and other eligible order items can appear on the same document. Repeating the action opens the existing invoice. A charge can be withdrawn before invoicing. Use Accounting's customer credit-note workflow for billed corrections.
+
+For cost centers, projects and other dimensions on the same receipt, see [Multidimensional analytic accounting](analytic-dimensions.md).

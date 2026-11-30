@@ -35,8 +35,15 @@ fn request_sql() -> String {
          r.target_model, r.target_method, coalesce(nullif(u.name,''),'User #' || r.requester_id) AS requester_name,
          p.name AS policy_name, r.current_step, greatest(1,jsonb_array_length(nullif(p.review_steps,'null'))) AS step_count,
          coalesce(p.review_steps -> (r.current_step-1) ->> 'name',p.name) AS current_step_name,
-         {expiry} AT TIME ZONE 'UTC' AS expires_at,r.payload AS payload_sha256,r.operation AS execution_receipt
-     FROM ir_approval_request r JOIN res_users u ON u.id=r.requester_id JOIN ir_approval_policy p ON p.id=r.revision_id",
+         {expiry} AT TIME ZONE 'UTC' AS expires_at,r.payload AS payload_sha256,r.operation AS execution_receipt,false AS is_document, NULL::text AS submitter_name
+     FROM ir_approval_request r JOIN res_users u ON u.id=r.requester_id JOIN ir_approval_policy p ON p.id=r.revision_id
+     UNION ALL SELECT r.id,r.document_title,r.state,r.target_model,r.target_method,
+        coalesce(u.name,'Unassigned'),coalesce(m.name,r.target_model),
+        r.current_step,jsonb_array_length(r.document_stages),r.document_stages->(r.current_step-1)->>'name',
+        NULL::timestamp,r.payload,NULL::text,true,CASE WHEN submitted.id IS DISTINCT FROM u.id THEN submitted.name END
+     FROM ir_approval_request r LEFT JOIN res_users u ON u.id=r.requester_id
+     LEFT JOIN res_users submitted ON submitted.id=r.document_submitter_id
+     LEFT JOIN ir_model m ON m.model=r.target_model WHERE r.document_id IS NOT NULL",
         live = super::queue::LIVE, expiry = super::queue::EXPIRY)
 }
 
@@ -45,6 +52,7 @@ fn scope_sql() -> String {
         .replace("$2", "(SELECT bound FROM limits)")
         .replace("$3", &SUPERUSER_ID.get().to_string());
     include_str!("visibility.sql")
+        .replace("{document_scopes}", include_str!("document_scopes.sql"))
         .replace("{companies}", &MAX_COMPANIES.to_string())
         .replace("{eligibility}", &eligible)
         .replace("{live}", super::queue::LIVE)
@@ -64,8 +72,15 @@ fn stage_sql() -> String {
         LEFT JOIN ir_approval_decision d ON d.request_id=r.id AND d.position=n.position
      )
      SELECT (s.request_id-1)*16+s.position AS id,s.request_id,s.position,s.name,s.state,
-            coalesce(nullif(u.name,''),'User #' || u.id) AS decider_name,s.decided_at AT TIME ZONE 'UTC' AS decided_at
-     FROM stages s LEFT JOIN res_users u ON u.id=s.signer", live = super::queue::LIVE)
+            coalesce(nullif(u.name,''),'User #' || u.id) AS decider_name,s.decided_at AT TIME ZONE 'UTC' AS decided_at, NULL::text AS reason
+     FROM stages s LEFT JOIN res_users u ON u.id=s.signer
+     UNION ALL SELECT (r.id-1)*16+n.step,r.id,n.step,r.document_stages->(n.step-1)->>'name',
+        CASE WHEN d.approved THEN 'approved' WHEN d.approved=false THEN 'denied' WHEN r.state='cancelled' THEN 'cancelled'
+          WHEN r.state='pending' AND n.step=r.current_step THEN 'pending' ELSE 'waiting' END,
+        u.name,d.decided_at AT TIME ZONE 'UTC',coalesce(d.reason,CASE WHEN r.state='cancelled' AND n.step=r.current_step THEN r.cancellation_reason END)
+     FROM ir_approval_request r CROSS JOIN LATERAL generate_series(1,jsonb_array_length(r.document_stages)) n(step)
+     LEFT JOIN ir_approval_decision d ON d.request_id=r.id AND d.position=n.step LEFT JOIN res_users u ON u.id=d.reviewer_id
+     WHERE r.document_id IS NOT NULL", live = super::queue::LIVE)
 }
 
 #[model(
@@ -75,9 +90,11 @@ fn stage_sql() -> String {
     log_access = false
 )]
 pub struct ApprovalRequestView {
+    #[field(boolean, readonly)]
+    pub is_document: bool,
     #[field(char, readonly)]
     pub name: Option<Arc<str>>,
-    #[field(selection, selection=[("pending","Pending"),("approved","Approved"),("denied","Denied"),("executed","Executed"),("expired","Expired")], readonly)]
+    #[field(selection, selection=[("pending","Pending"),("approved","Approved"),("denied","Denied"),("cancelled","Cancelled"),("executed","Executed"),("expired","Expired")], readonly)]
     pub state: Option<Arc<str>>,
     #[field(char, readonly)]
     pub target_model: Option<Arc<str>>,
@@ -85,6 +102,8 @@ pub struct ApprovalRequestView {
     pub target_method: Option<Arc<str>>,
     #[field(char, readonly)]
     pub requester_name: Option<Arc<str>>,
+    #[field(char, readonly)]
+    pub submitter_name: Option<Arc<str>>,
     #[field(char, readonly)]
     pub policy_name: Option<Arc<str>>,
     #[field(integer, readonly)]
@@ -152,13 +171,15 @@ pub struct ApprovalRequestView {
     log_access = false
 )]
 pub struct ApprovalRequestStage {
+    #[field(text, readonly)]
+    pub reason: Option<Arc<str>>,
     #[field(many2one, comodel = "approval.request.view", readonly)]
     pub request_id: Option<RecId>,
     #[field(integer, readonly)]
     pub position: i32,
     #[field(char, readonly)]
     pub name: Option<Arc<str>>,
-    #[field(selection, selection=[("waiting","Waiting"),("pending","Pending"),("approved","Approved"),("denied","Denied"),("expired","Expired")], readonly)]
+    #[field(selection, selection=[("waiting","Waiting"),("pending","Pending"),("approved","Approved"),("denied","Denied"),("cancelled","Cancelled"),("expired","Expired")], readonly)]
     pub state: Option<Arc<str>>,
     #[field(char, readonly)]
     pub decider_name: Option<Arc<str>>,
@@ -172,6 +193,8 @@ pub struct ApprovalRequestStage {
     log_access = false
 )]
 pub struct ApprovalRequestScope {
+    #[field(many2one, comodel = "res.company", readonly)]
+    pub document_company_id: Option<RecId>,
     #[field(many2one, comodel = "approval.request.view", readonly)]
     pub request_id: Option<RecId>,
     #[field(many2one, comodel = "res.users", readonly)]
@@ -228,7 +251,12 @@ impl ApprovalRequestScope {
         cx: &mut FieldSearchContext<'_>,
     ) -> Result<Domain> {
         let own = if session(cx.env()) {
-            Domain::condition("viewer_id", Operator::Eq, cx.env().uid())?
+            let viewer = Domain::condition("viewer_id", Operator::Eq, cx.env().uid())?;
+            let companies = cx.env().companies()?;
+            viewer
+                & (Domain::field("document_company_id")?.eq(false)
+                    | Domain::field("document_company_id")?
+                        .in_(D::set(companies.iter().map(|id| id.get()))))
         } else {
             Domain::FALSE
         };

@@ -3,7 +3,8 @@ summary = "Cost centers, profit centers, hierarchies, statistical key figures an
 category = "Accounting"
 author = "ERPForAll"
 license = "MIT OR Apache-2.0"
-version = "1.2.0"
+version = "1.3.0"
+required_migrations = ["migrations/1.3/post-backfill_dimension_members.sql"]
 depends = ["base"]
 data = [
     "data/analytic_data.xml",

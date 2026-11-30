@@ -172,6 +172,7 @@ async fn invoice_items(
             "is_downpayment",
             "display_type",
             "analytic_account_id",
+            "analytic_distribution",
         ],
     )
     .await?;
@@ -235,6 +236,7 @@ async fn invoice_items(
     let prices = source.cells(tx, "price_unit").await?;
     let discounts = source.cells(tx, "discount").await?;
     let analytics = source.cells(tx, "analytic_account_id").await?;
+    let distributions = source.cells(tx, "analytic_distribution").await?;
     // When all remaining lines are negative (e.g. a customer return) or their net subtotal is
     // negative, generate a customer credit note (`out_refund`) with negated positive quantities.
     let mut net_estimate = Decimal::ZERO;
@@ -271,6 +273,7 @@ async fn invoice_items(
                 .set_cell("price_unit", prices[index].clone())
                 .set_cell("discount", discounts[index].clone())
                 .set_cell("analytic_account_id", analytics[index].clone())
+                .set_cell("analytic_distribution", distributions[index].clone())
                 .set_cell("quantity", Cell::Decimal(line_qty))
                 .set_commands(
                     "tax_ids",

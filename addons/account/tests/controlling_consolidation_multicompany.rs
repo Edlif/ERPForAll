@@ -633,6 +633,38 @@ async fn multicompany_cost_center_isolation_locks_and_skf_allocation() {
         .unwrap()
         .ids()[0];
 
+    let budget = co_env(&tx, co_a)
+        .records("account.budget")
+        .unwrap()
+        .create(
+            &mut tx,
+            vec![
+                RawVals::new()
+                    .set_cell("name", Cell::Str("Production overhead".into()))
+                    .set_cell("budget_type", Cell::Str("opex".into()))
+                    .set_cell("company_id", Cell::Id(co_a))
+                    .set_cell("date_from", Cell::Date(d(2026, 6, 1)))
+                    .set_cell("date_to", Cell::Date(d(2026, 6, 30)))
+                    .set_commands(
+                        "line_ids",
+                        [Command::create(
+                            RawVals::new()
+                                .set_cell("name", Cell::Str("Production assessment".into()))
+                                .set_cell("analytic_account_id", Cell::Id(cc_prod_a))
+                                .set_cell("date_from", Cell::Date(d(2026, 6, 1)))
+                                .set_cell("date_to", Cell::Date(d(2026, 6, 30)))
+                                .set_cell("original_amount", Cell::Decimal(dec("4000")))
+                                .set_cell("planned_amount", Cell::Decimal(dec("4000"))),
+                        )],
+                    ),
+            ],
+        )
+        .await
+        .unwrap();
+    for action in ["action_budget_confirm", "action_budget_validate"] {
+        budget.call::<(), ()>(&mut tx, action, ()).await.unwrap();
+    }
+    let budget_line = budget.related(&mut tx, "line_ids").await.unwrap();
     let run = co_env(&tx, co_a)
         .records("account.cost.allocation.run")
         .unwrap()
@@ -642,6 +674,7 @@ async fn multicompany_cost_center_isolation_locks_and_skf_allocation() {
                 RawVals::new()
                     .set_cell("name", Cell::Str("June 2026 Allocation".into()))
                     .set_cell("cycle_id", Cell::Id(cycle))
+                    .set_cell("posting_date", Cell::Date(d(2026, 6, 30)))
                     .set_cell("date_from", Cell::Date(d(2026, 6, 1)))
                     .set_cell("date_to", Cell::Date(d(2026, 6, 30)))
                     .set_cell("company_id", Cell::Id(co_a)),
@@ -681,10 +714,21 @@ async fn multicompany_cost_center_isolation_locks_and_skf_allocation() {
     assert_eq!(bal_prod, dec("-1200.00"));
     assert_eq!(bal_sales, dec("-800.00"));
 
+    assert_eq!(
+        budget_line.cell(&mut tx, "practical_amount").await.unwrap(),
+        Cell::Decimal(dec("1200")),
+        "the receiving OPEX budget includes posted assessment facts"
+    );
+
     // Reverse allocation -> sender back to -2000, receivers back to 0.
     run.call::<(), ()>(&mut tx, "action_reverse_allocation", ())
         .await
         .unwrap();
+    assert_eq!(
+        budget_line.cell(&mut tx, "practical_amount").await.unwrap(),
+        Cell::Decimal(Decimal::ZERO),
+        "the reversed allocation releases the receiving budget"
+    );
     let bal_it_rev: Decimal = tx
         .query(
             "SELECT COALESCE(SUM(amount), 0) FROM account_analytic_line WHERE account_id = $1",
@@ -748,6 +792,26 @@ async fn multicompany_asset_cip_accumulation_settlement_and_reversal() {
         .unwrap()
         .ids()[0];
 
+    let project_plan = make_plan(&mut tx, "Capital projects").await;
+    let project = co_env(&tx, co_a)
+        .records("account.analytic.account")
+        .unwrap()
+        .create(
+            &mut tx,
+            vec![
+                RawVals::new()
+                    .set_cell("name", Cell::Str("Wing B".into()))
+                    .set_cell("code", Cell::Str("WING-B".into()))
+                    .set_cell("plan_id", Cell::Id(project_plan))
+                    .set_cell("company_id", Cell::Id(co_a)),
+            ],
+        )
+        .await
+        .unwrap()
+        .int()
+        .unwrap();
+    let coding = erp_sdk::serde_json::json!({format!("{cc_prod},{project}"):100});
+    let analytic = Cell::Json(Arc::new(coding.clone()));
     let cls_cip = co_env(&tx, co_a)
         .records("account.asset.category")
         .unwrap()
@@ -783,6 +847,7 @@ async fn multicompany_asset_cip_accumulation_settlement_and_reversal() {
                     .set_cell("account_asset_id", Cell::Id(fa_acc))
                     .set_cell("account_depreciation_id", Cell::Id(accum_dep))
                     .set_cell("account_depreciation_expense_id", Cell::Id(dep_exp))
+                    .set_cell("account_disposal_gain_loss_id", Cell::Id(op_exp))
                     .set_cell("company_id", Cell::Id(co_a)),
             ],
         )
@@ -916,8 +981,18 @@ async fn multicompany_asset_cip_accumulation_settlement_and_reversal() {
                             Command::create(
                                 RawVals::new()
                                     .set_cell("account_id", Cell::Id(cip_acc))
-                                    .set_cell("name", Cell::Str("Turnkey Construction".into()))
-                                    .set_cell("debit", Cell::Decimal(dec("30000.00")))
+                                    .set_cell("analytic_distribution", analytic.clone())
+                                    .set_cell("name", Cell::Str("Foundation".into()))
+                                    .set_cell("debit", Cell::Decimal(dec("10000.00")))
+                                    .set_cell("credit", Cell::Decimal(Decimal::ZERO))
+                                    .set_cell("asset_id", Cell::Id(cip_id)),
+                            ),
+                            Command::create(
+                                RawVals::new()
+                                    .set_cell("account_id", Cell::Id(cip_acc))
+                                    .set_cell("analytic_distribution", analytic.clone())
+                                    .set_cell("name", Cell::Str("Roof".into()))
+                                    .set_cell("debit", Cell::Decimal(dec("20000.00")))
                                     .set_cell("credit", Cell::Decimal(Decimal::ZERO))
                                     .set_cell("asset_id", Cell::Id(cip_id)),
                             ),
@@ -953,6 +1028,7 @@ async fn multicompany_asset_cip_accumulation_settlement_and_reversal() {
             .set_cell("receiver_type", Cell::Str("new_asset".into()))
             .set_cell("percentage", Cell::Decimal(dec("70")))
             .set_cell("target_category_id", Cell::Id(cls_bldg))
+            .set_cell("analytic_distribution", analytic.clone())
             .set_cell("analytic_account_id", Cell::Id(cc_prod))
             .set_cell("auto_confirm_asset", Cell::Bool(true)),
         RawVals::new()
@@ -971,7 +1047,7 @@ async fn multicompany_asset_cip_accumulation_settlement_and_reversal() {
             .set_cell("receiver_type", Cell::Str("cost_center".into()))
             .set_cell("percentage", Cell::Decimal(dec("10")))
             .set_cell("expense_account_id", Cell::Id(op_exp))
-            .set_cell("analytic_account_id", Cell::Id(cc_prod)),
+            .set_cell("analytic_distribution", analytic.clone()),
     ] {
         co_env(&tx, co_a)
             .records("account.asset.settlement.rule")
@@ -1019,6 +1095,33 @@ async fn multicompany_asset_cip_accumulation_settlement_and_reversal() {
         .get(0);
     assert_eq!(spawned_count, 2);
 
+    let settlement_move = settle
+        .related(&mut tx, "move_id")
+        .await
+        .unwrap()
+        .int()
+        .unwrap();
+    for (account, total) in [
+        (cip_acc, dec("-30000")),
+        (fa_acc, dec("21000")),
+        (op_exp, dec("3000")),
+    ] {
+        let actual:Decimal=tx.query("SELECT COALESCE(SUM(-f.amount),0) FROM account_analytic_line f
+            JOIN account_move_line ml ON ml.id=f.move_line_id WHERE ml.move_id=$1 AND ml.account_id=$2
+             AND EXISTS(SELECT 1 FROM account_analytic_line_dimension d WHERE d.line_id=f.id AND d.account_id=$3)",
+            &[&settlement_move,&account,&project]).await.unwrap()[0].get(0);
+        assert_eq!(actual, total);
+    }
+    let persisted: Option<erp_sdk::serde_json::Value> = tx
+        .query(
+            "SELECT analytic_distribution FROM account_asset
+        WHERE source_cip_id=$1 AND analytic_distribution IS NOT NULL",
+            &[&cip_id],
+        )
+        .await
+        .unwrap()[0]
+        .get(0);
+    assert_eq!(persisted, Some(coding));
     // 5. Reverse settlement -> CIP restored to cip (open accumulation) with $30,000 unsettled.
     settle
         .call::<(), ()>(&mut tx, "action_reverse_settlement", ())
@@ -1032,6 +1135,112 @@ async fn multicompany_asset_cip_accumulation_settlement_and_reversal() {
         cip.cell(&mut tx, "cip_unsettled_amount").await.unwrap(),
         Cell::Decimal(dec("30000.00"))
     );
+
+    let settlements = co_env(&tx, co_a)
+        .records("account.asset.settlement")
+        .unwrap();
+    let partial = |amount: &str| {
+        RawVals::new()
+            .set_cell("name", Cell::Str("Partial capitalization".into()))
+            .set_cell("cip_asset_id", Cell::Id(cip_id))
+            .set_cell("settlement_date", Cell::Date(d(2026, 4, 2)))
+            .set_cell("settlement_mode", Cell::Str("partial".into()))
+            .set_cell("partial_amount", Cell::Decimal(dec(amount)))
+    };
+    let earlier = settlements
+        .create(&mut tx, vec![partial("10000")])
+        .await
+        .unwrap();
+    earlier
+        .call::<(), ()>(&mut tx, "action_post_settlement", ())
+        .await
+        .unwrap();
+    let later = settlements
+        .create(&mut tx, vec![partial("20000")])
+        .await
+        .unwrap();
+    later
+        .call::<(), ()>(&mut tx, "action_post_settlement", ())
+        .await
+        .unwrap();
+    earlier
+        .call::<(), ()>(&mut tx, "action_reverse_settlement", ())
+        .await
+        .unwrap();
+    let components = tx
+        .query(
+            "SELECT settled_amount FROM account_asset_cip_line WHERE asset_id=$1 ORDER BY amount",
+            &[&cip_id],
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        components
+            .iter()
+            .map(|r| r.get::<_, Decimal>(0))
+            .collect::<Vec<_>>(),
+        [Decimal::ZERO, dec("20000")]
+    );
+    let replacement = settlements
+        .create(&mut tx, vec![partial("10000")])
+        .await
+        .unwrap();
+    replacement
+        .call::<(), ()>(&mut tx, "action_post_settlement", ())
+        .await
+        .unwrap();
+    let replacement_sources=tx.query("SELECT c.amount,p.amount_from,p.amount_to FROM account_asset_settlement_component p JOIN account_asset_cip_line c ON c.id=p.component_id WHERE p.settlement_id=$1",&[&replacement.int().unwrap()]).await.unwrap();
+    assert_eq!(replacement_sources.len(), 1);
+    let source = &replacement_sources[0];
+    assert_eq!(
+        (
+            source.get::<_, Decimal>(0),
+            source.get::<_, Decimal>(1),
+            source.get::<_, Decimal>(2)
+        ),
+        (dec("10000"), Decimal::ZERO, dec("10000"))
+    );
+
+    // A capitalized receiver carries the same project through scheduled depreciation and disposal.
+    let receivers = tx.query(
+        "SELECT s.created_asset_id FROM account_asset_settlement_line s JOIN account_asset a ON a.id=s.created_asset_id
+         WHERE s.settlement_id=ANY($1::bigint[]) AND a.category_id=$2 ORDER BY s.settlement_id",
+        &[&vec![later.int().unwrap(), replacement.int().unwrap()], &cls_bldg],
+    ).await.unwrap();
+    assert_eq!(receivers.len(), 2);
+    let assets = co_env(&tx, co_a).records("account.asset").unwrap();
+    let depreciated = assets.browse([receivers[0].get::<_, i64>(0)]).unwrap();
+    depreciated
+        .call::<(), ()>(&mut tx, "action_post_next_depreciation", ())
+        .await
+        .unwrap();
+    let dep=tx.query("SELECT move_id,amount FROM account_asset_depreciation_line WHERE asset_id=$1 AND state='posted'", &[&depreciated.int().unwrap()]).await.unwrap();
+    assert_eq!(dep.len(), 1);
+    let disposed = assets.browse([receivers[1].get::<_, i64>(0)]).unwrap();
+    disposed
+        .call::<(), ()>(&mut tx, "action_dispose_asset", ())
+        .await
+        .unwrap();
+    let disposal_move = disposed
+        .related(&mut tx, "disposal_move_id")
+        .await
+        .unwrap()
+        .int()
+        .unwrap();
+    for (mv, account, expected) in [
+        (
+            dep[0].get::<_, i64>(0),
+            dep_exp,
+            dep[0].get::<_, Decimal>(1),
+        ),
+        (disposal_move, op_exp, dec("7000")),
+    ] {
+        let projected:Decimal=tx.query("SELECT COALESCE(SUM(-f.amount),0) FROM account_analytic_line f
+            JOIN account_move_line ml ON ml.id=f.move_line_id WHERE ml.move_id=$1 AND ml.account_id=$2
+             AND EXISTS(SELECT 1 FROM account_analytic_line_dimension d WHERE d.line_id=f.id AND d.account_id=$3)",
+            &[&mv,&account,&project]).await.unwrap()[0].get(0);
+        assert_eq!(projected, expected);
+    }
 
     tx.rollback().await.unwrap();
     drop(tx);
@@ -1248,6 +1457,7 @@ async fn multicompany_budget_avc_hard_stop_workbench_and_live_post_refresh() {
                     source_ref: "PO-OVER-001".to_owned(),
                     account_id: Some(exp_a),
                     analytic_account_id: Some(cc_a1),
+                    analytic_distribution: None,
                     asset_id: None,
                     date: d(2026, 6, 1),
                     amount: dec("12000.00"),
@@ -1273,6 +1483,7 @@ async fn multicompany_budget_avc_hard_stop_workbench_and_live_post_refresh() {
         company_id: co_a,
         account_id: Some(exp_a),
         analytic_account_id: Some(cc_a1),
+        analytic_distribution: None,
         asset_id: None,
         date: d(2026, 6, 1),
         amount: dec("10000"),
@@ -1287,6 +1498,7 @@ async fn multicompany_budget_avc_hard_stop_workbench_and_live_post_refresh() {
         company_id: co_a,
         account_id: Some(exp_a),
         analytic_account_id: Some(cc_a1),
+        analytic_distribution: None,
         asset_id: None,
         date: d(2026, 6, 2),
         amount: dec("4000"),
@@ -1450,6 +1662,7 @@ async fn multicompany_budget_avc_hard_stop_workbench_and_live_post_refresh() {
             source_ref: "PO-OK-002".to_owned(),
             account_id: Some(exp_a),
             analytic_account_id: Some(cc_a1),
+            analytic_distribution: None,
             asset_id: None,
             date: d(2026, 6, 2),
             amount: dec("8000.00"),
@@ -2225,6 +2438,299 @@ async fn budget_actuals_filter_by_category_live_refresh_and_bank_statement_autop
         "Complete bank statement with all lines reconciled must auto-post"
     );
 
+    tx.rollback().await.unwrap();
+    drop(tx);
+    h.cleanup().await.unwrap();
+}
+
+#[path = "controlling_consolidation_multicompany/dimensions.rs"]
+mod dimensions;
+
+#[tokio::test]
+async fn budget_intersections_encumber_and_consume_each_distribution_slice_once() {
+    let h = harness().await;
+    let mut tx = h.begin().await.unwrap();
+    seed_security_groups(&mut tx).await;
+    let usd = ensure_currency(&mut tx, "USD", "$").await;
+    let company = make_company(&mut tx, "Dimensional Budget", usd).await;
+    let env = co_env(&tx, company);
+    let journal = make_journal(&mut tx, company, "General", "GEN").await;
+    let expense = make_account(&mut tx, company, "Cost", "6500", "expense").await;
+    let cash = make_account(&mut tx, company, "Cash", "1100", "asset_cash").await;
+    let departments = make_plan(&mut tx, "Cost center").await;
+    let projects = make_plan(&mut tx, "Projects").await;
+    let regions = make_plan(&mut tx, "Regions").await;
+    let accounts = env.records("account.analytic.account").unwrap();
+    let mut ids = Vec::new();
+    for (name, plan) in [
+        ("Sales", departments),
+        ("Service", departments),
+        ("Build", projects),
+        ("Java", regions),
+        ("Bali", regions),
+    ] {
+        ids.push(
+            accounts
+                .create(
+                    &mut tx,
+                    vec![
+                        RawVals::new()
+                            .set_cell("name", Cell::Str(name.into()))
+                            .set_cell("code", Cell::Str(name.into()))
+                            .set_cell("plan_id", Cell::Id(plan))
+                            .set_cell("company_id", Cell::Id(company)),
+                    ],
+                )
+                .await
+                .unwrap()
+                .int()
+                .unwrap(),
+        );
+    }
+    let (sales, service, build, java, bali) = (ids[0], ids[1], ids[2], ids[3], ids[4]);
+    let islands = accounts
+        .create(
+            &mut tx,
+            vec![
+                RawVals::new()
+                    .set_cell("name", Cell::Str("Islands".into()))
+                    .set_cell("code", Cell::Str("ISLANDS".into()))
+                    .set_cell("plan_id", Cell::Id(regions))
+                    .set_cell("company_id", Cell::Id(company)),
+            ],
+        )
+        .await
+        .unwrap()
+        .int()
+        .unwrap();
+    accounts
+        .browse([java, bali])
+        .unwrap()
+        .write(
+            &mut tx,
+            RawVals::new().set_cell("parent_id", Cell::Id(islands)),
+        )
+        .await
+        .unwrap();
+    let key = |cc, region| format!("{cc},{build},{region}");
+    let distribution = erp_sdk::serde_json::json!({key(sales,java):60,key(service,bali):40});
+    let date = d(2026, 6, 1);
+    let profile = env
+        .records("account.budget.profile")
+        .unwrap()
+        .create(
+            &mut tx,
+            vec![
+                RawVals::new()
+                    .set_cell("name", Cell::Str("Hard".into()))
+                    .set_cell("code", Cell::Str("HARD".into()))
+                    .set_cell("avc_mode", Cell::Str("hard_stop".into()))
+                    .set_cell("company_id", Cell::Id(company)),
+            ],
+        )
+        .await
+        .unwrap()
+        .int()
+        .unwrap();
+    let budget = env
+        .records("account.budget")
+        .unwrap()
+        .create(
+            &mut tx,
+            vec![
+                RawVals::new()
+                    .set_cell("name", Cell::Str("Service launch".into()))
+                    .set_cell("budget_type", Cell::Str("opex".into()))
+                    .set_cell("profile_id", Cell::Id(profile))
+                    .set_cell("date_from", Cell::Date(date))
+                    .set_cell("date_to", Cell::Date(d(2026, 12, 31)))
+                    .set_cell("company_id", Cell::Id(company)),
+            ],
+        )
+        .await
+        .unwrap();
+    let lines = env.records("account.budget.line").unwrap();
+    let mkline = |name: &str, center: Option<i64>, tags: &[i64], cap: i64| {
+        let mut vals = RawVals::new()
+            .set_cell("name", Cell::Str(name.into()))
+            .set_cell("budget_id", Cell::Id(budget.ids()[0]))
+            .set_cell("account_id", Cell::Id(expense))
+            .set_cell("date_from", Cell::Date(date))
+            .set_cell("date_to", Cell::Date(d(2026, 12, 31)))
+            .set_cell("original_amount", Cell::Decimal(Decimal::from(cap)));
+        if let Some(id) = center {
+            vals.insert("analytic_account_id".into(), Cell::Id(id));
+        }
+        vals.set_commands(
+            "dimension_account_ids",
+            [Command::set(
+                tags.iter().map(|&id| RecId::from_real(id).unwrap()),
+            )],
+        )
+    };
+    let bad = mkline("Duplicate plan", Some(sales), &[service], 99);
+    assert!(
+        tx.savepoint(async |tx| lines.create(tx, vec![bad]).await)
+            .await
+            .is_err()
+    );
+    let mut budgets = Vec::new();
+    for vals in [
+        mkline("Sales Build Java", Some(sales), &[build, java], 60),
+        mkline("Build", None, &[build], 120),
+        mkline("Service Java", Some(service), &[java], 1),
+        mkline("All costs", None, &[], 120),
+        mkline("Sales / Islands", Some(sales), &[islands], 100),
+    ] {
+        budgets.push(
+            lines
+                .create(&mut tx, vec![vals])
+                .await
+                .unwrap()
+                .int()
+                .unwrap(),
+        );
+    }
+    for next in ["action_budget_confirm", "action_budget_validate"] {
+        budget.call::<(), ()>(&mut tx, next, ()).await.unwrap();
+    }
+    let mut request = ReservationRequest {
+        source_id: 77,
+        source_ref: "REQ 77".into(),
+        company_id: company,
+        account_id: Some(expense),
+        analytic_account_id: None,
+        analytic_distribution: Some(distribution.clone()),
+        asset_id: None,
+        date,
+        amount: dec("100"),
+    };
+    let totals = |column: &str| {
+        format!("SELECT {column} FROM account_budget_line WHERE id=ANY($1::bigint[]) ORDER BY id")
+    };
+    sync_procurement_exposure(&mut tx, &env, std::slice::from_ref(&request), &[])
+        .await
+        .unwrap();
+    let reserved: Vec<Decimal> = tx
+        .query(&totals("reserved_amount"), &[&budgets])
+        .await
+        .unwrap()
+        .iter()
+        .map(|r| r.get(0))
+        .collect();
+    assert_eq!(
+        reserved,
+        [dec("60"), dec("100"), dec("0"), dec("100"), dec("60")]
+    );
+    request.amount = Decimal::ZERO;
+    let mut order = CommitmentRequest {
+        source_id: 78,
+        source_model: "purchase.order.line".into(),
+        source_ref: "PO 78".into(),
+        company_id: company,
+        account_id: Some(expense),
+        analytic_account_id: None,
+        analytic_distribution: Some(distribution.clone()),
+        asset_id: None,
+        date,
+        amount: dec("100"),
+    };
+    for _ in 0..2 {
+        sync_procurement_exposure(
+            &mut tx,
+            &env,
+            std::slice::from_ref(&request),
+            std::slice::from_ref(&order),
+        )
+        .await
+        .unwrap();
+    }
+    let committed: Vec<Decimal> = tx
+        .query(&totals("committed_amount"), &[&budgets])
+        .await
+        .unwrap()
+        .iter()
+        .map(|r| r.get(0))
+        .collect();
+    assert_eq!(committed, reserved);
+    let sources = tx.query("SELECT DISTINCT source_distribution,source_ordered_amount,source_open_amount FROM account_budget_commitment WHERE company_id=$1 AND source_model='purchase.order.line' AND source_id=$2 AND state!='cancelled'", &[&company,&order.source_id]).await.unwrap();
+    assert_eq!(sources.len(), 1, "overlapping budgets agree on the full PO");
+    assert_eq!(
+        sources[0].get::<_, erp_sdk::serde_json::Value>(0),
+        distribution
+    );
+    assert_eq!(sources[0].get::<_, Decimal>(1), order.amount);
+    assert_eq!(sources[0].get::<_, Decimal>(2), order.amount);
+    order.amount = dec("101");
+    let refusal = tx
+        .savepoint(async |tx| {
+            sync_procurement_exposure(tx, &env, &[], std::slice::from_ref(&order)).await
+        })
+        .await
+        .unwrap_err();
+    assert!(
+        refusal
+            .message()
+            .contains("Budget Availability Control exceeded"),
+        "{refusal:?}"
+    );
+    order.amount = Decimal::ZERO;
+    sync_procurement_exposure(&mut tx, &env, &[], &[order])
+        .await
+        .unwrap();
+    let moves = env.records("account.move").unwrap();
+    let make_move = |total: Decimal| {
+        RawVals::new()
+            .set_cell("move_type", Cell::Str("entry".into()))
+            .set_cell("journal_id", Cell::Id(journal))
+            .set_cell("company_id", Cell::Id(company))
+            .set_cell("currency_id", Cell::Id(usd))
+            .set_cell("date", Cell::Date(date))
+            .set_commands(
+                "line_ids",
+                [
+                    Command::create(
+                        RawVals::new()
+                            .set_cell("name", Cell::Str("Project cost".into()))
+                            .set_cell("account_id", Cell::Id(expense))
+                            .set_cell(
+                                "analytic_distribution",
+                                Cell::Json(Arc::new(distribution.clone())),
+                            )
+                            .set_cell("balance", Cell::Decimal(total))
+                            .set_cell("amount_currency", Cell::Decimal(total)),
+                    ),
+                    Command::create(
+                        RawVals::new()
+                            .set_cell("name", Cell::Str("Offset".into()))
+                            .set_cell("account_id", Cell::Id(cash))
+                            .set_cell("balance", Cell::Decimal(-total))
+                            .set_cell("amount_currency", Cell::Decimal(-total)),
+                    ),
+                ],
+            )
+    };
+    for (amount, expected) in [
+        (dec("100"), reserved.clone()),
+        (dec("-100"), vec![Decimal::ZERO; 5]),
+    ] {
+        let posted = moves
+            .create(&mut tx, vec![make_move(amount)])
+            .await
+            .unwrap();
+        posted
+            .call::<(), ()>(&mut tx, "action_post", ())
+            .await
+            .unwrap();
+        let actual: Vec<Decimal> = tx
+            .query(&totals("practical_amount"), &[&budgets])
+            .await
+            .unwrap()
+            .iter()
+            .map(|r| r.get(0))
+            .collect();
+        assert_eq!(actual, expected);
+    }
     tx.rollback().await.unwrap();
     drop(tx);
     h.cleanup().await.unwrap();

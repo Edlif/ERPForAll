@@ -60,6 +60,8 @@ export interface WidgetEnvironment extends FieldWidgetProps {
   numericLocale?: NumericLocale;
   currencies?: CurrencyDisplayCache;
   values?: Readonly<Record<string, unknown>>;
+  /** Owning record of an unsaved one-to-many line, available to scoped field pickers. */
+  parentValues?: Readonly<Record<string, unknown>> | undefined;
   /** The model of the record `values` belongs to. */
   model?: string;
   /** The record holds an unsaved change of this field. */

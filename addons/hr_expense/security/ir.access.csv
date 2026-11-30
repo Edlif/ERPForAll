@@ -13,3 +13,4 @@ finance_settlements,Manage expense settlements,model_hr_expense_settlement,accou
 own_payments,My payments,model_hr_expense_settlement,base.group_user,r,"['|',('expense_id.employee_id.user_id','=',user.id),('advance_id.employee_id.user_id','=',user.id)]"
 finance_preview,Preview expense posting,model_hr_expense_preview,account.group_account_user,crud,"[('create_uid','=',user.id)]"
 finance_posting,Posted expense analysis,model_hr_expense_posting,account.group_account_user,r,
+finance_posted_share,Posted expense distribution,model_hr_expense_posting_share,account.group_account_user,r,

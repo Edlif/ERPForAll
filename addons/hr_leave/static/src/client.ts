@@ -1,5 +1,6 @@
 /*! SPDX-License-Identifier: MIT OR Apache-2.0 */
 import "./time-fields.js";
+import { loadActivity } from "./activity.js";
 import {
   button,
   el,
@@ -39,7 +40,9 @@ export async function dashboard(env: ClientActionEnvironment) {
     "erp-button erp-button-primary",
   );
   request.prepend(icon("plus"));
-  bar.append(heading, request);
+  const actions = el("div", undefined, "leave-actions");
+  actions.append(request);
+  bar.append(heading, actions);
   const status = el("p", t("Loading balances…"));
   status.setAttribute("role", "status");
   const balances = el("dl", undefined, "leave-balances");
@@ -51,7 +54,12 @@ export async function dashboard(env: ClientActionEnvironment) {
   const retry = button(t("Retry"), () => env.run(load), "erp-button");
   retry.hidden = true;
   request.disabled = true;
-  page.append(bar, status, balances, retry, records);
+  records.prepend(icon("calendar"));
+  actions.append(records);
+  const section = el("section", undefined, "leave-panel");
+  section.append(status, balances, retry);
+  const activity = el("div");
+  page.append(bar, section, activity);
   env.host.append(page);
   const format = new Intl.NumberFormat(
     env.editorLocale.lang.replaceAll("_", "-"),
@@ -70,6 +78,7 @@ export async function dashboard(env: ClientActionEnvironment) {
       );
       if (abort.signal.aborted) return;
       balances.replaceChildren();
+      activity.replaceChildren();
       if (data.employee_id === null) {
         status.textContent = t(
           "Ask HR to link your account to an active employee in this company.",
@@ -88,6 +97,12 @@ export async function dashboard(env: ClientActionEnvironment) {
         )
           throw new Error(t("Invalid leave balance response."));
         const line = el("div");
+        line.dataset.state =
+          typeof row.issue === "string"
+            ? "attention"
+            : row.minutes === null
+              ? "unlimited"
+              : "allocated";
         line.append(
           el("dt", row.name),
           el(
@@ -107,6 +122,17 @@ export async function dashboard(env: ClientActionEnvironment) {
         ? t("Available balances")
         : t("HR has not configured leave types for this company.");
       request.disabled = data.balances.length === 0;
+      if (typeof data.employee_id !== "number" || typeof data.date !== "string")
+        throw new Error(t("Invalid leave balance response."));
+      const summary = await loadActivity(
+        env,
+        context,
+        data.employee_id,
+        company!,
+        data.date,
+        abort.signal,
+      );
+      if (!abort.signal.aborted) activity.replaceChildren(summary);
     } catch (error) {
       if (!abort.signal.aborted) {
         status.textContent = errorMessage(error);
