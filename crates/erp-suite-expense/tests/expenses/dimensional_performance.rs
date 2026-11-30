@@ -100,7 +100,7 @@ async fn verify_title_upgrade(tx: &mut Transaction) {
 #[test]
 fn performance_reports_hierarchies_intersections_and_unique_open_sources() {
     run(|| async {
-        let (db, orm) = installed(&["account_reporting"], false).await;
+        let (db, orm) = installed(&["account_reporting", "hr_expense"], false).await;
         let mut tx = orm.begin(SUPERUSER_ID).await.unwrap();
         let company = external(&mut tx, "base", "main_company").await;
         drop(tx);
@@ -244,6 +244,87 @@ fn performance_reports_hierarchies_intersections_and_unique_open_sources() {
             .await
             .unwrap();
         assert_eq!(ids.len(), 1);
+        ensure_admin(&mut tx, company).await;
+        let actors = ExpenseActors::create(&mut tx, company).await;
+        tx.commit().await.unwrap();
+        drop(tx);
+        let authenticated = ui_orm(&db, &orm).await;
+        let mut tx = authenticated
+            .begin_with(
+                erp_orm::UserId::new(actors.accountant).unwrap(),
+                Context::new().with_company_id(company),
+            )
+            .await
+            .unwrap();
+        let env = tx.env().with_context([("active_test", Value::Bool(false))]);
+        for (model, kind) in [
+            ("account.analytic.line", "form"),
+            ("account.analytic.line.dimension", "list"),
+        ] {
+            erp_addon_web::metadata_test_support::test_get_views(
+                &env,
+                &mut tx,
+                model,
+                vec![Value::list([Value::False, Value::str(kind)])],
+                32 * 1024 * 1024,
+            )
+            .await
+            .unwrap();
+        }
+        let items = env.records("account.analytic.line").unwrap();
+        let Value::Json(matrix) = items
+            .call::<_, Value>(
+                &mut tx,
+                "analyse_dimensions",
+                (
+                    costs,
+                    projects,
+                    vec![p],
+                    "2026-10-01".to_owned(),
+                    "2026-10-31".to_owned(),
+                ),
+            )
+            .await
+            .unwrap()
+        else {
+            panic!("expected a dimension analysis report");
+        };
+        assert_eq!(
+            matrix["total"]
+                .as_str()
+                .unwrap()
+                .parse::<Decimal>()
+                .unwrap(),
+            Decimal::from(-100)
+        );
+        let portions = matrix["cells"].as_array().unwrap();
+        assert_eq!(portions.len(), 2);
+        for (center, signed) in [(a, -60), (b, -40)] {
+            let portion = portions
+                .iter()
+                .find(|v| v["row"] == center && v["column"] == p)
+                .unwrap();
+            assert_eq!(portion["items"], 1);
+            assert_eq!(
+                portion["amount"]
+                    .as_str()
+                    .unwrap()
+                    .parse::<Decimal>()
+                    .unwrap(),
+                Decimal::from(signed)
+            );
+        }
+        assert_eq!(
+            items
+                .search(
+                    &mut tx,
+                    &erp_sdk::Domain::from_json(&matrix["domain"]).unwrap()
+                )
+                .await
+                .unwrap()
+                .len(),
+            2
+        );
         tx.rollback().await.unwrap();
         drop(tx);
         db.cleanup().await.unwrap();

@@ -266,9 +266,14 @@ impl DimensionReport {
         let Cell::Str(code) = currency.cell(tx, "name").await? else {
             return Err(Error::invariant("Company currency is unavailable."));
         };
+        let Cell::Int(currency_digits) = currency.cell(tx, "decimal_places").await? else {
+            return Err(Error::invariant(
+                "Company currency precision is unavailable.",
+            ));
+        };
         let cells=matrix.into_iter().map(|((row,column),v)|json!({"row":row,"column":column,"amount":v.net.to_string(),"items":v.items})).collect::<Vec<_>>();
         Ok(Value::Json(Arc::new(
-            json!({"company_id":company,"currency":code.as_ref(),"labels":labels,"cells":cells,"total":total.to_string(),"domain":conditions}),
+            json!({"company_id":company,"currency":code.as_ref(),"currency_digits":currency_digits,"labels":labels,"cells":cells,"total":total.to_string(),"domain":conditions}),
         )))
     }
 }

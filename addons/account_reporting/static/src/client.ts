@@ -11,6 +11,7 @@ type Cell = { row: number; column: number; items: number; amount: string };
 interface Summary {
   company_id: number;
   currency: string;
+  currency_digits: number;
   labels: Record<string, string>;
   cells: Cell[];
   total: string;
@@ -44,12 +45,12 @@ export function drillDomain(
   }
   return domain;
 }
-function numberText(decimal: string, lang: string) {
+export function numberText(decimal: string, lang: string, digits: number) {
   const parts = /^(-?)(\d+)(?:\.(\d+))?$/.exec(decimal);
   if (!parts) throw new Error(t("Invalid monetary amount."));
   const locale = lang.replaceAll("_", "-");
   const fmt = new Intl.NumberFormat(locale);
-  const fraction = parts[3]?.replace(/0+$/, "");
+  const fraction = (parts[3] ?? "").replace(/0+$/, "").padEnd(digits, "0");
   const separator =
     fmt.formatToParts(0.1).find((part) => part.type === "decimal")?.value ??
     ".";
@@ -65,6 +66,7 @@ function control<K extends keyof HTMLElementTagNameMap>(
 ) {
   const node = document.createElement(name);
   const wrapper = el("label", label);
+  node.setAttribute("aria-label", label);
   wrapper.append(node);
   return { node, wrapper };
 }
@@ -215,7 +217,9 @@ async function create(env: ClientActionEnvironment) {
     end.wrapper,
     buttonApply,
   );
-  host.append(title, form, bar, filters, status, output);
+  const controls = el("div", undefined, "dimension-analysis-parameters");
+  controls.append(form, bar, filters);
+  host.append(title, controls, status, output);
   env.host.replaceChildren(host);
   const plans: Plan[] = [];
   async function run() {
@@ -260,7 +264,7 @@ async function create(env: ClientActionEnvironment) {
         !Array.isArray(data.domain)
       )
         throw new Error(t("Invalid dimension analysis response."));
-      const money = (n: string) => numberText(n, env.editorLocale.lang);
+      const money = (n: string) => numberText(n, env.editorLocale.lang, data.currency_digits);
       const name = (id: number) =>
         id ? (data.labels[String(id)] ?? String(id)) : t("Unassigned");
       const cellButton = (ce: Cell) => {
@@ -270,7 +274,7 @@ async function create(env: ClientActionEnvironment) {
               xmlId: "account.action_analytic_line",
               viewMode: "list",
               domain: drillDomain(data, r, c, ce),
-              context,
+              context: {},
             }),
           ),
         );

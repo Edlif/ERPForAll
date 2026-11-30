@@ -1,51 +1,24 @@
 /*! SPDX-License-Identifier: MIT OR Apache-2.0 */
 .leave-dashboard {
-  max-width: 52rem;
+  max-width: 78rem;
   margin-inline: auto;
-  padding: clamp(1rem, 3vw, 2.5rem);
+  padding: clamp(1rem, 3vw, 2.25rem);
 }
-.leave-dashboard header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 1rem;
-  flex-wrap: wrap;
-}
-.leave-dashboard h1 {
-  margin-block: 0;
-}
-.leave-dashboard p {
-  margin-block: 1.4rem 0.5rem;
-}
-.leave-balances {
-  margin-block: 0.5rem 1.5rem;
-}
-.leave-balances div {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 1rem;
-  padding-block: 0.85rem;
-  border-bottom: 1px solid var(--erp-border, #bcc5d0);
-}
-.leave-balances dd {
-  margin: 0;
-  font-variant-numeric: tabular-nums;
-  font-weight: 600;
-  text-align: end;
-}
-.leave-dashboard button {
-  min-height: 2.75rem;
-}
-@media (max-width: 34rem) {
-  .leave-dashboard header {
-    align-items: stretch;
-  }
-  .leave-balances div {
-    flex-wrap: wrap;
-  }
-}
-
-.leave-dashboard [hidden] {
-  display: none;
+.leave-dashboard header, .leave-actions { display: flex; align-items: center; flex-wrap: wrap; gap: .65rem; }
+.leave-dashboard header { justify-content: space-between; margin-bottom: 1.25rem; }
+.leave-dashboard h1 { margin: 0; }
+.leave-actions button { display: inline-flex; align-items: center; justify-content: center; gap: .45rem; min-height: 2.65rem; }
+.leave-panel { background: var(--surface, Canvas); border: 1px solid var(--border, #c6d2d4); border-radius: .85rem; padding: clamp(1rem, 2.4vw, 1.75rem); }
+.leave-panel > p { color: var(--text, CanvasText); font-size: 1.05rem; font-weight: 600; margin: 0; }
+.leave-balances { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 14rem), 1fr)); gap: .85rem; margin: 1rem 0 0; }
+.leave-balances:empty { display: none; }
+.leave-balances > div { padding: 1rem; min-width: 0; display: grid; align-content: space-between; gap: 1.25rem; border: 1px solid var(--border, #c6d2d4); border-block-start: .2rem solid var(--accent, #126d6b); border-radius: .6rem; background: var(--surface-subtle, #f4f7f7); }
+.leave-balances > [data-state="attention"] { border-block-start-color: var(--warning, #a8650a); }
+.leave-balances > [data-state="unlimited"] { border-block-start-color: var(--muted, #526368); }
+.leave-balances dt { color: var(--muted, #495b62); }
+.leave-balances dd { margin: 0; font-size: 1.2rem; font-weight: 650; line-height: 1.35; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.leave-dashboard [hidden] { display: none; }
+@media (max-width: 38rem) {
+  .leave-actions { width: 100%; }
+  .leave-actions > button { flex: 1 1 auto; }
 }

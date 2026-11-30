@@ -344,13 +344,22 @@ export async function weekly(env: ClientActionEnvironment): Promise<ClientAction
       }
     }
     header.append(group, nav);
-    body.replaceChildren(header);
+    const summary = el("dl", undefined, "ts-week-summary");
+    const logged = items.reduce((sum, item) => sum + num(item["minutes"]), 0);
+    const available = capacity.length === 7 ? capacity.reduce((sum, day) => sum + num(day["available_minutes"]), 0) : undefined;
+    for (const [label, minutes] of [[t("Logged time"), logged], [t("Available capacity"), available], [t("Remaining capacity"), available === undefined ? undefined : available - logged]] as const) {
+      const metric = el("div");
+      metric.append(el("dt", label), el("dd", minutes === undefined ? "—" : clockMinutes(minutes)));
+      summary.append(metric);
+    }
+    body.replaceChildren(header, summary);
     const grid = el("div", undefined, "ts-days");
     grid.setAttribute("aria-label", t("Time by day"));
     for (let i = 0; i < 7; i++) {
       const date = isoAfter(start, i),
         total = items.filter((r) => r["date"] === date).reduce((n, r) => n + num(r["minutes"]), 0);
       const card = el("article", undefined, "ts-day");
+      if (date === text(week["date"])) card.setAttribute("aria-current", "date");
       card.append(el("h2", format.format(new Date(date + "T12:00:00Z"))), el("strong", clockMinutes(total)));
       const cap = capacity.find((r) => r["date"] === date);
       if (cap) {

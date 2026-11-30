@@ -187,6 +187,7 @@ export function allocationWidget(env: WidgetEnvironment) {
         }
         const select = tag("select");
         const name = tag("label", fieldLabel);
+        select.setAttribute("aria-label", fieldLabel);
         name.append(select);
         const search = tag("input");
         search.type = "search";
