@@ -1083,6 +1083,7 @@ async fn private_operation_payload_is_immutable_and_consumed_with_the_business_t
             .is_err()
     );
     tx.commit().await.unwrap();
+    drop(tx);
     let mut other = begin(8).await.unwrap();
     assert!(
         operation::receipts(&mut other, session, turn)
@@ -1092,12 +1093,15 @@ async fn private_operation_payload_is_immutable_and_consumed_with_the_business_t
     );
     assert!(operation::claim(&mut other, &key).await.is_err());
     other.rollback().await.unwrap();
+    drop(other);
     let mut abandoned = begin(7).await.unwrap();
     operation::claim(&mut abandoned, &key).await.unwrap();
     abandoned.rollback().await.unwrap();
+    drop(abandoned);
     let mut done = begin(7).await.unwrap();
     operation::claim(&mut done, &key).await.unwrap();
     done.commit().await.unwrap();
+    drop(done);
     let mut replay = begin(7).await.unwrap();
     assert!(operation::claim(&mut replay, &key).await.is_err());
     let visible = operation::receipts(&mut replay, session, turn)

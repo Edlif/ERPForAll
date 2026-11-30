@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
-//! Shared setup of the database-backed project tests: a harness with the real addons, the mail
-//! subtype the history needs (the harness loads no data file), and record helpers.
+//! Shared setup of the database-backed project tests. The harness loads no data files, so its
+//! first transaction supplies the settings policy groups and the mail subtype used by history.
 #![allow(
     clippy::unwrap_used,
     clippy::expect_used,
@@ -66,10 +66,22 @@ pub async fn create(tx: &mut Transaction, model: &str, vals: RawVals) -> Result<
     set.create(tx, vec![vals]).await
 }
 
-/// A transaction with the mail note subtype registered under `mail.mt_note`, so creation lines and
-/// tracked changes can be written as on an installed database.
+/// Start the fixture transaction with the external IDs used during project and task creation.
 pub async fn begin(h: &Harness) -> Transaction {
     let mut tx = h.begin().await.unwrap();
+    for (xml_name, label) in [
+        ("group_user", "Internal User"),
+        ("group_system", "Settings Administration"),
+    ] {
+        tx.execute(
+            "WITH seeded AS (INSERT INTO res_groups (name) VALUES ($1) RETURNING id) \
+             INSERT INTO ir_model_data (module, name, model, res_id) \
+             SELECT 'base', $2, 'res.groups', id FROM seeded",
+            &[&label, &xml_name],
+        )
+        .await
+        .unwrap();
+    }
     let note = create(
         &mut tx,
         "mail.message.subtype",
