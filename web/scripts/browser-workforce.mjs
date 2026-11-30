@@ -229,16 +229,25 @@ try {
   await scenario("Leave", async () => {
     stage = "leave balance and request";
     active = worker;
-    await open(worker, leave);
-    await worker.getByText("Annual leave", { exact: true }).first().waitFor();
-    await screenshot(worker, "leave-mobile", true);
-    await button(worker, "Request leave").click();
     const category = await create(admin, "hr.leave.type", {
       name: "Field leave " + suffix,
       company_id: company,
       needs_balance: false,
       needs_hr: true,
     });
+    await open(worker, leave);
+    await worker.getByText("Field leave " + suffix, { exact: true }).waitFor();
+    const imbalance = await worker.locator(".leave-balances").evaluate((list) => {
+      const bounds = list.getBoundingClientRect();
+      const cards = [...list.children].map((card) => card.getBoundingClientRect());
+      const last = cards.at(-1);
+      const firstInRow = cards.find((card) => Math.abs(card.top - last.top) < 1);
+      return Math.abs(firstInRow.left - bounds.left - (bounds.right - last.right));
+    });
+    assert.ok(imbalance < 2, "The last row of leave balances must be centered");
+    await screenshot(worker, "leave-desktop");
+    await screenshot(worker, "leave-mobile", true);
+    await button(worker, "Request leave").click();
     const future = new Date();
     future.setUTCDate(future.getUTCDate() + 14 + ((8 - future.getUTCDay()) % 7));
     const on = future.toISOString().slice(0, 10);
