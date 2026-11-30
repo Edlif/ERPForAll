@@ -3,7 +3,7 @@
 <erp>
   <data noupdate="1">
     <record id="report_analytic_report" model="reporting.report">
-      <field name="name">Analytic Report</field>
+      <field name="name">Primary Assignment Report</field>
       <field name="multi_company" eval="False"/>
       <field name="totals_below" eval="True"/>
     </record>
@@ -29,8 +29,8 @@
       <field name="code">REV</field>
       <field name="groupby">plan_id,account_id</field>
     </record>
-    <record id="analytic_rep_rev_qty" model="reporting.report.expression"><field name="line_id" ref="analytic_rep_revenues"/><field name="label">qty</field><field name="model">account.analytic.line</field><field name="field">unit_amount</field><field name="date_field">date</field><field name="domain">[["amount",">",0]]</field></record>
-    <record id="analytic_rep_rev_amt" model="reporting.report.expression"><field name="line_id" ref="analytic_rep_revenues"/><field name="label">amount</field><field name="model">account.analytic.line</field><field name="field">amount</field><field name="date_field">date</field><field name="domain">[["amount",">",0]]</field></record>
+    <record id="analytic_rep_rev_qty" model="reporting.report.expression"><field name="line_id" ref="analytic_rep_revenues"/><field name="label">qty</field><field name="model">account.analytic.line</field><field name="field">unit_amount</field><field name="date_field">date</field><field name="domain">[["active","=",true],["amount",">",0]]</field></record>
+    <record id="analytic_rep_rev_amt" model="reporting.report.expression"><field name="line_id" ref="analytic_rep_revenues"/><field name="label">amount</field><field name="model">account.analytic.line</field><field name="field">amount</field><field name="date_field">date</field><field name="domain">[["active","=",true],["amount",">",0]]</field></record>
     <record id="analytic_rep_costs" model="reporting.report.line">
       <field name="report_id" ref="report_analytic_report"/>
       <field name="sequence">20</field>
@@ -38,8 +38,8 @@
       <field name="code">COST</field>
       <field name="groupby">plan_id,account_id</field>
     </record>
-    <record id="analytic_rep_cost_qty" model="reporting.report.expression"><field name="line_id" ref="analytic_rep_costs"/><field name="label">qty</field><field name="model">account.analytic.line</field><field name="field">unit_amount</field><field name="date_field">date</field><field name="domain">[["amount","&lt;",0]]</field></record>
-    <record id="analytic_rep_cost_amt" model="reporting.report.expression"><field name="line_id" ref="analytic_rep_costs"/><field name="label">amount</field><field name="model">account.analytic.line</field><field name="field">amount</field><field name="date_field">date</field><field name="domain">[["amount","&lt;",0]]</field></record>
+    <record id="analytic_rep_cost_qty" model="reporting.report.expression"><field name="line_id" ref="analytic_rep_costs"/><field name="label">qty</field><field name="model">account.analytic.line</field><field name="field">unit_amount</field><field name="date_field">date</field><field name="domain">[["active","=",true],["amount","&lt;",0]]</field></record>
+    <record id="analytic_rep_cost_amt" model="reporting.report.expression"><field name="line_id" ref="analytic_rep_costs"/><field name="label">amount</field><field name="model">account.analytic.line</field><field name="field">amount</field><field name="date_field">date</field><field name="domain">[["active","=",true],["amount","&lt;",0]]</field></record>
     <record id="analytic_rep_net" model="reporting.report.line">
       <field name="report_id" ref="report_analytic_report"/>
       <field name="sequence">30</field>
@@ -52,12 +52,14 @@
       <field name="engine">formula</field>
       <field name="formula">REV.amount + COST.amount</field>
     </record>
+    <record id="action_analytic_report" model="ir.actions.client">
+      <field name="name">Primary Assignment Report</field>
+      <field name="tag">reporting.report</field>
+      <field name="params" eval="{'report': ref('report_analytic_report')}"/>
+    </record>
+    <menuitem id="menu_analytic_report" name="Primary Assignment Report" parent="menu_account_reporting" action="action_analytic_report" groups="account.group_account_readonly" sequence="60"/>
+    <record id="menu_analytic_report" model="ir.ui.menu"><field name="web_icon">lucide:git-branch</field></record>
   </data>
-  <record id="action_analytic_report" model="ir.actions.client">
-    <field name="name">Analytic Report</field>
-    <field name="tag">reporting.report</field>
-    <field name="params" eval="{'report': ref('report_analytic_report')}"/>
-  </record>
-  <menuitem id="menu_analytic_report" name="Analytic Report" parent="menu_account_reporting" action="action_analytic_report" groups="account.group_account_readonly" sequence="60"/>
-  <record id="menu_analytic_report" model="ir.ui.menu"><field name="web_icon">lucide:git-branch</field></record>
+  <record id="action_dimension_analysis" model="ir.actions.client"><field name="name">Dimension analysis</field><field name="tag">account_reporting.dimension_analysis</field></record>
+  <menuitem id="menu_dimension_analysis" name="Dimension analysis" parent="menu_account_reporting" action="action_dimension_analysis" groups="account.group_account_readonly,account.group_cost_center_controlling" sequence="61"/>
 </erp>

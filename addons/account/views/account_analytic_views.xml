@@ -9,6 +9,7 @@
       <list>
         <field name="name"/>
         <field name="parent_id"/>
+        <field name="company_id"/>
         <field name="default_applicability"/>
       </list>
     </field>
@@ -17,11 +18,12 @@
     <field name="name">account.analytic.plan.form</field>
     <field name="model">account.analytic.plan</field>
     <field name="arch" type="xml">
-      <form string="Analytic Plan">
+      <form string="Analytic Dimension">
         <sheet>
           <div class="oe_title"><h1><field name="name" placeholder="e.g. Cost Centers"/></h1></div>
           <group>
             <field name="parent_id"/>
+            <field name="company_id" placeholder="Shared by all companies"/>
             <field name="default_applicability"/>
             <field name="description"/>
           </group>
@@ -30,7 +32,7 @@
     </field>
   </record>
   <record id="action_analytic_plan" model="ir.actions.act_window">
-    <field name="name">Analytic Plans</field>
+    <field name="name">Analytic Dimensions</field>
     <field name="res_model">account.analytic.plan</field>
     <field name="view_mode">list,form</field>
     <field name="view_id" ref="view_analytic_plan_list"/>
@@ -43,7 +45,7 @@
       <list>
         <field name="date"/>
         <field name="name"/>
-        <field name="account_id" string="Cost Center"/>
+        <field name="account_id" string="Primary Analytic Value"/>
         <field name="cost_kind" widget="badge" options="{'tone_info': ['primary'], 'tone_warning': ['secondary_distribution'], 'tone_success': ['secondary_assessment']}"/>
         <field name="partner_center_id"/>
         <field name="general_account_id"/>
@@ -63,23 +65,27 @@
         <sheet>
           <group>
             <group>
-              <field name="name"/>
-              <field name="account_id" string="Cost Center"/>
-              <field name="cost_kind"/>
-              <field name="partner_center_id"/>
-              <field name="general_account_id"/>
-              <field name="date"/>
-              <field name="partner_id"/>
+              <field name="name" readonly="sealed"/>
+              <field name="account_id" readonly="sealed" string="Cost Center"/>
+              <field name="cost_kind" readonly="sealed"/>
+              <field name="partner_center_id" readonly="sealed"/>
+              <field name="general_account_id" readonly="sealed"/>
+              <field name="date" readonly="sealed"/>
+              <field name="partner_id" readonly="sealed"/>
             </group>
             <group>
-              <field name="amount"/>
-              <field name="unit_amount"/>
-              <field name="ref"/>
+              <field name="amount" readonly="sealed"/>
+              <field name="unit_amount" readonly="sealed"/>
+              <field name="ref" readonly="sealed"/>
               <field name="move_line_id" readonly="1"/>
               <field name="allocation_run_id" readonly="1"/>
               <field name="currency_id" readonly="1"/>
               <field name="company_id" readonly="1"/>
             </group>
+          </group>
+          <group string="Manual Assignment"><field name="sealed" invisible="1"/><field name="analytic_distribution" widget="analytic_distribution" readonly="sealed"/></group>
+          <group string="Posted Dimensions"><field name="active" readonly="1"/><field name="source_journal_item_number" readonly="1"/>
+            <field name="dimension_ids" readonly="1"><list create="0" edit="0" delete="0"><field name="plan_id"/><field name="account_id" readonly="sealed"/></list></field>
           </group>
         </sheet>
       </form>
@@ -95,10 +101,11 @@
         <field name="plan_id"/>
         <field name="partner_center_id"/>
         <field name="partner_id"/>
+        <filter name="superseded" string="Superseded Journal Postings" domain="[('active', '=', False)]"/>
         <filter name="filter_primary" string="Primary Postings" domain="[('cost_kind', '=', 'primary')]"/>
         <filter name="filter_secondary" string="Secondary Allocations" domain="[('cost_kind', '!=', 'primary')]"/>
         <group>
-          <filter name="groupby_account" string="Cost Center" context="{'group_by': 'account_id'}"/>
+          <filter name="groupby_account" string="Primary Analytic Value" context="{'group_by': 'account_id'}"/>
           <filter name="groupby_cost_kind" string="Cost Kind" context="{'group_by': 'cost_kind'}"/>
           <filter name="groupby_plan" string="Plan" context="{'group_by': 'plan_id'}"/>
         </group>
@@ -180,7 +187,7 @@
               <field name="child_ids" readonly="1"/>
             </page>
             <page string="Analytic Items" name="lines">
-              <field name="line_ids" readonly="1"/>
+              <field name="value_item_ids" readonly="1" domain="[('line_id.active', '=', True)]"><list create="0" edit="0" delete="0"><field name="line_id" string="Analytic Item"/><field name="plan_id"/></list></field>
             </page>
           </notebook>
         </sheet>
@@ -246,10 +253,11 @@
             </group>
             <group>
               <field name="analytic_account_id"/>
+              <field name="analytic_distribution" widget="analytic_distribution"/>
               <field name="percentage"/>
               <field name="sequence"/>
               <field name="active"/>
-              <field name="company_id" readonly="1"/>
+              <field name="company_id"/>
             </group>
           </group>
         </sheet>
@@ -257,7 +265,7 @@
     </field>
   </record>
   <record id="action_analytic_distribution_model" model="ir.actions.act_window">
-    <field name="name">Default Cost Center Rules</field>
+    <field name="name">Analytic Assignment Rules</field>
     <field name="res_model">account.analytic.distribution.model</field>
     <field name="view_mode">list,form</field>
     <field name="view_id" ref="view_analytic_distribution_model_list"/>
@@ -506,11 +514,26 @@
     <field name="view_id" ref="view_cost_allocation_run_list"/>
   </record>
 
+  <record id="view_analytic_blocked_pair_list" model="ir.ui.view">
+    <field name="name">analytic.blocked.pairs.list</field><field name="model">account.analytic.combination.rule</field>
+    <field name="arch" type="xml"><list><field name="name"/><field name="first_id"/><field name="second_id"/><field name="company_id"/><field name="active"/></list></field>
+  </record>
+  <record id="view_analytic_blocked_pair_form" model="ir.ui.view">
+    <field name="name">analytic.blocked.pairs.form</field><field name="model">account.analytic.combination.rule</field>
+    <field name="arch" type="xml"><form string="Blocked Analytic Combination"><sheet><group>
+      <field name="name"/><field name="company_id"/><field name="first_id"/><field name="second_id"/><field name="active"/>
+    </group></sheet></form></field>
+  </record>
+  <record id="action_analytic_blocked_pairs" model="ir.actions.act_window">
+    <field name="name">Blocked Analytic Combinations</field><field name="res_model">account.analytic.combination.rule</field>
+    <field name="view_mode">list,form</field><field name="view_id" ref="view_analytic_blocked_pair_list"/>
+  </record>
+  <menuitem id="menu_analytic_blocked_pairs" name="Blocked Analytic Combinations" parent="menu_finance_configuration" action="action_analytic_blocked_pairs" groups="account.group_account_manager" sequence="84"/>
   <menuitem id="menu_analytic_items" name="Analytic Items" parent="menu_finance_entries" action="action_analytic_line" groups="account.group_cost_center_controlling" sequence="40"/>
   <menuitem id="menu_cost_allocation_runs" name="Cost Allocation Runs" parent="menu_finance_entries" action="action_cost_allocation_run" groups="account.group_cost_center_controlling" sequence="42"/>
-  <menuitem id="menu_analytic_plans" name="Analytic Plans" parent="menu_finance_configuration" action="action_analytic_plan" groups="account.group_account_manager,account.group_cost_center_controlling" sequence="81"/>
+  <menuitem id="menu_analytic_plans" name="Analytic Dimensions" parent="menu_finance_configuration" action="action_analytic_plan" groups="account.group_account_manager,account.group_cost_center_controlling" sequence="81"/>
   <menuitem id="menu_analytic_accounts" name="Cost &amp; Profit Centers" parent="menu_finance_configuration" action="action_analytic_account" groups="account.group_account_manager,account.group_cost_center_controlling" sequence="82"/>
-  <menuitem id="menu_analytic_distribution_models" name="Default Cost Center Rules" parent="menu_finance_configuration" action="action_analytic_distribution_model" groups="account.group_account_manager,account.group_cost_center_controlling" sequence="83"/>
+  <menuitem id="menu_analytic_distribution_models" name="Analytic Assignment Rules" parent="menu_finance_configuration" action="action_analytic_distribution_model" groups="account.group_account_manager,account.group_cost_center_controlling" sequence="83"/>
   <menuitem id="menu_analytic_skf" name="Statistical Key Figures" parent="menu_finance_configuration" action="action_analytic_skf" groups="account.group_account_manager,account.group_cost_center_controlling" sequence="84"/>
   <menuitem id="menu_cost_allocation_cycles" name="Cost Allocation Cycles" parent="menu_finance_configuration" action="action_cost_allocation_cycle" groups="account.group_account_manager,account.group_cost_center_controlling" sequence="85"/>
   <record id="menu_analytic_items" model="ir.ui.menu"><field name="web_icon">lucide:git-branch</field></record>

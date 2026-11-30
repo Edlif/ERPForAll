@@ -12,6 +12,7 @@ mod budget_avc_report;
 mod consolidation_report;
 mod cost_center_report;
 mod general_ledger;
+mod dimensions;
 mod migrations;
 mod partner_ledger;
 pub mod schema;

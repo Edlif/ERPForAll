@@ -183,11 +183,11 @@ pub(super) async fn load_demand(
     tx.query("SELECT r.id FROM purchase_request r WHERE r.id IN (SELECT request_id FROM purchase_request_line WHERE id=ANY($1::int8[])) ORDER BY r.id FOR UPDATE", &[&line_ids]).await?;
     let rows = tx.query("SELECT l.id::int8, r.name::text, r.company_id::int8, r.currency_id::int8, r.date, r.state::text,
                 l.product_id::int8, l.uom_id::int8, l.product_qty, l.price_unit, l.analytic_account_id::int8,
-                l.asset_id::int8, a.account_asset_id::int8, a.company_id::int8
+                l.asset_id::int8, a.account_asset_id::int8, a.company_id::int8, l.analytic_distribution
          FROM purchase_request_line l JOIN purchase_request r ON r.id=l.request_id
          LEFT JOIN account_asset a ON a.id=l.asset_id WHERE l.id=ANY($1::int8[]) ORDER BY l.id", &[&line_ids]).await?;
     let orders = tx.query("SELECT l.request_line_id::int8, l.product_qty, l.uom_id::int8, l.product_id::int8, o.company_id::int8,
-                l.analytic_account_id::int8, l.asset_id::int8, (o.id=ANY($2::int8[]))
+                l.analytic_account_id::int8, l.asset_id::int8, (o.id=ANY($2::int8[])), l.analytic_distribution
          FROM purchase_order_line l JOIN purchase_order o ON o.id=l.order_id
          WHERE l.request_line_id=ANY($1::int8[]) AND (o.state='purchase' OR o.id=ANY($2::int8[]))
            AND NOT (o.id=ANY($3::int8[])) ORDER BY l.request_line_id, l.id", &[&line_ids,&confirming,&cancelling]).await?;
@@ -231,6 +231,12 @@ pub(super) async fn load_demand(
         let company_id: i64 = row.try_get(2).map_err(db)?;
         let analytic_account_id: Option<i64> = row.try_get(10).map_err(db)?;
         let asset_id: Option<i64> = row.try_get(11).map_err(db)?;
+        let analytic_distribution: Option<erp_sdk::serde_json::Value> =
+            row.try_get(14).map_err(db)?;
+        let requested_shares = erp_addon_analytic::dimensions::parse_distribution(
+            analytic_distribution.as_ref(),
+            analytic_account_id,
+        )?;
         if asset_id.is_some() && row.try_get::<_, Option<i64>>(13).map_err(db)? != Some(company_id)
         {
             return Err(Error::validation(
@@ -246,13 +252,19 @@ pub(super) async fn load_demand(
                     "Only an approved, open purchase request can be converted to a purchase order.",
                 ));
             }
+            let order_distribution: Option<erp_sdk::serde_json::Value> =
+                po.try_get(8).map_err(db)?;
+            let order_shares = erp_addon_analytic::dimensions::parse_distribution(
+                order_distribution.as_ref(),
+                po.try_get(5).map_err(db)?,
+            )?;
             if po.try_get::<_, i64>(3).map_err(db)? != product
                 || po.try_get::<_, i64>(4).map_err(db)? != company_id
-                || po.try_get::<_, Option<i64>>(5).map_err(db)? != analytic_account_id
                 || po.try_get::<_, Option<i64>>(6).map_err(db)? != asset_id
+                || order_shares != requested_shares
             {
                 return Err(Error::validation(
-                    "The product, company, cost center and asset of a requested item must match the approved purchase request.",
+                    "The product, company, analytic distribution, cost center and asset of a requested item must match the approved purchase request.",
                 ));
             }
             let ordered: Decimal = po.try_get(1).map_err(db)?;
@@ -278,6 +290,7 @@ pub(super) async fn load_demand(
             company_id,
             account_id: row.try_get(12).map_err(db)?,
             analytic_account_id,
+            analytic_distribution,
             asset_id,
             date: row.try_get(4).map_err(db)?,
             amount: if state == "approved" {

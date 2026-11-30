@@ -19,6 +19,7 @@ pub async fn installed(modules: &[&str], demo: bool) -> (TestDb, Orm) {
     let pool = db.pool().clone();
     let linked = [
         &erp_addon_account::ADDON,
+        &erp_addon_account_reporting::ADDON,
         &erp_addon_analytic::ADDON,
         &erp_addon_barcodes::ADDON,
         &erp_addon_barcodes_gs1_nomenclature::ADDON,
@@ -66,7 +67,10 @@ pub async fn installed(modules: &[&str], demo: bool) -> (TestDb, Orm) {
         .view_types(erp_addon_web_gantt::view_type_contributions())
         .require_core_tables(erp_security::auth::core_tables())
         .require_core_tables(erp_addon_base::partner_hierarchy::core_tables())
-        .require_sql_objects([&erp_addon_account::reconcile::history_guard::MANIFEST])
+        .require_sql_objects([
+            &erp_addon_account::reconcile::history_guard::MANIFEST,
+            &erp_addon_account_reporting::schema::MANIFEST,
+        ])
         .require_sql_uninstall_guards([&erp_addon_account::reconcile::history_guard::UNINSTALL])
         .code(linked)
         .build()
@@ -346,6 +350,21 @@ fn million_advance_eight_hundred_thousand_claim_and_cash_return_clear_the_ledger
             amount(0)
         );
         billing_and_partial_reimbursement(&mut tx, company, alice, currency, &category).await;
+        let before = posted_allocation_totals(&mut tx).await;
+        assert_eq!(before.0, Decimal::from(100));
+        tx.execute("DELETE FROM hr_expense_posting_share", &[])
+            .await
+            .unwrap();
+        let step = erp_modules::migrations::MIGRATIONS
+            .iter()
+            .find(|m| m.addon() == "hr_expense" && m.name() == "backfill_posted_shares")
+            .unwrap();
+        for _ in 0..2 {
+            (step.run())(&mut tx, &erp_modules::SemverVersion::new(1, 0, 0))
+                .await
+                .unwrap();
+        }
+        assert_eq!(before, posted_allocation_totals(&mut tx).await);
         verify_spend_report(&mut tx, company).await;
         let mut grants = Vec::new();
         for (module, name) in [
@@ -632,6 +651,17 @@ async fn billing_and_partial_reimbursement(
     }
 }
 
+async fn posted_allocation_totals(tx: &mut Transaction) -> (Decimal, i64) {
+    let rows = tx
+        .query(
+            "SELECT SUM(actual), COUNT(*) FROM hr_expense_posting_share",
+            &[],
+        )
+        .await
+        .unwrap();
+    (rows[0].get(0), rows[0].get(1))
+}
+
 async fn verify_spend_report(tx: &mut Transaction, company: i64) {
     let report = external(tx, "hr_expense", "spend_report").await;
     let env = tx.env().with_company(company).unwrap();
@@ -671,6 +701,7 @@ async fn verify_expense_views(tx: &mut Transaction, finance: bool) {
             "hr.expense.posting",
             &["list", "form", "pivot", "graph", "search"][..],
         ),
+        ("hr.expense.posting.share", &["list", "form"][..]),
         ("sale.expense.charge", &["list", "form"][..]),
         ("sale.order.line", &["form"][..]),
     ] {
@@ -947,3 +978,6 @@ async fn verify_separate_roles(orm: &Orm, people: &ExpenseActors, company: i64, 
     );
     tx.commit().await.unwrap();
 }
+
+#[path = "expenses/dimensional_performance.rs"]
+mod dimensional_performance;

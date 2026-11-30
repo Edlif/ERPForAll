@@ -8,6 +8,7 @@ publish = false
 
 [dev-dependencies]
 erp-addon-account.workspace = true
+erp-addon-account-reporting.workspace = true
 erp-addon-analytic.workspace = true
 erp-addon-barcodes.workspace = true
 erp-addon-barcodes_gs1_nomenclature.workspace = true
@@ -26,6 +27,7 @@ erp-addon-web-gantt.workspace = true
 erp-addon-sale-expense.workspace = true
 erp-addon-documents.workspace = true
 erp-addon-documents-expense.workspace = true
+erp-sdk.workspace = true
 erp-testkit.workspace = true
 erp-fields.workspace = true
 erp-modules.workspace = true

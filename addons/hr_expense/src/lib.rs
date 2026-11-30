@@ -14,6 +14,7 @@ erp_sdk::addon!(
 );
 
 mod accounting;
+mod analysis;
 mod models;
 mod move_guard;
 mod workflow;

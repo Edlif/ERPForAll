@@ -98,6 +98,7 @@ fn ticket_hours_are_reviewed_privately_valued_and_invoiced_once() {
         let agent_group = xid(&mut tx, "helpdesk", "group_helpdesk_agent").await;
         let seller = xid(&mut tx, "sales_team", "group_sale_manager").await;
         let finance = xid(&mut tx, "account", "group_account_user").await;
+        let cost_analyst = xid(&mut tx, "hr_timesheet", "group_cost").await;
         let representative = xid(&mut tx, "sales_team", "group_sale_salesman").await;
         let other_rep = user(&mut tx, c, "unrelated-sales-rep", &[representative]).await;
         let user_id = user(&mut tx, c, "time-worker", &[project_group, agent_group]).await;
@@ -105,7 +106,7 @@ fn ticket_hours_are_reviewed_privately_valued_and_invoiced_once() {
             &mut tx,
             c,
             "time-lead",
-            &[project_group, agent_group, seller, finance],
+            &[project_group, agent_group, seller, finance, cost_analyst],
         )
         .await;
         let office = xid(&mut tx, "hr_leave", "office_schedule").await;
@@ -135,20 +136,71 @@ fn ticket_hours_are_reviewed_privately_valued_and_invoiced_once() {
             "hr.employee",
             employee(user_id, "Support engineer")
                 .set_cell("parent_id", Cell::Id(lead.int().unwrap()))
-                .set_cell("hourly_cost", Cell::Decimal(Decimal::from(42))),
+                .set_cell("hourly_cost", Cell::Decimal(Decimal::new(4201, 2))),
         )
         .await;
         let customer = xid(&mut tx, "base", "partner_demo_griya_persada").await;
+        let department = xid(&mut tx, "analytic", "analytic_account_internal").await;
+        let second = xid(&mut tx, "account", "demo_cc_sales").await;
+        let service = xid(&mut tx, "analytic", "analytic_account_services").await;
+        let key = |a: i64| format!("{},{}", a.min(service), a.max(service));
+        let distribution = erp_sdk::serde_json::json!({(key(department)):60,(key(second)):40});
+        let allocation = Cell::Json(std::sync::Arc::new(distribution.clone()));
         let project = create(
             &mut tx,
             "project.project",
             RawVals::new()
                 .set_cell("name", Cell::Str("Support project".into()))
+                .set_cell("analytic_distribution", allocation.clone())
                 .set_cell("company_id", Cell::Id(c))
                 .set_cell("partner_id", Cell::Id(customer)),
         )
         .await;
         let pid = project.int().unwrap();
+        let currency = tx
+            .env()
+            .records("res.company")
+            .unwrap()
+            .browse([c])
+            .unwrap()
+            .cell(&mut tx, "currency_id")
+            .await
+            .unwrap();
+        let other_company = create(
+            &mut tx,
+            "res.company",
+            RawVals::new()
+                .set_cell("name", Cell::Str("Other analytics company".into()))
+                .set_cell("currency_id", currency),
+        )
+        .await;
+        let plan = xid(&mut tx, "analytic", "analytic_plan_departments").await;
+        let foreign = create(
+            &mut tx,
+            "account.analytic.account",
+            RawVals::new()
+                .set_cell("name", Cell::Str("Other department".into()))
+                .set_cell("company_id", Cell::Id(other_company.int().unwrap()))
+                .set_cell("plan_id", Cell::Id(plan)),
+        )
+        .await;
+        let bad = Cell::Json(std::sync::Arc::new(
+            erp_sdk::serde_json::json!({(key(foreign.int().unwrap())):100}),
+        ));
+        assert!(
+            tx.savepoint(async |tx| project
+                .write(tx, RawVals::new().set_cell("analytic_distribution", bad))
+                .await)
+                .await
+                .is_err()
+        );
+        assert_eq!(
+            project
+                .cell(&mut tx, "analytic_distribution")
+                .await
+                .unwrap(),
+            allocation
+        );
         let task = create(
             &mut tx,
             "project.task",
@@ -228,6 +280,7 @@ fn ticket_hours_are_reviewed_privately_valued_and_invoiced_once() {
             ("hr.timesheet.week", "action_review"),
             ("hr.timesheet.review", "actor_id"),
             ("hr.timesheet.entry", "minutes"),
+            ("hr.timesheet.entry", "analytic_distribution"),
             ("helpdesk.ticket", "action_log_time"),
             ("project.project", "action_log_time"),
             ("project.task", "action_log_time"),
@@ -248,6 +301,10 @@ fn ticket_hours_are_reviewed_privately_valued_and_invoiced_once() {
         assert_eq!(
             entry.cell(&mut tx, "task_id").await.unwrap(),
             Cell::Id(task.int().unwrap())
+        );
+        assert_eq!(
+            entry.cell(&mut tx, "analytic_distribution").await.unwrap(),
+            allocation
         );
         assert!(entry.cell(&mut tx, "hourly_cost").await.is_err());
         let week = entry.related(&mut tx, "week_id").await.unwrap();
@@ -340,6 +397,14 @@ fn ticket_hours_are_reviewed_privately_valued_and_invoiced_once() {
         ] {
             form(&mut tx, model, Value::False, "form", control).await;
         }
+        form(
+            &mut tx,
+            "hr.timesheet.cost.share",
+            Value::False,
+            "pivot",
+            "labour_cost",
+        )
+        .await;
         let billing_form = xid(&mut tx, "sale_timesheet", "time_entry_sales_form").await;
         form(
             &mut tx,
@@ -426,9 +491,26 @@ fn ticket_hours_are_reviewed_privately_valued_and_invoiced_once() {
             .unwrap();
         assert_eq!(
             entry.cell(&mut tx, "labour_cost").await.unwrap(),
-            Cell::Decimal(Decimal::from(84))
+            Cell::Decimal(Decimal::new(8402, 2))
         );
-        let charge_id = release_expense(&mut tx, c, worker.int().unwrap(), pid).await;
+        let cost_shares = tx.query("SELECT id, minutes, labour_cost FROM hr_timesheet_cost_share WHERE entry_id=$1 ORDER BY minutes", &[&id]).await.unwrap();
+        assert_eq!(
+            cost_shares
+                .iter()
+                .map(|row| row.get::<_, i32>(1))
+                .collect::<Vec<_>>(),
+            [48, 72]
+        );
+        assert_eq!(
+            cost_shares
+                .iter()
+                .map(|row| row.get::<_, Decimal>(2))
+                .collect::<Vec<_>>(),
+            [Decimal::new(3361, 2), Decimal::new(5041, 2)]
+        );
+        let private_cost: i64 = cost_shares[0].get(0);
+        let charge_id = release_expense(&mut tx, c, worker.int().unwrap(), pid, &allocation).await;
+        let private_fact:i64 = tx.query("SELECT f.id FROM sale_expense_charge c JOIN hr_expense_posting p ON p.expense_id=c.expense_id JOIN account_analytic_line f ON f.move_line_id=p.item_id WHERE c.id=$1 ORDER BY f.id LIMIT 1", &[&charge_id]).await.unwrap()[0].get(0);
         tx.commit().await.unwrap();
         drop(tx);
         let mut tx = orm
@@ -463,8 +545,11 @@ fn ticket_hours_are_reviewed_privately_valued_and_invoiced_once() {
         );
         let items=tx.query("SELECT i.quantity,i.price_unit FROM sale_timesheet_release r JOIN sale_invoice_item x ON x.sale_line_id=r.sale_line_id JOIN account_move_line i ON i.id=x.invoice_item_id WHERE r.entry_id=$1",&[&id]).await.unwrap();
         assert_eq!(items.len(), 1);
-        let invoice_lines=tx.query("SELECT v.move_id::bigint,v.quantity,v.price_unit FROM account_move_line v JOIN sale_invoice_item it ON it.invoice_item_id=v.id WHERE it.sale_line_id=$1 OR it.sale_line_id IN (SELECT sale_line_id FROM sale_timesheet_release WHERE entry_id=$2) ORDER BY v.price_unit",&[&expense_line,&id]).await.unwrap();
+        let invoice_lines=tx.query("SELECT v.move_id::bigint,v.quantity,v.price_unit,v.analytic_distribution FROM account_move_line v JOIN sale_invoice_item it ON it.invoice_item_id=v.id WHERE it.sale_line_id=$1 OR it.sale_line_id IN (SELECT sale_line_id FROM sale_timesheet_release WHERE entry_id=$2) ORDER BY v.price_unit",&[&expense_line,&id]).await.unwrap();
         assert_eq!(invoice_lines.len(), 2);
+        for line in &invoice_lines {
+            assert_eq!(line.get::<_, erp_sdk::serde_json::Value>(3), distribution);
+        }
         let re_open = tx
             .env()
             .records("sale.expense.charge")
@@ -502,6 +587,26 @@ fn ticket_hours_are_reviewed_privately_valued_and_invoiced_once() {
             .begin(erp_orm::UserId::new(user_id).unwrap())
             .await
             .unwrap();
+        assert!(
+            tx.env()
+                .records("hr.timesheet.cost.share")
+                .unwrap()
+                .browse([private_cost])
+                .unwrap()
+                .cell(&mut tx, "labour_cost")
+                .await
+                .is_err()
+        );
+        assert!(
+            tx.env()
+                .records("account.analytic.line")
+                .unwrap()
+                .browse([private_fact])
+                .unwrap()
+                .cell(&mut tx, "name")
+                .await
+                .is_err()
+        );
         let original = tx
             .env()
             .records("hr.timesheet.entry")
@@ -594,19 +699,50 @@ fn ticket_hours_are_reviewed_privately_valued_and_invoiced_once() {
             .call::<_, Value>(&mut tx, "action_create_draft_invoice", ())
             .await
             .unwrap();
-        let credit=tx.query("SELECT m.move_type, i.quantity, i.price_unit, e.labour_cost FROM sale_timesheet_release r
+        let credit=tx.query("SELECT m.move_type, i.quantity, i.price_unit, e.labour_cost, i.analytic_distribution, e.analytic_distribution FROM sale_timesheet_release r
             JOIN hr_timesheet_entry e ON e.id=r.entry_id
             JOIN sale_invoice_item s ON s.sale_line_id=r.sale_line_id
             JOIN account_move_line i ON i.id=s.invoice_item_id JOIN account_move m ON m.id=i.move_id
             WHERE r.entry_id=$1",&[&adjustment.int().unwrap()]).await.unwrap();
         assert_eq!(credit.len(), 1);
+        let shares = tx.query("SELECT minutes, labour_cost FROM hr_timesheet_cost_share WHERE entry_id=$1 ORDER BY minutes", &[&adjustment.int().unwrap()]).await.unwrap();
+        assert_eq!(
+            shares
+                .iter()
+                .map(|r| r.get::<_, i32>(0))
+                .collect::<Vec<_>>(),
+            [-18, -12]
+        );
+        assert_eq!(
+            shares
+                .iter()
+                .map(|r| r.get::<_, Decimal>(1))
+                .sum::<Decimal>(),
+            Decimal::from(-21)
+        );
+        assert_eq!(
+            credit[0].get::<_, erp_sdk::serde_json::Value>(4),
+            distribution
+        );
+        assert_eq!(
+            credit[0].get::<_, erp_sdk::serde_json::Value>(5),
+            distribution
+        );
         assert_eq!(credit[0].get::<_, String>(0), "out_refund");
         assert_eq!(credit[0].get::<_, Decimal>(1), Decimal::new(5, 1));
         assert_eq!(credit[0].get::<_, Decimal>(2), Decimal::from(90));
+        // The remaining 90 minutes round to 63.02. Reversing a standalone
+        // half-hour at 42.01 would instead take one cent too much.
         assert_eq!(credit[0].get::<_, Decimal>(3), Decimal::from(-21));
     });
 }
-async fn release_expense(tx: &mut Transaction, company: i64, person: i64, project: i64) -> i64 {
+async fn release_expense(
+    tx: &mut Transaction,
+    company: i64,
+    person: i64,
+    project: i64,
+    allocation: &Cell,
+) -> i64 {
     let company_record = tx
         .env()
         .records("res.company")
@@ -641,6 +777,7 @@ async fn release_expense(tx: &mut Transaction, company: i64, person: i64, projec
         "hr.expense",
         RawVals::new()
             .set_cell("name", Cell::Str("Customer visit receipt".into()))
+            .set_cell("analytic_distribution", allocation.clone())
             .set_cell("date", Cell::Date(erp_fields::Date::today()))
             .set_cell("employee_id", Cell::Id(person))
             .set_cell("currency_id", Cell::Id(currency))
@@ -654,6 +791,29 @@ async fn release_expense(tx: &mut Transaction, company: i64, person: i64, projec
     claim.call::<_, ()>(tx, "action_submit", ()).await.unwrap();
     claim.call::<_, ()>(tx, "action_approve", ()).await.unwrap();
     claim.call::<_, Value>(tx, "action_post", ()).await.unwrap();
+    let expense_shares = tx.query("SELECT actual, dimensions FROM hr_expense_posting_share WHERE expense_id=$1 ORDER BY actual", &[&claim.int().unwrap()]).await.unwrap();
+    assert_eq!(
+        expense_shares
+            .iter()
+            .map(|row| row.get::<_, Decimal>(0))
+            .collect::<Vec<_>>(),
+        [Decimal::from(10), Decimal::from(15)]
+    );
+    assert!(
+        expense_shares
+            .iter()
+            .all(|row| row.get::<_, String>(1).contains("Client Services"))
+    );
+    let facts = tx.query("SELECT a.amount,(SELECT COUNT(*) FROM account_analytic_line_dimension d WHERE d.line_id=a.id)
+        FROM hr_expense_posting x JOIN account_analytic_line a ON a.move_line_id=x.item_id WHERE x.expense_id=$1 ORDER BY a.amount",
+        &[&claim.int().unwrap()]).await.unwrap();
+    assert_eq!(
+        facts
+            .iter()
+            .map(|f| (f.get::<_, Decimal>(0), f.get::<_, i64>(1)))
+            .collect::<Vec<_>>(),
+        [(Decimal::from(-15), 2), (Decimal::from(-10), 2)]
+    );
     claim
         .call::<_, Value>(tx, "action_release_to_sales", ())
         .await

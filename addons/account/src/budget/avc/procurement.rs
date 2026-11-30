@@ -15,6 +15,7 @@ pub struct ReservationRequest {
     pub company_id: i64,
     pub account_id: Option<i64>,
     pub analytic_account_id: Option<i64>,
+    pub analytic_distribution: Option<erp_sdk::serde_json::Value>,
     pub asset_id: Option<i64>,
     pub date: Date,
     pub amount: Decimal,
@@ -180,6 +181,9 @@ struct Change {
     // Retiring a commitment is distinct from fully billing it. A credit must only reopen the latter.
     retire: bool,
     billed: Decimal,
+    ordered: Decimal,
+    source_open: Decimal,
+    basis: Option<Json>,
     open: Decimal,
 }
 impl Change {
@@ -201,12 +205,27 @@ impl Change {
             if self.retire {
                 return RawVals::new()
                     .set_cell("state", Cell::Str("cancelled".into()))
+                    .set_cell("source_open_amount", Cell::Decimal(Decimal::ZERO))
                     .set_cell("open_amount", Cell::Decimal(Decimal::ZERO));
             }
-            let (billed, _, state) = commitment_balance(src.amount, self.billed);
+            let (billed, _, state) = commitment_balance(self.ordered, self.billed);
             v = v
                 .set_cell("source_model", Cell::Str(src.source_model.as_str().into()))
-                .set_cell("ordered_amount", Cell::Decimal(src.amount))
+                .set_cell(
+                    "allocation_basis",
+                    self.basis
+                        .clone()
+                        .map_or(Cell::Null, |v| Cell::Json(Arc::new(v))),
+                )
+                .set_cell(
+                    "source_distribution",
+                    src.analytic_distribution
+                        .clone()
+                        .map_or(Cell::Null, |v| Cell::Json(Arc::new(v))),
+                )
+                .set_cell("source_ordered_amount", Cell::Decimal(src.amount))
+                .set_cell("source_open_amount", Cell::Decimal(self.source_open))
+                .set_cell("ordered_amount", Cell::Decimal(self.ordered))
                 .set_cell("state", Cell::Str(state.into()))
                 .set_cell("liquidated_amount", Cell::Decimal(billed));
             for (key, id) in [
@@ -297,6 +316,7 @@ pub async fn sync_procurement_exposure(
                 company_id: src.company_id,
                 account_id: src.account_id,
                 analytic_account_id: src.analytic_account_id,
+                analytic_distribution: src.analytic_distribution.clone(),
                 asset_id: src.asset_id,
                 date: src.date,
                 amount: src.amount,
@@ -349,12 +369,14 @@ pub async fn sync_procurement_exposure(
                 .iter()
                 .filter_map(|(&orig, prev)| (prev.budget_id != orig).then_some(orig))
                 .collect();
+            let shares =
+                parse_distribution(src.analytic_distribution.as_ref(), src.analytic_account_id)?;
             let matches = matching_budget_lines(
                 tx,
                 src.company_id,
                 src.date,
                 src.account_id,
-                src.analytic_account_id,
+                &shares,
                 src.asset_id,
                 &carried,
             )
@@ -367,8 +389,11 @@ pub async fn sync_procurement_exposure(
             } else {
                 Decimal::ZERO
             };
-            let (_, open, _) = commitment_balance(src.amount, billed);
+            let (_, source_open, _) = commitment_balance(src.amount, billed);
             for m in matches.into_iter().filter(|m| m.check_commitments) {
+                let ordered = m.basis.amount(src.amount, m.rounding)?;
+                let billed = m.basis.amount(billed, m.rounding)?;
+                let (_, open, _) = commitment_balance(ordered, billed);
                 let prior = old.remove(&m.id);
                 let budget_id = prior.as_ref().map_or(m.id, |p| p.budget_id);
                 *deltas.entry(budget_id).or_default() +=
@@ -380,6 +405,9 @@ pub async fn sync_procurement_exposure(
                     budget_id,
                     source: src.clone(),
                     retire: false,
+                    basis: Some(m.basis.snapshot()),
+                    ordered,
+                    source_open,
                     billed,
                     open,
                 });
@@ -397,6 +425,9 @@ pub async fn sync_procurement_exposure(
                 budget_id: prior.budget_id,
                 source: src.clone(),
                 retire: true,
+                basis: None,
+                ordered: Decimal::ZERO,
+                source_open: Decimal::ZERO,
                 billed: Decimal::ZERO,
                 open: Decimal::ZERO,
             });

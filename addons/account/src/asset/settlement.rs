@@ -9,6 +9,8 @@ use erp_sdk::prelude::*;
 use super::{AccountAsset, currency_scale, db};
 use crate::moves::post_moves;
 
+mod components;
+
 /// Pure exact-decimal settlement distribution calculator (default 2 decimal places).
 /// Supports percentage-based rules (must sum to 100% or proportional weights) or explicit fixed
 /// amounts whose sum equals `settlement_total`.
@@ -173,13 +175,35 @@ pub struct AccountAssetSettlementRule {
         string = "Cost Center"
     )]
     pub analytic_account_id: Option<RecId>,
+    #[field(json, string = "Analytic distribution")]
+    pub analytic_distribution: Option<erp_sdk::serde_json::Value>,
     /// Automatically confirm newly created Fixed Assets and build their depreciation schedule.
     #[field(boolean, default = true, string = "Auto-Confirm New Asset")]
     pub auto_confirm_asset: bool,
 }
 
 #[methods(AccountAssetSettlementRule, addon = "account")]
-impl AccountAssetSettlementRule {}
+impl AccountAssetSettlementRule {
+    #[constrains("analytic_distribution", "analytic_account_id", "asset_id")]
+    async fn _check_rule_dimensions(
+        this: &RecordSet<AccountAssetSettlementRule>,
+        tx: &mut Transaction,
+    ) -> Result<()> {
+        for rule in this.as_records().iter() {
+            if let Cell::Json(value) = rule.cell(tx, "analytic_distribution").await? {
+                let company = rule
+                    .related(tx, "asset_id")
+                    .await?
+                    .related(tx, "company_id")
+                    .await?
+                    .int()?;
+                let date = erp_addon_base::company_calendar::business_date(tx, company).await?;
+                super::check_asset_assignment(tx, &rule, &value, date).await?;
+            }
+        }
+        Ok(())
+    }
+}
 
 /// `account.asset.settlement`: auditable CIP capitalization / settlement execution document.
 #[model(
@@ -297,6 +321,14 @@ pub struct AccountAssetSettlement {
         string = "Settlement Lines"
     )]
     pub line_ids: Vec<RecId>,
+    #[field(
+        one2many,
+        comodel = "account.asset.settlement.component",
+        inverse_name = "settlement_id",
+        readonly = true,
+        string = "Source components"
+    )]
+    pub component_ids: Vec<RecId>,
 }
 
 #[methods(AccountAssetSettlement, addon = "account")]
@@ -483,7 +515,7 @@ impl AccountAssetSettlement {
                 "SELECT id::int8, name::text, receiver_type::text, COALESCE(percentage, 0), \
                         COALESCE(fixed_amount, 0), target_category_id::int8, \
                         target_asset_id::int8, expense_account_id::int8, \
-                        analytic_account_id::int8, COALESCE(auto_confirm_asset, true) \
+                        analytic_account_id::int8, COALESCE(auto_confirm_asset, true), analytic_distribution \
                  FROM account_asset_settlement_rule \
                  WHERE asset_id = $1 ORDER BY sequence, id",
                 &[&cip_id],
@@ -501,6 +533,7 @@ impl AccountAssetSettlement {
             expense_account_id: Option<i64>,
             analytic_account_id: Option<i64>,
             auto_confirm: bool,
+            distribution: Option<erp_sdk::serde_json::Value>,
         }
         let mut specs = Vec::with_capacity(rule_rows.len());
         let mut alloc_inputs = Vec::with_capacity(rule_rows.len());
@@ -516,6 +549,7 @@ impl AccountAssetSettlement {
                 expense_account_id: r.try_get(7).map_err(db)?,
                 analytic_account_id: r.try_get(8).map_err(db)?,
                 auto_confirm: r.try_get(9).map_err(db)?,
+                distribution: r.try_get(10).map_err(db)?,
             };
             alloc_inputs.push((s.id, s.pct, s.fixed));
             specs.push(s);
@@ -537,18 +571,45 @@ impl AccountAssetSettlement {
         let move_id = unchecked_moves.create(tx, vec![mvals]).await?.ids()[0];
 
         let mut gl_lines = Vec::with_capacity(shares.len() + 1);
-        // Credit CIP GL account for total settled amount.
-        let mut cr_cip = RawVals::new();
-        cr_cip.insert("move_id".into(), Cell::Id(move_id));
-        cr_cip.insert("account_id".into(), Cell::Id(cip_account_id));
-        cr_cip.insert(
-            "name".into(),
-            Cell::Str(format!("CIP Settlement Credit: {cip_name}").into()),
-        );
-        cr_cip.insert("currency_id".into(), Cell::Id(currency_id));
-        cr_cip.insert("balance".into(), Cell::Decimal(-target_total));
-        cr_cip.insert("amount_currency".into(), Cell::Decimal(-target_total));
-        gl_lines.push(cr_cip);
+        let uid = doc.env().uid();
+        let rounding: Decimal = tx
+            .query(
+                "SELECT rounding FROM res_currency WHERE id=$1",
+                &[&currency_id],
+            )
+            .await?[0]
+            .try_get(0)
+            .map_err(db)?;
+        let credits = components::consume(tx, cip_id, doc_id, uid, target_total, rounding).await?;
+        for (accounts, amount) in credits {
+            if amount.is_zero() {
+                continue;
+            }
+            let mut credit = RawVals::new()
+                .set_cell("move_id", Cell::Id(move_id))
+                .set_cell("account_id", Cell::Id(cip_account_id))
+                .set_cell(
+                    "name",
+                    Cell::Str(format!("CIP Settlement Credit: {cip_name}").into()),
+                )
+                .set_cell("currency_id", Cell::Id(currency_id))
+                .set_cell("balance", Cell::Decimal(-amount))
+                .set_cell("amount_currency", Cell::Decimal(-amount));
+            if let [one] = accounts.as_slice() {
+                credit.insert("analytic_account_id".into(), Cell::Id(*one));
+            } else if !accounts.is_empty() {
+                let key = accounts
+                    .iter()
+                    .map(i64::to_string)
+                    .collect::<Vec<_>>()
+                    .join(",");
+                credit.insert(
+                    "analytic_distribution".into(),
+                    Cell::Json(Arc::new(erp_sdk::serde_json::json!({key:100}))),
+                );
+            }
+            gl_lines.push(credit);
+        }
 
         let mut settle_line_vals = Vec::with_capacity(shares.len());
 
@@ -623,6 +684,12 @@ impl AccountAssetSettlement {
                     avals.insert("method_period".into(), Cell::Int(c_per));
                     avals.insert("method_progress_factor".into(), Cell::Decimal(c_fac));
                     avals.insert("prorata_temporis".into(), Cell::Bool(c_prorata));
+                    if let Some(raw) = &spec.distribution {
+                        avals.insert(
+                            "analytic_distribution".into(),
+                            Cell::Json(Arc::new(raw.clone())),
+                        );
+                    }
                     if let Some(cc) = spec.analytic_account_id {
                         avals.insert("analytic_account_id".into(), Cell::Id(cc));
                     }
@@ -687,13 +754,18 @@ impl AccountAssetSettlement {
                             spec.name
                         ))
                     })?;
-                    let cc = spec.analytic_account_id.ok_or_else(|| {
-                        Error::validation(format!(
-                            "Settlement rule '{}' (Cost Center) requires a Cost Center.",
+                    if erp_addon_analytic::dimensions::parse_distribution(
+                        spec.distribution.as_ref(),
+                        spec.analytic_account_id,
+                    )?
+                    .is_empty()
+                    {
+                        return Err(Error::validation(format!(
+                            "Choose an analytic assignment for settlement rule '{}'.",
                             spec.name
-                        ))
-                    })?;
-                    (exp_acc, None, None, Some(cc))
+                        )));
+                    }
+                    (exp_acc, None, None, spec.analytic_account_id)
                 }
                 other => {
                     return Err(Error::validation(format!(
@@ -715,6 +787,12 @@ impl AccountAssetSettlement {
             if let Some(cc) = cc_id {
                 dr.insert("analytic_account_id".into(), Cell::Id(cc));
             }
+            if let Some(value) = &spec.distribution {
+                dr.insert(
+                    "analytic_distribution".into(),
+                    Cell::Json(Arc::new(value.clone())),
+                );
+            }
             gl_lines.push(dr);
 
             let mut sl = RawVals::new();
@@ -735,6 +813,12 @@ impl AccountAssetSettlement {
             if let Some(cc) = spec.analytic_account_id {
                 sl.insert("analytic_account_id".into(), Cell::Id(cc));
             }
+            if let Some(value) = &spec.distribution {
+                sl.insert(
+                    "analytic_distribution".into(),
+                    Cell::Json(Arc::new(value.clone())),
+                );
+            }
             settle_line_vals.push(sl);
         }
 
@@ -746,58 +830,6 @@ impl AccountAssetSettlement {
             env.records("account.asset.settlement.line")?
                 .create(tx, settle_line_vals)
                 .await?;
-        }
-
-        // Allocate settled_amount FIFO across open CIP cost lines, netting any negative refund
-        // lines first so total settled_amount equals target_total and unsettled balance stays exact.
-        let cip_lines = tx
-            .query(
-                "SELECT id::int8, amount, settled_amount \
-                 FROM account_asset_cip_line \
-                 WHERE asset_id = $1 AND (amount - settled_amount) <> 0 \
-                 ORDER BY date, id FOR UPDATE",
-                &[&cip_id],
-            )
-            .await?;
-        let uid = doc.env().uid();
-        let mut to_mark = target_total;
-        // First settle any open negative CIP refund lines (credit notes) which reduce total
-        // accumulated CIP, adding their magnitude to the positive lines we must settle.
-        for cl in &cip_lines {
-            let cl_id: i64 = cl.try_get(0).map_err(db)?;
-            let amt: Decimal = cl.try_get(1).map_err(db)?;
-            let cur_settled: Decimal = cl.try_get(2).map_err(db)?;
-            let avail = amt - cur_settled;
-            if avail < Decimal::ZERO {
-                tx.execute(
-                    "UPDATE account_asset_cip_line SET settled_amount = $2, \
-                            write_uid = $3, write_date = now() AT TIME ZONE 'UTC' WHERE id = $1",
-                    &[&cl_id, &amt, &uid],
-                )
-                .await?;
-                to_mark -= avail; // subtracting a negative increases positive lines to settle
-            }
-        }
-        for cl in &cip_lines {
-            if to_mark <= Decimal::ZERO {
-                break;
-            }
-            let cl_id: i64 = cl.try_get(0).map_err(db)?;
-            let amt: Decimal = cl.try_get(1).map_err(db)?;
-            let cur_settled: Decimal = cl.try_get(2).map_err(db)?;
-            let avail = amt - cur_settled;
-            if avail <= Decimal::ZERO {
-                continue;
-            }
-            let take = avail.min(to_mark);
-            let new_settled = cur_settled + take;
-            tx.execute(
-                "UPDATE account_asset_cip_line SET settled_amount = $2, \
-                        write_uid = $3, write_date = now() AT TIME ZONE 'UTC' WHERE id = $1",
-                &[&cl_id, &new_settled, &uid],
-            )
-            .await?;
-            to_mark -= take;
         }
 
         // Update settlement document & CIP asset status.
@@ -831,7 +863,13 @@ impl AccountAssetSettlement {
 
         tx.invalidate_records(
             doc.as_records(),
-            Some(&["state", "total_settled", "move_id", "line_ids"]),
+            Some(&[
+                "state",
+                "total_settled",
+                "move_id",
+                "line_ids",
+                "component_ids",
+            ]),
         )
         .await?;
         tx.invalidate_model(
@@ -1061,48 +1099,7 @@ impl AccountAssetSettlement {
             }
         }
 
-        // Roll back settled_amount LIFO across CIP lines (including any negative refund lines).
-        let cip_lines = tx
-            .query(
-                "SELECT id::int8, settled_amount FROM account_asset_cip_line \
-                 WHERE asset_id = $1 AND settled_amount <> 0 \
-                 ORDER BY date DESC, id DESC FOR UPDATE",
-                &[&cip_id],
-            )
-            .await?;
-        let mut to_restore = total_settled;
-        for cl in &cip_lines {
-            let cl_id: i64 = cl.try_get(0).map_err(db)?;
-            let cur_settled: Decimal = cl.try_get(1).map_err(db)?;
-            if cur_settled < Decimal::ZERO {
-                tx.execute(
-                    "UPDATE account_asset_cip_line SET settled_amount = 0, \
-                            write_uid = $2, write_date = now() AT TIME ZONE 'UTC' WHERE id = $1",
-                    &[&cl_id, &uid],
-                )
-                .await?;
-                to_restore -= cur_settled; // restoring negative settled means we restore more positive settled
-            }
-        }
-        for cl in &cip_lines {
-            if to_restore <= Decimal::ZERO {
-                break;
-            }
-            let cl_id: i64 = cl.try_get(0).map_err(db)?;
-            let cur_settled: Decimal = cl.try_get(1).map_err(db)?;
-            if cur_settled <= Decimal::ZERO {
-                continue;
-            }
-            let undo = cur_settled.min(to_restore);
-            let next_settled = cur_settled - undo;
-            tx.execute(
-                "UPDATE account_asset_cip_line SET settled_amount = $2, \
-                        write_uid = $3, write_date = now() AT TIME ZONE 'UTC' WHERE id = $1",
-                &[&cl_id, &next_settled, &uid],
-            )
-            .await?;
-            to_restore -= undo;
-        }
+        components::restore(tx, cip_id, doc_id, uid, total_settled).await?;
 
         tx.execute(
             "UPDATE account_asset SET state = 'cip', write_uid = $2, \
@@ -1221,6 +1218,8 @@ pub struct AccountAssetSettlementLine {
         string = "Cost Center"
     )]
     pub analytic_account_id: Option<RecId>,
+    #[field(json, readonly = true, copy = false, string = "Analytic distribution")]
+    pub analytic_distribution: Option<erp_sdk::serde_json::Value>,
     /// Settled amount in company currency.
     #[field(monetary, currency_field = "currency_id", string = "Settled Amount")]
     pub amount: Decimal,

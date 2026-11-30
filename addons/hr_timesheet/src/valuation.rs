@@ -1,0 +1,212 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+//! Management-cost allocations are private to labour-cost analysts and stay outside the journal.
+use erp_addon_analytic::dimensions::{Share, parse_distribution, split_amount, split_currency};
+use erp_sdk::prelude::*;
+use std::collections::BTreeMap;
+
+#[model(name="hr.timesheet.cost.share", description="Approved labour cost allocation", rec_name="dimensions",
+    company_access=direct(field="company_id",branch="exact",empty="deny",parent="entry_id"),
+    constraints=[("_entry_combination","UNIQUE(entry_id, allocation_key)","Each time entry has one share per analytic combination.")])]
+pub struct CostShare {
+    #[field(
+        many2one,
+        comodel = "hr.timesheet.entry",
+        required,
+        ondelete = "restrict",
+        readonly,
+        string = "Time entry"
+    )]
+    pub entry_id: Option<RecId>,
+    #[field(
+        many2one,
+        comodel = "res.company",
+        required,
+        ondelete = "restrict",
+        readonly
+    )]
+    pub company_id: Option<RecId>,
+    #[field(
+        many2one,
+        comodel = "res.currency",
+        related = "company_id.currency_id",
+        readonly
+    )]
+    pub currency_id: Option<RecId>,
+    #[field(
+        many2one,
+        comodel = "project.project",
+        ondelete = "restrict",
+        readonly,
+        string = "Project"
+    )]
+    pub project_id: Option<RecId>,
+    #[field(date, required, index = true, readonly, string = "Work date")]
+    pub work_date: Option<Date>,
+    #[field(char, required, readonly, string = "Combination key")]
+    pub allocation_key: Option<Arc<str>>,
+    #[field(char, required, readonly, string = "Analytic dimensions")]
+    pub dimensions: Option<Arc<str>>,
+    #[field(integer, readonly, string = "Minutes")]
+    pub minutes: i32,
+    #[field(
+        monetary,
+        currency_field = "currency_id",
+        readonly,
+        string = "Labour cost"
+    )]
+    pub labour_cost: Decimal,
+}
+
+fn invalid(error: impl std::fmt::Display) -> Error {
+    Error::db(format!("Could not read approved allocation: {error}"))
+}
+
+/// Apportion the cumulative valuation. Full or partial corrections reverse prior rounded
+/// amounts even when individual changes are smaller than one currency increment.
+pub(crate) async fn publish(
+    tx: &mut Transaction,
+    entry: &Records,
+    original: Option<i64>,
+    minutes: i32,
+    hourly: Decimal,
+    rounding: Decimal,
+) -> Result<Decimal> {
+    let company = entry.related(tx, "company_id").await?.int()?;
+    let cell = entry.cell(tx, "analytic_distribution").await?;
+    let mut shares = match &cell {
+        Cell::Json(raw) => parse_distribution(Some(raw), None)?,
+        Cell::Null => Vec::new(),
+        _ => return Err(Error::invariant("Invalid stored timesheet allocation.")),
+    };
+    if shares.is_empty() {
+        shares.push(Share {
+            accounts: Vec::new(),
+            percentage: Decimal::from(100),
+        });
+    }
+    let mut prior = BTreeMap::new();
+    let mut total_minutes = Decimal::from(minutes);
+    let mut prior_cost = Decimal::ZERO;
+    if let Some(id) = original {
+        tx.flush().await?;
+        let rows=tx.query("SELECT s.allocation_key, MIN(s.dimensions), SUM(s.minutes)::numeric, SUM(s.labour_cost)
+            FROM hr_timesheet_cost_share s JOIN hr_timesheet_entry e ON e.id=s.entry_id
+            WHERE (e.id=$1 OR e.correction_id=$1) AND s.company_id=$2 GROUP BY s.allocation_key", &[&id,&company]).await?;
+        if rows.is_empty() {
+            return Err(Error::invariant(
+                "The original approved time has no cost allocation.",
+            ));
+        }
+        for row in rows {
+            let mins: Decimal = row.try_get(2).map_err(invalid)?;
+            let amount: Decimal = row.try_get(3).map_err(invalid)?;
+            prior.insert(
+                row.try_get::<_, String>(0).map_err(invalid)?,
+                (row.try_get::<_, String>(1).map_err(invalid)?, mins, amount),
+            );
+            total_minutes += mins;
+            prior_cost += amount;
+        }
+    }
+    let value = erp_sdk::money::Increment::new(rounding)?.quantize(
+        hourly * total_minutes / Decimal::from(60),
+        erp_sdk::money::RoundingMode::HalfAwayFromZero,
+    )?;
+    let amounts = split_currency(value, &shares, rounding)?;
+    let durations = split_amount(total_minutes, &shares, 0)?;
+    let project = entry.cell(tx, "project_id").await?;
+    let date = entry.cell(tx, "work_date").await?;
+    let ids = shares
+        .iter()
+        .flat_map(|s| s.accounts.iter().copied())
+        .collect::<Vec<_>>();
+    let mut labels = BTreeMap::new();
+    if original.is_none() && !ids.is_empty() {
+        for row in tx
+            .query(
+                "SELECT a.id, p.id, concat_ws(' · ',COALESCE(p.name->>'en_US',p.id::text),a.name)
+            FROM account_analytic_account a JOIN account_analytic_plan p ON p.id=a.plan_id
+            WHERE a.id=ANY($1::int8[]) AND a.company_id=$2",
+                &[&ids, &company],
+            )
+            .await?
+        {
+            labels.insert(
+                row.try_get::<_, i64>(0).map_err(invalid)?,
+                (
+                    row.try_get::<_, i64>(1).map_err(invalid)?,
+                    row.try_get::<_, String>(2).map_err(invalid)?,
+                ),
+            );
+        }
+    }
+    let mut values = Vec::with_capacity(shares.len());
+    for ((s, amount), minutes) in shares.iter().zip(amounts).zip(durations) {
+        let key = if s.accounts.is_empty() {
+            "unassigned".to_owned()
+        } else {
+            s.accounts
+                .iter()
+                .map(ToString::to_string)
+                .collect::<Vec<_>>()
+                .join(",")
+        };
+        let (label, previous_minutes, previous_amount) = if let Some(old) = prior.remove(&key) {
+            old
+        } else if original.is_some() {
+            return Err(Error::invariant(
+                "A correction must keep the original analytic dimensions.",
+            ));
+        } else {
+            let mut names=s.accounts.iter().map(|id|labels.get(id).ok_or_else(||Error::validation("An allocated timesheet account is missing or belongs to another company."))).collect::<Result<Vec<_>>>()?;
+            names.sort_by_key(|(plan, _)| *plan);
+            let label = if names.is_empty() {
+                "Unassigned".to_owned()
+            } else {
+                names
+                    .into_iter()
+                    .map(|(_, name)| name.as_str())
+                    .collect::<Vec<_>>()
+                    .join(" / ")
+            };
+            (label, Decimal::ZERO, Decimal::ZERO)
+        };
+        let minutes = i32::try_from(minutes - previous_minutes)
+            .map_err(|_| Error::invariant("Invalid approved split duration."))?;
+        values.push(
+            RawVals::new()
+                .set_cell("entry_id", Cell::Id(entry.int()?))
+                .set_cell("company_id", Cell::Id(company))
+                .set_cell("work_date", date.clone())
+                .set_cell("project_id", project.clone())
+                .set_cell("allocation_key", Cell::Str(key.into()))
+                .set_cell("dimensions", Cell::Str(label.into()))
+                .set_cell("minutes", Cell::Int(minutes))
+                .set_cell("labour_cost", Cell::Decimal(amount - previous_amount)),
+        );
+    }
+    if !prior.is_empty() {
+        return Err(Error::invariant(
+            "An original timesheet share is missing from its correction.",
+        ));
+    }
+    entry
+        .env()
+        .records("hr.timesheet.cost.share")?
+        .create(tx, values)
+        .await?;
+    Ok(value - prior_cost)
+}
+
+#[erp_sdk::migration(addon="hr_timesheet",version="1.1",stage=post)]
+async fn backfill_approved_costs(
+    tx: &mut Transaction,
+    _from: &erp_sdk::migrations::SemverVersion,
+) -> Result<()> {
+    tx.execute("INSERT INTO hr_timesheet_cost_share(entry_id,company_id,project_id,work_date,allocation_key,dimensions,minutes,labour_cost)
+        SELECT e.id,e.company_id,e.project_id,e.work_date,'unassigned','Unassigned',e.minutes,e.labour_cost
+        FROM hr_timesheet_entry e JOIN hr_timesheet_week w ON w.id=e.week_id
+        WHERE w.state='approved' AND e.analytic_distribution IS NULL
+        ON CONFLICT (entry_id,allocation_key) DO NOTHING",&[]).await?;
+    Ok(())
+}

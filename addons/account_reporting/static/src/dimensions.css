@@ -1,0 +1,63 @@
+.dimension-analysis {
+  padding: clamp(1rem, 2.5vw, 2rem);
+  max-width: 90rem;
+  margin: 0 auto;
+}
+.dimension-analysis h1 {
+  margin: 0 0 1rem;
+}
+.dimension-analysis-controls,
+.dimension-analysis-filterbar,
+.dimension-analysis-filter {
+  display: flex;
+  align-items: end;
+  flex-wrap: wrap;
+  gap: 0.65rem;
+}
+.dimension-analysis label {
+  display: grid;
+  gap: 0.2rem;
+  font-weight: 550;
+}
+.dimension-analysis select,
+.dimension-analysis input {
+  font: inherit;
+  min-height: 2.25rem;
+  max-width: 100%;
+}
+.dimension-analysis-filterbar,
+.dimension-analysis-filter {
+  margin-top: 0.75rem;
+}
+.dimension-analysis-output {
+  overflow-x: auto;
+}
+.dimension-analysis-total {
+  font-size: 1.25rem;
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+}
+.dimension-analysis-table {
+  width: 100%;
+  border-collapse: collapse;
+}
+.dimension-analysis-table th,
+.dimension-analysis-table td {
+  padding: 0.6rem 0.8rem;
+  border-bottom: 1px solid var(--border, #ccd0d5);
+  text-align: right;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.dimension-analysis-table th:first-child {
+  text-align: left;
+}
+.dimension-analysis-drill {
+  font: inherit;
+  color: var(--accent, #17636e);
+  background: none;
+  border: 0;
+  text-decoration: underline;
+  text-underline-offset: 0.15em;
+  cursor: pointer;
+}

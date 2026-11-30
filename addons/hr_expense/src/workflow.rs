@@ -146,6 +146,65 @@ async fn draft(tx: &mut Transaction, r: &Records) -> Result<()> {
 
 #[methods(Expense, addon = "hr_expense")]
 impl Expense {
+    #[constrains("analytic_distribution", "date", "company_id")]
+    async fn _check_analytic_distribution(
+        this: &RecordSet<Expense>,
+        tx: &mut Transaction,
+    ) -> Result<()> {
+        for row in this.as_records().iter() {
+            if matches!(row.cell(tx, "analytic_distribution").await?, Cell::Json(_)) {
+                let company = row.related(tx, "company_id").await?.int()?;
+                let Cell::Date(date) = row.cell(tx, "date").await? else {
+                    return Err(Error::validation("Choose an expense date."));
+                };
+                erp_addon_analytic::dimensions::validate_record(
+                    tx,
+                    &row,
+                    company,
+                    date,
+                    erp_addon_analytic::dimensions::Usage::Expense,
+                )
+                .await?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Canonical source dimensions for an authorized commercial rebill, including historical cost splits.
+    #[method]
+    async fn _billing_analytics(
+        this: &RecordSet<Expense>,
+        tx: &mut Transaction,
+    ) -> Result<RawVals> {
+        let row = this.ensure_one()?.as_records();
+        let explicit = row.cell(tx, "analytic_distribution").await?;
+        if matches!(explicit, Cell::Json(_)) {
+            return Ok(RawVals::new().set_cell("analytic_distribution", explicit));
+        }
+        let splits = row.related(tx, "split_ids").await?;
+        if splits.is_empty() {
+            return Ok(
+                RawVals::new().set_cell("analytic_account_id", row.cell(tx, "center_id").await?)
+            );
+        }
+        let mut distribution = erp_sdk::serde_json::Map::new();
+        for (center, percent) in accounting::distribution(tx, row).await? {
+            if let Some(id) = center {
+                let percentage = percent
+                    .to_string()
+                    .parse()
+                    .map_err(|_| Error::invariant("Invalid stored analytic percentage."))?;
+                distribution.insert(
+                    id.to_string(),
+                    erp_sdk::serde_json::Value::Number(percentage),
+                );
+            }
+        }
+        Ok(RawVals::new().set_cell(
+            "analytic_distribution",
+            Cell::Json(Arc::new(erp_sdk::serde_json::Value::Object(distribution))),
+        ))
+    }
     #[method(override)]
     async fn default_get(
         this: &RecordSet<Expense>,

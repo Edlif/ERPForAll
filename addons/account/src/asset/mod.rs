@@ -363,6 +363,8 @@ pub struct AccountAsset {
         string = "Cost Center"
     )]
     pub analytic_account_id: Option<RecId>,
+    #[field(json, string = "Analytic distribution")]
+    pub analytic_distribution: Option<erp_sdk::serde_json::Value>,
     /// Originating CIP asset when this fixed asset was capitalized via CIP settlement.
     #[field(
         many2one,
@@ -561,8 +563,59 @@ pub struct AccountAsset {
     pub cip_unsettled_amount: Decimal,
 }
 
+async fn check_asset_assignment(
+    tx: &mut Transaction,
+    row: &Records,
+    value: &erp_sdk::serde_json::Value,
+    date: Date,
+) -> Result<()> {
+    let company = row.related(tx, "company_id").await?.int()?;
+    let scalar = row
+        .related(tx, "analytic_account_id")
+        .await?
+        .ids()
+        .first()
+        .copied();
+    let shares = erp_addon_analytic::dimensions::parse_distribution(Some(value), scalar)?;
+    erp_addon_analytic::dimensions::validate_distribution(
+        tx,
+        row.env(),
+        company,
+        date,
+        &shares,
+        erp_addon_analytic::dimensions::Usage::Assignment,
+    )
+    .await
+}
+
 #[methods(AccountAsset, addon = "account")]
 impl AccountAsset {
+    #[constrains(
+        "analytic_distribution",
+        "analytic_account_id",
+        "company_id",
+        "acquisition_date"
+    )]
+    async fn _check_asset_dimensions(
+        this: &RecordSet<AccountAsset>,
+        tx: &mut Transaction,
+    ) -> Result<()> {
+        for asset in this.as_records().iter() {
+            if let Cell::Json(value) = asset.cell(tx, "analytic_distribution").await? {
+                let date = match asset.cell(tx, "acquisition_date").await? {
+                    Cell::Date(date) => date,
+                    _ => {
+                        return Err(Error::validation(
+                            "An acquisition date is required for analytic coding.",
+                        ));
+                    }
+                };
+                check_asset_assignment(tx, &asset, &value, date).await?;
+            }
+        }
+        Ok(())
+    }
+
     #[method(override)]
     async fn default_get(
         this: &RecordSet<AccountAsset>,
@@ -1202,6 +1255,10 @@ impl AccountAsset {
             if let Some(cc) = cost_center_id {
                 dr_loss.insert("analytic_account_id".into(), Cell::Id(cc));
             }
+            dr_loss.insert(
+                "analytic_distribution".into(),
+                asset.as_records().cell(tx, "analytic_distribution").await?,
+            );
             lines.push(dr_loss);
         }
 
@@ -1390,6 +1447,10 @@ async fn post_asset_depreciation(
         debit_line.insert("analytic_account_id".into(), Cell::Id(cc));
     }
 
+    debit_line.insert(
+        "analytic_distribution".into(),
+        asset.as_records().cell(tx, "analytic_distribution").await?,
+    );
     let mut credit_line = RawVals::new();
     credit_line.insert("move_id".into(), Cell::Id(move_id));
     credit_line.insert("account_id".into(), Cell::Id(dep_acc));

@@ -102,26 +102,40 @@ fn date_field(row: &Value, field: &str) -> Result<Date> {
 fn actual_source(
     kind: &str,
     asset: Option<i64>,
-    center: Option<i64>,
+    dimensions: &[i64],
     account: Option<i64>,
 ) -> Result<(&'static str, Domain)> {
-    let posted = Domain::field("parent_state")?.eq("posted");
-    if let Some(asset) = asset {
-        return Ok((
-            "account.move.line",
-            posted & Domain::field("asset_id")?.eq(asset),
-        ));
-    }
-    if let Some(account) = account {
-        let mut domain = posted & Domain::field("account_id")?.eq(account);
-        if let Some(center) = center {
-            domain = domain & Domain::field("analytic_account_id")?.child_of(vec![center]);
+    if dimensions.is_empty() {
+        let mut domain = Domain::field("parent_state")?.eq("posted");
+        if let Some(id) = asset {
+            domain = domain & Domain::field("asset_id")?.eq(id);
+        }
+        if let Some(id) = account {
+            domain = domain & Domain::field("account_id")?.eq(id);
+        }
+        if asset.is_none() && account.is_none() {
+            domain = Domain::FALSE;
         }
         return Ok(("account.move.line", domain));
     }
-    let Some(center) = center else {
-        return Ok(("account.move.line", Domain::FALSE));
-    };
+    // Memberships are predicates on the same underlying fact, so a drill returns each share once.
+    let mut dimensions_domain = Domain::field("active")?.eq(true)
+        & (Domain::field("move_line_id")?.eq(false)
+            | Domain::field("move_line_id.parent_state")?.eq("posted"));
+    for &value in dimensions {
+        dimensions_domain = dimensions_domain
+            & (Domain::field("dimension_ids.account_id")?.child_of(vec![value])
+                | Domain::field("account_id")?.child_of(vec![value]));
+    }
+    if let Some(id) = asset {
+        dimensions_domain = dimensions_domain & Domain::field("move_line_id.asset_id")?.eq(id);
+    }
+    if let Some(id) = account {
+        dimensions_domain = dimensions_domain & Domain::field("move_line_id.account_id")?.eq(id);
+    }
+    if asset.is_some() || account.is_some() {
+        return Ok(("account.analytic.line", dimensions_domain));
+    }
     let groups = match kind {
         "revenue" => vec!["income"],
         "capex" => vec!["asset", "expense"],
@@ -143,14 +157,12 @@ fn actual_source(
         "opex" => {
             group_filter
                 | (Domain::field("move_line_id")?.eq(false)
-                    & Domain::field("cost_kind")?.eq("secondary"))
+                    & Domain::field("cost_kind")?
+                        .in_(vec!["secondary_distribution", "secondary_assessment"]))
         }
         _ => group_filter,
     };
-    Ok((
-        "account.analytic.line",
-        Domain::field("account_id")?.child_of(vec![center]) & included,
-    ))
+    Ok(("account.analytic.line", dimensions_domain & included))
 }
 
 async fn company_currency(cx: &mut ReportCx<'_>, company: i64) -> Result<(i64, u32)> {
@@ -778,10 +790,15 @@ impl ReportProvider for BudgetAvcReport {
                                 .next()
                                 .map(Value::Row)
                                 .ok_or_else(|| invalid("Budget is not accessible."))?;
+                            let mut dimensions = visible
+                                .related(cx.tx(), "dimension_account_ids")
+                                .await?
+                                .ids();
+                            dimensions.extend(relation(&row, "analytic_account_id")?);
                             let (model, dim) = actual_source(
                                 &text_field(&budget, "budget_type")?,
                                 relation(&row, "asset_id")?,
-                                relation(&row, "analytic_account_id")?,
+                                &dimensions,
                                 relation(&row, "account_id")?,
                             )?;
                             let domain = dim
@@ -868,42 +885,52 @@ mod budget_avc_tests {
 
     #[test]
     fn actuals_drill_prefers_asset_then_gl_and_limits_cost_centers_to_subtree() -> Result<()> {
-        let (model, domain) = actual_source("capex", Some(3), Some(5), Some(7))?;
-        assert_eq!(model, "account.move.line");
-        assert_eq!(
-            domain,
-            cond(json!([
-                ["parent_state", "=", "posted"],
-                ["asset_id", "=", 3]
-            ]))?
-        );
-        let (model, domain) = actual_source("revenue", None, Some(5), Some(7))?;
+        let (model, domain) = actual_source("capex", Some(3), &[], Some(7))?;
         assert_eq!(model, "account.move.line");
         assert_eq!(
             domain,
             Domain::field("parent_state")?.eq("posted")
+                & Domain::field("asset_id")?.eq(3)
                 & Domain::field("account_id")?.eq(7)
-                & Domain::field("analytic_account_id")?.child_of(vec![5i64])
         );
-        assert_eq!(actual_source("opex", None, None, None)?.1, Domain::FALSE);
+        let (model, domain) = actual_source("revenue", None, &[5, 8], Some(7))?;
+        assert_eq!(model, "account.analytic.line");
+        let mut expected = Domain::field("active")?.eq(true)
+            & (Domain::field("move_line_id")?.eq(false)
+                | Domain::field("move_line_id.parent_state")?.eq("posted"));
+        for id in [5, 8] {
+            expected = expected
+                & (Domain::field("dimension_ids.account_id")?.child_of(vec![id])
+                    | Domain::field("account_id")?.child_of(vec![id]));
+        }
+        assert_eq!(
+            domain,
+            expected & Domain::field("move_line_id.account_id")?.eq(7)
+        );
+        assert_eq!(actual_source("opex", None, &[], None)?.1, Domain::FALSE);
         Ok(())
     }
 
     #[test]
     fn analytic_actuals_select_gl_groups_and_include_unlinked_secondary_costs_for_expenses()
     -> Result<()> {
-        let (model, domain) = actual_source("opex", None, Some(4), None)?;
+        let (model, domain) = actual_source("opex", None, &[4], None)?;
         assert_eq!(model, "account.analytic.line");
         let gl = Domain::field("move_line_id.account_id.internal_group")?.in_(vec!["expense"]);
         let fallback = (Domain::field("move_line_id")?.eq(false)
             | Domain::field("move_line_id.account_id")?.eq(false))
             & Domain::field("general_account_id.internal_group")?.in_(vec!["expense"]);
-        let secondary =
-            Domain::field("move_line_id")?.eq(false) & Domain::field("cost_kind")?.eq("secondary");
-        let center = Domain::field("account_id")?.child_of(vec![4i64]);
+        let secondary = Domain::field("move_line_id")?.eq(false)
+            & Domain::field("cost_kind")?
+                .in_(vec!["secondary_distribution", "secondary_assessment"]);
+        let center = Domain::field("active")?.eq(true)
+            & (Domain::field("move_line_id")?.eq(false)
+                | Domain::field("move_line_id.parent_state")?.eq("posted"))
+            & (Domain::field("dimension_ids.account_id")?.child_of(vec![4i64])
+                | Domain::field("account_id")?.child_of(vec![4i64]));
         assert_eq!(domain, center & (gl | fallback | secondary));
-        assert_ne!(domain, actual_source("revenue", None, Some(4), None)?.1);
-        assert_ne!(domain, actual_source("capex", None, Some(4), None)?.1);
+        assert_ne!(domain, actual_source("revenue", None, &[4], None)?.1);
+        assert_ne!(domain, actual_source("capex", None, &[4], None)?.1);
         Ok(())
     }
 }

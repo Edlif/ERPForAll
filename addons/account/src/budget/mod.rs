@@ -704,29 +704,7 @@ pub async fn refresh_matching_budget_lines_for_moves(
         return Ok(());
     }
     let rows = tx
-        .query(
-            "SELECT DISTINCT bl.id::int8 \
-             FROM account_budget_line bl \
-             JOIN account_budget b ON b.id = bl.budget_id \
-             JOIN account_move_line ml ON ml.move_id = ANY($1::int8[]) \
-               AND ml.company_id = bl.company_id \
-               AND ml.date >= bl.date_from AND ml.date <= bl.date_to \
-             LEFT JOIN account_analytic_account cc ON cc.id = ml.analytic_account_id \
-             LEFT JOIN account_analytic_account p ON p.id = bl.analytic_account_id \
-             WHERE b.state = 'validate' \
-               AND ( \
-                   (bl.asset_id IS NOT NULL AND bl.asset_id = ml.asset_id) \
-                   OR (bl.asset_id IS NULL \
-                       AND (bl.account_id IS NULL OR bl.account_id = ml.account_id) \
-                       AND (bl.analytic_account_id IS NULL \
-                            OR (cc.id IS NOT NULL AND p.id IS NOT NULL \
-                                AND (cc.id = p.id OR (p.parent_path IS NOT NULL AND cc.parent_path IS NOT NULL \
-                                     AND starts_with(cc.parent_path, p.parent_path))))) \
-                       AND (bl.account_id IS NOT NULL OR bl.analytic_account_id IS NOT NULL)) \
-               ) \
-             ORDER BY bl.id",
-            &[&move_ids],
-        )
+        .query(include_str!("move_candidates.sql"), &[&move_ids])
         .await?;
     let ids: Vec<i64> = rows
         .iter()
@@ -754,15 +732,12 @@ pub async fn refresh_matching_budget_lines_for_analytic(
             "SELECT DISTINCT bl.id::int8 \
              FROM account_budget_line bl \
              JOIN account_budget b ON b.id = bl.budget_id \
-             JOIN account_analytic_account p ON p.id = bl.analytic_account_id \
              JOIN account_analytic_account cc ON cc.id = ANY($3::int8[]) \
-             WHERE b.state = 'validate' \
-               AND bl.company_id = $1 \
-               AND bl.date_from <= $2 AND bl.date_to >= $2 \
-               AND bl.asset_id IS NULL \
-               AND bl.account_id IS NULL \
-               AND (cc.id = p.id OR (p.parent_path IS NOT NULL AND cc.parent_path IS NOT NULL \
-                    AND starts_with(cc.parent_path, p.parent_path))) \
+             JOIN account_analytic_account p ON p.plan_id=cc.plan_id AND p.company_id=cc.company_id \
+               AND (p.id=cc.id OR (p.parent_path IS NOT NULL AND starts_with(cc.parent_path,p.parent_path))) \
+             WHERE b.state='validate' AND bl.company_id=$1 AND $2 BETWEEN bl.date_from AND bl.date_to \
+               AND (bl.analytic_account_id=p.id OR EXISTS (SELECT 1 FROM account_budget_line_dimension d \
+                    WHERE d.budget_line_id=bl.id AND d.account_id=p.id)) \
              ORDER BY bl.id",
             &[&company_id, &date, &cc_ids],
         )
@@ -793,7 +768,8 @@ pub async fn refresh_budget_lines(tx: &mut Transaction, line_ids: &[i64]) -> Res
                     COALESCE(p.warning_threshold_pct, 80), \
                     COALESCE(p.blocking_threshold_pct, 100), \
                     COALESCE(p.tolerance_amount, 0), \
-                    COALESCE(cur.decimal_places, 2)::int4 \
+                    COALESCE(cur.decimal_places, 2)::int4, \
+                    ARRAY(SELECT d.account_id FROM account_budget_line_dimension d WHERE d.budget_line_id=l.id) \
              FROM account_budget_line l \
              JOIN account_budget b ON b.id = l.budget_id \
              JOIN res_currency cur ON cur.id = l.currency_id \
@@ -837,14 +813,32 @@ pub async fn refresh_budget_lines(tx: &mut Transaction, line_ids: &[i64]) -> Res
         let committed: Decimal = aggregate.try_get(1).map_err(db)?;
 
         let is_revenue = budget_type == "revenue";
-        let practical: Decimal = if let Some(aid) = asset_id {
+        let mut dimensions: Vec<i64> = row.try_get(14).map_err(db)?;
+        dimensions.extend(analytic_id);
+        let practical: Decimal = if !dimensions.is_empty() {
+            tx.query(
+                include_str!("fact_practical.sql"),
+                &[
+                    &company_id,
+                    &d_from,
+                    &d_to,
+                    &dimensions,
+                    &budget_type,
+                    &account_id,
+                    &asset_id,
+                ],
+            )
+            .await?[0]
+                .try_get(0)
+                .map_err(db)?
+        } else if let Some(aid) = asset_id {
             // CAPEX / CIP project budget: sum posted CIP/Asset debits on this asset in period.
             let p_rows = tx
                 .query(
                     "SELECT COALESCE(SUM(balance), 0) FROM account_move_line \
                      WHERE asset_id = $1 AND company_id = $2 \
-                       AND parent_state = 'posted' AND date >= $3 AND date <= $4",
-                    &[&aid, &company_id, &d_from, &d_to],
+                       AND parent_state = 'posted' AND date >= $3 AND date <= $4 AND ($5::bigint IS NULL OR account_id=$5)",
+                    &[&aid, &company_id, &d_from, &d_to,&account_id],
                 )
                 .await?;
             p_rows
@@ -852,65 +846,6 @@ pub async fn refresh_budget_lines(tx: &mut Transaction, line_ids: &[i64]) -> Res
                 .ok_or_else(|| Error::invariant("Asset practical aggregate returned no row."))?
                 .try_get(0)
                 .map_err(db)?
-        } else if let Some(cc_id) = analytic_id {
-            // Cost Center subtree rollup + optional GL account filter.
-            if let Some(acc) = account_id {
-                let sign_expr = if is_revenue {
-                    "-l.balance"
-                } else {
-                    "l.balance"
-                };
-                let sql = format!(
-                    "SELECT COALESCE(SUM({sign_expr}), 0) \
-                     FROM account_move_line l \
-                     JOIN account_analytic_account cc ON cc.id = l.analytic_account_id \
-                     JOIN account_analytic_account p ON p.id = $1 \
-                     WHERE l.account_id = $2 AND l.company_id = $3 \
-                       AND l.parent_state = 'posted' AND l.date >= $4 AND l.date <= $5 \
-                       AND (cc.id = p.id OR (p.parent_path IS NOT NULL AND cc.parent_path IS NOT NULL \
-                            AND starts_with(cc.parent_path, p.parent_path)))"
-                );
-                let p_rows = tx
-                    .query(&sql, &[&cc_id, &acc, &company_id, &d_from, &d_to])
-                    .await?;
-                p_rows
-                    .first()
-                    .ok_or_else(|| Error::invariant("Analytic GL aggregate returned no row."))?
-                    .try_get(0)
-                    .map_err(db)?
-            } else {
-                let sign_expr = if is_revenue { "l.amount" } else { "-l.amount" };
-                let group_filter = match budget_type.as_str() {
-                    "revenue" => "a.internal_group = 'income'",
-                    "capex" => {
-                        "(a.internal_group IN ('asset', 'expense') OR ml.asset_id IS NOT NULL)"
-                    }
-                    _ => {
-                        "(a.internal_group = 'expense' \
-                          OR (l.move_line_id IS NULL AND COALESCE(l.cost_kind, 'primary') = 'secondary'))"
-                    }
-                };
-                let sql = format!(
-                    "SELECT COALESCE(SUM({sign_expr}), 0) \
-                     FROM account_analytic_line l \
-                     JOIN account_analytic_account cc ON cc.id = l.account_id \
-                     JOIN account_analytic_account p ON p.id = $1 \
-                     LEFT JOIN account_move_line ml ON ml.id = l.move_line_id \
-                     LEFT JOIN account_account a ON a.id = COALESCE(ml.account_id, l.general_account_id) \
-                     WHERE l.company_id = $4 AND l.date >= $2 AND l.date <= $3 \
-                       AND (cc.id = p.id OR (p.parent_path IS NOT NULL AND cc.parent_path IS NOT NULL \
-                            AND starts_with(cc.parent_path, p.parent_path))) \
-                       AND {group_filter}"
-                );
-                let p_rows = tx
-                    .query(&sql, &[&cc_id, &d_from, &d_to, &company_id])
-                    .await?;
-                p_rows
-                    .first()
-                    .ok_or_else(|| Error::invariant("Analytic line aggregate returned no row."))?
-                    .try_get(0)
-                    .map_err(db)?
-            }
         } else if let Some(acc) = account_id {
             let sign_expr = if is_revenue { "-balance" } else { "balance" };
             let sql = format!(
@@ -1123,6 +1058,18 @@ pub struct AccountBudgetLine {
         string = "Cost Center"
     )]
     pub analytic_account_id: Option<RecId>,
+    /// Additional analytic plans restricting this line. All selected accounts must match the same fact.
+    #[field(
+        many2many,
+        comodel = "account.analytic.account",
+        relation = "account_budget_line_dimension",
+        column1 = "budget_line_id",
+        column2 = "account_id",
+        ondelete = "restrict",
+        check_company = true,
+        string = "Additional dimensions"
+    )]
+    pub dimension_account_ids: Vec<RecId>,
     /// Optional CIP / Capital Project asset tracked (for CAPEX budgets).
     #[field(
         many2one,
@@ -1241,6 +1188,29 @@ pub struct AccountBudgetLine {
 
 #[methods(AccountBudgetLine, addon = "account")]
 impl AccountBudgetLine {
+    #[constrains("company_id", "analytic_account_id", "dimension_account_ids")]
+    async fn _check_dimension_filters(
+        this: &RecordSet<AccountBudgetLine>,
+        tx: &mut Transaction,
+    ) -> Result<()> {
+        let invalid=tx.query("SELECT l.id FROM account_budget_line l WHERE l.id=ANY($1::bigint[])
+            AND EXISTS (SELECT 1 FROM account_budget_line_dimension d WHERE d.budget_line_id=l.id)
+            AND EXISTS (
+                SELECT a.plan_id FROM (
+                    SELECT d.account_id AS id FROM account_budget_line_dimension d WHERE d.budget_line_id=l.id
+                    UNION ALL SELECT l.analytic_account_id WHERE l.analytic_account_id IS NOT NULL
+                ) required JOIN account_analytic_account a ON a.id=required.id JOIN account_analytic_plan p ON p.id=a.plan_id
+                GROUP BY a.plan_id HAVING count(*)>1 OR bool_or(a.company_id IS DISTINCT FROM l.company_id
+                    OR p.company_id IS NOT NULL AND p.company_id<>l.company_id OR p.default_applicability='unavailable')
+            ) LIMIT 1",&[&this.as_records().ids()]).await?;
+        if !invalid.is_empty() {
+            return Err(Error::validation(
+                "Choose at most one account per available analytic dimension in the budget's company.",
+            ));
+        }
+        Ok(())
+    }
+
     #[method(override)]
     async fn default_get(
         this: &RecordSet<AccountBudgetLine>,

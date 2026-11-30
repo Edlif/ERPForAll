@@ -141,6 +141,20 @@ pub struct AccountMoveLine {
         string = "Cost Center"
     )]
     pub analytic_account_id: Option<RecId>,
+    /// Weighted combinations of dimension values. A legacy scalar assignment supplies a single 100% share.
+    #[field(json, string = "Analytic Distribution")]
+    pub analytic_distribution: Option<erp_sdk::serde_json::Value>,
+    /// Set by the reversal workflow after copying a source line.
+    #[field(
+        many2one,
+        comodel = "account.move.line",
+        readonly = true,
+        copy = false,
+        ondelete = "restrict",
+        index = "btree_not_null",
+        string = "Reversed Journal Item"
+    )]
+    pub analytic_reversal_line_id: Option<RecId>,
     /// Optional CIP or Fixed Asset receiving construction costs from this line.
     #[field(
         many2one,
@@ -542,6 +556,14 @@ const RECONCILE_OWNED: [&str; 3] = [
 ];
 
 fn refuse_line_inputs(vals: &RawVals) -> Result<()> {
+    if vals.contains("analytic_reversal_line_id") {
+        return Err(Error::access(
+            "The reversal source is set by the reversal workflow.",
+        ));
+    }
+    if let Some(Cell::Json(json)) = vals.get("analytic_distribution") {
+        erp_addon_analytic::dimensions::parse_distribution(Some(json), None)?;
+    }
     refuse_state(vals, "parent_state")?;
     let owned = RECONCILE_OWNED
         .iter()
@@ -775,6 +797,7 @@ impl AccountMoveLine {
             &[
                 "move_id",
                 "parent_state",
+                "analytic_reversal_line_id",
                 "is_storno",
                 "full_reconcile_id",
                 "matched_debit_ids",

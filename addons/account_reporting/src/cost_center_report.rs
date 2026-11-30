@@ -18,6 +18,7 @@ use erp_sdk::prelude::*;
 use erp_sdk::serde_json::{Value as Json, json};
 use erp_sdk::{BoxFuture, Load};
 
+mod metrics;
 pub(crate) struct CostCenterReport;
 const SPEC: ProviderSpec = ProviderSpec::new("account_reporting.cost_center_report", 1);
 
@@ -81,15 +82,7 @@ fn gnum(value: Option<&GroupValue>) -> Result<Decimal> {
     }
 }
 
-fn gid(value: Option<&GroupValue>) -> Option<i64> {
-    match value {
-        Some(GroupValue::Int(id)) => Some(*id),
-        Some(other) => other.record_id().map(|id| id.get()),
-        None => None,
-    }
-}
-
-async fn company_currency(cx: &mut ReportCx<'_>, company: i64) -> Result<(i64, u32)> {
+async fn company_currency(cx: &mut ReportCx<'_>, company: i64) -> Result<(i64, u32, Decimal)> {
     let env = cx.env().clone();
     let crows = env
         .records("res.company")?
@@ -105,7 +98,7 @@ async fn company_currency(cx: &mut ReportCx<'_>, company: i64) -> Result<(i64, u
     let cur_rows = env
         .records("res.currency")?
         .browse([cid])?
-        .read_rows(cx.tx(), &["decimal_places"], Load::Raw)
+        .read_rows(cx.tx(), &["decimal_places", "rounding"], Load::Raw)
         .await?;
     let cur = cur_rows
         .iter()
@@ -114,7 +107,7 @@ async fn company_currency(cx: &mut ReportCx<'_>, company: i64) -> Result<(i64, u
         .ok_or_else(|| invalid("Company currency is not visible."))?;
     let scale = u32::try_from(int_field(&cur, "decimal_places")?)
         .map_err(|_| invalid("Invalid currency decimal precision."))?;
-    Ok((cid, scale))
+    Ok((cid, scale, dec_field(&cur, "rounding")?))
 }
 
 #[derive(Default, Clone, Copy)]
@@ -125,35 +118,34 @@ struct CenterMetrics {
     budget: Decimal,
 }
 
-impl CenterMetrics {
-    fn total_actual(&self) -> Decimal {
-        self.primary + self.secondary
-    }
-    fn available(&self) -> Decimal {
-        self.budget - self.committed - self.total_actual()
-    }
-}
-
 fn build_cells(
     report: &ReportDef,
     currency: i64,
     scale: u32,
     m: CenterMetrics,
     drillable: bool,
-) -> Vec<ReportCell> {
+) -> Result<Vec<ReportCell>> {
+    let overflow = || invalid("The performance total exceeds monetary precision.");
+    let total = m.primary.checked_add(m.secondary).ok_or_else(overflow)?;
+    let available = m
+        .budget
+        .checked_sub(m.committed)
+        .and_then(|remaining| remaining.checked_sub(total))
+        .ok_or_else(overflow)?;
     let mut cells = Vec::with_capacity(report.columns.len());
     for col in &report.columns {
         let val = match col.label.as_str() {
             "primary" => Some(m.primary),
             "secondary" => Some(m.secondary),
-            "actual" => Some(m.total_actual()),
+            "actual" => Some(total),
             "committed" => Some(m.committed),
             "budget" => Some(m.budget),
-            "available" => Some(m.available()),
+            "available" => Some(available),
             _ => None,
         };
-        let mut cell = ReportCell::monetary(val, scale, Some(currency)).with_drillable(drillable);
-        if col.label == "available" && m.budget > Decimal::ZERO && m.available() < Decimal::ZERO {
+        let mut cell = ReportCell::monetary(val, scale, Some(currency))
+            .with_drillable(drillable && col.label != "available");
+        if col.label == "available" && m.budget > Decimal::ZERO && available < Decimal::ZERO {
             cell = cell.with_danger(true);
         }
         cells.push(if col.blank_if_zero {
@@ -162,7 +154,7 @@ fn build_cells(
             cell
         });
     }
-    cells
+    Ok(cells)
 }
 
 fn locate(report: &ReportDef, id: &LineId) -> Result<i64> {
@@ -240,7 +232,7 @@ impl ReportProvider for CostCenterReport {
     ) -> BoxFuture<'a, Result<Expansion>> {
         Box::pin(async move {
             let company = options.companies[0];
-            let (currency, scale) = company_currency(cx, company).await?;
+            let (currency, scale, rounding) = company_currency(cx, company).await?;
             let from = options
                 .period
                 .from
@@ -248,140 +240,31 @@ impl ReportProvider for CostCenterReport {
             let to = options.period.to;
             let limit = cx.bounds().max_screen_lines;
 
-            // Aggregate primary vs secondary analytic items as the caller via ORM _read_group.
-            let line_rec = cx.env().records("account.analytic.line")?;
-            let primary_groups = line_rec
-                ._read_group(
-                    cx.tx(),
-                    ReadGroup::new(cond(json!([
-                        ["company_id", "=", company],
-                        ["date", ">=", day(from)],
-                        ["date", "<=", day(to)],
-                        ["cost_kind", "=", "primary"]
-                    ]))?)
-                    .groupby(["account_id"])
-                    .aggregates(["amount:sum"]),
-                )
-                .await?;
-            let secondary_groups = line_rec
-                ._read_group(
-                    cx.tx(),
-                    ReadGroup::new(cond(json!([
-                        ["company_id", "=", company],
-                        ["date", ">=", day(from)],
-                        ["date", "<=", day(to)],
-                        ["cost_kind", "!=", "primary"]
-                    ]))?)
-                    .groupby(["account_id"])
-                    .aggregates(["amount:sum"]),
-                )
-                .await?;
-
-            // Aggregate active non-revenue budget lines & commitments by Cost Center via ORM.
-            let budget_groups = cx
-                .env()
-                .records("account.budget.line")?
-                ._read_group(
-                    cx.tx(),
-                    ReadGroup::new(cond(json!([
-                        ["company_id", "=", company],
-                        ["analytic_account_id", "!=", false],
-                        ["budget_id.state", "in", ["confirm", "validate", "done"]],
-                        ["budget_id.budget_type", "!=", "revenue"],
-                        ["date_from", "<=", day(to)],
-                        ["date_to", ">=", day(from)]
-                    ]))?)
-                    .groupby(["analytic_account_id"])
-                    .aggregates(["released_amount:sum", "committed_amount:sum"]),
-                )
-                .await?;
-
-            let mut map = BTreeMap::<i64, CenterMetrics>::new();
-            for row in primary_groups.rows() {
-                if let Some(id) = gid(row.first()) {
-                    // Expenses are negative in analytic lines -> flip to positive cost display.
-                    map.entry(id).or_default().primary += -gnum(row.get(1))?;
-                }
-            }
-            for row in secondary_groups.rows() {
-                if let Some(id) = gid(row.first()) {
-                    map.entry(id).or_default().secondary += -gnum(row.get(1))?;
-                }
-            }
-            for row in budget_groups.rows() {
-                if let Some(id) = gid(row.first()) {
-                    let e = map.entry(id).or_default();
-                    e.budget += gnum(row.get(1))?;
-                    e.committed += gnum(row.get(2))?;
-                }
-            }
-
-            // Include active cost centers AND archived centers that have activity in the period.
-            let active_ids: Vec<i64> = map.keys().copied().collect();
-            let mut ctx_all = cx.env().context().clone();
-            ctx_all.set("active_test", Value::Bool(false));
-            let env_all = cx.env().with_context_replaced(ctx_all);
-            let center_domain = if active_ids.is_empty() {
-                cond(json!([["company_id", "=", company], ["active", "=", true]]))?
-            } else {
-                cond(json!([
-                    "&",
-                    ["company_id", "=", company],
-                    "|",
-                    ["active", "=", true],
-                    ["id", "in", active_ids]
-                ]))?
-            };
-            let found_centers = env_all
-                .records("account.analytic.account")?
-                .search_with(
-                    cx.tx(),
-                    &center_domain,
-                    &SearchOptions::new()
-                        .order("code, name, id")
-                        .limit(limit as u64 + 1),
-                )
-                .await?;
-            if found_centers.len() > limit {
-                return Err(invalid(format!(
-                    "Cost Center Report exceeds reporting.max_screen_lines ({limit})."
-                )));
-            }
-            let center_rows = found_centers
-                .read_rows(cx.tx(), &["id", "code", "name", "center_type"], Load::Raw)
-                .await?;
-
+            let catalog = metrics::catalog(cx, company).await?;
+            let mut performance = metrics::Performance::default();
+            metrics::actuals(cx, company, from, to, &catalog, &mut performance).await?;
+            metrics::budgets(cx, company, from, to, &catalog, &mut performance).await?;
+            metrics::commitments(cx, company, to, rounding, &catalog, &mut performance).await?;
+            let grand = performance.grand;
             let root = LineId::root(report.id);
             let mut out = Vec::new();
-            let mut grand = CenterMetrics::default();
-            let mut seen_ids = BTreeSet::new();
-
-            for row in center_rows.iter().map(Value::Row) {
-                let id = int_field(&row, "id")?;
-                if !seen_ids.insert(id) {
-                    continue;
-                }
-                let code = text_field(&row, "code")?;
-                let name = text_field(&row, "name")?;
-                let label = if code.is_empty() {
-                    name
-                } else {
-                    format!("{code} {name}")
-                };
-                let m = map.get(&id).copied().unwrap_or_default();
-                if options.hide_zero
-                    && m.primary.is_zero()
+            let mut centers: Vec<_> = catalog.iter().collect();
+            centers.sort_by(|(a, x), (b, y)| x.label.cmp(&y.label).then(a.cmp(b)));
+            for (&id, center) in centers {
+                let m = performance.by_account.get(&id).copied().unwrap_or_default();
+                let zero = m.primary.is_zero()
                     && m.secondary.is_zero()
                     && m.committed.is_zero()
-                    && m.budget.is_zero()
-                {
+                    && m.budget.is_zero();
+                if zero && (options.hide_zero || !center.active) {
                     continue;
                 }
-                grand.primary += m.primary;
-                grand.secondary += m.secondary;
-                grand.committed += m.committed;
-                grand.budget += m.budget;
-
+                if out.len() >= limit {
+                    return Err(invalid(format!(
+                        "Cost Center Report exceeds reporting.max_screen_lines ({limit})."
+                    )));
+                }
+                let label = center.label.clone();
                 let lid = root.child(Segment::group(
                     "account_id",
                     "account.analytic.account",
@@ -391,7 +274,7 @@ impl ReportProvider for CostCenterReport {
                     lid,
                     label,
                     LineKind::Group,
-                    build_cells(report, currency, scale, m, true),
+                    build_cells(report, currency, scale, m, true)?,
                 );
                 line.unfoldable = true;
                 line.caret = vec!["open"];
@@ -400,9 +283,9 @@ impl ReportProvider for CostCenterReport {
 
             out.push(Line::new(
                 root.child(Segment::total()),
-                "Total Cost & Profit Centers",
+                "Total across unique source amounts",
                 LineKind::Total,
-                build_cells(report, currency, scale, grand, false),
+                build_cells(report, currency, scale, grand, false)?,
             ));
             Ok(Expansion::new(out))
         })
@@ -425,16 +308,19 @@ impl ReportProvider for CostCenterReport {
                 )));
             }
             let company = options.companies[0];
-            let (currency, scale) = company_currency(cx, company).await?;
+            let (currency, scale, _) = company_currency(cx, company).await?;
             let from = options
                 .period
                 .from
                 .ok_or_else(|| invalid("Cost Center Report requires a date range."))?;
             let to = options.period.to;
 
+            let catalog = metrics::catalog(cx, company).await?;
+            let values = metrics::descendants(&catalog, center_id)?;
             let domain = cond(json!([
                 ["company_id", "=", company],
-                ["account_id", "=", center_id],
+                ["active", "=", true],
+                ["dimension_ids", "any", [["account_id", "in", values]]],
                 ["date", ">=", day(from)],
                 ["date", "<=", day(to)]
             ]))?;
@@ -479,7 +365,7 @@ impl ReportProvider for CostCenterReport {
                     child_id,
                     name,
                     LineKind::Detail,
-                    build_cells(report, currency, scale, m, false),
+                    build_cells(report, currency, scale, m, false)?,
                 ));
             }
             let end = page.offset + out.len() as u64;
@@ -515,26 +401,8 @@ impl ReportProvider for CostCenterReport {
                 .ok_or_else(|| invalid("Cost Center Report requires a date range."))?;
             let to = options.period.to;
 
-            // Verify caller has read access to this cost center under the selected company.
-            let mut ctx_all = cx.env().context().clone();
-            ctx_all.set("active_test", Value::Bool(false));
-            let visible = cx
-                .env()
-                .with_context_replaced(ctx_all)
-                .records("account.analytic.account")?
-                .search_count(
-                    cx.tx(),
-                    &cond(json!([
-                        ["id", "=", center_id],
-                        ["company_id", "=", company]
-                    ]))?,
-                    None,
-                )
-                .await?;
-            if visible == 0 {
-                return Err(invalid("Cost Center is not accessible in this company."));
-            }
-
+            let catalog = metrics::catalog(cx, company).await?;
+            let values = metrics::descendants(&catalog, center_id)?;
             match target {
                 DrillTarget::Item(item) if item == "open" => Ok(json!({
                     "type": "ir.actions.act_window",
@@ -553,7 +421,8 @@ impl ReportProvider for CostCenterReport {
                         "primary" => {
                             let dom = cond(json!([
                                 ["company_id", "=", company],
-                                ["account_id", "=", center_id],
+                                ["active", "=", true],
+                                ["dimension_ids", "any", [["account_id", "in", values]]],
                                 ["cost_kind", "=", "primary"],
                                 ["date", ">=", day(from)],
                                 ["date", "<=", day(to)]
@@ -571,7 +440,8 @@ impl ReportProvider for CostCenterReport {
                         "secondary" => {
                             let dom = cond(json!([
                                 ["company_id", "=", company],
-                                ["account_id", "=", center_id],
+                                ["active", "=", true],
+                                ["dimension_ids", "any", [["account_id", "in", values]]],
                                 ["cost_kind", "!=", "primary"],
                                 ["date", ">=", day(from)],
                                 ["date", "<=", day(to)]
@@ -587,11 +457,18 @@ impl ReportProvider for CostCenterReport {
                             }))
                         }
                         "committed" => {
-                            let dom = cond(json!([
-                                ["company_id", "=", company],
-                                ["analytic_account_id", "=", center_id],
-                                ["state", "in", ["open", "partially_billed"]]
-                            ]))?;
+                            let mut perf = metrics::Performance::default();
+                            let (_, _, rounding) = company_currency(cx, company).await?;
+                            metrics::commitments(cx, company, to, rounding, &catalog, &mut perf)
+                                .await?;
+                            let ids = perf
+                                .commitments
+                                .remove(&center_id)
+                                .unwrap_or_default()
+                                .into_iter()
+                                .collect::<Vec<_>>();
+                            let dom =
+                                cond(json!([["id", "in", ids], ["company_id", "=", company]]))?;
                             Ok(json!({
                                 "type": "ir.actions.act_window",
                                 "name": "Open Purchase Commitments",
@@ -605,7 +482,9 @@ impl ReportProvider for CostCenterReport {
                         "budget" => {
                             let dom = cond(json!([
                                 ["company_id", "=", company],
-                                ["analytic_account_id", "=", center_id],
+                                "|",
+                                ["analytic_account_id", "in", values],
+                                ["dimension_account_ids", "in", values],
                                 ["budget_id.state", "in", ["confirm", "validate", "done"]],
                                 ["budget_id.budget_type", "!=", "revenue"],
                                 ["date_from", "<=", day(to)],
@@ -621,10 +500,11 @@ impl ReportProvider for CostCenterReport {
                                 "context": {}
                             }))
                         }
-                        "actual" | "available" => {
+                        "actual" => {
                             let dom = cond(json!([
                                 ["company_id", "=", company],
-                                ["account_id", "=", center_id],
+                                ["active", "=", true],
+                                ["dimension_ids", "any", [["account_id", "in", values]]],
                                 ["date", ">=", day(from)],
                                 ["date", "<=", day(to)]
                             ]))?;

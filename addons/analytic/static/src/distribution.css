@@ -1,0 +1,59 @@
+.analytic-allocation-trigger {
+  white-space: nowrap;
+}
+.analytic-allocation-dialog {
+  width: min(56rem, calc(100vw - 2rem));
+  max-height: 85dvh;
+  overflow: auto;
+  color: var(--text);
+  background: var(--surface, #fff);
+  border: 1px solid var(--border, #cbd1d4);
+  border-radius: 0.65rem;
+  padding: 1.25rem;
+}
+.analytic-allocation-dialog::backdrop {
+  background: rgb(20 28 31 / 45%);
+}
+.analytic-allocation-dialog h2 {
+  margin: 0 0 1rem;
+  font-size: 1.3rem;
+}
+.analytic-allocation-dialog fieldset {
+  border: 1px solid var(--border, #cbd1d4);
+  padding: 0.85rem;
+  margin: 0 0 0.85rem;
+  border-radius: 0.4rem;
+  min-width: 0;
+}
+.analytic-allocation-dialog legend {
+  padding: 0 0.3rem;
+  font-weight: 600;
+}
+.analytic-allocation-axes {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 10rem), 1fr));
+  gap: 0.75rem;
+  margin-bottom: 0.65rem;
+}
+.analytic-allocation-axes label,
+.analytic-allocation-axes span,
+.analytic-allocation-axes strong {
+  display: block;
+}
+.analytic-allocation-axes input,
+.analytic-allocation-axes select {
+  width: 100%;
+  box-sizing: border-box;
+  min-height: 2.25rem;
+  font: inherit;
+}
+.analytic-allocation-dialog footer {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.55rem;
+}
+.analytic-allocation-dialog output {
+  margin-right: auto;
+  font-variant-numeric: tabular-nums;
+}

@@ -49,12 +49,12 @@
     <field name="name">Posted expense · net</field>
     <field name="code">POSTED</field>
     <field name="sequence">30</field>
-    <field name="groupby">category_id,center_id</field>
+    <field name="groupby">category_id,dimensions</field>
   </record>
   <record id="spend_posted_actual" model="reporting.report.expression">
     <field name="line_id" ref="spend_posted" />
     <field name="label">amount</field>
-    <field name="model">hr.expense.posting</field>
+    <field name="model">hr.expense.posting.share</field>
     <field name="field">actual</field>
     <field name="date_field">date</field>
     <field name="domain">[]</field>
@@ -73,6 +73,14 @@
     <field name="field">actual</field>
     <field name="date_field">date</field>
     <field name="domain">[["expense_id.billable","=",true]]</field>
+  </record>
+  <record id="posted_share_list" model="ir.ui.view">
+    <field name="name">hr.expense.posting.share.list</field><field name="model">hr.expense.posting.share</field>
+    <field name="arch" type="xml"><list create="0" edit="0" delete="0"><field name="date"/><field name="expense_id"/><field name="category_id"/><field name="dimensions"/><field name="actual"/></list></field>
+  </record>
+  <record id="posted_share_form" model="ir.ui.view">
+    <field name="name">hr.expense.posting.share.form</field><field name="model">hr.expense.posting.share</field>
+    <field name="arch" type="xml"><form string="Posted expense allocation" create="0" edit="0" delete="0"><sheet><group><field name="date"/><field name="expense_id"/><field name="category_id"/><field name="dimensions"/><field name="actual"/><field name="posting_id"/><field name="fact_id"/></group></sheet></form></field>
   </record>
   <record id="spend_action" model="ir.actions.client">
     <field name="name">Expense review and posted spend</field>

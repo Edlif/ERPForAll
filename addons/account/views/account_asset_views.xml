@@ -182,6 +182,7 @@
               <field name="target_asset_id" invisible="receiver_type != 'existing_asset'"/>
               <field name="expense_account_id" invisible="receiver_type != 'cost_center'"/>
               <field name="analytic_account_id"/>
+              <field name="analytic_distribution" widget="analytic_distribution"/>
               <field name="currency_id" invisible="1"/>
             </group>
           </group>
@@ -191,6 +192,19 @@
   </record>
 
   <!-- CIP Settlements -->
+  <record id="view_account_asset_settlement_component_list" model="ir.ui.view">
+    <field name="name">account.asset.settlement.component.list</field>
+    <field name="model">account.asset.settlement.component</field>
+    <field name="arch" type="xml">
+      <list>
+        <field name="move_line_id"/>
+        <field name="component_id"/>
+        <field name="amount_from"/>
+        <field name="amount_to"/>
+        <field name="currency_id" invisible="1"/>
+      </list>
+    </field>
+  </record>
   <record id="view_account_asset_settlement_line_list" model="ir.ui.view">
     <field name="name">account.asset.settlement.line.list</field>
     <field name="model">account.asset.settlement.line</field>
@@ -221,6 +235,7 @@
             <group>
               <field name="target_asset_id" readonly="1"/>
               <field name="analytic_account_id" readonly="1"/>
+              <field name="analytic_distribution" widget="analytic_distribution" readonly="1"/>
               <field name="amount" readonly="1"/>
               <field name="currency_id" invisible="1"/>
             </group>
@@ -275,6 +290,9 @@
           <notebook>
             <page string="Capitalization Receivers" name="lines">
               <field name="line_ids" readonly="1"/>
+            </page>
+            <page string="Source Costs" name="components">
+              <field name="component_ids" readonly="1"/>
             </page>
           </notebook>
         </sheet>
@@ -348,6 +366,7 @@
               <field name="asset_type" readonly="state != 'draft'"/>
               <field name="category_id" readonly="state != 'draft'"/>
               <field name="analytic_account_id"/>
+              <field name="analytic_distribution" widget="analytic_distribution"/>
               <field name="source_cip_id" readonly="1" invisible="not source_cip_id"/>
               <field name="acquisition_date" readonly="state != 'draft'"/>
               <field name="original_value" readonly="state != 'draft'" invisible="asset_type == 'cip'"/>

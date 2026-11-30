@@ -94,6 +94,10 @@ impl Entry {
         Ok(RawVals::new()
             .set_cell("task_id", e.cell(tx, "task_id").await?)
             .set_cell("project_id", e.cell(tx, "project_id").await?)
+            .set_cell(
+                "analytic_distribution",
+                e.cell(tx, "analytic_distribution").await?,
+            )
             .set_cell("billable", e.cell(tx, "billable").await?))
     }
 
@@ -129,6 +133,30 @@ impl Entry {
                 .await?;
             if billable && !matches!(vals.get("project_id"), Some(Cell::Id(_))) {
                 return Err(Error::validation("Billable work requires a project."));
+            }
+            if let Some(Cell::Id(id)) = vals.get("project_id") {
+                let project = env.records("project.project")?.browse([*id])?;
+                project.check_access(tx, Operation::Read).await?;
+                let distribution = project
+                    .with_env(env.sudo(true))
+                    .cell(tx, "analytic_distribution")
+                    .await?;
+                if let Cell::Json(raw) = &distribution {
+                    let shares = erp_addon_analytic::dimensions::parse_distribution(
+                        Some(raw.as_ref()),
+                        None,
+                    )?;
+                    erp_addon_analytic::dimensions::validate_distribution(
+                        tx,
+                        env,
+                        c,
+                        date,
+                        &shares,
+                        erp_addon_analytic::dimensions::Usage::Assignment,
+                    )
+                    .await?;
+                    vals.insert("analytic_distribution".into(), distribution);
+                }
             }
             let elevated = service(env, c)?;
             let w = open_week(&elevated, tx, e.int()?, c, date).await?;

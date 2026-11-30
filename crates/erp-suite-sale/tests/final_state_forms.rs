@@ -27,8 +27,9 @@ mod purchase_request;
 fn system_for_pool(pool: erp_testkit::deadpool_postgres::Pool) -> ModuleSystem {
     let mut index = AddonIndex::new(true);
     index.add_dev_path(
-        Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../../addons")
+        std::env::var_os("ERP_TEST_ADDONS_ROOT")
+            .map(std::path::PathBuf::from)
+            .unwrap_or_else(|| Path::new(env!("CARGO_MANIFEST_DIR")).join("../../addons"))
             .canonicalize()
             .unwrap(),
     );

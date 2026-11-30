@@ -5,7 +5,13 @@
 
 erp_sdk::addon!(name = "analytic", depends = ["base"], exact_only = true);
 
+#[erp_sdk::__private::linkme::distributed_slice(erp_sdk::views::FIELD_WIDGETS)]
+#[linkme(crate = erp_sdk::__private::linkme)]
+static DISTRIBUTION_WIDGET: erp_sdk::views::WidgetDecl =
+    erp_sdk::views::WidgetDecl::new("analytic_distribution", &["json", "text"]);
+
 pub mod allocation;
+pub mod dimensions;
 
 use erp_sdk::migrations::SemverVersion;
 use erp_sdk::prelude::*;
@@ -48,52 +54,83 @@ pub fn split_proportional_exact(
     weights: &[(i64, Decimal)],
     scale: u32,
 ) -> Result<Vec<(i64, Decimal)>> {
-    if weights.is_empty() {
-        return Err(Error::validation(
-            "At least one receiver with a positive allocation weight is required.",
-        ));
-    }
-    let mut sum_weight = Decimal::ZERO;
-    for (_, w) in weights {
-        if *w < Decimal::ZERO {
-            return Err(Error::validation("Allocation weights cannot be negative."));
-        }
-        sum_weight += *w;
-    }
-    if sum_weight <= Decimal::ZERO {
-        return Err(Error::validation(
-            "Total allocation weight across receivers must be greater than zero.",
-        ));
-    }
-    let target = total.round_dp(scale);
-    let mut out = Vec::with_capacity(weights.len());
-    let mut allocated = Decimal::ZERO;
-    let mut largest_idx = 0usize;
-    let mut largest_weight = Decimal::MIN;
+    split_proportional_increment(
+        total,
+        weights,
+        erp_sdk::money::Increment::from_places(scale)?,
+    )
+}
 
-    for (idx, &(id, w)) in weights.iter().enumerate() {
-        if w > largest_weight {
-            largest_weight = w;
-            largest_idx = idx;
+/// Apportion in whole accounting units by largest fractional remainder. No share changes
+/// sign when many sub-cent amounts round, even with non-decimal currency increments.
+pub fn split_proportional_increment(
+    total: Decimal,
+    weights: &[(i64, Decimal)],
+    increment: erp_sdk::money::Increment,
+) -> Result<Vec<(i64, Decimal)>> {
+    use erp_sdk::money::{ExactRatio, RoundingMode};
+    if weights.is_empty() || weights.iter().any(|(_, weight)| *weight < Decimal::ZERO) {
+        return Err(Error::validation(
+            "Supply one or more non-negative allocation weights.",
+        ));
+    }
+    let sum = weights.iter().try_fold(Decimal::ZERO, |a, (_, w)| {
+        a.checked_add(*w)
+            .ok_or_else(|| Error::validation("Allocation weights exceed the supported precision."))
+    })?;
+    if sum.is_zero() {
+        return Err(Error::validation(
+            "Total allocation weight must be positive.",
+        ));
+    }
+    let target = increment.quantize(total.abs(), RoundingMode::HalfAwayFromZero)?;
+    let mut remaining = target;
+    let mut parts = Vec::with_capacity(weights.len());
+    let mut remainders = Vec::with_capacity(weights.len());
+    for (index, (id, weight)) in weights.iter().enumerate() {
+        let amount =
+            ExactRatio::from_decimal(target)?.checked_mul(&ExactRatio::quotient(*weight, sum)?)?;
+        let down = amount.quantize(&increment, RoundingMode::TowardZero)?;
+        remaining -= down;
+        remainders.push((amount.checked_sub(&ExactRatio::from_decimal(down)?)?, index));
+        parts.push((*id, down));
+    }
+    remainders.sort_by(|(a, i), (b, j)| b.cmp(a).then(i.cmp(j)));
+    for (_, index) in remainders {
+        if remaining.is_zero() {
+            break;
         }
-        let share = (target * w / sum_weight).round_dp(scale);
-        allocated += share;
-        out.push((id, share));
+        parts[index].1 += increment.as_decimal();
+        remaining -= increment.as_decimal();
     }
-    let remainder = target - allocated;
-    if !remainder.is_zero() {
-        out[largest_idx].1 += remainder;
+    if !remaining.is_zero() {
+        return Err(Error::invariant("Unallocated accounting units remain."));
     }
-    Ok(out)
+    if total < Decimal::ZERO {
+        for (_, part) in &mut parts {
+            *part = -*part;
+        }
+    }
+    Ok(parts)
 }
 
 /// `account.analytic.plan`: grouping dimension for analytic accounts (e.g. Cost Centers, Profit Centers, Projects).
 #[model(
     name = "account.analytic.plan",
     description = "Analytic Plan",
-    order = "name, id"
+    order = "name, id",
+    check_company_auto=true, company_access=direct(field="company_id",branch="exact",empty="allow")
 )]
 pub struct AccountAnalyticPlan {
+    /// Empty for shared dimensions such as the original Departments and Projects plans.
+    #[field(
+        many2one,
+        comodel = "res.company",
+        index = true,
+        ondelete = "restrict",
+        string = "Company"
+    )]
+    pub company_id: Option<RecId>,
     /// Plan name.
     #[field(char, required = true, translate = true, string = "Name")]
     pub name: Option<Arc<str>>,
@@ -127,7 +164,22 @@ pub struct AccountAnalyticPlan {
 }
 
 #[methods(AccountAnalyticPlan, addon = "analytic")]
-impl AccountAnalyticPlan {}
+impl AccountAnalyticPlan {
+    #[constrains("company_id")]
+    async fn _check_dimension_company(
+        this: &RecordSet<AccountAnalyticPlan>,
+        tx: &mut Transaction,
+    ) -> Result<()> {
+        let rows=tx.query("SELECT 1 FROM account_analytic_plan p JOIN account_analytic_account a ON a.plan_id=p.id WHERE p.id=ANY($1::int8[]) AND p.company_id IS NOT NULL AND a.company_id<>p.company_id LIMIT 1",&[&this.as_records().ids()]).await?;
+        if rows.is_empty() {
+            Ok(())
+        } else {
+            Err(Error::validation(
+                "A dimension used by accounts in other companies must remain shared.",
+            ))
+        }
+    }
+}
 
 /// `account.analytic.account`: hierarchical cost center, profit center, internal order, or project
 /// tracking controlling costs, revenues, validity windows, and posting locks.
@@ -151,6 +203,7 @@ pub struct AccountAnalyticAccount {
     #[field(
         many2one,
         comodel = "account.analytic.plan",
+        check_company = true,
         required = true,
         ondelete = "restrict",
         string = "Plan"
@@ -273,6 +326,15 @@ pub struct AccountAnalyticAccount {
         string = "Analytic Lines"
     )]
     pub line_ids: Vec<RecId>,
+    /// Membership rows include this value wherever it is present in a fact combination.
+    #[field(
+        one2many,
+        comodel = "account.analytic.line.dimension",
+        inverse_name = "account_id",
+        readonly = true,
+        string = "Analytic Items"
+    )]
+    pub value_item_ids: Vec<RecId>,
     /// Total negative analytic amounts (costs), shown positive.
     #[field(
         monetary,
@@ -343,8 +405,8 @@ impl AccountAnalyticAccount {
         if names.iter().any(|n| n == "plan_id") && !values.contains_key("plan_id") {
             let rows = tx
                 .query(
-                    "SELECT id::int8 FROM account_analytic_plan ORDER BY id LIMIT 1",
-                    &[],
+                    "SELECT id::int8 FROM account_analytic_plan WHERE company_id IS NULL OR company_id=$1 ORDER BY id LIMIT 1",
+                    &[&this.env().company_id()?],
                 )
                 .await?;
             if let Some(pid) = rows.first().and_then(|r| r.try_get::<_, i64>(0).ok()) {
@@ -354,6 +416,23 @@ impl AccountAnalyticAccount {
         Ok(values)
     }
 
+    #[constrains("plan_id", "company_id", "parent_id")]
+    async fn _check_dimension_identity(
+        this: &RecordSet<AccountAnalyticAccount>,
+        tx: &mut Transaction,
+    ) -> Result<()> {
+        let rows=tx.query("SELECT 1 FROM account_analytic_account a JOIN account_analytic_plan p ON p.id=a.plan_id
+             WHERE a.id=ANY($1::int8[]) AND ((p.company_id IS NOT NULL AND p.company_id<>a.company_id)
+                OR EXISTS(SELECT 1 FROM account_analytic_line_dimension d WHERE d.account_id=a.id AND (d.plan_id<>a.plan_id OR d.company_id<>a.company_id))
+                OR EXISTS(SELECT 1 FROM account_analytic_account other WHERE (other.id=a.parent_id OR other.parent_id=a.id) AND (other.plan_id<>a.plan_id OR other.company_id<>a.company_id))) LIMIT 1",&[&this.as_records().ids()]).await?;
+        if rows.is_empty() {
+            Ok(())
+        } else {
+            Err(Error::validation(
+                "Keep a value in the company and dimension of its hierarchy and existing analytic items.",
+            ))
+        }
+    }
     #[constrains("valid_from", "valid_to")]
     async fn _check_validity_dates(
         this: &RecordSet<AccountAnalyticAccount>,
@@ -374,7 +453,7 @@ impl AccountAnalyticAccount {
     }
 
     #[compute(
-        depends = ["line_ids", "line_ids.amount"],
+        depends = ["line_ids", "line_ids.amount","value_item_ids","value_item_ids.line_id.amount"],
         depends_context = ["uid", "allowed_company_ids"]
     )]
     async fn _compute_debit_credit_balance(
@@ -388,53 +467,7 @@ impl AccountAnalyticAccount {
             .filter_map(|r| r.as_real())
             .map(|r| r.get())
             .collect();
-        let mut totals = std::collections::HashMap::<i64, (Decimal, Decimal, Decimal)>::new();
-        if !real_ids.is_empty() {
-            tx.flush().await?;
-            let rows = if this.env().su() {
-                tx.query(
-                    "SELECT account_id::int8, \
-                            COALESCE(SUM(-amount) FILTER (WHERE amount < 0), 0), \
-                            COALESCE(SUM(amount) FILTER (WHERE amount > 0), 0), \
-                            COALESCE(SUM(amount), 0) \
-                     FROM account_analytic_line \
-                     WHERE account_id = ANY($1::int8[]) \
-                     GROUP BY account_id",
-                    &[&real_ids],
-                )
-                .await?
-            } else {
-                let allowed: Vec<i64> = tx
-                    .companies(this.env())
-                    .await?
-                    .into_iter()
-                    .map(|c| c.get())
-                    .collect();
-                if allowed.is_empty() {
-                    Vec::new()
-                } else {
-                    tx.query(
-                        "SELECT account_id::int8, \
-                                COALESCE(SUM(-amount) FILTER (WHERE amount < 0), 0), \
-                                COALESCE(SUM(amount) FILTER (WHERE amount > 0), 0), \
-                                COALESCE(SUM(amount), 0) \
-                         FROM account_analytic_line \
-                         WHERE account_id = ANY($1::int8[]) \
-                           AND company_id = ANY($2::int8[]) \
-                         GROUP BY account_id",
-                        &[&real_ids, &allowed],
-                    )
-                    .await?
-                }
-            };
-            for row in rows {
-                let aid: i64 = row.try_get(0).map_err(db)?;
-                let debit: Decimal = row.try_get(1).map_err(db)?;
-                let credit: Decimal = row.try_get(2).map_err(db)?;
-                let balance: Decimal = row.try_get(3).map_err(db)?;
-                totals.insert(aid, (debit, credit, balance));
-            }
-        }
+        let totals = dimensions::visible_balances(tx, this.env(), &real_ids, false).await?;
         for (i, rid) in rec_ids.iter().enumerate() {
             let (d, c, b) = rid
                 .as_real()
@@ -462,61 +495,7 @@ impl AccountAnalyticAccount {
             .filter_map(|r| r.as_real())
             .map(|r| r.get())
             .collect();
-        let mut totals = std::collections::HashMap::<i64, (Decimal, Decimal, Decimal)>::new();
-        if !real_ids.is_empty() {
-            tx.flush().await?;
-            let rows = if this.env().su() {
-                tx.query(
-                    "SELECT p.id::int8, \
-                            COALESCE(SUM(-l.amount) FILTER (WHERE l.amount < 0), 0), \
-                            COALESCE(SUM(l.amount) FILTER (WHERE l.amount > 0), 0), \
-                            COALESCE(SUM(l.amount), 0) \
-                     FROM account_analytic_account p \
-                     JOIN account_analytic_account d \
-                       ON (d.id = p.id OR (p.parent_path IS NOT NULL AND d.parent_path IS NOT NULL \
-                           AND starts_with(d.parent_path, p.parent_path))) \
-                     LEFT JOIN account_analytic_line l ON l.account_id = d.id \
-                     WHERE p.id = ANY($1::int8[]) \
-                     GROUP BY p.id",
-                    &[&real_ids],
-                )
-                .await?
-            } else {
-                let allowed: Vec<i64> = tx
-                    .companies(this.env())
-                    .await?
-                    .into_iter()
-                    .map(|c| c.get())
-                    .collect();
-                if allowed.is_empty() {
-                    Vec::new()
-                } else {
-                    tx.query(
-                        "SELECT p.id::int8, \
-                                COALESCE(SUM(-l.amount) FILTER (WHERE l.amount < 0), 0), \
-                                COALESCE(SUM(l.amount) FILTER (WHERE l.amount > 0), 0), \
-                                COALESCE(SUM(l.amount), 0) \
-                         FROM account_analytic_account p \
-                         JOIN account_analytic_account d \
-                           ON (d.id = p.id OR (p.parent_path IS NOT NULL AND d.parent_path IS NOT NULL \
-                               AND starts_with(d.parent_path, p.parent_path))) \
-                         LEFT JOIN account_analytic_line l \
-                           ON l.account_id = d.id AND l.company_id = ANY($2::int8[]) \
-                         WHERE p.id = ANY($1::int8[]) \
-                         GROUP BY p.id",
-                        &[&real_ids, &allowed],
-                    )
-                    .await?
-                }
-            };
-            for row in rows {
-                let aid: i64 = row.try_get(0).map_err(db)?;
-                let debit: Decimal = row.try_get(1).map_err(db)?;
-                let credit: Decimal = row.try_get(2).map_err(db)?;
-                let balance: Decimal = row.try_get(3).map_err(db)?;
-                totals.insert(aid, (debit, credit, balance));
-            }
-        }
+        let totals = dimensions::visible_balances(tx, this.env(), &real_ids, true).await?;
         for (i, rid) in rec_ids.iter().enumerate() {
             let (d, c, b) = rid
                 .as_real()
@@ -543,6 +522,43 @@ impl AccountAnalyticAccount {
     ],
 )]
 pub struct AccountAnalyticLine {
+    /// Current projection. An authorized journal reset supersedes its earlier postings.
+    #[field(
+        boolean,
+        default = true,
+        readonly = true,
+        index = true,
+        string = "Current Posting"
+    )]
+    pub active: bool,
+    #[field(json, string = "Manual Dimension Assignment")]
+    pub analytic_distribution: Option<erp_sdk::serde_json::Value>,
+    /// Numeric plan=value pairs, ordered by plan for exact ACL-aware grouping and drilldown.
+    #[field(char, readonly = true, index = true, string = "Dimension Combination")]
+    pub dimension_key: Option<Arc<str>>,
+    #[field(
+        boolean,
+        default = false,
+        readonly = true,
+        string = "Posted assignment"
+    )]
+    pub sealed: bool,
+    #[field(
+        many2one,
+        comodel = "account.analytic.line",
+        readonly = true,
+        ondelete = "restrict",
+        string = "Reversed Item"
+    )]
+    pub reversal_of_id: Option<RecId>,
+    #[field(
+        one2many,
+        comodel = "account.analytic.line.dimension",
+        inverse_name = "line_id",
+        readonly = true,
+        string = "Dimension Values"
+    )]
+    pub dimension_ids: Vec<RecId>,
     /// Line description.
     #[field(char, required = true, string = "Description")]
     pub name: Option<Arc<str>>,
@@ -642,6 +658,61 @@ pub struct AccountAnalyticLine {
 #[methods(AccountAnalyticLine, addon = "analytic")]
 impl AccountAnalyticLine {
     #[method(override)]
+    async fn create(
+        this: &RecordSet<AccountAnalyticLine>,
+        tx: &mut Transaction,
+        mut vals_list: Vec<RawVals>,
+        sup: Super,
+    ) -> Result<Records> {
+        for v in &mut vals_list {
+            dimensions::manual_anchor(v)?;
+            dimensions::guard_fact_inputs(this.env(), v)?;
+        }
+        let generated = dimensions::from_posting(tx);
+        tx.savepoint(async |tx| {
+            let records: Records = sup.call(tx, this.as_records(), (vals_list,)).await?;
+            dimensions::refresh_singletons(tx, &records.ids()).await?;
+            if !generated {
+                dimensions::assign_manual(tx, &records).await?;
+            }
+            Ok(records)
+        })
+        .await
+    }
+    #[method(override)]
+    async fn write(
+        this: &RecordSet<AccountAnalyticLine>,
+        tx: &mut Transaction,
+        mut vals: RawVals,
+        sup: Super,
+    ) -> Result<()> {
+        dimensions::guard_fact_inputs(this.env(), &vals)?;
+        dimensions::guard_facts(tx, this.as_records()).await?;
+        dimensions::manual_anchor(&mut vals)?;
+        let refresh = vals.contains("account_id")
+            || vals.contains("analytic_distribution")
+            || vals.contains("date");
+        tx.savepoint(async |tx| {
+            let (): () = sup.call(tx, this.as_records(), (vals,)).await?;
+            if refresh {
+                dimensions::refresh_singletons(tx, &this.as_records().ids()).await?;
+                dimensions::assign_manual(tx, this.as_records()).await?;
+            }
+            dimensions::invalidate_balances(tx).await
+        })
+        .await
+    }
+    #[method(override)]
+    async fn unlink(
+        this: &RecordSet<AccountAnalyticLine>,
+        tx: &mut Transaction,
+        sup: Super,
+    ) -> Result<()> {
+        dimensions::guard_facts(tx, this.as_records()).await?;
+        let (): () = sup.call(tx, this.as_records(), ()).await?;
+        dimensions::invalidate_balances(tx).await
+    }
+    #[method(override)]
     async fn default_get(
         this: &RecordSet<AccountAnalyticLine>,
         tx: &mut Transaction,
@@ -691,11 +762,13 @@ pub struct AccountAnalyticDistributionModel {
     /// Optional account code prefix filter (e.g. "6" for expenses).
     #[field(char, string = "Accounts Prefix")]
     pub account_prefix: Option<Arc<str>>,
-    /// Analytic account applied when matched.
+    #[field(json, string = "Analytic Distribution")]
+    pub analytic_distribution: Option<erp_sdk::serde_json::Value>,
+    /// Legacy analytic account applied when matched.
     #[field(
         many2one,
         comodel = "account.analytic.account",
-        required = true,
+        required = false,
         check_company = true,
         ondelete = "cascade",
         string = "Analytic Account"
@@ -726,6 +799,38 @@ impl AccountAnalyticDistributionModel {
         Ok(values)
     }
 
+    #[constrains("analytic_account_id", "analytic_distribution", "company_id")]
+    async fn _check_distribution(
+        this: &RecordSet<AccountAnalyticDistributionModel>,
+        tx: &mut Transaction,
+    ) -> Result<()> {
+        for row in this.as_records().iter() {
+            let cell = row.cell(tx, "analytic_distribution").await?;
+            let raw = if let Cell::Json(v) = &cell {
+                Some(v.as_ref())
+            } else {
+                None
+            };
+            let legacy = row.related(tx, "analytic_account_id").await?;
+            let shares = dimensions::parse_distribution(raw, legacy.ids().first().copied())?;
+            if shares.is_empty() {
+                return Err(Error::validation(
+                    "Choose a default analytic account or distribution.",
+                ));
+            }
+            let company = row.related(tx, "company_id").await?.int()?;
+            dimensions::validate_distribution(
+                tx,
+                row.env(),
+                company,
+                row.env().context_today()?,
+                &shares,
+                dimensions::Usage::Assignment,
+            )
+            .await?;
+        }
+        Ok(())
+    }
     #[constrains("percentage")]
     async fn _check_percentage(
         this: &RecordSet<AccountAnalyticDistributionModel>,

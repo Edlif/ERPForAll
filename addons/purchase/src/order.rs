@@ -1310,7 +1310,7 @@ async fn reconcile_procurement(
             "SELECT l.id::int8, o.name::text, o.company_id::int8, o.currency_id::int8, \
                     o.date_order, l.analytic_account_id::int8, l.asset_id::int8, \
                     COALESCE(l.price_subtotal, 0), a.account_asset_id::int8, \
-                    a.company_id::int8, l.request_line_id::int8, o.id::int8 \
+                    a.company_id::int8, l.request_line_id::int8, o.id::int8, l.analytic_distribution \
              FROM purchase_order_line l \
              JOIN purchase_order o ON o.id = l.order_id \
              LEFT JOIN account_asset a ON a.id = l.asset_id \
@@ -1347,6 +1347,8 @@ async fn reconcile_procurement(
         let cc_id: Option<i64> = r.try_get(5).map_err(db)?;
         let asset_id: Option<i64> = r.try_get(6).map_err(db)?;
         let subtotal: Decimal = r.try_get(7).map_err(db)?;
+        let analytic_distribution: Option<erp_sdk::serde_json::Value> =
+            r.try_get(12).map_err(db)?;
         let asset_acc: Option<i64> = r.try_get(8).map_err(db)?;
         let asset_company: Option<i64> = r.try_get(9).map_err(db)?;
 
@@ -1360,27 +1362,43 @@ async fn reconcile_procurement(
             None => erp_addon_base::company_calendar::business_date(tx, cid).await?,
         };
         let releasing = cancelling.contains(&r.try_get::<_, i64>(11).map_err(db)?);
-        if !releasing && let Some(cc) = cc_id {
-            erp_addon_account::controlling::validate_center_for_commitment(tx, cc, odate).await?;
-        }
-        let cc_amount =
-            if releasing || (cc_id.is_none() && asset_id.is_none()) || subtotal <= Decimal::ZERO {
-                Decimal::ZERO
-            } else {
-                let cur_rec = RecId::from_real(cur_id)
-                    .ok_or_else(|| Error::invariant(format!("Invalid order currency {cur_id}.")))?;
-                let co_rec = RecId::from_real(cid)
-                    .ok_or_else(|| Error::invariant(format!("Invalid order company {cid}.")))?;
-                in_company_currency(
+        if !releasing {
+            if let Some(raw) = &analytic_distribution {
+                let shares = erp_addon_analytic::dimensions::parse_distribution(Some(raw), cc_id)?;
+                erp_addon_analytic::dimensions::validate_distribution(
                     tx,
-                    &env.with_company(cid)?,
-                    subtotal,
-                    cur_rec,
-                    co_rec,
-                    date_order,
+                    env,
+                    cid,
+                    odate,
+                    &shares,
+                    erp_addon_analytic::dimensions::Usage::Commitment,
                 )
-                .await?
-            };
+                .await?;
+            } else if let Some(cc) = cc_id {
+                erp_addon_account::controlling::validate_center_for_commitment(tx, cc, odate)
+                    .await?;
+            }
+        }
+        let cc_amount = if releasing
+            || (cc_id.is_none() && analytic_distribution.is_none() && asset_id.is_none())
+            || subtotal <= Decimal::ZERO
+        {
+            Decimal::ZERO
+        } else {
+            let cur_rec = RecId::from_real(cur_id)
+                .ok_or_else(|| Error::invariant(format!("Invalid order currency {cur_id}.")))?;
+            let co_rec = RecId::from_real(cid)
+                .ok_or_else(|| Error::invariant(format!("Invalid order company {cid}.")))?;
+            in_company_currency(
+                tx,
+                &env.with_company(cid)?,
+                subtotal,
+                cur_rec,
+                co_rec,
+                date_order,
+            )
+            .await?
+        };
         requests.push(erp_addon_account::budget::avc::CommitmentRequest {
             source_model: "purchase.order.line".to_owned(),
             source_id: lid,
@@ -1388,6 +1406,7 @@ async fn reconcile_procurement(
             company_id: cid,
             account_id: asset_acc,
             analytic_account_id: cc_id,
+            analytic_distribution,
             asset_id,
             date: odate,
             amount: cc_amount,

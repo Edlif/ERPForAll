@@ -63,9 +63,48 @@ async fn open(tx: &mut Transaction, row: &Records) -> Result<Value> {
     ))
 }
 #[extend(Project, addon = "hr_timesheet")]
-pub struct ProjectTime {}
+pub struct ProjectTime {
+    #[field(
+        json,
+        string = "Timesheet analytic distribution",
+        groups = "project.group_project_manager"
+    )]
+    pub analytic_distribution: Option<erp_sdk::serde_json::Value>,
+}
 #[methods(Project, addon = "hr_timesheet")]
 impl ProjectTime {
+    #[constrains("analytic_distribution", "company_id")]
+    async fn _check_timesheet_analytics(
+        this: &RecordSet<Project>,
+        tx: &mut Transaction,
+    ) -> Result<()> {
+        for project in this.as_records().iter() {
+            // Managers set this field. A normal project update may also trigger the company constraint.
+            let distribution = project
+                .with_env(project.env().sudo(true))
+                .cell(tx, "analytic_distribution")
+                .await?;
+            if let Cell::Json(raw) = distribution {
+                let Cell::Id(company) = project.cell(tx, "company_id").await? else {
+                    return Err(Error::validation(
+                        "Select a company on this project before assigning analytic accounts.",
+                    ));
+                };
+                let shares =
+                    erp_addon_analytic::dimensions::parse_distribution(Some(raw.as_ref()), None)?;
+                erp_addon_analytic::dimensions::validate_distribution(
+                    tx,
+                    project.env(),
+                    company,
+                    project.env().context_today()?,
+                    &shares,
+                    erp_addon_analytic::dimensions::Usage::Assignment,
+                )
+                .await?;
+            }
+        }
+        Ok(())
+    }
     #[method]
     #[rpc(effect=read)]
     async fn action_log_time(this: &RecordSet<Project>, tx: &mut Transaction) -> Result<Value> {

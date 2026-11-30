@@ -181,6 +181,8 @@ pub struct Expense {
         string = "Cost center"
     )]
     pub center_id: Option<RecId>,
+    #[field(json, string = "Analytic distribution")]
+    pub analytic_distribution: Option<erp_sdk::serde_json::Value>,
     #[field(
         one2many,
         comodel = "hr.expense.split",
@@ -622,4 +624,12 @@ pub struct Posting {
         string = "Cost center"
     )]
     pub center_id: Option<RecId>,
+    #[field(
+        json,
+        related = "item_id.analytic_distribution",
+        store,
+        readonly,
+        string = "Analytic distribution"
+    )]
+    pub analytic_distribution: Option<erp_sdk::serde_json::Value>,
 }

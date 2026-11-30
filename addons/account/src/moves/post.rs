@@ -402,7 +402,7 @@ pub async fn post_moves(tx: &mut Transaction, moves: &Records) -> Result<()> {
         // the resolved accounting dates, stamp intercompany trading partners, and check real-time
         // Budget AVC before posting.
         crate::controlling::apply_default_cost_centers(tx, &ids).await?;
-        crate::controlling::validate_move_cost_centers(tx, &pairs).await?;
+        crate::controlling::validate_move_cost_centers(tx, moves.env(), &pairs).await?;
         stamp_trading_partners_for_moves(tx, &ids).await?;
         let avc_touched =
             crate::budget::avc::check_and_apply_move_avc(tx, moves.env(), &pairs).await?;
@@ -479,60 +479,113 @@ async fn create_analytic_lines_for_moves(
     if move_ids.is_empty() {
         return Ok(());
     }
-    let rows = tx
-        .query(
-            "SELECT l.analytic_account_id::int8, COALESCE(l.name, m.name, 'Journal Item')::text, \
-                    l.date, l.partner_id::int8, -COALESCE(l.balance, 0), COALESCE(l.quantity, 0), \
-                    m.name::text, l.id::int8, l.account_id::int8 \
-             FROM account_move_line l \
-             JOIN account_move m ON m.id = l.move_id \
-             WHERE l.move_id = ANY($1::int8[]) \
-               AND l.analytic_account_id IS NOT NULL \
-               AND COALESCE(l.balance, 0) <> 0 \
-             ORDER BY l.id",
-            &[&move_ids],
-        )
-        .await?;
-    if rows.is_empty() {
+    use erp_addon_analytic::dimensions::{
+        parse_distribution, snapshot, split_amount, split_currency,
+    };
+    let clean = strip_default_context(env);
+    let rows=tx.query(&format!("SELECT l.id,l.account_id,COALESCE(l.name,m.name,'Journal Item'),l.date,l.partner_id,-l.balance,COALESCE(l.quantity,0),m.name,
+       l.analytic_distribution,l.analytic_account_id,cur.rounding,original.id
+       FROM account_move_line l JOIN account_move m ON m.id=l.move_id JOIN res_company c ON c.id=l.company_id JOIN res_currency cur ON cur.id=c.currency_id {exact}
+       WHERE l.move_id=ANY($1::int8[]) AND l.balance<>0 AND (l.analytic_account_id IS NOT NULL OR l.analytic_distribution IS NOT NULL OR l.analytic_reversal_line_id IS NOT NULL)
+       ORDER BY l.id",exact=crate::controlling::EXACT_REVERSAL_JOIN),&[&move_ids]).await?;
+    let originals: Vec<i64> = rows
+        .iter()
+        .map(|r| r.try_get::<_, Option<i64>>(11))
+        .collect::<std::result::Result<Vec<_>, _>>()
+        .map_err(db)?
+        .into_iter()
+        .flatten()
+        .collect();
+    let mut history = BTreeMap::new();
+    if !originals.is_empty() {
+        let facts = tx.query("SELECT f.move_line_id,ARRAY(SELECT d.account_id FROM account_analytic_line_dimension d WHERE d.line_id=f.id ORDER BY d.account_id),-f.amount,-f.unit_amount,f.id
+            FROM account_analytic_line f WHERE f.active AND f.move_line_id=ANY($1::bigint[]) ORDER BY f.move_line_id,f.id",&[&originals]).await?;
+        for fact in facts {
+            history
+                .entry(fact.try_get::<_, i64>(0).map_err(db)?)
+                .or_insert_with(Vec::new)
+                .push((
+                    fact.try_get::<_, Vec<i64>>(1).map_err(db)?,
+                    fact.try_get::<_, Decimal>(2).map_err(db)?,
+                    fact.try_get::<_, Decimal>(3).map_err(db)?,
+                    Some(fact.try_get::<_, i64>(4).map_err(db)?),
+                ));
+        }
+    }
+    let mut values = Vec::new();
+    let mut memberships = Vec::new();
+    let mut origins = Vec::new();
+    let mut reversed_facts: Vec<Option<i64>> = Vec::new();
+    for row in rows {
+        let id: i64 = row.try_get(0).map_err(db)?;
+        let gl: i64 = row.try_get(1).map_err(db)?;
+        let name: String = row.try_get(2).map_err(db)?;
+        let date: Date = row.try_get(3).map_err(db)?;
+        let partner: Option<i64> = row.try_get(4).map_err(db)?;
+        let amount: Decimal = row.try_get(5).map_err(db)?;
+        let qty: Decimal = row.try_get(6).map_err(db)?;
+        let reference: Option<String> = row.try_get(7).map_err(db)?;
+        let raw: Option<erp_sdk::serde_json::Value> = row.try_get(8).map_err(db)?;
+        let legacy: Option<i64> = row.try_get(9).map_err(db)?;
+        let rounding: Decimal = row.try_get(10).map_err(db)?;
+        let original: Option<i64> = row.try_get(11).map_err(db)?;
+        let splits = if let Some(original) = original {
+            history.get(&original).cloned().unwrap_or_default()
+        } else {
+            let shares = parse_distribution(raw.as_ref(), legacy)?;
+            if shares.is_empty() {
+                continue;
+            }
+            let amounts = split_currency(amount, &shares, rounding)?;
+            let quantities = split_amount(qty, &shares, 2)?;
+            shares
+                .into_iter()
+                .zip(amounts)
+                .zip(quantities)
+                .map(|((s, a), q)| (s.accounts, a, q, None))
+                .collect()
+        };
+        for (accounts, amount, quantity, reversed) in splits {
+            let representative = *accounts.first().ok_or_else(|| {
+                Error::invariant("A posted analytic item is missing dimension values.")
+            })?;
+            let mut value = RawVals::new()
+                .set_cell("account_id", Cell::Id(representative))
+                .set_cell("name", Cell::Str(name.clone().into()))
+                .set_cell("date", Cell::Date(date))
+                .set_cell("amount", Cell::Decimal(amount))
+                .set_cell("unit_amount", Cell::Decimal(quantity))
+                .set_cell("cost_kind", Cell::Str("primary".into()))
+                .set_cell("general_account_id", Cell::Id(gl));
+            if let Some(p) = partner {
+                value.insert("partner_id".into(), Cell::Id(p));
+            }
+            if let Some(r) = &reference {
+                value.insert("ref".into(), Cell::Str(r.clone().into()));
+            }
+            values.push(value);
+            memberships.push(accounts);
+            origins.push(id);
+            reversed_facts.push(reversed);
+        }
+    }
+    if values.is_empty() {
         return Ok(());
     }
-    let mut vals_list = Vec::with_capacity(rows.len());
-    for row in rows {
-        let aid: i64 = row.try_get(0).map_err(db)?;
-        let label: String = row.try_get(1).map_err(db)?;
-        let date: Date = row.try_get(2).map_err(db)?;
-        let partner: Option<i64> = row.try_get(3).map_err(db)?;
-        let amount: Decimal = row.try_get(4).map_err(db)?;
-        let qty: Decimal = row.try_get(5).map_err(db)?;
-        let mref: Option<String> = row.try_get(6).map_err(db)?;
-        let ml_id: i64 = row.try_get(7).map_err(db)?;
-        let gl_acc_id: Option<i64> = row.try_get(8).map_err(db)?;
-        let mut v = RawVals::new();
-        v.insert("account_id".into(), Cell::Id(aid));
-        v.insert("name".into(), Cell::Str(label.into()));
-        v.insert("date".into(), Cell::Date(date));
-        v.insert("amount".into(), Cell::Decimal(amount));
-        v.insert("unit_amount".into(), Cell::Decimal(qty));
-        v.insert("cost_kind".into(), Cell::Str("primary".into()));
-        v.insert("move_line_id".into(), Cell::Id(ml_id));
-        if let Some(ga) = gl_acc_id {
-            v.insert("general_account_id".into(), Cell::Id(ga));
+    let facts = erp_addon_analytic::dimensions::create_generated(tx, &clean, values).await?;
+    let ids = facts.ids();
+    let mut lines = Vec::new();
+    let mut accounts = Vec::new();
+    for (id, members) in ids.iter().zip(memberships) {
+        for member in members {
+            lines.push(*id);
+            accounts.push(member);
         }
-        if let Some(pid) = partner {
-            v.insert("partner_id".into(), Cell::Id(pid));
-        }
-        if let Some(r) = mref {
-            v.insert("ref".into(), Cell::Str(r.into()));
-        }
-        vals_list.push(v);
     }
-    let clean_env = strip_default_context(env);
-    clean_env
-        .records("account.analytic.line")?
-        .create(tx, vals_list)
-        .await?;
-    tx.flush().await?;
-    Ok(())
+    snapshot(tx, &lines, &accounts).await?;
+    tx.execute("UPDATE account_analytic_line f SET move_line_id=s.origin,source_journal_item_number=s.origin,sealed=true,reversal_of_id=s.reversed FROM unnest($1::int8[],$2::int8[],$3::int8[]) s(id,origin,reversed) WHERE f.id=s.id",&[&ids,&origins,&reversed_facts]).await?;
+    tx.invalidate_records(&facts, None).await?;
+    tx.invalidate_model("account.analytic.account", None).await
 }
 
 /// Return the cancelled entries of `moves` to draft; a posted entry is refused (
@@ -574,28 +627,13 @@ pub async fn reset_moves(tx: &mut Transaction, moves: &Records) -> Result<()> {
             refuse_locked(tx, &closed, "reset to draft", LockScope::Tax, None).await?;
             refuse_consequences(tx, &posted, "reset to draft").await?;
             crate::asset::cip::remove_cip_lines_for_moves(tx, &posted).await?;
-            let deleted_analytic = tx
-                .execute(
-                    "DELETE FROM account_analytic_line a \
-                     USING account_move_line l \
-                     WHERE a.move_line_id = l.id AND l.move_id = ANY($1::int8[])",
-                    &[&posted],
-                )
-                .await?;
-            if deleted_analytic > 0 {
-                tx.invalidate_model("account.analytic.line", None).await?;
-                tx.invalidate_model(
-                    "account.analytic.account",
-                    Some(&[
-                        "debit",
-                        "credit",
-                        "balance",
-                        "subtree_debit",
-                        "subtree_credit",
-                        "subtree_balance",
-                    ]),
-                )
-                .await?;
+            // Retain the posted amount and dimension snapshot for audit. Releasing only the
+            // current projection's link permits the draft item to be edited/deleted and reposted.
+            let retired=tx.execute("UPDATE account_analytic_line f SET active=false,source_journal_item_number=f.move_line_id,move_line_id=NULL
+                FROM account_move_line l WHERE l.id=f.move_line_id AND l.move_id=ANY($1::int8[])",&[&posted]).await?;
+            if retired>0 {
+                tx.invalidate_model("account.analytic.line",None).await?;
+                tx.invalidate_model("account.analytic.account",None).await?;
             }
         }
         if states
@@ -872,7 +910,7 @@ async fn consequences(
                                 WHERE ml.move_id = m.id AND COALESCE(c.settled_amount, 0) <> 0), \
                         EXISTS (SELECT 1 FROM account_analytic_line al \
                                 JOIN account_move_line ml ON ml.id = al.move_line_id \
-                                JOIN account_cost_allocation_rule r ON r.sender_center_id = al.account_id \
+                                JOIN account_analytic_line_dimension dim ON dim.line_id=al.id JOIN account_cost_allocation_rule r ON r.sender_center_id=dim.account_id \
                                 JOIN account_cost_allocation_run run \
                                   ON run.cycle_id = r.cycle_id AND run.state = 'posted' \
                                  AND al.date >= run.date_from AND al.date <= run.date_to \
@@ -1315,7 +1353,7 @@ pub async fn reverse_move_with_options(
                         COALESCE(ARRAY(SELECT r.account_tax_id::int8 FROM account_move_line_account_tax_rel r \
                                        WHERE r.account_move_line_id = l.id ORDER BY r.account_tax_id), '{}'), \
                         l.analytic_account_id::int8, l.trading_partner_company_id::int8, \
-                        CASE WHEN a.asset_type = 'cip' AND a.state IN ('draft', 'cip') THEN l.asset_id::int8 ELSE NULL END \
+                        CASE WHEN a.asset_type = 'cip' AND a.state IN ('draft', 'cip') THEN l.asset_id::int8 ELSE NULL END, l.analytic_distribution \
                  FROM account_move_line l \
                  LEFT JOIN account_asset a ON a.id = l.asset_id \
                  WHERE l.move_id = $1 ORDER BY l.sequence, l.id",
@@ -1359,6 +1397,7 @@ pub async fn reverse_move_with_options(
             if let Some(cc_id) = analytic_id {
                 lvals.insert("analytic_account_id".into(), Cell::Id(cc_id));
             }
+            if let Some(distribution)=lrow.try_get::<_,Option<erp_sdk::serde_json::Value>>(17).map_err(db)? {lvals.insert("analytic_distribution".into(),Cell::Json(Arc::new(distribution)));}
             if let Some(tp_id) = trading_partner_id {
                 lvals.insert("trading_partner_company_id".into(), Cell::Id(tp_id));
             }
@@ -1401,6 +1440,8 @@ pub async fn reverse_move_with_options(
         let mut line_pairs: Vec<Value> = Vec::new();
         if !new_lines.is_empty() {
             let created_lines = unchecked_lines.create(tx, new_lines).await?;
+            tx.flush().await?;
+            tx.execute("UPDATE account_move_line l SET analytic_reversal_line_id=p.src FROM unnest($1::int8[],$2::int8[]) p(id,src) WHERE l.id=p.id",&[&created_lines.ids(),&src_line_ids]).await?;
             for (src_id, rev_line_id) in src_line_ids.into_iter().zip(created_lines.ids()) {
                 line_pairs.push(Value::list([Value::Int(src_id), Value::Int(rev_line_id)]));
             }

@@ -156,6 +156,9 @@ pub struct PurchaseOrderLine {
         string = "Cost Center"
     )]
     pub analytic_account_id: Option<RecId>,
+    /// Percentages keyed by combinations of analytic accounts from distinct plans.
+    #[field(json, string = "Analytic distribution")]
+    pub analytic_distribution: Option<erp_sdk::serde_json::Value>,
     /// Optional Construction in Progress (CIP) asset accumulating costs from this purchase line.
     #[field(
         many2one,
@@ -313,6 +316,28 @@ pub struct PurchaseOrderLine {
 
 #[methods(PurchaseOrderLine, addon = "purchase")]
 impl PurchaseOrderLine {
+    #[constrains("analytic_distribution", "order_id")]
+    async fn _check_analytic_distribution(
+        this: &RecordSet<PurchaseOrderLine>,
+        tx: &mut Transaction,
+    ) -> Result<()> {
+        use erp_addon_analytic::dimensions::{Usage, validate_record};
+        for row in this.as_records().iter() {
+            if !matches!(row.cell(tx, "analytic_distribution").await?, Cell::Json(_)) {
+                continue;
+            }
+            let parent = row.related(tx, "order_id").await?;
+            let company = parent.related(tx, "company_id").await?.int()?;
+            let date = match parent.cell(tx, "date_order").await? {
+                Cell::DateTime(at) => at.date(),
+                Cell::Date(date) => date,
+                _ => row.env().context_today()?,
+            };
+            validate_record(tx, &row, company, date, Usage::Assignment).await?;
+        }
+        Ok(())
+    }
+
     /// Proposes unit, description, vendor taxes, price, discount, planned date and line amounts
     /// when the product changes in a form before Save.
     #[onchange("product_id")]
@@ -692,6 +717,7 @@ async fn write_lines(
         "price_unit",
         "discount",
         "analytic_account_id",
+        "analytic_distribution",
         "asset_id",
         "tax_ids",
     ]

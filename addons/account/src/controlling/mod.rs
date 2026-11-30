@@ -16,6 +16,14 @@ fn db(err: impl std::fmt::Display) -> Error {
 /// Extends `account.analytic.line` with links to GL journal items and GL accounts.
 #[extend(AccountAnalyticLine, addon = "account")]
 pub struct AccountAnalyticLineAccounting {
+    /// Original journal item number retained after an authorized reset or deletion of its draft.
+    #[field(
+        bigint,
+        readonly = true,
+        copy = false,
+        string = "Original Journal Item Number"
+    )]
+    pub source_journal_item_number: erp_sdk::BigInt,
     /// Originating posted journal item, when generated from a GL entry.
     #[field(
         many2one,
@@ -64,7 +72,7 @@ pub async fn apply_default_cost_centers(tx: &mut Transaction, move_ids: &[i64]) 
             "WITH matched AS ( \
                SELECT DISTINCT ON (l.id) \
                  l.id AS line_id, \
-                 m.analytic_account_id \
+                 m.analytic_account_id,m.analytic_distribution \
                FROM account_move_line l \
                JOIN account_account a ON a.id = l.account_id \
                JOIN res_company comp ON comp.id = l.company_id \
@@ -84,7 +92,7 @@ pub async fn apply_default_cost_centers(tx: &mut Transaction, move_ids: &[i64]) 
                 AND (m.account_prefix IS NULL OR m.account_prefix = '' \
                      OR starts_with(COALESCE(cm.code, ''), m.account_prefix)) \
                WHERE l.move_id = ANY($1::int8[]) \
-                 AND l.analytic_account_id IS NULL \
+                 AND l.analytic_account_id IS NULL AND COALESCE(l.analytic_distribution,'{}'::jsonb)='{}'::jsonb AND l.analytic_reversal_line_id IS NULL \
                  AND l.account_id IS NOT NULL \
                  AND COALESCE(l.balance, 0) <> 0 \
                  AND COALESCE(a.cost_center_policy, 'optional') <> 'forbidden' \
@@ -96,132 +104,84 @@ pub async fn apply_default_cost_centers(tx: &mut Transaction, move_ids: &[i64]) 
                  m.sequence ASC, m.id ASC \
              ) \
              UPDATE account_move_line l \
-             SET analytic_account_id = matched.analytic_account_id \
+             SET analytic_account_id = matched.analytic_account_id, analytic_distribution=matched.analytic_distribution \
              FROM matched \
              WHERE l.id = matched.line_id",
             &[&move_ids],
         )
         .await?;
     if updated > 0 {
-        tx.invalidate_model("account.move.line", Some(&["analytic_account_id"]))
-            .await?;
+        tx.invalidate_model(
+            "account.move.line",
+            Some(&["analytic_account_id", "analytic_distribution"]),
+        )
+        .await?;
     }
     Ok(())
 }
+
+/// A partial credit note or edited draft is a fresh posting under today's policy. An
+/// exact opposite journal item reverses the immutable original facts.
+pub(crate) const EXACT_REVERSAL_JOIN:&str="LEFT JOIN account_move_line original ON original.id=l.analytic_reversal_line_id AND original.parent_state='posted'
+    AND original.account_id=l.account_id AND original.company_id=l.company_id AND original.balance=-l.balance
+    AND original.analytic_account_id IS NOT DISTINCT FROM l.analytic_account_id
+    AND original.analytic_distribution IS NOT DISTINCT FROM l.analytic_distribution";
 
 /// Validates cost center policy (`mandatory` / `forbidden`), validity windows (`valid_from..valid_to`),
 /// and posting locks (`lock_primary_costs`, `lock_revenues`) for all lines of `move_dates`
 /// (each `(move_id, resolved_accounting_date)`).
 pub async fn validate_move_cost_centers(
     tx: &mut Transaction,
+    env: &Env,
     move_dates: &[(i64, Date)],
 ) -> Result<()> {
+    use erp_addon_analytic::dimensions::{Usage, parse_distribution, validate_distribution};
     if move_dates.is_empty() {
         return Ok(());
     }
-    let (move_ids, dates): (Vec<i64>, Vec<Date>) = move_dates.iter().copied().unzip();
-    let rows = tx
-        .query(
-            "WITH md AS (SELECT * FROM unnest($1::int8[], $2::date[]) AS t(move_id, eff_date)) \
-             SELECT l.id::int8, COALESCE(l.name, m.name, 'Journal Item')::text, md.eff_date, \
-                    COALESCE(l.balance, 0), COALESCE(a.cost_center_policy, 'optional')::text, \
-                    COALESCE(a.name->>'en_US', \
-                             (SELECT v FROM jsonb_each_text(a.name) AS kv(k, v) LIMIT 1), \
-                             'Account')::text, \
-                    COALESCE(a.internal_group, '')::text, \
-                    l.analytic_account_id::int8, \
-                    cc.name::text, cc.code::text, cc.valid_from, cc.valid_to, \
-                    COALESCE(cc.lock_primary_costs, false), \
-                    COALESCE(cc.lock_revenues, false), \
-                    COALESCE(cc.active, true) \
-             FROM md \
-             JOIN account_move m ON m.id = md.move_id \
-             JOIN account_move_line l ON l.move_id = md.move_id \
-             JOIN account_account a ON a.id = l.account_id \
-             LEFT JOIN account_analytic_account cc ON cc.id = l.analytic_account_id \
-             WHERE l.account_id IS NOT NULL \
-               AND COALESCE(l.balance, 0) <> 0 \
-             ORDER BY l.id",
-            &[&move_ids, &dates],
-        )
-        .await?;
-
-    let mut errors = Vec::new();
+    let (moves, dates): (Vec<_>, Vec<_>) = move_dates.iter().copied().unzip();
+    let rows=tx.query(&format!("SELECT l.company_id,d.date,l.analytic_distribution,l.analytic_account_id,
+        COALESCE(a.internal_group,''),COALESCE(a.cost_center_policy,'optional'),COALESCE(l.name,m.name,'Journal Item'),
+        EXISTS(SELECT 1 FROM account_analytic_plan p WHERE (p.company_id IS NULL OR p.company_id=l.company_id) AND p.default_applicability='mandatory')
+        FROM unnest($1::int8[],$2::date[]) d(id,date) JOIN account_move m ON m.id=d.id
+        JOIN account_move_line l ON l.move_id=m.id JOIN account_account a ON a.id=l.account_id
+        {EXACT_REVERSAL_JOIN} WHERE l.balance<>0 AND original.id IS NULL ORDER BY l.id"),&[&moves,&dates]).await?;
     for row in rows {
-        let _line_id: i64 = row.try_get(0).map_err(db)?;
-        let label: String = row.try_get(1).map_err(db)?;
-        let entry_date: Date = row.try_get(2).map_err(db)?;
-        let _balance: Decimal = row.try_get(3).map_err(db)?;
-        let policy: String = row.try_get(4).map_err(db)?;
-        let account_name: String = row.try_get(5).map_err(db)?;
-        let internal_group: String = row.try_get(6).map_err(db)?;
-        let cc_id: Option<i64> = row.try_get(7).map_err(db)?;
-        let cc_name: Option<String> = row.try_get(8).map_err(db)?;
-        let cc_code: Option<String> = row.try_get(9).map_err(db)?;
-        let valid_from: Option<Date> = row.try_get(10).map_err(db)?;
-        let valid_to: Option<Date> = row.try_get(11).map_err(db)?;
-        let lock_primary: bool = row.try_get(12).map_err(db)?;
-        let lock_revenues: bool = row.try_get(13).map_err(db)?;
-        let cc_active: bool = row.try_get(14).map_err(db)?;
-
-        match (policy.as_str(), cc_id) {
-            ("optional", _) => {}
-            ("mandatory", None) => {
-                errors.push(format!(
-                    "Account '{account_name}' on line '{label}' requires a Cost Center / Analytic Account."
-                ));
-                continue;
-            }
-            ("mandatory", Some(_)) => {}
-            ("forbidden", Some(_)) => {
-                errors.push(format!(
-                    "Account '{account_name}' on line '{label}' does not allow a Cost Center / Analytic Account."
-                ));
-                continue;
-            }
-            ("forbidden", None) => {}
-            (other, _) => {
-                return Err(Error::validation(format!(
-                    "Unknown cost_center_policy '{other}' on account '{account_name}'."
+        let company: i64 = row.try_get(0).map_err(db)?;
+        let date: Date = row.try_get(1).map_err(db)?;
+        let raw: Option<erp_sdk::serde_json::Value> = row.try_get(2).map_err(db)?;
+        let legacy: Option<i64> = row.try_get(3).map_err(db)?;
+        let group: String = row.try_get(4).map_err(db)?;
+        let policy: String = row.try_get(5).map_err(db)?;
+        let label: String = row.try_get(6).map_err(db)?;
+        let required: bool = row.try_get(7).map_err(db)?;
+        let shares = parse_distribution(raw.as_ref(), legacy)?;
+        match policy.as_str() {
+            "mandatory" if shares.is_empty() => {
+                return Err(Error::user(format!(
+                    "Line '{label}' requires a Cost Center / Analytic Account."
                 )));
             }
-        }
-
-        if let Some(cid) = cc_id {
-            let Some(name_str) = cc_name.as_deref() else {
-                return Err(Error::missing(format!(
-                    "Cost center {cid} referenced on line '{label}' does not exist."
+            "forbidden" if !shares.is_empty() => {
+                return Err(Error::user(format!(
+                    "Line '{label}' does not allow a Cost Center / Analytic Account."
                 )));
-            };
-            let cc_label = match cc_code.as_deref() {
-                Some(c) if !c.is_empty() => format!("[{c}] {name_str}"),
-                _ => name_str.to_owned(),
-            };
-            if !cc_active {
-                errors.push(format!(
-                    "Cost Center {cc_label} is archived and cannot receive postings."
-                ));
             }
-            if !is_center_valid_on(valid_from, valid_to, entry_date) {
-                errors.push(format!(
-                    "Cost Center {cc_label} is not valid on {entry_date} (line '{label}')."
-                ));
-            }
-            if lock_primary && internal_group == "expense" {
-                errors.push(format!(
-                    "Cost Center {cc_label} is locked for primary cost postings (line '{label}')."
-                ));
-            }
-            if lock_revenues && internal_group == "income" {
-                errors.push(format!(
-                    "Cost Center {cc_label} is locked for direct revenue postings (line '{label}')."
+            "optional" | "mandatory" | "forbidden" => (),
+            _ => {
+                return Err(Error::validation(
+                    "Unknown general ledger analytic posting policy.",
                 ));
             }
         }
-    }
-
-    if !errors.is_empty() {
-        return Err(Error::user(errors.join("\n")));
+        let usage = match group.as_str() {
+            "expense" => Usage::Expense,
+            "income" => Usage::Revenue,
+            _ => Usage::Assignment,
+        };
+        if !shares.is_empty() || required && usage != Usage::Assignment && policy != "forbidden" {
+            validate_distribution(tx, env, company, date, &shares, usage).await?;
+        }
     }
     Ok(())
 }
@@ -287,8 +247,11 @@ impl CostAllocationRunBudgetHook {
         sup: Super,
     ) -> Result<()> {
         let run_ids = this.as_records().ids();
-        sup.call(tx, this.as_records(), ()).await?;
-        refresh_budgets_for_allocation_runs(tx, &run_ids, None).await
+        tx.savepoint(async |tx| {
+            sup.call(tx, this.as_records(), ()).await?;
+            refresh_budgets_for_allocation_runs(tx, &run_ids, None).await
+        })
+        .await
     }
 
     #[method(override)]
@@ -298,9 +261,12 @@ impl CostAllocationRunBudgetHook {
         sup: Super,
     ) -> Result<()> {
         let run_ids = this.as_records().ids();
-        let pre_targets = read_allocation_run_budget_targets(tx, &run_ids).await?;
-        sup.call(tx, this.as_records(), ()).await?;
-        refresh_budgets_for_allocation_runs(tx, &run_ids, Some(pre_targets)).await
+        tx.savepoint(async |tx| {
+            let pre_targets = read_allocation_run_budget_targets(tx, &run_ids).await?;
+            sup.call(tx, this.as_records(), ()).await?;
+            refresh_budgets_for_allocation_runs(tx, &run_ids, Some(pre_targets)).await
+        })
+        .await
     }
 }
 
@@ -314,9 +280,9 @@ async fn read_allocation_run_budget_targets(
     let rows = tx
         .query(
             "SELECT r.company_id::int8, r.posting_date, \
-                    COALESCE(ARRAY_AGG(DISTINCT l.account_id::int8) FILTER (WHERE l.account_id IS NOT NULL), '{}') \
+                    COALESCE(ARRAY_AGG(DISTINCT d.account_id::int8) FILTER (WHERE d.account_id IS NOT NULL), '{}') \
              FROM account_cost_allocation_run r \
-             LEFT JOIN account_analytic_line l ON l.allocation_run_id = r.id \
+             LEFT JOIN account_analytic_line l ON l.allocation_run_id = r.id LEFT JOIN account_analytic_line_dimension d ON d.line_id=l.id \
              WHERE r.id = ANY($1::int8[]) AND r.posting_date IS NOT NULL \
              GROUP BY r.id, r.company_id, r.posting_date",
             &[&run_ids],
@@ -376,4 +342,18 @@ mod tests {
         let net_sender_plus_receivers = it_pool - shares.iter().map(|(_, s)| *s).sum::<Decimal>();
         assert_eq!(net_sender_plus_receivers, Decimal::ZERO);
     }
+}
+
+/// Give existing journal-origin analytic items the same immutable dimensional history as new postings.
+#[erp_sdk::migration(addon="account",version="1.21",stage=post)]
+async fn backfill_analytic_postings(
+    tx: &mut Transaction,
+    _from: &erp_sdk::migrations::SemverVersion,
+) -> Result<()> {
+    tx.execute("UPDATE account_analytic_line SET sealed=true,source_journal_item_number=move_line_id WHERE move_line_id IS NOT NULL AND (NOT COALESCE(sealed,false) OR source_journal_item_number IS NULL)",&[]).await?;
+    tx.execute("INSERT INTO account_analytic_line_dimension(line_id,plan_id,account_id,company_id)
+       SELECT f.id,a.plan_id,a.id,a.company_id FROM account_analytic_line f JOIN account_analytic_account a ON a.id=f.account_id WHERE f.move_line_id IS NOT NULL
+       ON CONFLICT(line_id,plan_id) DO NOTHING",&[]).await?;
+    tx.execute("UPDATE account_analytic_line f SET dimension_key=COALESCE((SELECT string_agg(d.plan_id::text||'='||d.account_id::text,',' ORDER BY d.plan_id) FROM account_analytic_line_dimension d WHERE d.line_id=f.id),'') WHERE f.move_line_id IS NOT NULL AND f.dimension_key IS NULL",&[]).await?;
+    Ok(())
 }

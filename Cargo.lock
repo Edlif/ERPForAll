@@ -1575,6 +1575,7 @@ name = "erp-addon-account-reporting"
 version = "0.1.0"
 dependencies = [
  "erp-addon-account",
+ "erp-addon-analytic",
  "erp-addon-reporting",
  "erp-sdk",
  "sha2 0.11.1",
@@ -1786,6 +1787,7 @@ dependencies = [
 name = "erp-addon-hr-expense"
 version = "0.1.0"
 dependencies = [
+ "erp-addon-analytic",
  "erp-sdk",
 ]
 
@@ -1807,6 +1809,7 @@ dependencies = [
 name = "erp-addon-hr-timesheet"
 version = "0.1.0"
 dependencies = [
+ "erp-addon-analytic",
  "erp-sdk",
 ]
 
@@ -1973,6 +1976,7 @@ name = "erp-addon-sale"
 version = "0.1.0"
 dependencies = [
  "erp-addon-account",
+ "erp-addon-analytic",
  "erp-addon-base",
  "erp-addon-mail",
  "erp-addon-product",
@@ -3033,6 +3037,7 @@ name = "erp-suite-expense"
 version = "0.1.0"
 dependencies = [
  "erp-addon-account",
+ "erp-addon-account-reporting",
  "erp-addon-analytic",
  "erp-addon-barcodes",
  "erp-addon-barcodes_gs1_nomenclature",
@@ -3054,6 +3059,7 @@ dependencies = [
  "erp-fields",
  "erp-modules",
  "erp-orm",
+ "erp-sdk",
  "erp-security",
  "erp-testkit",
  "erp-views",

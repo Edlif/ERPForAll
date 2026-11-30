@@ -553,6 +553,7 @@ async function openLine(environment: WidgetEnvironment, items: readonly Line[], 
     const renderField = (node: Extract<Node, { kind: "field" }>, parent: HTMLElement): void => {
       if (node.field.name === field.relationField) return;
       const handle = resolveFieldWidget(node.widget, "form").render({
+        parentValues: environment.values,
         field: { ...node.field, label: node.label, readonly: readonly || node.field.readonly || node.field.kind === "one2many" },
         columnScope: environment.columnScope && JSON.stringify([environment.columnScope, field.name, subview.model, form.id]),
         value: values[node.field.name], values, ...(field.relation === null ? {} : { model: field.relation }), fields: policy.map(candidate => ({ ...candidate, readonly: readonly || candidate.readonly })), numericLocale: environment.numericLocale, currencies,

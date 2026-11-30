@@ -126,6 +126,7 @@
               <group>
                 <field name="project_id" readonly="state != 'draft'" />
                 <field name="center_id" readonly="state != 'draft'" />
+                <field name="analytic_distribution" widget="analytic_distribution" readonly="state != 'draft'" />
                 <field name="billable" readonly="state != 'draft'" />
                 <field name="advance_id" readonly="state != 'draft'" />
               </group>
@@ -314,6 +315,8 @@
             <field name="department_id" readonly="1" />
             <field name="project_id" readonly="1" />
             <field name="center_id" readonly="1" />
+            <field name="company_id" invisible="1" readonly="1" />
+            <field name="analytic_distribution" widget="analytic_distribution" readonly="1" />
             <field name="currency_id" readonly="1" />
             <field name="actual" readonly="1" />
             <field name="move_id" readonly="1" />
