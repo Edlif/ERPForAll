@@ -289,9 +289,17 @@ async fn purchase_order(
     .await
 }
 
-async fn call(tx: &mut Transaction, model: &str, record: i64, method: &'static str) {
-    let records = tx.env().records(model).unwrap().browse([record]).unwrap();
-    records.call::<(), ()>(tx, method, ()).await.unwrap();
+async fn purchase_transition(tx: &mut Transaction, company: i64, order: i64, method: &'static str) {
+    tx.env()
+        .with_company(company)
+        .unwrap()
+        .records("purchase.order")
+        .unwrap()
+        .browse([order])
+        .unwrap()
+        .call::<(), ()>(tx, method, ())
+        .await
+        .unwrap();
 }
 
 async fn setup() -> Fixture {
@@ -346,13 +354,13 @@ async fn setup() -> Fixture {
     let o_other = sale_order(&mut tx, company, birch, Some(other), desk, "5").await;
 
     let po_late = purchase_order(&mut tx, company, vendor, bolt, "5", "2026-03-05 08:00:00").await;
-    call(&mut tx, "purchase.order", po_late, "button_confirm").await;
+    purchase_transition(&mut tx, company, po_late, "button_confirm").await;
     let po_future =
         purchase_order(&mut tx, company, vendor, bolt, "3", "2099-01-01 08:00:00").await;
-    call(&mut tx, "purchase.order", po_future, "button_confirm").await;
+    purchase_transition(&mut tx, company, po_future, "button_confirm").await;
     let po_cancel =
         purchase_order(&mut tx, company, vendor, bolt, "7", "2026-03-20 08:00:00").await;
-    call(&mut tx, "purchase.order", po_cancel, "button_cancel").await;
+    purchase_transition(&mut tx, company, po_cancel, "button_cancel").await;
     // a request for quotation stays a draft
     let po_draft =
         purchase_order(&mut tx, company, vendor, bolt, "11", "2026-03-20 08:00:00").await;
@@ -630,7 +638,7 @@ fn sales_and_purchase_convert_foreign_orders_at_their_recorded_rates() {
         )
         .await
         .unwrap();
-        call(&mut tx, "purchase.order", f.po_draft, "button_confirm").await;
+        purchase_transition(&mut tx, f.company, f.po_draft, "button_confirm").await;
         assert_eq!(
             rfq.cell(&mut tx, "currency_rate").await.unwrap(),
             Cell::Decimal(dec("0.80"))
