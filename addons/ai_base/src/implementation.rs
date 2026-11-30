@@ -578,7 +578,7 @@ impl Step {
             .await?;
         Ok(Value::Json(Arc::new(
             json!({"type":"ir.actions.act_window","name":rule.title,
-            "res_model":rule.model,"views":[[false,"list"],[false,"form"]],"target":"current",
+            "res_model":rule.model,"views":rule.data_views(),"target":"current",
                 "context":{"ai_implementation_step_id":step.int()?}}),
         )))
     }

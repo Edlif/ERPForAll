@@ -9,6 +9,17 @@ pub struct Scenario {
     pub acceptance: &'static str,
 }
 
+impl Scenario {
+    /// Window action views supported by the scenario's entry model.
+    pub fn data_views(&self) -> serde_json::Value {
+        if self.model == "calendar.event" {
+            serde_json::json!([[false, "calendar"]])
+        } else {
+            serde_json::json!([[false, "list"], [false, "form"]])
+        }
+    }
+}
+
 /// Unrecognised third-party addons become explicit fit-gap tasks.
 pub enum Coverage {
     Scenario(Scenario),
@@ -139,6 +150,66 @@ pub fn coverage(addon: &str) -> Coverage {
             "Set up departments, jobs, reporting lines and employee access before import.",
             "Open a test employee as HR and verify that a regular employee sees only permitted details.",
         ),
+        "calendar" => (
+            "Meetings and invitations",
+            "calendar.event",
+            "Confirm the organizer and attendee accounts and their time zones.",
+            "Invite a colleague to a test meeting, accept the invitation and verify the response in the Calendar view.",
+        ),
+        "hr_leave" => (
+            "Leave balances and holidays",
+            "hr.leave.type",
+            "Assign working schedules, leave types, opening balances and company holidays.",
+            "Approve a leave request that spans a holiday and reconcile the charged hours with the employee's schedule.",
+        ),
+        "calendar_leave" => (
+            "Leave on the team calendar",
+            "hr.leave.holiday",
+            "Set the company and work location for a holiday and verify the employees assigned to it.",
+            "Open the team calendar across the holiday and an approved absence and verify the busy periods for the affected employees.",
+        ),
+        "hr_timesheet" => (
+            "Weekly time and approvals",
+            "hr.timesheet.week",
+            "Assign employees, managers and projects before entering time.",
+            "Log time to a task, submit the week and compare the manager's approved total with the recorded minutes.",
+        ),
+        "hr_leave_timesheet" => (
+            "Timesheet capacity",
+            "hr.timesheet.week",
+            "Assign the employee's working schedule and review approved absences and holidays for the week.",
+            "Open a week containing a holiday and an approved absence and reconcile the remaining capacity to scheduled working minutes.",
+        ),
+        "helpdesk_timesheet" => (
+            "Time on support tickets",
+            "helpdesk.ticket",
+            "Choose the ticket's project and identify the employee who will log support time.",
+            "Log time from a test ticket and verify the same minutes and ticket reference in the employee's timesheet.",
+        ),
+        "sale_timesheet" => (
+            "Billing approved service time",
+            "sale.timesheet.contract",
+            "Price an hourly service invoiced on delivery, confirm the project customer's order and link the project to that order line.",
+            "Release approved billable test hours to the order and verify their quantity and price on a single invoice.",
+        ),
+        "hr_expense" => (
+            "Employee expenses and reimbursement",
+            "hr.expense.category",
+            "Configure expense categories, posting accounts, journals and employee payment details.",
+            "Approve and post an employee-paid test claim, reconcile its reimbursement and trace the posted cost to its journal entry.",
+        ),
+        "documents_expense" => (
+            "Receipt capture",
+            "hr.expense",
+            "Configure the Documents worker and choose a sample receipt with a legible total and date.",
+            "Attach the receipt to a draft claim and compare the recognized merchant, date and amount with the original.",
+        ),
+        "sale_expense" => (
+            "Rebilling project expenses",
+            "hr.expense",
+            "Link a billable project expense to its customer and choose a service on the customer's confirmed order.",
+            "Release a posted test expense and reconcile its invoice line to the charge. Repeat the release and verify the charge appears once.",
+        ),
         "approvals" => (
             "Approval workflows",
             "approval.workflow",
@@ -265,7 +336,129 @@ pub fn coverage(addon: &str) -> Coverage {
             "Identify the owners and audience for shared acceptance notes.",
             "Save a test note and verify that the intended reviewer can read it.",
         ),
-        "web" | "theme_office_blue" | "report_fonts" | "ai_base" => return Coverage::Platform,
+        "project" => (
+            "Projects and tasks",
+            "project.project",
+            "Define projects, their stages and the people responsible for tasks.",
+            "Move a test task between two project stages and verify its owner and stage on the task board.",
+        ),
+        "helpdesk" => (
+            "Customer support",
+            "helpdesk.team",
+            "Set up support teams, stages, service commitments and customer portal grants.",
+            "Open a test ticket, reply publicly and verify that the authorized customer can read the reply in the portal.",
+        ),
+        "helpdesk_account" => (
+            "Support credit notes",
+            "helpdesk.ticket",
+            "Choose a customer ticket and its eligible customer invoice.",
+            "Create a draft credit note from the test ticket and verify the invoice, customer and ticket references.",
+        ),
+        "helpdesk_project" => (
+            "Support tasks",
+            "helpdesk.ticket",
+            "Choose a support project and a ticket requiring follow-up work.",
+            "Create a task from the ticket and verify the project and linked task from the ticket.",
+        ),
+        "helpdesk_sale" => (
+            "Support quotations",
+            "helpdesk.ticket",
+            "Assign the customer to a ticket that needs a billable follow-up.",
+            "Create a quotation from the ticket and verify that the quotation references the same customer and ticket.",
+        ),
+        "helpdesk_stock" => (
+            "Support returns and exchanges",
+            "helpdesk.ticket",
+            "Select a delivered test item for the customer requesting a return.",
+            "Initiate a return from the ticket and trace its transfer to the original delivery.",
+        ),
+        "documents" => (
+            "Document workspaces",
+            "documents.folder",
+            "Set up folders, access rights, tags and ownership for a pilot team.",
+            "Upload a test document and a second version, then verify both versions and folder access with the intended reader.",
+        ),
+        "documents_business" => (
+            "Business document links",
+            "documents.document",
+            "Install the document integration for a source model and grant the test operator access to its records.",
+            "Link a test document to its business record and verify the same document appears on the source record.",
+        ),
+        "documents_account" => (
+            "Accounting documents",
+            "account.move",
+            "Choose a test invoice and configure access to its supporting document folder.",
+            "Link a supporting document to the invoice and verify the document reference on the invoice.",
+        ),
+        "documents_hr" => (
+            "Employee documents",
+            "hr.employee",
+            "Select an employee and configure authorized access to personnel documents.",
+            "Link a test document to the employee and verify its reference as an authorized HR user.",
+        ),
+        "documents_project" => (
+            "Project documents",
+            "project.project",
+            "Choose the project and the folder for its working documents.",
+            "Link a pilot document to the project and verify its reference on the project form.",
+        ),
+        "documents_purchase" => (
+            "Purchasing documents",
+            "purchase.order",
+            "Choose a purchase order and the folder for supplier documents.",
+            "Link a test supplier document and verify it appears on the corresponding purchase order.",
+        ),
+        "documents_sale" => (
+            "Sales documents",
+            "sale.order",
+            "Choose a customer order and a folder for the supporting sales documents.",
+            "Link a test document to the order and open its reference from the sales order.",
+        ),
+        "documents_approvals" => (
+            "Document version release",
+            "documents.document",
+            "Choose a specific document version and configure the required approval workflow.",
+            "Complete the approval for a test version and verify that the approved version can be released.",
+        ),
+        "documents_sign" => (
+            "Signing a managed document",
+            "documents.document",
+            "Choose the source document version and set up a test signer.",
+            "Request a signature on the test version and trace the signed document back to its source version.",
+        ),
+        "membership" => (
+            "Membership and rewards",
+            "membership.type",
+            "Configure a membership type and the rules for earning and redeeming points.",
+            "Credit a test member, redeem an eligible reward and reconcile the resulting entries with the member balance.",
+        ),
+        "promotion" => (
+            "Retail promotions",
+            "promotion.campaign",
+            "Set the campaign period, eligible products and rewards.",
+            "Simulate one eligible basket and one ineligible basket and compare the discount with the campaign rules.",
+        ),
+        "point_of_sale" => (
+            "Store checkout",
+            "pos.config",
+            "Assign the store, stock location, payment methods and accounts to a point of sale.",
+            "Complete a test sale and reconcile the session payments and stock movement with the items sold.",
+        ),
+        "pos_restaurant" => (
+            "Restaurant service",
+            "pos.restaurant.floor",
+            "Set up a floor, tables and preparation stations before opening service.",
+            "Send a test table order to preparation, split its bill and reconcile the payments to the original check.",
+        ),
+        "sign" => (
+            "Signature requests",
+            "sign.template",
+            "Configure a test template, its recipient roles and required signing fields.",
+            "Complete a signature request and verify that the signed document and its completion evidence are available.",
+        ),
+        "web" | "web_gantt" | "theme_office_blue" | "report_fonts" | "ai_base" => {
+            return Coverage::Platform;
+        }
         _ => return Coverage::Unknown,
     };
     Coverage::Scenario(Scenario {

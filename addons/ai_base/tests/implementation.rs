@@ -26,6 +26,23 @@ fn every_shipped_addon_has_reviewed_coverage_or_an_explicit_platform_exclusion()
     }
     assert!(matches!(coverage("customer_extension"), Coverage::Unknown));
     assert!(matches!(coverage("web"), Coverage::Platform));
+    assert!(matches!(coverage("web_gantt"), Coverage::Platform));
+}
+
+#[test]
+fn implementation_steps_open_the_models_supported_views() {
+    for (addon, views) in [
+        ("calendar", serde_json::json!([[false, "calendar"]])),
+        (
+            "hr_expense",
+            serde_json::json!([[false, "list"], [false, "form"]]),
+        ),
+    ] {
+        let Coverage::Scenario(scenario) = coverage(addon) else {
+            panic!("missing {addon}")
+        };
+        assert_eq!(scenario.data_views(), views);
+    }
 }
 
 #[test]
@@ -37,6 +54,16 @@ fn business_domains_have_a_master_data_entry_and_measurable_acceptance() {
         ("quality_control", "quality.point"),
         ("hr", "hr.department"),
         ("account", "account.journal"),
+        ("calendar", "calendar.event"),
+        ("calendar_leave", "hr.leave.holiday"),
+        ("hr_leave", "hr.leave.type"),
+        ("hr_timesheet", "hr.timesheet.week"),
+        ("hr_leave_timesheet", "hr.timesheet.week"),
+        ("helpdesk_timesheet", "helpdesk.ticket"),
+        ("sale_timesheet", "sale.timesheet.contract"),
+        ("hr_expense", "hr.expense.category"),
+        ("documents_expense", "hr.expense"),
+        ("sale_expense", "hr.expense"),
     ] {
         let Coverage::Scenario(rule) = coverage(addon) else {
             panic!("missing {addon}")
