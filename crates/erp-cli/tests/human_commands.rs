@@ -101,7 +101,7 @@ fn runtime_grant_contract_rejects_config_or_unknown_options() {
         assert_eq!(
             error.to_string(),
             format!(
-                "error: unexpected argument '{option}' found\n\nUsage: erp db runtime-grant-contract\n\nFor more information, try '--help'.\n"
+                "error: unexpected argument '{option}' found\n\nUsage: erp db runtime-grant-contract [OPTIONS]\n\nFor more information, try '--help'.\n"
             )
         );
     }

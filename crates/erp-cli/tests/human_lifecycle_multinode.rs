@@ -52,7 +52,7 @@ async fn native_lifecycle_two_nodes_share_database_and_serve_detail() {
         assert_eq!(err["name"], "erp.exceptions.ValidationError");
         assert_eq!(
             err["message"],
-            "Uninstall impact cannot describe package runtime lifecycle callbacks; unsupported until a later release"
+            "Uninstall cannot remove addon 'base' required by protected addon 'web'"
         );
         assert!(err.get("fingerprint").is_none());
     }
@@ -256,7 +256,7 @@ async fn native_lifecycle_stale_impact_refuses_confirmation_on_any_node() {
         assert_eq!(err["name"], "erp.exceptions.ValidationError");
         assert_eq!(
             err["message"],
-            "Uninstall impact cannot describe custom index support on table 'ir_dated_parameter'; unsupported until a later release"
+            "Uninstall cannot remove addon 'base' required by protected addon 'web'"
         );
     }
 
@@ -308,16 +308,15 @@ async fn native_lifecycle_concurrent_operations_serialize_without_corruption() {
     let reply_a = res_a.unwrap();
     let reply_b = res_b.unwrap();
 
-    // One upgrade holds the module operation lock; an overlapping one is refused with the
-    // registry and is refused, not replayed.
+    // An overlapping operation returns the lifecycle conflict without replaying either upgrade.
     let concurrent = serde_json::json!({
-        "name": "erp.exceptions.UserError",
-        "message": "ERPForAll is currently processing another module operation.\nPlease try again later or contact your system administrator.",
+        "name": "erp.conflict",
+        "message": "Another addon operation is in progress. Try again when it finishes"
     });
     for (node, reply) in [(1, &reply_a), (2, &reply_b)] {
         let accepted = match reply.status {
             200 => true,
-            422 => {
+            409 => {
                 let err: Value = serde_json::from_str(&reply.body).unwrap();
                 err["name"] == concurrent["name"] && err["message"] == concurrent["message"]
             }

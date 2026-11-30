@@ -1719,7 +1719,11 @@ fn json2_report_options_preserve_false_and_nested_nulls() {
             );
         }
         let mut malformed = options.clone();
+        // JSON2 normalizes an absent optional date to false on a round trip.
         malformed["comparison"]["from"] = json!(false);
+        let (status, round_trip) = call("erp_report_lines", json!({"options":malformed})).await;
+        assert_eq!(status, 200, "{round_trip}");
+        malformed["comparison"]["from"] = json!(true);
         let (status, error) = call("erp_report_lines", json!({"options":malformed})).await;
         assert_eq!(status, 422, "{error}");
         assert!(

@@ -463,7 +463,7 @@ async fn walk() {
         tx.commit().await.unwrap();
         drop(tx);
     }
-    // Corrupt existing values never turn into defaults, even if a writer proposes to replace them.
+    // Reads reject corrupt values. An explicit valid replacement repairs precisely the named setting.
     let mut tx = orm.begin(SUPERUSER_ID).await.unwrap();
     let env = tx.env();
     tx.execute(
@@ -478,18 +478,21 @@ async fn walk() {
             .unwrap_err(),
         "Stored setting base.jobs.backoff_base_secs is invalid.",
     );
-    refused(
-        write_values(
-            &env,
-            &mut tx,
-            scope.clone(),
-            "1".into(),
-            vec![(base.into(), Value::Int(10))],
-        )
+    let repaired = write_values(
+        &env,
+        &mut tx,
+        scope.clone(),
+        "1".into(),
+        vec![(base.into(), Value::Int(10))],
+    )
+    .await
+    .unwrap();
+    assert_eq!(repaired.revision, "2");
+    assert_eq!(integer(&repaired.values[0].value), 10);
+    let restored = read_values(&env, &mut tx, scope.clone(), vec![base.into()])
         .await
-        .unwrap_err(),
-        "Stored setting base.jobs.backoff_base_secs is invalid.",
-    );
+        .unwrap();
+    assert_eq!(integer(&restored.values[0].value), 10);
     tx.rollback().await.unwrap();
     drop(tx);
     let writer = async |value| {
@@ -657,7 +660,7 @@ async fn partition_upkeep_default_and_technical_help(
     let mut tx = owner.begin(SUPERUSER_ID).await.unwrap();
     let rows = tx
         .query(
-            "SELECT value FROM ir_config_parameter WHERE key='base.partition_upkeep_interval_secs'",
+            "SELECT value, id::int8 FROM ir_config_parameter WHERE key='base.partition_upkeep_interval_secs'",
             &[],
         )
         .await
@@ -700,11 +703,26 @@ async fn partition_upkeep_default_and_technical_help(
             .unwrap();
         let served = erp_fields::convert::value_to_json(&served).unwrap();
         assert!(
-            served.to_string().contains(
-                "For base.partition_upkeep_interval_secs: 60 to 3600 whole seconds; default 3600."
-            ),
-            "{served}"
+            served["fields"]["ir.config_parameter"]["declared_bounds"]["readonly"]
+                .as_bool()
+                .unwrap()
+        );
+        assert!(
+            served["views"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .flat_map(|v| v["nodes"].as_array().unwrap())
+                .any(|n| n["field"]["name"] == "declared_bounds")
         );
     }
+    let parameter = records.browse([rows[0].get::<_, i64>(1)]).unwrap();
+    let bounds = parameter
+        .ensure_one()
+        .unwrap()
+        .cell(&mut tx, "declared_bounds")
+        .await
+        .unwrap();
+    assert_eq!(bounds, Cell::Str("Partition upkeep interval (seconds). Accepts a whole number from 60 to 3600. The default is 3600.".into()));
     tx.rollback().await.unwrap();
 }
