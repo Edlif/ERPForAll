@@ -487,11 +487,14 @@ export class SearchModel {
     this.commitMutation(() => {
       const facet = this.facets.find(f => f.id === id);
       if (!facet || facet.type !== "field" || !facet.fieldName || !facet.operator || !facet.values.includes(oldValue)) return invalid("field facet");
-      if (facet.operator !== "ilike") throw new ClientError("validation", `A chosen ${facet.title} cannot move to another field. Remove it and search again.`);
+      const typedInteger = facet.operator === "=" && this.fields.get(facet.fieldName)?.kind === "integer";
+      if (facet.operator !== "ilike" && !typedInteger) throw new ClientError("validation", `A chosen ${facet.title} cannot move to another field. Remove it and search again.`);
       const kept = facet.values.filter(v => v !== oldValue);
       if (kept.length) { facet.values = kept; facet.domain = this.fieldDomain(facet.fieldName, kept, facet.operator); }
       else this.facets = this.facets.filter(f => f.id !== id);
       this.pushFieldValue(fieldName, value, defaultOperator(this.fields.get(fieldName)));
+      // Removing the source changes the domain even when the destination already has this value.
+      this.notify();
     });
   }
   editFieldFacet(id: string, value: string): void {

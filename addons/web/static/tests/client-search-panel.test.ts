@@ -333,6 +333,41 @@ test("moving one value of a chip to another field keeps the chip's other values,
   bar.dispose();
 });
 
+test("an integer entered with the keyboard can move to a text field", () => {
+  const m = typedModel(), bar = createSearchBar(m, () => {});
+  document.body.append(bar.element);
+  pickField(bar, "sequence");
+  typeText(bar, "7");
+  pressKey(bar, "Enter");
+  expect(m.getDomain()).toEqual([["sequence", "=", 7]]);
+  const changed = vi.fn();
+  m.subscribe(changed);
+  bar.element.querySelector<HTMLElement>(".search-facet-chip")!.click();
+  pickField(bar, "state");
+  pressKey(bar, "Enter");
+  expect(errorText(bar)).toBe("Invalid selection for Status.");
+  expect(m.getDomain()).toEqual([["sequence", "=", 7]]);
+  expect(changed).not.toHaveBeenCalled();
+  pickField(bar, "name");
+  pressKey(bar, "Enter");
+  expect(m.getDomain()).toEqual([["name", "ilike", "7"]]);
+  expect(changed).toHaveBeenCalledTimes(1);
+  expect(errorText(bar)).toBeNull();
+  bar.dispose();
+});
+
+test("moving into an existing value publishes the changed domain once", () => {
+  const m = model();
+  m.addFieldFacet("name", "Bandung");
+  m.addFieldFacet("city", "Bandung");
+  const nameFacet = m.getFacets()[0]!;
+  const observed = vi.fn(() => m.getDomain());
+  m.subscribe(observed);
+  m.moveFieldFacet(nameFacet.id, "Bandung", "city", "Bandung");
+  expect(observed).toHaveBeenCalledTimes(1);
+  expect(observed.mock.results[0]?.value).toEqual([["city", "ilike", "Bandung"]]);
+});
+
 test("a chosen value cannot move to another field and says so", () => {
   const m = typedModel(), bar = createSearchBar(m, () => {});
   document.body.append(bar.element);
