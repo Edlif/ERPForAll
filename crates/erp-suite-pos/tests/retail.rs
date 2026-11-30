@@ -17,23 +17,74 @@ async fn call(s: &Records, tx: &mut Transaction, m: &'static str, v: &Json) -> J
     body(s.call::<_, Value>(tx, m, (v.to_string(),)).await.unwrap())
 }
 
-#[test]
-fn settle_return_and_reconcile_offline_receipts() {
+fn run(body: impl std::future::Future<Output = ()> + Send + 'static) {
     std::thread::Builder::new()
         .stack_size(16 * 1024 * 1024)
-        .spawn(|| {
+        .spawn(move || {
             tokio::runtime::Builder::new_current_thread()
                 .enable_all()
                 .build()
                 .unwrap()
-                .block_on(scenario())
+                .block_on(body)
         })
         .unwrap()
         .join()
         .unwrap();
 }
+#[test]
+fn settle_return_and_reconcile_offline_receipts() {
+    run(scenario());
+}
+
+#[test]
+fn cashier_cannot_edit_a_live_register_or_its_payment_method() {
+    run(async {
+        let (db, setup) = support::demo().await;
+        let config = support::xid(&db, "point_of_sale", "demo_register").await;
+        let cash = support::xid(&db, "point_of_sale", "demo_cash").await;
+        support::shift(&setup, config).await;
+        let orm = support::application(&db, &setup).await;
+        // A cashier may read this live register and its tender, but cannot inspect or change
+        // runtime state by editing either configuration. Exercise the same policy as a served node.
+        let cashier = support::xid(&db, "point_of_sale", "demo_cashier").await;
+        let company = support::xid(&db, "membership", "demo_operator").await;
+        let mut cashier_tx = orm
+            .begin(erp_orm::UserId::new(cashier).unwrap())
+            .await
+            .unwrap();
+        let caller = cashier_tx.env().with_company(company).unwrap();
+        for (model, target) in [("pos.config", config), ("pos.payment.method", cash)] {
+            let record = caller.records(model).unwrap().browse([target]).unwrap();
+            record
+                .check_access(&mut cashier_tx, erp_orm::Operation::Read)
+                .await
+                .unwrap();
+            let refusal = cashier_tx
+                .savepoint(async |tx| {
+                    record
+                        .write(
+                            tx,
+                            erp_orm::RawVals::new()
+                                .set_cell("name", Cell::Str("Register change".into())),
+                        )
+                        .await
+                })
+                .await
+                .unwrap_err();
+            assert_eq!(
+                refusal.kind(),
+                erp_fields::ErrorKind::Access,
+                "{model} must check configuration access before the live-shift guard: {refusal}"
+            );
+        }
+        cashier_tx.rollback().await.unwrap();
+        drop(cashier_tx);
+        db.cleanup().await.unwrap();
+    });
+}
 async fn scenario() {
     let (db, orm) = support::demo().await;
+    let application = support::application(&db, &orm).await;
     let receipt_routes: i64 = db.client().await.unwrap().query_one(
         "SELECT count(DISTINCT c.id) FROM ir_model_data d JOIN res_company c ON c.id=d.res_id
          JOIN stock_warehouse w ON w.company_id=c.id JOIN stock_rule r ON r.generated_warehouse_id=w.id
@@ -60,7 +111,10 @@ async fn scenario() {
     ] {
         let uid = support::xid(&db, "point_of_sale", user).await;
         let company_id = support::xid(&db, "membership", company).await;
-        let mut role_tx = orm.begin(erp_orm::UserId::new(uid).unwrap()).await.unwrap();
+        let mut role_tx = application
+            .begin(erp_orm::UserId::new(uid).unwrap())
+            .await
+            .unwrap();
         let env = role_tx
             .env()
             .with_context_replaced(erp_orm::Context::new().with_company_id(company_id));
@@ -88,6 +142,7 @@ async fn scenario() {
     assert_eq!(start["has_more"], false);
     let cursor = start["next_cursor"].as_i64().unwrap();
     before.rollback().await.unwrap();
+    drop(before);
     let open = support::shift(&orm, config).await;
     let mut tx = orm.begin(SUPERUSER_ID).await.unwrap();
     let s = tx
@@ -171,6 +226,7 @@ async fn scenario() {
         Cell::Decimal(total)
     );
     tx.commit().await.unwrap();
+    drop(tx);
     let next = support::shift(&orm, config).await;
     let mut tx = orm.begin(SUPERUSER_ID).await.unwrap();
     let held = tx
@@ -200,6 +256,7 @@ async fn scenario() {
         Cell::Decimal(total)
     );
     tx.commit().await.unwrap();
+    drop(tx);
     let mut tx = orm.begin(SUPERUSER_ID).await.unwrap();
     let first = event_page(&mut tx, config, cursor, 2).await;
     assert_eq!(first["has_more"], true);
@@ -250,14 +307,17 @@ async fn scenario() {
         json!([])
     );
     observer.rollback().await.unwrap();
+    drop(observer);
     tx.rollback().await.unwrap();
+    drop(tx);
     let mut observer = orm.begin(SUPERUSER_ID).await.unwrap();
     assert_eq!(
         event_page(&mut observer, config, last, 10).await["next_cursor"],
         last
     );
     observer.rollback().await.unwrap();
-    event_reader_access(&db, &orm, config).await;
+    drop(observer);
+    event_reader_access(&db, &orm, &application, config).await;
 }
 
 async fn event_page(tx: &mut Transaction, config: i64, after: i64, limit: i64) -> Json {
@@ -275,7 +335,12 @@ async fn event_page(tx: &mut Transaction, config: i64, after: i64, limit: i64) -
     )
 }
 
-async fn event_reader_access(db: &erp_testkit::TestDb, orm: &erp_orm::Orm, config: i64) {
+async fn event_reader_access(
+    db: &erp_testkit::TestDb,
+    orm: &erp_orm::Orm,
+    application: &erp_orm::Orm,
+    config: i64,
+) {
     use erp_orm::{Command, RawVals};
     let company = support::xid(db, "membership", "demo_operator").await;
     let group = support::xid(db, "point_of_sale", "group_event_reader").await;
@@ -319,6 +384,7 @@ async fn event_reader_access(db: &erp_testkit::TestDb, orm: &erp_orm::Orm, confi
     let uid = erp_orm::UserId::new(user.int().unwrap()).unwrap();
     let user_record = user.rec_ids()[0];
     tx.commit().await.unwrap();
+    drop(tx);
     for bound in [false, true, false] {
         let mut admin = orm.begin(SUPERUSER_ID).await.unwrap();
         let allowed = if bound { vec![user_record] } else { vec![] };
@@ -335,7 +401,8 @@ async fn event_reader_access(db: &erp_testkit::TestDb, orm: &erp_orm::Orm, confi
             .await
             .unwrap();
         admin.commit().await.unwrap();
-        let mut reader = orm.begin(uid).await.unwrap();
+        drop(admin);
+        let mut reader = application.begin(uid).await.unwrap();
         let env = reader.env().with_company(company).unwrap();
         let register = env.records("pos.config").unwrap().browse([config]).unwrap();
         let page = register

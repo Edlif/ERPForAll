@@ -136,7 +136,9 @@ impl PosConfig {
         vals: RawVals,
         sup: Super,
     ) -> Result<()> {
-        let binding_only = vals.len() == 1 && vals.contains("event_reader_ids");
+        this.as_records().check_access(tx, Operation::Write).await?;
+        let binding_only = vals.len() == 1
+            && (vals.contains("event_reader_ids") || vals.commands("event_reader_ids").is_some());
         let revision_only = vals.len() == 1 && vals.contains("revision") && this.env().su();
         if !binding_only && !revision_only {
             for register in this.as_records().iter() {
@@ -284,6 +286,7 @@ impl PosPaymentMethod {
         vals: RawVals,
         sup: Super,
     ) -> Result<()> {
+        this.as_records().check_access(tx, Operation::Write).await?;
         for m in this.as_records().iter() {
             let c = m.related(tx, "config_id").await?;
             if let Some(v) = vals.get("config_id")

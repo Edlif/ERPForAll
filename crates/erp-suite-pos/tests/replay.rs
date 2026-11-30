@@ -65,7 +65,8 @@ fn durable_page_orders_cash_receipts_once_and_leaves_other_shifts_private() {
         .unwrap();
 }
 async fn scenario() {
-    let (db, orm) = support::demo().await;
+    let (db, setup) = support::demo().await;
+    let orm = support::application(&db, &setup).await;
     let cfg = support::xid(&db, "point_of_sale", "demo_register").await;
     let company = support::xid(&db, "membership", "demo_operator").await;
     let other_company = support::xid(&db, "membership", "demo_participant").await;
@@ -74,7 +75,7 @@ async fn scenario() {
         UserId::new(support::xid(&db, "point_of_sale", "demo_cashier_partner").await).unwrap();
     let cash = support::xid(&db, "point_of_sale", "demo_cash").await;
     let product = support::xid(&db, "point_of_sale", "demo_service").await;
-    let shift = support::shift(&orm, cfg).await;
+    let shift = support::shift(&setup, cfg).await;
     let mut tx = orm.begin(cashier).await.unwrap();
     let s = session(&tx, company, shift);
     let catalog = body(
@@ -130,6 +131,7 @@ async fn scenario() {
             .unwrap()
     );
     tx.commit().await.unwrap();
+    drop(tx);
 
     let db_client = db.client().await.unwrap();
     let bid: i64 = db_client
@@ -148,11 +150,13 @@ async fn scenario() {
             .is_err()
     );
     other.rollback().await.unwrap();
+    drop(other);
 
     let mut lost = orm.begin(cashier).await.unwrap();
     let s = session(&lost, company, shift);
     assert!(!step(&s, &mut lost, bid).await.finished);
     lost.rollback().await.unwrap(); // a worker loses its DB transaction before publishing an ACK
+    drop(lost);
 
     let mut first = orm.begin(cashier).await.unwrap();
     let s = session(&first, company, shift);
@@ -164,6 +168,7 @@ async fn scenario() {
     let partial = status(&s, &mut first, "page-001").await;
     assert_eq!(partial["outcomes"][0]["state"], "paid");
     first.commit().await.unwrap();
+    drop(first);
 
     let mut next = orm.begin(cashier).await.unwrap();
     let s = session(&next, company, shift);
@@ -197,6 +202,7 @@ async fn scenario() {
         Cell::Decimal(quote["total"].as_str().unwrap().parse().unwrap())
     );
     next.commit().await.unwrap();
+    drop(next);
 
     // A lost acknowledgment can reappear in a later page after an operator retires a tender.
     // The accepted receipt still returns its committed order and never adds a second payment.

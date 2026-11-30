@@ -33,6 +33,7 @@ fn earn_redeem_reserve_concurrently_and_post_both_companies() {
 
 async fn scenario() {
     let (db, orm) = support::demo().await;
+    let application = support::application(&db, &orm).await;
     let card_id = support::xid(&db, "membership", "demo_card").await;
     let operator = support::xid(&db, "membership", "demo_operator").await;
     let store = support::xid(&db, "membership", "demo_participant").await;
@@ -210,7 +211,7 @@ async fn scenario() {
     let partner = support::xid(&db, "membership", "demo_customer").await;
     let program = support::xid(&db, "membership", "demo_program").await;
     let clearing = support::xid(&db, "membership", "demo_voucher_clearing").await;
-    let mut user = orm
+    let mut user = application
         .begin(erp_orm::UserId::new(cashier).unwrap())
         .await
         .unwrap();
@@ -488,10 +489,21 @@ async fn scenario() {
     tx.commit().await.unwrap();
 
     let worker = support::xid(&db, "membership", "user_expiry").await;
-    let mut job = orm
+    let mut job = application
         .begin(erp_orm::UserId::new(worker).unwrap())
         .await
         .unwrap();
+    // The scheduler remains an ordinary internal account with no administration privileges.
+    let admin_group = support::xid(&db, "base", "group_system").await;
+    let direct_admin: bool = job
+        .query(
+            "SELECT EXISTS(SELECT 1 FROM res_groups_users_rel WHERE uid=$1 AND gid=$2)",
+            &[&worker, &admin_group],
+        )
+        .await
+        .unwrap()[0]
+        .get(0);
+    assert!(!direct_admin);
     let sched = job.env().records("membership.program").unwrap();
     let args = erp_orm::jobs::StepArgs {
         payload: serde_json::Value::Null,

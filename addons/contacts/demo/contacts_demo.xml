@@ -23,13 +23,13 @@ Demo contacts with invented names. The Contacts app defines no model of its own,
     <field name="zip">40111</field>
     <field name="category_id" eval="[(6, 0, [ref('tag_demo_customer')])]"/>
   </record>
-  <record id="partner_demo_lumbung_sari" model="res.partner">
+  <record id="partner_demo_lumbung_sari" model="res.partner" context="{'allowed_company_ids': [ref('base.main_company')]}">
     <field name="name">Sari Wulandari</field>
     <field name="parent_id" ref="partner_demo_lumbung"/>
     <field name="email">sari@lumbung-teknik.example</field>
     <field name="phone">+62 21 555 0102</field>
   </record>
-  <record id="partner_demo_lumbung_budi" model="res.partner">
+  <record id="partner_demo_lumbung_budi" model="res.partner" context="{'allowed_company_ids': [ref('base.main_company')]}">
     <field name="name">Budi Prasetyo</field>
     <field name="parent_id" ref="partner_demo_lumbung"/>
     <field name="email">budi@lumbung-teknik.example</field>
@@ -45,7 +45,7 @@ Demo contacts with invented names. The Contacts app defines no model of its own,
     <field name="zip">60123</field>
     <field name="category_id" eval="[(6, 0, [ref('tag_demo_supplier')])]"/>
   </record>
-  <record id="partner_demo_tirta_dewi" model="res.partner">
+  <record id="partner_demo_tirta_dewi" model="res.partner" context="{'allowed_company_ids': [ref('base.main_company')]}">
     <field name="name">Dewi Anggraini</field>
     <field name="parent_id" ref="partner_demo_tirta"/>
     <field name="email">dewi@tirta-logistik.example</field>

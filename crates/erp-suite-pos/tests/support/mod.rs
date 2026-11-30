@@ -9,7 +9,7 @@ use std::path::Path;
 
 use erp_fields::{Cell, DateTime};
 use erp_modules::{AddonIndex, InitOptions, ModuleName, ModuleSystem};
-use erp_orm::{Context, Orm, RawVals, SUPERUSER_ID};
+use erp_orm::{Command, Context, Orm, RawVals, SUPERUSER_ID};
 use erp_sdk::{Domain, SearchOptions};
 use erp_testkit::{TemplateDb, TestDb, deadpool_postgres::Pool};
 
@@ -75,52 +75,147 @@ fn system(pool: Pool) -> ModuleSystem {
         .unwrap()
 }
 
-pub async fn demo() -> (TestDb, Orm) {
-    let db = TemplateDb::clone_or_init("erp-suite-pos:retail-demo:v3", |pool| async move {
-        let system = system(pool);
-        let init = Box::pin(
-            system.initialize(
-                InitOptions::new()
-                    .with_demo(true)
-                    .with_skip_auto_install(true),
-            ),
+/// The normal database bootstrap creates its administrator before business addons install
+/// service accounts. This test template needs that same invariant without fixture credentials.
+async fn create_bootstrap_administrator(orm: &Orm) -> Result<(), Box<dyn std::error::Error>> {
+    use erp_sdk::script::{XmlId, env_ref};
+    let mut tx = orm.begin(SUPERUSER_ID).await?;
+    let env = tx.env();
+    let company = env_ref(&mut tx, &env, &XmlId::parse("base.main_company")?, true)
+        .await?
+        .ok_or("base.main_company is missing")?;
+    let administrators = env_ref(&mut tx, &env, &XmlId::parse("base.group_system")?, true)
+        .await?
+        .ok_or("base.group_system is missing")?;
+    let name = "Retail fixture administrator";
+    let partner = env
+        .records("res.partner")?
+        .create(
+            &mut tx,
+            vec![
+                RawVals::new()
+                    .set_cell("name", Cell::Str(name.into()))
+                    .set_cell("company_id", Cell::Id(company.int()?)),
+            ],
         )
+        .await?;
+    env.records("res.users")?
+        .create(
+            &mut tx,
+            vec![
+                RawVals::new()
+                    .set_cell("name", Cell::Str(name.into()))
+                    .set_cell(
+                        "login",
+                        Cell::Str("retail-fixture-admin@example.invalid".into()),
+                    )
+                    .set_cell("partner_id", Cell::Id(partner.int()?))
+                    .set_cell("company_id", Cell::Id(company.int()?))
+                    .set_commands(
+                        "company_ids",
+                        [Command::link(company.ensure_one()?.rec_ids()[0])],
+                    )
+                    .set_commands(
+                        "group_ids",
+                        [Command::link(administrators.ensure_one()?.rec_ids()[0])],
+                    ),
+            ],
+        )
+        .await?;
+    tx.commit().await?;
+    Ok(())
+}
+
+fn installation_failure(error: impl std::error::Error) -> String {
+    let mut message = error.to_string();
+    let mut cause = error.source();
+    while let Some(error) = cause {
+        message.push_str(": ");
+        message.push_str(&error.to_string());
+        cause = error.source();
+    }
+    message
+}
+pub async fn demo() -> (TestDb, Orm) {
+    let db = TemplateDb::builder("erp-suite-pos:retail-demo:v4")
+        .pool_size(8) // Parallel cashier, stock, policy resolver and durable worker transactions.
+        .clone_or_init(|pool| async move {
+            let system = system(pool);
+            let init = Box::pin(
+                system.initialize(
+                    InitOptions::new()
+                        .with_demo(true)
+                        .with_skip_auto_install(true),
+                ),
+            )
+            .await
+            .map_err(installation_failure)?;
+            if !init.post_commit.is_clean() {
+                return Err(format!("initialize POS demo: {:?}", init.post_commit));
+            }
+            create_bootstrap_administrator(&init.orm)
+                .await
+                .map_err(|e| e.to_string())?;
+            // Existing retail installations can already provision purchasing routes for new warehouses.
+            let purchasing = Box::pin(system.button_immediate_install(
+                &system.system_env(Context::new()),
+                &[ModuleName::new("purchase_stock").unwrap()],
+            ))
+            .await
+            .map_err(installation_failure)?;
+            if !purchasing.post_commit.is_clean() {
+                return Err(format!("install purchasing: {:?}", purchasing.post_commit));
+            }
+            let installed = Box::pin(system.button_immediate_install(
+                &system.system_env(Context::new()),
+                &[ModuleName::new("pos_restaurant").unwrap()],
+            ))
+            .await
+            .map_err(installation_failure)?;
+            if !installed.post_commit.is_clean() || !installed.data_notices.is_empty() {
+                return Err(format!(
+                    "install POS demo: {:?}, {:?}",
+                    installed.post_commit, installed.data_notices
+                ));
+            }
+            Ok::<(), String>(())
+        })
         .await
-        .map_err(|e| e.to_string())?;
-        if !init.post_commit.is_clean() {
-            return Err(format!("initialize POS demo: {:?}", init.post_commit));
-        }
-        // Existing retail installations can already provision purchasing routes for new warehouses.
-        let purchasing = Box::pin(system.button_immediate_install(
-            &system.system_env(Context::new()),
-            &[ModuleName::new("purchase_stock").unwrap()],
-        ))
-        .await
-        .map_err(|e| e.to_string())?;
-        if !purchasing.post_commit.is_clean() {
-            return Err(format!("install purchasing: {:?}", purchasing.post_commit));
-        }
-        let installed = Box::pin(system.button_immediate_install(
-            &system.system_env(Context::new()),
-            &[ModuleName::new("pos_restaurant").unwrap()],
-        ))
-        .await
-        .map_err(|e| e.to_string())?;
-        if !installed.post_commit.is_clean() || !installed.data_notices.is_empty() {
-            return Err(format!(
-                "install POS demo: {:?}, {:?}",
-                installed.post_commit, installed.data_notices
-            ));
-        }
-        Ok::<(), String>(())
-    })
-    .await
-    .unwrap();
+        .unwrap();
     let orm = Box::pin(system(db.pool().clone()).load())
         .await
         .unwrap()
         .orm;
     (db, orm)
+}
+
+/// User/worker requests use the same groups and record rules as a served node. Administrative
+/// fixture setup uses the module-system ORM returned by `demo`.
+#[allow(
+    dead_code,
+    reason = "only the cases exercising ordinary actors require the policy-backed ORM"
+)]
+pub async fn application(db: &TestDb, orm: &Orm) -> Orm {
+    let registry = orm.registry().clone();
+    let pool = db.pool().clone();
+    let policy = erp_security::source::PolicySource::build(registry.clone(), pool.clone())
+        .await
+        .unwrap();
+    let views = orm
+        .env(SUPERUSER_ID, Context::new())
+        .generation_attachment::<erp_views::PublishedViewTypes>()
+        .unwrap();
+    Orm::builder(registry.clone(), pool)
+        .generation_attachment(erp_orm::GenerationAttachment::new(registry.clone(), views))
+        .require_core_tables(erp_security::auth::core_tables())
+        .require_core_tables(erp_addon_base::partner_hierarchy::core_tables())
+        .resolver(erp_security::resolver::Resolver::for_registry(&registry).unwrap())
+        .policy(std::sync::Arc::new(policy) as std::sync::Arc<dyn erp_orm::PolicyProvider>)
+        .impls(erp_modules::base_models::IMPLS.iter().copied())
+        .constraints(erp_modules::base_models::CONSTRAINTS.iter().copied())
+        .unlink_hook(erp_data::model_data::UNLINK_HOOK)
+        .build()
+        .unwrap()
 }
 
 pub async fn xid(db: &TestDb, module: &str, name: &str) -> i64 {
