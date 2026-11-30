@@ -208,7 +208,7 @@ async fn world() -> World {
     ]);
     let mut models = BTreeMap::new();
     for model in h.registry().models() {
-        let name: &str = &model.name;
+        let name = model.name;
         if name.starts_with("mail.") || name.starts_with("discuss.") {
             let xmlid = format!("model_{}", name.replace('.', "_"));
             models.insert(xmlid, model_row(&client, name, name).await);
