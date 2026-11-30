@@ -37,6 +37,7 @@
   <menuitem id="entries" name="Time Entries" parent="root" action="entry_action" sequence="40"/>
   <menuitem id="cost" name="Labour Cost Analysis" parent="root" action="cost_action" groups="hr_timesheet.group_cost" sequence="50"/>
   <menuitem id="cost_shares" name="Labour Cost by Analytic Distribution" parent="root" action="cost_share_action" groups="hr_timesheet.group_cost" sequence="51"/>
+  <record id="cost_shares" model="ir.ui.menu"><field name="web_icon">lucide:chart-pie</field></record>
   <record id="project_timesheet_form" model="ir.ui.view"><field name="name">project.project.form.timesheet</field><field name="model">project.project</field><field name="inherit_id" ref="project.project_project_view_form"/>
     <field name="arch" type="xml"><xpath expr="//sheet" position="before"><header><button type="object" name="action_log_time" string="Log time"/></header></xpath>
       <xpath expr="//field[@name='company_id']" position="after"><field name="analytic_distribution" widget="analytic_distribution" groups="project.group_project_manager"/></xpath></field></record>

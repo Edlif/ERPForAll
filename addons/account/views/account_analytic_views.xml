@@ -568,6 +568,7 @@
     <field name="view_mode">list,form</field><field name="view_id" ref="view_analytic_blocked_pair_list"/>
   </record>
   <menuitem id="menu_analytic_blocked_pairs" name="Blocked Analytic Combinations" parent="menu_finance_configuration" action="action_analytic_blocked_pairs" groups="account.group_account_manager" sequence="84"/>
+  <record id="menu_analytic_blocked_pairs" model="ir.ui.menu"><field name="web_icon">lucide:shield</field></record>
   <menuitem id="menu_analytic_items" name="Analytic Items" parent="menu_finance_entries" action="action_analytic_line" groups="account.group_cost_center_controlling" sequence="40"/>
   <menuitem id="menu_cost_allocation_runs" name="Cost Allocation Runs" parent="menu_finance_entries" action="action_cost_allocation_run" groups="account.group_cost_center_controlling" sequence="42"/>
   <menuitem id="menu_analytic_plans" name="Analytic Dimensions" parent="menu_finance_configuration" action="action_analytic_plan" groups="account.group_account_manager,account.group_cost_center_controlling" sequence="81"/>
