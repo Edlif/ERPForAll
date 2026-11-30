@@ -21,10 +21,12 @@ fn saved_transcripts_bind_owner_request_and_source_visibility() {
             .unwrap();
         assert_eq!(previous_read(&mut tx, id).await.unwrap(), None);
         tx.commit().await.unwrap();
+        drop(tx);
 
         let mut tx = retail.orm.begin(owner).await.unwrap();
         assert!(begin(&mut tx, None, first, "Retry").await.is_err());
         tx.rollback().await.unwrap();
+        drop(tx);
 
         let mut tx = retail.orm.begin(owner).await.unwrap();
         assert_eq!(
@@ -51,11 +53,13 @@ fn saved_transcripts_bind_owner_request_and_source_visibility() {
         assert_eq!(rows[1]["text"], "Start with suppliers");
         assert!(!rows[3]["text"].as_str().unwrap().contains("Sensitive"));
         tx.commit().await.unwrap();
+        drop(tx);
 
         let mut tx = retail.orm.begin(other).await.unwrap();
         assert!(previous_read(&mut tx, id).await.is_err());
         assert!(transcript(&mut tx, id, true).await.is_err());
         tx.rollback().await.unwrap();
+        drop(tx);
         let mut tx = retail.orm.begin(owner).await.unwrap();
         let session = tx
             .env()

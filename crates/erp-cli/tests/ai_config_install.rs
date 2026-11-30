@@ -59,13 +59,14 @@ async fn install(db: &TestDb) -> Orm {
         ],
     )
     .await
+    .0
 }
 
 async fn install_modules(
     db: &TestDb,
     modules: &[&str],
     code: &[&'static erp_registry::AddonDescriptor],
-) -> Orm {
+) -> (Orm, Arc<ModuleSystem>) {
     let mut index = AddonIndex::new(true);
     index.add_dev_path(addons());
     let identities = index
@@ -111,7 +112,7 @@ async fn install_modules(
         "{:?}",
         installed.post_commit
     );
-    installed.orm
+    (installed.orm, Arc::new(system))
 }
 async fn xid(orm: &Orm, name: &str) -> i64 {
     let mut tx = orm.begin(SUPERUSER_ID).await.unwrap();

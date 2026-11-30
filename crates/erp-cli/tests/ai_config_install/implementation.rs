@@ -75,8 +75,29 @@ fn scoped_project_resumes_and_import_receipt_is_atomic() {
                 .get(0),
         )
         .unwrap();
-        let other_company: i64 = setup.query("INSERT INTO res_company (name,currency_id,tz) SELECT 'Second implementation',currency_id,'UTC' FROM res_company WHERE id=$1 RETURNING id::int8",&[&company]).await.unwrap()[0].get(0);
+        let companies = setup.env().records("res.company").unwrap();
+        let currency = companies
+            .browse([company])
+            .unwrap()
+            .cell(&mut setup, "currency_id")
+            .await
+            .unwrap();
+        let other_company = companies
+            .create(
+                &mut setup,
+                vec![
+                    erp_sdk::RawVals::new()
+                        .set_cell("name", erp_sdk::Cell::Str("Second implementation".into()))
+                        .set_cell("currency_id", currency)
+                        .set_cell("tz", erp_sdk::Cell::Str("UTC".into())),
+                ],
+            )
+            .await
+            .unwrap()
+            .int()
+            .unwrap();
         setup.commit().await.unwrap();
+        drop(setup);
         let context =
             Context::from_pairs([("allowed_company_ids", Value::list([Value::Int(company)]))]);
         let mut tx = orm.begin_with(admin, context.clone()).await.unwrap();
@@ -149,6 +170,7 @@ fn scoped_project_resumes_and_import_receipt_is_atomic() {
             .unwrap();
         assert!(done);
         tx.commit().await.unwrap();
+        drop(tx);
 
         // The same principal's setup actions must return ordinary records and compare the
         // settings revision before applying a write. No HTTP provider credentials are used.
@@ -223,6 +245,7 @@ fn scoped_project_resumes_and_import_receipt_is_atomic() {
         };
         assert_eq!(saved["values"][0]["value"], 3);
         master.commit().await.unwrap();
+        drop(master);
 
         let contacts = racing.env().records("res.partner").unwrap();
         assert!(
@@ -241,6 +264,7 @@ fn scoped_project_resumes_and_import_receipt_is_atomic() {
                 .is_err()
         );
         racing.rollback().await.unwrap();
+        drop(racing);
         let mut edit = orm.begin_with(admin, context.clone()).await.unwrap();
         let contacts = edit.env().records("res.partner").unwrap();
         contacts
@@ -264,6 +288,7 @@ fn scoped_project_resumes_and_import_receipt_is_atomic() {
             0
         );
         edit.commit().await.unwrap();
+        drop(edit);
         let mut stale = orm.begin_with(admin, context.clone()).await.unwrap();
         let settings = stale.env().records("ir.config.setting").unwrap();
         assert!(
@@ -281,6 +306,7 @@ fn scoped_project_resumes_and_import_receipt_is_atomic() {
                 .is_err()
         );
         stale.rollback().await.unwrap();
+        drop(stale);
 
         let mut foreign = orm.begin_with(admin, context.clone()).await.unwrap();
         let contacts = foreign.env().records("res.partner").unwrap();
@@ -298,6 +324,7 @@ fn scoped_project_resumes_and_import_receipt_is_atomic() {
             .await;
         assert!(matches!(duplicate,Err(error) if error.message().contains("already exists")));
         foreign.rollback().await.unwrap();
+        drop(foreign);
 
         let mut wrong = orm.begin_with(admin, context.clone()).await.unwrap();
         let project_model = wrong.env().records("ai.implementation.project").unwrap();
@@ -315,6 +342,7 @@ fn scoped_project_resumes_and_import_receipt_is_atomic() {
                 .is_err()
         );
         wrong.rollback().await.unwrap();
+        drop(wrong);
 
         let mut buyer = orm.begin_with(users[0], context.clone()).await.unwrap();
         let blind = buyer
@@ -330,6 +358,7 @@ fn scoped_project_resumes_and_import_receipt_is_atomic() {
                 .is_err()
         );
         buyer.rollback().await.unwrap();
+        drop(buyer);
 
         // Governed browser imports resume at the native load RPC after admission.
         // A successful call must write the same receipt seen by a subsequent file upload.
@@ -370,12 +399,14 @@ fn scoped_project_resumes_and_import_receipt_is_atomic() {
             serde_json::json!([company])
         );
         rpc.commit().await.unwrap();
+        drop(rpc);
         let mut retry = orm.begin_with(admin, scoped).await.unwrap();
         let duplicate = StepImport::prepare(&mut retry, "res.company", &cols, &raw).await;
         assert!(
             matches!(duplicate, Err(error) if error.message().contains("already been imported"))
         );
         retry.rollback().await.unwrap();
+        drop(retry);
 
         let context = context.with("ai_implementation_step_id", Value::Int(id));
         let fields = ["name"];
@@ -387,6 +418,7 @@ fn scoped_project_resumes_and_import_receipt_is_atomic() {
             .unwrap();
         receipt.complete(&mut failed_import, 1).await.unwrap();
         failed_import.rollback().await.unwrap();
+        drop(failed_import);
         let mut imported = orm.begin_with(admin, context.clone()).await.unwrap();
         StepImport::prepare(&mut imported, &model, &fields, &rows)
             .await
@@ -396,6 +428,7 @@ fn scoped_project_resumes_and_import_receipt_is_atomic() {
             .await
             .unwrap();
         imported.commit().await.unwrap();
+        drop(imported);
         let mut retry = orm.begin_with(admin, context).await.unwrap();
         let duplicate = StepImport::prepare(&mut retry, &model, &fields, &rows).await;
         assert!(

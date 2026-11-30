@@ -8,12 +8,13 @@ pub(super) struct Retail {
     pub users: Vec<UserId>,
 }
 pub(super) async fn install(db: &TestDb) -> Retail {
-    let installed = install_modules(
+    let (installed, system) = install_modules(
         db,
         &["ai_base", "purchase", "sale", "stock"],
         erp_cli::native_addons::DESCRIPTORS,
     )
     .await;
+    erp_cli::module::bind_settings_catalogue(system).unwrap();
     let mut setup = installed.begin(SUPERUSER_ID).await.unwrap();
     setup.install_audit_schema().await.unwrap();
     let company: i64 = setup

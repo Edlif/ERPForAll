@@ -40,6 +40,7 @@ fn saved_definitions_follow_group_membership_and_source_rights_on_every_open() {
             .await
             .unwrap();
         setup.commit().await.unwrap();
+        drop(setup);
         let def = json!({"panels":[{"title":"Sales","model":"sale.order","groupby":["state"],"aggregates":["id:count"],"domain":[],"limit":8,"order":""}]}).to_string();
         let mut owner = orm.begin(admin).await.unwrap();
         let model = owner.env().records("ai.insight").unwrap();
@@ -71,6 +72,7 @@ fn saved_definitions_follow_group_membership_and_source_rights_on_every_open() {
         );
         assert_eq!(live["panels"][0]["method"], "web_read_group");
         owner.commit().await.unwrap();
+        drop(owner);
         let mut reader = orm.begin(users[0]).await.unwrap();
         let private = reader
             .env()
@@ -85,6 +87,7 @@ fn saved_definitions_follow_group_membership_and_source_rights_on_every_open() {
                 .unwrap()
         );
         reader.rollback().await.unwrap();
+        drop(reader);
 
         let mut owner = orm.begin(admin).await.unwrap();
         let shared = owner
@@ -101,6 +104,7 @@ fn saved_definitions_follow_group_membership_and_source_rights_on_every_open() {
             .await
             .unwrap();
         owner.commit().await.unwrap();
+        drop(owner);
         let mut reader = orm.begin(users[0]).await.unwrap();
         let shared = reader
             .env()
@@ -127,6 +131,7 @@ fn saved_definitions_follow_group_membership_and_source_rights_on_every_open() {
                 .unwrap_err();
         assert_eq!(source_error.kind(), ErrorKind::Access);
         reader.rollback().await.unwrap();
+        drop(reader);
 
         let mut sales = orm.begin(users[1]).await.unwrap();
         let foreign = sales
@@ -157,6 +162,7 @@ fn saved_definitions_follow_group_membership_and_source_rights_on_every_open() {
             .is_err()
         );
         sales.rollback().await.unwrap();
+        drop(sales);
         let mut owner = orm.begin(admin).await.unwrap();
         let shared = owner
             .env()
@@ -172,6 +178,7 @@ fn saved_definitions_follow_group_membership_and_source_rights_on_every_open() {
             .await
             .unwrap();
         owner.commit().await.unwrap();
+        drop(owner);
         let mut reader = orm.begin(users[0]).await.unwrap();
         let private = reader
             .env()
@@ -186,6 +193,7 @@ fn saved_definitions_follow_group_membership_and_source_rights_on_every_open() {
                 .unwrap()
         );
         reader.rollback().await.unwrap();
+        drop(reader);
         db.cleanup().await.unwrap();
     });
 }
