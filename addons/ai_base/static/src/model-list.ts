@@ -114,7 +114,7 @@ function picker(env: WidgetEnvironment, multiple: boolean): WidgetHandle {
       if (!field.readonly) {
         const remove = document.createElement("button");
         remove.type = "button"; remove.textContent = "×"; remove.disabled = !edit;
-        remove.dataset.modelId = id;
+        remove.dataset["modelId"] = id;
         remove.setAttribute("aria-label", "Remove " + id); remove.onclick = () => change(choice.filter(name => name !== id));
         item.append(remove);
       }
@@ -128,7 +128,7 @@ function picker(env: WidgetEnvironment, multiple: boolean): WidgetHandle {
     retry.hidden = !key || (!catalog && !failure); retry.disabled = !edit;
     if (focusIndex >= 0 && edit) {
       const buttons = Array.from(selectedList.querySelectorAll("button"));
-      const same = buttons.find(button => button.dataset.modelId === previousButtons[focusIndex]!.dataset.modelId);
+      const same = buttons.find(button => button.dataset["modelId"] === previousButtons[focusIndex]!.dataset["modelId"]);
       const target = same ?? buttons[Math.min(focusIndex, buttons.length - 1)] ?? (select.disabled ? retry : select);
       if (!target.hidden && !target.disabled) target.focus({ preventScroll: true });
     }
