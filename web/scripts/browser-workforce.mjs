@@ -185,7 +185,12 @@ try {
     await open(manager, calendar);
     await manager.getByRole("button", { name: new RegExp(title) }).click();
     await button(manager, "Open").click();
-    await button(manager, "Accept").click();
+    // RSVP closes the dialog and reloads the grid. Wait for the old chip to leave
+    // the DOM before opening the updated meeting.
+    const originalChip = await manager.locator(".calendar-event").filter({ hasText: title }).elementHandle();
+    await recordAction(manager, "Accept", "calendar.event", "respond");
+    if (originalChip) await manager.waitForFunction((chip) => !chip.isConnected, originalChip);
+
     await manager.getByRole("button", { name: new RegExp(title) }).click();
     await button(manager, "Open").click();
     await manager.getByText(lead.name + " · accepted", { exact: true }).waitFor();
