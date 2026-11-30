@@ -54,6 +54,7 @@ pub const ACCOUNT: &[(&str, &[&str])] = &[
             "menu_action_payment_term",
             "menu_action_res_partner_bank_form",
             "menu_analytic_accounts",
+            "menu_analytic_blocked_pairs",
             "menu_analytic_distribution_models",
             "menu_analytic_items",
             "menu_analytic_plans",
