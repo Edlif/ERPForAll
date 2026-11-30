@@ -26,6 +26,7 @@ fn encoder(family: Family) -> RequestEncoder<'static> {
         family,
         nonce: NONCE.to_owned(),
         request_bytes: crate::config::DEFAULT_REQUEST_BYTES,
+        continuations: Mutex::default(),
     }
 }
 
@@ -484,9 +485,9 @@ fn request_admission_counts_accumulated_tool_results_and_instruction_pieces() {
 fn request_wire_limit_counts_exact_compact_bytes() {
     let body = json!({"value":"one\"two"});
     let bytes = serde_json::to_vec(&body).unwrap().len();
-    assert_eq!(admission::check_wire_size(&body, bytes), Ok(()));
+    assert_eq!(admission::wire_size(&body, bytes), Ok(bytes));
     assert_eq!(
-        admission::check_wire_size(&body, bytes - 1),
+        admission::wire_size(&body, bytes - 1),
         Err("request exceeds ai.max_request_bytes")
     );
 }

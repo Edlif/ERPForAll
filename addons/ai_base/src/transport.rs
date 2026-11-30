@@ -179,6 +179,14 @@ impl ConfiguredRoute {
 }
 
 impl ProviderTransport<'_> {
+    /// Measure the compact request, including this turn's private continuation blocks.
+    ///
+    /// # Errors
+    /// Returns the same admission errors as sending the request.
+    pub fn request_bytes(&self, request: &ToolTurnRequest) -> Result<usize, ProviderError> {
+        self.encoder.encode_with_size(request).map(|(_, size)| size)
+    }
+
     fn unavailable(&self, message: impl Into<String>) -> ProviderError {
         ProviderError::Unavailable {
             provider: self.provider.to_owned(),

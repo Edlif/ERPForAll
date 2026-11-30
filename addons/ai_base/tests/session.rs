@@ -1134,3 +1134,352 @@ async fn private_operation_payload_is_immutable_and_consumed_with_the_business_t
     );
     replay.rollback().await.unwrap();
 }
+
+async fn monthly_budget_fixture(
+    h: &Harness,
+    company: i64,
+) -> (i64, i64, erp_addon_ai_base::routing::ConfiguredRoute) {
+    use erp_addon_ai_base::{config::Credentials, routing};
+    use std::{fs, os::unix::fs::PermissionsExt};
+
+    for user in [7, 8] {
+        seed_user(h, user, company).await;
+    }
+    let begin = |user| {
+        h.orm().begin_with(
+            erp_sdk::UserId::new(user).unwrap(),
+            erp_sdk::Context::new().with_company_id(company),
+        )
+    };
+    let mut tx = h.begin().await.unwrap();
+    let native: i64 = tx
+        .query(
+            "SELECT currency_id FROM res_company WHERE id=$1",
+            &[&company],
+        )
+        .await
+        .unwrap()[0]
+        .get(0);
+    let foreign = tx
+        .env()
+        .records("res.currency")
+        .unwrap()
+        .create(
+            &mut tx,
+            vec![
+                RawVals::new()
+                    .set_cell("name", Cell::Str("XTS".into()))
+                    .set_cell("symbol", Cell::Str("T".into())),
+            ],
+        )
+        .await
+        .unwrap()
+        .ids()[0];
+    tx.execute(
+        "INSERT INTO ai_provider(name,family,base_url,allowed_models,model_limit,active)
+         VALUES ('fixture','openai_compatible','http://127.0.0.1:11434/v1','[\"test-model\"]',1,true)", &[],
+    ).await.unwrap();
+    tx.execute(
+        "INSERT INTO ai_route(name,company_id,task_kind,provider_id,model)
+         SELECT 'Test',$1,'assistant',id,'test-model' FROM ai_provider WHERE name='fixture'",
+        &[&company],
+    )
+    .await
+    .unwrap();
+    tx.execute(
+        "INSERT INTO ai_budget(name,company_id,user_id,provider_id,model,period,token_limit,cost_limit,input_rate,output_rate)
+         SELECT 'Test',$1,limits.user_id,p.id,'test-model','month',100,limits.cost_limit,limits.input_rate,0
+         FROM ai_provider p CROSS JOIN (VALUES (NULL::bigint,20,1000),(7,8,0)) limits(user_id,cost_limit,input_rate)
+         WHERE p.name='fixture'", &[&company],
+    ).await.unwrap();
+    tx.commit().await.unwrap();
+    drop(tx);
+
+    let dir = tempfile::tempdir().unwrap();
+    let key = dir.path().join("fixture.key");
+    fs::write(&key, "fixture-only").unwrap();
+    fs::set_permissions(key, fs::Permissions::from_mode(0o600)).unwrap();
+    let config = "[provider.fixture]\nkey_file='fixture.key'"
+        .parse()
+        .unwrap();
+    let credentials = Credentials::load(Some(&config), dir.path()).unwrap();
+    let mut tx = begin(7).await.unwrap();
+    let route = routing::resolve(&tx.env(), &mut tx, &credentials)
+        .await
+        .unwrap();
+    tx.rollback().await.unwrap();
+    (native, foreign, route)
+}
+
+#[tokio::test]
+async fn currency_switch_preserves_usage_and_requires_personal_budget_reconfirmation() {
+    use erp_addon_ai_base::ledger::reserve;
+    let h = harness().await;
+    let company = seed_company(&h, "Billing currency fixture").await;
+    let (native, foreign, route) = monthly_budget_fixture(&h, company).await;
+    let begin = |user| {
+        h.orm().begin_with(
+            erp_sdk::UserId::new(user).unwrap(),
+            erp_sdk::Context::new().with_company_id(company),
+        )
+    };
+    let mut tx = begin(7).await.unwrap();
+    let pending = reserve(&mut tx, "old-currency", &route, 8, 1, 30)
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+    drop(tx);
+
+    let mut admin = h.begin().await.unwrap();
+    admin
+        .execute(
+            "UPDATE ai_budget SET billing_currency_id=$2 WHERE company_id=$1 AND user_id IS NULL",
+            &[&company, &foreign],
+        )
+        .await
+        .unwrap();
+    admin.commit().await.unwrap();
+    drop(admin);
+    let mut tx = begin(7).await.unwrap();
+    pending.settle(&mut tx, Some((8, 1))).await.unwrap();
+    tx.commit().await.unwrap();
+    drop(tx);
+
+    // The user previously approved eight units in the old currency. Reprice the limit explicitly.
+    let mut tx = begin(7).await.unwrap();
+    let mismatch = reserve(&mut tx, "unconfirmed", &route, 1, 1, 30)
+        .await
+        .err()
+        .unwrap();
+    assert!(
+        mismatch
+            .message()
+            .starts_with("erp.ai.budget_currency_mismatch:"),
+        "{mismatch}"
+    );
+    tx.rollback().await.unwrap();
+    drop(tx);
+    let mut admin = h.begin().await.unwrap();
+    admin.execute("UPDATE ai_budget SET billing_currency_id=$2,cost_limit=7 WHERE company_id=$1 AND user_id=7",
+                  &[&company,&foreign]).await.unwrap();
+    admin.commit().await.unwrap();
+    drop(admin);
+
+    let mut tx = begin(7).await.unwrap();
+    let allowed = reserve(&mut tx, "new-currency", &route, 7, 1, 30)
+        .await
+        .unwrap();
+    allowed.settle(&mut tx, Some((7, 1))).await.unwrap();
+    tx.commit().await.unwrap();
+    drop(tx);
+    let mut tx = begin(7).await.unwrap();
+    let personal = reserve(&mut tx, "personal-cap", &route, 1, 1, 30)
+        .await
+        .err()
+        .unwrap();
+    assert!(
+        personal
+            .message()
+            .contains("user allowance is insufficient"),
+        "{personal}"
+    );
+    tx.rollback().await.unwrap();
+    drop(tx);
+
+    let mut tx = begin(8).await.unwrap();
+    let remaining = reserve(&mut tx, "company-balance", &route, 13, 1, 30)
+        .await
+        .unwrap();
+    remaining.settle(&mut tx, Some((13, 1))).await.unwrap();
+    tx.commit().await.unwrap();
+    drop(tx);
+    let mut tx = begin(8).await.unwrap();
+    let exhausted = reserve(&mut tx, "company-cap", &route, 1, 1, 30)
+        .await
+        .err()
+        .unwrap();
+    assert!(
+        exhausted
+            .message()
+            .contains("company allowance is insufficient"),
+        "{exhausted}"
+    );
+    tx.rollback().await.unwrap();
+    drop(tx);
+
+    let mut admin = h.begin().await.unwrap();
+    let rows = admin
+        .query(
+            "SELECT billing_currency_id,cost FROM ai_usage WHERE company_id=$1 ORDER BY id",
+            &[&company],
+        )
+        .await
+        .unwrap();
+    let amounts: Vec<(i64, i64)> = rows.iter().map(|r| (r.get(0), r.get(1))).collect();
+    assert_eq!(amounts, [(native, 8), (foreign, 7), (foreign, 13)]);
+    admin.execute("UPDATE ai_budget SET billing_currency_id=NULL, cost_limit=CASE WHEN user_id IS NULL THEN 20 ELSE 8 END WHERE company_id=$1", &[&company]).await.unwrap();
+    admin.commit().await.unwrap();
+    drop(admin);
+    let mut tx = begin(7).await.unwrap();
+    let back = reserve(&mut tx, "return-to-native", &route, 1, 1, 30)
+        .await
+        .err()
+        .unwrap();
+    assert!(
+        back.message().contains("user allowance is insufficient"),
+        "{back}"
+    );
+    tx.rollback().await.unwrap();
+    drop(tx);
+
+    // Starting a different monetary allowance never resets the month's 31 tokens already used.
+    let mut admin = h.begin().await.unwrap();
+    admin
+        .execute(
+            "UPDATE ai_budget SET token_limit=31 WHERE company_id=$1 AND user_id IS NULL",
+            &[&company],
+        )
+        .await
+        .unwrap();
+    admin.commit().await.unwrap();
+    drop(admin);
+    let mut tx = begin(8).await.unwrap();
+    let tokens = reserve(&mut tx, "cross-currency-tokens", &route, 1, 1, 30)
+        .await
+        .err()
+        .unwrap();
+    assert!(
+        tokens
+            .message()
+            .contains("company allowance is insufficient"),
+        "{tokens}"
+    );
+    tx.rollback().await.unwrap();
+    drop(tx);
+    h.cleanup().await.unwrap();
+}
+
+#[tokio::test]
+async fn partial_period_allowance_expires_after_its_inclusive_utc_date() {
+    use erp_addon_ai_base::ledger::reserve;
+    let h = harness().await;
+    let company = seed_company(&h, "Budget transfer fixture").await;
+    let (native, foreign, route) = monthly_budget_fixture(&h, company).await;
+    let begin = || {
+        h.orm().begin_with(
+            erp_sdk::UserId::new(8).unwrap(),
+            erp_sdk::Context::new().with_company_id(company),
+        )
+    };
+    let mut admin = h.begin().await.unwrap();
+    let id: i64 = admin
+        .query(
+            "UPDATE ai_budget SET billing_currency_id=$2, temporary_cost_limit=5,
+            temporary_limit_through=(clock_timestamp() AT TIME ZONE 'UTC')::date, cost_limit=3
+         WHERE company_id=$1 AND user_id IS NULL RETURNING id",
+            &[&company, &native],
+        )
+        .await
+        .unwrap()[0]
+        .get(0);
+    admin.commit().await.unwrap();
+    drop(admin);
+
+    let mut tx = begin().await.unwrap();
+    let error = reserve(&mut tx, "regular-limit", &route, 4, 1, 30)
+        .await
+        .err()
+        .unwrap();
+    assert!(
+        error
+            .message()
+            .contains("company allowance is insufficient"),
+        "{error}"
+    );
+    tx.rollback().await.unwrap();
+    drop(tx);
+    let mut admin = h.begin().await.unwrap();
+    let budget = admin
+        .env()
+        .records("ai.budget")
+        .unwrap()
+        .browse([id])
+        .unwrap();
+    let error = budget
+        .write(
+            &mut admin,
+            RawVals::new().set_cell("billing_currency_id", Cell::Id(foreign)),
+        )
+        .await
+        .unwrap_err();
+    assert!(error.message().contains("temporary"), "{error}");
+    admin.rollback().await.unwrap();
+    drop(admin);
+    let mut admin = h.begin().await.unwrap();
+    admin
+        .execute("UPDATE ai_budget SET cost_limit=20 WHERE id=$1", &[&id])
+        .await
+        .unwrap();
+    admin.commit().await.unwrap();
+    drop(admin);
+
+    let mut tx = begin().await.unwrap();
+    let allowed = reserve(&mut tx, "transfer-balance", &route, 5, 1, 30)
+        .await
+        .unwrap();
+    allowed.settle(&mut tx, Some((5, 1))).await.unwrap();
+    tx.commit().await.unwrap();
+    drop(tx);
+    let mut tx = begin().await.unwrap();
+    let error = reserve(&mut tx, "transfer-cap", &route, 1, 1, 30)
+        .await
+        .err()
+        .unwrap();
+    assert!(
+        error
+            .message()
+            .contains("company allowance is insufficient"),
+        "{error}"
+    );
+    tx.rollback().await.unwrap();
+    drop(tx);
+
+    // Once the date expires, enforce the regular limit less the five units already consumed.
+    let mut admin = h.begin().await.unwrap();
+    admin.execute("UPDATE ai_budget SET temporary_limit_through=(clock_timestamp() AT TIME ZONE 'UTC')::date - 1 WHERE id=$1",&[&id]).await.unwrap();
+    admin.commit().await.unwrap();
+    drop(admin);
+    let mut tx = begin().await.unwrap();
+    let remainder = reserve(&mut tx, "regular-balance", &route, 15, 1, 30)
+        .await
+        .unwrap();
+    remainder.settle(&mut tx, Some((15, 1))).await.unwrap();
+    tx.commit().await.unwrap();
+    drop(tx);
+    let mut tx = begin().await.unwrap();
+    let error = reserve(&mut tx, "full-period-cap", &route, 1, 1, 30)
+        .await
+        .err()
+        .unwrap();
+    assert!(
+        error
+            .message()
+            .contains("company allowance is insufficient"),
+        "{error}"
+    );
+    tx.rollback().await.unwrap();
+    drop(tx);
+
+    for invalid in [
+        "UPDATE ai_budget SET temporary_limit_through=NULL WHERE temporary_cost_limit=5",
+        "UPDATE ai_budget SET temporary_cost_limit=-1 WHERE temporary_cost_limit=5",
+        "UPDATE ai_budget SET billing_currency_id=NULL WHERE temporary_cost_limit=5",
+        "UPDATE ai_budget SET billing_currency_id=(SELECT currency_id FROM res_company LIMIT 1), temporary_cost_limit=1,temporary_limit_through=CURRENT_DATE WHERE user_id=7",
+    ] {
+        let mut admin = h.begin().await.unwrap();
+        let err = admin.execute(invalid, &[]).await.unwrap_err();
+        assert_eq!(err.sqlstate(), Some("23514"), "{err}");
+        admin.rollback().await.unwrap();
+    }
+    h.cleanup().await.unwrap();
+}

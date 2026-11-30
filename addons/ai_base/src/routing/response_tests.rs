@@ -130,6 +130,99 @@ fn anthropic_offline_exchange_keeps_order_and_call_id() {
 }
 
 #[test]
+fn anthropic_signed_thinking_survives_tool_rounds_privately() {
+    let configured = route("anthropic");
+    let adapter = configured.request_encoder().unwrap();
+    let mut messages = vec![user()];
+    let mut expected = Vec::new();
+    for (id, signature) in [("call_1", "opaque-first"), ("call_2", "opaque-second")] {
+        adapter.encode(&request(messages.clone())).unwrap();
+        let content = json!([
+            {"type":"thinking", "thinking":"", "signature":signature},
+            {"type":"text", "text":"Checking."},
+            {"type":"redacted_thinking", "data":"opaque-redaction"},
+            {"type":"tool_use", "id":id, "name":"check_stock", "input":{"sku":"A-7"}}
+        ]);
+        let bytes = changed(ANTHROPIC_REPLY, |body| body["content"] = content.clone());
+        let response = adapter.decode_response(&bytes).unwrap();
+        assert_eq!(response.parts().len(), 2);
+        assert!(!format!("{response:?}").contains("opaque"));
+        let ContentPart::ToolCall(call) = &response.parts()[1] else {
+            panic!("expected a call")
+        };
+        let label = DataSource::new(ToolName::new("check_stock").unwrap(), None, vec![]).unwrap();
+        let result = ToolResult::new(call.id().clone(), LabelledData::new(label, json!(1)), false);
+        messages.push(TurnMessage::new(TurnRole::Assistant, response.parts().to_vec()).unwrap());
+        messages
+            .push(TurnMessage::new(TurnRole::User, vec![ContentPart::ToolResult(result)]).unwrap());
+        expected.push(content);
+    }
+    let follow_up = request(messages);
+    let (body, metered_bytes) = adapter.encode_with_size(&follow_up).unwrap();
+    assert_eq!(metered_bytes, serde_json::to_vec(&body).unwrap().len());
+    assert_eq!(body["messages"][1]["content"], expected[0]);
+    assert_eq!(body["messages"][3]["content"], expected[1]);
+    let other = configured
+        .request_encoder()
+        .unwrap()
+        .encode(&follow_up)
+        .unwrap();
+    assert!(!other.to_string().contains("opaque"));
+}
+
+#[test]
+fn anthropic_final_answer_only_exposes_text_and_usage() {
+    let configured = route("anthropic");
+    let adapter = configured.request_encoder().unwrap();
+    let bytes = changed(ANTHROPIC_REPLY, |body| {
+        body["stop_reason"] = json!("end_turn");
+        body["content"] = json!([
+            {"type":"thinking", "thinking":"private reasoning", "signature":"private signature"},
+            {"type":"redacted_thinking", "data":"private redaction"},
+            {"type":"text", "text":"All done."}
+        ]);
+    });
+    let reply = adapter.decode_response(&bytes).unwrap();
+    assert_eq!(
+        reply.parts(),
+        &[ContentPart::AssistantText("All done.".to_owned())]
+    );
+    assert_eq!(reply.usage().completion_tokens, 6);
+    assert!(!format!("{reply:?}").contains("private"));
+}
+
+#[test]
+fn signed_continuation_counts_against_the_followup_wire_limit() {
+    let mut configured = route("anthropic");
+    configured.request_bytes = 3000;
+    let adapter = configured.request_encoder().unwrap();
+    let bytes = changed(ANTHROPIC_REPLY, |body| {
+        body["content"].as_array_mut().unwrap().insert(
+            0,
+            json!({
+                "type":"thinking", "thinking":"", "signature":"s".repeat(2650)
+            }),
+        );
+    });
+    let reply = adapter.decode_response(&bytes).unwrap();
+    let ContentPart::ToolCall(call) = &reply.parts()[1] else {
+        panic!("expected a call")
+    };
+    let label = DataSource::new(ToolName::new("check_stock").unwrap(), None, vec![]).unwrap();
+    let result = ToolResult::new(call.id().clone(), LabelledData::new(label, json!(1)), false);
+    let req = request(vec![
+        user(),
+        TurnMessage::new(TurnRole::Assistant, reply.parts().to_vec()).unwrap(),
+        TurnMessage::new(TurnRole::User, vec![ContentPart::ToolResult(result)]).unwrap(),
+    ]);
+    assert!(configured.request_encoder().unwrap().encode(&req).is_ok());
+    assert!(
+        matches!(adapter.encode(&req), Err(ProviderError::InvalidRequest { message, .. })
+        if message == "request exceeds ai.max_request_bytes")
+    );
+}
+
+#[test]
 fn openai_offline_exchange_keeps_call_id() {
     let id = "call_example_09";
     let history = exchange("openai_compatible", OPENAI_REPLY, id);

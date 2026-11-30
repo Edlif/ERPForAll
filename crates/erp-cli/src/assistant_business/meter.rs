@@ -1,22 +1,20 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 //! A provider exchange has its own settled charge. The next reservation replaces the
 //! previous admission lease atomically, so concurrent turns cannot bypass either budget.
-use erp_addon_ai_base::{ledger, routing::ConfiguredRoute};
+use erp_addon_ai_base::{ledger, routing::ConfiguredRoute, transport::ProviderTransport};
 use erp_fields::{Error, Result};
 use erp_orm::{CompanyId, Context, CredentialOptions, Principal, Transaction};
 use erp_sdk::ai::{ToolTurnRequest, UsageRecord};
 use erp_security::auth::{Auth, SessionSecret};
 
-pub(crate) fn estimate(route: &ConfiguredRoute, request: &ToolTurnRequest) -> Result<i64> {
-    let encoded = route
-        .request_encoder()
-        .and_then(|encoder| encoder.encode(request))
-        .map_err(|_| {
-            Error::validation("erp.ai.message_invalid: message exceeds the provider request limit.")
-        })?;
-    let bytes = serde_json::to_vec(&encoded)
-        .map_err(|_| Error::internal("Could not encode the provider request."))?;
-    i64::try_from(bytes.len())
+pub(crate) fn estimate(
+    transport: &ProviderTransport<'_>,
+    request: &ToolTurnRequest,
+) -> Result<i64> {
+    let bytes = transport.request_bytes(request).map_err(|_| {
+        Error::validation("erp.ai.message_invalid: message exceeds the provider request limit.")
+    })?;
+    i64::try_from(bytes)
         .map_err(|_| Error::validation("erp.ai.message_invalid: message is too large."))
 }
 
@@ -60,8 +58,12 @@ impl Meter<'_> {
         self.usage = Some((usage.prompt_tokens.into(), usage.completion_tokens.into()));
     }
 
-    pub async fn next(&mut self, request: &ToolTurnRequest) -> Result<()> {
-        let input = estimate(self.route, request)?;
+    pub async fn next(
+        &mut self,
+        transport: &ProviderTransport<'_>,
+        request: &ToolTurnRequest,
+    ) -> Result<()> {
+        let input = estimate(transport, request)?;
         let output = request
             .max_tokens()
             .ok_or_else(|| Error::invariant("Unbounded assistant request."))?;

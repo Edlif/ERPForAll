@@ -1,9 +1,12 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 //! Request bodies for the AI provider protocols supported by a configured route.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
+use std::sync::Mutex;
 
-use erp_sdk::ai::{ContentPart, ProviderError, ToolTurnRequest, ToolTurnResponse, TurnRole};
+use erp_sdk::ai::{
+    ContentPart, ProviderError, ToolCallId, ToolTurnRequest, ToolTurnResponse, TurnRole,
+};
 use serde_json::{Map, Value, json};
 
 pub(crate) const MAX_RESPONSE_BYTES: usize = 1024 * 1024;
@@ -33,6 +36,22 @@ pub struct RequestEncoder<'route> {
     family: Family,
     nonce: String,
     request_bytes: usize,
+    continuations: Mutex<Continuations>,
+}
+
+// Private to this provider and this turn. The SDK, assistant transcript and logs only see
+// visible parts. Key by a provider-issued call ID and verify the entire message before replay.
+#[derive(Default)]
+struct Continuations {
+    by_call: HashMap<ToolCallId, (Vec<ContentPart>, Vec<Value>)>,
+    bytes: usize,
+}
+
+fn first_call(parts: &[ContentPart]) -> Option<&ToolCallId> {
+    parts.iter().find_map(|part| match part {
+        ContentPart::ToolCall(call) => Some(call.id()),
+        _ => None,
+    })
 }
 
 impl<'route> RequestEncoder<'route> {
@@ -64,6 +83,7 @@ impl<'route> RequestEncoder<'route> {
             family,
             nonce,
             request_bytes,
+            continuations: Mutex::default(),
         })
     }
 
@@ -74,6 +94,13 @@ impl<'route> RequestEncoder<'route> {
     /// Returns [`ProviderError::InvalidRequest`] when the request cannot be represented in the
     /// route's protocol or exceeds the request admission limits. The error omits message and argument values.
     pub fn encode(&self, request: &ToolTurnRequest) -> Result<Value, ProviderError> {
+        self.encode_with_size(request).map(|(body, _)| body)
+    }
+
+    pub(crate) fn encode_with_size(
+        &self,
+        request: &ToolTurnRequest,
+    ) -> Result<(Value, usize), ProviderError> {
         self.encode_body(request)
             .map_err(|message| ProviderError::InvalidRequest {
                 provider: self.provider.to_owned(),
@@ -90,15 +117,33 @@ impl<'route> RequestEncoder<'route> {
     /// Returns [`ProviderError::InvalidResponse`] for a malformed, oversized, unsupported or
     /// inconsistent response. Errors omit raw provider text and argument values.
     pub fn decode_response(&self, body: &[u8]) -> Result<ToolTurnResponse, ProviderError> {
-        response::decode(self.family, body, self.provider).map_err(|message| {
-            ProviderError::InvalidResponse {
-                provider: self.provider.to_owned(),
-                message: message.to_owned(),
+        let invalid = |message: &str| ProviderError::InvalidResponse {
+            provider: self.provider.to_owned(),
+            message: message.to_owned(),
+        };
+        let (reply, continuation) =
+            response::decode(self.family, body, self.provider).map_err(invalid)?;
+        if let Some(native) = continuation {
+            let id = first_call(reply.parts())
+                .ok_or_else(|| invalid("missing Anthropic continuation call"))?;
+            let mut saved = self
+                .continuations
+                .lock()
+                .map_err(|_| invalid("continuation state unavailable"))?;
+            if saved.by_call.contains_key(id) {
+                return Err(invalid("Anthropic continuation repeats a tool call ID"));
             }
-        })
+            let size = admission::wire_size(&native, self.request_bytes - saved.bytes)
+                .map_err(|_| invalid("Anthropic continuations exceed the request byte limit"))?;
+            saved.bytes += size;
+            saved
+                .by_call
+                .insert(id.clone(), (reply.parts().to_vec(), native));
+        }
+        Ok(reply)
     }
 
-    fn encode_body(&self, request: &ToolTurnRequest) -> Result<Value, String> {
+    fn encode_body(&self, request: &ToolTurnRequest) -> Result<(Value, usize), String> {
         admission::preflight(request, self.family, self.request_bytes).map_err(str::to_owned)?;
         if request.model().trim().is_empty() || request.model() != self.model {
             return Err("request model must equal the configured route model".to_owned());
@@ -163,8 +208,8 @@ impl<'route> RequestEncoder<'route> {
             body.insert("system".to_owned(), Value::Array(history.system));
         }
         let body = Value::Object(body);
-        admission::check_wire_size(&body, self.request_bytes).map_err(str::to_owned)?;
-        Ok(body)
+        let bytes = admission::wire_size(&body, self.request_bytes).map_err(str::to_owned)?;
+        Ok((body, bytes))
     }
 
     fn encode_history(&self, request: &ToolTurnRequest) -> Result<EncodedHistory, String> {
@@ -291,6 +336,22 @@ impl<'route> RequestEncoder<'route> {
             match (self.family, role) {
                 (Family::Anthropic, TurnRole::System) => history.system.extend(content),
                 (Family::Anthropic, TurnRole::User | TurnRole::Assistant) => {
+                    if role == TurnRole::Assistant
+                        && let Some(id) = first_call(message.parts())
+                    {
+                        let saved = self
+                            .continuations
+                            .lock()
+                            .map_err(|_| "continuation state unavailable")?;
+                        if let Some((original, native)) = saved.by_call.get(id) {
+                            if original != message.parts() {
+                                return Err(format!(
+                                    "message {index}: Anthropic continuation has changed"
+                                ));
+                            }
+                            content.clone_from(native);
+                        }
+                    }
                     history.anthropic_message(role, content);
                 }
                 (

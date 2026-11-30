@@ -177,7 +177,7 @@ impl Budget {
 
 // Count the actual compact provider JSON with no body buffer. The preflight already
 // bounds serialization work and nesting; this last check covers all wire scaffolding.
-pub(super) fn check_wire_size(body: &Value, limit: usize) -> Result<(), &'static str> {
+pub(super) fn wire_size(body: &impl serde::Serialize, limit: usize) -> Result<usize, &'static str> {
     let mut wire = WireSize {
         remaining: limit,
         exceeded: false,
@@ -188,7 +188,8 @@ pub(super) fn check_wire_size(body: &Value, limit: usize) -> Result<(), &'static
         } else {
             "provider request JSON encoding failed"
         }
-    })
+    })?;
+    Ok(limit - wire.remaining)
 }
 
 struct WireSize {

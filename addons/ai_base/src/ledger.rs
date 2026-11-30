@@ -3,12 +3,13 @@
 use erp_sdk::{prelude::*, settings::ParameterDecl};
 
 /// Daily or monthly spending policy for one company, optionally further restricted to a user.
-/// No default budget authorizes spending. Rates are micro-units of the company currency per
+/// No default budget authorizes spending. Rates are micro-units of the billing currency per
 /// thousand input/output tokens for the exact provider and model named by the operator.
 #[model(name="ai.budget",description="Assistant Budget", company_access=direct(field="company_id",branch="exact",empty="deny"), constraints=[
     ("_scope","UNIQUE NULLS NOT DISTINCT (company_id,user_id)","Only one assistant budget is allowed per scope."),
     ("_pricing","CHECK (user_id IS NOT NULL OR input_rate > 0 OR output_rate > 0 OR COALESCE(confirmed_free,false))","Explicitly confirm a free provider or enter the applicable rates."),
     ("_user_pricing","CHECK (user_id IS NULL OR (input_rate=0 AND output_rate=0 AND NOT COALESCE(confirmed_free,false)))","A user limit inherits pricing from the company budget."),
+    ("_temporary_limit","CHECK ((temporary_limit_through IS NULL AND COALESCE(temporary_cost_limit,0)=0) OR (temporary_limit_through IS NOT NULL AND user_id IS NULL AND billing_currency_id IS NOT NULL AND temporary_cost_limit IS NOT NULL AND temporary_cost_limit BETWEEN 0 AND 1000000000000))","A temporary allowance needs a company budget, an explicit billing currency, a nonnegative limit and an end date."),
     ("_limits","CHECK (token_limit BETWEEN 1 AND 1000000000 AND cost_limit BETWEEN 1 AND 1000000000000 AND input_rate BETWEEN 0 AND 1000000 AND output_rate BETWEEN 0 AND 1000000)","Enter bounded positive allowances and nonnegative model rates.")
 ])]
 struct AiBudget {
@@ -33,12 +34,24 @@ struct AiBudget {
     provider_id: Option<RecId>,
     #[field(char, required = true, size = 1024)]
     model: Option<Arc<str>>,
+    /// Empty uses the company currency. A personal allowance must use the same units as the company budget.
+    #[field(
+        many2one,
+        comodel = "res.currency",
+        ondelete = "restrict",
+        string = "Billing currency"
+    )]
+    billing_currency_id: Option<RecId>,
     #[field(selection,required=true,default="month",selection=[("day","Day"),("month","Month")])]
     period: Option<Arc<str>>,
     #[field(integer, required = true)]
     token_limit: i32,
     #[field(bigint, required = true)]
     cost_limit: erp_sdk::BigInt,
+    #[field(bigint, string = "Temporary cost limit (micro-units)")]
+    temporary_cost_limit: Option<erp_sdk::BigInt>,
+    #[field(date, string = "Apply temporary limit through (UTC)")]
+    temporary_limit_through: Option<Date>,
     #[field(integer, required = true, default = 0)]
     input_rate: i32,
     #[field(boolean, default = false)]
@@ -47,6 +60,35 @@ struct AiBudget {
     output_rate: i32,
     #[field(bigint, readonly = true)]
     revision: erp_sdk::BigInt,
+}
+
+#[methods(AiBudget, addon = "ai_base")]
+impl AiBudget {
+    #[method(override)]
+    async fn write(
+        this: &RecordSet<AiBudget>,
+        tx: &mut Transaction,
+        vals: RawVals,
+        sup: Super,
+    ) -> Result<()> {
+        let records = this.as_records();
+        if let Some(currency) = vals.get("billing_currency_id")
+            && !vals.contains("temporary_cost_limit")
+        {
+            records.check_access(tx, erp_sdk::Operation::Write).await?;
+            records.lock_for_update(tx, true).await?;
+            for record in records.iter() {
+                if record.cell(tx, "temporary_limit_through").await? != Cell::Null
+                    && record.cell(tx, "billing_currency_id").await? != *currency
+                {
+                    return Err(Error::validation(
+                        "Clear or re-enter the temporary cost limit when changing its billing currency.",
+                    ));
+                }
+            }
+        }
+        sup.call(tx, records, (vals,)).await
+    }
 }
 
 /// One reservation and settlement for one real dispatch. No customer prompt or reply is stored.
@@ -89,6 +131,16 @@ struct AiUsage {
     tokens: erp_sdk::BigInt,
     #[field(bigint, required = true)]
     cost: erp_sdk::BigInt,
+    /// Snapshotted at admission so a later policy change cannot relabel historical costs.
+    #[field(
+        many2one,
+        comodel = "res.currency",
+        required,
+        readonly,
+        ondelete = "restrict",
+        string = "Billing currency"
+    )]
+    billing_currency_id: Option<RecId>,
     #[field(bigint)]
     input_tokens: erp_sdk::BigInt,
     #[field(bigint)]
@@ -238,13 +290,27 @@ pub async fn reserve(
     }
     // A real write, even under repeatable-read, either serializes this policy revision or fails
     // before transmission. Both company and optional user budgets participate in the same tx.
-    let budgets=tx.query("UPDATE ai_budget b SET revision=COALESCE(revision,0)+1 FROM ai_provider p WHERE b.provider_id=p.id AND b.company_id=$1 AND (b.user_id IS NULL OR b.user_id=$2) RETURNING b.user_id,b.period,b.token_limit,b.cost_limit,b.input_rate,b.output_rate,p.name,b.model",&[&company,&uid]).await?;
+    let budgets = tx
+        .query(
+            "UPDATE ai_budget b SET revision=COALESCE(revision,0)+1
+         FROM ai_provider p, res_company c
+         WHERE b.provider_id=p.id AND b.company_id=c.id AND b.company_id=$1
+           AND (b.user_id IS NULL OR b.user_id=$2)
+         RETURNING b.user_id,b.period,b.token_limit,
+                   CASE WHEN b.temporary_limit_through >= (statement_timestamp() AT TIME ZONE 'UTC')::date
+                        THEN LEAST(b.cost_limit,b.temporary_cost_limit) ELSE b.cost_limit END,
+                   b.input_rate,b.output_rate,
+                   p.name,b.model,COALESCE(b.billing_currency_id,c.currency_id)",
+            &[&company, &uid],
+        )
+        .await?;
     let company_policy = budgets
         .iter()
         .find(|r| r.get::<_, Option<i64>>(0).is_none())
         .ok_or_else(|| {
             Error::user("erp.ai.budget_missing: configure an assistant budget for this company.")
         })?;
+    let currency: i64 = company_policy.get(8);
     let in_rate = i64::from(company_policy.get::<_, i32>(4));
     let out_rate = i64::from(company_policy.get::<_, i32>(5));
     let tokens = input
@@ -257,9 +323,24 @@ pub async fn reserve(
                 "erp.ai.budget_missing: update the budget for the selected provider and model.",
             ));
         }
+        if row.get::<_, i64>(8) != currency {
+            return Err(Error::user(
+                "erp.ai.budget_currency_mismatch: Set the personal allowance and its billing currency to match the company budget.",
+            ));
+        }
         let user: Option<i64> = row.get(0);
         let period: String = row.get(1);
-        let sums=tx.query("SELECT COALESCE(SUM(tokens),0)::bigint,COALESCE(SUM(cost),0)::bigint FROM ai_usage WHERE company_id=$1 AND ($2::bigint IS NULL OR user_id=$2) AND started_at >= date_trunc($3::text,clock_timestamp() AT TIME ZONE 'UTC')",&[&company,&user,&period]).await?;
+        // Tokens are comparable across currencies. Monetary allowances apply only to
+        // amounts in their own denomination, including earlier usage if switched back.
+        let sums = tx
+            .query(
+                "SELECT COALESCE(SUM(tokens),0)::bigint,
+                    COALESCE(SUM(cost) FILTER (WHERE billing_currency_id=$4),0)::bigint
+             FROM ai_usage WHERE company_id=$1 AND ($2::bigint IS NULL OR user_id=$2)
+               AND started_at >= date_trunc($3::text,clock_timestamp() AT TIME ZONE 'UTC')",
+                &[&company, &user, &period, &currency],
+            )
+            .await?;
         let max_tokens = i64::from(row.get::<_, i32>(2));
         let max_cost: i64 = row.get(3);
         if sums[0].get::<_, i64>(0) > max_tokens - tokens
@@ -275,7 +356,17 @@ pub async fn reserve(
     let provider = route.provider();
     let model = route.model();
     // The unique constraints close the snapshot race for a user signing in to two companies.
-    let inserted=tx.query("INSERT INTO ai_usage (company_id,user_id,provider,model,active_session,active_slot,state,started_at,expires_at,tokens,cost) SELECT $1,$2,$3,$4,$5,s,'reserved',clock_timestamp() AT TIME ZONE 'UTC',(clock_timestamp() AT TIME ZONE 'UTC')+make_interval(secs=>$6::int),$7,$8 FROM generate_series(1::bigint,$9::bigint) s WHERE NOT EXISTS (SELECT 1 FROM ai_usage running WHERE running.user_id=$2 AND running.active_slot=s) ORDER BY s LIMIT 1 ON CONFLICT DO NOTHING RETURNING id",&[&company,&uid,&provider,&model,&session,&expiry_seconds,&tokens,&reserved_cost,&concurrency]).await?;
+    let inserted = tx.query(
+        "INSERT INTO ai_usage
+            (company_id,user_id,provider,model,active_session,active_slot,state,started_at,
+             expires_at,tokens,cost,billing_currency_id)
+         SELECT $1,$2,$3,$4,$5,s,'reserved',clock_timestamp() AT TIME ZONE 'UTC',
+                (clock_timestamp() AT TIME ZONE 'UTC')+make_interval(secs=>$6::int),$7,$8,$10
+         FROM generate_series(1::bigint,$9::bigint) s
+         WHERE NOT EXISTS (SELECT 1 FROM ai_usage running WHERE running.user_id=$2 AND running.active_slot=s)
+         ORDER BY s LIMIT 1 ON CONFLICT DO NOTHING RETURNING id",
+        &[&company,&uid,&provider,&model,&session,&expiry_seconds,&tokens,&reserved_cost,&concurrency,&currency],
+    ).await?;
     let id = inserted
         .first()
         .ok_or_else(|| Error::user("erp.ai.busy: another assistant turn is in progress."))?
@@ -351,5 +442,66 @@ impl Reservation {
             }
         }
         Ok(())
+    }
+}
+
+/// Existing costs were always metered in the owning company's currency. Snapshot them
+/// before the schema requires a currency on both closed and outstanding reservations.
+#[erp_sdk::migration(addon = "ai_base", version = "0.6.0", stage = pre)]
+async fn snapshot_billing_currency(
+    tx: &mut Transaction,
+    _from: &erp_sdk::migrations::SemverVersion,
+) -> Result<()> {
+    tx.batch(
+        "DO $migration$ BEGIN
+           IF to_regclass('ai_usage') IS NOT NULL THEN
+             ALTER TABLE ai_usage ADD COLUMN IF NOT EXISTS billing_currency_id bigint;
+             UPDATE ai_usage u SET billing_currency_id=c.currency_id FROM res_company c
+              WHERE u.company_id=c.id AND u.billing_currency_id IS NULL;
+           END IF;
+         END $migration$;",
+    )
+    .await?;
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use erp_sdk::migrations::SemverVersion;
+    use erp_testkit::Harness;
+
+    #[tokio::test]
+    #[allow(clippy::unwrap_used, reason = "test assertions")]
+    async fn upgrading_legacy_usage_preserves_amounts_and_currency_on_retry() {
+        let harness = Harness::builder([&erp_addon_base::ADDON])
+            .build()
+            .await
+            .unwrap();
+        let mut tx = harness.begin().await.unwrap();
+        let old = SemverVersion::new(0, 5, 3);
+        snapshot_billing_currency(&mut tx, &old).await.unwrap();
+        tx.batch(
+            "CREATE TEMP TABLE res_company (id bigint, currency_id bigint);
+             CREATE TEMP TABLE ai_usage (id bigint, company_id bigint, cost bigint, state text);
+             INSERT INTO res_company VALUES (1,10),(2,20);
+             INSERT INTO ai_usage VALUES (1,1,5000,'settled'),(2,2,1300,'reserved');",
+        )
+        .await
+        .unwrap();
+        snapshot_billing_currency(&mut tx, &old).await.unwrap();
+        tx.execute("UPDATE res_company SET currency_id=30 WHERE id=2", &[])
+            .await
+            .unwrap();
+        snapshot_billing_currency(&mut tx, &old).await.unwrap();
+        let rows = tx
+            .query(
+                "SELECT billing_currency_id,cost FROM ai_usage ORDER BY id",
+                &[],
+            )
+            .await
+            .unwrap();
+        let amounts: Vec<(i64, i64)> = rows.iter().map(|row| (row.get(0), row.get(1))).collect();
+        assert_eq!(amounts, [(10, 5000), (20, 1300)]);
     }
 }

@@ -350,7 +350,7 @@ impl TextAssistant {
                 .with_max_tokens(max_tokens);
 
             // Bound the input reservation by the entire serialized provider payload, including its framing.
-            let estimated = assistant_business::meter::estimate(&route, &initial_req)?;
+            let estimated = assistant_business::meter::estimate(&transport, &initial_req)?;
             let timeout = self.credentials.exchange_timeout();
             let expiry = i32::try_from(timeout.as_secs().saturating_mul(2).saturating_add(2))
                 .map_err(|_| Error::internal("Invalid assistant timeout."))?;
@@ -539,7 +539,7 @@ render_canvas with a valid payload. Do not apologize, do not mention this notice
                         if first_exchange {
                             first_exchange = false;
                         } else {
-                            meter.next(&req).await?;
+                            meter.next(&transport, &req).await?;
                         }
                         rounds_used += 1;
                         let result = transport.complete_turn(&req).await;
@@ -651,7 +651,7 @@ render_canvas with a valid payload. Do not apologize, do not mention this notice
                                                 ));
                                             };
                                             let check = plan.intent_request(route.model(), &message)?;
-                                            meter.next(&check).await?;
+                                            meter.next(&transport, &check).await?;
                                             rounds_used += 1;
                                             let approval = transport
                                                 .complete_turn(&check)

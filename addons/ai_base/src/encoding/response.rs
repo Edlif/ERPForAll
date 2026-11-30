@@ -15,7 +15,7 @@ pub(super) fn decode(
     family: Family,
     bytes: &[u8],
     provider: &str,
-) -> Result<ToolTurnResponse, &'static str> {
+) -> Result<(ToolTurnResponse, Option<Vec<Value>>), &'static str> {
     if bytes.len() > MAX_RESPONSE_BYTES {
         return Err("response exceeds the decoder's maximum body size");
     }
@@ -28,7 +28,7 @@ pub(super) fn decode(
         Family::OpenAiCompatible => {
             let reply: OpenAiReply = serde_json::from_slice(bytes)
                 .map_err(|_| "invalid OpenAI response JSON or fields")?;
-            reply.decode(provider)
+            reply.decode(provider).map(|reply| (reply, None))
         }
     }
 }
@@ -39,7 +39,7 @@ struct AnthropicReply {
     kind: String,
     role: String,
     model: String,
-    content: Vec<AnthropicBlock>,
+    content: Vec<Box<RawValue>>,
     stop_reason: String,
     usage: AnthropicUsage,
 }
@@ -54,6 +54,9 @@ struct AnthropicBlock {
     // This must deserialize directly from the wire, before internally tagged enum
     // buffering or Value conversion can erase the original key occurrences.
     input: Option<Box<RawValue>>,
+    thinking: Option<String>,
+    signature: Option<String>,
+    data: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -65,7 +68,10 @@ struct AnthropicUsage {
 }
 
 impl AnthropicReply {
-    fn decode(self, provider: &str) -> Result<ToolTurnResponse, &'static str> {
+    fn decode(
+        self,
+        provider: &str,
+    ) -> Result<(ToolTurnResponse, Option<Vec<Value>>), &'static str> {
         if self.kind != "message" || self.role != "assistant" {
             return Err("Anthropic response must be an assistant message");
         }
@@ -77,7 +83,10 @@ impl AnthropicReply {
             _ => return Err("unsupported Anthropic stop reason (AI1.BASE-ADAPTERS)"),
         };
         let mut parts = Vec::with_capacity(self.content.len());
-        for block in self.content {
+        let mut has_thinking = false;
+        for raw in &self.content {
+            let block: AnthropicBlock = serde_json::from_str(raw.get())
+                .map_err(|_| "invalid Anthropic response JSON or fields")?;
             match block.kind.as_str() {
                 "text" => parts.push(assistant_text(
                     block.text.ok_or("Anthropic text block has no text")?,
@@ -93,6 +102,15 @@ impl AnthropicReply {
                     }
                     parts.push(tool_call(&id, name, input)?);
                 }
+                "thinking"
+                    if block.thinking.is_some()
+                        && block.signature.is_some_and(|value| !value.is_empty()) =>
+                {
+                    has_thinking = true;
+                }
+                "redacted_thinking" if block.data.is_some_and(|value| !value.is_empty()) => {
+                    has_thinking = true;
+                }
                 _ => return Err("unsupported Anthropic content block (AI1.BASE-ADAPTERS)"),
             }
         }
@@ -105,14 +123,27 @@ impl AnthropicReply {
                 tokens.checked_add(self.usage.cache_read_input_tokens.unwrap_or_default())
             })
             .ok_or("Anthropic input token count exceeds the supported range")?;
-        make_response(
+        let continuation = if has_thinking && reason == FinishReason::ToolUse {
+            // Anthropic authenticates the thinking blocks, including their original ordering.
+            Some(
+                self.content
+                    .iter()
+                    .map(|raw| serde_json::from_str(raw.get()))
+                    .collect::<Result<Vec<_>, _>>()
+                    .map_err(|_| "invalid Anthropic continuation")?,
+            )
+        } else {
+            None
+        };
+        let reply = make_response(
             provider,
             self.model,
             parts,
             reason,
             prompt_tokens,
             self.usage.output_tokens,
-        )
+        )?;
+        Ok((reply, continuation))
     }
 }
 

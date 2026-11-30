@@ -58,7 +58,7 @@
     <field name="arch" type="xml"><list>
       <field name="name"/><field name="company_id"/><field name="user_id"/>
       <field name="provider_id"/><field name="model"/><field name="period"/>
-      <field name="token_limit"/><field name="cost_limit" string="Cost limit (micro-units)"/>
+      <field name="billing_currency_id" string="Billing currency override"/><field name="token_limit"/><field name="cost_limit" string="Cost limit (micro-units)"/>
     </list></field>
   </record>
   <record id="budget_form" model="ir.ui.view">
@@ -69,8 +69,13 @@
         <field name="provider_id"/><field name="model"/>
       </group>
       <group string="Allowance">
+        <field name="billing_currency_id" string="Billing currency override" placeholder="Company currency"/>
         <field name="period"/><field name="token_limit" string="Token limit"/>
         <field name="cost_limit" string="Cost limit (micro-units)"/>
+      </group>
+      <group string="Temporary allowance" invisible="user_id">
+        <field name="temporary_limit_through"/>
+        <field name="temporary_cost_limit"/>
       </group>
       <group string="Company pricing">
         <field name="input_rate" invisible="user_id" string="Input price per 1,000 tokens (micro-units)"/>
@@ -88,7 +93,7 @@
     <field name="name">ai.usage.list</field><field name="model">ai.usage</field>
     <field name="arch" type="xml"><list create="false" edit="false" delete="false">
       <field name="started_at"/><field name="company_id"/><field name="user_id"/>
-      <field name="model"/><field name="state"/><field name="tokens"/><field name="cost" string="Cost (micro-units)"/>
+      <field name="model"/><field name="state"/><field name="tokens"/><field name="billing_currency_id"/><field name="cost" string="Cost (micro-units)"/>
     </list></field>
   </record>
   <record id="usage_form" model="ir.ui.view">
@@ -97,7 +102,7 @@
       <group string="Request"><field name="started_at"/><field name="state"/><field name="company_id"/>
         <field name="user_id"/><field name="provider"/><field name="model"/></group>
       <group string="Metering"><field name="input_tokens"/><field name="output_tokens"/>
-        <field name="tokens" string="Charged tokens"/><field name="cost" string="Cost (micro-units)"/>
+        <field name="tokens" string="Charged tokens"/><field name="billing_currency_id"/><field name="cost" string="Cost (micro-units)"/>
         <field name="elapsed_ms" string="Elapsed time (ms)"/></group>
     </sheet></form></field>
   </record>
