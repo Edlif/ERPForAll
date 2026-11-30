@@ -643,7 +643,7 @@ fn approval_queues_page_only_requests_visible_to_the_current_user() {
                 "DROP VIEW approval_request_view, approval_request_stage, approval_request_scope;
              ALTER TABLE ir_approval_request DROP COLUMN revision_archived_at;
              ALTER TABLE ir_approval_policy DROP COLUMN last_archived_at;
-             UPDATE ir_module_module SET latest_version='1.22' WHERE name='base';",
+             UPDATE ir_module_module SET latest_version='1.22.0' WHERE name='base';",
             ))
             .unwrap();
         success(&native_http::json_post(

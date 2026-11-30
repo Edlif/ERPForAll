@@ -248,6 +248,7 @@ async fn existing_references(
     // Legacy JSON can outlive a deleted user or group. Only existing references can appear
     // in the native relationship. The original policy remains the immutable engine record.
     let count = ids.len();
+    let reviewers = model == "res.users";
     let model = env.records(model)?;
     let domain = Domain::condition("id", Operator::In, ids)?;
     let options = SearchOptions::new().active_test(false);
@@ -265,5 +266,11 @@ async fn existing_references(
             "All reviewers must be visible when creating a workflow revision.",
         ));
     }
-    Ok(records.ids())
+    let visible = records.ids();
+    if reviewers && !super::reviewers_in_scope(tx, env, &visible).await? {
+        return Err(Error::access(
+            "All reviewers must be visible when creating a workflow revision.",
+        ));
+    }
+    Ok(visible)
 }

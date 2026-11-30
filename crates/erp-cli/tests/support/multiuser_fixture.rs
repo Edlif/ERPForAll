@@ -116,6 +116,7 @@ pub struct MultiuserFixture<'a> {
 
 /// Decode only an explicitly successful response. Bodies are omitted from diagnostics: a regression
 /// might return credential material where an error was expected.
+#[track_caller]
 pub fn success(reply: &Reply) -> Value {
     assert_eq!(
         reply.status, 200,

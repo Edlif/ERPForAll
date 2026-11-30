@@ -266,6 +266,22 @@ async fn technical_model(
         .ok_or_else(|| Error::validation("Choose an installed model."))
 }
 
+/// Approval reviewers must be able to work in one of the companies used to configure the policy.
+async fn reviewers_in_scope(tx: &mut Transaction, env: &Env, ids: &[i64]) -> Result<bool> {
+    if ids.is_empty() || env.su() {
+        return Ok(true);
+    }
+    let companies: Vec<i64> = tx.companies(env).await?.iter().map(|c| c.get()).collect();
+    let unique: std::collections::BTreeSet<_> = ids.iter().copied().collect();
+    let domain = Domain::condition("id", Operator::In, ids.to_vec())?
+        & Domain::condition("company_ids", Operator::In, companies)?;
+    let visible = env
+        .records("res.users")?
+        .search_with(tx, &domain, &SearchOptions::new().active_test(false))
+        .await?;
+    Ok(visible.len() == unique.len())
+}
+
 async fn steps(tx: &mut Transaction, record: &Records) -> Result<Vec<Data>> {
     let id = record.ensure_one()?.int()?;
     let model = record.env().records(STEP)?;
@@ -277,7 +293,13 @@ async fn steps(tx: &mut Transaction, record: &Records) -> Result<Vec<Data>> {
         // Compare against the complete saved plan. A draft must not publish or copy a
         // different set of stages or recipients because the editor switched companies.
         let complete = model.sudo(true).search_with(tx, &domain, &options).await?;
-        if complete.read_with(tx, STEP_FIELDS, Load::Raw).await? != visible {
+        let mut reviewers = Vec::new();
+        for row in &visible {
+            reviewers.extend(refs(row, "user_ids")?);
+        }
+        if complete.read_with(tx, STEP_FIELDS, Load::Raw).await? != visible
+            || !reviewers_in_scope(tx, record.env(), &reviewers).await?
+        {
             return Err(Error::access(
                 "Every configured stage and reviewer must be visible to revise or publish this workflow.",
             ));
