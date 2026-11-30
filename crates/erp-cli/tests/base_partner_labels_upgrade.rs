@@ -509,22 +509,25 @@ fn current_schema_lifecycle_fixture_recomputes_labels_preserves_edits_and_rolls_
                 .enable_all()
                 .build()
                 .unwrap();
-            let scenario = std::pin::pin!(partner_label_lifecycle_scenario());
-            runtime.block_on(scenario);
+            let db = runtime.block_on(TestDb::create()).unwrap();
+            let system = runtime.block_on(current_system(&db));
+            // Give initialization the same stack a direct lifecycle caller has;
+            // the fixture's later SQL checks and three upgrades form a separate future.
+            let initialized = runtime
+                .block_on(system.initialize(InitOptions::new().with_skip_auto_install(true)))
+                .unwrap();
+            assert!(initialized.post_commit.is_clean());
+            runtime.block_on(check_partner_label_upgrades(&db, &system));
+            drop(initialized);
+            drop(system);
+            runtime.block_on(db.cleanup()).unwrap();
         })
         .unwrap()
         .join()
         .unwrap();
 }
 
-async fn partner_label_lifecycle_scenario() {
-    let db = TestDb::create().await.unwrap();
-    let system = current_system(&db).await;
-    let initialized = system
-        .initialize(InitOptions::new().with_skip_auto_install(true))
-        .await
-        .unwrap();
-    assert!(initialized.post_commit.is_clean());
+async fn check_partner_label_upgrades(db: &TestDb, system: &ModuleSystem) {
     let client = db.client().await.unwrap();
     // Intentionally synthesize prior stored values in the CURRENT schema. The
     // genuine old-CLI test supplies historical installation evidence separately.
@@ -639,10 +642,6 @@ async fn partner_label_lifecycle_scenario() {
             .get::<_, bool>(0),
         "same-version repeat must not rerun the versioned migration"
     );
-    drop(client);
-    drop(initialized);
-    drop(system);
-    db.cleanup().await.unwrap();
 }
 
 fn private(path: &Path, value: &str) {
