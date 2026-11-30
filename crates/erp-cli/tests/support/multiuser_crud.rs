@@ -849,7 +849,7 @@ pub const MANIFEST: &[ModelCase] = &[
         // internal users read client actions so a menu can open one in the caller's rights.
         GRANT_BASIS,
         ALL_READ,
-        Rows::Absent,
+        Rows::Shipped,
         &[],
     ),
     read_only(
@@ -1037,7 +1037,25 @@ pub const MANIFEST: &[ModelCase] = &[
         GRANT_BASIS,
         SETTINGS,
     ),
+    // The approval service is part of base; the optional Approvals application grants
+    // eligible viewers access to its projected receipts when installed.
+    service("ir.approval.decision", "base"),
+    service("approval.request.scope", "base"),
+    service("approval.request.stage", "base"),
+    service("approval.request.view", "base"),
     // mail.*
+    mail("discuss.channel"),
+    mail("discuss.channel.member"),
+    mail("discuss.channel.pair"),
+    mail("mail.delivery.request"),
+    specialized("mail.document.preview", "mail", true),
+    mail("mail.document.template"),
+    specialized("mail.external.compose", "mail", true),
+    mail("mail.notification"),
+    mail("mail.outgoing"),
+    mail("mail.outgoing.attachment"),
+    mail("mail.outgoing.attempt"),
+    mail("mail.smtp.relay"),
     mail("mail.activity"),
     mail("mail.activity.type"),
     mail("mail.followers"),
@@ -1196,6 +1214,7 @@ pub fn manifest_problems() -> Vec<String> {
         .iter()
         .chain(super::multiuser_rpc_special::SERVICE_MODELS)
         .chain(super::multiuser_rpc_special::TRANSIENT_MODELS)
+        .chain(super::multiuser_rpc_special::communication::MODELS)
         .copied()
         .collect();
     for case in MANIFEST {

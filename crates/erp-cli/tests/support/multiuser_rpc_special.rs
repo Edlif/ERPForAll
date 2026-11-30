@@ -5,7 +5,17 @@ use super::multiuser_mail::Mail;
 use super::native_http::Reply;
 use serde_json::{Value, json};
 
+#[path = "multiuser_communication.rs"]
+pub mod communication;
+
 pub const SERVICE_MODELS: &[&str] = &[
+    "ir.approval.decision",
+    "approval.request.scope",
+    "approval.request.stage",
+    "approval.request.view",
+    "discuss.channel.pair",
+    "mail.delivery.request",
+    "mail.outgoing.attachment",
     "ir.capability",
     "ir.config.setting.scope",
     "ir.config.setting.value",
