@@ -847,38 +847,30 @@ impl ExpenseActors {
 }
 
 async fn approval_receipt(tx: &mut Transaction, claim: &Records) -> (i64, Records) {
-    let Value::Map(action) = claim
+    let action = claim
         .call::<_, Value>(tx, "action_approval_history", ())
         .await
-        .unwrap()
-    else {
-        panic!("expected approval form")
-    };
-    let Some(Value::Int(id)) = action.get("res_id") else {
-        panic!("missing expense approval")
-    };
-    assert_eq!(
-        action.get("res_model"),
-        Some(&Value::str("approval.request.view"))
-    );
+        .unwrap();
+    let action = erp_fields::convert::value_to_json(&action).unwrap();
+    assert_eq!(action["res_model"], "approval.request.view");
+    let id = action["res_id"].as_i64().unwrap();
     let receipt = tx
         .env()
         .records("approval.request.view")
         .unwrap()
-        .browse([*id])
+        .browse([id])
         .unwrap();
-    let Cell::Int(step) = receipt.cell(tx, "current_step").await.unwrap() else {
-        panic!("missing current stage")
-    };
-    let Cell::Str(digest) = receipt.cell(tx, "payload_sha256").await.unwrap() else {
-        panic!("missing approval digest")
-    };
+    let step = receipt.value(tx, "current_step").await.unwrap();
+    let digest = receipt.value(tx, "payload_sha256").await.unwrap();
+    assert!(matches!(step, Value::Int(_)));
+    assert!(matches!(digest, Value::Str(_)));
     (
-        *id,
-        receipt.with_env(receipt.env().with_context([
-            ("approval_step", Value::Int(i64::from(step))),
-            ("approval_digest", Value::Str(digest)),
-        ])),
+        id,
+        receipt.with_env(
+            receipt
+                .env()
+                .with_context([("approval_step", step), ("approval_digest", digest)]),
+        ),
     )
 }
 

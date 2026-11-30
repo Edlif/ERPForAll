@@ -272,7 +272,7 @@ fn performance_reports_hierarchies_intersections_and_unique_open_sources() {
             .unwrap();
         }
         let items = env.records("account.analytic.line").unwrap();
-        let Value::Json(matrix) = items
+        let response = items
             .call::<_, Value>(
                 &mut tx,
                 "analyse_dimensions",
@@ -285,10 +285,9 @@ fn performance_reports_hierarchies_intersections_and_unique_open_sources() {
                 ),
             )
             .await
-            .unwrap()
-        else {
-            panic!("expected a dimension analysis report");
-        };
+            .unwrap();
+        assert!(matches!(response, Value::Json(_)));
+        let matrix = erp_fields::convert::value_to_json(&response).unwrap();
         assert_eq!(
             matrix["total"]
                 .as_str()
