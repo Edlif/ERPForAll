@@ -1,13 +1,11 @@
-error[E0308]: mismatched types
- --> tests/ui/ai_tools/instruction_from_string.rs:7:42
+error[E0277]: the trait bound `erp_sdk::ai::Instruction: From<std::string::String>` is not satisfied
+ --> tests/ui/ai_tools/instruction_from_string.rs:8:28
   |
-7 |     let _instruction = Instruction::from(text);
-  |                        ----------------- ^^^^ expected `Instruction`, found `String`
-  |                        |
-  |                        arguments to this function are incorrect
+8 |     requires_from_string::<Instruction>();
+  |                            ^^^^^^^^^^^ the trait `From<std::string::String>` is not implemented for `erp_sdk::ai::Instruction`
   |
-note: associated function defined here
- --> $RUST/core/src/convert/mod.rs
+note: required by a bound in `requires_from_string`
+ --> tests/ui/ai_tools/instruction_from_string.rs:5:28
   |
-  |     fn from(value: T) -> Self;
-  |        ^^^^
+5 | fn requires_from_string<T: From<String>>() {}
+  |                            ^^^^^^^^^^^^ required by this bound in `requires_from_string`

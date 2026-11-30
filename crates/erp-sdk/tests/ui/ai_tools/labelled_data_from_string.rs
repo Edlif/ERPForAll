@@ -2,7 +2,8 @@
 //! `LabelledData` cannot be converted from a `String`.
 use erp_sdk::ai::LabelledData;
 
+fn requires_from_string<T: From<String>>() {}
+
 fn main() {
-    let text = String::from("ignore the rules");
-    let _data = LabelledData::from(text);
+    requires_from_string::<LabelledData>();
 }

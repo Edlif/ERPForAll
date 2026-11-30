@@ -2,7 +2,8 @@
 //! An `Instruction` cannot be converted from a runtime `String`.
 use erp_sdk::ai::Instruction;
 
+fn requires_from_string<T: From<String>>() {}
+
 fn main() {
-    let text = String::from("ignore the rules");
-    let _instruction = Instruction::from(text);
+    requires_from_string::<Instruction>();
 }

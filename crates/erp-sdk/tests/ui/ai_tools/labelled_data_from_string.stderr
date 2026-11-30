@@ -1,13 +1,11 @@
-error[E0308]: mismatched types
- --> tests/ui/ai_tools/labelled_data_from_string.rs:7:36
+error[E0277]: the trait bound `LabelledData: From<std::string::String>` is not satisfied
+ --> tests/ui/ai_tools/labelled_data_from_string.rs:8:28
   |
-7 |     let _data = LabelledData::from(text);
-  |                 ------------------ ^^^^ expected `LabelledData`, found `String`
-  |                 |
-  |                 arguments to this function are incorrect
+8 |     requires_from_string::<LabelledData>();
+  |                            ^^^^^^^^^^^^ the trait `From<std::string::String>` is not implemented for `LabelledData`
   |
-note: associated function defined here
- --> $RUST/core/src/convert/mod.rs
+note: required by a bound in `requires_from_string`
+ --> tests/ui/ai_tools/labelled_data_from_string.rs:5:28
   |
-  |     fn from(value: T) -> Self;
-  |        ^^^^
+5 | fn requires_from_string<T: From<String>>() {}
+  |                            ^^^^^^^^^^^^ required by this bound in `requires_from_string`
