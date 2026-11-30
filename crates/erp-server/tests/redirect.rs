@@ -95,7 +95,7 @@ fn shell_url_contract_corpus() {
     let corpus: serde_json::Value =
         serde_json::from_str(include_str!("../../../testdata/shell-url-contract.json")).unwrap();
     assert_eq!(corpus["schema"], 1);
-    let policy = RedirectPolicy::new("https://erp.example.test", &["list", "form"]).unwrap();
+    let policy = RedirectPolicy::new("https://erp.example.test", &["list", "form", "gantt"]).unwrap();
     for case in corpus["cases"].as_array().unwrap() {
         let result = policy.shell(case["input"].as_str().unwrap());
         if let Some(expected) = case["canonical"].as_str() {
