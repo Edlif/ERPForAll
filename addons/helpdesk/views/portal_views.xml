@@ -28,4 +28,6 @@
   </record>
   <menuitem id="menu_customer_supervisors" name="Customer Supervisors" parent="menu_configuration"
     action="portal_grants_action" sequence="90" groups="helpdesk.group_helpdesk_manager"/>
+
+  <record id="menu_customer_supervisors" model="ir.ui.menu"><field name="web_icon">lucide:user-check</field></record>
 </erp>

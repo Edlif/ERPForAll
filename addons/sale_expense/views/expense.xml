@@ -34,4 +34,7 @@
   <record id="charge_action" model="ir.actions.act_window"><field name="name">Billable project expenses</field><field name="res_model">sale.expense.charge</field><field name="view_mode">list,form</field></record>
   <menuitem id="charges_sale" name="Billable project expenses" parent="sale.sale_order_menu" action="charge_action" groups="sales_team.group_sale_salesman" sequence="35"/>
   <menuitem id="charges_expense" name="Released to Sales" parent="hr_expense.menu_analyse" action="charge_action" groups="account.group_account_user" sequence="40"/>
+
+  <record id="charges_sale" model="ir.ui.menu"><field name="web_icon">lucide:receipt</field></record>
+  <record id="charges_expense" model="ir.ui.menu"><field name="web_icon">lucide:send</field></record>
 </erp>

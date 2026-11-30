@@ -21,4 +21,7 @@
       <footer><button name="action_publish" type="object" string="Publish Verified Message" class="btn-primary"/><button special="cancel" string="Cancel"/></footer>
     </form>
   </field></record>
+
+  <record id="menu_mailboxes" model="ir.ui.menu"><field name="web_icon">lucide:mail</field></record>
+  <record id="menu_incoming" model="ir.ui.menu"><field name="web_icon">lucide:inbox</field></record>
 </erp>

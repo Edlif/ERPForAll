@@ -106,4 +106,13 @@
   <menuitem id="menu_type_action" name="Leave types" parent="menu_root" action="type_action" sequence="6" groups="hr.group_hr_manager"/>
   <menuitem id="menu_interval_action" name="Weekly working intervals" parent="menu_root" action="interval_action" sequence="7" groups="hr.group_hr_manager"/>
   <menuitem id="menu_import_action" name="Import holidays" parent="menu_root" action="import_action" sequence="8" groups="hr.group_hr_manager"/>
+
+  <record id="menu_dashboard_action" model="ir.ui.menu"><field name="web_icon">lucide:calendar</field></record>
+  <record id="menu_my_requests" model="ir.ui.menu"><field name="web_icon">lucide:clipboard-list</field></record>
+  <record id="menu_approval_queue" model="ir.ui.menu"><field name="web_icon">lucide:clipboard-check</field></record>
+  <record id="menu_holiday_action" model="ir.ui.menu"><field name="web_icon">lucide:calendar-days</field></record>
+  <record id="menu_allocation_action" model="ir.ui.menu"><field name="web_icon">lucide:layers</field></record>
+  <record id="menu_type_action" model="ir.ui.menu"><field name="web_icon">lucide:tags</field></record>
+  <record id="menu_interval_action" model="ir.ui.menu"><field name="web_icon">lucide:clock</field></record>
+  <record id="menu_import_action" model="ir.ui.menu"><field name="web_icon">lucide:download</field></record>
 </erp>

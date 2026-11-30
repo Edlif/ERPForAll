@@ -18,4 +18,7 @@
 <record id="sale_line_time_source" model="ir.ui.view"><field name="name">sale.order.line.form.time.source</field><field name="model">sale.order.line</field><field name="inherit_id" ref="sale.sale_order_line_view_form"/><field name="arch" type="xml"><xpath expr="//sheet" position="inside"><group string="Source time" groups="sales_team.group_sale_salesman"><field name="timesheet_release_ids"/></group></xpath></field></record>
 <menuitem id="billing" parent="hr_timesheet.root" action="billable_action" name="Approved Billable Time" groups="sales_team.group_sale_salesman" sequence="60"/>
 <menuitem id="hourly_contracts" parent="hr_timesheet.root" action="contract_action" name="Hourly Billing Contracts" groups="sales_team.group_sale_manager" sequence="70"/>
+
+  <record id="billing" model="ir.ui.menu"><field name="web_icon">lucide:hand-coins</field></record>
+  <record id="hourly_contracts" model="ir.ui.menu"><field name="web_icon">lucide:notebook-text</field></record>
 </erp>

@@ -435,4 +435,18 @@
   <menuitem id="menu_budget" name="Budget versus actual" sequence="19" action="action_budgets" groups="account.group_account_user" parent="menu_analyse" />
   <menuitem id="menu_config" name="Configuration" sequence="20" groups="account.group_account_manager" parent="root" />
   <menuitem id="menu_category" name="Expense categories" sequence="21" action="action_categories" groups="account.group_account_manager" parent="menu_config" />
+
+  <record id="menu_my" model="ir.ui.menu"><field name="web_icon">lucide:receipt</field></record>
+  <record id="menu_team" model="ir.ui.menu"><field name="web_icon">lucide:user-check</field></record>
+  <record id="menu_finance" model="ir.ui.menu"><field name="web_icon">lucide:landmark</field></record>
+  <record id="menu_review" model="ir.ui.menu"><field name="web_icon">lucide:clipboard-check</field></record>
+  <record id="menu_advances" model="ir.ui.menu"><field name="web_icon">lucide:wallet</field></record>
+  <record id="menu_unpaid" model="ir.ui.menu"><field name="web_icon">lucide:hand-coins</field></record>
+  <record id="menu_payments" model="ir.ui.menu"><field name="web_icon">lucide:banknote</field></record>
+  <record id="menu_analyse" model="ir.ui.menu"><field name="web_icon">lucide:chart-pie</field></record>
+  <record id="menu_actuals" model="ir.ui.menu"><field name="web_icon">lucide:chart-bar</field></record>
+  <record id="menu_rebill" model="ir.ui.menu"><field name="web_icon">lucide:receipt-text</field></record>
+  <record id="menu_budget" model="ir.ui.menu"><field name="web_icon">lucide:scale</field></record>
+  <record id="menu_config" model="ir.ui.menu"><field name="web_icon">lucide:settings</field></record>
+  <record id="menu_category" model="ir.ui.menu"><field name="web_icon">lucide:tags</field></record>
 </erp>

@@ -234,4 +234,7 @@
   <menuitem id="sign_menu" name="Sign" action="request_action" groups="base.group_user" web_icon="lucide:pen-tool" sequence="35"/>
   <menuitem id="requests_menu" name="Requests" parent="sign_menu" action="request_action" groups="base.group_user" sequence="10"/>
   <menuitem id="templates_menu" name="Templates" parent="sign_menu" action="template_action" groups="base.group_user" sequence="20"/>
+
+  <record id="requests_menu" model="ir.ui.menu"><field name="web_icon">lucide:pen-tool</field></record>
+  <record id="templates_menu" model="ir.ui.menu"><field name="web_icon">lucide:files</field></record>
 </erp>

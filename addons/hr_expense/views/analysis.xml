@@ -80,4 +80,6 @@
     <field name="params" eval="{'report': ref('spend_report')}" />
   </record>
   <menuitem id="menu_spend" name="Expense review and posted spend" parent="menu_analyse" action="spend_action" groups="account.group_account_user" sequence="12" />
+
+  <record id="menu_spend" model="ir.ui.menu"><field name="web_icon">lucide:chart-column</field></record>
 </erp>

@@ -33,4 +33,10 @@
     <field name="arch" type="xml"><xpath expr="//sheet" position="before"><header><button type="object" name="action_log_time" string="Log time"/></header></xpath></field></record>
   <record id="task_timesheet_form" model="ir.ui.view"><field name="name">project.task.form.timesheet</field><field name="model">project.task</field><field name="inherit_id" ref="project.project_task_view_form"/>
     <field name="arch" type="xml"><xpath expr="//sheet" position="before"><header><button type="object" name="action_log_time" string="Log time"/></header></xpath></field></record>
+
+  <record id="mine" model="ir.ui.menu"><field name="web_icon">lucide:timer</field></record>
+  <record id="approvals" model="ir.ui.menu"><field name="web_icon">lucide:user-check</field></record>
+  <record id="weeks" model="ir.ui.menu"><field name="web_icon">lucide:calendar-days</field></record>
+  <record id="entries" model="ir.ui.menu"><field name="web_icon">lucide:clock</field></record>
+  <record id="cost" model="ir.ui.menu"><field name="web_icon">lucide:chart-column</field></record>
 </erp>
