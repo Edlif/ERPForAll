@@ -56,12 +56,13 @@ async function rpc(page, model, method, args) {
 }
 
 async function recordAction(page, label, model, method) {
-  const [response] = await Promise.all([
-    page.waitForResponse((r) => r.url().endsWith("/" + model + "/" + method)),
+  await Promise.all([
+    page.waitForResponse((r) => r.url().endsWith("/" + model + "/" + method)).then(async (response) => {
+      assert.ok(response.ok(), label + " returned HTTP " + response.status());
+      await response.json();
+    }),
     button(page, label).click(),
   ]);
-  assert.ok(response.ok(), label + " returned HTTP " + response.status());
-  await response.finished();
 }
 
 async function reviewFromInbox(page, action, title, reviewStage, evidenceName) {
