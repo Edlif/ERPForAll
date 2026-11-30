@@ -25,7 +25,15 @@ fn metadata_and_content_keep_their_distinct_authorization_contracts() {
         for (owner, other, parent) in [(Subject::A, Subject::B, m.a), (Subject::B, Subject::A, m.b)]
         {
             let own = m.upload(owner, parent);
-            let foreign = m.attach(parent);
+            // The administrator has three companies. Issue the file and its eventual
+            // publication grant in the company that owns this product.
+            let foreign = success(&f.rpc(
+                Subject::Admin,
+                "product.template",
+                "thread_attach",
+                json!({"ids":[parent],"name":"mail-bound.txt","mimetype":"text/plain",
+                    "data":"aGVsbG8gd29ybGQ=","context":{"allowed_company_ids":[f.user(owner).company]}}),
+            ))["attachment_id"].as_i64().unwrap();
             let metadata = m.read(owner, "ir.attachment", &[own], &["name", "create_uid"]);
             assert_eq!(metadata[0]["id"], own);
             assert_eq!(m.search(other, "ir.attachment", &[own]), json!([]));
@@ -79,10 +87,29 @@ fn metadata_and_content_keep_their_distinct_authorization_contracts() {
                 &f.content(other, "GET", foreign, None),
                 &f.content(other, "GET", NO_SUCH_ID, None),
             );
+            // Anonymous content URLs resolve a separately issued public grant.
+            // The public checkbox alone cannot disclose existence or length.
+            for (method, range) in [("GET", None), ("HEAD", None), ("GET", Some("bytes=0-0"))] {
+                content_denied(
+                    &f.content(Subject::Anonymous, method, foreign, range),
+                    &f.content(Subject::Anonymous, method, NO_SUCH_ID, range),
+                );
+            }
+            success(&f.rpc(
+                Subject::Admin,
+                "ir.attachment",
+                "erp_share_content",
+                json!({"ids":[foreign],"public_read":true,"lifetime_seconds":300,
+                    "context":{"allowed_company_ids":[f.user(owner).company]}}),
+            ));
+            let granted = f.content(Subject::Anonymous, "GET", foreign, None);
             assert_eq!(
-                f.content(Subject::Anonymous, "GET", foreign, None).status,
-                401
+                granted.status,
+                200,
+                "issued grant for company {}",
+                f.user(owner).company
             );
+            assert_eq!(granted.body, bytes());
             error(
                 &f.rpc(
                     Subject::Anonymous,
@@ -93,6 +120,16 @@ fn metadata_and_content_keep_their_distinct_authorization_contracts() {
                 401,
                 "werkzeug.exceptions.Unauthorized",
                 "User not authenticated, use an API Key with a Bearer Authorization header.",
+            );
+            success(&f.rpc(
+                Subject::Admin,
+                "ir.attachment",
+                "erp_revoke_content",
+                json!({"ids":[foreign]}),
+            ));
+            content_denied(
+                &f.content(Subject::Anonymous, "GET", foreign, None),
+                &f.content(Subject::Anonymous, "GET", NO_SUCH_ID, None),
             );
             assert_eq!(
                 m.read(Subject::Admin, "ir.attachment", &[own, foreign], &["name"])
