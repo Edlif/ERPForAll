@@ -15,3 +15,40 @@ pub use models::{Document, Folder, Tag, Version};
 pub use operations::{VersionReceipt, append_file, create_file};
 pub use processing::job_kinds;
 pub use requests::FileRequest;
+
+erp_sdk::mcp_business_model!(
+    "documents.document",
+    [
+        "id",
+        "name",
+        "folder_id",
+        "company_id",
+        "description",
+        "mimetype",
+        "file_size",
+        "active"
+    ],
+    ["name", "description"],
+    ["write"]
+);
+
+erp_sdk::mcp_business_model!(
+    "documents.folder",
+    ["id", "name", "company_id", "active", "private"],
+    [],
+    []
+);
+
+erp_sdk::mcp_business_model!(
+    "documents.tag",
+    ["id", "name", "company_id", "color"],
+    ["name", "color"],
+    [
+        "default_get",
+        "onchange",
+        "create",
+        "write",
+        "copy",
+        "unlink"
+    ]
+);

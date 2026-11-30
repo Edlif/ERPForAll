@@ -48,3 +48,42 @@ mod res_groups;
 mod settings_migration;
 pub mod smart_buttons;
 pub mod tax;
+
+erp_sdk::mcp_business_model!(
+    "account.move",
+    [
+        "id",
+        "name",
+        "date",
+        "state",
+        "move_type",
+        "company_id",
+        "currency_id",
+        "partner_id",
+        "amount_total",
+        "amount_residual",
+        "invoice_date",
+        "payment_state"
+    ],
+    [],
+    []
+);
+
+erp_sdk::mcp_business_model!(
+    "account.move.line",
+    [
+        "id",
+        "name",
+        "date",
+        "move_id",
+        "company_id",
+        "currency_id",
+        "company_currency_id",
+        "debit",
+        "credit",
+        "balance",
+        "amount_currency"
+    ],
+    [],
+    []
+);

@@ -1635,3 +1635,62 @@ impl<M: Model> IntoRpc for RecordSet<M> {
 
 #[cfg(test)]
 mod tests;
+
+/// A native business model's explicit field and mutation surface for delegated MCP queries.
+/// Only declarations from installed addons participate.
+#[derive(Debug)]
+pub struct McpModel {
+    pub addon: &'static str,
+    pub model: &'static str,
+    pub fields: &'static [&'static str],
+    pub writable: &'static [&'static str],
+    pub methods: &'static [&'static str],
+    /// Quantities paired with the many2one that selects their measurement unit.
+    pub units: &'static [(&'static str, &'static str)],
+}
+
+impl McpModel {
+    /// The single projection supplied by the addon that defines this regular business model.
+    /// System namespaces, transient, custom, missing and ambiguous models are ineligible.
+    pub fn for_registry(registry: &Registry, model: &str) -> Option<&'static Self> {
+        let spec = registry.model(model)?;
+        if spec.kind != erp_registry::ModelKind::Regular
+            || spec.custom
+            || Self::restricted_model(model)
+        {
+            return None;
+        }
+        let mut declarations = MCP_MODELS
+            .iter()
+            .filter(|d| d.model == model && registry.addons().iter().any(|a| a.name == d.addon));
+        let first = declarations.next()?;
+        let owns_model = spec
+            .mro
+            .iter()
+            .any(|decl| decl.name == model && !decl.is_extension() && decl.addon == first.addon);
+        (owns_model && first.fields.contains(&"id") && declarations.next().is_none())
+            .then_some(first)
+    }
+
+    fn restricted_model(model: &str) -> bool {
+        [
+            "ir",
+            "res.users",
+            "res.groups",
+            "res.config",
+            "auth",
+            "change.password",
+        ]
+        .iter()
+        .any(|prefix| {
+            model == *prefix
+                || model
+                    .strip_prefix(prefix)
+                    .is_some_and(|tail| tail.starts_with('.'))
+        })
+    }
+}
+
+/// Business data projections provided by native addons.
+#[linkme::distributed_slice]
+pub static MCP_MODELS: [McpModel];

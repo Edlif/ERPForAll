@@ -33,6 +33,7 @@ pub use read_audit_policy::ReadAuditPolicy;
 mod error;
 mod hook;
 mod idempotency;
+pub mod mcp;
 mod output;
 mod password_change;
 mod pending;

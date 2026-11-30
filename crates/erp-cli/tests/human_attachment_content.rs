@@ -395,14 +395,13 @@ async fn acceptance() {
         ))
         .await
         .unwrap();
-    native_http::private(
-        &dir.path().join("password"),
-        "fixture-administrator-password",
-    );
+    let reviewer_login = "fixture-admin";
+    let reviewer_password = "fixture-administrator-password";
+    native_http::private(&dir.path().join("password"), reviewer_password);
     let init = Command::new(env!("CARGO_BIN_EXE_erp"))
         .args(["db", "init", "--config"])
         .arg(&config)
-        .args(["--admin-login", "fixture-admin", "--admin-password-file"])
+        .args(["--admin-login", reviewer_login, "--admin-password-file"])
         .arg(dir.path().join("password"))
         .output()
         .unwrap();
@@ -414,12 +413,7 @@ async fn acceptance() {
     native_http::login_rollout::prepare(&db, &role).await;
     let stderr = dir.path().join("server.stderr");
     let server = start(&config, &stderr, port, "first");
-    let admin = login(
-        port,
-        db.name(),
-        "fixture-admin",
-        "fixture-administrator-password",
-    );
+    let admin = login(port, db.name(), reviewer_login, reviewer_password);
     let call = |cookies: &str, path: &str, body: Value| {
         native_http::json_post(port, cookies, path, &body.to_string())
     };
@@ -942,6 +936,7 @@ async fn acceptance() {
             &json!({"jsonrpc":"2.0","id":17,"method":method,"params":params}).to_string(),
         );
         assert_eq!(response.status, 200);
+        assert_eq!(response.headers["cache-control"], ["private, no-store"]);
         serde_json::from_str::<Value>(&response.body).unwrap()
     };
     let initialized = tool_request(
@@ -949,7 +944,31 @@ async fn acceptance() {
         json!({"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"fixture","version":"1"}}),
     );
     assert_eq!(initialized["result"]["capabilities"]["tools"], json!({}));
+    for capability in ["resources", "prompts"] {
+        assert!(initialized["result"]["capabilities"][capability].is_object());
+    }
+    let found = tool_request(
+        "tools/call",
+        json!({"name":"erp_find_models","arguments":{"query":"res.partner","limit":1}}),
+    );
+    assert_eq!(
+        found["result"]["structuredContent"]["models"][0]["name"],
+        "res.partner"
+    );
+    let prompts = tool_request("prompts/list", json!({}));
+    assert!(
+        prompts["result"]["prompts"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|p| p["name"] == "discover_schema")
+    );
     let catalog = tool_request("tools/list", json!({}));
+    assert!(
+        catalog["error"].is_null(),
+        "tools/list: {}",
+        catalog["error"]
+    );
     let offered = "res.company.action_all_company_branches";
     assert!(
         catalog["result"]["tools"]
@@ -1070,9 +1089,14 @@ async fn acceptance() {
             .stdin(Stdio::piped())
             .spawn()
             .unwrap();
+        let second_user = uid("content-reader-two").await;
         let fixture = json!({
-            "port":port, "database":db.name(), "owner":one, "reviewer":admin,
-            "login":"content-reader-one", "password":"fixture-content-reader", "user":one_id, "company":main
+            "port":port, "database":db.name(), "owner":one, "second_reader":two, "reviewer":admin,
+            "login":"content-reader-one", "second_login":"content-reader-two",
+            "reviewer_login":reviewer_login, "reviewer_password":reviewer_password, "reviewer_user":admin_id,
+            "password":"fixture-content-reader", "user":one_id, "company":main,
+            "second_company":second, "second_user":second_user, "main_partner":in_main,
+            "server_binary": env!("CARGO_BIN_EXE_erp"), "server_config": &config
         });
         serde_json::to_writer(child.stdin.take().unwrap(), &fixture).unwrap();
         assert!(

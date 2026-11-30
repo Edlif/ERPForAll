@@ -16,3 +16,10 @@ mod guard_state;
 pub mod references;
 
 pub mod stock;
+
+erp_sdk::mcp_business_model!(
+    "uom.uom",
+    ["id", "name", "active", "relative_factor"],
+    [],
+    []
+);

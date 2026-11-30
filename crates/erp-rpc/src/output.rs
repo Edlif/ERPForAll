@@ -81,6 +81,7 @@ pub(crate) struct JsonWriter {
     stack: Vec<bool>,
     /// The next value completes a `key:` pair.
     after_key: bool,
+    decimal_strings: bool,
 }
 
 impl JsonWriter {
@@ -91,6 +92,7 @@ impl JsonWriter {
             limit: None,
             stack: Vec::new(),
             after_key: false,
+            decimal_strings: false,
         }
     }
 
@@ -272,7 +274,7 @@ impl JsonWriter {
             Value::BigInt(i) => self.formatted(i, true)?,
             Value::Int(i) => self.int(*i),
             Value::Float(f) => self.float(*f)?,
-            Value::Decimal(d) => self.formatted(d.normalize(), false)?,
+            Value::Decimal(d) => self.formatted(d.normalize(), self.decimal_strings)?,
             Value::Str(s) => self.string(s),
             Value::Bytes(b) => self.bytes(b)?,
             Value::Date(d) => self.formatted(d, true)?,
@@ -449,7 +451,7 @@ impl JsonWriter {
             CellRef::BigInt(i) => self.formatted(i, true)?,
             CellRef::Int(i) => self.int(i),
             CellRef::Float(f) => self.float(f)?,
-            CellRef::Decimal(d) => self.formatted(d.normalize(), false)?,
+            CellRef::Decimal(d) => self.formatted(d.normalize(), self.decimal_strings)?,
             CellRef::Str(s) => self.text(s)?,
             CellRef::Bytes(b) => self.bytes(b)?,
             CellRef::Date(d) => self.formatted(d, true)?,
@@ -565,6 +567,14 @@ pub(crate) fn serialize(value: &Value, limit: usize) -> Result<Vec<u8>, WriteErr
     let mut w = JsonWriter::bounded(limit);
     w.value(value)?;
     Ok(w.into_bytes())
+}
+
+/// Keep fixed-point money and quantity exact across JSON clients with IEEE-754 numbers.
+pub(crate) fn serialize_mcp(value: &Value, limit: usize) -> Result<Vec<u8>, WriteError> {
+    let mut writer = JsonWriter::bounded(limit);
+    writer.decimal_strings = true;
+    writer.value(value)?;
+    Ok(writer.into_bytes())
 }
 
 /// Write one complete report. All names and sample arrays are engine-bounded;

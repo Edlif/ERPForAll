@@ -455,6 +455,7 @@ async fn format_groups(
     groupby: &[String],
     aggregates: &[String],
     groups: &Groups,
+    relation_ids_only: bool,
 ) -> Result<Vec<Row>> {
     let registry = Arc::clone(records.env().registry());
     let model = registry.model_by_id(records.model_id());
@@ -462,7 +463,15 @@ async fn format_groups(
     let mut rows: Vec<Row> = (0..groups.len()).map(|_| Row::new()).collect();
     let mut domains: Vec<Vec<FDom>> = (0..groups.len()).map(|_| Vec::new()).collect();
     for (i, spec) in groupby.iter().enumerate() {
-        let f = formatter(&registry, model, spec)?;
+        let f = match formatter(&registry, model, spec)? {
+            Formatter::Many2one(name) if relation_ids_only => Formatter::Plain(name),
+            Formatter::Many2many(_) | Formatter::Path(..) if relation_ids_only => {
+                return Err(Error::validation(
+                    "ID-only grouping requires direct scalar or many2one fields.",
+                ));
+            }
+            f => f,
+        };
         let formatted = f.format(tx, tz.as_deref(), groups.column(i)).await?;
         for ((row, doms), (value, dom)) in rows.iter_mut().zip(&mut domains).zip(formatted) {
             row.insert(spec.clone(), value);
@@ -514,8 +523,18 @@ pub(crate) async fn formatted_read_group(
 ) -> Result<FormattedGroups> {
     refuse_unsupported_context(records)?;
     let aggregates = web_aggregates(&args.aggregates);
+    let relation_ids_only =
+        records.env().context().get(super::GROUP_RELATION_IDS_ONLY) == Some(Value::Bool(true));
     let order = match args.order.as_deref().map(str::trim) {
+        Some(o) if !o.is_empty() && relation_ids_only => {
+            return Err(Error::validation(
+                "ID-only grouping uses the grouping fields in ascending order.",
+            ));
+        }
         Some(o) if !o.is_empty() => o.to_owned(),
+        // Implicit group order sorts the actual column values. Explicit many2one
+        // order traverses the related model's configured order, which can use private fields.
+        _ if relation_ids_only => String::new(),
         _ => args.groupby.join(", "),
     };
     let mut rg = ReadGroup::new(args.domain.clone())
@@ -532,7 +551,15 @@ pub(crate) async fn formatted_read_group(
     let groups = records._read_group(tx, rg).await?;
     // group expansion (`read_group_expand`) needs a `group_expand` field attribute: no field
     // has one yet, so there is nothing to expand (M4)
-    let rows = format_groups(tx, records, &args.groupby, &aggregates, &groups).await?;
+    let rows = format_groups(
+        tx,
+        records,
+        &args.groupby,
+        &aggregates,
+        &groups,
+        relation_ids_only,
+    )
+    .await?;
     Ok(FormattedGroups {
         groups: rows,
         group_count: groups.group_count(),
@@ -572,7 +599,7 @@ pub(crate) async fn formatted_read_grouping_sets(
     let results = records._read_grouping_sets(tx, sets).await?;
     let mut out = Vec::with_capacity(results.len());
     for (set, groups) in args.grouping_sets.iter().zip(&results) {
-        let rows = format_groups(tx, records, set, &aggregates, groups).await?;
+        let rows = format_groups(tx, records, set, &aggregates, groups, false).await?;
         out.push(rows.into_iter().map(|r| Value::Map(Arc::new(r))).collect());
     }
     Ok(out)

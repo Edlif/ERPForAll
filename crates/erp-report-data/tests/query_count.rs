@@ -15,8 +15,10 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::num::NonZeroU64;
 use std::sync::Arc;
 
+use erp_domain::{Domain, Operator};
 use erp_expr::EvalContext;
 use erp_fields::{ErrorKind, FieldType, Value};
+use erp_orm::rpc::{MCP_MODELS, McpModel};
 use erp_orm::{
     BeginOptions, GroupSet, Operation, PrincipalBuilder, Resolution, Transaction, UserId,
 };
@@ -25,7 +27,7 @@ use erp_report::{
     DocumentOptions, EvalOptions, Language, Limits, Node, PageSetup, PlanContext, PrefetchPlan,
     ReportLimits, ReportProgram, TemplateSource,
 };
-use erp_report_data::{DataError, field_info, load};
+use erp_report_data::{DataError, LoadOptions, field_info, load, load_with_options};
 use erp_test_models::base_users;
 use erp_testkit::{DomainPolicy, Harness, Otherwise, assert_query_count};
 
@@ -41,9 +43,30 @@ const PARTNER: &str = "x_report_data.partner";
 const PRODUCT: &str = "x_report_data.product";
 const DEMO: i64 = 2;
 
+#[linkme::distributed_slice(MCP_MODELS)]
+static MCP_DOC: McpModel = McpModel {
+    addon: "x_report_data",
+    model: DOC,
+    fields: &["id", "name", "partner_id", "private_note", "partner_name"],
+    writable: &[],
+    methods: &[],
+    units: &[],
+};
+#[linkme::distributed_slice(MCP_MODELS)]
+static MCP_PARTNER: McpModel = McpModel {
+    addon: "x_report_data",
+    model: PARTNER,
+    fields: &["id", "name"],
+    writable: &[],
+    methods: &[],
+    units: &[],
+};
+
 const NAME_ONLY: &[FieldDecl] = &[FieldDecl::char("name")];
 const DOC_FIELDS: &[FieldDecl] = &[
     FieldDecl::char("name"),
+    FieldDecl::char("private_note").secret(true),
+    FieldDecl::char("partner_name").related("partner_id.name"),
     FieldDecl::many2one("partner_id", PARTNER),
     FieldDecl::one2many("line_ids", LINE, "doc_id"),
     FieldDecl::json("meta"),
@@ -117,8 +140,8 @@ fn printed(program: &ReportProgram, store: erp_report::RecordStore, docs: &[i64]
         .collect()
 }
 
-fn user_principal() -> erp_orm::Principal {
-    PrincipalBuilder::user(UserId::new(DEMO).unwrap())
+fn user_principal(id: i64) -> erp_orm::Principal {
+    PrincipalBuilder::user(UserId::new(id).unwrap())
         .resolution(Resolution::in_id_order(GroupSet::default(), [], NonZeroU64::MIN).unwrap())
         .build()
         .unwrap()
@@ -453,7 +476,7 @@ async fn a_printed_relation_shows_the_name_of_a_target_the_user_may_not_read() {
 
     let mut tx = h
         .orm()
-        .begin_opts(BeginOptions::for_principal(user_principal()))
+        .begin_opts(BeginOptions::for_principal(user_principal(DEMO)))
         .await
         .unwrap();
     let env = tx.env();
@@ -482,7 +505,7 @@ async fn a_printed_relation_shows_the_name_of_a_target_the_user_may_not_read() {
     );
     let mut tx = h
         .orm()
-        .begin_opts(BeginOptions::for_principal(user_principal()))
+        .begin_opts(BeginOptions::for_principal(user_principal(DEMO)))
         .await
         .unwrap();
     let env = tx.env();
@@ -510,6 +533,89 @@ async fn a_printed_relation_shows_the_name_of_a_target_the_user_may_not_read() {
             spec.name
         )
     );
+    drop(tx);
+    h.cleanup().await.unwrap();
+}
+
+#[tokio::test]
+async fn mcp_pdf_checks_compiled_dependencies_and_every_related_record() {
+    let partner_rule = Domain::condition("name", Operator::Eq, "Partner 0").unwrap();
+    let policy = DomainPolicy::builder(Otherwise::Allow)
+        .rule(PARTNER, Operation::Read, partner_rule)
+        .build()
+        .unwrap();
+    let h = Harness::builder([&base_users::ADDON, &ADDON])
+        .with_decls(decls())
+        .policy(policy)
+        .build()
+        .await
+        .unwrap();
+    let mut setup = h.begin().await.unwrap();
+    let reader = create(
+        &mut setup,
+        "res.users",
+        &[row(&[("name", Value::str("Report Reader"))])],
+    )
+    .await[0];
+    setup.commit().await.unwrap();
+    let made = batch(&h, 2).await;
+    let mut tx = h
+        .orm()
+        .begin_opts(BeginOptions::for_principal(user_principal(reader)))
+        .await
+        .unwrap();
+    let env = tx.env();
+    let allowed = BTreeSet::from([DOC.to_owned(), PARTNER.to_owned()]);
+    let options =
+        LoadOptions::new(ReportLimits::default(), Limits::default()).with_mcp_projection(&allowed);
+    let safe = r#"<p t-foreach="docs" t-as="o" t-out="o.partner_id.name"/>"#;
+    let plan = plan_of(h.registry(), safe);
+    let docs = &made.docs[..1];
+    let store = load_with_options(&mut tx, &env, &plan, &[("docs", docs)], options)
+        .await
+        .unwrap();
+    assert_eq!(printed(&program_of(safe), store, docs), "Partner 0");
+    // A deployment can withhold a model even when the delegated user may read the record.
+    let only_docs = BTreeSet::from([DOC.to_owned()]);
+    let denied = load_with_options(
+        &mut tx,
+        &env,
+        &plan,
+        &[("docs", docs)],
+        options.with_mcp_projection(&only_docs),
+    )
+    .await
+    .unwrap_err();
+    assert!(matches!(denied, DataError::Orm(ref e) if e.kind() == ErrorKind::Access));
+    // Readable document 2 points to a partner this principal may not read, including its id.
+    for (ids, arch) in [
+        (
+            &made.docs[1..],
+            r#"<p t-foreach="docs" t-as="o" t-out="o.partner_id.id"/>"#,
+        ),
+        (
+            docs,
+            r#"<p t-foreach="docs" t-as="o" t-field="o.partner_id"/>"#,
+        ),
+        (docs, r#"<p t-foreach="docs" t-as="o" t-out="o.meta"/>"#),
+        (
+            docs,
+            r#"<p t-foreach="docs" t-as="o" t-out="o.private_note"/>"#,
+        ),
+        (
+            docs,
+            r#"<p t-foreach="docs" t-as="o" t-out="o.partner_name"/>"#,
+        ),
+    ] {
+        let plan = plan_of(h.registry(), arch);
+        let error = load_with_options(&mut tx, &env, &plan, &[("docs", ids)], options)
+            .await
+            .unwrap_err();
+        assert!(
+            matches!(error, DataError::Orm(ref e) if e.kind() == ErrorKind::Access),
+            "{error}"
+        );
+    }
     drop(tx);
     h.cleanup().await.unwrap();
 }

@@ -140,3 +140,37 @@ pub mod partner_hierarchy_guide {}
 pub use erp_sdk::__private::linkme as __linkme;
 
 erp_sdk::addon!(name = "base");
+
+erp_sdk::mcp_business_model!(
+    "res.partner",
+    [
+        "id",
+        "name",
+        "active",
+        "company_id",
+        "city",
+        "email",
+        "phone",
+        "is_company"
+    ],
+    [],
+    []
+);
+
+erp_sdk::mcp_business_model!(
+    "res.partner.industry",
+    ["id", "name", "full_name", "active"],
+    ["name", "full_name", "active"],
+    [
+        "default_get",
+        "onchange",
+        "create",
+        "write",
+        "copy",
+        "unlink"
+    ]
+);
+
+erp_sdk::mcp_business_model!("res.company", ["id", "name", "currency_id"], [], []);
+
+erp_sdk::mcp_business_model!("res.currency", ["id", "name", "symbol", "active"], [], []);

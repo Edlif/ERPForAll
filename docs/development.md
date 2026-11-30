@@ -1061,12 +1061,31 @@ attachment byte-for-byte. It also changes the quotation after preview and checks
 
 Internal users can open **Discuss** from the application menu or expand quick chat using **Open workspace**. The workspace shares its current conversation and drafts with quick chat for the current session and active company. Choose **New message** and one colleague for a direct conversation, or select multiple colleagues and enter a group name. The **Saved** section lists individual messages the user bookmarked. **Notifications** opens the associated conversation or business record under the current user's access rights.
 
+### Native MCP business models
+
+A native addon can publish a projection of a business model with
+`erp_sdk::mcp_business_model!`. The four arguments are the technical model name, fields
+available for queries, fields allowed in input values, and explicitly supported native
+write-effect methods. The declarations for `res.partner` and `res.partner.industry` in
+the base addon illustrate a read projection and an editable lookup respectively. The
+active registry, credential, current company, access rules and approval policies all
+participate in admission. Use the existing assistant offer on a business method to expose
+a domain-specific action with its own typed signature.
+
+When extending a projection, test field visibility and record rules with a restricted
+principal, including filters, ordering, relational IDs and aggregates. Give monetary
+and quantity measures their currency or unit metadata. Keep credentials, unrestricted
+binary payloads and unrestricted execution methods outside the projection.
+
 ### MCP client acceptance
 
 To exercise the delegated MCP endpoint with the official Python SDK, install `uv` and run
 `ERP_TEST_MCP_SDK=1 cargo test -p erp-cli --test human_attachment_content the_content_route_serves_readers`
-against the test PostgreSQL instance. The fixture uses separate requester and reviewer sessions,
-executes the approved action twice with one idempotency key, and checks immediate key revocation.
+against the test PostgreSQL instance. The fixture compares MCP results with native RPC for
+two users with different company access, exercises schema resources, report rendering,
+field restrictions and approval replay, and checks immediate token revocation.
+The [native MCP comparison](benchmarks/native-mcp.md) describes the Odoo reference,
+equivalent workloads and benchmark procedure.
 
 ### Browser acceptance against Keycloak
 

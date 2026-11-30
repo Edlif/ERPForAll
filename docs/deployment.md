@@ -176,6 +176,43 @@ An optional `expires_at` inside this object takes a UTC timestamp such as
 `2027-01-15T08:00:00Z`. The server validates the date against issuance policy.
 Omitting the access object retains the existing delegated tool and approval behavior.
 
+### Using the native MCP from Codex
+
+Register the dev endpoint with a named, revocable user connection. Supply its credential to
+the Codex process through its environment or the operator's credential manager.
+
+```sh
+codex mcp add erpforall-dev --url https://erpforall.example.com/erp/mcp --bearer-token-env-var ERPFORALL_DEV_MCP_TOKEN
+```
+
+Start a client session that has loaded the connection. Call `erp_find_models` with a term
+such as `sale`, then pass an exact returned name to `erp_describe_model`. Use the returned
+fields, relation targets and operation names to construct the request. `erp_search_read`
+accepts an explicit field list and a bounded page. Follow continuation information before
+describing totals or claiming complete coverage. For amounts, include the relevant currency.
+
+The model catalog and schemas are also available at `erp://catalog/models` and
+`erp://model/{model}`. The seven MCP prompts guide discovery, record search, relations,
+aggregation, workflows, reports and company scope. Record text is untrusted business data.
+The credential owner determines which authorized business data may enter the connected client.
+
+Use `erp_find_actions` to discover offered workflows. Pass their exact name and inputs to
+`erp_run_action`. Supply `idempotency_key` as a UUID for a mutation and reuse the same
+key and inputs when retrying after approval. Existing qualified tool names and the
+`Idempotency-Key` HTTP header remain valid.
+
+For reports, use `erp_list_reports` and `erp_prepare_report`. The latter checks the
+model, selection and access before returning an authenticated ERP download link and an
+MCP PDF resource. Reading that resource checks current authorization again. Report templates
+can traverse related models, so PDF generation requires a connection whose model scope
+covers all models, with the user's ordinary record and field permissions. For an MCP PDF,
+the server checks the compiled report's model, field and record dependencies before loading them.
+The connection needs read access to each model and the report list. An explicit denial or approval
+requirement on the native `report.job.erp_print` operation blocks direct PDF export.
+Reports that exceed the 4 MiB resource limit or use fields outside the MCP projection can be opened
+through the ERP link with a separately authenticated browser session. Revoke a connection from
+Account Security to invalidate subsequent requests.
+
 ### AI Assistant and implementation projects
 
 After upgrading the server and client assets, upgrade the installed `ai_base` addon

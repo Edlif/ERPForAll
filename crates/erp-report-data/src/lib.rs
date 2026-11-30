@@ -13,8 +13,10 @@
 
 mod helpers;
 mod html_images;
+mod mcp;
 mod precision;
 pub use helpers::report_helpers;
+pub use mcp::check_mcp_fields;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
@@ -101,19 +103,26 @@ pub enum HtmlImagePolicy {
 /// Data-stage budgets and archive policy, supplied by the trusted report integration.
 #[derive(Debug, Clone, Copy)]
 #[non_exhaustive]
-pub struct LoadOptions {
+pub struct LoadOptions<'a> {
     limits: ReportLimits,
     document: Limits,
     image_policy: HtmlImagePolicy,
+    mcp_models: Option<&'a BTreeSet<String>>,
 }
-impl LoadOptions {
+impl<'a> LoadOptions<'a> {
     /// Use explicit budgets and conservatively refuse dynamic group-restricted image fields.
     pub fn new(limits: ReportLimits, document: Limits) -> Self {
         Self {
             limits,
             document,
             image_policy: HtmlImagePolicy::UnrestrictedFields,
+            mcp_models: None,
         }
+    }
+    /// Require all data exported to MCP to pass the installed business model projections.
+    pub fn with_mcp_projection(mut self, allowed: &'a BTreeSet<String>) -> Self {
+        self.mcp_models = Some(allowed);
+        self
     }
     /// Select caller-rights resolution only after deciding the report's archive policy.
     pub fn with_html_image_policy(mut self, policy: HtmlImagePolicy) -> Self {
@@ -167,9 +176,12 @@ pub async fn load_with_options(
     env: &Env,
     plan: &PrefetchPlan,
     roots: &[(&str, &[i64])],
-    options: LoadOptions,
+    options: LoadOptions<'_>,
 ) -> Result<RecordStore, DataError> {
     let mut stage = DataStage::new(plan, roots, options.limits, options.document)?;
+    if let Some(allowed) = options.mcp_models {
+        mcp::check_plan(tx, env, plan, roots, allowed).await?;
+    }
     let precisions = match stage.precision_request() {
         Some(request) => {
             let names: Vec<_> = request.collect();
@@ -194,14 +206,30 @@ pub async fn load_with_options(
     loop {
         // the request borrows the stage: it ends with this statement, before `supply`
         let records = match stage.request() {
-            Some(request) => read(tx, env, &request, &names_only, &mut labels).await?,
+            Some(request) => {
+                read(
+                    tx,
+                    env,
+                    &request,
+                    &names_only,
+                    &mut labels,
+                    options.mcp_models,
+                )
+                .await?
+            }
             None => break,
         };
         stage.supply(records)?;
     }
     while let Some(request) = stage.helper_request()? {
+        if options.mcp_models.is_some() {
+            return Err(mcp::denied());
+        }
         let results = helpers::execute(tx, env, &request).await?;
         stage.supply_helper(results)?;
+    }
+    if options.mcp_models.is_some() && stage.image_request()?.is_some() {
+        return Err(mcp::denied());
     }
     html_images::load(tx, env, &mut stage, options.image_policy).await?;
     Ok(stage.finish()?)
@@ -285,8 +313,12 @@ async fn read(
     request: &ReadRequest<'_>,
     names_only: &BTreeSet<String>,
     labels: &mut Labels,
+    mcp_models: Option<&BTreeSet<String>>,
 ) -> Result<Vec<LoadedRecord>, DataError> {
     let model = request.model();
+    if let Some(allowed) = mcp_models {
+        mcp::check_ids(tx, env, model, request.ids(), allowed).await?;
+    }
     let mut loaded = Vec::new();
     let mut ids = request.ids().to_vec();
     if request.fields().is_empty()
@@ -351,6 +383,9 @@ async fn read(
         records.exists(tx).await?
     };
     let rows = records.read_with(tx, &names, Load::Raw).await?;
+    if let Some(allowed) = mcp_models {
+        mcp::check_targets(tx, env, &columns, &rows, allowed).await?;
+    }
     let labelled: Vec<(&str, &str)> = columns
         .iter()
         .filter_map(|(name, kind)| match kind {

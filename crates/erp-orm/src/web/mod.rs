@@ -39,6 +39,9 @@ pub use self::save::{MAX_RESEQUENCE_RECORDS, MAX_SAVE_MULTI_RECORDS};
 use self::spec::Kwargs;
 pub use self::spec::{MAX_SPEC_DEPTH, MAX_SPEC_FIELDS, Spec, SpecItem, domain_from_value};
 
+// Set by the typed export helper for callers that need only grouping keys.
+const GROUP_RELATION_IDS_ONLY: &str = "group_relation_ids_only";
+
 /// `web_name_search(operator: str = 'ilike')`.
 pub(crate) const WEB_NAME_SEARCH_OPERATOR: Operator = Operator::ILike;
 /// `web_resequence(field_name: str = 'sequence')`.
@@ -305,6 +308,13 @@ impl Records {
 
     pub async fn web_unlink(&self, tx: &mut Transaction) -> Result<bool> {
         call_method::<(), bool>(tx, self, "web_unlink", ()).await
+    }
+
+    /// Project many2one and record-ID groups as numeric IDs and sort them by ID. This
+    /// mode avoids reading related display names when a consumer only needs identifiers.
+    #[must_use]
+    pub fn with_group_relation_ids(&self) -> Self {
+        self.with_context([(GROUP_RELATION_IDS_ONLY, Value::Bool(true))])
     }
 
     /// `formatted_read_group(...)`.

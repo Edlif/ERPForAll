@@ -128,3 +128,24 @@ pub(crate) const MAX_RECIPIENTS: usize = 32;
 pub fn job_kinds() -> &'static [erp_sdk::jobs::JobKindRequirement] {
     jobs::requirements()
 }
+
+erp_sdk::mcp_business_model!(
+    "sign.request",
+    [
+        "id",
+        "name",
+        "company_id",
+        "state",
+        "validity_days",
+        "expires_epoch"
+    ],
+    ["name", "validity_days"],
+    ["default_get", "create", "write"]
+);
+
+erp_sdk::mcp_business_model!(
+    "sign.template",
+    ["id", "name", "active", "company_id"],
+    [],
+    []
+);

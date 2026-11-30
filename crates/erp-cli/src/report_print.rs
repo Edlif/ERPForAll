@@ -15,6 +15,7 @@
 //! name outside its floor and bound); the pool itself starts on the first print, so a node
 //! without a font store still starts and serves everything but printing.
 
+use std::collections::BTreeSet;
 use std::io::Cursor;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, PoisonError, RwLock};
@@ -215,6 +216,19 @@ impl ReportRuntime {
             .map_err(|e| Error::internal(format!("printing: the layout task failed: {e}")))?
     }
 
+    /// A document per company, merged in the order of the requested records.
+    async fn pdf_bytes(&self, documents: Vec<DocTree>) -> Result<Vec<u8>> {
+        let mut parts = Vec::with_capacity(documents.len());
+        for document in documents {
+            parts.push(self.layout(document).await?.into_bytes());
+        }
+        if parts.len() == 1 {
+            Ok(parts.pop().unwrap_or_default())
+        } else {
+            merge(parts).await
+        }
+    }
+
     /// One PDF of every record of `ids`, each laid out alone, in order; the failures by record.
     async fn render_each(
         &self,
@@ -395,6 +409,55 @@ impl ReportBackend for ReportRuntime {
 }
 
 impl WebReport for ReportRuntime {
+    fn mcp_enabled(&self) -> bool {
+        true
+    }
+
+    fn catalog<'a>(
+        &'a self,
+        tx: &'a mut Transaction,
+        model: &'a str,
+    ) -> BoxFuture<'a, Result<Vec<(String, String)>>> {
+        Box::pin(async move { report_print::printable(tx, model).await })
+    }
+
+    fn checked_pdf_url<'a>(
+        &'a self,
+        tx: &'a mut Transaction,
+        model: &'a str,
+        report: &'a str,
+        ids: &'a [i64],
+    ) -> BoxFuture<'a, Result<String>> {
+        Box::pin(async move {
+            erp_addon_base::report_job::check_direct_print(tx, ids).await?;
+            // Only names discoverable on this model are addressable by the MCP resource.
+            if !report_print::printable(tx, model)
+                .await?
+                .iter()
+                .any(|(key, _)| key == report)
+            {
+                return Err(Error::access("Report unavailable."));
+            }
+            let printable = self.check(tx, report, model, ids).await?;
+            self.download_url(&printable.report, ids)
+        })
+    }
+
+    fn mcp_pdf<'a>(
+        &'a self,
+        tx: &'a mut Transaction,
+        report: &'a str,
+        ids: &'a [i64],
+        allowed_models: &'a BTreeSet<String>,
+    ) -> BoxFuture<'a, Result<Vec<u8>>> {
+        Box::pin(async move {
+            erp_addon_base::report_job::check_direct_print(tx, ids).await?;
+            let found = report_print::find(tx, report).await?;
+            let documents = report_print::prepare_mcp_runs(tx, &found, ids, allowed_models).await?;
+            self.pdf_bytes(documents).await
+        })
+    }
+
     fn print<'a>(
         &'a self,
         tx: &'a mut Transaction,
@@ -408,18 +471,8 @@ impl WebReport for ReportRuntime {
             report_print::check_records(tx, &found, None, ids).await?;
             match format {
                 ReportFormat::Pdf => {
-                    // each company's records print as their own document, with that company's
-                    // letterhead, and the documents are merged in the order given
                     let documents = report_print::prepare_runs(tx, &found, ids).await?;
-                    let mut parts = Vec::with_capacity(documents.len());
-                    for document in documents {
-                        parts.push(self.layout(document).await?.into_bytes());
-                    }
-                    let bytes = if parts.len() == 1 {
-                        parts.pop().unwrap_or_default()
-                    } else {
-                        merge(parts).await?
-                    };
+                    let bytes = self.pdf_bytes(documents).await?;
                     Ok(PrintedReport {
                         file_name: report_print::file_name(tx, &found, ids, "pdf").await?,
                         bytes,

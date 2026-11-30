@@ -47,3 +47,36 @@ pub use order::{PLACEHOLDER, ProtectedFields, SEQUENCE_CODE, SaleOrder};
 pub use order_ops::LOCK_GROUP;
 pub use product::{CompanySale, ProductTemplateSale};
 pub use settings::LOCK_CONFIRMED;
+
+erp_sdk::mcp_business_model!(
+    "sale.order",
+    [
+        "id",
+        "name",
+        "state",
+        "date_order",
+        "company_id",
+        "currency_id",
+        "partner_id",
+        "amount_untaxed",
+        "amount_tax",
+        "amount_total"
+    ],
+    [],
+    []
+);
+
+erp_sdk::mcp_business_model!(
+    "sale.order.line",
+    [
+        "id",
+        "order_id",
+        "product_uom_qty",
+        "product_uom_id",
+        "price_subtotal",
+        "currency_id"
+    ],
+    [],
+    [],
+    [("product_uom_qty", "product_uom_id")]
+);

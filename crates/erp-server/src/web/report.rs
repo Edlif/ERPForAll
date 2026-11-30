@@ -33,6 +33,42 @@ pub struct PrintedReport {
 
 /// Trusted composition adapter of the report route.
 pub trait WebReport: Send + Sync {
+    /// Whether this composition offers model-scoped report discovery and links to MCP.
+    fn mcp_enabled(&self) -> bool {
+        false
+    }
+
+    /// List caller-visible (technical name, label) pairs for one permitted model.
+    fn catalog<'a>(
+        &'a self,
+        _tx: &'a mut erp_orm::Transaction,
+        _model: &'a str,
+    ) -> erp_orm::BoxFuture<'a, erp_fields::Result<Vec<(String, String)>>> {
+        Box::pin(async { Err(erp_fields::Error::missing("Report catalog unavailable.")) })
+    }
+
+    /// Check the report, model, every record and synchronous limits before constructing a URL.
+    fn checked_pdf_url<'a>(
+        &'a self,
+        _tx: &'a mut erp_orm::Transaction,
+        _model: &'a str,
+        _report: &'a str,
+        _ids: &'a [i64],
+    ) -> erp_orm::BoxFuture<'a, erp_fields::Result<String>> {
+        Box::pin(async { Err(erp_fields::Error::missing("Report link unavailable.")) })
+    }
+
+    /// Export a PDF only if its compiled data plan fits the deployment and agent policies.
+    fn mcp_pdf<'a>(
+        &'a self,
+        _tx: &'a mut erp_orm::Transaction,
+        _report: &'a str,
+        _ids: &'a [i64],
+        _allowed_models: &'a std::collections::BTreeSet<String>,
+    ) -> erp_orm::BoxFuture<'a, erp_fields::Result<Vec<u8>>> {
+        Box::pin(async { Err(erp_fields::Error::access("MCP report export unavailable.")) })
+    }
+
     /// Find `report` (technical name, id or external id) as the caller may see it, check that the
     /// caller may read every record of `ids`, and print them. Refusals are `Missing`, `Access`
     /// and `Validation` naming what was refused.

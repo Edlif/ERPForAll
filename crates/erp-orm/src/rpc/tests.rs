@@ -320,3 +320,28 @@ fn report_helper_effect_check_does_not_lose_a_hidden_write_declaration() {
         .unwrap();
     assert_eq!(callable.declared_effect(), None);
 }
+
+#[test]
+fn delegated_business_catalog_never_exports_system_security_names() {
+    for name in [
+        "ir.config_parameter",
+        "ir.attachment",
+        "res.users",
+        "res.users.apikeys",
+        "res.groups",
+        "res.config.settings",
+        "auth.session",
+        "change.password.own",
+    ] {
+        assert!(McpModel::restricted_model(name));
+    }
+    for name in [
+        "res.company",
+        "res.partner",
+        "documents.document",
+        "sale.order",
+        "sign.request",
+    ] {
+        assert!(!McpModel::restricted_model(name));
+    }
+}

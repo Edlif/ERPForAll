@@ -14,6 +14,7 @@
 //! templates choose, and `company` (for the layouts: the printed records' own `company_id` when
 //! their model has one and it is set, else the caller's current company; see [`company_runs`]).
 
+use std::collections::BTreeSet;
 use std::sync::Arc;
 
 use erp_sdk::auth::user_context;
@@ -279,6 +280,16 @@ async fn page_of(
     .map_err(|e| report_error(report, &e))
 }
 
+fn has_company_field(tx: &Transaction, model: &str) -> bool {
+    tx.env()
+        .registry()
+        .model(model)
+        .and_then(|model| model.field("company_id"))
+        .is_some_and(|field| {
+            matches!(&field.ty, FieldType::Many2one { comodel, .. } if comodel.as_str() == "res.company")
+        })
+}
+
 /// The company each record of `ids` prints under, as runs of consecutive records of one company
 /// in the order given: the record's own `company_id` when the report's model has that field and it
 /// is set, else the caller's current company. A selection that mixes companies prints run by run,
@@ -294,14 +305,7 @@ pub async fn company_runs(
 ) -> Result<Vec<(Option<i64>, Vec<i64>)>> {
     let env = tx.env();
     let session = env.company_id()?;
-    let own = env
-        .registry()
-        .model(&report.model)
-        .and_then(|model| model.field("company_id"))
-        .is_some_and(|field| {
-            matches!(&field.ty, FieldType::Many2one { comodel, .. } if comodel.as_str() == "res.company")
-        });
-    let companies = if own {
+    let companies = if has_company_field(tx, &report.model) {
         let cells = env
             .records(&report.model)?
             .browse(ids.iter().copied())?
@@ -378,19 +382,8 @@ pub async fn prepare_for_language(
     };
     let locale = locale(tx, report, language).await?;
     let program = compile(tx, report, &report.report_name, None, &locale.language).await?;
-    let (_, mut documents) = evaluate_run(
-        tx,
-        report,
-        program,
-        &locale,
-        company,
-        ids,
-        vec![ids.to_vec()],
-    )
-    .await?;
-    documents
-        .pop()
-        .ok_or_else(|| Error::internal("printing: the document was not evaluated"))
+    let (_, document) = evaluate_run(tx, report, program, &locale, company, ids, None).await?;
+    Ok(document)
 }
 
 /// One document per run of records of one company in `ids` (already checked with
@@ -405,30 +398,51 @@ pub async fn prepare_runs(
     report: &PrintReport,
     ids: &[i64],
 ) -> Result<Vec<DocTree>> {
+    prepare_runs_with(tx, report, ids, None).await
+}
+
+/// Prepare PDFs for delivery as MCP resources. The concrete plan and the records reached
+/// by it must satisfy both the MCP business projection and the user's access.
+///
+/// # Errors
+///
+/// As ordinary printing, with an access refusal for data outside the MCP projection.
+pub async fn prepare_mcp_runs(
+    tx: &mut Transaction,
+    report: &PrintReport,
+    ids: &[i64],
+    allowed_models: &BTreeSet<String>,
+) -> Result<Vec<DocTree>> {
+    check_records(tx, report, None, ids).await?;
+    if has_company_field(tx, &report.model) {
+        let env = tx.env();
+        erp_sdk::report::check_mcp_fields(tx, &env, &report.model, &["company_id"], allowed_models)
+            .await
+            .map_err(|e| data_error(report, e))?;
+    }
+    prepare_runs_with(tx, report, ids, Some(allowed_models)).await
+}
+
+async fn prepare_runs_with(
+    tx: &mut Transaction,
+    report: &PrintReport,
+    ids: &[i64],
+    mcp_models: Option<&BTreeSet<String>>,
+) -> Result<Vec<DocTree>> {
     let runs = company_runs(tx, report, ids).await?;
     let locale = locale(tx, report, None).await?;
     let mut program = compile(tx, report, &report.report_name, None, &locale.language).await?;
     let mut documents = Vec::with_capacity(runs.len());
     for (company, run) in runs {
-        let documents_of_run = vec![run.clone()];
-        let (compiled, evaluated) = evaluate_run(
-            tx,
-            report,
-            program,
-            &locale,
-            company,
-            &run,
-            documents_of_run,
-        )
-        .await?;
+        let (compiled, document) =
+            evaluate_run(tx, report, program, &locale, company, &run, mcp_models).await?;
         program = compiled;
-        documents.extend(evaluated);
+        documents.push(document);
     }
     Ok(documents)
 }
 
-/// Load `ids` of one `company` and evaluate one document per entry of `documents` (its records
-/// bound as `docs`). The program comes back for the next run.
+/// Evaluate one document per company run, returning the compiled program for the next run.
 async fn evaluate_run(
     tx: &mut Transaction,
     report: &PrintReport,
@@ -436,28 +450,23 @@ async fn evaluate_run(
     locale: &Locale,
     company: Option<i64>,
     ids: &[i64],
-    documents: Vec<Vec<i64>>,
-) -> Result<(ReportProgram, Vec<DocTree>)> {
+    mcp_models: Option<&BTreeSet<String>>,
+) -> Result<(ReportProgram, DocTree)> {
     let companies: Vec<i64> = company.into_iter().collect();
-    let store = load(tx, report, &program, ids, &companies, &[]).await?;
+    let store = load(tx, report, &program, ids, &companies, &[], mcp_models).await?;
     let page = page_of(tx, report, company).await?;
     let options = locale.options.clone();
     let pictures = locale.pictures;
     let model = report.model.clone();
     let id = format!("report-{}", report.id);
     let name = report.name.clone();
+    let ids = ids.to_vec();
     blocking(report, move || {
-        let evaluated = documents
-            .iter()
-            .map(|docs| {
-                let context = EvalContext::standard()
-                    .with_var("docs", store.recordset(&model, docs))
-                    .with_var("company", store.recordset("res.company", &companies));
-                let document = DocumentOptions::new(id.clone(), name.clone(), page.clone())
-                    .with_pictures(pictures);
-                program.evaluate(&context, &store, &options, document)
-            })
-            .collect::<std::result::Result<Vec<_>, _>>()?;
+        let context = EvalContext::standard()
+            .with_var("docs", store.recordset(&model, &ids))
+            .with_var("company", store.recordset("res.company", &companies));
+        let document = DocumentOptions::new(id, name, page).with_pictures(pictures);
+        let evaluated = program.evaluate(&context, &store, &options, document)?;
         Ok((program, evaluated))
     })
     .await
@@ -658,6 +667,7 @@ async fn load(
     ids: &[i64],
     companies: &[i64],
     extra: &[&str],
+    mcp_models: Option<&BTreeSet<String>>,
 ) -> Result<Arc<erp_sdk::report::RecordStore>> {
     let env = tx.env();
     let registry = Arc::clone(env.registry());
@@ -678,16 +688,15 @@ async fn load(
         .map_err(|e| report_error(report, &e))?;
     let mut roots: Vec<(&str, &[i64])> = vec![("docs", ids), ("company", companies)];
     roots.extend(extra.iter().map(|name| (*name, ids)));
-    let store = load_records_with_options(
-        tx,
-        &env,
-        &plan,
-        &roots,
-        LoadOptions::new(ReportLimits::default(), Limits::default())
-            .with_html_image_policy(report.html_image_policy),
-    )
-    .await
-    .map_err(|e| data_error(report, e))?;
+    let options = LoadOptions::new(ReportLimits::default(), Limits::default())
+        .with_html_image_policy(report.html_image_policy);
+    let options = match mcp_models {
+        Some(allowed) => options.with_mcp_projection(allowed),
+        None => options,
+    };
+    let store = load_records_with_options(tx, &env, &plan, &roots, options)
+        .await
+        .map_err(|e| data_error(report, e))?;
     Ok(Arc::new(store))
 }
 
@@ -715,7 +724,7 @@ pub async fn file_name(
             // the name is an expression over the record: it has no text to translate
             let language = Language::new("en_US").map_err(|e| report_error(report, &e))?;
             let program = compile(tx, report, "report.file_name", inline, &language).await?;
-            let store = load(tx, report, &program, ids, &[], &["object"]).await?;
+            let store = load(tx, report, &program, ids, &[], &["object"], None).await?;
             let context = EvalContext::standard()
                 .with_var("docs", store.recordset(&report.model, ids))
                 .with_var("company", store.recordset("res.company", &[]))

@@ -176,3 +176,105 @@ impl RpcService {
         Ok((tools, None))
     }
 }
+
+impl RpcService {
+    /// Apply the deployment's assistant read policy to report discovery and printing.
+    /// The report backend checks its groups and every selected record separately.
+    ///
+    /// # Errors
+    /// Returns an error if the current approval policy cannot be evaluated.
+    pub async fn mcp_report_permitted(
+        &self,
+        tx: &mut Transaction,
+        model: &str,
+        method: &str,
+        execute: bool,
+    ) -> Result<bool> {
+        let print = match method {
+            "erp_print_reports" => false,
+            "erp_print" => true,
+            _ => return Ok(false),
+        };
+        let env = tx.env();
+        let principal = env.principal();
+        let Some(scope) = principal.scope() else {
+            return Ok(false);
+        };
+        let Some(gate) = self.attempt_gate.as_deref() else {
+            return Ok(false);
+        };
+        if env.su()
+            || principal.kind() != PrincipalKind::Agent
+            || !scope.models().allows(model)
+            || !scope.models().allows("report.job")
+            || !scope.methods().allows(method)
+            || !scope.methods().allows("read")
+            || !scope.methods().allows("erp_print_reports")
+            || (print && !matches!(scope.models(), erp_orm::ModelAllow::All))
+            || !self.report_deployment_allows(principal, model, method, Effect::Read)?
+        {
+            return Ok(false);
+        }
+        for (target, native) in [(model, "read"), ("report.job", "erp_print_reports")] {
+            if !registered_effect(tx, target, native, Effect::Read)
+                || !self.report_deployment_allows(principal, target, native, Effect::Read)?
+                || !env.records(target)?.has_access(tx, Operation::Read).await?
+                || !gate
+                    .assistant_visible(tx, target, native, Effect::Read)
+                    .await?
+            {
+                return Ok(false);
+            }
+            if execute {
+                let call = AttemptGateCall {
+                    model: target,
+                    method: native,
+                    effect: Effect::Read,
+                    key: None,
+                    request_digest: None,
+                    binding_digest: None,
+                };
+                if !matches!(gate.check(tx, call).await?, AttemptAdmission::Dispatch) {
+                    return Ok(false);
+                }
+            }
+        }
+        if print {
+            if !registered_effect(tx, "report.job", "erp_print", Effect::Write)
+                || !self.report_deployment_allows(
+                    principal,
+                    "report.job",
+                    "erp_print",
+                    Effect::Write,
+                )?
+            {
+                return Ok(false);
+            }
+            return gate.allow_readonly_export(tx).await;
+        }
+        Ok(true)
+    }
+
+    fn report_deployment_allows(
+        &self,
+        principal: &Principal,
+        model: &str,
+        method: &str,
+        effect: Effect,
+    ) -> Result<bool> {
+        let route = Route::parse_json2(&format!("/json/2/{model}/{method}"))
+            .map_err(|_| Error::validation("Invalid report model."))?;
+        match self.deployment_gates_check(&route, principal, effect, None) {
+            Ok(()) => Ok(true),
+            Err(failure) if (400..500).contains(&failure.status()) => Ok(false),
+            Err(_) => Err(Error::internal("Report gate failed.")),
+        }
+    }
+}
+
+fn registered_effect(tx: &Transaction, model: &str, method: &str, effect: Effect) -> bool {
+    let Some(id) = tx.registry().model_id(model) else {
+        return false;
+    };
+    matches!(tx.exposure().get(id, method), Some(Exposure::Exposed(entry)) if entry.effect() == effect)
+}

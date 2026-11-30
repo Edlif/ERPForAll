@@ -285,8 +285,8 @@ pub mod extensions {
 pub mod rpc {
     pub use erp_orm::rpc::{
         ArgError, ArgShape, Binary, BindError, Effect, Exposed, Exposure, ExposureTable, FromRpc,
-        IntoRpc, NotOffered, Offered, PRIMARY_READS, ParamSpec, PrimaryRead, Receiver, RpcArgs,
-        json_type, null,
+        IntoRpc, MCP_MODELS, McpModel, NotOffered, Offered, PRIMARY_READS, ParamSpec, PrimaryRead,
+        Receiver, RpcArgs, json_type, null,
     };
 }
 
@@ -320,8 +320,8 @@ pub mod report {
     /// The data stage under the caller's rights: `load_records` fills the store a program
     /// evaluates from; `field_info` describes the registry's fields to the planner.
     pub use erp_report_data::{
-        DataError, HtmlImagePolicy, LoadOptions, field_info, load as load_records,
-        load_with_options as load_records_with_options, report_helpers,
+        DataError, HtmlImagePolicy, LoadOptions, check_mcp_fields, field_info,
+        load as load_records, load_with_options as load_records_with_options, report_helpers,
     };
 }
 
@@ -602,3 +602,20 @@ pub mod script {
 
 /// Pure Elang template compilation for addon-owned install-time asset assembly.
 pub use erp_ui_compiler as ui_compiler;
+
+/// Declare the native model, readable fields, editable fields and optional mutation methods
+/// available to MCP clients. ORM permissions still apply at discovery and execution.
+#[allow(clippy::crate_in_macro_def, reason = "the invoking addon owns ADDON")]
+#[macro_export]
+macro_rules! mcp_business_model {
+    ($model:literal, [$($field:literal),*], [$($writable:literal),*], [$($method:literal),*] $(, [$(($measure:literal,$unit:literal)),*])?) => {
+        const _: () = {
+            #[$crate::__private::linkme::distributed_slice($crate::rpc::MCP_MODELS)]
+            #[linkme(crate = $crate::__private::linkme)]
+            static MODEL: $crate::rpc::McpModel = $crate::rpc::McpModel {
+                addon: crate::ADDON.name, model: $model,
+                fields: &[$($field),*], writable: &[$($writable),*], methods: &[$($method),*], units: &[$($(($measure,$unit)),*)?],
+            };
+        };
+    };
+}

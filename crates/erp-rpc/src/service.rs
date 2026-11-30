@@ -261,6 +261,15 @@ pub trait AttemptGate: Send + Sync + 'static {
         Box::pin(async { Ok(false) })
     }
 
+    /// Whether an MCP client may read a synchronous PDF under the policy for the native
+    /// print workflow. This check must never create a job or consume an approval.
+    fn allow_readonly_export<'a>(
+        &'a self,
+        _tx: &'a mut Transaction,
+    ) -> erp_orm::BoxFuture<'a, Result<bool>> {
+        Box::pin(async { Ok(false) })
+    }
+
     /// Refusal-only gate for Auth-owned password operations. It has no access to
     /// bound arguments or idempotency. The principal was checked in this transaction.
     #[doc(hidden)]
@@ -295,6 +304,7 @@ pub trait AttemptGate: Send + Sync + 'static {
 /// One call, as the transport hands it over.
 pub struct RpcCall {
     assistant: bool,
+    mcp_business: bool,
     assistant_company: Option<CompanyId>,
     callback: bool,
     route: std::result::Result<Route, RpcFailure>,
@@ -323,6 +333,7 @@ impl RpcCall {
     pub fn json2(path: &str, body: impl Into<Vec<u8>>, caller: Caller) -> Self {
         Self {
             assistant: false,
+            mcp_business: false,
             assistant_company: None,
             callback: false,
             route: Route::parse_json2(path),
@@ -343,6 +354,14 @@ impl RpcCall {
     /// and the caller's permissions are rechecked inside each execution attempt.
     pub fn assistant(mut self) -> Self {
         self.assistant = true;
+        self
+    }
+
+    /// Apply the addon-declared business projection and recheck its arguments in every
+    /// authenticated transaction. The transport supplies a freshly validated bearer credential.
+    pub fn mcp_business(mut self) -> Self {
+        self.assistant = true;
+        self.mcp_business = true;
         self
     }
 
@@ -580,7 +599,7 @@ pub struct RpcService {
     config: RpcConfig,
     pending: PendingMethods,
     gates: Vec<Box<dyn Gate>>,
-    attempt_gate: Option<Box<dyn AttemptGate>>,
+    pub(crate) attempt_gate: Option<Box<dyn AttemptGate>>,
     #[cfg(feature = "test-faults")]
     commit_fault: Mutex<Option<erp_orm::CommitFault>>,
     /// Replaces the backoff pause while set (RPC-018). Tests only.
@@ -611,6 +630,7 @@ enum Lookup {
 #[derive(Clone)]
 struct Plan<'a> {
     assistant: bool,
+    mcp_business: Option<&'a crate::mcp::Request>,
     callback: bool,
     route: &'a Route,
     entry: String,
@@ -925,7 +945,11 @@ impl RpcService {
         // about names outside its scope and opens no transaction for them
         let mut orm = self.orms.current().map_err(|e| plain(e.into()))?;
         scope_allowlist(&orm, route, &principal).map_err(plain)?;
+        if call.mcp_business && (!crate::mcp::available(&orm, route) || call.credential.is_none()) {
+            return Err(plain(Error::access("This tool is unavailable.").into()));
+        }
         if call.assistant
+            && !call.mcp_business
             && (assistant::offered(&orm, route).is_none()
                 || crate::PasswordOperation::lookup(route.model(), route.method()).is_some())
         {
@@ -1060,7 +1084,26 @@ impl RpcService {
         self.gates_check(route, &principal, effect, call.idempotency_key.as_ref())
             .map_err(plain)?;
         // 6. binding (no statement)
-        if call.assistant {
+        let mcp_business = if call.mcp_business {
+            if effect != Effect::Read && call.idempotency_key.is_none() {
+                return Err(plain(
+                    Error::validation("This MCP operation requires an idempotency key.").into(),
+                ));
+            }
+            let args = serde_json::from_slice(&json::canonical(&body))
+                .map_err(|_| plain(Error::validation("Invalid MCP arguments.").into()))?;
+            let request =
+                crate::mcp::Request::new(route.method(), args).map_err(|e| plain(e.into()))?;
+            let encoded = serde_json::to_vec(&request.kwargs).map_err(|_| {
+                plain(Error::programming("Invalid native MCP argument encoding.").into())
+            })?;
+            body = json::parse(&encoded, self.config.json_depth())
+                .map_err(|_| plain(Error::validation("Invalid MCP arguments.").into()))?;
+            Some(request)
+        } else {
+            None
+        };
+        if call.assistant && !call.mcp_business {
             let offer = assistant::offered(&orm, route)
                 .ok_or_else(|| plain(Error::access("This tool is unavailable.").into()))?;
             let schema = assistant::input_schema(offer).map_err(|error| plain(error.into()))?;
@@ -1259,8 +1302,11 @@ impl RpcService {
             });
         }
         let request_digest = call.idempotency_key.as_ref().map(|_| {
+            // Responses on the MCP surface carry an authorized projection. A claim from
+            // JSON-2 cannot be replayed as MCP simply by reusing its request key.
+            let mcp_model = call.mcp_business.then(|| format!("mcp:{}", route.model()));
             idempotency::request_digest(
-                route.model(),
+                mcp_model.as_deref().unwrap_or(route.model()),
                 route.method(),
                 &bound.ids_json,
                 &bound.context_json,
@@ -1269,6 +1315,7 @@ impl RpcService {
         });
         let plan = Plan {
             assistant: call.assistant,
+            mcp_business: mcp_business.as_ref(),
             callback: call.callback,
             route,
             entry: route.entry(),
@@ -1398,7 +1445,7 @@ impl RpcService {
         }
     }
 
-    fn gates_check(
+    pub(crate) fn gates_check(
         &self,
         route: &Route,
         principal: &Principal,
@@ -1419,6 +1466,18 @@ impl RpcService {
             ))
             .into());
         }
+        self.deployment_gates_check(route, principal, effect, key)
+    }
+
+    // Some read-only adapters consult an additional native workflow policy without
+    // executing that workflow. Deployment gates still see its real registered effect.
+    fn deployment_gates_check(
+        &self,
+        route: &Route,
+        principal: &Principal,
+        effect: Effect,
+        key: Option<&IdempotencyKey>,
+    ) -> std::result::Result<(), RpcFailure> {
         let gate_call = GateCall {
             principal,
             model: route.model(),
@@ -1628,7 +1687,10 @@ impl RpcService {
             }
         }
         let work = async {
-            if plan.assistant
+            if let Some(req) = plan.mcp_business {
+                self.mcp_validate(orm, &mut tx, plan.route, req, &plan.bound.ids, plan.key)
+                    .await?;
+            } else if plan.assistant
                 && !self
                     .assistant_access(orm, &mut tx, plan.route, &plan.bound.ids, plan.key)
                     .await?
@@ -2008,12 +2070,36 @@ impl RpcService {
                     Some(id)
                 }
                 // a replay answers from the store: the hook does not run
-                (Claim::Existing(row), policy_now) => return Ok(Work::Replay(row, policy_now)),
+                (Claim::Existing(row), policy_now) => {
+                    if let Some(request) = plan.mcp_business
+                        && row.status == Some(200)
+                        && !row.expired
+                        && row.digest == digest
+                        && plan.binding_digest.is_some_and(|d| row.binding_digest == d)
+                        && row.policy_generation == policy_now
+                        && Some(row.resolution_epoch)
+                            == i64::try_from(plan.principal.resolution().epoch().get()).ok()
+                        && let Some(body) = &row.response
+                    {
+                        crate::mcp::recheck_cached(
+                            tx,
+                            plan.route,
+                            request,
+                            body,
+                            usize::try_from(self.config.result_bytes()).unwrap_or(usize::MAX),
+                        )
+                        .await?;
+                    }
+                    return Ok(Work::Replay(row, policy_now));
+                }
             },
             _ => None,
         };
         if let AttemptAdmission::ReplayOnly(refusal) = admission {
             return Err(refusal.into());
+        }
+        if plan.mcp_business.is_some() && plan.route.method() == "unlink" {
+            crate::mcp::require_existing(tx, plan.route.model(), &plan.bound.ids).await?;
         }
         // refused before any transaction otherwise: a hooked call is keyed and claimed here
         let hook = match plan.hook {
@@ -2045,6 +2131,12 @@ impl RpcService {
             hook.before_body(tx, call).await?;
         }
         let model = tx.env().records(plan.route.model())?;
+        let model = if plan.mcp_business.is_some() && plan.route.method() == "formatted_read_group"
+        {
+            model.with_group_relation_ids()
+        } else {
+            model
+        };
         let records = match exposed.receiver() {
             Receiver::Records => model.browse(plan.bound.ids.iter().copied())?,
             Receiver::Model => model,
@@ -2072,8 +2164,22 @@ impl RpcService {
             .transpose()?;
         let limit = self.config.result_bytes();
         // the limit is at most 1 GiB (RpcConfig); on a 32-bit target a larger one saturates
+        let projected;
+        let value = if let Some(req) = plan.mcp_business {
+            projected = crate::mcp::project(
+                tx,
+                plan.route,
+                req,
+                &value,
+                usize::try_from(limit).unwrap_or(usize::MAX),
+            )
+            .await?;
+            &projected
+        } else {
+            &value
+        };
         let body = match output::serialize_html(
-            &value,
+            value,
             reports.as_deref(),
             usize::try_from(limit).unwrap_or(usize::MAX),
         ) {

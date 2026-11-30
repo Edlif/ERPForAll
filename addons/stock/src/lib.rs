@@ -146,3 +146,26 @@ pub use quant_engine::{
 
 /// Required SQL-object expectations for native registry/module composition.
 pub mod schema_guards;
+
+erp_sdk::mcp_business_model!(
+    "stock.picking",
+    [
+        "id",
+        "name",
+        "state",
+        "priority",
+        "scheduled_date",
+        "date_done",
+        "company_id",
+        "partner_id"
+    ],
+    [],
+    []
+);
+
+erp_sdk::mcp_business_model!(
+    "stock.move",
+    ["id", "reference", "state", "company_id"],
+    [],
+    []
+);

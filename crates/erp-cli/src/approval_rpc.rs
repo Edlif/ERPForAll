@@ -64,6 +64,32 @@ impl AttemptGate for ApprovalGate {
         })
     }
 
+    fn allow_readonly_export<'a>(
+        &'a self,
+        tx: &'a mut Transaction,
+    ) -> BoxFuture<'a, erp_fields::Result<bool>> {
+        Box::pin(async move {
+            if tx.registry().model("ir.approval.policy").is_none() {
+                return Ok(true);
+            }
+            // Resolve the actual print workflow's policy using its registry effect. A PDF
+            // read must not open a job, submit an approval, or consume a prior decision.
+            let call = ir_approval_policy::ApprovalCall::model_level("report.job", "erp_print")?;
+            match ir_approval_policy::resolve(&tx.env(), tx, &call).await {
+                Ok(outcome) => Ok(synchronous_export_allowed(&outcome)),
+                Err(error)
+                    if matches!(
+                        error.kind(),
+                        erp_fields::ErrorKind::Access | erp_fields::ErrorKind::Validation
+                    ) =>
+                {
+                    Ok(false)
+                }
+                Err(error) => Err(error),
+            }
+        })
+    }
+
     fn check<'a>(
         &'a self,
         tx: &'a mut Transaction,
@@ -99,5 +125,34 @@ impl AttemptGate for ApprovalGate {
                 Admission::ReplayOnly(error) => AttemptAdmission::ReplayOnly(error),
             })
         })
+    }
+}
+
+fn synchronous_export_allowed(outcome: &ir_approval_policy::PolicyOutcome) -> bool {
+    use ir_approval_policy::PolicyOutcome;
+    match outcome {
+        PolicyOutcome::Unmanaged | PolicyOutcome::Allow { .. } => true,
+        PolicyOutcome::Approve { .. } | PolicyOutcome::Deny { .. } => false,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{
+        ir_approval_policy::{PolicyOutcome, PolicyRevisionId},
+        synchronous_export_allowed,
+    };
+
+    #[test]
+    fn synchronous_print_respects_the_native_policy_outcome() -> erp_fields::Result<()> {
+        let revision = PolicyRevisionId::new(17)?;
+        assert!(synchronous_export_allowed(&PolicyOutcome::Unmanaged));
+        assert!(synchronous_export_allowed(&PolicyOutcome::Allow {
+            revision
+        }));
+        assert!(!synchronous_export_allowed(&PolicyOutcome::Deny {
+            revision
+        }));
+        Ok(())
     }
 }
