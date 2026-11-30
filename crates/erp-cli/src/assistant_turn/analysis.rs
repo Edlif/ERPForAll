@@ -274,8 +274,22 @@ impl Analysis {
             .is_none_or(|data| self.search.selects(data.source().model(), &primary.domain))
     }
 
+    pub(super) fn read_business_result(&mut self, result: &LabelledData) -> Result<()> {
+        if self.wants_chart
+            && let Some(chart) = super::company_sales_chart::from_result(result)?
+            && !self.cards.contains(&chart)
+        {
+            self.push(chart)?;
+        }
+        Ok(())
+    }
+
     pub(super) fn render(&mut self, call: &ToolCall) -> Result<()> {
         let kind = call.arguments()["canvas_type"].as_str();
+        // A company comparison already has a complete visualization from its native report.
+        if kind == Some("chart") && self.has("company_sales") && self.aggregate.data.is_none() {
+            return Ok(());
+        }
         let source = match kind {
             Some("table") if self.wants_details => {
                 if self.wants_chart

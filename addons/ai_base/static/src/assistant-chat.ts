@@ -1,6 +1,7 @@
 /*! SPDX-License-Identifier: MIT OR Apache-2.0 */
 import { icon, type Command, type IconName, type SystrayEnvironment } from "@erpforall/client";
 
+import { companySales, isCompanySales, orderDrill } from "./company-sales.js";
 import { renderChatReply } from "./presentation.js";
 import { assistantSession, messageCanvases, readHistoryPolicy, type AssistantSession, type AssistantMessage } from "./assistant-session.js";
 import { renderOperations } from "./operations.js";
@@ -334,7 +335,8 @@ export function assistantChat(env: SystrayEnvironment, request: typeof fetch = (
               env.run(() => env.navigate!({action:String(workspaceId)}));
             }
           });
-          canvasCard.append(badge, descP);
+          if (isCompanySales(c)) canvasCard.append(companySales(c.data, orderDrill(env)));
+          else canvasCard.append(badge, descP);
           if (workspaceId && env.navigate) canvasCard.append(viewBtn);
           content.append(canvasCard);
         }

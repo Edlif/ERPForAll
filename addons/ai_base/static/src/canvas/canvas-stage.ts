@@ -14,10 +14,11 @@ import { renderSimulation } from "./canvas-simulation.js";
 import { renderPivotTable, type PivotSpec } from "./canvas-pivot.js";
 import { artifactFormat, artifactIndex } from "./artifact-index.js";
 import { renderStudioDocument } from "./canvas-document.js";
+import { companySales, type orderDrill } from "../company-sales.js";
 import { slides } from "../presentation.js";
 
 export type CanvasArtifact = {
-  canvas_type: "chart" | "table" | "pivot" | "flow" | "dashboard" | "simulation" | "slides" | "document" | "brief" | "timeline" | "checklist";
+  canvas_type: "company_sales" | "chart" | "table" | "pivot" | "flow" | "dashboard" | "simulation" | "slides" | "document" | "brief" | "timeline" | "checklist";
   title?: string;
   description?: string;
   data: unknown;
@@ -66,6 +67,7 @@ export function createCanvasStage(
   onPromptSelect?: (prompt: string) => void,
   onSave?: (name: string, definition: string) => void,
   onOpenSource?: (title: string, model: string, domain: unknown[]) => void,
+  drill?: ReturnType<typeof orderDrill>,
 ): CanvasStageHandle {
   const container = document.createElement("section");
   container.className = "ai-workspace-canvas-stage canvas-studio";
@@ -351,7 +353,10 @@ export function createCanvasStage(
     cardHeader.append(titleArea, cardActions);
 
     // Initial Body Render
-    if (grounded && Array.isArray(data["records"]) && !data["records"].length) {
+    if (canvasType === "company_sales") {
+      body.append(companySales(data, drill));
+      switcher.hidden = true;
+    } else if (grounded && Array.isArray(data["records"]) && !data["records"].length) {
       body.textContent = "No matching records.";
       switcher.hidden = true;
     } else if (metrics) {
@@ -499,7 +504,9 @@ export function createCanvasStage(
       const raw: unknown = JSON.parse(match[1]);
       // Free-form assistant text cannot supply actions or attest that its numbers came from ERP.
       if (typeof raw === "object" && raw !== null) {
-        const data = (raw as Record<string,unknown>)["data"] ?? raw;
+        const artifact = raw as Record<string,unknown>;
+        if ((artifact["canvas_type"] ?? artifact["type"]) === "company_sales") return false;
+        const data = artifact["data"] ?? raw;
         if (data && typeof data === "object" && ("source_model" in data || "analysis_definition" in data)) return false;
       }
       renderArtifact(raw); return true;

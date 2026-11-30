@@ -2,6 +2,7 @@
 import { type ClientActionEnvironment, type ClientActionHandle } from "@erpforall/client";
 import { assistantSession, messageCanvases, readHistoryPolicy, type AssistantMessage } from "./assistant-session.js";
 import { createCanvasStage } from "./canvas/canvas-stage.js";
+import { companySales, isCompanySales, orderDrill } from "./company-sales.js";
 import { renderChatReply } from "./presentation.js";
 import { renderOperations } from "./operations.js";
 import { recordProposal } from "./workspace-records.js";
@@ -97,12 +98,13 @@ export async function workspace(env: ClientActionEnvironment): Promise<ClientAct
   };
   form.append(input, send);
   conversation.append(toolbar, thread, jump, form);
+  const drill = orderDrill(env);
   const canvas = createCanvasStage(prompt => { showPane("chat"); chat.updateDock({ draft: prompt }); input.focus(); },
     env.openDraft ? (name, definition) => env.run(() => env.openDraft!("ai_base.insight_action", {name,definition})) : undefined,
     (name, model, domain) => env.run(() => env.open({
       type:"ir.actions.act_window", name, res_model:model, domain,
       views:[[false,"list"],[false,"form"]], target:"current",
-    }, { sourceCompanyId: company })));
+    }, { sourceCompanyId: company })), drill);
   const panels = document.createElement("div");
   panels.className = "ai-workspace-switch";
   panels.setAttribute("role", "group");
@@ -164,6 +166,7 @@ export async function workspace(env: ClientActionEnvironment): Promise<ClientAct
         const hasChart = artifacts.some(artifact => kindOf(artifact) === "chart");
         for (const artifact of artifacts) {
           try {
+            if (isCompanySales(artifact)) part.append(companySales(artifact.data, drill));
             display(artifact, false, hasChart && kindOf(artifact) === "table");
             const title = artifact && typeof artifact === "object" && "title" in artifact && typeof artifact.title === "string"
               ? artifact.title : "Canvas";

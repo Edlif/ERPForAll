@@ -59,3 +59,21 @@
   .ai-message-arrival { animation: ai-reply-arrive var(--motion-fast) ease-out; }
   @keyframes ai-reply-arrive { from { opacity: .4; transform: translateY(3px); } to { opacity: 1; transform: none; } }
 }
+
+.ai-company-sales { margin: .65rem 0; padding: .85rem; background: var(--surface); border: 1px solid var(--line); border-radius: .5rem; min-width: 0; color: var(--text); }
+.ai-company-sales figcaption { display: grid; gap: .2rem; }
+.ai-company-sales figcaption small, .ai-company-sales label { color: var(--muted); }
+.ai-company-sales label { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: .35rem; margin: .65rem 0 .35rem; }
+.ai-company-sales select { max-width: 100%; min-height: 44px; padding-inline: .5rem; font: inherit; color: var(--text); background: var(--surface); border: 1px solid var(--line); border-radius: .35rem; }
+.ai-company-sales ul { margin: 0; padding: 0; list-style: none; }
+.ai-company-sales li + li { border-top: 1px solid var(--line); }
+.ai-company-sales-row { display: grid; width: 100%; min-height: 48px; grid-template-columns: minmax(0,1fr) auto auto; align-items: center; gap: .35rem .55rem; padding: .55rem .25rem; text-align: start; background: transparent; color: inherit; border: 0; border-radius: .25rem; font: inherit; }
+.ai-company-sales-row span { overflow-wrap: anywhere; }
+.ai-company-sales-row strong { font-variant-numeric: tabular-nums; }
+.ai-company-sales-row .ai-company-sales-track { grid-column: 1 / 3; grid-row: 2; display: block; width: 100%; height: 5px; border-radius: 3px; background: var(--line); fill: var(--accent); }
+.ai-company-sales-row > svg:last-child:not(.ai-company-sales-track) { grid-column: 3; grid-row: 1 / 3; width: 1rem; height: 1rem; color: var(--accent); }
+button.ai-company-sales-row { cursor: pointer; }
+button.ai-company-sales-row:hover { background: var(--hover); }
+.ai-company-sales :is(button,select):focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
+.ai-company-sales-track line { stroke: var(--text); }
+.ai-company-sales > small { display: block; margin-top: .5rem; color: var(--muted); }

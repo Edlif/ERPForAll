@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 //! Recognize an explicit group scope on the current human message before offering a broader read.
-pub(super) const CONSOLIDATED_SALES: &str = "sale.order.consolidated_sales_summary";
+pub(crate) const CONSOLIDATED_SALES: &str = "sale.order.consolidated_sales_summary";
 
 const EXCLUSIONS: &[&str] = &[
     "not",
@@ -53,17 +53,30 @@ fn terminal_period(words: &[&str]) -> bool {
     };
     // A request for a table can follow the reporting period. Only strip exact
     // display phrases so that a company or geographic restriction still applies.
-    let words = words
-        .strip_suffix(&["di", "chat"])
-        .or_else(|| words.strip_suffix(&["in", "chat"]))
-        .unwrap_or(words);
-    let words = words
-        .strip_suffix(&["dalam", "bentuk", "tabel"])
-        .or_else(|| words.strip_suffix(&["dalam", "tabel"]))
-        .or_else(|| words.strip_suffix(&["sebagai", "tabel"]))
-        .or_else(|| words.strip_suffix(&["as", "a", "table"]))
-        .or_else(|| words.strip_suffix(&["in", "a", "table"]))
-        .unwrap_or(words);
+    let mut remainder = words.to_vec();
+    // Fixed presentation phrases can appear before or after the period.
+    // Retain every other word so geographic and company restrictions cannot disappear.
+    for phrase in [
+        &["di", "chat", "dan", "canvas"][..],
+        &["in", "chat", "and", "canvas"],
+        &["di", "canvas"],
+        &["di", "chat"],
+        &["in", "chat"],
+        &["in", "canvas"],
+        &["dalam", "bentuk", "tabel"],
+        &["dalam", "tabel"],
+        &["sebagai", "tabel"],
+        &["as", "a", "table"],
+        &["in", "a", "table"],
+    ] {
+        if let Some(index) = remainder
+            .windows(phrase.len())
+            .position(|part| part == phrase)
+        {
+            remainder.drain(index..index + phrase.len());
+        }
+    }
+    let words = remainder.as_slice();
     let words = match words {
         ["i", "can", "access", rest @ ..]
         | ["yang", "bisa" | "dapat", "saya", "akses", rest @ ..]
@@ -104,7 +117,8 @@ pub(super) fn all_companies(question: &str) -> bool {
     for (index, word) in words.iter().enumerate() {
         let tail = &words[index + 1..];
         let broad = match *word {
-            "all" | "every" | "semua" | "seluruh" | "setiap" | "lintas" | "antar" => true,
+            "all" | "every" | "semua" | "seluruh" | "setiap" | "lintas" | "antar" | "per"
+            | "by" => true,
             "across" => matches!(tail.first(), Some(&"my" | &"our")),
             _ => false,
         };
@@ -137,6 +151,9 @@ mod tests {
         for q in [
             "mau tanya bro, sales kita gimana bulan ini dari seluruh perusahaan?",
             "sales lintas-perusahaan",
+            "buat grafik sales per perusahaan November 2026 di chat dan canvas",
+            "grafik sales per perusahaan di chat dan canvas untuk November 2026",
+            "sales by company for November 2026 in chat and canvas",
             "all my accessible companies",
             "all companies I can access",
             "seluruh perusahaan yang bisa saya akses bulan ini",
@@ -157,6 +174,8 @@ mod tests {
             "not across all companies",
             "semua perusahaan? perusahaan ini saja",
             "semuaperusahaan",
+            "grafik sales per perusahaan di Jakarta di chat dan canvas",
+            "sales by company for November 2026 except retail",
             "sales across the companies A and B",
             "all companies except Subsidiary B",
             "don't show sales from all companies",

@@ -3,7 +3,7 @@ import { icon } from "@erpforall/client";
 
 type Glyph = Parameters<typeof icon>[0];
 const formats: Record<string,[string,Glyph]> = {
-  chart:["Chart","chart-column"], table:["Table","list"], pivot:["Pivot","layout-grid"],
+  company_sales:["Chart","chart-column"], chart:["Chart","chart-column"], table:["Table","list"], pivot:["Pivot","layout-grid"],
   dashboard:["Dashboard","layout-grid"], flow:["Workflow","route"], simulation:["Scenario","sliders-horizontal"],
   document:["Document","file-text"], brief:["Brief","book-open"], slides:["Presentation","presentation"],
   checklist:["Checklist","clipboard-list"], timeline:["Timeline","calendar-days"],
