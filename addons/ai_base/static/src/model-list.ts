@@ -89,6 +89,9 @@ function picker(env: WidgetEnvironment, multiple: boolean): WidgetHandle {
     validate(); draw(); draft!.commit();
   }
   function draw() {
+    const focused = document.activeElement;
+    const previousButtons = Array.from(selectedList.querySelectorAll("button"));
+    const focusIndex = focused instanceof HTMLButtonElement ? previousButtons.indexOf(focused) : -1;
     caption.textContent = field.label;
     const edit = !field.readonly && !busy;
     const options = [new Option(multiple ? "Add a model…" : "Select a model…", "")];
@@ -111,6 +114,7 @@ function picker(env: WidgetEnvironment, multiple: boolean): WidgetHandle {
       if (!field.readonly) {
         const remove = document.createElement("button");
         remove.type = "button"; remove.textContent = "×"; remove.disabled = !edit;
+        remove.dataset.modelId = id;
         remove.setAttribute("aria-label", "Remove " + id); remove.onclick = () => change(choice.filter(name => name !== id));
         item.append(remove);
       }
@@ -122,6 +126,12 @@ function picker(env: WidgetEnvironment, multiple: boolean): WidgetHandle {
     status.textContent = message; status.hidden = !message;
     retry.textContent = failure ? "Retry" : "Refresh models";
     retry.hidden = !key || (!catalog && !failure); retry.disabled = !edit;
+    if (focusIndex >= 0 && edit) {
+      const buttons = Array.from(selectedList.querySelectorAll("button"));
+      const same = buttons.find(button => button.dataset.modelId === previousButtons[focusIndex]!.dataset.modelId);
+      const target = same ?? buttons[Math.min(focusIndex, buttons.length - 1)] ?? (select.disabled ? retry : select);
+      if (!target.hidden && !target.disabled) target.focus({ preventScroll: true });
+    }
     if (invalid) validate();
   }
 

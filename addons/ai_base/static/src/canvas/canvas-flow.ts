@@ -39,7 +39,8 @@ export function renderWorkflowFlow(spec: FlowSpec, panel?: HTMLElement): HTMLEle
   const progress = document.createElement("div"), fill = document.createElement("span");
   progress.className = "canvas-flow-progress"; progress.setAttribute("aria-hidden", "true"); progress.append(fill);
   let current = 0, playing = false, animation: Animation | undefined;
-  const prev = control("Sebelumnya", () => go(current - 1));
+  const prev = control("Kembali", () => go(current - 1));
+  prev.setAttribute("aria-label", "Kembali ke langkah sebelumnya");
   const play = control("Putar", () => {
     if (playing) { pause(); return; }
     if (current === steps.length - 1) go(0);
@@ -47,7 +48,8 @@ export function renderWorkflowFlow(spec: FlowSpec, panel?: HTMLElement): HTMLEle
     document.addEventListener("visibilitychange", onVisibility);
     if (animation) animation.play(); else animateStep();
   });
-  const next = control("Berikutnya", () => go(current + 1));
+  const next = control("Lanjut", () => go(current + 1));
+  next.setAttribute("aria-label", "Lanjut ke langkah berikutnya");
   function onVisibility() { if (document.hidden) pause(); }
   function draw() {
     position.textContent = "Langkah " + (current + 1) + " dari " + steps.length;
@@ -64,7 +66,17 @@ export function renderWorkflowFlow(spec: FlowSpec, panel?: HTMLElement): HTMLEle
     if (animation) { animation.onfinish = null; animation.cancel(); animation = undefined; }
   }
   function go(index: number) {
-    pause(); cancel(); current = Math.min(steps.length - 1, Math.max(0, index)); draw();
+    pause(); cancel(); selectStep(Math.min(steps.length - 1, Math.max(0, index)));
+  }
+  function selectStep(index: number) {
+    current = index;
+    draw();
+    if (timeline.scrollWidth > timeline.clientWidth) {
+      const frame = timeline.getBoundingClientRect();
+      const step = stepNodes[index]!.getBoundingClientRect();
+      if (step.left < frame.left) timeline.scrollLeft += step.left - frame.left;
+      else if (step.right > frame.right) timeline.scrollLeft += step.right - frame.right;
+    }
   }
   function animateStep() {
     const reduced = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
@@ -73,13 +85,18 @@ export function renderWorkflowFlow(spec: FlowSpec, panel?: HTMLElement): HTMLEle
     animation.onfinish = () => {
       cancel();
       if (!playing || !container.isConnected || container.closest("[hidden]") || current === steps.length - 1) { pause(); return; }
-      current++; draw(); animateStep();
+      selectStep(current + 1); animateStep();
     };
   }
   // Pausing a hidden or removed panel also releases its document listener.
   panel?.addEventListener("canvas-deactivate", () => { pause(); cancel(); });
   play.hidden = typeof fill.animate !== "function";
-  nav.append(position, prev, play, next);
+  const actions = document.createElement("div");
+  actions.className = "canvas-flow-actions";
+  actions.setAttribute("role", "group");
+  actions.setAttribute("aria-label", "Kontrol alur");
+  actions.append(prev, play, next);
+  nav.append(position, actions);
   if (steps.length > 1) container.append(nav, progress);
   steps.forEach((step, idx) => {
     const stepEl = document.createElement("div");

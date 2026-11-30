@@ -146,7 +146,7 @@ async fn check_subjects(fixture: &NativeFixture, provider: i64) {
             .iter()
             .all(|item| !item["key"].as_str().unwrap().starts_with("ai_base."))
     );
-    for name in ["provider_action", "route_action"] {
+    for name in ["provider_action", "route_action", "budget_action"] {
         let action = identity(fixture, "ai_base", name).await;
         denied(
             json_post(
@@ -286,6 +286,23 @@ async fn served_ai_configuration_is_installable_and_never_returns_credentials() 
             }),
         );
         assert!(new_record["value"].is_object(), "{new_record}");
+        let fields = rpc(&fixture, model, "fields_get", serde_json::json!({}));
+        for forbidden in ["key", "key_file", "api_key", "credentials"] {
+            assert!(
+                fields.get(forbidden).is_none(),
+                "{model} exposes {forbidden}"
+            );
+        }
+        let rows = rpc(
+            &fixture,
+            model,
+            "search_read",
+            serde_json::json!({"domain":[],"limit":10,"context":{"active_test":false}}),
+        );
+        assert_eq!(rows.as_array().unwrap().len(), 1);
+        assert!(!rows.to_string().contains(key.to_str().unwrap()));
+    }
+    for model in ["ai.provider", "ai.route", "ai.budget"] {
         for mobile in [false, true] {
             let views = rpc(
                 &fixture,
@@ -302,21 +319,6 @@ async fn served_ai_configuration_is_installable_and_never_returns_credentials() 
                 assert!(views.to_string().contains("ai_base.provider_model"));
             }
         }
-        let fields = rpc(&fixture, model, "fields_get", serde_json::json!({}));
-        for forbidden in ["key", "key_file", "api_key", "credentials"] {
-            assert!(
-                fields.get(forbidden).is_none(),
-                "{model} exposes {forbidden}"
-            );
-        }
-        let rows = rpc(
-            &fixture,
-            model,
-            "search_read",
-            serde_json::json!({"domain":[],"limit":10,"context":{"active_test":false}}),
-        );
-        assert_eq!(rows.as_array().unwrap().len(), 1);
-        assert!(!rows.to_string().contains(key.to_str().unwrap()));
     }
     let providers = rpc(
         &fixture,

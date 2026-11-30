@@ -73,9 +73,9 @@
         <field name="period"/><field name="token_limit" string="Token limit"/>
         <field name="cost_limit" string="Cost limit (micro-units)"/>
       </group>
-      <group string="Temporary allowance" invisible="user_id">
-        <field name="temporary_limit_through"/>
-        <field name="temporary_cost_limit"/>
+      <group string="Temporary allowance">
+        <field name="temporary_limit_through" invisible="user_id"/>
+        <field name="temporary_cost_limit" invisible="user_id"/>
       </group>
       <group string="Company pricing">
         <field name="input_rate" invisible="user_id" string="Input price per 1,000 tokens (micro-units)"/>

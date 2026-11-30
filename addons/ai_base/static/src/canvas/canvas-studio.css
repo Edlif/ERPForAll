@@ -152,12 +152,31 @@
 .studio-metrics dd { margin: 8px 0 0; font-size: clamp(22px,4cqw,36px); font-weight: 600; line-height: 1.15; letter-spacing: -0.03em; font-variant-numeric: tabular-nums; }
 .canvas-studio :is(.canvas-bar-chart,.canvas-line-chart) svg { display: block; height: auto; max-height: 380px; }
 
-.canvas-flow-player { display: flex; align-items: center; gap: .4rem; flex-wrap: wrap; margin-bottom: .55rem; }
-.canvas-flow-player [role="status"] { margin-inline-end: auto; font-size: .85rem; color: var(--muted); font-variant-numeric: tabular-nums; }
+.canvas-flow-player { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: .5rem 1rem; margin-bottom: .75rem; }
+.canvas-flow-player [role="status"] { font-size: .875rem; font-weight: 600; color: var(--text); font-variant-numeric: tabular-nums; }
+.canvas-flow-actions { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: max(8px, .5rem); }
+.canvas-flow-actions .erp-button { min-inline-size: 0; min-block-size: max(44px, 2.75rem); padding-inline: .625rem; white-space: normal; overflow-wrap: anywhere; }
 .canvas-flow-progress { height: 3px; margin-bottom: .8rem; overflow: hidden; background: var(--line); }
 .canvas-flow-progress span { display: block; height: 100%; background: var(--accent); transform-origin: left; transform: scaleX(0); }
-.canvas-flow-step[aria-current="step"] .canvas-flow-content { box-shadow: inset 3px 0 var(--accent); }
-.canvas-flow-badge[type="button"] { cursor: pointer; }
+.canvas-flow-step[aria-current="step"] .canvas-flow-badge { outline: 2px solid var(--accent); outline-offset: 2px; }
+.canvas-flow-step[aria-current="step"] .canvas-flow-label { color: var(--accent); }
+.canvas-flow-badge[type="button"] { cursor: pointer; flex-shrink: 0; width: 44px; height: 44px; padding: 0; }
+.canvas-studio .canvas-flow-badge:focus-visible { outline: 3px solid var(--focus); outline-offset: 3px; }
+.canvas-studio .canvas-flow-step { min-inline-size: 9rem; max-inline-size: none; flex: 1 0 9rem; }
+.canvas-studio .canvas-flow-label { text-wrap: balance; overflow-wrap: anywhere; }
+.canvas-studio .canvas-flow-desc { text-wrap: pretty; overflow-wrap: anywhere; }
+.canvas-studio .canvas-flow-connector { flex: 0 0 1.5rem; min-inline-size: 0; margin-block-start: 21px; }
+@container canvas-frame (max-width: 31rem) {
+  .canvas-flow-player { display: grid; grid-template-columns: minmax(0,1fr); }
+  .canvas-flow-actions { width: 100%; }
+  .canvas-studio .canvas-flow-timeline { align-items: stretch; }
+  .canvas-studio .canvas-flow-step { flex: none; min-inline-size: 0; grid-template-columns: 44px minmax(0,1fr); gap: 1rem; align-items: start; }
+  .canvas-studio .canvas-flow-badge { margin: 0; }
+  .canvas-studio .canvas-flow-connector { flex: none; margin: 0 21px; }
+}
+@container canvas-frame (max-width: 18em) {
+  .canvas-flow-actions { grid-auto-flow: row; grid-template-columns: minmax(0,1fr); }
+}
 @media (prefers-reduced-motion: no-preference) {
-  .canvas-flow-step .canvas-flow-content { transition: box-shadow var(--motion-fast) ease-out; }
+  .canvas-flow-step .canvas-flow-label { transition: color var(--motion-fast) ease-out; }
 }

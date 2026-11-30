@@ -526,16 +526,34 @@ test("workflow playback starts on demand, advances, pauses, and stops when the a
     const panel=document.createElement("section"); document.body.append(panel);
     const flow=renderWorkflowFlow({steps:["Pesan","Periksa","Kirim"].map((label,i)=>({id:String(i),label,state:"pending"}))},panel); panel.append(flow);
     const btn=(label:string)=>[...flow.querySelectorAll("button")].find(b=>b.textContent===label)!;
+    const controls = flow.querySelector('[role="group"][aria-label="Kontrol alur"]');
+    expect([...controls!.querySelectorAll("button")].map(button => button.textContent))
+      .toEqual(["Kembali", "Putar", "Lanjut"]);
     expect(animate).not.toHaveBeenCalled(); btn("Putar").click(); expect(animations).toHaveLength(1);
     animations[0]!.onfinish!(); expect(flow.querySelector("[aria-current=step]")?.textContent).toContain("Periksa");
     btn("Jeda").click(); expect(animations[1]!.pause).toHaveBeenCalled();
     btn("Putar").click(); expect(animations[1]!.play).toHaveBeenCalled();
     panel.dispatchEvent(new Event("canvas-deactivate")); expect(animations[1]!.cancel).toHaveBeenCalled();
-    btn("Berikutnya").click(); expect(btn("Berikutnya").disabled).toBe(true);
+    btn("Lanjut").click(); expect(btn("Lanjut").disabled).toBe(true);
     expect(flow.querySelectorAll(".step-pending")).toHaveLength(3);
     panel.remove();
   } finally {
     if(descriptor) Object.defineProperty(HTMLElement.prototype,"animate",descriptor);
     else Reflect.deleteProperty(HTMLElement.prototype,"animate");
   }
+});
+
+test("advancing a wide workflow reveals the current step inside its own timeline", () => {
+  const panel = renderWorkflowFlow({ steps: ["Penawaran", "Pembayaran"].map(label =>
+    ({ id: label, label, state: "pending" })) });
+  const timeline = panel.querySelector<HTMLElement>(".canvas-flow-timeline")!;
+  const steps = timeline.querySelectorAll<HTMLElement>(".canvas-flow-step");
+  Object.defineProperties(timeline, { clientWidth: { value: 350 }, scrollWidth: { value: 600 } });
+  vi.spyOn(timeline, "getBoundingClientRect").mockReturnValue({ left: 0, right: 350 } as DOMRect);
+  vi.spyOn(steps[1]!, "getBoundingClientRect").mockReturnValue({ left: 400, right: 530 } as DOMRect);
+  panel.querySelector<HTMLButtonElement>('[aria-label="Lanjut ke langkah berikutnya"]')!.click();
+  expect(timeline.scrollLeft).toBe(180);
+  vi.spyOn(steps[0]!, "getBoundingClientRect").mockReturnValue({ left: -180, right: -10 } as DOMRect);
+  panel.querySelector<HTMLButtonElement>('[aria-label="Kembali ke langkah sebelumnya"]')!.click();
+  expect(timeline.scrollLeft).toBe(0);
 });

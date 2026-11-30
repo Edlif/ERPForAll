@@ -32,6 +32,28 @@ test("readonly selection is visible and has no editing controls", async () => {
   expect(widget.node.querySelector("li button")).toBeNull();
   expect(stage).not.toHaveBeenCalled(); widget.dispose();
 });
+test("removing allowed models keeps keyboard focus in the model picker", async () => {
+  const models = ["one", "two", "three"];
+  vi.stubGlobal("fetch", vi.fn().mockResolvedValue(Response.json({ models, allowed_models: models })));
+  const { widget, select } = setup(models);
+  document.body.append(widget.node);
+  const remove = (id: string) => widget.node.querySelector<HTMLButtonElement>(`button[data-model-id="${id}"]`)!;
+  try {
+    await vi.waitFor(() => expect(select.disabled).toBe(false));
+    remove("two").focus();
+    widget.draft!.update(models, field as WidgetEnvironment["field"]);
+    expect(document.activeElement).toBe(remove("two"));
+    remove("two").click();
+    expect(document.activeElement).toBe(remove("three"));
+    remove("three").click();
+    expect(document.activeElement).toBe(remove("one"));
+    remove("one").click();
+    expect(document.activeElement).toBe(select);
+  } finally {
+    widget.dispose();
+    widget.node.remove();
+  }
+});
 test("validates the model count against the current form limit; discard restores the saved selection", async () => {
   vi.stubGlobal("fetch", vi.fn().mockResolvedValue(Response.json({ models: ["one","two"], allowed_models: [] })));
   const { widget, select, stage } = setup(["one"], false, 1);
