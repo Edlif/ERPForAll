@@ -2710,6 +2710,22 @@ fn context_defaults_empty_tax_sets_and_a_tax_without_a_sequence() {
         user(&mut tx, "purchase-admin", &[system], &[main]).await;
         let buyer = user(&mut tx, "buyer", &[buyer_group], &[main]).await;
         let k = catalog(&mut tx, main).await;
+        let at = DateTime::parse_odoo("2031-02-03 04:05:06").unwrap();
+        tx.env()
+            .with_company(main)
+            .unwrap()
+            .records("res.currency.rate")
+            .unwrap()
+            .create(
+                &mut tx,
+                vec![RawVals::new()
+                    .set_cell("currency_id", Cell::Id(eur))
+                    .set_cell("company_id", Cell::Id(main))
+                    .set_cell("name", Cell::Date(at.date()))
+                    .set_cell("rate", Cell::Decimal(dec("1.20")))],
+            )
+            .await
+            .unwrap();
         tx.install_audit_schema().await.unwrap();
         tx.commit().await.unwrap();
         drop(tx);
@@ -2717,7 +2733,6 @@ fn context_defaults_empty_tax_sets_and_a_tax_without_a_sequence() {
         let c = [main];
         let mut tx = orm.begin(buyer).await.unwrap();
         // the context keys are taken, not ignored
-        let at = DateTime::parse_odoo("2031-02-03 04:05:06").unwrap();
         let model = orders(&tx, &c).with_context([
             ("default_date_order", Value::DateTime(at)),
             ("default_currency_id", Value::Int(eur)),
