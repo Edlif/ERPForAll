@@ -1,37 +1,12 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 //! Presentation of native dimensions on vendor bills. Posting validates eligibility independently.
-use crate::moves::{AccountMove, AccountMoveLine};
+use crate::moves::AccountMoveLine;
 use erp_sdk::client_actions::ClientActionDecl;
 use erp_sdk::prelude::*;
 use erp_sdk::serde_json::{Map, Value as Json};
 
-#[extend(AccountMove, addon = "account")]
-pub struct BillDimensionMoveEditor {
-    /// Whether the bill's company has opted into posting native ledger dimensions.
-    #[field(
-        boolean,
-        related = "company_id.native_bill_dimensions",
-        readonly = true
-    )]
-    pub native_bill_dimensions: bool,
-    /// Only financial journal items, including historical entries created before this feature.
-    #[field(one2many, comodel = "account.move.line", inverse_name = "move_id",
-        domain = [("bill_commercial_only", "!=", true)], readonly = true, copy = false, string="Journal Items")]
-    pub posting_line_ids: Vec<RecId>,
-}
-
-#[extend(AccountMoveLine, addon = "account")]
-pub struct BillDimensionLineEditor {
-    /// Drives both the standalone form and virtual one-to-many editor.
-    #[field(boolean, compute = "_compute_bill_dimension_eligible", readonly = true)]
-    pub bill_dimension_eligible: bool,
-    /// A draft may retain an assignment after its expense account or the company setting changes.
-    #[field(boolean, compute = "_compute_bill_dimension_eligible", readonly = true)]
-    pub bill_dimension_clear_only: bool,
-}
-
 #[methods(AccountMoveLine, addon = "account")]
-impl BillDimensionLineEditor {
+impl AccountMoveLine {
     #[compute(depends = ["move_id.state", "move_id.move_type", "move_id.native_bill_dimensions", "account_id.internal_group", "display_type", "bill_commercial_only", "bill_dimension_allocation"])]
     async fn _compute_bill_dimension_eligible(
         this: &RecordSet<AccountMoveLine>,
@@ -60,13 +35,9 @@ impl BillDimensionLineEditor {
                     && matches!(parent.cell(tx, "move_type").await?, Cell::Str(v) if matches!(v.as_ref(), "in_invoice" | "in_refund"))
                     && matches!(records.cell(tx, "display_type").await?, Cell::Str(v) if v.as_ref() == "product")
                     && matches!(account.cell(tx, "internal_group").await?, Cell::Str(v) if v.as_ref() == "expense");
+            out.set(index, Self::BILL_DIMENSION_ELIGIBLE, eligible)?;
             out.set(
-                index,
-                BillDimensionLineEditor::BILL_DIMENSION_ELIGIBLE,
-                eligible,
-            )?;
-            out.set(
-                index, BillDimensionLineEditor::BILL_DIMENSION_CLEAR_ONLY,
+                index, Self::BILL_DIMENSION_CLEAR_ONLY,
                 draft && !eligible && matches!(records.cell(tx, "bill_dimension_allocation").await?, Cell::Json(v) if !v.is_null()),
             )?;
         }

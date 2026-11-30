@@ -125,7 +125,7 @@ pub struct AccountMoveLine {
         comodel = "account.account",
         check_company = true,
         ondelete = "restrict",
-        index = false,
+        index = "btree_not_null",
         string = "Account"
     )]
     pub account_id: Option<RecId>,
@@ -155,6 +155,12 @@ pub struct AccountMoveLine {
     /// Commercial allocation in percentage or document currency, including incomplete drafts.
     #[field(json, string = "Split Dimensions")]
     pub bill_dimension_allocation: Option<erp_sdk::serde_json::Value>,
+    /// Drives both the standalone form and virtual one-to-many editor.
+    #[field(boolean, compute = "_compute_bill_dimension_eligible", readonly = true)]
+    pub bill_dimension_eligible: bool,
+    /// A draft may retain an assignment after its expense account or the company setting changes.
+    #[field(boolean, compute = "_compute_bill_dimension_eligible", readonly = true)]
+    pub bill_dimension_clear_only: bool,
     /// True only for a commercial item whose complete bookkeeping is on its generated legs.
     #[field(
         boolean,
@@ -188,6 +194,14 @@ pub struct AccountMoveLine {
         string = "Posted Dimensions"
     )]
     pub dimension_set_id: Option<RecId>,
+    /// An explicit label for posted items predating ledger dimensions, also available for export.
+    #[field(
+        char,
+        compute = "_compute_ledger_dimensions",
+        readonly = true,
+        string = "Posted Dimensions"
+    )]
+    pub ledger_dimension_label: Option<Arc<str>>,
     /// Set by the reversal workflow after copying a source line.
     #[field(
         many2one,

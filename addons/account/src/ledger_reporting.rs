@@ -12,18 +12,6 @@ const NO_DIMENSIONS: &str = "No ledger dimensions";
 const MAX_SETS: u64 = 32_768;
 const MAX_GROUPS: usize = 2_500;
 
-#[extend(AccountMoveLine, addon = "account")]
-pub struct LedgerReporting {
-    /// An explicit label for posted items predating ledger dimensions, also available for export.
-    #[field(
-        char,
-        compute = "_compute_ledger_dimensions",
-        readonly = true,
-        string = "Posted Dimensions"
-    )]
-    pub ledger_dimension_label: Option<Arc<str>>,
-}
-
 async fn names(
     env: &Env,
     tx: &mut Transaction,
@@ -96,7 +84,7 @@ impl Totals {
 }
 
 #[methods(AccountMoveLine, addon = "account")]
-impl LedgerReporting {
+impl AccountMoveLine {
     #[compute(depends = ["dimension_set_id", "dimension_set_id.name"])]
     async fn _compute_ledger_dimensions(
         this: &RecordSet<AccountMoveLine>,

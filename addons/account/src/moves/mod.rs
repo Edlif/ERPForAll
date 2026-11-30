@@ -184,6 +184,17 @@ pub struct AccountMove {
         string = "Journal Items"
     )]
     pub line_ids: Vec<RecId>,
+    /// Whether the bill's company has opted into posting native ledger dimensions.
+    #[field(
+        boolean,
+        related = "company_id.native_bill_dimensions",
+        readonly = true
+    )]
+    pub native_bill_dimensions: bool,
+    /// Only financial journal items, including historical entries created before this feature.
+    #[field(one2many, comodel = "account.move.line", inverse_name = "move_id",
+        domain = [("bill_commercial_only", "!=", true)], readonly = true, copy = false, string="Journal Items")]
+    pub posting_line_ids: Vec<RecId>,
     /// Invoice or bill date; a customer document confirmed without one takes today.
     #[field(date, copy = false, string = "Invoice/Bill Date")]
     pub invoice_date: Option<Date>,

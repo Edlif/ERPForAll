@@ -14,7 +14,7 @@ use erp_sdk::prelude::*;
 use erp_sdk::{Command, ErrorKind};
 use erp_testkit::Harness;
 
-async fn harness() -> Harness {
+fn native_models() -> erp_testkit::HarnessBuilder {
     Harness::builder([
         &erp_addon_base::ADDON,
         &erp_addon_web::ADDON,
@@ -24,10 +24,33 @@ async fn harness() -> Harness {
         &erp_addon_account::ADDON,
     ])
     .require_sql_objects([&erp_addon_account::reconcile::history_guard::MANIFEST])
-    .schema_sync_options(erp_testkit::SchemaSyncOptions::inline().lifecycle(true))
-    .build()
-    .await
-    .unwrap()
+}
+
+async fn harness() -> Harness {
+    native_models()
+        .schema_sync_options(erp_testkit::SchemaSyncOptions::inline().lifecycle(true))
+        .build()
+        .await
+        .unwrap()
+}
+
+/// The ordinary native registry must expose bill fields before any database upgrade runs.
+#[test]
+fn native_bill_dimensions_register_on_moves_and_lines() {
+    native_models().check().unwrap();
+    let registry = native_models().registry_only().unwrap();
+    let header = registry.model("account.move").unwrap();
+    for field in ["native_bill_dimensions", "posting_line_ids"] {
+        assert!(header.field(field).is_some(), "{field}");
+    }
+    let line = registry.model("account.move.line").unwrap();
+    for field in [
+        "bill_dimension_eligible",
+        "bill_dimension_clear_only",
+        "ledger_dimension_label",
+    ] {
+        assert!(line.field(field).is_some(), "{field}");
+    }
 }
 
 fn text(value: &str) -> Cell {
