@@ -331,6 +331,7 @@ pub struct AccountAnalyticAccount {
         one2many,
         comodel = "account.analytic.line.dimension",
         inverse_name = "account_id",
+        domain = [("line_id.active", "=", true)],
         readonly = true,
         string = "Analytic Items"
     )]

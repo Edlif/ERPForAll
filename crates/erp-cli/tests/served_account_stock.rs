@@ -249,6 +249,24 @@ async fn served_node_offers_and_installs_account_and_stock() {
     }
     check_defaults(&fixture, install_defaults::ACCOUNT).await;
     check_defaults(&fixture, install_defaults::STOCK).await;
+    assert_actions_open(&fixture, &["account"]).await;
+
+    // The value's analytic items use a different list from a journal item's dimensions.
+    let reply = json_post(
+        port,
+        &cookies,
+        "/erp/json/2/account.analytic.line.dimension/get_views",
+        r#"{"views":[[null,"list"],[null,"form"]],"wire_major":1,"context":{"list_view_ref":"account.view_analytic_value_items_list"}}"#,
+    );
+    assert_eq!(reply.status, 200, "analytic item subviews: {}", reply.body);
+    let views: serde_json::Value = serde_json::from_str(&reply.body).unwrap();
+    let columns: Vec<_> = views["views"][0]["nodes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|node| node["field"]["name"].as_str())
+        .collect();
+    assert_eq!(columns, ["line_id", "plan_id"]);
 
     // A second node of the database sees them.
     let peer = fixture.peer();

@@ -49,6 +49,33 @@
     </field>
   </record>
 
+  <record id="view_analytic_value_items_list" model="ir.ui.view">
+    <field name="name">account.analytic.line.dimension.value.items</field>
+    <field name="model">account.analytic.line.dimension</field>
+    <field name="priority" eval="30"/>
+    <field name="arch" type="xml">
+      <list create="0" edit="0" delete="0">
+        <field name="line_id"/>
+        <field name="plan_id"/>
+      </list>
+    </field>
+  </record>
+  <record id="view_analytic_line_dimension_form" model="ir.ui.view">
+    <field name="name">account.analytic.line.dimension.form</field>
+    <field name="model">account.analytic.line.dimension</field>
+    <field name="arch" type="xml">
+      <form string="Posted Dimension" create="0" edit="0" delete="0">
+        <sheet>
+          <group>
+            <field name="line_id" readonly="1"/>
+            <field name="plan_id" readonly="1"/>
+            <field name="account_id" readonly="1"/>
+          </group>
+        </sheet>
+      </form>
+    </field>
+  </record>
+
   <record id="view_analytic_line_list" model="ir.ui.view">
     <field name="name">account.analytic.line.list</field>
     <field name="model">account.analytic.line</field>
@@ -198,7 +225,8 @@
               <field name="child_ids" readonly="1"/>
             </page>
             <page string="Analytic Items" name="lines">
-              <field name="value_item_ids" readonly="1" domain="[('line_id.active', '=', True)]"><list create="0" edit="0" delete="0"><field name="line_id" string="Analytic Item"/><field name="plan_id"/></list></field>
+              <field name="value_item_ids" readonly="1"
+                     context="{'list_view_ref': 'account.view_analytic_value_items_list'}"/>
             </page>
           </notebook>
         </sheet>

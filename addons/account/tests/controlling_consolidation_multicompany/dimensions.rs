@@ -20,6 +20,17 @@ async fn account_value(tx: &mut Transaction, company: i64, plan: i64, name: &str
         .int()
         .unwrap()
 }
+async fn current_item_ids(tx: &mut Transaction, account: &Records) -> Vec<i64> {
+    account
+        .related(tx, "value_item_ids")
+        .await
+        .unwrap()
+        .related(tx, "line_id")
+        .await
+        .unwrap()
+        .ids()
+}
+
 async fn entry(
     tx: &mut Transaction,
     company: i64,
@@ -224,6 +235,9 @@ async fn split_by_three_dimensions_conserves_one_total_and_reverses_immutable_fa
         project_account.cell(&mut tx, "balance").await.unwrap(),
         Cell::Decimal(dec("-100.01"))
     );
+    let first_items = current_item_ids(&mut tx, &project_account).await;
+    assert_eq!(first_items.len(), 2);
+    assert!(rows.iter().all(|row| first_items.contains(&row.get(0))));
     verify_secondary_slices(&mut tx, company, a, b, p, r).await;
     let _: Value = mv.call(&mut tx, "action_reverse", ()).await.unwrap();
     let pending:i64=tx.query("SELECT DISTINCT r.move_id FROM account_move_line r JOIN account_move_line o ON o.id=r.analytic_reversal_line_id WHERE o.move_id=$1",&[&id]).await.unwrap()[0].get(0);
@@ -238,6 +252,17 @@ async fn split_by_three_dimensions_conserves_one_total_and_reverses_immutable_fa
     mv.call::<_, ()>(&mut tx, "button_draft", ()).await.unwrap();
     let archived_ids: Vec<i64> = rows.iter().map(|r| r.get(0)).collect();
     let archived=tx.query("SELECT f.active,f.amount,f.move_line_id,f.source_journal_item_number FROM account_analytic_line f WHERE f.id=ANY($1::int8[]) ORDER BY amount",&[&archived_ids]).await.unwrap();
+    let current = current_item_ids(&mut tx, &project_account).await;
+    assert!(archived_ids.iter().all(|id| !current.contains(id)));
+    // The Superseded Journal Postings filter still exposes the retired amounts for audit.
+    let superseded = co_env(&tx, company)
+        .records("account.analytic.line")
+        .unwrap()
+        .search(&mut tx, &Domain::field("active").unwrap().eq(false))
+        .await
+        .unwrap()
+        .ids();
+    assert!(archived_ids.iter().all(|id| superseded.contains(id)));
     assert_eq!(archived.len(), 2);
     assert!(archived.iter().all(|f| !f.get::<_, bool>(0)
         && f.get::<_, Option<i64>>(2).is_none()
@@ -260,6 +285,9 @@ async fn split_by_three_dimensions_conserves_one_total_and_reverses_immutable_fa
     mv.call::<_, ()>(&mut tx, "action_post", ()).await.unwrap();
     let reposted=tx.query("SELECT f.id FROM account_analytic_line f JOIN account_move_line l ON f.move_line_id=l.id WHERE l.move_id=$1 AND f.active",&[&id]).await.unwrap();
     assert_eq!(reposted.len(), 2);
+    let current = current_item_ids(&mut tx, &project_account).await;
+    assert!(reposted.iter().all(|row| current.contains(&row.get(0))));
+    assert!(archived_ids.iter().all(|id| !current.contains(id)));
     assert!(reposted.iter().all(|f| !archived_ids.contains(&f.get(0))));
     // Changing applicability cannot prevent or reclassify the reversal of a historic dimension.
     co_env(&tx, company)

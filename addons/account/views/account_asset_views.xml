@@ -196,13 +196,35 @@
     <field name="name">account.asset.settlement.component.list</field>
     <field name="model">account.asset.settlement.component</field>
     <field name="arch" type="xml">
-      <list>
+      <list create="0" edit="0" delete="0">
         <field name="move_line_id"/>
         <field name="component_id"/>
         <field name="amount_from"/>
         <field name="amount_to"/>
         <field name="currency_id" invisible="1"/>
       </list>
+    </field>
+  </record>
+  <record id="view_account_asset_settlement_component_form" model="ir.ui.view">
+    <field name="name">account.asset.settlement.component.form</field>
+    <field name="model">account.asset.settlement.component</field>
+    <field name="arch" type="xml">
+      <form string="CIP Settlement Source Portion" create="0" edit="0" delete="0">
+        <sheet>
+          <group>
+            <group string="Source">
+              <field name="settlement_id" readonly="1"/>
+              <field name="move_line_id" readonly="1"/>
+              <field name="component_id" readonly="1"/>
+            </group>
+            <group string="Amount Range">
+              <field name="amount_from" readonly="1"/>
+              <field name="amount_to" readonly="1"/>
+              <field name="currency_id" readonly="1"/>
+            </group>
+          </group>
+        </sheet>
+      </form>
     </field>
   </record>
   <record id="view_account_asset_settlement_line_list" model="ir.ui.view">
