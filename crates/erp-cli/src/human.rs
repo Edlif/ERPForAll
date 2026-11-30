@@ -1283,7 +1283,8 @@ fn server_request_orm_builder(
         checks,
         attachments,
     )
-    .generation_attachment(erp_orm::GenerationAttachment::new(registry, table)))
+    .generation_attachment(erp_orm::GenerationAttachment::new(registry, table))
+    .job_admin_capability(&erp_security::jobs::JOBS_ADMIN))
 }
 
 /// `erp db vacuum-transient`: the registry and the ORM are composed from the database the way the

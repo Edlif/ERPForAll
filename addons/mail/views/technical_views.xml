@@ -193,8 +193,21 @@
       <header><button name="action_open_document" type="object" string="Source document"/><button name="action_open_job" type="object" string="Job history"/><button name="action_retry" type="object" string="Retry delivery" confirm="If the outcome is uncertain, check the relay logs first. Retrying an accepted email may send it twice."/></header>
       <sheet><group><field name="company_id"/><field name="recipient"/><field name="subject"/><field name="state"/><field name="last_error"/></group>
         <group><field name="source_model"/><field name="source_id"/><field name="message_id"/><field name="smtp_message_id"/><field name="job_uuid"/><field name="attempts"/></group>
-        <field name="attempt_ids"><list create="false" edit="false" delete="false"><field name="started"/><field name="job_uuid"/><field name="attempt"/><field name="outcome"/><field name="detail"/></list></field>
+        <field name="attempt_ids" readonly="1"/>
       </sheet></form></field>
+  </record>
+  <record id="outgoing_attempt_list" model="ir.ui.view">
+    <field name="name">mail.outgoing.attempt.list</field><field name="model">mail.outgoing.attempt</field>
+    <field name="arch" type="xml"><list create="false" edit="false" delete="false">
+      <field name="started"/><field name="job_uuid"/><field name="attempt"/><field name="outcome"/><field name="detail"/>
+    </list></field>
+  </record>
+  <record id="outgoing_attempt_form" model="ir.ui.view">
+    <field name="name">mail.outgoing.attempt.form</field><field name="model">mail.outgoing.attempt</field>
+    <field name="arch" type="xml"><form record_mode="record" create="false" edit="false" delete="false">
+      <sheet><group><field name="started"/><field name="job_uuid"/><field name="attempt"/>
+        <field name="outcome"/><field name="detail"/></group></sheet>
+    </form></field>
   </record>
   <record id="outgoing_action" model="ir.actions.act_window">
     <field name="name">Outgoing Email</field><field name="res_model">mail.outgoing</field>

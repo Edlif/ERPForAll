@@ -19,6 +19,34 @@ use multiuser_mail::{Mail, NO_SUCH_ID, OUTSIDE, record_denied, records, slot};
 use serde_json::json;
 
 #[test]
+fn request_orm_checks_job_admin_for_queue_monitoring_after_module_install() {
+    run(|fixture| {
+        let calls = [
+            ("mail.outgoing", "queue_health", json!({})),
+            (
+                "ir.actions.act_window",
+                "erp_load_web_action_views",
+                json!({
+                    "ids": [fixture.xmlid("mail", "outgoing_action")], "wire_major": 1
+                }),
+            ),
+            (
+                "mail.outgoing.attempt",
+                "get_views",
+                json!({
+                    "views": [[null, "list"], [null, "form"]], "wire_major": 1
+                }),
+            ),
+        ];
+        for (model, method, body) in calls {
+            success(&fixture.rpc(Subject::Admin, model, method, body.clone()));
+            let denied = fixture.rpc(Subject::A, model, method, body);
+            assert_eq!(denied.status, 403, "{model}/{method}: {}", denied.body);
+        }
+    });
+}
+
+#[test]
 fn discuss_workspace_menu_and_action_use_the_session_company() {
     run(|f| {
         let menu = f.xmlid("mail", "discuss_workspace_menu");

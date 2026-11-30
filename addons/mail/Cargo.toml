@@ -13,6 +13,7 @@ tracing = { workspace = true }
 
 [dev-dependencies]
 erp-testkit = { workspace = true }
+roxmltree.workspace = true
 tokio = { workspace = true, features = ["rt", "macros"] }
 toml = { workspace = true }
 

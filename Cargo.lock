@@ -1824,6 +1824,7 @@ dependencies = [
  "erp-addon-base",
  "erp-sdk",
  "erp-testkit",
+ "roxmltree 0.21.1",
  "tokio",
  "toml 0.8.23",
  "tracing",
