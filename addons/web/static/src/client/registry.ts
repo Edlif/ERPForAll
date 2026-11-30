@@ -118,7 +118,12 @@ export interface WidgetHandle {
   prepareValidation?(): void;
   draft?: DraftWidgetLifecycle;
 }
-export interface FieldWidget { isEmpty?(value: unknown): boolean; isValid?(value: unknown): boolean; kinds: readonly Field["kind"][]; render: (environment: WidgetEnvironment) => WidgetHandle }
+export interface FieldWidget {
+  /** Stage a complete cell value directly in its owning draft (including the parent's onchange). */
+  readonly editableLineCell?: boolean;
+  isEmpty?(value: unknown): boolean; isValid?(value: unknown): boolean;
+  kinds: readonly Field["kind"][]; render: (environment: WidgetEnvironment) => WidgetHandle;
+}
 export interface ServiceEnvironment extends Partial<ShellNavigation> { /** Authorized Settings presentation and guarded navigation. */ settingsNavigation?: SettingsNavigation; messages?: MessageServices; editorLocale?: EditorLocale; host: HTMLElement; panel?: HTMLElement; controls?: HTMLElement; rpc: RpcClient; companies: readonly Company[]; run: (job: () => Promise<void>) => void; notice: (message: string) => void; context: Record<string, unknown>; registry: string; options: Record<string, unknown> }
 export interface ServiceFactory { model: string; validateOptions(options: Record<string, unknown>): void; create(environment: ServiceEnvironment): Promise<ServiceController> }
 /** The decoded `ir.actions.client` a screen is mounted. */
@@ -175,6 +180,9 @@ export function registerClientActionRedirect(tag: string, redirect: (environment
 export interface ControlPanelExtension { model: string; component: ComponentClass }
 /** A list header uses the list's data access and may start creation where the list allows New. */
 export interface ListHeaderEnvironment {
+  /** Open a filtered result through the same authorized navigation as a dashboard drill-down. */
+  readonly openAction?: ShellNavigation["openAction"];
+  readonly currentCompanyId?: number;
   model: string;
   title: string;
   rpc: RpcClient;

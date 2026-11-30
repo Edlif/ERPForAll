@@ -59,6 +59,13 @@ pub struct AccountAnalyticDistributionProduct {
     pub product_id: Option<RecId>,
 }
 
+// A foreign-currency expense may still carry a document amount after home-currency rounding.
+const HAS_COST_AMOUNT: &str = "(l.balance<>0 OR (l.amount_currency<>0 AND l.display_type='product'
+    AND a.internal_group='expense' AND EXISTS (
+        SELECT 1 FROM account_move bill JOIN res_company co ON co.id=bill.company_id
+        WHERE bill.id=l.move_id AND co.native_bill_dimensions AND bill.move_type IN ('in_invoice','in_refund')
+    )))";
+
 /// Applies default cost center assignment rules (`account.analytic.distribution.model`) to
 /// accountable lines of `move_ids` that do not yet specify an analytic account.
 ///
@@ -69,7 +76,7 @@ pub async fn apply_default_cost_centers(tx: &mut Transaction, move_ids: &[i64]) 
     }
     let updated = tx
         .execute(
-            "WITH matched AS ( \
+            &format!("WITH matched AS ( \
                SELECT DISTINCT ON (l.id) \
                  l.id AS line_id, \
                  m.analytic_account_id,m.analytic_distribution \
@@ -92,9 +99,9 @@ pub async fn apply_default_cost_centers(tx: &mut Transaction, move_ids: &[i64]) 
                 AND (m.account_prefix IS NULL OR m.account_prefix = '' \
                      OR starts_with(COALESCE(cm.code, ''), m.account_prefix)) \
                WHERE l.move_id = ANY($1::int8[]) \
-                 AND l.analytic_account_id IS NULL AND COALESCE(l.analytic_distribution,'{}'::jsonb)='{}'::jsonb AND l.analytic_reversal_line_id IS NULL \
+                 AND l.bill_dimension_allocation IS NULL AND l.analytic_account_id IS NULL AND COALESCE(l.analytic_distribution,'{{}}'::jsonb)='{{}}'::jsonb AND l.analytic_reversal_line_id IS NULL \
                  AND l.account_id IS NOT NULL \
-                 AND COALESCE(l.balance, 0) <> 0 \
+                 AND {HAS_COST_AMOUNT} \
                  AND COALESCE(a.cost_center_policy, 'optional') <> 'forbidden' \
                ORDER BY l.id, \
                  (CASE WHEN m.company_id = l.company_id THEN 1 ELSE 0 END) DESC, \
@@ -106,7 +113,7 @@ pub async fn apply_default_cost_centers(tx: &mut Transaction, move_ids: &[i64]) 
              UPDATE account_move_line l \
              SET analytic_account_id = matched.analytic_account_id, analytic_distribution=matched.analytic_distribution \
              FROM matched \
-             WHERE l.id = matched.line_id",
+             WHERE l.id = matched.line_id"),
             &[&move_ids],
         )
         .await?;
@@ -124,6 +131,10 @@ pub async fn apply_default_cost_centers(tx: &mut Transaction, move_ids: &[i64]) 
 /// exact opposite journal item reverses the immutable original facts.
 pub(crate) const EXACT_REVERSAL_JOIN:&str="LEFT JOIN account_move_line original ON original.id=l.analytic_reversal_line_id AND original.parent_state='posted'
     AND original.account_id=l.account_id AND original.company_id=l.company_id AND original.balance=-l.balance
+    AND (m.move_type NOT IN ('in_invoice','in_refund') OR
+        (original.currency_id=l.currency_id AND original.amount_currency=-l.amount_currency AND
+         (original.product_id,original.product_uom_id,COALESCE(original.quantity,0))
+           IS NOT DISTINCT FROM (l.product_id,l.product_uom_id,COALESCE(l.quantity,0))))
     AND original.analytic_account_id IS NOT DISTINCT FROM l.analytic_account_id
     AND original.analytic_distribution IS NOT DISTINCT FROM l.analytic_distribution";
 
@@ -135,6 +146,17 @@ pub async fn validate_move_cost_centers(
     env: &Env,
     move_dates: &[(i64, Date)],
 ) -> Result<()> {
+    validate_unsplit_move_cost_centers(tx, env, move_dates, &[]).await
+}
+
+/// During preview the projected splits have already passed the native allocation checks.
+/// Validate the remaining journal items just as posting does after replacing those sources.
+pub(crate) async fn validate_unsplit_move_cost_centers(
+    tx: &mut Transaction,
+    env: &Env,
+    move_dates: &[(i64, Date)],
+    projected_sources: &[i64],
+) -> Result<()> {
     use erp_addon_analytic::dimensions::{Usage, parse_distribution, validate_distribution};
     if move_dates.is_empty() {
         return Ok(());
@@ -145,7 +167,8 @@ pub async fn validate_move_cost_centers(
         EXISTS(SELECT 1 FROM account_analytic_plan p WHERE (p.company_id IS NULL OR p.company_id=l.company_id) AND p.default_applicability='mandatory')
         FROM unnest($1::int8[],$2::date[]) d(id,date) JOIN account_move m ON m.id=d.id
         JOIN account_move_line l ON l.move_id=m.id JOIN account_account a ON a.id=l.account_id
-        {EXACT_REVERSAL_JOIN} WHERE l.balance<>0 AND original.id IS NULL ORDER BY l.id"),&[&moves,&dates]).await?;
+        {EXACT_REVERSAL_JOIN} WHERE {HAS_COST_AMOUNT} AND l.bill_source_line_id IS NULL AND original.id IS NULL
+        AND NOT (l.id=ANY($3::int8[])) ORDER BY l.id"), &[&moves,&dates,&projected_sources]).await?;
     for row in rows {
         let company: i64 = row.try_get(0).map_err(db)?;
         let date: Date = row.try_get(1).map_err(db)?;

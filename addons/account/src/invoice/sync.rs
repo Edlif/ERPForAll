@@ -578,6 +578,15 @@ async fn sync(tx: &mut Transaction, env: &Env, move_ids: &[i64], redated: bool) 
     check_journals(tx, env, &invoices).await?;
     let increments = load_increments(tx, env, &invoices).await?;
     let lines = load_lines(tx, env, &invoices).await?;
+    let foreign_bills: Vec<_> = invoices
+        .iter()
+        .filter(|i| {
+            matches!(i.move_type.as_ref(), "in_invoice" | "in_refund")
+                && i.currency != i.company_currency
+        })
+        .map(|i| i.id)
+        .collect();
+    let original_amounts = crate::moves::bill_ledger::original_amounts(tx, &foreign_bills).await?;
     let tax_ids: BTreeSet<i64> = lines
         .iter()
         .filter(|l| l.kind.as_ref() == "product")
@@ -641,7 +650,29 @@ async fn sync(tx: &mut Transaction, env: &Env, move_ids: &[i64], redated: bool) 
             let effective_price_total = total(result.total_excluded, effective_line_tax)?;
             let mut update = RawVals::new();
             let amount_currency = sign * result.total_excluded;
-            amounts_in(&mut update, line, invoice, amount_currency, reconvert);
+            let original = original_amounts.get(&line.id);
+            if let Some(history) = original.filter(|h| h.same_item && h.document == amount_currency)
+            {
+                let currency_changed = line.currency != Some(invoice.currency);
+                if currency_changed {
+                    update.insert("currency_id".into(), Cell::Id(invoice.currency));
+                }
+                if currency_changed
+                    || line.amount_currency != amount_currency
+                    || line.balance != history.balance
+                {
+                    update.insert("amount_currency".into(), Cell::Decimal(amount_currency));
+                    update.insert("balance".into(), Cell::Decimal(history.balance));
+                }
+            } else {
+                amounts_in(
+                    &mut update,
+                    line,
+                    invoice,
+                    amount_currency,
+                    reconvert || original.is_some(),
+                );
+            }
             if line.subtotal != result.total_excluded {
                 update.insert(
                     "price_subtotal".into(),

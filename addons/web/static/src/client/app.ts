@@ -5169,6 +5169,8 @@ export class HumanApp {
         if (extension.model !== description.model) continue;
         const header = extension.create({
           model: description.model, title: actionTitle, rpc: this.rpc, context,
+          openAction: this.pageNavigation(generation, route, () => actionTitle).openAction,
+          currentCompanyId: this.activeCompanyIds[0]!,
           ...(canCreate ? {
             recordCreation: {
               companyId: this.activeCompanyIds[0]!,

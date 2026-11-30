@@ -135,6 +135,7 @@ fn base(options: &Options) -> Result<Domain> {
     condition(json!([
         ["company_id", "=", options.companies[0]],
         ["parent_state", "=", "posted"],
+        ["bill_commercial_only", "!=", true],
         ["account_id", "!=", false],
         ["journal_id.journal_group_id", "=", false],
         ["date", "<=", day(options.period.to)]

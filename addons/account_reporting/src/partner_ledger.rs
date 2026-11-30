@@ -131,6 +131,7 @@ async fn eligible_base(
     let mut base = cond(json!([
         ["company_id", "=", company],
         ["parent_state", "=", "posted"],
+        ["bill_commercial_only", "!=", true],
         ["date", "<=", day(cutoff)],
         ["journal_id.journal_group_id", "=", false],
         [

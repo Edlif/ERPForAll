@@ -311,6 +311,7 @@ impl Header {
 /// What the posting reads of the lines of one entry.
 #[derive(Default)]
 struct LineFacts {
+    native_allocations: bool,
     accountable: i64,
     unbalanced: Option<String>,
     mixed_off_balance: bool,
@@ -402,6 +403,14 @@ pub async fn post_moves(tx: &mut Transaction, moves: &Records) -> Result<()> {
         // the resolved accounting dates, stamp intercompany trading partners, and check real-time
         // Budget AVC before posting.
         crate::controlling::apply_default_cost_centers(tx, &ids).await?;
+        let dimensional: Vec<_> = pairs
+            .iter()
+            .copied()
+            .filter(|(id, _)| facts.get(id).is_some_and(|f| f.native_allocations))
+            .collect();
+        if !dimensional.is_empty() {
+            super::bill_ledger::materialize(tx, moves.env(), &dimensional).await?;
+        }
         crate::controlling::validate_move_cost_centers(tx, moves.env(), &pairs).await?;
         stamp_trading_partners_for_moves(tx, &ids).await?;
         let avc_touched =
@@ -486,7 +495,9 @@ async fn create_analytic_lines_for_moves(
     let rows=tx.query(&format!("SELECT l.id,l.account_id,COALESCE(l.name,m.name,'Journal Item'),l.date,l.partner_id,-l.balance,COALESCE(l.quantity,0),m.name,
        l.analytic_distribution,l.analytic_account_id,cur.rounding,original.id
        FROM account_move_line l JOIN account_move m ON m.id=l.move_id JOIN res_company c ON c.id=l.company_id JOIN res_currency cur ON cur.id=c.currency_id {exact}
-       WHERE l.move_id=ANY($1::int8[]) AND l.balance<>0 AND (l.analytic_account_id IS NOT NULL OR l.analytic_distribution IS NOT NULL OR l.analytic_reversal_line_id IS NOT NULL)
+       WHERE l.move_id=ANY($1::int8[])
+         AND (l.balance<>0 OR (l.bill_source_line_id IS NOT NULL AND l.amount_currency<>0))
+         AND (l.analytic_account_id IS NOT NULL OR l.analytic_distribution IS NOT NULL OR l.analytic_reversal_line_id IS NOT NULL)
        ORDER BY l.id",exact=crate::controlling::EXACT_REVERSAL_JOIN),&[&move_ids]).await?;
     let originals: Vec<i64> = rows
         .iter()
@@ -651,6 +662,7 @@ pub async fn reset_moves(tx: &mut Transaction, moves: &Records) -> Result<()> {
             crate::budget::avc::restore_commitments_and_refresh_for_reset_moves(tx, &posted)
                 .await?;
             crate::budget::refresh_matching_budget_lines_for_moves(tx, &posted).await?;
+            super::bill_ledger::reset(tx, &posted).await?;
         }
         tx.track_external(
             moves,
@@ -1353,7 +1365,7 @@ pub async fn reverse_move_with_options(
                         COALESCE(ARRAY(SELECT r.account_tax_id::int8 FROM account_move_line_account_tax_rel r \
                                        WHERE r.account_move_line_id = l.id ORDER BY r.account_tax_id), '{}'), \
                         l.analytic_account_id::int8, l.trading_partner_company_id::int8, \
-                        CASE WHEN a.asset_type = 'cip' AND a.state IN ('draft', 'cip') THEN l.asset_id::int8 ELSE NULL END, l.analytic_distribution \
+                        CASE WHEN a.asset_type = 'cip' AND a.state IN ('draft', 'cip') THEN l.asset_id::int8 ELSE NULL END, l.analytic_distribution, l.bill_dimension_allocation \
                  FROM account_move_line l \
                  LEFT JOIN account_asset a ON a.id = l.asset_id \
                  WHERE l.move_id = $1 ORDER BY l.sequence, l.id",
@@ -1398,6 +1410,7 @@ pub async fn reverse_move_with_options(
                 lvals.insert("analytic_account_id".into(), Cell::Id(cc_id));
             }
             if let Some(distribution)=lrow.try_get::<_,Option<erp_sdk::serde_json::Value>>(17).map_err(db)? {lvals.insert("analytic_distribution".into(),Cell::Json(Arc::new(distribution)));}
+            if let Some(allocation)=lrow.try_get::<_,Option<erp_sdk::serde_json::Value>>(18).map_err(db)? { lvals.insert("bill_dimension_allocation".into(),Cell::Json(Arc::new(allocation))); }
             if let Some(tp_id) = trading_partner_id {
                 lvals.insert("trading_partner_company_id".into(), Cell::Id(tp_id));
             }
@@ -1557,7 +1570,9 @@ async fn line_facts(tx: &mut Transaction, ids: &[i64]) -> Result<BTreeMap<i64, L
                OR EXISTS (SELECT 1 FROM account_move_line_account_tax_rel r \
                           WHERE r.account_move_line_id = l.id)), false), \
              COALESCE(bool_or(a.account_type = 'off_balance') \
-                      AND bool_or(a.account_type <> 'off_balance'), false) \
+                      AND bool_or(a.account_type <> 'off_balance'), false), \
+             COALESCE(bool_or(l.bill_dimension_allocation IS NOT NULL OR (m.move_type IN ('in_invoice','in_refund') AND \
+                 (l.analytic_reversal_line_id IS NOT NULL OR (co.native_bill_dimensions AND a.internal_group='expense')))), false) \
              FROM account_move m \
              JOIN res_company co ON co.id = m.company_id \
              LEFT JOIN account_move_line l ON l.move_id = m.id \
@@ -1578,6 +1593,7 @@ async fn line_facts(tx: &mut Transaction, ids: &[i64]) -> Result<BTreeMap<i64, L
                 foreign_accounts: row.try_get(4).map_err(db)?,
                 taxed: row.try_get(5).map_err(db)?,
                 mixed_off_balance: row.try_get(6).map_err(db)?,
+                native_allocations: row.try_get(7).map_err(db)?,
             },
         );
     }
@@ -1691,6 +1707,21 @@ fn names(ids: &[i64], account_names: &BTreeMap<i64, String>) -> String {
         })
         .collect::<Vec<_>>()
         .join(", ")
+}
+
+/// Resolve the same posting date for dimension applicability in the saved bill preview.
+pub(crate) async fn preview_date(tx: &mut Transaction, env: &Env, id: i64) -> Result<Date> {
+    let headers = read_headers(tx, &[id]).await?;
+    let facts = line_facts(tx, &[id]).await?;
+    let taxed = facts
+        .into_iter()
+        .filter_map(|(id, f)| f.taxed.then_some(id))
+        .collect();
+    accounting_dates(tx, env, &headers, &taxed)
+        .await?
+        .into_iter()
+        .next()
+        .ok_or_else(|| Error::missing("Bill no longer exists."))
 }
 
 /// The re-dated entries are checked again and a

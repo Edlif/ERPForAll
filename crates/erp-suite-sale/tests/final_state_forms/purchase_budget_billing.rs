@@ -46,14 +46,96 @@ async fn document(
         .unwrap()
 }
 
+/// The same domain feeds the on-screen grouping, its drill and the native journal list export.
+async fn check_journal_groups(
+    tx: &mut Transaction,
+    bill: &Records,
+    expense: i64,
+    department: i64,
+    value: i64,
+    item: i64,
+    native: bool,
+) {
+    use serde_json::json;
+    let items = bill.env().records("account.move.line").unwrap();
+    let base = json!([
+        ["move_id", "=", bill.ids()[0]],
+        ["account_id", "=", expense]
+    ]);
+    let Value::Json(result) = items
+        .call::<_, Value>(
+            tx,
+            "ledger_dimension_groups",
+            (base.to_string(), department),
+        )
+        .await
+        .unwrap()
+    else {
+        panic!("Expected a Journal Items summary")
+    };
+    let groups = result["groups"].as_array().unwrap();
+    assert_eq!(groups.len(), 1);
+    let group = &groups[0];
+    let id = group["id"].as_i64().unwrap();
+    assert_eq!(id, if native { value } else { 0 });
+    assert_eq!(
+        group["debit"].as_str().unwrap().parse::<Decimal>().unwrap(),
+        240.into()
+    );
+    let mut drill = result["domain"].as_array().unwrap().clone();
+    drill.push(if native {
+        json!([
+            "dimension_set_id",
+            "any",
+            [[
+                "member_ids",
+                "any",
+                [["plan_id", "=", department], ["account_id", "=", id]]
+            ]]
+        ])
+    } else {
+        json!([
+            "dimension_set_id",
+            "not any",
+            [["member_ids", "any", [["plan_id", "=", department]]]]
+        ])
+    });
+    let selected = items
+        .search(tx, &Domain::from_json(&json!(drill)).unwrap())
+        .await
+        .unwrap();
+    assert_eq!(selected.len(), if native { 2 } else { 1 });
+    assert_eq!(group["count"].as_u64().unwrap(), selected.len() as u64);
+    assert_eq!(selected.ids().contains(&item), !native);
+    let journal = bill.related(tx, "posting_line_ids").await.unwrap().ids();
+    assert_eq!(journal.contains(&item), !native);
+    assert!(selected.ids().iter().all(|id| journal.contains(id)));
+    let labels = selected.cells(tx, "ledger_dimension_label").await.unwrap();
+    for cell in labels {
+        let Cell::Str(label) = cell else {
+            panic!("Expected an exportable dimension label")
+        };
+        if native {
+            assert!(label.contains("Workshop"));
+        } else {
+            assert_eq!(label.as_ref(), "No ledger dimensions");
+        }
+    }
+}
+
 #[test]
 fn partial_invoice_post_reset_repost_credit_and_order_edit_keep_the_source_amounts_distinct() {
-    procurement_to_ledger(false);
+    procurement_to_ledger(false, false);
 }
 
 #[test]
 fn parallel_department_and_project_follow_requisition_through_budget_bill_and_credit() {
-    procurement_to_ledger(true);
+    procurement_to_ledger(true, false);
+}
+
+#[test]
+fn posted_dimension_sets_keep_partial_billing_and_budget_commitments_once() {
+    procurement_to_ledger(true, true);
 }
 
 #[test]
@@ -120,7 +202,7 @@ fn finance_reader_opens_the_operational_and_capital_analytic_forms() {
     });
 }
 
-fn procurement_to_ledger(parallel: bool) {
+fn procurement_to_ledger(parallel: bool, native: bool) {
     run(async move {
         let (_db, orm, _) = installed().await;
         let mut tx = orm.begin(SUPERUSER_ID).await.unwrap();
@@ -166,7 +248,9 @@ fn procurement_to_ledger(parallel: bool) {
             .unwrap()
             .write(
                 &mut tx,
-                RawVals::new().set_cell("allow_posted_reset", Cell::Bool(true)),
+                RawVals::new()
+                    .set_cell("allow_posted_reset", Cell::Bool(true))
+                    .set_cell("native_bill_dimensions", Cell::Bool(native)),
             )
             .await
             .unwrap();
@@ -397,12 +481,74 @@ fn procurement_to_ledger(parallel: bool) {
         )
         .await
         .unwrap();
+        if native {
+            let Value::Json(preview) = bill
+                .call::<_, Value>(&mut tx, "preview_bill_journal", ())
+                .await
+                .unwrap()
+            else {
+                panic!("expected preview")
+            };
+            let rows = preview["rows"].as_array().unwrap();
+            let as_money = |r: &serde_json::Value, field: &str| {
+                r[field].as_str().unwrap().parse::<Decimal>().unwrap()
+            };
+            assert_eq!(as_money(&preview, "total_debit"), Decimal::from(240));
+            assert_eq!(as_money(&preview, "total_credit"), Decimal::from(240));
+            assert_eq!(as_money(&preview, "difference"), Decimal::ZERO);
+            let mut splits: Vec<_> = rows
+                .iter()
+                .filter(|r| r["dimensions"] != "")
+                .map(|r| as_money(r, "debit"))
+                .collect();
+            splits.sort_unstable();
+            assert_eq!(splits, [Decimal::from(96), Decimal::from(144)]);
+            assert_eq!(
+                rows.iter().map(|r| as_money(r, "credit")).sum::<Decimal>(),
+                Decimal::from(240)
+            );
+            assert_eq!(
+                tx.query(
+                    "SELECT count(*) FROM account_move_line WHERE bill_source_line_id=$1",
+                    &[&item]
+                )
+                .await
+                .unwrap()[0]
+                    .get::<_, i64>(0),
+                0
+            );
+        }
         bill.call::<(), ()>(&mut tx, "action_post", ())
             .await
             .unwrap();
         assigned(&mut tx, &monitored, (600, 240, 240)).await;
+        check_journal_groups(&mut tx, &bill, expense, plan.ids()[0], c, item, native).await;
+        if native {
+            let lines = tx
+                .query(
+                    "SELECT l.bill_commercial_only,l.balance,l.quantity,
+                    (SELECT count(*) FROM purchase_direct_bill_line s WHERE s.bill_line_id=l.id)
+                 FROM account_move_line l WHERE l.id=$1",
+                    &[&item],
+                )
+                .await
+                .unwrap();
+            assert!(lines[0].get::<_, bool>(0));
+            assert_eq!(lines[0].get::<_, Decimal>(1), Decimal::ZERO);
+            assert_eq!(lines[0].get::<_, Decimal>(2), Decimal::from(2));
+            assert_eq!(lines[0].get::<_, i64>(3), 1);
+            let posted=tx.query("SELECT balance, (SELECT count(*) FROM account_dimension_member WHERE set_id=l.dimension_set_id)
+                FROM account_move_line l WHERE bill_source_line_id=$1 ORDER BY balance", &[&item]).await.unwrap();
+            assert_eq!(
+                posted
+                    .iter()
+                    .map(|r| (r.get(0), r.get(1)))
+                    .collect::<Vec<(Decimal, i64)>>(),
+                [(Decimal::from(96), 2), (Decimal::from(144), 2)]
+            );
+        }
         let rows = tx.query("SELECT a.amount, (SELECT COUNT(*) FROM account_analytic_line_dimension d WHERE d.line_id=a.id)
-            FROM account_analytic_line a WHERE a.move_line_id=$1 ORDER BY a.amount", &[&item]).await.unwrap();
+            FROM account_analytic_line a JOIN account_move_line l ON l.id=a.move_line_id WHERE a.active AND (l.id=$1 OR l.bill_source_line_id=$1) ORDER BY a.amount", &[&item]).await.unwrap();
         let facts: Vec<(Decimal, i64)> = rows.iter().map(|row| (row.get(0), row.get(1))).collect();
         if parallel {
             assert_eq!(facts, [(Decimal::from(-144), 2), (Decimal::from(-96), 2)]);
@@ -442,6 +588,16 @@ fn procurement_to_ledger(parallel: bool) {
             .await
             .unwrap();
         assigned(&mut tx, &monitored, (500, 600, 0)).await;
+        if native {
+            let totals=tx.query("SELECT l.dimension_set_id,SUM(l.balance),COUNT(*)
+                FROM account_move_line l WHERE l.move_id=ANY($1::bigint[]) AND l.dimension_set_id IS NOT NULL
+                GROUP BY l.dimension_set_id", &[&vec![bill.ids()[0],reverse_id]]).await.unwrap();
+            assert_eq!(totals.len(), 2);
+            for r in totals {
+                assert_eq!(r.get::<_, Decimal>(1), Decimal::ZERO);
+                assert_eq!(r.get::<_, i64>(2), 2);
+            }
+        }
         tx.rollback().await.unwrap();
     });
 }

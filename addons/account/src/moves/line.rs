@@ -28,6 +28,13 @@ use super::{
     company_access = direct(field = "company_id", branch = "exact", empty = "deny"),
     owner_only_stored_fields = [],
     constraints = [
+        ("_bill_source_set", "UNIQUE (bill_source_line_id, dimension_set_id)",
+            "A commercial bill item has only one posting for each dimension set."),
+        ("_bill_ledger_role", "CHECK ((display_type IS NOT DISTINCT FROM 'dimension_expense') =
+            (dimension_set_id IS NOT NULL AND bill_source_line_id IS NOT NULL) AND
+            ((dimension_set_id IS NULL) = (bill_source_line_id IS NULL)) AND
+            (NOT bill_commercial_only OR (display_type = 'product' AND balance=0 AND amount_currency=0)))",
+            "Only allocated expense journal items link a bill item to a dimension set."),
         (
             "_check_accountable_required_fields",
             "CHECK (display_type IN ('line_section', 'line_subsection', 'line_note') OR account_id IS NOT NULL)",
@@ -43,6 +50,7 @@ use super::{
     // lines of an account by date
     indexes = [
         ("_journal_state", "(journal_id, parent_state)"),
+        ("_ledger_dim_date", "(company_id, dimension_set_id, date, id) WHERE parent_state='posted' AND dimension_set_id IS NOT NULL"),
         (
             "_posted_account_date",
             "(account_id, date) WHERE parent_state = 'posted'"
@@ -144,6 +152,42 @@ pub struct AccountMoveLine {
     /// Weighted combinations of dimension values. A legacy scalar assignment supplies a single 100% share.
     #[field(json, string = "Analytic Distribution")]
     pub analytic_distribution: Option<erp_sdk::serde_json::Value>,
+    /// Commercial allocation in percentage or document currency, including incomplete drafts.
+    #[field(json, string = "Split Dimensions")]
+    pub bill_dimension_allocation: Option<erp_sdk::serde_json::Value>,
+    /// True only for a commercial item whose complete bookkeeping is on its generated legs.
+    #[field(
+        boolean,
+        required,
+        default = false,
+        db_default,
+        readonly,
+        copy = false,
+        string = "Commercial Item Only"
+    )]
+    pub bill_commercial_only: bool,
+    /// Commercial bill item whose cost is carried by this journal item.
+    #[field(
+        many2one,
+        comodel = "account.move.line",
+        readonly,
+        copy = false,
+        ondelete = "cascade",
+        index = "btree_not_null",
+        string = "Source Bill Item"
+    )]
+    pub bill_source_line_id: Option<RecId>,
+    /// Immutable snapshot of the chosen plan/value intersection.
+    #[field(
+        many2one,
+        comodel = "account.dimension.set",
+        readonly,
+        copy = false,
+        ondelete = "restrict",
+        index = "btree_not_null",
+        string = "Posted Dimensions"
+    )]
+    pub dimension_set_id: Option<RecId>,
     /// Set by the reversal workflow after copying a source line.
     #[field(
         many2one,
@@ -186,6 +230,7 @@ pub struct AccountMoveLine {
         selection,
         selection = [
             ("product", "Product"),
+            ("dimension_expense", "Allocated expense"),
             ("tax", "Tax"),
             ("payment_term", "Payment Term"),
             ("line_section", "Section"),
@@ -555,7 +600,31 @@ const RECONCILE_OWNED: [&str; 3] = [
     "matched_credit_ids",
 ];
 
+// A draft override supersedes both PO-derived fields, including when the user clears every row.
+fn clear_replaced_allocation(vals: &mut RawVals) {
+    if matches!(vals.get("bill_dimension_allocation"),Some(Cell::Json(v)) if !v.is_null()) {
+        vals.insert("analytic_account_id".into(), Cell::Null);
+        vals.insert("analytic_distribution".into(), Cell::Null);
+    }
+}
+
 fn refuse_line_inputs(vals: &RawVals) -> Result<()> {
+    if [
+        "dimension_set_id",
+        "bill_source_line_id",
+        "bill_commercial_only",
+    ]
+    .iter()
+    .any(|name| vals.contains(name))
+        || matches!(vals.get("display_type"), Some(Cell::Str(kind)) if kind.as_ref()=="dimension_expense")
+    {
+        return Err(Error::access(
+            "Posted ledger assignments are managed by the posting workflow.",
+        ));
+    }
+    if let Some(Cell::Json(input)) = vals.get("bill_dimension_allocation") {
+        crate::bill_allocation::validate_draft(input)?;
+    }
     if vals.contains("analytic_reversal_line_id") {
         return Err(Error::access(
             "The reversal source is set by the reversal workflow.",
@@ -798,15 +867,25 @@ impl AccountMoveLine {
                 "move_id",
                 "parent_state",
                 "analytic_reversal_line_id",
+                "dimension_set_id",
+                "bill_source_line_id",
+                "bill_commercial_only",
                 "is_storno",
                 "full_reconcile_id",
                 "matched_debit_ids",
                 "matched_credit_ids",
             ],
         )?;
+        if matches!(env.context().get("default_display_type"), Some(Value::Str(kind)) if kind.as_ref() == "dimension_expense")
+        {
+            return Err(Error::access(
+                "Allocated expenses can only be created by posting a bill.",
+            ));
+        }
         let mut move_ids = Vec::with_capacity(vals_list.len());
         let mut storno_moves = Vec::new();
-        for vals in &vals_list {
+        for vals in &mut vals_list {
+            clear_replaced_allocation(vals);
             refuse_line_inputs(vals)?;
             if let Some(id) = id_cell(vals.get("move_id"), "move_id")? {
                 move_ids.push(id);
@@ -887,6 +966,7 @@ impl AccountMoveLine {
         mut vals: RawVals,
         sup: Super,
     ) -> Result<()> {
+        clear_replaced_allocation(&mut vals);
         refuse_line_inputs(&vals)?;
         let env = this.env().clone();
         // a new product on an invoice line takes that product's taxes unless the write gives some
@@ -1085,6 +1165,43 @@ mod tests {
 
     fn d(value: i64) -> Decimal {
         Decimal::from(value)
+    }
+
+    #[test]
+    fn only_posting_can_assign_ledger_links() {
+        for field in [
+            "dimension_set_id",
+            "bill_source_line_id",
+            "bill_commercial_only",
+        ] {
+            assert!(refuse_line_inputs(&RawVals::new().set_cell(field, Cell::Null)).is_err());
+        }
+        assert!(
+            refuse_line_inputs(
+                &RawVals::new().set_cell("display_type", Cell::Str("dimension_expense".into()))
+            )
+            .is_err()
+        );
+    }
+
+    #[test]
+    fn a_partial_native_draft_supersedes_purchase_defaults() {
+        let draft =
+            erp_sdk::serde_json::json!({"mode":"percent","rows":[{"accounts":[3],"value":"30"}]});
+        let mut vals = RawVals::new()
+            .set_cell("analytic_account_id", Cell::Id(7))
+            .set_cell(
+                "analytic_distribution",
+                Cell::Json(Arc::new(erp_sdk::serde_json::json!({"7":100}))),
+            )
+            .set_cell("bill_dimension_allocation", Cell::Json(Arc::new(draft)));
+        clear_replaced_allocation(&mut vals);
+        assert!(matches!(vals.get("analytic_account_id"), Some(Cell::Null)));
+        assert!(matches!(
+            vals.get("analytic_distribution"),
+            Some(Cell::Null)
+        ));
+        assert!(refuse_line_inputs(&vals).is_ok());
     }
 
     #[test]

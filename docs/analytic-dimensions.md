@@ -1,6 +1,6 @@
 # Multidimensional analytic accounting
 
-Use analytic plans to describe independent dimensions of a transaction, such as cost center, project and region. Each analytic account belongs to one plan and represents one value of that dimension. A source amount can be assigned to several values together and split between combinations. The general ledger retains the original accounting amount.
+Use analytic plans to describe independent dimensions of a transaction, such as cost center, project and region. Each analytic account belongs to one plan and represents one value of that dimension. A source amount can be assigned to several values together and split between combinations. By default, these allocations create analytic items. A company can also post vendor bill allocations directly to its expense ledger.
 
 ## Configure dimensions
 
@@ -18,6 +18,20 @@ Open **Dimensions** on the source line or claim. Add one allocation for each dis
 Both source portions belong to Operations. Reviewing all Operations costs returns 100.01. Filtering Operations to the Implementation project returns 60.01. Accounting rounds the individual portions to the currency’s increment and distributes the rounding remainder, so the posted portions add up to the source amount.
 
 Purchase requests carry their coding to purchase orders and vendor bills. Sales lines carry it to invoices. A project can supply the coding for time entries and their billable sales lines. An expense can carry the coding through posting and rebilling. Expense and labour reports keep their source references. Reversing a posted journal reuses its original combinations, even if the configuration has since changed.
+
+## Post vendor bill dimensions
+
+**Post Vendor Bill Dimensions** in Company Accounting settings enables ledger posting for that company. The setting starts disabled. On an expense item in a draft vendor bill, select one assignment inline or open **Split Dimensions**. A bill created from a purchase order initially uses the purchase line’s assignment.
+
+Choose percentages to follow changes to the bill subtotal, or enter exact amounts in the bill currency. Changing the subtotal leaves those amounts in place and shows the remainder. The editor shows how much each combination receives and how much of the item each plan covers. Save a partial allocation as a draft and complete it before posting. Use **Preview Journal** to review expense, taxes, payable, currency amounts and debit and credit totals.
+
+For example, a Rp1,000,000 expense assigned 60% to Operations / Alpha and 40% to Sales / Beta creates two expense debits of Rp600,000 and Rp400,000. The bill retains one commercial item. In **Accounting → Journal Items**, group by a dimension or a posted combination, open the underlying entries, or export the selected records. Earlier entries with no recorded ledger dimension appear under **No ledger dimensions**.
+
+For API clients, set `bill_dimension_allocation` on the draft expense item. For an amount split, use `{"mode":"amount","rows":[{"accounts":[11,22],"value":"600000"},{"accounts":[14,25],"value":"400000"}]}`. Each row identifies one combination. In percentage mode use `"mode":"percent"` and decimal strings such as `"60"` and `"40"`. Omitting this field uses the existing analytic distribution or single account. For a rollout, run the integration tests and compare [posting and report benchmarks](benchmarks/ledger-dimensions.md) before enabling the setting broadly.
+
+## Match a bill on the bank statement
+
+In **Bank Reconciliation**, open the statement line and choose **Find invoice or bill**. Search by document number, reference or partner. Selecting a candidate previews the outstanding document balance or unapplied statement amount when both are in the same currency. **Use selected document** stages the match. **Reconcile** applies it to the statement line. Each line can match one document.
 
 ## Read the report
 

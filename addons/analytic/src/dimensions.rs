@@ -128,9 +128,26 @@ pub async fn validate_distribution(
             return Err(Error::validation("Analytic shares must total 100%."));
         }
     }
-    let ids: Vec<i64> = shares
+    let combinations = shares
         .iter()
-        .flat_map(|share| share.accounts.iter().copied())
+        .map(|s| s.accounts.as_slice())
+        .collect::<Vec<_>>();
+    validate_combinations(tx, env, company_id, date, &combinations, usage).await
+}
+
+/// Validate explicit intersections independently of the allocation unit (money or percentage).
+/// Each slice describes one intersection. The caller validates its own monetary completeness.
+pub async fn validate_combinations(
+    tx: &mut Transaction,
+    env: &Env,
+    company_id: i64,
+    date: Date,
+    combinations: &[&[i64]],
+    usage: Usage,
+) -> Result<()> {
+    let ids: Vec<i64> = combinations
+        .iter()
+        .flat_map(|members| members.iter().copied())
         .collect::<BTreeSet<_>>()
         .into_iter()
         .collect();
@@ -223,19 +240,19 @@ pub async fn validate_distribution(
     } else {
         Vec::new()
     };
-    for share in shares {
+    for &members in combinations {
         for rule in &blocked {
             let first: i64 = rule.try_get(0).map_err(db)?;
             let second: i64 = rule.try_get(1).map_err(db)?;
-            if share.accounts.contains(&first) && share.accounts.contains(&second) {
+            if members.contains(&first) && members.contains(&second) {
                 let reason: String = rule.try_get(2).map_err(db)?;
                 return Err(Error::validation(format!(
                     "This analytic combination is blocked: {reason}"
                 )));
             }
         }
-        let assigned: BTreeSet<i64> = share.accounts.iter().map(|id| plans[id]).collect();
-        if assigned.len() != share.accounts.len() {
+        let assigned: BTreeSet<i64> = members.iter().map(|id| plans[id]).collect();
+        if assigned.len() != members.len() {
             return Err(Error::validation(
                 "Choose only one account from each analytic dimension in a combination.",
             ));
@@ -246,7 +263,7 @@ pub async fn validate_distribution(
             )));
         }
     }
-    if shares.is_empty()
+    if combinations.is_empty()
         && let Some(name) = required.values().next()
     {
         return Err(Error::validation(format!(

@@ -862,6 +862,11 @@ pub struct AccountBankStatementLine {
     pub is_reconciled: bool,
 }
 
+#[erp_sdk::__private::linkme::distributed_slice(erp_sdk::views::FIELD_WIDGETS)]
+#[linkme(crate = erp_sdk::__private::linkme)]
+static BANK_DOCUMENT_MATCH: erp_sdk::views::WidgetDecl =
+    erp_sdk::views::WidgetDecl::new("account.bank_document_match", &["many2one"]);
+
 #[methods(AccountBankStatementLine, addon = "account")]
 impl AccountBankStatementLine {
     #[method(override)]
@@ -1142,6 +1147,10 @@ impl AccountBankStatementLine {
 
             let mut target_open_line_ids: Vec<i64> = Vec::new();
             let counterpart_account = if let Some(mid) = matched_move_id {
+                env.records("account.move")?
+                    .browse([mid])?
+                    .check_access(tx, Operation::Read)
+                    .await?;
                 let mrows = tx
                     .query(
                         "SELECT l.id::int8, l.account_id::int8, m.partner_id::int8, \

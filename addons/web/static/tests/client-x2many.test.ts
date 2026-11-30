@@ -56,6 +56,28 @@ function render(value: unknown, change = vi.fn(), rpc = rpcWith(() => ({})), tar
   return { node: handle.node, change };
 }
 
+test("an opted-in draft line cell stages its value before Save and is read-only on a locked parent", () => {
+  const key = "draft_cell_test";
+  fieldWidgets.add(key, { editableLineCell: true, kinds: ["char"], render: env => {
+    const node = document.createElement("button");
+    node.textContent = "Edit label"; node.disabled = env.field.readonly;
+    node.onclick = () => env.change("Reassigned");
+    return { node, dispose() {} };
+  } });
+  try {
+    const cell = { ...title, widget: key };
+    const owner = { ...books(), subview: { ...subview, list: [cell, year] } };
+    const old = [{ id: 4, title: "Kept", publication_year: 2025, __changed: ["publication_year"] }];
+    const { node, change } = render(old, vi.fn(), rpcWith(() => ({ value: {} })), owner);
+    node.querySelector<HTMLButtonElement>("tbody td button")!.click();
+    expect(lineCommands(owner, change.mock.lastCall![0], old)).toEqual([
+      [1, 4, { title: "Reassigned", publication_year: 2025 }]
+    ]);
+    const locked = render(old, vi.fn(), undefined, { ...owner, readonly: true });
+    expect(locked.node.querySelector<HTMLButtonElement>("tbody td button")!.disabled).toBe(true);
+  } finally { fieldWidgets.remove(key); }
+});
+
 test("a new line sends an emptied many2many as the empty set and leaves an untouched empty one to the server", () => {
   const taxes = field("tax_ids", "many2many", { label: "Taxes", relation: "account.tax" });
   const lines: Subview = { model: "library.book", list: [title, taxes], form: undefined, fields: new Map([[title.name, title], [taxes.name, taxes]]) };
@@ -949,4 +971,23 @@ test.each(["empty", "echo", "derived"] as const)("reviewer autocomplete survives
     if (hideDescriptor) Object.defineProperty(HTMLElement.prototype, "hidePopover", hideDescriptor); else Reflect.deleteProperty(HTMLElement.prototype, "hidePopover");
     vi.unstubAllGlobals();
   }
+});
+
+test("embedded list hides conditional cells and omits a column when no line can show it", async () => {
+  const { decodeAst, parseBoundedJson } = await import("../../../../web/packages/expr/src/index.js");
+  const hidden = field("hidden", "boolean", { invisible: true });
+  const expression = decodeAst(parseBoundedJson('{"schema":1,"nodes":[{"kind":"name","name":"hidden"}]}'));
+  const optional = field("dimension", "char", { modifiers: { readonly: null, required: null, invisible: expression } });
+  const columns = [title, hidden, optional];
+  const target = { ...books(), readonly: true, subview: { ...subview, list: columns, fields: new Map(columns.map(f => [f.name, f])) } };
+  const render = (rows: object[]) => fieldWidgets.get("one2many").render({ field: target, value: rows, change: vi.fn(), rpc: rpcWith(() => []), context: {}, run, report: e => { throw e; } });
+  const first = { id: 1, title: "A", hidden: true, dimension: "PRIVATE" };
+  const onlyHidden = render([first]);
+  expect(onlyHidden.node.querySelector("thead")?.textContent).not.toContain("dimension");
+  onlyHidden.dispose();
+  const mixed = render([first, { id: 2, title: "B", hidden: false, dimension: "Ops" }]);
+  expect(mixed.node.querySelector("thead")?.textContent).toContain("dimension");
+  expect(mixed.node.textContent).toContain("Ops");
+  expect(mixed.node.textContent).not.toContain("PRIVATE");
+  mixed.dispose();
 });

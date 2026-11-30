@@ -47,6 +47,14 @@
   min-height: 2.25rem;
   font: inherit;
 }
+.analytic-allocation-axes [hidden],
+.analytic-allocation-dialog [hidden] {
+  display: none;
+}
+.analytic-allocation-axes :is(select, input, button):focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
 .analytic-allocation-dialog footer {
   display: flex;
   align-items: center;

@@ -1,5 +1,7 @@
 /*! SPDX-License-Identifier: MIT OR Apache-2.0 */
 import { expect, it, vi } from "vitest";
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import {
   allocations,
   distribution,
@@ -16,6 +18,34 @@ const values = new Map([
   [12, { id: 12, plan_id: 3, name: "West" }],
   [22, { id: 22, plan_id: 8, name: "Java" }],
 ]);
+it("keeps unused search and pagination controls hidden despite the shell button display rule", () => {
+  const style = document.createElement("style");
+  style.textContent =
+    ".erp-button { display: inline-flex; } " +
+    readFileSync(
+      resolve(process.cwd(), "../addons/analytic/static/src/distribution.css"),
+      "utf8",
+    );
+  document.head.append(style);
+  const axes = document.createElement("div");
+  axes.className = "analytic-allocation-axes";
+  const more = document.createElement("button"),
+    search = document.createElement("input");
+  more.className = "erp-button";
+  more.hidden = true;
+  search.hidden = true;
+  axes.append(more, search);
+  document.body.append(axes);
+  try {
+    expect(getComputedStyle(more).display).toBe("none");
+    expect(getComputedStyle(search).display).toBe("none");
+    more.hidden = false;
+    expect(getComputedStyle(more).display).toBe("inline-flex");
+  } finally {
+    axes.remove();
+    style.remove();
+  }
+});
 it("preserves exact shares and writes one canonical combination per portion", () => {
   expect(
     distribution(

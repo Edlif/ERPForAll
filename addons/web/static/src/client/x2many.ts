@@ -6,7 +6,7 @@ import { renderFormLayout } from "./form-layout.js";
 import { icon } from "./icons.js";
 import { array, integer, object, type Description, type Field, type Node, type Subview, type View } from "./metadata.js";
 import { applyOnchangeUpdate, lineFields, lineOnchangeValues, linePolicy, newLineKey, parentOnchangeValues, parseOnchangeWarning, specification, touchNewLine, type Line, type OnchangeWarning } from "./record.js";
-import { effectiveNodes } from "./field-modifiers.js";
+import { effectiveField, effectiveNodes } from "./field-modifiers.js";
 import { CurrencyDisplayCache } from "./field-currency.js";
 import { constantRelationContext, relationQuery } from "./field-relations.js";
 import { resolveFieldWidget, registerFieldWidget, type WidgetEnvironment, type WidgetHandle, type WidgetDraft } from "./registry.js";
@@ -124,7 +124,15 @@ export function one2manyField(environment: WidgetEnvironment): WidgetHandle {
   const choices = columnChoices(subview?.list ?? [], scope, environment.messages?.popovers, () => drawTable(), environment.report);
   function drawTable(): void {
     for (const stop of cellStops.splice(0)) stop();
-    const columns = choices.visible();
+    // Keep mixed rows aligned, but neither mount a hidden widget nor advertise its column
+    // when no row uses it. A hidden relation widget can otherwise expose a working action.
+    const hiddenRows = new Map<Field, Set<Line>>();
+    const columns = choices.visible().filter(column => {
+      if (!column.modifiers?.invisible) return true;
+      const hidden = new Set(items.filter(line => effectiveField(column, readonlyColumns, line).invisible));
+      hiddenRows.set(column, hidden);
+      return hidden.size < items.length;
+    });
     const table = el("table", undefined, "x2many-table");
     const head = el("thead"), headRow = el("tr");
     if (columns.length) for (const column of columns) headRow.append(el("th", column.label, column.kind === "integer" || column.kind === "float" || column.kind === "monetary" ? "numeric" : column.kind === "boolean" ? "x2many-boolean" : undefined));
@@ -151,40 +159,54 @@ export function one2manyField(environment: WidgetEnvironment): WidgetHandle {
       if (columns.length) for (const column of columns) {
         const numeric = column.kind === "integer" || column.kind === "float" || column.kind === "monetary";
         const cell = el("td", undefined, numeric ? "numeric" : column.kind === "boolean" ? "x2many-boolean" : undefined);
+        if (hiddenRows.get(column)?.has(line)) { row.append(cell); continue; }
         if (column.widget === "password" || column.options?.password === true) {
           // Same masking as the main list and the form; reveal stays on those surfaces.
           const raw = line[column.name];
           cell.textContent = raw === false || raw === null || raw === undefined || raw === "" ? "" : "••••••••";
-        } else if (editable && searchColumn && subview && line["__key"] && (column.kind === "float" || column.kind === "integer") && (!column.widget || column.widget === column.kind) && !column.readonly) {
+          row.append(cell); continue;
+        }
+        const widget = resolveFieldWidget(column.widget ?? column.kind, "list");
+        const inlineNumber = searchColumn && line["__key"] && (column.kind === "float" || column.kind === "integer") && (!column.widget || column.widget === column.kind);
+        if (editable && subview && (inlineNumber || widget.editableLineCell) && !effectiveField(column, readonlyColumns, line).readonly) {
           const policy = linePolicy(subview, line);
           const writable = policy.find(candidate => candidate.name === column.name && !candidate.readonly && !candidate.invisible);
-          const control = resolveFieldWidget(column.kind, "list").render({
+          let revision = 0;
+          const stageLine = (updated: Line, changed: string[]) => {
+            if (typeof line["__key"] === "string") touchNewLine(line["__key"], changed);
+            if (line["id"] !== undefined) {
+              const previous = line["__changed"] === undefined ? [] : array(line["__changed"], "changed line fields");
+              updated["__changed"] = [...new Set([...previous, ...changed])];
+            }
+            change(items.map((item, i) => i === index ? updated : item));
+          };
+          const control = widget.render({
             field: { ...column, readonly: !writable }, value: line[column.name], values: line,
             fields: policy, viewContext: "list", numericLocale: environment.numericLocale,
-            rpc: environment.rpc, context: environment.context, run, report: environment.report,
+            mode: writable ? "edit" : "read", parentValues: environment.values, editorLocale: environment.editorLocale,
+            rpc: environment.rpc, context: environment.context, run, report: environment.report, signal: environment.signal,
             change: next => {
               if (!writable) throw new ClientError("validation", `${column.label} is read-only.`);
               if (disposed || !cell.isConnected || environment.signal?.aborted) return;
+              const draft: Line = { ...line, [column.name]: next };
+              if (widget.editableLineCell) { stageLine(draft, [column.name]); return; }
+              const attempt = ++revision;
               run(async () => {
                 const lineContext = relationQuery(field, environment.values ?? {}, environment.context, environment.fields ?? [], "context").context;
                 const formFields = lineFields(subview).filter(candidate => candidate.name !== field.relationField);
-                const draft: Line = { ...line, [column.name]: next };
-                const touched = [column.name];
-                touchNewLine(String(line["__key"]), touched);
                 const outcome = await runLineOnchange(environment, subview, formFields, draft, [column.name], lineContext);
-                if (disposed || !cell.isConnected || environment.signal?.aborted) return;
+                if (attempt !== revision || disposed || !cell.isConnected || environment.signal?.aborted) return;
                 if (outcome.warning) environment.messages?.warning(outcome.warning);
-                if (outcome.changedKeys.length) touchNewLine(String(line["__key"]), outcome.changedKeys);
-                change(items.map((item, i) => i === index ? outcome.values : item));
+                stageLine(outcome.values, [column.name, ...outcome.changedKeys]);
               });
             }
           });
-          cell.classList.add("x2many-inline-number");
+          if (inlineNumber) cell.classList.add("x2many-inline-number");
           cell.append(control.node); cellStops.push(control.dispose);
         } else {
           // The comodel's list widgets (color swatch, priority stars, badge, tags, percentage, favorite), read-only, the
           // same adapters the main list uses, so a line reads the same in both places.
-          const handle = resolveFieldWidget(column.widget ?? column.kind, "list").render({
+          const handle = widget.render({
             field: { ...column, readonly: true }, value: line[column.name], values: line, ...(field.relation === null ? {} : { model: field.relation }), fields: readonlyColumns, viewContext: "list",
             rpc: environment.rpc, context: environment.context, currencies: lineCurrencies, numericLocale: environment.numericLocale,
             editorLocale: environment.editorLocale, messages: environment.messages, run, report: environment.report, signal: environment.signal,

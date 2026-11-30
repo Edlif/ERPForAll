@@ -1,0 +1,47 @@
+.ledger-dimension-analysis {
+  margin-block: 0.5rem;
+  padding: 0.65rem 1rem;
+  border: 1px solid var(--border);
+  border-radius: 0.4rem;
+  background: var(--surface);
+  color: var(--text);
+}
+.ledger-dimension-analysis summary {
+  cursor: pointer;
+  font-weight: 600;
+}
+.ledger-dimension-analysis label {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.6rem;
+  margin-top: 0.75rem;
+}
+.ledger-dimension-analysis [role="status"]:empty {
+  display: none;
+}
+.ledger-dimension-results {
+  max-height: 24rem;
+  overflow: auto;
+}
+.ledger-dimension-results table {
+  width: 100%;
+  margin-top: 0.6rem;
+  border-collapse: collapse;
+  font-variant-numeric: tabular-nums;
+}
+.ledger-dimension-results :is(th, td) {
+  padding: 0.45rem 0.7rem;
+  border-bottom: 1px solid var(--border);
+  text-align: end;
+}
+.ledger-dimension-results th:first-child {
+  text-align: start;
+}
+.ledger-dimension-drill {
+  background: transparent;
+  border: 0;
+  color: var(--accent);
+  cursor: pointer;
+  font: inherit;
+  text-decoration: underline;
+}

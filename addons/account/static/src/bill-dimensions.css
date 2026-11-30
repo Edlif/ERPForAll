@@ -1,0 +1,229 @@
+.bill-dimensions {
+  display: grid;
+  gap: 0.65rem;
+  justify-items: start;
+  min-inline-size: 0;
+  max-inline-size: 100%;
+}
+.bill-inline-editor {
+  min-inline-size: 0;
+  inline-size: 100%;
+}
+.bill-inline-editor[hidden] {
+  display: none;
+}
+.bill-assignment-trigger {
+  color: var(--accent);
+  background: transparent;
+  border: 0;
+  border-radius: var(--radius-control);
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.25rem;
+  max-inline-size: 100%;
+  padding: 0.2rem;
+  font: inherit;
+  text-align: start;
+}
+.bill-assignment-trigger:is(:hover, :focus-visible) {
+  background: var(--hover);
+}
+.bill-assignment-trigger:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 1px;
+}
+.bill-combination {
+  display: inline-flex;
+  align-items: flex-start;
+  flex-wrap: wrap;
+  max-inline-size: 100%;
+  gap: 0.15rem 0.4rem;
+  padding: 0.15rem 0.4rem;
+  border: 1px solid var(--selected-line);
+  border-radius: var(--radius-control);
+  color: var(--selected-text);
+  background: var(--selected);
+  line-height: 1.35;
+  font-size: 0.825rem;
+}
+.bill-combination span {
+  overflow-wrap: anywhere;
+}
+.bill-combination strong {
+  font-variant-numeric: tabular-nums;
+}
+.bill-excess {
+  color: var(--danger);
+}
+.bill-incomplete {
+  color: var(--warning);
+}
+.bill-inline-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem;
+  padding-block-start: 0.55rem;
+}
+.bill-dimensions .analytic-allocation-axes {
+  inline-size: 100%;
+  margin: 0;
+}
+.bill-dimensions button,
+.bill-split-dialog button {
+  white-space: normal;
+}
+.bill-split-dialog {
+  padding: clamp(0.85rem, 3vw, 1.45rem);
+}
+.bill-split-dialog > div > label {
+  display: flex;
+  align-items: center;
+  gap: 0.8rem;
+}
+.bill-split-totals {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 10rem), 1fr));
+  gap: 0.65rem;
+  margin: 1rem 0;
+}
+.bill-split-totals > span {
+  display: grid;
+  gap: 0.35rem;
+  padding: 0.65rem 0.8rem;
+  background: var(--surface-subtle);
+  border: 1px solid var(--border);
+  border-radius: 0.4rem;
+}
+.bill-split-totals[data-status="excess"] > :last-child {
+  color: var(--danger);
+  border-color: var(--danger-line);
+}
+.bill-split-totals[data-status="partial"] > :last-child {
+  color: var(--warning);
+  border-color: var(--warning-line);
+}
+.bill-split-totals[data-status="complete"] > :last-child {
+  color: var(--success);
+  border-color: var(--success-line);
+}
+.bill-plan-totals {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem 1.1rem;
+  margin: 0 0 1rem;
+  font-size: 0.875rem;
+}
+.bill-plan-totals:empty {
+  display: none;
+}
+.bill-plan-totals > div {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 0.35rem;
+}
+.bill-plan-totals dd {
+  margin: 0;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+.bill-split-dialog footer {
+  justify-content: flex-end;
+  position: sticky;
+  inset-block-end: 0;
+  padding-block: 0.6rem;
+  border-block-start: 1px solid var(--line);
+  background: var(--surface);
+}
+.bill-split-dialog [role="status"]:empty {
+  display: none;
+}
+@media (max-width: 36rem) {
+  .bill-split-dialog {
+    width: calc(100vw - 1rem);
+    max-block-size: calc(100dvh - 1rem);
+    box-sizing: border-box;
+  }
+  .bill-split-dialog .analytic-allocation-axes {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .bill-split-dialog > div > label {
+    flex-wrap: wrap;
+  }
+  .bill-split-dialog footer button,
+  .bill-assignment-trigger {
+    min-block-size: 2.75rem;
+  }
+}
+.bill-journal-preview {
+  box-sizing: border-box;
+  width: min(100%, 76rem);
+  margin-inline: auto;
+  padding: clamp(0.8rem, 2vw, 1.6rem);
+}
+.bill-journal-preview > header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.75rem 1.5rem;
+  justify-content: space-between;
+  margin-block-end: 1.2rem;
+}
+.bill-journal-preview h2,
+.bill-journal-preview header p {
+  margin: 0;
+}
+.bill-journal-preview header p {
+  margin-block-start: 0.3rem;
+  color: var(--muted);
+}
+.bill-preview-balance {
+  padding: 0.35rem 0.75rem;
+  border: 1px solid currentColor;
+  border-radius: 0.4rem;
+  color: var(--success, var(--text));
+}
+.bill-preview-balance.has-difference {
+  color: var(--warning, var(--text));
+}
+.bill-preview-scroll {
+  overflow: auto;
+  max-inline-size: 100%;
+  border: 1px solid var(--border);
+  border-radius: 0.5rem;
+  background: var(--surface);
+}
+.bill-preview-scroll:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+.bill-journal-preview table {
+  width: 100%;
+  border-collapse: collapse;
+}
+.bill-journal-preview caption {
+  text-align: start;
+  font-weight: 600;
+  padding: 0.8rem;
+}
+.bill-journal-preview :is(th, td) {
+  text-align: start;
+  padding: 0.65rem 0.8rem;
+  border-block-start: 1px solid var(--border);
+}
+.bill-journal-preview tbody th {
+  font-weight: 500;
+}
+.bill-journal-preview :is(th, td):nth-child(n + 3),
+.bill-journal-preview tfoot td {
+  text-align: end;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.bill-journal-preview :is(thead, tfoot) {
+  background: var(--surface-subtle);
+}
+.bill-journal-preview tfoot {
+  font-weight: 600;
+}

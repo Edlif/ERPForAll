@@ -60,6 +60,7 @@
               <field name="anglo_saxon_accounting"/>
               <field name="account_storno"/>
               <field name="allow_posted_reset"/>
+              <field name="native_bill_dimensions"/>
               <field name="account_use_credit_limit"/>
               <field name="account_default_credit_limit" invisible="not account_use_credit_limit"/>
               <field name="display_invoice_amount_total_words"/>

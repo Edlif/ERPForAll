@@ -26,7 +26,7 @@ const JOURNAL_FIELDS: [&str; 3] = [
     "automatic_entry_default_journal_id",
     "tax_cash_basis_journal_id",
 ];
-const OPTIONS: [&str; 16] = [
+const OPTIONS: [&str; 17] = [
     "tax_calculation_rounding_method",
     "anglo_saxon_accounting",
     "expects_chart_of_accounts",
@@ -34,6 +34,7 @@ const OPTIONS: [&str; 16] = [
     "chart_template_selection",
     "account_storno",
     "allow_posted_reset",
+    "native_bill_dimensions",
     "tax_exigibility",
     "account_cash_rounding_enabled",
     "account_use_credit_limit",

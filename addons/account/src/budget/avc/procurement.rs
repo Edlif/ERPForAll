@@ -147,7 +147,9 @@ pub(super) async fn posted_purchase_amount(
         return Ok(Decimal::ZERO);
     }
     tx.query(
-        "SELECT COALESCE(SUM(l.balance), 0) FROM purchase_direct_bill_line s
+        "SELECT COALESCE(SUM(CASE WHEN l.bill_commercial_only THEN
+            (SELECT SUM(part.balance) FROM account_move_line part WHERE part.bill_source_line_id=l.id)
+            ELSE l.balance END), 0) FROM purchase_direct_bill_line s
          JOIN account_move_line l ON l.id=s.bill_line_id AND l.move_id=s.bill_id AND l.company_id=s.company_id
          JOIN account_move m ON m.id=l.move_id AND m.company_id=s.company_id
          WHERE s.purchase_line_id=$1 AND (m.state='posted' OR m.id=ANY($2::int8[]))",

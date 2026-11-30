@@ -35,11 +35,14 @@
     <field name="priority" eval="20"/>
     <field name="arch" type="xml">
       <list>
+        <field name="bill_dimension_eligible" invisible="1"/>
+        <field name="bill_dimension_clear_only" invisible="1"/>
         <field name="product_id"/>
         <field name="name"/>
         <field name="account_id"/>
-        <field name="analytic_account_id" groups="account.group_cost_center_controlling"/>
-        <field name="analytic_distribution" widget="analytic_distribution" string="Dimensions" groups="account.group_cost_center_controlling"/>
+        <field name="analytic_account_id" invisible="bill_dimension_eligible or bill_dimension_clear_only" groups="account.group_cost_center_controlling"/>
+        <field name="analytic_distribution" widget="analytic_distribution" string="Analytic Distribution" invisible="bill_dimension_eligible or bill_dimension_clear_only" groups="account.group_cost_center_controlling"/>
+        <field name="bill_dimension_allocation" string="Bill Dimensions" widget="account.bill_dimension_allocation" invisible="not bill_dimension_eligible and not bill_dimension_clear_only"/>
         <field name="quantity"/>
         <field name="product_uom_id"/>
         <field name="price_unit"/>
@@ -59,13 +62,18 @@
         <sheet>
           <!-- a line of a posted or cancelled invoice keeps only its label editable -->
           <field name="parent_state" invisible="1"/>
+          <field name="bill_dimension_eligible" invisible="1"/>
+          <field name="bill_dimension_clear_only" invisible="1"/>
+          <field name="analytic_distribution" invisible="1" readonly="1"/>
+          <field name="analytic_account_id" invisible="1" readonly="1"/>
           <group>
             <group>
               <field name="product_id" readonly="parent_state in ('posted', 'cancel')"/>
               <field name="name"/>
               <field name="account_id" readonly="parent_state in ('posted', 'cancel')"/>
-              <field name="analytic_account_id" groups="account.group_cost_center_controlling" readonly="parent_state in ('posted', 'cancel')"/>
-              <field name="analytic_distribution" widget="analytic_distribution" string="Dimensions" groups="account.group_cost_center_controlling" readonly="parent_state in ('posted', 'cancel')"/>
+              <field name="analytic_account_id" invisible="bill_dimension_eligible or bill_dimension_clear_only" groups="account.group_cost_center_controlling" readonly="parent_state in ('posted', 'cancel')"/>
+              <field name="bill_dimension_allocation" string="Bill Dimensions" widget="account.bill_dimension_allocation" invisible="not bill_dimension_eligible and not bill_dimension_clear_only" readonly="parent_state in ('posted', 'cancel')"/>
+              <field name="analytic_distribution" widget="analytic_distribution" string="Analytic Distribution" invisible="bill_dimension_eligible or bill_dimension_clear_only" groups="account.group_cost_center_controlling" readonly="parent_state in ('posted', 'cancel')"/>
             </group>
             <group>
               <field name="quantity" readonly="parent_state in ('posted', 'cancel')"/>
@@ -89,7 +97,10 @@
     <field name="arch" type="xml">
       <form>
         <header>
+          <field name="native_bill_dimensions" invisible="1"/>
           <button name="action_post" type="object" string="Confirm" data-hotkey="q" class="btn-primary" invisible="state != 'draft'"/>
+          <button name="action_preview_bill_dimensions" type="object" string="Preview Journal"
+                  invisible="not native_bill_dimensions or state != 'draft' or move_type not in ('in_invoice', 'in_refund')"/>
           <button name="action_register_payment" type="object" string="Register Payment" class="btn-primary"
                   invisible="state != 'posted' or payment_state not in ('not_paid', 'partial')"/>
           <button name="action_open_reversal_wizard" type="object" string="Credit Note"
@@ -148,7 +159,8 @@
               </group>
             </page>
             <page string="Journal Items" name="journal_items">
-              <field name="line_ids" readonly="1"/>
+              <field name="line_ids" readonly="1" invisible="state != 'draft'"/>
+              <field name="posting_line_ids" readonly="1" invisible="state == 'draft'"/>
             </page>
             <page string="Other Info" name="other_info">
               <group>

@@ -1158,3 +1158,5 @@ async fn verify_separate_roles(
 
 #[path = "expenses/dimensional_performance.rs"]
 mod dimensional_performance;
+#[path = "expenses/ledger_dimension_bench.rs"]
+mod ledger_dimension_bench;

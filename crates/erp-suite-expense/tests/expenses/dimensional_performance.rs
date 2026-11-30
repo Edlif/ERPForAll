@@ -3,7 +3,7 @@ use super::*;
 use erp_addon_reporting::runtime;
 use serde_json::{Value as Json, json};
 
-async fn dimension(tx: &mut Transaction, company: i64, name: &str) -> i64 {
+pub(super) async fn dimension(tx: &mut Transaction, company: i64, name: &str) -> i64 {
     create(
         tx,
         "account.analytic.plan",
@@ -15,7 +15,7 @@ async fn dimension(tx: &mut Transaction, company: i64, name: &str) -> i64 {
     .int()
     .unwrap()
 }
-async fn member(
+pub(super) async fn member(
     tx: &mut Transaction,
     company: i64,
     plan: i64,

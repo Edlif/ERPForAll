@@ -202,6 +202,9 @@ struct AccountingCompany {
     /// Allow resetting un-reconciled, unlocked posted journal entries back to draft.
     #[field(boolean, default = false, string = "Allow Resetting Posted Entries")]
     pub allow_posted_reset: bool,
+    /// Opt-in posting of bill expense allocations as native general ledger items.
+    #[field(boolean, default = false, string = "Post Vendor Bill Dimensions")]
+    pub native_bill_dimensions: bool,
     /// Enable cash basis tax accounting.
     #[field(boolean, default = false, string = "Cash Basis Taxes")]
     pub tax_exigibility: bool,

@@ -962,3 +962,212 @@ async fn withholding_and_vat_lines_are_rounded_per_line() {
     tx.rollback().await.unwrap();
     h.cleanup().await.unwrap();
 }
+
+#[tokio::test]
+async fn allocated_bill_keeps_single_tax_base_payable_and_settles_the_net() {
+    use erp_sdk::serde_json::json;
+    let h = harness().await;
+    let mut tx = h.begin().await.unwrap();
+    let b = books(&mut tx, "Dimensional bills").await;
+    let other = company(&mut tx, "Separate ledger").await;
+    let env = tx.env().with_company(b.company).unwrap();
+    env.records("res.company")
+        .unwrap()
+        .browse([b.company])
+        .unwrap()
+        .write(
+            &mut tx,
+            RawVals::new().set_cell("native_bill_dimensions", Cell::Bool(true)),
+        )
+        .await
+        .unwrap();
+    let mut values = Vec::new();
+    for (plan_name, left, right) in [("Department", "Ops", "Sales"), ("Project", "Alpha", "Beta")] {
+        let plan = env
+            .records("account.analytic.plan")
+            .unwrap()
+            .create(
+                &mut tx,
+                vec![RawVals::new().set_cell("name", text(plan_name))],
+            )
+            .await
+            .unwrap()
+            .int()
+            .unwrap();
+        for name in [left, right] {
+            let value = env
+                .records("account.analytic.account")
+                .unwrap()
+                .create(
+                    &mut tx,
+                    vec![
+                        RawVals::new()
+                            .set_cell("name", text(name))
+                            .set_cell("company_id", Cell::Id(b.company))
+                            .set_cell("plan_id", Cell::Id(plan)),
+                    ],
+                )
+                .await
+                .unwrap()
+                .int()
+                .unwrap();
+            values.push(value);
+        }
+    }
+    let bill = create(
+        &mut tx,
+        &b,
+        "in_invoice",
+        b.vendor,
+        "1000000",
+        &[b.purchase_vat, b.purchase_pph23],
+    )
+    .await;
+    let line = bill.related(&mut tx, "invoice_line_ids").await.unwrap();
+    env.records("account.account")
+        .unwrap()
+        .browse([b.expense])
+        .unwrap()
+        .write(
+            &mut tx,
+            RawVals::new().set_cell("cost_center_policy", text("mandatory")),
+        )
+        .await
+        .unwrap();
+    let missing = bill
+        .call::<_, Value>(&mut tx, "preview_bill_journal", ())
+        .await
+        .expect_err("Preview must flag a missing required cost center before posting");
+    assert!(missing.to_string().contains("requires a Cost Center"));
+    let draft = |rows| {
+        RawVals::new().set_cell(
+            "bill_dimension_allocation",
+            Cell::Json(Arc::new(json!({"mode":"amount","rows":rows}))),
+        )
+    };
+    let foreign_plan = tx
+        .env()
+        .with_company(other)
+        .unwrap()
+        .records("account.analytic.plan")
+        .unwrap()
+        .create(
+            &mut tx,
+            vec![
+                RawVals::new()
+                    .set_cell("name", text("Department"))
+                    .set_cell("company_id", Cell::Id(other)),
+            ],
+        )
+        .await
+        .unwrap()
+        .int()
+        .unwrap();
+    let foreign = tx
+        .env()
+        .with_company(other)
+        .unwrap()
+        .records("account.analytic.account")
+        .unwrap()
+        .create(
+            &mut tx,
+            vec![
+                RawVals::new()
+                    .set_cell("name", text("Foreign Ops"))
+                    .set_cell("company_id", Cell::Id(other))
+                    .set_cell("plan_id", Cell::Id(foreign_plan)),
+            ],
+        )
+        .await
+        .unwrap()
+        .int()
+        .unwrap();
+    let denied = tx
+        .savepoint(async |tx| {
+            line.write(tx, draft(json!([{"accounts":[foreign],"value":"1000000"}])))
+                .await?;
+            bill.call::<(), ()>(tx, "action_post", ()).await
+        })
+        .await;
+    assert!(denied.is_err());
+    assert_eq!(string(&bill, &mut tx, "state").await, "draft");
+    line.write(
+        &mut tx,
+        draft(json!([{"accounts":[values[0],values[2]],"value":"600000"},
+        {"accounts":[values[1],values[3]],"value":"400000"}])),
+    )
+    .await
+    .unwrap();
+    let bill_id = bill.int().unwrap();
+    let line_id = line.int().unwrap();
+    tx.commit().await.unwrap();
+    let attempt = async || -> Result<()> {
+        let mut attempt = h.begin().await.expect("open posting transaction");
+        let doc = moves(&attempt, b.company).browse([bill_id])?;
+        if let Err(err) = doc.call::<(), ()>(&mut attempt, "action_post", ()).await {
+            attempt.rollback().await?;
+            return Err(err);
+        }
+        attempt.commit().await?;
+        Ok(())
+    };
+    let (first, retry) = tokio::join!(attempt(), attempt());
+    assert_ne!(
+        first.is_ok(),
+        retry.is_ok(),
+        "expected exactly one committed posting: {first:?}, {retry:?}"
+    );
+    let mut tx = h.begin().await.unwrap();
+    let bill = moves(&tx, b.company).browse([bill_id]).unwrap();
+    let line = tx
+        .env()
+        .with_company(b.company)
+        .unwrap()
+        .records("account.move.line")
+        .unwrap()
+        .browse([line_id])
+        .unwrap();
+    assert_eq!(
+        items(&bill, &mut tx).await,
+        sorted(vec![
+            item("product", b.expense, Decimal::ZERO),
+            item("dimension_expense", b.expense, d("600000")),
+            item("dimension_expense", b.expense, d("400000")),
+            item("tax", b.vat_in, d("110000")),
+            item("tax", b.wht_payable, d("-20000")),
+            item("payment_term", b.payable, d("-1090000"))
+        ])
+    );
+    assert_eq!(
+        decimal(&line, &mut tx, "price_subtotal").await,
+        d("1000000")
+    );
+    assert_eq!(decimal(&bill, &mut tx, "amount_tax").await, d("90000"));
+    assert_eq!(
+        decimal(&bill, &mut tx, "amount_residual").await,
+        d("1090000")
+    );
+    let rows = tx
+        .query(
+            "SELECT l.balance, ARRAY(SELECT m.account_id FROM account_dimension_member m
+        WHERE m.set_id=l.dimension_set_id ORDER BY m.account_id)
+        FROM account_move_line l WHERE l.bill_source_line_id=$1 ORDER BY l.balance DESC",
+            &[&line.int().unwrap()],
+        )
+        .await
+        .unwrap();
+    assert_eq!(rows.len(), 2);
+    for (row, (amt, mut ids)) in rows.iter().zip([
+        (d("600000"), vec![values[0], values[2]]),
+        (d("400000"), vec![values[1], values[3]]),
+    ]) {
+        ids.sort_unstable();
+        assert_eq!(
+            (row.get::<_, Decimal>(0), row.get::<_, Vec<i64>>(1)),
+            (amt, ids)
+        );
+    }
+    settle(&mut tx, &b, &bill, b.vendor, b.payable, d("1090000")).await;
+    tx.rollback().await.unwrap();
+    h.cleanup().await.unwrap();
+}

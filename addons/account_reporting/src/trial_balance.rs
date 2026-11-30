@@ -86,6 +86,7 @@ fn base_domain(company: i64) -> Result<Domain> {
     cond(json!([
         ["company_id", "=", company],
         ["parent_state", "=", "posted"],
+        ["bill_commercial_only", "!=", true],
         ["account_id", "!=", false],
         ["journal_id.journal_group_id", "=", false]
     ]))

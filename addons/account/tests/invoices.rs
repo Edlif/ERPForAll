@@ -1078,6 +1078,335 @@ async fn foreign_currency(tx: &mut Transaction, company: i64, rates: &[(&str, &s
     foreign
 }
 
+#[tokio::test]
+async fn a_foreign_bill_below_one_home_cent_still_requires_its_expense_dimensions() {
+    let h = harness().await;
+    let mut tx = h.begin().await.unwrap();
+    let b = books(&mut tx, "Required foreign expense").await;
+    let foreign = foreign_currency(&mut tx, b.company, &[("2026-01-01", "5")]).await;
+    let env = tx.env().with_company(b.company).unwrap();
+    for (model, id, vals) in [
+        (
+            "res.company",
+            b.company,
+            RawVals::new().set_cell("native_bill_dimensions", Cell::Bool(true)),
+        ),
+        (
+            "account.account",
+            b.expense,
+            RawVals::new().set_cell("cost_center_policy", text("mandatory")),
+        ),
+    ] {
+        env.records(model)
+            .unwrap()
+            .browse([id])
+            .unwrap()
+            .write(&mut tx, vals)
+            .await
+            .unwrap();
+    }
+    let bill = moves(&tx, b.company)
+        .create(
+            &mut tx,
+            vec![
+                invoice(
+                    "in_invoice",
+                    b.customer,
+                    vec![product_line("1", "0.01", "0", &[])],
+                )
+                .set_cell("currency_id", Cell::Id(foreign)),
+            ],
+        )
+        .await
+        .unwrap();
+    let item = bill.related(&mut tx, "invoice_line_ids").await.unwrap();
+    assert_eq!(
+        item.cell(&mut tx, "balance").await.unwrap(),
+        Cell::Decimal(Decimal::ZERO)
+    );
+    assert_eq!(
+        item.cell(&mut tx, "amount_currency").await.unwrap(),
+        Cell::Decimal(d("0.01"))
+    );
+    let refusal = bill
+        .call::<_, Value>(&mut tx, "preview_bill_journal", ())
+        .await
+        .unwrap_err();
+    assert!(
+        refusal.to_string().contains("requires a Cost Center"),
+        "{refusal}"
+    );
+    tx.rollback().await.unwrap();
+    h.cleanup().await.unwrap();
+}
+
+#[tokio::test]
+async fn foreign_only_ledger_share_keeps_its_analytic_quantity_and_reverses_it() {
+    let h = harness().await;
+    let mut tx = h.begin().await.unwrap();
+    let books = books(&mut tx, "Small foreign amounts").await;
+    let foreign = foreign_currency(
+        &mut tx,
+        books.company,
+        &[("2026-01-01", "2"), ("2026-11-20", "10")],
+    )
+    .await;
+    let env = tx.env().with_company(books.company).unwrap();
+    env.records("res.company")
+        .unwrap()
+        .browse([books.company])
+        .unwrap()
+        .write(
+            &mut tx,
+            RawVals::new().set_cell("native_bill_dimensions", Cell::Bool(true)),
+        )
+        .await
+        .unwrap();
+    let plan = env
+        .records("account.analytic.plan")
+        .unwrap()
+        .create(
+            &mut tx,
+            vec![RawVals::new().set_cell("name", text("Department"))],
+        )
+        .await
+        .unwrap()
+        .int()
+        .unwrap();
+    let departments = env
+        .records("account.analytic.account")
+        .unwrap()
+        .create(
+            &mut tx,
+            ["Ops", "Sales"]
+                .into_iter()
+                .map(|name| {
+                    RawVals::new()
+                        .set_cell("name", text(name))
+                        .set_cell("company_id", Cell::Id(books.company))
+                        .set_cell("plan_id", Cell::Id(plan))
+                })
+                .collect(),
+        )
+        .await
+        .unwrap();
+    let bill = moves(&tx, books.company)
+        .create(
+            &mut tx,
+            vec![
+                invoice(
+                    "in_invoice",
+                    books.customer,
+                    vec![product_line("2", "0.01", "0", &[])],
+                )
+                .set_cell("currency_id", Cell::Id(foreign)),
+            ],
+        )
+        .await
+        .unwrap();
+    let rows: Vec<_> = departments
+        .ids()
+        .into_iter()
+        .map(|id| erp_sdk::serde_json::json!({"accounts":[id],"value":"50"}))
+        .collect();
+    bill.related(&mut tx, "invoice_line_ids")
+        .await
+        .unwrap()
+        .write(
+            &mut tx,
+            RawVals::new().set_cell(
+                "bill_dimension_allocation",
+                Cell::Json(Arc::new(
+                    erp_sdk::serde_json::json!({"mode":"percent","rows":rows}),
+                )),
+            ),
+        )
+        .await
+        .unwrap();
+    bill.call::<(), ()>(&mut tx, "action_post", ())
+        .await
+        .unwrap();
+    let bill_id = bill.int().unwrap();
+    let Value::Map(action) = bill
+        .call::<(), Value>(&mut tx, "action_reverse", ())
+        .await
+        .unwrap()
+    else {
+        panic!("Expected a credit note action");
+    };
+    let Some(Value::Int(credit_id)) = action.get("res_id") else {
+        panic!("Expected the credit note id");
+    };
+    let credit = moves(&tx, books.company).browse([*credit_id]).unwrap();
+    credit
+        .call::<(), ()>(&mut tx, "action_post", ())
+        .await
+        .unwrap();
+    let facts = tx.query("SELECT l.balance, l.amount_currency, f.unit_amount, r.amount, r.unit_amount
+        FROM account_move_line l JOIN account_analytic_line f ON f.move_line_id=l.id AND f.active
+        JOIN account_analytic_line r ON r.reversal_of_id=f.id AND r.active
+        JOIN account_move_line c ON c.id=r.move_line_id AND c.move_id=$2 AND c.dimension_set_id=l.dimension_set_id
+        WHERE l.move_id=$1 ORDER BY l.balance", &[&bill_id,credit_id]).await.unwrap();
+    assert_eq!(facts.len(), 2);
+    for (row, balance) in facts.iter().zip([d("0"), d("0.01")]) {
+        assert_eq!(row.get::<_, Decimal>(0), balance);
+        assert_eq!(row.get::<_, Decimal>(1), d("0.01"));
+        assert_eq!(row.get::<_, Decimal>(2), d("1"));
+        assert_eq!(row.get::<_, Decimal>(3), balance);
+        assert_eq!(row.get::<_, Decimal>(4), d("-1"));
+    }
+
+    // Reversing the credit note starts with the historical cents and quantities again.
+    // Halving the units while doubling the price leaves the subtotal unchanged. This new
+    // bill must instead use the current rate and the new quantity, with no historic facts.
+    let Value::Map(action) = credit
+        .call::<(), Value>(&mut tx, "action_reverse", ())
+        .await
+        .unwrap()
+    else {
+        panic!("Expected a vendor bill action");
+    };
+    let Some(Value::Int(new_id)) = action.get("res_id") else {
+        panic!("Expected the new bill id")
+    };
+    let edited = moves(&tx, books.company).browse([*new_id]).unwrap();
+    let after_rate_change = Date::parse_odoo("2026-12-05").unwrap();
+    edited
+        .write(
+            &mut tx,
+            RawVals::new()
+                .set_cell("invoice_date", Cell::Date(after_rate_change))
+                .set_cell("date", Cell::Date(after_rate_change)),
+        )
+        .await
+        .unwrap();
+    edited
+        .related(&mut tx, "invoice_line_ids")
+        .await
+        .unwrap()
+        .write(
+            &mut tx,
+            RawVals::new()
+                .set_cell("quantity", Cell::Decimal(d("1")))
+                .set_cell("price_unit", Cell::Decimal(d("0.02"))),
+        )
+        .await
+        .unwrap();
+    edited
+        .call::<(), ()>(&mut tx, "action_post", ())
+        .await
+        .unwrap();
+    let facts=tx.query("SELECT l.amount_currency,l.balance,f.unit_amount,f.reversal_of_id FROM account_move_line l
+        JOIN account_analytic_line f ON f.move_line_id=l.id AND f.active WHERE l.move_id=$1", &[new_id]).await.unwrap();
+    assert_eq!(facts.len(), 2);
+    for row in facts {
+        assert_eq!(row.get::<_, Decimal>(0), d("0.01"));
+        assert_eq!(row.get::<_, Decimal>(1), Decimal::ZERO);
+        assert_eq!(row.get::<_, Decimal>(2), d("0.5"));
+        assert_eq!(row.get::<_, Option<i64>>(3), None);
+    }
+    // Duplicate returns a fresh commercial draft with both original assignments. Its GL
+    // legs must be generated for the new source item only when the copy is posted.
+    let duplicate = bill.copy(&mut tx, None).await.unwrap();
+    assert_eq!(
+        duplicate.cell(&mut tx, "state").await.unwrap(),
+        text("draft")
+    );
+    let original_line = bill.related(&mut tx, "invoice_line_ids").await.unwrap();
+    let copied_line = duplicate
+        .related(&mut tx, "invoice_line_ids")
+        .await
+        .unwrap();
+    assert_eq!(copied_line.len(), 1);
+    assert_ne!(original_line.ids(), copied_line.ids());
+    let original_allocation = original_line
+        .cell(&mut tx, "bill_dimension_allocation")
+        .await
+        .unwrap();
+    assert_eq!(
+        original_allocation,
+        copied_line
+            .cell(&mut tx, "bill_dimension_allocation")
+            .await
+            .unwrap(),
+    );
+    let company = env
+        .records("res.company")
+        .unwrap()
+        .browse([books.company])
+        .unwrap();
+    company
+        .write(
+            &mut tx,
+            RawVals::new().set_cell("native_bill_dimensions", Cell::Bool(false)),
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        copied_line
+            .cell(&mut tx, "bill_dimension_clear_only")
+            .await
+            .unwrap(),
+        Cell::Bool(true)
+    );
+    copied_line
+        .write(
+            &mut tx,
+            RawVals::new().set_cell("bill_dimension_allocation", Cell::Null),
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        copied_line
+            .cell(&mut tx, "bill_dimension_clear_only")
+            .await
+            .unwrap(),
+        Cell::Bool(false)
+    );
+    company
+        .write(
+            &mut tx,
+            RawVals::new().set_cell("native_bill_dimensions", Cell::Bool(true)),
+        )
+        .await
+        .unwrap();
+    copied_line
+        .write(
+            &mut tx,
+            RawVals::new().set_cell("bill_dimension_allocation", original_allocation),
+        )
+        .await
+        .unwrap();
+    assert!(
+        amounts(&duplicate, &mut tx)
+            .await
+            .iter()
+            .all(|(kind, _, _)| kind != "dimension_expense")
+    );
+    let original_date = bill.cell(&mut tx, "invoice_date").await.unwrap();
+    duplicate
+        .write(
+            &mut tx,
+            RawVals::new().set_cell("invoice_date", original_date),
+        )
+        .await
+        .unwrap();
+    duplicate
+        .call::<(), ()>(&mut tx, "action_post", ())
+        .await
+        .unwrap();
+    let links = tx.query("SELECT bill_source_line_id FROM account_move_line WHERE move_id=$1 AND display_type='dimension_expense'",
+        &[&duplicate.int().unwrap()]).await.unwrap();
+    assert_eq!(links.len(), 2);
+    assert!(
+        links
+            .iter()
+            .all(|row| row.get::<_, i64>(0) == copied_line.int().unwrap())
+    );
+    tx.rollback().await.unwrap();
+    h.cleanup().await.unwrap();
+}
+
 /// A customer invoice books its tax on the account of the tax's invoice repartition line, a
 /// customer credit note on the account of its refund repartition line.
 #[tokio::test]
@@ -1559,6 +1888,66 @@ async fn live_onchange_computes_draft_invoice_line_and_header_totals_before_save
         Value::Decimal(d("200"))
     );
     assert_eq!(lmap.get("price_total").unwrap(), Value::Decimal(d("230")));
+
+    // The bill dimension control follows the company, vendor document and expense journal
+    // chosen on a virtual unsaved parent. Selecting the product supplies its default account.
+    env.records("res.company")
+        .unwrap()
+        .browse([b.company])
+        .unwrap()
+        .write(
+            &mut tx,
+            RawVals::new().set_cell("native_bill_dimensions", Cell::Bool(true)),
+        )
+        .await
+        .unwrap();
+    let draft_bill = obj(vec![
+        ("id", Value::False),
+        ("move_type", Value::str("in_invoice")),
+        ("company_id", Value::Int(b.company)),
+        ("currency_id", Value::Int(currency)),
+        ("journal_id", Value::Int(b.purchase)),
+        ("partner_id", Value::Int(b.customer)),
+    ]);
+    let bill_preview = env
+        .records("account.move.line")
+        .unwrap()
+        .web_call(
+            &mut tx,
+            "onchange",
+            &obj(vec![
+                (
+                    "values",
+                    obj(vec![
+                        ("move_id", draft_bill),
+                        ("display_type", Value::str("product")),
+                        ("product_id", Value::Int(prod)),
+                        ("quantity", Value::Decimal(d("1"))),
+                        ("bill_dimension_eligible", Value::False),
+                    ]),
+                ),
+                ("field_names", Value::list([Value::str("product_id")])),
+                (
+                    "fields_spec",
+                    obj(vec![
+                        ("account_id", obj(vec![])),
+                        ("bill_dimension_eligible", obj(vec![])),
+                    ]),
+                ),
+            ]),
+        )
+        .await
+        .unwrap();
+    let bill_values = bill_preview.dict().unwrap().get("value").unwrap();
+    let bill_values = bill_values.dict().unwrap();
+    assert_eq!(
+        bill_values.get("account_id").unwrap(),
+        Value::Int(b.expense)
+    );
+    assert_eq!(
+        bill_values.get("bill_dimension_eligible").unwrap(),
+        Value::Bool(true)
+    );
 
     // Editing quantity + discount refreshes line amounts immediately.
     let res = env
