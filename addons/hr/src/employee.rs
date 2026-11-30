@@ -555,6 +555,9 @@ pub struct HrEmployee {
 /// Serialize a newly submitted review with HR updates to the employee's manager or either
 /// linked user. Updating both row versions also makes an older repeatable-read writer retry.
 pub async fn fence_review_contacts(tx: &mut Transaction, employee: i64) -> Result<()> {
+    // Source submission and employee writes may still be in the ORM cache. Route queries
+    // and this database lock must see the same employee, manager and saved review policy.
+    tx.flush().await?;
     tx.execute(
         "WITH contacts AS MATERIALIZED (
             SELECT id FROM hr_employee
@@ -581,6 +584,7 @@ impl HrEmployee {
         let employees = this.as_records();
         let _: () = sup.call(tx, employees, (vals,)).await?;
         if routes_changed && employees.rec_ids().iter().all(|id| !id.is_new()) {
+            tx.flush().await?;
             let _: () = employees
                 .call(tx, "_refresh_document_reviewers", ())
                 .await?;

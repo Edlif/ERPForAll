@@ -93,7 +93,6 @@
     <field name="arch" type="xml">
       <form string="Expense">
         <header>
-          <field name="approval_visible" invisible="1"/>
           <button name="action_approval_history" type="object" string="Approval history" invisible="not approval_visible"/>
           <button name="action_withdraw" type="object" string="Withdraw submission" invisible="state != 'submitted' or not may_submit"/>
           <button name="action_submit" type="object" string="Submit expense" class="btn-primary" invisible="state != 'draft' or not may_submit" />
@@ -107,6 +106,7 @@
         </header>
         <sheet>
           <group>
+          <field name="approval_visible" invisible="1"/>
           <field name="may_submit" invisible="1" />
           <field name="may_review" invisible="1" />
             <field name="name" readonly="state != 'draft'" />

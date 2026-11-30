@@ -9,17 +9,18 @@
     <field name="name">request_form</field><field name="model">hr.leave.request</field>
     <field name="arch" type="xml"><form string="Leave request">
       <header>
-        <field name="may_submit" invisible="1"/><field name="may_review" invisible="1"/><field name="may_cancel" invisible="1"/>
         <button name="action_preview" type="object" string="Preview duration and balance" invisible="not may_submit"/>
         <button name="action_submit" type="object" string="Submit request" invisible="not may_submit"/>
         <button name="action_approve" type="object" string="Approve" invisible="not may_review"/>
         <button name="action_decline_with_reason" type="object" string="Decline" prompt="text" prompt-label="Reason for declining" prompt-required="1" prompt-max="2000" invisible="not may_review"/>
         <button name="action_cancel" type="object" string="Cancel request" invisible="not may_cancel"/>
-        <field name="approval_visible" invisible="1"/>
         <button name="action_approval_history" type="object" string="Approval history" invisible="not approval_visible"/>
         <field name="state" widget="statusbar"/>
       </header>
-      <sheet><group><field name="id" invisible="1"/><field name="company_id" readonly="1"/><field name="employee_id" readonly="id"/><field name="type_id" readonly="state != 'draft'" domain="[('company_id','=',company_id)]"/>
+      <sheet><group>
+        <field name="may_submit" invisible="1"/><field name="may_review" invisible="1"/><field name="may_cancel" invisible="1"/>
+        <field name="approval_visible" invisible="1"/>
+        <field name="id" invisible="1"/><field name="company_id" readonly="1"/><field name="employee_id" readonly="id"/><field name="type_id" readonly="state != 'draft'" domain="[('company_id','=',company_id)]"/>
         <field name="start_on" readonly="state != 'draft'"/><field name="end_on" readonly="state != 'draft'"/><field name="unit" readonly="state != 'draft'"/>
         <field name="start_minute" string="From" widget="hr_leave.clock" invisible="unit != 'hours'" readonly="state != 'draft'"/><field name="end_minute" string="Until" widget="hr_leave.clock" invisible="unit != 'hours'" readonly="state != 'draft'"/>
         <field name="reason" readonly="state != 'draft'"/><field name="evidence" readonly="state != 'draft'"/>

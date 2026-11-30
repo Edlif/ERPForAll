@@ -550,6 +550,24 @@ fn approved_leave_respects_holidays_balances_calendar_privacy_and_cancellation()
             .await
             .unwrap();
         let (receipt_id, receipt) = approval_receipt(&mut tx, req).await;
+        let mut competing = orm
+            .begin(erp_sdk::UserId::new(other).unwrap())
+            .await
+            .unwrap();
+        records(&competing, "hr.leave.request", req)
+            .lock_for_update(&mut competing, true)
+            .await
+            .unwrap();
+        assert_eq!(
+            receipt
+                .call::<_, ()>(&mut tx, "action_approve", ())
+                .await
+                .unwrap_err()
+                .kind(),
+            ErrorKind::Lock
+        );
+        competing.rollback().await.unwrap();
+        drop(competing);
         let stale = receipt.with_env(
             receipt
                 .env()
