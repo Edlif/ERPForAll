@@ -40,6 +40,8 @@ test("removing allowed models keeps keyboard focus in the model picker", async (
   const remove = (id: string) => widget.node.querySelector<HTMLButtonElement>(`button[data-model-id="${id}"]`)!;
   try {
     await vi.waitFor(() => expect(select.disabled).toBe(false));
+    expect(select.labels?.[0]?.textContent).toBe("Allowed models");
+    expect(select.getAttribute("aria-required")).toBe("true");
     remove("two").focus();
     widget.draft!.update(models, field as WidgetEnvironment["field"]);
     expect(document.activeElement).toBe(remove("two"));

@@ -53,7 +53,13 @@ function picker(env: WidgetEnvironment, multiple: boolean): WidgetHandle {
   const caption = document.createElement("span");
   const select = document.createElement("select");
   select.name = field.name;
-  label.append(caption, select);
+  select.id = "ai-model-" + crypto.randomUUID();
+  label.htmlFor = select.id;
+  caption.append(label);
+  const editor = document.createElement("div");
+  editor.className = "ai-model-editor";
+  const actions = document.createElement("div");
+  actions.className = "ai-model-actions";
   const selectedList = document.createElement("ul");
   selectedList.className = "ai-model-selection";
   const status = document.createElement("span");
@@ -62,7 +68,9 @@ function picker(env: WidgetEnvironment, multiple: boolean): WidgetHandle {
   retry.type = "button"; retry.className = "link"; retry.textContent = "Retry";
   const note = document.createElement("span");
   note.className = "field-error"; note.setAttribute("role", "alert");
-  node.append(label, selectedList, status, retry, note);
+  actions.append(select, retry);
+  editor.append(actions, selectedList, status, note);
+  node.append(caption, editor);
 
   let busy = false, invalid = false, dead = false, failure = "";
   let key: string | undefined, request: AbortController | undefined, catalog: Catalog | undefined;
@@ -92,7 +100,8 @@ function picker(env: WidgetEnvironment, multiple: boolean): WidgetHandle {
     const focused = document.activeElement;
     const previousButtons = Array.from(selectedList.querySelectorAll("button"));
     const focusIndex = focused instanceof HTMLButtonElement ? previousButtons.indexOf(focused) : -1;
-    caption.textContent = field.label;
+    label.textContent = field.label;
+    select.setAttribute("aria-required", String(Boolean(field.required)));
     const edit = !field.readonly && !busy;
     const options = [new Option(multiple ? "Add a model…" : "Select a model…", "")];
     const permitted = catalog?.models.filter(id => offered(id)) ?? [];
