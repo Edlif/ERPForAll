@@ -2718,11 +2718,13 @@ fn context_defaults_empty_tax_sets_and_a_tax_without_a_sequence() {
             .unwrap()
             .create(
                 &mut tx,
-                vec![RawVals::new()
-                    .set_cell("currency_id", Cell::Id(eur))
-                    .set_cell("company_id", Cell::Id(main))
-                    .set_cell("name", Cell::Date(at.date()))
-                    .set_cell("rate", Cell::Decimal(dec("1.20")))],
+                vec![
+                    RawVals::new()
+                        .set_cell("currency_id", Cell::Id(eur))
+                        .set_cell("company_id", Cell::Id(main))
+                        .set_cell("name", Cell::Date(at.date()))
+                        .set_cell("rate", Cell::Decimal(dec("1.20"))),
+                ],
             )
             .await
             .unwrap();
