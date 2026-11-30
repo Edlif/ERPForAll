@@ -206,57 +206,14 @@ async fn world() -> World {
         ("base.group_public", g_public),
         ("base.group_system", g_system),
     ]);
-    let models: BTreeMap<&str, (&str, i64)> = BTreeMap::from([
-        (
-            "model_mail_message",
-            (
-                "mail.message",
-                model_row(&client, "mail.message", "Message").await,
-            ),
-        ),
-        (
-            "model_discuss_channel",
-            (
-                "discuss.channel",
-                model_row(&client, "discuss.channel", "Conversation").await,
-            ),
-        ),
-        (
-            "model_discuss_channel_member",
-            (
-                "discuss.channel.member",
-                model_row(&client, "discuss.channel.member", "Conversation Member").await,
-            ),
-        ),
-        (
-            "model_mail_notification",
-            (
-                "mail.notification",
-                model_row(&client, "mail.notification", "Message Delivery").await,
-            ),
-        ),
-        (
-            "model_mail_message_subtype",
-            (
-                "mail.message.subtype",
-                model_row(&client, "mail.message.subtype", "Subtype").await,
-            ),
-        ),
-        (
-            "model_mail_followers",
-            (
-                "mail.followers",
-                model_row(&client, "mail.followers", "Followers").await,
-            ),
-        ),
-        (
-            "model_mail_scheduled_message",
-            (
-                "mail.scheduled.message",
-                model_row(&client, "mail.scheduled.message", "Scheduled Message").await,
-            ),
-        ),
-    ]);
+    let mut models = BTreeMap::new();
+    for model in h.registry().models() {
+        let name: &str = &model.name;
+        if name.starts_with("mail.") || name.starts_with("discuss.") {
+            let xmlid = format!("model_{}", name.replace('.', "_"));
+            models.insert(xmlid, model_row(&client, name, name).await);
+        }
+    }
     // the shipped rows, as the installer reads them
     let mut shipped = 0;
     for line in ACCESS_CSV.lines().skip(1).filter(|l| !l.trim().is_empty()) {
@@ -273,7 +230,7 @@ async fn world() -> World {
         rule(
             &client,
             name,
-            models[model.as_str()].1,
+            models[model.strip_prefix("mail.").unwrap_or(model)],
             groups[group.as_str()],
             ops,
             domain,
@@ -642,6 +599,13 @@ fn the_addon_declares_the_operator() {
     let mut declared: Vec<&str> = erp_orm::RULE_OPERATORS.iter().map(|d| d.name()).collect();
     // the link order of a distributed slice differs between binaries
     declared.sort_unstable();
-    assert_eq!(declared, ["activity_thread_access", "thread_access"]);
+    assert_eq!(
+        declared,
+        [
+            "activity_thread_access",
+            "email_preview_access",
+            "thread_access"
+        ]
+    );
     assert_eq!(erp_addon_mail::THREAD_ACCESS.model(), "mail.message");
 }

@@ -259,33 +259,13 @@ async fn world() -> World {
         ("base.group_public", g_public),
         ("base.group_system", g_system),
     ]);
-    let mut models: BTreeMap<&str, i64> = BTreeMap::new();
-    for (xmlid, name, description) in [
-        ("model_mail_message", "mail.message", "Message"),
-        ("model_discuss_channel", "discuss.channel", "Conversation"),
-        (
-            "model_discuss_channel_member",
-            "discuss.channel.member",
-            "Conversation Member",
-        ),
-        (
-            "model_mail_notification",
-            "mail.notification",
-            "Message Delivery",
-        ),
-        (
-            "model_mail_message_subtype",
-            "mail.message.subtype",
-            "Subtype",
-        ),
-        ("model_mail_followers", "mail.followers", "Followers"),
-        (
-            "model_mail_scheduled_message",
-            "mail.scheduled.message",
-            "Scheduled Message",
-        ),
-    ] {
-        models.insert(xmlid, model_row(&client, name, description).await);
+    let mut models = BTreeMap::new();
+    for model in h.registry().models() {
+        let name: &str = &model.name;
+        if name.starts_with("mail.") || name.starts_with("discuss.") {
+            let xmlid = format!("model_{}", name.replace('.', "_"));
+            models.insert(xmlid, model_row(&client, name, name).await);
+        }
     }
     // the shipped rows, as the installer reads them
     for line in ACCESS_CSV.lines().skip(1).filter(|l| !l.trim().is_empty()) {
@@ -302,7 +282,7 @@ async fn world() -> World {
         rule(
             &client,
             name,
-            models[model.as_str()],
+            models[model.strip_prefix("mail.").unwrap_or(model)],
             groups[group.as_str()],
             ops,
             domain,

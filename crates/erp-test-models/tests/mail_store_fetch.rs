@@ -976,6 +976,7 @@ async fn the_schema_topic() {
     assert_eq!(
         models,
         [
+            "discuss.channel",
             "ir.attachment",
             "mail.followers",
             "mail.message",
