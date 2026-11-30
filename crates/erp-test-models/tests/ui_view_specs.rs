@@ -3008,6 +3008,7 @@ async fn view_write_statement_counts() {
 
     let mut tx = h.begin().await.unwrap();
     let mut session = LoadSession::new(SessionOptions::new("20.0", Arc::new(NoFiles)));
+    tx.capture_statements(true);
     let before = tx.query_count();
     load_views(
         &mut session,
@@ -3018,6 +3019,15 @@ async fn view_write_statement_counts() {
     )
     .await
     .unwrap();
+    // Loading the root checks the pending extension's aliases together. The later extension
+    // write already names its root as an ancestor, so its combination needs no alias lookup.
+    assert_eq!(
+        tx.captured()
+            .iter()
+            .filter(|sql| sql.contains("FROM ir_model_data WHERE model = 'ir.ui.view' AND res_id"))
+            .count(),
+        1
+    );
     counts.push(("upgrade 2 views, 1 changed", tx.query_count() - before));
     let ext_id = xid_id(&mut tx, "test_ext_a.view_book_ext").await;
     assert!(
@@ -3035,7 +3045,7 @@ async fn view_write_statement_counts() {
             ("write arch", 2),
             ("write inherit_id unchanged", 2),
             ("write inherit_id moved", 3),
-            ("upgrade 2 views, 1 changed", 9),
+            ("upgrade 2 views, 1 changed", 10),
         ]
     );
     h.cleanup().await.unwrap();

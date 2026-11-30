@@ -791,14 +791,19 @@ async fn check(
     };
     let mut all = targets.validated.clone();
     let combinations = if let Some(state) = state {
-        // A primary combines its active extensions implicitly. Filtering only explicit primary
-        // targets still applies old extension XML against a registry without the owning addon.
+        // An explicit combination target or an implicit active extension may be deferred.
+        // Ancestors on a requested path are always applied, regardless of their aliases.
         let written_ids: HashSet<_> = ids.iter().copied().collect();
-        let candidates: Vec<_> = catalogue
-            .views()
+        let implicit_extensions = catalogue.views().iter().filter(|view| {
+            view.active()
+                && matches!(view.inheritance(), Inheritance::Extension { .. })
+                && !written_ids.contains(&view.id())
+        });
+        let candidates: Vec<_> = targets
+            .combined
             .iter()
-            .filter(|view| view.active() && !written_ids.contains(&view.id()))
-            .map(|view| view.id())
+            .copied()
+            .chain(implicit_extensions.map(|view| view.id()))
             .collect();
         let deferred = deferred_views(&state, tree::external_ids(tx, &candidates).await?)?;
         all.extend(
