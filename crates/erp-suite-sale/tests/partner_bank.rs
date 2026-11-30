@@ -733,13 +733,27 @@ fn a_bank_account_of_another_company_is_hidden() {
                 .set_cell("company_id", Cell::Id(other)),
         )
         .await;
+        let other_env = tx.env().with_company(other).unwrap();
+        let guarded = try_create_bank(&mut tx, &other_env, bank_vals(private, "MISSING-COMPANY"))
+            .await
+            .expect_err("a new shared bank cannot belong to a company-specific partner");
+        assert_eq!(guarded.kind(), ErrorKind::UserError);
         let private_bank = create(
             &mut tx,
             other,
             "res.partner.bank",
-            bank_vals(private, "PRIVATE-HOLDER"),
+            bank_vals(private, "PRIVATE-HOLDER").set_cell("company_id", Cell::Id(other)),
         )
         .await;
+        // Older data can lack the bank's own company. Its private holder must still
+        // hide the account, independently of the direct company restriction above.
+        tx.flush().await.unwrap();
+        tx.execute(
+            "UPDATE res_partner_bank SET company_id=NULL WHERE id=$1",
+            &[&private_bank],
+        )
+        .await
+        .unwrap();
         let shared = create(
             &mut tx,
             b.company,

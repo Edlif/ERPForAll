@@ -173,6 +173,7 @@ fn qualification_preserves_the_deal_and_enforces_stage_requirements_on_write() {
             .map(|field| (field.clone(), map(Vec::new())))
             .collect());
         let values = map(vec![
+            ("company_id".to_owned(), Value::Int(world.company)),
             ("stage_id".to_owned(), Value::Int(expected_stage)),
             ("pipeline_id".to_owned(), Value::Int(channel.int().unwrap())),
         ]);
@@ -238,15 +239,16 @@ fn qualification_preserves_the_deal_and_enforces_stage_requirements_on_write() {
         assert_eq!(current["pipeline_id"], Value::Int(expected_pipeline));
         assert_eq!(current["stage_id"], Value::Int(expected_stage));
         assert!(
-            intake
+            tx.savepoint(async |tx| intake
                 .create(
-                    &mut tx,
+                    tx,
                     vec![
                         RawVals::new()
                             .set_cell("name", Cell::Str("Archived channel enquiry".into()))
                             .set_cell("pipeline_id", Cell::Id(channel.int().unwrap()))
                     ]
                 )
+                .await)
                 .await
                 .is_err()
         );
@@ -301,12 +303,11 @@ fn qualification_preserves_the_deal_and_enforces_stage_requirements_on_write() {
         );
         let initial_stage = lead.cell(&mut tx, "stage_id").await.unwrap();
         assert!(
-            lead.write(
-                &mut tx,
-                RawVals::new().set_cell("stage_id", Cell::Id(stage))
-            )
-            .await
-            .is_err()
+            tx.savepoint(async |tx| lead
+                .write(tx, RawVals::new().set_cell("stage_id", Cell::Id(stage)))
+                .await)
+                .await
+                .is_err()
         );
         assert_eq!(lead.cell(&mut tx, "stage_id").await.unwrap(), initial_stage);
         lead.write(
@@ -329,7 +330,9 @@ fn qualification_preserves_the_deal_and_enforces_stage_requirements_on_write() {
         );
         // A manual win needs an accountable salesperson; automatic confirmation may supply one.
         assert!(
-            lead.call::<_, ()>(&mut tx, "action_win", ("Signed contract".to_owned(),))
+            tx.savepoint(async |tx| lead
+                .call::<_, ()>(tx, "action_win", ("Signed contract".to_owned(),))
+                .await)
                 .await
                 .is_err()
         );
@@ -442,6 +445,7 @@ fn a_second_claim_cannot_steal_a_locked_or_already_owned_lead() {
             .int()
             .unwrap();
         setup.commit().await.unwrap();
+        drop(setup);
         let orm = policy_orm(&db, &installed).await;
         let ctx = Context::new().with_company_id(w.company);
         let mut left = orm
@@ -471,7 +475,9 @@ fn a_second_claim_cannot_steal_a_locked_or_already_owned_lead() {
             .unwrap_err();
         assert_eq!(err.kind(), ErrorKind::Lock);
         right.rollback().await.unwrap();
+        drop(right);
         left.commit().await.unwrap();
+        drop(left);
         let mut retry = orm
             .begin_with(erp_orm::UserId::new(second).unwrap(), ctx)
             .await
@@ -488,6 +494,7 @@ fn a_second_claim_cannot_steal_a_locked_or_already_owned_lead() {
                 .is_err()
         );
         retry.rollback().await.unwrap();
+        drop(retry);
         let mut audit = installed.begin(SUPERUSER_ID).await.unwrap();
         assert_eq!(
             audit
@@ -689,10 +696,7 @@ fn routing_uses_the_matching_team_and_never_exposes_another_companys_pipeline() 
                 &mut personal,
                 erp_orm::WebSave {
                     vals: own,
-                    specification: erp_orm::Spec::from_value(&Value::Json(std::sync::Arc::new(
-                        serde_json::json!({"user_id":{}, "name":{}}),
-                    )))
-                    .unwrap(),
+                    specification: erp_orm::Spec::new().field("user_id").field("name"),
                     next_id: None,
                 },
             )
@@ -769,12 +773,16 @@ fn routing_uses_the_matching_team_and_never_exposes_another_companys_pipeline() 
                 .unwrap();
             assert_eq!(receipt, again);
             assert!(
-                wizard
-                    .write(
-                        &mut personal,
-                        RawVals::new()
-                            .set_cell("name", Cell::Str("Changed after submission".into()))
-                    )
+                personal
+                    .savepoint(async |tx| {
+                        wizard
+                            .write(
+                                tx,
+                                RawVals::new()
+                                    .set_cell("name", Cell::Str("Changed after submission".into())),
+                            )
+                            .await
+                    })
                     .await
                     .is_err()
             );

@@ -503,7 +503,9 @@ impl CrmLead {
     ) -> Result<()> {
         let leads = this.as_records();
         refuse_managed(this.env(), &vals, false)?;
-        if leads.is_empty() || vals.is_empty() {
+        // Onchange writes candidate values on virtual records. Durable stage visits and
+        // change records start when the opportunity is created or a stored record moves.
+        if leads.rec_ids().iter().all(|id| id.is_new()) || vals.is_empty() {
             return sup.call(tx, leads, (vals,)).await;
         }
         tx.savepoint(async move |tx| {
@@ -583,6 +585,8 @@ impl CrmLead {
             validate_lead(tx, leads).await?;
             if let Some(id) = stage {
                 history::close(tx, leads, now, None).await?;
+                // Release the partial unique index before inserting the next open visit.
+                tx.flush().await?;
                 history::open(tx, leads, id, now).await?;
             }
             Ok(())

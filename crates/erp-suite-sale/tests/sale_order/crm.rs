@@ -150,6 +150,7 @@ fn confirming_and_cancelling_multiple_linked_orders_updates_the_deal_once() {
             Cell::Id(world.customer)
         );
 
+        prices::company_country(&mut tx, world.company).await;
         let tax = prices::tax(&mut tx, world.company, "CRM sales tax", "10").await;
         let product = prices::product(&mut tx, "CRM service", "250", &[tax]).await;
         prices::add_line(
