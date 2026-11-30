@@ -75,7 +75,8 @@ allow = [
 confidence-threshold = 0.9
 # The list is a policy, not an inventory: do not warn about allowed licences no crate uses yet.
 unused-allowed-license = "allow"
-exceptions = []
+# The SMTP client's bundled Mozilla trust anchors include this data licence in NOTICE.
+exceptions = [{ crate = "webpki-roots@1.0.12", allow = ["CDLA-Permissive-2.0"] }]
 
 [licenses.private]
 # Workspace crates are `publish = false` and carry MIT OR Apache-2.0; they are checked like any other.
