@@ -56,6 +56,7 @@ pub(super) async fn user(
         .ids()[0]
 }
 
+#[test]
 fn product_privilege_and_light_groups_are_installed() {
     big_stack(async {
         let db = TestDb::create().await.unwrap();
@@ -129,6 +130,7 @@ fn product_light_groups_compose_without_privilege_data() {
     });
 }
 
+#[test]
 fn legacy_product_upgrade_links_privilege_once_and_preserves_customization() {
     big_stack(async {
         for custom in [false, true] {
@@ -594,6 +596,7 @@ fn model_denial(orm: &Orm, model: &str, op: Operation, groups: &[String], error:
     );
 }
 
+#[test]
 fn product_model_permissions_are_enforced_for_real_users() {
     big_stack(async {
         let db = TestDb::builder().pool_size(8).create().await.unwrap();
@@ -792,6 +795,7 @@ fn create_denial(orm: &Orm, model: &str, user: i64, login: &str, error: &erp_sdk
     }
 }
 
+#[test]
 fn company_rules_cover_every_catalog_owner_as_real_users() {
     big_stack(async {
         let db = TestDb::builder().pool_size(8).create().await.unwrap();
@@ -1221,6 +1225,7 @@ fn company_rules_cover_every_catalog_owner_as_real_users() {
     });
 }
 
+#[test]
 fn product_access_migration_refuses_missing_or_mistyped_identity() {
     big_stack(async {
         let db = TestDb::create().await.unwrap();
@@ -1252,6 +1257,7 @@ fn product_access_migration_refuses_missing_or_mistyped_identity() {
     });
 }
 
+#[test]
 fn settings_administrator_keeps_product_management_across_install_order() {
     big_stack(async {
         let db = TestDb::create().await.unwrap();
@@ -1359,6 +1365,7 @@ async fn rpc(
     (response.status(), body)
 }
 
+#[test]
 fn product_permissions_and_company_boundaries_hold_over_json2() {
     big_stack(async {
         let db = TestDb::builder().pool_size(8).create().await.unwrap();
@@ -1549,22 +1556,6 @@ fn product_permissions_and_company_boundaries_hold_over_json2() {
         assert_eq!(status, 200, "{own_read}");
         assert_eq!(own_read[0]["name"], "RPC own product");
     });
-}
-
-#[test]
-fn catalog_access_contract_for_internal_manager_and_outsider() {
-    product_privilege_and_light_groups_are_installed();
-    legacy_product_upgrade_links_privilege_once_and_preserves_customization();
-    product_access_migration_refuses_missing_or_mistyped_identity();
-    settings_administrator_keeps_product_management_across_install_order();
-    product_model_permissions_are_enforced_for_real_users();
-    product_permissions_and_company_boundaries_hold_over_json2();
-}
-
-#[test]
-fn catalog_company_contract_for_unrelated_companies_and_branch() {
-    company_rules_cover_every_catalog_owner_as_real_users();
-    product_permissions_and_company_boundaries_hold_over_json2();
 }
 
 /// unrelated company are not counted in the refusal)
