@@ -1379,9 +1379,9 @@
   }
 }
 
-/* Flat Chatter Column & Segmented Mode Controls */
+/* Flat Chatter Column & Segmented Mode Controls (32px uniform rhythm, clean spacing, zero grey day-bar) */
 :root[data-office-theme="office-blue"] .record-form-chatter .erp-mail-chatter {
-  padding: 14px 16px;
+  padding: 16px 20px;
   background: var(--surface);
   border: 1px solid var(--line);
   border-radius: var(--radius-panel);
@@ -1389,10 +1389,15 @@
 }
 :root[data-office-theme="office-blue"] .record-form-chatter .erp-mail-chatter-header {
   gap: 8px;
-  padding: 0 0 12px;
+  padding: 0 0 14px;
   border-bottom: 1px solid var(--line);
+  align-items: center;
 }
 :root[data-office-theme="office-blue"] .record-form-chatter .erp-mail-kinds {
+  display: inline-flex;
+  align-items: center;
+  box-sizing: border-box;
+  height: 32px;
   gap: 2px;
   padding: 2px;
   background: var(--surface-subtle);
@@ -1402,7 +1407,7 @@
 :root[data-office-theme="office-blue"] .record-form-chatter .erp-mail-kind {
   height: 26px;
   min-height: 26px;
-  padding: 0 10px;
+  padding: 0 11px;
   border: 1px solid transparent;
   border-radius: 3px;
   background: transparent;
@@ -1420,21 +1425,89 @@
   color: var(--selected-text);
   font-weight: 600;
 }
-:root[data-office-theme="office-blue"] .record-form-chatter .erp-mail-chatter-header :is(.erp-chatter-btn, .erp-mail-activities-button) {
-  height: 30px;
-  min-height: 30px;
-  padding: 0 10px;
+:root[data-office-theme="office-blue"] .record-form-chatter .erp-mail-chatter-header :is(.erp-chatter-btn:not(.erp-mail-chatter-attachment-btn), .erp-mail-activities-button) {
+  height: 32px;
+  min-height: 32px;
+  padding: 0 11px;
   border: 1px solid var(--line);
   border-radius: var(--radius-control);
   background: var(--surface);
-  color: var(--text);
+  color: var(--label);
   font-size: 12.5px;
   font-weight: 500;
   box-shadow: none;
 }
-:root[data-office-theme="office-blue"] .record-form-chatter .erp-mail-chatter-header :is(.erp-chatter-btn, .erp-mail-activities-button):hover {
+:root[data-office-theme="office-blue"] .record-form-chatter .erp-mail-chatter-header :is(.erp-chatter-btn:not(.erp-mail-chatter-attachment-btn), .erp-mail-activities-button):hover {
   background: var(--surface-subtle);
   border-color: var(--input-line);
+  color: var(--text);
+}
+/* Symmetric flat ghost counters for Attachments & Followers (no mixed bordered/borderless icons) */
+:root[data-office-theme="office-blue"] .record-form-chatter .erp-mail-chatter-header :is(.erp-mail-chatter-attachment-btn, .erp-mail-followers-button) {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  height: 32px;
+  min-height: 32px;
+  padding: 0 9px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-control);
+  background: transparent;
+  color: var(--muted);
+  font-size: 12.5px;
+  font-weight: 500;
+  box-shadow: none;
+}
+:root[data-office-theme="office-blue"] .record-form-chatter .erp-mail-chatter-header :is(.erp-mail-chatter-attachment-btn, .erp-mail-followers-button):hover,
+:root[data-office-theme="office-blue"] .record-form-chatter .erp-mail-chatter-header :is(.erp-mail-chatter-attachment-btn, .erp-mail-followers-button)[aria-expanded="true"] {
+  background: var(--surface-subtle);
+  border-color: var(--line);
+  color: var(--text);
+}
+/* Composer breathing room below header divider + soft surface-grounded draft box */
+:root[data-office-theme="office-blue"] .record-form-chatter .erp-chatter-composer {
+  padding: 14px 0 10px;
+  border-bottom: 0;
+}
+:root[data-office-theme="office-blue"] .record-form-chatter .erp-chatter-composer .erp-mail-draft {
+  padding: 8px 12px;
+  background: var(--canvas);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-control);
+  color: var(--text);
+  font-size: 13px;
+}
+:root[data-office-theme="office-blue"] .record-form-chatter .erp-chatter-composer .erp-mail-draft:hover {
+  background: var(--surface);
+  border-color: var(--input-line);
+}
+:root[data-office-theme="office-blue"] .record-form-chatter .erp-chatter-composer .erp-mail-draft:focus {
+  background: var(--surface);
+  border-color: var(--accent);
+}
+/* Clean white-card date divider (replaces grey --canvas stripe) & refined timeline entries */
+:root[data-office-theme="office-blue"] .record-form-chatter .erp-mail-day {
+  margin: 4px 0 4px;
+  padding: 10px 0 6px;
+  background: var(--surface);
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 500;
+}
+:root[data-office-theme="office-blue"] .record-form-chatter .erp-mail-avatar {
+  background: var(--selected);
+  color: var(--selected-text);
+  border: 1px solid var(--selected-line);
+  font-weight: 600;
+}
+:root[data-office-theme="office-blue"] .record-form-chatter .erp-mail-chatter .erp-mail-message {
+  padding: 10px 0;
+}
+:root[data-office-theme="office-blue"] .record-form-chatter .erp-mail-chatter .erp-mail-badge {
+  background: var(--surface-subtle);
+  border-color: var(--line);
+  color: var(--muted);
 }
 :root[data-office-theme="office-blue"] .erp-mail-chatter .erp-mail-toolbar {
   background: var(--surface);
