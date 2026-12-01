@@ -282,7 +282,7 @@ test("Enter key on focused company row switches to company in loginto mode", asy
   // Press Enter on row 10
   row10.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
 
-  await vi.waitFor(() => expect(assignSpy).toHaveBeenCalledWith(expect.stringContaining("cids=10%2C11")));
+  await vi.waitFor(() => expect(assignSpy).toHaveBeenCalledWith(expect.stringContaining("cids=10,11")));
 
   app.dispose();
   root.remove();
@@ -370,7 +370,7 @@ test("clicking switch button in single-company mode switches to target and all i
   switchBtn10.click();
 
   // In single-company mode, switching to 10 clears 1, 2, 3 and activates [10, 11]
-  await vi.waitFor(() => expect(assignSpy).toHaveBeenCalledWith(expect.stringContaining("cids=10%2C11")));
+  await vi.waitFor(() => expect(assignSpy).toHaveBeenCalledWith(expect.stringContaining("cids=10,11")));
 
   app.dispose();
   root.remove();
@@ -395,7 +395,7 @@ test("Control+Enter confirms pending selection changes", async () => {
   // Press Control+Enter inside company switcher
   switcher.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", ctrlKey: true, bubbles: true }));
 
-  await vi.waitFor(() => expect(assignSpy).toHaveBeenCalledWith(expect.stringContaining("cids=1%2C2%2C3%2C10%2C11")));
+  await vi.waitFor(() => expect(assignSpy).toHaveBeenCalledWith(expect.stringContaining("cids=1,2,3,10,11")));
 
   app.dispose();
   root.remove();
@@ -522,7 +522,7 @@ test("Confirm stores the chosen companies, current first, before it reloads with
 
   await vi.waitFor(() => expect(order).toEqual(["save", "reload"]));
   expect(saved).toEqual([[{ new_settings: { active_company_ids: [1, 2, 3, 10, 11] } }, { write: true }]]);
-  expect((app as any).navigateLocation).toHaveBeenCalledWith(expect.stringContaining("cids=1%2C2%2C3%2C10%2C11"));
+  expect((app as any).navigateLocation).toHaveBeenCalledWith(expect.stringContaining("cids=1,2,3,10,11"));
 
   app.dispose();
   root.remove();

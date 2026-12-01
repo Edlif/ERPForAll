@@ -69,6 +69,8 @@ export function rpcId(value: string): number {
   if (!Number.isSafeInteger(id)) throw new ClientError("unsupported", "This record identifier exceeds the browser's safe integer range.");
   return id;
 }
+/** The view types a route may name (the `view_type` union above), as the query value and as the page of a short address. */
+const VIEW_TYPES: readonly string[] = ["list", "form", "pivot", "calendar", "gantt", "graph", "kanban", "hierarchy", "activity", "map"] satisfies NonNullable<Route["view_type"]>[];
 const queryKeys = ["debug", "menu", "model", "id", "view_type", "active_id", "search", "search_facets", "search_filters", "search_groupby", "method_action", "list_tab", "search_panel", "pivot_rows", "pivot_cols", "pivot_measures", "pivot_open", "pivot_sort", "calendar_scale", "calendar_date", "gantt_scale", "gantt_date", "gantt_offset", "gantt_query", "graph_mode", "graph_measure", "graph_groupby", "graph_order", "graph_stacked", "graph_cumulated", "kanban_fold", "kanban_scope"] as const;
 const routeKeys = new Set<string>(["action", ...queryKeys, "cids"]);
 const diagnosticKeys = new Set<string>([...routeKeys, "url", "path", "hash"]);
@@ -153,7 +155,7 @@ function validate(route: Route): void {
       case "model":
         if (value.length > 128 || !/^[a-z][a-z0-9_]*(?:\.[a-z][a-z0-9_]*)*$/.test(value)) return fail(key);
         break;
-      case "view_type": if (value !== "list" && value !== "form" && value !== "pivot" && value !== "calendar" && value !== "gantt" && value !== "graph" && value !== "kanban" && value !== "hierarchy" && value !== "activity" && value !== "map") return fail(key); break;
+      case "view_type": if (!VIEW_TYPES.includes(value)) return fail(key); break;
       case "calendar_scale": if (value !== "day" && value !== "week" && value !== "month" && value !== "year") return fail(key); break;
       case "gantt_scale": if (value !== "day" && value !== "week" && value !== "month" && value !== "quarter") return fail(key); break;
       case "gantt_offset": if (!/^(0|[1-9][0-9]{0,9})$/.test(value) || Number(value) > 2147483647) return fail(key); break;
@@ -185,6 +187,28 @@ function validate(route: Route): void {
   if (route.action === undefined && Object.keys(route).some(key => key !== "cids" && key !== "debug" && route[key as keyof Route] !== undefined)) return fail("action");
   if (route.id !== undefined && route.view_type !== "form") return fail("view_type");
 }
+/** What `/related` in a short address stands for: a related list (a page a button opened), whose identity the tab keeps
+ *  with its history entry and no address spells out. Opened without that entry (a pasted link, another tab) it is a
+ *  related list this tab does not hold, which the application reports instead of showing some other list. */
+export const RELATED_PAGE = "00000000-0000-4000-8000-000000000000:1";
+/** A name as an address shows it: its ASCII letters and digits in lower case, in runs joined by `-`, at most 48
+ *  characters; empty when the name has none. Decoration only: the number after it is what the address means. */
+export function addressSlug(name: string): string {
+  const words = name.normalize("NFKD").replace(/\p{M}+/gu, "").toLowerCase().match(/[a-z0-9]+/g) ?? [];
+  let slug = "";
+  for (const word of words) {
+    const next = slug ? `${slug}-${word}` : word.slice(0, 48);
+    if (next.length > 48) break;
+    slug = next;
+  }
+  return slug;
+}
+/** `name-<number>` (or the bare number, where `bare` admits it): the number. The name is not read. */
+function named(segment: string, key: "action" | "id", bare: boolean): string {
+  const match = /^(?:[a-z0-9]+-)*([^-]*)$/.exec(segment);
+  if (!match || !bare && match[1] === segment) return fail("path");
+  return decimalId(match[1]!, key);
+}
 export function parseRoute(url: URL): Route {
   if (url.href.includes("#")) return fail("hash");
   if (byteLength(url.pathname + url.search) > 2048) return fail("url");
@@ -192,9 +216,18 @@ export function parseRoute(url: URL): Route {
   const pathKey = /^\/(?:erp|odoo)\/action-/.test(url.pathname) ? "action" : "path";
   const path = decode(url.pathname, pathKey);
   if (path !== "/erp" && path !== "/odoo" && path !== "/web") {
-    const match = /^\/(?:erp|odoo)\/action-(.*)$/.exec(path);
-    if (!match) return fail("path");
-    route.action = decimalId(match[1]!, "action");
+    const legacy = /^\/(?:erp|odoo)\/action-([^/]*)$/.exec(path);
+    if (legacy) route.action = decimalId(legacy[1]!, "action");
+    else {
+      // The short address (`addressUrl`): the action, then at most one of a view, `new`, `related`, or a record.
+      const [action, page, ...rest] = /^\/erp\/(.+)$/.exec(path)?.[1]!.split("/") ?? [];
+      if (action === undefined || rest.length) return fail("path");
+      route.action = named(action, "action", false);
+      if (page === "related") route.method_action = RELATED_PAGE;
+      else if (page === "new") route.view_type = "form";
+      else if (page !== undefined && VIEW_TYPES.includes(page)) route.view_type = page as Route["view_type"];
+      else if (page !== undefined) { route.id = named(page, "id", true); route.view_type = "form"; }
+    }
   }
   const seen = new Set<string>();
   if (url.search) for (const pair of url.search.slice(1).split("&")) {
@@ -209,6 +242,8 @@ export function parseRoute(url: URL): Route {
       case "action": if (route.action !== undefined) return fail(key); route.action = decimalId(value, key); break;
       case "cids": route.cids = value.split(","); break;
       default:
+        // What the path already says (a view, a record) is not said again in the query.
+        if (route[key as keyof Route] !== undefined) return fail(key);
         // The closed key set above admits only declared scalar parameters here; validate narrows values.
         Object.assign(route, { [key]: value });
     }
@@ -218,12 +253,36 @@ export function parseRoute(url: URL): Route {
   routeUrl(route);
   return route;
 }
+/** The whole route as one address: what a history entry keeps, what the tab's store keeps, and a link that opens the
+ *  page with its search and view state. The address bar shows `addressUrl` instead. */
 export function routeUrl(route: Route): string {
   validate(route);
   const query = new URLSearchParams();
   for (const key of queryKeys) if (route[key] !== undefined) query.set(key, route[key]!);
-  if (route.cids !== undefined) query.set("cids", route.cids.join(","));
-  const result = (route.action !== undefined ? `/erp/action-${route.action}` : "/erp") + (query.size ? `?${query}` : "");
+  // company ids are digits: the commas between them need no escape
+  const pairs = [...(query.size ? [String(query)] : []), ...(route.cids !== undefined ? [`cids=${route.cids.join(",")}`] : [])];
+  const result = (route.action !== undefined ? `/erp/action-${route.action}` : "/erp") + (pairs.length ? `?${pairs.join("&")}` : "");
   if (byteLength(result) > 2048) return fail("url", true);
   return result;
+}
+/** The address the bar shows: the action, then the record or the view, each a number with a readable name in front
+ *  (`/erp/contacts-26/azure-interior-44`, `/erp/contacts-26/kanban`, `/erp/contacts-26/new`; a page a button opened is
+ *  `/erp/contacts-26/related`, see `RELATED_PAGE`). The names are decoration
+ *  (`addressSlug`); without one the action reads `action-26` and the record is its bare number. Only the company choice
+ *  and the debug switch stay in the query, since the server reads them when the page loads. Everything else of the route
+ *  (menu, search, view state, a related list) is kept with the history entry, not shown. */
+export function addressUrl(route: Route, names: { action?: string; record?: string } = {}): string {
+  validate(route);
+  let path = "/erp";
+  if (route.action !== undefined) {
+    path += `/${addressSlug(names.action ?? "") || "action"}-${route.action}`;
+    const record = addressSlug(names.record ?? "");
+    // A related list or a record opened from one may be of another model than the action: its address never names a
+    // record or a view the action alone would open as something else.
+    if (route.method_action !== undefined) path += "/related";
+    else if (route.id !== undefined) path += `/${record ? `${record}-` : ""}${route.id}`;
+    else if (route.view_type !== undefined) path += `/${route.view_type === "form" ? "new" : route.view_type}`;
+  }
+  const pairs = [...(route.debug !== undefined ? ["debug=1"] : []), ...(route.cids !== undefined ? [`cids=${route.cids.join(",")}`] : [])];
+  return path + (pairs.length ? `?${pairs.join("&")}` : "");
 }

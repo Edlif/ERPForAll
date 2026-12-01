@@ -2,7 +2,7 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { expect, test } from "vitest";
-import { isAddressSizeRefusal, parseRoute, routeUrl, type Route, decimalId } from "../src/client/route.js";
+import { addressSlug, addressUrl, isAddressSizeRefusal, parseRoute, RELATED_PAGE, routeUrl, type Route, decimalId } from "../src/client/route.js";
 
 interface ContractCase {
   name: string;
@@ -10,6 +10,8 @@ interface ContractCase {
   canonical: string | null;
   error_key: string | null;
   browser: boolean;
+  /** The whole route (`routeUrl`) of a short address, whose own canonical form keeps its path. */
+  route?: string;
 }
 // Like the other source-contract suites, Vitest runs with the web workspace as cwd.
 const corpus = JSON.parse(readFileSync(resolve(process.cwd(), "../testdata/shell-url-contract.json"), "utf8")) as { schema: number; cases: ContractCase[] };
@@ -25,7 +27,7 @@ test("browser consumes every applicable shared shell URL contract case", () => {
       expect(roundTrip, entry.name).toThrowError(invalid(entry.error_key));
     } else {
       const canonical = roundTrip();
-      expect(canonical, entry.name).toBe(entry.canonical);
+      expect(canonical, entry.name).toBe(entry.route ?? entry.canonical);
       expect(routeUrl(parseRoute(new URL(canonical, "https://erp.example.test"))), entry.name).toBe(canonical);
     }
   }
@@ -141,4 +143,50 @@ test("a value or an address past its length is a size refusal, and a malformed p
     expect(isAddressSizeRefusal(error), JSON.stringify(extra)).toBe(false);
   }
   expect(isAddressSizeRefusal(new Error("Invalid navigation parameter: url."))).toBe(false); // the text is not the signal
+});
+
+/// The address bar shows the action, then the record or the view, each a number with a readable name in front; the rest
+/// of the route stays out of it. What it writes, the parser reads back as the same page.
+test("the short address names the action and the record and reads back as the same page", () => {
+  const read = (address: string): Route => parseRoute(new URL(address, "https://erp.example.test"));
+  expect(addressUrl({})).toBe("/erp");
+  expect(addressUrl({ cids: ["1", "2"], debug: "1" })).toBe("/erp?debug=1&cids=1,2");
+  expect(addressUrl({ action: "26" })).toBe("/erp/action-26");
+  expect(addressUrl({ action: "26", view_type: "kanban", menu: "12", model: "res.partner", search: "azure" }, { action: "Contacts" })).toBe("/erp/contacts-26/kanban");
+  expect(addressUrl({ action: "26", view_type: "form" }, { action: "Contacts" })).toBe("/erp/contacts-26/new");
+  const record: Route = { action: "26", id: "44", view_type: "form", menu: "12", cids: ["1", "2"] };
+  expect(addressUrl(record, { action: "Contacts", record: "Azure Interior" })).toBe("/erp/contacts-26/azure-interior-44?cids=1,2");
+  expect(addressUrl(record, { action: "Contacts" })).toBe("/erp/contacts-26/44?cids=1,2");
+  for (const [route, names] of [
+    [{ action: "26" }, { action: "Contacts" }],
+    [{ action: "26", view_type: "pivot" }, {}],
+    [{ action: "26", view_type: "form" }, { action: "Sales Orders 2024" }],
+    [{ action: "26", id: "44", view_type: "form", cids: ["3"], debug: "1" }, { action: "Contacts", record: "Order 12" }],
+  ] as [Route, { action?: string; record?: string }][]) {
+    expect(read(addressUrl(route, names)), addressUrl(route, names)).toEqual(route);
+  }
+  // A page the path names is not named again by the query, and a view is never mistaken for a record.
+  expect(read("/erp/list-9/list")).toEqual({ action: "9", view_type: "list" });
+  expect(read("/erp/contacts-26/list-5")).toEqual({ action: "26", id: "5", view_type: "form" });
+  expect(() => read("/erp/contacts-26/44?view_type=form")).toThrowError(invalid("view_type"));
+  expect(() => addressUrl({ id: "44", view_type: "form" })).toThrowError(invalid("action"));
+});
+
+/// A name is decoration: only its ASCII letters and digits are kept, so any title gives a safe, short segment.
+test("an address name keeps lower-case ASCII letters and digits, joined by dashes, within 48 characters", () => {
+  expect(addressSlug("Azure Interior")).toBe("azure-interior");
+  expect(addressSlug("  Crème brûlée / N°5 ")).toBe("creme-brulee-n-5");
+  expect(addressSlug("書籍")).toBe("");
+  expect(addressSlug("../../etc?x=1#y")).toBe("etc-x-1-y");
+  expect(addressSlug("a".repeat(60))).toBe("a".repeat(48));
+  expect(addressSlug(`${"word ".repeat(12)}`)).toBe("word-word-word-word-word-word-word-word-word");
+  expect(addressUrl({ action: "7" }, { action: "書籍" })).toBe("/erp/action-7");
+});
+
+/// A page a button opened (a related list, a record opened from one) may be of another model than its action: its
+/// address names only the action, so opening it without the tab's entry never shows some other list or record.
+test("a related page's short address names no record or view, and reads back as a related page this tab does not hold", () => {
+  const related: Route = { action: "26", method_action: "0194f5a0-7b1c-4d2e-8f3a-123456789abc:3", model: "res.partner.bank", id: "7", view_type: "form" };
+  expect(addressUrl(related, { action: "Contacts", record: "Some Bank Account" })).toBe("/erp/contacts-26/related");
+  expect(parseRoute(new URL("/erp/contacts-26/related", "https://erp.example.test"))).toEqual({ action: "26", method_action: RELATED_PAGE });
 });

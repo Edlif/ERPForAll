@@ -129,15 +129,48 @@ impl RedirectPolicy {
                 }
             }
         }
+        // The path of a short address (`addressUrl` in route.ts), kept as given: `/erp/<name>-<action>`, then at
+        // most one of a view, `new`, `related` or `[<name>-]<record>`. The names are decoration and are not read.
+        let mut short = None;
         let action = if matches!(path.as_str(), "/erp" | "/odoo" | "/web") {
             state.remove("action")
         } else if let Some(action) = path
             .strip_prefix("/erp/action-")
             .or_else(|| path.strip_prefix("/odoo/action-"))
+            .filter(|action| !action.contains('/'))
         {
             if state.contains_key("action") {
                 return Err(BoundaryError::Redirect);
             }
+            Some(action.to_owned())
+        } else if let Some(rest) = path.strip_prefix("/erp/") {
+            let mut segments = rest.split('/');
+            let (Some(first), page, None) = (segments.next(), segments.next(), segments.next())
+            else {
+                return Err(BoundaryError::Redirect);
+            };
+            let action = named(first, false).ok_or(BoundaryError::Redirect)?;
+            // what the path says (the view, the record) is not said again in the query
+            let said = match page {
+                // `related`: a page whose identity the browser tab keeps (route.ts `RELATED_PAGE`)
+                None | Some("related") => vec![],
+                Some("new") => vec![("view_type", "form")],
+                Some(view) if self.views.contains(view) => vec![("view_type", view)],
+                Some(record) => vec![
+                    ("id", named(record, true).ok_or(BoundaryError::Redirect)?),
+                    ("view_type", "form"),
+                ],
+            };
+            if state.contains_key("action")
+                || said.iter().any(|(key, value)| {
+                    state
+                        .insert((*key).to_owned(), (*value).to_owned())
+                        .is_some()
+                })
+            {
+                return Err(BoundaryError::Redirect);
+            }
+            short = Some(path.clone());
             Some(action.to_owned())
         } else {
             return Err(BoundaryError::Redirect);
@@ -200,7 +233,10 @@ impl RedirectPolicy {
         if state.contains_key("id") && state.get("view_type").map(String::as_str) != Some("form") {
             return Err(BoundaryError::Redirect);
         }
-        let mut result = action.map_or_else(|| "/erp".to_owned(), |id| format!("/erp/action-{id}"));
+        let mut result = match &short {
+            Some(path) => path.clone(),
+            None => action.map_or_else(|| "/erp".to_owned(), |id| format!("/erp/action-{id}")),
+        };
         let mut query = url::form_urlencoded::Serializer::new(String::new());
         for key in [
             "debug",
@@ -235,13 +271,23 @@ impl RedirectPolicy {
             "graph_cumulated",
             "kanban_fold",
             "kanban_scope",
-            "cids",
         ] {
+            if short.is_some() && matches!(key, "id" | "view_type") {
+                continue;
+            }
             if let Some(value) = state.get(key) {
                 query.append_pair(key, value);
             }
         }
-        let query = query.finish();
+        let mut query = query.finish();
+        // company ids are digits (checked above): the commas between them need no escape
+        if let Some(cids) = state.get("cids") {
+            if !query.is_empty() {
+                query.push('&');
+            }
+            query.push_str("cids=");
+            query.push_str(cids);
+        }
         if !query.is_empty() {
             result.push('?');
             result.push_str(&query);
@@ -510,6 +556,23 @@ fn identifier(value: &str) -> bool {
         && value
             .bytes()
             .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'.'))
+}
+/// The number of a short-address segment `<name>-<number>`, or of a bare number where `bare` admits one. The name is
+/// lower-case ASCII letters and digits in runs joined by `-` (the client's `addressSlug`); it is not read.
+fn named(segment: &str, bare: bool) -> Option<&str> {
+    let (name, id) = match segment.rsplit_once('-') {
+        Some((name, id)) => (Some(name), id),
+        None => (None, segment),
+    };
+    let slug = |name: &str| {
+        name.split('-').all(|run| {
+            !run.is_empty()
+                && run
+                    .bytes()
+                    .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit())
+        })
+    };
+    (record_id(id) && name.map_or(bare, slug)).then_some(id)
 }
 fn record_id(value: &str) -> bool {
     !value.starts_with('0')

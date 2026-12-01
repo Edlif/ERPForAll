@@ -2,6 +2,7 @@
 // Kanban columns (M4.KANBAN-CLIENT-COLUMNS): the grouped read's admission, the fold state of the page address, the board
 // (headers, folded strips, load more, a column's own failure, the keyboard) and the application path (default grouping,
 // Group By, fold, unfold, load more, reload, the way back from a card, the bound on columns).
+import { entryUrl } from "./support/entry-url.js";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { HumanApp } from "../src/client/app.js";
 import { configureClientTemplates } from "../src/client/registry.js";
@@ -340,7 +341,7 @@ async function startApp(path: string, answer?: (model: string, method: string, b
   await app.start();
   return { root, of: (method: string) => calls.filter(call => call.method === method) };
 }
-const query = (): URLSearchParams => new URL(window.location.href).searchParams;
+const query = (): URLSearchParams => entryUrl().searchParams;
 const columns = (root: HTMLElement) => [...root.querySelectorAll<HTMLElement>(".kanban-column")];
 const cardsOf = (item: HTMLElement) => [...item.querySelectorAll<HTMLElement>(".kanban-card")];
 const titles = (root: HTMLElement) => columns(root).map(item => `${item.querySelector(".kanban-column-title, .kanban-column-unfold .kanban-column-name")!.textContent} ${item.querySelector(".kanban-column-count")!.textContent}`);

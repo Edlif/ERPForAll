@@ -1,4 +1,5 @@
 /*! SPDX-License-Identifier: MIT OR Apache-2.0 */
+import { entryUrl } from "./support/entry-url.js";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { configureClientTemplates, registerClientAction } from "../src/client/registry.js";
 import type { ClientActionEnvironment } from "../src/client/registry.js";
@@ -138,7 +139,7 @@ test("a client action requests the existing source record using the returned for
   await app.start();
   await screen!.open({ type: "ir.actions.act_window" });
   expect(document.querySelector("dialog")?.textContent).toContain("Source");
-  expect(location.search).toBe("?menu=10");
+  expect(entryUrl().search).toBe("?menu=10");
 });
 
 test("a record opened in the page from a client action keeps a link back to that screen", async () => {
@@ -176,7 +177,7 @@ test("a record opened in the page from a client action keeps a link back to that
   await screen!.open({ type: "ir.actions.act_window" }, { sourceCompanyId: 1 });
   expect(contexts.length).toBeGreaterThanOrEqual(3);
   for (const context of contexts) expect(context.allowed_company_ids).toEqual([1]);
-  await vi.waitFor(() => expect(new URL(location.href).searchParams.get("id")).toBe("42"));
+  await vi.waitFor(() => expect(entryUrl().searchParams.get("id")).toBe("42"));
   const crumb = await vi.waitFor(() => {
     const link = document.querySelector<HTMLButtonElement>(".breadcrumb-origin");
     expect(link).not.toBeNull();
@@ -187,8 +188,8 @@ test("a record opened in the page from a client action keeps a link back to that
   expect(crumb.parentElement?.querySelector(".breadcrumb-current")?.textContent).toBe("INV/42");
   crumb.click();
   await vi.waitFor(() => expect(mounts).toBe(2));
-  expect(new URL(location.href).searchParams.get("id")).toBeNull();
-  expect(new URL(location.href).pathname).toBe("/erp/action-30");
+  expect(entryUrl().searchParams.get("id")).toBeNull();
+  expect(entryUrl().pathname).toBe("/erp/action-30");
 });
 
 test("Discuss opens from the app menu without realtime and uses the active company for its action and conversations", async () => {
@@ -247,8 +248,8 @@ test("expanding quick chat navigates to the authorized Discuss menu and keeps th
   await vi.waitFor(() => expect(root.querySelector("[data-client-content] .discuss-workspace")).toBe(panel));
   const trigger = root.querySelector<HTMLButtonElement>(".discuss-trigger")!;
   expect(trigger.hidden).toBe(true);
-  expect(location.pathname).toBe("/erp/action-45");
-  expect(new URLSearchParams(location.search).get("menu")).toBe("12");
+  expect(entryUrl().pathname).toBe("/erp/action-45");
+  expect(new URLSearchParams(entryUrl().search).get("menu")).toBe("12");
   expect(panel.querySelector<HTMLInputElement>('[aria-label="Search conversations"]')!.value).toBe("Purchasing");
   root.querySelector<HTMLButtonElement>("button.brand")!.click();
   await vi.waitFor(() => expect(root.querySelector("[data-client-header] .discuss-panel")).toBe(panel));
@@ -284,7 +285,7 @@ test("an editable client action guards navigation while busy and saves a draft b
   app = new HumanApp(host(), bootstrap);
   await app.start();
   await env.navigate!({});
-  expect(location.pathname).toBe("/erp/action-30");
+  expect(entryUrl().pathname).toBe("/erp/action-30");
   busy = false;
   const choose = async (name: string) => {
     const navigation = env.navigate!({});
@@ -297,10 +298,10 @@ test("an editable client action guards navigation while busy and saves a draft b
     await navigation;
   };
   await choose("Cancel");
-  expect(location.pathname).toBe("/erp/action-30");
+  expect(entryUrl().pathname).toBe("/erp/action-30");
   expect(dirty).toBe(true);
   await choose("Save");
-  expect(location.pathname).toBe("/erp");
+  expect(entryUrl().pathname).toBe("/erp");
   expect(edits.save).toHaveBeenCalledOnce();
   expect(edits.discard).not.toHaveBeenCalled();
 });
@@ -341,14 +342,14 @@ test.each(["first load", "browser Back"])("a retired Approvals record link becom
   await app.start();
   if (visit === "browser Back") history.back();
   await vi.waitFor(() => expect(root.querySelector("[data-client-content]")?.textContent).toContain("Request #23"));
-  const url = new URL(location.href);
+  const url = entryUrl();
   expect(url.pathname).toBe("/erp/action-61");
   expect(url.searchParams.get("menu")).toBe(visit === "first load" ? null : "12");
   expect(url.searchParams.get("id")).toBe("23");
   expect(url.searchParams.get("view_type")).toBe("form");
   expect(url.searchParams.get("search_filters")).toBe('["is_reviewed"]');
   expect(url.searchParams.has("list_tab")).toBe(false);
-  expect(history.state).toEqual({ erpIndex: 21 });
+  expect(history.state).toEqual({ erpIndex: 21, route: url.pathname + url.search });
   expect(history.length).toBe(entryCount);
   expect(calls.find(call => call.path.endsWith("erp_load_web_action_ref"))?.args["xml_id"]).toBe("approvals.requests_window");
   expect(calls.find(call => call.path.endsWith(`${approvalsModel}/web_read`))?.args["ids"]).toEqual([23]);
@@ -398,6 +399,6 @@ test("the approval shortcut opens the authorized review queue even when the app 
   expect(shortcut).toBeDefined();
   shortcut!.click();
   await vi.waitFor(() => expect(references).toEqual(["approvals.requests_window"]));
-  await vi.waitFor(() => expect(location.pathname).toBe("/erp/action-61"));
-  expect(new URL(location.href).searchParams.get("menu")).toBe("14");
+  await vi.waitFor(() => expect(entryUrl().pathname).toBe("/erp/action-61"));
+  expect(entryUrl().searchParams.get("menu")).toBe("14");
 });

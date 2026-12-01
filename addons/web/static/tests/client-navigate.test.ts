@@ -1,6 +1,7 @@
 /*! SPDX-License-Identifier: MIT OR Apache-2.0 */
 // Shell navigation for addon code (`navigate`, `openAction` on systray, service, client action and field widget
 // environments), the page's companies kept across navigation, and the user's home action.
+import { entryUrl } from "./support/entry-url.js";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import {
   clientActions, configureClientTemplates, fieldWidgets, registerClientAction, registerFieldWidget, registerServiceController,
@@ -114,7 +115,7 @@ async function boot(url: string): Promise<HTMLElement> {
   await app.start();
   return root;
 }
-const address = (): URL => new URL(window.location.href);
+const address = (): URL => entryUrl();
 function probeSystray(): () => SystrayEnvironment | undefined {
   let captured: SystrayEnvironment | undefined;
   registerSystrayItem("test.navigate_probe", { render(env) { captured = env; return { node: document.createElement("span"), dispose() {} }; } });
@@ -169,7 +170,7 @@ test("a route that names other companies loads the page again with them, as the 
   await vi.waitFor(() => expect(env()?.navigate).toBeTypeOf("function"));
   const load = vi.spyOn(HumanApp.prototype as unknown as { navigateLocation(url: string): void }, "navigateLocation").mockImplementation(() => {});
   await env()!.navigate!({ action: "21", cids: ["3", "1"] });
-  expect(load).toHaveBeenCalledWith("/erp/action-21?cids=3%2C1");
+  expect(load).toHaveBeenCalledWith("/erp/action-21?cids=3,1");
   // the same companies in another order are the page's own: no reload
   load.mockClear();
   await env()!.navigate!({ action: "21", cids: ["1"] });

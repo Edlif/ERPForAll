@@ -180,14 +180,40 @@ pub const LEGACY_PREFIX: &[(&str, &str)] = &[
 /// Alias targets that no handler serves today. A test pins this list so it cannot grow silently.
 pub const KNOWN_UNSERVED_ALIAS_TARGETS: &[&str] = &["/erp/dataset/call_kw"];
 
+/// Whether `canonical` is a page of the web client shell: `/erp`, or a short address `/erp/<name>-<number>` with at
+/// most one more segment (`addressUrl` in `addons/web/static/src/client/route.ts`; `/erp/action-<number>` is one too).
+/// Only the shape is read here: `RedirectPolicy::shell` admits or refuses the address. No fixed route has this shape
+/// (a test below checks the table), so the shell never takes another handler's path.
+#[must_use]
+pub fn page(canonical: &str) -> bool {
+    let Some(rest) = canonical.strip_prefix("/erp/") else {
+        return canonical == ERP;
+    };
+    let mut segments = rest.split('/');
+    let first = segments.next().unwrap_or_default();
+    let _page = segments.next();
+    segments.next().is_none()
+        && first.rsplit_once('-').is_some_and(|(name, id)| {
+            !id.is_empty()
+                && id.bytes().all(|b| b.is_ascii_digit())
+                && name.split('-').all(|run| {
+                    !run.is_empty()
+                        && run
+                            .bytes()
+                            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit())
+                })
+        })
+}
+
 /// Whether a canonical path (already through the legacy rewrite) is served by some route.
 #[must_use]
 pub fn served(canonical: &str) -> bool {
-    ROUTES.iter().any(|route| match *route {
-        RouteMatch::Exact(text) => canonical == text,
-        RouteMatch::Prefix(text) => canonical.starts_with(text),
-        RouteMatch::Segment(text) => canonical.contains(text),
-    })
+    page(canonical)
+        || ROUTES.iter().any(|route| match *route {
+            RouteMatch::Exact(text) => canonical == text,
+            RouteMatch::Prefix(text) => canonical.starts_with(text),
+            RouteMatch::Segment(text) => canonical.contains(text),
+        })
 }
 
 #[cfg(test)]
@@ -229,6 +255,41 @@ mod tests {
         BRAND_LOGO_DARK_PATH,
         BRAND_LOGIN_CSS_PATH,
     ];
+
+    #[test]
+    fn a_short_address_is_a_page_and_no_fixed_route_looks_like_one() {
+        for path in [
+            "/erp",
+            "/erp/action-7",
+            "/erp/contacts-26",
+            "/erp/contacts-26/kanban",
+            "/erp/contacts-26/azure-interior-44",
+            "/erp/sale-orders-2024-9/new",
+        ] {
+            assert!(page(path), "{path}");
+        }
+        for path in [
+            "/erp/",
+            "/erp/26",
+            "/erp/contacts",
+            "/erp/Contacts-26",
+            "/erp/contacts--26",
+            "/erp/contacts-26/a/b",
+            "/erpx/contacts-26",
+        ] {
+            assert!(!page(path), "{path}");
+        }
+        for route in ROUTES {
+            match *route {
+                RouteMatch::Exact(text) if text != ERP => assert!(!page(text), "{text}"),
+                RouteMatch::Prefix(text) if text != ACTION_PREFIX => {
+                    assert!(!page(text), "{text}");
+                    assert!(!page(&format!("{text}sample")), "{text}");
+                }
+                _ => {}
+            }
+        }
+    }
 
     #[test]
     fn every_exact_entry_is_served() {

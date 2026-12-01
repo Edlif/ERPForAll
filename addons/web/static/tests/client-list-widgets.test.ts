@@ -1,4 +1,5 @@
 /*! SPDX-License-Identifier: MIT OR Apache-2.0 */
+import { entryUrl } from "./support/entry-url.js";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import "../src/client/fields.js";
 import { createFieldControl } from "../src/client/fields.js";
@@ -140,7 +141,7 @@ test("actual list retains root record Open action when first column is numeric",
   expect(cell.textContent).toBe("12,5"); expect(cell.querySelector("label,input")).toBeNull();
   const open = cell.querySelector<HTMLButtonElement>('[data-record-open]'); expect(open).not.toBeNull(); open!.click();
   await vi.waitFor(() => expect(calls.some(path => path.endsWith('web_read'))).toBe(true));
-  expect(new URL(location.href).searchParams.get('id')).toBe("7");
+  expect(entryUrl().searchParams.get('id')).toBe("7");
 });
 
 test("actual list keeps URL action and root record navigation outside one another", async () => {

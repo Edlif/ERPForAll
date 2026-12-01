@@ -1,6 +1,7 @@
 /*! SPDX-License-Identifier: MIT OR Apache-2.0 */
 // Kanban cards, ungrouped: the description admission, the card layout, the keyboard and the
 // application path (view switcher, search, pager, open and way back, empty and failed reads, dashboard cards in the address).
+import { entryUrl } from "./support/entry-url.js";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { HumanApp } from "../src/client/app.js";
 import { configureClientTemplates } from "../src/client/registry.js";
@@ -203,7 +204,7 @@ async function startApp(path: string) {
   await app.start();
   return { root, of: (method: string) => calls.filter(call => call.method === method) };
 }
-const query = (): URLSearchParams => new URL(window.location.href).searchParams;
+const query = (): URLSearchParams => entryUrl().searchParams;
 const cards = (root: HTMLElement) => [...root.querySelectorAll<HTMLElement>(".kanban-card")];
 
 test("the kanban is reached from the view switcher and reads one page of 40 cards with the card fields", async () => {

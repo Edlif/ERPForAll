@@ -1069,7 +1069,7 @@ impl WebApp {
         // dispatched directly once below, retaining all origin/body/auth/CSRF gates.
         if parts.method == Method::GET
             && path != incoming_path
-            && path != routes::ERP
+            && !routes::page(path)
             && !path.starts_with(routes::ACTION_PREFIX)
             && !path.starts_with(content::CONTENT_PREFIX)
         {
@@ -1662,7 +1662,7 @@ impl WebApp {
                     .await
             }
             (&Method::GET, path)
-                if path == routes::ERP || path.starts_with(routes::ACTION_PREFIX) =>
+                if routes::page(path) || path.starts_with(routes::ACTION_PREFIX) =>
             {
                 let requested = parts
                     .uri

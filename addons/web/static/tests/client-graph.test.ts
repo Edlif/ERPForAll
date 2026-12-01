@@ -1,6 +1,7 @@
 /*! SPDX-License-Identifier: MIT OR Apache-2.0 */
 // The graph view: the arch, the read and the series (graph.ts), the chart and its controls (graph-view.ts), and the view in the
 // application (switcher, address, search Group By, dashboard cards, the records behind a bar). The server is pivot-fixture.ts.
+import { entryUrl } from "./support/entry-url.js";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { HumanApp } from "../src/client/app.js";
 import { configureClientTemplates } from "../src/client/registry.js";
@@ -391,8 +392,8 @@ const closeApp = (): void => { app?.dispose(); app = undefined; document.body.re
 afterEach(() => { app?.dispose(); app = undefined; vi.restoreAllMocks(); vi.unstubAllGlobals(); history.replaceState(null, "", "/"); });
 type Call = { method: string; body: Record<string, unknown> };
 const reply = (value: unknown, status = 200) => new Response(JSON.stringify(value), { status, headers: { "Content-Type": "application/json" } });
-async function startApp(path: string) {
-  history.replaceState(null, "", path);
+async function startApp(path: string, entry: unknown = null) {
+  history.replaceState(entry, "", path);
   const calls: Call[] = [];
   vi.stubGlobal("fetch", vi.fn(async (url: string, init: RequestInit) => {
     const method = url.split("/").pop()!, body = init.body ? JSON.parse(String(init.body)) as Record<string, unknown> : {};
@@ -432,7 +433,7 @@ async function startApp(path: string) {
   await app.start();
   return { root, of: (method: string) => calls.filter(call => call.method === method) };
 }
-const query = (): URLSearchParams => new URL(window.location.href).searchParams;
+const query = (): URLSearchParams => entryUrl().searchParams;
 const graphParamKeys = (): string[] => [...query().keys()].filter(key => key.startsWith("graph_")).sort();
 const ready = (root: HTMLElement) => vi.waitFor(() => expect(root.querySelector(".graph-chart")).not.toBeNull());
 const labels = (root: HTMLElement): string[] => [...root.querySelectorAll(".graph-tick[text-anchor=middle]")].map(node => node.textContent!);
@@ -470,7 +471,7 @@ test("the chart's state is kept in the address and a reload draws the same chart
   [...first.root.querySelectorAll<HTMLButtonElement>(".graph-toolbar button")].find(node => node.textContent === "Descending")!.click();
   await vi.waitFor(() => expect(query().get("graph_order")).toBe("desc"));
   expect(graphParamKeys()).toEqual(["graph_mode", "graph_order"]);
-  const address = window.location.search;
+  const address = entryUrl().search;
   const drawn = labels(first.root);
   expect(drawn).toEqual(["Normal", "High"]); // a line has no point for the records without a priority
   closeApp();
@@ -479,7 +480,31 @@ test("the chart's state is kept in the address and a reload draws the same chart
   expect(again.of("formatted_read_grouping_sets")).toHaveLength(1);
   expect(labels(again.root)).toEqual(drawn);
   expect(again.root.querySelector(".graph-line")).not.toBeNull();
-  expect(window.location.search).toBe(address);
+  expect(entryUrl().search).toBe(address);
+});
+
+/// The address bar shows only the action and the view. The chart's state is kept with the history entry: a reload of
+/// that entry draws the same chart, and the same short address opened without the entry draws the action's own.
+test("the address bar shows a short address: a reload of its entry draws the same chart, the address alone the action's", async () => {
+  const first = await startApp("/erp/action-20?view_type=graph");
+  await ready(first.root);
+  first.root.querySelector<HTMLButtonElement>('.graph-mode[data-mode="line"]')!.click();
+  await vi.waitFor(() => expect(query().get("graph_mode")).toBe("line"));
+  const shown = location.pathname + location.search, entry: unknown = history.state;
+  expect(shown).toBe("/erp/notes-20/graph");
+  expect(entry).toEqual({ erpIndex: expect.any(Number), route: expect.stringMatching(/^\/erp\/action-20\?.*graph_mode=line/) });
+  closeApp();
+  const reloaded = await startApp(shown, entry);
+  await ready(reloaded.root);
+  expect(reloaded.root.querySelector(".graph-line")).not.toBeNull();
+  expect(query().get("graph_mode")).toBe("line");
+  expect(location.pathname + location.search).toBe(shown);
+  closeApp();
+  const pasted = await startApp(shown);
+  await ready(pasted.root);
+  expect(pasted.root.querySelector(".graph-line")).toBeNull();
+  expect(query().get("graph_mode")).toBeNull();
+  expect(location.pathname + location.search).toBe(shown);
 });
 
 /// (the search's Group By sets the axis and the series; a third is refused by the search; no Group By brings the arch's back)
@@ -518,7 +543,7 @@ test("a dashboard card chosen on the list stays applied when the graph opens", a
 test("a bar opens its records as a list and the way back restores the chart", async () => {
   const { root, of } = await startApp("/erp/action-20?view_type=graph&graph_mode=bar&graph_stacked=0");
   await ready(root);
-  const chartAddress = window.location.href;
+  const chartAddress = entryUrl().href;
   const bar = [...root.querySelectorAll<SVGRectElement>(".graph-bar")].find(node => node.querySelector("title")!.textContent === "Normal / Draft: 10")!;
   bar.dispatchEvent(new MouseEvent("click", { bubbles: true }));
   await vi.waitFor(() => expect(root.querySelector(".list-table")).not.toBeNull());
@@ -531,7 +556,7 @@ test("a bar opens its records as a list and the way back restores the chart", as
   expect([...root.querySelectorAll(".form-breadcrumb-path button.link")].map(link => link.textContent)).toEqual(["Notes"]);
   root.querySelector<HTMLButtonElement>(".breadcrumb-origin")!.click();
   await ready(root);
-  expect(window.location.href).toBe(chartAddress);
+  expect(entryUrl().href).toBe(chartAddress);
 });
 
 /// (partial: a related list opened under another menu keeps that menu in its breadcrumb trail)

@@ -1,4 +1,5 @@
 /*! SPDX-License-Identifier: MIT OR Apache-2.0 */
+import { entryUrl } from "./support/entry-url.js";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { configureClientTemplates } from "../src/client/registry.js";
 import { HumanApp } from "../src/client/app.js";
@@ -193,11 +194,11 @@ test("a reload at depth three restores the trail, and each crumb lands on its ow
   expect(trail()).toEqual(["Notes", "Source record", "Company record", "Parent record"]);
   back();
   await opened("Company record");
-  expect(location.pathname).toBe("/erp/action-21");
+  expect(entryUrl().pathname).toBe("/erp/action-21");
   expect(trail()).toEqual(["Notes", "Source record", "Company record"]);
   back();
   await opened("Source record");
-  expect(new URLSearchParams(location.search).get("id")).toBe("5");
+  expect(new URLSearchParams(entryUrl().search).get("id")).toBe("5");
   expect(trail()).toEqual(["Notes", "Source record"]);
   back();
   await vi.waitFor(() => expect(root.querySelector("tbody tr[data-id='5']")).not.toBeNull());
@@ -266,7 +267,7 @@ test("a kept entry the server no longer opens drops out of the trail and the res
   refused.add(9);
   back();
   await vi.waitFor(() => expect(document.querySelector("dialog.client-error-dialog")?.textContent).toContain("You may not read this record."));
-  expect(location.pathname).toBe("/erp/action-20");
+  expect(entryUrl().pathname).toBe("/erp/action-20");
   expect(trail()).toEqual(["Notes", "Source record", "Parent record"]);
   expect(stored()!.trails.at(-1)![1].map(entry => entry.title)).toEqual(["Notes", "Source record", "Parent record"]);
   document.querySelector<HTMLButtonElement>("dialog.client-error-dialog [data-error-close]")!.click();
@@ -280,7 +281,7 @@ test("an address opened afresh starts its own trail; sign-out erases the store",
   await depthThree();
   expect(sessionStorage.getItem(NAVIGATION_KEY)).not.toBeNull();
   // The same address without its history entry (a pasted link) has no trail behind it.
-  history.replaceState(null, "", location.pathname + location.search);
+  history.replaceState(null, "", entryUrl().pathname + entryUrl().search);
   await load();
   await opened("Parent record");
   expect(trail()).toEqual(["Notes", "Parent record"]);
@@ -309,7 +310,7 @@ async function relatedList(): Promise<string> {
   headerButton("Note companies").click();
   await listed(9);
   expect(trail()).toEqual(["Notes", "Source record", "Note companies"]);
-  return new URLSearchParams(location.search).get("method_action")!;
+  return new URLSearchParams(entryUrl().search).get("method_action")!;
 }
 
 test("a related list retains selection and Actions when a refused breadcrumb is removed", async () => {
@@ -330,7 +331,7 @@ test("a related list a button opened comes back after a reload, admitted again b
   await listed(9);
   // The kept list went to the server again before it opened.
   expect(calls).toContain("res.company/erp_normalize_action_result");
-  expect(new URLSearchParams(location.search).get("method_action")).toBe(related);
+  expect(new URLSearchParams(entryUrl().search).get("method_action")).toBe(related);
   expect(trail()).toEqual(["Notes", "Source record", "Note companies"]);
   root.querySelector<HTMLElement>("tbody tr[data-id='9']")!.click();
   await opened("Company record");
@@ -379,7 +380,7 @@ async function relatedRecord(): Promise<void> {
 
 test("a button that returns one record opens its form on top of the page, and a reload keeps it", async () => {
   await relatedRecord();
-  const params = new URLSearchParams(location.search);
+  const params = new URLSearchParams(entryUrl().search);
   expect([params.get("id"), params.get("view_type"), params.get("model")]).toEqual(["9", "form", "res.company"]);
   expect(params.get("method_action")).not.toBeNull();
   // No list in between: the form opens straight away.
@@ -405,7 +406,7 @@ test("a one-record result the server refuses opens nothing, and a kept one this 
   refused.add(9);
   headerButton("Open company").click();
   await vi.waitFor(() => expect(document.querySelector("dialog.client-error-dialog")?.textContent).toContain("does not exist or you may not read it"));
-  expect(new URLSearchParams(location.search).get("id")).toBe("5");
+  expect(new URLSearchParams(entryUrl().search).get("id")).toBe("5");
   expect(trail()).toEqual(["Notes", "Source record"]);
   document.querySelector<HTMLButtonElement>("dialog.client-error-dialog [data-error-close]")!.click();
   await vi.waitFor(() => expect(document.querySelector("dialog.client-error-dialog")).toBeNull());
@@ -420,7 +421,7 @@ test("a one-record result the server refuses opens nothing, and a kept one this 
   await vi.waitFor(() => expect(headerButton("Open company").disabled).toBe(false));
   headerButton("Open company").click();
   await opened("Company record");
-  const related = new URLSearchParams(location.search).get("method_action")!;
+  const related = new URLSearchParams(entryUrl().search).get("method_action")!;
   refused.add(9);
   await expect(load()).rejects.toThrow("does not exist or you may not read it");
   await recovery();
@@ -469,7 +470,7 @@ test("a page load without its history entry numbers past the kept entries, so Ba
   await opened("Source record");
   open("Company: Company record");
   await opened("Company record");
-  const older = { state: history.state as { erpIndex: number }, url: location.pathname + location.search };
+  const older = { state: history.state as { erpIndex: number }, url: entryUrl().pathname + entryUrl().search };
   expect(trail()).toEqual(["Notes", "Source record", "Company record"]);
 
   // A full page load into a new entry (the company switcher), then pages of its own.
