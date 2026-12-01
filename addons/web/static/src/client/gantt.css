@@ -17,12 +17,12 @@
 .gantt-pager {
   display: flex;
   align-items: center;
-  gap: .5rem;
+  gap: 8px;
   flex-wrap: wrap;
 }
 .gantt-toolbar {
   justify-content: space-between;
-  gap: .55rem .9rem;
+  gap: 8px 14px;
 }
 .gantt-toolbar-end {
   margin-inline-start: auto;

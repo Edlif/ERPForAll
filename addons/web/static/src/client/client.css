@@ -8316,3 +8316,240 @@ select.styled-select::picker-icon { display: none; }
     min-height: 44px;
   }
 }
+
+/* ============================================================================
+   UI/UX Pro Max — Cross-View Symmetry, Anti-Overlap & Component Polish
+   Unified control heights (32px desktop / 44px mobile), crisp gutters,
+   ellipsis disclosure for compact badges/chips, sticky z-index hierarchy,
+   and equal-baseline Kanban & Form grids.
+   ============================================================================ */
+
+/* 1. Buttons & Toolbars: consistent single-line rhythm, icon alignment, and touch spacing */
+.erp-button {
+  box-sizing: border-box;
+  white-space: nowrap;
+  flex-shrink: 0;
+  line-height: 1.25;
+}
+.erp-button > svg.erp-icon,
+.erp-button > svg {
+  width: 15px;
+  height: 15px;
+  flex: none;
+}
+.form-header {
+  gap: 8px 16px;
+}
+.form-header-actions {
+  gap: 8px;
+}
+.form-button-box > .form-stat-button {
+  padding: 8px 14px;
+  transition: background-color var(--motion-fast) ease-out, border-color var(--motion-fast) ease-out, box-shadow var(--motion-fast) ease-out;
+}
+.form-button-box > .form-stat-button:hover:not(:disabled) {
+  border-color: var(--input-line);
+  background: var(--hover);
+}
+.form-tabs {
+  gap: 4px;
+  scrollbar-width: none;
+}
+.form-tabs::-webkit-scrollbar {
+  display: none;
+}
+.form-tab {
+  min-height: 38px;
+  white-space: nowrap;
+  font-size: 13.5px;
+  font-weight: 500;
+  transition: background-color var(--motion-fast) ease-out, color var(--motion-fast) ease-out, border-color var(--motion-fast) ease-out;
+}
+.form-tab:hover:not([aria-selected="true"]) {
+  background: var(--hover);
+  color: var(--text);
+}
+.message-dialog-footer .actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+/* 2. Table View & Embedded x2many Sub-Lists: prevent badge/tag hard-clipping & align headers */
+.list-table .field-badge,
+.x2many-table .field-badge {
+  display: inline-block;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  vertical-align: middle;
+}
+.list-table .many2many-tags,
+.x2many-table .many2many-tags {
+  max-width: 100%;
+  min-width: 0;
+  overflow: hidden;
+}
+.list-table .many2many-tags .tag-list,
+.x2many-table tbody td:not(.x2many-cell-editing) .many2many-tags .tag-list {
+  min-height: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  flex-wrap: nowrap;
+  gap: 4px;
+  max-width: 100%;
+  overflow: hidden;
+}
+.list-table .many2many-tags .relation-chip,
+.x2many-table tbody td:not(.x2many-cell-editing) .many2many-tags .relation-chip {
+  max-width: 100%;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  flex: 0 1 auto;
+}
+.list-table td .field-priority,
+.x2many-table td .field-priority {
+  vertical-align: middle;
+}
+.x2many-table thead th {
+  background: var(--surface-subtle);
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--muted);
+  border-bottom: 1px solid var(--line);
+}
+.x2many-table tbody td:not(.x2many-cell-editing) {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  vertical-align: middle;
+}
+
+/* 3. Form View Widgets: symmetric vertical baselines & zero overlap */
+.record-form .field-badge {
+  justify-self: start;
+  align-self: center;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.record-form .field-label > .many2one-readonly {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  max-width: 100%;
+}
+.record-form .field-label > .many2one-readonly .many2one-value {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.record-form .field-priority-star,
+.record-form .o_priority_star {
+  min-width: 22px;
+  min-height: 24px;
+}
+.record-form .many2many-tags .relation-chip {
+  max-width: 100%;
+  min-width: 0;
+}
+.record-form .many2many-tags .relation-chip > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* 4. Kanban Cards: aligned row footers, bounded badges/chips, crisp hover border */
+.kanban-card {
+  transition: background-color var(--motion-fast) ease-out, border-color var(--motion-fast) ease-out, box-shadow var(--motion-fast) ease-out;
+}
+.kanban-card-open:hover {
+  border-color: var(--input-line);
+}
+.kanban-card-footer {
+  margin-top: auto;
+  padding-top: 8px;
+  gap: 6px 10px;
+}
+.kanban-card-footer :is(.field-badge, .relation-chip) {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.kanban-card-footer .many2many-tags {
+  min-width: 0;
+  max-width: 100%;
+}
+.kanban-card-footer .many2many-tags .tag-list {
+  min-height: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+}
+
+/* 5. Pivot, Graph, Calendar, Hierarchy & Activity Views: unified gutters, z-index & responsive reflow */
+.pivot-scroll {
+  overflow-x: auto;
+  background: var(--surface);
+  box-shadow: var(--shadow-sm);
+}
+.pivot-table thead th {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+}
+.pivot-table thead .pivot-corner {
+  z-index: 3;
+}
+.pivot-measures-toggle,
+.pivot-tool {
+  font-size: 13px;
+  font-weight: 500;
+  white-space: nowrap;
+  transition: background-color var(--motion-fast) ease-out, border-color var(--motion-fast) ease-out;
+}
+.pivot-measures-toggle:hover,
+.pivot-tool:hover:not(:disabled) {
+  border-color: var(--input-line);
+}
+.graph-figure {
+  padding: 16px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-panel);
+  background: var(--surface);
+  box-shadow: var(--shadow-sm);
+}
+.graph-legend {
+  gap: 6px 10px;
+  margin-bottom: 16px;
+}
+.hierarchy-view {
+  padding: 16px var(--list-page-gutter, 24px) 32px;
+}
+.activity-view {
+  padding: 12px var(--list-page-gutter, 24px) 24px;
+}
+@media (max-width: 900px) {
+  .calendar-body {
+    flex-direction: column;
+  }
+  .calendar-side {
+    flex: none;
+    width: 100%;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .form-button-box > .form-stat-button,
+  .form-tab,
+  .kanban-card,
+  .pivot-measures-toggle,
+  .pivot-tool {
+    transition: none;
+  }
+}
