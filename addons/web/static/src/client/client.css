@@ -2585,15 +2585,21 @@ button:has(> .button-hotkey-hint) { position: relative; }
 @media (max-width: 700px) { .erp-mail-chatter .erp-mail-message { max-width: none; } }
 
 /* The rail beside a chatter: one compact card, its title is the disclosure button. */
-.record-form-aside .form-aside-toggle { display: flex; align-items: center; gap: 6px; width: 100%; min-height: 36px; padding: 6px 12px; font: inherit; font-weight: 600; text-align: start; color: var(--text); background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius-panel); cursor: pointer; }
+.record-form-aside .form-aside-toggle { display: flex; align-items: center; gap: 8px; width: 100%; min-height: 38px; padding: 8px 14px; font: inherit; font-size: 13px; font-weight: 600; text-align: start; color: var(--text); background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius-panel); cursor: pointer; transition: background-color var(--motion-fast) ease; }
+.record-form-aside .form-aside-toggle:hover { background: var(--surface-subtle); }
 .record-form-aside .form-aside-toggle::before { content: ""; width: 6px; height: 6px; border-inline-end: 2px solid var(--muted); border-bottom: 2px solid var(--muted); transform: rotate(45deg); transition: transform var(--motion-fast); }
 .record-form-aside .form-aside-toggle[aria-expanded="false"]::before { transform: rotate(-45deg); }
 .record-form-aside .form-aside-toggle:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 .record-form-aside .form-aside-toggle[aria-expanded="true"] { border-end-start-radius: 0; border-end-end-radius: 0; }
 .record-form-aside .form-aside-toggle ~ .form-group { margin: 0; border-top: 0; border-radius: 0 0 var(--radius-panel) var(--radius-panel); padding: 12px; }
+.record-form-aside .form-aside-toggle ~ .form-group:has(> .form-group-grid > .x2many-field) { padding: 0; overflow: hidden; }
+.record-form-aside .x2many-scroll { border: 0; border-radius: 0; box-shadow: none; }
+.record-form-aside .x2many-table { font-size: 12.5px; }
+.record-form-aside .x2many-table :is(th, td) { padding: 7px 10px; }
+.record-form-aside .x2many-empty { padding: 14px 12px; font-size: 12.5px; color: var(--muted); }
 .record-form-aside .form-group-title.is-lifted { display: none; }
 .form-aside.is-collapsed > .form-group { display: none; }
-@media (prefers-reduced-motion: reduce) { .record-form-aside .form-aside-toggle::before { transition: none; } }
+@media (prefers-reduced-motion: reduce) { .record-form-aside .form-aside-toggle, .record-form-aside .form-aside-toggle::before { transition: none; } }
 
 /* Round 2 of the chatter panel: tall threads scroll inside the card, native inputs stay hidden, icon-only actions. */
 input[type="file"][hidden] { display: none; }

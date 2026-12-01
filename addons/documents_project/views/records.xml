@@ -15,10 +15,12 @@
     <field name="model">project.project</field>
     <field name="inherit_id" ref="project.project_project_view_form"/>
     <field name="arch" type="xml">
-      <xpath expr="//sheet" position="inside">
-        <group string="Documents" groups="documents.group_documents_user">
-          <field name="managed_document_ids" nolabel="1" readonly="1" context="{'list_view_ref': 'documents.document_list'}"/>
-        </group>
+      <xpath expr="//sheet" position="after">
+        <aside>
+          <group string="Documents" groups="documents.group_documents_user">
+            <field name="managed_document_ids" nolabel="1" readonly="1" context="{'list_view_ref': 'documents.document_aside_list'}"/>
+          </group>
+        </aside>
       </xpath>
     </field>
   </record>
@@ -37,10 +39,12 @@
     <field name="model">project.task</field>
     <field name="inherit_id" ref="project.project_task_view_form"/>
     <field name="arch" type="xml">
-      <xpath expr="//sheet" position="inside">
-        <group string="Documents" groups="documents.group_documents_user">
-          <field name="managed_document_ids" nolabel="1" readonly="1" context="{'list_view_ref': 'documents.document_list'}"/>
-        </group>
+      <xpath expr="//sheet" position="after">
+        <aside>
+          <group string="Documents" groups="documents.group_documents_user">
+            <field name="managed_document_ids" nolabel="1" readonly="1" context="{'list_view_ref': 'documents.document_aside_list'}"/>
+          </group>
+        </aside>
       </xpath>
     </field>
   </record>

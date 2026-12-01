@@ -35,6 +35,17 @@
       </list>
     </field>
   </record>
+  <record id="document_aside_list" model="ir.ui.view">
+    <field name="name">documents.document.aside.list</field>
+    <field name="model">documents.document</field>
+    <field name="arch" type="xml">
+      <list string="Documents" create="false" delete="false">
+        <field name="name"/>
+        <field name="folder_id"/>
+        <field name="file_size"/>
+      </list>
+    </field>
+  </record>
   <record id="document_kanban" model="ir.ui.view">
     <field name="name">documents.document.kanban</field>
     <field name="model">documents.document</field>

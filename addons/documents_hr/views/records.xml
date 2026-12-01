@@ -15,10 +15,12 @@
     <field name="model">hr.employee</field>
     <field name="inherit_id" ref="hr.hr_employee_view_form"/>
     <field name="arch" type="xml">
-      <xpath expr="//sheet" position="inside">
-        <group string="Documents" groups="documents.group_documents_user">
-          <field name="managed_document_ids" nolabel="1" readonly="1" groups="hr.group_hr_user" context="{'list_view_ref': 'documents.document_list'}"/>
-        </group>
+      <xpath expr="//sheet" position="after">
+        <aside>
+          <group string="Documents" groups="documents.group_documents_user">
+            <field name="managed_document_ids" nolabel="1" readonly="1" groups="hr.group_hr_user" context="{'list_view_ref': 'documents.document_aside_list'}"/>
+          </group>
+        </aside>
       </xpath>
     </field>
   </record>

@@ -1267,6 +1267,38 @@
   box-shadow: none;
 }
 
+/* Flat Record Aside Rail (Documents paired cleanly beside/below Chatter) */
+:root[data-office-theme="office-blue"] .record-form-aside .form-aside-toggle {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-panel);
+  color: var(--text);
+  box-shadow: none;
+}
+:root[data-office-theme="office-blue"] .record-form-aside .form-aside-toggle:hover {
+  background: var(--surface-subtle);
+  border-color: var(--input-line);
+}
+:root[data-office-theme="office-blue"] .record-form-aside .form-aside-toggle[aria-expanded="true"] {
+  border-end-start-radius: 0;
+  border-end-end-radius: 0;
+}
+:root[data-office-theme="office-blue"] .record-form-aside .form-group {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-panel);
+  box-shadow: none;
+}
+:root[data-office-theme="office-blue"] .record-form-aside .form-aside-toggle ~ .form-group {
+  border-top: 0;
+  border-radius: 0 0 var(--radius-panel) var(--radius-panel);
+}
+:root[data-office-theme="office-blue"] .record-form-aside .x2many-scroll {
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+}
+
 /* ==========================================================================
  * 7. Kanban Boards & Operational Dashboards
  * ========================================================================== */
