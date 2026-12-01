@@ -160,6 +160,8 @@ impl ArtifactSnapshot {
         let started = Instant::now();
         let root_path = absolute_path(addon, root)?;
         let (root, ancestors) = open_root(addon, &root_path)?;
+        let exclude_static_sources =
+            exclude_static_sources && !has_static_dist_manifest(addon, &root)?;
         let mut walk = Walk {
             addon,
             started,
@@ -256,6 +258,49 @@ fn absolute_path(addon: &str, root: &Path) -> Result<PathBuf> {
         return Err(refuse(addon, "artifact path exceeds 4096 bytes"));
     }
     Ok(path)
+}
+
+fn has_static_dist_manifest(addon: &str, root: &File) -> Result<bool> {
+    let dir_flags = OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC;
+    let file_flags = OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::CLOEXEC;
+    let static_dir = match rustix::fs::openat(root, "static", dir_flags, Mode::empty()) {
+        Ok(fd) => File::from(fd),
+        Err(rustix::io::Errno::NOENT | rustix::io::Errno::NOTDIR) => return Ok(false),
+        Err(rustix::io::Errno::LOOP) => {
+            return Err(refuse(addon, "symbolic link in artifact path"));
+        }
+        Err(error) => {
+            return Err(refuse(
+                addon,
+                format!("cannot inspect artifact entry: {error}"),
+            ));
+        }
+    };
+    let dist_dir = match rustix::fs::openat(&static_dir, "dist", dir_flags, Mode::empty()) {
+        Ok(fd) => File::from(fd),
+        Err(rustix::io::Errno::NOENT | rustix::io::Errno::NOTDIR) => return Ok(false),
+        Err(rustix::io::Errno::LOOP) => {
+            return Err(refuse(addon, "symbolic link in artifact path"));
+        }
+        Err(error) => {
+            return Err(refuse(
+                addon,
+                format!("cannot inspect artifact entry: {error}"),
+            ));
+        }
+    };
+    match rustix::fs::openat(&dist_dir, "manifest.json", file_flags, Mode::empty()) {
+        Ok(fd) => {
+            let file = File::from(fd);
+            Ok(metadata(addon, &file)?.is_file())
+        }
+        Err(rustix::io::Errno::NOENT) => Ok(false),
+        Err(rustix::io::Errno::LOOP) => Err(refuse(addon, "symbolic link in artifact path")),
+        Err(error) => Err(refuse(
+            addon,
+            format!("cannot inspect artifact entry: {error}"),
+        )),
+    }
 }
 
 fn open_root(addon: &str, path: &Path) -> Result<(File, Vec<(u64, u64)>)> {

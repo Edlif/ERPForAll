@@ -361,4 +361,16 @@ fn compile_only_static_sources_are_excluded_from_db_identity_but_retained_for_le
     let with_icon = ArtifactSnapshot::capture("note", &root).unwrap();
     assert_ne!(with_icon.digest(), before);
     assert!(with_icon.files().contains_key("static/description/icon.svg"));
+
+    // Addons declaring static/dist/manifest.json (such as runtime-served theme addons)
+    // retain static/src files in their admitted snapshot so ui_assets can read them.
+    fs::create_dir_all(root.join("static/dist")).unwrap();
+    fs::write(
+        root.join("static/dist/manifest.json"),
+        r#"{"schema":1,"runtime_abi":"elang-1","static_files":["static/src/client/client.css"]}"#,
+    )
+    .unwrap();
+    let with_dist_manifest = ArtifactSnapshot::capture("note", &root).unwrap();
+    assert!(with_dist_manifest.files().contains_key("static/src/client/client.css"));
+    with_dist_manifest.verify_unchanged().unwrap();
 }

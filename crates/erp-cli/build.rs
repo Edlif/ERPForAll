@@ -34,6 +34,7 @@ fn collect(
     root: &Path,
     at: &Path,
     depth: usize,
+    exclude_static_sources: bool,
     files: &mut BTreeMap<String, (u64, [u8; 32])>,
     entries: &mut usize,
     total: &mut u64,
@@ -65,7 +66,7 @@ fn collect(
             .file_name()
             .and_then(|name| name.to_str())
             .is_some_and(artifact_paths::excluded)
-            || artifact_paths::excluded_relative(&relative)
+            || (exclude_static_sources && artifact_paths::excluded_relative(&relative))
         {
             if !metadata.is_dir() && !metadata.is_file() {
                 return Err(fail(format!(
@@ -78,7 +79,15 @@ fn collect(
             continue;
         }
         if metadata.is_dir() {
-            collect(root, &path, depth + 1, files, entries, total)?;
+            collect(
+                root,
+                &path,
+                depth + 1,
+                exclude_static_sources,
+                files,
+                entries,
+                total,
+            )?;
         } else if metadata.is_file() {
             if files.len() == MAX_FILES {
                 return Err(fail("native addon exceeds identity file limit"));
@@ -143,8 +152,19 @@ fn identity(name: &str, root: &Path) -> Result<String, Box<dyn Error>> {
     if fs::symlink_metadata(root)?.file_type().is_symlink() {
         return Err(fail("native addon root is a symlink"));
     }
+    let exclude_static_sources = !fs::symlink_metadata(root.join("static/dist/manifest.json"))
+        .map(|meta| meta.file_type().is_file())
+        .unwrap_or(false);
     let mut files = BTreeMap::new();
-    collect(root, root, 0, &mut files, &mut 0, &mut 0)?;
+    collect(
+        root,
+        root,
+        0,
+        exclude_static_sources,
+        &mut files,
+        &mut 0,
+        &mut 0,
+    )?;
     if !files.contains_key("manifest.toml") {
         return Err(fail(format!("native addon manifest missing: {name}")));
     }
