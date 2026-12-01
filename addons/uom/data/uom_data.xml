@@ -1,6 +1,14 @@
 <?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: LGPL-3.0-only -->
+<!--
+  Derived from Odoo Community (https://github.com/odoo/odoo, addons/uom/data/uom_data.xml).
+  Copyright (C) Odoo S.A. Licensed under the GNU Lesser General Public License, version 3:
+  LICENSES/LGPL-3.0-only.txt and LICENSES/GPL-3.0-only.txt at the repository root.
+  Modified by the ERPForAll contributors, 2026: records were reordered, the original comments were removed
+  and `active` is set on more records.
+  This file is not under the project's MIT OR Apache-2.0 licence. See addons/uom/NOTICE.
+-->
 <erp noupdate="1">
-    <!-- Precision and unit definitions maintained from the compatibility inventory. -->
     <record id="decimal_product_uom" model="decimal.precision">
         <field name="name">Product Unit</field>
         <field name="digits">2</field>

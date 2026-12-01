@@ -10,8 +10,30 @@ Code under vendor/ keeps the licence it ships with (see each directory).
 Third-party notices for the web bundle and other redistributed material are
 kept next to that material.
 
-ERPForAll is a clean reimplementation: it does not copy code from the reference ERP.
-the reference ERP is a trademark of the reference ERP S.A.; this project is not affiliated with it.
+ERPForAll is an independent implementation written in Rust. Five reference data
+files are derived from Odoo Community and keep their own licence; see "Reference
+data derived from Odoo Community" below.
+
+Odoo is a trademark of Odoo S.A. ERPForAll is an independent open-source project,
+not affiliated with, sponsored by or endorsed by Odoo S.A.
+
+Reference data derived from Odoo Community
+------------------------------------------
+The following files are derived from Odoo Community (https://github.com/odoo/odoo).
+They are Copyright (C) Odoo S.A., are NOT covered by the MIT or Apache licences of
+this project, and remain under the GNU Lesser General Public License, version 3
+(SPDX: LGPL-3.0-only). The licence texts are LICENSES/LGPL-3.0-only.txt and
+LICENSES/GPL-3.0-only.txt.
+
+* addons/base/data/res_country_data.xml
+* addons/base/data/res.country.state.csv
+* addons/base/data/res.lang.csv
+* addons/base/data/res.currency.csv
+* addons/uom/data/uom_data.xml
+
+What was changed in each file is recorded in addons/base/NOTICE and
+addons/uom/NOTICE. A distribution of ERPForAll that includes these files must
+keep these notices and both licence texts with them.
 
 Native report engine data notices
 ---------------------------------

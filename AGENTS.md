@@ -46,8 +46,9 @@ subcommand help list what exists.
 2. **Fail loudly.** An unsupported case returns a clear error. No silent defaults, no swallowed errors, no
    "unsupported means true".
 3. **Keep the core small.** Business logic goes into addons, not into core crates.
-4. **No copied code.** ERPForAll is a clean reimplementation: no Odoo source code is copied, and none may be
-   contributed. Do not paste code from other projects unless its licence allows it and you say where it came from.
+4. **No copied code.** ERPForAll is an independent implementation: no Odoo program code may be copied into it or
+   contributed. The only Odoo-derived files are the five reference data files that `NOTICE` lists under LGPL-3.0;
+   do not add more. Do not paste code from other projects unless its licence allows it and you say where it came from.
 5. **Never claim what you did not run.** Report test and build results only if you ran them.
 6. **No secrets** in the repository, in logs or in test output.
 7. **DCO sign-off.** Every commit is signed off by the person who submits it (`git commit -s`). Agents do not sign
