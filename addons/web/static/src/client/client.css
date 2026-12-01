@@ -534,11 +534,16 @@ button.pager-count:focus-visible {
 .form-pager { margin-left: auto; }
 
 /* Selection Box and Actions Toolbar */
-.selection-box { display: inline-flex; flex: none; align-items: center; gap: 8px; margin-inline-start: 12px; }
-.selection-count { font-size: 13px; font-weight: 500; color: var(--muted); white-space: nowrap; }
+.selection-box { display: inline-flex; flex: none; align-items: center; gap: 6px; margin-inline-start: 10px; }
+.selection-count { display: inline-flex; align-items: center; height: var(--list-action-control-size, 30px); padding: 0 10px; border: 1px solid var(--selected-line); border-radius: var(--radius-control); background: var(--selected); font-size: 12.5px; font-weight: 600; color: var(--selected-text); white-space: nowrap; box-sizing: border-box; }
 .control-panel-list .breadcrumbs { min-height: var(--list-action-control-size, 32px); }
 /* Keep list commands by the title and give the record search its share of the available workspace. */
 .control-panel-list { grid-template-columns: auto minmax(0, 1fr) minmax(220px, 1.25fr) auto; }
+.control-panel-list:has(.selection-box:not([style*="display: none"])) { grid-template-columns: auto minmax(0, 1fr) auto; }
+.control-panel-list:has(.selection-box:not([style*="display: none"])) [data-control-actions] { grid-column: 1; grid-row: 1; }
+.control-panel-list:has(.selection-box:not([style*="display: none"])) .breadcrumbs { grid-column: 2; grid-row: 1; min-width: 0; }
+.control-panel-list:has(.selection-box:not([style*="display: none"])) [data-control-tools] { grid-column: 3; grid-row: 1; }
+.control-panel-list:has(.selection-box:not([style*="display: none"])) [data-control-search] { grid-column: 1 / -1; grid-row: 2; max-width: 520px; }
 .control-panel-list .breadcrumbs:has(> .selection-box) { flex-wrap: nowrap; }
 .control-panel-list .list-crumb-trail { display: flex; align-items: center; gap: 6px; min-width: 0; }
 .control-panel-list .breadcrumbs > .list-data-dropdown { flex: none; }
@@ -551,7 +556,8 @@ button.pager-count:focus-visible {
 .list-data-menu .list-wrap-toggle[aria-checked=true]::after { content: "✓" / ""; margin-inline-start: auto; }
 .list-data-menu .action-delete-btn[hidden] { display: none; }
 
-.action-dropdown > .action-toggle-btn, :not(.form-record-menus) > .print-dropdown > .print-toggle-btn { min-height: var(--list-action-control-size, 32px) !important; padding: 2px 8px !important; font-size: 12px !important; border-radius: var(--radius-control); background: var(--surface) !important; border: 1px solid var(--selected-line) !important; color: var(--selected-text) !important; } /* list selection controls (Actions and Print); the form Actions button stays a plain control; ui-lint: allow important */
+.action-dropdown > .action-toggle-btn, :not(.form-record-menus) > .print-dropdown > .print-toggle-btn { height: var(--list-action-control-size, 30px) !important; min-height: var(--list-action-control-size, 30px) !important; padding: 0 10px !important; gap: 5px; font-size: 12.5px !important; font-weight: 500; border-radius: var(--radius-control); background: var(--surface) !important; border: 1px solid var(--selected-line) !important; color: var(--selected-text) !important; } /* list selection controls (Actions and Print); the form Actions button stays a plain control; ui-lint: allow important */
+.action-dropdown > .action-toggle-btn:hover, :not(.form-record-menus) > .print-dropdown > .print-toggle-btn:hover { background: var(--selected) !important; border-color: var(--accent) !important; } /* ui-lint: allow important */
 .form-record-menus { display: inline-flex; gap: 8px; align-items: center; margin-inline-start: 8px; }
 /* The form Print button is a quiet control like the record menu beside it, not the list selection style. */
 .form-record-menus .print-toggle-btn { min-height: 24px; height: 24px; padding: 0 8px; gap: 4px; font-size: 12px; border: 0; border-radius: var(--radius-control); background: transparent; color: var(--muted); }

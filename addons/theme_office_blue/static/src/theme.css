@@ -1,8 +1,8 @@
 /*! SPDX-License-Identifier: MIT OR Apache-2.0 */
-/* Optional, database-selected light appearance: Office Blue — Flat Design.
- * Harmonious single-hue Corporate Steel-Blue palette (hue 210-215 deg),
- * strict zero drop-shadows, zero blur, zero gradients, crisp 1px borders,
- * unified 24px workspace gutters, and WCAG AA+ verified contrast across all 21 pairs.
+/* Optional, database-selected light appearance: Office Blue — Soft Slate-Blue Flat Design.
+ * Calm, eye-friendly desaturated Corporate Slate-Blue palette (hue 208-212 deg, 43-50% sat),
+ * strict zero drop-shadows, zero blur, zero gradients, crisp 1px hairlines,
+ * unified 24px workspace gutters, and WCAG AA+ verified contrast across all 22 pairs.
  * Default theme keeps its own palette.
  */
 :root[data-office-theme="office-blue"] {
@@ -10,38 +10,38 @@
   color: var(--text);
   background: var(--canvas);
 
-  /* Surface hierarchy (Calm Flat Corporate Paper) */
-  --canvas: #f3f6fa; /* ui-lint: allow raw-colour (Office Blue flat semantic token definition) */
+  /* Surface hierarchy (Calm Flat Corporate Paper — zero glare) */
+  --canvas: #f4f6f9; /* ui-lint: allow raw-colour (Office Blue flat semantic token definition) */
   --canvas-ambient: var(--canvas);
   --surface: #ffffff; /* ui-lint: allow raw-colour (Office Blue flat semantic token definition) */
-  --surface-subtle: #edf2f7; /* ui-lint: allow raw-colour (Office Blue flat semantic token definition) */
-  --hover: #e2ebf4; /* ui-lint: allow raw-colour (Office Blue flat semantic token definition) */
+  --surface-subtle: #eff3f7; /* ui-lint: allow raw-colour (Office Blue flat semantic token definition) */
+  --hover: #e6edf4; /* ui-lint: allow raw-colour (Office Blue flat semantic token definition) */
 
-  /* Typography hierarchy */
-  --text: #152336; /* ui-lint: allow raw-colour (Office Blue flat semantic token definition: 15.84:1 on surface) */
-  --label: #334760; /* ui-lint: allow raw-colour (Office Blue flat semantic token definition: 9.5:1 on surface) */
-  --muted: #4d6178; /* ui-lint: allow raw-colour (Office Blue flat semantic token definition: 5.88:1 on canvas) */
+  /* Typography hierarchy (Soft Deep Slate Ink) */
+  --text: #1b2838; /* ui-lint: allow raw-colour (Office Blue flat semantic token definition: 14.92:1 on surface) */
+  --label: #3a4d63; /* ui-lint: allow raw-colour (Office Blue flat semantic token definition: 8.67:1 on surface) */
+  --muted: #54667a; /* ui-lint: allow raw-colour (Office Blue flat semantic token definition: 5.45:1 on canvas) */
 
   /* Structural hairlines & control boundaries */
-  --line: #d8e2ec; /* ui-lint: allow raw-colour (Office Blue flat semantic token definition) */
-  --input-line: #768ba3; /* ui-lint: allow raw-colour (Office Blue flat semantic token definition: >=3.11:1 on subtle/surface) */
+  --line: #dce3ec; /* ui-lint: allow raw-colour (Office Blue flat semantic token definition) */
+  --input-line: #7c8ea3; /* ui-lint: allow raw-colour (Office Blue flat semantic token definition: >=3.01:1 on subtle/surface) */
   --field-rule: var(--input-line);
 
-  /* Cohesive Corporate Steel-Blue accent (syncs with Office Blue #1d5a8a & ERPForAll logo) */
-  --accent: #1b5e98; /* ui-lint: allow raw-colour (Office Blue flat semantic token definition: 6.77:1 with white) */
-  --accent-hover: #144a7a; /* ui-lint: allow raw-colour (Office Blue flat semantic token definition: 9.17:1 with white) */
+  /* Calm Dusty Corporate Slate-Blue accent (zero electric glare, 7.14:1 with white) */
+  --accent: #2c5b85; /* ui-lint: allow raw-colour (Office Blue flat semantic token definition: 7.14:1 with white) */
+  --accent-hover: #21486b; /* ui-lint: allow raw-colour (Office Blue flat semantic token definition: 9.53:1 with white) */
   --on-accent: #ffffff; /* ui-lint: allow raw-colour (Office Blue flat semantic token definition) */
-  --selected: #eaf2fa; /* ui-lint: allow raw-colour (Office Blue flat semantic token definition) */
-  --selected-hover: #dceafa; /* ui-lint: allow raw-colour (Office Blue flat semantic token definition) */
-  --selected-text: #144a7a; /* ui-lint: allow raw-colour (Office Blue flat semantic token definition: 8.11:1 on selected) */
-  --selected-line: #96bbe0; /* ui-lint: allow raw-colour (Office Blue flat semantic token definition) */
-  --focus: #1b5e98; /* ui-lint: allow raw-colour (Office Blue flat semantic token definition: 6.77:1 on surface) */
-  --focus-wash: #1b5e9824; /* ui-lint: allow raw-colour (Office Blue flat semantic token definition) */
+  --selected: #edf3f8; /* ui-lint: allow raw-colour (Office Blue flat semantic token definition) */
+  --selected-hover: #e2ecf5; /* ui-lint: allow raw-colour (Office Blue flat semantic token definition) */
+  --selected-text: #21486b; /* ui-lint: allow raw-colour (Office Blue flat semantic token definition: 8.52:1 on selected) */
+  --selected-line: #b3c9de; /* ui-lint: allow raw-colour (Office Blue flat semantic token definition) */
+  --focus: #2c5b85; /* ui-lint: allow raw-colour (Office Blue flat semantic token definition: 7.14:1 on surface) */
+  --focus-wash: #2c5b8524; /* ui-lint: allow raw-colour (Office Blue flat semantic token definition) */
 
   /* Semantic feedback fills & crisp borders */
-  --info: #1b5e98; /* ui-lint: allow raw-colour (Office Blue flat semantic token definition: 5.99:1 on info-bg) */
-  --info-bg: #eaf2fa; /* ui-lint: allow raw-colour (Office Blue flat semantic token definition) */
-  --info-line: #96bbe0; /* ui-lint: allow raw-colour (Office Blue flat semantic token definition) */
+  --info: #2c5b85; /* ui-lint: allow raw-colour (Office Blue flat semantic token definition: 6.38:1 on info-bg) */
+  --info-bg: #edf3f8; /* ui-lint: allow raw-colour (Office Blue flat semantic token definition) */
+  --info-line: #b3c9de; /* ui-lint: allow raw-colour (Office Blue flat semantic token definition) */
   --danger: #b4232c; /* ui-lint: allow raw-colour (Office Blue flat semantic token definition: 5.72:1 on danger-bg) */
   --danger-bg: #fdecee; /* ui-lint: allow raw-colour (Office Blue flat semantic token definition) */
   --danger-line: #e08a91; /* ui-lint: allow raw-colour (Office Blue flat semantic token definition) */
@@ -51,16 +51,16 @@
   --success: #15623a; /* ui-lint: allow raw-colour (Office Blue flat semantic token definition: 6.67:1 on success-bg) */
   --success-bg: #e7f7ee; /* ui-lint: allow raw-colour (Office Blue flat semantic token definition) */
   --success-line: #74be95; /* ui-lint: allow raw-colour (Office Blue flat semantic token definition) */
-  --group-bg: #edf2f7; /* ui-lint: allow raw-colour (Office Blue flat semantic token definition) */
-  --group-text: #2c4766; /* ui-lint: allow raw-colour (Office Blue flat semantic token definition) */
-  --group-line: #a4b9d1; /* ui-lint: allow raw-colour (Office Blue flat semantic token definition) */
+  --group-bg: #eff3f7; /* ui-lint: allow raw-colour (Office Blue flat semantic token definition) */
+  --group-text: #2f4963; /* ui-lint: allow raw-colour (Office Blue flat semantic token definition) */
+  --group-line: #b0c2d6; /* ui-lint: allow raw-colour (Office Blue flat semantic token definition) */
   --highlight: #fde68a; /* ui-lint: allow raw-colour (Office Blue flat semantic token definition) */
   --highlight-text: #451a03; /* ui-lint: allow raw-colour (Office Blue flat semantic token definition) */
   --toggle-thumb: #ffffff; /* ui-lint: allow raw-colour (Office Blue flat semantic token definition) */
   --launcher-fg: #ffffff; /* ui-lint: allow raw-colour (Office Blue flat semantic token definition) */
 
   /* Flat backdrop & strict zero-shadow / zero-glass elevation */
-  --backdrop: rgb(18 35 56 / 45%); /* ui-lint: allow raw-colour (Office Blue flat semantic token definition) */
+  --backdrop: rgb(27 46 68 / 42%); /* ui-lint: allow raw-colour (Office Blue flat semantic token definition) */
   --shadow-sm: none;
   --shadow-card: none;
   --shadow-menu: none;
@@ -78,14 +78,14 @@
   --glass-blur: none;
   --glass-blur-heavy: none;
 
-  /* True Corporate Navy sidebar palette (hue 212 deg, luminance 0.0241 < 0.18) */
-  --office-nav-bg: #162c46; /* ui-lint: allow raw-colour (Office Blue flat semantic token definition) */
-  --office-nav-fg: #f0f5fa; /* ui-lint: allow raw-colour (Office Blue flat semantic token definition: 12.91:1 on bg) */
-  --office-nav-muted: #9eb3cb; /* ui-lint: allow raw-colour (Office Blue flat semantic token definition: 6.58:1 on bg) */
-  --office-nav-hover: #203d60; /* ui-lint: allow raw-colour (Office Blue flat semantic token definition: 10.09:1 with fg) */
-  --office-nav-selected: #244c7a; /* ui-lint: allow raw-colour (Office Blue flat semantic token definition: 8.01:1 with fg) */
-  --office-nav-line: #254061; /* ui-lint: allow raw-colour (Office Blue flat semantic token definition) */
-  --office-nav-focus: #9fd0ff; /* ui-lint: allow raw-colour (Office Blue flat semantic token definition: 5.41:1 on selected) */
+  /* Velvety Soft Slate-Navy sidebar palette (hue 212 deg, luminance 0.0260 < 0.18) */
+  --office-nav-bg: #1b2e44; /* ui-lint: allow raw-colour (Office Blue flat semantic token definition) */
+  --office-nav-fg: #ebf1f7; /* ui-lint: allow raw-colour (Office Blue flat semantic token definition: 12.14:1 on bg) */
+  --office-nav-muted: #9fb3c8; /* ui-lint: allow raw-colour (Office Blue flat semantic token definition: 6.41:1 on bg) */
+  --office-nav-hover: #253e59; /* ui-lint: allow raw-colour (Office Blue flat semantic token definition: 9.65:1 with fg) */
+  --office-nav-selected: #2c4c6e; /* ui-lint: allow raw-colour (Office Blue flat semantic token definition: 7.80:1 with fg) */
+  --office-nav-line: #29405b; /* ui-lint: allow raw-colour (Office Blue flat semantic token definition) */
+  --office-nav-focus: #96c5ec; /* ui-lint: allow raw-colour (Office Blue flat semantic token definition: 4.86:1 on selected) */
 
   /* Shell & unified spacing geometry */
   --header-bg: var(--surface);
@@ -200,15 +200,34 @@
   font-weight: 700;
 }
 
-/* Crisp flat geometric badges, chips & facets (without overriding circular icons/pins) */
-:root[data-office-theme="office-blue"] :is(.field-badge, .relation-chip, .many2many-tag, .search-facet-chip, .erp-autocomplete-badge, .kanban-stage-count, .selection-box) {
+/* Crisp flat geometric badges, chips & facets (without overriding circular icons/pins or wrapping .selection-box) */
+:root[data-office-theme="office-blue"] :is(.field-badge, .relation-chip, .many2many-tag, .search-facet-chip, .erp-autocomplete-badge, .kanban-stage-count) {
   border-radius: var(--radius-control);
   box-shadow: none;
 }
 :root[data-office-theme="office-blue"] .selection-box {
+  gap: 6px;
+  margin-inline-start: 8px;
+}
+:root[data-office-theme="office-blue"] .selection-count {
+  display: inline-flex;
+  align-items: center;
+  height: 30px;
+  padding: 0 10px;
   background: var(--selected);
   border: 1px solid var(--selected-line);
+  border-radius: var(--radius-control);
   color: var(--selected-text);
+  font-size: 12.5px;
+  font-weight: 600;
+  line-height: 1;
+}
+:root[data-office-theme="office-blue"] .field-shell > .field-link-action {
+  color: var(--muted);
+}
+:root[data-office-theme="office-blue"] .field-shell > .field-link-action:hover {
+  background: var(--selected);
+  color: var(--accent);
 }
 
 /* Floating overlays, dropdowns & dialogs: crisp 1px borders, zero shadows, zero blur */
@@ -701,6 +720,30 @@
 :root[data-office-theme="office-blue"] .control-panel-list {
   grid-template-columns: auto minmax(0, 1fr) minmax(260px, 480px) auto;
 }
+/* When rows are selected, keep Row 1 spacious (Title + 7 selected + Print + Actions + Pager/Views)
+ * and place Search neatly on Row 2 so nothing clips or truncates into "Sale..." / "Searc". */
+:root[data-office-theme="office-blue"] .control-panel-list:has(.selection-box:not([style*="display: none"])) {
+  grid-template-columns: auto minmax(0, 1fr) auto;
+}
+:root[data-office-theme="office-blue"] .control-panel-list:has(.selection-box:not([style*="display: none"])) [data-control-actions] {
+  grid-column: 1;
+  grid-row: 1;
+}
+:root[data-office-theme="office-blue"] .control-panel-list:has(.selection-box:not([style*="display: none"])) .breadcrumbs {
+  grid-column: 2;
+  grid-row: 1;
+  min-width: 0;
+  flex-wrap: wrap;
+}
+:root[data-office-theme="office-blue"] .control-panel-list:has(.selection-box:not([style*="display: none"])) [data-control-tools] {
+  grid-column: 3;
+  grid-row: 1;
+}
+:root[data-office-theme="office-blue"] .control-panel-list:has(.selection-box:not([style*="display: none"])) [data-control-search] {
+  grid-column: 1 / -1;
+  grid-row: 2;
+  max-width: 520px;
+}
 
 :root[data-office-theme="office-blue"] .control-panel-form {
   padding-inline: var(--office-gutter);
@@ -711,23 +754,29 @@
   color: var(--text);
 }
 
+:root[data-office-theme="office-blue"] .control-panel-form .form-record-menus {
+  gap: 6px;
+  margin-inline-start: 10px;
+}
 :root[data-office-theme="office-blue"] .control-panel-form .print-toggle-btn {
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  height: 30px;
-  min-height: 30px;
-  padding: 0 10px;
+  height: 26px;
+  min-height: 26px;
+  padding: 0 8px;
   border: 1px solid var(--line);
   border-radius: var(--radius-control);
   background: var(--surface);
-  color: var(--text);
-  font-size: 13px;
+  color: var(--label);
+  font-size: 12px;
   font-weight: 500;
 }
-:root[data-office-theme="office-blue"] .control-panel-form .print-toggle-btn:hover {
+:root[data-office-theme="office-blue"] .control-panel-form .print-toggle-btn:hover,
+:root[data-office-theme="office-blue"] .control-panel-form .print-toggle-btn[aria-expanded="true"] {
   background: var(--surface-subtle);
   border-color: var(--input-line);
+  color: var(--text);
 }
 
 :root[data-office-theme="office-blue"] :is(.erp-search-view, .search-form) {
@@ -744,7 +793,7 @@
   outline: 1px solid var(--accent);
 }
 
-/* Crisp flat segmented view switcher */
+/* Calm flat segmented view switcher (clean white active tab inside soft slate tray) */
 :root[data-office-theme="office-blue"] .view-switcher {
   background: var(--surface-subtle);
   border: 1px solid var(--line);
@@ -754,6 +803,7 @@
   box-shadow: none;
 }
 :root[data-office-theme="office-blue"] .view-switcher .view-btn {
+  border: 1px solid transparent;
   border-radius: 3px;
   color: var(--muted);
   font-weight: 500;
@@ -763,8 +813,9 @@
   color: var(--text);
 }
 :root[data-office-theme="office-blue"] .view-switcher .view-btn.active {
-  background: var(--accent);
-  color: var(--on-accent);
+  background: var(--surface);
+  border-color: var(--selected-line);
+  color: var(--selected-text);
   font-weight: 600;
   box-shadow: none;
 }
@@ -986,6 +1037,11 @@
 :root[data-office-theme="office-blue"] .list-table {
   --list-cell-x: 10px;
   font-size: var(--office-data-size);
+}
+:root[data-office-theme="office-blue"] .list-table .field-badge {
+  padding: 1px 7px;
+  font-size: 11.5px;
+  line-height: 18px;
 }
 :root[data-office-theme="office-blue"] .list-table thead th,
 :root[data-office-theme="office-blue"] .x2many-table thead th,
@@ -1228,7 +1284,7 @@
   height: 26px;
   min-height: 26px;
   padding: 0 10px;
-  border: 0;
+  border: 1px solid transparent;
   border-radius: 3px;
   background: transparent;
   color: var(--muted);
@@ -1240,8 +1296,9 @@
   color: var(--text);
 }
 :root[data-office-theme="office-blue"] .record-form-chatter .erp-mail-kind[aria-pressed="true"] {
-  background: var(--accent);
-  color: var(--on-accent);
+  background: var(--surface);
+  border-color: var(--selected-line);
+  color: var(--selected-text);
   font-weight: 600;
 }
 :root[data-office-theme="office-blue"] .record-form-chatter .erp-mail-chatter-header :is(.erp-chatter-btn, .erp-mail-activities-button) {
@@ -1438,8 +1495,9 @@
   box-shadow: none;
 }
 :root[data-office-theme="office-blue"] .gantt-scale-btn[aria-pressed="true"] {
-  background: var(--accent);
-  color: var(--on-accent);
+  background: var(--surface);
+  border: 1px solid var(--selected-line);
+  color: var(--selected-text);
   font-weight: 600;
   box-shadow: none;
 }
@@ -1462,8 +1520,9 @@
 }
 :root[data-office-theme="office-blue"] .calendar-scale-btn[aria-pressed="true"],
 :root[data-office-theme="office-blue"] .calendar-scale-btn.active {
-  background: var(--accent);
-  color: var(--on-accent);
+  background: var(--surface);
+  border: 1px solid var(--selected-line);
+  color: var(--selected-text);
   border-radius: 3px;
   font-weight: 600;
 }
@@ -1493,8 +1552,9 @@
   padding: 2px;
 }
 :root[data-office-theme="office-blue"] .graph-group button[aria-pressed="true"] {
-  background: var(--accent);
-  color: var(--on-accent);
+  background: var(--surface);
+  border: 1px solid var(--selected-line);
+  color: var(--selected-text);
   border-radius: 3px;
   font-weight: 600;
 }
@@ -1581,9 +1641,9 @@
   box-shadow: none;
 }
 :root[data-office-theme="office-blue"] .document-icon-button[aria-pressed="true"] {
-  background: var(--accent);
-  color: var(--on-accent);
-  border-color: var(--accent);
+  background: var(--surface);
+  color: var(--selected-text);
+  border-color: var(--selected-line);
   box-shadow: none;
 }
 :root[data-office-theme="office-blue"] .document-thumbnail :is(img, canvas) {
@@ -1622,8 +1682,9 @@
   border-radius: var(--radius-control);
 }
 :root[data-office-theme="office-blue"] .signature-modes button[aria-pressed="true"] {
-  background: var(--accent);
-  color: var(--on-accent);
+  background: var(--surface);
+  border: 1px solid var(--selected-line);
+  color: var(--selected-text);
   border-radius: 3px;
 }
 :root[data-office-theme="office-blue"] .datetime-day {
