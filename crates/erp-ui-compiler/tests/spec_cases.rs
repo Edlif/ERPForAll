@@ -1,6 +1,6 @@
 //! The SPEC-UI cases of the template compiler through the public API (design note §12).
 //! Expected messages are
-//! OWL's texts from the cited `owl.js` lines (facts), the rest are properties of our output.
+//! the compiler's own texts, the rest are properties of our output.
 
 #![allow(
     clippy::unwrap_used,
@@ -75,22 +75,21 @@ fn malformed_branches_fail_with_owls_messages() {
         one_error(&wrap("<div t-elif=\"this.a\"/>")),
         (
             DiagnosticKind::BranchWithoutIf,
-            "t-elif and t-else directives must be preceded by a t-if or t-elif directive"
-                .to_owned()
+            "t-elif and t-else need a t-if or t-elif on the element just before".to_owned()
         )
     );
     assert_eq!(
         one_error(&wrap("<div t-if=\"this.a\"/>text<div t-else=\"\"/>")),
         (
             DiagnosticKind::TextBetweenBranches,
-            "text is not allowed between branching directives".to_owned()
+            "no text may stand between a t-if branch and the t-elif or t-else after it".to_owned()
         )
     );
     assert_eq!(
         one_error(&wrap("<div t-if=\"this.a\" t-else=\"\"/>")),
         (
             DiagnosticKind::MultipleBranchDirectives,
-            "Only one conditional branching directive is allowed per node".to_owned()
+            "A node takes one of t-if, t-elif and t-else, not several".to_owned()
         )
     );
     // Whitespace between branches is allowed, and the chain compiles.
@@ -108,8 +107,7 @@ fn if_with_foreach_cannot_chain() {
         )),
         (
             DiagnosticKind::IfWithForeachChained,
-            "t-if cannot stay at the same level as t-foreach when using t-elif or t-else"
-                .to_owned()
+            "with t-elif or t-else, t-if needs its own element apart from t-foreach".to_owned()
         )
     );
     // Without a following branch, t-if and t-foreach on one node are fine.
@@ -152,7 +150,7 @@ fn event_directive_without_a_name_fails() {
             one_error(&wrap(&format!("<button {attr}=\"this.go\"/>"))),
             (
                 DiagnosticKind::MissingEventName,
-                "Missing event name with t-on directive".to_owned()
+                "t-on needs an event name: t-on-<event>".to_owned()
             ),
             "{attr}"
         );
@@ -165,7 +163,7 @@ fn t_ref_on_a_component_fails() {
         one_error(&wrap("<Foo t-ref=\"this.fooRef\"/>")),
         (
             DiagnosticKind::RefOnComponent,
-            "t-ref is no longer supported on components. Consider exposing only the public part of the component's API through a callback prop.".to_owned()
+            "Components do not take t-ref. Pass a callback prop and let the component hand over what it exposes.".to_owned()
         )
     );
 }
@@ -176,7 +174,7 @@ fn foreach_requires_a_key() {
         one_error(&wrap("<li t-foreach=\"this.items\" t-as=\"item\">x</li>")),
         (
             DiagnosticKind::MissingTKey,
-            "\"Directive t-foreach should always be used with a t-key!\" (expression: t-foreach=\"this.items\" t-as=\"item\")".to_owned()
+            "t-foreach needs a t-key (t-foreach=\"this.items\" t-as=\"item\")".to_owned()
         )
     );
     let code = module_of(&wrap(
@@ -192,7 +190,7 @@ fn sub_template_invocation_with_t_call() {
         one_error(xml),
         (
             DiagnosticKind::DirectiveNotAllowedHere,
-            "Directive 't-call' can only be used on <t> nodes (used on a <div>)".to_owned()
+            "'t-call' belongs on a <t> element, not on <div>".to_owned()
         )
     );
     let ok = "<templates><t t-name=\"web.A\"><b t-out=\"param\"/></t><t t-name=\"web.T\"><t t-call=\"web.A\" param=\"1\"/></t></templates>";
@@ -220,7 +218,7 @@ fn set_slot_only_on_t_nodes_inside_a_component() {
         one_error(&wrap("<Card><div t-set-slot=\"header\">h</div></Card>")),
         (
             DiagnosticKind::DirectiveNotAllowedHere,
-            "Directive 't-set-slot' can only be used on <t> nodes (used on a <div>)".to_owned()
+            "'t-set-slot' belongs on a <t> element, not on <div>".to_owned()
         )
     );
     // Outside a component OWL ignores the attribute on a `<t>` and renders the content in place:
@@ -248,7 +246,7 @@ fn event_modifiers_are_checked() {
         one_error(&wrap("<button t-on-click.later=\"this.go\"/>")),
         (
             DiagnosticKind::UnknownEventModifier,
-            "Unknown event modifier: 'later'".to_owned()
+            "'later' is not an event modifier".to_owned()
         )
     );
     let code = module_of(&wrap(
@@ -765,7 +763,7 @@ fn custom_directives_must_be_registered() {
     for attr in ["t-custom", "t-custom-"] {
         assert_eq!(
             one_error(&wrap(&format!("<div {attr}=\"1\"/>"))).1,
-            "Missing custom directive name with t-custom directive",
+            "A t-custom directive must name the directive: t-custom-<name>",
             "{attr}"
         );
     }
@@ -773,7 +771,7 @@ fn custom_directives_must_be_registered() {
         one_error(&wrap("<div t-custom-tooltip=\"this.tip\"/>")),
         (
             DiagnosticKind::CustomDirectiveNotDefined,
-            "Custom directive \"tooltip\" is not defined".to_owned()
+            "No custom directive named \"tooltip\" is registered".to_owned()
         )
     );
     let opts = CompileOptions::new(BuildMode::Prod)
@@ -795,7 +793,7 @@ fn two_way_input_binding_with_t_model() {
         one_error(&wrap("<div t-model=\"this.state.v\"/>")),
         (
             DiagnosticKind::ModelOnWrongElement,
-            "The t-model directive only works with <input>, <textarea> and <select>".to_owned()
+            "t-model applies to <input>, <textarea> and <select> only".to_owned()
         )
     );
     for el in ["input", "textarea", "select"] {

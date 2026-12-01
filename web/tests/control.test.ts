@@ -234,7 +234,7 @@ test("a collection that is not iterable is OWL's error, also for null, undefined
   for (const bad of [null, undefined, 42, true]) {
     const errors: unknown[] = [];
     await view(rowView(() => bad), errors);
-    expect((errors[0] as Error).message).toBe(`Invalid loop expression: "${String(bad)}" is not iterable`);
+    expect((errors[0] as Error).message).toBe(`t-foreach cannot loop over "${String(bad)}": it is not iterable`);
   }
 });
 

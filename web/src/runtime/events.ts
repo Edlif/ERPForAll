@@ -137,7 +137,7 @@ function delegate(owner: Owner, event: string, key: string, flags: number): void
 export function callHandler(fn: unknown, self: object, ev: Event): void {
   if (typeof fn !== "function") {
     throw new UIError(
-      `Invalid handler expression: the \`t-on\` expression should evaluate to a function, but got '${typeof fn}'. Did you mean to use an arrow function? (e.g. \`t-on-click="() => expr"\`)`,
+      `A \`t-on\` expression must give a function; this one gave '${typeof fn}'. Wrap a call in an arrow function, as in \`t-on-click="() => expr"\`.`,
       "handler",
     );
   }

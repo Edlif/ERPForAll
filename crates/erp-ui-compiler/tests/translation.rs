@@ -709,11 +709,9 @@ fn review_r2_translation_cannot_erase_source_branch_errors() {
             .iter()
             .find(|e| e.kind() == DiagnosticKind::TextBetweenBranches)
             .unwrap();
-        assert!(
-            expected
-                .message()
-                .starts_with("text is not allowed between branching directives")
-        );
+        assert!(expected.message().starts_with(
+            "no text may stand between a t-if branch and the t-elif or t-else after it"
+        ));
         for replacement in ["", " \t\n"] {
             let dictionary =
                 catalogue(&[("web", "BAD", replacement), ("other", "BAD", replacement)]);
