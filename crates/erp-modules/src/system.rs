@@ -7599,6 +7599,12 @@ fn snapshot_file<'a>(
         ))
         .into());
     }
+    if crate::artifact_paths::excluded_relative(path) {
+        return Err(erp_fields::Error::validation(format!(
+            "Addon '{module}' data file '{path}' references excluded frontend source tree"
+        ))
+        .into());
+    }
     if snapshot.directories().contains(path) {
         return Err(Error::Io {
             path: snapshot.root_path().join(path),

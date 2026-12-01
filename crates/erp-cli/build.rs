@@ -56,10 +56,16 @@ fn collect(
                 path.display()
             )));
         }
+        let relative = path
+            .strip_prefix(root)?
+            .to_str()
+            .ok_or_else(|| fail("native addon path is not UTF-8"))?
+            .to_owned();
         if path
             .file_name()
             .and_then(|name| name.to_str())
             .is_some_and(artifact_paths::excluded)
+            || artifact_paths::excluded_relative(&relative)
         {
             if !metadata.is_dir() && !metadata.is_file() {
                 return Err(fail(format!(
@@ -68,7 +74,7 @@ fn collect(
                 )));
             }
             // Match prepared releases and runtime snapshots. Symlink entries already refuse;
-            // excluded tooling/metadata bytes and descendants are never traversed.
+            // excluded tooling/metadata and compile-only static source trees are never traversed.
             continue;
         }
         if metadata.is_dir() {
@@ -77,11 +83,6 @@ fn collect(
             if files.len() == MAX_FILES {
                 return Err(fail("native addon exceeds identity file limit"));
             }
-            let relative = path
-                .strip_prefix(root)?
-                .to_str()
-                .ok_or_else(|| fail("native addon path is not UTF-8"))?
-                .to_owned();
             if relative.len() > 4096 {
                 return Err(fail("native addon exceeds identity path limit"));
             }

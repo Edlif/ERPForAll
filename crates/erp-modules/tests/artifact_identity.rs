@@ -331,3 +331,34 @@ fn tooling_cache_is_excluded_without_following_its_links() {
         "symbolic link in artifact path"
     );
 }
+
+#[test]
+fn compile_only_static_sources_are_excluded_from_db_identity_but_retained_for_legacy_previous() {
+    let (_temp, root) = fixture();
+    let before = ArtifactSnapshot::capture("note", &root)
+        .unwrap()
+        .digest()
+        .to_owned();
+    fs::create_dir_all(root.join("static/src/client")).unwrap();
+    fs::create_dir_all(root.join("static/tests")).unwrap();
+    fs::write(root.join("static/src/client/client.css"), "body { color: teal; }").unwrap();
+    fs::write(root.join("static/tests/theme.test.ts"), "test('ok', () => {});").unwrap();
+
+    let after = ArtifactSnapshot::capture("note", &root).unwrap();
+    assert_eq!(after.digest(), before);
+    assert!(!after.files().keys().any(|p| p.starts_with("static/src/") || p.starts_with("static/tests/")));
+    after.verify_unchanged().unwrap();
+
+    // Pre-transition verifier retains static/src and static/tests bytes for previous releases.
+    let legacy = ArtifactSnapshot::capture_including_static_sources("note", &root).unwrap();
+    assert_ne!(legacy.digest(), before);
+    assert!(legacy.files().contains_key("static/src/client/client.css"));
+    legacy.verify_unchanged().unwrap();
+
+    // Runtime-served static/description icons still affect DB identity.
+    fs::create_dir_all(root.join("static/description")).unwrap();
+    fs::write(root.join("static/description/icon.svg"), "<svg/>").unwrap();
+    let with_icon = ArtifactSnapshot::capture("note", &root).unwrap();
+    assert_ne!(with_icon.digest(), before);
+    assert!(with_icon.files().contains_key("static/description/icon.svg"));
+}

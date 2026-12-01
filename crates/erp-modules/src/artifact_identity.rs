@@ -59,6 +59,7 @@ pub struct ArtifactSnapshot {
     files: BTreeMap<String, Vec<u8>>,
     directories: BTreeSet<String>,
     digest: String,
+    exclude_static_sources: bool,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -137,6 +138,24 @@ impl ArtifactSnapshot {
     /// # Ok::<(), erp_modules::Error>(())
     /// ```
     pub fn capture(addon: &str, root: &Path) -> Result<Self> {
+        Self::capture_with_options(addon, root, true)
+    }
+
+    /// Capture an immutable snapshot that retains compile-only `static/src` and `static/tests`
+    /// trees. Used solely to verify pre-transition previous releases whose `PACKAGE.json`
+    /// recorded per-addon identities before static source exclusion was adopted.
+    ///
+    /// # Errors
+    /// As [`Self::capture`].
+    pub fn capture_including_static_sources(addon: &str, root: &Path) -> Result<Self> {
+        Self::capture_with_options(addon, root, false)
+    }
+
+    fn capture_with_options(
+        addon: &str,
+        root: &Path,
+        exclude_static_sources: bool,
+    ) -> Result<Self> {
         ModuleName::validate(addon)?;
         let started = Instant::now();
         let root_path = absolute_path(addon, root)?;
@@ -150,6 +169,7 @@ impl ArtifactSnapshot {
             files: BTreeMap::new(),
             directories: BTreeSet::new(),
             stamps: BTreeMap::new(),
+            exclude_static_sources,
             #[cfg(test)]
             after_file_metadata: None,
         };
@@ -164,6 +184,7 @@ impl ArtifactSnapshot {
             files: walk.files,
             directories: walk.directories,
             digest,
+            exclude_static_sources,
         })
     }
 
@@ -202,7 +223,11 @@ impl ArtifactSnapshot {
         if self.stamps.get("") != Some(&pinned) {
             return Err(changed(&self.addon));
         }
-        let current = Self::capture(&self.addon, &self.root_path)?;
+        let current = Self::capture_with_options(
+            &self.addon,
+            &self.root_path,
+            self.exclude_static_sources,
+        )?;
         if self.ancestors != current.ancestors
             || self.stamps != current.stamps
             || self.digest != current.digest
@@ -291,6 +316,7 @@ struct Walk<'a> {
     files: BTreeMap<String, Vec<u8>>,
     directories: BTreeSet<String>,
     stamps: BTreeMap<String, Stamp>,
+    exclude_static_sources: bool,
     #[cfg(test)]
     after_file_metadata: Option<Box<dyn FnOnce()>>,
 }
@@ -375,9 +401,12 @@ impl Walk<'_> {
                     ));
                 }
             }
-            if crate::artifact_paths::excluded(name) {
+            if crate::artifact_paths::excluded(name)
+                || (self.exclude_static_sources
+                    && crate::artifact_paths::excluded_relative(&relative))
+            {
                 // Match release preparation. The entry's own type was admitted above, but
-                // excluded tooling/metadata bytes and descendants are never traversed.
+                // excluded tooling/metadata and compile-only static source trees are never traversed.
                 continue;
             }
             names.push((name.to_owned(), relative, kind, stat_identity(&stat)));
