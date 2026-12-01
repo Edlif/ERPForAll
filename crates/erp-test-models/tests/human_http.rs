@@ -420,7 +420,7 @@ fn shell_csp(origin: &str, nonce: &str) -> String {
 fn class_policy(origin: &str, script_src: &str) -> String {
     let authority = origin.split_once("://").unwrap().1;
     format!(
-        "default-src 'self'; script-src {script_src}; style-src-elem 'self'; style-src-attr 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self'; connect-src 'self' wss://{authority}; worker-src 'self' blob:; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'"
+        "default-src 'self'; script-src {script_src}; style-src-elem 'self'; style-src-attr 'unsafe-inline'; img-src 'self' data: blob: https://tile.openstreetmap.org https://*.basemaps.cartocdn.com; font-src 'self'; connect-src 'self' wss://{authority}; worker-src 'self' blob:; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'"
     )
 }
 

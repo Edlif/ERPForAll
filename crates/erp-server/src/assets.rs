@@ -829,7 +829,7 @@ fn canonical_authority(origin: &str) -> Result<String, PublicationError> {
 /// `script-src`. Both the nonced shell and the asset-less page use this one string.
 fn shell_policy(script_src: &str, authority: &str) -> String {
     format!(
-        "default-src 'self'; script-src {script_src}; style-src-elem 'self'; style-src-attr 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self'; connect-src 'self' wss://{authority}; worker-src 'self' blob:; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'"
+        "default-src 'self'; script-src {script_src}; style-src-elem 'self'; style-src-attr 'unsafe-inline'; img-src 'self' data: blob: https://tile.openstreetmap.org https://*.basemaps.cartocdn.com; font-src 'self'; connect-src 'self' wss://{authority}; worker-src 'self' blob:; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'"
     )
 }
 
@@ -858,7 +858,7 @@ mod shell_policy_tests {
     fn the_static_shell_policy_is_the_shell_policy_without_a_nonce() {
         assert_eq!(
             static_shell_csp("https://erp.example.test:8443/").unwrap(),
-            "default-src 'self'; script-src 'self'; style-src-elem 'self'; style-src-attr 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self'; connect-src 'self' wss://erp.example.test:8443; worker-src 'self' blob:; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'"
+            "default-src 'self'; script-src 'self'; style-src-elem 'self'; style-src-attr 'unsafe-inline'; img-src 'self' data: blob: https://tile.openstreetmap.org https://*.basemaps.cartocdn.com; font-src 'self'; connect-src 'self' wss://erp.example.test:8443; worker-src 'self' blob:; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'"
         );
         for origin in [
             "https://erp.example.test/erp",
