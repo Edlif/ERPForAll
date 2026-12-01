@@ -8,6 +8,9 @@ use erp_sdk::{Operation, PrincipalKind};
 
 erp_sdk::model_ref!(Invoice = "account.move");
 
+#[extend(Invoice, addon = "account_reporting")]
+struct InvoiceCategoryReport {}
+
 erp_sdk::assistant_skill!(erp_sdk::ai::skills::AssistantSkill {
     name: "account_reporting.category_revenue",
     phrases: &[

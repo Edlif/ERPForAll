@@ -410,6 +410,27 @@ pub(super) fn present(data: &LabelledData, indonesian: bool) -> Result<Option<(S
 )]
 mod tests {
     use super::*;
+
+    #[test]
+    fn category_revenue_and_capabilities_register_in_the_native_orm() {
+        erp_testkit::Harness::builder([
+            &erp_addon_base::ADDON,
+            &erp_addon_web::ADDON,
+            &erp_addon_uom::ADDON,
+            &erp_addon_product::ADDON,
+            &erp_addon_analytic::ADDON,
+            &erp_addon_account::ADDON,
+            &erp_addon_reporting::ADDON,
+            &erp_addon_account_reporting::ADDON,
+            &erp_addon_ai_base::ADDON,
+        ])
+        .require_sql_objects([
+            &erp_addon_account::reconcile::history_guard::MANIFEST,
+            &erp_addon_account_reporting::schema::MANIFEST,
+        ])
+        .check()
+        .expect("native report and Assistant capabilities must build before upgrading a database");
+    }
     #[test]
     fn only_unqualified_report_requests_can_run_without_interpreting_filters() {
         assert!(direct_request("Breakdown omzet per kategori produk?"));
