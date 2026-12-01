@@ -404,8 +404,13 @@ mod pivot_settings_tests {
             ("web.pivot_max_cells", 20_000, 1_000, 1_000_000),
             ("web.graph_max_groups", 1000, 50, 20_000),
         ];
-        assert_eq!(declarations.len(), expected.len());
-        for (setting, (key, default, floor, bound)) in declarations.iter().zip(expected) {
+        // the bounds are the integer settings; the addon declares others (the active theme)
+        let bounds: Vec<_> = declarations
+            .iter()
+            .filter(|setting| matches!(setting.kind(), SettingKind::Integer { .. }))
+            .collect();
+        assert_eq!(bounds.len(), expected.len());
+        for (setting, (key, default, floor, bound)) in bounds.into_iter().zip(expected) {
             assert_eq!(setting.key(), key);
             assert_eq!(setting.read_groups(), &["base.group_user"]);
             assert_eq!(setting.write_groups(), &["base.group_system"]);
