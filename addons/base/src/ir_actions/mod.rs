@@ -1015,6 +1015,82 @@ impl IrActionsServer {
         crate::server_action::check_runners(this.as_records().env().registry())?;
         sup.call(tx, this.as_records(), ()).await
     }
+
+    /// The server actions bound to the Actions menu of `res_model` that the caller may see, in
+    /// menu order, as a list of `{id, name}`. [`get_bindings`] decides what the caller sees (the
+    /// actions' groups); the caller needs read access to `res_model`.
+    ///
+    /// # Errors
+    /// `Validation` for a model the registry does not have; `Access` without read access.
+    #[method]
+    #[rpc(effect = read, model)]
+    async fn erp_bound_actions(
+        this: &RecordSet<IrActionsServer>,
+        tx: &mut Transaction,
+        res_model: String,
+    ) -> Result<Value> {
+        let env = this.as_records().env().clone();
+        let bindings = get_bindings(tx, &env, &res_model).await?;
+        env.records(&res_model)?
+            .check_access(tx, Operation::Read)
+            .await?;
+        let bound: Vec<i64> = bindings.action().iter().map(|b| b.id().get()).collect();
+        // the bindings hold every action type; the menu runs server actions only
+        let rows = tx
+            .query("SELECT id FROM ir_act_server WHERE id = ANY($1)", &[&bound])
+            .await?;
+        let server: Vec<i64> = rows.iter().map(|row| row.get(0)).collect();
+        let mut list = Vec::with_capacity(server.len());
+        for binding in bindings.action() {
+            if !server.contains(&binding.id().get()) {
+                continue;
+            }
+            let mut entry = erp_sdk::ValueMap::with_capacity(2);
+            entry.insert("id".to_owned(), Value::Int(binding.id().get()));
+            entry.insert(
+                "name".to_owned(),
+                binding
+                    .values()
+                    .get("name")
+                    .cloned()
+                    .unwrap_or(Value::False),
+            );
+            list.push(Value::Map(Arc::new(entry)));
+        }
+        Ok(Value::List(list.into()))
+    }
+
+    /// Run the server action `action_id` on `res_ids` of `res_model` as the caller (the Actions
+    /// menu of the web client). Answers the action the client does next, or `false`.
+    ///
+    /// # Errors
+    /// `Validation` for an id that is not positive; everything
+    /// [`crate::server_action::run_server_action`] refuses (it checks the caller's right to run
+    /// the action: the action's groups, or write access to the records).
+    #[method]
+    #[rpc(effect = write, model)]
+    async fn erp_run(
+        this: &RecordSet<IrActionsServer>,
+        tx: &mut Transaction,
+        action_id: i64,
+        res_model: String,
+        res_ids: Vec<i64>,
+    ) -> Result<Value> {
+        let env = this.as_records().env().clone();
+        let ids = res_ids
+            .iter()
+            .map(|id| {
+                erp_sdk::RealId::new(*id)
+                    .ok_or_else(|| Error::validation(format!("{id} is not a record id")))
+            })
+            .collect::<Result<Vec<_>>>()?;
+        let request =
+            crate::server_action::RunRequest::new(ActionId::new(action_id)?, &res_model, &ids);
+        let next = crate::server_action::run_server_action(tx, &env, &request).await?;
+        Ok(next.map_or(Value::False, |action| {
+            Value::Json(Arc::new(action.into_value()))
+        }))
+    }
 }
 
 /// Whether `vals` writes the x2many or scalar field `field`.

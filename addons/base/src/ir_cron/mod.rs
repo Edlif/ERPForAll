@@ -395,6 +395,7 @@ impl IrCron {
     /// Run the cron as soon as a worker is free (the admin button). The caller needs write
     /// access to the scheduled action.
     #[method]
+    #[rpc(effect = write)]
     async fn method_direct_trigger(this: &RecordSet<IrCron>, tx: &mut Transaction) -> Result<bool> {
         this.ensure_one()?;
         this.as_records().check_access(tx, Operation::Write).await?;

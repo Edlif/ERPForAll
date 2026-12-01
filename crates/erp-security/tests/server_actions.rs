@@ -17,6 +17,8 @@ mod context_path;
 mod mutation_cases;
 #[path = "server_actions/payload_cases.rs"]
 mod payload_cases;
+#[path = "server_actions/rpc_cases.rs"]
+mod rpc_cases;
 #[path = "server_actions/script_cases.rs"]
 mod script_cases;
 

@@ -134,8 +134,11 @@ pub fn request_bytes(
         wire.push_str(&format!("{name}: {value}\r\n"));
     }
     wire.push_str("\r\n");
-    stream.write_all(wire.as_bytes()).unwrap();
-    stream.write_all(body).unwrap();
+    // One write for head and body: the server may answer a refusal from the head alone and close,
+    // and a body that arrives after that close resets the connection under the reply being read.
+    let mut request = wire.into_bytes();
+    request.extend_from_slice(body);
+    stream.write_all(&request).unwrap();
     let mut bytes = Vec::new();
     stream.read_to_end(&mut bytes).unwrap();
     let split = bytes

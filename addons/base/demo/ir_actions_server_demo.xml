@@ -1,0 +1,61 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+Demo automation written in Luau (docs/automation.md): a server action bound to the Actions button of
+     contacts, and a scheduled action that undoes its mark. Both run with the rights of the user who
+     starts them (the scheduled action: the user it was loaded as) and only touch the Reference
+     field of contacts.
+-->
+<erp>
+  <record id="action_demo_flag_no_phone" model="ir.actions.server">
+    <field name="name">Flag contacts without a phone number</field>
+    <field name="model_id" ref="base.model_res_partner"/>
+    <field name="binding_model_id" ref="base.model_res_partner"/>
+    <field name="state">code</field>
+    <field name="code"><![CDATA[-- `records` are the selected contacts, each {id, model}.
+local ids = {}
+for _, r in ipairs(records) do
+    table.insert(ids, r.id)
+end
+
+-- Host calls go through the ORM with the caller's rights.
+local flagged = {}
+for _, r in ipairs(env.search("res.partner", {{"id", "in", ids}, {"phone", "=", false}})) do
+    table.insert(flagged, r.id)
+end
+
+if #flagged > 0 then
+    env.write("res.partner", flagged, {ref = "NO-PHONE"})
+end
+
+-- What the client does next: a notification.
+action = {
+    type = "ir.actions.client",
+    tag = "display_notification",
+    params = {
+        title = "Contacts checked",
+        message = #flagged .. " of " .. #ids .. " selected contacts have no phone number; their Reference is now NO-PHONE.",
+        type = #flagged > 0 and "warning" or "success",
+    },
+}
+]]></field>
+  </record>
+
+  <record id="cron_demo_unflag_phone" model="ir.cron">
+    <field name="name">Clear the NO-PHONE mark of contacts that got a phone number</field>
+    <field name="model_id" ref="base.model_res_partner"/>
+    <field name="state">code</field>
+    <field name="interval_number" eval="1"/>
+    <field name="interval_type">days</field>
+    <field name="code"><![CDATA[-- A scheduled action has no selected records: it searches for its own (256 at most per search).
+local done = env.search("res.partner", {{"ref", "=", "NO-PHONE"}, {"phone", "!=", false}}, 256)
+local ids = {}
+for _, r in ipairs(done) do
+    table.insert(ids, r.id)
+end
+if #ids > 0 then
+    env.write("res.partner", ids, {ref = false})
+end
+log("cleared the NO-PHONE mark of " .. #ids .. " contacts")
+]]></field>
+  </record>
+</erp>

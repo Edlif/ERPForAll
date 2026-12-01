@@ -490,6 +490,19 @@ const ACTION_KEY_GUARDS: &[Guard] = &[
     refusal(Op::Write, 500, PROGRAMMING_ERROR, ACTION_KEY, true),
     refusal(Op::Unlink, 500, PROGRAMMING_ERROR, ACTION_KEY, true),
 ];
+// A scheduled action runs as its user, and nobody but the system changes one that runs as
+// somebody else (addons/base/src/ir_cron/mod.rs, `refuse_other_users`). The matrix's records are
+// created by the provisioning administrator, so the administrator of the cells writes another
+// user's cron and is refused after the access check; it may still delete it.
+const CRON_GUARDS: &[Guard] = &[refusal(
+    Op::Write,
+    403,
+    ACCESS_ERROR,
+    "choosing another user than your own for a scheduled action needs the 'jobs.enqueue_as' \
+     elevation, which is recorded by the audit trail of a later release; that hook is not available \
+     yet, so the change is refused",
+    false,
+)];
 const APPROVAL_GUARDS: &[Guard] = &[refusal(
     Op::Unlink,
     422,
@@ -863,9 +876,17 @@ pub const MANIFEST: &[ModelCase] = &[
         "ir.actions.server",
         "Server Actions",
         NO_ROW_BASIS,
-        ADMIN_READS,
-        Rows::Absent,
+        ADMIN_ALL,
+        Rows::Created,
         &[],
+    ),
+    base(
+        "ir.cron",
+        "Scheduled Action",
+        NO_ROW_BASIS,
+        ADMIN_ALL,
+        Rows::Created,
+        CRON_GUARDS,
     ),
     base(
         "ir.approval.policy",
@@ -1066,7 +1087,6 @@ pub const MANIFEST: &[ModelCase] = &[
     service("ir.capability", "base"),
     service("ir.config.setting.scope", "base"),
     service("ir.config.setting.value", "base"),
-    service("ir.cron", "base"),
     service("ir.cron.trigger", "base"),
     service("ir.module.category", "base"),
     service("ir.module.module.dependency", "base"),
@@ -1642,6 +1662,7 @@ impl Marker {
             "ir.sequence.date_range" => Marker::Int("number_next"),
             "report.job" => Marker::Int("total"),
             "report.paperformat" => Marker::Int("header_spacing"),
+            "ir.cron" => Marker::Int("interval_number"),
             "ir.actions.act_window.view"
             | "ir.actions.server"
             | "ir.model.fields.selection"
@@ -2240,6 +2261,11 @@ impl<'a, 'f> Crud<'a, 'f> {
             }
             "ir.actions.server" => json!({
                 "name": tag, "state": "code", "model_id": self.model_id("res.partner")
+            }),
+            // held, so no worker runs it during the matrix
+            "ir.cron" => json!({
+                "name": tag, "state": "code", "model_id": self.model_id("res.partner"),
+                "active": false,
             }),
             // "allow" for a user's read is what holds without any revision, so the revision
             // changes nothing for the other cells

@@ -2,7 +2,7 @@
 import type { ClientError } from "./transport.js";
 
 /** Language presentation only: no parsing, execution or authorization is implied. */
-export type CodeEditorMode = "text" | "javascript" | "xml" | "qweb" | "scss" | "python" | "json" | "bash";
+export type CodeEditorMode = "text" | "javascript" | "xml" | "qweb" | "scss" | "python" | "json" | "bash" | "lua";
 export type CodeEditorTheme = "auto" | "light" | "dark";
 export type CodeSessionId = string | number;
 

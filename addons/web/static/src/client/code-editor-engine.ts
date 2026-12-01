@@ -6,6 +6,7 @@ import "ace-builds/src-noconflict/mode-scss";
 import "ace-builds/src-noconflict/mode-python";
 import "ace-builds/src-noconflict/mode-json";
 import "ace-builds/src-noconflict/mode-sh";
+import "ace-builds/src-noconflict/mode-lua";
 import { ClientError } from "./transport.js";
 import { CodeSessions, codeEditorLimits, codeEditorText, codePlainOptions, codeSessionId, type CodeSelection } from "./code-editor-session.js";
 import { registerCodeQWebMode } from "./code-editor-qweb.js";

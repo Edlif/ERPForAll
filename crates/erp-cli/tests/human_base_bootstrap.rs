@@ -587,7 +587,8 @@ enum AdminRead {
     /// test checks that create, write and unlink are refused.
     ReadOnly,
     /// Full access for the system group, granted: `ir.config_parameter`,
-    /// whose secret keys stay hidden (probed separately).
+    /// whose secret keys stay hidden (probed separately), and the server and scheduled actions
+    /// an administrator writes.
     Managed,
 }
 
@@ -614,7 +615,7 @@ const TECHNICAL_CATEGORIES: [&str; 9] = [
     "technical_reporting_menu",
 ];
 
-const TECHNICAL_SCREENS: [Screen; 25] = {
+const TECHNICAL_SCREENS: [Screen; 26] = {
     use AdminRead::{Granted, Managed, ReadOnly};
     const fn s(
         menu: &'static str,
@@ -728,7 +729,7 @@ const TECHNICAL_SCREENS: [Screen; 25] = {
             "technical_act_server_action",
             "ir.actions.server",
             "technical_act_server",
-            ReadOnly,
+            Managed,
         ),
         s(
             "technical_act_client_menu",
@@ -793,6 +794,14 @@ const TECHNICAL_SCREENS: [Screen; 25] = {
             "ir.job",
             "technical_job",
             Granted,
+        ),
+        s(
+            "technical_cron_menu",
+            "technical_automation_menu",
+            "technical_cron_action",
+            "ir.cron",
+            "technical_cron",
+            Managed,
         ),
         s(
             "technical_job_runs_menu",
@@ -2368,9 +2377,10 @@ async fn technical_menu_and_views() {
         );
         read_probes += 1;
     }
-    // the ten read-only models of the lead's r3 decision plus `ir.config_parameter` (Managed); two of
-    // them, the sequence models, answer an internal user (probed above as 200)
-    assert_eq!(read_probes, 11, "internal-user read probes");
+    // the nine read-only models of the lead's r3 decision plus the managed ones
+    // (`ir.config_parameter`, `ir.actions.server`, `ir.cron`); two of the read-only ones, the
+    // sequence models, answer an internal user (probed above as 200)
+    assert_eq!(read_probes, 12, "internal-user read probes");
 
     drop(client);
     drop(service);

@@ -35,10 +35,12 @@ data = [
     "data/technical_views.xml",
 ]
 # Loaded only when the database is created with demo data: invented partners, extra active currencies and
-# their demo rates. No demo users (a demo user needs a password; demo data never ships credentials).
+# their demo rates, and two Luau automations on contacts (a server action and a scheduled action).
+# No demo users (a demo user needs a password; demo data never ships credentials).
 demo = [
     "demo/res_currency_demo.xml",
     "demo/res_currency_rate_demo.xml",
     "demo/res_partner_demo.xml",
     "demo/res_partner_bank_demo.xml",
+    "demo/ir_actions_server_demo.xml",
 ]

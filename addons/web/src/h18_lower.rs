@@ -4076,6 +4076,7 @@ mod tests {
             "qweb",
             "scss",
             "bash",
+            "lua",
             "text",
         ] {
             let xml = format!(

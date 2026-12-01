@@ -11,7 +11,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import path from "node:path";
 
 export const CODE_EDITOR_STATES = Object.freeze(["default", "empty", "hover", "focus", "edited", "undo", "redo", "readonly", "disabled", "required", "invalid", "error"]);
-const modes = ["text", "javascript", "xml", "qweb", "scss", "python", "json", "bash"];
+const modes = ["text", "javascript", "xml", "qweb", "scss", "python", "json", "bash", "lua"];
 const markerProbeNames = ["ace_selection", "ace_active-line", "ace_selected-word", "ace_highlight-marker", "ace_selection+ace_highlight-marker", "ace_highlight-marker+ace_selection", "ace_active-line+ace_selection", "ace_selection+ace_active-line", "ace_selected-word+ace_selection", "ace_selection+ace_selected-word"];
 const partialScope = "moli-native-selection-excluded";
 const partialExcludedChecks = ["sourceGeometry", "caretGeometry", "nativeCursorRestoration", "nativeSelectionGeometry"];
@@ -484,7 +484,7 @@ new MutationObserver(records=>{for(const record of records)for(const node of rec
     const contrastFailures = [];
     for (const theme of themes) for (const width of widths) {
       await page.setViewportSize({ width, height: 900 }); await page.evaluate(value => { document.documentElement.dataset.theme = value; }, theme);
-      const samples = { text: "plain source", javascript: "/** @param {number} count */\nconst count = /ready/;\nconsole.log(count + 42);", xml: '<node name="value"/>', qweb: '<t t-if="ready"><span t-out="name"/></t>', scss: "$accent: #123456; .item { color: $accent; }", python: "def answer():\n    print(42)\n    return True", json: '{"answer":42}', bash: '#!/bin/bash\necho "ready"' };
+      const samples = { text: "plain source", javascript: "/** @param {number} count */\nconst count = /ready/;\nconsole.log(count + 42);", xml: '<node name="value"/>', qweb: '<t t-if="ready"><span t-out="name"/></t>', scss: "$accent: #123456; .item { color: $accent; }", python: "def answer():\n    print(42)\n    return True", json: '{"answer":42}', bash: '#!/bin/bash\necho "ready"', lua: 'local count = 42\nif count > 0 then log("ready") end' };
       for (const mode of modes) {
         await show("default", mode, samples[mode]); assert.equal(await page.locator("[data-code-mode]").getAttribute("data-code-mode"), mode); assert.equal((await status()).value, samples[mode]);
         if (mode !== "text") {
