@@ -86,9 +86,7 @@ impl ThemeDecl {
                 self.id, self.addon.name
             )));
         }
-        if self.name.is_empty()
-            || self.name.len() > 128
-            || self.name.chars().any(char::is_control)
+        if self.name.is_empty() || self.name.len() > 128 || self.name.chars().any(char::is_control)
         {
             return Err(Error::validation(format!(
                 "Invalid theme name declared by addon '{}'.",
@@ -110,7 +108,11 @@ impl ThemeDecl {
                 self.stylesheet, self.addon.name
             )));
         }
-        if self.preview_colors.iter().any(|hex| !is_valid_hex_color(hex)) {
+        if self
+            .preview_colors
+            .iter()
+            .any(|hex| !is_valid_hex_color(hex))
+        {
             return Err(Error::validation(format!(
                 "Invalid theme preview colors declared by addon '{}'.",
                 self.addon.name

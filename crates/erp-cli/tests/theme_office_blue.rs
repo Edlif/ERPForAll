@@ -145,7 +145,12 @@ async fn theme_lifecycle() {
         let desc = describe(&env, &mut tx, SettingsScope::Global {})
             .await
             .unwrap();
-        assert!(!desc.declarations.iter().any(|d| d.app == "theme_office_blue"));
+        assert!(
+            !desc
+                .declarations
+                .iter()
+                .any(|d| d.app == "theme_office_blue")
+        );
         let active_decl = desc
             .declarations
             .iter()
@@ -218,7 +223,10 @@ async fn theme_lifecycle() {
         .await
         .unwrap();
     assert_css(&other_installed.orm, true).await;
-    assert_eq!(catalog(&other_installed.orm).await.active_theme, DEFAULT_THEME_ID);
+    assert_eq!(
+        catalog(&other_installed.orm).await.active_theme,
+        DEFAULT_THEME_ID
+    );
     assert_eq!(catalog(&installed.orm).await.active_theme, "office-blue");
 
     assert_internal_reader_cannot_save(&installed.orm, &a).await;

@@ -225,11 +225,8 @@ impl ArtifactSnapshot {
         if self.stamps.get("") != Some(&pinned) {
             return Err(changed(&self.addon));
         }
-        let current = Self::capture_with_options(
-            &self.addon,
-            &self.root_path,
-            self.exclude_static_sources,
-        )?;
+        let current =
+            Self::capture_with_options(&self.addon, &self.root_path, self.exclude_static_sources)?;
         if self.ancestors != current.ancestors
             || self.stamps != current.stamps
             || self.digest != current.digest

@@ -282,16 +282,14 @@ fn release_identities_with_mode(
     for (name, expected) in addons {
         let name = ModuleName::new(name).map_err(module_error)?;
         let addon_dir = root.join("addons").join(name.as_str());
-        let snapshot = ArtifactSnapshot::capture(name.as_str(), &addon_dir)
-            .map_err(module_error)?;
+        let snapshot =
+            ArtifactSnapshot::capture(name.as_str(), &addon_dir).map_err(module_error)?;
         let snapshot = if expected.as_str() == Some(snapshot.digest()) {
             snapshot
         } else if allow_legacy_static && !explicit_static_excludes {
-            let legacy = ArtifactSnapshot::capture_including_static_sources(
-                name.as_str(),
-                &addon_dir,
-            )
-            .map_err(module_error)?;
+            let legacy =
+                ArtifactSnapshot::capture_including_static_sources(name.as_str(), &addon_dir)
+                    .map_err(module_error)?;
             if expected.as_str() != Some(legacy.digest()) {
                 return Err(refused(format!(
                     "Release addon '{}' identity differs from its admitted files",
@@ -458,7 +456,9 @@ fn legacy_release_hashes(root: &Path) -> Result<BTreeMap<ModuleName, String>> {
 pub(crate) fn previous_release_identities(root: &Path) -> Result<PreviousRelease> {
     let receipt = release_receipt(root)?;
     if receipt.get("addon_identities").is_some() {
-        Ok(PreviousRelease::Verified(release_identities_with_mode(root, true)?))
+        Ok(PreviousRelease::Verified(release_identities_with_mode(
+            root, true,
+        )?))
     } else {
         legacy_release_hashes(root)?;
         Ok(PreviousRelease::Legacy)

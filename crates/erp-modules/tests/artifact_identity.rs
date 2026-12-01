@@ -341,12 +341,25 @@ fn compile_only_static_sources_are_excluded_from_db_identity_but_retained_for_le
         .to_owned();
     fs::create_dir_all(root.join("static/src/client")).unwrap();
     fs::create_dir_all(root.join("static/tests")).unwrap();
-    fs::write(root.join("static/src/client/client.css"), "body { color: teal; }").unwrap();
-    fs::write(root.join("static/tests/theme.test.ts"), "test('ok', () => {});").unwrap();
+    fs::write(
+        root.join("static/src/client/client.css"),
+        "body { color: teal; }",
+    )
+    .unwrap();
+    fs::write(
+        root.join("static/tests/theme.test.ts"),
+        "test('ok', () => {});",
+    )
+    .unwrap();
 
     let after = ArtifactSnapshot::capture("note", &root).unwrap();
     assert_eq!(after.digest(), before);
-    assert!(!after.files().keys().any(|p| p.starts_with("static/src/") || p.starts_with("static/tests/")));
+    assert!(
+        !after
+            .files()
+            .keys()
+            .any(|p| p.starts_with("static/src/") || p.starts_with("static/tests/"))
+    );
     after.verify_unchanged().unwrap();
 
     // Pre-transition verifier retains static/src and static/tests bytes for previous releases.
@@ -360,7 +373,11 @@ fn compile_only_static_sources_are_excluded_from_db_identity_but_retained_for_le
     fs::write(root.join("static/description/icon.svg"), "<svg/>").unwrap();
     let with_icon = ArtifactSnapshot::capture("note", &root).unwrap();
     assert_ne!(with_icon.digest(), before);
-    assert!(with_icon.files().contains_key("static/description/icon.svg"));
+    assert!(
+        with_icon
+            .files()
+            .contains_key("static/description/icon.svg")
+    );
 
     // Addons declaring static/dist/manifest.json (such as runtime-served theme addons)
     // retain static/src files in their admitted snapshot so ui_assets can read them.
@@ -371,6 +388,10 @@ fn compile_only_static_sources_are_excluded_from_db_identity_but_retained_for_le
     )
     .unwrap();
     let with_dist_manifest = ArtifactSnapshot::capture("note", &root).unwrap();
-    assert!(with_dist_manifest.files().contains_key("static/src/client/client.css"));
+    assert!(
+        with_dist_manifest
+            .files()
+            .contains_key("static/src/client/client.css")
+    );
     with_dist_manifest.verify_unchanged().unwrap();
 }

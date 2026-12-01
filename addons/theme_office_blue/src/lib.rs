@@ -24,7 +24,10 @@ mod tests {
         decl.validate().unwrap();
         assert_eq!(decl.addon.name, "theme_office_blue");
         assert_eq!(decl.name, "Office Blue");
-        assert_eq!(decl.stylesheet_url(), "/theme_office_blue/static/src/theme.css");
+        assert_eq!(
+            decl.stylesheet_url(),
+            "/theme_office_blue/static/src/theme.css"
+        );
         assert_eq!(decl.shell, erp_sdk::theme::ThemeShell::OfficeSidebar);
     }
 }
