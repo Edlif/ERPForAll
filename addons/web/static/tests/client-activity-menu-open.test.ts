@@ -1,4 +1,5 @@
 /*! SPDX-License-Identifier: MIT OR Apache-2.0 */
+import { entryUrl } from "./support/entry-url.js";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { configureClientTemplates } from "../src/client/registry.js";
 import { HumanApp } from "../src/client/app.js";
@@ -208,16 +209,16 @@ test("openActivities anchors on My Activities, normalizes, opens the list and fo
   await open(activityAction);
   expect(log).toContain("ir.actions.act_window/search_read");
   expect(log).toContain("mail.activity/erp_normalize_action_result");
-  expect(location.search).toContain("method_action=");
-  expect(location.pathname).toBe("/erp/action-30");
+  expect(entryUrl().search).toContain("method_action=");
+  expect(entryUrl().pathname).toBe("/erp/action-30");
   expect(root.textContent).toContain("Contact");
   expect(root.querySelector("[data-client-content]")!.contains(document.activeElement)).toBe(true);
   // the first control of the list itself, not of the control panel above it
   expect(root.querySelector(".list-table")!.contains(document.activeElement)).toBe(true);
   // "View all activities": the persisted action itself, with no method action
   await open(null);
-  expect(location.pathname).toBe("/erp/action-30");
-  expect(location.search).not.toContain("method_action");
+  expect(entryUrl().pathname).toBe("/erp/action-30");
+  expect(entryUrl().search).not.toContain("method_action");
 });
 
 type Opener = { openActivities(action: unknown): Promise<void>; navigate(...args: unknown[]): Promise<void>; methodActions: { entries: Map<string, unknown> } };

@@ -1,4 +1,5 @@
 /*! SPDX-License-Identifier: MIT OR Apache-2.0 */
+import { entryUrl } from "./support/entry-url.js";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { configureClientTemplates, registerServiceController } from "../src/client/registry.js";
 import { ClientError } from "../src/client/transport.js";
@@ -284,7 +285,7 @@ test("Autosave triggers before pager navigates to adjacent record", async () => 
   await vi.waitFor(() => expect(saved.length).toBeGreaterThan(0));
   expect(saved[0]).toEqual({ name: "Updated In Pager" });
   await vi.waitFor(() => expect(root.querySelector(".form-pager .pager-count")?.textContent).toBe("2 / 2"));
-  expect(window.location.search).toContain("id=6");
+  expect(entryUrl().search).toContain("id=6");
 });
 
 test("collapsed breadcrumbs dropdown keyboard roving focus and Escape dismissal", () => {
@@ -464,8 +465,8 @@ test.each([
   for (const nav of [".app-sections", ".office-navigation", ".mobile-drawer"]) {
     expect(root.querySelector(`${nav} [aria-current="page"]`)?.getAttribute("data-menu-id")).toBe(String(active));
   }
-  expect(new URL(location.href).searchParams.get("menu")).toBe(String(menu));
-  expect(location.pathname).toBe("/erp/action-20");
+  expect(entryUrl().searchParams.get("menu")).toBe(String(menu));
+  expect(entryUrl().pathname).toBe("/erp/action-20");
 });
 
 test.each([10, 99])("a legacy window bookmark under menu %i still opens when a new client dashboard replaces it", async menu => {
@@ -485,7 +486,7 @@ test.each([10, 99])("a legacy window bookmark under menu %i still opens when a n
   const request = fetch.mock.calls.find(([path]) => path.endsWith("erp_load_web_action_views"));
   expect(JSON.parse(String(request?.[1]?.body))).toMatchObject({ ids: [20], bookmark: true });
   expect(root.querySelector("[data-control-breadcrumbs]")?.textContent).toContain("Project Roadmap");
-  expect(location.search).toBe(`?menu=${menu}&id=6&view_type=form`);
+  expect(entryUrl().search).toBe(`?menu=${menu}&id=6&view_type=form`);
 });
 
 test("an archived shortcut cannot substitute a visible action when its original action is refused", async () => {
@@ -660,5 +661,5 @@ test("a native Gantt opens from its window action, updates its bookmark, and hid
   expect(date.value).toBe("2026-11-23");
   date.value = "2026-12-07";
   date.dispatchEvent(new Event("change", { bubbles: true }));
-  await vi.waitFor(() => expect(new URL(location.href).searchParams.get("gantt_date")).toBe("2026-12-07"));
+  await vi.waitFor(() => expect(entryUrl().searchParams.get("gantt_date")).toBe("2026-12-07"));
 });

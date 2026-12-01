@@ -1,4 +1,5 @@
 /*! SPDX-License-Identifier: MIT OR Apache-2.0 */
+import { entryUrl } from "./support/entry-url.js";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { HumanApp } from "../src/client/app.js";
 import { ClientError } from "../src/client/transport.js";
@@ -1145,7 +1146,7 @@ async function startApp(path: string, options: { tolerant?: boolean } = {}) {
   if (options.tolerant) await app.start().catch((error: unknown) => { failure = error as { message?: string }; }); else await app.start();
   return { root, calls, failure: () => failure, of: (method: string) => calls.filter(call => call.method === method) };
 }
-const query = (): URLSearchParams => new URL(window.location.href).searchParams;
+const query = (): URLSearchParams => entryUrl().searchParams;
 const pivotParams = (): string[] => [...query().keys()].filter(key => key.startsWith("pivot_")).sort();
 const ready = (root: HTMLElement) => vi.waitFor(() => expect(root.querySelector(".pivot-table")).not.toBeNull());
 const choose = (root: HTMLElement, text: string): void => { [...root.querySelectorAll<HTMLElement>(".pivot-field-menu [role=menuitem]")].find(item => item.textContent === text)!.click(); };
@@ -1183,7 +1184,7 @@ test("expanding writes the address, and opening that address again restores the 
   expect(query().get("pivot_cols")).toBe("state");
   expect(JSON.parse(query().get("pivot_open")!)).toEqual({ r: [[], ["normal"]], c: [[]] });
   expect(query().get("view_type")).toBe("pivot");
-  const address = window.location.search;
+  const address = entryUrl().search;
   const text = cells(first.root, "tbody .pivot-cell");
   closeApp();
   const again = await startApp(`/erp/action-20${address}`);
@@ -1192,7 +1193,7 @@ test("expanding writes the address, and opening that address again restores the 
   expect(again.of("formatted_read_grouping_sets")[0]!.body["grouping_sets"]).toHaveLength(6); // two row depths by two column depths, with their totals
   expect(cells(again.root, ".pivot-row-header")).toEqual(["Total", "Normal", "Ada", "High", "None"]);
   expect(cells(again.root, "tbody .pivot-cell")).toEqual(text);
-  expect(window.location.search).toBe(address);
+  expect(entryUrl().search).toBe(address);
 });
 
 /// (measures, sort and flip are in the address too)
@@ -1210,7 +1211,7 @@ test("the measures, the sort and a flip are kept in the address and come back af
   expect(query().get("pivot_rows")).toBe("state");
   expect(query().get("pivot_cols")).toBe("priority");
   expect(query().get("pivot_sort")).toBeNull(); // no sort is what the arch declares: nothing to keep
-  const address = window.location.search;
+  const address = entryUrl().search;
   closeApp();
   const again = await startApp(`/erp/action-20${address}`);
   await ready(again.root);
@@ -1226,7 +1227,7 @@ test("a cell opens its records as a list and the way back restores the pivot wit
   header(root, "row", [k("normal")]).click();
   choose(root, "Author");
   await vi.waitFor(() => expect(cells(root, ".pivot-row-header")).toContain("Ada"));
-  const pivotAddress = window.location.href;
+  const pivotAddress = entryUrl().href;
   const cell = root.querySelector<HTMLButtonElement>('.pivot-cell-link[aria-label^="10 Size, Normal, Ada, Draft"]')!;
   cell.click();
   await vi.waitFor(() => expect(root.querySelector(".list-table")).not.toBeNull());
@@ -1242,7 +1243,7 @@ test("a cell opens its records as a list and the way back restores the pivot wit
   expect(root.querySelector("h1.breadcrumb-current")!.textContent).toBe("Normal / Ada / Draft");
   crumb.click();
   await ready(root);
-  expect(window.location.href).toBe(pivotAddress);
+  expect(entryUrl().href).toBe(pivotAddress);
   expect(cells(root, ".pivot-row-header")).toEqual(["Total", "Normal", "Ada", "High", "None"]);
 });
 
@@ -1299,10 +1300,10 @@ test("a search read that answers after the user went back to the list does not p
   await vi.waitFor(() => expect(of("formatted_read_grouping_sets")).toHaveLength(2));
   root.querySelector<HTMLButtonElement>('.view-btn[aria-label="list view"]')!.click();
   await vi.waitFor(() => expect(root.querySelector(".list-table")).not.toBeNull());
-  const address = window.location.href;
+  const address = entryUrl().href;
   holdReads = undefined; open();
   await new Promise(resolve => setTimeout(resolve, 20));
-  expect(window.location.href).toBe(address);
+  expect(entryUrl().href).toBe(address);
   expect(query().get("view_type")).not.toBe("pivot");
   expect(pivotParams()).toEqual([]);
   expect(root.querySelector(".pivot-table")).toBeNull();
@@ -1381,7 +1382,7 @@ test("an expansion whose state would not fit in the address is refused with a cl
   }
   expect(document.body.textContent).toContain("This table is too large to keep in the page address. Collapse some headers or show fewer measures first.");
   expect(of("formatted_read_grouping_sets")).toHaveLength(reads); // the refused expansion read nothing
-  expect(window.location.href.length).toBeLessThanOrEqual(2048 + window.location.origin.length);
+  expect(entryUrl().href.length).toBeLessThanOrEqual(2048 + window.location.origin.length);
 });
 
 // ---- cycle 9 review fixes (M1 to M3, S1, S3) ----
@@ -1397,10 +1398,10 @@ test("an expansion that answers after the user went to the list does not put the
   await vi.waitFor(() => expect(of("formatted_read_grouping_sets")).toHaveLength(2));
   root.querySelector<HTMLButtonElement>('.view-btn[aria-label="list view"]')!.click();
   await vi.waitFor(() => expect(root.querySelector(".list-table")).not.toBeNull());
-  const address = window.location.href;
+  const address = entryUrl().href;
   holdReads = undefined; open();
   await new Promise(resolve => setTimeout(resolve, 20));
-  expect(window.location.href).toBe(address);
+  expect(entryUrl().href).toBe(address);
   expect(pivotParams()).toEqual([]);
 });
 
@@ -1558,7 +1559,7 @@ test("the rows a search group-by made are kept in the address as pivot_rows, and
   await ready(first.root);
   groupByItem(await searchPanel(first.root), "By author").click();
   await vi.waitFor(() => expect(cells(first.root, ".pivot-row-header")).toEqual(["Total", "Ada", "Bo", "None"]));
-  const address = window.location.search;
+  const address = entryUrl().search;
   expect(query().has("search_groupby")).toBe(false);
   const text = cells(first.root, "tbody .pivot-cell");
   closeApp();

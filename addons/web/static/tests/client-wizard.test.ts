@@ -1,4 +1,5 @@
 /*! SPDX-License-Identifier: MIT OR Apache-2.0 */
+import { entryUrl } from "./support/entry-url.js";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { configureClientTemplates, registerClientAction, type ClientActionEnvironment } from "../src/client/registry.js";
 import { ErrorDialog } from "../src/client/error-dialog.js";
@@ -146,7 +147,7 @@ test("client action wizard returns the submit outcome, keeps its page, and resto
     return undefined;
   });
   await session.started;
-  const origin = location.href;
+  const origin = entryUrl().href;
   opener.focus();
   for (const [label, completed] of [["Cancel wizard", false], ["Confirm loan", true]] as const) {
     const outcome = screen.openWizard!("test.intake_wizard");
@@ -154,7 +155,7 @@ test("client action wizard returns the submit outcome, keeps its page, and resto
     dialogButton(label).click();
     await expect(outcome).resolves.toBe(completed);
     expect(document.querySelector(".wizard-dialog")).toBeNull();
-    expect(location.href).toBe(origin);
+    expect(entryUrl().href).toBe(origin);
     expect(document.activeElement).toBe(opener);
   }
   expect(mount).toHaveBeenCalledOnce();
@@ -177,7 +178,7 @@ const setup = async (result: unknown = { kind: "close" }, failure?: string, cust
     }
     return undefined;
   });
-  const url = location.href;
+  const url = entryUrl().href;
   session.root.querySelector<HTMLButtonElement>(".form-header-btn")!.click();
   await vi.waitFor(() => expect(document.querySelector("dialog")?.textContent).toContain("Lend this book?"));
   choice("Lend");
@@ -189,7 +190,7 @@ const dialogButton = (label: string) => [...document.querySelectorAll<HTMLButton
 /// (partial: mounted client with explicit HTTP fixtures; installed backend acceptance remains)
 test("method result opens an independent dialog and cancel writes nothing, refreshes caller once", async () => {
   const { root, calls, url } = await setup();
-  expect(location.href).toBe(url);
+  expect(entryUrl().href).toBe(url);
   expect(root.querySelector(".breadcrumb-current")?.textContent).toBe("Dune");
   const defaults = calls.find(c => c.path.includes("test.wizard/default_get"))!;
   expect(defaults.body["context"]).toEqual({ lang: "en_US", tz: "UTC", allowed_company_ids: [1], active_model: "test.book", active_id: 5, active_ids: [5], default_name: "Borrower" });
@@ -226,7 +227,7 @@ test("confirm saves new wizard before method and closes with one caller reload",
   expect(calls[method]!.body["context"]).toEqual({lang: "en_US", tz: "UTC", allowed_company_ids: [1], active_model: "test.book", active_id: 5, active_ids: [5], default_name: "Borrower"});
   expect(calls.filter(c => c.path.endsWith("confirm_loan"))).toHaveLength(1);
   await vi.waitFor(() => expect(calls.filter(c => c.path.includes("test.book/web_read")).length).toBe(before + 1));
-  expect(location.href).toBe(url);
+  expect(entryUrl().href).toBe(url);
 });
 
 /// (partial: mounted client with explicit HTTP fixtures; button clicked right after field edit runs after commit)
@@ -567,7 +568,7 @@ for (const failure of ["method", "normalization"] as const) {
       if (failure==="normalization" && path.endsWith("erp_normalize_action_result")) return new Response(JSON.stringify({name:"erp.exceptions.ValidationError",message:"Root result refused."}),{status:422,headers:{"Content-Type":"application/json"}});
       return undefined;
     });
-    const url=location.href;
+    const url=entryUrl().href;
     root.querySelector<HTMLButtonElement>(".form-header-btn")!.click();
     await vi.waitFor(()=>expect(document.querySelector(".choice-dialog")).not.toBeNull()); choice("Lend");
     await vi.waitFor(()=>expect(document.querySelector(".client-error-dialog")).not.toBeNull());
@@ -577,7 +578,7 @@ for (const failure of ["method", "normalization"] as const) {
     choice("Close"); root.querySelector<HTMLButtonElement>(".brand")!.click();
     await vi.waitFor(()=>expect(root.querySelector(".client-notification-message")?.textContent).toBe("The action outcome is unknown. This form is read-only; reloading cannot authorize another attempt."));
     expect(root.querySelector(".record-form")).not.toBeNull();
-    expect(location.href).toBe(url);
+    expect(entryUrl().href).toBe(url);
     root.querySelector<HTMLButtonElement>(".form-reload-btn")!.click();
     await vi.waitFor(()=>expect(calls.filter(c=>c.path.includes("test.book/web_read"))).toHaveLength(2));
     expect([...root.querySelectorAll<HTMLButtonElement>(".form-header-btn")].every(b=>b.disabled)).toBe(true);
@@ -634,7 +635,7 @@ test("current-list result saves once, carries literal scope through pages/forms/
   expect(calls.filter(call=>call.path.endsWith("/lend"))).toHaveLength(1);
   expect(calls.filter(call=>call.path.endsWith("web_save"))).toHaveLength(1);
   expect(calls.findIndex(call=>call.path.endsWith("web_save"))).toBeLessThan(calls.findIndex(call=>call.path.endsWith("/lend")));
-  const actionId = new URL(location.href).searchParams.get("method_action");
+  const actionId = entryUrl().searchParams.get("method_action");
   expect(actionId).not.toBeNull();
   const scope = {lang:"en_US",tz:"UTC",allowed_company_ids:[1],active_model:"test.book",active_id:5,active_ids:[5],default_name:"Visible"};
   const requests = () => calls.filter(call=>call.path.includes("test.loan/web_search_read"));
@@ -648,15 +649,15 @@ test("current-list result saves once, carries literal scope through pages/forms/
   expect(requests().every(call=>JSON.stringify(call.body["domain"])===JSON.stringify(related.domain))).toBe(true);
   root.querySelector<HTMLButtonElement>('.list-table tbody button.link')!.click();
   await vi.waitFor(()=>expect(root.querySelector('input[name="name"]')).not.toBeNull());
-  expect(new URL(location.href).searchParams.get("method_action")).toBe(actionId);
+  expect(entryUrl().searchParams.get("method_action")).toBe(actionId);
   expect(calls.find(call=>call.path.includes("test.loan/web_read"))!.body["context"]).toEqual(reads);
   history.back();
   await vi.waitFor(()=>expect(root.querySelector(".list-table")).not.toBeNull());
-  expect(new URL(location.href).searchParams.get("method_action")).toBe(actionId);
+  expect(entryUrl().searchParams.get("method_action")).toBe(actionId);
   expect(requests().at(-1)!.body["domain"]).toEqual(related.domain);
   history.forward();
   await vi.waitFor(()=>expect(root.querySelector('input[name="name"]')).not.toBeNull());
-  expect(new URL(location.href).searchParams.get("method_action")).toBe(actionId);
+  expect(entryUrl().searchParams.get("method_action")).toBe(actionId);
   [...root.querySelectorAll<HTMLButtonElement>("button")].find(button=>button.textContent==="New")!.click();
   await vi.waitFor(()=>expect(calls.some(call=>call.path.includes("test.loan/default_get"))).toBe(true));
   expect(calls.find(call=>call.path.includes("test.loan/default_get"))!.body["context"]).toEqual(scope);
@@ -674,7 +675,7 @@ test("a current-window result of a dialog's button closes the dialog and opens o
   await vi.waitFor(() => expect(root.querySelector(".list-table tbody tr[data-id='31']")).not.toBeNull());
   expect(document.querySelector(".wizard-dialog")).toBeNull();
   expect(calls.filter(c => c.path.endsWith("confirm_loan"))).toHaveLength(1);
-  expect(new URL(location.href).searchParams.get("method_action")).not.toBeNull();
+  expect(entryUrl().searchParams.get("method_action")).not.toBeNull();
   expect(calls.find(c => c.path.includes("test.loan/web_search_read"))!.body["domain"]).toEqual(related.domain);
   // The list goes on top of the record under the dialog, and its crumb leads back there.
   const crumbs = root.querySelector("[data-control-breadcrumbs]")!;
@@ -682,15 +683,17 @@ test("a current-window result of a dialog's button closes the dialog and opens o
   expect(crumbs.querySelector(".breadcrumb-previous .breadcrumb-back")?.textContent).toBe("Dune");
   crumbs.querySelector<HTMLButtonElement>(".breadcrumb-previous .breadcrumb-back")!.click();
   await vi.waitFor(() => expect(root.querySelector<HTMLInputElement>('input[name="name"]')?.value).toBe("Dune"));
-  expect(new URL(location.href).searchParams.get("method_action")).toBeNull();
+  expect(entryUrl().searchParams.get("method_action")).toBeNull();
 });
 
 /// (partial: a fresh page refuses a copied or reloaded identity)
-test("a copied method-action URL in a fresh page fails loudly without opening an unfiltered destination", async () => {
+/// The same holds for the short address the bar shows (`/related`): it names the action only, never a list to open in its place.
+test.each(["whole route", "short address"])("a copied related-list link (%s) in a fresh page fails loudly without opening an unfiltered destination", async kind => {
   const {root,calls}=await relatedSetup();
   await openRelated(root);
   await vi.waitFor(()=>expect(root.querySelector(".list-table")).not.toBeNull());
-  const url=location.href;
+  const url=kind==="whole route"?entryUrl().href:location.href;
+  if(kind==="short address") expect(location.pathname+location.search).toMatch(/^\/erp\/[a-z0-9-]+-20\/related$/);
   const before=calls.filter(call=>call.path.includes("test.loan/web_search_read")).length;
   app!.dispose(); root.remove();
   // Another tab has its own session storage: nothing kept by this one (`navigation-store.ts`) reaches it.
@@ -708,10 +711,10 @@ test("a copied method-action URL in a fresh page fails loudly without opening an
 /// (partial: failed destination preserves interactive source without replay)
 test("failed current-list destination retains an interactive source and never repeats its method", async () => {
   const {root,calls} = await relatedSetup(true);
-  const url=location.href;
+  const url=entryUrl().href;
   await openRelated(root);
   await vi.waitFor(()=>expect(presented.some(error=>error instanceof Error && error.message==="Related loans denied.")).toBe(true));
-  expect(location.href).toBe(url);
+  expect(entryUrl().href).toBe(url);
   expect(root.querySelector('input[name="name"]')).not.toBeNull();
   expect(root.querySelector<HTMLButtonElement>(".form-header-btn")!.disabled).toBe(false);
   expect(calls.filter(call=>call.path.endsWith("/lend"))).toHaveLength(1);
@@ -729,12 +732,12 @@ test("a pending related action blocks other navigation and duplicate method acti
     if(path.includes("test.loan/web_search_read")) return json({length:1,records:[{id:31,name:"Visible"}]});
     return undefined;
   });
-  const url=location.href;
+  const url=entryUrl().href;
   await openRelated(root);
   await vi.waitFor(()=>expect(calls.filter(call=>call.path.endsWith("/lend"))).toHaveLength(1));
   root.querySelector<HTMLButtonElement>(".form-header-btn")!.click();
   root.querySelector<HTMLElement>('[data-menu-id="10"]')!.click();
-  expect(location.href).toBe(url);
+  expect(entryUrl().href).toBe(url);
   expect(calls.filter(call=>call.path.endsWith("/lend"))).toHaveLength(1);
   release(json({open_related:true}));
   await vi.waitFor(()=>expect(root.querySelector(".list-table")).not.toBeNull());
@@ -1419,7 +1422,7 @@ test("a form opened from a related list keeps every step in the trail and return
   const {root} = await relatedSetup();
   await openRelated(root);
   await vi.waitFor(()=>expect(root.querySelector(".list-table")).not.toBeNull());
-  const actionId = new URL(location.href).searchParams.get("method_action");
+  const actionId = entryUrl().searchParams.get("method_action");
   expect(actionId).not.toBeNull();
   // The related list went on top of the record whose button opened it.
   expect(drawnTrail(root)).toEqual(["Books", "Dune", "Related loans"]);
@@ -1430,11 +1433,11 @@ test("a form opened from a related list keeps every step in the trail and return
   expect(root.querySelector(".breadcrumb-origin")).toBeNull();
   root.querySelector<HTMLButtonElement>(".breadcrumb-back")!.click();
   await vi.waitFor(()=>expect(root.querySelector(".list-table")).not.toBeNull());
-  expect(new URL(location.href).searchParams.get("method_action")).toBe(actionId);
+  expect(entryUrl().searchParams.get("method_action")).toBe(actionId);
   expect(drawnTrail(root)).toEqual(["Books", "Dune", "Related loans"]);
   root.querySelector<HTMLButtonElement>(".breadcrumb-previous .breadcrumb-back")!.click();
-  await vi.waitFor(()=>expect(new URL(location.href).searchParams.get("id")).toBe("5"));
-  expect(new URL(location.href).searchParams.get("method_action")).toBeNull();
+  await vi.waitFor(()=>expect(entryUrl().searchParams.get("id")).toBe("5"));
+  expect(entryUrl().searchParams.get("method_action")).toBeNull();
   expect(drawnTrail(root)).toEqual(["Books", "Dune"]);
 });
 

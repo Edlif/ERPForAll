@@ -138,7 +138,7 @@ fn redirects_are_same_origin_but_shell_state_has_its_own_closed_grammar() {
         ),
         (
             "/erp/action-42?cids=1%2C2&view_type=form&id=%34&menu=7",
-            "/erp/action-42?menu=7&id=4&view_type=form&cids=1%2C2",
+            "/erp/action-42?menu=7&id=4&view_type=form&cids=1,2",
         ),
     ] {
         assert_eq!(policy.shell(input).unwrap(), expected);

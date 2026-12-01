@@ -1,4 +1,5 @@
 /*! SPDX-License-Identifier: MIT OR Apache-2.0 */
+import { entryUrl } from "./support/entry-url.js";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { HumanApp } from "../src/client/app.js";
 import { configureClientTemplates } from "../src/client/registry.js";
@@ -43,16 +44,16 @@ async function start(target: unknown, options: { deny?: boolean; dirty?: boolean
 /// (partial: mounted shell record and menu routing)
 test("Settings record links use the ordinary authorized action loader and record route", async () => {
   const { link, log } = await start({ kind: "action", id: 7, res_id: 9 }); link().click();
-  await vi.waitFor(() => expect(location.pathname).toContain("action-7"));
-  expect(location.search).toContain("id=9");
+  await vi.waitFor(() => expect(entryUrl().pathname).toContain("action-7"));
+  expect(entryUrl().search).toContain("id=9");
   expect(log.some(call => call.method === "erp_load_web_action_views" && (call.body["ids"] as number[] | undefined)?.[0] === 7)).toBe(true);
   expect(log.some(call => call.method === "erp_write_values")).toBe(false);
 });
 
 test("Settings menu links use the authorized first actionable descendant", async () => {
   const { link } = await start({ kind: "menu", id: 2 }); link().click();
-  await vi.waitFor(() => expect(location.pathname).toContain("action-7"));
-  expect(location.search).toContain("menu=3");
+  await vi.waitFor(() => expect(entryUrl().pathname).toContain("action-7"));
+  expect(entryUrl().search).toContain("menu=3");
 });
 
 test("dirty cancellation preserves Settings and edits before any target action load", async () => {
@@ -61,14 +62,14 @@ test("dirty cancellation preserves Settings and edits before any target action l
   await vi.waitFor(() => expect(document.querySelector("dialog[open]")).not.toBeNull());
   [...document.querySelectorAll<HTMLButtonElement>("dialog button")].find(button => button.textContent === "Cancel")!.click();
   await vi.waitFor(() => expect(document.querySelector("dialog[open]")).toBeNull());
-  expect(location.pathname).toContain("action-21"); expect(field.checked).toBe(true);
+  expect(entryUrl().pathname).toContain("action-21"); expect(field.checked).toBe(true);
   expect(log.some(call => (call.body["ids"] as number[] | undefined)?.[0] === 7)).toBe(false);
 });
 
 test("denied link targets preserve the mounted Settings view", async () => {
   const { root, link } = await start({ kind: "action", id: 7, res_id: 9 }, { deny: true }); link().click();
   await vi.waitFor(() => expect(document.body.textContent).toContain("Company access refused."));
-  expect(root.querySelector(".settings-form")).not.toBeNull(); expect(location.pathname).toContain("action-21");
+  expect(root.querySelector(".settings-form")).not.toBeNull(); expect(entryUrl().pathname).toContain("action-21");
 });
 
 
@@ -77,7 +78,7 @@ test.each(["Save", "Discard"])("dirty %s completes through the shell before leav
   const field = root.querySelector<HTMLInputElement>('input[type="checkbox"]')!; field.checked = true; field.dispatchEvent(new Event("change")); link().click();
   await vi.waitFor(() => expect(document.querySelector("dialog[open]")).not.toBeNull());
   [...document.querySelectorAll<HTMLButtonElement>("dialog button")].find(button => button.textContent === choice)!.click();
-  await vi.waitFor(() => expect(location.pathname).toContain("action-7"));
+  await vi.waitFor(() => expect(entryUrl().pathname).toContain("action-7"));
   const writes = log.filter(call => call.method === "erp_write_values");
   expect(writes).toHaveLength(choice === "Save" ? 1 : 0);
   if (choice === "Save") {
@@ -98,7 +99,7 @@ test("pending writes disable links and repeated activation cannot dispatch befor
   } finally { release(); }
   await vi.waitFor(() => expect(link().disabled).toBe(false));
   link().click(); link().click();
-  await vi.waitFor(() => expect(location.pathname).toContain("action-7"));
+  await vi.waitFor(() => expect(entryUrl().pathname).toContain("action-7"));
   expect(log.filter(call => call.method === "erp_load_web_action_views" && (call.body["ids"] as number[] | undefined)?.[0] === 7)).toHaveLength(1);
 });
 
@@ -114,13 +115,13 @@ test("an ambiguous write cannot be replayed by saving through a Settings link", 
   [...document.querySelectorAll<HTMLButtonElement>("dialog[open] button")].find(button => button.textContent === "Save")!.click();
   await vi.waitFor(() => expect(document.body.textContent).toContain("check the previous save"));
   expect(log.filter(call => call.method === "erp_write_values")).toHaveLength(1);
-  expect(location.pathname).toContain("action-21");
+  expect(entryUrl().pathname).toContain("action-21");
 });
 
 test("an unavailable menu fails clearly without replacing Settings", async () => {
   const { root, link } = await start({ kind: "menu", id: 999 }); link().click();
   await vi.waitFor(() => expect(document.body.textContent).toContain("This Settings menu is unavailable or has no action."));
-  expect(root.querySelector(".settings-form")).not.toBeNull(); expect(location.pathname).toContain("action-21");
+  expect(root.querySelector(".settings-form")).not.toBeNull(); expect(entryUrl().pathname).toContain("action-21");
 });
 
 test("personal home-menu order does not change the server-order identity tie", async () => {

@@ -1,4 +1,5 @@
 /*! SPDX-License-Identifier: MIT OR Apache-2.0 */
+import { entryUrl } from "./support/entry-url.js";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { HumanApp } from "../src/client/app.js";
 import { configureClientTemplates } from "../src/client/registry.js";
@@ -671,7 +672,7 @@ test("the mounted list lazily loads nested groups and keeps the state in its add
   heads()[0]!.click();
   await vi.waitFor(() => expect(heads()).toHaveLength(2));
   expect(of("web_read_group").at(-1)!.body).toMatchObject({ groupby: ["name"], domain: [["priority", "=", "normal"]], offset: 0 });
-  const state = JSON.parse(new URL(location.href).searchParams.get("search_groupby")!);
+  const state = JSON.parse(entryUrl().searchParams.get("search_groupby")!);
   expect(state.by).toEqual(["priority", "name"]); expect(state.open).toHaveLength(1);
   heads()[1]!.click();
   await vi.waitFor(() => expect(of("web_search_read").at(-1)!.body["domain"]).toEqual([["priority", "=", "normal"], ["name", "=", "Ada"]]));
@@ -690,7 +691,7 @@ test("paging one leaf group changes its offset and keeps a sibling open", async 
   await vi.waitFor(() => expect(of("web_search_read").at(-1)!.body).toMatchObject({ offset: 40, domain: [["priority", "=", "normal"]] }));
   await vi.waitFor(() => expect(root.querySelector('.list-group-page-count')!.textContent).toBe("41–80 / 100"));
   expect(heads()[1]!.getAttribute("aria-expanded")).toBe("true");
-  const state = JSON.parse(new URL(location.href).searchParams.get("search_groupby")!);
+  const state = JSON.parse(entryUrl().searchParams.get("search_groupby")!);
   expect(state.open.map((entry: { offset: number }) => entry.offset).sort()).toEqual([0, 40]);
 });
 
@@ -741,14 +742,14 @@ test("coming back from a record to a grouped list leaves the record's history en
   await vi.waitFor(() => expect(rows()).toBe(2));
   root.querySelector<HTMLElement>(".list-table tbody tr[data-id] button.link")!.click();
   await vi.waitFor(() => expect(root.querySelector(".record-form")).not.toBeNull());
-  const formAddress = location.pathname + location.search;
+  const formAddress = entryUrl().pathname + entryUrl().search;
   const entries = history.length;
   root.querySelector<HTMLElement>(".breadcrumb-previous a, .breadcrumb-back")!.click();
   await vi.waitFor(() => expect(root.querySelectorAll(".list-group-row")).toHaveLength(3));
   await settle();
   expect(history.length).toBe(entries + 1); // the list is a new entry
   history.back();
-  await vi.waitFor(() => expect(location.pathname + location.search).toBe(formAddress));
+  await vi.waitFor(() => expect(entryUrl().pathname + entryUrl().search).toBe(formAddress));
   await vi.waitFor(() => expect(root.querySelector(".record-form")).not.toBeNull());
 });
 
@@ -768,7 +769,7 @@ test("paging the root groups with a group open does not report saved groups as m
   await vi.waitFor(() => expect(root.querySelector(".pager-count")!.textContent).toBe("41–41 / 41 groups"));
   await settle();
   expect(notice(root)).not.toContain("no longer in these results");
-  expect(JSON.parse(new URL(location.href).searchParams.get("search_groupby")!).open).toEqual([]);
+  expect(JSON.parse(entryUrl().searchParams.get("search_groupby")!).open).toEqual([]);
   root.querySelector<HTMLButtonElement>(".pager-prev")!.click();
   await vi.waitFor(() => expect(root.querySelector(".pager-count")!.textContent).toBe("1–2 / 41 groups"));
   await settle();
@@ -816,7 +817,7 @@ test("an address whose group offset is beyond the groups shows the last page, no
   await vi.waitFor(() => expect(heads()).toHaveLength(3));
   expect(root.querySelector(".pager-count")!.textContent).toBe("1–3 / 3 groups");
   expect(of("web_read_group").map(call => call.body["offset"])).toEqual([80, 0]);
-  expect(JSON.parse(new URL(location.href).searchParams.get("search_groupby")!).offset).toBe(0);
+  expect(JSON.parse(entryUrl().searchParams.get("search_groupby")!).offset).toBe(0);
 });
 
 /// (partial: the nesting level is part of a group toggle's accessible name)
@@ -852,7 +853,7 @@ test("after a reload of a grouped list the search bar shows the Group By facet, 
   expect(chip!.textContent).toContain("Group by");
   root.querySelector<HTMLButtonElement>(".erp-facet-groupBy .erp-facet-remove")!.click();
   await vi.waitFor(() => expect(root.querySelector(".list-group-row")).toBeNull());
-  expect(new URL(location.href).searchParams.has("search_groupby")).toBe(false);
+  expect(entryUrl().searchParams.has("search_groupby")).toBe(false);
 });
 
 /// (partial: a sort that returns to page 1 does not report the open group of page 2 as missing)
@@ -905,9 +906,9 @@ test("search_default_<name> opens the list with the search view's filter on, the
   root.querySelector<HTMLButtonElement>(".erp-facet-filter .chip-remove-btn")!.click();
   await vi.waitFor(() => expect(rows()).toBe(4));
   // The emptied search is kept in the address, so a reload or the way back does not apply the default again.
-  expect(new URL(location.href).searchParams.get("search_filters")).toBe("[]");
+  expect(entryUrl().searchParams.get("search_filters")).toBe("[]");
   app!.dispose(); app = undefined;
-  const again = await startNotes(notesWithContext(searchDefaults(["search_default_high", 1])), { path: `${location.pathname}${location.search}` });
+  const again = await startNotes(notesWithContext(searchDefaults(["search_default_high", 1])), { path: `${entryUrl().pathname}${entryUrl().search}` });
   await vi.waitFor(() => expect(again.rows()).toBe(4));
   expect(again.root.querySelector(".erp-facet-filter")).toBeNull();
 });
@@ -967,10 +968,10 @@ test("the search view's named filters are read when the menu opens and narrow th
   const high = [...panel.querySelectorAll<HTMLButtonElement>(".erp-filters-section .erp-search-menu-item")].find(item => item.textContent === "High")!;
   high.click();
   await vi.waitFor(() => expect(rows()).toBe(1));
-  expect(new URL(location.href).searchParams.get("search_filters")).toBe(JSON.stringify(["view_high"]));
+  expect(entryUrl().searchParams.get("search_filters")).toBe(JSON.stringify(["view_high"]));
   // The address restores it: the view's filters are read before the search is.
   app!.dispose(); app = undefined;
-  const again = await startNotes(notesWithContext(null), { path: `${location.pathname}${location.search}` });
+  const again = await startNotes(notesWithContext(null), { path: `${entryUrl().pathname}${entryUrl().search}` });
   await vi.waitFor(() => expect(again.rows()).toBe(1));
 });
 
@@ -991,7 +992,7 @@ test("the user's default favorite opens the list in place of the action's search
   await vi.waitFor(() => expect(rows()).toBe(4));
   // The emptied search stays empty on reload: the default is not applied again.
   app!.dispose(); app = undefined;
-  const again = await startNotes(call => call.method === "erp_get_favorites" ? [favoriteRow(5, "Normal ones", { is_default: true })] : handle(call), { path: `${location.pathname}${location.search}` });
+  const again = await startNotes(call => call.method === "erp_get_favorites" ? [favoriteRow(5, "Normal ones", { is_default: true })] : handle(call), { path: `${entryUrl().pathname}${entryUrl().search}` });
   await vi.waitFor(() => expect(again.rows()).toBe(4));
   expect(again.root.querySelector(".erp-facet-favorite")).toBeNull();
 });

@@ -109,7 +109,7 @@
     {
       "name": "canonical ordering",
       "input": "/erp/action-42?cids=2,1&search=book&view_type=list&model=sample_library.book&menu=8&debug=1",
-      "canonical": "/erp/action-42?debug=1&menu=8&model=sample_library.book&view_type=list&search=book&cids=2%2C1",
+      "canonical": "/erp/action-42?debug=1&menu=8&model=sample_library.book&view_type=list&search=book&cids=2,1",
       "error_key": null,
       "browser": true
     },
@@ -305,7 +305,7 @@
     {
       "name": "64 companies",
       "input": "/erp?cids=1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31,32,33,34,35,36,37,38,39,40,41,42,43,44,45,46,47,48,49,50,51,52,53,54,55,56,57,58,59,60,61,62,63,64",
-      "canonical": "/erp?cids=1%2C2%2C3%2C4%2C5%2C6%2C7%2C8%2C9%2C10%2C11%2C12%2C13%2C14%2C15%2C16%2C17%2C18%2C19%2C20%2C21%2C22%2C23%2C24%2C25%2C26%2C27%2C28%2C29%2C30%2C31%2C32%2C33%2C34%2C35%2C36%2C37%2C38%2C39%2C40%2C41%2C42%2C43%2C44%2C45%2C46%2C47%2C48%2C49%2C50%2C51%2C52%2C53%2C54%2C55%2C56%2C57%2C58%2C59%2C60%2C61%2C62%2C63%2C64",
+      "canonical": "/erp?cids=1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31,32,33,34,35,36,37,38,39,40,41,42,43,44,45,46,47,48,49,50,51,52,53,54,55,56,57,58,59,60,61,62,63,64",
       "error_key": null,
       "browser": true
     },
@@ -511,6 +511,133 @@
       "canonical": "/erp/action-42?pivot_sort=%5B%5D",
       "error_key": null,
       "browser": true
+    },
+    {
+      "name": "short address of an action",
+      "input": "/erp/contacts-42",
+      "canonical": "/erp/contacts-42",
+      "error_key": null,
+      "browser": true,
+      "route": "/erp/action-42"
+    },
+    {
+      "name": "short address of a view",
+      "input": "/erp/contacts-42/list?cids=1,2",
+      "canonical": "/erp/contacts-42/list?cids=1,2",
+      "error_key": null,
+      "browser": true,
+      "route": "/erp/action-42?view_type=list&cids=1,2"
+    },
+    {
+      "name": "short address of a named record",
+      "input": "/erp/sample-books-42/dune-7",
+      "canonical": "/erp/sample-books-42/dune-7",
+      "error_key": null,
+      "browser": true,
+      "route": "/erp/action-42?id=7&view_type=form"
+    },
+    {
+      "name": "short address of a bare record",
+      "input": "/erp/action-42/7",
+      "canonical": "/erp/action-42/7",
+      "error_key": null,
+      "browser": true,
+      "route": "/erp/action-42?id=7&view_type=form"
+    },
+    {
+      "name": "short address of a new record",
+      "input": "/erp/contacts-42/new",
+      "canonical": "/erp/contacts-42/new",
+      "error_key": null,
+      "browser": true,
+      "route": "/erp/action-42?view_type=form"
+    },
+    {
+      "name": "short address keeps other state in its query",
+      "input": "/erp/contacts-42/list?search=book&menu=8",
+      "canonical": "/erp/contacts-42/list?menu=8&search=book",
+      "error_key": null,
+      "browser": true,
+      "route": "/erp/action-42?menu=8&view_type=list&search=book"
+    },
+    {
+      "name": "escaped company commas are written plain",
+      "input": "/erp/contacts-42/list?cids=1%2C2",
+      "canonical": "/erp/contacts-42/list?cids=1,2",
+      "error_key": null,
+      "browser": true,
+      "route": "/erp/action-42?view_type=list&cids=1,2"
+    },
+    {
+      "name": "short address without a number",
+      "input": "/erp/contacts",
+      "canonical": null,
+      "error_key": "path",
+      "browser": true
+    },
+    {
+      "name": "short address without a name",
+      "input": "/erp/42",
+      "canonical": null,
+      "error_key": "path",
+      "browser": true
+    },
+    {
+      "name": "short address name uppercase",
+      "input": "/erp/Contacts-42",
+      "canonical": null,
+      "error_key": "path",
+      "browser": true
+    },
+    {
+      "name": "short address with two pages",
+      "input": "/erp/contacts-42/list/7",
+      "canonical": null,
+      "error_key": "path",
+      "browser": true
+    },
+    {
+      "name": "short address action zero",
+      "input": "/erp/contacts-0",
+      "canonical": null,
+      "error_key": "action",
+      "browser": true
+    },
+    {
+      "name": "short address record zero",
+      "input": "/erp/contacts-42/dune-0",
+      "canonical": null,
+      "error_key": "id",
+      "browser": true
+    },
+    {
+      "name": "short address unknown page",
+      "input": "/erp/contacts-42/unknown",
+      "canonical": null,
+      "error_key": "id",
+      "browser": true
+    },
+    {
+      "name": "record named twice",
+      "input": "/erp/contacts-42/7?id=7",
+      "canonical": null,
+      "error_key": "id",
+      "browser": true
+    },
+    {
+      "name": "view named twice",
+      "input": "/erp/contacts-42/list?view_type=list",
+      "canonical": null,
+      "error_key": "view_type",
+      "browser": true
+    },
+    {
+      "name": "short address of a related list",
+      "input": "/erp/sample-books-42/related",
+      "canonical": "/erp/sample-books-42/related",
+      "error_key": null,
+      "browser": true,
+      "route": "/erp/action-42?method_action=00000000-0000-4000-8000-000000000000%3A1"
     }
   ]
 }

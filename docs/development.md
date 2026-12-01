@@ -678,12 +678,41 @@ by name, and the portal is then unavailable (below). Then:
 
 A portal user with no portal-capable action they may read is refused exactly as before.
 
+### Page addresses
+
+The address bar shows a short address: the action, then the record or the view, each a number with a readable name in
+front.
+
+| Page | Address |
+| --- | --- |
+| An action | `/erp/contacts-26` |
+| One of its views | `/erp/contacts-26/kanban` |
+| A record | `/erp/contacts-26/azure-interior-44` |
+| A new record | `/erp/contacts-26/new` |
+| A page a button opened (a related list) | `/erp/contacts-26/related` |
+
+- The numbers are what the address means. The names are decoration taken from the action's title and the record's
+  name (lower-case ASCII letters and digits, at most 48 characters), so a renamed record keeps its old links and an
+  action without a known name reads `action-26`.
+- Only `cids` (the companies, which the server reads when the page loads) and `debug=1` stay in the query.
+- Everything else of a page (menu, search, grouping, pivot, calendar, graph and kanban state) is kept with the
+  browser's history entry: Back, Forward and a reload bring the page back as it was. The same address opened in
+  another tab opens the action, view or record without that state.
+- `/erp/contacts-26/related` opened without its history entry says that the related list is no longer held and links
+  to the action; it never opens some other list in its place.
+- The older form (`/erp/action-26?menu=12&id=44&view_type=form&search=...`) still opens, and its query may follow a
+  short address too. It is what the history entry keeps, and what the sign-in page returns to after a session expires.
+
+`addons/web/static/src/client/route.ts` writes and reads both forms (`addressUrl`, `routeUrl`, `parseRoute`), and
+`crates/erp-server/src/redirect.rs` admits the same ones; `testdata/shell-url-contract.json` holds the cases both
+sides must agree on. Addon code keeps passing a `Route` to `navigate`: it never builds an address.
+
 ### Active companies
 
 The companies a page works in are the `allowed_company_ids` of every call, current company first. The shell
 bootstrap (`GET /erp`) decides them once per load:
 
-1. `cids` in the address (`/erp/action-42?cids=3,1`) wins for that load. A link carries its companies, and opening
+1. `cids` in the address (`/erp/contacts-26/list?cids=3,1`) wins for that load. A link carries its companies, and opening
    it does not change anything stored.
 2. Otherwise, the companies the user last confirmed in the company switcher. The switcher stores them with
    `res.users.settings` / `set_res_users_settings({"active_company_ids": [3, 1]})` before it reloads; `False`

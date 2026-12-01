@@ -2,6 +2,7 @@
 // The dashboard card widget: the contract v1 parser and its refusals, the drawing of
 // buttons, figures and both chart types, the action each control opens, keyboard use on a kanban card, and the path
 // through the application to the action named by its XML id.
+import { entryUrl } from "./support/entry-url.js";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { HumanApp } from "../src/client/app.js";
 import { admitRequestContext, axisLabel, dashboardCardWidget, parseDashboardCard } from "../src/client/dashboard-card.js";
@@ -422,7 +423,7 @@ test("through the application a figure loads its action by XML id and opens its 
   const read = calls.filter(call => call.model === "t.move" && call.method === "web_search_read").at(-1)!.body;
   expect(read["domain"]).toEqual([["move_type", "=", "out_invoice"], ["journal_id", "=", 5], ["state", "=", "posted"]]);
   expect(read["context"]).toMatchObject({ default_journal_id: 5 });
-  expect(new URL(window.location.href).searchParams.get("view_type")).toBe("list");
+  expect(entryUrl().searchParams.get("view_type")).toBe("list");
 });
 
 test("the action's own literal defaults travel with a figure's list, so New there creates with them", async () => {
@@ -506,7 +507,7 @@ test("a card button that opens a form names the dashboard once: the back link is
   const page = await journalsPage(invoices);
   [...page.root.querySelectorAll<HTMLButtonElement>(".kanban-card button")].find(node => node.textContent?.trim() === "New Invoice")!.click();
   await vi.waitFor(() => expect(page.root.querySelector(".breadcrumb-back")).not.toBeNull());
-  expect(new URL(window.location.href).searchParams.get("view_type")).toBe("form");
+  expect(entryUrl().searchParams.get("view_type")).toBe("form");
   // The trail is [dashboard, record]: the back link already leads to the origin, so no second crumb names it.
   expect(page.root.querySelector(".breadcrumb-back")!.textContent).toBe("Journals");
   expect(page.root.querySelector(".breadcrumb-origin")).toBeNull();
@@ -528,7 +529,7 @@ test("a figure activated twice while its action is read opens its list once", as
   await vi.waitFor(() => expect(page.listed()).toBe(true));
   await settled();
   expect(history.length).toBe(entries + 1);
-  expect(new URL(window.location.href).searchParams.get("view_type")).toBe("list");
+  expect(entryUrl().searchParams.get("view_type")).toBe("list");
   expect(page.root.querySelector("[data-client-notice]")!.textContent).not.toContain("Wait for the current operation to finish.");
 });
 
@@ -541,12 +542,12 @@ test("a figure's action that answers after the user left the page opens nothing"
   history.replaceState({ erpIndex: -1 }, "", "/erp");
   window.dispatchEvent(new PopStateEvent("popstate", { state: { erpIndex: -1 } }));
   await vi.waitFor(() => expect(page.root.querySelector(".home-grid")).not.toBeNull());
-  const entries = history.length, address = window.location.href;
+  const entries = history.length, address = entryUrl().href;
   answers[0]!(invoices());
   await settled();
   expect(page.listed()).toBe(false);
   expect(history.length).toBe(entries);
-  expect(window.location.href).toBe(address);
+  expect(entryUrl().href).toBe(address);
   expect(page.root.querySelector(".home-grid")).not.toBeNull();
 });
 

@@ -166,7 +166,7 @@ try {
   const destination = process.env.ERP_APPROVAL_BROWSER_OUTPUT;
   if (destination) for (const [index, context] of browser.contexts().entries()) {
     const page = context.pages()[0];
-    if (page && /^\/erp\/action-\d+$/.test(new URL(page.url()).pathname)) {
+    if (page && /^\/erp\/[a-z0-9-]+-\d+(\/[a-z0-9-]+)?$/.test(new URL(page.url()).pathname)) {
       await page.screenshot({ path: join(destination, `approval-test-failure-${index}.png`) });
     }
   }

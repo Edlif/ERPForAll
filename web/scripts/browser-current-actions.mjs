@@ -128,7 +128,7 @@ try{
     const before=calls.filter(call=>call.path.endsWith("/open_related")).length;
     await page.getByRole("button",{name:"Related records",exact:true}).click();
     await rendered(page.locator(".list-table"),"related-list");
-    const identity=new URL(page.url()).searchParams.get("method_action");assert.ok(identity);
+    const identity=new URL(await page.evaluate(() => history.state?.route ?? location.href), page.url()).searchParams.get("method_action");assert.ok(identity);
     assert.ok(!page.url().includes("parent_id"));
     assert.equal(calls.filter(call=>call.path.endsWith("/open_related")).length,before+1);
     const rows=()=>calls.filter(call=>call.path.includes("fixture.line/web_search_read"));
@@ -140,7 +140,7 @@ try{
     assert.deepEqual(rows().at(-1).body.domain,baseDomain);
     await page.getByRole("button",{name:"Visible fixture line",exact:true}).click();
     await rendered(page.locator('input[name="name"]'),"related-form");
-    assert.equal(new URL(page.url()).searchParams.get("method_action"),identity);
+    assert.equal(new URL(await page.evaluate(() => history.state?.route ?? location.href), page.url()).searchParams.get("method_action"),identity);
     if(officeMenuProbe){
       const trail=page.locator('.form-breadcrumb-path');
       assert.equal(await trail.locator('.breadcrumb-back').textContent(),current.name);

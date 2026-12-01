@@ -24,7 +24,9 @@ async function open(section) {
   const links = {provider: ["providers", "Providers"], route: ["routes", "Company routes"], budget: ["budgets", "Budgets"], usage: ["usage", "Usage"]};
   const [key, name] = links[section];
   await page.locator(`[data-setting-key="ai_base.${key}"]`).getByRole("button", {name, exact: true}).click();
-  await page.waitForURL(url => url.pathname === `/erp/action-${ids[`ai_base.${section}_action`]}` && url.searchParams.get("menu") === String(ids[`ai_base.${section}_menu`]));
+  // the whole route is kept with the history entry; the address bar shows a short address
+  await page.waitForFunction(([path, menu]) => { const url = new URL(history.state?.route ?? location.href, location.origin); return url.pathname === path && url.searchParams.get("menu") === menu; },
+    [`/erp/action-${ids[`ai_base.${section}_action`]}`, String(ids[`ai_base.${section}_menu`])]);
   await page.locator('table[aria-label="Records"]').waitFor();
 }
 async function models() { const control = page.locator('textarea[name="allowed_models"]'); await control.waitFor(); return control; }

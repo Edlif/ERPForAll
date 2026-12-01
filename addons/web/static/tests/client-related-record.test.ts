@@ -1,4 +1,5 @@
 /*! SPDX-License-Identifier: MIT OR Apache-2.0 */
+import { entryUrl } from "./support/entry-url.js";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { configureClientTemplates, registerClientAction, type ClientActionEnvironment } from "../src/client/registry.js";
 import { HumanApp } from "../src/client/app.js";
@@ -201,8 +202,8 @@ test("a first related open costs one resolve call and the record read; a second 
   calls.length = 0;
   open(root, "Company: Company record");
   await opened(root, "Company record");
-  expect(location.pathname).toBe("/erp/action-21");
-  expect(new URLSearchParams(location.search).get("menu")).toBe("11");
+  expect(entryUrl().pathname).toBe("/erp/action-21");
+  expect(new URLSearchParams(entryUrl().search).get("menu")).toBe("11");
   expect(metadata(calls)).toEqual(["ir.actions.act_window/erp_resolve_record_action"]);
   expect(calls.filter(call => call === "res.company/web_read")).toHaveLength(1);
 
@@ -233,7 +234,7 @@ test("no accessible action keeps the source form and reports which model could n
   const { root } = await start(() => null);
   open(root, "Company: Company record");
   await vi.waitFor(() => expect(document.querySelector("dialog.client-error-dialog")?.textContent).toContain("No accessible form action is available for res.company."));
-  expect(location.pathname).toBe("/erp/action-20");
+  expect(entryUrl().pathname).toBe("/erp/action-20");
   expect(root.querySelector<HTMLInputElement>('input[name="name"]')?.value).toBe("Source record");
 });
 
@@ -246,8 +247,8 @@ test("the trail leads from the opened record back to the record it was opened fr
 
   root.querySelector<HTMLButtonElement>(".breadcrumb-previous .breadcrumb-back")!.click();
   await opened(root, "Source record");
-  expect(location.pathname).toBe("/erp/action-20");
-  expect(new URLSearchParams(location.search).get("id")).toBe("5");
+  expect(entryUrl().pathname).toBe("/erp/action-20");
+  expect(new URLSearchParams(entryUrl().search).get("id")).toBe("5");
   expect(trail(root)).toEqual(["Notes", "Source record"]);
 });
 
@@ -255,8 +256,8 @@ test("a record of the same model opened from a form keeps both records in the tr
   const { root } = await start();
   open(root, "Parent: Parent record");
   await opened(root, "Parent record");
-  expect(location.pathname).toBe("/erp/action-20");
-  expect(new URLSearchParams(location.search).get("id")).toBe("6");
+  expect(entryUrl().pathname).toBe("/erp/action-20");
+  expect(new URLSearchParams(entryUrl().search).get("id")).toBe("6");
   expect(trail(root)).toEqual(["Notes", "Source record", "Parent record"]);
 
   root.querySelector<HTMLButtonElement>(".breadcrumb-previous .breadcrumb-back")!.click();
@@ -270,7 +271,7 @@ test("browser Back from the opened record lands on the source record with the tr
   await opened(root, "Company record");
   history.back();
   await opened(root, "Source record");
-  expect(location.pathname).toBe("/erp/action-20");
+  expect(entryUrl().pathname).toBe("/erp/action-20");
   expect(trail(root)).toEqual(["Notes", "Source record"]);
 });
 
@@ -283,7 +284,7 @@ test("a button's related list, a form opened from it and a record opened from th
   await vi.waitFor(() => expect(headerButton(root, "Note companies").disabled).toBe(false));
   headerButton(root, "Note companies").click();
   await listed(root, 9);
-  const related = new URLSearchParams(location.search).get("method_action");
+  const related = new URLSearchParams(entryUrl().search).get("method_action");
   expect(related).not.toBeNull();
   expect(trail(root)).toEqual(["Notes", "Source record", "Note companies"]);
   root.querySelector<HTMLElement>("tbody tr[data-id='9']")!.click();
@@ -296,17 +297,17 @@ test("a button's related list, a form opened from it and a record opened from th
   // Each crumb lands on exactly its step and cuts the trail back to it.
   root.querySelector<HTMLButtonElement>(".breadcrumb-previous .breadcrumb-back")!.click();
   await opened(root, "Company record");
-  expect(new URLSearchParams(location.search).get("method_action")).toBe(related);
+  expect(new URLSearchParams(entryUrl().search).get("method_action")).toBe(related);
   expect(trail(root)).toEqual(["Notes", "Source record", "Note companies", "Company record"]);
   root.querySelector<HTMLButtonElement>(".breadcrumb-previous .breadcrumb-back")!.click();
   await listed(root, 9);
-  expect(new URLSearchParams(location.search).get("method_action")).toBe(related);
+  expect(new URLSearchParams(entryUrl().search).get("method_action")).toBe(related);
   expect(trail(root)).toEqual(["Notes", "Source record", "Note companies"]);
   root.querySelector<HTMLButtonElement>(".breadcrumb-previous .breadcrumb-back")!.click();
   await opened(root, "Source record");
-  expect(location.pathname).toBe("/erp/action-20");
-  expect(new URLSearchParams(location.search).get("id")).toBe("5");
-  expect(new URLSearchParams(location.search).get("method_action")).toBeNull();
+  expect(entryUrl().pathname).toBe("/erp/action-20");
+  expect(new URLSearchParams(entryUrl().search).get("id")).toBe("5");
+  expect(new URLSearchParams(entryUrl().search).get("method_action")).toBeNull();
   expect(trail(root)).toEqual(["Notes", "Source record"]);
 });
 
@@ -319,7 +320,7 @@ test("an older crumb in the collapsed part of the trail returns to the record it
   await opened(root, "Company record");
   olderCrumb(root, "Source record").click();
   await opened(root, "Source record");
-  expect(new URLSearchParams(location.search).get("id")).toBe("5");
+  expect(new URLSearchParams(entryUrl().search).get("id")).toBe("5");
   expect(trail(root)).toEqual(["Notes", "Source record"]);
 });
 
@@ -380,7 +381,7 @@ const type = async (root: ParentNode, value: string) => {
 const button = (root: HTMLElement, label: string) => [...root.querySelectorAll<HTMLButtonElement>("button")].find(item => item.textContent?.trim() === label)!;
 
 /** The browser's current history entry: its address and its index. */
-const entry = () => ({ url: location.pathname + location.search, index: (history.state as { erpIndex: number }).erpIndex });
+const entry = () => ({ url: entryUrl().pathname + entryUrl().search, index: (history.state as { erpIndex: number }).erpIndex });
 /** A new note, with a name typed and a company set by default. */
 async function draft(root: HTMLElement): Promise<void> {
   await type(root, "Draft note");
@@ -408,7 +409,7 @@ test("a new record saved through the leave prompt is the record its crumb leads 
   expect(trail(root)).toEqual(["Notes", "Draft note", "Company record"]);
   root.querySelector<HTMLButtonElement>(".breadcrumb-previous .breadcrumb-back")!.click();
   await opened(root, "Draft note");
-  expect(new URLSearchParams(location.search).get("id")).toBe("7");
+  expect(new URLSearchParams(entryUrl().search).get("id")).toBe("7");
   expect(trail(root)).toEqual(["Notes", "Draft note"]);
 });
 
@@ -432,7 +433,7 @@ test("an existing record saved through the leave prompt keeps its new name in th
   expect(trail(root)).toEqual(["Notes", "Renamed source", "Company record"]);
   root.querySelector<HTMLButtonElement>(".breadcrumb-previous .breadcrumb-back")!.click();
   await opened(root, "Renamed source");
-  expect(new URLSearchParams(location.search).get("id")).toBe("5");
+  expect(new URLSearchParams(entryUrl().search).get("id")).toBe("5");
 });
 
 test("a line changed in its dialog is saved with the form before a record opened from that dialog goes on top", async () => {
@@ -509,7 +510,7 @@ test("a crumb opened with a new record unsaved saves it, and its history entry t
   history.back();
   await opened(root, "Draft note");
   expect(entry().index).toBe(own);
-  expect(new URLSearchParams(location.search).get("id")).toBe("7");
+  expect(new URLSearchParams(entryUrl().search).get("id")).toBe("7");
 });
 
 test("Back with Save from a new record whose destination fails to open returns to the saved record's address", async () => {
@@ -521,7 +522,7 @@ test("Back with Save from a new record whose destination fails to open returns t
   history.back();
   await answer("Save");
   await vi.waitFor(() => expect(document.querySelector("dialog.client-error-dialog")?.textContent).toContain("The note could not be read."));
-  await vi.waitFor(() => expect(new URLSearchParams(location.search).get("id")).toBe("7"));
+  await vi.waitFor(() => expect(new URLSearchParams(entryUrl().search).get("id")).toBe("7"));
   expect(root.querySelector<HTMLInputElement>('input[name="name"]')?.value).toBe("Draft note");
 });
 

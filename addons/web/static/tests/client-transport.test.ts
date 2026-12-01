@@ -65,7 +65,7 @@ test("ambiguous writes are never replayed, and response bodies cannot inject mar
 
 test("strict route grammar preserves decimal ids and rejects unknown or duplicate state", () => {
   const route = parseRoute(new URL("https://erp.example/erp/action-20?menu=10&id=9007199254740991&view_type=form&cids=2,1"));
-  expect(routeUrl(route)).toBe("/erp/action-20?menu=10&id=9007199254740991&view_type=form&cids=2%2C1");
+  expect(routeUrl(route)).toBe("/erp/action-20?menu=10&id=9007199254740991&view_type=form&cids=2,1");
   for (const path of ["/erp?action=01", "/erp/action-20?domain=[]", "/erp/action-20?id=1&id=2&view_type=form", "/erp/action-20?id=1", "/erp/action-20#x", "/erp/action-20?cids=1,1"]) {
     expect(() => parseRoute(new URL(path, "https://erp.example"))).toThrow(ClientError);
   }

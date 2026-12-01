@@ -1,4 +1,5 @@
 /*! SPDX-License-Identifier: MIT OR Apache-2.0 */
+import { entryUrl } from "./support/entry-url.js";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { registerFieldWidget, registerDebugItemProvider, configureClientTemplates, registerCommandCategory, commandCategories, registerCommandProvider, commandProviders, resolveFieldWidget } from "../src/client/registry.js";
 import { RecordForm } from "../src/client/record-form.js";
@@ -179,6 +180,9 @@ test("a session expiry with unsaved edits keeps the return path and says the edi
   const root = host();
   app = new HumanApp(root, bootstrap);
   await app.start();
+  // The older link opened, and the bar now shows the short address: the action and the record, each with its name.
+  expect(location.pathname + location.search).toBe("/erp/notes-20/original-5");
+  expect(history.state).toEqual({ erpIndex: expect.any(Number), route: "/erp/action-20?id=5&view_type=form" });
   const input = root.querySelector<HTMLInputElement>('input[name="name"]')!;
   input.value = "Changed";
   input.dispatchEvent(new Event("change"));
@@ -228,19 +232,48 @@ test("Back and Forward restore existing application history entries", async () =
   const originalLength = history.length;
   expect(root.querySelector('[aria-current="page"]')).toBeNull();
   [...root.querySelectorAll("button")].find(button => button.textContent === "Notes")!.click();
-  await vi.waitFor(() => expect(window.location.pathname).toBe("/erp/action-20"));
+  await vi.waitFor(() => expect(entryUrl().pathname).toBe("/erp/action-20"));
   expect(history.length).toBe(originalLength + 1);
   expect(root.querySelector('[aria-current="page"]')?.textContent).toBe("Notes");
   history.back();
   await vi.waitFor(() => expect(root.querySelector(".home-grid")).not.toBeNull());
   expect(root.querySelector('[aria-current="page"]')).toBeNull();
-  expect(window.location.pathname).toBe("/erp");
+  expect(entryUrl().pathname).toBe("/erp");
   expect(history.length).toBe(originalLength + 1);
   history.forward();
   await vi.waitFor(() => expect(root.querySelector('input[name="name"]')).not.toBeNull());
   expect(root.querySelector('[aria-current="page"]')?.textContent).toBe("Notes");
-  expect(window.location.pathname).toBe("/erp/action-20");
+  expect(entryUrl().pathname).toBe("/erp/action-20");
   expect(history.length).toBe(originalLength + 1);
+});
+
+/// A new record's page is `/new`; once saved, the same history entry names the record, with the name it was given.
+test("a new record's short address becomes the saved record's, with its name", async () => {
+  history.replaceState(null, "", "/erp");
+  vi.stubGlobal("fetch", vi.fn(async (path: string, init: RequestInit) => {
+    const body = init.body ? JSON.parse(String(init.body)) as Record<string, unknown> : {};
+    const value = path.endsWith("erp_load_web_menus") ? { wire_major: 1, registry_version: "r1", roots: [10], nodes: [{ module: null, id: 10, parent_id: null, label: "Notes", action_id: 20, children: [], icon: null }] }
+      : (path.endsWith("erp_load_web_action") || path.endsWith("erp_load_web_action_views")) ? actionMetadata(path, { wire_major: 1, id: 20, name: "Notes", model: "test.note", target: "current", views: [{ id: 1, type: "form" }], domain: null, context: null }, description)
+      : path.endsWith("get_views") ? description : path.endsWith("default_get") ? { name: "New note" }
+      : path.endsWith("web_save") ? [{ id: 9, name: objectName(body["vals"]) }]
+      : path.endsWith("onchange") ? { value: { name: objectName(body["values"]) ?? "New note" } } : { value: { name: "New note" } };
+    return new Response(JSON.stringify(value), { headers: { "Content-Type": "application/json" } });
+  }));
+  const root = host();
+  app = new HumanApp(root, bootstrap);
+  await app.start();
+  [...root.querySelectorAll("button")].find(button => button.textContent === "Notes")!.click();
+  await vi.waitFor(() => expect(root.querySelector('input[name="name"]')).not.toBeNull());
+  expect(location.pathname).toBe("/erp/notes-20");
+  const entries = history.length;
+  const input = root.querySelector<HTMLInputElement>('input[name="name"]')!;
+  input.value = "Crème brûlée №2";
+  input.dispatchEvent(new Event("change"));
+  await vi.waitFor(() => expect([...root.querySelectorAll("button")].find(button => button.textContent === "Save")?.disabled).toBe(false));
+  [...root.querySelectorAll("button")].find(button => button.textContent === "Save")!.click();
+  await vi.waitFor(() => expect(location.pathname).toBe("/erp/notes-20/creme-brulee-no2-9"));
+  expect(history.state).toEqual({ erpIndex: expect.any(Number), route: "/erp/action-20?menu=10&id=9&view_type=form" });
+  expect(history.length).toBe(entries);
 });
 
 test("the header logo is labelled with the page's product name, as text", async () => {
@@ -293,7 +326,7 @@ test("rapid Back traversals share one dirty decision and restore the latest capt
   history.back();
   await vi.waitFor(() => expect(document.querySelectorAll("dialog")).toHaveLength(1));
   history.back();
-  await vi.waitFor(() => expect(window.location.pathname).toBe("/erp/action-20"));
+  await vi.waitFor(() => expect(entryUrl().pathname).toBe("/erp/action-20"));
   expect(document.querySelectorAll("dialog")).toHaveLength(1);
   [...document.querySelectorAll("dialog button")].find(button => button.textContent === "Discard")!.dispatchEvent(new MouseEvent("click"));
   await vi.waitFor(() => expect(document.querySelector("dialog")).toBeNull());
@@ -422,7 +455,7 @@ test("second-level menus appear under their root app rather than in a flat globa
   // Click Users sub-menu
   const usersBtn = [...sections.querySelectorAll("button")].find(b => b.textContent === "Users")!;
   usersBtn.click();
-  await vi.waitFor(() => expect(window.location.pathname).toBe("/erp/action-201"));
+  await vi.waitFor(() => expect(entryUrl().pathname).toBe("/erp/action-201"));
   expect(usersBtn.getAttribute("aria-current")).toBe("page");
 });
 
@@ -462,7 +495,7 @@ test("breadcrumbs display action and record hierarchy with clickable back naviga
   const backBtn = breadcrumbs.querySelector<HTMLButtonElement>(".breadcrumb-back")!;
   expect(backBtn.textContent).toBe("Notes");
   backBtn.click();
-  await vi.waitFor(() => expect(window.location.search).toBe(""));
+  await vi.waitFor(() => expect(entryUrl().search).toBe(""));
   await vi.waitFor(() => expect(root.querySelector("table[aria-label=Records]")).not.toBeNull());
 });
 
@@ -544,9 +577,9 @@ test("search keeps the prior history URL and shows validation when Unicode facet
   input.value = first;
   form.dispatchEvent(new Event("submit"));
   await vi.waitFor(() => expect(searchQueries.some(query => JSON.stringify(query).includes(first))).toBe(true));
-  const prior = location.pathname + location.search;
+  const prior = entryUrl().pathname + entryUrl().search;
   expect(new TextEncoder().encode(prior).length).toBeLessThanOrEqual(2048);
-  expect(new URL(location.href).searchParams.has("search_facets")).toBe(true);
+  expect(entryUrl().searchParams.has("search_facets")).toBe(true);
   const published = vi.spyOn(history, "replaceState");
 
   // Each value fits SearchModel's 256-character bound, and their combined JSON is below 2048
@@ -558,7 +591,7 @@ test("search keeps the prior history URL and shows validation when Unicode facet
     const url = new URL(String(call[2]), location.origin);
     expect(new TextEncoder().encode(url.pathname + url.search).length).toBeLessThanOrEqual(2048);
   }
-  expect(location.pathname + location.search).toBe(prior);
+  expect(entryUrl().pathname + entryUrl().search).toBe(prior);
   await vi.waitFor(() => expect(document.querySelector("#client-error-message")?.textContent).toBe("Invalid navigation parameter: url."));
 });
 
@@ -752,7 +785,7 @@ test("list view header and row selection with count and delete action", async ()
   // Padding is part of the selection target, never a record-navigation target.
   rowCheckboxes[0]!.parentElement!.click();
   expect(rowCheckboxes[0]!.checked).toBe(true);
-  expect(location.search).not.toContain("id=");
+  expect(entryUrl().search).not.toContain("id=");
   rowCheckboxes[0]!.click();
   expect(rowCheckboxes[0]!.checked).toBe(false);
   rowCheckboxes[0]!.parentElement!.click();
@@ -840,8 +873,8 @@ test("clicking a related record's name in a list row opens that row's record, no
   const cell = [...root.querySelectorAll<HTMLElement>("table.list-table tbody td")].find(td => td.textContent?.includes("Alice"))!;
   expect(cell.querySelector("button, a")).toBeNull(); // shown as text, not as a link to the partner
   cell.querySelector<HTMLElement>(".many2one-value")!.click();
-  await vi.waitFor(() => expect(location.search).toContain("id=5"));
-  expect(location.search).toContain("view_type=form");
+  await vi.waitFor(() => expect(entryUrl().search).toContain("id=5"));
+  expect(entryUrl().search).toContain("view_type=form");
   expect(paths.some(path => path.includes("/res.partner/"))).toBe(false);
 });
 
@@ -851,7 +884,7 @@ test("a many2one in the first list column is the row's open button", async () =>
   expect(open.textContent).toContain("Alice");
   expect(open.querySelector(".many2one-value")).not.toBeNull();
   open.click();
-  await vi.waitFor(() => expect(location.search).toContain("id=5"));
+  await vi.waitFor(() => expect(entryUrl().search).toContain("id=5"));
   expect(paths.some(path => path.includes("/res.partner/"))).toBe(false);
 });
 
@@ -912,7 +945,7 @@ test.each(["plain", "grouped"])("a %s list keeps invisible cells empty and opens
   expect(row(5).textContent).toBe("");
   option.click();
   row(5).querySelector<HTMLButtonElement>("[data-record-open]")!.click();
-  await vi.waitFor(() => expect(location.search).toContain("id=5"));
+  await vi.waitFor(() => expect(entryUrl().search).toContain("id=5"));
 });
 
 test("one Actions menu beside the list title offers wrapping, selection actions and permitted file operations", async () => {
@@ -1112,7 +1145,7 @@ test("declared list tabs count the base search, filter actual rows and ignore a 
     await vi.waitFor(() => expect(root.querySelectorAll(".list-row-select")).toHaveLength(1));
     expect(rowDomains.at(-1)).toEqual([["priority", "=", "high"]]);
     expect(countDomains.at(-1)).toEqual([]);
-    expect(location.search).toContain("list_tab=value%3Ahigh");
+    expect(entryUrl().search).toContain("list_tab=value%3Ahigh");
     expect(tabs.querySelector('[data-tab-token="all"]')?.textContent).toBe("All3");
     const search = root.querySelector<HTMLInputElement>(".search-input")!; search.value = "match";
     root.querySelector(".search-form")!.dispatchEvent(new Event("submit", { cancelable: true, bubbles: true }));
@@ -1210,7 +1243,7 @@ test("list view column sort with direction indicator and row click opens form", 
   // Click row to navigate to form
   const row = root.querySelector<HTMLElement>("tbody tr")!;
   row.click();
-  await vi.waitFor(() => expect(window.location.search).toContain("id=5"));
+  await vi.waitFor(() => expect(entryUrl().search).toContain("id=5"));
   await vi.waitFor(() => expect(root.querySelector(".content-sheet")).not.toBeNull());
 });
 
@@ -1409,7 +1442,7 @@ test("form view record pager cycles between records", async () => {
 
   // Click next record
   nextBtn.click();
-  await vi.waitFor(() => expect(window.location.search).toContain("id=6"));
+  await vi.waitFor(() => expect(entryUrl().search).toContain("id=6"));
   await vi.waitFor(() => expect(root.querySelector(".pager-count")?.textContent).toBe("2 / 2"));
   expect(root.querySelector<HTMLButtonElement>(".pager-prev")?.disabled).toBe(false);
   expect(root.querySelector<HTMLButtonElement>(".pager-next")?.disabled).toBe(true);
@@ -1457,7 +1490,7 @@ test("form pager saves unsaved changes before moving, without asking", async () 
   await vi.waitFor(() => expect(root.querySelector(".form-pager .pager-count")?.textContent).toBe("2 / 2"));
   expect(log.saved).toEqual([{ name: "Changed" }]);
   expect(document.querySelector("dialog")).toBeNull();
-  expect(window.location.search).toContain("id=6");
+  expect(entryUrl().search).toContain("id=6");
 });
 
 // A failed save keeps the record and its edits in place; the pager does not move.
@@ -1509,13 +1542,13 @@ test("form pager on a new record saves it, adds it to the end of the list and mo
   expect(root.querySelector<HTMLButtonElement>(".form-pager .pager-prev")!.disabled).toBe(false);
   expect(root.querySelector<HTMLButtonElement>(".form-pager .pager-next")!.disabled).toBe(true);
   root.querySelector<HTMLButtonElement>(".form-pager .pager-prev")!.click();
-  await vi.waitFor(() => expect(window.location.search).toContain("id=6"));
+  await vi.waitFor(() => expect(entryUrl().search).toContain("id=6"));
   await vi.waitFor(() => expect(root.querySelector(".form-pager .pager-count")?.textContent).toBe("2 / 3"));
   expect(log.saved).toEqual([{ name: "Fresh" }]);
   expect(document.querySelector("dialog")).toBeNull();
   // The saved record is in the list now: Next leads back to it.
   root.querySelector<HTMLButtonElement>(".form-pager .pager-next")!.click();
-  await vi.waitFor(() => expect(window.location.search).toContain("id=7"));
+  await vi.waitFor(() => expect(entryUrl().search).toContain("id=7"));
   await vi.waitFor(() => expect(root.querySelector(".form-pager .pager-count")?.textContent).toBe("3 / 3"));
 });
 
@@ -1526,7 +1559,7 @@ test("form pager on an untouched new record moves without creating a record", as
   const root = host(); app = new HumanApp(root, bootstrap); await app.start();
   await openNewNote(root);
   root.querySelector<HTMLButtonElement>(".form-pager .pager-prev")!.click();
-  await vi.waitFor(() => expect(window.location.search).toContain("id=6"));
+  await vi.waitFor(() => expect(entryUrl().search).toContain("id=6"));
   await vi.waitFor(() => expect(root.querySelector(".form-pager .pager-count")?.textContent).toBe("2 / 2"));
   expect(log.saved).toEqual([]);
 });
@@ -1581,16 +1614,16 @@ test("form pager moves across the page edge with 41 records", async () => {
   const next = root.querySelector<HTMLButtonElement>(".form-pager .pager-next")!;
   expect(next.disabled).toBe(false);
   next.click();
-  await vi.waitFor(() => expect(window.location.search).toContain("id=41"));
+  await vi.waitFor(() => expect(entryUrl().search).toContain("id=41"));
   await vi.waitFor(() => expect(root.querySelector(".form-pager .pager-count")?.textContent).toBe("41 / 41"));
-  expect(window.location.search).not.toContain("undefined");
+  expect(entryUrl().search).not.toContain("undefined");
   expect(log.offsets).toContain(40);
   expect(root.querySelector<HTMLButtonElement>(".form-pager .pager-next")!.disabled).toBe(true);
 
   root.querySelector<HTMLButtonElement>(".form-pager .pager-prev")!.click();
-  await vi.waitFor(() => expect(window.location.search).toContain("id=40"));
+  await vi.waitFor(() => expect(entryUrl().search).toContain("id=40"));
   await vi.waitFor(() => expect(root.querySelector(".form-pager .pager-count")?.textContent).toBe("40 / 41"));
-  expect(window.location.search).not.toContain("undefined");
+  expect(entryUrl().search).not.toContain("undefined");
 });
 
 test("form pager reports an empty adjacent page without leaving the current record", async () => {
@@ -1619,7 +1652,7 @@ test("form pager reports an empty adjacent page without leaving the current reco
   await vi.waitFor(() => expect(errors).toHaveLength(1));
   expect(errors[0]).toMatchObject({ kind: "server", message: "The adjacent page returned no records." });
   expect(document.querySelector("dialog.client-error-dialog")?.textContent).toContain("The adjacent page returned no records.");
-  expect(new URLSearchParams(window.location.search).get("id")).toBe("40");
+  expect(new URLSearchParams(entryUrl().search).get("id")).toBe("40");
   expect(root.querySelector<HTMLInputElement>('input[name="name"]')?.value).toBe("Note 40");
   expect(root.querySelector(".form-pager .pager-count")?.textContent).toBe("40 / 41");
 });
@@ -1759,10 +1792,10 @@ test("related-record opening uses an advertised form action and preserves model 
   const root=host();app=new HumanApp(root,bootstrap);await app.start();
   calls.length=0;
   root.querySelector<HTMLButtonElement>('[aria-label="Open Company: Company record"]')!.click();
-  await vi.waitFor(()=>expect(location.pathname).toBe("/erp/action-21"));
-  expect(new URLSearchParams(location.search).get("model")).toBe("res.company");
-  expect(new URLSearchParams(location.search).get("id")).toBe("9");
-  expect(new URLSearchParams(location.search).get("menu")).toBe("11");
+  await vi.waitFor(()=>expect(entryUrl().pathname).toBe("/erp/action-21"));
+  expect(new URLSearchParams(entryUrl().search).get("model")).toBe("res.company");
+  expect(new URLSearchParams(entryUrl().search).get("id")).toBe("9");
+  expect(new URLSearchParams(entryUrl().search).get("menu")).toBe("11");
   expect(root.querySelector<HTMLInputElement>('input[name="name"]')!.value).toBe("Company record");
   // One resolve call, no walk over the menus' actions, no second fetch of the matched action, one record read.
   expect(calls.filter(path=>path.endsWith("erp_resolve_record_action"))).toHaveLength(1);
@@ -2090,7 +2123,7 @@ test("root /erp navigation reuses buildHomeContent with app search input and til
   searchInput.value = "";
   searchInput.dispatchEvent(new Event("input"));
   notesTile.click();
-  await vi.waitFor(() => expect(window.location.pathname).toBe("/erp/action-20"));
+  await vi.waitFor(() => expect(entryUrl().pathname).toBe("/erp/action-20"));
 });
 
 test("search field select defaults to name or display_name when available", async () => {
@@ -2248,10 +2281,10 @@ test("form List switcher clears record id and leaves a reloadable search URL", a
  const root=host();app=new HumanApp(root,bootstrap);await app.start();
  root.querySelector<HTMLButtonElement>('[aria-label="list view"]')!.click();
  await vi.waitFor(()=>expect(root.querySelector("table")).not.toBeNull());
- expect(new URLSearchParams(location.search).has("id")).toBe(false);
- expect(new URLSearchParams(location.search).get("view_type")).toBe("list");
- const locationBefore=location.href;app.dispose();app=new HumanApp(root,bootstrap);await app.start();
- expect(root.querySelector("table")).not.toBeNull();expect(location.href).toBe(locationBefore);
+ expect(new URLSearchParams(entryUrl().search).has("id")).toBe(false);
+ expect(new URLSearchParams(entryUrl().search).get("view_type")).toBe("list");
+ const locationBefore=entryUrl().href;app.dispose();app=new HumanApp(root,bootstrap);await app.start();
+ expect(root.querySelector("table")).not.toBeNull();expect(entryUrl().href).toBe(locationBefore);
 });
 
 test("nested menu categories render dropdown headers and submenus correctly", async () => {
@@ -2647,14 +2680,14 @@ test("Office Blue can hide and restore the sidebar without navigating or changin
     const root = await mobileNavigationFixture();
     const toggle = root.querySelector<HTMLButtonElement>(".office-sidebar-toggle")!;
     const nav = root.querySelector<HTMLElement>("[data-client-navigation]")!;
-    const url = location.href;
+    const url = entryUrl().href;
     expect(toggle.getAttribute("aria-controls")).toBe(nav.id);
     expect(toggle.getAttribute("aria-label")).toBe("Hide sidebar");
     toggle.click();
     expect(toggle.getAttribute("aria-expanded")).toBe("false");
     expect(toggle.getAttribute("aria-label")).toBe("Show sidebar");
     expect(nav.parentElement?.classList.contains("office-sidebar-hidden")).toBe(true);
-    expect(location.href).toBe(url);
+    expect(entryUrl().href).toBe(url);
     app!.dispose();
     const again = await mobileNavigationFixture();
     const restore = again.querySelector<HTMLButtonElement>(".office-sidebar-toggle")!;
@@ -3187,13 +3220,13 @@ test("Office header searches actual menus and retains the dirty-form navigation 
   await vi.waitFor(() => expect(document.querySelector(".choice-dialog")).not.toBeNull());
   [...document.querySelectorAll<HTMLButtonElement>(".choice-dialog button")].find(button => button.textContent === "Cancel")!.click();
   await vi.waitFor(() => expect(document.querySelector(".choice-dialog")).toBeNull());
-  expect(window.location.pathname).toBe("/erp/action-20");
+  expect(entryUrl().pathname).toBe("/erp/action-20");
   expect(root.querySelector<HTMLInputElement>('input[name="name"]')?.value).toBe("Keep this edit");
   expect(document.activeElement).toBe(search);
   choose();
   await vi.waitFor(() => expect(document.querySelector(".choice-dialog")).not.toBeNull());
   [...document.querySelectorAll<HTMLButtonElement>(".choice-dialog button")].find(button => button.textContent === "Discard")!.click();
-  await vi.waitFor(() => expect(window.location.pathname).toBe("/erp/action-21"));
+  await vi.waitFor(() => expect(entryUrl().pathname).toBe("/erp/action-21"));
   expect(root.querySelector('.office-header-search [role="listbox"]')?.hasAttribute("hidden")).toBe(true);
 });
 
@@ -3202,7 +3235,7 @@ test('navigation cannot dispose the source while a child modal owns an operation
   vi.stubGlobal('fetch',vi.fn(async(path:string)=>new Response(JSON.stringify(path.endsWith('erp_load_web_menus')?{wire_major:1,registry_version:'r1',roots:[10],nodes:[{ module: null,id:10,parent_id:null,label:'Notes',action_id:20,children:[],icon:null}]}:(path.endsWith('erp_load_web_action')||path.endsWith('erp_load_web_action_views'))?actionMetadata(path,{wire_major:1,id:20,name:'Notes',model:'test.note',target:'current',views:[{id:1,type:'form'}],domain:null,context:null},description):path.endsWith('get_views')?description:[{id:5,name:'Source'}]),{headers:{'Content-Type':'application/json'}})));
   const root=host();app=new HumanApp(root,bootstrap);await app.start();
   const modal=app.messages.dialogs.open({title:'Related operation',body:'Keep the source until this modal is closed.',dismiss:()=>false});
-  const before=location.href;root.querySelector<HTMLButtonElement>(".brand")!.click();await new Promise<void>(resolve=>setTimeout(resolve,0));expect(location.href).toBe(before);expect(root.querySelector('.record-form')).not.toBeNull();expect(modal.dialog.isConnected).toBe(true);
+  const before=entryUrl().href;root.querySelector<HTMLButtonElement>(".brand")!.click();await new Promise<void>(resolve=>setTimeout(resolve,0));expect(entryUrl().href).toBe(before);expect(root.querySelector('.record-form')).not.toBeNull();expect(modal.dialog.isConnected).toBe(true);
   modal.close();root.querySelector<HTMLButtonElement>(".brand")!.click();await vi.waitFor(()=>expect(root.querySelector('.record-form')).toBeNull());
 });
 
@@ -3959,7 +3992,7 @@ test("a saved dashboard card does not stop the list from opening when the strip 
   expect(queries.at(-1)).toEqual([]);
   expect(root.textContent).not.toContain("Invalid search_filters");
   // The committed address no longer carries the dropped card.
-  expect(new URLSearchParams(location.search).has("search_filters")).toBe(false);
+  expect(new URLSearchParams(entryUrl().search).has("search_filters")).toBe(false);
   expect(root.querySelector(".dashboard-strip")).not.toBeNull();
 });
 
@@ -4042,7 +4075,7 @@ test("Save stays ahead of status badges and runs once when a new field commits o
   expect(calls).toEqual([]);
 
   finishChange();
-  await vi.waitFor(() => expect(new URL(location.href).searchParams.get("id")).toBe("5"));
+  await vi.waitFor(() => expect(entryUrl().searchParams.get("id")).toBe("5"));
   expect(calls).toEqual(["web_save"]);
   expect(root.querySelector<HTMLInputElement>('input[name="name"]')?.value).toBe("Saved on the first click");
 });
@@ -4142,7 +4175,7 @@ test("a list-only action has no open cell, no New button and no row navigation",
   expect([...root.querySelectorAll("button")].some(item => item.textContent === "New")).toBe(false);
   root.querySelector<HTMLElement>("table[aria-label=Records] tbody tr td")!.click();
   await new Promise(resolve => setTimeout(resolve, 20));
-  expect(window.location.search).toBe("");
+  expect(entryUrl().search).toBe("");
   expect(root.querySelector(".notification-danger, .client-notification[data-level=danger]")).toBeNull();
 });
 
@@ -4196,7 +4229,7 @@ test("a sidebar menu pointing to a target=new window action opens its wizard dia
   submitItem!.click();
   await vi.waitFor(() => expect(document.querySelector('[role="dialog"]')).not.toBeNull());
   expect(document.querySelector('[role="dialog"]')?.textContent).toContain("Submit Lead");
-  expect(window.location.pathname).toBe("/erp/action-20");
+  expect(entryUrl().pathname).toBe("/erp/action-20");
   expect(root.querySelector("table[aria-label=Records] tbody tr")?.textContent).toContain("Existing Lead");
   expect(root.querySelector(".notification-danger, .client-notification[data-level=danger]")).toBeNull();
   await new Promise(resolve => setTimeout(resolve, 20));
@@ -4252,7 +4285,7 @@ test("New waits for the focused field change and lets the user cancel leaving th
   await vi.waitFor(() => expect(document.querySelector("dialog")?.textContent).toContain("Unsaved changes"));
   document.querySelector("dialog")!.dispatchEvent(new KeyboardEvent("keydown", { key: "x", code: "KeyX", altKey: true, bubbles: true, cancelable: true }));
   await vi.waitFor(() => expect(document.querySelector("dialog")).toBeNull());
-  expect(location.search).toContain("id=5");
+  expect(entryUrl().search).toContain("id=5");
   expect(root.querySelector<HTMLInputElement>('input[name="name"]')?.value).toBe("Keep this edit");
   expect(log.saved).toEqual([]);
 });

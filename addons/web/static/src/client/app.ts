@@ -64,7 +64,7 @@ import type { NumericLocale } from "./numeric-values.js";
 import "./fields.js";
 import { decodeEditorLocale as readEditorLocale, type EditorLocale } from "./datetime-values.js";
 import { RecordState, specification } from "./record.js";
-import { parseRoute, routeUrl, rpcId, type Route, isAddressSizeRefusal } from "./route.js";
+import { addressUrl, parseRoute, routeUrl, rpcId, RELATED_PAGE, type Route, isAddressSizeRefusal } from "./route.js";
 import "./services.js";
 import { type ServiceController } from "./services.js";
 import { clientActionRedirects, clientActions, listHeaderExtensions, serviceControllers, type ClientActionHandle, type ListHeaderHandle } from "./registry.js";
@@ -285,7 +285,12 @@ export class HumanApp {
    * RPC contexts built from `this.context`; `syncSystrayRecord` owns the keys.
    */
   private readonly systrayContext: Record<string, unknown>;
+  /** The whole route of the page on screen (`routeUrl`): what its history entry keeps. */
   private currentUrl = window.location.pathname + window.location.search;
+  /** What the address bar shows for it (`addressUrl`). */
+  private currentAddress = window.location.pathname + window.location.search;
+  /** The title of each action opened in this page session: the name its address shows. */
+  private readonly actionNames = new Map<string, string>();
   private generation = 0;
   /** The navigation generation whose page is on screen (`current`); a later one may still be staging. */
   private shownGeneration = 0;
@@ -304,7 +309,7 @@ export class HumanApp {
   private keyboardPending: "save" | "discard" | undefined;
   private historyIndex = 0;
   private restoringHistory: number | undefined;
-  private traversalPending: { index?: number; url: URL } | undefined;
+  private traversalPending: { index?: number; url: URL; state: unknown } | undefined;
   private traversalRunning = false;
   private record: RecordState | undefined;
   private service: ServiceController | undefined;
@@ -486,28 +491,28 @@ export class HumanApp {
       if (!isForeign && this.restoringHistory === targetIndex) {
         this.restoringHistory = undefined;
         // Back on the page's own entry after a step that failed: it gets the page's address, which a save on the way out may have changed.
-        history.replaceState({ erpIndex: targetIndex }, "", this.currentUrl);
+        this.writeHistory("replace", targetIndex as number, this.currentUrl);
         return;
       }
       this.restoringHistory = undefined;
       const targetUrl = new URL(window.location.href);
-      const currentUrl = new URL(this.currentUrl, window.location.href);
+      const currentUrl = new URL(this.currentAddress, window.location.href);
       if (targetUrl.pathname === currentUrl.pathname && targetUrl.search === currentUrl.search && targetUrl.hash !== currentUrl.hash) {
         return;
       }
       const targetIdx = !isForeign ? (targetIndex as number) : undefined;
-      this.traversalPending = { index: targetIdx, url: targetUrl };
+      this.traversalPending = { index: targetIdx, url: targetUrl, state: event.state };
       if (this.traversalRunning) return;
       this.traversalRunning = true;
       void (async () => {
-        const restore = (target?: { index?: number; url: URL }): void => {
+        const restore = (target?: { index?: number; url: URL; state: unknown }): void => {
           const latest = target ?? this.traversalPending;
           this.traversalPending = undefined;
           if (latest && latest.index !== undefined && latest.index !== this.historyIndex) {
             this.restoringHistory = this.historyIndex;
             history.go(this.historyIndex - latest.index);
           } else {
-            history.replaceState({ erpIndex: this.historyIndex }, "", this.currentUrl);
+            this.writeHistory("replace", this.historyIndex, this.currentUrl);
             this.notice(isForeign ? "This history entry belongs to an older application session. Reload to continue." : "Invalid application history entry.");
           }
         };
@@ -522,7 +527,7 @@ export class HumanApp {
             // The entry comes back with the trail it had; its page then cuts the trail to itself as usual.
             const before = [...this.breadcrumbs.items];
             try {
-              const route = parseRoute(target.url);
+              const route = this.entryRoute(target.state, target.url);
               const kept = target.index === undefined ? undefined : this.navigationStore.trail(target.index, route);
               if (kept) this.breadcrumbs.replace(kept);
               await this.navigate(route, true, true);
@@ -581,6 +586,55 @@ export class HumanApp {
       () => window.removeEventListener("beforeunload", unload),
       () => hotkeys.dispose()
     );
+  }
+
+  /** Writes a history entry: the whole route (`url`, a `routeUrl`) goes into its state, the short address into the bar.
+   *  Search and view state therefore survive Back, Forward and a reload without being spelled out in the address. */
+  private writeHistory(mode: "push" | "replace", index: number, url: string): void {
+    this.currentAddress = this.addressOf(url);
+    const state = { erpIndex: index, route: url };
+    if (mode === "push") history.pushState(state, "", this.currentAddress);
+    else history.replaceState(state, "", this.currentAddress);
+  }
+
+  /** The short address of the route `url` spells out, with the names this page knows: the action's title (or the label
+   *  of a menu that opens it) and, for a record, its title in the breadcrumb trail. */
+  private addressOf(url: string): string {
+    const route = parseRoute(new URL(url, window.location.origin));
+    const names: { action?: string; record?: string } = {};
+    if (route.action !== undefined) {
+      const id = Number(route.action);
+      const action = this.actionNames.get(route.action) ?? [...this.menus.values()].find(menu => menu.action === id)?.label;
+      if (action !== undefined) names.action = action;
+    }
+    if (route.id !== undefined) {
+      const crumb = [...this.breadcrumbs.items].reverse().find(item => item.route.id === route.id && item.route.action === route.action && item.route.method_action === route.method_action);
+      if (crumb) names.record = crumb.title;
+    }
+    return addressUrl(route, names);
+  }
+
+  /** The place of a history entry in this tab's numbering, when its state is one this client wrote. */
+  private entryIndex(state: unknown): number | undefined {
+    const index = typeof state === "object" && state !== null ? (state as Record<string, unknown>)["erpIndex"] : undefined;
+    return typeof index === "number" && Number.isSafeInteger(index) && index >= 0 ? index : undefined;
+  }
+
+  /** The route of a history entry: the whole route its state keeps, when that is the page its address names (same
+   *  action, record and view), else what the address alone says. The kept route is read like any address (parsed,
+   *  never trusted); the companies and the debug switch are always the address's, which is what the server read. */
+  private entryRoute(state: unknown, url: URL): Route {
+    const shown = parseRoute(url);
+    const kept = typeof state === "object" && state !== null ? (state as Record<string, unknown>)["route"] : undefined;
+    if (typeof kept !== "string" || !kept.startsWith("/") || kept.startsWith("//")) return shown;
+    let route: Route;
+    try { route = parseRoute(new URL(kept, window.location.origin)); } catch { return shown; }
+    // A related list's address names only its action (`/related`): the kept route is the one that says which list.
+    const related = shown.method_action === RELATED_PAGE ? route.method_action !== undefined : route.method_action === shown.method_action;
+    if (route.action !== shown.action || !related) return shown;
+    if (shown.method_action !== RELATED_PAGE && (route.id !== shown.id || shown.view_type !== undefined && route.view_type !== shown.view_type)) return shown;
+    delete route.cids; delete route.debug;
+    return { ...route, ...(shown.cids === undefined ? {} : { cids: shown.cids }), ...(shown.debug === undefined ? {} : { debug: shown.debug }) };
   }
 
   protected navigateLocation(url: string): void {
@@ -1203,7 +1257,7 @@ export class HumanApp {
       let lostEdits: boolean;
       // A failing dirty check is reported but must not stop the teardown; assume edits were lost.
       try { lostEdits = this.isDirty(); } catch (error) { lostEdits = true; reportHotkeyError(error); }
-      this.expiry = { lostEdits, signIn: loginReturnUrl(window.location) };
+      this.expiry = { lostEdits, signIn: loginReturnUrl(new URL(this.currentUrl, window.location.origin)) };
     }
     const { lostEdits, signIn } = this.expiry;
     this.expired = true;
@@ -1379,7 +1433,7 @@ export class HumanApp {
     if (visited.size !== this.menus.size) throw new ClientError("server", "Unreachable menu nodes.");
     this.headerMenuSearchReady?.();
 
-    const initialRoute = parseRoute(new URL(window.location.href));
+    const initialRoute = this.entryRoute(history.state, new URL(window.location.href));
     // A reload keeps this entry's place in the tab's history and its trail; an address opened afresh has neither, and
     // its entries are numbered past the ones the tab keeps, whose trails Back still brings back.
     const state: unknown = history.state;
@@ -2560,6 +2614,7 @@ export class HumanApp {
           if (view.type === "form" && route.id === undefined) context[`default_${scope.name}`] = selected.id;
         }
         const actionTitle = text(action["name"], "action name");
+        if (!entry) this.actionNames.set(route.action, actionTitle);
         const help = action["help"];
         const actionHelp = typeof help === "string" ? help : undefined;
         const mountedPanel = await mountControlPanel(staging, { title: actionTitle, model }, error => this.reportError(error));
@@ -2700,10 +2755,15 @@ export class HumanApp {
       this.content.replaceChildren(...staging.childNodes);
       nextSettle?.();
       this.currentUrl = routeUrl(route);
-      if (fromHistory && route !== requestedRoute) history.replaceState(history.state, "", this.currentUrl);
+      if (fromHistory && route !== requestedRoute) {
+        // The entry a history step landed on keeps its place; one of another page session keeps its state too.
+        const index = this.entryIndex(history.state);
+        if (index === undefined) history.replaceState(history.state, "", this.currentAddress = this.addressOf(this.currentUrl));
+        else this.writeHistory("replace", index, this.currentUrl);
+      }
       else if (!fromHistory) {
-        if (initial) history.replaceState({ erpIndex: this.historyIndex }, "", this.currentUrl);
-        else history.pushState({ erpIndex: ++this.historyIndex }, "", this.currentUrl);
+        if (initial) this.writeHistory("replace", this.historyIndex, this.currentUrl);
+        else this.writeHistory("push", ++this.historyIndex, this.currentUrl);
         this.saveTrail();
       }
       this.notice("");
@@ -2775,8 +2835,8 @@ export class HumanApp {
     this.renderNavigation(home);
     this.content.replaceChildren(page.element);
     this.currentUrl = routeUrl(home);
-    if (initial || fromHistory) history.replaceState({ erpIndex: this.historyIndex }, "", this.currentUrl);
-    else history.pushState({ erpIndex: ++this.historyIndex }, "", this.currentUrl);
+    if (initial || fromHistory) this.writeHistory("replace", this.historyIndex, this.currentUrl);
+    else this.writeHistory("push", ++this.historyIndex, this.currentUrl);
     if (!fromHistory) this.saveTrail();
     this.notice("");
     this.messages.navigation();
@@ -2932,7 +2992,7 @@ export class HumanApp {
       const proposed = routeFor(model.snapshot());
       const url = routeUrl(proposed);
       for (const key of PIVOT_PARAMS) { if (proposed[key] === undefined) delete route[key]; else route[key] = proposed[key]; }
-      if (url !== this.currentUrl) { history.replaceState({ erpIndex: this.historyIndex }, "", url); this.currentUrl = url; }
+      if (url !== this.currentUrl) { this.writeHistory("replace", this.historyIndex, url); this.currentUrl = url; }
     };
     // A cell opens the list of its records: a related list whose way back is this pivot's address, so the pivot comes back as it was left.
     const openCell = async (target: PivotCellTarget): Promise<void> => {
@@ -2962,7 +3022,7 @@ export class HumanApp {
       }
       const url = routeUrl(proposed); // validated whole before anything is committed
       for (const key of ["search", "search_facets", "search_filters", "search_groupby"] as const) { if (proposed[key] === undefined) delete route[key]; else route[key] = proposed[key]; }
-      if (url !== this.currentUrl) { history.replaceState({ erpIndex: this.historyIndex }, "", url); this.currentUrl = url; }
+      if (url !== this.currentUrl) { this.writeHistory("replace", this.historyIndex, url); this.currentUrl = url; }
       // The address is written before the read, as the list does: an answer that comes late never touches it.
       // A changed Group By sets the rows and reads the table (with the search); anything else reads it again and keeps the open headers.
       const wanted = searchModel.getGroupBy();
@@ -3073,7 +3133,7 @@ export class HumanApp {
       const proposed = { ...route, ...paramsFromState(model.state) };
       const url = routeUrl(proposed);
       Object.assign(route, paramsFromState(model.state));
-      if (url !== this.currentUrl) { history.replaceState({ erpIndex: this.historyIndex }, "", url); this.currentUrl = url; }
+      if (url !== this.currentUrl) { this.writeHistory("replace", this.historyIndex, url); this.currentUrl = url; }
     };
     const leave = (): Route => { const next = { ...route }; for (const key of CALENDAR_PARAMS) delete next[key]; return next; };
     const calendar = mountCalendar({
@@ -3132,7 +3192,7 @@ export class HumanApp {
       }
       const url = routeUrl(proposed); // validated whole before anything is committed
       for (const key of ["search", "search_facets", "search_filters", "search_groupby"] as const) { if (proposed[key] === undefined) delete route[key]; else route[key] = proposed[key]; }
-      if (url !== this.currentUrl) { history.replaceState({ erpIndex: this.historyIndex }, "", url); this.currentUrl = url; }
+      if (url !== this.currentUrl) { this.writeHistory("replace", this.historyIndex, url); this.currentUrl = url; }
       await calendar.reload(() => mine === request && current());
     }));
     const searchArea = panel.querySelector("[data-control-search]") || panel;
@@ -3225,7 +3285,7 @@ export class HumanApp {
       Object.assign(proposed, graphParams(model.current, config));
       const url = routeUrl(proposed);
       for (const key of GRAPH_PARAMS) { if (proposed[key] === undefined) delete route[key]; else route[key] = proposed[key]; }
-      if (url !== this.currentUrl) { history.replaceState({ erpIndex: this.historyIndex }, "", url); this.currentUrl = url; }
+      if (url !== this.currentUrl) { this.writeHistory("replace", this.historyIndex, url); this.currentUrl = url; }
     };
     // A bar or slice opens the list of its records; the way back is this graph's address, so the chart comes back as it was left.
     const open = async (target: GraphTarget): Promise<void> => {
@@ -3254,7 +3314,7 @@ export class HumanApp {
       }
       const url = routeUrl(proposed);
       for (const key of ["search", "search_facets", "search_filters", "search_groupby"] as const) { if (proposed[key] === undefined) delete route[key]; else route[key] = proposed[key]; }
-      if (url !== this.currentUrl) { history.replaceState({ erpIndex: this.historyIndex }, "", url); this.currentUrl = url; }
+      if (url !== this.currentUrl) { this.writeHistory("replace", this.historyIndex, url); this.currentUrl = url; }
       const wanted = searchModel.getGroupBy();
       void graphSidebar?.refresh(searchModel.getDomain());
       try {
@@ -3501,7 +3561,7 @@ export class HumanApp {
         throw error;
       }
       if (value === undefined) delete route.kanban_fold; else route.kanban_fold = value;
-      if (url !== this.currentUrl && results.isConnected) { history.replaceState({ erpIndex: this.historyIndex }, "", url); this.currentUrl = url; }
+      if (url !== this.currentUrl && results.isConnected) { this.writeHistory("replace", this.historyIndex, url); this.currentUrl = url; }
       fold = state;
     };
     /** Reads the next step of one column's cards. A failure belongs to the column: it says so there and the others stay as they are. */
@@ -3866,7 +3926,7 @@ export class HumanApp {
       const url = routeUrl(proposed); // validated whole before anything is committed
       for (const key of ["search", "search_facets", "search_filters", "search_groupby"] as const) { if (proposed[key] === undefined) delete route[key]; else route[key] = proposed[key]; }
       if (regrouped) { delete route.kanban_fold; fold = undefined; }
-      if (url !== this.currentUrl) { history.replaceState({ erpIndex: this.historyIndex }, "", url); this.currentUrl = url; }
+      if (url !== this.currentUrl) { this.writeHistory("replace", this.historyIndex, url); this.currentUrl = url; }
       offset = 0;
       await load();
     }));
@@ -3936,7 +3996,7 @@ export class HumanApp {
   private keepSearchPanel(route: Route, selection: string): void {
     const url = routeUrl({ ...route, search_panel: selection }); // validated whole before anything is committed
     route.search_panel = selection;
-    if (url !== this.currentUrl) { history.replaceState({ erpIndex: this.historyIndex }, "", url); this.currentUrl = url; }
+    if (url !== this.currentUrl) { this.writeHistory("replace", this.historyIndex, url); this.currentUrl = url; }
   }
 
   private wrapWithSearchPanel(staging: HTMLElement, content: HTMLElement, sidebar: SearchPanelSidebar | undefined): void {
@@ -4076,7 +4136,7 @@ export class HumanApp {
       }
       const url = routeUrl(proposed);
       for (const key of ["search", "search_facets", "search_filters", "search_groupby"] as const) { if (proposed[key] === undefined) delete route[key]; else route[key] = proposed[key]; }
-      if (url !== this.currentUrl) { history.replaceState({ erpIndex: this.historyIndex }, "", url); this.currentUrl = url; }
+      if (url !== this.currentUrl) { this.writeHistory("replace", this.historyIndex, url); this.currentUrl = url; }
       await load();
     }));
     const searchArea = panel.querySelector("[data-control-search]") || panel;
@@ -4154,7 +4214,7 @@ export class HumanApp {
         const changes = { gantt_date: state.date, gantt_scale: state.scale, gantt_offset: state.offset ? String(state.offset) : undefined, gantt_query: state.query || undefined };
         const url = routeUrl({ ...route, ...changes });
         Object.assign(route, changes);
-        if (url !== this.currentUrl) { history.replaceState({ erpIndex: this.historyIndex }, "", url); this.currentUrl = url; }
+        if (url !== this.currentUrl) { this.writeHistory("replace", this.historyIndex, url); this.currentUrl = url; }
       },
     }) : undefined;
     if (gantt) body.append(gantt.element);
@@ -4268,7 +4328,7 @@ export class HumanApp {
       }
       const url = routeUrl(proposed);
       for (const key of ["search", "search_facets", "search_filters", "search_groupby"] as const) { if (proposed[key] === undefined) delete route[key]; else route[key] = proposed[key]; }
-      if (url !== this.currentUrl) { history.replaceState({ erpIndex: this.historyIndex }, "", url); this.currentUrl = url; }
+      if (url !== this.currentUrl) { this.writeHistory("replace", this.historyIndex, url); this.currentUrl = url; }
       await load();
     }));
     const searchArea = panel.querySelector("[data-control-search]") || panel;
@@ -4556,7 +4616,7 @@ export class HumanApp {
       }
       // While the list is still being staged the address is the previous page's (a record, a pivot): `navigate` writes the list's own.
       if (newUrl !== this.currentUrl && results.isConnected) {
-        history.replaceState({ erpIndex: this.historyIndex }, "", newUrl);
+        this.writeHistory("replace", this.historyIndex, newUrl);
         this.currentUrl = newUrl;
       }
     };
@@ -6108,9 +6168,10 @@ export class HumanApp {
       this.current = { ...route, id: String(state.id), view_type: "form" };
       this.currentUrl = routeUrl(this.current);
       this.syncSystrayRecord();
-      // A step through the browser's history has already moved the browser to its entry: this one keeps its address.
-      if (!this.traversalRunning) history.replaceState({ erpIndex: this.historyIndex }, "", this.currentUrl);
+      // The trail first: the record's crumb holds the name its address shows.
       updateBreadcrumbs();
+      // A step through the browser's history has already moved the browser to its entry: this one keeps its address.
+      if (!this.traversalRunning) this.writeHistory("replace", this.historyIndex, this.currentUrl);
       this.saveTrail();
     };
     this.savedRecords.set(state, published);
