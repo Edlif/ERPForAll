@@ -438,7 +438,7 @@ test("an existing record saved through the leave prompt keeps its new name in th
 test("a line changed in its dialog is saved with the form before a record opened from that dialog goes on top", async () => {
   editableLines = true;
   const { root } = await start();
-  root.querySelector<HTMLElement>(".x2many-row-open")!.click();
+  root.querySelector<HTMLElement>(".x2many-open-form")!.click();
   await vi.waitFor(() => expect(document.querySelector("dialog.x2many-dialog")).not.toBeNull());
   await type(document.querySelector("dialog.x2many-dialog")!, "Changed line");
   document.querySelector<HTMLButtonElement>('dialog.x2many-dialog [aria-label="Open Company: Company record"]')!.click();

@@ -63,7 +63,7 @@ Contact views (partner part).
             <page name="details" string="Details">
               <group>
                 <group>
-                  <field name="industry_id"/>
+                  <field name="industry_id" options="{'no_open': True}"/>
                   <field name="category_id" widget="many2many_tags"/>
                 </group>
                 <group>

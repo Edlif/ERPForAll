@@ -76,7 +76,7 @@
         <sheet>
           <group>
             <group>
-              <field name="cost_line_id" readonly="1"/>
+              <field name="cost_line_id" readonly="1" options="{'no_open': True}"/>
               <field name="product_id" readonly="1"/>
               <field name="quantity" readonly="1"/>
               <field name="weight" readonly="1"/>

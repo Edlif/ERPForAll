@@ -132,7 +132,7 @@ test("related-record forms forward the same locale and shared popovers after met
 test("x2many line widgets inherit locale/services and abort without applying the line", async () => {
   const probe = field("probe", "char"), inverse = field("event_id", "many2one"), target: Field = { ...field("line_ids", "one2many"), relation: "test.line", relationField: "event_id", subview: { model: "test.line", list: [probe], form: view([probe], "datetime_integration_probe"), fields: new Map([[probe.name, probe], [inverse.name, inverse]]) } };
   const scope = new AbortController(), change = vi.fn(), handle = fieldWidgets.get("one2many").render(environment(target, [{ id: 1, probe: "Line" }], change, scope.signal));
-  stops.push(handle.dispose); document.body.append(handle.node); handle.node.querySelector<HTMLElement>("tbody tr")!.click();
+  stops.push(handle.dispose); document.body.append(handle.node); handle.node.querySelector<HTMLElement>(".x2many-open-form")!.click();
   await vi.waitFor(() => expect(probeEnvironments.length).toBeGreaterThan(0));
   expect(probeEnvironments.at(-1)).toMatchObject({ editorLocale: locale, messages, context });
   scope.abort(); expect(document.querySelector("dialog.x2many-dialog")).toBeNull(); expect(change).not.toHaveBeenCalled();

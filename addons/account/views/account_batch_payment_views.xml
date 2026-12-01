@@ -40,7 +40,8 @@
               <field name="journal_id" readonly="state != 'draft'"/>
               <field name="payment_method_line_id" readonly="state != 'draft'"
                      domain="[('journal_id', '=', journal_id), ('payment_type', '=', payment_type)]"
-                     context="{'hide_payment_journal_id': 1}"/>
+                     context="{'hide_payment_journal_id': 1}"
+                     options="{'no_open': True}"/>
               <field name="check_number" readonly="state != 'draft'"/>
               <field name="memo"/>
               <field name="state" readonly="1"/>

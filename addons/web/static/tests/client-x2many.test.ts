@@ -128,7 +128,7 @@ test("the embedded list shows the list columns, removes a line and adds one thro
   node.querySelector<HTMLButtonElement>(".x2many-remove")!.click();
   expect(change).toHaveBeenLastCalledWith([]);
 
-  node.querySelector<HTMLButtonElement>(".x2many-add")!.click();
+  node.querySelector<HTMLButtonElement>(".x2many-detail-add")!.click();
   await Promise.all(jobs);
   expect(calls[0]).toMatchObject({ path: "/erp/json/2/library.book/default_get", body: { fields: ["title", "publication_year"] } });
   const dialog = document.querySelector<HTMLDialogElement>("dialog.x2many-dialog")!;
@@ -145,7 +145,6 @@ test("the embedded list shows the list columns, removes a line and adds one thro
   [...document.querySelectorAll<HTMLButtonElement>("dialog.x2many-dialog button")].find(b => b.textContent === "Save & Close")!.click();
   await vi.waitFor(() => expect(change).toHaveBeenCalledTimes(2));
   expect(change).toHaveBeenLastCalledWith([
-    { id: 1, title: "Dune", publication_year: 1965 },
     expect.objectContaining({ title: "Children of Dune", publication_year: 2026, __key: expect.any(String) })
   ]);
   expect(document.querySelector("dialog.x2many-dialog")).toBeNull();
@@ -153,7 +152,7 @@ test("the embedded list shows the list columns, removes a line and adds one thro
 
 test("editing a stored line records which fields changed; a read-only one2many opens lines read-only", async () => {
   const { node, change } = render([{ id: 4, title: "Foundation", publication_year: 1951 }]);
-  node.querySelector<HTMLElement>("tbody tr")!.click();
+  node.querySelector<HTMLElement>(".x2many-open-form")!.click();
   await Promise.all(jobs);
   const dialog = document.querySelector<HTMLDialogElement>("dialog.x2many-dialog")!;
   const yearInput = dialog.querySelector<HTMLInputElement>('input[name="publication_year"]')!;
@@ -310,7 +309,7 @@ test("many2many tags add from the suggestions, quick-create a typed name and rem
 test("disposing a record scope removes a line modal without flushing staged edits", async () => {
   const abort = new AbortController();
   const { node, change } = render([], vi.fn(), rpcWith(() => ({title:"Draft"})), books(), abort.signal);
-  node.querySelector<HTMLButtonElement>(".x2many-add")!.click(); await Promise.all(jobs);
+  node.querySelector<HTMLButtonElement>(".x2many-detail-add")!.click(); await Promise.all(jobs);
   const dialog = document.querySelector<HTMLDialogElement>(".x2many-dialog")!;
   expect(dialog).not.toBeNull();
   [...dialog.querySelectorAll("button")].find(b=>b.textContent==="Save & New")!.click();
@@ -324,7 +323,7 @@ test("a disposed scope cannot open a line modal after delayed defaults", async (
   const abort = new AbortController(); let resolve: ((value: Response) => void) | undefined;
   const rpc = new RpcClient(() => new Promise<Response>(done => {resolve=done;}),()=>{});
   const { node } = render([], vi.fn(), rpc, books(), abort.signal);
-  node.querySelector<HTMLButtonElement>(".x2many-add")!.click();
+  node.querySelector<HTMLButtonElement>(".x2many-detail-add")!.click();
   abort.abort(); resolve!(new Response(JSON.stringify({title:"Late"}),{headers:{"Content-Type":"application/json"}}));
   await Promise.all(jobs);
   expect(document.querySelector(".x2many-dialog")).toBeNull();
@@ -332,7 +331,7 @@ test("a disposed scope cannot open a line modal after delayed defaults", async (
 
 test("Save & New then Discard preserves saved draft lines and drops only the current draft", async () => {
   const { node, change } = render([], vi.fn(), rpcWith(() => ({title:"Saved draft"})));
-  node.querySelector<HTMLButtonElement>(".x2many-add")!.click(); await Promise.all(jobs);
+  node.querySelector<HTMLButtonElement>(".x2many-detail-add")!.click(); await Promise.all(jobs);
   const first = document.querySelector<HTMLInputElement>('.x2many-dialog input[name="title"]')!;
   [...document.querySelectorAll<HTMLButtonElement>(".x2many-dialog button")].find(b=>b.textContent==="Save & New")!.click();
   await vi.waitFor(()=>expect(document.querySelector<HTMLInputElement>('.x2many-dialog input[name="title"]')).not.toBe(first));
@@ -370,7 +369,7 @@ test("line dialog reevaluates readonly invisible and required modifiers before c
   const target = { ...books(), subview: { model: "fixture.line", list: [title], form, fields: new Map(fields.map(field => [field.name, field])) } };
   const before = [{ id: 1, locked: false, title: "Keep", secret: "Private", code: false }], change = vi.fn();
   const handle = render(before, change, rpcWith(() => ({})), target);
-  handle.node.querySelector<HTMLElement>(".x2many-row-open")!.click(); await Promise.all(jobs);
+  handle.node.querySelector<HTMLElement>(".x2many-open-form")!.click(); await Promise.all(jobs);
   const dialog = document.querySelector<HTMLDialogElement>("dialog")!;
   const checkbox = dialog.querySelector<HTMLInputElement>('[name="locked"]')!; checkbox.checked = true; checkbox.dispatchEvent(new Event("change"));
   expect(dialog.querySelector('[name="title"]')).toBeNull(); expect(dialog.querySelector('[name="secret"]')).toBeNull();
@@ -390,7 +389,7 @@ test("line dialog retains invalid monetary draft through cached currency remount
   const messages = new MessageServices(document.body, error => { reports.push(error); }), change = vi.fn();
   const rpc = rpcWith(() => [{ id: 1, symbol: "€", position: "after", decimal_places: 2 }]);
   const handle = fieldWidgets.get("one2many").render({ field: target, value: [{ id: 1, amount: 2, currency_id: { id: 1 }, name: "Before" }], change, rpc, context: {}, messages, numericLocale: { decimal_point: ",", thousands_sep: ".", grouping: [3, 0] }, run, report: error => { reports.push(error); } });
-  document.body.append(handle.node); handle.node.querySelector<HTMLElement>(".x2many-row-open")!.click(); await Promise.all(jobs); await new Promise(done => setTimeout(done, 0));
+  document.body.append(handle.node); handle.node.querySelector<HTMLElement>(".x2many-open-form")!.click(); await Promise.all(jobs); await new Promise(done => setTimeout(done, 0));
   const dialog = document.querySelector<HTMLDialogElement>("dialog")!;
   const input = dialog.querySelector<HTMLInputElement>('[name="amount"]')!; input.value = "invalid"; input.dispatchEvent(new Event("input"));
   const other = dialog.querySelector<HTMLInputElement>('[name="name"]')!; other.value = "After"; other.dispatchEvent(new Event("change")); await new Promise(done => setTimeout(done, 0));
@@ -418,7 +417,7 @@ test("new line opens when default_get omits an optional text placeholder depende
   const target = { ...books(), subview: { model: "fixture.line", list: [title], form, fields: new Map(fields.map(field => [field.name, field])) } };
   const messages = new MessageServices(document.body, error => { reports.push(error); });
   const handle = fieldWidgets.get("one2many").render({ field: target, value: [], change: vi.fn(), rpc: rpcWith(() => ({})), context: {}, messages, editorLocale: { lang: "en_GB", tz: "UTC", date_format: "%d/%m/%Y", time_format: "%H:%M:%S" }, run, report: error => { reports.push(error); } });
-  document.body.append(handle.node); handle.node.querySelector<HTMLButtonElement>(".x2many-add")!.click(); await Promise.all(jobs);
+  document.body.append(handle.node); handle.node.querySelector<HTMLButtonElement>(".x2many-detail-add")!.click(); await Promise.all(jobs);
   expect(reports).toEqual([]);
   const dialog = document.querySelector<HTMLDialogElement>("dialog")!; expect(dialog).not.toBeNull();
   expect(dialog.querySelectorAll('[name="title"]')).toHaveLength(2);
@@ -483,7 +482,7 @@ test("relation search waits for search_threshold characters and keeps the normal
 /// (partial: an existing line dialog is titled with the relation field label, never the line identity)
 test("existing line dialogs are titled Open: <field label> even when the line has only a technical name", async () => {
   const handle = render([{ id: 18, display_name: "sample_library.loan,18", title: "Dune" }]);
-  handle.node.querySelector<HTMLElement>(".x2many-row-open")!.click();
+  handle.node.querySelector<HTMLElement>(".x2many-open-form")!.click();
   await Promise.all(jobs);
   const dialog = document.querySelector<HTMLDialogElement>("dialog.x2many-dialog")!;
   expect(dialog.querySelector("h2")!.textContent).toBe("Open: Books");
@@ -492,7 +491,7 @@ test("existing line dialogs are titled Open: <field label> even when the line ha
 
 test("a line dialog shares the dialog anatomy: header with a close button, large size, primary action last", async () => {
   const handle = render([{ id: 18, display_name: "sample_library.loan,18", title: "Dune" }]);
-  handle.node.querySelector<HTMLElement>(".x2many-row-open")!.click();
+  handle.node.querySelector<HTMLElement>(".x2many-open-form")!.click();
   await Promise.all(jobs);
   const dialog = document.querySelector<HTMLDialogElement>("dialog.x2many-dialog")!;
   expect(dialog.dataset["size"]).toBe("lg");
@@ -518,8 +517,10 @@ test("embedded list cells use the comodel's list widgets: a colour swatch instea
   expect(swatch.style.backgroundColor).not.toBe("");
   expect(cells[2]!.classList.contains("x2many-boolean")).toBe(true);
   expect([...node.querySelectorAll("th")].map(th => th.className)).toEqual(["x2many-column", "x2many-column", "x2many-boolean x2many-column", "x2many-actions"]);
-  // A click on a widget cell still opens the line form.
+  // A click on a widget cell enters inline edit mode; Open form still opens the line dialog.
   swatch.click();
+  expect(node.querySelector("tr.x2many-row-editing")).not.toBeNull();
+  node.querySelector<HTMLButtonElement>(".x2many-open-form")!.click();
   await Promise.all(jobs);
   expect(document.querySelector("dialog.x2many-dialog h2")!.textContent).toBe("Open: Books");
   expect(reports).toEqual([]);
@@ -565,7 +566,7 @@ test("openLine evaluates field context against parent record values and passes t
     report: error => { reports.push(error); }
   });
   document.body.append(handle.node);
-  const addBtn = handle.node.querySelector<HTMLButtonElement>("button.x2many-add")!;
+  const addBtn = handle.node.querySelector<HTMLButtonElement>("button.x2many-detail-add")!;
   addBtn.click();
   await Promise.all(jobs);
 
@@ -593,7 +594,7 @@ test("a line opens even when the field domain names a value the line cannot supp
   };
   const unusedDomain = { ...books(), options: { domain: domainDoc as unknown as import("../src/client/field-options.js").FieldPresentationOptions["domain"] } };
   const { node } = render([{ id: 4, title: "Foundation", publication_year: 1951 }], vi.fn(), rpcWith(() => ({})), unusedDomain);
-  node.querySelector<HTMLElement>("tbody tr")!.click();
+  node.querySelector<HTMLElement>(".x2many-open-form")!.click();
   await Promise.all(jobs);
   expect(reports).toEqual([]);
   expect(document.querySelector("dialog.x2many-dialog")).not.toBeNull();
@@ -614,7 +615,7 @@ test("an existing line's widgets receive the field context, like a new line's", 
   const target = { ...books(), subview: probeSubview, options: { context: contextDoc as unknown as import("../src/client/field-options.js").FieldPresentationOptions["context"] } };
   const handle = fieldWidgets.get("one2many").render({ field: target, value: [{ id: 4, title: "Foundation" }], values: { id: 42 }, change: vi.fn(), rpc: rpcWith(() => ({})), context: { ambient_key: "ambient_val" }, run, report: error => { reports.push(error); } });
   document.body.append(handle.node);
-  handle.node.querySelector<HTMLElement>("tbody tr")!.click();
+  handle.node.querySelector<HTMLElement>(".x2many-open-form")!.click();
   await Promise.all(jobs);
   expect(reports).toEqual([]);
   expect(seen.at(-1)).toMatchObject({ ambient_key: "ambient_val", default_parent_id: 42 });
@@ -630,9 +631,9 @@ test("sub-list columns follow the list width rules: a number keeps its content w
   vi.spyOn(titleHead!, "getBoundingClientRect").mockImplementation(() => ({ width: table.classList.contains("list-auto-layout") ? 200 : 100 } as DOMRect));
   vi.spyOn(yearHead!, "getBoundingClientRect").mockImplementation(() => ({ width: table.classList.contains("list-auto-layout") ? 50 : 100 } as DOMRect));
   await new Promise(resolve => requestAnimationFrame(() => resolve(undefined)));
-  // Editable lines end with the 40 px actions column; 600 px room: the year is fixed at 64 px, the title (the spare
-  // column, no inline width) takes the rest.
-  expect([...table.querySelectorAll("col")].map(col => col.style.width)).toEqual(["", "64px", "40px"]);
+  // Editable inline sub-lists end with the 68 px actions column (Open form + Remove); the year is fixed at 64 px,
+  // and the title (the spare column, no inline width) takes the rest.
+  expect([...table.querySelectorAll("col")].map(col => col.style.width)).toEqual(["", "64px", "68px"]);
   expect(table.style.tableLayout).toBe("fixed"); expect(table.style.width).toBe("640px");
   expect(titleHead!.querySelector(".column-resize-handle")).not.toBeNull();
 });
@@ -662,7 +663,7 @@ test("a sub-list on a hidden notebook page is measured when the page is shown, n
     expect(observed).toBeDefined();
     table.closest("section")!.hidden = false; observed!();
     // Year: its 90 px content, inside its 64 to 140 px rule; the title takes the rest.
-    expect([...table.querySelectorAll("col")].map(col => col.style.width)).toEqual(["", "90px", "40px"]);
+    expect([...table.querySelectorAll("col")].map(col => col.style.width)).toEqual(["", "90px", "68px"]);
     expect(table.style.tableLayout).toBe("fixed");
   } finally { vi.unstubAllGlobals(); }
 });
@@ -672,10 +673,10 @@ test("a sub-list drawn empty measures its columns again once it has lines", asyn
   const empty = sizedSubList([], target).table;
   await nextFrame();
   // Header only: the year's 30 px label is under its 64 px floor.
-  expect([...empty.querySelectorAll("col")].map(col => col.style.width)).toEqual(["", "64px", "40px"]);
+  expect([...empty.querySelectorAll("col")].map(col => col.style.width)).toEqual(["", "64px", "68px"]);
   const filled = sizedSubList([{ id: 1, title: "A", publication_year: 1990 }], target).table;
   await nextFrame();
-  expect([...filled.querySelectorAll("col")].map(col => col.style.width)).toEqual(["", "90px", "40px"]);
+  expect([...filled.querySelectorAll("col")].map(col => col.style.width)).toEqual(["", "90px", "68px"]);
 });
 
 test("line column choices survive reopening the field without changing draft lines or another table", () => {
@@ -705,33 +706,42 @@ test("line column choices survive reopening the field without changing draft lin
   reopened.dispose(); other.dispose(); messages.dispose();
 });
 
-test("inline entry loads line defaults, offers relation search in the table and keeps full form entry", async () => {
+test("inline entry loads line defaults, adds an inline row with relation search + Escape cancel, and keeps full form entry", async () => {
   const owner = books();
   const str = (value: string) => ({ kind: "literal" as const, value: { kind: "str" as const, value } });
   owner.options = { context: { schema: 1, nodes: [str("inline_search_field"), str("author_id"), { kind: "dict", items: [[0, 1]] }] } };
   owner.relationField = null;
   owner.subview = { ...subview, list: [author, title, year] };
-  const rpc = rpcWith(path => path.includes("default_get") ? { title: "New book", publication_year: 2026 } : [{ id: 5, display_name: "Ayu" }]);
+  const rpc = rpcWith(path => {
+    if (path.includes("default_get")) return { title: "New book", publication_year: 2026 };
+    if (path.includes("onchange")) return { value: {} };
+    return [{ id: 5, display_name: "Ayu" }];
+  });
   const change = vi.fn(), messages = new MessageServices(document.body, error => { throw error; });
   const { node, dispose } = fieldWidgets.get("one2many").render({ field: owner, value: [], rpc, change, run, context: {}, messages, report: error => { throw error; } });
   document.body.append(node);
+  // 1. Add a line inserts an active inline editing row directly in tbody, and Escape removes an untouched fresh row.
   node.querySelector<HTMLButtonElement>(".x2many-add")!.click();
   await Promise.all(jobs);
-  const cancel = node.querySelector<HTMLButtonElement>('[aria-label="Cancel line entry"]')!;
-  cancel.click();
-  expect(change).not.toHaveBeenCalled();
-  expect(document.activeElement).toBe(node.querySelector(".x2many-add"));
+  expect(document.querySelector("dialog")).toBeNull();
+  const freshRow = node.querySelector<HTMLTableRowElement>("tbody tr.x2many-row-editing")!;
+  expect(freshRow).not.toBeNull();
+  freshRow.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+  expect(node.querySelector("tbody tr.x2many-row-editing")).toBeNull();
+  expect(change).toHaveBeenLastCalledWith([]);
+
+  // 2. Add a line again, pick a relation value inline via the cell's combobox (no modal), and verify Search more… is offered.
   node.querySelector<HTMLButtonElement>(".x2many-add")!.click();
   await Promise.all(jobs);
-  const input = node.querySelector<HTMLInputElement>("tfoot [role=combobox]")!;
-  expect(input).toBe(document.activeElement);
+  const input = node.querySelector<HTMLInputElement>("tbody tr.x2many-row-editing [role=combobox]")!;
+  await vi.waitFor(() => expect(input).toBe(document.activeElement));
   expect(document.querySelector("dialog")).toBeNull();
   input.click();
   const match = () => [...document.querySelectorAll<HTMLElement>('[role="option"]')].find(option => option.textContent === "Ayu");
   await vi.waitFor(() => expect(match()).toBeDefined());
+  expect([...document.querySelectorAll<HTMLElement>('[role="option"]')].some(option => option.textContent === "Search more…")).toBe(true);
   match()!.click();
-  await vi.waitFor(() => expect(change).toHaveBeenCalled());
-  expect(change.mock.calls[0]?.[0]).toMatchObject([{ author_id: { id: 5 }, title: "New book", publication_year: 2026 }]);
+  await vi.waitFor(() => expect(change).toHaveBeenLastCalledWith([expect.objectContaining({ author_id: { id: 5, display_name: "Ayu" }, title: "New book", publication_year: 2026 })]));
   node.querySelector<HTMLButtonElement>(".x2many-detail-add")!.click();
   await Promise.all(jobs);
   expect(document.querySelector("dialog[open]")).not.toBeNull();
@@ -776,7 +786,7 @@ test("line dialog runs live onchange with virtual parent values before Save & Cl
     value: [], change, rpc, context: {}, messages, run, report: error => { reports.push(error); }
   });
   document.body.append(handle.node);
-  handle.node.querySelector<HTMLButtonElement>(".x2many-add")!.click();
+  handle.node.querySelector<HTMLButtonElement>(".x2many-detail-add")!.click();
   await Promise.all(jobs);
   const initialCall = calls.find(c => c.path.endsWith("sale.order.line/onchange") && (c.body["field_names"] as string[]).length === 0);
   expect(initialCall?.body["values"]).toMatchObject({ product_uom_qty: 1, order_id: { id: false, partner_id: 12 } });
@@ -792,7 +802,7 @@ test("line dialog runs live onchange with virtual parent values before Save & Cl
   handle.dispose(); messages.dispose();
 });
 
-test("inline product pick runs line onchange to auto-fill required fields before opening modal", async () => {
+test("inline product pick runs line onchange to auto-fill derived fields inline without opening a modal", async () => {
   const str = (value: string) => ({ kind: "literal" as const, value: { kind: "str" as const, value } });
   const owner = books();
   owner.options = { context: { schema: 1, nodes: [str("inline_search_field"), str("author_id"), { kind: "dict", items: [[0, 1]] }] } };
@@ -808,14 +818,13 @@ test("inline product pick runs line onchange to auto-fill required fields before
   document.body.append(node);
   node.querySelector<HTMLButtonElement>(".x2many-add")!.click();
   await Promise.all(jobs);
-  const input = node.querySelector<HTMLInputElement>("tfoot [role=combobox]")!;
+  const input = node.querySelector<HTMLInputElement>("tbody tr.x2many-row-editing [role=combobox]")!;
   input.click();
   const match = () => [...document.querySelectorAll<HTMLElement>('[role="option"]')].find(option => option.textContent === "Ayu");
   await vi.waitFor(() => expect(match()).toBeDefined());
   match()!.click();
-  await vi.waitFor(() => expect(change).toHaveBeenCalledOnce());
+  await vi.waitFor(() => expect(change).toHaveBeenLastCalledWith([expect.objectContaining({ author_id: { id: 5, display_name: "Ayu" }, title: "Auto-filled Title", publication_year: 2026 })]));
   expect(document.querySelector("dialog")).toBeNull();
-  expect(change.mock.calls[0]?.[0]).toMatchObject([{ author_id: { id: 5 }, title: "Auto-filled Title", publication_year: 2026 }]);
   dispose(); messages.dispose();
 });
 
@@ -859,7 +868,7 @@ test("line dialog recovers after a failed onchange and preserves newer local edi
     report: error => { reports.push(error); }
   });
   document.body.append(handle.node);
-  handle.node.querySelector<HTMLButtonElement>(".x2many-add")!.click();
+  handle.node.querySelector<HTMLButtonElement>(".x2many-detail-add")!.click();
   await Promise.all(jobs);
   const dialog = document.querySelector<HTMLDialogElement>("dialog.x2many-dialog")!;
   // 1. Trigger failing onchange — must clear pendingChange so Save & Close does not wedge.
@@ -920,7 +929,7 @@ test.each(["empty", "echo", "derived"] as const)("reviewer autocomplete survives
   const handle = fieldWidgets.get("one2many").render({ field: owner, value: [], rpc, change, run, context: {}, messages, report: error => { reports.push(error); } });
   try {
     document.body.append(handle.node);
-    handle.node.querySelector<HTMLButtonElement>(".x2many-add")!.click();
+    handle.node.querySelector<HTMLButtonElement>(".x2many-detail-add")!.click();
     await Promise.all(jobs);
     const dialog = document.querySelector<HTMLDialogElement>("dialog.x2many-dialog")!;
     const stepName = dialog.querySelector<HTMLInputElement>('input[name="title"]')!;
@@ -1043,8 +1052,8 @@ test("line dialog renders form views containing web_ribbon and html draft widget
   });
   try {
     document.body.append(handle.node);
-    // 1. Creating a new active subtask opens without throwing, renders the html editor, and keeps the Archived ribbon hidden.
-    handle.node.querySelector<HTMLButtonElement>(".x2many-add")!.click();
+    // 1. Creating a new active subtask via Open line form opens without throwing, renders the html editor, and keeps the Archived ribbon hidden.
+    handle.node.querySelector<HTMLButtonElement>(".x2many-detail-add")!.click();
     await Promise.all(jobs);
     let dialog = document.querySelector<HTMLDialogElement>("dialog.x2many-dialog")!;
     expect(dialog).not.toBeNull();
@@ -1063,8 +1072,8 @@ test("line dialog renders form views containing web_ribbon and html draft widget
       expect.objectContaining({ title: "Draft wireframes", description: "<p>Subtask checklist</p>", active: true }),
     ]);
 
-    // 2. Opening an archived subtask shows both the Archived ribbon and its HTML description inside the dialog.
-    handle.node.querySelector<HTMLTableRowElement>("tbody tr.x2many-row")!.click();
+    // 2. Opening an archived subtask via Open form shows both the Archived ribbon and its HTML description inside the dialog.
+    handle.node.querySelector<HTMLButtonElement>(".x2many-open-form")!.click();
     await Promise.all(jobs);
     dialog = document.querySelector<HTMLDialogElement>("dialog.x2many-dialog")!;
     expect(dialog.querySelector(".message-ribbon")?.textContent).toBe("Archived");
@@ -1139,6 +1148,71 @@ test("opening a readonly one2many row evaluates modifiers that reference the inv
     expect(reports).toEqual([]);
   } finally {
     handle.dispose();
+    messages.dispose();
+  }
+});
+
+test("clicking an existing editable row edits inline without a dialog, merges live onchange across parent rerenders, and exits on Escape", async () => {
+  const qty = field("qty", "float", { label: "Quantity" });
+  const subtotal = field("subtotal", "float", { label: "Subtotal", readonly: true });
+  const fields = [title, qty, subtotal];
+  const lineForm: View = {
+    type: "form", mode: "record", fields,
+    nodes: [{ kind: "root", children: [{ kind: "sheet", children: fields.map(f => ({ kind: "field", field: f, label: f.label, widget: f.kind })) }] }],
+  };
+  const owner = field("line_ids", "one2many", {
+    label: "Lines", relation: "sale.order.line", relationField: null,
+    subview: { model: "sale.order.line", list: [title, qty, subtotal], form: lineForm, fields: new Map(fields.map(f => [f.name, f])) },
+  });
+  let currentLines: Record<string, unknown>[] = [{ id: 11, title: "Desk", qty: 1, subtotal: 250 }];
+  const rpc = rpcWith((path, body) => {
+    if (path.endsWith("/onchange")) {
+      const q = Number((body["values"] as Record<string, unknown>)["qty"] ?? 1);
+      return { value: { subtotal: q * 250 } };
+    }
+    return {};
+  });
+  const messages = new MessageServices(document.body, error => { reports.push(error); });
+  const host = document.createElement("div");
+  document.body.append(host);
+  let mounted: { node: HTMLElement; dispose: () => void } | undefined;
+  const remount = (): void => {
+    mounted?.dispose();
+    mounted = fieldWidgets.get("one2many").render({
+      field: owner, value: currentLines, rpc, context: {}, messages, run,
+      report: error => { reports.push(error); },
+      change: next => { currentLines = next as Record<string, unknown>[]; remount(); },
+    });
+    host.replaceChildren(mounted.node);
+  };
+  try {
+    remount();
+    // 1. Click the Quantity cell in resting mode -> activates inline editing with zero dialogs.
+    host.querySelector<HTMLTableCellElement>('tbody tr td[data-column="qty"]')!.click();
+    expect(document.querySelector("dialog")).toBeNull();
+    const editingRow = host.querySelector<HTMLTableRowElement>("tbody tr.x2many-row-editing")!;
+    expect(editingRow).not.toBeNull();
+    // Readonly subtotal stays plain text, never an input.
+    expect(editingRow.querySelector('td[data-column="subtotal"] input')).toBeNull();
+
+    // 2. Edit Quantity inline -> triggers parent remount immediately AND merges async onchange subtotal.
+    const qtyInput = editingRow.querySelector<HTMLInputElement>('td[data-column="qty"] input')!;
+    qtyInput.value = "4";
+    qtyInput.dispatchEvent(new Event("change"));
+    await vi.waitFor(() => expect(currentLines[0]).toMatchObject({ id: 11, qty: 4, subtotal: 1000 }));
+    // Row remains actively editing after parent remount and shows live subtotal 1000.
+    expect(host.querySelector("tbody tr.x2many-row-editing td[data-column='subtotal']")?.textContent).toContain("1000");
+
+    // 3. Escape exits inline edit back to crisp resting display while keeping the edited values.
+    host.querySelector<HTMLTableRowElement>("tbody tr.x2many-row-editing")!.dispatchEvent(
+      new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true })
+    );
+    expect(host.querySelector("tbody tr.x2many-row-editing")).toBeNull();
+    expect(host.querySelector('tbody tr td[data-column="subtotal"]')?.textContent).toContain("1000");
+    expect(reports).toEqual([]);
+  } finally {
+    mounted?.dispose();
+    host.remove();
     messages.dispose();
   }
 });

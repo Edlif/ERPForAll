@@ -101,16 +101,17 @@ function flagWide(table: HTMLTableElement): void {
 /** Pointer capture keeps resize listeners inside the table's own lifecycle. Widths live only in this list view. */
 /** Returns `settle`: the owner calls it right after attaching the table, so the first-draw content sizing runs in the
  *  same task and the content layout is never painted. A table attached later settles on an animation frame. */
-/** `selector`: the list starts with the 40 px row-selection column (the main list); `actions`: it ends with a 40 px
- *  actions column (a sub-list's remove buttons). */
-export type ColumnFrame = { selector: boolean; actions: boolean };
+/** `selector`: the list starts with the 40 px row-selection column (the main list); `actions`: it ends with an
+ *  actions column (40 px by default, or an explicit pixel width for sub-lists with multiple row actions). */
+export type ColumnFrame = { selector: boolean; actions: boolean | number };
 export function resizeColumns(table: HTMLTableElement, columns: readonly ListColumn[], widths: Map<string, number>, frame: ColumnFrame = { selector: true, actions: false }): () => void {
   const row = table.tHead?.rows[0];
   if (!row) throw new Error("Resizable columns require a table header.");
   const group = el("colgroup");
   if (frame.selector) { const selector = el("col"); selector.style.width = "40px"; group.append(selector); }
+  const actionsWidth = frame.actions === true ? 40 : typeof frame.actions === "number" && frame.actions > 0 ? frame.actions : 0;
   // Room the data columns cannot use: the selector and actions columns.
-  const side = (frame.selector ? 40 : 0) + (frame.actions ? 40 : 0), offset = frame.selector ? 1 : 0;
+  const side = (frame.selector ? 40 : 0) + actionsWidth, offset = frame.selector ? 1 : 0;
   const nameIndex = columns.findIndex(column => column.kind !== undefined && NAME_KINDS.has(column.kind) && !ruleOf(column));
   const entries = columns.map((field, index) => {
     const head = row.cells[index + offset];
@@ -131,7 +132,7 @@ export function resizeColumns(table: HTMLTableElement, columns: readonly ListCol
     const clamp = (value: number): number => Math.max(manualMin, Math.min(4096, Math.round(value)));
     return { field, head, col, floor, controlsMin, flexible, spec, manualMin, clamp };
   });
-  if (frame.actions) { const actions = el("col"); actions.style.width = "40px"; group.append(actions); }
+  if (actionsWidth > 0) { const actions = el("col"); actions.style.width = `${actionsWidth}px`; group.append(actions); }
   table.prepend(group);
   // The table's minimum width is set by apply(), after the first measure: a minimum would widen measured columns.
   const minTable = side + entries.reduce((sum, entry) => sum + entry.floor, 0);

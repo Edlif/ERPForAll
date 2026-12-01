@@ -168,7 +168,7 @@
             <group string="Target period">
               <field name="company_id"/>
               <field name="team_id"/>
-              <field name="salesperson_member_id" domain="[('crm_team_id','=',team_id),('active','=',True)]" options="{'no_create': True}" invisible="not team_id"/>
+              <field name="salesperson_member_id" domain="[('crm_team_id','=',team_id),('active','=',True)]" options="{'no_create': True, 'no_open': True}" invisible="not team_id"/>
               <field name="name" readonly="1" invisible="salesperson_member_id or not name"/>
               <field name="month"/>
             </group>

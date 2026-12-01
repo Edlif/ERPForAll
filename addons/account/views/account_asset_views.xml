@@ -215,7 +215,7 @@
             <group string="Source">
               <field name="settlement_id" readonly="1"/>
               <field name="move_line_id" readonly="1"/>
-              <field name="component_id" readonly="1"/>
+              <field name="component_id" readonly="1" options="{'no_open': True}"/>
             </group>
             <group string="Amount Range">
               <field name="amount_from" readonly="1"/>

@@ -25,7 +25,7 @@
       <field name="name" readonly="sale_line_id"/><field name="customer_id"/><field name="project_id"/><field name="currency_id"/><field name="cost"/>
       <field name="order_id" domain="[('state','=','sale'),('company_id','=',company_id)]" readonly="sale_line_id"/>
       <field name="product_id" domain="[('type','=','service')]" readonly="sale_line_id"/>
-      <field name="company_id" readonly="1"/><field name="sale_line_id"/><field name="expense_id" groups="account.group_account_user"/>
+      <field name="company_id" readonly="1"/><field name="sale_line_id" options="{'no_open': True}"/><field name="expense_id" groups="account.group_account_user"/>
     </group></sheet></form></field>
   </record>
   <record id="charge_list" model="ir.ui.view"><field name="name">sale.expense.charge.list</field><field name="model">sale.expense.charge</field><field name="arch" type="xml">

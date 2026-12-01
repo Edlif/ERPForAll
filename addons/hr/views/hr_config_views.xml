@@ -473,8 +473,8 @@
             <group>
               <field name="employee_id"/>
               <field name="skill_type_id"/>
-              <field name="skill_id"/>
-              <field name="skill_level_id"/>
+              <field name="skill_id" options="{'no_open': True}"/>
+              <field name="skill_level_id" options="{'no_open': True}"/>
             </group>
             <group>
               <field name="level_progress" widget="progressbar"/>

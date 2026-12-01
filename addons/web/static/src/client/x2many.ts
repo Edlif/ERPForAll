@@ -18,6 +18,54 @@ import { resizeColumns } from "./columns.js";
 /** Column widths of each sub-list, kept across the redraws a line change causes (one map per field's sub-view). */
 const subListWidths = new WeakMap<Subview, Map<string, number>>();
 
+/** Active inline-editing row of each sub-list, kept across parent RecordForm re-renders triggered by line edits/onchange. */
+interface InlineEditState {
+  rowKey: string;
+  focusColumn?: string;
+  fresh?: boolean;
+  pendingOnchange?: Promise<void>;
+  latestItems: Line[];
+  latestChange: (next: Line[]) => void;
+  signal?: AbortSignal;
+}
+const subListInlineEdit = new WeakMap<Subview, Map<string, InlineEditState>>();
+
+const INLINE_EDIT_KINDS = new Set([
+  "char", "text", "integer", "float", "monetary", "selection", "boolean", "date", "datetime", "many2one", "many2many",
+]);
+const INLINE_UNSUPPORTED_WIDGETS = new Set([
+  "password", "html", "code", "image", "binary", "image_url", "many2many_tags_avatar", "one2many",
+]);
+
+function rowIdentity(line: Line, index: number): string {
+  if (typeof line["__key"] === "string" && line["__key"]) return `k:${line["__key"]}`;
+  if (typeof line["id"] === "number" && Number.isSafeInteger(line["id"])) return `i:${line["id"]}`;
+  return `n:${index}`;
+}
+
+function getInlineEdit(subview: Subview | undefined, fieldName: string): InlineEditState | undefined {
+  return subview ? subListInlineEdit.get(subview)?.get(fieldName) : undefined;
+}
+
+function setInlineEdit(subview: Subview, fieldName: string, state: InlineEditState): void {
+  let map = subListInlineEdit.get(subview);
+  if (!map) { map = new Map(); subListInlineEdit.set(subview, map); }
+  map.set(fieldName, state);
+}
+
+function clearInlineEdit(subview: Subview | undefined, fieldName: string): void {
+  if (!subview) return;
+  subListInlineEdit.get(subview)?.delete(fieldName);
+}
+
+function isInlineEditableColumn(column: Field, environment: WidgetEnvironment): boolean {
+  if (!INLINE_EDIT_KINDS.has(column.kind)) return false;
+  if (column.options?.password === true) return false;
+  if (column.widget && INLINE_UNSUPPORTED_WIDGETS.has(column.widget)) return false;
+  if ((column.kind === "many2one" || column.kind === "many2many") && !environment.messages) return false;
+  return true;
+}
+
 /** How many line-form levels below the opened form get their one2many views attached. A deeper
  *  one2many keeps the name-only list. */
 export const SUBVIEW_DEPTH = 3;
@@ -88,8 +136,9 @@ function lineLabel(line: Line, subview: Subview | undefined): string {
   return typeof name === "string" && name ? name : line["id"] === undefined ? "New line" : `#${String(line["id"])}`;
 }
 
-/** `one2many`: the lines as an embedded list. A row opens the line in a dialog; "Add a line"
- *  opens an empty one; the bin removes the line. Lines are written with the parent record. */
+/** `one2many`: the lines as an embedded list. Editable tables edit rows inline by default (clicking a row or
+ *  "Add a line" activates inline editing, with `Search more…` on relation dropdowns and an explicit Open form button
+ *  for full line details); read-only tables open lines in a read-only detail dialog. */
 export function one2manyField(environment: WidgetEnvironment): WidgetHandle {
   const { field, value, change, run } = environment;
   const subview = field.subview, items = lineList(value);
@@ -99,6 +148,7 @@ export function one2manyField(environment: WidgetEnvironment): WidgetHandle {
   }
   const editable = !field.readonly && subview?.form !== undefined;
   const searchField = constantRelationContext(field)?.["inline_search_field"];
+  const inlineCapable = editable && subview !== undefined && subview.list.length > 0;
 
   const wrapper = el("div", undefined, "x2many-field");
   wrapper.setAttribute("role", "group");
@@ -120,19 +170,53 @@ export function one2manyField(environment: WidgetEnvironment): WidgetHandle {
   const readonlyColumns = subview ? [...subview.fields.values()].map(candidate => ({ ...candidate, readonly: true })) : [];
   const lineCurrencies = new CurrencyDisplayCache(), cellStops: (() => void)[] = [];
   let disposed = false;
+  let liveItems: Line[] = items;
   const scroller = el("div", undefined, "x2many-scroll");
   const scope = environment.columnScope && JSON.stringify([environment.columnScope, field.name, subview?.model, viewRefs(field)]);
   const choices = columnChoices(subview?.list ?? [], scope, environment.messages?.popovers, () => drawTable(), environment.report);
+
+  const syncInlineBridge = (state: InlineEditState | undefined): void => {
+    if (!state) return;
+    state.latestItems = liveItems;
+    state.latestChange = change;
+    state.signal = environment.signal;
+  };
+  syncInlineBridge(inlineCapable ? getInlineEdit(subview, field.name) : undefined);
+
+  const exitInlineEdit = (dropIfFresh = false): void => {
+    if (!subview) return;
+    const current = getInlineEdit(subview, field.name);
+    if (!current) return;
+    clearInlineEdit(subview, field.name);
+    if (dropIfFresh && current.fresh) {
+      const idx = liveItems.findIndex((line, i) => rowIdentity(line, i) === current.rowKey);
+      if (idx >= 0 && liveItems[idx]!["id"] === undefined) {
+        liveItems = liveItems.filter((_, i) => i !== idx);
+        change(liveItems);
+        if (!disposed) drawTable();
+        return;
+      }
+    }
+    if (!disposed) drawTable();
+  };
+
   function drawTable(): void {
     for (const stop of cellStops.splice(0)) stop();
+    // Prune stale inline edit state when the line was removed, saved under a new id, or the parent reloaded.
+    let editState = inlineCapable ? getInlineEdit(subview, field.name) : undefined;
+    if (editState && !liveItems.some((line, i) => rowIdentity(line, i) === editState!.rowKey)) {
+      clearInlineEdit(subview, field.name);
+      editState = undefined;
+    }
+    syncInlineBridge(editState);
     // Keep mixed rows aligned, but neither mount a hidden widget nor advertise its column
     // when no row uses it. A hidden relation widget can otherwise expose a working action.
     const hiddenRows = new Map<Field, Set<Line>>();
     const columns = choices.visible().filter(column => {
       if (!column.modifiers?.invisible) return true;
-      const hidden = new Set(items.filter(line => effectiveField(column, readonlyColumns, line).invisible));
+      const hidden = new Set(liveItems.filter(line => effectiveField(column, readonlyColumns, line).invisible));
       hiddenRows.set(column, hidden);
-      return hidden.size < items.length;
+      return hidden.size < liveItems.length;
     });
     const table = el("table", undefined, "x2many-table");
     const head = el("thead"), headRow = el("tr");
@@ -150,16 +234,94 @@ export function one2manyField(environment: WidgetEnvironment): WidgetHandle {
     const body = el("tbody");
     const width = (columns.length || 1) + (editable ? 1 : 0);
     const searchColumn = columns.find(column => column.name === searchField && column.kind === "many2one" && !column.readonly);
-    if (!items.length && !(editable && searchColumn)) {
+    if (!liveItems.length) {
       const row = el("tr", undefined, "x2many-empty"), cell = el("td", field.readonly ? t("No lines.") : t("No lines yet."), "muted");
       cell.colSpan = width; row.append(cell); body.append(row);
     }
-    items.forEach((line, index) => {
+    let activeEditRow: HTMLTableRowElement | undefined;
+    let activeFocusTarget: string | undefined;
+
+    liveItems.forEach((line, index) => {
+      const rKey = rowIdentity(line, index);
+      const isEditingRow = Boolean(inlineCapable && subview && editState && editState.rowKey === rKey);
       const row = el("tr", undefined, "x2many-row");
       if (line["id"] === undefined || line["__changed"] !== undefined) row.classList.add("x2many-row-dirty");
+      if (isEditingRow) {
+        row.classList.add("x2many-row-editing");
+        activeEditRow = row;
+        if (editState?.focusColumn) activeFocusTarget = `x2many:${field.name}:${rKey}:${editState.focusColumn}`;
+      }
+      const rowPolicy = isEditingRow && subview ? linePolicy(subview, line) : undefined;
+      const rowContext = isEditingRow ? relationQuery(field, environment.values ?? {}, environment.context, environment.fields ?? [], "context").context : environment.context;
+      const rowFormFields = isEditingRow && subview ? lineFields(subview).filter(candidate => candidate.name !== field.relationField) : undefined;
+
+      const commitInlineCell = (columnName: string, next: unknown, triggerOnchange: boolean): void => {
+        if (environment.signal?.aborted || !subview) return;
+        const bridge = getInlineEdit(subview, field.name);
+        const currentList = bridge?.latestItems ?? liveItems;
+        const currentChange = bridge?.latestChange ?? change;
+        const idx = currentList.findIndex((item, i) => rowIdentity(item, i) === rKey);
+        if (idx < 0) return;
+        const current = currentList[idx]!;
+        if (bridge && bridge.rowKey === rKey) bridge.fresh = false;
+        const draft: Line = { ...current, [columnName]: next };
+        if (typeof draft["__key"] === "string") touchNewLine(draft["__key"], [columnName]);
+        if (draft["id"] !== undefined) {
+          const previous = draft["__changed"] === undefined ? [] : array(draft["__changed"], "changed line fields");
+          draft["__changed"] = [...new Set([...previous, columnName])];
+        }
+        const stagedList = currentList.map((item, i) => i === idx ? draft : item);
+        liveItems = stagedList;
+        if (bridge) bridge.latestItems = stagedList;
+        currentChange(stagedList);
+        if (!triggerOnchange || !rowFormFields) return;
+        // Serialize onchange per active sub-list across parent RecordForm re-renders.
+        const prior = bridge?.pendingOnchange;
+        const work = (async () => {
+          if (prior) { try { await prior; } catch {} }
+          if (environment.signal?.aborted || bridge?.signal?.aborted) return;
+          const sent = draft;
+          const outcome = await runLineOnchange(environment, subview, rowFormFields, sent, [columnName], rowContext);
+          if (environment.signal?.aborted || bridge?.signal?.aborted) return;
+          if (outcome.warning) environment.messages?.warning(outcome.warning);
+          const latestBridge = getInlineEdit(subview, field.name);
+          const latestList = latestBridge?.latestItems ?? bridge?.latestItems ?? liveItems;
+          const latestChange = latestBridge?.latestChange ?? bridge?.latestChange ?? change;
+          const curIdx = latestList.findIndex((item, i) => rowIdentity(item, i) === rKey);
+          if (curIdx < 0) return;
+          const latest = latestList[curIdx]!;
+          const merged: Line = { ...latest };
+          const appliedKeys: string[] = [];
+          for (const key of outcome.changedKeys) {
+            if (Object.is(latest[key], sent[key]) && JSON.stringify(latest[key]) !== JSON.stringify(outcome.values[key])) {
+              merged[key] = outcome.values[key];
+              appliedKeys.push(key);
+            }
+          }
+          if (!appliedKeys.length) return;
+          if (typeof merged["__key"] === "string") touchNewLine(merged["__key"], appliedKeys);
+          if (merged["id"] !== undefined) {
+            const previous = merged["__changed"] === undefined ? [] : array(merged["__changed"], "changed line fields");
+            merged["__changed"] = [...new Set([...previous, ...appliedKeys])];
+          }
+          const nextList = latestList.map((item, i) => i === curIdx ? merged : item);
+          liveItems = nextList;
+          if (latestBridge) latestBridge.latestItems = nextList;
+          else if (bridge) bridge.latestItems = nextList;
+          latestChange(nextList);
+        })();
+        if (bridge) {
+          const tracked = work.finally(() => { if (bridge.pendingOnchange === tracked) bridge.pendingOnchange = undefined; });
+          void tracked.catch(() => {});
+          bridge.pendingOnchange = tracked;
+        }
+        run(() => work);
+      };
+
       if (columns.length) for (const column of columns) {
         const numeric = column.kind === "integer" || column.kind === "float" || column.kind === "monetary";
         const cell = el("td", undefined, numeric ? "numeric" : column.kind === "boolean" ? "x2many-boolean" : undefined);
+        cell.dataset["column"] = column.name;
         if (hiddenRows.get(column)?.has(line)) { row.append(cell); continue; }
         if (column.widget === "password" || column.options?.password === true) {
           // Same masking as the main list and the form; reveal stays on those surfaces.
@@ -167,86 +329,201 @@ export function one2manyField(environment: WidgetEnvironment): WidgetHandle {
           cell.textContent = raw === false || raw === null || raw === undefined || raw === "" ? "" : "••••••••";
           row.append(cell); continue;
         }
-        const widget = resolveFieldWidget(column.widget ?? column.kind, "list");
-        const inlineNumber = searchColumn && line["__key"] && (column.kind === "float" || column.kind === "integer") && (!column.widget || column.widget === column.kind);
-        if (editable && subview && (inlineNumber || widget.editableLineCell) && !effectiveField(column, readonlyColumns, line).readonly) {
+        const listWidget = resolveFieldWidget(column.widget ?? column.kind, "list");
+        const writableInRow = isEditingRow && rowPolicy
+          ? rowPolicy.find(candidate => candidate.name === column.name && !candidate.readonly && !candidate.invisible)
+          : undefined;
+        if (isEditingRow && subview && writableInRow && isInlineEditableColumn(column, environment)) {
+          const inlineField: Field = { ...writableInRow, widget: column.widget ?? writableInRow.widget, label: column.label, readonly: false };
+          const formWidget = resolveFieldWidget(inlineField.widget ?? inlineField.kind, "form");
+          const control = formWidget.render({
+            field: inlineField,
+            value: line[column.name],
+            values: line,
+            model: subview.model,
+            fields: rowPolicy!,
+            viewContext: "form",
+            mode: "edit",
+            parentValues: environment.values,
+            currencies: lineCurrencies,
+            numericLocale: environment.numericLocale,
+            editorLocale: environment.editorLocale,
+            rpc: environment.rpc,
+            context: rowContext,
+            messages: environment.messages,
+            ...(environment.views ? { views: environment.views } : {}),
+            ...(environment.openRecord ? { openRecord: environment.openRecord } : {}),
+            run,
+            report: environment.report,
+            signal: environment.signal,
+            change: next => commitInlineCell(column.name, next, true),
+          });
+          const primary = control.node.querySelector<HTMLElement>("input:not([disabled]),select:not([disabled]),textarea:not([disabled])");
+          if (primary) {
+            primary.dataset["focusKey"] = `x2many:${field.name}:${rKey}:${column.name}`;
+            if (primary instanceof HTMLInputElement || primary instanceof HTMLTextAreaElement || primary instanceof HTMLSelectElement) {
+              primary.name = `${field.name}__${rKey}__${column.name}`;
+            }
+            if (column.kind === "text" && primary instanceof HTMLTextAreaElement) primary.rows = 1;
+          }
+          cell.classList.add("x2many-cell-editing");
+          if (numeric) cell.classList.add("x2many-inline-number");
+          cell.append(control.node);
+          cellStops.push(control.dispose);
+        } else if (editable && subview && listWidget.editableLineCell && !effectiveField(column, readonlyColumns, line).readonly) {
           const policy = linePolicy(subview, line);
           const writable = policy.find(candidate => candidate.name === column.name && !candidate.readonly && !candidate.invisible);
-          let revision = 0;
-          const stageLine = (updated: Line, changed: string[]) => {
-            if (typeof line["__key"] === "string") touchNewLine(line["__key"], changed);
-            if (line["id"] !== undefined) {
-              const previous = line["__changed"] === undefined ? [] : array(line["__changed"], "changed line fields");
-              updated["__changed"] = [...new Set([...previous, ...changed])];
-            }
-            change(items.map((item, i) => i === index ? updated : item));
-          };
-          const control = widget.render({
+          const control = listWidget.render({
             field: { ...column, readonly: !writable }, value: line[column.name], values: line,
             fields: policy, viewContext: "list", numericLocale: environment.numericLocale,
             mode: writable ? "edit" : "read", parentValues: environment.values, editorLocale: environment.editorLocale,
             rpc: environment.rpc, context: environment.context, run, report: environment.report, signal: environment.signal,
             change: next => {
               if (!writable) throw new ClientError("validation", `${column.label} is read-only.`);
-              if (disposed || !cell.isConnected || environment.signal?.aborted) return;
-              const draft: Line = { ...line, [column.name]: next };
-              if (widget.editableLineCell) { stageLine(draft, [column.name]); return; }
-              const attempt = ++revision;
-              run(async () => {
-                const lineContext = relationQuery(field, environment.values ?? {}, environment.context, environment.fields ?? [], "context").context;
-                const formFields = lineFields(subview).filter(candidate => candidate.name !== field.relationField);
-                const outcome = await runLineOnchange(environment, subview, formFields, draft, [column.name], lineContext);
-                if (attempt !== revision || disposed || !cell.isConnected || environment.signal?.aborted) return;
-                if (outcome.warning) environment.messages?.warning(outcome.warning);
-                stageLine(outcome.values, [column.name, ...outcome.changedKeys]);
-              });
+              commitInlineCell(column.name, next, false);
             }
           });
-          if (inlineNumber) cell.classList.add("x2many-inline-number");
           cell.append(control.node); cellStops.push(control.dispose);
         } else {
           // The comodel's list widgets (color swatch, priority stars, badge, tags, percentage, favorite), read-only, the
           // same adapters the main list uses, so a line reads the same in both places.
-          const handle = widget.render({
+          if (isEditingRow) cell.classList.add("x2many-cell-readonly");
+          const handle = listWidget.render({
             field: { ...column, readonly: true }, value: line[column.name], values: line, ...(field.relation === null ? {} : { model: field.relation }), fields: readonlyColumns, viewContext: "list",
             rpc: environment.rpc, context: environment.context, currencies: lineCurrencies, numericLocale: environment.numericLocale,
             editorLocale: environment.editorLocale, messages: environment.messages, run, report: environment.report, signal: environment.signal,
             ...(environment.openRecord ? { openRecord: environment.openRecord } : {}),
-            change: () => { throw new ClientError("validation", "Line cells are edited in the line form."); },
+            change: () => { throw new ClientError("validation", "Line cells are edited inline or in the line form."); },
           });
           cellStops.push(handle.dispose);
           cell.append(handle.node);
         }
         row.append(cell);
       } else row.append(el("td", lineLabel(line, subview)));
-      if (subview?.form) {
+
+      if (isEditingRow) {
+        row.addEventListener("keydown", event => {
+          if (event.key === "Escape" && !event.defaultPrevented) {
+            event.preventDefault();
+            event.stopPropagation();
+            exitInlineEdit(true);
+            return;
+          }
+          if (event.key === "Enter" && !event.defaultPrevented && event.target instanceof HTMLInputElement && event.target.getAttribute("aria-expanded") !== "true") {
+            event.preventDefault();
+            event.target.blur();
+            exitInlineEdit(false);
+          }
+        });
+      } else if (inlineCapable && subview) {
+        row.tabIndex = 0;
+        row.classList.add("x2many-row-open");
+        row.setAttribute("aria-label", `Edit ${lineLabel(line, subview)}`);
+        const startRowEdit = (focusColumn?: string): void => {
+          if (document.activeElement instanceof HTMLElement && wrapper.contains(document.activeElement)) {
+            const activeEditing = document.activeElement.closest(".x2many-row-editing");
+            if (activeEditing && activeEditing !== row) document.activeElement.blur();
+          }
+          const prev = getInlineEdit(subview, field.name);
+          if (prev?.fresh && prev.rowKey !== rKey) {
+            const freshIdx = liveItems.findIndex((item, i) => rowIdentity(item, i) === prev.rowKey);
+            if (freshIdx >= 0 && liveItems[freshIdx]!["id"] === undefined) {
+              liveItems = liveItems.filter((_, i) => i !== freshIdx);
+              setInlineEdit(subview, field.name, { rowKey: rKey, ...(focusColumn ? { focusColumn } : {}), latestItems: liveItems, latestChange: change, signal: environment.signal });
+              change(liveItems);
+              return;
+            }
+          }
+          setInlineEdit(subview, field.name, { rowKey: rKey, ...(focusColumn ? { focusColumn } : {}), latestItems: liveItems, latestChange: change, signal: environment.signal });
+          drawTable();
+        };
+        row.addEventListener("click", event => {
+          if (event.target instanceof HTMLElement && event.target.closest(".x2many-remove,.x2many-open-form,a[href],button:not([disabled]),input:not([disabled]),select,textarea")) return;
+          const clickedCell = event.target instanceof HTMLElement ? event.target.closest<HTMLTableCellElement>("td[data-column]") : null;
+          startRowEdit(clickedCell?.dataset["column"]);
+        });
+        row.addEventListener("keydown", event => {
+          if (event.target === row && (event.key === "Enter" || event.key === " ")) {
+            event.preventDefault();
+            startRowEdit();
+          }
+        });
+      } else if (subview?.form) {
         row.tabIndex = 0;
         row.classList.add("x2many-row-open");
         row.setAttribute("aria-label", `${editable ? "Edit" : "Open"} ${lineLabel(line, subview)}`);
-        const open = (): void => run(() => openLine(environment, items, index));
+        const open = (): void => run(() => openLine(environment, liveItems, index));
         // A link or control inside a cell (a URL, a related record) keeps its own action.
-        row.addEventListener("click", event => { if (!(event.target instanceof HTMLElement && event.target.closest(".x2many-remove,a[href],button:not([disabled]),input:not([disabled]),select,textarea"))) open(); });
+        row.addEventListener("click", event => { if (!(event.target instanceof HTMLElement && event.target.closest(".x2many-remove,.x2many-open-form,a[href],button:not([disabled]),input:not([disabled]),select,textarea"))) open(); });
         row.addEventListener("keydown", event => { if (event.target === row && (event.key === "Enter" || event.key === " ")) { event.preventDefault(); open(); } });
       }
       if (editable) {
         const cell = el("td", undefined, "x2many-actions");
-        const remove = button("", () => change(items.filter((_, i) => i !== index)), "x2many-remove icon-button");
+        const rowActions = el("div", undefined, "x2many-row-actions");
+        if (inlineCapable && subview?.form) {
+          const openBtn = button("", () => {
+            clearInlineEdit(subview, field.name);
+            run(() => openLine(environment, liveItems, index));
+          }, "x2many-open-form icon-button");
+          openBtn.tabIndex = -1;
+          openBtn.append(icon("panels-top-left"));
+          openBtn.title = "Open form";
+          openBtn.setAttribute("aria-label", `Open form: ${lineLabel(line, subview)}`);
+          rowActions.append(openBtn);
+        }
+        const remove = button("", () => {
+          if (editState?.rowKey === rKey) clearInlineEdit(subview, field.name);
+          liveItems = liveItems.filter((_, i) => i !== index);
+          change(liveItems);
+        }, "x2many-remove icon-button");
+        remove.tabIndex = -1;
         remove.append(icon("trash"));
         remove.setAttribute("aria-label", `Remove ${lineLabel(line, subview)}`);
-        cell.append(remove); row.append(cell);
+        rowActions.append(remove);
+        cell.append(rowActions);
+        row.append(cell);
       }
       body.append(row);
     });
     table.append(head, body);
+
     if (editable && subview) {
       const footer = table.createTFoot(), cell = footer.insertRow().insertCell();
       cell.colSpan = width; cell.className = "x2many-entry";
       const actions = el("div", undefined, "x2many-entry-actions");
-      const detail = (): void => run(() => openLine(environment, items, null));
-      const add = button(t("Add a line"), searchColumn ? () => run(startSearch) : detail, "x2many-add link-button");
+      const detail = (): void => {
+        clearInlineEdit(subview, field.name);
+        run(() => openLine(environment, liveItems, null));
+      };
+      const addInlineRow = async (): Promise<void> => {
+        if (!subview || add.disabled) return;
+        add.disabled = true;
+        try {
+          const lineContext = relationQuery(field, environment.values ?? {}, environment.context, environment.fields ?? [], "context").context;
+          const defaults = await readLineDefaults(environment, subview, lineContext);
+          if (disposed || !cell.isConnected || environment.signal?.aborted) return;
+          const policy = linePolicy(subview, defaults);
+          const preferred = searchColumn && policy.some(c => c.name === searchColumn.name && !c.readonly && !c.invisible) && isInlineEditableColumn(searchColumn, environment)
+            ? searchColumn
+            : columns.find(col => isInlineEditableColumn(col, environment) && policy.some(c => c.name === col.name && !c.readonly && !c.invisible));
+          if (!preferred) {
+            await openLine(environment, liveItems, null, defaults);
+            return;
+          }
+          const key = newLineKey();
+          const newLine: Line = { ...defaults, __key: key };
+          liveItems = [...liveItems, newLine];
+          setInlineEdit(subview, field.name, { rowKey: `k:${key}`, focusColumn: preferred.name, fresh: true, latestItems: liveItems, latestChange: change, signal: environment.signal });
+          change(liveItems);
+          if (!disposed) drawTable();
+        } finally {
+          add.disabled = false;
+        }
+      };
+      const add = button(t("Add a line"), inlineCapable ? () => run(addInlineRow) : detail, "x2many-add link-button");
       add.prepend(icon("plus"));
       actions.append(add);
-      if (searchColumn) {
+      if (inlineCapable) {
         const form = button("", detail, "x2many-detail-add");
         form.append(icon("panels-top-left"));
         form.title = "Open line form";
@@ -254,69 +531,47 @@ export function one2manyField(environment: WidgetEnvironment): WidgetHandle {
         actions.append(form);
       }
       cell.append(actions);
-      async function startSearch(): Promise<void> {
-        if (!subview || !searchColumn || add.disabled) return;
-        add.disabled = true;
-        try {
-          const lineContext = relationQuery(field, environment.values ?? {}, environment.context, environment.fields ?? [], "context").context;
-          const values = await readLineDefaults(environment, subview, lineContext);
-          if (!cell.isConnected || environment.signal?.aborted) return;
-          const policy = linePolicy(subview, values);
-          const permitted = policy.find(candidate => candidate.name === searchColumn.name && !candidate.readonly && !candidate.invisible);
-          if (!permitted) { await openLine(environment, items, null); return; }
-          const entry = el("div", undefined, "x2many-inline-search");
-          let entryCancelled = false;
-          const picker = resolveFieldWidget("many2one", "form").render({
-            field: permitted, model: subview.model, fields: policy, values, value: values[permitted.name],
-            context: lineContext, rpc: environment.rpc, run, report: environment.report, signal: environment.signal,
-            messages: environment.messages,
-            change: selected => {
-              if (!selected || entryCancelled || disposed || !entry.isConnected) return;
-              run(async () => {
-                const formFields = lineFields(subview).filter(candidate => candidate.name !== field.relationField);
-                const key = newLineKey();
-                touchNewLine(key, [permitted.name]);
-                const proposed: Line = { ...values, [permitted.name]: selected, __key: key };
-                const outcome = await runLineOnchange(environment, subview, formFields, proposed, [permitted.name], lineContext);
-                if (entryCancelled || disposed || !entry.isConnected || environment.signal?.aborted) return;
-                if (outcome.warning) environment.messages?.warning(outcome.warning);
-                if (outcome.changedKeys.length) touchNewLine(key, outcome.changedKeys);
-                const updated = outcome.values;
-                if (missingLineField(subview, updated)) {
-                  reset(); await openLine(environment, items, null, updated); return;
-                }
-                reset(); change([...items, updated]);
-              });
-            }
-          });
-          const stop = (): void => { entryCancelled = true; picker.dispose(); };
-          const reset = (): void => {
-            entryCancelled = true;
-            const index = cellStops.indexOf(stop);
-            if (index >= 0) cellStops.splice(index, 1);
-            stop(); entry.remove(); actions.hidden = false; add.focus();
-          };
-          cellStops.push(stop);
-          const cancel = button("", reset, "x2many-entry-cancel");
-          cancel.append(icon("x"));
-          cancel.title = "Cancel line entry";
-          cancel.setAttribute("aria-label", cancel.title);
-          entry.append(picker.node, cancel);
-          entry.addEventListener("keydown", event => {
-            if (event.key === "Escape") { event.preventDefault(); event.stopPropagation(); reset(); }
-            if (event.key === "Enter" && event.target instanceof HTMLInputElement) event.preventDefault();
-          });
-          actions.hidden = true; cell.append(entry); picker.node.querySelector("input")?.focus();
-        } finally { add.disabled = false; }
-      }
     }
+
+    // Click outside the active editing row commits the focused input and returns the row to resting display.
+    if (activeEditRow) {
+      const editingRow = activeEditRow;
+      const onOutsidePointerDown = (event: PointerEvent): void => {
+        const target = event.target;
+        if (!(target instanceof HTMLElement)) return;
+        if (editingRow.contains(target)) return;
+        if (target.closest(".editor-overlay,.editor-popover,.editor-autocomplete,dialog,.x2many-add,.x2many-detail-add")) return;
+        const active = document.activeElement;
+        if (active instanceof HTMLElement && editingRow.contains(active)) active.blur();
+        // Let the blur/change event flush before redrawing the row back to resting mode.
+        queueMicrotask(() => {
+          if (!disposed && editingRow.isConnected && getInlineEdit(subview, field.name)?.rowKey === editState?.rowKey) {
+            exitInlineEdit(true);
+          }
+        });
+      };
+      document.addEventListener("pointerdown", onOutsidePointerDown, true);
+      cellStops.push(() => document.removeEventListener("pointerdown", onOutsidePointerDown, true));
+    }
+
     // The main list's width rules (kind, arch width, even fill, resize); measured once the form attaches the table.
     if (columns.length && subview) {
       const widths = subListWidths.get(subview) ?? new Map<string, number>(); subListWidths.set(subview, widths);
       for (const th of [...headRow.cells].slice(0, columns.length)) th.classList.add("x2many-column");
-      resizeColumns(table, columns, widths, { selector: false, actions: editable });
+      resizeColumns(table, columns, widths, { selector: false, actions: editable ? (inlineCapable ? 68 : 40) : false });
     }
     scroller.replaceChildren(table);
+
+    if (activeEditRow && editState?.focusColumn) {
+      const targetKey = activeFocusTarget;
+      editState.focusColumn = undefined;
+      queueMicrotask(() => {
+        if (disposed || !activeEditRow!.isConnected) return;
+        const elToFocus = (targetKey ? activeEditRow!.querySelector<HTMLElement>(`[data-focus-key="${CSS.escape(targetKey)}"]`) : null)
+          ?? activeEditRow!.querySelector<HTMLElement>("input:not([disabled]),select:not([disabled]),textarea:not([disabled])");
+        elToFocus?.focus();
+      });
+    }
   }
   drawTable();
   wrapper.append(scroller);

@@ -234,7 +234,7 @@
         <sheet>
           <group>
             <group string="Preparation">
-              <field name="line_id"/>
+              <field name="line_id" options="{'no_open': True}"/>
               <field name="station_id"/>
               <field name="course"/>
               <field name="note"/>

@@ -81,7 +81,7 @@
     <field name="name">promotion.usage.form</field><field name="model">promotion.usage</field>
     <field name="arch" type="xml"><form string="Promotion Redemption" create="0" edit="0" delete="0"><sheet>
       <group><group string="Receipt"><field name="receipt_key"/><field name="date"/><field name="store_code"/><field name="reversed"/></group>
-        <group string="Applied offer"><field name="rule_id"/><field name="qty"/><field name="currency_id"/><field name="discount"/><field name="definition_id"/></group></group>
+        <group string="Applied offer"><field name="rule_id"/><field name="qty"/><field name="currency_id"/><field name="discount"/><field name="definition_id" options="{'no_open': True}"/></group></group>
       <group string="Line allocations"><field name="allocations"/></group></sheet></form></field>
   </record>
   <record id="definition_form" model="ir.ui.view">
