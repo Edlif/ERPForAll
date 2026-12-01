@@ -91,7 +91,7 @@ try{
   await page.getByRole("button",{name:"Lend book",exact:true}).click();
   const dialog=page.locator(".wizard-dialog");await dialog.waitFor({state:"visible"});
   assert.equal(await page.locator(".wizard-dialog").count(),1);
-  assert.equal(new URL(page.url()).search,"?id=5&view_type=form");
+  assert.equal(new URL(await page.evaluate(() => history.state?.route ?? location.href), page.url()).search,"?id=5&view_type=form");
   assert.equal(await dialog.locator('input[name="name"]').inputValue(),"Ada");
   assert.equal(await page.locator(".wizard-footer button").count(),2);
   assert.equal(await page.locator(".wizard-dialog .content-sheet .wizard-footer").count(),0);

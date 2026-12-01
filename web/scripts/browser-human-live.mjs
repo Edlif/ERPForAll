@@ -204,7 +204,7 @@ try {
   const title = "Browser acceptance " + new Date().toISOString(), updated = title + " updated";
   await fill(field, title); await wait(inputReady, field);
   await saveNotice("Record saved.");
-  recordId = await evaluate("new URL(location.href).searchParams.get('id')"); check(recordId && /^\d+$/.test(recordId), "Created note has no persisted ID");
+  recordId = await evaluate("new URL(history.state?.route ?? location.href, location.origin).searchParams.get('id')"); check(recordId && /^\d+$/.test(recordId), "Created note has no persisted ID");
   done("generic note create");
   phase = "notes-update";
   await fill(field, updated); await wait(inputReady, field);

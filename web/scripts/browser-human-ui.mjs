@@ -925,7 +925,7 @@ try {
       // A second dimension loads groups under its parent; the state survives a real reload.
       await evaluate('document.querySelector(".search-menu-toggle").click()');
       await evaluate('(() => { const s=document.querySelector(".erp-custom-group-select"); s.value="name"; s.dispatchEvent(new Event("change")); })()');
-      await wait('JSON.parse(new URL(location.href).searchParams.get("search_groupby"))?.by?.length === 2');
+      await wait('JSON.parse(new URL(history.state?.route ?? location.href, location.origin).searchParams.get("search_groupby"))?.by?.length === 2');
       await call("Input.dispatchKeyEvent", { type: "keyDown", key: "Escape", code: "Escape" });
       await evaluate('document.querySelector(".list-group-toggle").click()');
       await wait('document.querySelectorAll(".list-group-row").length === 4');
@@ -935,7 +935,7 @@ try {
       await evaluate('window.__beforeReload = true');
       await call("Page.reload");
       await wait('window.__beforeReload === undefined && document.querySelectorAll(".list-group-row").length === 4 && document.querySelector(".erp-facet-groupBy .erp-facet-remove") !== null');
-      assert.equal(await evaluate('JSON.parse(new URL(location.href).searchParams.get("search_groupby")).open.length'), 1);
+      assert.equal(await evaluate('JSON.parse(new URL(history.state?.route ?? location.href, location.origin).searchParams.get("search_groupby")).open.length'), 1);
       await evaluate('document.querySelector(".erp-facet-groupBy .erp-facet-remove").click()');
       await wait('document.querySelector(".list-group-row") === null');
       await evaluate('document.querySelector(".search-menu-toggle").click()');
@@ -955,7 +955,7 @@ try {
   // a header expands by a field chosen from its menu (one read narrowed to that header, focus stays on it); the keyboard folds and asks again;
   // the rows are sorted by a measure and the axes flipped; each state is captured at 1440 and 390, and the page never scrolls sideways.
   const pivotProbe = async prefix => {
-    const back = await evaluate('location.pathname + location.search'); // the scenes that follow expect the page they had
+    const back = await evaluate('(history.state?.route ?? location.pathname + location.search)'); // the scenes that follow expect the page they had
     const desktop = () => call("Emulation.setDeviceMetricsOverride", { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false });
     const phone = async name => {
       await call("Emulation.setDeviceMetricsOverride", { width: 390, height: 844, deviceScaleFactor: 1, mobile: !viewportOnly });
@@ -994,11 +994,11 @@ try {
     await wait('document.querySelector(".erp-facet-groupBy") !== null');
     await wait(`[...document.querySelectorAll(".pivot-row-header")].map(cell => cell.textContent.trim()).join("|") === "Total|1974|1980|1951|2005|2006|None"`);
     assert.deepEqual(pivotReads.at(-1).grouping_sets, [[], ["format"], ["pub_year"], ["pub_year", "format"]]);
-    assert.equal(await evaluate('new URL(location.href).searchParams.get("pivot_rows")'), "pub_year");
+    assert.equal(await evaluate('new URL(history.state?.route ?? location.href, location.origin).searchParams.get("pivot_rows")'), "pub_year");
     await shot(`${prefix}-pivot-groupby-1440`, 1440, 900);
     await evaluate('document.querySelector(".erp-facet-groupBy .erp-facet-remove").click()');
     await wait(`[...document.querySelectorAll(".pivot-row-header")].map(cell => cell.textContent.trim()).join("|") === "Total|Normal|High|Draft|None"`);
-    assert.equal(await evaluate('new URL(location.href).searchParams.has("pivot_rows")'), false, "the arch's rows leave the address clean");
+    assert.equal(await evaluate('new URL(history.state?.route ?? location.href, location.origin).searchParams.has("pivot_rows")'), false, "the arch's rows leave the address clean");
     await key("Escape");
     await wait('document.querySelector(".erp-search-menu-panel").style.display === "none"');
     // Expand Normal by the publication year from the menu: one read, narrowed to the header, and the header keeps focus.
@@ -1012,7 +1012,7 @@ try {
     assert.deepEqual(pivotReads.at(-1).grouping_sets, [["priority", "pub_year"], ["priority", "pub_year", "format"]]);
     assert.equal(await rowHeaders(), "Total|Normal|1974|1980|High|Draft|None");
     assert.equal(await evaluate('document.activeElement.dataset.pivotHeader'), 'row:"normal"', "the expanded header keeps focus");
-    assert.equal(await evaluate('new URL(location.href).searchParams.get("pivot_rows")'), "priority,pub_year");
+    assert.equal(await evaluate('new URL(history.state?.route ?? location.href, location.origin).searchParams.get("pivot_rows")'), "priority,pub_year");
     await shot(`${prefix}-pivot-nested-1440`, 1440, 900);
     await phone("nested");
     // The keyboard: ArrowLeft folds Normal, which was the only header using the publication year, so the next ArrowRight asks again; Escape returns to the header.
@@ -1037,7 +1037,7 @@ try {
     await phone("sorted");
     await evaluate('document.querySelector(".pivot-tool").click()');
     await wait('document.querySelectorAll(".pivot-table tbody tr").length === 4');
-    assert.equal(await evaluate('new URL(location.href).searchParams.get("pivot_cols")'), "priority,pub_year");
+    assert.equal(await evaluate('new URL(history.state?.route ?? location.href, location.origin).searchParams.get("pivot_cols")'), "priority,pub_year");
     assert.equal(await rowHeaders(), "Total|Hardcover|Paperback|E-book");
     assert.equal(await evaluate('document.documentElement.scrollWidth <= innerWidth'), true, `${prefix} flipped pivot fits 1440`);
     await shot(`${prefix}-pivot-flipped-1440`, 1440, 900);
@@ -1050,7 +1050,7 @@ try {
   // between cards (Down follows the rows on screen), a card opens its form and the breadcrumb comes back to that card; a search with no
   // match shows the empty state. Captured at 1440, 768 and 390; the page never scrolls sideways.
   const kanbanProbe = async prefix => {
-    const back = await evaluate('location.pathname + location.search');
+    const back = await evaluate('(history.state?.route ?? location.pathname + location.search)');
     const metrics = (width, height) => call("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: 1, mobile: !viewportOnly && width < 700 });
     const key = name => call("Input.dispatchKeyEvent", { type: "keyDown", key: name, code: name });
     await metrics(1440, 900);
@@ -1060,7 +1060,7 @@ try {
     await wait('document.querySelectorAll(".kanban-card").length === 7');
     assert.equal(kanbanReads.at(-1).limit, 40);
     assert.deepEqual(Object.keys(kanbanReads.at(-1).specification).sort(), ["format", "name", "print_run", "priority", "pub_year"]);
-    assert.equal(await evaluate('new URL(location.href).searchParams.get("view_type")'), "kanban");
+    assert.equal(await evaluate('new URL(history.state?.route ?? location.href, location.origin).searchParams.get("view_type")'), "kanban");
     assert.equal(await evaluate('document.querySelector(".kanban-card .kanban-card-tile").textContent'), "HS");
     await evaluate('document.querySelector(".kanban-card").focus()');
     await key("ArrowRight");
@@ -1076,7 +1076,7 @@ try {
     }
     await metrics(1440, 900);
     await evaluate('document.querySelector(\'.kanban-card[data-id="5"]\').click()');
-    await wait('new URL(location.href).searchParams.get("view_type") === "form"');
+    await wait('new URL(history.state?.route ?? location.href, location.origin).searchParams.get("view_type") === "form"');
     await evaluate('[...document.querySelectorAll("[data-control-breadcrumbs] a, [data-control-breadcrumbs] button")].find(item => item.textContent.trim() === "Note analysis").click()');
     await wait('document.querySelectorAll(".kanban-card").length === 7 && document.activeElement?.dataset?.id === "5"');
     await call("Page.navigate", { url: base + "/erp/action-25?view_type=kanban&search=nothing-matches" });
@@ -1088,7 +1088,7 @@ try {
   // The calendar, end to end in the compiled client: reached from the view switcher, one range read under the search, the week grid
   // with overlapping events side by side, the popover, the scales and the address, each state captured at 1440, 768 and 390.
   const calendarProbe = async prefix => {
-    const back = await evaluate('location.pathname + location.search');
+    const back = await evaluate('(history.state?.route ?? location.pathname + location.search)');
     const fits = async (name, width, height) => {
       await call("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: 1, mobile: !viewportOnly && width < 700 });
       await evaluate('new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))');
@@ -1126,8 +1126,8 @@ try {
     await evaluate('[...document.querySelectorAll(".calendar-filter-value")].find(row => row.textContent === "All").querySelector("input").click()');
     await wait('document.querySelectorAll(".calendar-event").length === 4');
     await evaluate('[...document.querySelectorAll(".calendar-scale")].find(node => node.textContent === "Month").click()');
-    await wait('document.querySelector(".calendar-month-grid") !== null && new URL(location.href).searchParams.get("calendar_scale") === "month"');
-    assert.equal(await evaluate('new URL(location.href).searchParams.get("calendar_date")'), "2026-11-02");
+    await wait('document.querySelector(".calendar-month-grid") !== null && new URL(history.state?.route ?? location.href, location.origin).searchParams.get("calendar_scale") === "month"');
+    assert.equal(await evaluate('new URL(history.state?.route ?? location.href, location.origin).searchParams.get("calendar_date")'), "2026-11-02");
     await wait('document.querySelectorAll(".calendar-month-grid .calendar-event").length >= 4');
     await fits("month", 1440, 900);
     await fits("month", 768, 1024);
@@ -1148,7 +1148,7 @@ try {
   // alone and both crossed), stacked bars with a legend; the chart type and the data table change it without a read; the address keeps
   // the chart type; a bar opens its records. Captured at 1440, 1280, 768 and 390; the page never scrolls sideways.
   const graphProbe = async () => {
-    const back = await evaluate('location.pathname + location.search');
+    const back = await evaluate('(history.state?.route ?? location.pathname + location.search)');
     await call("Emulation.setDeviceMetricsOverride", { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false });
     await call("Page.navigate", { url: base + "/erp/action-25" });
     await wait('document.querySelector(".list-table tbody tr[data-id]") !== null');
@@ -1164,7 +1164,7 @@ try {
     await qualityShots("graph");
     await evaluate('document.querySelector(\'.graph-mode[data-mode="line"]\').click()');
     await wait('document.querySelector(".graph-line") !== null');
-    assert.equal(await evaluate('new URL(location.href).searchParams.get("graph_mode")'), "line");
+    assert.equal(await evaluate('new URL(history.state?.route ?? location.href, location.origin).searchParams.get("graph_mode")'), "line");
     await shot("fixture-graph-line-1440", 1440, 900);
     await evaluate('document.querySelector(\'.graph-mode[data-mode="pie"]\').click()');
     await wait('document.querySelector(".graph-chart .graph-slice") !== null');
@@ -1180,7 +1180,7 @@ try {
     await evaluate('document.querySelector(\'.graph-mode[data-mode="bar"]\').click()');
     await wait('document.querySelector(".graph-bar.graph-link") !== null');
     await evaluate('document.querySelector(".graph-bar.graph-link").dispatchEvent(new MouseEvent("click", { bubbles: true }))');
-    await wait('new URL(location.href).searchParams.has("method_action") && document.querySelector(".list-table") !== null');
+    await wait('new URL(history.state?.route ?? location.href, location.origin).searchParams.has("method_action") && document.querySelector(".list-table") !== null');
     await call("Page.navigate", { url: base + back });
     await wait('document.querySelector(".list-table tbody tr[data-id]") !== null');
   };
@@ -1227,10 +1227,10 @@ try {
     assert.equal(await evaluate('Boolean(document.querySelector(".settings-form"))'), true);
     await evaluate('document.querySelector("[data-error-close]").click()');
     await evaluate('document.querySelector(`[data-setting-key="base.manage_companies"] button`).click()');
-    await wait('location.pathname.includes("action-132") && document.querySelector(".list-table") !== null');
+    await wait('(history.state?.route ?? location.pathname).includes("action-132") && document.querySelector(".list-table") !== null');
     await open();
     await evaluate('document.querySelector(`[data-setting-key="base.company_update"] button`).click()');
-    await wait('location.pathname.includes("action-132") && new URLSearchParams(location.search).get("id") === "1" && document.querySelector(".record-form") !== null');
+    await wait('(history.state?.route ?? location.pathname).includes("action-132") && new URL(history.state?.route ?? location.href, location.origin).searchParams.get("id") === "1" && document.querySelector(".record-form") !== null');
     await open();
     await evaluate('document.querySelector(".settings-app-tab[data-app=acceptance_notes]").click()');
     for (const [width,height] of [[1440,900],[800,1024],[390,844]]) await shot(`settings-mixed-${width}`, width, height);
@@ -2427,8 +2427,8 @@ try {
   await evaluate('document.querySelector(".search-clear-btn")?.click()');
   await wait('document.querySelectorAll("table tbody tr").length === 1');
   assert.deepEqual(searchDomains.at(-1), []);
-  assert.equal(await evaluate('[...new URLSearchParams(location.search).keys()].some(key => key.startsWith("search"))'), false);
-  assert.equal(await evaluate('new URLSearchParams(location.search).get("menu")'), "10");
+  assert.equal(await evaluate('[...new URL(history.state?.route ?? location.href, location.origin).searchParams.keys()].some(key => key.startsWith("search"))'), false);
+  assert.equal(await evaluate('new URL(history.state?.route ?? location.href, location.origin).searchParams.get("menu")'), "10");
   await shot("fixture-list-mobile", 375, 812);
   await evaluate('[...document.querySelectorAll("[data-client-navigation] button")].find(button=>button.textContent==="Settings").click()');
   await wait('document.querySelector(".settings-toggle input") !== null');

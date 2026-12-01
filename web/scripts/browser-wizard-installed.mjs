@@ -281,7 +281,7 @@ try {
   assert.equal(await statistic.textContent(), String(afterLoans.length));
   await page.locator(".form-stat-button").click();
   await page.locator(".list-table tbody tr").first().waitFor();
-  assert.ok(page.url().includes("method_action="), "Related list must keep its dynamic action scope.");
+  assert.ok(new URL(await page.evaluate(() => history.state?.route ?? location.href), page.url()).searchParams.has("method_action"), "Related list must keep its dynamic action scope.");
   assert.ok((await page.locator(".list-table").textContent()).includes(config.borrowerName), "Related list must show the actual saved loan.");
   await page.goBack(); await launch.waitFor({state:"visible"});
   await page.waitForFunction(expected => document.querySelector(".form-stat-button .form-stat-value")?.textContent === String(expected), afterLoans.length);

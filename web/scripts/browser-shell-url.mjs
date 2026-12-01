@@ -68,7 +68,7 @@ try {
   await page.locator(".list-table tbody tr").filter({ hasText: contract.noteName }).waitFor();
   assert.equal(await page.locator(".list-table tbody tr").count(), 1);
   assert.equal(new URL(page.url()).searchParams.get("debug"), "1");
-  assert.ok(new URL(page.url()).searchParams.get("search_facets")?.includes(contract.noteName));
+  assert.ok(new URL(await page.evaluate(() => history.state?.route ?? location.href), page.url()).searchParams.get("search_facets")?.includes(contract.noteName));
   result.checks.push("served filtered list survives reload with presentation debug");
   await page.screenshot({ path: path.join(output, "filtered-reload.png") });
   // An absent page payload must fail before any destination record read or mutation.

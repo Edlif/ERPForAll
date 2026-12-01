@@ -101,14 +101,14 @@ try {
   await deliveryLink.click();
   const sourceOrder = page.getByRole("button", { name: /^Open Sales Order: / });
   await sourceOrder.waitFor();
-  assert.equal(new URL(page.url()).searchParams.get("id"), String(transferId));
+  assert.equal(new URL(await page.evaluate(() => history.state?.route ?? location.href), page.url()).searchParams.get("id"), String(transferId));
   assert.equal((await sourceOrder.innerText()).trim(), confirmedOrder.name);
   // the delivery opens on top of the order it came from: the trail leads back to that order
   assert.ok((await page.locator("[data-control-breadcrumbs]").innerText()).includes(confirmedOrder.name));
   await screenshot("delivery-source-order.png");
   await sourceOrder.click();
   await deliveryLink.waitFor();
-  assert.equal(new URL(page.url()).searchParams.get("id"), String(order));
+  assert.equal(new URL(await page.evaluate(() => history.state?.route ?? location.href), page.url()).searchParams.get("id"), String(order));
   assert.equal((await deliveryLink.innerText()).trim(), deliveryName);
   result.checks.push("Delivery opens the saved shipment and Sales Order returns to its original order");
   await deliveryLink.click();

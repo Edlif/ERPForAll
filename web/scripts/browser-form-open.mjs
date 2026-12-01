@@ -85,7 +85,7 @@ try {
   // (the customer's own form), {kind: "list"} a list with rows.
   // Runs in the page (Playwright sends its text, so it closes over nothing).
   const arrived = want => {
-    const url = new URL(location.href), form = url.searchParams.get("view_type") === "form" && document.querySelector("form.record-form") !== null;
+    const url = new URL(history.state?.route ?? location.href, location.origin), form = url.searchParams.get("view_type") === "form" && document.querySelector("form.record-form") !== null;
     const there = want.kind === "form" ? form && url.searchParams.get("id") === want.id
       : want.kind === "other-form" ? form && document.querySelector('button[aria-label^="Open Customer"]') === null
       : !url.searchParams.has("id") && document.querySelector(".list-table tbody tr") !== null;

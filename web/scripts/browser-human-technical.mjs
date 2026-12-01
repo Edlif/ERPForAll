@@ -179,7 +179,7 @@ try {
   };
   // The client is idle at the expected URL: no load in progress and no error notice.
   const settled = async (url, label) => {
-    await wait(url => location.pathname + location.search === url
+    await wait(url => (history.state?.route ?? location.pathname + location.search) === url
       && document.querySelector(".client-loading")?.textContent !== "Loading…", label, url);
     const notice = await evaluate("(document.querySelector('[data-client-notice]')?.innerText || '').trim()");
     check(notice === "", `${label}: client notice "${notice}"`);
@@ -367,9 +367,9 @@ try {
     }
     check(count > 0, `${entry.id}: list shows rows but search_count is ${count}`);
     await click("[data-client-content] table[aria-label=Records] tbody tr button.link", `${entry.id} first record link`);
-    await wait(path => new URLSearchParams(location.search).get("view_type") === "form"
+    await wait(path => new URL(history.state?.route ?? location.href, location.origin).searchParams.get("view_type") === "form"
       && location.pathname === path, `${entry.id} form route`, `/erp/action-${entry.actionId}`);
-    const id = await evaluate("new URLSearchParams(location.search).get('id')");
+    const id = await evaluate("new URL(history.state?.route ?? location.href, location.origin).searchParams.get('id')");
     check(/^[1-9][0-9]*$/.test(id ?? ""), `${entry.id}: form route has no record id`);
     await settled(`/erp/action-${entry.actionId}?menu=${entry.menuId}&id=${id}&view_type=form`, `${entry.id} form`);
     await wait("Boolean(document.querySelector('[data-client-content] form.record-form'))", `${entry.id} record form`);
