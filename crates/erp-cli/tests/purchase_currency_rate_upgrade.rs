@@ -365,3 +365,78 @@ fn upgrade_refuses_legacy_foreign_po_with_missing_rate_and_zero_company_total() 
         );
     });
 }
+
+/// Issue 134: `account` from 1.15.0 and `purchase` from 1.10.0 are upgraded in one run.
+/// `purchase` has a `pre` migration and owns a column of `res.partner`, so its part of that model
+/// waits for its step. `account`'s own new columns of the model must still be there for
+/// `account`'s `post` migrations of 1.16 and 1.20, which write them.
+#[test]
+fn upgrade_of_account_and_purchase_together_runs_the_partner_backfills_of_account() {
+    const ACCOUNT_COLUMNS: [&str; 3] = [
+        "trading_partner_company_id",
+        "customer_rank",
+        "supplier_rank",
+    ];
+    run(async {
+        let db = TestDb::builder().pool_size(8).create().await.unwrap();
+        let (system, orm) = install_purchase(&db).await;
+
+        let mut tx = orm.begin(SUPERUSER_ID).await.unwrap();
+        tx.batch(
+            "ALTER TABLE res_partner DROP COLUMN trading_partner_company_id, \
+               DROP COLUMN customer_rank, DROP COLUMN supplier_rank; \
+             ALTER TABLE purchase_order DROP COLUMN currency_rate; \
+             UPDATE ir_module_module SET latest_version = '1.10.0' WHERE name = 'purchase'; \
+             UPDATE ir_module_module SET latest_version = '1.15.0' WHERE name = 'account';",
+        )
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+
+        let env = orm.env(SUPERUSER_ID, Context::new());
+        let upgraded =
+            Box::pin(system.button_immediate_upgrade(&env, &[ModuleName::new("base").unwrap()]))
+                .await
+                .unwrap_or_else(|e| panic!("upgrade from base: {e:?}"));
+        assert!(
+            upgraded.post_commit.is_clean(),
+            "{:?}",
+            upgraded.post_commit
+        );
+
+        let mut tx = upgraded.orm.begin(SUPERUSER_ID).await.unwrap();
+        let columns: Vec<String> = tx
+            .query(
+                "SELECT column_name::text FROM information_schema.columns \
+                 WHERE table_schema = current_schema() AND table_name = 'res_partner' \
+                   AND column_name = ANY($1) ORDER BY column_name",
+                &[&ACCOUNT_COLUMNS.as_slice()],
+            )
+            .await
+            .unwrap()
+            .iter()
+            .map(|row| row.get(0))
+            .collect();
+        let mut expected = ACCOUNT_COLUMNS.map(str::to_owned).to_vec();
+        expected.sort();
+        assert_eq!(columns, expected);
+        let versions: Vec<(String, String)> = tx
+            .query(
+                "SELECT name, latest_version FROM ir_module_module \
+                 WHERE name IN ('account', 'purchase') ORDER BY name",
+                &[],
+            )
+            .await
+            .unwrap()
+            .iter()
+            .map(|row| (row.get(0), row.get(1)))
+            .collect();
+        tx.rollback().await.unwrap();
+        assert!(
+            versions
+                .iter()
+                .all(|(_, version)| version != "1.10.0" && version != "1.15.0"),
+            "{versions:?}"
+        );
+    });
+}

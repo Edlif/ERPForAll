@@ -5375,24 +5375,42 @@ fn affected_models<'r>(
 }
 
 /// A module still to come in this run whose `pre` migrations are selected (`later`, see
-/// `pre_holders` in the update loop) creates the model's table or owns one of its columns or
-/// table objects. The registry of an update run holds every module from the start, while the
-/// reference syncs at a module's step only what the modules loaded so far declare and runs a
-/// module's `pre` migrations before loading it: syncing
-/// now would change that module's table before its `pre` migrations ran. The model waits for
-/// that module's step, where it is among the affected models again. A declaration without
-/// columns (the `web` extension of `base` every model inherits, a one2many) holds nothing back,
-/// and neither does a later module without a selected `pre` stage: the model is synced at the
-/// earlier step as before, so the earlier module's data files and `post` migrations see it.
-fn waits_for_later(model: &erp_registry::ModelSpec, later: &[ModuleName]) -> bool {
+/// `pre_holders` in the update loop) owns one of the model's columns or table objects. The
+/// registry of an update run holds every module from the start, while the reference syncs at a
+/// module's step only what the modules loaded so far declare and runs a module's `pre` migrations
+/// before loading it: syncing that module's part now would change its columns before its `pre`
+/// migrations ran. That part waits for the module's step, where the model is among the affected
+/// models again ([`erp_orm::SchemaSyncOptions::holding`]); the rest of the model is synced at the
+/// earlier step, so the earlier module's data files and `post` migrations see its own new
+/// columns. The model's `init()` waits with the held part: the hooks of every module run on the
+/// complete table. A declaration without columns (the `web` extension of `base` every model
+/// inherits, a one2many) holds nothing back, and neither does a later module without a selected
+/// `pre` stage.
+fn held_by_later(model: &erp_registry::ModelSpec, later: &[ModuleName]) -> bool {
     let is_later = |addon: &str| later.iter().any(|m| m.as_str() == addon);
     model
         .fields
         .iter()
         .any(|f| f.has_column() && f.modules.iter().any(|a| is_later(a)))
-        || model.mro.iter().any(|d| {
-            is_later(d.addon)
-                && ((d.name == model.name && !d.is_extension()) || !d.table_objects.is_empty())
+        || model
+            .mro
+            .iter()
+            .any(|d| is_later(d.addon) && !d.table_objects.is_empty())
+}
+
+/// The whole model waits for a later module's step ([`held_by_later`] for `later`): that module
+/// creates the model's table, or it changes a column another module declares too, which cannot
+/// be synced without the later module's part of the declaration.
+fn waits_for_later(model: &erp_registry::ModelSpec, later: &[ModuleName]) -> bool {
+    let is_later = |addon: &str| later.iter().any(|m| m.as_str() == addon);
+    model
+        .mro
+        .iter()
+        .any(|d| is_later(d.addon) && d.name == model.name && !d.is_extension())
+        || model.fields.iter().any(|f| {
+            f.has_column()
+                && f.modules.iter().any(|a| is_later(a))
+                && !f.modules.iter().all(|a| is_later(a))
         })
 }
 
@@ -5741,8 +5759,8 @@ impl<'s> Run<'s> {
         }
 
         // The migrations of every module the run upgrades, selected before the first step, so an
-        // earlier step knows which later modules have a `pre` stage: a model such a module still
-        // changes waits for its schema step (`waits_for_later`). A reinit runs no migration.
+        // earlier step knows which later modules have a `pre` stage: what such a module owns of a
+        // model waits for its schema step (`held_by_later`). A reinit runs no migration.
         let mut staged_by_module: HashMap<ModuleName, Option<StagedSteps>> = HashMap::new();
         if !self.reinit {
             for node in graph.phase_order() {
@@ -5793,7 +5811,7 @@ impl<'s> Run<'s> {
             })
             .cloned()
             .collect();
-        // the modules after `module` in this run that hold a model back (`waits_for_later`)
+        // the modules after `module` in this run that hold part of a model back (`held_by_later`)
         let holders_after =
             |pending: &[ModuleName], module: &ModuleName| -> Result<Vec<ModuleName>> {
                 Ok(pending_after(pending, module)?
@@ -6162,8 +6180,8 @@ impl<'s> Run<'s> {
 
     /// Create or alter the tables of the module's affected models, then `init()` on each.
     /// `later` are the modules of the run still to come after `module` that
-    /// have a selected `pre` stage; a model one of them still changes waits for its step
-    /// ([`waits_for_later`]).
+    /// have a selected `pre` stage; what one of them owns of a model waits for its step
+    /// ([`held_by_later`]), and so does the whole model in the cases of [`waits_for_later`].
     async fn update_schema(
         &self,
         tx: &mut Transaction,
@@ -6180,9 +6198,10 @@ impl<'s> Run<'s> {
         let (models, waiting): (Vec<_>, Vec<_>) = affected_models(&registry, module)
             .into_iter()
             .partition(|m| !waits_for_later(m, later));
-        // a waiting model is synced at a later module's step only if that module is among its
-        // contributors, so none is ever left unsynced
-        if let Some(model) = waiting.iter().find(|m| {
+        // a model that waits, whole or in part, is synced at a later module's step only if that
+        // module is among its contributors, so none is ever left unsynced
+        let held = models.iter().filter(|m| held_by_later(m, later));
+        if let Some(model) = waiting.iter().chain(held).find(|m| {
             !m.mro
                 .iter()
                 .any(|d| later.iter().any(|l| l.as_str() == d.addon))
@@ -6203,7 +6222,13 @@ impl<'s> Run<'s> {
             .map(|m| m.id)
             .collect();
         // an install or upgrade is the one place SQL objects may change (A6)
-        let options = self.system.parts.schema_sync.clone().lifecycle(true);
+        let options = self
+            .system
+            .parts
+            .schema_sync
+            .clone()
+            .lifecycle(true)
+            .holding(later.iter().map(|m| m.as_str().to_owned()).collect());
         let declares_sql_objects = registry
             .sql_objects()
             .objects()
@@ -6254,7 +6279,8 @@ impl<'s> Run<'s> {
         self.checkpoint(tx)
             .await
             .map_err(step_error(module, ModuleStep::Schema, None))?;
-        for model in models {
+        // a model part of which waits is initialized at the step that completes its table
+        for model in models.into_iter().filter(|m| !held_by_later(m, later)) {
             let step = ModuleStep::ModelInit { model: model.name };
             model_hooks::call_init(tx, model.name)
                 .await
