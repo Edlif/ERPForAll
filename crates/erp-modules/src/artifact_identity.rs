@@ -589,6 +589,7 @@ mod tests {
         let (root, _) = open_root("note", &root_path).unwrap();
         let mut walk = Walk {
             addon: "note",
+            exclude_static_sources: false,
             started: Instant::now(),
             entries: 0,
             path_bytes: 0,
@@ -622,6 +623,7 @@ mod tests {
         let (root, _) = open_root("note", &root_path).unwrap();
         let mut walk = Walk {
             addon: "note",
+            exclude_static_sources: false,
             started: Instant::now(),
             entries: 0,
             path_bytes: 0,
