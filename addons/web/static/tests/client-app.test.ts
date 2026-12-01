@@ -1,6 +1,6 @@
 /*! SPDX-License-Identifier: MIT OR Apache-2.0 */
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import { registerFieldWidget, registerDebugItemProvider, configureClientTemplates, registerCommandCategory, commandCategories, registerCommandProvider, commandProviders } from "../src/client/registry.js";
+import { registerFieldWidget, registerDebugItemProvider, configureClientTemplates, registerCommandCategory, commandCategories, registerCommandProvider, commandProviders, resolveFieldWidget } from "../src/client/registry.js";
 import { RecordForm } from "../src/client/record-form.js";
 import { HumanApp } from "../src/client/app.js";
 import { describeViews } from "../src/client/metadata.js";
@@ -853,6 +853,66 @@ test("a many2one in the first list column is the row's open button", async () =>
   open.click();
   await vi.waitFor(() => expect(location.search).toContain("id=5"));
   expect(paths.some(path => path.includes("/res.partner/"))).toBe(false);
+});
+
+test.each(["plain", "grouped"])("a %s list keeps invisible cells empty and opens the row from its first displayed value", async mode => {
+  const grouped = mode === "grouped";
+  history.replaceState(null, "", "/erp/action-20" + (grouped ? "?search_groupby=%5B%22category%22%5D" : ""));
+  const fields = description.fields["test.note"];
+  const invisible = { schema: 1, nodes: [
+    { kind: "literal", value: { kind: "str", value: "private" } }, { kind: "name", name: "visibility" },
+    { kind: "compare", left: 0, ops: ["eq"], comparators: [1] },
+  ] };
+  const views = { ...description, fields: { "test.note": { ...fields,
+    amount: { ...fields.name, type: "integer", label: "Amount" }, visibility: { ...fields.name, label: "Visibility" },
+  } }, views: description.views.map(view => view.type !== "list" ? view : {
+    ...view, nodes: [{ kind: "list", children: [1, 2] },
+      { ...view.nodes[1], field: { model: "test.note", name: "amount" }, widget: "integer", label: "Amount", modifiers: { readonly: null, required: null, invisible } },
+      view.nodes[1]],
+  }) };
+  const action = { wire_major: 1, id: 20, name: "Notes", model: "test.note", target: "current",
+    views: [{ id: 2, type: "list" }, { id: 1, type: "form" }], domain: null, context: null };
+  const records = [{ id: 5, name: "Private note", amount: 999, visibility: "private" },
+    { id: 6, name: "Public note", amount: 42, visibility: "public" }];
+  const render = vi.spyOn(resolveFieldWidget("integer", "list"), "render");
+  const calls: { path: string; body: Record<string, unknown> }[] = [];
+  vi.stubGlobal("fetch", vi.fn(async (path: string, init: RequestInit) => {
+    calls.push({ path, body: JSON.parse(String(init.body)) as Record<string, unknown> });
+    const value = path.endsWith("erp_load_web_menus") ? { wire_major: 1, registry_version: "r1", roots: [10], nodes: [{ module: null, id: 10, parent_id: null, label: "Notes", action_id: 20, children: [], icon: null }] }
+      : path.endsWith("erp_load_web_action_views") ? { action, views }
+      : path.endsWith("get_views") ? { ...views, views: [{ ...description.views[0], type: "search", renderer: "web.search", nodes: [{ kind: "search", children: [] }] }] }
+      : path.endsWith("fields_get") ? { category: { type: "char", string: "Category", groupable: true }, amount: { type: "integer", string: "Amount", groupable: true, aggregator: "sum" } }
+      : path.endsWith("web_read_group") ? { length: 1, groups: [{ category: "Notes", __count: records.length, __extra_domain: [["category", "=", "Notes"]] }] }
+      : path.endsWith("web_search_read") ? { length: records.length, records }
+      : path.endsWith("web_read") ? [records[0]] : [];
+    return new Response(JSON.stringify(value), { headers: { "Content-Type": "application/json" } });
+  }));
+  const root = host();
+  app = new HumanApp(root, { ...bootstrap, locale: { ...bootstrap.locale, decimal_point: ".", thousands_sep: ",", grouping: [3, 0] } });
+  await app.start();
+  if (grouped) {
+    expect(calls.find(call => call.path.endsWith("web_read_group"))?.body["aggregates"]).toEqual(["__count"]);
+    root.querySelector<HTMLButtonElement>(".list-group-toggle")!.click();
+  }
+  await vi.waitFor(() => expect(root.querySelector('tr[data-id="5"]')).not.toBeNull());
+  expect(calls.find(call => call.path.endsWith("web_search_read"))?.body["specification"]).toHaveProperty("visibility");
+  const row = (id: number) => root.querySelector<HTMLTableRowElement>(`tr[data-id="${id}"]`)!;
+  expect(row(5).cells.length).toBe(3);
+  expect(row(5).cells[1]!.outerHTML).toBe("<td></td>");
+  expect(row(5).cells[2]!.querySelector("[data-record-open]")?.textContent).toBe("Private note");
+  expect(row(6).cells[1]!.querySelector("[data-record-open]")?.textContent).toBe("42");
+  expect(render.mock.calls.map(([env]) => env.value)).toEqual([42]);
+
+  root.querySelector<HTMLButtonElement>('[aria-label="Choose columns"]')!.click();
+  const options = document.querySelector(".column-choices")!;
+  expect(options.textContent).toBe("Name");
+  const option = options.querySelector("input")!;
+  option.click();
+  expect(row(5).querySelector("[data-record-open]")?.getAttribute("aria-label")).toBe("Open record 5");
+  expect(row(5).textContent).toBe("");
+  option.click();
+  row(5).querySelector<HTMLButtonElement>("[data-record-open]")!.click();
+  await vi.waitFor(() => expect(location.search).toContain("id=5"));
 });
 
 test("one Actions menu beside the list title offers wrapping, selection actions and permitted file operations", async () => {

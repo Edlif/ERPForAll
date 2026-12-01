@@ -13,6 +13,57 @@ fn purchase_request_menu_uses_installable_data_xml() -> Result<(), erp_data::Par
 mod native_view_layouts;
 
 #[test]
+fn vendor_bill_and_bank_matching_views_render_with_the_native_contract()
+-> Result<(), Box<dyn std::error::Error>> {
+    let registry = erp_sdk::RegistryBuilder::new([
+        &erp_addon_base::ADDON,
+        &erp_addon_web::ADDON,
+        &erp_addon_uom::ADDON,
+        &erp_addon_product::ADDON,
+        &erp_addon_analytic::ADDON,
+        &erp_addon_account::ADDON,
+    ])
+    .require_sql_objects([&erp_addon_account::reconcile::history_guard::MANIFEST])
+    .build()?;
+    let views = [
+        "account.view_invoice_form",
+        "account.view_invoice_line_list",
+        "account.view_invoice_line_form",
+        "account.view_move_line_lines",
+        "account.view_move_line_list",
+        "account.view_bank_statement_line_inline_form",
+        "account.view_bank_statement_line_reconcile_form",
+    ];
+    native_view_layouts::check_matching(
+        registry,
+        &[
+            (
+                "account",
+                "security/account_security.xml",
+                include_str!("../../../addons/account/security/account_security.xml"),
+            ),
+            (
+                "account",
+                "views/account_invoice_views.xml",
+                include_str!("../../../addons/account/views/account_invoice_views.xml"),
+            ),
+            (
+                "account",
+                "views/account_move_views.xml",
+                include_str!("../../../addons/account/views/account_move_views.xml"),
+            ),
+            (
+                "account",
+                "views/account_bank_statement_views.xml",
+                include_str!("../../../addons/account/views/account_bank_statement_views.xml"),
+            ),
+        ],
+        views.len(),
+        |name| views.contains(&name),
+    )
+}
+
+#[test]
 fn purchase_request_and_budget_source_views_render_with_the_native_contract()
 -> Result<(), Box<dyn std::error::Error>> {
     let registry = erp_sdk::RegistryBuilder::new([

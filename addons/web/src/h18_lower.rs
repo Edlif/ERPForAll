@@ -855,10 +855,10 @@ fn classify<'a, N: Node<'a>>(
             }
             widget(spec, node, Some(parent))?;
             boolean(node, "force_save", false)?;
-            // Record forms evaluate dynamic modifiers; list rows and x2many columns (which come from list views) do
-            // not yet, so a dynamic expression there would be ignored. Refuse it (lead r1 M4).
+            // Both list renderers evaluate visibility for each row. Editing policy on
+            // list fields remains static; record forms evaluate all three modifiers.
             if key == "list" {
-                for attr in ["required", "readonly", "invisible"] {
+                for attr in ["required", "readonly"] {
                     if boolean(node, attr, false).is_err() {
                         return Err(invalid(format!(
                             "Dynamic '{attr}' modifiers on list fields need per-row evaluation, which a later release adds."
@@ -4421,8 +4421,14 @@ mod tests {
     }
 
     #[test]
-    fn builtin_h18_list_refuses_dynamic_field_modifiers() {
-        for attr in ["invisible", "readonly", "required"] {
+    fn builtin_h18_list_admits_dynamic_visibility_and_refuses_dynamic_editing_policy() {
+        let view = fixture(
+            r#"<list><field name="count" invisible="1"/><field name="name" invisible="count > 1"/></list>"#,
+            "list",
+        )
+        .unwrap();
+        assert_eq!(view["nodes"][2]["modifiers"]["invisible"]["schema"], 1);
+        for attr in ["readonly", "required"] {
             let xml = format!(
                 "<list><field name=\"count\"/><field name=\"name\" {attr}=\"count > 1\"/></list>"
             );

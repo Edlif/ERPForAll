@@ -1,6 +1,6 @@
 /*! SPDX-License-Identifier: MIT OR Apache-2.0 */
 import { expect, it } from "vitest";
-import { ledgerDrillDomain } from "../src/ledger-dimensions.js";
+import { ledgerDrillDomain, postedDimensionLabel } from "../src/ledger-dimensions.js";
 
 it("keeps the search, posted/company scope and exact dimension when drilling", () => {
   const base = [
@@ -116,4 +116,11 @@ it("summarizes only an expanded view and opens the same posted/filtered records"
   } finally {
     handle.dispose();
   }
+});
+
+
+it("labels stored dimension sets and explicitly identifies historical items without a set", () => {
+  expect(postedDimensionLabel([8, "Ops / Alpha"])).toBe("Ops / Alpha");
+  expect(postedDimensionLabel({ id: 8, display_name: "Ops / Alpha" })).toBe("Ops / Alpha");
+  expect(postedDimensionLabel(false)).toBe("No ledger dimensions");
 });

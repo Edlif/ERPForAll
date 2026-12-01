@@ -5,6 +5,7 @@ import {
   t,
   type WidgetEnvironment,
 } from "@erpforall/client";
+import { relationLabel } from "./bill-summary.js";
 import { button } from "../../../analytic/static/src/dimension-controls.js";
 import { relationId } from "../../../analytic/static/src/distribution.js";
 import { decimalFormatter, remainingAmount } from "./bill-dimensions.js";
@@ -27,18 +28,6 @@ const fields = [
   "amount_residual",
   "invoice_date_due",
 ];
-
-function label(value: unknown): string {
-  if (Array.isArray(value) && typeof value[1] === "string") return value[1];
-  if (
-    value &&
-    typeof value === "object" &&
-    "display_name" in value &&
-    typeof value.display_name === "string"
-  )
-    return value.display_name;
-  return "";
-}
 
 function magnitude(value: unknown): string {
   if (
@@ -94,7 +83,7 @@ export function matchPreview(
   candidate: Candidate,
   format: (s: string) => string,
 ): string {
-  const currency = label(candidate.currency_id);
+  const currency = relationLabel(candidate.currency_id);
   if (relationId(candidate.currency_id) !== bankCurrency)
     return t(
       "Different currencies. The final match uses the statement-date exchange rate.",
@@ -140,7 +129,7 @@ export function bankDocumentMatch(env: WidgetEnvironment) {
     signal: lifetime.signal,
   });
   if (selectedId) {
-    const name = label(env.value) || "#" + selectedId;
+    const name = relationLabel(env.value) || "#" + selectedId;
     if (env.openRecord)
       node.append(
         button(name, () =>
@@ -239,7 +228,7 @@ export function bankDocumentMatch(env: WidgetEnvironment) {
         " · " +
         statementAmount +
         " " +
-        label(values["currency_id"]),
+        relationLabel(values["currency_id"]),
     );
     const inputLabel = el("label", t("Document number, reference or partner"));
     const search = el("input");
@@ -283,7 +272,7 @@ export function bankDocumentMatch(env: WidgetEnvironment) {
       modal.append(
         el(
           "p",
-          t("Current match") + " · " + (label(env.value) || "#" + selectedId),
+          t("Current match") + " · " + (relationLabel(env.value) || "#" + selectedId),
         ),
       );
     modal.append(inputLabel, message, retry, choices, footer);
@@ -384,7 +373,7 @@ export function bankDocumentMatch(env: WidgetEnvironment) {
             el("strong", row.name),
             el(
               "span",
-              [label(row.partner_id), row.ref || "", row.invoice_date_due || ""]
+              [relationLabel(row.partner_id), row.ref || "", row.invoice_date_due || ""]
                 .filter(Boolean)
                 .join(" · "),
             ),
@@ -393,7 +382,7 @@ export function bankDocumentMatch(env: WidgetEnvironment) {
             "span",
             format(magnitude(row.amount_residual)) +
               " " +
-              label(row.currency_id),
+              relationLabel(row.currency_id),
           );
           line.append(radio, body, due);
           const select = () => {

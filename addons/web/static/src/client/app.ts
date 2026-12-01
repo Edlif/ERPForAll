@@ -45,6 +45,7 @@ import { readStoredMap } from "./map-view.js";
 import { renderActivityMatrix, type ActivityItemRow, type ActivityTypeRow } from "./activity-view.js";
 import { createSearchPanelSidebar, type SearchPanelSidebar } from "./search-panel.js";
 import { displayValue } from "./fields.js";
+import { effectiveField } from "./field-modifiers.js";
 import type { SectionsPanel } from "./panel-metadata.js";
 import type { GroupByCatalogue, GroupableField, ListAggregate } from "./search/types.js";
 import { createContext, decodeAst, evalAst, parseBoundedJson, type ValidatedAst } from "../../../../../web/packages/expr/src/index.js";
@@ -4745,7 +4746,13 @@ export class HumanApp {
       forgetBinaryContent(this.rpc);
       return answer;
     };
-    const activeAggregates = () => searchModel.getGroupAggregates().filter(a => view.fields.some(field => field.name === a.field && !field.invisible));
+    const conditionalColumns = new Set(view.fields.filter(field => {
+      const expression = field.modifiers?.invisible;
+      return expression && expression.nodes.at(-1)?.kind !== "literal";
+    }));
+    // Server aggregates cover the entire group, including records where a field is invisible.
+    const activeAggregates = () => searchModel.getGroupAggregates().filter(a =>
+      view.fields.some(field => field.name === a.field && !field.invisible && !conditionalColumns.has(field)));
     const fetchGroups = async (from: number, base: unknown[], specs = searchModel.getGroupBy()): Promise<Record<string, unknown>> => object(await this.rpc.call(description.model, "web_read_group", {
       domain: tabs ? tabs.rowDomain(base) : base, groupby: specs,
       aggregates: [...new Set(["__count", ...activeAggregates().flatMap(a => [`${a.field}:${a.op}`, ...(a.currency ? [`${a.currency}:array_agg_distinct`] : [])])])],
@@ -4952,6 +4959,16 @@ export class HumanApp {
 
       for (const stop of fieldStops.splice(0)) stop();
 
+      const openRecordButton = (id: number, value?: HTMLElement): HTMLButtonElement => {
+        const open = button("", () => this.run(() => this.navigate({ ...route, id: String(id), view_type: "form" })), "link");
+        open.dataset["recordOpen"] = String(id); open.title = `Open record ${id}`;
+        if (!value) {
+          open.classList.add("list-record-open");
+          open.setAttribute("aria-label", open.title);
+        }
+        open.append(value ?? icon("chevron-right"));
+        return open;
+      };
       const buildRow = (raw: unknown, stops: (() => void)[]): HTMLTableRowElement => {
         const record = object(raw), id = integer(record["id"], "record id"), row = el("tr");
         row.setAttribute("data-id", String(id));
@@ -4977,8 +4994,11 @@ export class HumanApp {
         selectorTd.append(rowCheckbox);
         row.append(selectorTd);
 
-        choices.visible().forEach((field, index) => {
+        let needsOpen = hasForm;
+        for (const field of choices.visible()) {
           const cell = el("td");
+          row.append(cell);
+          if (conditionalColumns.has(field) && effectiveField(field, view.fields, record).invisible) continue;
           const adapter = resolveFieldWidget(field.widget ?? field.kind, "list");
           const handle = adapter.render({
             field: { ...field, readonly: true }, value: record[field.name], values: record, model: description.model, fields: view.fields.map(field => ({ ...field, readonly: true })), viewContext: "list",
@@ -4996,22 +5016,20 @@ export class HumanApp {
           if (field.kind === "text") cell.classList.add("list-text");
           if (field.kind === "integer" || field.kind === "float" || field.kind === "monetary") cell.classList.add("list-number");
           else if (field.kind === "boolean") cell.classList.add("list-boolean");
-          if (index === 0 && hasForm) {
-            const open = button("", () => this.run(() => this.navigate({ ...route, id: String(id), view_type: "form" })), "link");
-            open.dataset["recordOpen"] = String(id); open.title = `Open record ${id}`;
+          if (needsOpen) {
+            needsOpen = false;
             const plainBuiltin = ["char", "text", "integer", "float", "monetary", "date", "datetime", "daterange", "boolean", "boolean_checkbox", "boolean_toggle", "selection", "badge", "label_selection", "badges_selection", "filterable_selection", "radio", "priority", "percentage", "many2one"].includes(widget) && adapter === fieldWidgets.get(widget);
             const interactive = "input,select,textarea,button,a[href],[tabindex]";
             // Only known read adapters may be a primary value button. Links, reveals and trusted
             // custom/async action widgets retain a separate root-record action beside their output.
             if (plainBuiltin && !handle.node.matches(interactive) && !handle.node.querySelector(interactive)) {
-              open.append(handle.node); cell.append(open);
+              cell.append(openRecordButton(id, handle.node));
             } else {
-              open.classList.add("list-record-open"); open.setAttribute("aria-label", `Open record ${id}`);
-              open.append(icon("chevron-right")); cell.append(handle.node, open);
+              cell.append(handle.node, openRecordButton(id));
             }
           } else cell.append(handle.node);
-          row.append(cell);
-        });
+        }
+        if (needsOpen) (row.cells[1] ?? selectorTd).append(openRecordButton(id));
 
         if (hasForm) row.addEventListener("click", event => {
           if ((event.target as HTMLElement).closest("input, button, a")) return;

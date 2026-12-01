@@ -263,11 +263,9 @@ function buttonPrompt(value: unknown): ButtonPrompt {
 function staticModifier(value: unknown, label: string, inherited: boolean): boolean {
   if (value === null) return inherited;
   const ast = decodeAst(parseBoundedJson(JSON.stringify(value)));
-  const node = ast.nodes[0];
-  if (ast.nodes.length !== 1 || node?.kind !== "literal" || node.value.kind !== "bool") {
-    if (node?.kind === "literal") return unsupported(`Dynamic ${label} modifiers is not supported by the current human UI slice.`);
-    return inherited; // Dynamic policy is evaluated by RecordForm from this record snapshot.
-  }
+  const node = ast.nodes.at(-1);
+  if (node?.kind !== "literal") return inherited; // Dynamic policy is evaluated on each record.
+  if (node.value.kind !== "bool") return unsupported(`Dynamic ${label} modifiers is not supported by the current human UI slice.`);
   return node.value.value;
 }
 const kinds = new Set(["char", "text", "html", "boolean", "integer", "float", "monetary", "date", "datetime", "selection", "many2one", "one2many", "many2many", "binary"]);

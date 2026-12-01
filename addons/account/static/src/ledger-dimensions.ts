@@ -1,11 +1,24 @@
 /*! SPDX-License-Identifier: MIT OR Apache-2.0 */
 import {
   el,
+  registerFieldWidget,
   registerListHeaderExtension,
   t,
   type ListHeaderEnvironment,
   type ListHeaderHandle,
 } from "@erpforall/client";
+
+import { relationLabel } from "./bill-summary.js";
+
+export function postedDimensionLabel(value: unknown): string {
+  return relationLabel(value) || t("No ledger dimensions");
+}
+
+// Sort on the stored relation using the combination's name. Historical entries have no set.
+registerFieldWidget("account.ledger_dimension_set", {
+  kinds: ["many2one"],
+  render: ({ value }) => ({ node: el("span", postedDimensionLabel(value)), dispose() {} }),
+});
 
 interface Group {
   id: number;

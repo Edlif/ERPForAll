@@ -9,7 +9,7 @@ import {
   tag,
   button,
 } from "../../../analytic/static/src/dimension-controls.js";
-import { billDimensionNames, type DimensionLabel } from "./bill-summary.js";
+import { billDimensionNames, relationLabel, type DimensionLabel } from "./bill-summary.js";
 import { relationId } from "../../../analytic/static/src/distribution.js";
 import {
   allocationDraft,
@@ -22,17 +22,6 @@ import {
   type BillAssignment,
 } from "./bill-dimensions.js";
 
-function textOfRelation(value: unknown): string {
-  if (Array.isArray(value) && typeof value[1] === "string") return value[1];
-  if (
-    value &&
-    typeof value === "object" &&
-    "display_name" in value &&
-    typeof value.display_name === "string"
-  )
-    return value.display_name;
-  return "";
-}
 export function billDimensions(env: WidgetEnvironment) {
   const node = tag("div");
   node.className = "bill-dimensions";
@@ -73,8 +62,8 @@ export function billDimensions(env: WidgetEnvironment) {
       ? String(subtotalValue)
       : "";
   const currency =
-    textOfRelation(env.values?.["currency_id"]) ||
-    textOfRelation(env.parentValues?.["currency_id"]);
+    relationLabel(env.values?.["currency_id"]) ||
+    relationLabel(env.parentValues?.["currency_id"]);
   const decimalText = decimalFormatter(env.editorLocale?.lang);
   const formatValue = (value: string, percent: boolean) =>
     percent

@@ -229,7 +229,7 @@
       <list create="false" edit="false" delete="false">
         <field name="date"/>
         <field name="move_name"/>
-        <field name="ledger_dimension_label"/>
+        <field name="dimension_set_id" widget="account.ledger_dimension_set"/>
         <field name="bill_source_line_id"/>
         <field name="journal_id"/>
         <field name="account_id"/>

@@ -2,6 +2,18 @@
 import { type WidgetEnvironment } from "@erpforall/client";
 import { relationId } from "../../../analytic/static/src/distribution.js";
 
+export function relationLabel(value: unknown): string {
+  if (Array.isArray(value) && typeof value[1] === "string") return value[1];
+  if (
+    value &&
+    typeof value === "object" &&
+    "display_name" in value &&
+    typeof value.display_name === "string"
+  )
+    return value.display_name;
+  return "";
+}
+
 export interface DimensionLabel {
   name: string;
   plan: string;

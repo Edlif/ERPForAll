@@ -14,6 +14,15 @@ pub fn check(
     sources: &[(&str, &str, &str)],
     expected_views: usize,
 ) -> Result<(), Box<dyn Error>> {
+    check_matching(registry, sources, expected_views, |_| true)
+}
+
+pub fn check_matching(
+    registry: Registry,
+    sources: &[(&str, &str, &str)],
+    expected_views: usize,
+    include_view: impl Fn(&str) -> bool,
+) -> Result<(), Box<dyn Error>> {
     let registry = Arc::new(registry);
     let renderers = OwnerBoundViewTypes::bind(
         Arc::clone(&registry),
@@ -41,6 +50,9 @@ pub fn check(
             }
             let xid = record.id().ok_or("Missing view XML ID")?;
             let name = xid.complete_name(addon);
+            if !include_view(&name) {
+                continue;
+            }
             let field = |key| record.field(key).map(|f| f.value());
             let (Some(FieldValue::Xml(arch)), Some(FieldValue::Text(model))) =
                 (field("arch"), field("model"))
@@ -64,6 +76,7 @@ pub fn check(
     }
 
     assert_eq!(views.len(), expected_views, "Expected all shipped views");
+    assert_eq!(ids.len(), expected_views, "Expected distinct view XML IDs");
     let catalogue = ViewCatalogue::new(views)?;
     let mut applied = BTreeSet::new();
     let mut errors = Vec::new();
