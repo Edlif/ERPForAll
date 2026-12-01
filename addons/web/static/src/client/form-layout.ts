@@ -59,10 +59,14 @@ function responsiveActions(host: HTMLElement, kind: "header" | "box"): () => voi
     }
   };
   view.addEventListener("resize", fit);
+  if (measured) {
+    host.addEventListener("statistic-change", scheduleResize);
+    void host.ownerDocument.fonts?.ready.then(() => { if (!disposed) scheduleResize(); });
+  }
   // The strip's column changes size with the control row's other content, not only with the window.
   const observer = measured && typeof ResizeObserver === "function" ? new ResizeObserver(scheduleResize) : undefined;
   if (observer) observer.observe(host.parentElement!);
-  return () => { disposed = true; if (rafId !== undefined) { view.cancelAnimationFrame?.(rafId); rafId = undefined; } view.removeEventListener("resize", fit); observer?.disconnect(); controller.dispose(); };
+  return () => { disposed = true; if (rafId !== undefined) { view.cancelAnimationFrame?.(rafId); rafId = undefined; } view.removeEventListener("resize", fit); if (measured) host.removeEventListener("statistic-change", scheduleResize); observer?.disconnect(); controller.dispose(); };
 }
 
 
@@ -140,6 +144,7 @@ function renderProfileTitle(node: Extract<Node, { kind: "title" }>, title: HTMLE
 }
 
 let nextNotebook = 0;
+let nextGroupHeading = 0;
 /** Renders only admitted structure; record widgets and persistence remain with the caller. */
 export function renderFormLayout(
   host: HTMLElement, nodes: readonly Node[],
@@ -314,12 +319,23 @@ export function renderFormLayout(
       if (parent.closest(".form-aside") && !asideContent(node.children)) return;
       const group = el("section", undefined, "form-group");
       group.style.gridColumn = parent.classList.contains("form-group-grid") ? `span ${Math.min(columns, node.colspan / 2)}` : "1 / -1";
+      let title: HTMLElement | undefined;
       if (node.label) {
-        const title = el("h2", node.label, "form-group-title"); group.append(title);
+        title = el("h2", node.label, "form-group-title"); group.append(title);
       }
       const grid = el("div", undefined, "form-group-grid");
       grid.style.setProperty("--form-columns", String(node.columns / 2)); group.append(grid); parent.append(group);
       node.children.forEach(child => render(child, grid, node.columns / 2));
+      // Avoid duplicate stacked headings when a labelled section wraps a single x2many list with the same label.
+      if (title && grid.childElementCount === 1) {
+        const only = grid.firstElementChild;
+        const caption = only?.classList.contains("x2many-field") ? only.querySelector<HTMLElement>(":scope > .x2many-caption") : null;
+        if (only && caption && caption.textContent?.trim().toLowerCase() === node.label.trim().toLowerCase()) {
+          if (!title.id) title.id = `form-group-title-${++nextGroupHeading}`;
+          only.setAttribute("aria-labelledby", title.id);
+          caption.remove();
+        }
+      }
       // Preserve explicit empty columns used for spacing. Omit sections whose fields are all hidden.
       if (node.children.length && !grid.childElementCount) group.remove();
       return;

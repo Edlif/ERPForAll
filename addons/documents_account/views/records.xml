@@ -17,7 +17,7 @@
     <field name="arch" type="xml">
       <xpath expr="//sheet" position="inside">
         <group string="Documents" groups="documents.group_documents_user">
-          <field name="managed_document_ids" readonly="1" context="{'list_view_ref': 'documents.document_list'}"/>
+          <field name="managed_document_ids" nolabel="1" readonly="1" context="{'list_view_ref': 'documents.document_list'}"/>
         </group>
       </xpath>
     </field>

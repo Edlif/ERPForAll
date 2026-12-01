@@ -296,6 +296,7 @@ test("Apple Glass chrome is scoped to the default theme and keeps fixed overlays
 
   const appBarGlass = rulesOf(clientCss, ":root:not([data-office-theme]) .app-bar::before")
     .find(r => r.media === "@media screen");
+  expect(appBarGlass?.body).toMatch(/inset:\s*0 0 -1px 0/);
   expect(appBarGlass?.body).toMatch(/background:\s*var\(--glass-bg\)/);
   expect(appBarGlass?.body).toMatch(/-webkit-backdrop-filter:\s*var\(--glass-blur\)/);
   expect(appBarGlass?.body).toMatch(/backdrop-filter:\s*var\(--glass-blur\)/);
@@ -306,6 +307,7 @@ test("Apple Glass chrome is scoped to the default theme and keeps fixed overlays
 
   const controlPanelGlass = rulesOf(clientCss, ":root:not([data-office-theme]) .control-panel::before")
     .find(r => r.media === "@media screen");
+  expect(controlPanelGlass?.body).toMatch(/inset:\s*0 0 -1px 0/);
   expect(controlPanelGlass?.body).toMatch(/background:\s*var\(--glass-bg-subtle\)/);
   expect(controlPanelGlass?.body).toMatch(/-webkit-backdrop-filter:\s*var\(--glass-blur\)/);
   expect(controlPanelGlass?.body).toMatch(/backdrop-filter:\s*var\(--glass-blur\)/);

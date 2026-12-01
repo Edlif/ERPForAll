@@ -278,3 +278,14 @@ test("a measured content width is rounded up, never down",async()=>{
  await new Promise<void>(resolve=>requestAnimationFrame(()=>resolve()));
  expect(widths.get("amount")).toBe(101);
 });
+test("many2many_tags columns keep a readable minimum floor so short tax pills do not truncate",()=>{
+ const widths=new Map<string,number>(),host=document.createElement("div");document.body.append(host);
+ Object.defineProperty(host,"clientWidth",{configurable:true,value:320});
+ const t=document.createElement("table");t.innerHTML='<thead><tr><th>Product</th><th>Taxes</th><th>Subtotal</th></tr></thead><tbody><tr class="x2many-row"><td>Laptop</td><td>VAT 11%</td><td>Rp 25,000,000</td></tr></tbody>';host.append(t);
+ const [product,taxes,subtotal]=[...t.querySelectorAll("th")];
+ vi.spyOn(product!,"getBoundingClientRect").mockReturnValue({width:220} as DOMRect);
+ vi.spyOn(taxes!,"getBoundingClientRect").mockReturnValue({width:84} as DOMRect);
+ vi.spyOn(subtotal!,"getBoundingClientRect").mockReturnValue({width:140} as DOMRect);
+ resizeColumns(t,[{name:"product_id",label:"Product",kind:"many2one"},{name:"tax_ids",label:"Taxes",kind:"many2many",widget:"many2many_tags"},{name:"subtotal",label:"Subtotal",kind:"monetary"}],widths,{selector:false,actions:false})();
+ expect(widths.get("tax_ids")).toBeGreaterThanOrEqual(98);
+});

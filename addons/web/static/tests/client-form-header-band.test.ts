@@ -137,3 +137,68 @@ test("smart button More opener carries a chevron and control panel polish rules 
   expect(css).toMatch(/\.form-record-smart \.form-button-box \{[^}]*border: 1px solid var\(--line\);/);
   expect(css).toMatch(/\.field-currency-symbol \{ display: inline; padding: 0;/);
 });
+
+test("labelled section wrapping a single x2many field with matching caption removes duplicate label and keeps aria-labelledby", () => {
+  const renderX2Many = (label: string) => (_node: Extract<Node, { kind: "field" }>, parent: HTMLElement): void => {
+    const wrapper = document.createElement("div");
+    wrapper.className = "x2many-field";
+    wrapper.setAttribute("role", "group");
+    const caption = document.createElement("span");
+    caption.className = "x2many-caption";
+    caption.id = "orig-caption";
+    caption.textContent = label;
+    wrapper.setAttribute("aria-labelledby", caption.id);
+    wrapper.append(caption);
+    parent.append(wrapper);
+  };
+  const sameNodes = [{ kind: "root", children: [{ kind: "sheet", children: [{ kind: "group", label: "Documents", columns: 2, colspan: 2, children: [field("managed_document_ids")] }] }] }] as unknown as Node[];
+  const sameForm = document.createElement("form");
+  renderFormLayout(sameForm, sameNodes, renderX2Many("Documents"), new Map());
+  const title = sameForm.querySelector<HTMLElement>(".form-group-title")!;
+  const x2many = sameForm.querySelector<HTMLElement>(".x2many-field")!;
+  expect(title.textContent).toBe("Documents");
+  expect(sameForm.querySelector(".x2many-caption")).toBeNull();
+  expect(title.id).toBeTruthy();
+  expect(x2many.getAttribute("aria-labelledby")).toBe(title.id);
+
+  const diffNodes = [{ kind: "root", children: [{ kind: "sheet", children: [{ kind: "group", label: "Attachments", columns: 2, colspan: 2, children: [field("managed_document_ids")] }] }] }] as unknown as Node[];
+  const diffForm = document.createElement("form");
+  renderFormLayout(diffForm, diffNodes, renderX2Many("Documents"), new Map());
+  expect(diffForm.querySelector(".x2many-caption")?.textContent).toBe("Documents");
+});
+
+test("smart button strip re-fits when statistic-change widens buttons past available track", () => {
+  const stats = [
+    { kind: "stat_button", name: "action_payments", label: "Payments", variant: "secondary", confirm: null, invisible: null, children: [] },
+    { kind: "stat_button", name: "action_orders", label: "Purchase Orders", variant: "secondary", confirm: null, invisible: null, children: [] },
+  ];
+  const nodes = [{ kind: "root", children: [{ kind: "sheet", children: [{ kind: "button_box", children: stats }] }] }] as unknown as Node[];
+  const form = document.createElement("form");
+  const smartHost = document.createElement("div");
+  smartHost.className = "form-record-smart";
+  document.body.append(smartHost);
+  let widened = false;
+  const scrollSpy = vi.spyOn(HTMLElement.prototype, "scrollWidth", "get").mockImplementation(function (this: HTMLElement) {
+    if (!this.classList.contains("form-button-box")) return 0;
+    const direct = this.querySelectorAll(":scope > .form-stat-button").length;
+    return widened ? direct * 160 : direct * 90;
+  });
+  const clientSpy = vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockImplementation(function (this: HTMLElement) {
+    return this.classList.contains("form-button-box") ? 200 : 0;
+  });
+  const rafSpy = vi.spyOn(window, "requestAnimationFrame").mockImplementation(cb => { cb(0); return 1; });
+  const layout = renderFormLayout(form, nodes, renderField, new Map(), renderButton as never, undefined, { smartHost });
+  try {
+    const box = smartHost.querySelector<HTMLElement>(".form-button-box")!;
+    expect(box.querySelectorAll(":scope > .form-stat-button")).toHaveLength(2);
+    widened = true;
+    box.dispatchEvent(new Event("statistic-change", { bubbles: true }));
+    expect(box.querySelectorAll(":scope > .form-stat-button")).toHaveLength(1);
+    expect(box.querySelector(":scope > .form-overflow-toggle")).not.toBeNull();
+  } finally {
+    layout.dispose();
+    scrollSpy.mockRestore();
+    clientSpy.mockRestore();
+    rafSpy.mockRestore();
+  }
+});

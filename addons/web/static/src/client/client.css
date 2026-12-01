@@ -46,9 +46,9 @@
   --highlight-text: #47340f;
   --toggle-thumb: #ffffff;
   --launcher-fg: #ffffff;
-  --glass-bg: rgb(255 255 255 / 76%); /* ui-lint: allow raw-colour (Apple Glass chrome surface) */
-  --glass-bg-elevated: rgb(255 255 255 / 86%); /* ui-lint: allow raw-colour (Apple Glass overlay surface) */
-  --glass-bg-subtle: rgb(243 247 250 / 74%); /* ui-lint: allow raw-colour (Apple Glass secondary surface) */
+  --glass-bg: rgb(255 255 255 / 90%); /* ui-lint: allow raw-colour (Apple Glass chrome surface) */
+  --glass-bg-elevated: rgb(255 255 255 / 88%); /* ui-lint: allow raw-colour (Apple Glass overlay surface) */
+  --glass-bg-subtle: rgb(245 248 251 / 92%); /* ui-lint: allow raw-colour (Apple Glass secondary surface) */
   --glass-border: rgb(255 255 255 / 70%); /* ui-lint: allow raw-colour (Apple Glass specular rim) */
   --glass-hairline: rgb(15 35 50 / 8%); /* ui-lint: allow raw-colour (Apple Glass hairline divider) */
   --glass-specular: inset 0 1px 0 rgb(255 255 255 / 85%); /* ui-lint: allow raw-colour (Apple Glass top reflection) */
@@ -119,9 +119,9 @@
   --highlight: #75551b;
   --highlight-text: #fff0c4;
   --toggle-thumb: #f4fafb;
-  --glass-bg: rgb(20 30 38 / 76%); /* ui-lint: allow raw-colour (Apple Glass chrome surface) */
-  --glass-bg-elevated: rgb(25 36 46 / 86%); /* ui-lint: allow raw-colour (Apple Glass overlay surface) */
-  --glass-bg-subtle: rgb(16 25 32 / 74%); /* ui-lint: allow raw-colour (Apple Glass secondary surface) */
+  --glass-bg: rgb(20 30 38 / 90%); /* ui-lint: allow raw-colour (Apple Glass chrome surface) */
+  --glass-bg-elevated: rgb(25 36 46 / 88%); /* ui-lint: allow raw-colour (Apple Glass overlay surface) */
+  --glass-bg-subtle: rgb(16 25 32 / 92%); /* ui-lint: allow raw-colour (Apple Glass secondary surface) */
   --glass-border: rgb(255 255 255 / 12%); /* ui-lint: allow raw-colour (Apple Glass specular rim) */
   --glass-hairline: rgb(255 255 255 / 9%); /* ui-lint: allow raw-colour (Apple Glass hairline divider) */
   --glass-specular: inset 0 1px 0 rgb(255 255 255 / 11%); /* ui-lint: allow raw-colour (Apple Glass top reflection) */
@@ -179,9 +179,9 @@
     --highlight: #75551b;
     --highlight-text: #fff0c4;
     --toggle-thumb: #f4fafb;
-    --glass-bg: rgb(20 30 38 / 76%); /* ui-lint: allow raw-colour (Apple Glass chrome surface) */
-    --glass-bg-elevated: rgb(25 36 46 / 86%); /* ui-lint: allow raw-colour (Apple Glass overlay surface) */
-    --glass-bg-subtle: rgb(16 25 32 / 74%); /* ui-lint: allow raw-colour (Apple Glass secondary surface) */
+    --glass-bg: rgb(20 30 38 / 90%); /* ui-lint: allow raw-colour (Apple Glass chrome surface) */
+    --glass-bg-elevated: rgb(25 36 46 / 88%); /* ui-lint: allow raw-colour (Apple Glass overlay surface) */
+    --glass-bg-subtle: rgb(16 25 32 / 92%); /* ui-lint: allow raw-colour (Apple Glass secondary surface) */
     --glass-border: rgb(255 255 255 / 12%); /* ui-lint: allow raw-colour (Apple Glass specular rim) */
     --glass-hairline: rgb(255 255 255 / 9%); /* ui-lint: allow raw-colour (Apple Glass hairline divider) */
     --glass-specular: inset 0 1px 0 rgb(255 255 255 / 11%); /* ui-lint: allow raw-colour (Apple Glass top reflection) */
@@ -4221,7 +4221,7 @@ button.statusbar-step.is-passed:hover, button.statusbar-step:not(.is-current):ho
   :root:not([data-office-theme]) .app-bar::before {
     content: "";
     position: absolute;
-    inset: 0;
+    inset: 0 0 -1px 0;
     z-index: -1;
     background: var(--glass-bg);
     -webkit-backdrop-filter: var(--glass-blur);
@@ -6442,7 +6442,7 @@ select.styled-select::picker-icon { display: none; }
   :root:not([data-office-theme]) .control-panel::before {
     content: "";
     position: absolute;
-    inset: 0;
+    inset: 0 0 -1px 0;
     z-index: -1;
     background: var(--glass-bg-subtle);
     -webkit-backdrop-filter: var(--glass-blur);
@@ -6652,31 +6652,29 @@ select.styled-select::picker-icon { display: none; }
     transition: transform 160ms cubic-bezier(0.32, 0.72, 0, 1);
   }
 
-  /* Form smart stat buttons bar: Apple glass-card ribbon with comfortable breathing room */
+  /* Form smart stat buttons bar: crisp elevated capsule with comfortable vertical rhythm */
   :root:not([data-office-theme]) .form-record-smart .form-button-box {
-    background: var(--glass-bg-elevated);
-    -webkit-backdrop-filter: var(--glass-blur);
-    backdrop-filter: var(--glass-blur);
-    border-color: var(--glass-hairline);
+    background: var(--surface);
+    border-color: var(--line);
     border-radius: var(--radius-control);
-    box-shadow: var(--shadow-sm), var(--glass-specular);
+    box-shadow: var(--shadow-sm);
   }
   :root:not([data-office-theme]) .form-record-smart .form-button-box > :is(.form-stat-button, .form-overflow-toggle) {
-    height: 36px;
-    min-height: 36px;
-    padding: 3px 12px;
-    gap: 8px;
+    height: 38px;
+    min-height: 38px;
+    padding: 4px 13px;
+    gap: 9px;
   }
   :root:not([data-office-theme]) .form-record-smart .form-stat-button > svg.erp-icon {
     width: 16px;
     height: 16px;
   }
   :root:not([data-office-theme]) .form-record-smart .form-stat-field {
-    gap: 1px;
+    gap: 2px;
   }
   :root:not([data-office-theme]) .form-record-smart .form-stat-label {
     font-size: 11px;
-    line-height: 13px;
+    line-height: 14px;
   }
   :root:not([data-office-theme]) .form-record-smart .form-stat-button .form-stat-value {
     font-size: 13px;

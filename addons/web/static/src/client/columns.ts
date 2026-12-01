@@ -31,6 +31,7 @@ const WIDTH_RULES: Readonly<Record<string, WidthRule>> = {
   boolean_favorite: { fixed: false, lo: 56, hi: 100 },
   boolean_icon: { fixed: false, lo: 56, hi: 100 },
   boolean_toggle: { fixed: false, lo: 56, hi: 100 },
+  many2many_tags: { fixed: false, lo: 98 },
   text: { fixed: false, lo: FLEX_MIN, hi: 600 },
   html: { fixed: false, lo: FLEX_MIN, hi: 600 },
 };

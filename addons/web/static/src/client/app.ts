@@ -435,6 +435,14 @@ export class HumanApp {
     this.methodActions = new MethodActions({ save: (id, entry) => this.navigationStore.saveAction(id, entry), remove: id => this.navigationStore.removeAction(id) });
     this.navigation = region("[data-client-navigation]");
     this.header = region("[data-client-header]");
+    const publishAppBarHeight = (): void => {
+      const height = Math.round(this.header.getBoundingClientRect().height || this.header.offsetHeight);
+      if (height > 0) document.documentElement.style.setProperty("--app-bar-height", `${height}px`);
+    };
+    const appBarObserver = typeof ResizeObserver === "function" ? new ResizeObserver(publishAppBarHeight) : undefined;
+    appBarObserver?.observe(this.header);
+    publishAppBarHeight();
+    this.lifetime.signal.addEventListener("abort", () => appBarObserver?.disconnect(), { once: true });
     this.loading = requestLoading(host);
     this.rpc = new RpcClient(window.fetch.bind(window), () => this.expire(), () => this.loading.begin(), model => {
       if (invalidatesMetadata(model)) { this.metadata.clear(); this.methodActions.clear(); }
