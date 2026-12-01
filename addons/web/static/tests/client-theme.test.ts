@@ -1,7 +1,10 @@
 /*! SPDX-License-Identifier: MIT OR Apache-2.0 */
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { afterEach, expect, test, vi } from "vitest";
 import { loadDatabaseTheme, officeShell } from "../src/client/theme.js";
 import { RpcClient } from "../src/client/transport.js";
+import { hasRule, lastRule, rulesOf } from "./support/stylesheet.js";
 
 const key = "theme_office_blue.appearance";
 const officeChoices = [["default", "Default"], ["office-blue", "Office Blue"]];
@@ -157,4 +160,64 @@ test.each([
     ? { wire_major: 1, registry_version: "r1", scope: { kind: "global" }, declarations }
     : { wire_major: 1, scope: { kind: "global" }, revision: "1", values }), { headers: { "Content-Type": "application/json" } }));
   await expect(loadDatabaseTheme(new RpcClient(fetch, () => {}), "r1", {}, async () => {})).rejects.toMatchObject({ kind: "server", message: "Invalid database appearance setting." });
+});
+
+const clientCss = readFileSync(resolve(process.cwd(), "..", "addons/web/static/src/client/client.css"), "utf8");
+
+test("default theme defines complete Apple Glass tokens in light, dark and system dark palettes", () => {
+  const requiredTokens = [
+    /--canvas-ambient:/,
+    /--glass-bg:/,
+    /--glass-bg-elevated:/,
+    /--glass-bg-subtle:/,
+    /--glass-hairline:/,
+    /--glass-specular:/,
+    /--shadow-card:/,
+    /--field-rule:\s*#[0-9a-f]{6}/i,
+    /--info:/,
+  ];
+  const rootBodies = rulesOf(clientCss, ":root").map(r => r.body).join(" ");
+  const darkBodies = rulesOf(clientCss, ':root[data-theme="dark"]').map(r => r.body).join(" ");
+  const systemDarkBodies = rulesOf(clientCss, ':root:not([data-theme="light"])')
+    .filter(r => r.media?.includes("prefers-color-scheme: dark"))
+    .map(r => r.body)
+    .join(" ");
+
+  for (const pattern of requiredTokens) {
+    expect(rootBodies, `:root missing ${pattern}`).toMatch(pattern);
+    expect(darkBodies, `dark missing ${pattern}`).toMatch(pattern);
+    expect(systemDarkBodies, `system dark missing ${pattern}`).toMatch(pattern);
+  }
+  expect(rootBodies).toMatch(/--glass-blur:/);
+  expect(rootBodies).toMatch(/--glass-blur-heavy:/);
+});
+
+test("Apple Glass chrome is scoped to the default theme and includes WebKit backdrop-filter parity", () => {
+  const appBar = lastRule(clientCss, ":root:not([data-office-theme]) .app-bar", { media: "any" });
+  expect(appBar.media).toBe("@media screen");
+  expect(appBar.body).toMatch(/background:\s*var\(--glass-bg\)/);
+  expect(appBar.body).toMatch(/-webkit-backdrop-filter:\s*var\(--glass-blur\)/);
+  expect(appBar.body).toMatch(/backdrop-filter:\s*var\(--glass-blur\)/);
+
+  const controlPanel = lastRule(clientCss, ":root:not([data-office-theme]) .control-panel", { media: "any" });
+  expect(controlPanel.media).toBe("@media screen");
+  expect(controlPanel.body).toMatch(/background:\s*var\(--glass-bg-subtle\)/);
+  expect(controlPanel.body).toMatch(/-webkit-backdrop-filter:\s*var\(--glass-blur\)/);
+  expect(controlPanel.body).toMatch(/backdrop-filter:\s*var\(--glass-blur\)/);
+
+  const loginCard = lastRule(clientCss, ":root:not([data-office-theme]) .login-card", { media: "any" });
+  expect(loginCard.body).toMatch(/background:\s*var\(--glass-bg-elevated\)/);
+  expect(loginCard.body).toMatch(/backdrop-filter:\s*var\(--glass-blur-heavy\)/);
+});
+
+test("reduced transparency restores solid opaque surfaces and disables backdrop filters", () => {
+  const reducedRoot = rulesOf(clientCss, ":root")
+    .filter(r => r.media?.includes("prefers-reduced-transparency: reduce"))
+    .map(r => r.body)
+    .join(" ");
+  expect(reducedRoot).toMatch(/--glass-bg:\s*var\(--surface\)/);
+  expect(reducedRoot).toMatch(/--glass-bg-elevated:\s*var\(--surface\)/);
+  expect(reducedRoot).toMatch(/--glass-bg-subtle:\s*var\(--surface-subtle\)/);
+  expect(reducedRoot).toMatch(/--canvas-ambient:\s*var\(--canvas\)/);
+  expect(hasRule(clientCss, ":root:not([data-office-theme]) dialog::backdrop", /backdrop-filter:\s*none/)).toBe(true);
 });

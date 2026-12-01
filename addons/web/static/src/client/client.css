@@ -2,49 +2,67 @@
 /* semantic roles and rationale */
 :root {
   --app-bar-height: 48px;
-  font: 14px/1.45 ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  font: 14px/1.45 -apple-system, BlinkMacSystemFont, "SF Pro Text", ui-sans-serif, system-ui, "Segoe UI", sans-serif;
   font-synthesis: none; color-scheme: light;
-  --canvas: #f4f6f8;
+  --canvas: #f3f6f9; /* ui-lint: allow raw-colour (token definition) */
+  --canvas-ambient:
+    radial-gradient(60% 45% at 12% 0%, rgb(0 156 150 / 6%), transparent 70%),
+    radial-gradient(50% 40% at 92% 4%, rgb(112 79 105 / 4%), transparent 68%),
+    var(--canvas); /* ui-lint: allow gradient (subtle ambient backdrop for Apple Glass depth) */
   --surface: #ffffff;
-  --surface-subtle: #f0f3f6; /* ui-lint: allow raw-colour (token definition) */
-  --hover: #e8edf1; /* ui-lint: allow raw-colour (token definition) */
-  --text: #22313b;
-  --muted: #52636f;
-  --label: #3d4d59; /* ui-lint: allow raw-colour (token definition: a field label, 8:1 on the sheet) */
-  --line: #dbe2e8; /* ui-lint: allow raw-colour (token definition) */
-  --input-line: #8b9ba7;
-  --accent: #086d71;
-  --accent-hover: #07585c;
+  --surface-subtle: #eef3f7; /* ui-lint: allow raw-colour (token definition) */
+  --hover: #e4ecf2; /* ui-lint: allow raw-colour (token definition) */
+  --text: #18242b; /* ui-lint: allow raw-colour (token definition: 15.8:1 on surface) */
+  --muted: #526573; /* ui-lint: allow raw-colour (token definition: 6.0:1 on surface) */
+  --label: #3d4d59; /* ui-lint: allow raw-colour (token definition: a field label, 8.4:1 on the sheet) */
+  --line: #d8e2ea; /* ui-lint: allow raw-colour (token definition) */
+  --input-line: #8496a4; /* ui-lint: allow raw-colour (token definition: >=3:1 on surface) */
+  --field-rule: #7e919f; /* ui-lint: allow raw-colour (token definition: >=3.2:1 on sheet) */
+  --accent: #0a7377; /* ui-lint: allow raw-colour (token definition: Brand Teal, 5.6:1 with white) */
+  --accent-hover: #085e62; /* ui-lint: allow raw-colour (token definition: 7.5:1 with white) */
   --on-accent: #ffffff;
-  --selected: #e4f2f1;
-  --selected-hover: #d7ecea; /* ui-lint: allow raw-colour (token definition) */
-  --selected-text: #125b59;
-  --selected-line: #8bbdb7;
-  --focus: #126aab;
-  --focus-wash: #126aab26;
-  --danger: #a52b37;
-  --danger-bg: #fcebed;
+  --selected: #e3f3f2; /* ui-lint: allow raw-colour (token definition) */
+  --selected-hover: #d3ecea; /* ui-lint: allow raw-colour (token definition) */
+  --selected-text: #0b5b5e; /* ui-lint: allow raw-colour (token definition: 6.8:1 on selected) */
+  --selected-line: #86c2be; /* ui-lint: allow raw-colour (token definition) */
+  --focus: #0e6ca8; /* ui-lint: allow raw-colour (token definition) */
+  --focus-wash: #0e6ca829; /* ui-lint: allow raw-colour (token definition) */
+  --info: #1d5a7e; /* ui-lint: allow raw-colour (token definition) */
+  --info-bg: #e7f3fb; /* ui-lint: allow raw-colour (token definition) */
+  --info-line: #86b6d2; /* ui-lint: allow raw-colour (token definition) */
+  --danger: #a52332; /* ui-lint: allow raw-colour (token definition) */
+  --danger-bg: #fdecef; /* ui-lint: allow raw-colour (token definition) */
   --danger-line: #df9da5;
-  --warning: #82510c;
-  --warning-bg: #fff3d9;
+  --warning: #804e09; /* ui-lint: allow raw-colour (token definition) */
+  --warning-bg: #fff4da; /* ui-lint: allow raw-colour (token definition) */
   --warning-line: #d9b96e;
-  --success: #22613d;
-  --success-bg: #e7f3ea;
-  --success-line: #9bbfa6;
-  --group-bg: #eeebf8;
-  --group-text: #5a4383;
+  --success: #1d613b; /* ui-lint: allow raw-colour (token definition) */
+  --success-bg: #e6f4ec; /* ui-lint: allow raw-colour (token definition) */
+  --success-line: #94bfa5; /* ui-lint: allow raw-colour (token definition) */
+  --group-bg: #efeaf8; /* ui-lint: allow raw-colour (token definition) */
+  --group-text: #56407e; /* ui-lint: allow raw-colour (token definition) */
   --group-line: #bcaad5;
   --highlight: #ffe098;
   --highlight-text: #47340f;
   --toggle-thumb: #ffffff;
   --launcher-fg: #ffffff;
-  --backdrop: rgb(12 23 32 / 42%);
+  --glass-bg: rgb(255 255 255 / 76%); /* ui-lint: allow raw-colour (Apple Glass chrome surface) */
+  --glass-bg-elevated: rgb(255 255 255 / 86%); /* ui-lint: allow raw-colour (Apple Glass overlay surface) */
+  --glass-bg-subtle: rgb(243 247 250 / 74%); /* ui-lint: allow raw-colour (Apple Glass secondary surface) */
+  --glass-border: rgb(255 255 255 / 70%); /* ui-lint: allow raw-colour (Apple Glass specular rim) */
+  --glass-hairline: rgb(15 35 50 / 8%); /* ui-lint: allow raw-colour (Apple Glass hairline divider) */
+  --glass-specular: inset 0 1px 0 rgb(255 255 255 / 85%); /* ui-lint: allow raw-colour (Apple Glass top reflection) */
+  --glass-button-specular: inset 0 1px 0 rgb(255 255 255 / 24%); /* ui-lint: allow raw-colour (primary tactile highlight) */
+  --glass-blur: blur(20px) saturate(180%);
+  --glass-blur-heavy: blur(26px) saturate(190%);
+  --backdrop: rgb(15 28 38 / 32%); /* ui-lint: allow raw-colour (token definition) */
   --shadow-field-focus: inset 0 -2px 0 var(--accent);
-  --shadow-sm: 0 1px 3px rgb(20 40 55 / 6%);
-  --shadow-menu: 0 8px 24px rgb(20 40 55 / 14%);
-  --shadow-dialog: 0 16px 48px rgb(12 23 32 / 24%); /* ui-lint: allow raw-colour (token definition) */
+  --shadow-sm: 0 1px 2px rgb(15 35 50 / 4%), 0 2px 6px rgb(15 35 50 / 4%); /* ui-lint: allow raw-colour (token definition) */
+  --shadow-card: 0 1px 2px rgb(15 35 50 / 4%), 0 6px 20px rgb(15 35 50 / 5%); /* ui-lint: allow raw-colour (token definition) */
+  --shadow-menu: 0 4px 12px rgb(15 35 50 / 7%), 0 14px 36px rgb(15 35 50 / 12%), var(--glass-specular); /* ui-lint: allow raw-colour (token definition) */
+  --shadow-dialog: 0 10px 28px rgb(12 28 40 / 12%), 0 24px 64px rgb(12 28 40 / 20%), var(--glass-specular); /* ui-lint: allow raw-colour (token definition) */
   --radius-overlay: 10px; --overlay-padding: 6px; --overlay-dialog-padding: 20px;
-  --radius-control: 6px; --radius-panel: 8px;
+  --radius-control: 8px; --radius-panel: 12px; --radius-pill: 999px;
   --motion-fast: 120ms; --motion-normal: 180ms;
   --brand: var(--accent); --border: var(--line); --text-muted: var(--muted);
   --header-bg: var(--surface); --header-fg: var(--text); --header-line: var(--line);
@@ -58,85 +76,117 @@
 }
 :root[data-theme="dark"] {
   color-scheme: dark;
-  --canvas: #141c23;
-  --surface: #1d2831;
-  --surface-subtle: #223039; /* ui-lint: allow raw-colour (token definition) */
-  --hover: #2b3b47; /* ui-lint: allow raw-colour (token definition) */
-  --text: #e3ebf0;
-  --muted: #acbdc9;
-  --label: #c4d1da; /* ui-lint: allow raw-colour (token definition) */
-  --line: #384a58; /* ui-lint: allow raw-colour (token definition) */
-  --input-line: #7e96a6;
-  --accent: #67d2ca;
-  --accent-hover: #8ce2db;
-  --on-accent: #102c2d;
-  --selected: #1d4144;
-  --selected-hover: #244a4d; /* ui-lint: allow raw-colour (token definition) */
-  --selected-text: #95e1d9;
-  --selected-line: #4f8c88;
-  --focus: #8bc5ff;
-  --focus-wash: #8bc5ff33;
-  --danger: #ffb2bb;
-  --danger-bg: #452832;
+  --canvas: #0e151b; /* ui-lint: allow raw-colour (token definition) */
+  --canvas-ambient:
+    radial-gradient(60% 45% at 12% 0%, rgb(46 196 188 / 9%), transparent 70%),
+    radial-gradient(50% 40% at 92% 4%, rgb(211 188 203 / 6%), transparent 68%),
+    var(--canvas); /* ui-lint: allow gradient (subtle ambient backdrop for Apple Glass depth) */
+  --surface: #172129; /* ui-lint: allow raw-colour (token definition) */
+  --surface-subtle: #1e2b35; /* ui-lint: allow raw-colour (token definition) */
+  --hover: #263643; /* ui-lint: allow raw-colour (token definition) */
+  --text: #e8eff4; /* ui-lint: allow raw-colour (token definition: 14.0:1 on surface) */
+  --muted: #9db0bd; /* ui-lint: allow raw-colour (token definition: 7.2:1 on surface) */
+  --label: #c6d3dc; /* ui-lint: allow raw-colour (token definition: 10.6:1 on surface) */
+  --line: #2f414f; /* ui-lint: allow raw-colour (token definition) */
+  --input-line: #7890a0; /* ui-lint: allow raw-colour (token definition) */
+  --field-rule: #7890a0; /* ui-lint: allow raw-colour (token definition) */
+  --accent: #4fd1c9; /* ui-lint: allow raw-colour (token definition: 8.7:1 on surface) */
+  --accent-hover: #73dfd8; /* ui-lint: allow raw-colour (token definition) */
+  --on-accent: #082426; /* ui-lint: allow raw-colour (token definition) */
+  --selected: #153a3e; /* ui-lint: allow raw-colour (token definition) */
+  --selected-hover: #1c4a4f; /* ui-lint: allow raw-colour (token definition) */
+  --selected-text: #8ee6df; /* ui-lint: allow raw-colour (token definition) */
+  --selected-line: #3c8380; /* ui-lint: allow raw-colour (token definition) */
+  --focus: #7dc0ff; /* ui-lint: allow raw-colour (token definition) */
+  --focus-wash: #7dc0ff33; /* ui-lint: allow raw-colour (token definition) */
+  --info: #aed8f5; /* ui-lint: allow raw-colour (token definition) */
+  --info-bg: #1a3548; /* ui-lint: allow raw-colour (token definition) */
+  --info-line: #5684a3; /* ui-lint: allow raw-colour (token definition) */
+  --danger: #ffb4be; /* ui-lint: allow raw-colour (token definition) */
+  --danger-bg: #3e222b; /* ui-lint: allow raw-colour (token definition) */
   --danger-line: #a76574;
-  --warning: #f3d18c;
-  --warning-bg: #3e3422;
+  --warning: #f5d48e; /* ui-lint: allow raw-colour (token definition) */
+  --warning-bg: #3a2f1c; /* ui-lint: allow raw-colour (token definition) */
   --warning-line: #9d844d;
-  --success: #a7dbb8;
-  --success-bg: #243e30;
-  --success-line: #5e9271;
-  --group-bg: #372f48;
+  --success: #9fddba; /* ui-lint: allow raw-colour (token definition) */
+  --success-bg: #1e3a2c; /* ui-lint: allow raw-colour (token definition) */
+  --success-line: #5a906f; /* ui-lint: allow raw-colour (token definition) */
+  --group-bg: #322a44; /* ui-lint: allow raw-colour (token definition) */
   --group-text: #d3c4ee;
   --group-line: #85709f;
   --highlight: #75551b;
   --highlight-text: #fff0c4;
   --toggle-thumb: #f4fafb;
-  --backdrop: rgb(4 10 16 / 68%);
-  --shadow-sm: 0 1px 3px rgb(0 0 0 / 18%);
-  --shadow-menu: 0 8px 24px rgb(0 0 0 / 32%);
-  --shadow-dialog: 0 16px 48px rgb(0 0 0 / 48%);
+  --glass-bg: rgb(20 30 38 / 76%); /* ui-lint: allow raw-colour (Apple Glass chrome surface) */
+  --glass-bg-elevated: rgb(25 36 46 / 86%); /* ui-lint: allow raw-colour (Apple Glass overlay surface) */
+  --glass-bg-subtle: rgb(16 25 32 / 74%); /* ui-lint: allow raw-colour (Apple Glass secondary surface) */
+  --glass-border: rgb(255 255 255 / 12%); /* ui-lint: allow raw-colour (Apple Glass specular rim) */
+  --glass-hairline: rgb(255 255 255 / 9%); /* ui-lint: allow raw-colour (Apple Glass hairline divider) */
+  --glass-specular: inset 0 1px 0 rgb(255 255 255 / 11%); /* ui-lint: allow raw-colour (Apple Glass top reflection) */
+  --glass-button-specular: inset 0 1px 0 rgb(255 255 255 / 26%); /* ui-lint: allow raw-colour (primary tactile highlight) */
+  --backdrop: rgb(4 10 16 / 62%); /* ui-lint: allow raw-colour (token definition) */
+  --shadow-sm: 0 1px 3px rgb(0 0 0 / 22%); /* ui-lint: allow raw-colour (token definition) */
+  --shadow-card: 0 2px 6px rgb(0 0 0 / 24%), 0 10px 28px rgb(0 0 0 / 24%); /* ui-lint: allow raw-colour (token definition) */
+  --shadow-menu: 0 6px 16px rgb(0 0 0 / 32%), 0 18px 42px rgb(0 0 0 / 40%), var(--glass-specular); /* ui-lint: allow raw-colour (token definition) */
+  --shadow-dialog: 0 12px 32px rgb(0 0 0 / 42%), 0 28px 68px rgb(0 0 0 / 54%), var(--glass-specular); /* ui-lint: allow raw-colour (token definition) */
 }
 /* CSS selects the correct palette before the client boots, with no persisted preference. */
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
     color-scheme: dark;
-    --canvas: #141c23;
-    --surface: #1d2831;
-    --surface-subtle: #223039; /* ui-lint: allow raw-colour (token definition) */
-    --hover: #2b3b47; /* ui-lint: allow raw-colour (token definition) */
-    --text: #e3ebf0;
-    --muted: #acbdc9;
-    --label: #c4d1da; /* ui-lint: allow raw-colour (token definition; it was missing here, so a label kept its light value on the device's dark scheme) */
-    --line: #384a58; /* ui-lint: allow raw-colour (token definition) */
-    --input-line: #7e96a6;
-    --accent: #67d2ca;
-    --accent-hover: #8ce2db;
-    --on-accent: #102c2d;
-    --selected: #1d4144;
-    --selected-hover: #244a4d; /* ui-lint: allow raw-colour (token definition) */
-    --selected-text: #95e1d9;
-    --selected-line: #4f8c88;
-    --focus: #8bc5ff;
-    --focus-wash: #8bc5ff33;
-    --danger: #ffb2bb;
-    --danger-bg: #452832;
+    --canvas: #0e151b; /* ui-lint: allow raw-colour (token definition) */
+    --canvas-ambient:
+      radial-gradient(60% 45% at 12% 0%, rgb(46 196 188 / 9%), transparent 70%),
+      radial-gradient(50% 40% at 92% 4%, rgb(211 188 203 / 6%), transparent 68%),
+      var(--canvas); /* ui-lint: allow gradient (subtle ambient backdrop for Apple Glass depth) */
+    --surface: #172129; /* ui-lint: allow raw-colour (token definition) */
+    --surface-subtle: #1e2b35; /* ui-lint: allow raw-colour (token definition) */
+    --hover: #263643; /* ui-lint: allow raw-colour (token definition) */
+    --text: #e8eff4; /* ui-lint: allow raw-colour (token definition) */
+    --muted: #9db0bd; /* ui-lint: allow raw-colour (token definition) */
+    --label: #c6d3dc; /* ui-lint: allow raw-colour (token definition) */
+    --line: #2f414f; /* ui-lint: allow raw-colour (token definition) */
+    --input-line: #7890a0; /* ui-lint: allow raw-colour (token definition) */
+    --field-rule: #7890a0; /* ui-lint: allow raw-colour (token definition) */
+    --accent: #4fd1c9; /* ui-lint: allow raw-colour (token definition) */
+    --accent-hover: #73dfd8; /* ui-lint: allow raw-colour (token definition) */
+    --on-accent: #082426; /* ui-lint: allow raw-colour (token definition) */
+    --selected: #153a3e; /* ui-lint: allow raw-colour (token definition) */
+    --selected-hover: #1c4a4f; /* ui-lint: allow raw-colour (token definition) */
+    --selected-text: #8ee6df; /* ui-lint: allow raw-colour (token definition) */
+    --selected-line: #3c8380; /* ui-lint: allow raw-colour (token definition) */
+    --focus: #7dc0ff; /* ui-lint: allow raw-colour (token definition) */
+    --focus-wash: #7dc0ff33; /* ui-lint: allow raw-colour (token definition) */
+    --info: #aed8f5; /* ui-lint: allow raw-colour (token definition) */
+    --info-bg: #1a3548; /* ui-lint: allow raw-colour (token definition) */
+    --info-line: #5684a3; /* ui-lint: allow raw-colour (token definition) */
+    --danger: #ffb4be; /* ui-lint: allow raw-colour (token definition) */
+    --danger-bg: #3e222b; /* ui-lint: allow raw-colour (token definition) */
     --danger-line: #a76574;
-    --warning: #f3d18c;
-    --warning-bg: #3e3422;
+    --warning: #f5d48e; /* ui-lint: allow raw-colour (token definition) */
+    --warning-bg: #3a2f1c; /* ui-lint: allow raw-colour (token definition) */
     --warning-line: #9d844d;
-    --success: #a7dbb8;
-    --success-bg: #243e30;
-    --success-line: #5e9271;
-    --group-bg: #372f48;
+    --success: #9fddba; /* ui-lint: allow raw-colour (token definition) */
+    --success-bg: #1e3a2c; /* ui-lint: allow raw-colour (token definition) */
+    --success-line: #5a906f; /* ui-lint: allow raw-colour (token definition) */
+    --group-bg: #322a44; /* ui-lint: allow raw-colour (token definition) */
     --group-text: #d3c4ee;
     --group-line: #85709f;
     --highlight: #75551b;
     --highlight-text: #fff0c4;
     --toggle-thumb: #f4fafb;
-    --backdrop: rgb(4 10 16 / 68%);
-    --shadow-sm: 0 1px 3px rgb(0 0 0 / 18%);
-    --shadow-menu: 0 8px 24px rgb(0 0 0 / 32%);
-    --shadow-dialog: 0 16px 48px rgb(0 0 0 / 48%);
+    --glass-bg: rgb(20 30 38 / 76%); /* ui-lint: allow raw-colour (Apple Glass chrome surface) */
+    --glass-bg-elevated: rgb(25 36 46 / 86%); /* ui-lint: allow raw-colour (Apple Glass overlay surface) */
+    --glass-bg-subtle: rgb(16 25 32 / 74%); /* ui-lint: allow raw-colour (Apple Glass secondary surface) */
+    --glass-border: rgb(255 255 255 / 12%); /* ui-lint: allow raw-colour (Apple Glass specular rim) */
+    --glass-hairline: rgb(255 255 255 / 9%); /* ui-lint: allow raw-colour (Apple Glass hairline divider) */
+    --glass-specular: inset 0 1px 0 rgb(255 255 255 / 11%); /* ui-lint: allow raw-colour (Apple Glass top reflection) */
+    --glass-button-specular: inset 0 1px 0 rgb(255 255 255 / 26%); /* ui-lint: allow raw-colour (primary tactile highlight) */
+    --backdrop: rgb(4 10 16 / 62%); /* ui-lint: allow raw-colour (token definition) */
+    --shadow-sm: 0 1px 3px rgb(0 0 0 / 22%); /* ui-lint: allow raw-colour (token definition) */
+    --shadow-card: 0 2px 6px rgb(0 0 0 / 24%), 0 10px 28px rgb(0 0 0 / 24%); /* ui-lint: allow raw-colour (token definition) */
+    --shadow-menu: 0 6px 16px rgb(0 0 0 / 32%), 0 18px 42px rgb(0 0 0 / 40%), var(--glass-specular); /* ui-lint: allow raw-colour (token definition) */
+    --shadow-dialog: 0 12px 32px rgb(0 0 0 / 42%), 0 28px 68px rgb(0 0 0 / 54%), var(--glass-specular); /* ui-lint: allow raw-colour (token definition) */
   }
 }
 @media (prefers-color-scheme: dark) {
@@ -1393,10 +1443,7 @@ mark.highlight { color: var(--highlight-text); }
 
 .control-panel-categories { display: contents; }
 
-/* Browser message services: semantic colors shared by notices, dialogs and labels. */
-:root { --info: #215c80; --info-bg: #e8f3fb; --info-line: #8cb8d2; }
-:root[data-theme="dark"] { --info: #b5d9f2; --info-bg: #203c50; --info-line: #5c8aa8; }
-@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) { --info: #b5d9f2; --info-bg: #203c50; --info-line: #5c8aa8; } }
+/* Browser message services: semantic colors shared by notices, dialogs and labels (defined in :root tokens). */
 .client-notifications { position: fixed; inset-block-end: max(16px, env(safe-area-inset-bottom)); inset-inline-end: 16px; z-index: 1200; display: grid; justify-items: end; gap: 8px; max-width: calc(100vw - 32px); max-height: calc(100dvh - 32px); overflow-y: auto; pointer-events: none; }
 .client-notifications:empty { display: none; }
 .client-notification, .client-notification-overflow { box-sizing: border-box; max-width: min(25rem, 100%); pointer-events: auto; border: 1px solid var(--line); border-radius: var(--radius-overlay); background: var(--surface); color: var(--text); overflow-wrap: anywhere; }
@@ -2044,10 +2091,7 @@ button:has(> .button-hotkey-hint) { position: relative; }
 .field-copy-success { color: var(--success); font-weight: 500; }
 .field-copy-error { color: var(--danger); font-weight: 500; }
 
-/* Quiet field rule: dark enough to identify the control (≥3:1 against the sheet), light enough to keep the form calm. */
-:root { --field-rule: #75868f; }
-:root[data-theme="dark"] { --field-rule: #7e96a6; }
-@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) { --field-rule: #7e96a6; } }
+/* Quiet field rule: dark enough to identify the control (≥3:1 against the sheet), light enough to keep the form calm (defined in :root tokens). */
 /* A read-only boolean keeps its track: the read-only reset strips boxes from text controls, not from toggles (finding 1). */
 .field-readonly input[type=checkbox].boolean-toggle { background: var(--input-line) !important; border-color: transparent !important; }
 .field-readonly input[type=checkbox].boolean-toggle:checked { background: var(--accent) !important; }
@@ -4159,16 +4203,21 @@ button.statusbar-step.is-passed:hover, button.statusbar-step:not(.is-current):ho
 /* Default workspace. Office Blue owns its own chrome; print keeps the document layout. */
 @media screen {
   :root:not([data-office-theme]) .app-bar {
-    border-bottom: 2px solid var(--selected-line);
+    background: var(--glass-bg);
+    -webkit-backdrop-filter: var(--glass-blur);
+    backdrop-filter: var(--glass-blur);
+    border-bottom: 1px solid var(--glass-hairline);
+    box-shadow: var(--glass-specular);
   }
   :root:not([data-office-theme]) .app-brand-btn {
     color: var(--selected-text);
     background: var(--selected);
+    box-shadow: inset 0 0 0 1px var(--selected-line);
   }
   :root:not([data-office-theme]) .home-grid {
     display: grid;
     grid-template-columns: repeat(auto-fill, minmax(min(100%, 12rem), 1fr));
-    gap: 8px;
+    gap: 10px;
   }
   :root:not([data-office-theme]) .home-grid .app-tile {
     align-items: center;
@@ -4176,36 +4225,45 @@ button.statusbar-step.is-passed:hover, button.statusbar-step:not(.is-current):ho
     justify-content: flex-start;
     min-width: 0;
     min-height: 68px;
-    padding: 12px;
+    padding: 12px 14px;
     gap: 12px;
-    background: var(--surface);
-    border: 1px solid var(--line);
+    background: var(--glass-bg-elevated);
+    border: 1px solid var(--glass-hairline);
+    border-radius: var(--radius-panel);
+    box-shadow: var(--shadow-sm), var(--glass-specular);
     text-align: start;
+    transition: background-color var(--motion-fast) ease-out, border-color var(--motion-fast) ease-out, box-shadow var(--motion-fast) ease-out, transform var(--motion-fast) ease-out;
   }
   :root:not([data-office-theme]) .home-grid .app-tile:is(:hover, .is-focused, [aria-selected="true"]) {
-    background: var(--selected);
+    background: var(--surface);
     border-color: var(--selected-line);
-    transform: none;
+    box-shadow: var(--shadow-card);
+    transform: translateY(-1px);
   }
   :root:not([data-office-theme]) .home-grid .app-icon {
     width: 40px;
     height: 40px;
     margin: 0;
+    border-radius: 10px;
+    box-shadow: var(--shadow-sm);
   }
   :root:not([data-office-theme]) .home-grid .app-icon > .erp-icon { width: 24px; height: 24px; }
   :root:not([data-office-theme]) .home-grid .app-caption {
     min-width: 0;
     font-weight: 600;
     line-height: 1.35;
+    color: var(--text);
     text-align: start;
     white-space: normal;
     overflow-wrap: anywhere;
   }
   :root:not([data-office-theme]) .home-menu-search {
     max-width: 100%;
-    border-radius: var(--radius-control);
-    margin-block-end: 16px;
-    box-shadow: none;
+    border-radius: var(--radius-panel);
+    border-color: var(--glass-hairline);
+    background: var(--glass-bg-elevated);
+    margin-block-end: 18px;
+    box-shadow: var(--shadow-sm), var(--glass-specular);
   }
   :root:not([data-office-theme]) .kanban-grid:has(.dashboard-card) {
     grid-template-columns: repeat(auto-fit, minmax(min(100%, 26rem), 1fr));
@@ -4215,8 +4273,10 @@ button.statusbar-step.is-passed:hover, button.statusbar-step:not(.is-current):ho
     grid-template-columns: repeat(auto-fit, minmax(min(100%, 34rem), 1fr));
   }
   :root:not([data-office-theme]) .kanban-card:has(.dashboard-card) {
-    padding: 16px;
-    border-block-start: 2px solid var(--selected-line);
+    padding: 16px 18px;
+    border-color: var(--line);
+    border-radius: var(--radius-panel);
+    box-shadow: var(--shadow-card);
   }
   :root:not([data-office-theme]) .kanban-card:has(.dashboard-card) .kanban-card-title {
     color: var(--selected-text);
@@ -4254,9 +4314,19 @@ button.statusbar-step.is-passed:hover, button.statusbar-step:not(.is-current):ho
     padding-block-start: 8px;
     border-block-start: 1px solid var(--line);
   }
-  :root:not([data-office-theme]) .settings-sidebar { background: var(--canvas); }
+  :root:not([data-office-theme]) .settings-sidebar {
+    background: var(--glass-bg-subtle);
+    -webkit-backdrop-filter: var(--glass-blur);
+    backdrop-filter: var(--glass-blur);
+    border-inline-end-color: var(--glass-hairline);
+  }
+  :root:not([data-office-theme]) .settings-section {
+    border-color: var(--line);
+    border-radius: var(--radius-panel);
+    box-shadow: var(--shadow-card);
+  }
   :root:not([data-office-theme]) .settings-section-title {
-    padding: 12px 20px;
+    padding: 14px 20px;
     min-height: 48px;
     font-size: 18px;
   }
@@ -4270,10 +4340,19 @@ button.statusbar-step.is-passed:hover, button.statusbar-step:not(.is-current):ho
     border-bottom: 1px solid var(--line);
   }
   :root:not([data-office-theme]) .settings-blocks { padding: 16px 20px 24px; gap: 16px 32px; }
-  :root:not([data-office-theme]) .list-results { box-shadow: none; }
+  :root:not([data-office-theme]) .list-results {
+    border-color: var(--line);
+    border-radius: var(--radius-panel);
+    box-shadow: var(--shadow-card);
+    overflow: visible;
+    overflow-x: clip;
+  }
+  :root:not([data-office-theme]) .list-results[data-wide] { overflow: auto; }
+  :root:not([data-office-theme]) .list-table thead tr:first-child > :first-child { border-start-start-radius: calc(var(--radius-panel) - 1px); }
+  :root:not([data-office-theme]) .list-table thead tr:first-child > :last-child { border-start-end-radius: calc(var(--radius-panel) - 1px); }
   :root:not([data-office-theme]) .list-table thead th {
     background: var(--surface-subtle);
-    border-block-end: 1px solid var(--input-line);
+    border-block-end: 1px solid var(--line);
   }
   :root:not([data-office-theme]) .list-table .row-selected > :first-child {
     position: relative;
@@ -4288,8 +4367,9 @@ button.statusbar-step.is-passed:hover, button.statusbar-step:not(.is-current):ho
     pointer-events: none;
   }
   :root:not([data-office-theme]) .record-form-viewport > .content-sheet:has(.record-form) {
-    box-shadow: none;
-    border-block-start: 2px solid var(--selected-line);
+    border-color: var(--line);
+    border-radius: var(--radius-panel);
+    box-shadow: var(--shadow-card);
   }
   :root:not([data-office-theme]) .record-form .form-group-title {
     color: var(--selected-text);
@@ -6269,3 +6349,244 @@ select.styled-select::picker-icon { display: none; }
 .portal-user-menu form { position: absolute; right: 0; z-index: 10; padding: 8px; background: var(--surface); border: 1px solid var(--line); border-radius: 4px; }
 .portal-content { padding: 16px; }
 .portal-error { color: var(--danger); }
+
+/* ============================================================================
+   Apple Liquid Glass Default Workspace (Brand Teal — Light & Dark)
+   Scoped to the built-in default theme (:root:not([data-office-theme])) so
+   optional database appearance addons (e.g. Office Blue) keep their own chrome.
+   ============================================================================ */
+@media screen {
+  :root:not([data-office-theme]) {
+    --radius-overlay: 14px;
+  }
+  :root:not([data-office-theme]) body,
+  :root:not([data-office-theme]) .form-viewport,
+  :root:not([data-office-theme]) .settings-content {
+    background: var(--canvas-ambient);
+    background-attachment: fixed;
+  }
+
+  /* Frosted sticky navigation chrome: control panel & portal bar */
+  :root:not([data-office-theme]) .control-panel,
+  :root:not([data-office-theme]) .portal-header {
+    background: var(--glass-bg-subtle);
+    -webkit-backdrop-filter: var(--glass-blur);
+    backdrop-filter: var(--glass-blur);
+    border-bottom: 1px solid var(--glass-hairline);
+    box-shadow: var(--glass-specular);
+  }
+
+  /* Refined navigation & systray micro-interactions */
+  :root:not([data-office-theme]) :is(.app-brand-btn, .nav-item, .nav-dropdown-toggle, .user-button, button.company-menu-button, .app-switcher-btn) {
+    transition: background-color var(--motion-fast) ease-out, color var(--motion-fast) ease-out, box-shadow var(--motion-fast) ease-out;
+  }
+  :root:not([data-office-theme]) .primary,
+  :root:not([data-office-theme]) .erp-btn-primary {
+    box-shadow: var(--glass-button-specular), var(--shadow-sm);
+    transition: background-color var(--motion-fast) ease-out, border-color var(--motion-fast) ease-out, box-shadow var(--motion-fast) ease-out, transform var(--motion-fast) ease-out;
+  }
+
+  /* Spotlight-inspired search field & Apple Segmented Controls */
+  :root:not([data-office-theme]) :is(.search-form, .erp-search-view) {
+    background: var(--glass-bg-elevated);
+    border: 1px solid var(--glass-hairline);
+    border-radius: var(--radius-panel);
+    box-shadow: var(--shadow-sm), var(--glass-specular);
+  }
+  :root:not([data-office-theme]) :is(.search-form, .erp-search-view):focus-within {
+    background: var(--surface);
+    border-color: var(--accent);
+    box-shadow: 0 0 0 3px var(--focus-wash);
+  }
+  :root:not([data-office-theme]) .view-switcher {
+    background: var(--surface-subtle);
+    border: 1px solid var(--glass-hairline);
+    border-radius: var(--radius-control);
+    padding: 2px;
+  }
+  :root:not([data-office-theme]) .view-switcher .view-btn.active {
+    background: var(--surface);
+    color: var(--selected-text);
+    box-shadow: var(--shadow-sm);
+  }
+  :root:not([data-office-theme]) .settings-scope {
+    border-color: var(--glass-hairline);
+    border-radius: var(--radius-control);
+  }
+
+  /* Floating glass overlays: dropdowns, menus, popovers, notifications, dialogs */
+  :root:not([data-office-theme]) :is(
+    .user-dropdown,
+    .company-dropdown,
+    .nav-dropdown-menu,
+    .activity-menu-dropdown,
+    .erp-search-autocomplete,
+    .erp-search-menu-panel,
+    .many2one-dropdown,
+    .breadcrumb-dropdown-menu,
+    .kanban-column-menu,
+    .portal-user-menu form,
+    .discuss-panel:not(.discuss-workspace),
+    .discuss-window,
+    .client-notification
+  ) {
+    background: var(--glass-bg-elevated);
+    -webkit-backdrop-filter: var(--glass-blur-heavy);
+    backdrop-filter: var(--glass-blur-heavy);
+    border: 1px solid var(--glass-hairline);
+    border-radius: var(--radius-overlay);
+    box-shadow: var(--shadow-menu);
+  }
+
+  :root:not([data-office-theme]) dialog:not(.document-viewer) {
+    background: var(--glass-bg-elevated);
+    -webkit-backdrop-filter: var(--glass-blur-heavy);
+    backdrop-filter: var(--glass-blur-heavy);
+    border: 1px solid var(--glass-hairline);
+    border-radius: var(--radius-overlay);
+    box-shadow: var(--shadow-dialog);
+  }
+  :root:not([data-office-theme]) dialog::backdrop {
+    background: var(--backdrop);
+    -webkit-backdrop-filter: blur(8px);
+    backdrop-filter: blur(8px);
+  }
+  :root:not([data-office-theme]) .mobile-drawer-backdrop {
+    -webkit-backdrop-filter: blur(8px);
+    backdrop-filter: blur(8px);
+  }
+  :root:not([data-office-theme]) .mobile-drawer {
+    background: var(--glass-bg-elevated);
+    -webkit-backdrop-filter: var(--glass-blur-heavy);
+    backdrop-filter: var(--glass-blur-heavy);
+    border-inline-end: 1px solid var(--glass-hairline);
+  }
+
+  /* Home menu launcher & login card frosted presentation */
+  :root:not([data-office-theme]) .home-menu-overlay {
+    background: var(--glass-bg-subtle);
+    -webkit-backdrop-filter: var(--glass-blur-heavy);
+    backdrop-filter: var(--glass-blur-heavy);
+  }
+  :root:not([data-office-theme]) .login-screen {
+    background: var(--canvas-ambient);
+  }
+  :root:not([data-office-theme]) .login-card {
+    background: var(--glass-bg-elevated);
+    -webkit-backdrop-filter: var(--glass-blur-heavy);
+    backdrop-filter: var(--glass-blur-heavy);
+    border: 1px solid var(--glass-hairline);
+    border-radius: 18px;
+    box-shadow: var(--shadow-dialog);
+  }
+
+  /* Kanban frosted tracks + crisp white elevated cards */
+  :root:not([data-office-theme]) .kanban-column {
+    background: var(--glass-bg-subtle);
+    border: 1px solid var(--glass-hairline);
+    border-radius: var(--radius-overlay);
+    box-shadow: var(--glass-specular);
+  }
+  :root:not([data-office-theme]) .kanban-column-head {
+    background: var(--glass-bg);
+    -webkit-backdrop-filter: var(--glass-blur);
+    backdrop-filter: var(--glass-blur);
+    border-bottom: 1px solid var(--glass-hairline);
+    border-radius: 13px 13px 0 0;
+  }
+  :root:not([data-office-theme]) .kanban-column .kanban-card {
+    background: var(--surface);
+    border-color: var(--line);
+    border-radius: var(--radius-panel);
+    box-shadow: var(--shadow-sm);
+  }
+  :root:not([data-office-theme]) .kanban-column .kanban-card.kanban-card-open:hover {
+    border-color: var(--selected-line);
+    box-shadow: var(--shadow-card);
+    transform: translateY(-1px);
+  }
+
+  /* Sidebar search panel & operator panels */
+  :root:not([data-office-theme]) .search-panel {
+    background: var(--glass-bg-subtle);
+    -webkit-backdrop-filter: var(--glass-blur);
+    backdrop-filter: var(--glass-blur);
+    border-inline-end-color: var(--glass-hairline);
+  }
+  :root:not([data-office-theme]) .operator-panel {
+    border-radius: var(--radius-panel);
+    box-shadow: var(--shadow-card);
+  }
+}
+
+/* Reduced transparency fallback: restore solid opaque surfaces without backdrop blur */
+@media (prefers-reduced-transparency: reduce) {
+  :root {
+    --glass-bg: var(--surface);
+    --glass-bg-elevated: var(--surface);
+    --glass-bg-subtle: var(--surface-subtle);
+    --glass-hairline: var(--line);
+    --glass-specular: none;
+    --canvas-ambient: var(--canvas);
+  }
+  :root:not([data-office-theme]) :is(
+    .app-bar,
+    .control-panel,
+    .portal-header,
+    .home-menu-overlay,
+    .login-card,
+    .mobile-drawer,
+    .mobile-drawer-backdrop,
+    .settings-sidebar,
+    .search-panel,
+    .user-dropdown,
+    .company-dropdown,
+    .nav-dropdown-menu,
+    .activity-menu-dropdown,
+    .erp-search-autocomplete,
+    .erp-search-menu-panel,
+    .many2one-dropdown,
+    .breadcrumb-dropdown-menu,
+    .kanban-column-head,
+    .kanban-column-menu,
+    .portal-user-menu form,
+    .discuss-panel:not(.discuss-workspace),
+    .discuss-window,
+    .client-notification,
+    dialog:not(.document-viewer)
+  ) {
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
+  :root:not([data-office-theme]) dialog::backdrop {
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
+}
+
+/* Reduced motion fallback for Apple Glass micro-interactions */
+@media (prefers-reduced-motion: reduce) {
+  :root:not([data-office-theme]) :is(
+    .app-brand-btn,
+    .nav-item,
+    .nav-dropdown-toggle,
+    .user-button,
+    button.company-menu-button,
+    .app-switcher-btn,
+    .primary,
+    .erp-btn-primary,
+    .home-grid .app-tile,
+    .kanban-column .kanban-card
+  ) {
+    transition: none;
+  }
+  :root:not([data-office-theme]) .home-grid .app-tile:is(:hover, .is-focused, [aria-selected="true"]),
+  :root:not([data-office-theme]) .kanban-column .kanban-card.kanban-card-open:hover {
+    transform: none;
+  }
+}
+
+/* Print keeps pure crisp surfaces without ambient backdrop or glass filters */
+@media print {
+  :root:not([data-office-theme]) body { background: var(--surface); }
+}
