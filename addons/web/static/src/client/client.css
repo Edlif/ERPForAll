@@ -6471,6 +6471,8 @@ main:has(> .discuss-workspace) { display: flex; flex: 1 1 0; flex-direction: col
 .stored-map-canvas:focus-visible { box-shadow: inset 0 0 0 2px var(--accent); }
 .stored-map-canvas.is-dragging { cursor: grabbing; }
 .stored-map-tiles { position: absolute; inset: 0; pointer-events: none; overflow: hidden; }
+.stored-map[data-layer="minimal"] .stored-map-tiles { filter: saturate(0.28) brightness(1.06) contrast(0.95); }
+.stored-map[data-layer="dark"] .stored-map-tiles { filter: invert(1) hue-rotate(180deg) brightness(0.92) contrast(0.92) saturate(0.85); }
 .stored-map-tile {
   position: absolute;
   top: 0;

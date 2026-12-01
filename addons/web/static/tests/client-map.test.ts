@@ -27,7 +27,7 @@ test("one bounded record read plots OSM tiles and stored coordinates, including 
   expect(pins.map(p => [p.dataset["recordId"], p.dataset["lat"], p.dataset["lon"]])).toEqual([["3", "0", "0"], ["5", "-10", "180"]]);
   const tiles = [...view.querySelectorAll<HTMLImageElement>("img.stored-map-tile")];
   expect(tiles.length).toBeGreaterThan(0);
-  expect(tiles[0]!.src).toContain("basemaps.cartocdn.com/rastertiles/voyager/");
+  expect(tiles[0]!.src).toContain("tile.openstreetmap.org/");
   expect(view.textContent).toContain("Coordinates unavailable");
   expect(view.textContent).toContain("Showing 3 of 4");
 
@@ -52,10 +52,10 @@ test("supports zoom in/out, layer switching to OpenStreetMap Standard, pin popup
   view.querySelector<HTMLButtonElement>('[aria-label="Zoom out"]')!.click();
   expect(zoomBadge.textContent).toBe(`z${initialZoom}`);
 
-  // Switch basemap layer to OpenStreetMap Standard.
+  // Switch basemap layer to Light Minimal and Dark GIS (all backed by OpenStreetMap tiles).
   view.querySelector<HTMLButtonElement>('[aria-label="Switch map style"]')!.click();
-  view.querySelector<HTMLButtonElement>('[data-layer-id="osm"]')!.click();
-  expect(view.dataset["layer"]).toBe("osm");
+  view.querySelector<HTMLButtonElement>('[data-layer-id="minimal"]')!.click();
+  expect(view.dataset["layer"]).toBe("minimal");
   expect(view.querySelector<HTMLImageElement>("img.stored-map-tile")!.src).toContain("tile.openstreetmap.org/");
 
   // Clicking a directory item focuses the pin and opens the floating popup with Open Contact & Directions.

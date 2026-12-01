@@ -14,7 +14,7 @@ const MAX_CACHED_TILES = 160;
 const CLUSTER_RADIUS_PX = 36;
 const DEFAULT_CENTER = { lat: -2.5, lon: 118.0, zoom: 5 };
 
-export type MapLayerId = "voyager" | "osm" | "positron" | "dark";
+export type MapLayerId = "osm" | "minimal" | "dark";
 
 interface MapLayerSpec {
   readonly id: MapLayerId;
@@ -24,37 +24,30 @@ interface MapLayerSpec {
   readonly attribution: string;
 }
 
-const SUBDOMAINS = ["a", "b", "c", "d"] as const;
-const pickSubdomain = (x: number, y: number): string => SUBDOMAINS[Math.abs(x + y) % SUBDOMAINS.length]!;
+const osmTileUrl = (z: number, x: number, y: number): string =>
+  `https://tile.openstreetmap.org/${z}/${x}/${y}.png`;
 
 export const MAP_LAYERS: readonly MapLayerSpec[] = [
-  {
-    id: "voyager",
-    label: "OSM Voyager",
-    caption: "Clean modern street map",
-    tileUrl: (z, x, y) => `https://${pickSubdomain(x, y)}.basemaps.cartocdn.com/rastertiles/voyager/${z}/${x}/${y}@2x.png`,
-    attribution: "© OpenStreetMap contributors · CARTO",
-  },
   {
     id: "osm",
     label: "OpenStreetMap",
     caption: "Standard detailed GIS",
-    tileUrl: (z, x, y) => `https://tile.openstreetmap.org/${z}/${x}/${y}.png`,
+    tileUrl: osmTileUrl,
     attribution: "© OpenStreetMap contributors",
   },
   {
-    id: "positron",
+    id: "minimal",
     label: "Light Minimal",
     caption: "High-contrast pin focus",
-    tileUrl: (z, x, y) => `https://${pickSubdomain(x, y)}.basemaps.cartocdn.com/light_all/${z}/${x}/${y}@2x.png`,
-    attribution: "© OpenStreetMap contributors · CARTO",
+    tileUrl: osmTileUrl,
+    attribution: "© OpenStreetMap contributors",
   },
   {
     id: "dark",
     label: "Dark GIS",
     caption: "Low-glare dark basemap",
-    tileUrl: (z, x, y) => `https://${pickSubdomain(x, y)}.basemaps.cartocdn.com/dark_all/${z}/${x}/${y}@2x.png`,
-    attribution: "© OpenStreetMap contributors · CARTO",
+    tileUrl: osmTileUrl,
+    attribution: "© OpenStreetMap contributors",
   },
 ];
 
@@ -133,7 +126,7 @@ function smallSvgIcon(paths: readonly string[]): SVGSVGElement {
 
 function defaultLayerId(): MapLayerId {
   if (typeof document !== "undefined" && document.documentElement.dataset["theme"] === "dark") return "dark";
-  return "voyager";
+  return "osm";
 }
 
 function osmLink(lat: number, lon: number): string {
@@ -358,7 +351,7 @@ export function storedMap(view: View, rawRecords: Record<string, unknown>[], ope
       btn.classList.toggle("is-active", active);
       btn.setAttribute("aria-checked", String(active));
     }
-    attrExtra.textContent = spec.id === "osm" ? " contributors" : " · CARTO";
+    attrExtra.textContent = " contributors";
   }
 
   function fitBounds(): void {

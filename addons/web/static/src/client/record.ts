@@ -7,13 +7,17 @@ import { passwordModels } from "./password-flow.js";
 import { ClientError, RpcClient } from "./transport.js";
 import { BIN_SIZE_CONTEXT, forgetBinaryContent, isBinarySize } from "./binary-content.js";
 
-export function specification(fields: readonly Field[]): Record<string, unknown> {
-  return Object.fromEntries(fields.map(field => [field.name, fieldSpecification(field)]));
+export function specification(fields: readonly Field[], seen: ReadonlySet<Subview> = new Set()): Record<string, unknown> {
+  return Object.fromEntries(fields.map(field => [field.name, fieldSpecification(field, seen)]));
 }
-function fieldSpecification(field: Field): Record<string, unknown> {
+function fieldSpecification(field: Field, seen: ReadonlySet<Subview>): Record<string, unknown> {
   // A one2many reads every field its embedded list and line form show, so a line opens without
-  // another round trip; without a subview it reads only the lines' names.
-  if (field.kind === "one2many" && field.subview) return { fields: { display_name: {}, ...specification(lineFields(field.subview)) } };
+  // another round trip; without a subview (or on a cyclic subview reference) it reads only names.
+  if (field.kind === "one2many" && field.subview && !seen.has(field.subview)) {
+    const next = new Set(seen);
+    next.add(field.subview);
+    return { fields: { display_name: {}, ...specification(lineFields(field.subview), next) } };
+  }
   if (!field.relation) return {};
   const context = constantRelationContext(field);
   return { fields: { display_name: {}, ...(field.options?.color_field && field.options.color_field.model === field.relation ? { [field.options.color_field.name]: {} } : {}) }, ...(context ? { context } : {}) };

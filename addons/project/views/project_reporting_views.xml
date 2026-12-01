@@ -40,7 +40,7 @@
     <field name="arch" type="xml">
       <graph string="Burndown Chart" type="line" stacked="1">
         <field name="date_deadline" interval="month"/>
-        <field name="stage_id"/>
+        <field name="state"/>
       </graph>
     </field>
   </record>

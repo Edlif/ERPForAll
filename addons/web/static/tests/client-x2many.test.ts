@@ -1216,3 +1216,67 @@ test("clicking an existing editable row edits inline without a dialog, merges li
     messages.dispose();
   }
 });
+
+test("attachSubviews and specification stay acyclic when a nested comodel has a self-referential one2many (project -> milestone -> task -> child_ids)", async () => {
+  const makeDescription = (model: string, fieldsList: Field[]): Description => {
+    const form: View = {
+      type: "form",
+      mode: "record",
+      fields: fieldsList,
+      nodes: [{ kind: "root", children: fieldsList.map(f => ({ kind: "field" as const, field: f, label: f.label, widget: f.kind })) }],
+    };
+    const list: View = {
+      type: "list",
+      mode: "record",
+      fields: [fieldsList[0]!],
+      nodes: [{ kind: "root", children: [{ kind: "field", field: fieldsList[0]!, label: fieldsList[0]!.label, widget: fieldsList[0]!.kind }] }],
+    };
+    return {
+      model,
+      registryVersion: "1",
+      descriptionVersion: "1",
+      fields: new Map(fieldsList.map(f => [f.name, f])),
+      views: new Map([["form", form], ["list", list]]),
+      notices: [],
+    };
+  };
+
+  const load = async (model: string): Promise<Description> => {
+    if (model === "project.milestone") {
+      return makeDescription("project.milestone", [
+        field("name", "char", { label: "Name" }),
+        field("task_ids", "one2many", { label: "Tasks", relation: "project.task", relationField: "milestone_id" }),
+      ]);
+    }
+    if (model === "project.task") {
+      return makeDescription("project.task", [
+        field("name", "char", { label: "Task" }),
+        field("child_ids", "one2many", { label: "Subtasks", relation: "project.task", relationField: "parent_id" }),
+      ]);
+    }
+    throw new Error(`unexpected model ${model}`);
+  };
+
+  // Case 1: project.milestone -> task_ids (project.task) -> child_ids (self-ref project.task)
+  const milestoneDesc = await load("project.milestone");
+  await attachSubviews(milestoneDesc, milestoneDesc.views.get("form")!, load);
+  const milestoneSpec = specification(milestoneDesc.views.get("form")!.fields);
+  expect(milestoneSpec).toHaveProperty("task_ids.fields.child_ids.fields.display_name");
+
+  // Case 2: project.project -> milestone_ids -> task_ids -> child_ids
+  const projectDesc = makeDescription("project.project", [
+    field("name", "char", { label: "Project" }),
+    field("milestone_ids", "one2many", { label: "Milestones", relation: "project.milestone", relationField: "project_id" }),
+  ]);
+  await attachSubviews(projectDesc, projectDesc.views.get("form")!, load);
+  const projectSpec = specification(projectDesc.views.get("form")!.fields);
+  expect(projectSpec).toHaveProperty("milestone_ids.fields.task_ids.fields.child_ids.fields.display_name");
+
+  // Case 3: direct project.task -> child_ids (depth 0) still gets an editable subview without cycling.
+  const taskDesc = await load("project.task");
+  await attachSubviews(taskDesc, taskDesc.views.get("form")!, load);
+  const childField = taskDesc.views.get("form")!.fields.find(f => f.name === "child_ids")!;
+  expect(childField.subview?.form).toBeDefined();
+  const taskSpec = specification(taskDesc.views.get("form")!.fields);
+  expect(taskSpec).toHaveProperty("child_ids.fields.name");
+});

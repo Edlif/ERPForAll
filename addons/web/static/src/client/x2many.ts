@@ -92,7 +92,14 @@ export async function attachSubviews(description: Description, view: View, load:
   // Every comodel of one level (and each one's own lines) is requested together, not one after another.
   await Promise.all(view.fields.map(async field => {
     if (field.kind !== "one2many" || field.relation === null) return;
-    const relation = field.relation, refs = viewRefs(field), key = refs ? `${relation} ${JSON.stringify(refs)}` : relation;
+    const relation = field.relation;
+    // Never attach a recursive subview onto a nested model that is already on the ancestor chain
+    // (e.g. project.milestone -> task_ids -> project.task.child_ids): doing so mutates the shared
+    // comodel Description into a self-referential cycle and overflows specification().
+    // Depth 0 keeps 1-level self-referential one2many editable (e.g. project.task -> child_ids)
+    // because load() returns a distinct Description from the outer view.
+    if (depth > 0 && chain.has(relation)) return;
+    const refs = viewRefs(field), key = refs ? `${relation} ${JSON.stringify(refs)}` : relation;
     let comodel = byModel.get(key);
     if (!comodel) { comodel = load(relation, refs); byModel.set(key, comodel); }
     let subview: Subview | undefined, error: string | undefined;
