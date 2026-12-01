@@ -475,7 +475,19 @@ async function openLine(environment: WidgetEnvironment, items: readonly Line[], 
   dialog.append(header, bodyWrap, footer);
   let disposers: (() => void)[] = [];
   let widgetHandles: { name: string; represented: unknown; handle: WidgetHandle }[] = [];
+  const retainedDrafts = new Map<string, WidgetHandle>();
+  const retainedReadonly = new Map<string, boolean>();
+  const pendingDrafts = new Set<string>();
+  const selectedPages = new Map<Node, number>();
+  let renderingLine = false;
   const disposeWidgets = (): void => { for (const stop of disposers) stop(); disposers = []; widgetHandles = []; };
+  const disposeRetained = (): void => {
+    for (const handle of retainedDrafts.values()) handle.dispose();
+    retainedDrafts.clear();
+    retainedReadonly.clear();
+    pendingDrafts.clear();
+    selectedPages.clear();
+  };
   let closed = false;
   const abort = (): void => close(true);
   const close = (discard = false): void => {
@@ -483,7 +495,7 @@ async function openLine(environment: WidgetEnvironment, items: readonly Line[], 
     lineEpoch += 1;
     pendingChange = undefined;
     signal?.removeEventListener("abort", abort);
-    closed = true; disposeWidgets(); dialog.close(); dialog.remove();
+    closed = true; disposeWidgets(); disposeRetained(); dialog.close(); dialog.remove();
     if (committed && !discard) change(working);
     else if (prior instanceof HTMLElement && prior.isConnected) prior.focus();
   };
@@ -528,12 +540,30 @@ async function openLine(environment: WidgetEnvironment, items: readonly Line[], 
     run(() => work);
   };
 
+  const flushDrafts = (): void => {
+    for (const handle of retainedDrafts.values()) handle.draft?.flush();
+    if (!pendingDrafts.size) return;
+    const names = [...pendingDrafts];
+    pendingDrafts.clear();
+    const patch: Record<string, unknown> = {};
+    for (const name of names) patch[name] = values[name];
+    applyLineChange(names, patch);
+  };
+
   const flushLineChange = async (): Promise<void> => {
+    flushDrafts();
     if (pendingChange) await pendingChange;
   };
 
   let submitting = false;
   const commit = (): void => {
+    flushDrafts();
+    for (const handle of retainedDrafts.values()) {
+      if (handle.draft && !handle.draft.validate()) {
+        handle.draft.focus();
+        throw new ClientError("validation", "Correct the invalid line fields before saving.");
+      }
+    }
     const absent = missingLineField(subview, values);
     if (absent) { body.reportValidity(); throw new ClientError("validation", `${absent.label} is required.`); }
     if (!body.reportValidity()) throw new ClientError("validation", "Correct the invalid line fields before saving.");
@@ -560,6 +590,7 @@ async function openLine(environment: WidgetEnvironment, items: readonly Line[], 
     const drafts = new Map<string, WidgetDraft>(), managed = new Set<string>();
     const represented = new Map(widgetHandles.map(item => [item.name, item.represented]));
     for (const control of body.querySelectorAll<HTMLInputElement | HTMLTextAreaElement>("input,textarea")) {
+      if (control.closest(".code-field,.html-field")) continue;
       if (control.name && Object.is(represented.get(control.name), values[control.name])
           && (control.closest(".field-dirty,.field-invalid") || !control.validity.valid)) {
         drafts.set(control.name, { value: control.value, message: control.validationMessage });
@@ -573,65 +604,110 @@ async function openLine(environment: WidgetEnvironment, items: readonly Line[], 
     disposeWidgets();
     body.replaceChildren();
     heading.textContent = current === null ? `Create ${field.label}` : `Open: ${field.label}`;
-    const renderField = (node: Extract<Node, { kind: "field" }>, parent: HTMLElement): void => {
-      if (node.field.name === field.relationField) return;
-      const handle = resolveFieldWidget(node.widget, "form").render({
-        parentValues: environment.values,
-        field: { ...node.field, label: node.label, readonly: readonly || node.field.readonly || node.field.kind === "one2many" },
-        columnScope: environment.columnScope && JSON.stringify([environment.columnScope, field.name, subview.model, form.id]),
-        value: values[node.field.name], values, ...(field.relation === null ? {} : { model: field.relation }), fields: policy.map(candidate => ({ ...candidate, readonly: readonly || candidate.readonly })), numericLocale: environment.numericLocale, currencies,
-        changeValues: changes => {
-          for (const name of Object.keys(changes)) if (!policy.some(field => field.name === name && !field.readonly) || readonly) throw new ClientError("validation", "Readonly line fields cannot be changed.");
-          applyLineChange(Object.keys(changes), changes);
-        },
-        rpc, context: lineContext, run, report, signal, messages: environment.messages, editorLocale: environment.editorLocale,
-        ...(environment.views ? { views: environment.views } : {}),
-        ...(environment.openRecord ? { openRecord: async (model: string, id: number) => {
-          if (closed || signal?.aborted || submitting) return;
-          submitting = true;
-          try {
-            // The line's own edits reach the parent form first, then the dialog closes: leaving the form asks about them.
-            await flushLineChange();
-            if (closed || signal?.aborted) return;
-            if (changed.size && !readonly) commit();
-            close();
-            await environment.openRecord!(model, id);
-          } finally { submitting = false; }
-        } } : {}),
-        change: next => {
-          const scalar = node.widget === node.field.kind && nativeLineScalars.has(node.widget) ? node.field.name : undefined;
-          applyLineChange([node.field.name], { [node.field.name]: next }, scalar);
+    const seenDrafts = new Set<string>();
+    const occurrenceCount = new Map<string, number>();
+    renderingLine = true;
+    try {
+      const renderField = (node: Extract<Node, { kind: "field" }>, parent: HTMLElement): void => {
+        if (node.field.name === field.relationField) return;
+        const occ = occurrenceCount.get(node.field.name) ?? 0;
+        occurrenceCount.set(node.field.name, occ + 1);
+        const draftKey = `${node.field.name}#${occ}`;
+        const effective = { ...node.field, widget: node.widget, label: node.label, readonly: readonly || node.field.readonly || node.field.kind === "one2many" };
+        retainedReadonly.set(draftKey, effective.readonly);
+        const existing = retainedDrafts.get(draftKey);
+        let handle: WidgetHandle;
+        if (existing) {
+          existing.draft!.update(values[node.field.name], effective, values);
+          handle = existing;
+          seenDrafts.add(draftKey);
+        } else {
+          handle = resolveFieldWidget(node.widget, "form").render({
+            parentValues: environment.values,
+            field: effective,
+            columnScope: environment.columnScope && JSON.stringify([environment.columnScope, field.name, subview.model, form.id]),
+            value: values[node.field.name], values, ...(field.relation === null ? {} : { model: field.relation }), fields: policy.map(candidate => ({ ...candidate, readonly: readonly || candidate.readonly })), numericLocale: environment.numericLocale, currencies, viewContext: "form",
+            changeValues: changes => {
+              for (const name of Object.keys(changes)) if (!policy.some(field => field.name === name && !field.readonly) || readonly) throw new ClientError("validation", "Readonly line fields cannot be changed.");
+              applyLineChange(Object.keys(changes), changes);
+            },
+            rpc, context: lineContext, run, report, signal, messages: environment.messages, editorLocale: environment.editorLocale,
+            ...(environment.views ? { views: environment.views } : {}),
+            ...(environment.openRecord ? { openRecord: async (model: string, id: number) => {
+              if (closed || signal?.aborted || submitting) return;
+              submitting = true;
+              try {
+                // The line's own edits reach the parent form first, then the dialog closes: leaving the form asks about them.
+                await flushLineChange();
+                if (closed || signal?.aborted) return;
+                if (changed.size && !readonly) commit();
+                close();
+                await environment.openRecord!(model, id);
+              } finally { submitting = false; }
+            } } : {}),
+            draft: {
+              stage: next => {
+                if (closed || renderingLine || retainedReadonly.get(draftKey) === true) throw new ClientError("validation", "This field cannot be edited.");
+                values = { ...values, [node.field.name]: next };
+                changed.add(node.field.name);
+                if (typeof values["__key"] === "string") touchNewLine(values["__key"], [node.field.name]);
+                pendingDrafts.add(node.field.name);
+              },
+              commit: () => {
+                if (closed || renderingLine) return;
+                const epoch = lineEpoch;
+                queueMicrotask(() => {
+                  if (closed || renderingLine || epoch !== lineEpoch) return;
+                  flushDrafts();
+                });
+              },
+            },
+            change: next => {
+              const scalar = node.widget === node.field.kind && nativeLineScalars.has(node.widget) ? node.field.name : undefined;
+              applyLineChange([node.field.name], { [node.field.name]: next }, scalar);
+            }
+          });
+          if (handle.draft) {
+            retainedDrafts.set(draftKey, handle);
+            seenDrafts.add(draftKey);
+          } else {
+            widgetHandles.push({ name: node.field.name, represented: values[node.field.name], handle });
+            if (managed.has(node.field.name)) handle.restoreDraft?.(drafts.get(node.field.name)!);
+            disposers.push(handle.dispose);
+          }
         }
-      });
-      widgetHandles.push({ name: node.field.name, represented: values[node.field.name], handle });
-      if (managed.has(node.field.name)) handle.restoreDraft?.(drafts.get(node.field.name)!);
-      parent.append(handle.node);
-      disposers.push(handle.dispose);
-    };
-    const layout = renderFormLayout(body, nodes, renderField, new Map(), undefined, undefined, {
-      displayWidget: (node, parent) => {
-        if (node.kind === "ribbon") {
-          if (node.hidden) return;
-          parent.append(renderRibbon({ text: node.text, background: node.background, ...(node.tooltip !== undefined ? { tooltip: node.tooltip } : {}) }));
-          return;
-        }
-        const messages = environment.messages;
-        if (!messages) throw new ClientError("unsupported", "Notification permission guidance requires the form message owner.");
-        const handle = notificationPermissionWidget({
-          open: () => {
-            messages.dialogs.alert({
-              title: "Browser notification permission",
-              message: "Notifications are blocked for this site. Review the site's notification permission in your browser settings.",
-            });
-          },
-          report,
-        });
         parent.append(handle.node);
-        disposers.push(handle.dispose);
-      },
-    });
-    disposers.push(layout.dispose);
-    for (const control of body.querySelectorAll<HTMLInputElement | HTMLTextAreaElement>("input,textarea")) if (!control.disabled && !managed.has(control.name) && drafts.has(control.name)) {
+      };
+      const layout = renderFormLayout(body, nodes, renderField, selectedPages, undefined, undefined, {
+        displayWidget: (node, parent) => {
+          if (node.kind === "ribbon") {
+            if (node.hidden) return;
+            parent.append(renderRibbon({ text: node.text, background: node.background, ...(node.tooltip !== undefined ? { tooltip: node.tooltip } : {}) }));
+            return;
+          }
+          const messages = environment.messages;
+          if (!messages) throw new ClientError("unsupported", "Notification permission guidance requires the form message owner.");
+          const handle = notificationPermissionWidget({
+            open: () => {
+              messages.dialogs.alert({
+                title: "Browser notification permission",
+                message: "Notifications are blocked for this site. Review the site's notification permission in your browser settings.",
+              });
+            },
+            report,
+          });
+          parent.append(handle.node);
+          disposers.push(handle.dispose);
+        },
+      });
+      disposers.push(layout.dispose);
+      for (const [key, handle] of retainedDrafts) {
+        if (!seenDrafts.has(key)) { handle.dispose(); retainedDrafts.delete(key); retainedReadonly.delete(key); }
+      }
+    } finally {
+      renderingLine = false;
+    }
+    for (const control of body.querySelectorAll<HTMLInputElement | HTMLTextAreaElement>("input,textarea")) if (!control.closest(".code-field,.html-field") && !control.disabled && !managed.has(control.name) && drafts.has(control.name)) {
       const draft = drafts.get(control.name)!; control.value = draft.value; control.dispatchEvent(new Event("input"));
       if (draft.message && control.validity.valid) { control.setCustomValidity(draft.message); control.setAttribute("aria-invalid", "true"); const error = control.closest(".datetime-editor,.field-shell")?.querySelector<HTMLElement>(".editor-validation,.field-error"); if (error) { error.textContent = draft.message; error.hidden = false; } }
     }
@@ -660,7 +736,7 @@ async function openLine(environment: WidgetEnvironment, items: readonly Line[], 
       actions.append(actionButton("Delete", () => { const at = current!; working = working.filter((_, i) => i !== at); committed = true; close(); }, "danger"));
     }
     actions.append(actionButton("Discard", () => close()));
-    if (current === null) actions.append(button("Save & New", () => submitOnce(async () => { await flushLineChange(); if (closed || signal?.aborted) return; commit(); current = null; await load(); if (closed || signal?.aborted) return; render(); body.querySelector<HTMLElement>("input,select,textarea")?.focus(); })));
+    if (current === null) actions.append(button("Save & New", () => submitOnce(async () => { await flushLineChange(); if (closed || signal?.aborted) return; commit(); current = null; disposeRetained(); await load(); if (closed || signal?.aborted) return; render(); body.querySelector<HTMLElement>("input,select,textarea")?.focus(); })));
     actions.append(button("Save & Close", () => submitOnce(async () => { await flushLineChange(); if (closed || signal?.aborted) return; commit(); close(); }), "primary"));
   };
   render();

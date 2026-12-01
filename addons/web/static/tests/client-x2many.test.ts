@@ -992,11 +992,12 @@ test("embedded list hides conditional cells and omits a column when no line can 
   mixed.dispose();
 });
 
-test("line dialog renders form views containing a web_ribbon display widget (e.g. project.task subtasks)", async () => {
+test("line dialog renders form views containing web_ribbon and html draft widgets (e.g. project.task subtasks)", async () => {
   const { decodeAst, parseBoundedJson } = await import("../../../../web/packages/expr/src/index.js");
   const active = field("active", "boolean", { invisible: true });
+  const description = field("description", "html", { label: "Description" });
   const invisibleWhenActive = decodeAst(parseBoundedJson('{"schema":1,"nodes":[{"kind":"name","name":"active"}]}'));
-  const fields = [title, active];
+  const fields = [title, description, active];
   const subtaskOwner = {
     ...books(),
     label: "Subtasks",
@@ -1015,6 +1016,7 @@ test("line dialog renders form views containing a web_ribbon display widget (e.g
             children: [
               { kind: "ribbon" as const, text: "Archived", background: "danger" as const, invisible: invisibleWhenActive },
               { kind: "field" as const, field: title, label: "Title", widget: "char" },
+              { kind: "field" as const, field: description, label: "Description", widget: "html" },
               { kind: "field" as const, field: active, label: "Active", widget: "boolean" },
             ],
           }],
@@ -1025,13 +1027,13 @@ test("line dialog renders form views containing a web_ribbon display widget (e.g
   const change = vi.fn();
   const rpc = new RpcClient(async input => {
     const path = String(input);
-    const body = path.endsWith("/default_get") ? { active: true } : { value: {} };
+    const body = path.endsWith("/default_get") ? { active: true, description: false } : { value: {} };
     return new Response(JSON.stringify(body), { headers: { "Content-Type": "application/json" } });
   }, () => {});
   const messages = new MessageServices(document.body, error => { reports.push(error); });
   const handle = fieldWidgets.get("one2many").render({
     field: subtaskOwner,
-    value: [{ id: 10, title: "Archived subtask", active: false }],
+    value: [{ id: 10, title: "Archived subtask", description: "<p>Old notes</p>", active: false }],
     rpc,
     change,
     run,
@@ -1041,27 +1043,32 @@ test("line dialog renders form views containing a web_ribbon display widget (e.g
   });
   try {
     document.body.append(handle.node);
-    // 1. Creating a new active subtask opens without throwing and keeps the Archived ribbon hidden.
+    // 1. Creating a new active subtask opens without throwing, renders the html editor, and keeps the Archived ribbon hidden.
     handle.node.querySelector<HTMLButtonElement>(".x2many-add")!.click();
     await Promise.all(jobs);
     let dialog = document.querySelector<HTMLDialogElement>("dialog.x2many-dialog")!;
     expect(dialog).not.toBeNull();
     expect(dialog.querySelector(".message-ribbon")).toBeNull();
+    expect(dialog.querySelector(".html-field")).not.toBeNull();
     const input = dialog.querySelector<HTMLInputElement>('input[name="title"]')!;
     input.value = "Draft wireframes";
     input.dispatchEvent(new Event("change"));
+    const surface = dialog.querySelector<HTMLElement>('.html-field [contenteditable="true"]')!;
+    surface.innerHTML = "<p>Subtask checklist</p>";
+    surface.dispatchEvent(new Event("input", { bubbles: true }));
     [...dialog.querySelectorAll<HTMLButtonElement>("button")].find(b => b.textContent === "Save & Close")!.click();
     await vi.waitFor(() => expect(change).toHaveBeenCalledOnce());
     expect(change.mock.calls[0]?.[0]).toEqual([
       expect.objectContaining({ id: 10, title: "Archived subtask", active: false }),
-      expect.objectContaining({ title: "Draft wireframes", active: true }),
+      expect.objectContaining({ title: "Draft wireframes", description: "<p>Subtask checklist</p>", active: true }),
     ]);
 
-    // 2. Opening an archived subtask shows the Archived ribbon inside the dialog.
+    // 2. Opening an archived subtask shows both the Archived ribbon and its HTML description inside the dialog.
     handle.node.querySelector<HTMLTableRowElement>("tbody tr.x2many-row")!.click();
     await Promise.all(jobs);
     dialog = document.querySelector<HTMLDialogElement>("dialog.x2many-dialog")!;
     expect(dialog.querySelector(".message-ribbon")?.textContent).toBe("Archived");
+    expect(dialog.querySelector(".html-field")?.textContent).toContain("Old notes");
     [...dialog.querySelectorAll<HTMLButtonElement>("button")].find(b => b.textContent === "Discard")!.click();
     expect(reports).toEqual([]);
   } finally {
