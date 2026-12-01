@@ -180,7 +180,7 @@ impl Team {
         let name = string(tx, team, "name").await?;
         Ok(Value::Json(Arc::new(erp_sdk::serde_json::json!({
             "type":"ir.actions.act_window","name":format!("{name} tickets"),"res_model":"helpdesk.ticket",
-            "views":[[false,"kanban"],[false,"list"],[false,"form"]], "target":"current",
+            "views":[[false,"list"],[false,"form"]], "target":"current",
             "domain":[["team_id","=",id]],"context":{"default_team_id":id}
         }))))
     }

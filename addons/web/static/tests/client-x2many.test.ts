@@ -1076,3 +1076,69 @@ test("line dialog renders form views containing web_ribbon and html draft widget
     messages.dispose();
   }
 });
+
+test("opening a readonly one2many row evaluates modifiers that reference the inverse relationField (e.g. documents_project)", async () => {
+  const { decodeAst, parseBoundedJson } = await import("../../../../web/packages/expr/src/index.js");
+  const sourceProject = field("source_project_id", "many2one", {
+    label: "Project",
+    relation: "project.project",
+    modifiers: {
+      readonly: decodeAst(parseBoundedJson('{"schema":1,"nodes":[{"kind":"name","name":"source_project_id"}]}')),
+      required: null,
+      invisible: null,
+    },
+  });
+  const fields = [title, sourceProject];
+  const docsOwner = {
+    ...books(),
+    name: "managed_document_ids",
+    label: "Documents",
+    readonly: true,
+    relationField: "source_project_id",
+    subview: {
+      ...subview,
+      list: [title],
+      fields: new Map(fields.map(f => [f.name, f])),
+      form: {
+        ...formView,
+        fields,
+        nodes: [{
+          kind: "root" as const,
+          children: [{
+            kind: "sheet" as const,
+            children: [
+              { kind: "field" as const, field: title, label: "Name", widget: "char" },
+              { kind: "field" as const, field: sourceProject, label: "Project", widget: "many2one" },
+            ],
+          }],
+        }],
+      },
+    },
+  };
+  const messages = new MessageServices(document.body, error => { reports.push(error); });
+  const handle = fieldWidgets.get("one2many").render({
+    field: docsOwner,
+    value: [{ id: 42, title: "Demo Guide.pdf", source_project_id: { id: 3, display_name: "Bandung Store" } }],
+    rpc: rpcWith(() => []),
+    change: vi.fn(),
+    run,
+    context: {},
+    messages,
+    report: error => { reports.push(error); },
+  });
+  try {
+    document.body.append(handle.node);
+    handle.node.querySelector<HTMLTableRowElement>("tbody tr.x2many-row")!.click();
+    await Promise.all(jobs);
+    const dialog = document.querySelector<HTMLDialogElement>("dialog.x2many-dialog")!;
+    expect(dialog).not.toBeNull();
+    expect(dialog.textContent).toContain("Demo Guide.pdf");
+    // The inverse relationField itself is omitted from the dialog body while its modifier evaluates without NameError.
+    expect(dialog.querySelector('[name="source_project_id"]')).toBeNull();
+    [...dialog.querySelectorAll<HTMLButtonElement>("button")].find(b => b.textContent === "Close")!.click();
+    expect(reports).toEqual([]);
+  } finally {
+    handle.dispose();
+    messages.dispose();
+  }
+});

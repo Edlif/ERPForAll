@@ -505,7 +505,7 @@ impl ProjectProject {
         Ok(())
     }
 
-    /// Open the tasks of this project starting on the Kanban board, creating new ones in this project.
+    /// Open the tasks of this project as a list (with its form), creating new ones in this project.
     #[method]
     #[rpc(effect = read)]
     async fn action_view_tasks(
@@ -525,10 +525,8 @@ impl ProjectProject {
             (
                 "views".into(),
                 Value::list([
-                    Value::list([Value::Bool(false), Value::str("kanban")]),
                     Value::list([Value::Bool(false), Value::str("list")]),
                     Value::list([Value::Bool(false), Value::str("form")]),
-                    Value::list([Value::Bool(false), Value::str("calendar")]),
                 ]),
             ),
             (

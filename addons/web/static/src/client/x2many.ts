@@ -599,7 +599,7 @@ async function openLine(environment: WidgetEnvironment, items: readonly Line[], 
     for (const { name, represented, handle } of widgetHandles) if (Object.is(represented, values[name])) {
       const draft = handle.captureDraft?.(); if (draft) { drafts.set(name, draft); managed.add(name); }
     }
-    const nodes = effectiveNodes(form.nodes, formFields, values);
+    const nodes = effectiveNodes(form.nodes, lineFields(subview), values);
     const policy = linePolicy(subview, values);
     disposeWidgets();
     body.replaceChildren();
