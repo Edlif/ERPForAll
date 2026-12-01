@@ -50,6 +50,11 @@ impl AccountMoveLine {
 static BILL_DIMENSIONS_WIDGET: erp_sdk::views::WidgetDecl =
     erp_sdk::views::WidgetDecl::new("account.bill_dimension_allocation", &["json", "text"]);
 
+#[erp_sdk::__private::linkme::distributed_slice(erp_sdk::views::FIELD_WIDGETS)]
+#[linkme(crate = erp_sdk::__private::linkme)]
+static LEDGER_DIMENSION_SET_WIDGET: erp_sdk::views::WidgetDecl =
+    erp_sdk::views::WidgetDecl::new("account.ledger_dimension_set", &["many2one"]);
+
 fn preview_id(params: &Map<String, Json>) -> Result<i64> {
     if params.len() == 1
         && let Some(id) = params
