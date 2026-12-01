@@ -1168,12 +1168,97 @@
   font-weight: 700;
 }
 
-/* Flat Chatter Column */
-:root[data-office-theme="office-blue"] .erp-mail-chatter {
+/* Flat Financial Totals Summary Box */
+:root[data-office-theme="office-blue"] .record-form:not(.settings-form) .form-group:has(> .form-group-grid > .field-monetary ~ .field-monetary ~ .field-monetary):not(:has(> .form-group-grid > :not(.field-monetary, .field-label.field-readonly), > .form-group-grid > .field-label.field-readonly:has(textarea), > .form-group-grid > .field-monetary > .field-label:not(.field-readonly))) {
+  margin-top: 8px;
+  padding: 14px 18px;
+  background: var(--surface-subtle);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-panel);
+  box-shadow: none;
+}
+:root[data-office-theme="office-blue"] .record-form:not(.settings-form) .form-group:has(> .form-group-grid > .field-monetary ~ .field-monetary ~ .field-monetary):not(:has(> .form-group-grid > :not(.field-monetary, .field-label.field-readonly), > .form-group-grid > .field-label.field-readonly:has(textarea), > .form-group-grid > .field-monetary > .field-label:not(.field-readonly))) > .form-group-title {
+  margin-block-end: 8px;
+  padding-block-end: 6px;
+  font-size: 12px;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+  color: var(--label);
+}
+
+/* Keep form sheets spacious when the Office Blue sidebar is open at <= 1440px:
+ * stack Chatter cleanly below the sheet until the workspace has >= 1260px. */
+@container record-workspace (max-width: 1259px) {
+  :root[data-office-theme="office-blue"] .record-form-workspace > .record-form-viewport:has(> .record-form-chatter:not(:empty)) {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto;
+    grid-template-areas: "actions" "document" "chatter" "details";
+  }
+  :root[data-office-theme="office-blue"] .record-form-workspace > .record-form-viewport > .record-form-chatter {
+    margin-block-start: 16px;
+  }
+}
+@container record-controls (max-width: 1259px) {
+  :root[data-office-theme="office-blue"] #erp-content:has(.record-form-chatter:not(:empty)) .control-panel-form.has-chatter [data-control-tools] {
+    min-inline-size: 0;
+  }
+}
+
+/* Flat Chatter Column & Segmented Mode Controls */
+:root[data-office-theme="office-blue"] .record-form-chatter .erp-mail-chatter {
+  padding: 14px 16px;
   background: var(--surface);
   border: 1px solid var(--line);
   border-radius: var(--radius-panel);
   box-shadow: none;
+}
+:root[data-office-theme="office-blue"] .record-form-chatter .erp-mail-chatter-header {
+  gap: 8px;
+  padding: 0 0 12px;
+  border-bottom: 1px solid var(--line);
+}
+:root[data-office-theme="office-blue"] .record-form-chatter .erp-mail-kinds {
+  gap: 2px;
+  padding: 2px;
+  background: var(--surface-subtle);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-control);
+}
+:root[data-office-theme="office-blue"] .record-form-chatter .erp-mail-kind {
+  height: 26px;
+  min-height: 26px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 3px;
+  background: transparent;
+  color: var(--muted);
+  font-size: 12.5px;
+  font-weight: 500;
+}
+:root[data-office-theme="office-blue"] .record-form-chatter .erp-mail-kind:hover:not([aria-pressed="true"]) {
+  background: var(--hover);
+  color: var(--text);
+}
+:root[data-office-theme="office-blue"] .record-form-chatter .erp-mail-kind[aria-pressed="true"] {
+  background: var(--accent);
+  color: var(--on-accent);
+  font-weight: 600;
+}
+:root[data-office-theme="office-blue"] .record-form-chatter .erp-mail-chatter-header :is(.erp-chatter-btn, .erp-mail-activities-button) {
+  height: 30px;
+  min-height: 30px;
+  padding: 0 10px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-control);
+  background: var(--surface);
+  color: var(--text);
+  font-size: 12.5px;
+  font-weight: 500;
+  box-shadow: none;
+}
+:root[data-office-theme="office-blue"] .record-form-chatter .erp-mail-chatter-header :is(.erp-chatter-btn, .erp-mail-activities-button):hover {
+  background: var(--surface-subtle);
+  border-color: var(--input-line);
 }
 :root[data-office-theme="office-blue"] .erp-mail-chatter .erp-mail-toolbar {
   background: var(--surface);
@@ -1585,5 +1670,19 @@
   }
   :root[data-office-theme="office-blue"] .record-form-viewport > .content-sheet:has(> .record-form:not(.settings-form)) {
     padding: 16px;
+  }
+}
+
+@media (max-width: 640px) {
+  :root[data-office-theme="office-blue"] .record-form:not(.settings-form) .form-group:has(> .form-group-grid > .field-monetary ~ .field-monetary ~ .field-monetary):not(:has(> .form-group-grid > :not(.field-monetary, .field-label.field-readonly), > .form-group-grid > .field-label.field-readonly:has(textarea), > .form-group-grid > .field-monetary > .field-label:not(.field-readonly))) {
+    width: 100%;
+    box-sizing: border-box;
+  }
+  :root[data-office-theme="office-blue"] .record-form:not(.settings-form) .form-group:has(> .form-group-grid > .field-monetary ~ .field-monetary ~ .field-monetary):not(:has(> .form-group-grid > :not(.field-monetary, .field-label.field-readonly), > .form-group-grid > .field-label.field-readonly:has(textarea), > .form-group-grid > .field-monetary > .field-label:not(.field-readonly))) .field-label {
+    display: flex;
+    flex-direction: row;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 12px;
   }
 }

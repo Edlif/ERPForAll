@@ -4242,18 +4242,20 @@ button.statusbar-step.is-passed:hover, button.statusbar-step:not(.is-current):ho
 .record-form:not(.settings-form) .form-tab[aria-selected=true] { border-color: var(--line); background: var(--surface); color: var(--text); font-weight: 600; }
 .record-form:not(.settings-form) .form-tab[aria-selected=true]::before { content: ""; position: absolute; inset: 0 0 auto 0; height: 2px; background: var(--accent); }
 @media (prefers-reduced-motion: reduce) { .record-form:not(.settings-form) .form-tab { transition: none; } }
-/* 4. A group that holds only read-only amounts, three or more, is a totals block (two amounts side by side, a debit and a
-      credit, are not): it sits at the right edge of its column, each label
-      beside its amount, the amounts on one right edge in tabular figures, and the last row (the total) set off by a
-      hairline and weight. It was a label column and a value column a hand apart, the total like any other row. */
+/* 4. A group that holds read-only amounts (three or more), optionally followed by read-only summary ratios such as
+      Sales Margin (%), is a totals block (two amounts side by side, a debit and a credit, are not): it sits at the
+      right edge of its column, each label beside its amount, the amounts on one right edge in tabular figures, and
+      the 3rd monetary row (Total) framed by a hairline and weight (with any 4th row such as Amount Due or Margin
+      cleanly separated beneath). */
 @media (min-width: 641px) {
-  .record-form:not(.settings-form) .form-group:has(> .form-group-grid > .field-monetary ~ .field-monetary ~ .field-monetary):not(:has(> .form-group-grid > :not(.field-monetary), > .form-group-grid > .field-monetary > .field-label:not(.field-readonly))) { justify-self: end; width: max-content; max-width: 100%; }
-  .record-form:not(.settings-form) .form-group-grid:has(> .field-monetary ~ .field-monetary ~ .field-monetary):not(:has(> :not(.field-monetary)), :has(> .field-monetary > .field-label:not(.field-readonly))) { grid-template-columns: max-content minmax(7rem, max-content); justify-content: safe end; column-gap: 20px; }
-  .record-form:not(.settings-form) .form-group-grid:has(> .field-monetary ~ .field-monetary ~ .field-monetary):not(:has(> :not(.field-monetary)), :has(> .field-monetary > .field-label:not(.field-readonly))) :is(.field-currency-value, .field-label > .field-read-value) { justify-self: end; justify-content: flex-end; }
+  .record-form:not(.settings-form) .form-group:has(> .form-group-grid > .field-monetary ~ .field-monetary ~ .field-monetary):not(:has(> .form-group-grid > :not(.field-monetary, .field-label.field-readonly), > .form-group-grid > .field-label.field-readonly:has(textarea), > .form-group-grid > .field-monetary > .field-label:not(.field-readonly))) { justify-self: end; width: max-content; max-width: 100%; }
+  .record-form:not(.settings-form) .form-group-grid:has(> .field-monetary ~ .field-monetary ~ .field-monetary):not(:has(> :not(.field-monetary, .field-label.field-readonly), > .field-label.field-readonly:has(textarea), > .field-monetary > .field-label:not(.field-readonly))) { grid-template-columns: max-content minmax(7rem, max-content); justify-content: safe end; column-gap: 20px; }
+  .record-form:not(.settings-form) .form-group-grid:has(> .field-monetary ~ .field-monetary ~ .field-monetary):not(:has(> :not(.field-monetary, .field-label.field-readonly), > .field-label.field-readonly:has(textarea), > .field-monetary > .field-label:not(.field-readonly))) :is(.field-currency-value, .field-label > .field-read-value) { justify-self: end; justify-content: flex-end; text-align: end; }
 }
-.record-form:not(.settings-form) .form-group-grid:has(> .field-monetary ~ .field-monetary ~ .field-monetary):not(:has(> :not(.field-monetary)), :has(> .field-monetary > .field-label:not(.field-readonly))) .field-currency-value { font-variant-numeric: tabular-nums; }
-.record-form:not(.settings-form) .form-group-grid:has(> .field-monetary ~ .field-monetary ~ .field-monetary):not(:has(> :not(.field-monetary)), :has(> .field-monetary > .field-label:not(.field-readonly))) > .field-monetary:last-child { margin-top: 6px; padding-top: 6px; border-top: 1px solid var(--line); }
-.record-form:not(.settings-form) .form-group-grid:has(> .field-monetary ~ .field-monetary ~ .field-monetary):not(:has(> :not(.field-monetary)), :has(> .field-monetary > .field-label:not(.field-readonly))) > .field-monetary:last-child :is(.field-label > span:first-child, .field-currency-value, .field-read-value, .field-currency-symbol) { font-size: 15px; font-weight: 600; color: var(--text); }
+.record-form:not(.settings-form) .form-group-grid:has(> .field-monetary ~ .field-monetary ~ .field-monetary):not(:has(> :not(.field-monetary, .field-label.field-readonly), > .field-label.field-readonly:has(textarea), > .field-monetary > .field-label:not(.field-readonly))) :is(.field-currency-value, .field-label > .field-read-value) { font-variant-numeric: tabular-nums; }
+.record-form:not(.settings-form) .form-group-grid:has(> .field-monetary ~ .field-monetary ~ .field-monetary):not(:has(> :not(.field-monetary, .field-label.field-readonly), > .field-label.field-readonly:has(textarea), > .field-monetary > .field-label:not(.field-readonly))) > .field-monetary:nth-of-type(3) { margin-top: 6px; padding-top: 6px; border-top: 1px solid var(--line); }
+.record-form:not(.settings-form) .form-group-grid:has(> .field-monetary ~ .field-monetary ~ .field-monetary):not(:has(> :not(.field-monetary, .field-label.field-readonly), > .field-label.field-readonly:has(textarea), > .field-monetary > .field-label:not(.field-readonly))) > .field-monetary:nth-of-type(3) :is(.field-label > span:first-child, .field-currency-value, .field-read-value, .field-currency-symbol) { font-size: 15px; font-weight: 700; color: var(--text); }
+.record-form:not(.settings-form) .form-group-grid:has(> .field-monetary ~ .field-monetary ~ .field-monetary):not(:has(> :not(.field-monetary, .field-label.field-readonly), > .field-label.field-readonly:has(textarea), > .field-monetary > .field-label:not(.field-readonly))) > .field-monetary:nth-of-type(4) { margin-top: 6px; padding-top: 6px; border-top: 1px solid var(--line); }
 /* 5. Small things of the same pass: a tag in a line cell ends in an ellipsis instead of being cut at the cell edge, and an
       empty read-only date shows the dash the other empty read-only values show. */
 .x2many-table .field-readonly .many2many-tags .relation-chip { display: inline-block; box-sizing: border-box; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; vertical-align: middle; }
@@ -7511,7 +7513,7 @@ select.styled-select::picker-icon { display: none; }
   }
 
   /* Financial totals summary card polish */
-  :root:not([data-office-theme]) .record-form:not(.settings-form) .form-group:has(> .form-group-grid > .field-monetary ~ .field-monetary ~ .field-monetary):not(:has(> .form-group-grid > :not(.field-monetary), > .form-group-grid > .field-monetary > .field-label:not(.field-readonly))) {
+  :root:not([data-office-theme]) .record-form:not(.settings-form) .form-group:has(> .form-group-grid > .field-monetary ~ .field-monetary ~ .field-monetary):not(:has(> .form-group-grid > :not(.field-monetary, .field-label.field-readonly), > .form-group-grid > .field-label.field-readonly:has(textarea), > .form-group-grid > .field-monetary > .field-label:not(.field-readonly))) {
     margin-top: 8px;
     padding: 14px 18px;
     background: var(--surface-subtle);
@@ -7519,7 +7521,7 @@ select.styled-select::picker-icon { display: none; }
     border-radius: var(--radius-panel);
     box-shadow: var(--shadow-sm);
   }
-  :root:not([data-office-theme]) .record-form:not(.settings-form) .form-group-grid:has(> .field-monetary ~ .field-monetary ~ .field-monetary):not(:has(> :not(.field-monetary)), :has(> .field-monetary > .field-label:not(.field-readonly))) > .field-monetary:last-child {
+  :root:not([data-office-theme]) .record-form:not(.settings-form) .form-group-grid:has(> .field-monetary ~ .field-monetary ~ .field-monetary):not(:has(> :not(.field-monetary, .field-label.field-readonly), > .field-label.field-readonly:has(textarea), > .field-monetary > .field-label:not(.field-readonly))) > .field-monetary:nth-of-type(3) {
     margin-top: 8px;
     padding-top: 8px;
   }
@@ -7963,11 +7965,11 @@ select.styled-select::picker-icon { display: none; }
   }
 
   /* Receipt-style left/right financial totals alignment on narrow phones */
-  :root:not([data-office-theme]) .record-form:not(.settings-form) .form-group:has(> .form-group-grid > .field-monetary ~ .field-monetary ~ .field-monetary):not(:has(> .form-group-grid > :not(.field-monetary), > .form-group-grid > .field-monetary > .field-label:not(.field-readonly))) {
+  :root:not([data-office-theme]) .record-form:not(.settings-form) .form-group:has(> .form-group-grid > .field-monetary ~ .field-monetary ~ .field-monetary):not(:has(> .form-group-grid > :not(.field-monetary, .field-label.field-readonly), > .form-group-grid > .field-label.field-readonly:has(textarea), > .form-group-grid > .field-monetary > .field-label:not(.field-readonly))) {
     width: 100%;
     box-sizing: border-box;
   }
-  :root:not([data-office-theme]) .record-form:not(.settings-form) .form-group:has(> .form-group-grid > .field-monetary ~ .field-monetary ~ .field-monetary):not(:has(> .form-group-grid > :not(.field-monetary), > .form-group-grid > .field-monetary > .field-label:not(.field-readonly))) .field-label {
+  :root:not([data-office-theme]) .record-form:not(.settings-form) .form-group:has(> .form-group-grid > .field-monetary ~ .field-monetary ~ .field-monetary):not(:has(> .form-group-grid > :not(.field-monetary, .field-label.field-readonly), > .form-group-grid > .field-label.field-readonly:has(textarea), > .form-group-grid > .field-monetary > .field-label:not(.field-readonly))) .field-label {
     display: flex;
     flex-direction: row;
     align-items: baseline;
