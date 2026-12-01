@@ -14,8 +14,13 @@
         <field name="tag_ids"/>
         <filter name="my_projects" string="My Projects" domain="[('user_id', '=', uid)]"/>
         <separator/>
+        <filter name="on_track" string="On Track" domain="[('last_update_status', '=', 'on_track')]"/>
+        <filter name="at_risk" string="At Risk" domain="[('last_update_status', '=', 'at_risk')]"/>
+        <filter name="off_track" string="Off Track" domain="[('last_update_status', '=', 'off_track')]"/>
+        <separator/>
         <filter name="inactive" string="Archived" domain="[('active', '=', False)]"/>
         <group>
+          <filter name="group_status" string="Status" context="{'group_by': 'last_update_status'}"/>
           <filter name="group_manager" string="Project Manager" context="{'group_by': 'user_id'}"/>
           <filter name="group_partner" string="Customer" context="{'group_by': 'partner_id'}"/>
           <filter name="group_company" string="Company" context="{'group_by': 'company_id'}"/>
@@ -41,6 +46,7 @@
             </main>
             <footer>
               <field name="tag_ids" widget="many2many_tags"/>
+              <field name="last_update_status" widget="badge" options="{'tone_success': ['on_track', 'done'], 'tone_warning': ['at_risk'], 'tone_danger': ['off_track'], 'tone_muted': ['on_hold', 'to_define']}"/>
               <field name="open_task_count" string="Open tasks"/>
               <field name="user_id" widget="many2one_avatar"/>
             </footer>
@@ -61,6 +67,8 @@
         <field name="date_start"/>
         <field name="date"/>
         <field name="open_task_count" string="Open Tasks"/>
+        <field name="last_update_status" widget="badge" options="{'tone_success': ['on_track', 'done'], 'tone_warning': ['at_risk'], 'tone_danger': ['off_track'], 'tone_muted': ['on_hold', 'to_define']}"/>
+        <field name="last_update_progress"/>
         <field name="tag_ids" widget="many2many_tags"/>
         <field name="company_id"/>
       </list>
@@ -77,6 +85,12 @@
             <button name="action_view_tasks" type="object" class="oe_stat_button" icon="lucide:list-todo">
               <field name="task_count" widget="statinfo" string="Tasks"/>
             </button>
+            <button name="action_view_milestones" type="object" class="oe_stat_button" icon="lucide:target">
+              <field name="milestone_count" widget="statinfo" string="Milestones"/>
+            </button>
+            <button name="action_view_updates" type="object" class="oe_stat_button" icon="lucide:clipboard-check">
+              <field name="update_count" widget="statinfo" string="Updates"/>
+            </button>
           </div>
           <widget name="web_ribbon" title="Archived" bg_color="bg-danger" invisible="active"/>
           <div class="oe_title">
@@ -86,6 +100,8 @@
             <group>
               <field name="partner_id"/>
               <field name="user_id" widget="many2one_avatar"/>
+              <field name="last_update_status" widget="badge" options="{'tone_success': ['on_track', 'done'], 'tone_warning': ['at_risk'], 'tone_danger': ['off_track'], 'tone_muted': ['on_hold', 'to_define']}" readonly="1"/>
+              <field name="last_update_progress" readonly="1"/>
               <field name="tag_ids" widget="many2many_tags"/>
               <field name="company_id"/>
             </group>
@@ -98,6 +114,12 @@
             </group>
           </group>
           <notebook>
+            <page name="milestones" string="Milestones">
+              <field name="milestone_ids"/>
+            </page>
+            <page name="updates" string="Updates">
+              <field name="update_ids"/>
+            </page>
             <!-- The project's own stages, in board order. A new project starts with copies of the default
                  stages, a copied project with copies of the original's. Only managers configure stages, so
                  only they see the page. -->

@@ -213,6 +213,9 @@
   border-collapse: separate;
   font-size: .875rem;
 }
+.gantt-quarter {
+  min-width: calc(var(--gantt-label-w) + var(--gantt-cols, 13) * 5.2rem);
+}
 .gantt-month {
   min-width: calc(var(--gantt-label-w) + var(--gantt-cols, 30) * 3.85rem);
 }
@@ -291,9 +294,14 @@
 .gantt-tick:first-child {
   border-inline-start: 0;
 }
-.gantt-tick-month {
+.gantt-tick-month,
+.gantt-tick-quarter {
   flex-direction: column;
   gap: .05rem;
+}
+.gantt-tick-weeknum {
+  padding: 0 .35rem;
+  font-size: .75rem;
 }
 .gantt-tick-week {
   flex-direction: row;

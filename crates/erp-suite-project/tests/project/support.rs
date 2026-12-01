@@ -17,10 +17,10 @@ const STACK_SIZE: usize = 16 * 1024 * 1024;
 
 /// The cached template: `project` installed without demo data. Change the key when the
 /// template's content changes shape.
-const TEMPLATE_KEY: &str = "erp-suite-project:project:v3";
+const TEMPLATE_KEY: &str = "erp-suite-project:project:v4";
 
 /// The cached template with demo data: `project` installed on a demo database.
-const DEMO_TEMPLATE_KEY: &str = "erp-suite-project:project-demo:v1";
+const DEMO_TEMPLATE_KEY: &str = "erp-suite-project:project-demo:v2";
 
 /// The four template stages of the installed data, in board order:
 /// (external id, name, sequence, folded).
@@ -32,10 +32,11 @@ pub const TEMPLATE_STAGES: [(&str, &str, i32, bool); 4] = [
 ];
 
 /// The task `state` keys (D3).
-pub const STATES: [&str; 5] = [
+pub const STATES: [&str; 6] = [
     "in_progress",
     "changes_requested",
     "approved",
+    "waiting",
     "done",
     "cancelled",
 ];
@@ -64,11 +65,13 @@ pub fn system_for_pool(pool: erp_testkit::deadpool_postgres::Pool) -> ModuleSyst
     ModuleSystem::builder(pool, index)
         .native_artifact_identities(identities)
         .view_types(erp_addon_web::view_type_contributions())
+        .view_types(erp_addon_web_gantt::view_type_contributions())
         .require_core_tables(erp_security::auth::core_tables())
         .require_core_tables(erp_addon_base::partner_hierarchy::core_tables())
         .code([
             &erp_addon_base::ADDON,
             &erp_addon_web::ADDON,
+            &erp_addon_web_gantt::ADDON,
             &erp_addon_mail::ADDON,
             // only its code: every module system needs the hooks `uom` declares, installed or not
             &erp_addon_uom::ADDON,

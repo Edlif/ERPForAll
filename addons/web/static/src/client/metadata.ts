@@ -95,7 +95,7 @@ export type Node = { kind: "field"; field: Field; label: string; widget: string 
   | PivotNode | PivotFieldNode | CalendarNode | CalendarFieldNode | GraphNode | GraphFieldNode | { kind: "dashboard"; config: DashboardConfig }
   | KanbanNode | KanbanCardNode | KanbanSectionNode | KanbanProgressbarNode
   | GanttNode | HierarchyNode | ActivityNode | { kind: "map"; latitude: Field; longitude: Field };
-export type GanttScale = "day" | "week" | "month";
+export type GanttScale = "day" | "week" | "month" | "quarter";
 export interface GanttNode {
   kind: "gantt"; dateStart: Field; dateStop: Field; groupBy: Field | null; labelField: Field | null;
   color: Field | null; defaultScale: GanttScale; expandGroups: boolean; label: string | null;
@@ -626,7 +626,7 @@ export function describeViews(raw: unknown, model: string, registryVersion: stri
         if ((dateStart.kind!=="date" && dateStart.kind!=="datetime") || dateStop.kind!==dateStart.kind || dateStart.name===dateStop.name)
           unsupported("Gantt requires two distinct date or datetime fields of the same type.");
         if (labelField && labelField.kind !== "char" && labelField.kind !== "text") unsupported("Gantt labels require a text field.");
-        if (scale!=="week" && scale!=="day" && scale!=="month") unsupported("Unsupported Gantt scale.");
+        if (scale!=="week" && scale!=="day" && scale!=="month" && scale!=="quarter") unsupported("Unsupported Gantt scale.");
         if ([groupBy,color].some(f=>f && !["many2one","selection","char"].includes(f.kind)) || (expandGroups && groupBy?.kind!=="many2one"))
           unsupported("Unsupported Gantt grouping or colour.");
         for (const field of [dateStart,dateStop,groupBy,labelField,color]) if (field && !selected.some(f=>f.name===field.name)) selected.push(field);

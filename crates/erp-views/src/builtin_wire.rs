@@ -1188,6 +1188,7 @@ impl Output {
                         "day" => wire::GanttScale::Day,
                         "week" => wire::GanttScale::Week,
                         "month" => wire::GanttScale::Month,
+                        "quarter" => wire::GanttScale::Quarter,
                         _ => return Err(invalid("Unsupported Gantt scale")),
                     },
                     expand_groups: boolean(required(object, "expand_groups")?)?,

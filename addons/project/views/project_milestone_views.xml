@@ -1,0 +1,84 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: MIT OR Apache-2.0 -->
+<!-- Project Milestones: list, form, search and window action. -->
+<erp>
+  <record id="project_milestone_view_search" model="ir.ui.view">
+    <field name="name">project.milestone.search</field>
+    <field name="model">project.milestone</field>
+    <field name="arch" type="xml">
+      <search string="Milestones">
+        <field name="name"/>
+        <field name="project_id"/>
+        <filter name="reached" string="Reached" domain="[('is_reached', '=', True)]"/>
+        <filter name="unreached" string="Unreached" domain="[('is_reached', '=', False)]"/>
+        <separator/>
+        <filter name="overdue" string="Overdue" domain="[('deadline', '&lt;', 'today'), ('is_reached', '=', False)]"/>
+        <group>
+          <filter name="group_project" string="Project" context="{'group_by': 'project_id'}"/>
+          <filter name="group_reached" string="Reached" context="{'group_by': 'is_reached'}"/>
+          <filter name="group_deadline" string="Deadline" context="{'group_by': 'deadline:month'}"/>
+        </group>
+      </search>
+    </field>
+  </record>
+
+  <record id="project_milestone_view_list" model="ir.ui.view">
+    <field name="name">project.milestone.list</field>
+    <field name="model">project.milestone</field>
+    <field name="arch" type="xml">
+      <list string="Milestones">
+        <field name="name"/>
+        <field name="project_id"/>
+        <field name="deadline"/>
+        <field name="quantity_percentage"/>
+        <field name="is_reached"/>
+        <field name="reached_date"/>
+        <field name="task_count"/>
+      </list>
+    </field>
+  </record>
+
+  <record id="project_milestone_view_form" model="ir.ui.view">
+    <field name="name">project.milestone.form</field>
+    <field name="model">project.milestone</field>
+    <field name="arch" type="xml">
+      <form string="Milestone">
+        <sheet>
+          <div name="button_box" class="oe_button_box">
+            <button name="action_view_tasks" type="object" class="oe_stat_button" icon="lucide:list-todo">
+              <field name="task_count" widget="statinfo" string="Tasks"/>
+            </button>
+          </div>
+          <div class="oe_title">
+            <h1><field name="name" placeholder="Milestone name"/></h1>
+          </div>
+          <group>
+            <group>
+              <field name="project_id"/>
+              <field name="deadline"/>
+              <field name="quantity_percentage"/>
+            </group>
+            <group>
+              <field name="is_reached"/>
+              <field name="reached_date" readonly="1"/>
+              <field name="company_id" readonly="1"/>
+            </group>
+          </group>
+          <notebook>
+            <page name="tasks" string="Tasks">
+              <field name="task_ids"/>
+            </page>
+          </notebook>
+        </sheet>
+      </form>
+    </field>
+  </record>
+
+  <record id="project_milestone_action" model="ir.actions.act_window">
+    <field name="name">Milestones</field>
+    <field name="res_model">project.milestone</field>
+    <field name="view_mode">list,form</field>
+    <field name="view_id" ref="project_milestone_view_list"/>
+    <field name="search_view_id" ref="project_milestone_view_search"/>
+  </record>
+</erp>

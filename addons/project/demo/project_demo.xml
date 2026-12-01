@@ -43,13 +43,53 @@
     <field name="description" type="html"><p>Move the store's stock to the new warehouse without stopping deliveries.</p></field>
   </record>
 
+  <record id="milestone_demo_website_design" model="project.milestone">
+    <field name="name">Design Sign-Off</field>
+    <field name="project_id" ref="project_demo_website"/>
+    <field name="deadline">2026-12-05</field>
+    <field name="quantity_percentage">40.0</field>
+    <field name="is_reached" eval="True"/>
+  </record>
+  <record id="milestone_demo_website_launch" model="project.milestone">
+    <field name="name">Public Website Go-Live</field>
+    <field name="project_id" ref="project_demo_website"/>
+    <field name="deadline">2027-01-29</field>
+    <field name="quantity_percentage">60.0</field>
+  </record>
+  <record id="milestone_demo_warehouse_transfer" model="project.milestone">
+    <field name="name">Stock Transfer Complete</field>
+    <field name="project_id" ref="project_demo_warehouse"/>
+    <field name="deadline">2027-01-20</field>
+    <field name="quantity_percentage">100.0</field>
+  </record>
+
+  <record id="update_demo_website_1" model="project.update">
+    <field name="name">Sprint 1 — Discovery &amp; Wireframes</field>
+    <field name="project_id" ref="project_demo_website"/>
+    <field name="status">on_track</field>
+    <field name="progress">45</field>
+    <field name="date">2026-11-28</field>
+    <field name="description" type="html"><p>Content brief signed off and homepage wireframe approved by the studio. Waiting on final hosting budget.</p></field>
+  </record>
+  <record id="update_demo_warehouse_1" model="project.update">
+    <field name="name">Logistics Readiness Check</field>
+    <field name="project_id" ref="project_demo_warehouse"/>
+    <field name="status">at_risk</field>
+    <field name="progress">20</field>
+    <field name="date">2026-12-01</field>
+    <field name="description" type="html"><p>Stock count needs to complete before the moving trucks can be locked in for early January.</p></field>
+  </record>
+
   <record id="task_demo_brief" model="project.task">
     <field name="name">Collect the content brief</field>
     <field name="project_id" ref="project_demo_website"/>
     <field name="stage_id" search="[('project_id', '=', ref('project_demo_website')), ('name', '=', 'Done')]"/>
+    <field name="milestone_id" ref="milestone_demo_website_design"/>
     <field name="partner_id" ref="base.partner_demo_griya_persada_wayan"/>
     <field name="state">done</field>
+    <field name="planned_date_begin">2026-11-02</field>
     <field name="date_deadline">2026-11-13</field>
+    <field name="allocated_hours">12.0</field>
     <field name="sequence">10</field>
     <field name="tag_ids" eval="[Command.set([ref('tag_demo_customer_review')])]"/>
   </record>
@@ -57,27 +97,37 @@
     <field name="name">Draw the page wireframes</field>
     <field name="project_id" ref="project_demo_website"/>
     <field name="stage_id" search="[('project_id', '=', ref('project_demo_website')), ('name', '=', 'In Progress')]"/>
+    <field name="milestone_id" ref="milestone_demo_website_design"/>
     <field name="partner_id" ref="base.partner_demo_griya_persada"/>
     <field name="priority">1</field>
+    <field name="planned_date_begin">2026-11-16</field>
     <field name="date_deadline">2026-12-04</field>
+    <field name="allocated_hours">24.0</field>
     <field name="sequence">20</field>
     <field name="color">4</field>
     <field name="tag_ids" eval="[Command.set([ref('tag_demo_design')])]"/>
+    <field name="depend_on_ids" eval="[Command.set([ref('task_demo_brief')])]"/>
     <field name="description" type="html"><p>One wireframe per page type. The customer reviews them together.</p></field>
   </record>
   <record id="task_demo_wireframes_home" model="project.task">
     <field name="name">Home page wireframe</field>
     <field name="parent_id" ref="task_demo_wireframes"/>
     <field name="stage_id" search="[('project_id', '=', ref('project_demo_website')), ('name', '=', 'In Progress')]"/>
+    <field name="milestone_id" ref="milestone_demo_website_design"/>
     <field name="state">approved</field>
+    <field name="planned_date_begin">2026-11-16</field>
     <field name="date_deadline">2026-11-27</field>
+    <field name="allocated_hours">10.0</field>
     <field name="sequence">21</field>
     <field name="tag_ids" eval="[Command.set([ref('tag_demo_design')])]"/>
   </record>
   <record id="task_demo_wireframes_contact" model="project.task">
     <field name="name">Contact page wireframe</field>
     <field name="parent_id" ref="task_demo_wireframes"/>
+    <field name="milestone_id" ref="milestone_demo_website_design"/>
+    <field name="planned_date_begin">2026-11-25</field>
     <field name="date_deadline">2026-12-02</field>
+    <field name="allocated_hours">6.0</field>
     <field name="sequence">22</field>
     <field name="tag_ids" eval="[Command.set([ref('tag_demo_design')])]"/>
   </record>
@@ -85,10 +135,14 @@
     <field name="name">Choose the hosting plan</field>
     <field name="project_id" ref="project_demo_website"/>
     <field name="stage_id" search="[('project_id', '=', ref('project_demo_website')), ('name', '=', 'New')]"/>
+    <field name="milestone_id" ref="milestone_demo_website_launch"/>
     <field name="partner_id" ref="base.partner_demo_griya_persada"/>
     <field name="state">changes_requested</field>
-    <field name="date_deadline">2026-12-11</field>
+    <field name="planned_date_begin">2026-12-05</field>
+    <field name="date_deadline">2026-12-18</field>
+    <field name="allocated_hours">8.0</field>
     <field name="sequence">30</field>
+    <field name="depend_on_ids" eval="[Command.set([ref('task_demo_wireframes')])]"/>
     <field name="description" type="html"><p>Waiting for the customer's budget for the yearly plan.</p></field>
   </record>
   <record id="task_demo_old_blog" model="project.task">
@@ -104,9 +158,12 @@
     <field name="name">Count the stock before the move</field>
     <field name="project_id" ref="project_demo_warehouse"/>
     <field name="stage_id" search="[('project_id', '=', ref('project_demo_warehouse')), ('name', '=', 'New')]"/>
+    <field name="milestone_id" ref="milestone_demo_warehouse_transfer"/>
     <field name="partner_id" ref="base.partner_demo_toko_maju"/>
     <field name="priority">1</field>
+    <field name="planned_date_begin">2026-12-01</field>
     <field name="date_deadline">2026-12-18</field>
+    <field name="allocated_hours">16.0</field>
     <field name="sequence">10</field>
     <field name="tag_ids" eval="[Command.set([ref('tag_demo_operations')])]"/>
   </record>
@@ -114,16 +171,25 @@
     <field name="name">Book the trucks</field>
     <field name="project_id" ref="project_demo_warehouse"/>
     <field name="stage_id" search="[('project_id', '=', ref('project_demo_warehouse')), ('name', '=', 'In Progress')]"/>
+    <field name="milestone_id" ref="milestone_demo_warehouse_transfer"/>
     <field name="partner_id" ref="base.partner_demo_toko_maju"/>
+    <field name="planned_date_begin">2026-12-15</field>
     <field name="date_deadline">2027-01-08</field>
+    <field name="allocated_hours">8.0</field>
     <field name="sequence">20</field>
     <field name="tag_ids" eval="[Command.set([ref('tag_demo_operations')])]"/>
+    <field name="depend_on_ids" eval="[Command.set([ref('task_demo_stock_count')])]"/>
   </record>
   <record id="task_demo_labels" model="project.task">
     <field name="name">Print the new shelf labels</field>
     <field name="project_id" ref="project_demo_warehouse"/>
     <field name="stage_id" search="[('project_id', '=', ref('project_demo_warehouse')), ('name', '=', 'New')]"/>
+    <field name="milestone_id" ref="milestone_demo_warehouse_transfer"/>
+    <field name="state">waiting</field>
+    <field name="planned_date_begin">2027-01-05</field>
     <field name="date_deadline">2027-01-15</field>
+    <field name="allocated_hours">6.0</field>
     <field name="sequence">30</field>
+    <field name="depend_on_ids" eval="[Command.set([ref('task_demo_trucks')])]"/>
   </record>
 </erp>

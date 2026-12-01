@@ -2,7 +2,7 @@
 // Native Gantt reads use the action context and the normal web ORM access checks.
 // Resources and records are independently bounded. A period is never silently truncated.
 import { DateTime } from "luxon";
-import { type CalendarRange, computeRange } from "./calendar.js";
+import { type CalendarRange, computeRange, step } from "./calendar.js";
 import { decodeGroups } from "./list-groups.js";
 import { array, type Field, type GanttNode, type GanttScale, integer, object, text } from "./metadata.js";
 import { specification } from "./record.js";
@@ -55,6 +55,22 @@ const id = (value: unknown) => {
   const n = integer(value, "Gantt record ID");
   return n > 0 ? n : bad("record ID");
 };
+
+export function ganttPeriodRange(scale: GanttScale, date: DateTime): CalendarRange {
+  if (scale !== "quarter") return computeRange(scale, date, false);
+  const qStartMonth = Math.floor((date.month - 1) / 3) * 3 + 1;
+  const quarterFirst = date.set({ month: qStartMonth, day: 1 }).startOf("day");
+  const quarterNext = quarterFirst.plus({ months: 3 });
+  const start = quarterFirst.minus({ days: quarterFirst.weekday - 1 });
+  const end = quarterNext.weekday === 1
+    ? quarterNext
+    : quarterNext.plus({ days: 8 - quarterNext.weekday });
+  return { start, end };
+}
+
+export function ganttStep(scale: GanttScale, date: DateTime, direction: 1 | -1): DateTime {
+  return scale === "quarter" ? date.plus({ months: direction * 3 }) : step(scale, date, direction);
+}
 
 export function ganttRange(root: GanttNode, range: CalendarRange): unknown[] {
   const isDate = root.dateStart.kind === "date";
@@ -120,7 +136,7 @@ export async function readGantt(
   zone: string,
   signal: AbortSignal,
 ): Promise<GanttPage> {
-  const range = computeRange(state.scale, DateTime.fromISO(state.date, { zone }), false);
+  const range = ganttPeriodRange(state.scale, DateTime.fromISO(state.date, { zone }));
   const base = source.domain(), period = [...base, ...ganttRange(root, range)], group = root.groupBy;
   const expandable = Boolean(root.expandGroups && group?.relation && base.length === 0);
   const call = (model: string, method: string, params: Record<string, unknown>) =>
@@ -262,10 +278,12 @@ export function placeDisplayBars(
   }
   const minSpan = scale === "month"
     ? total / Math.max(1, dayCount)
+    : scale === "quarter"
+    ? total * 0.022
     : scale === "week"
     ? total * 0.046
     : total * 0.048;
-  const fullThreshold = scale === "month" ? 8 : scale === "week" ? 7 : 8;
+  const fullThreshold = scale === "quarter" ? 7 : scale === "month" ? 8 : scale === "week" ? 7 : 8;
   const tracks: number[] = [];
   const placed: DisplayPlacement[] = [];
   for (const bar of [...bars].sort((a, b) => +a.start - +b.start || +b.end - +a.end || a.id - b.id)) {

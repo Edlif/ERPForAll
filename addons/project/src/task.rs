@@ -121,6 +121,7 @@ pub struct ProjectTask {
             ("in_progress", "In Progress"),
             ("changes_requested", "Changes Requested"),
             ("approved", "Approved"),
+            ("waiting", "Waiting"),
             ("done", "Done"),
             ("cancelled", "Cancelled")
         ],
@@ -131,9 +132,35 @@ pub struct ProjectTask {
         string = "Status"
     )]
     pub state: Option<Arc<str>>,
+    /// Planned start date (paired with `date_deadline` for Gantt / Planning timelines).
+    #[field(date, index = true, tracking = true, string = "Start Date")]
+    pub planned_date_begin: Option<Date>,
     /// Due date.
     #[field(date, index = true, tracking = true, string = "Deadline")]
     pub date_deadline: Option<Date>,
+    /// Estimated effort in hours for planning and workload tracking.
+    #[field(float, digits = (8, 2), default = 0.0, string = "Allocated Time (h)")]
+    pub allocated_hours: Decimal,
+    /// Optional milestone of the task's project.
+    #[field(
+        many2one,
+        comodel = "project.milestone",
+        ondelete = "set null",
+        index = true,
+        tracking = true,
+        string = "Milestone"
+    )]
+    pub milestone_id: Option<RecId>,
+    /// Predecessor tasks that must finish before this task can proceed.
+    #[field(
+        many2many,
+        comodel = "project.task",
+        relation = "project_task_dependency_rel",
+        column1 = "task_id",
+        column2 = "depends_on_id",
+        string = "Blocked By"
+    )]
+    pub depend_on_ids: Vec<RecId>,
     /// The task this one is a subtask of. Deleting the parent keeps its subtasks as tasks of
     /// their own.
     #[field(
@@ -632,6 +659,95 @@ impl ProjectTask {
         if fenced && !ancestors.is_empty() {
             let ancestors: Vec<i64> = ancestors.into_iter().collect();
             publish_row_versions(tx, TASK_FENCE, &ancestors, "task").await?;
+        }
+        Ok(())
+    }
+
+    /// Planned start date cannot be after deadline, and allocated hours cannot be negative.
+    #[constrains("planned_date_begin", "date_deadline", "allocated_hours")]
+    async fn _check_planning_bounds(
+        this: &RecordSet<ProjectTask>,
+        tx: &mut Transaction,
+    ) -> Result<()> {
+        for task in this.as_records().iter() {
+            if let (Cell::Date(start), Cell::Date(end)) = (
+                task.cell(tx, "planned_date_begin").await?,
+                task.cell(tx, "date_deadline").await?,
+            ) && start > end
+            {
+                return Err(Error::validation(
+                    "Start Date (planned_date_begin) cannot be after Deadline (date_deadline).",
+                )
+                .with_fields(["planned_date_begin", "date_deadline"]));
+            }
+            let hours = match task.cell(tx, "allocated_hours").await? {
+                Cell::Float(v) => v,
+                Cell::Decimal(d) => d.to_string().parse::<f64>().unwrap_or(0.0),
+                Cell::Int(v) => v as f64,
+                _ => 0.0,
+            };
+            if hours < 0.0 {
+                return Err(Error::validation("Allocated Time (h) cannot be negative.")
+                    .with_fields(["allocated_hours"]));
+            }
+        }
+        Ok(())
+    }
+
+    /// A task's milestone must belong to the task's project.
+    #[constrains("milestone_id", "project_id")]
+    async fn _check_milestone_project(
+        this: &RecordSet<ProjectTask>,
+        tx: &mut Transaction,
+    ) -> Result<()> {
+        let milestones = this.env().records("project.milestone")?;
+        for task in this.as_records().iter() {
+            let Some(milestone) = field_id(tx, &task, "milestone_id").await? else {
+                continue;
+            };
+            let Some(project) = field_id(tx, &task, "project_id").await? else {
+                return Err(Error::validation(
+                    "A task without a project cannot belong to a milestone.",
+                )
+                .with_fields(["milestone_id"]));
+            };
+            let owner = field_id(tx, &milestones.browse([milestone])?, "project_id").await?;
+            if owner != Some(project) {
+                return Err(Error::validation(
+                    "The milestone (milestone_id) of a task must belong to the task's project.",
+                )
+                .with_fields(["milestone_id"]));
+            }
+        }
+        Ok(())
+    }
+
+    /// A task cannot block itself directly or transitively.
+    #[constrains("depend_on_ids")]
+    async fn _check_dependency_recursion(
+        this: &RecordSet<ProjectTask>,
+        tx: &mut Transaction,
+    ) -> Result<()> {
+        let tasks = this.env().records("project.task")?;
+        for id in this.as_records().rec_ids() {
+            let start = id.get();
+            let mut visited = BTreeSet::new();
+            let mut stack = vec![start];
+            while let Some(cur) = stack.pop() {
+                let deps = tasks.browse([cur])?.related(tx, "depend_on_ids").await?;
+                for dep in deps.rec_ids() {
+                    let dep_id = dep.get();
+                    if dep_id == start {
+                        return Err(Error::validation(
+                            "A task cannot depend on itself, directly or through another task.",
+                        )
+                        .with_fields(["depend_on_ids"]));
+                    }
+                    if visited.insert(dep_id) {
+                        stack.push(dep_id);
+                    }
+                }
+            }
         }
         Ok(())
     }

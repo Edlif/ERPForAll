@@ -5,7 +5,7 @@
 use erp_sdk::prelude::*;
 use erp_sdk::{Operation, SearchOptions, ValueMap};
 
-use crate::counts::{as_field, count_by};
+use crate::counts::{as_field, count_all_by, count_by};
 use crate::{CLOSED_STATES, MailActivityMixin, MailThread};
 
 /// A project. A project with a company is seen only in that company; a project without one is
@@ -92,6 +92,63 @@ pub struct ProjectProject {
     /// Active tasks the user may read that are neither done nor cancelled.
     #[field(integer, compute = "_compute_task_counts", string = "Open Tasks")]
     pub open_task_count: i32,
+    /// Health status mirrored from the latest project update (or set directly).
+    #[field(
+        selection,
+        selection = [
+            ("to_define", "Set Status"),
+            ("on_track", "On Track"),
+            ("at_risk", "At Risk"),
+            ("off_track", "Off Track"),
+            ("on_hold", "On Hold"),
+            ("done", "Done")
+        ],
+        default = "to_define",
+        required = true,
+        tracking = true,
+        string = "Status"
+    )]
+    pub last_update_status: Option<Arc<str>>,
+    /// Completion percentage mirrored from the latest project update (0 to 100).
+    #[field(integer, default = 0, string = "Progress (%)")]
+    pub last_update_progress: i32,
+    /// Project milestones.
+    #[field(
+        one2many,
+        comodel = "project.milestone",
+        inverse_name = "project_id",
+        string = "Milestones"
+    )]
+    pub milestone_ids: Vec<RecId>,
+    /// Number of milestones in this project.
+    #[field(
+        integer,
+        compute = "_compute_milestone_and_update_counts",
+        string = "Milestones"
+    )]
+    pub milestone_count: i32,
+    /// Number of reached milestones in this project.
+    #[field(
+        integer,
+        compute = "_compute_milestone_and_update_counts",
+        string = "Reached Milestones"
+    )]
+    pub milestone_reached_count: i32,
+    /// Periodic status updates on this project.
+    #[field(
+        one2many,
+        comodel = "project.update",
+        inverse_name = "project_id",
+        string = "Project Updates"
+    )]
+    pub update_ids: Vec<RecId>,
+    /// Number of status updates recorded for this project.
+    #[field(
+        integer,
+        compute = "_compute_milestone_and_update_counts",
+        string = "Updates"
+    )]
+    pub update_count: i32,
 }
 
 /// The fields a template stage passes to its copies.
@@ -446,18 +503,30 @@ impl ProjectProject {
                 return Ok(());
             }
             fence(tx, &ids).await?;
-            // Integrity, not access: a task of a project has the project's company, also a task
-            // a record rule hides from the caller, who was authorized on the project above.
+            // Integrity, not access: a task, milestone or update of a project has the project's
+            // company, also records a record rule hides from the caller, who was authorized above.
             let tasks = env
                 .sudo(true)
                 .records("project.task")?
                 .with_context([("active_test", Value::Bool(false))])
-                .search(tx, &Domain::field("project_id")?.in_(ids))
+                .search(tx, &Domain::field("project_id")?.in_(ids.clone()))
                 .await?;
             if !tasks.is_empty() {
                 tasks
-                    .write(tx, RawVals::new().set_cell("company_id", company))
+                    .write(tx, RawVals::new().set_cell("company_id", company.clone()))
                     .await?;
+            }
+            for child_model in ["project.milestone", "project.update"] {
+                let children = env
+                    .sudo(true)
+                    .records(child_model)?
+                    .search(tx, &Domain::field("project_id")?.in_(ids.clone()))
+                    .await?;
+                if !children.is_empty() {
+                    children
+                        .write(tx, RawVals::new().set_cell("company_id", company.clone()))
+                        .await?;
+                }
             }
             Ok(())
         })
@@ -505,6 +574,54 @@ impl ProjectProject {
         Ok(())
     }
 
+    #[compute(
+        depends = ["milestone_ids", "milestone_ids.is_reached", "update_ids"],
+        depends_context = ["uid", "allowed_company_ids"]
+    )]
+    async fn _compute_milestone_and_update_counts(
+        this: &RecordSet<ProjectProject>,
+        tx: &mut Transaction,
+        out: &mut Assign<'_, ProjectProject>,
+    ) -> Result<()> {
+        let ids: Vec<i64> = this
+            .as_records()
+            .rec_ids()
+            .iter()
+            .map(|id| id.get())
+            .collect();
+        let env = this.env();
+        let milestones =
+            count_all_by(tx, env, "project.milestone", "project_id", &ids, None).await?;
+        let reached = count_all_by(
+            tx,
+            env,
+            "project.milestone",
+            "project_id",
+            &ids,
+            Some(Domain::field("is_reached")?.eq(true)),
+        )
+        .await?;
+        let updates = count_all_by(tx, env, "project.update", "project_id", &ids, None).await?;
+        for (index, id) in ids.iter().enumerate() {
+            out.set(
+                index,
+                ProjectProject::MILESTONE_COUNT,
+                as_field(milestones.get(id).copied().unwrap_or(0), "milestone")?,
+            )?;
+            out.set(
+                index,
+                ProjectProject::MILESTONE_REACHED_COUNT,
+                as_field(reached.get(id).copied().unwrap_or(0), "reached milestone")?,
+            )?;
+            out.set(
+                index,
+                ProjectProject::UPDATE_COUNT,
+                as_field(updates.get(id).copied().unwrap_or(0), "update")?,
+            )?;
+        }
+        Ok(())
+    }
+
     /// Open the tasks of this project as a list (with its form), creating new ones in this project.
     #[method]
     #[rpc(effect = read)]
@@ -522,6 +639,90 @@ impl ProjectProject {
             ("target".into(), Value::str("current")),
             ("name".into(), Value::str(label)),
             ("res_model".into(), Value::str("project.task")),
+            (
+                "views".into(),
+                Value::list([
+                    Value::list([Value::Bool(false), Value::str("list")]),
+                    Value::list([Value::Bool(false), Value::str("form")]),
+                ]),
+            ),
+            (
+                "domain".into(),
+                Value::list([Value::list([
+                    Value::str("project_id"),
+                    Value::str("="),
+                    Value::Int(id),
+                ])]),
+            ),
+            (
+                "context".into(),
+                Value::Map(Arc::new(ValueMap::from([(
+                    "default_project_id".into(),
+                    Value::Int(id),
+                )]))),
+            ),
+        ]))))
+    }
+
+    /// Open the milestones of this project.
+    #[method]
+    #[rpc(effect = read)]
+    async fn action_view_milestones(
+        this: &RecordSet<ProjectProject>,
+        tx: &mut Transaction,
+    ) -> Result<Value> {
+        let id = this.as_records().ensure_one()?.int()?;
+        let label = match this.as_records().cell(tx, "name").await? {
+            Cell::Str(name) => format!("{name} — Milestones"),
+            _ => "Milestones".to_owned(),
+        };
+        Ok(Value::Map(Arc::new(ValueMap::from([
+            ("type".into(), Value::str("ir.actions.act_window")),
+            ("target".into(), Value::str("current")),
+            ("name".into(), Value::str(label)),
+            ("res_model".into(), Value::str("project.milestone")),
+            (
+                "views".into(),
+                Value::list([
+                    Value::list([Value::Bool(false), Value::str("list")]),
+                    Value::list([Value::Bool(false), Value::str("form")]),
+                ]),
+            ),
+            (
+                "domain".into(),
+                Value::list([Value::list([
+                    Value::str("project_id"),
+                    Value::str("="),
+                    Value::Int(id),
+                ])]),
+            ),
+            (
+                "context".into(),
+                Value::Map(Arc::new(ValueMap::from([(
+                    "default_project_id".into(),
+                    Value::Int(id),
+                )]))),
+            ),
+        ]))))
+    }
+
+    /// Open the status updates of this project.
+    #[method]
+    #[rpc(effect = read)]
+    async fn action_view_updates(
+        this: &RecordSet<ProjectProject>,
+        tx: &mut Transaction,
+    ) -> Result<Value> {
+        let id = this.as_records().ensure_one()?.int()?;
+        let label = match this.as_records().cell(tx, "name").await? {
+            Cell::Str(name) => format!("{name} — Updates"),
+            _ => "Project Updates".to_owned(),
+        };
+        Ok(Value::Map(Arc::new(ValueMap::from([
+            ("type".into(), Value::str("ir.actions.act_window")),
+            ("target".into(), Value::str("current")),
+            ("name".into(), Value::str(label)),
+            ("res_model".into(), Value::str("project.update")),
             (
                 "views".into(),
                 Value::list([

@@ -76,9 +76,13 @@ impl<'a> Gantt<'a> {
                 "label_field" => label_field = Some(value),
                 "color" => color = Some(value),
                 "string" => label = Some(value),
-                "default_scale" if matches!(value, "day" | "week" | "month") => scale = value,
+                "default_scale" if matches!(value, "day" | "week" | "month" | "quarter") => {
+                    scale = value
+                }
                 "default_scale" => {
-                    return Err(invalid("Gantt default_scale must be day, week or month."));
+                    return Err(invalid(
+                        "Gantt default_scale must be day, week, month or quarter.",
+                    ));
                 }
                 "create" => create = boolean(key, value)?,
                 "expand_groups" => expand = boolean(key, value)?,

@@ -1,0 +1,117 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: MIT OR Apache-2.0 -->
+<!-- Project Updates: periodic health reports (On Track, At Risk, Off Track, On Hold, Done)
+     that feed the parent project's health badge and progress indicator. -->
+<erp>
+  <record id="project_update_view_search" model="ir.ui.view">
+    <field name="name">project.update.search</field>
+    <field name="model">project.update</field>
+    <field name="arch" type="xml">
+      <search string="Project Updates">
+        <field name="name"/>
+        <field name="project_id"/>
+        <field name="user_id"/>
+        <filter name="on_track" string="On Track" domain="[('status', '=', 'on_track')]"/>
+        <filter name="at_risk" string="At Risk" domain="[('status', '=', 'at_risk')]"/>
+        <filter name="off_track" string="Off Track" domain="[('status', '=', 'off_track')]"/>
+        <filter name="on_hold" string="On Hold" domain="[('status', '=', 'on_hold')]"/>
+        <filter name="done" string="Done" domain="[('status', '=', 'done')]"/>
+        <group>
+          <filter name="group_project" string="Project" context="{'group_by': 'project_id'}"/>
+          <filter name="group_status" string="Status" context="{'group_by': 'status'}"/>
+          <filter name="group_author" string="Author" context="{'group_by': 'user_id'}"/>
+          <filter name="group_date" string="Date" context="{'group_by': 'date:month'}"/>
+        </group>
+      </search>
+    </field>
+  </record>
+
+  <record id="project_update_view_kanban" model="ir.ui.view">
+    <field name="name">project.update.kanban</field>
+    <field name="model">project.update</field>
+    <field name="arch" type="xml">
+      <kanban string="Project Updates">
+        <templates>
+          <t t-name="card">
+            <main>
+              <field name="name"/>
+              <field name="project_id"/>
+              <field name="date"/>
+            </main>
+            <footer>
+              <field name="status" widget="badge" options="{'tone_success': ['on_track', 'done'], 'tone_warning': ['at_risk'], 'tone_danger': ['off_track'], 'tone_muted': ['on_hold']}"/>
+              <field name="progress"/>
+              <field name="user_id" widget="many2one_avatar"/>
+            </footer>
+          </t>
+        </templates>
+      </kanban>
+    </field>
+  </record>
+
+  <record id="project_update_view_list" model="ir.ui.view">
+    <field name="name">project.update.list</field>
+    <field name="model">project.update</field>
+    <field name="arch" type="xml">
+      <list string="Project Updates">
+        <field name="date"/>
+        <field name="name"/>
+        <field name="project_id"/>
+        <field name="status" widget="badge" options="{'tone_success': ['on_track', 'done'], 'tone_warning': ['at_risk'], 'tone_danger': ['off_track'], 'tone_muted': ['on_hold']}"/>
+        <field name="progress"/>
+        <field name="user_id" widget="many2one_avatar"/>
+      </list>
+    </field>
+  </record>
+
+  <record id="project_update_view_form" model="ir.ui.view">
+    <field name="name">project.update.form</field>
+    <field name="model">project.update</field>
+    <field name="arch" type="xml">
+      <form string="Project Update">
+        <sheet>
+          <div class="oe_title">
+            <h1><field name="name" placeholder="e.g. Weekly Status — Sprint 3"/></h1>
+          </div>
+          <group>
+            <group>
+              <field name="project_id"/>
+              <field name="status"/>
+              <field name="progress"/>
+            </group>
+            <group>
+              <field name="date"/>
+              <field name="user_id" widget="many2one_avatar"/>
+              <field name="company_id" readonly="1"/>
+            </group>
+          </group>
+          <notebook>
+            <page name="summary" string="Summary">
+              <field name="description" widget="html"/>
+            </page>
+          </notebook>
+        </sheet>
+        <chatter/>
+      </form>
+    </field>
+  </record>
+
+  <record id="project_update_view_graph" model="ir.ui.view">
+    <field name="name">project.update.graph</field>
+    <field name="model">project.update</field>
+    <field name="arch" type="xml">
+      <graph string="Project Updates" type="bar">
+        <field name="project_id"/>
+        <field name="status"/>
+      </graph>
+    </field>
+  </record>
+
+  <record id="project_update_action" model="ir.actions.act_window">
+    <field name="name">Project Updates</field>
+    <field name="res_model">project.update</field>
+    <field name="view_mode">kanban,list,form,graph</field>
+    <field name="view_id" ref="project_update_view_kanban"/>
+    <field name="search_view_id" ref="project_update_view_search"/>
+  </record>
+</erp>

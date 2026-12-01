@@ -754,7 +754,7 @@ value: string,
  */
 tone: ProgressTone, };
 export type CalendarScale = "day" | "week" | "month" | "year";
-export type GanttScale = "day" | "week" | "month";
+export type GanttScale = "day" | "week" | "month" | "quarter";
 export type GraphMode = "bar" | "line" | "pie";
 export type GraphRole = "group" | "measure";
 export type GraphOrder = "asc" | "desc";

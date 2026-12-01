@@ -32,4 +32,24 @@
     <field name="view_id" ref="project_task_view_graph"/>
     <field name="search_view_id" ref="project_task_view_search"/>
   </record>
+
+  <record id="project_task_burndown_view_graph" model="ir.ui.view">
+    <field name="name">project.task.burndown.graph</field>
+    <field name="model">project.task</field>
+    <field name="priority" eval="20"/>
+    <field name="arch" type="xml">
+      <graph string="Burndown Chart" type="line" stacked="1">
+        <field name="date_deadline" interval="month"/>
+        <field name="stage_id"/>
+      </graph>
+    </field>
+  </record>
+
+  <record id="project_task_burndown_action" model="ir.actions.act_window">
+    <field name="name">Burndown Chart</field>
+    <field name="res_model">project.task</field>
+    <field name="view_mode">graph,pivot,list,form</field>
+    <field name="view_id" ref="project_task_burndown_view_graph"/>
+    <field name="search_view_id" ref="project_task_view_search"/>
+  </record>
 </erp>

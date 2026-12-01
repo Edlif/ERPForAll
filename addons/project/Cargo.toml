@@ -16,6 +16,7 @@ workspace = true
 [dev-dependencies]
 erp-addon-base.workspace = true
 erp-addon-web.workspace = true
+erp-addon-web-gantt.workspace = true
 erp-addon-mail.workspace = true
 erp-testkit.workspace = true
 tokio = { workspace = true, features = ["macros", "rt"] }

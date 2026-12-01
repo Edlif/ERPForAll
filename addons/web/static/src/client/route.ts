@@ -30,7 +30,7 @@ export interface Route {
   /** Calendar state: the scale and the day it shows (`YYYY-MM-DD`). */
   calendar_scale?: "day" | "week" | "month" | "year";
   calendar_date?: string;
-  gantt_scale?: "day" | "week" | "month";
+  gantt_scale?: "day" | "week" | "month" | "quarter";
   gantt_date?: string;
   gantt_offset?: string;
   gantt_query?: string;
@@ -155,7 +155,7 @@ function validate(route: Route): void {
         break;
       case "view_type": if (value !== "list" && value !== "form" && value !== "pivot" && value !== "calendar" && value !== "gantt" && value !== "graph" && value !== "kanban" && value !== "hierarchy" && value !== "activity" && value !== "map") return fail(key); break;
       case "calendar_scale": if (value !== "day" && value !== "week" && value !== "month" && value !== "year") return fail(key); break;
-      case "gantt_scale": if (value !== "day" && value !== "week" && value !== "month") return fail(key); break;
+      case "gantt_scale": if (value !== "day" && value !== "week" && value !== "month" && value !== "quarter") return fail(key); break;
       case "gantt_offset": if (!/^(0|[1-9][0-9]{0,9})$/.test(value) || Number(value) > 2147483647) return fail(key); break;
       case "gantt_query": if (Array.from(value).length > 120) return fail(key); break;
       case "gantt_date": case "calendar_date": if (!calendarDate(value)) return fail(key); break;

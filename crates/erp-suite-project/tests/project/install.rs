@@ -133,6 +133,18 @@ fn project_installs_template_stages_access_and_menus() {
             declared_access(&client).await,
             [
                 row(
+                    "access_project_milestone_manager",
+                    "project.group_project_manager",
+                    "crud",
+                    ""
+                ),
+                row(
+                    "access_project_milestone_user",
+                    "project.group_project_user",
+                    "cru",
+                    ""
+                ),
+                row(
                     "access_project_project_manager",
                     "project.group_project_manager",
                     "crud",
@@ -182,6 +194,18 @@ fn project_installs_template_stages_access_and_menus() {
                 ),
                 row(
                     "access_project_task_user",
+                    "project.group_project_user",
+                    "cru",
+                    ""
+                ),
+                row(
+                    "access_project_update_manager",
+                    "project.group_project_manager",
+                    "crud",
+                    ""
+                ),
+                row(
+                    "access_project_update_user",
                     "project.group_project_user",
                     "cru",
                     ""

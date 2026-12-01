@@ -8,3 +8,7 @@ access_project_task_type_manager,Stages for project managers,project.model_proje
 access_project_task_type_scope,Stages of readable projects,project.model_project_task_type,,crud,"['|', ('project_id', '=', False), ('project_id', 'access', 'read')]"
 access_project_tags_user,Tags for project users,project.model_project_tags,project.group_project_user,cr,
 access_project_tags_manager,Tags for project managers,project.model_project_tags,project.group_project_manager,crud,
+access_project_milestone_user,Milestones for project users,project.model_project_milestone,project.group_project_user,cru,
+access_project_milestone_manager,Milestones for project managers,project.model_project_milestone,project.group_project_manager,crud,
+access_project_update_user,Updates for project users,project.model_project_update,project.group_project_user,cru,
+access_project_update_manager,Updates for project managers,project.model_project_update,project.group_project_manager,crud,

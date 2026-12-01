@@ -37,6 +37,7 @@ fn builder_with(extra: &[&'static erp_sdk::AddonDescriptor]) -> erp_testkit::Har
     let addons: Vec<&'static erp_sdk::AddonDescriptor> = [
         &erp_addon_base::ADDON,
         &erp_addon_web::ADDON,
+        &erp_addon_web_gantt::ADDON,
         &erp_addon_mail::ADDON,
         &erp_addon_project::ADDON,
     ]

@@ -16,6 +16,7 @@ fn registry() -> erp_sdk::Registry {
     erp_sdk::RegistryBuilder::new([
         &erp_addon_base::ADDON,
         &erp_addon_web::ADDON,
+        &erp_addon_web_gantt::ADDON,
         &erp_addon_mail::ADDON,
         &erp_addon_project::ADDON,
     ])
@@ -48,10 +49,45 @@ fn the_four_models_link_with_their_fields() {
                 "company_id",
                 "task_ids",
                 "type_ids",
+                "milestone_ids",
+                "update_ids",
+                "last_update_status",
+                "last_update_progress",
                 "task_count",
                 "open_task_count",
+                "milestone_count",
+                "milestone_reached_count",
+                "update_count",
                 "message_ids",
                 "activity_ids",
+            ][..],
+        ),
+        (
+            "project.milestone",
+            &[
+                "name",
+                "project_id",
+                "deadline",
+                "is_reached",
+                "reached_date",
+                "quantity_percentage",
+                "company_id",
+                "task_ids",
+                "task_count",
+            ][..],
+        ),
+        (
+            "project.update",
+            &[
+                "name",
+                "project_id",
+                "status",
+                "progress",
+                "user_id",
+                "date",
+                "description",
+                "company_id",
+                "message_ids",
             ][..],
         ),
         (
@@ -64,14 +100,18 @@ fn the_four_models_link_with_their_fields() {
                 "color",
                 "project_id",
                 "stage_id",
+                "milestone_id",
                 "user_ids",
                 "partner_id",
                 "tag_ids",
                 "priority",
                 "state",
+                "planned_date_begin",
                 "date_deadline",
+                "allocated_hours",
                 "parent_id",
                 "child_ids",
+                "depend_on_ids",
                 "company_id",
                 "date_last_stage_update",
                 "message_ids",
@@ -234,6 +274,7 @@ fn the_task_state_has_exactly_the_five_states() {
             "in_progress",
             "changes_requested",
             "approved",
+            "waiting",
             "done",
             "cancelled"
         ]
@@ -289,6 +330,8 @@ fn manifest_lists_exactly_the_shipped_files() {
             "data/project_data.xml",
             "views/project_tags_views.xml",
             "views/project_task_type_views.xml",
+            "views/project_milestone_views.xml",
+            "views/project_update_views.xml",
             "views/project_task_views.xml",
             "views/project_project_views.xml",
             "views/project_overview_views.xml",
@@ -307,7 +350,7 @@ fn manifest_lists_exactly_the_shipped_files() {
         demo.into_iter().collect::<BTreeSet<_>>(),
         shipped(&["demo"])
     );
-    assert_eq!(manifest["version"].as_str(), Some("1.1.0"));
+    assert_eq!(manifest["version"].as_str(), Some("1.2.0"));
     assert_eq!(manifest["icon"].as_str(), Some("lucide:folder-kanban"));
 }
 

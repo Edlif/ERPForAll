@@ -67,6 +67,17 @@ fn interval_models_can_publish_typed_gantt_views() -> Result<(), Box<dyn std::er
         )
         .is_ok()
     );
+    assert!(
+        Gantt::parse(
+            [
+                ("date_start", "first_date"),
+                ("date_stop", "last_date"),
+                ("default_scale", "quarter")
+            ],
+            field
+        )
+        .is_ok()
+    );
     Ok(())
 }
 

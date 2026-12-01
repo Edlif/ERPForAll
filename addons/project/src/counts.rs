@@ -20,11 +20,27 @@ pub(crate) async fn count_by(
     ids: &[i64],
     extra: Option<Domain>,
 ) -> Result<BTreeMap<i64, i64>> {
+    let domain = match extra {
+        Some(extra) => Domain::field("active")?.eq(true) & extra,
+        None => Domain::field("active")?.eq(true),
+    };
+    count_all_by(tx, env, model, field, ids, Some(domain)).await
+}
+
+/// Rows of `model` matching `extra` per value of its many2one `field` (for models without `active`).
+pub(crate) async fn count_all_by(
+    tx: &mut Transaction,
+    env: &Env,
+    model: &str,
+    field: &str,
+    ids: &[i64],
+    extra: Option<Domain>,
+) -> Result<BTreeMap<i64, i64>> {
     let mut out = BTreeMap::new();
     if ids.is_empty() {
         return Ok(out);
     }
-    let mut domain = Domain::field(field)?.in_(ids.to_vec()) & Domain::field("active")?.eq(true);
+    let mut domain = Domain::field(field)?.in_(ids.to_vec());
     if let Some(extra) = extra {
         domain = domain & extra;
     }

@@ -26,6 +26,7 @@ erp-addon-sales_team.workspace = true
 erp-addon-stock.workspace = true
 erp-addon-uom.workspace = true
 erp-addon-web.workspace = true
+erp-addon-web-gantt.workspace = true
 erp-modules.workspace = true
 erp-orm.workspace = true
 erp-fields.workspace = true

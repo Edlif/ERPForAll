@@ -45,19 +45,21 @@ the old company; two concurrent subtask changes never close a cycle the same way
 their rows only after the user was authorized, so two such transactions in flight together may \
 deadlock rather than fail at once; the retry is the same.
 """
-version = "1.1.0"
+version = "1.2.0"
 license = "MIT OR Apache-2.0"
 author = "ERPForAll"
 category = "Services/Project"
 application = true
 icon = "lucide:folder-kanban"
-depends = ["base", "web", "mail"]
+depends = ["base", "web", "mail", "web_gantt"]
 data = [
     "security/project_security.xml",
     "security/ir.access.csv",
     "data/project_data.xml",
     "views/project_tags_views.xml",
     "views/project_task_type_views.xml",
+    "views/project_milestone_views.xml",
+    "views/project_update_views.xml",
     "views/project_task_views.xml",
     "views/project_project_views.xml",
     "views/project_overview_views.xml",

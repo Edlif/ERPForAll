@@ -314,7 +314,12 @@ choice!(CalendarScale {
     Month,
     Year
 });
-choice!(GanttScale { Day, Week, Month });
+choice!(GanttScale {
+    Day,
+    Week,
+    Month,
+    Quarter
+});
 choice!(GraphMode { Bar, Line, Pie });
 choice!(GraphRole { Group, Measure });
 choice!(GraphOrder { Asc, Desc });

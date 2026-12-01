@@ -1,6 +1,5 @@
 /*! SPDX-License-Identifier: MIT OR Apache-2.0 */
 import { DateTime } from "luxon";
-import { step } from "./calendar.js";
 import { button, el, errorMessage } from "./dom.js";
 import type { EditorLocale } from "./datetime-values.js";
 import {
@@ -10,6 +9,7 @@ import {
   type GanttPage,
   type GanttSource,
   type GanttState,
+  ganttStep,
   placeDisplayBars,
   readGantt,
 } from "./gantt.js";
@@ -28,13 +28,19 @@ interface Options extends GanttSource {
   changed?: (state: GanttState) => void;
   run: (job: () => Promise<void>) => void;
 }
-const SCALES: readonly GanttScale[] = ["day", "week", "month"];
+const SCALES: readonly GanttScale[] = ["day", "week", "month", "quarter"];
 const TRACK_STEP_REM = 2.65;
 const TRACK_PAD_REM = 0.6;
 const SUBROW_HEIGHT_REM = 3.05;
 
 function scaleLabel(scale: GanttScale): string {
-  return scale === "day" ? t("Day") : scale === "week" ? t("Week") : t("Month");
+  return scale === "day"
+    ? t("Day")
+    : scale === "week"
+    ? t("Week")
+    : scale === "month"
+    ? t("Month")
+    : t("Quarter");
 }
 
 function ganttRoot(view: View): GanttNode {
@@ -111,7 +117,7 @@ export function mountGantt(o: Options) {
   const zoneBadge = el("span", [o.scopeLabel, zone].filter(Boolean).join(" · "), "gantt-zone");
   const safelyReload = () => o.run(reload);
   const changePeriod = (delta: 1 | -1) => {
-    state.date = step(state.scale, DateTime.fromISO(state.date, { zone }), delta).toISODate()!;
+    state.date = ganttStep(state.scale, DateTime.fromISO(state.date, { zone }), delta).toISODate()!;
     state.offset = 0;
     safelyReload();
   };
@@ -287,8 +293,13 @@ export function mountGantt(o: Options) {
     const nowIso = nowInstant.toISODate();
     const isDay = state.scale === "day";
     const isMonth = state.scale === "month";
+    const isQuarter = state.scale === "quarter";
     const tickDates: DateTime[] = [];
-    for (let d = from; d < until; d = isDay ? d.plus({ hours: 2 }) : d.plus({ days: 1 })) tickDates.push(d);
+    for (
+      let d = from;
+      d < until;
+      d = isDay ? d.plus({ hours: 2 }) : isQuarter ? d.plus({ weeks: 1 }) : d.plus({ days: 1 })
+    ) tickDates.push(d);
     const ticks: Tick[] = tickDates.map((d, i) => {
       const stop = tickDates[i + 1] ?? until;
       return {
@@ -296,19 +307,21 @@ export function mountGantt(o: Options) {
         stop,
         left: 100 * (+d - +from) / totalMs,
         width: 100 * (+stop - +d) / totalMs,
-        weekend: !isDay && (d.weekday === 6 || d.weekday === 7),
-        today: !isDay && d.toISODate() === nowIso,
+        weekend: !isDay && !isQuarter && (d.weekday === 6 || d.weekday === 7),
+        today: isQuarter
+          ? (+nowInstant >= +d && +nowInstant < +stop)
+          : !isDay && d.toISODate() === nowIso,
       };
     });
     table.style.setProperty("--gantt-cols", String(ticks.length));
-    const nowPct = isDay && +nowInstant >= +from && +nowInstant <= +until
+    const nowPct = (isDay || isQuarter) && +nowInstant >= +from && +nowInstant <= +until
       ? 100 * (+nowInstant - +from) / totalMs
       : null;
 
-    for (const tick of ticks) {
+    for (const [tickIdx, tick] of ticks.entries()) {
       const d = tick.start;
       const node = isDay ? el("span") : button("", () => {
-        state.scale = "day";
+        state.scale = isQuarter ? "week" : "day";
         state.date = d.toISODate()!;
         state.offset = 0;
         safelyReload();
@@ -317,6 +330,12 @@ export function mountGantt(o: Options) {
       if (isDay) {
         node.classList.add("gantt-tick-hour");
         node.textContent = d.toFormat("HH:mm");
+      } else if (isQuarter) {
+        node.classList.add("gantt-tick-quarter");
+        node.append(
+          el("span", d.toFormat("d LLL"), "gantt-tick-dow"),
+          el("span", `W${tickIdx + 1}`, "gantt-tick-day gantt-tick-weeknum"),
+        );
       } else if (isMonth) {
         node.classList.add("gantt-tick-month");
         node.append(
@@ -333,7 +352,9 @@ export function mountGantt(o: Options) {
       node.style.insetInlineStart = tick.left + "%";
       node.style.inlineSize = tick.width + "%";
       if (!isDay) {
-        node.title = d.toLocaleString(DateTime.DATE_FULL);
+        node.title = isQuarter
+          ? `W${tickIdx + 1} · ${d.toFormat("d LLL")} – ${tick.stop.minus({ days: 1 }).toFormat("d LLL yyyy")}`
+          : d.toLocaleString(DateTime.DATE_FULL);
         node.setAttribute("aria-label", node.title);
         if (tick.weekend) node.dataset["weekend"] = "true";
         if (tick.today) node.setAttribute("aria-current", "date");
@@ -495,6 +516,8 @@ export function mountGantt(o: Options) {
     const d = DateTime.fromISO(state.date, { zone, locale });
     period.textContent = state.scale === "day"
       ? d.toLocaleString(DateTime.DATE_FULL)
+      : state.scale === "quarter"
+      ? `Q${Math.floor((d.month - 1) / 3) + 1} ${d.year}`
       : state.scale === "month"
       ? d.toFormat("LLLL yyyy")
       : d.startOf("week").toFormat("d LLL") + " – " + d.endOf("week").toFormat("d LLL yyyy");

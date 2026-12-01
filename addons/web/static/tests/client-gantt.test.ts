@@ -351,3 +351,29 @@ test("ungrouped Gantt renders 1:1 rows without expand buttons or sub-rows", asyn
   expect(handle.element.querySelector(".gantt-bar")?.getAttribute("data-tier")).toBe("full");
   handle.dispose();
 });
+
+test("quarter scale renders weekly W1..Wn ticks, steps by quarter, and drills into week on tick click", async () => {
+  const r = describe({ default_scale: "quarter" }, "date");
+  const dateRow = { ...row, begins: "2026-01-12", ends: "2026-01-23" };
+  const env = source([assets, rows(dateRow), assets, rows(dateRow)]);
+  const handle = mountGantt({
+    ...env,
+    view: r,
+    locale: { lang: "en_US", tz: "UTC", date_format: "", time_format: "" },
+    initial: { ...initial, date: "2026-02-10", scale: "quarter" },
+    open: vi.fn(async () => {}),
+    run: (job) => void job(),
+  });
+  await handle.reload();
+  expect(handle.element.querySelector(".gantt-period")?.textContent).toBe("Q1 2026");
+  const ticks = handle.element.querySelectorAll<HTMLButtonElement>(".gantt-tick-quarter");
+  expect(ticks.length).toBeGreaterThanOrEqual(13);
+  expect(ticks[0]!.textContent).toContain("W1");
+  expect(ticks[12]!.textContent).toContain("W13");
+  expect(handle.element.querySelector(".gantt-bar")?.getAttribute("data-tier")).toBe("full");
+  // Clicking a week tick drills into week scale on that week's start date
+  ticks[2]!.click();
+  await vi.waitFor(() => expect(handle.state().scale).toBe("week"));
+  expect(handle.state().date).toBe("2026-01-12");
+  handle.dispose();
+});
