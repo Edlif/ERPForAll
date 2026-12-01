@@ -728,7 +728,7 @@ test("inline entry loads line defaults, adds an inline row with relation search 
   expect(freshRow).not.toBeNull();
   freshRow.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
   expect(node.querySelector("tbody tr.x2many-row-editing")).toBeNull();
-  expect(change).toHaveBeenLastCalledWith([]);
+  expect(change).not.toHaveBeenCalled();
 
   // 2. Add a line again, pick a relation value inline via the cell's combobox (no modal), and verify Search more… is offered.
   node.querySelector<HTMLButtonElement>(".x2many-add")!.click();
@@ -1279,4 +1279,35 @@ test("attachSubviews and specification stay acyclic when a nested comodel has a 
   expect(childField.subview?.form).toBeDefined();
   const taskSpec = specification(taskDesc.views.get("form")!.fields);
   expect(taskSpec).toHaveProperty("child_ids.fields.name");
+});
+
+test("lineCommands defers required-field validation during onchange (refs=true) and enforces it strictly on save (refs=false)", () => {
+  const reqCurrency = field("currency_id", "many2one", { label: "Currency", required: true, relation: "res.currency" });
+  const reqTitle = field("name", "char", { label: "Title", required: true });
+  const lineForm: View = {
+    type: "form",
+    mode: "record",
+    fields: [reqTitle, reqCurrency],
+    nodes: [{ kind: "root", children: [
+      { kind: "field", field: reqTitle, label: "Title", widget: "char" },
+      { kind: "field", field: reqCurrency, label: "Currency", widget: "many2one" },
+    ] }],
+  };
+  const lineSub: Subview = {
+    model: "account.move.line",
+    list: [reqTitle],
+    form: lineForm,
+    fields: new Map([[reqTitle.name, reqTitle], [reqCurrency.name, reqCurrency]]),
+  };
+  const o2m = field("invoice_line_ids", "one2many", {
+    label: "Invoice Lines",
+    relation: "account.move.line",
+    relationField: "move_id",
+    subview: lineSub,
+  });
+  const incompleteLine = { __key: "line_99", name: "Paper" }; // currency_id not populated yet
+  // During onchange (`refs = true`), incomplete line serializes cleanly without throwing.
+  expect(lineCommands(o2m, [incompleteLine], [], true)).toEqual([[0, "line_99", { name: "Paper" }]]);
+  // During save (`refs = false`), missing required Currency is strictly refused.
+  expect(() => lineCommands(o2m, [incompleteLine], [], false)).toThrow("Currency is required.");
 });

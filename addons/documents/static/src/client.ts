@@ -12,12 +12,16 @@ import {
   showFileThumbnail,
   recordFormAction,
   registerClientAction,
+  registerFieldWidget,
+  resolveFieldWidget,
   relatedId,
   icon,
   workspacePage,
   type ClientActionEnvironment,
   type ClientActionHandle,
   type IconName,
+  type WidgetEnvironment,
+  type WidgetHandle,
   type WorkspaceRecord,
   type WorkspaceQuery,
 } from "@erpforall/client";
@@ -989,3 +993,147 @@ export async function workspace(env: ClientActionEnvironment): Promise<ClientAct
   };
 }
 registerClientAction("documents.workspace", { create: workspace });
+
+interface VersionAttachmentMeta {
+  readonly attachmentId: number;
+  readonly name: string;
+  readonly mimetype: string;
+}
+
+/** Form widget that preserves the underlying field display while adding inline Preview and Download
+ *  actions (backed by `openDocumentViewer`) for `documents.document` and `documents.version` forms,
+ *  including when opened inside `x2many` dialogs from Project, Task, Sales, Purchase, Account, or HR. */
+export function documentPreviewField(environment: WidgetEnvironment): WidgetHandle {
+  const viewContext = environment.viewContext ?? "form";
+  const base = resolveFieldWidget(environment.field.kind, viewContext).render({
+    ...environment,
+    field: { ...environment.field, widget: environment.field.kind },
+  });
+  if (viewContext !== "form") return base;
+
+  const versionId = environment.field.kind === "many2one"
+    ? relatedId(environment.value)
+    : environment.model === "documents.version" && typeof environment.values?.["id"] === "number" && environment.values["id"] > 0
+    ? environment.values["id"]
+    : null;
+  if (!versionId) return base;
+
+  const tr = (en: string, id: string) => (environment.editorLocale?.lang?.startsWith("id") ? id : en);
+  let disposed = false;
+  let cached: Promise<VersionAttachmentMeta> | undefined;
+  const loadVersionMeta = (): Promise<VersionAttachmentMeta> => {
+    if (!cached) {
+      cached = (async () => {
+        const result = await environment.rpc.call(
+          "documents.version",
+          "web_read",
+          {
+            ids: [versionId],
+            specification: {
+              attachment_id: { fields: { display_name: {} } },
+              name: {},
+              mimetype: {},
+            },
+            context: environment.context,
+          },
+          environment.signal ? { signal: environment.signal } : undefined,
+        );
+        const rows = Array.isArray(result) ? result : [];
+        const row = rows[0] && typeof rows[0] === "object" ? (rows[0] as Record<string, unknown>) : undefined;
+        const attachmentId = relatedId(row?.["attachment_id"]);
+        if (!attachmentId) throw new Error(tr("This document version has no file attached.", "Versi dokumen ini belum memiliki berkas."));
+        const name = typeof row?.["name"] === "string" && row["name"]
+          ? row["name"]
+          : typeof environment.values?.["name"] === "string" && environment.values["name"]
+          ? environment.values["name"]
+          : "Document";
+        const mimetype = typeof row?.["mimetype"] === "string"
+          ? row["mimetype"]
+          : typeof environment.values?.["mimetype"] === "string"
+          ? environment.values["mimetype"]
+          : "";
+        return { attachmentId, name, mimetype };
+      })().catch((error) => {
+        cached = undefined;
+        throw error;
+      });
+    }
+    return cached;
+  };
+
+  const bar = el("div", undefined, "document-form-preview-actions");
+  const previewBtn = button("", () => {
+    const work = async () => {
+      previewBtn.disabled = true;
+      try {
+        const meta = await loadVersionMeta();
+        if (disposed || environment.signal?.aborted) return;
+        const file = attachmentViewerFile({
+          id: meta.attachmentId,
+          name: meta.name,
+          mimetype: meta.mimetype,
+        });
+        if (file && environment.messages?.dialogs) {
+          openDocumentViewer(
+            {
+              rpc: environment.rpc,
+              dialogs: environment.messages.dialogs,
+              limits: () => readViewerLimits(environment.rpc),
+              ...(environment.report ? { report: environment.report } : {}),
+            },
+            [file],
+          );
+          return;
+        }
+        window.open(`/erp/content/${meta.attachmentId}?download=true`, "_blank", "noopener");
+      } catch (error) {
+        if (!disposed && !environment.signal?.aborted) environment.report?.(error);
+      } finally {
+        if (!disposed) previewBtn.disabled = false;
+      }
+    };
+    if (environment.run) environment.run(work);
+    else void work();
+  }, "erp-button document-form-preview-btn");
+  previewBtn.append(icon("zoom-in"), el("span", tr("Preview", "Pratinjau")));
+
+  const downloadBtn = button("", () => {
+    const work = async () => {
+      downloadBtn.disabled = true;
+      try {
+        const meta = await loadVersionMeta();
+        if (disposed || environment.signal?.aborted) return;
+        const link = document.createElement("a");
+        link.href = `/erp/content/${meta.attachmentId}?download=true`;
+        link.download = meta.name;
+        link.rel = "noopener";
+        link.click();
+      } catch (error) {
+        if (!disposed && !environment.signal?.aborted) environment.report?.(error);
+      } finally {
+        if (!disposed) downloadBtn.disabled = false;
+      }
+    };
+    if (environment.run) environment.run(work);
+    else void work();
+  }, "erp-button document-form-download-btn");
+  downloadBtn.append(icon("download"), el("span", tr("Download", "Unduh")));
+
+  bar.append(previewBtn, downloadBtn);
+  const host = base.node.querySelector<HTMLElement>(".field-value, .field-control") ?? base.node;
+  host.append(bar);
+
+  return {
+    ...base,
+    dispose() {
+      disposed = true;
+      bar.remove();
+      base.dispose();
+    },
+  };
+}
+
+registerFieldWidget("documents.preview", {
+  kinds: ["many2one", "char"],
+  render: documentPreviewField,
+});

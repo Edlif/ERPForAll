@@ -45,10 +45,14 @@ function lines(value: unknown, label: string): Line[] {
  */
 export function lineCommands(field: Field, value: unknown, initial: unknown, refs = false): unknown[] {
   const subview = field.subview, commands: unknown[] = [], kept = new Set<number>();
+  // During onchange (`refs = true`), lines may still be mid-edit or waiting for server onchange
+  // to populate derived required fields (e.g. account.move.line currency_id); validate required
+  // fields strictly on save (`refs = false`).
+  const validate = !refs;
   for (const line of lines(value, "one2many lines")) {
     if (line["id"] === undefined) {
       if (!subview) throw new ClientError("unsupported", `${field.label}: lines cannot be created without the line views.`);
-      commands.push([0, refs && typeof line["__key"] === "string" && line["__key"] ? line["__key"] : 0, lineVals(subview, line, null)]);
+      commands.push([0, refs && typeof line["__key"] === "string" && line["__key"] ? line["__key"] : 0, lineVals(subview, line, null, validate)]);
       continue;
     }
     const id = integer(line["id"], "line id");
@@ -56,7 +60,7 @@ export function lineCommands(field: Field, value: unknown, initial: unknown, ref
     if (line["__changed"] === undefined) continue;
     if (!subview) throw new ClientError("unsupported", `${field.label}: lines cannot be edited without the line views.`);
     const changed = array(line["__changed"], "changed line fields").map(name => text(name, "changed line field"));
-    if (changed.length) commands.push([1, id, lineVals(subview, line, changed)]);
+    if (changed.length) commands.push([1, id, lineVals(subview, line, changed, validate)]);
   }
   for (const line of lines(initial, "stored one2many lines")) {
     // a new form's default lines were never stored: nothing to delete
@@ -88,10 +92,10 @@ function untouchedEmptyRelation(field: Field, line: Line): boolean {
   return field.kind === "many2many" && (value === false || Array.isArray(value) && value.length === 0)
     && !(typeof key === "string" && touchedNewLines.get(key)?.has(field.name));
 }
-function lineVals(subview: Subview, line: Line, changed: readonly string[] | null): Record<string, unknown> {
+function lineVals(subview: Subview, line: Line, changed: readonly string[] | null, validate = true): Record<string, unknown> {
   const vals: Record<string, unknown> = {};
   for (const field of linePolicy(subview, line)) {
-    if (field.required && !field.readonly && !field.invisible && field.kind !== "boolean" && (line[field.name] === false || line[field.name] === null || line[field.name] === undefined || line[field.name] === "" || Array.isArray(line[field.name]) && (line[field.name] as unknown[]).length === 0)) throw new ClientError("validation", `${field.label} is required.`);
+    if (validate && field.required && !field.readonly && !field.invisible && field.kind !== "boolean" && (line[field.name] === false || line[field.name] === null || line[field.name] === undefined || line[field.name] === "" || Array.isArray(line[field.name]) && (line[field.name] as unknown[]).length === 0)) throw new ClientError("validation", `${field.label} is required.`);
     if (field.name === "id" || field.readonly && !field.forceSave || field.kind === "one2many" || !Object.hasOwn(line, field.name)) continue;
     if (changed && !changed.includes(field.name)) continue;
     if (!changed && untouchedEmptyRelation(field, line)) continue;

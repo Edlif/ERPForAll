@@ -199,7 +199,7 @@ export function one2manyField(environment: WidgetEnvironment): WidgetHandle {
       const idx = liveItems.findIndex((line, i) => rowIdentity(line, i) === current.rowKey);
       if (idx >= 0 && liveItems[idx]!["id"] === undefined) {
         liveItems = liveItems.filter((_, i) => i !== idx);
-        change(liveItems);
+        // Fresh rows are staged locally until the first cell edit, so dropping one needs no parent change RPC.
         if (!disposed) drawTable();
         return;
       }
@@ -280,15 +280,32 @@ export function one2manyField(environment: WidgetEnvironment): WidgetHandle {
         const stagedList = currentList.map((item, i) => i === idx ? draft : item);
         liveItems = stagedList;
         if (bridge) bridge.latestItems = stagedList;
-        currentChange(stagedList);
-        if (!triggerOnchange || !rowFormFields) return;
-        // Serialize onchange per active sub-list across parent RecordForm re-renders.
+        if (!triggerOnchange || !rowFormFields) {
+          currentChange(stagedList);
+          return;
+        }
+        // Run line onchange FIRST (without locking the parent form) so derived line fields
+        // (price_unit, name, currency_id, tax_ids, price_subtotal) populate before emitting a
+        // single parent change/onchange — preventing double-submit "Wait for the current operation"
+        // races and premature required-field errors.
         const prior = bridge?.pendingOnchange;
         const work = (async () => {
           if (prior) { try { await prior; } catch {} }
           if (environment.signal?.aborted || bridge?.signal?.aborted) return;
           const sent = draft;
-          const outcome = await runLineOnchange(environment, subview, rowFormFields, sent, [columnName], rowContext);
+          let outcome: { values: Line; changedKeys: string[]; warning: OnchangeWarning | undefined } | undefined;
+          try {
+            outcome = await runLineOnchange(environment, subview, rowFormFields, sent, [columnName], rowContext);
+          } catch (error) {
+            if (!environment.signal?.aborted && !bridge?.signal?.aborted) {
+              environment.report?.(error);
+              const latestBridge = getInlineEdit(subview, field.name);
+              const latestChange = latestBridge?.latestChange ?? bridge?.latestChange ?? change;
+              const latestList = latestBridge?.latestItems ?? bridge?.latestItems ?? liveItems;
+              latestChange(latestList);
+            }
+            return;
+          }
           if (environment.signal?.aborted || bridge?.signal?.aborted) return;
           if (outcome.warning) environment.messages?.warning(outcome.warning);
           const latestBridge = getInlineEdit(subview, field.name);
@@ -305,11 +322,12 @@ export function one2manyField(environment: WidgetEnvironment): WidgetHandle {
               appliedKeys.push(key);
             }
           }
-          if (!appliedKeys.length) return;
-          if (typeof merged["__key"] === "string") touchNewLine(merged["__key"], appliedKeys);
-          if (merged["id"] !== undefined) {
-            const previous = merged["__changed"] === undefined ? [] : array(merged["__changed"], "changed line fields");
-            merged["__changed"] = [...new Set([...previous, ...appliedKeys])];
+          if (appliedKeys.length) {
+            if (typeof merged["__key"] === "string") touchNewLine(merged["__key"], appliedKeys);
+            if (merged["id"] !== undefined) {
+              const previous = merged["__changed"] === undefined ? [] : array(merged["__changed"], "changed line fields");
+              merged["__changed"] = [...new Set([...previous, ...appliedKeys])];
+            }
           }
           const nextList = latestList.map((item, i) => i === curIdx ? merged : item);
           liveItems = nextList;
@@ -322,7 +340,7 @@ export function one2manyField(environment: WidgetEnvironment): WidgetHandle {
           void tracked.catch(() => {});
           bridge.pendingOnchange = tracked;
         }
-        run(() => work);
+        void work.catch(error => { if (!environment.signal?.aborted) environment.report?.(error); });
       };
 
       if (columns.length) for (const column of columns) {
@@ -341,7 +359,8 @@ export function one2manyField(environment: WidgetEnvironment): WidgetHandle {
           ? rowPolicy.find(candidate => candidate.name === column.name && !candidate.readonly && !candidate.invisible)
           : undefined;
         if (isEditingRow && subview && writableInRow && isInlineEditableColumn(column, environment)) {
-          const inlineField: Field = { ...writableInRow, widget: column.widget ?? writableInRow.widget, label: column.label, readonly: false };
+          const inlineWidget = column.widget === "badge" ? writableInRow.widget : (column.widget ?? writableInRow.widget);
+          const inlineField: Field = { ...writableInRow, widget: inlineWidget, label: column.label, readonly: false };
           const formWidget = resolveFieldWidget(inlineField.widget ?? inlineField.kind, "form");
           const control = formWidget.render({
             field: inlineField,
@@ -437,7 +456,7 @@ export function one2manyField(environment: WidgetEnvironment): WidgetHandle {
             if (freshIdx >= 0 && liveItems[freshIdx]!["id"] === undefined) {
               liveItems = liveItems.filter((_, i) => i !== freshIdx);
               setInlineEdit(subview, field.name, { rowKey: rKey, ...(focusColumn ? { focusColumn } : {}), latestItems: liveItems, latestChange: change, signal: environment.signal });
-              change(liveItems);
+              drawTable();
               return;
             }
           }
@@ -506,6 +525,9 @@ export function one2manyField(environment: WidgetEnvironment): WidgetHandle {
         if (!subview || add.disabled) return;
         add.disabled = true;
         try {
+          const prev = getInlineEdit(subview, field.name);
+          if (prev?.pendingOnchange) { try { await prev.pendingOnchange; } catch {} }
+          if (disposed || !cell.isConnected || environment.signal?.aborted) return;
           const lineContext = relationQuery(field, environment.values ?? {}, environment.context, environment.fields ?? [], "context").context;
           const defaults = await readLineDefaults(environment, subview, lineContext);
           if (disposed || !cell.isConnected || environment.signal?.aborted) return;
@@ -521,7 +543,8 @@ export function one2manyField(environment: WidgetEnvironment): WidgetHandle {
           const newLine: Line = { ...defaults, __key: key };
           liveItems = [...liveItems, newLine];
           setInlineEdit(subview, field.name, { rowKey: `k:${key}`, focusColumn: preferred.name, fresh: true, latestItems: liveItems, latestChange: change, signal: environment.signal });
-          change(liveItems);
+          // Stage the blank draft row locally first; parent change/onchange fires on the first real
+          // cell edit so clicking "Add a line" never locks the form or triggers premature validation.
           if (!disposed) drawTable();
         } finally {
           add.disabled = false;

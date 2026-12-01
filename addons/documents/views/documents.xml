@@ -75,7 +75,7 @@
         </header>
         <sheet>
           <group>
-            <field name="name"/><field name="document_id"/><field name="sequence"/>
+            <field name="name" widget="documents.preview"/><field name="document_id"/><field name="sequence"/>
             <field name="mimetype"/><field name="file_size"/><field name="checksum"/>
             <field name="restored_from_id"/><field name="create_date"/>
           </group>
@@ -98,7 +98,7 @@
               <field name="active"/>
             </group>
             <group>
-              <field name="current_version_id"/>
+              <field name="current_version_id" widget="documents.preview"/>
               <field name="mimetype"/>
               <field name="file_size"/>
               <field name="source_version_id"/>

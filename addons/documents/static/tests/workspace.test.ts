@@ -1,7 +1,7 @@
 /*! SPDX-License-Identifier: MIT OR Apache-2.0 */
 import { expect, it, vi } from "vitest";
-import type { ClientActionEnvironment } from "@erpforall/client";
-import { workspace } from "../src/client.js";
+import type { ClientActionEnvironment, WidgetEnvironment } from "@erpforall/client";
+import { documentPreviewField, workspace } from "../src/client.js";
 
 it("opens an authorized folder with a bounded metadata query and loads version history only on selection", async () => {
   const host = document.createElement("div"),
@@ -217,5 +217,61 @@ it("searches a pasted filename or Enter immediately and coalesces typing and IME
   } finally {
     handle.dispose();
     vi.useRealTimers();
+  }
+});
+
+it("documents.preview form widget renders Preview and Download buttons and opens the document viewer", async () => {
+  const attach = vi.fn(() => ({ close: vi.fn() }));
+  const rpc = {
+    call: vi.fn(async (model, method) => {
+      if (model === "ir.config.setting") {
+        return { wire_major: 1, values: [{ key: "web.document_viewer_max_pages", value: 2000 }, { key: "web.document_viewer_print_max_pages", value: 100 }] };
+      }
+      if (model === "documents.version" && method === "web_read") {
+        return [{ id: 12, attachment_id: { id: 88, display_name: "Contract.pdf" }, name: "Contract.pdf", mimetype: "application/pdf" }];
+      }
+      throw new Error(`unexpected ${model}.${method}`);
+    }),
+  };
+  const env = {
+    field: {
+      name: "current_version_id",
+      kind: "many2one",
+      label: "Current Version",
+      widget: "documents.preview",
+      required: false,
+      readonly: true,
+      relation: "documents.version",
+      relationField: null,
+      selection: null,
+    },
+    value: { id: 12, display_name: "Contract.pdf" },
+    values: { id: 3, name: "Contract.pdf", mimetype: "application/pdf", current_version_id: { id: 12, display_name: "Contract.pdf" } },
+    model: "documents.document",
+    viewContext: "form",
+    rpc,
+    context: { allowed_company_ids: [1] },
+    editorLocale: { lang: "en_US", tz: "UTC", date_format: "", time_format: "" },
+    messages: { dialogs: { attach } },
+    run: (job: () => Promise<void>) => void job(),
+    change: vi.fn(),
+  } as unknown as WidgetEnvironment;
+
+  const handle = documentPreviewField(env);
+  try {
+    const previewBtn = handle.node.querySelector<HTMLButtonElement>(".document-form-preview-btn")!;
+    const downloadBtn = handle.node.querySelector<HTMLButtonElement>(".document-form-download-btn")!;
+    expect(previewBtn).not.toBeNull();
+    expect(downloadBtn).not.toBeNull();
+    previewBtn.click();
+    await vi.waitFor(() => expect(attach).toHaveBeenCalledTimes(1));
+    expect(rpc.call).toHaveBeenCalledWith(
+      "documents.version",
+      "web_read",
+      expect.objectContaining({ ids: [12] }),
+      undefined,
+    );
+  } finally {
+    handle.dispose();
   }
 });
