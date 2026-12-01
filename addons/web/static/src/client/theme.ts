@@ -3,10 +3,34 @@ import { array, object, text } from "./metadata.js";
 import { ClientError, type RpcClient } from "./transport.js";
 
 const stylesheetId = "database-appearance-stylesheet";
-// `<addon>.appearance`: the settings registry binds a key's prefix to its installed owner addon.
-const appearanceKey = /^([a-z][a-z0-9_]*)\.appearance$/;
-// A selected value becomes the `data-office-theme` attribute that the owner's stylesheet scopes to.
-const appearanceToken = /^[a-z][a-z0-9-]{0,63}$/;
+const themeIdPattern = /^[a-z][a-z0-9-]{0,63}$/;
+const hexColorPattern = /^#[0-9a-fA-F]{6}$/;
+
+export const ACTIVE_THEME_SETTING_KEY = "web.active_theme";
+
+export type ThemeShell = "topbar" | "office_sidebar";
+export type ThemeState = "active" | "installed" | "available";
+
+export interface ThemeEntry {
+  id: string;
+  addon: string;
+  name: string;
+  description: string;
+  stylesheet: string | null;
+  shell: ThemeShell;
+  preview_colors: [string, string, string];
+  state: ThemeState;
+  builtin: boolean;
+}
+
+export interface ThemeCatalog {
+  wire_major: number;
+  registry_version: string;
+  active_theme: string;
+  revision: string;
+  can_manage: boolean;
+  themes: ThemeEntry[];
+}
 
 async function loadThemeStylesheet(href: string): Promise<void> {
   const link = document.createElement("link");
@@ -27,89 +51,149 @@ async function loadThemeStylesheet(href: string): Promise<void> {
   });
 }
 
-/** Whether a database appearance is applied; every appearance styles the sidebar (office) shell. */
+/** Whether a sidebar (office) theme shell is currently applied. */
 export function officeShell(): boolean {
   return document.documentElement.hasAttribute("data-office-theme");
 }
 
-interface Appearance { key: string; owner: string; choices: ReadonlySet<string> }
-
-function appearanceOf(declaration: Record<string, unknown>): Appearance | undefined {
-  const key = declaration["key"];
-  const owner = typeof key === "string" ? appearanceKey.exec(key)?.[1] : undefined;
-  if (owner === undefined || typeof key !== "string") return undefined;
+function parseThemeEntry(raw: unknown): ThemeEntry {
   const invalid = (): ClientError => new ClientError("server", "Invalid database appearance declaration.");
-  const raw = declaration["choices"];
-  if (declaration["kind"] !== "selection" || !Array.isArray(raw)) throw invalid();
-  const choices = new Set<string>();
-  for (const pair of raw) {
-    const value: unknown = Array.isArray(pair) ? pair[0] : undefined;
-    if (typeof value !== "string" || (value !== "default" && !appearanceToken.test(value)) || choices.has(value)) throw invalid();
-    choices.add(value);
+  const item = object(raw, "theme entry");
+  const id = item["id"];
+  const addon = item["addon"];
+  const name = item["name"];
+  const description = item["description"];
+  const stylesheet = item["stylesheet"];
+  const shell = item["shell"];
+  const state = item["state"];
+  const builtin = item["builtin"];
+  const rawColors = item["preview_colors"];
+
+  if (typeof id !== "string" || (id !== "default" && !themeIdPattern.test(id))) throw invalid();
+  if (typeof addon !== "string" || !/^[a-z][a-z0-9_]*$/.test(addon)) throw invalid();
+  if (typeof name !== "string" || !name.trim() || typeof description !== "string") throw invalid();
+  if (stylesheet !== null && (typeof stylesheet !== "string" || !stylesheet.startsWith(`/${addon}/static/`) || !stylesheet.endsWith(".css"))) {
+    throw invalid();
   }
-  if (!choices.has("default")) throw invalid();
-  return { key, owner, choices };
+  if (shell !== "topbar" && shell !== "office_sidebar") throw invalid();
+  if (state !== "active" && state !== "installed" && state !== "available") throw invalid();
+  if (typeof builtin !== "boolean") throw invalid();
+  if (!Array.isArray(rawColors) || rawColors.length !== 3 || rawColors.some(c => typeof c !== "string" || !hexColorPattern.test(c))) {
+    throw invalid();
+  }
+  return {
+    id,
+    addon,
+    name,
+    description,
+    stylesheet,
+    shell,
+    preview_colors: [rawColors[0] as string, rawColors[1] as string, rawColors[2] as string],
+    state,
+    builtin,
+  };
 }
 
-/** Resolve only this database's installed appearance declarations. Never persist appearance in browser storage.
- * Each `<addon>.appearance` selection belongs to one installed addon whose static `src/theme.css` scopes its
- * palette to the selected value. No declaration is the default path; more than one selected value, transport
- * and corrupt values fail.
- */
-export async function loadDatabaseTheme(rpc: RpcClient, registry: string, context: Record<string, unknown>, loadStylesheet: (href: string) => Promise<void> = loadThemeStylesheet): Promise<void> {
-  document.documentElement.removeAttribute("data-office-theme");
-  document.getElementById(stylesheetId)?.remove();
-  const scope = { kind: "global" };
-  const description = object(await rpc.call("ir.config.setting", "erp_describe", { scope, context }));
-  if (description["wire_major"] !== 1 || description["registry_version"] !== registry) {
+export function parseThemeCatalog(raw: unknown, expectedRegistry?: string): ThemeCatalog {
+  const response = object(raw, "theme catalog");
+  if (response["wire_major"] !== 1) {
+    throw new ClientError("unsupported", "Unsupported appearance response.");
+  }
+  const registryVersion = text(response["registry_version"], "theme registry version");
+  if (expectedRegistry !== undefined && registryVersion !== expectedRegistry) {
     throw new ClientError("unsupported", "Settings changed. Reload the application.");
   }
-  const checkScope = (response: Record<string, unknown>): void => {
-    const actual = object(response["scope"], "appearance scope");
-    if (actual["kind"] !== "global" || Object.keys(actual).length !== 1) {
-      throw new ClientError("server", "Invalid database appearance scope.");
-    }
-  };
-  checkScope(description);
-  const appearances = array(description["declarations"], "settings declarations")
-    .map(value => appearanceOf(object(value, "setting declaration")))
-    .filter((value): value is Appearance => value !== undefined);
-  if (!appearances.length) return;
-  const keys = appearances.map(item => item.key);
-  // One owner per key and per applied value: two addons styling the same attribute value would mix palettes.
-  const applied = appearances.flatMap(item => [...item.choices].filter(choice => choice !== "default"));
-  if (new Set(keys).size !== keys.length || new Set(applied).size !== applied.length) {
+  const activeTheme = response["active_theme"];
+  if (typeof activeTheme !== "string" || (activeTheme !== "default" && !themeIdPattern.test(activeTheme))) {
+    throw new ClientError("server", "Invalid database appearance setting.");
+  }
+  const revision = text(response["revision"], "theme settings revision");
+  const canManage = response["can_manage"];
+  if (typeof canManage !== "boolean") {
     throw new ClientError("server", "Invalid database appearance declaration.");
   }
-  const response = object(await rpc.call("ir.config.setting", "erp_read_values", { scope, keys, context }));
-  if (response["wire_major"] !== 1) throw new ClientError("unsupported", "Unsupported appearance response.");
-  checkScope(response);
-  const invalidValue = (): ClientError => new ClientError("server", "Invalid database appearance setting.");
-  const stored = new Map<unknown, unknown>();
-  for (const raw of array(response["values"], "appearance values")) {
-    const entry = object(raw, "appearance value");
-    if (stored.has(entry["key"])) throw invalidValue();
-    stored.set(entry["key"], entry["value"]);
+  const themes = array(response["themes"], "theme list").map(parseThemeEntry);
+  const seen = new Set<string>();
+  for (const theme of themes) {
+    if (seen.has(theme.id)) throw new ClientError("server", "Invalid database appearance declaration.");
+    seen.add(theme.id);
   }
-  if (stored.size !== appearances.length) throw invalidValue();
-  const selected = appearances.flatMap(item => {
-    const value = stored.get(item.key);
-    if (typeof value !== "string" || !item.choices.has(value)) throw invalidValue();
-    return value === "default" ? [] : [{ owner: item.owner, value }];
-  });
-  if (selected.length > 1) {
+  const activeEntries = themes.filter(theme => theme.state === "active");
+  if (activeEntries.length > 1) {
     throw new ClientError("server", "More than one database appearance is selected. Choose one in Settings.");
   }
-  const chosen = selected[0];
-  if (!chosen) return;
-  // Explicit selection wins over device preference; the owner's stylesheet supplies all tokens.
-  await loadStylesheet(`/${chosen.owner}/static/src/theme.css`);
-  document.documentElement.dataset["officeTheme"] = text(chosen.value, "appearance");
+  const activeEntry = activeEntries[0];
+  if (!activeEntry || activeEntry.id !== activeTheme) {
+    throw new ClientError("server", "Invalid database appearance setting.");
+  }
+  return {
+    wire_major: 1,
+    registry_version: registryVersion,
+    active_theme: activeTheme,
+    revision,
+    can_manage: canManage,
+    themes,
+  };
+}
+
+/** Read this database's centralized theme catalog and active theme. */
+export async function fetchThemeCatalog(
+  rpc: RpcClient,
+  expectedRegistry: string | undefined,
+  context: Record<string, unknown>,
+): Promise<ThemeCatalog> {
+  const raw = await rpc.call("ir.config.setting", "erp_list_themes", { context });
+  return parseThemeCatalog(raw, expectedRegistry);
+}
+
+/** Atomically activate a database-wide theme (administrators only, CAS-checked and audited). */
+export async function activateDatabaseTheme(
+  rpc: RpcClient,
+  themeId: string,
+  expectedRevision: string,
+  context: Record<string, unknown>,
+): Promise<ThemeCatalog> {
+  const raw = await rpc.call(
+    "ir.config.setting",
+    "erp_activate_theme",
+    { theme_id: themeId, expected_revision: expectedRevision, context },
+    { write: true },
+  );
+  return parseThemeCatalog(raw);
+}
+
+/** Resolve and apply only this database's active theme from the centralized Themes service.
+ * Never persists theme selection in browser storage.
+ */
+export async function loadDatabaseTheme(
+  rpc: RpcClient,
+  registry: string,
+  context: Record<string, unknown>,
+  loadStylesheet: (href: string) => Promise<void> = loadThemeStylesheet,
+): Promise<void> {
+  document.documentElement.removeAttribute("data-office-theme");
+  document.documentElement.removeAttribute("data-active-theme");
+  document.getElementById(stylesheetId)?.remove();
+
+  const catalog = await fetchThemeCatalog(rpc, registry, context);
+  const chosen = catalog.themes.find(theme => theme.id === catalog.active_theme && theme.state === "active");
+  if (!chosen) {
+    throw new ClientError("server", "Invalid database appearance setting.");
+  }
+  if (chosen.id === "default") return;
+  if (!chosen.stylesheet) {
+    throw new ClientError("server", "Invalid database appearance declaration.");
+  }
+  await loadStylesheet(chosen.stylesheet);
+  document.documentElement.dataset["activeTheme"] = chosen.id;
+  if (chosen.shell === "office_sidebar") {
+    document.documentElement.dataset["officeTheme"] = chosen.id;
+  }
 }
 
 /**
  *  attribute); `light` and `dark` set the explicit `data-theme` that client.css already honours.
- *  `false` is a row that holds no value (also `system`). Any other value is a server fault and fails loudly. 
+ *  `false` is a row that holds no value (also `system`). Any other value is a server fault and fails loudly.
  */
 export function applyColorScheme(value: unknown): void {
   if (value === "system" || value === false) delete document.documentElement.dataset["theme"];

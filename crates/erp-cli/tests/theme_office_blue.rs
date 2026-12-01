@@ -1,17 +1,17 @@
-//! Real addon installation, durable settings, authorization and tenant-local CSS publication.
+//! Real addon installation, centralized theme settings, authorization, uninstall reset and tenant-local CSS publication.
 #![allow(
     clippy::unwrap_used,
     reason = "integration-test helpers deliberately fail on unexpected fixture errors, matching the repository's test-only panic policy"
 )]
-use erp_addon_base::ir_config_setting::{describe, read_values, write_values};
+use erp_addon_base::ir_config_setting::describe;
+use erp_addon_base::themes::{ThemeCatalog, activate_theme, list_themes};
 use erp_fields::{Cell, RecId};
 use erp_modules::{AddonIndex, InitOptions, ModuleName, ModuleSystem};
 use erp_orm::{Command, Context, Orm, RawVals, SUPERUSER_ID};
-use erp_sdk::Value;
-use erp_sdk::views::wire::{SettingValue, SettingsScope};
+use erp_sdk::theme::{ACTIVE_THEME_SETTING_KEY, DEFAULT_THEME_ID};
+use erp_sdk::views::wire::SettingsScope;
 use std::{path::Path, sync::Arc};
 
-const KEY: &str = "theme_office_blue.appearance";
 const CSS: &str = "/theme_office_blue/static/src/theme.css";
 
 fn system(db: &erp_testkit::TestDb) -> ModuleSystem {
@@ -54,6 +54,7 @@ fn system(db: &erp_testkit::TestDb) -> ModuleSystem {
         .build()
         .unwrap()
 }
+
 async fn assert_css(orm: &Orm, installed: bool) {
     let mut tx = orm.begin(SUPERUSER_ID).await.unwrap();
     let bundle = erp_addon_web::assets::store::current(
@@ -75,14 +76,13 @@ async fn assert_css(orm: &Orm, installed: bool) {
     }
     tx.rollback().await.unwrap();
 }
-async fn theme(orm: &Orm) -> SettingValue {
+
+async fn catalog(orm: &Orm) -> ThemeCatalog {
     let mut tx = orm.begin(SUPERUSER_ID).await.unwrap();
     let env = tx.env();
-    let values = read_values(&env, &mut tx, SettingsScope::Global {}, vec![KEY.into()])
-        .await
-        .unwrap();
+    let result = list_themes(&env, &mut tx).await.unwrap();
     tx.rollback().await.unwrap();
-    values.values[0].value.clone()
+    result
 }
 
 #[test]
@@ -112,6 +112,21 @@ async fn theme_lifecycle() {
     let other = sb.initialize(InitOptions::new()).await.unwrap();
     assert_css(&initial.orm, false).await;
     assert_css(&other.orm, false).await;
+
+    // Before installing theme_office_blue, Default is active and activating office-blue is refused.
+    let initial_cat = catalog(&initial.orm).await;
+    assert_eq!(initial_cat.active_theme, DEFAULT_THEME_ID);
+    {
+        let mut tx = initial.orm.begin(SUPERUSER_ID).await.unwrap();
+        let env = tx.env();
+        let err = activate_theme(&env, &mut tx, "office-blue", initial_cat.revision.clone())
+            .await
+            .unwrap_err();
+        assert_eq!(err.kind(), erp_fields::ErrorKind::Validation);
+        tx.rollback().await.unwrap();
+    }
+
+    // Install theme_office_blue in database A only.
     let installed = sa
         .button_immediate_install(
             &sa.system_env(Context::new()),
@@ -121,41 +136,80 @@ async fn theme_lifecycle() {
         .unwrap();
     assert_css(&installed.orm, true).await;
     assert_css(&other.orm, false).await;
-    assert!(matches!(theme(&installed.orm).await, SettingValue::String(ref v) if v == "default"));
-    let mut tx = installed.orm.begin(SUPERUSER_ID).await.unwrap();
-    let env = tx.env();
-    write_values(
-        &env,
-        &mut tx,
-        SettingsScope::Global {},
-        "0".into(),
-        vec![(KEY.into(), Value::str("office-blue"))],
-    )
-    .await
-    .unwrap();
-    tx.commit().await.unwrap();
-    drop(tx);
-    let mut audit_tx = installed.orm.begin(SUPERUSER_ID).await.unwrap();
-    let audit = audit_tx.query("SELECT setting_key, new_value, revision FROM ir_config_setting_audit WHERE setting_key=$1", &[&KEY]).await.unwrap();
-    assert_eq!(audit.len(), 1);
-    assert_eq!(audit[0].get::<_, String>(0), KEY);
-    assert_eq!(audit[0].get::<_, String>(1), "\"office-blue\"");
-    assert_eq!(audit[0].get::<_, String>(2), "1");
-    audit_tx.rollback().await.unwrap();
-    drop(audit_tx);
-    let loaded = sa.load().await.unwrap();
-    assert!(matches!(theme(&loaded.orm).await, SettingValue::String(ref v) if v == "office-blue"));
-    let mut tx = other.orm.begin(SUPERUSER_ID).await.unwrap();
-    let env = tx.env();
-    assert!(
-        !describe(&env, &mut tx, SettingsScope::Global {})
+
+    // No per-theme Settings tab or theme_office_blue.appearance setting is created;
+    // web.active_theme lives under General Settings (app="base", block="Themes").
+    {
+        let mut tx = installed.orm.begin(SUPERUSER_ID).await.unwrap();
+        let env = tx.env();
+        let desc = describe(&env, &mut tx, SettingsScope::Global {})
             .await
-            .unwrap()
+            .unwrap();
+        assert!(!desc.declarations.iter().any(|d| d.app == "theme_office_blue"));
+        let active_decl = desc
             .declarations
             .iter()
-            .any(|d| d.key == KEY)
+            .find(|d| d.key == ACTIVE_THEME_SETTING_KEY)
+            .expect("web.active_theme declaration must exist in General Settings");
+        assert_eq!(active_decl.app, "base");
+        assert_eq!(active_decl.block, "Themes");
+        tx.rollback().await.unwrap();
+    }
+
+    let before_activate = catalog(&installed.orm).await;
+    assert_eq!(before_activate.active_theme, DEFAULT_THEME_ID);
+    assert!(
+        before_activate
+            .themes
+            .iter()
+            .any(|t| t.id == "office-blue" && t.state == "installed")
     );
-    tx.rollback().await.unwrap();
+
+    // Activate office-blue atomically via erp_activate_theme.
+    {
+        let mut tx = installed.orm.begin(SUPERUSER_ID).await.unwrap();
+        let env = tx.env();
+        let updated = activate_theme(&env, &mut tx, "office-blue", before_activate.revision)
+            .await
+            .unwrap();
+        assert_eq!(updated.active_theme, "office-blue");
+        assert!(
+            updated
+                .themes
+                .iter()
+                .any(|t| t.id == "office-blue" && t.state == "active")
+        );
+        assert!(
+            updated
+                .themes
+                .iter()
+                .any(|t| t.id == DEFAULT_THEME_ID && t.state == "installed")
+        );
+        tx.commit().await.unwrap();
+    }
+
+    // Verify audit log records web.active_theme.
+    {
+        let mut audit_tx = installed.orm.begin(SUPERUSER_ID).await.unwrap();
+        let audit = audit_tx
+            .query(
+                "SELECT setting_key, new_value, revision FROM ir_config_setting_audit WHERE setting_key=$1",
+                &[&ACTIVE_THEME_SETTING_KEY],
+            )
+            .await
+            .unwrap();
+        assert_eq!(audit.len(), 1);
+        assert_eq!(audit[0].get::<_, String>(0), ACTIVE_THEME_SETTING_KEY);
+        assert_eq!(audit[0].get::<_, String>(1), "\"office-blue\"");
+        assert_eq!(audit[0].get::<_, String>(2), "1");
+        audit_tx.rollback().await.unwrap();
+    }
+
+    // Reload preserves selection in A while database B stays isolated on default.
+    let loaded = sa.load().await.unwrap();
+    assert_eq!(catalog(&loaded.orm).await.active_theme, "office-blue");
+    assert_eq!(catalog(&other.orm).await.active_theme, DEFAULT_THEME_ID);
+
     let other_installed = sb
         .button_immediate_install(
             &sb.system_env(Context::new()),
@@ -164,13 +218,12 @@ async fn theme_lifecycle() {
         .await
         .unwrap();
     assert_css(&other_installed.orm, true).await;
-    assert!(
-        matches!(theme(&other_installed.orm).await, SettingValue::String(ref v) if v == "default")
-    );
-    assert!(
-        matches!(theme(&installed.orm).await, SettingValue::String(ref v) if v == "office-blue")
-    );
+    assert_eq!(catalog(&other_installed.orm).await.active_theme, DEFAULT_THEME_ID);
+    assert_eq!(catalog(&installed.orm).await.active_theme, "office-blue");
+
     assert_internal_reader_cannot_save(&installed.orm, &a).await;
+
+    // Uninstalling the active theme addon automatically resets web.active_theme back to "default".
     let uninstalled = sa
         .button_immediate_uninstall(
             &sa.system_env(Context::new()),
@@ -179,17 +232,15 @@ async fn theme_lifecycle() {
         .await
         .unwrap();
     assert_css(&uninstalled.orm, false).await;
-    let mut tx = uninstalled.orm.begin(SUPERUSER_ID).await.unwrap();
-    let env = tx.env();
+    let after_uninstall = catalog(&uninstalled.orm).await;
+    assert_eq!(after_uninstall.active_theme, DEFAULT_THEME_ID);
     assert!(
-        !describe(&env, &mut tx, SettingsScope::Global {})
-            .await
-            .unwrap()
-            .declarations
+        !after_uninstall
+            .themes
             .iter()
-            .any(|d| d.key == KEY)
+            .any(|t| t.id == "office-blue" && t.state != "available")
     );
-    tx.rollback().await.unwrap();
+
     a.cleanup().await.unwrap();
     b.cleanup().await.unwrap();
 }
@@ -288,70 +339,31 @@ async fn assert_internal_reader_cannot_save(installed: &Orm, db: &erp_testkit::T
         .constraints(erp_modules::base_models::CONSTRAINTS.iter().copied())
         .build()
         .unwrap();
+
+    // Admin can list (can_manage = true) and activate theme.
     let mut admin_tx = orm
         .begin(erp_orm::UserId::new(admin_uid).unwrap())
         .await
         .unwrap();
     let admin_env = admin_tx.env();
-    let admin_description = describe(&admin_env, &mut admin_tx, SettingsScope::Global {})
+    let current = list_themes(&admin_env, &mut admin_tx).await.unwrap();
+    assert!(current.can_manage);
+    let saved = activate_theme(&admin_env, &mut admin_tx, "office-blue", current.revision)
         .await
         .unwrap();
-    assert!(
-        admin_description
-            .declarations
-            .iter()
-            .find(|d| d.key == KEY)
-            .unwrap()
-            .writable
-    );
-    let current = read_values(
-        &admin_env,
-        &mut admin_tx,
-        SettingsScope::Global {},
-        vec![KEY.into()],
-    )
-    .await
-    .unwrap();
-    let saved = write_values(
-        &admin_env,
-        &mut admin_tx,
-        SettingsScope::Global {},
-        current.revision,
-        vec![(KEY.into(), Value::str("office-blue"))],
-    )
-    .await
-    .unwrap();
-    assert!(
-        matches!(saved.values[0].value, SettingValue::String(ref value) if value == "office-blue")
-    );
+    assert_eq!(saved.active_theme, "office-blue");
     admin_tx.commit().await.unwrap();
     drop(admin_tx);
+
+    // Internal user can list (can_manage = false) and read active theme, but activation is denied.
     let mut tx = orm.begin(erp_orm::UserId::new(uid).unwrap()).await.unwrap();
     let env = tx.env();
-    let declaration = describe(&env, &mut tx, SettingsScope::Global {})
+    let reader_cat = list_themes(&env, &mut tx).await.unwrap();
+    assert!(!reader_cat.can_manage);
+    assert_eq!(reader_cat.active_theme, "office-blue");
+    let denied = activate_theme(&env, &mut tx, DEFAULT_THEME_ID, reader_cat.revision)
         .await
-        .unwrap()
-        .declarations
-        .into_iter()
-        .find(|d| d.key == KEY)
-        .unwrap();
-    assert!(!declaration.writable);
-    assert!(
-        matches!(read_values(&env, &mut tx, SettingsScope::Global {}, vec![KEY.into()]).await.unwrap().values[0].value, SettingValue::String(ref v) if v == "office-blue")
-    );
-    let denied = write_values(
-        &env,
-        &mut tx,
-        SettingsScope::Global {},
-        "1".into(),
-        vec![(KEY.into(), Value::str("default"))],
-    )
-    .await
-    .unwrap_err();
+        .unwrap_err();
     assert_eq!(denied.kind(), erp_fields::ErrorKind::Access);
-    assert_eq!(
-        denied.message(),
-        format!("Setting {KEY} is unavailable or access is denied.")
-    );
     tx.rollback().await.unwrap();
 }

@@ -1080,6 +1080,7 @@ const profileFixtures = (scheme: unknown) => (path: string, body: Record<string,
   if (path.endsWith("res.users/get_views")) return json(profileDescription());
   if (path.endsWith("res.users/web_read")) return json([{ id: 2, name: "Operator", email: "op@example.com", phone: "+62 21 555 0100" }]);
   if (path.endsWith("res.users/read")) return json([{ id: 2, color_scheme: scheme }]);
+  if (path.endsWith("erp_list_themes")) return json({ wire_major: 1, registry_version: "r1", active_theme: "default", revision: "1", can_manage: true, themes: [{ id: "default", addon: "web", name: "Default", description: "Default", stylesheet: null, shell: "topbar", preview_colors: ["#0f766e", "#f3f6f9", "#ffffff"], state: "active", builtin: true }] });
   if (path.endsWith("erp_describe")) return json({ wire_major: 1, registry_version: "r1", scope: body["scope"], declarations: [] });
   return preferencesFixtures(path, body);
 };

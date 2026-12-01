@@ -2,52 +2,130 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { afterEach, expect, test, vi } from "vitest";
-import { loadDatabaseTheme, officeShell } from "../src/client/theme.js";
+import { loadDatabaseTheme, officeShell, type ThemeEntry } from "../src/client/theme.js";
 import { RpcClient } from "../src/client/transport.js";
 import { hasRule, lastRule, rulesOf } from "./support/stylesheet.js";
 
-const key = "theme_office_blue.appearance";
-const officeChoices = [["default", "Default"], ["office-blue", "Office Blue"]];
-type Declaration = { key: string; kind: string; choices: unknown };
-const appearance = (owner: string, value: string, label: string): Declaration => ({ key: `${owner}.appearance`, kind: "selection", choices: [["default", "Default"], [value, label]] });
-function server(declarations: Declaration[], values: Record<string, unknown>, registry = "r1") {
-  const fetch = vi.fn(async (path: unknown, _init?: RequestInit) => new Response(JSON.stringify(String(path).endsWith("erp_describe")
-    ? { wire_major: 1, registry_version: registry, scope: { kind: "global" }, declarations }
-    : { wire_major: 1, scope: { kind: "global" }, revision: "1", values: Object.entries(values).map(([k, value]) => ({ key: k, value, source: "stored" })) }), { headers: { "Content-Type": "application/json" } }));
+function defaultTheme(state: "active" | "installed" = "installed"): ThemeEntry {
+  return {
+    id: "default",
+    addon: "web",
+    name: "Default (Apple Liquid Glass)",
+    description: "Built-in adaptive light and dark workspace.",
+    stylesheet: null,
+    shell: "topbar",
+    preview_colors: ["#0f766e", "#f3f6f9", "#ffffff"],
+    state,
+    builtin: true,
+  };
+}
+
+function officeBlueTheme(state: "active" | "installed" = "active"): ThemeEntry {
+  return {
+    id: "office-blue",
+    addon: "theme_office_blue",
+    name: "Office Blue",
+    description: "Compact blue office sidebar appearance.",
+    stylesheet: "/theme_office_blue/static/src/theme.css",
+    shell: "office_sidebar",
+    preview_colors: ["#1d5a8a", "#eff4f8", "#ffffff"],
+    state,
+    builtin: false,
+  };
+}
+
+function customTheme(
+  addon: string,
+  id: string,
+  name: string,
+  shell: "topbar" | "office_sidebar" = "office_sidebar",
+  state: "active" | "installed" = "active",
+): ThemeEntry {
+  return {
+    id,
+    addon,
+    name,
+    description: `${name} appearance.`,
+    stylesheet: `/${addon}/static/src/theme.css`,
+    shell,
+    preview_colors: ["#9a3412", "#fff7ed", "#ffffff"],
+    state,
+    builtin: false,
+  };
+}
+
+function server(payload: Record<string, unknown>) {
+  const fetch = vi.fn(
+    async () =>
+      new Response(JSON.stringify(payload), {
+        headers: { "Content-Type": "application/json" },
+      }),
+  );
   return { fetch, rpc: new RpcClient(fetch, () => {}) };
 }
-function client(installed: boolean, value: unknown = "office-blue", registry = "r1") {
-  return server(installed ? [{ key, kind: "selection", choices: officeChoices }] : [], { [key]: value }, registry);
-}
-afterEach(() => { document.documentElement.removeAttribute("data-office-theme"); document.getElementById("database-appearance-stylesheet")?.remove(); });
 
-test("installed database preference selects Office Blue without browser persistence", async () => {
+function client(
+  installed: boolean,
+  active: unknown = "office-blue",
+  registry = "r1",
+) {
+  const activeId = installed ? active : "default";
+  const themes: ThemeEntry[] = [defaultTheme(activeId === "default" ? "active" : "installed")];
+  if (installed) themes.push(officeBlueTheme(activeId === "office-blue" ? "active" : "installed"));
+  return server({
+    wire_major: 1,
+    registry_version: registry,
+    active_theme: activeId,
+    revision: "1",
+    can_manage: true,
+    themes,
+  });
+}
+
+afterEach(() => {
+  document.documentElement.removeAttribute("data-office-theme");
+  document.documentElement.removeAttribute("data-active-theme");
+  document.getElementById("database-appearance-stylesheet")?.remove();
+});
+
+test("installed database preference selects Office Blue in one RPC without browser persistence", async () => {
   const { rpc, fetch } = client(true);
   await loadDatabaseTheme(rpc, "r1", {}, async () => {});
   expect(document.documentElement.dataset["officeTheme"]).toBe("office-blue");
-  expect(JSON.parse(String(fetch.mock.calls[1]?.[1]?.body))).toMatchObject({ scope: { kind: "global" }, keys: [key] });
+  expect(document.documentElement.dataset["activeTheme"]).toBe("office-blue");
+  expect(fetch).toHaveBeenCalledTimes(1);
+  expect(String(fetch.mock.calls[0]?.[0])).toContain("ir.config.setting/erp_list_themes");
 });
 
-test("another database with no installed theme clears the previous appearance without reading orphan values", async () => {
+test("another database with no installed theme clears the previous appearance", async () => {
   await loadDatabaseTheme(client(true).rpc, "r1", {}, async () => {});
   const { rpc, fetch } = client(false);
   await loadDatabaseTheme(rpc, "r1", {}, async () => {});
   expect(document.documentElement.hasAttribute("data-office-theme")).toBe(false);
+  expect(document.documentElement.hasAttribute("data-active-theme")).toBe(false);
   expect(fetch).toHaveBeenCalledTimes(1);
 });
 
 test("default selection clears an existing theme", async () => {
   document.documentElement.dataset["officeTheme"] = "office-blue";
+  document.documentElement.dataset["activeTheme"] = "office-blue";
   await loadDatabaseTheme(client(true, "default").rpc, "r1", {}, async () => {});
   expect(document.documentElement.hasAttribute("data-office-theme")).toBe(false);
+  expect(document.documentElement.hasAttribute("data-active-theme")).toBe(false);
 });
 
 test.each(["unknown", false, null])("invalid theme %j is reported instead of silently selecting default", async value => {
-  await expect(loadDatabaseTheme(client(true, value).rpc, "r1", {}, async () => {})).rejects.toMatchObject({ kind: "server", message: "Invalid database appearance setting." });
+  await expect(loadDatabaseTheme(client(true, value).rpc, "r1", {}, async () => {})).rejects.toMatchObject({
+    kind: "server",
+    message: "Invalid database appearance setting.",
+  });
 });
 
 test("stale declaration registry requires reload", async () => {
-  await expect(loadDatabaseTheme(client(true, "office-blue", "r2").rpc, "r1", {}, async () => {})).rejects.toMatchObject({ kind: "unsupported", message: "Settings changed. Reload the application." });
+  await expect(loadDatabaseTheme(client(true, "office-blue", "r2").rpc, "r1", {}, async () => {})).rejects.toMatchObject({
+    kind: "unsupported",
+    message: "Settings changed. Reload the application.",
+  });
 });
 
 test("RPC failures propagate to the shell error surface", async () => {
@@ -58,8 +136,8 @@ test("RPC failures propagate to the shell error surface", async () => {
 test("asset failure prevents applying a selected theme", async () => {
   await expect(loadDatabaseTheme(client(true).rpc, "r1", {}, async () => { throw new Error("missing CSS"); })).rejects.toThrow("missing CSS");
   expect(document.documentElement.hasAttribute("data-office-theme")).toBe(false);
+  expect(document.documentElement.hasAttribute("data-active-theme")).toBe(false);
 });
-
 
 test("the tenant stylesheet must finish loading before its palette is applied", async () => {
   const loading = loadDatabaseTheme(client(true).rpc, "r1", {});
@@ -76,7 +154,10 @@ test("the tenant stylesheet must finish loading before its palette is applied", 
 
 test("a missing tenant stylesheet reports a precise error and removes its link", async () => {
   const loading = loadDatabaseTheme(client(true).rpc, "r1", {});
-  const rejection = expect(loading).rejects.toMatchObject({ kind: "server", message: "The database appearance stylesheet could not be loaded. Reload the application." });
+  const rejection = expect(loading).rejects.toMatchObject({
+    kind: "server",
+    message: "The database appearance stylesheet could not be loaded. Reload the application.",
+  });
   await vi.waitFor(() => expect(document.querySelector("#database-appearance-stylesheet")).not.toBeNull());
   document.querySelector("#database-appearance-stylesheet")!.dispatchEvent(new Event("error"));
   await rejection;
@@ -84,82 +165,96 @@ test("a missing tenant stylesheet reports a precise error and removes its link",
   expect(document.documentElement.hasAttribute("data-office-theme")).toBe(false);
 });
 
-test("each installed appearance addon contributes its own stylesheet and the selected one is applied", async () => {
-  const { rpc, fetch } = server([appearance("theme_office_blue", "office-blue", "Office Blue"), appearance("theme_warm", "warm", "Warm"), { key: "sale.mode", kind: "selection", choices: [["a", "A"]] }],
-    { "theme_office_blue.appearance": "default", "theme_warm.appearance": "warm" });
+test("multiple parallel installed themes apply only the single active theme and respect shell mode", async () => {
   const loaded: string[] = [];
+  const { rpc } = server({
+    wire_major: 1,
+    registry_version: "r1",
+    active_theme: "emerald-glass",
+    revision: "4",
+    can_manage: true,
+    themes: [
+      defaultTheme("installed"),
+      officeBlueTheme("installed"),
+      customTheme("theme_emerald", "emerald-glass", "Emerald Glass", "topbar", "active"),
+    ],
+  });
   await loadDatabaseTheme(rpc, "r1", {}, async href => { loaded.push(href); });
-  expect(loaded).toEqual(["/theme_warm/static/src/theme.css"]);
-  expect(document.documentElement.dataset["officeTheme"]).toBe("warm");
-  expect(fetch).toHaveBeenCalledTimes(2);
-  expect(JSON.parse(String(fetch.mock.calls[1]?.[1]?.body)).keys).toEqual(["theme_office_blue.appearance", "theme_warm.appearance"]);
-});
-
-test("two selected appearances are refused instead of picking one", async () => {
-  const { rpc } = server([appearance("theme_office_blue", "office-blue", "Office Blue"), appearance("theme_warm", "warm", "Warm")],
-    { "theme_office_blue.appearance": "office-blue", "theme_warm.appearance": "warm" });
-  const loaded: string[] = [];
-  await expect(loadDatabaseTheme(rpc, "r1", {}, async href => { loaded.push(href); })).rejects.toMatchObject({ kind: "server", message: "More than one database appearance is selected. Choose one in Settings." });
-  expect(loaded).toEqual([]);
-  expect(document.documentElement.hasAttribute("data-office-theme")).toBe(false);
-});
-
-test("settings that are not appearances are never read", async () => {
-  const { rpc, fetch } = server([{ key: "sale.mode", kind: "selection", choices: [["a", "A"]] }], {});
-  await loadDatabaseTheme(rpc, "r1", {}, async () => {});
-  expect(fetch).toHaveBeenCalledTimes(1);
-  expect(document.documentElement.hasAttribute("data-office-theme")).toBe(false);
-});
-
-test.each([
-  ["no default choice", { key: "theme_warm.appearance", kind: "selection", choices: [["warm", "Warm"]] }],
-  ["a choice that is not an attribute token", { key: "theme_warm.appearance", kind: "selection", choices: [["default", "Default"], ["Warm Theme", "Warm"]] }],
-  ["a non-selection kind", { key: "theme_warm.appearance", kind: "string", choices: null }],
-  ["missing choices", { key: "theme_warm.appearance", kind: "selection", choices: null }],
-])("an appearance declaration with %s is reported", async (_name, declaration) => {
-  const { rpc } = server([declaration], { "theme_warm.appearance": "default" });
-  await expect(loadDatabaseTheme(rpc, "r1", {}, async () => {})).rejects.toMatchObject({ kind: "server", message: "Invalid database appearance declaration." });
-});
-
-test("a value outside the declared choices is reported", async () => {
-  const { rpc } = server([appearance("theme_warm", "warm", "Warm")], { "theme_warm.appearance": "office-blue" });
-  await expect(loadDatabaseTheme(rpc, "r1", {}, async () => {})).rejects.toMatchObject({ kind: "server", message: "Invalid database appearance setting." });
-});
-
-test("the office shell is on exactly while an appearance is applied", async () => {
+  expect(loaded).toEqual(["/theme_emerald/static/src/theme.css"]);
+  expect(document.documentElement.dataset["activeTheme"]).toBe("emerald-glass");
   expect(officeShell()).toBe(false);
-  await loadDatabaseTheme(server([appearance("theme_warm", "warm", "Warm")], { "theme_warm.appearance": "warm" }).rpc, "r1", {}, async () => {});
+});
+
+test("office_sidebar theme enables officeShell while topbar theme does not", async () => {
+  expect(officeShell()).toBe(false);
+  await loadDatabaseTheme(
+    server({
+      wire_major: 1,
+      registry_version: "r1",
+      active_theme: "warm",
+      revision: "2",
+      can_manage: true,
+      themes: [defaultTheme("installed"), customTheme("theme_warm", "warm", "Warm", "office_sidebar", "active")],
+    }).rpc,
+    "r1",
+    {},
+    async () => {},
+  );
   expect(officeShell()).toBe(true);
   await loadDatabaseTheme(client(false).rpc, "r1", {}, async () => {});
   expect(officeShell()).toBe(false);
 });
 
-test("two appearance addons declaring the same value are refused", async () => {
-  const { rpc, fetch } = server([appearance("theme_office_blue", "office-blue", "Office Blue"), appearance("theme_copy", "office-blue", "Copy")], {});
-  await expect(loadDatabaseTheme(rpc, "r1", {}, async () => {})).rejects.toMatchObject({ kind: "server", message: "Invalid database appearance declaration." });
-  expect(fetch).toHaveBeenCalledTimes(1);
-});
-
-test("values are matched to their declarations by key, not by position", async () => {
-  const declarations = [appearance("theme_office_blue", "office-blue", "Office Blue"), appearance("theme_warm", "warm", "Warm")];
-  const fetch = vi.fn(async (path: unknown) => new Response(JSON.stringify(String(path).endsWith("erp_describe")
-    ? { wire_major: 1, registry_version: "r1", scope: { kind: "global" }, declarations }
-    : { wire_major: 1, scope: { kind: "global" }, revision: "1", values: [{ key: "theme_warm.appearance", value: "warm", source: "stored" }, { key: "theme_office_blue.appearance", value: "default", source: "stored" }] }), { headers: { "Content-Type": "application/json" } }));
+test("two active themes in a corrupt response are refused instead of picking one", async () => {
+  const { rpc } = server({
+    wire_major: 1,
+    registry_version: "r1",
+    active_theme: "office-blue",
+    revision: "2",
+    can_manage: true,
+    themes: [
+      defaultTheme("installed"),
+      officeBlueTheme("active"),
+      customTheme("theme_warm", "warm", "Warm", "office_sidebar", "active"),
+    ],
+  });
   const loaded: string[] = [];
-  await loadDatabaseTheme(new RpcClient(fetch, () => {}), "r1", {}, async href => { loaded.push(href); });
-  expect(loaded).toEqual(["/theme_warm/static/src/theme.css"]);
+  await expect(loadDatabaseTheme(rpc, "r1", {}, async href => { loaded.push(href); })).rejects.toMatchObject({
+    kind: "server",
+    message: "More than one database appearance is selected. Choose one in Settings.",
+  });
+  expect(loaded).toEqual([]);
 });
 
-test.each([
-  ["a missing value", [{ key: "theme_warm.appearance", value: "warm", source: "stored" }]],
-  ["a duplicated value", [{ key: "theme_warm.appearance", value: "warm", source: "stored" }, { key: "theme_warm.appearance", value: "warm", source: "stored" }]],
-  ["a value for an undeclared key", [{ key: "theme_warm.appearance", value: "warm", source: "stored" }, { key: "theme_other.appearance", value: "default", source: "stored" }]],
-])("a response with %s is reported", async (_name, values) => {
-  const declarations = [appearance("theme_office_blue", "office-blue", "Office Blue"), appearance("theme_warm", "warm", "Warm")];
-  const fetch = vi.fn(async (path: unknown) => new Response(JSON.stringify(String(path).endsWith("erp_describe")
-    ? { wire_major: 1, registry_version: "r1", scope: { kind: "global" }, declarations }
-    : { wire_major: 1, scope: { kind: "global" }, revision: "1", values }), { headers: { "Content-Type": "application/json" } }));
-  await expect(loadDatabaseTheme(new RpcClient(fetch, () => {}), "r1", {}, async () => {})).rejects.toMatchObject({ kind: "server", message: "Invalid database appearance setting." });
+test("duplicate theme ids or invalid stylesheet paths are refused", async () => {
+  const { rpc: dupRpc } = server({
+    wire_major: 1,
+    registry_version: "r1",
+    active_theme: "office-blue",
+    revision: "1",
+    can_manage: true,
+    themes: [officeBlueTheme("active"), officeBlueTheme("installed")],
+  });
+  await expect(loadDatabaseTheme(dupRpc, "r1", {}, async () => {})).rejects.toMatchObject({
+    kind: "server",
+    message: "Invalid database appearance declaration.",
+  });
+
+  const { rpc: badPathRpc } = server({
+    wire_major: 1,
+    registry_version: "r1",
+    active_theme: "warm",
+    revision: "1",
+    can_manage: true,
+    themes: [
+      defaultTheme("installed"),
+      { ...customTheme("theme_warm", "warm", "Warm"), stylesheet: "/other_addon/static/src/theme.css" },
+    ],
+  });
+  await expect(loadDatabaseTheme(badPathRpc, "r1", {}, async () => {})).rejects.toMatchObject({
+    kind: "server",
+    message: "Invalid database appearance declaration.",
+  });
 });
 
 const clientCss = readFileSync(resolve(process.cwd(), "..", "addons/web/static/src/client/client.css"), "utf8");

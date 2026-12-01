@@ -40,6 +40,8 @@ pub mod attachments;
 pub mod documents_worker;
 /// Typed native settings declarations; lifecycle composition binds addon ownership.
 pub mod settings;
+/// Native database-wide UI theme declarations collected across theme addons.
+pub mod theme;
 
 /// Client action tags declared by native addons: the server serves an
 /// `ir.actions.client` only for a tag an installed addon declares.

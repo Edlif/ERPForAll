@@ -58,8 +58,9 @@ const server=createServer(async(req,res)=>{
     let input="";for await(const chunk of req){input+=chunk;if(input.length>32768)throw new Error("oversized fixture request");}
     const body=JSON.parse(input);calls.push({path:pathname,body});let value;
     if(pathname.includes("fixture.line/get_views") && denyTarget){res.writeHead(403,{"Content-Type":"application/json"});res.end(JSON.stringify({name:"erp.exceptions.AccessError",message:"Related destination denied by fixture."}));return;}
-    if(pathname.endsWith("ir.config.setting/erp_describe"))value={wire_major:1,registry_version:"r1",scope:{kind:"global"},declarations:officeMenuProbe?[{key:"theme_office_blue.appearance",kind:"selection",label:"Appearance",choices:[["default","Default"],["office-blue","Office Blue"]],writable:true}]:[]};
-    else if(pathname.endsWith("erp_read_values"))value={wire_major:1,scope:body.scope,revision:"1",values:[{key:"theme_office_blue.appearance",value:"office-blue",source:"stored"}]};
+    if(pathname.endsWith("ir.config.setting/erp_list_themes"))value={wire_major:1,registry_version:"r1",active_theme:officeMenuProbe?"office-blue":"default",revision:"1",can_manage:true,themes:[{id:"default",addon:"web",name:"Default (Apple Liquid Glass)",description:"Default theme",stylesheet:null,shell:"topbar",preview_colors:["#0f766e","#f3f6f9","#ffffff"],state:officeMenuProbe?"installed":"active",builtin:true},...(officeMenuProbe?[{id:"office-blue",addon:"theme_office_blue",name:"Office Blue",description:"Office Blue",stylesheet:"/theme_office_blue/static/src/theme.css",shell:"office_sidebar",preview_colors:["#1d5a8a","#eff4f8","#ffffff"],state:"active",builtin:false}]:[])]};
+    else if(pathname.endsWith("ir.config.setting/erp_describe"))value={wire_major:1,registry_version:"r1",scope:{kind:"global"},declarations:[]};
+    else if(pathname.endsWith("erp_read_values"))value={wire_major:1,scope:body.scope,revision:"1",values:[]};
     else if(pathname.endsWith("erp_load_web_menus"))value={wire_major:1,registry_version:"r1",roots:[10],nodes:[{ module: null,id:10,parent_id:null,label:"Parents",action_id:20,children:[],icon:null}]};
     else if(pathname.endsWith("erp_load_web_action_views"))value={action,views:source};
     else if(pathname.endsWith("erp_load_web_action"))value=action;

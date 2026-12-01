@@ -1,46 +1,30 @@
 //! Office Blue: an optional, database-wide appearance owned by an installed addon.
-//! No models or example business records are added. Settings use the existing durable,
-//! audited global settings service; the manifest/registry owns selection availability.
+//! Registered declaratively via [`erp_sdk::theme_declaration!`] so it appears in the
+//! centralized **General Settings → Themes** manager without creating a separate Settings tab.
 
 erp_sdk::addon!(name = "theme_office_blue", depends = ["base", "web"]);
 
-fn settings() -> erp_sdk::Result<Vec<erp_sdk::settings::SettingDecl>> {
-    use erp_sdk::settings::{ScopeKind, SettingDecl};
-    Ok(vec![
-        SettingDecl::selection(
-            "theme_office_blue.appearance",
-            "Database appearance (refresh after saving)",
-            ScopeKind::Global,
-            "default",
-            &[("default", "Default"), ("office-blue", "Office Blue")],
-        )?
-        .access(&["base.group_user"], &["base.group_system"])?,
-    ])
-}
-erp_sdk::setting_declarations!(settings);
+erp_sdk::theme_declaration!(
+    id: "office-blue",
+    name: "Office Blue",
+    description: "Compact blue office sidebar appearance for the web client.",
+    stylesheet: "static/src/theme.css",
+    shell: erp_sdk::theme::ThemeShell::OfficeSidebar,
+    preview_colors: ["#1d5a8a", "#eff4f8", "#ffffff"],
+);
 
 #[cfg(test)]
 mod tests {
     #[test]
-    fn appearance_is_database_global_internal_read_and_admin_write() {
-        use erp_sdk::settings::{ScopeKind, SettingKind};
-        let declarations = super::settings().unwrap();
-        assert_eq!(declarations.len(), 1);
-        let setting = &declarations[0];
-        assert_eq!(setting.key(), "theme_office_blue.appearance");
-        assert_eq!(setting.scope(), ScopeKind::Global);
-        assert_eq!(setting.read_groups(), &["base.group_user"]);
-        assert_eq!(setting.write_groups(), &["base.group_system"]);
-        assert_eq!(setting.default_value(), &erp_sdk::Value::str("default"));
-        let SettingKind::Selection { choices } = setting.kind() else {
-            panic!("selection required")
-        };
-        assert_eq!(
-            choices,
-            &[
-                ("default".into(), "Default".into()),
-                ("office-blue".into(), "Office Blue".into())
-            ]
-        );
+    fn office_blue_theme_declaration_is_valid() {
+        let decl = erp_sdk::theme::THEME_CONTRIBUTIONS
+            .iter()
+            .find(|d| d.id == "office-blue")
+            .expect("office-blue theme declaration must be registered");
+        decl.validate().unwrap();
+        assert_eq!(decl.addon.name, "theme_office_blue");
+        assert_eq!(decl.name, "Office Blue");
+        assert_eq!(decl.stylesheet_url(), "/theme_office_blue/static/src/theme.css");
+        assert_eq!(decl.shell, erp_sdk::theme::ThemeShell::OfficeSidebar);
     }
 }

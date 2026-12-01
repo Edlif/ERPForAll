@@ -6,6 +6,8 @@ import { icon, menuIcon } from "./icons.js";
 import { readSettingsItems, type SettingsViewOptions } from "./settings-items.js";
 import type { SettingsItem } from "../generated/human-ui.js";
 import { registerServiceController } from "./registry.js";
+import { ACTIVE_THEME_SETTING_KEY, fetchThemeCatalog, type ThemeCatalog } from "./theme.js";
+import { renderThemeManager } from "./theme-manager.js";
 import { t } from "./translate.js";
 import { ClientError, RpcClient } from "./transport.js";
 
@@ -261,6 +263,7 @@ export async function settingsView(
   let scope: Record<string, unknown> = { kind: "global" }, revision = "", baseline = new Map<string, unknown>(), edits = new Map<string, unknown>(), pending = false, ambiguous = false, generation = 0;
   let currentRegistry = expectedRegistry;
   let declarations: Record<string, unknown>[] = [];
+  let themeCatalog: ThemeCatalog | null = null;
   // An app without a root
   // menu takes its addon's manifest icon from the catalogue, read once; when that read fails it keeps its letter.
   let addonIcons: ReadonlyMap<string, string> | null = null;
@@ -709,6 +712,22 @@ export async function settingsView(
             blockInfos.push(info); currentBlockInfos.push(info); continue;
           }
           infoBox = undefined;
+          if (key === ACTIVE_THEME_SETTING_KEY && themeCatalog) {
+            const themeEntries = renderThemeManager(blocksContainer, {
+              catalog: themeCatalog,
+              rpc,
+              context,
+              hasUnsavedEdits: () => edits.size > 0,
+              isBusy: () => disposed || pending,
+              run,
+              operation,
+              notice,
+              reloadSettings: reloadAfterFailure,
+            });
+            blockInfos.push(...themeEntries);
+            currentBlockInfos.push(...themeEntries);
+            continue;
+          }
           const choices = declaration["choices"];
           const current = baseline.get(key);
           const rawHelp = declaration["help"];
@@ -896,7 +915,13 @@ export async function settingsView(
       }
     }
     const {nextDeclarations, nextItems, keys} = current;
-    const response = object(await rpc.call("ir.config.setting", "erp_read_values", { scope: immutableScope, keys, context }));
+    const [rawValues, nextThemes] = await Promise.all([
+      rpc.call("ir.config.setting", "erp_read_values", { scope: immutableScope, keys, context }),
+      immutableScope["kind"] === "global" && keys.includes(ACTIVE_THEME_SETTING_KEY)
+        ? fetchThemeCatalog(rpc, currentRegistry, context)
+        : Promise.resolve(null),
+    ]);
+    const response = object(rawValues);
     if (response["wire_major"] !== 1) throw new ClientError("unsupported", "Unsupported settings version.");
     checkScope(response["scope"], immutableScope);
     const nextRevision = text(response["revision"], "settings revision"), entries = array(response["values"], "settings values"), nextValues = new Map<string, unknown>();
@@ -910,7 +935,7 @@ export async function settingsView(
     if (addonIcons === null && apps.some(app => !options.navigation?.roots.some(root => root.module === app))) addonIcons = await readAddonIcons();
     if (disposed || request !== generation) return;
     if (preferredApp) selectedApp = preferredApp;
-    declarations = nextDeclarations; items = nextItems; baseline = nextValues; revision = nextRevision; scope = immutableScope; showScope(scopeKey(scope)); edits.clear(); ambiguous = false; draw();
+    declarations = nextDeclarations; items = nextItems; themeCatalog = nextThemes; baseline = nextValues; revision = nextRevision; scope = immutableScope; showScope(scopeKey(scope)); edits.clear(); ambiguous = false; draw();
   };
 
   // A redraw replaces the row: keyboard focus goes back to the toggle (or its label when the row is disabled), found again by its settings key.

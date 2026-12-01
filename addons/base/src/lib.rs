@@ -91,6 +91,7 @@ pub mod server_action;
 mod settings_general;
 mod system_parameters;
 mod technical_sessions;
+pub mod themes;
 mod translation_catalog;
 pub mod warning_text;
 

@@ -313,7 +313,8 @@ pub async fn validate_declarations(env: &Env, tx: &mut Transaction) -> Result<()
         }
     }
     // One key space with the declared technical parameters.
-    crate::system_parameters::published(env).map(drop)
+    crate::system_parameters::published(env).map(drop)?;
+    crate::themes::validate_declarations(env)
 }
 
 fn installed_addons(env: &Env) -> BTreeSet<String> {
@@ -1477,6 +1478,8 @@ pub async fn write_values(
                 // Intrinsic declaration validation above already checked the integer and range.
                 let Value::Int(limit) = value else { return Err(invalid()); };
                 crate::approval_settings::check_active(env, tx, *limit).await?;
+            } else if key == erp_sdk::theme::ACTIVE_THEME_SETTING_KEY {
+                crate::themes::validate_active_theme_value(env, value)?;
             }
         }
         let subject = env.uid().to_string();
@@ -1640,6 +1643,7 @@ impl IrConfigSetting {
         sup: Super,
     ) -> Result<()> {
         validate_declarations(this.env(), tx).await?;
+        crate::themes::reconcile_active_theme(this.env(), tx).await?;
         sup.call(tx, this.as_records(), ()).await
     }
 
@@ -1696,6 +1700,32 @@ impl IrConfigSetting {
         let state = toggle_group(this.env(), tx, &key, enabled).await?;
         Ok(Value::Json(Arc::new(
             serde_json::json!({ "key": key, "state": serde_json::to_value(state).map_err(|_| invalid())? }),
+        )))
+    }
+    /// List all installed and (for Settings administrators) available database themes and the active theme id.
+    #[method]
+    #[rpc(effect = read, model)]
+    async fn erp_list_themes(
+        this: &RecordSet<IrConfigSetting>,
+        tx: &mut Transaction,
+    ) -> Result<Value> {
+        Ok(Value::Json(Arc::new(
+            crate::themes::list_themes(this.env(), tx).await?.to_json(),
+        )))
+    }
+    /// Atomically activate a database-wide theme (Settings administrators only, CAS-checked and audited).
+    #[method]
+    #[rpc(effect = write, model)]
+    async fn erp_activate_theme(
+        this: &RecordSet<IrConfigSetting>,
+        tx: &mut Transaction,
+        theme_id: String,
+        expected_revision: String,
+    ) -> Result<Value> {
+        Ok(Value::Json(Arc::new(
+            crate::themes::activate_theme(this.env(), tx, &theme_id, expected_revision)
+                .await?
+                .to_json(),
         )))
     }
     /// Validated atomic audited write; stale revisions cannot overwrite another writer.

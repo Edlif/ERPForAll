@@ -1276,20 +1276,17 @@ async fn check_password_dialogs(office_blue: bool) {
             r#"{"modules":["theme_office_blue"]}"#,
         );
         assert_eq!(installed.status, 200, "{}", installed.body);
-        let scope = json!({"kind":"global"});
-        let key = "theme_office_blue.appearance";
-        let current = ok(call(
+        let themes = ok(call(
             &fixture,
             "ir.config.setting",
-            "erp_read_values",
-            json!({"scope":scope,"keys":[key]}),
+            "erp_list_themes",
+            json!({}),
         ));
         ok(call(
             &fixture,
             "ir.config.setting",
-            "erp_write_values",
-            json!({"scope":scope,"expected_revision":current["revision"],
-                   "changes":[{"key":key,"value":"office-blue"}]}),
+            "erp_activate_theme",
+            json!({"theme_id":"office-blue","expected_revision":themes["revision"]}),
         ));
     }
     let created = ok(call(

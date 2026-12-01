@@ -54,6 +54,17 @@ fn settings() -> erp_sdk::Result<Vec<erp_sdk::settings::SettingDecl>> {
             (50, 20_000),
         )?
         .access(&["base.group_user"], &["base.group_system"])?,
+        SettingDecl::string(
+            erp_sdk::theme::ACTIVE_THEME_SETTING_KEY,
+            "Active database theme",
+            ScopeKind::Global,
+            erp_sdk::theme::DEFAULT_THEME_ID,
+            64,
+        )?
+        .app("base")?
+        .block("Themes")?
+        .sequence(95)
+        .access(&["base.group_user"], &["base.group_system"])?,
     ])
 }
 erp_sdk::setting_declarations!(settings);

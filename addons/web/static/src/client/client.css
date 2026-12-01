@@ -7423,3 +7423,261 @@ select.styled-select::picker-icon { display: none; }
 @media print {
   :root:not([data-office-theme]) body { background: var(--surface); }
 }
+
+/* Centralized Themes Manager in General Settings */
+.settings-block-group[data-block="Themes"] .settings-blocks {
+  display: block;
+}
+.theme-manager {
+  display: grid;
+  gap: 12px;
+  width: 100%;
+}
+.theme-manager-summary {
+  margin: 0;
+  font-size: 13px;
+  color: var(--muted);
+}
+.theme-manager-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 280px), 1fr));
+  gap: 14px;
+}
+.theme-card {
+  display: flex;
+  flex-direction: column;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-panel, 12px);
+  overflow: hidden;
+  transition: border-color var(--motion-fast, .14s) ease, box-shadow var(--motion-fast, .14s) ease;
+}
+.theme-card[data-theme-state="active"] {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--accent) 26%, transparent), var(--shadow-sm);
+}
+.theme-card[data-theme-state="available"] {
+  opacity: 0.92;
+}
+.theme-preview {
+  height: 76px;
+  background: var(--tm-canvas, #f3f6f9);
+  border-bottom: 1px solid var(--line);
+  padding: 8px;
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.theme-preview[data-shell="office_sidebar"] {
+  flex-direction: row;
+  padding: 0;
+  gap: 0;
+}
+.theme-preview-rail {
+  width: 38px;
+  background: var(--tm-primary, #1d5a8a);
+  padding: 8px 6px;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  box-sizing: border-box;
+}
+.theme-preview-dot {
+  width: 10px;
+  height: 10px;
+  border-radius: 3px;
+  background: rgba(255, 255, 255, 0.9);
+}
+.theme-preview-bar {
+  height: 4px;
+  border-radius: 2px;
+  background: rgba(255, 255, 255, 0.72);
+}
+.theme-preview-bar.is-dim {
+  opacity: 0.42;
+  width: 72%;
+}
+.theme-preview-main {
+  flex: 1;
+  padding: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  box-sizing: border-box;
+}
+.theme-preview-subbar {
+  height: 10px;
+  border-radius: 4px;
+  background: var(--tm-surface, #ffffff);
+  border: 1px solid rgba(15, 23, 42, 0.08);
+}
+.theme-preview-topbar {
+  height: 16px;
+  border-radius: 6px;
+  background: var(--tm-surface, #ffffff);
+  border: 1px solid rgba(15, 23, 42, 0.08);
+  padding: 0 6px;
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+.theme-preview-brand {
+  width: 18px;
+  height: 6px;
+  border-radius: 999px;
+  background: var(--tm-primary, #0f766e);
+}
+.theme-preview-pill {
+  width: 24px;
+  height: 5px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--tm-primary, #0f766e) 24%, transparent);
+}
+.theme-preview-pill.is-dim {
+  background: rgba(100, 116, 139, 0.22);
+}
+.theme-preview-cards {
+  flex: 1;
+  display: grid;
+  grid-template-columns: 1.35fr 1fr;
+  gap: 6px;
+}
+.theme-preview-sheet {
+  flex: 1;
+  border-radius: 6px;
+  background: var(--tm-surface, #ffffff);
+  border: 1px solid rgba(15, 23, 42, 0.08);
+}
+.theme-preview-sheet.is-secondary {
+  opacity: 0.75;
+}
+.theme-card-body {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 12px 14px 10px;
+  flex: 1;
+}
+.theme-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.theme-card-title {
+  font-size: 14px;
+  font-weight: 650;
+  color: var(--text);
+}
+.theme-status-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+  border: 1px solid var(--line);
+  background: var(--surface-subtle);
+  color: var(--muted);
+  white-space: nowrap;
+}
+.theme-status-badge[data-state="active"] {
+  background: color-mix(in srgb, var(--ok, #16a34a) 12%, var(--surface));
+  border-color: color-mix(in srgb, var(--ok, #16a34a) 30%, var(--line));
+  color: color-mix(in srgb, var(--ok, #16a34a) 82%, var(--text));
+}
+.theme-status-badge[data-state="installed"] {
+  background: color-mix(in srgb, var(--accent) 9%, var(--surface));
+  border-color: color-mix(in srgb, var(--accent) 24%, var(--line));
+  color: var(--accent);
+}
+.theme-card-desc {
+  margin: 0;
+  font-size: 12.5px;
+  line-height: 1.45;
+  color: var(--muted);
+}
+.theme-card-meta {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: auto;
+  padding-top: 4px;
+  font-size: 11.5px;
+  color: var(--muted);
+}
+.theme-swatches {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+}
+.theme-swatch {
+  width: 10px;
+  height: 10px;
+  border-radius: 999px;
+  border: 1px solid rgba(15, 23, 42, 0.16);
+}
+.theme-meta-addon {
+  padding: 1px 6px;
+  border-radius: 5px;
+  background: var(--surface-subtle);
+  font-size: 11px;
+}
+.theme-card-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  padding: 10px 14px;
+  border-top: 1px solid var(--line);
+  background: var(--surface-subtle);
+}
+.theme-card-actions > button {
+  width: 100%;
+  justify-content: center;
+  min-height: 34px;
+  font-size: 13px;
+  font-weight: 600;
+}
+.theme-card-actions > button.theme-btn-activate {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #ffffff;
+}
+.theme-card-actions > button.theme-btn-activate:hover:not(:disabled) {
+  background: var(--accent-hover, color-mix(in srgb, var(--accent) 88%, #000000));
+  border-color: var(--accent-hover, color-mix(in srgb, var(--accent) 88%, #000000));
+}
+.theme-btn-active {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: color-mix(in srgb, var(--ok, #16a34a) 82%, var(--text));
+  background: color-mix(in srgb, var(--ok, #16a34a) 10%, var(--surface));
+  border-color: color-mix(in srgb, var(--ok, #16a34a) 28%, var(--line));
+  opacity: 1;
+}
+.theme-btn-active > .erp-icon {
+  width: 15px;
+  height: 15px;
+}
+.theme-readonly-note {
+  font-size: 12px;
+  color: var(--muted);
+}
+@media screen {
+  :root:not([data-office-theme]) .theme-card {
+    box-shadow: var(--shadow-sm);
+  }
+  :root:not([data-office-theme]) .theme-card:hover {
+    box-shadow: var(--shadow-card);
+  }
+}
+@media screen and (max-width: 640px) {
+  .theme-card-actions > button {
+    min-height: 44px;
+  }
+}
