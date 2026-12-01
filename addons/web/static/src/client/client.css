@@ -6322,7 +6322,8 @@ select.styled-select::picker-icon { display: none; }
 .record-form .many2one-readonly { min-width: 0; max-width: 100%; }
 .record-form .many2one-readonly > .related-record-link { max-width: 100%; overflow-wrap: anywhere; }
 :not(.wizard-dialog) > .content-sheet > .record-form .field-label .many2many-tags .tag-list { flex-wrap: wrap; min-width: 0; max-width: 100%; }
-.record-form .many2many-tags .relation-chip { max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
+.record-form .many2many-tags .relation-chip { max-width: 100%; overflow: hidden; white-space: nowrap; }
+.record-form .many2many-tags .relation-chip-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .x2many-dialog .record-form:not(.settings-form) .many2one-control > .many2one-input,
 .wizard-dialog .record-form:not(.settings-form) .many2one-control > .many2one-input { padding-inline-start: 4px; text-overflow: ellipsis; }
 .record-form-viewport > .form-record-header,
