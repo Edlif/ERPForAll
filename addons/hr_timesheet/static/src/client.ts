@@ -3,6 +3,7 @@ import {
   button,
   el,
   errorMessage,
+  icon,
   newRequestId,
   registerClientAction,
   t,
@@ -316,18 +317,21 @@ export async function weekly(env: ClientActionEnvironment): Promise<ClientAction
       own = week["owner"] === true,
       editable = own && state === "draft";
     const editor = el("div");
-    const header = el("header", undefined, "ts-heading"),
+    const header = el("header", undefined, "ts-heading ts-topbar"),
       group = el("div"),
-      nav = el("div", undefined, "ts-buttons");
+      titleRow = el("div", undefined, "ts-title-row"),
+      stateBadge = el("span", stateLabel(state), "ts-state-badge"),
+      nav = el("div", undefined, own && !viewedWeek ? "ts-buttons ts-segmented" : "ts-buttons");
+    stateBadge.dataset["state"] = String(state);
+    titleRow.append(el("h1", own ? t("My timesheet") : t("Weekly review")), stateBadge);
     group.append(
-      el("h1", own ? t("My timesheet") : t("Weekly review")),
+      titleRow,
       el(
         "p",
         format.format(new Date(start + "T12:00:00Z")) +
           " – " +
-          format.format(new Date(text(week["end"]) + "T12:00:00Z")) +
-          " · " +
-          stateLabel(state),
+          format.format(new Date(text(week["end"]) + "T12:00:00Z")),
+        "ts-date-range",
       ),
     );
     if (own && !viewedWeek) {
@@ -347,9 +351,23 @@ export async function weekly(env: ClientActionEnvironment): Promise<ClientAction
     const summary = el("dl", undefined, "ts-week-summary");
     const logged = items.reduce((sum, item) => sum + num(item["minutes"]), 0);
     const available = capacity.length === 7 ? capacity.reduce((sum, day) => sum + num(day["available_minutes"]), 0) : undefined;
-    for (const [label, minutes] of [[t("Logged time"), logged], [t("Available capacity"), available], [t("Remaining capacity"), available === undefined ? undefined : available - logged]] as const) {
+    for (const [key, caption, minutes] of [
+      ["logged", t("Logged time"), logged],
+      ["available", t("Available capacity"), available],
+      ["remaining", t("Remaining capacity"), available === undefined ? undefined : available - logged],
+    ] as const) {
       const metric = el("div");
-      metric.append(el("dt", label), el("dd", minutes === undefined ? "—" : clockMinutes(minutes)));
+      metric.dataset["metric"] = key;
+      if (key === "remaining" && minutes !== undefined && minutes < 0) metric.dataset["over"] = "true";
+      metric.append(el("dt", caption), el("dd", minutes === undefined ? "—" : clockMinutes(minutes)));
+      if (key === "logged" && available !== undefined && available > 0) {
+        const track = el("span", undefined, "ts-kpi-bar");
+        track.setAttribute("aria-hidden", "true");
+        const fill = el("span");
+        fill.style.width = `${Math.min(100, Math.round((logged / available) * 100))}%`;
+        track.append(fill);
+        metric.append(track);
+      }
       summary.append(metric);
     }
     body.replaceChildren(header, summary);
@@ -359,10 +377,21 @@ export async function weekly(env: ClientActionEnvironment): Promise<ClientAction
       const date = isoAfter(start, i),
         total = items.filter((r) => r["date"] === date).reduce((n, r) => n + num(r["minutes"]), 0);
       const card = el("article", undefined, "ts-day");
+      card.dataset["logged"] = total > 0 ? "true" : "false";
+      card.dataset["future"] = date > text(week["date"]) ? "true" : "false";
       if (date === text(week["date"])) card.setAttribute("aria-current", "date");
       card.append(el("h2", format.format(new Date(date + "T12:00:00Z"))), el("strong", clockMinutes(total)));
       const cap = capacity.find((r) => r["date"] === date);
       if (cap) {
+        const dayCap = num(cap["available_minutes"]);
+        if (dayCap > 0) {
+          const track = el("span", undefined, "ts-day-bar");
+          track.setAttribute("aria-hidden", "true");
+          const fill = el("span");
+          fill.style.width = `${Math.min(100, Math.round((total / dayCap) * 100))}%`;
+          track.append(fill);
+          card.append(track);
+        }
         for (const [field, caption] of [
           ["leave_minutes", t("Leave")],
           ["holiday_minutes", t("Holiday")],
@@ -371,22 +400,26 @@ export async function weekly(env: ClientActionEnvironment): Promise<ClientAction
           if (n) card.append(el("small", caption + " " + clockMinutes(n)));
         }
         card.append(
-          el("small", t("Remaining capacity") + " " + clockMinutes(num(cap["available_minutes"]) - total)),
+          el("small", t("Remaining capacity") + " " + clockMinutes(dayCap - total)),
         );
       }
-      if (editable && date <= text(week["date"]))
-        card.append(action(t("Log time"), () => openEditor(editor, date)));
+      if (editable && date <= text(week["date"])) {
+        const addBtn = action(t("Log time"), () => openEditor(editor, date));
+        addBtn.classList.add("ts-day-action");
+        card.append(addBtn);
+      }
       grid.append(card);
     }
     body.append(grid);
     if (capacityError) body.append(el("p", t("Capacity unavailable") + " · " + capacityError, "ts-feedback"));
-    if (optional(week["reason"])) body.append(el("p", t("Review note") + " · " + text(week["reason"])));
+    if (optional(week["reason"])) body.append(el("p", t("Review note") + " · " + text(week["reason"]), "ts-review-note"));
     body.append(editor);
     if (initialSource && editable) {
       initialSource = false;
       void openEditor(editor, text(week["date"]));
     }
-    const toolbar = el("div", undefined, "ts-heading");
+    const entriesCard = el("section", undefined, "ts-entries-card");
+    const toolbar = el("div", undefined, "ts-heading ts-entries-header");
     toolbar.append(
       el(
         "h2",
@@ -430,8 +463,12 @@ export async function weekly(env: ClientActionEnvironment): Promise<ClientAction
         }),
       );
     toolbar.append(buttons);
-    body.append(toolbar);
-    if (!items.length) body.append(el("p", t("No time recorded this week.")));
+    entriesCard.append(toolbar);
+    if (!items.length) {
+      const empty = el("div", undefined, "ts-empty");
+      empty.append(icon("clock"), el("p", t("No time recorded this week.")));
+      entriesCard.append(empty);
+    }
     const list = el("ul", undefined, "ts-entries");
     for (const item of items) {
       const row = el("li");
@@ -452,33 +489,40 @@ export async function weekly(env: ClientActionEnvironment): Promise<ClientAction
       );
       if (item["correction_id"])
         info.append(el("small", t("Corrects entry") + " #" + num(item["correction_id"])));
-      row.append(info, el("span", item["running"] ? t("Timer running") : clockMinutes(num(item["minutes"]))));
+      const durBadge = el(
+        "span",
+        item["running"] ? t("Timer running") : clockMinutes(num(item["minutes"])),
+        "ts-entry-duration",
+      );
+      durBadge.dataset["running"] = item["running"] ? "true" : "false";
+      row.append(info, durBadge);
       const ops = el("div", undefined, "ts-buttons");
       if (editable) {
         if (!item["running"] && !item["correction_id"])
           ops.append(action(t("Edit"), () => openEditor(editor, text(item["date"]), item)));
-        ops.append(
-          action(t("Discard entry"), async () => {
-            if (!(await discard())) return;
-            const decision = await env.messages.dialogs.confirm({
-              title: t("Discard this time entry?"),
-              message: text(item["name"]),
-              confirmLabel: t("Discard"),
-              destructive: true,
-            }).result;
-            if (decision === "confirm") {
-              await write("hr.timesheet.entry", "discard_entry", { ids: [item["id"]] });
-              await load(start);
-            }
-          }),
-        );
+        const discardBtn = action(t("Discard entry"), async () => {
+          if (!(await discard())) return;
+          const decision = await env.messages.dialogs.confirm({
+            title: t("Discard this time entry?"),
+            message: text(item["name"]),
+            confirmLabel: t("Discard"),
+            destructive: true,
+          }).result;
+          if (decision === "confirm") {
+            await write("hr.timesheet.entry", "discard_entry", { ids: [item["id"]] });
+            await load(start);
+          }
+        });
+        discardBtn.classList.add("ts-btn-danger");
+        ops.append(discardBtn);
       } else if (own && state === "approved" && !item["correction_id"]) {
         ops.append(action(t("Correct time"), () => openEditor(editor, text(item["date"]), item, true)));
       }
       row.append(ops);
       list.append(row);
     }
-    body.append(list);
+    entriesCard.append(list);
+    body.append(entriesCard);
     if (week["manager"] === true && state === "submitted") {
       const reason = el("textarea");
       reason.maxLength = 2000;
