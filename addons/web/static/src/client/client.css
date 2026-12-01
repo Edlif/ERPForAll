@@ -1591,7 +1591,7 @@ mark.highlight { color: var(--highlight-text); }
   .client-notification > .erp-icon { margin-block-start: 13px; }
   .client-notification-content { padding-block: 12px; }
 }
-dialog .client-notifications { position: sticky; inset: auto; width: auto; margin: 8px; max-height: min(45dvh, 320px); }
+dialog .client-notifications { position: fixed; inset-block-end: max(16px, env(safe-area-inset-bottom)); inset-inline-end: 16px; inset-block-start: auto; inset-inline-start: auto; width: auto; margin: 0; max-width: calc(100vw - 32px); max-height: min(45dvh, calc(100dvh - 32px)); }
 .message-modal-open { overflow: hidden; }
 /* One dialog anatomy: header (title + close), body, footer with the actions right-aligned and the primary last.
    Widths: sm 420 (confirm), md 560 (form, choice), lg 760. */
@@ -7177,9 +7177,7 @@ select.styled-select::picker-icon { display: none; }
   }
 
   :root:not([data-office-theme]) dialog:not(.document-viewer) {
-    background: var(--glass-bg-elevated);
-    -webkit-backdrop-filter: var(--glass-blur-heavy);
-    backdrop-filter: var(--glass-blur-heavy);
+    background: var(--surface);
     border: 1px solid var(--glass-hairline);
     border-radius: var(--radius-overlay);
     box-shadow: var(--shadow-dialog);

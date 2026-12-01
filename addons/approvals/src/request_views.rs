@@ -109,8 +109,10 @@ impl RequestWindow {
             .ok_or_else(|| Error::validation("This request has no source document."))?;
         Ok(Value::Map(Arc::new(ValueMap::from([
             ("type".into(), Value::str("ir.actions.act_window")),
+            ("name".into(), Value::str("Document")),
             ("res_model".into(), Value::str(src.model_name())),
             ("res_id".into(), Value::Int(src.int()?)),
+            ("target".into(), Value::str("current")),
             (
                 "views".into(),
                 Value::list([Value::list([Value::False, Value::str("form")])]),

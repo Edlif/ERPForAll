@@ -351,8 +351,10 @@ pub async fn open(tx: &mut Transaction, source: &Records) -> Result<Value> {
         .await?;
     Ok(Value::Map(Arc::new(ValueMap::from([
         ("type".into(), Value::str("ir.actions.act_window")),
+        ("name".into(), Value::str("Approval request")),
         ("res_model".into(), Value::str("approval.request.view")),
         ("res_id".into(), Value::Int(id)),
+        ("target".into(), Value::str("current")),
         (
             "views".into(),
             Value::list([Value::list([Value::False, Value::str("form")])]),
