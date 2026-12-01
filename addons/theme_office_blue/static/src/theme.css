@@ -105,7 +105,9 @@
   --motion-fast: 120ms;
   --motion-normal: 160ms;
   --office-sidebar-size: clamp(192px, 14.5vw, 220px);
-  --office-header-height: 52px;
+  --office-header-height: 56px;
+  --form-control-height: 34px;
+  --list-action-control-size: 34px;
   --office-gutter: 24px;
   --list-page-gutter: var(--office-gutter);
   --record-gutter: var(--office-gutter);
@@ -212,8 +214,8 @@
 :root[data-office-theme="office-blue"] .selection-count {
   display: inline-flex;
   align-items: center;
-  height: 30px;
-  padding: 0 10px;
+  height: var(--list-action-control-size, 34px);
+  padding: 0 11px;
   background: var(--selected);
   border: 1px solid var(--selected-line);
   border-radius: var(--radius-control);
@@ -321,12 +323,14 @@
   backdrop-filter: none;
 }
 
-/* Uniform flat ghost triggers across the entire systray (no mixed bordered/borderless icons) */
+/* Uniform flat ghost triggers across the entire systray (34px vertical rhythm + clean group divider) */
 :root[data-office-theme="office-blue"] .app-bar .systray {
-  gap: 4px;
+  gap: 6px;
+  align-items: center;
 }
 :root[data-office-theme="office-blue"] .app-bar .systray-custom-items {
   gap: 4px;
+  align-items: center;
 }
 :root[data-office-theme="office-blue"] .app-bar .systray :is(
   button.discuss-trigger,
@@ -340,9 +344,9 @@
   align-items: center;
   justify-content: center;
   gap: 6px;
-  height: 32px;
-  min-height: 32px;
-  padding: 0 8px;
+  height: 34px;
+  min-height: 34px;
+  padding: 0 10px;
   border: 1px solid transparent;
   border-radius: var(--radius-control);
   background: transparent;
@@ -351,6 +355,22 @@
   font-weight: 500;
   box-shadow: none;
   transition: background-color var(--motion-fast) ease, border-color var(--motion-fast) ease;
+}
+:root[data-office-theme="office-blue"] .app-bar .systray :is(
+  button.activity-menu-trigger,
+  .calendar-alerts > button,
+  .systray-custom-items > button:not(:has(span:not([hidden])))
+) {
+  width: 34px;
+  min-width: 34px;
+  padding: 0;
+}
+:root[data-office-theme="office-blue"] .app-bar .systray .company-menu {
+  display: inline-flex;
+  align-items: center;
+  margin-inline-start: 4px;
+  padding-inline-start: 10px;
+  border-inline-start: 1px solid var(--line);
 }
 :root[data-office-theme="office-blue"] .app-bar .systray :is(
   button.discuss-trigger,
@@ -373,10 +393,10 @@
   color: var(--text);
 }
 :root[data-office-theme="office-blue"] .app-bar .systray .user-button {
-  padding-inline: 4px 8px;
+  padding-inline: 5px 10px;
 }
 
-/* Calm flat header search input matching top-bar hairline rhythm */
+/* Calm flat header search input matching 34px top-bar rhythm */
 :root[data-office-theme="office-blue"] .office-header-search {
   position: relative;
   display: flex;
@@ -387,7 +407,7 @@
 }
 :root[data-office-theme="office-blue"] .office-header-search > .erp-icon {
   position: absolute;
-  inset-inline-start: 10px;
+  inset-inline-start: 11px;
   width: 15px;
   height: 15px;
   color: var(--muted);
@@ -395,9 +415,9 @@
 }
 :root[data-office-theme="office-blue"] .office-header-search > input {
   width: 100%;
-  height: 32px;
-  min-height: 32px;
-  padding-inline: 32px 10px;
+  height: 34px;
+  min-height: 34px;
+  padding-inline: 34px 12px;
   background: var(--surface-subtle);
   border: 1px solid var(--line);
   border-radius: var(--radius-control);
@@ -488,8 +508,8 @@
   }
   :root[data-office-theme="office-blue"] .app-bar .brand {
     position: fixed;
-    left: 14px;
-    top: 7px;
+    left: 16px;
+    top: 9px;
     margin: 0;
     z-index: 40;
     border-color: transparent;
@@ -504,9 +524,9 @@
     align-items: center;
     justify-content: center;
     flex: none;
-    width: 32px;
-    height: 32px;
-    min-height: 32px;
+    width: 34px;
+    height: 34px;
+    min-height: 34px;
     padding: 0;
     border: 1px solid var(--line);
     border-radius: var(--radius-control);
@@ -709,8 +729,9 @@
 :root[data-office-theme="office-blue"] .control-panel {
   background: var(--surface);
   border-bottom: 1px solid var(--line);
-  padding: 10px var(--office-gutter);
-  gap: 10px 16px;
+  padding: 12px var(--office-gutter);
+  gap: 12px 18px;
+  align-items: center;
   box-shadow: none;
   -webkit-backdrop-filter: none;
   backdrop-filter: none;
@@ -746,7 +767,32 @@
 }
 
 :root[data-office-theme="office-blue"] .control-panel-form {
-  padding-inline: var(--office-gutter);
+  padding: 12px var(--office-gutter);
+  align-items: center;
+}
+:root[data-office-theme="office-blue"] .control-panel-form [data-control-actions] button {
+  height: 34px;
+  min-height: 34px;
+  padding: 0 14px;
+  font-size: 13px;
+}
+:root[data-office-theme="office-blue"] .control-panel-form:has(> .form-record-smart) .breadcrumbs {
+  column-gap: 8px;
+  row-gap: 2px;
+  align-items: center;
+}
+:root[data-office-theme="office-blue"] .control-panel-form:has(> .form-record-smart) .form-breadcrumb-record {
+  font-size: 14px;
+  font-weight: 700;
+  line-height: 18px;
+}
+/* Vertically center Print + record menu beside the 2-line breadcrumb on the exact Row-2 axis */
+:root[data-office-theme="office-blue"] .control-panel-form:has(> .form-record-smart) .form-record-menus {
+  grid-column: 2;
+  grid-row: 1 / span 2;
+  align-self: center;
+  gap: 6px;
+  margin-inline-start: 10px;
 }
 
 :root[data-office-theme="office-blue"] .control-panel .breadcrumbs {
@@ -761,15 +807,15 @@
 :root[data-office-theme="office-blue"] .control-panel-form .print-toggle-btn {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
-  height: 26px;
-  min-height: 26px;
-  padding: 0 8px;
+  gap: 6px;
+  height: 32px;
+  min-height: 32px;
+  padding: 0 11px;
   border: 1px solid var(--line);
   border-radius: var(--radius-control);
   background: var(--surface);
   color: var(--label);
-  font-size: 12px;
+  font-size: 12.5px;
   font-weight: 500;
 }
 :root[data-office-theme="office-blue"] .control-panel-form .print-toggle-btn:hover,
@@ -777,6 +823,46 @@
   background: var(--surface-subtle);
   border-color: var(--input-line);
   color: var(--text);
+}
+:root[data-office-theme="office-blue"] .control-panel-form .record-menu-btn.record-menu-btn {
+  width: 32px;
+  min-width: 32px;
+  height: 32px;
+  min-height: 32px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-control);
+  background: var(--surface);
+  color: var(--label);
+}
+:root[data-office-theme="office-blue"] .control-panel-form .record-menu-btn.record-menu-btn:hover,
+:root[data-office-theme="office-blue"] .control-panel-form .record-menu-btn.record-menu-btn[aria-expanded="true"] {
+  background: var(--surface-subtle);
+  border-color: var(--input-line);
+  color: var(--text);
+}
+:root[data-office-theme="office-blue"] .control-panel-form [data-control-tools] {
+  gap: 12px;
+  align-items: center;
+}
+:root[data-office-theme="office-blue"] .control-panel-form .pager {
+  gap: 6px;
+  align-items: center;
+}
+:root[data-office-theme="office-blue"] .control-panel-form .pager-btn {
+  width: 32px;
+  min-width: 32px;
+  height: 32px;
+  min-height: 32px;
+  padding: 0;
+}
+:root[data-office-theme="office-blue"] .control-panel-form .view-switcher {
+  height: 34px;
+  padding: 2px;
+}
+:root[data-office-theme="office-blue"] .control-panel-form .view-switcher .view-btn {
+  height: 28px;
+  min-height: 28px;
+  min-width: 30px;
 }
 
 :root[data-office-theme="office-blue"] :is(.erp-search-view, .search-form) {
@@ -1128,6 +1214,23 @@
 ) {
   padding-inline: max(var(--record-gutter), calc((100% - 1596px) / 2));
 }
+/* Crisp 16px breathing room between Band 2 (.control-panel-form hairline) and Band 3 (Actions + Statusbar) */
+:root[data-office-theme="office-blue"] .record-form-workspace > .record-form-viewport,
+:root[data-office-theme="office-blue"] .record-form-viewport:not(.record-form-workspace > *) {
+  padding-top: 16px;
+}
+:root[data-office-theme="office-blue"] .record-form-workspace > .record-form-viewport > .form-record-header:not(:empty) {
+  margin-block-end: 14px;
+}
+:root[data-office-theme="office-blue"] .record-form-viewport > .form-record-header .form-header-actions {
+  gap: 8px;
+}
+:root[data-office-theme="office-blue"] .record-form-viewport > .form-record-header .form-header-btn {
+  height: 34px;
+  min-height: 34px;
+  padding: 0 14px;
+  font-size: 13px;
+}
 :root[data-office-theme="office-blue"] .record-form-viewport > .content-sheet:has(> .record-form:not(.settings-form)) {
   box-sizing: border-box;
   min-width: 0;
@@ -1152,7 +1255,7 @@
   outline-offset: -2px;
 }
 
-/* Flat Smart Button Bar */
+/* Flat Smart Button Bar (spacious 38px height so 2-line label + counter never touch borders) */
 :root[data-office-theme="office-blue"] .form-record-smart .form-button-box {
   background: var(--surface);
   border: 1px solid var(--line);
@@ -1160,8 +1263,14 @@
   box-shadow: none;
 }
 :root[data-office-theme="office-blue"] .form-record-smart .form-button-box > :is(.form-stat-button, .form-overflow-toggle) {
+  height: 38px;
+  min-height: 38px;
+  padding: 0 14px;
   border-radius: 0;
   box-shadow: none;
+}
+:root[data-office-theme="office-blue"] .form-record-smart .form-stat-field {
+  gap: 2px;
 }
 :root[data-office-theme="office-blue"] .form-record-smart .form-button-box > :is(.form-stat-button, .form-overflow-toggle) + :is(.form-stat-button, .form-overflow-toggle) {
   border-inline-start: 1px solid var(--line);
@@ -1176,7 +1285,7 @@
   font-variant-numeric: tabular-nums;
 }
 
-/* Flat Statusbar Pipeline */
+/* Flat Statusbar Pipeline (matches 34px Row-3 action button height) */
 :root[data-office-theme="office-blue"] .statusbar-track {
   background: var(--surface-subtle);
   border: 1px solid var(--line);
@@ -1184,9 +1293,19 @@
   box-shadow: none;
 }
 :root[data-office-theme="office-blue"] .statusbar-step {
+  height: 34px;
+  min-height: 34px;
+  padding-inline: calc(var(--statusbar-notch) + 8px);
   background: var(--surface-subtle);
   color: var(--muted);
+  font-size: 13px;
   font-weight: 500;
+}
+:root[data-office-theme="office-blue"] .statusbar-item:first-child > .statusbar-step {
+  padding-inline-start: 16px;
+}
+:root[data-office-theme="office-blue"] .statusbar-item:last-child > .statusbar-step {
+  padding-inline-end: 16px;
 }
 :root[data-office-theme="office-blue"] .statusbar-step.is-passed {
   background: var(--selected);
