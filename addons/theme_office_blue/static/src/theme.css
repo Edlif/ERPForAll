@@ -795,7 +795,10 @@
   font-weight: 700;
   line-height: 18px;
 }
-/* Vertically center Print + record menu beside the 2-line breadcrumb on the exact Row-2 axis */
+/* Vertically center Print + record menu beside the 2-line breadcrumb on the exact Row-2 axis without overlapping Row 1 */
+:root[data-office-theme="office-blue"] .control-panel-form:has(> .form-record-smart) .form-breadcrumb-trail {
+  grid-column: 1;
+}
 :root[data-office-theme="office-blue"] .control-panel-form:has(> .form-record-smart) .form-record-menus {
   grid-column: 2;
   grid-row: 1 / span 2;

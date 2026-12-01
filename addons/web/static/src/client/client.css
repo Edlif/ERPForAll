@@ -3307,7 +3307,7 @@ dialog, .client-block-feedback { box-shadow: var(--shadow-dialog); }
   .record-form:not(.settings-form) .form-group-grid:not(:has(> .form-group)) > :is(.preference-choice, .field-monetary) { display: grid; grid-column: span 2; grid-template-columns: subgrid; }
   .record-form:not(.settings-form) :is(.preference-choice, .field-monetary) > .field-label { grid-column: 1 / -1; grid-template-columns: subgrid; }
   .record-form:not(.settings-form) .form-group-grid > .field-label:has(textarea) { grid-column: 1 / -1; }
-  .record-form:not(.settings-form) .form-group-grid > .code-field { grid-column: 1 / -1; display: flex; flex-direction: column; gap: 6px; }
+  .record-form:not(.settings-form) .code-field.field-label { grid-column: 1 / -1; display: flex; flex-direction: column; align-items: stretch; gap: 6px; }
   .record-form:not(.settings-form) .form-group-grid > .form-notebook, .record-form:not(.settings-form) .form-group-grid > .form-separator { grid-column: 1 / -1; }
 }
 /* A sheet can be narrower than the device when a sidebar or chatter is open. */
