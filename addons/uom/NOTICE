@@ -1,0 +1,18 @@
+ERPForAll uom addon: reference data notice
+
+The code, views and other data of this addon are provided under MIT OR Apache-2.0.
+
+One reference data file is derived from Odoo Community
+(https://github.com/odoo/odoo, file addons/uom/data/uom_data.xml) and is NOT under
+MIT OR Apache-2.0. It is Copyright (C) Odoo S.A. and remains under the GNU Lesser
+General Public License, version 3 (SPDX: LGPL-3.0-only):
+
+data/uom_data.xml
+    Modified by the ERPForAll contributors, 2026: records were reordered, the original
+    comments were removed and `active` is set on more records.
+
+Licence texts: LICENSES/LGPL-3.0-only.txt and LICENSES/GPL-3.0-only.txt at the
+repository root. The LGPL adds permissions to the GPL, so both texts apply.
+
+This file is data the addon loads at install time. You may replace it with your own
+data, and anyone who receives ERPForAll may do the same.

@@ -1,0 +1,32 @@
+ERPForAll base addon: reference data notice
+
+The code, views and other data of this addon are provided under MIT OR Apache-2.0.
+
+Four reference data files are derived from Odoo Community
+(https://github.com/odoo/odoo, directory odoo/addons/base/data) and are NOT under
+MIT OR Apache-2.0. They are Copyright (C) Odoo S.A. and remain under the GNU Lesser
+General Public License, version 3 (SPDX: LGPL-3.0-only):
+
+data/res_country_data.xml
+    from res_country_data.xml. Modified by the ERPForAll contributors, 2026: a licence
+    notice was added; one address format differs from upstream.
+data/res.country.state.csv
+    from res.country.state.csv. Modified by the ERPForAll contributors, 2026: the
+    `# noupdate: 1` line was added.
+data/res.lang.csv
+    from res.lang.csv. Modified by the ERPForAll contributors, 2026: columns were
+    reordered, the `base.` prefix was dropped from the ids, `direction` was recoded,
+    and the `url_code` and `active` columns were added.
+data/res.currency.csv
+    from res_currency_data.xml. Modified by the ERPForAll contributors, 2026: converted
+    from XML to CSV, records reordered, the unit label fields dropped, and some symbols,
+    rounding values, numeric codes and symbol positions changed.
+
+The CSV files carry no header of their own because the data loader accepts no comment
+lines; this file is their notice.
+
+Licence texts: LICENSES/LGPL-3.0-only.txt and LICENSES/GPL-3.0-only.txt at the
+repository root. The LGPL adds permissions to the GPL, so both texts apply.
+
+These files are data the addon loads at install time. You may replace them with your
+own data, and anyone who receives ERPForAll may do the same.

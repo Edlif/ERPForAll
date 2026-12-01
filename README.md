@@ -59,7 +59,7 @@ Companies shape a great ERP to fit their operations through addons, without fork
 - **Typed Rust & PostgreSQL 18.** Exact `Decimal` arithmetic for quantities and money, domains compiled straight to SQL, and row/field access policies enforced inside every query.
 - **Addons all the way down.** The core stays lean. Accounting, Inventory, Sales, Purchase, HR, Contacts, Products, Mail and Dynamic Reports are independent addons — written as native Rust crates, zero-compile data-only folders, or sandboxed WebAssembly modules.
 - **Fail loudly.** Unsupported operations and missing configurations return clear, actionable errors — never silent defaults or hidden data loss.
-- **Clean-room implementation.** Zero copied Odoo source code; behaviour is verified by integration and browser tests.
+- **Independent implementation.** The engine and the addons are written from scratch in Rust; behaviour is verified by integration and browser tests. Five reference data files (countries, states, languages, currencies, units of measure) are derived from Odoo Community and stay under LGPL-3.0; see [`NOTICE`](NOTICE).
 
 ---
 
@@ -345,6 +345,6 @@ ERPForAll is built in the open and welcomes contributions of every size — code
 
 ## License
 
-Dual-licensed under either of **[Apache License, Version 2.0](LICENSE-APACHE)** or **[MIT License](LICENSE-MIT)** at your option. See [`NOTICE`](NOTICE) and `vendor/` for third-party notices.
+Dual-licensed under either of **[Apache License, Version 2.0](LICENSE-APACHE)** or **[MIT License](LICENSE-MIT)** at your option. See [`NOTICE`](NOTICE) and `vendor/` for third-party notices. Five reference data files derived from Odoo Community are the exception: they remain under [LGPL-3.0](LICENSES/LGPL-3.0-only.txt), as `NOTICE` lists.
 
 <sub>Odoo is a trademark of Odoo S.A. ERPForAll is an independent open-source project, not affiliated with, sponsored by or endorsed by Odoo S.A.</sub>

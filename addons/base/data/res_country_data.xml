@@ -1,5 +1,12 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- See LICENSE file for full copyright and licensing details. -->
+<!-- SPDX-License-Identifier: LGPL-3.0-only -->
+<!--
+  Derived from Odoo Community (https://github.com/odoo/odoo, odoo/addons/base/data/res_country_data.xml).
+  Copyright (C) Odoo S.A. Licensed under the GNU Lesser General Public License, version 3:
+  LICENSES/LGPL-3.0-only.txt and LICENSES/GPL-3.0-only.txt at the repository root.
+  Modified by the ERPForAll contributors, 2026: this notice was added; one address format differs from upstream.
+  This file is not under the project's MIT OR Apache-2.0 licence. See addons/base/NOTICE.
+-->
 <odoo>
     <data noupdate="1">
 
