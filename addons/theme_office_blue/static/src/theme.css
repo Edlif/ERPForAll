@@ -107,6 +107,7 @@
   --office-sidebar-size: clamp(192px, 14.5vw, 220px);
   --office-header-height: 56px;
   --form-control-height: 34px;
+  --form-row-height: 34px;
   --list-action-control-size: 34px;
   --office-gutter: 24px;
   --list-page-gutter: var(--office-gutter);
@@ -155,17 +156,22 @@
   textarea
 ) {
   box-shadow: none;
-  transition: border-color var(--motion-fast) ease, background-color var(--motion-fast) ease;
+  transition: border-color var(--motion-fast) ease, background-color var(--motion-fast) ease, box-shadow var(--motion-fast) ease;
 }
 
+/* Focus ring only on standalone inputs; composite fields (.many2one-control, .tag-list, .datetime-input-area, .erp-search-view)
+ * own their single unified :focus-within border so inner inputs never show double box + underline outlines. */
 :root[data-office-theme="office-blue"] :is(
-  input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="color"]),
+  input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="color"]):not(.many2one-input):not(.erp-search-input),
   select,
   textarea
 ):focus-visible {
-  outline: 2px solid var(--focus);
-  outline-offset: -1px;
-  border-color: var(--focus);
+  outline: none;
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px var(--focus-wash);
+}
+:root[data-office-theme="office-blue"] :is(.many2one-control > .many2one-input, .many2many-tags .tag-list > input, .datetime-input-area > input, .field-currency-value > input, .field-input-icon > input, .field-copy-clipboard > input):focus-visible {
+  outline: none;
   box-shadow: none;
 }
 
@@ -770,10 +776,13 @@
   padding: 12px var(--office-gutter);
   align-items: center;
 }
-:root[data-office-theme="office-blue"] .control-panel-form [data-control-actions] button {
+:root[data-office-theme="office-blue"] .control-panel-form [data-control-actions] button,
+:root[data-office-theme="office-blue"] .control-panel-form .status-btn-save,
+:root[data-office-theme="office-blue"] .control-panel-form .status-btn-discard {
   height: 34px;
   min-height: 34px;
   padding: 0 14px;
+  gap: 6px;
   font-size: 13px;
 }
 :root[data-office-theme="office-blue"] .control-panel-form:has(> .form-record-smart) .breadcrumbs {
@@ -1250,9 +1259,186 @@
 :root[data-office-theme="office-blue"] .record-form-viewport > .content-sheet .record-form:not(.settings-form) .form-tab-panel {
   padding-block-start: 16px;
 }
+:root[data-office-theme="office-blue"] .record-form-viewport > .content-sheet .record-form :is(.form-title-heading, .form-title-field) input:not([type="checkbox"]) {
+  padding: 6px 0;
+  border: 0;
+  border-bottom: 1px solid var(--line);
+  border-radius: 0;
+  background: transparent;
+  font-size: 24px;
+  font-weight: 600;
+  color: var(--text);
+}
+:root[data-office-theme="office-blue"] .record-form-viewport > .content-sheet .record-form :is(.form-title-heading, .form-title-field) input:not([type="checkbox"]):hover {
+  border-bottom-color: var(--input-line);
+}
+:root[data-office-theme="office-blue"] .record-form-viewport > .content-sheet .record-form :is(.form-title-heading, .form-title-field) input:not([type="checkbox"]):focus,
 :root[data-office-theme="office-blue"] .record-form-viewport > .content-sheet .record-form :is(.form-title-heading, .form-title-field) input:not([type="checkbox"]):focus-visible {
-  outline: 2px solid var(--focus);
-  outline-offset: -2px;
+  outline: none;
+  border-bottom-color: var(--accent);
+  box-shadow: inset 0 -1px 0 var(--accent);
+}
+
+/* Smooth Flat Enterprise Form Fields, Labels, Dropdowns & Code Editor (clear editable affordance, calm readonly text) */
+:root[data-office-theme="office-blue"] .record-form:not(.settings-form) .form-group-grid {
+  row-gap: 10px;
+  column-gap: 28px;
+}
+:root[data-office-theme="office-blue"] .record-form:not(.settings-form) .field-label > span:first-child {
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--label);
+}
+:root[data-office-theme="office-blue"] .record-form:not(.settings-form) .field-shell:not(.field-readonly) > input:not([type="checkbox"]):not([type="radio"]):not([type="color"]):not([type="range"]):not([type="file"]):not(.form-title-heading *):not(.form-title-field *),
+:root[data-office-theme="office-blue"] .record-form:not(.settings-form) .field-shell:not(.field-readonly) > select,
+:root[data-office-theme="office-blue"] .record-form:not(.settings-form) .field-label:not(.field-readonly) .many2one-control:not(.x2many-table *),
+:root[data-office-theme="office-blue"] .record-form:not(.settings-form) .field-label:not(.field-readonly) .many2many-tags:not(.x2many-table *) .tag-list,
+:root[data-office-theme="office-blue"] .record-form:not(.settings-form) .datetime-editor:not(.field-readonly) .datetime-input-area {
+  border: 1px solid var(--line);
+  border-radius: var(--radius-control);
+  background: var(--surface);
+  min-height: 34px;
+  padding-inline: 10px;
+  box-shadow: none;
+}
+:root[data-office-theme="office-blue"] .record-form:not(.settings-form) .field-label:not(.field-readonly) .many2one-control:not(.x2many-table *) {
+  padding-inline: 0 4px;
+}
+:root[data-office-theme="office-blue"] .record-form:not(.settings-form) .field-label:not(.field-readonly) .many2one-control:not(.x2many-table *) > .many2one-input {
+  height: 32px;
+  min-height: 32px;
+  padding-inline: 10px 6px;
+  border: 0;
+  background: transparent;
+}
+:root[data-office-theme="office-blue"] .record-form:not(.settings-form) .field-label:not(.field-readonly) .many2many-tags:not(.x2many-table *) .tag-list {
+  padding: 3px 8px;
+  gap: 5px;
+}
+:root[data-office-theme="office-blue"] .record-form:not(.settings-form) .datetime-editor:not(.field-readonly) .datetime-input-area {
+  padding-inline: 0;
+  overflow: hidden;
+}
+:root[data-office-theme="office-blue"] .record-form:not(.settings-form) .datetime-editor:not(.field-readonly) .datetime-input-area > input {
+  border: 0;
+  padding-inline: 10px 4px;
+  background: transparent;
+}
+:root[data-office-theme="office-blue"] .record-form:not(.settings-form) .datetime-editor:not(.field-readonly) .datetime-input-area > .datetime-open {
+  border: 0;
+  border-inline-start: 1px solid var(--line);
+  border-radius: 0;
+}
+:root[data-office-theme="office-blue"] .record-form:not(.settings-form) .field-shell:not(.field-readonly) > input:not([type="checkbox"]):not([type="radio"]):not([type="color"]):not([type="range"]):not([type="file"]):not(.form-title-heading *):not(.form-title-field *):hover,
+:root[data-office-theme="office-blue"] .record-form:not(.settings-form) .field-shell:not(.field-readonly) > select:hover,
+:root[data-office-theme="office-blue"] .record-form:not(.settings-form) .field-label:not(.field-readonly) .many2one-control:not(.x2many-table *):hover,
+:root[data-office-theme="office-blue"] .record-form:not(.settings-form) .field-label:not(.field-readonly) .many2many-tags:not(.x2many-table *) .tag-list:hover,
+:root[data-office-theme="office-blue"] .record-form:not(.settings-form) .datetime-editor:not(.field-readonly) .datetime-input-area:hover {
+  border-color: var(--input-line);
+}
+:root[data-office-theme="office-blue"] .record-form:not(.settings-form) .field-shell:not(.field-readonly) > input:not([type="checkbox"]):not([type="radio"]):not([type="color"]):not([type="range"]):not([type="file"]):not(.form-title-heading *):not(.form-title-field *):focus,
+:root[data-office-theme="office-blue"] .record-form:not(.settings-form) .field-shell:not(.field-readonly) > select:focus,
+:root[data-office-theme="office-blue"] .record-form:not(.settings-form) .field-label:not(.field-readonly) .many2one-control:not(.x2many-table *):focus-within,
+:root[data-office-theme="office-blue"] .record-form:not(.settings-form) .field-label:not(.field-readonly) .many2many-tags:not(.x2many-table *) .tag-list:focus-within,
+:root[data-office-theme="office-blue"] .record-form:not(.settings-form) .datetime-editor:not(.field-readonly) .datetime-input-area:focus-within {
+  outline: none;
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px var(--focus-wash);
+  background: var(--surface);
+}
+:root[data-office-theme="office-blue"] .record-form:not(.settings-form) .field-shell:not(.field-readonly) textarea {
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-control);
+  background: var(--surface);
+  line-height: 1.5;
+}
+:root[data-office-theme="office-blue"] .record-form:not(.settings-form) .field-shell:not(.field-readonly) textarea:hover {
+  border-color: var(--input-line);
+}
+:root[data-office-theme="office-blue"] .record-form:not(.settings-form) .field-shell:not(.field-readonly) textarea:focus {
+  outline: none;
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px var(--focus-wash);
+}
+:root[data-office-theme="office-blue"] .record-form:not(.settings-form) .field-invalid.field-shell > input,
+:root[data-office-theme="office-blue"] .record-form:not(.settings-form) .field-invalid.field-shell > select,
+:root[data-office-theme="office-blue"] .record-form:not(.settings-form) .field-label.field-invalid .many2one-control {
+  border-color: var(--danger);
+  box-shadow: none;
+}
+
+/* Smooth Autocomplete Popover & Dropdown Options (no harsh 2px focus rectangle on active option) */
+:root[data-office-theme="office-blue"] .editor-popover {
+  padding: 6px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-panel);
+  background: var(--surface);
+  box-shadow: none;
+}
+:root[data-office-theme="office-blue"] :is(.editor-autocomplete-option, .editor-choice-option) {
+  padding: 7px 10px;
+  min-height: 32px;
+  border-radius: var(--radius-control);
+  font-size: 13px;
+  color: var(--text);
+  outline: none;
+  transition: background-color var(--motion-fast) ease, color var(--motion-fast) ease;
+}
+:root[data-office-theme="office-blue"] :is(.editor-autocomplete-option, .editor-choice-option):hover {
+  background: var(--surface-subtle);
+}
+:root[data-office-theme="office-blue"] :is(
+  .editor-autocomplete-option.active,
+  .editor-choice-option.active,
+  .editor-choice-option[aria-selected="true"]
+) {
+  background: var(--selected);
+  color: var(--selected-text);
+  font-weight: 500;
+  outline: none;
+}
+
+/* Clean Full-Width Code Editor Panel (Heading + Undo/Redo cleanly above editor surface) */
+:root[data-office-theme="office-blue"] .code-editor-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+:root[data-office-theme="office-blue"] .code-editor-history {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+:root[data-office-theme="office-blue"] .code-editor-history button {
+  height: 28px;
+  min-height: 28px;
+  padding: 0 10px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-control);
+  background: var(--surface);
+  color: var(--label);
+  font-size: 12px;
+  font-weight: 500;
+}
+:root[data-office-theme="office-blue"] .code-editor-history button:hover:not(:disabled) {
+  background: var(--surface-subtle);
+  border-color: var(--input-line);
+  color: var(--text);
+}
+:root[data-office-theme="office-blue"] .code-editor-surface {
+  border: 1px solid var(--line);
+  border-radius: var(--radius-panel);
+  overflow: hidden;
+}
+:root[data-office-theme="office-blue"] .code-editor-surface:hover {
+  border-color: var(--input-line);
+}
+:root[data-office-theme="office-blue"] .code-editor-surface:focus-within {
+  outline: none;
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px var(--focus-wash);
 }
 
 /* Flat Smart Button Bar (spacious 38px height so 2-line label + counter never touch borders) */
