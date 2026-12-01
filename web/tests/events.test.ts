@@ -74,14 +74,14 @@ test("callHandler calls a function with the component as this and refuses anythi
   click(root.querySelector("button")!);
   expect(errors).toHaveLength(1);
   expect((errors[0] as Error).message).toBe(
-    "Invalid handler expression: the `t-on` expression should evaluate to a function, but got 'string'. Did you mean to use an arrow function? (e.g. `t-on-click=\"() => expr\"`)",
+    "A `t-on` expression must give a function; this one gave 'string'. Wrap a call in an arrow function, as in `t-on-click=\"() => expr\"`.",
   );
 });
 
 test("callHandler: a string expression is refused, never evaluated (security §8)", () => {
   const g = globalThis as { erpHandlerRan?: boolean };
   expect(() => $.callHandler("globalThis.erpHandlerRan = true", {}, new Event("click"))).toThrow(
-    /should evaluate to a function, but got 'string'/,
+    /must give a function; this one gave 'string'/,
   );
   expect(g.erpHandlerRan).toBeUndefined();
 });

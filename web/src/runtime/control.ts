@@ -149,7 +149,7 @@ function prepare(collection: unknown): { items: unknown[]; values: unknown[]; ha
   if (collection !== null && typeof collection === "object") {
     return { items: Object.keys(collection), values: Object.values(collection), hasValue: true };
   }
-  throw new UIError(`Invalid loop expression: "${String(collection)}" is not iterable`, "loop");
+  throw new UIError(`t-foreach cannot loop over "${String(collection)}": it is not iterable`, "loop");
 }
 
 /**

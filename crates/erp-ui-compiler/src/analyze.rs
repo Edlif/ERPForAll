@@ -158,14 +158,14 @@ pub(crate) fn analyze_template(
             DiagnosticKind::MultipleBranchDirectives,
             "t-if",
             root.offset,
-            "Only one conditional branching directive is allowed per node",
+            "A node takes one of t-if, t-elif and t-else, not several",
         );
     } else if root.has("t-elif") || root.has("t-else") {
         w.err(
             DiagnosticKind::BranchWithoutIf,
             "t-if",
             root.offset,
-            "t-elif and t-else directives must be preceded by a t-if or t-elif directive",
+            "t-elif and t-else need a t-if or t-elif on the element just before",
         );
     }
     let body = w.element(root, at);
@@ -653,7 +653,7 @@ impl<'s> Walker<'_, '_> {
                     DiagnosticKind::MultipleBranchDirectives,
                     "t-if",
                     el.offset,
-                    "Only one conditional branching directive is allowed per node",
+                    "A node takes one of t-if, t-elif and t-else, not several",
                 );
                 i += 1;
                 continue;
@@ -663,7 +663,7 @@ impl<'s> Walker<'_, '_> {
                     DiagnosticKind::BranchWithoutIf,
                     "t-if",
                     el.offset,
-                    "t-elif and t-else directives must be preceded by a t-if or t-elif directive",
+                    "t-elif and t-else need a t-if or t-elif on the element just before",
                 );
                 i += 1;
                 continue;
@@ -697,7 +697,7 @@ impl<'s> Walker<'_, '_> {
                         DiagnosticKind::TextBetweenBranches,
                         "t-if",
                         offset,
-                        "text is not allowed between branching directives",
+                        "no text may stand between a t-if branch and the t-elif or t-else after it",
                     );
                 }
                 if Self::branch_count(next) > 1 {
@@ -705,7 +705,7 @@ impl<'s> Walker<'_, '_> {
                         DiagnosticKind::MultipleBranchDirectives,
                         "t-if",
                         next.offset,
-                        "Only one conditional branching directive is allowed per node",
+                        "A node takes one of t-if, t-elif and t-else, not several",
                     );
                 }
                 let prev = chain[chain.len() - 1];
@@ -714,7 +714,7 @@ impl<'s> Walker<'_, '_> {
                         DiagnosticKind::IfWithForeachChained,
                         "t-if",
                         prev.offset,
-                        "t-if cannot stay at the same level as t-foreach when using t-elif or t-else",
+                        "with t-elif or t-else, t-if needs its own element apart from t-foreach",
                     );
                 }
                 let is_else = next.has("t-else");
@@ -812,14 +812,14 @@ impl<'s> Walker<'_, '_> {
                     DiagnosticKind::InvalidDirectiveValue,
                     "t-custom",
                     a.offset,
-                    "Missing custom directive name with t-custom directive",
+                    "A t-custom directive must name the directive: t-custom-<name>",
                 );
             } else if !self.options.has_custom_directive(directive_name) {
                 self.err(
                     DiagnosticKind::CustomDirectiveNotDefined,
                     "t-custom",
                     a.offset,
-                    format!("Custom directive \"{directive_name}\" is not defined"),
+                    format!("No custom directive named \"{directive_name}\" is registered"),
                 );
             } else {
                 self.attr_expr(a, ExprContext::Handler, "t-custom");
@@ -1105,7 +1105,7 @@ impl<'s> Walker<'_, '_> {
                     DiagnosticKind::UnknownDirective,
                     base,
                     a.offset,
-                    format!("Unknown QWeb directive: '{name}'"),
+                    format!("'{name}' is not a template directive"),
                 );
             }
         } else {
@@ -1138,7 +1138,7 @@ impl<'s> Walker<'_, '_> {
                 "t-foreach",
                 a.offset,
                 format!(
-                    "\"Directive t-foreach should always be used with a t-key!\" (expression: t-foreach=\"{}\" t-as=\"{as_value}\")",
+                    "t-foreach needs a t-key (t-foreach=\"{}\" t-as=\"{as_value}\")",
                     a.value
                 ),
             );
@@ -1197,10 +1197,7 @@ impl<'s> Walker<'_, '_> {
                 DiagnosticKind::DirectiveNotAllowedHere,
                 "t-call",
                 a.offset,
-                format!(
-                    "Directive 't-call' can only be used on <t> nodes (used on a <{}>)",
-                    el.name
-                ),
+                format!("'t-call' belongs on a <t> element, not on <{}>", el.name),
             );
             return Vec::new();
         }
@@ -1368,7 +1365,7 @@ impl<'s> Walker<'_, '_> {
                     DiagnosticKind::Deprecated,
                     "t-esc",
                     e.offset,
-                    "t-esc has been deprecated in favor of t-out. If the value to render is not wrapped by the \"markup\" function, it will be escaped",
+                    "Write t-out instead of t-esc. t-out escapes the value unless \"markup\" wraps it",
                 );
                 (e, "t-esc")
             }
@@ -1395,7 +1392,7 @@ impl<'s> Walker<'_, '_> {
                     DiagnosticKind::ComponentDirective,
                     "t-out",
                     a.offset,
-                    "Cannot have t-out on a component that already has content",
+                    "A component that has content of its own cannot also take t-out",
                 );
                 return Vec::new();
             }
@@ -1454,7 +1451,7 @@ impl<'s> Walker<'_, '_> {
                 directive,
                 a.offset,
                 format!(
-                    "Directive '{directive}' can only be used on <t> nodes (used on a <{}>)",
+                    "'{directive}' belongs on a <t> element, not on <{}>",
                     el.name
                 ),
             );
@@ -1542,7 +1539,7 @@ impl<'s> Walker<'_, '_> {
                 "t-set-slot",
                 a.offset,
                 format!(
-                    "Directive 't-set-slot' can only be used on <t> nodes (used on a <{}>)",
+                    "'t-set-slot' belongs on a <t> element, not on <{}>",
                     el.name
                 ),
             );
@@ -1639,7 +1636,7 @@ impl<'s> Walker<'_, '_> {
                     "t-component",
                     c.offset,
                     format!(
-                        "Directive 't-component' can only be used on <t> nodes (used on a <{}>)",
+                        "'t-component' belongs on a <t> element, not on <{}>",
                         el.name
                     ),
                 );
@@ -1690,19 +1687,19 @@ impl<'s> Walker<'_, '_> {
                 let (kind, message) = match family.as_str() {
                     "t-ref" => (
                         DiagnosticKind::RefOnComponent,
-                        "t-ref is no longer supported on components. Consider exposing only the public part of the component's API through a callback prop.".to_owned(),
+                        "Components do not take t-ref. Pass a callback prop and let the component hand over what it exposes.".to_owned(),
                     ),
                     "t-att" => (
                         DiagnosticKind::ComponentDirective,
-                        "t-att makes no sense on component: props are already treated as expressions".to_owned(),
+                        "Components do not take t-att: every prop is already an expression".to_owned(),
                     ),
                     "t-attf" => (
                         DiagnosticKind::ComponentDirective,
-                        "t-attf is not supported on components: use template strings for string interpolation in props".to_owned(),
+                        "Components do not take t-attf: write the prop as a template string".to_owned(),
                     ),
                     _ => (
                         DiagnosticKind::ComponentDirective,
-                        format!("unsupported directive on Component: {pname}"),
+                        format!("Components do not take the directive {pname}"),
                     ),
                 };
                 let directive = if family == "t-attf" {
@@ -1840,7 +1837,7 @@ impl<'s> Walker<'_, '_> {
                 DiagnosticKind::MissingEventName,
                 "t-on",
                 a.offset,
-                "Missing event name with t-on directive",
+                "t-on needs an event name: t-on-<event>",
             );
             return None;
         }
@@ -1863,7 +1860,7 @@ impl<'s> Walker<'_, '_> {
                         DiagnosticKind::UnknownEventModifier,
                         "t-on",
                         a.offset,
-                        format!("Unknown event modifier: '{m}'"),
+                        format!("'{m}' is not an event modifier"),
                     );
                     ok = false;
                 }
@@ -1977,7 +1974,7 @@ impl<'s> Walker<'_, '_> {
                     DiagnosticKind::MissingEventName,
                     "t-on",
                     a.offset,
-                    "Missing event name with t-on directive",
+                    "t-on needs an event name: t-on-<event>",
                 );
                 ok = false;
             } else if let Some(rest) = name.strip_prefix("t-on-") {
@@ -2104,7 +2101,7 @@ impl<'s> Walker<'_, '_> {
                 DiagnosticKind::ModelOnWrongElement,
                 "t-model",
                 a.offset,
-                "The t-model directive only works with <input>, <textarea> and <select>",
+                "t-model applies to <input>, <textarea> and <select> only",
             );
             return None;
         }
@@ -2505,7 +2502,7 @@ mod tests {
     fn unknown_and_misplaced_directives() {
         assert_eq!(
             messages("<templates><t t-name=\"t\"><div t-foo=\"1\"/></t></templates>"),
-            ["Unknown QWeb directive: 't-foo'"]
+            ["'t-foo' is not a template directive"]
         );
         assert_eq!(
             messages("<templates><t t-name=\"t\"><div t-set=\"x\" t-value=\"1\"/></t></templates>"),
