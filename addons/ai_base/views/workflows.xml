@@ -1,0 +1,120 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: MIT OR Apache-2.0 -->
+<erp>
+  <record id="capability_configure_wizard_form" model="ir.ui.view">
+    <field name="name">ai.capability.configure.wizard.form</field>
+    <field name="model">ai.capability.configure.wizard</field>
+    <field name="arch" type="xml"><form string="Configure availability">
+      <group>
+        <group string="Global default">
+          <field name="capability_id" readonly="1" options="{'no_open': True}"/>
+          <field name="default_enabled"/>
+        </group>
+        <group string="Current company">
+          <field name="company_id" readonly="1" options="{'no_open': True}"/>
+          <field name="override_mode"/>
+        </group>
+      </group>
+      <footer>
+        <button name="action_apply" type="object" string="Save settings" class="btn-primary"/>
+        <button special="cancel" string="Cancel"/>
+      </footer>
+    </form></field>
+  </record>
+
+  <record id="capability_import_wizard_form" model="ir.ui.view">
+    <field name="name">ai.capability.import.wizard.form</field>
+    <field name="model">ai.capability.import.wizard</field>
+    <field name="arch" type="xml"><form string="Import definition">
+      <group>
+        <field name="kind" readonly="1"/>
+        <field name="capability_id" string="Updating" readonly="1" invisible="not capability_id"/>
+        <field name="filename" invisible="1"/>
+        <field name="upload" widget="binary" options="{'filename': 'filename', 'accepted_file_extensions': '.json,.md'}"/>
+        <field name="content" placeholder="Or paste your tool JSON or SKILL.md here (up to 16 KiB)."/>
+      </group>
+      <footer>
+        <button name="action_preview" type="object" string="Preview definition" class="btn-primary"/>
+        <button name="action_load_example" type="object" string="Load example" invisible="capability_id"/>
+        <button special="cancel" string="Cancel"/>
+      </footer>
+    </form></field>
+  </record>
+  <record id="import_tool_action" model="ir.actions.act_window">
+    <field name="name">Import Tool</field>
+    <field name="res_model">ai.capability.import.wizard</field>
+    <field name="view_mode">form</field>
+    <field name="view_id" ref="capability_import_wizard_form"/>
+    <field name="target">new</field>
+    <field name="group_ids" eval="[(4, ref('base.group_system'), 0)]"/>
+    <field name="context">{'default_kind':'tool'}</field>
+  </record>
+  <record id="import_skill_action" model="ir.actions.act_window">
+    <field name="name">Import Skill</field>
+    <field name="res_model">ai.capability.import.wizard</field>
+    <field name="view_mode">form</field>
+    <field name="view_id" ref="capability_import_wizard_form"/>
+    <field name="target">new</field>
+    <field name="group_ids" eval="[(4, ref('base.group_system'), 0)]"/>
+    <field name="context">{'default_kind':'skill'}</field>
+  </record>
+
+  <record id="capability_review_wizard_form" model="ir.ui.view">
+    <field name="name">ai.capability.review.wizard.form</field>
+    <field name="model">ai.capability.review.wizard</field>
+    <field name="arch" type="xml"><form string="Review definition">
+      <field name="operation" invisible="1"/>
+      <group>
+        <group>
+          <field name="name" readonly="1"/>
+          <field name="key" readonly="1"/>
+        </group>
+        <group>
+          <field name="version" readonly="1"/>
+          <field name="effect" readonly="1"/>
+        </group>
+      </group>
+      <group>
+        <field name="description" readonly="1"/>
+        <field name="preview" readonly="1"/>
+        <field name="default_enabled" invisible="operation != 'publish'"/>
+      </group>
+      <footer>
+        <button name="action_confirm" type="object" string="Save draft" class="btn-primary" invisible="operation != 'draft'"/>
+        <button name="action_confirm" type="object" string="Publish" class="btn-primary" invisible="operation != 'publish'"/>
+        <button special="cancel" string="Cancel"/>
+      </footer>
+    </form></field>
+  </record>
+
+  <record id="capability_history_list" model="ir.ui.view">
+    <field name="name">ai.capability.audit.list</field><field name="model">ai.capability.audit</field>
+    <field name="arch" type="xml"><list string="Configuration history" create="0" edit="0" delete="0">
+      <field name="occurred_at" string="Date"/><field name="action" string="Change"/><field name="version"/>
+      <field name="actor_id" string="Changed by"/><field name="company_id"/><field name="default_enabled"/><field name="override_mode"/>
+    </list></field>
+  </record>
+  <record id="capability_history_form" model="ir.ui.view">
+    <field name="name">ai.capability.audit.form</field><field name="model">ai.capability.audit</field>
+    <field name="arch" type="xml"><form string="Configuration change" create="0" edit="0" delete="0">
+      <sheet><group>
+        <group string="Change"><field name="capability_id"/><field name="action"/><field name="version"/><field name="occurred_at"/></group>
+        <group string="Availability"><field name="actor_id"/><field name="company_id"/><field name="default_enabled"/><field name="override_mode"/></group>
+      </group></sheet>
+    </form></field>
+  </record>
+  <record id="capability_history_search" model="ir.ui.view">
+    <field name="name">ai.capability.audit.search</field><field name="model">ai.capability.audit</field>
+    <field name="arch" type="xml"><search>
+      <field name="capability_id"/><field name="actor_id"/><field name="action"/>
+      <filter name="published" string="Published" domain="[('action','=','publish')]"/>
+      <filter name="configured" string="Settings changed" domain="[('action','=','configure')]"/>
+    </search></field>
+  </record>
+  <record id="capability_history_action" model="ir.actions.act_window">
+    <field name="name">Configuration history</field><field name="res_model">ai.capability.audit</field>
+    <field name="view_mode">list,form</field><field name="view_id" ref="capability_history_list"/>
+    <field name="search_view_id" ref="capability_history_search"/>
+    <field name="group_ids" eval="[(4, ref('base.group_system'), 0)]"/>
+  </record>
+</erp>

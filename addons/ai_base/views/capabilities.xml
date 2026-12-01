@@ -1,15 +1,94 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!-- SPDX-License-Identifier: MIT OR Apache-2.0 -->
 <erp>
+  <record id="capability_list" model="ir.ui.view">
+    <field name="name">ai.capability.list</field>
+    <field name="model">ai.capability</field>
+    <field name="arch" type="xml"><list create="false" edit="false" delete="false">
+      <field name="name"/>
+      <field name="source"/>
+      <field name="state" widget="badge"/>
+      <field name="enabled" string="Enabled for company"/>
+    </list></field>
+  </record>
+  <record id="capability_form" model="ir.ui.view">
+    <field name="name">ai.capability.form</field>
+    <field name="model">ai.capability</field>
+    <field name="arch" type="xml"><form record_mode="record" create="false" edit="false" delete="false">
+      <header>
+        <button type="object" name="action_open_configure" string="Configure availability" class="btn-primary" invisible="version == 0"/>
+        <button type="object" name="action_open_publish" string="Publish draft" invisible="draft_version == 0"/>
+        <button type="object" name="action_open_import" string="Import revision" invisible="source != 'upload'"/>
+        <button type="object" name="action_open_history" string="History"/>
+      </header>
+      <sheet>
+        <div class="oe_title"><h1><field name="name"/></h1></div>
+        <field name="description"/>
+        <group>
+          <group string="Definition">
+            <field name="key" string="Technical name"/>
+            <field name="source"/>
+            <field name="state" string="Status" widget="badge"/>
+            <field name="version" string="Published version"/>
+            <field name="draft_version" invisible="draft_version == 0"/>
+          </group>
+          <group string="Availability">
+            <field name="enabled" string="Enabled for current company"/>
+            <field name="override_mode" string="Company override"/>
+            <field name="default_enabled" string="Enabled by default"/>
+          </group>
+        </group>
+        <group string="Operation">
+          <field name="effect" string="Access"/>
+          <field name="target" invisible="not target"/>
+          <field name="target_model" invisible="not target_model"/>
+          <field name="instructions" invisible="not instructions"/>
+          <field name="read_models" string="Required models" invisible="not read_models"/>
+          <field name="required_tools" invisible="not required_tools"/>
+          <field name="phrases" string="Trigger phrases" invisible="not phrases"/>
+        </group>
+      </sheet>
+    </form></field>
+  </record>
+  <record id="capability_search" model="ir.ui.view">
+    <field name="name">ai.capability.search</field>
+    <field name="model">ai.capability</field>
+    <field name="arch" type="xml"><search>
+      <field name="name"/><field name="key" string="Technical name"/><field name="description"/>
+      <filter name="builtin" string="Built-in" domain="[('source', '=', 'builtin')]"/>
+      <filter name="imported" string="Imported" domain="[('source', '=', 'upload')]"/>
+      <separator/>
+      <filter name="drafts" string="With unpublished draft" domain="[('draft_version', '&gt;', 0)]"/>
+    </search></field>
+  </record>
+
+  <record id="tool_catalog_action" model="ir.actions.act_window">
+    <field name="name">Tools</field><field name="res_model">ai.capability</field>
+    <field name="view_mode">list,form</field><field name="view_id" ref="capability_list"/>
+    <field name="search_view_id" ref="capability_search"/>
+    <field name="domain">[('kind', '=', 'tool'), ('catalog_visible', '=', True)]</field>
+    <field name="group_ids" eval="[(4, ref('base.group_system'), 0)]"/>
+  </record>
+  <record id="skill_catalog_action" model="ir.actions.act_window">
+    <field name="name">Skills</field><field name="res_model">ai.capability</field>
+    <field name="view_mode">list,form</field><field name="view_id" ref="capability_list"/>
+    <field name="search_view_id" ref="capability_search"/>
+    <field name="domain">[('kind', '=', 'skill'), ('catalog_visible', '=', True)]</field>
+    <field name="group_ids" eval="[(4, ref('base.group_system'), 0)]"/>
+  </record>
+
+  <!-- Keep existing action IDs resolvable for bookmarks made before the native catalog. -->
   <record id="tools_action" model="ir.actions.client">
     <field name="name">Tools</field><field name="tag">ai_base.tools</field>
   </record>
   <record id="skills_action" model="ir.actions.client">
     <field name="name">Skills</field><field name="tag">ai_base.skills</field>
   </record>
-  <menuitem id="tools_menu" name="Tools" parent="configuration_menu" action="tools_action" groups="base.group_system" sequence="50"/>
-  <menuitem id="skills_menu" name="Skills" parent="configuration_menu" action="skills_action" groups="base.group_system" sequence="60"/>
+  <menuitem id="tools_menu" name="Tools" parent="configuration_menu" action="tool_catalog_action" groups="base.group_system" sequence="50"/>
+  <menuitem id="skills_menu" name="Skills" parent="configuration_menu" action="skill_catalog_action" groups="base.group_system" sequence="60"/>
   <menuitem id="workspace_configuration_menu" name="Configuration" parent="workspace_menu" groups="base.group_system" sequence="90"/>
-  <menuitem id="workspace_tools_menu" name="Tools" parent="workspace_configuration_menu" action="tools_action" groups="base.group_system" sequence="10"/>
-  <menuitem id="workspace_skills_menu" name="Skills" parent="workspace_configuration_menu" action="skills_action" groups="base.group_system" sequence="20"/>
+  <menuitem id="workspace_tools_menu" name="Tools" parent="workspace_configuration_menu" action="tool_catalog_action" groups="base.group_system" sequence="10"/>
+  <menuitem id="workspace_skills_menu" name="Skills" parent="workspace_configuration_menu" action="skill_catalog_action" groups="base.group_system" sequence="20"/>
+  <menuitem id="workspace_import_tool_menu" name="Import Tool" parent="workspace_configuration_menu" action="import_tool_action" groups="base.group_system" sequence="30"/>
+  <menuitem id="workspace_import_skill_menu" name="Import Skill" parent="workspace_configuration_menu" action="import_skill_action" groups="base.group_system" sequence="40"/>
 </erp>

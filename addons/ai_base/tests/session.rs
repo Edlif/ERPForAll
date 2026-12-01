@@ -10,6 +10,9 @@
     reason = "test assertions"
 )]
 
+#[path = "session/capability_workflows.rs"]
+mod capability_workflows;
+
 use erp_addon_ai_base::session::{
     EVENT_BYTES, MESSAGE_CHARS, NewEvent, NewSession, SESSION_MAX_EVENTS, SESSION_MAX_OPEN,
     SESSION_MAX_TURNS, admit_turn, append, ensure_session_company, fingerprint, fork, open_session,
@@ -1711,5 +1714,70 @@ async fn tool_publication_honors_admin_rights_versions_and_company_overrides() {
     assert!(unmanaged.is_err());
     admin.rollback().await.unwrap();
     drop(admin);
+    h.cleanup().await.unwrap();
+}
+
+#[tokio::test]
+async fn native_catalog_keeps_ids_settings_and_drafts_across_registry_loads() {
+    let h = harness().await;
+    let mut tx = h.begin().await.unwrap();
+    let model = tx.env().records("ai.capability").unwrap();
+    // Simulate an existing customized builtin from a pre-catalog database.
+    let configured: i64 = tx
+        .query(
+            "INSERT INTO ai_capability(kind,key,version,draft_version,default_enabled)
+         VALUES('tool','describe_model',1,0,false)
+         ON CONFLICT(kind,key) DO UPDATE SET default_enabled=false RETURNING id",
+            &[],
+        )
+        .await
+        .unwrap()[0]
+        .get(0);
+    let retired: i64 = tx.query("INSERT INTO ai_capability(kind,key,version,draft_version,default_enabled,catalog_visible)
+        VALUES ('skill','absent_addon.review',1,0,false,true) RETURNING id",&[]).await.unwrap()[0].get(0);
+    let definition = json!({"key":"partner_lookup","name":"Partner lookup","description":"Read a contact.",
+        "target":"describe_model","model":"res.partner"});
+    let changed = json!({"key":"partner_lookup","name":"Unpublished name","description":"Review a contact.",
+        "target":"describe_model","model":"res.partner"});
+    let uploaded: i64 = tx.query("INSERT INTO ai_capability(kind,key,version,definition,draft_version,draft,default_enabled)
+        VALUES ('tool','partner_lookup',3,$1,4,$2,true) RETURNING id",&[&definition,&changed]).await.unwrap()[0].get(0);
+    let mut count = None;
+    for _ in 0..2 {
+        let _: () = model.call(&mut tx, "_register_hook", ()).await.unwrap();
+        let n: i64 = tx
+            .query(
+                "SELECT count(*) FROM ai_capability WHERE catalog_visible",
+                &[],
+            )
+            .await
+            .unwrap()[0]
+            .get(0);
+        assert!(n >= 10);
+        assert_eq!(*count.get_or_insert(n), n);
+        let row = &tx.query("SELECT id,source,name,catalog_visible,default_enabled FROM ai_capability WHERE kind='tool' AND key='describe_model'", &[]).await.unwrap()[0];
+        assert_eq!(row.get::<_, i64>(0), configured);
+        assert_eq!(row.get::<_, &str>(1), "builtin");
+        assert_eq!(row.get::<_, &str>(2), "Describe model");
+        assert!(row.get::<_, bool>(3));
+        assert!(!row.get::<_, bool>(4));
+        let row = &tx
+            .query(
+                "SELECT state,catalog_visible FROM ai_capability WHERE id=$1",
+                &[&retired],
+            )
+            .await
+            .unwrap()[0];
+        assert_eq!(row.get::<_, &str>(0), "unavailable");
+        assert!(!row.get::<_, bool>(1));
+        let row = &tx.query("SELECT name,target_model,source,version,draft_version,draft FROM ai_capability WHERE id=$1", &[&uploaded]).await.unwrap()[0];
+        assert_eq!(row.get::<_, &str>(0), "Partner lookup");
+        assert_eq!(row.get::<_, &str>(1), "res.partner");
+        assert_eq!(row.get::<_, &str>(2), "upload");
+        assert_eq!(row.get::<_, i32>(3), 3);
+        assert_eq!(row.get::<_, i32>(4), 4);
+        assert_eq!(row.get::<_, serde_json::Value>(5), changed);
+    }
+    tx.rollback().await.unwrap();
+    drop(tx);
     h.cleanup().await.unwrap();
 }

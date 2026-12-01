@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 use super::{definition::parse, models::AiCapability, *};
 
-async fn operator(tx: &mut Transaction) -> Result<(i64, i64)> {
+pub(super) async fn operator(tx: &mut Transaction) -> Result<(i64, i64)> {
     let cid = company(tx)?;
     let env = tx.env();
     if !tx.has_group(&env, "base.group_system").await? {
@@ -34,10 +34,20 @@ fn open_settings<'a>(
     })
 }
 
+pub(super) fn example(kind: &str) -> Result<&'static str> {
+    match kind {
+        "tool" => Ok(include_str!("../../examples/product-schema.json")),
+        "skill" => Ok(include_str!(
+            "../../examples/erpforall-knowledge-graph/SKILL.md"
+        )),
+        _ => Err(Error::validation("Choose a tool or skill.")),
+    }
+}
+
 fn value(j: Json) -> Value {
     Value::Json(Arc::new(j))
 }
-async fn lock_policy(tx: &mut Transaction) -> Result<()> {
+pub(super) async fn lock_policy(tx: &mut Transaction) -> Result<()> {
     tx.query(
         "SELECT pg_advisory_xact_lock(hashtext('ai_base.capability.policy')::bigint)",
         &[],
@@ -58,6 +68,12 @@ async fn validate(tx: &mut Transaction, kind: &str, def: &Definition) -> Result<
         return Err(Error::validation(
             "This key belongs to an installed capability.",
         ));
+    }
+    // A temporarily uninstalled addon may return. Keep its capability identity, company
+    // overrides and audit tied to the native declaration across uninstall and reinstall.
+    if !tx.query("SELECT id FROM ai_capability WHERE kind=$1 AND key=$2 AND definition IS NULL AND draft IS NULL",
+        &[&kind,&def.key]).await?.is_empty() {
+        return Err(Error::validation("This key is reserved by a native capability. Choose a different key."));
     }
     if kind == "tool" {
         return Ok(if target_write(tx, def)? {
@@ -188,11 +204,7 @@ impl AiCapability {
     ) -> Result<Value> {
         let (_, cid) = operator(tx).await?;
         let mut entries = builtin_catalog(tx, &kind)?;
-        let example = if kind == "tool" {
-            include_str!("../../examples/product-schema.json")
-        } else {
-            include_str!("../../examples/erpforall-knowledge-graph/SKILL.md")
-        };
+        let example = example(&kind)?;
         let rows = tx.query(
             "SELECT c.key,c.version,c.draft_version,c.definition,c.draft,c.default_enabled,o.enabled
                FROM ai_capability c LEFT JOIN ai_capability_company o ON o.capability_id=c.id AND o.company_id=$1
@@ -316,6 +328,7 @@ impl AiCapability {
             .ok_or_else(|| Error::invariant("Missing saved draft."))?;
         let id = row.try_get(0).map_err(shape)?;
         let default_enabled = row.try_get(1).map_err(shape)?;
+        catalog_records::refresh_upload(tx, id).await?;
         let mode = overrides(tx, id, actor.1).await?;
         record(
             tx,
@@ -369,7 +382,8 @@ impl AiCapability {
         if effect == "write" {
             require_approval(tx, &d.target).await?;
         }
-        tx.execute("UPDATE ai_capability SET version=draft_version,definition=draft,draft=NULL,default_enabled=$2 WHERE id=$1",&[&row.id,&default_enabled]).await?;
+        tx.execute("UPDATE ai_capability SET version=draft_version,definition=draft,draft=NULL,draft_version=0,default_enabled=$2 WHERE id=$1",&[&row.id,&default_enabled]).await?;
+        catalog_records::refresh_upload(tx, row.id).await?;
         record(
             tx,
             row.id,
@@ -434,6 +448,12 @@ impl AiCapability {
         } else {
             tx.execute("INSERT INTO ai_capability_company(capability_id,company_id,enabled) VALUES($1,$2,$3) ON CONFLICT(capability_id,company_id) DO UPDATE SET enabled=EXCLUDED.enabled",&[&row.id,&actor.1,&(override_mode=="enabled")]).await?;
         }
+        tx.invalidate_model("ai.capability.company", None).await?;
+        tx.invalidate_model(
+            "ai.capability",
+            Some(&["default_enabled", "enabled", "override_mode"]),
+        )
+        .await?;
         record(
             tx,
             row.id,

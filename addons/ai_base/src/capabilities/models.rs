@@ -2,11 +2,48 @@
 use erp_sdk::prelude::*;
 
 /// Registry configuration. All changes pass through the operator methods and their audit receipt.
-#[model(name = "ai.capability", description = "Assistant Tool or Skill", constraints = [
+#[model(name = "ai.capability", description = "Assistant Tool or Skill", order = "name, key, id", constraints = [
     ("_identity", "UNIQUE(kind,key)", "The capability key must be unique within its kind."),
     ("_kind", "CHECK (kind IN ('tool','skill'))", "Unknown assistant capability kind.")
 ])]
 pub struct AiCapability {
+    #[field(char, readonly, size = 255, string = "Name")]
+    pub name: Option<Arc<str>>,
+    #[field(text, readonly)]
+    pub description: Option<Arc<str>>,
+    #[field(char, readonly, size = 255)]
+    pub target: Option<Arc<str>>,
+    #[field(char, readonly, size = 255, string = "Target Model")]
+    pub target_model: Option<Arc<str>>,
+    #[field(text, readonly, string = "Required Models")]
+    pub read_models: Option<Arc<str>>,
+    #[field(text, readonly, string = "Required Tools")]
+    pub required_tools: Option<Arc<str>>,
+    #[field(text, readonly, string = "Matching Phrases")]
+    pub phrases: Option<Arc<str>>,
+    #[field(text, readonly, string = "Instructions")]
+    pub instructions: Option<Arc<str>>,
+    #[field(selection, readonly, string = "Operation", selection = [
+        ("tool", "Assistant tool"), ("read", "Read records"), ("write", "Change records"),
+        ("destructive", "Destructive operation"), ("external", "External operation"),
+        ("guidance", "Assistant guidance"), ("unavailable", "Unavailable")
+    ])]
+    pub effect: Option<Arc<str>>,
+    #[field(selection, readonly, selection=[("builtin","Built-in"),("upload","Imported")])]
+    pub source: Option<Arc<str>>,
+    #[field(selection, readonly, selection=[("active","Published"),("draft","Draft"),("unavailable","Unavailable")])]
+    pub state: Option<Arc<str>>,
+    #[field(boolean, readonly, default = false)]
+    pub catalog_visible: bool,
+    #[field(
+        boolean,
+        compute = "_compute_company_policy",
+        string = "Enabled for Company"
+    )]
+    pub enabled: bool,
+    #[field(selection, compute = "_compute_company_policy", string = "Company Override",
+        selection=[("inherit","Use global setting"),("enabled","Enabled"),("disabled","Disabled")])]
+    pub override_mode: Option<Arc<str>>,
     #[field(char, required = true, size = 10)]
     pub kind: Option<Arc<str>>,
     #[field(char, required = true, size = 255)]
@@ -48,7 +85,7 @@ struct AiCapabilityCompany {
 }
 
 /// Immutable receipts; application RPC cannot edit or delete an event.
-#[model(name = "ai.capability.audit", description = "Assistant Capability Audit",
+#[model(name = "ai.capability.audit", description = "Assistant Capability Audit", order = "id desc",
     company_access = direct(field = "company_id", branch = "exact", empty = "deny"))]
 struct AiCapabilityAudit {
     #[field(

@@ -19,38 +19,55 @@ fn implementation_views_render_with_the_native_framework() -> Result<(), Box<dyn
         Arc::clone(&registry),
         &erp_addon_web::view_type_contributions(),
     )?;
-    let xml = include_str!("../../../../addons/ai_base/views/implementation.xml");
-    let mut checked = 0;
-    for operation in parse_xml_str(xml, "implementation.xml", "ai_base", false)? {
-        let DataOperation::Record(record) = operation else {
-            continue;
-        };
-        if record.model() != "ir.ui.view" {
-            continue;
+    for (name, xml, expected) in [
+        (
+            "implementation.xml",
+            include_str!("../../../../addons/ai_base/views/implementation.xml"),
+            6,
+        ),
+        (
+            "workflows.xml",
+            include_str!("../../../../addons/ai_base/views/workflows.xml"),
+            6,
+        ),
+        (
+            "capabilities.xml",
+            include_str!("../../../../addons/ai_base/views/capabilities.xml"),
+            3,
+        ),
+    ] {
+        let mut checked = 0;
+        for operation in parse_xml_str(xml, name, "ai_base", false)? {
+            let DataOperation::Record(record) = operation else {
+                continue;
+            };
+            if record.model() != "ir.ui.view" {
+                continue;
+            }
+            let name = record.id().ok_or("Missing view id")?.name();
+            let field = |key| record.field(key).map(|f| f.value());
+            let (Some(FieldValue::Xml(arch)), Some(FieldValue::Text(model))) =
+                (field("arch"), field("model"))
+            else {
+                return Err(format!("Missing view definition on {name}").into());
+            };
+            let catalogue = ViewCatalogue::new(vec![ViewDescriptor::new(1, name, model, arch)])?;
+            let combined = catalogue.combine(1)?;
+            let kind = combined.arch().root().tag();
+            let decl = renderers
+                .declarations()
+                .find(|(_, decl)| decl.key() == kind)
+                .ok_or("Missing native renderer")?
+                .1;
+            let spec = registry
+                .model(model)
+                .ok_or("Missing implementation model")?;
+            erp_addon_web::metadata_test_support::test_native_layout(combined.arch(), spec, decl)
+                .map_err(|error| format!("{name}: {error}"))?;
+            checked += 1;
         }
-        let name = record.id().ok_or("Missing view id")?.name();
-        let field = |key| record.field(key).map(|f| f.value());
-        let (Some(FieldValue::Xml(arch)), Some(FieldValue::Text(model))) =
-            (field("arch"), field("model"))
-        else {
-            return Err(format!("Missing view definition on {name}").into());
-        };
-        let catalogue = ViewCatalogue::new(vec![ViewDescriptor::new(1, name, model, arch)])?;
-        let combined = catalogue.combine(1)?;
-        let kind = combined.arch().root().tag();
-        let decl = renderers
-            .declarations()
-            .find(|(_, decl)| decl.key() == kind)
-            .ok_or("Missing native renderer")?
-            .1;
-        let spec = registry
-            .model(model)
-            .ok_or("Missing implementation model")?;
-        erp_addon_web::metadata_test_support::test_native_layout(combined.arch(), spec, decl)
-            .map_err(|error| format!("{name}: {error}"))?;
-        checked += 1;
+        assert_eq!(checked, expected, "{name}");
     }
-    assert_eq!(checked, 6);
     Ok(())
 }
 

@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 //! Effective Assistant configuration and administrator-managed declarative tools and skills.
 mod admin;
+mod catalog_records;
 mod definition;
 mod models;
+mod workflows;
 
 use definition::{Definition, MAX_ENTRIES, native_model};
 use erp_addon_base::ir_approval_policy::{self, ApprovalCall, PolicyOutcome};
@@ -148,7 +150,7 @@ pub async fn check_action(
         keys.push(key);
     }
     let rows = tx.query(
-        "SELECT c.key,c.version,c.definition,COALESCE(o.enabled,c.default_enabled)
+        "SELECT c.key,c.version,CASE WHEN c.source='builtin' THEN NULL ELSE c.definition END,COALESCE(o.enabled,c.default_enabled)
            FROM ai_capability c LEFT JOIN ai_capability_company o ON o.capability_id=c.id AND o.company_id=$1
           WHERE c.kind='tool' AND c.key=ANY($2::text[])",
         &[&cid,&keys],
@@ -329,7 +331,7 @@ fn normalize(text: &str) -> Vec<String> {
         .collect()
 }
 
-const POLICY_SELECT: &str = "SELECT c.kind,c.key,c.version,c.definition,COALESCE(o.enabled,c.default_enabled) FROM ai_capability c LEFT JOIN ai_capability_company o ON o.capability_id=c.id AND o.company_id=$1 ORDER BY c.kind,c.key";
+const POLICY_SELECT: &str = "SELECT c.kind,c.key,c.version,CASE WHEN c.source='builtin' THEN NULL ELSE c.definition END,COALESCE(o.enabled,c.default_enabled) FROM ai_capability c LEFT JOIN ai_capability_company o ON o.capability_id=c.id AND o.company_id=$1 WHERE c.definition IS NOT NULL OR NOT COALESCE(o.enabled,c.default_enabled) ORDER BY c.kind,c.key";
 
 /// Read configuration in the active company; ordinary users receive metadata only for eligible uploads.
 ///

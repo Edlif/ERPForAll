@@ -64,7 +64,7 @@ const chart = {canvas_type:"chart",title:"Purchase orders by stage",description:
 const salesQuestion = "Chart all sales by currency and include the records behind the trend";
 const salesChart = {canvas_type:"chart",title:"Sales by currency", data:{
   source_model:"sale.order", source_domain:[["state","=","sale"]], series:[{label:"USD",value:53047.92}]}};
-const salesRows = {canvas_type:"table",title:"Supporting records",data:{source_model:"sale.order",
+const salesRows = {canvas_type:"table",title:"Supporting records for confirmed sales · 2026-09-15 – 2026-11-30",data:{source_model:"sale.order",
   records:Array.from({length:17},(_,i)=>({id:i+1,name:"Order "+(i+1),currency:"USD",amount:i===16?"5047.92":"3000.00"}))}};
 const manyMessages = Array.from({length:50},(_,i)=>[
   {role:"user",text:"Question "+i},{role:"assistant",text:"Earlier answer "+i},
@@ -116,6 +116,18 @@ const server = createServer(async (req,res) => {
   res.writeHead(200,{"Content-Type":"text/html"}).end(`<!doctype html><html lang="en"${theme}><head><title>AI workspace</title><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="/fixture.css"></head><body><div class="erp-client"><header class="app-bar" data-client-header><div class="systray"></div></header><nav class="app-navigation" data-client-navigation></nav><div class="client-notice" data-client-notice></div><main id="erp-content" data-client-content><section class="control-panel"><h1>AI Assistant</h1></section></main></div><script src="/fixture.js" type="module"></script></body></html>`);
 });
 await new Promise(resolve => server.listen(0, "127.0.0.1", resolve));
+async function checkEmbeddedTable(table) {
+  const layout = await table.evaluate(el => {
+    const headings = Array.from(el.tHead.rows[0].cells, cell => cell.getBoundingClientRect());
+    const first = el.tBodies[0].rows[0].getBoundingClientRect();
+    return {
+      headerBottom: Math.max(...headings.map(cell => cell.bottom)), firstTop: first.top,
+      tableWidth: el.getBoundingClientRect().width, regionWidth: el.parentElement.clientWidth,
+    };
+  });
+  assert.ok(layout.headerBottom <= layout.firstTop + 1, "embedded headings overlap report rows: " + JSON.stringify(layout));
+  assert.ok(layout.tableWidth >= layout.regionWidth - 1, "report does not fill its scroll region: " + JSON.stringify(layout));
+}
 let browser;
 try {
   browser = await chromium.launch({headless:true,...(process.env.CHROME_BIN && {executablePath:process.env.CHROME_BIN})});
@@ -189,6 +201,7 @@ try {
       const reply = page.getByRole("log").locator(".ai-reply-prose").filter({hasText:"Monthly Sales by Currency"});
       const table = reply.getByRole("table").first();
       await table.waitFor();
+      await checkEmbeddedTable(table);
       assert.deepEqual(await table.getByRole("columnheader").allTextContents(),["Month","Currency","Confirmed Sales","Orders"]);
       assert.deepEqual(await table.getByRole("row").last().getByRole("cell").allTextContents(),["Total","USD","53,047.92","17"]);
       assert.equal(await table.locator("strong").first().evaluate(el => getComputedStyle(el).display),"inline");
@@ -211,13 +224,28 @@ try {
     await checkSalesReply();
     const studio = page.locator(".canvas-studio");
     assert.equal(await page.locator(".ai-workspace-shell").getAttribute("data-pane"),"chat");
-    if (width === 390) await page.getByRole("button",{name:"Canvas",exact:true}).click();
+    if (width === 390) {
+      const group = page.getByRole("group", {name:"Workspace view"});
+      const [chatTab, canvasTab] = await Promise.all([
+        group.getByRole("button", {name:"Chat", exact:true}).boundingBox(),
+        group.getByRole("button", {name:"Canvas", exact:true}).boundingBox(),
+      ]);
+      assert.ok(chatTab && canvasTab);
+      assert.ok(Math.abs(chatTab.y - canvasTab.y) <= 1 && Math.abs(chatTab.width - canvasTab.width) <= 1,
+        "mobile workspace controls must share one evenly divided row");
+      assert.ok(chatTab.x + chatTab.width <= canvasTab.x && chatTab.height >= 44 && canvasTab.height >= 44);
+      await group.getByRole("button",{name:"Canvas",exact:true}).click();
+    }
     await studio.getByRole("heading",{name:"Sales by currency"}).waitFor();
     assert.equal(await studio.getByRole("tabpanel").locator(".canvas-bar").count(),1);
     assert.match(await studio.getByRole("tabpanel").locator(".canvas-chart").textContent(),/USD/);
     if (width === 390) await page.getByRole("button",{name:"Chat",exact:true}).click();
-    await page.getByRole("button",{name:"Open Supporting records",exact:true}).click();
+    const openRecords = page.getByRole("button",{name:"Open " + salesRows.title,exact:true});
+    assert.ok(await openRecords.evaluate(el => el.getBoundingClientRect().right <= el.parentElement.getBoundingClientRect().right + 1),
+      "long Canvas titles must fit the conversation");
+    await openRecords.click();
     assert.equal(await studio.getByRole("row").count(),18);
+    await checkEmbeddedTable(studio.getByRole("tabpanel").getByRole("table"));
     if (width === 390) await page.getByRole("button",{name:"Chat",exact:true}).click();
     await page.reload();
     await checkSalesReply();
@@ -251,7 +279,7 @@ try {
     assert.equal(await thread.evaluate(el=>el.scrollTop),120);
     await jump.click();
     assert.ok(await thread.evaluate(el=>el.scrollHeight - el.scrollTop - el.clientHeight <= 8));
-    await page.getByRole("button",{name:"Open Supporting records",exact:true}).last().click();
+    await openRecords.last().click();
     const canvasContent = studio.getByRole("region",{name:"Canvas content"});
     const initialChatScroll = await thread.evaluate(el=>el.scrollTop);
     await canvasContent.focus();

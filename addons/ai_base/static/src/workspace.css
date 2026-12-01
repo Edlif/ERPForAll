@@ -315,29 +315,27 @@
 .ai-workspace-conversation form[hidden] { display: none; }
 .ai-workspace-conversation .ai-workspace-message[data-role="user"] { padding: 10px; background: var(--surface-subtle); border-radius: var(--radius-control); }
 .ai-operation { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-block: 8px; }
-.ai-workspace-switch { display: none; }
-.ai-artifact-link { align-self: start; margin-block: .35rem; }
+.ai-workspace-switch { display: none; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .25rem; }
+.ai-workspace-switch > button { min-inline-size: 0; min-block-size: 44px; }
+.ai-workspace-message .ai-artifact-link {
+  align-self: start; max-inline-size: 100%; margin-block: .35rem;
+  white-space: normal; overflow-wrap: anywhere; text-align: start;
+}
 
 .ai-workspace-switch button[aria-pressed="true"] { background: var(--selected); color: var(--selected-text); border-color: var(--selected-line); font-weight: 600; }
 @container (max-width: 48rem) {
   .ai-workspace-fullpage { display: flex; flex-direction: column; }
-  .ai-workspace-switch { display: flex; gap: .25rem; margin-inline-end: auto; }
+  .ai-workspace-switch { display: grid; }
   .ai-workspace-fullpage > section { flex: 1; min-height: 0; max-height: none; }
   .ai-workspace-fullpage[data-pane="chat"] > .ai-workspace-canvas-stage,
   .ai-workspace-fullpage[data-pane="canvas"] > .ai-workspace-conversation { display: none; }
 }
 @media (max-width: 800px) {
   .ai-workspace-fullpage { display: flex; flex-direction: column; }
-  .ai-workspace-switch { display: flex; gap: .25rem; margin-inline-end: auto; }
+  .ai-workspace-switch { display: grid; }
   .ai-workspace-fullpage > section { flex: 1; min-height: 0; max-height: none; }
   .ai-workspace-fullpage[data-pane="chat"] > .ai-workspace-canvas-stage,
   .ai-workspace-fullpage[data-pane="canvas"] > .ai-workspace-conversation { display: none; }
-}
-@media (max-width: 560px) {
-  .ai-workspace-fullpage > nav { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); align-items: stretch; }
-  .ai-workspace-switch { grid-column: 1 / -1; display: grid; grid-template-columns: subgrid; gap: 8px; margin: 0; }
-  .ai-workspace-fullpage > nav > button:only-of-type { grid-column: 1 / -1; }
-  .ai-workspace-fullpage > nav button { min-inline-size: 0; min-block-size: 44px; white-space: normal; }
 }
 
 .ai-model-picker { min-width: 0; }
