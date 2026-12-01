@@ -117,7 +117,7 @@ test("a nontext onchange value refuses before replacing the accepted code draft"
 
 /// (partial: every admitted mode reaches the actual field engine)
 test("each served field mode selects its actual engine mode", async () => {
-  for (const mode of ["xml", "python", "javascript", "json", "qweb", "scss", "bash", "text"] as const) {
+  for (const mode of ["xml", "python", "javascript", "json", "qweb", "scss", "bash", "lua", "text"] as const) {
     const f = await fixture({ codeMode: mode });
     expect(Reflect.get(f.engine().session.getMode(), "$id")).toBe(`ace/mode/${mode === "bash" ? "sh" : mode}`);
   }

@@ -28,7 +28,7 @@ function position(engine: ReturnType<typeof ace.edit>, row: number, column: numb
 async function userInsert(engine: ReturnType<typeof ace.edit>, text: string): Promise<void> {
   engine.insert(text); await Promise.resolve();
 }
-const modes: readonly CodeEditorMode[] = ["text", "javascript", "xml", "qweb", "scss", "python", "json", "bash"];
+const modes: readonly CodeEditorMode[] = ["text", "javascript", "xml", "qweb", "scss", "python", "json", "bash", "lua"];
 
 test("code values, admitted modes and independent sessions retain owner and cursor boundaries", async () => {
   const { control, engine, onChange, report } = fixture();

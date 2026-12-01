@@ -487,7 +487,7 @@ export type StatusbarOptions = {
  *Wire member `visible`.
  */
 visible: Array<string> | null, };
-export type CodeMode = "xml" | "python" | "javascript" | "json" | "qweb" | "scss" | "bash" | "text";
+export type CodeMode = "xml" | "python" | "javascript" | "json" | "qweb" | "scss" | "bash" | "lua" | "text";
 export type CodeOptions = {
 /**
  *Wire member `mode`.

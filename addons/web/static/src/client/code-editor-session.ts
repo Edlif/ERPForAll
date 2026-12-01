@@ -8,7 +8,7 @@ interface HistoryGroup { readonly before: Snapshot; readonly after: Snapshot; re
 interface Session { value: string; bytes: number; mode: CodeEditorMode; selection: CodeSelection; undo: HistoryGroup[]; redo: HistoryGroup[] }
 const encoder = new TextEncoder();
 export const CODE_EDITOR_HARD_LIMITS: Readonly<CodeEditorLimits> = Object.freeze({ maxDocumentBytes: 1048576, maxSessions: 8, maxTotalDocumentBytes: 4194304, maxHistoryBytes: 8388608, maxHistoryGroups: 100 });
-const modes: readonly CodeEditorMode[] = ["text", "javascript", "xml", "qweb", "scss", "python", "json", "bash"];
+const modes: readonly CodeEditorMode[] = ["text", "javascript", "xml", "qweb", "scss", "python", "json", "bash", "lua"];
 const failure = (message: string): never => { throw new ClientError("validation", message); };
 export function codePlainOptions(value: unknown, keys: readonly string[], label: string): void {
   if (!value || typeof value !== "object" || ![Object.prototype, null].includes(Object.getPrototypeOf(value))) return failure(`${label} must be a plain object.`);

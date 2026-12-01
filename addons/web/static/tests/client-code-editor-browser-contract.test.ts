@@ -5,7 +5,7 @@ import { CODE_EDITOR_STATES, classifyPlaywrightEvalCaller, codeEditorBrowserRout
 // This inventory deliberately lives outside the capture loop. Removing a scene from that loop
 // cannot turn an incomplete evidence package into accepted browser coverage.
 const requiredStates = ["default", "empty", "hover", "focus", "edited", "undo", "redo", "readonly", "disabled", "required", "invalid", "error"];
-const requiredModes = ["text", "javascript", "xml", "qweb", "scss", "python", "json", "bash"];
+const requiredModes = ["text", "javascript", "xml", "qweb", "scss", "python", "json", "bash", "lua"];
 const requiredMarkerProbes = ["ace_selection", "ace_active-line", "ace_selected-word", "ace_highlight-marker", "ace_selection+ace_highlight-marker", "ace_highlight-marker+ace_selection", "ace_active-line+ace_selection", "ace_selection+ace_active-line", "ace_selected-word+ace_selection", "ace_selection+ace_selected-word"];
 function manifest() {
   return {
@@ -126,7 +126,7 @@ test("browser receipt refuses editor colour-contrast incomplete findings", () =>
 
 test("browser receipt requires every mode contrast sample and rejects failed token and marker contrast", () => {
   const missing = manifest(); missing.contrastSamples.pop();
-  expect(() => validateCodeEditorManifest(missing)).toThrowError("Code editor evidence is missing contrast sample dark/390/bash.");
+  expect(() => validateCodeEditorManifest(missing)).toThrowError("Code editor evidence is missing contrast sample dark/390/lua.");
   const token = manifest(); token.contrastSamples[0]!.tokens[0]!.ratio = 3;
   expect(() => validateCodeEditorManifest(token)).toThrowError("Code editor evidence has insufficient token contrast in light/1280/text.");
   const marker = manifest(); marker.contrastSamples[0]!.markerTokens[0]!.ratio = 1;

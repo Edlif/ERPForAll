@@ -621,6 +621,7 @@ choice!(CodeMode {
     Qweb,
     Scss,
     Bash,
+    Lua,
     Text
 });
 impl CodeMode {
@@ -634,6 +635,7 @@ impl CodeMode {
             Self::Qweb => "qweb",
             Self::Scss => "scss",
             Self::Bash => "bash",
+            Self::Lua => "lua",
             Self::Text => "text",
         }
     }
@@ -647,6 +649,7 @@ impl CodeMode {
             "qweb" => Some(Self::Qweb),
             "scss" => Some(Self::Scss),
             "bash" => Some(Self::Bash),
+            "lua" => Some(Self::Lua),
             "text" => Some(Self::Text),
             _ => None,
         }

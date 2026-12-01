@@ -14,7 +14,7 @@ function wire(options: unknown) {
 
 /// (partial: consumer retains every explicit served mode)
 test("code field metadata retains closed mode configuration per occurrence", () => {
-  for (const mode of ["xml", "python", "javascript", "json", "qweb", "scss", "bash", "text"]) {
+  for (const mode of ["xml", "python", "javascript", "json", "qweb", "scss", "bash", "lua", "text"]) {
     const view = describeViews(wire({ mode }), "test.source", "r1").views.get("form")!;
     expect(view.fields[0]?.codeMode).toBe(mode);
   }
