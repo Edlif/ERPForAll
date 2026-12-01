@@ -406,6 +406,64 @@ async fn a_failing_run_counts_a_failure_and_the_cron_is_rescheduled_later() {
     assert_eq!(job(&h, id, "state").await, "ready");
 }
 
+/// A cron whose action is a Luau script (`state = 'code'`): the script runs without selected
+/// records and writes through the ORM, and a script error counts as a failed run.
+#[tokio::test]
+async fn a_cron_runs_the_luau_script_of_a_code_action() {
+    let _serial = SERIAL.lock().await;
+    let h = harness().await;
+    let a = action(&h).await;
+    let set_code = async |code: &str| {
+        exec(
+            &h,
+            &format!(
+                "UPDATE ir_act_server SET state = 'code', code = $luau${code}$luau$ WHERE id = {a}"
+            ),
+        )
+        .await;
+    };
+    set_code(
+        r#"
+        assert(record == nil and #records == 0)
+        env.create("res.partner.industry", {name = "From a Luau cron"})
+        "#,
+    )
+    .await;
+    let id = cron(&h, a, 1, &[]).await.unwrap();
+    make_due(&h, id).await;
+    assert_eq!(run_due(&h).await, 1);
+    assert_eq!(
+        cell(
+            &h,
+            "SELECT count(*)::text FROM res_partner_industry WHERE name = 'From a Luau cron'"
+        )
+        .await,
+        "1"
+    );
+    assert_eq!(
+        cell(
+            &h,
+            &format!(
+                "SELECT concat_ws('|', lastcall IS NOT NULL, failure_count) FROM ir_cron WHERE id = {id}"
+            )
+        )
+        .await,
+        "t|0"
+    );
+
+    set_code(r#"error("boom")"#).await;
+    make_due(&h, id).await;
+    assert_eq!(run_due(&h).await, 1);
+    assert_eq!(
+        cell(
+            &h,
+            &format!("SELECT failure_count::text FROM ir_cron WHERE id = {id}")
+        )
+        .await,
+        "1"
+    );
+}
+
 #[tokio::test]
 async fn a_cron_that_failed_five_times_over_a_week_deactivates_and_its_job_is_held() {
     let _serial = SERIAL.lock().await;

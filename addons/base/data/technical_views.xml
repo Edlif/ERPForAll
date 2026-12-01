@@ -447,7 +447,7 @@
   <record id="technical_act_server_form" model="ir.ui.view">
     <field name="name">ir.actions.server.technical.form</field>
     <field name="model">ir.actions.server</field>
-    <field name="arch" type="xml"><form record_mode="record"><field name="name"/><field name="model_id"/><field name="state"/><field name="usage"/><field name="sequence"/><field name="code"/><field name="parent_id"/></form></field>
+    <field name="arch" type="xml"><form record_mode="record"><field name="name"/><field name="model_id"/><field name="state"/><field name="usage"/><field name="sequence"/><field name="binding_model_id"/><field name="binding_type"/><field name="group_ids"/><field name="code" widget="code" options="{'mode': 'lua'}"/><field name="parent_id"/></form></field>
   </record>
   <record id="technical_act_server_search" model="ir.ui.view">
     <field name="name">ir.actions.server.technical.search</field>
@@ -905,6 +905,44 @@
     <field name="view_id" ref="technical_jobs_settings_form"/>
   </record>
   <menuitem id="technical_jobs_settings_menu" name="Background Job Settings" parent="technical_automation_menu" action="technical_jobs_settings_action" groups="base.group_system" sequence="15"/>
+
+  <!-- ir.cron -->
+  <record id="technical_cron_list" model="ir.ui.view">
+    <field name="name">ir.cron.technical.list</field>
+    <field name="model">ir.cron</field>
+    <field name="arch" type="xml"><list><field name="cron_name"/><field name="model_id"/><field name="state"/><field name="interval_number"/><field name="interval_type"/><field name="nextcall"/><field name="lastcall"/><field name="failure_count"/><field name="active"/></list></field>
+  </record>
+  <record id="technical_cron_form" model="ir.ui.view">
+    <field name="name">ir.cron.technical.form</field>
+    <field name="model">ir.cron</field>
+    <field name="arch" type="xml"><form record_mode="record"><header><button name="method_direct_trigger" type="object" string="Run Manually" class="btn-primary"/></header><field name="name"/><field name="model_id"/><field name="state"/><field name="user_id"/><field name="active"/><field name="interval_number"/><field name="interval_type"/><field name="nextcall"/><field name="lastcall"/><field name="priority"/><field name="failure_count"/><field name="code" widget="code" options="{'mode': 'lua'}"/></form></field>
+  </record>
+  <record id="technical_cron_search" model="ir.ui.view">
+    <field name="name">ir.cron.technical.search</field>
+    <field name="model">ir.cron</field>
+    <field name="arch" type="xml"><search><field name="cron_name"/><field name="model_id"/><separator/><filter name="inactive" string="Inactive" domain="[('active', '=', False)]"/></search></field>
+  </record>
+  <record id="technical_cron_action" model="ir.actions.act_window">
+    <field name="name">Scheduled Actions</field>
+    <field name="res_model">ir.cron</field>
+    <field name="view_mode">list,form</field>
+    <field name="view_id" ref="technical_cron_list"/>
+    <field name="search_view_id" ref="technical_cron_search"/>
+    <field name="group_ids" eval="[(4, ref('base.group_system'), 0)]"/>
+  </record>
+  <record id="technical_cron_action_list" model="ir.actions.act_window.view">
+    <field name="act_window_id" ref="technical_cron_action"/>
+    <field name="view_id" ref="technical_cron_list"/>
+    <field name="view_mode">list</field>
+    <field name="sequence" eval="10"/>
+  </record>
+  <record id="technical_cron_action_form" model="ir.actions.act_window.view">
+    <field name="act_window_id" ref="technical_cron_action"/>
+    <field name="view_id" ref="technical_cron_form"/>
+    <field name="view_mode">form</field>
+    <field name="sequence" eval="20"/>
+  </record>
+  <menuitem id="technical_cron_menu" name="Scheduled Actions" parent="technical_automation_menu" action="technical_cron_action" groups="base.group_system" sequence="5"/>
 
   <!-- ir.config.setting.audit -->
   <record id="technical_settings_changes_list" model="ir.ui.view">

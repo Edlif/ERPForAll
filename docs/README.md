@@ -13,6 +13,8 @@ deploying ERPForAll from this repository.
 
 The [Helpdesk guide](helpdesk.md) covers ticket operations, the customer portal and connecting a support mailbox.
 
+The [Automation guide](automation.md) covers server actions and scheduled actions written in Luau, with examples.
+
 The [Workforce guide](workforce.md) covers Leave, Expenses, Timesheets, shared availability and calendar connections.
 
 Contributing rules (licence, sign-off, build and test commands) are in [CONTRIBUTING.md](../CONTRIBUTING.md);

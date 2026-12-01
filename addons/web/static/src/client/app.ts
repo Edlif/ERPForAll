@@ -70,6 +70,7 @@ import { type ServiceController } from "./services.js";
 import { clientActionRedirects, clientActions, listHeaderExtensions, serviceControllers, type ClientActionHandle, type ListHeaderHandle } from "./registry.js";
 import { mountControlPanel } from "./control-panel.js";
 import { loadPrintReports, printDropdown, printRecords, type PrintableReport } from "./report-print.js";
+import { boundActionsDropdown, loadBoundActions, runBoundAction, type BoundAction } from "./bound-actions.js";
 import { listDataMenu, MAX_EXPORT_RECORDS } from "./list-data-menu.js";
 import { requestLoading } from "./loading.js";
 import { RefusedAction, isActionRefusal, mountRefusedActionPage } from "./refused-action.js";
@@ -299,6 +300,7 @@ export class HumanApp {
   private readonly savedRecords = new WeakMap<RecordState, () => void>();
   /** The Print reports of each model, read once per page: a list and its forms share one answer; a failed read is not kept. */
   private readonly printReports = new Map<string, Promise<PrintableReport[]>>();
+  private readonly boundActions = new Map<string, Promise<BoundAction[]>>();
   private keyboardPending: "save" | "discard" | undefined;
   private historyIndex = 0;
   private restoringHistory: number | undefined;
@@ -1561,6 +1563,30 @@ export class HumanApp {
     this.printReports.set(model, loading);
     loading.catch(() => { if (this.printReports.get(model) === loading) this.printReports.delete(model); });
     return loading;
+  }
+
+  /** The server actions the Actions button offers for `model`, shared like `reportsOf`. */
+  private boundOf(model: string): Promise<BoundAction[]> {
+    const known = this.boundActions.get(model);
+    if (known) return known;
+    const loading = loadBoundActions(this.rpc, model, { background: true });
+    this.boundActions.set(model, loading);
+    loading.catch(() => { if (this.boundActions.get(model) === loading) this.boundActions.delete(model); });
+    return loading;
+  }
+
+  /** Run a bound server action on `ids`, show the notification it answers (if any), then `refresh`.
+   *  shortcut: an action that answers a page, a dialog or a report is refused after it ran; send it through
+   *  `consumeAction` once a script needs to open one from the Actions button. */
+  private async runBound(action: BoundAction, model: string, ids: readonly number[], context: Record<string, unknown>, refresh: () => Promise<void>): Promise<void> {
+    const value = await runBoundAction(this.rpc, action, model, ids);
+    const result = value === false || value === null || value === undefined ? undefined
+      : actionResult(await this.rpc.call(model, "erp_normalize_action_result", { wire_major: 1, result: value, context }));
+    // the records may have changed whatever the action answered
+    await refresh();
+    if (!result || result.kind === "none" || result.kind === "close") return;
+    if (result.kind !== "notification") throw new ClientError("unsupported", `"${action.name}" ran, but it answered with a ${result.kind} result, which the Actions button does not open.`);
+    this.messages.notifications.add(result.message, { ...(result.title ? { title: result.title } : {}), level: result.level });
   }
 
   /** Navigation and prefetch share one caller-bound action/view metadata producer. */
@@ -4628,7 +4654,11 @@ export class HumanApp {
       await printRecords({ rpc: this.rpc, dialogs: this.messages.dialogs, report: error => this.reporter.report("render", error) }, report, description.model, Array.from(selectedIds));
     }), error => this.reportError(error), () => this.reportsOf(description.model));
     selectionCount.setAttribute("aria-live", "polite");
-    selectionBox.append(selectionCount, print.node);
+    const bound = boundActionsDropdown(this.rpc, description.model, action => this.run(async () => {
+      if (!selectedIds.size) return;
+      await this.runBound(action, description.model, Array.from(selectedIds), context, () => load(true));
+    }), error => this.reportError(error), () => this.boundOf(description.model));
+    selectionBox.append(selectionCount, print.node, bound.node);
 
     const dataMenu = listDataMenu({
       rpc: this.rpc, model: description.model, context, dialogs: this.messages.dialogs,
@@ -4650,7 +4680,7 @@ export class HumanApp {
       report: error => this.reportError(error),
     });
     (breadcrumbs ?? controls).append(dataMenu.node, selectionBox);
-    const disposeActionMenu = (): void => { print.dispose(); dataMenu.dispose(); };
+    const disposeActionMenu = (): void => { print.dispose(); bound.dispose(); dataMenu.dispose(); };
 
     const pager = el("div", undefined, "pager");
     const count = el("span", "", "pager-count muted");
@@ -6296,12 +6326,23 @@ export class HumanApp {
       await printRecords({ rpc: this.rpc, dialogs: this.messages.dialogs, report: error => this.reporter.report("render", error) }, report, state.model, [state.id]);
     }), error => this.reportError(error), () => this.reportsOf(state.model));
     const recordMenus = el("div", undefined, "form-record-menus");
-    recordMenus.append(print.node, actionDropdown);
+    // A bound server action runs on the saved record, as Print does.
+    const bound = boundActionsDropdown(this.rpc, state.model, action => runFormAction(async () => {
+      refuseUncertain();
+      if ((state.dirty || !state.id) && !await trySave()) return;
+      const id = state.id;
+      if (!id) throw new ClientError("validation", "Save the record before running an action on it.");
+      await this.runBound(action, state.model, [id], context, async () => {
+        await state.load(id);
+        if (binding === this.generation && !this.expired) { render(); updateStatus(); }
+      });
+    }), error => this.reportError(error), () => this.boundOf(state.model));
+    recordMenus.append(print.node, bound.node, actionDropdown);
     const actionMenuDropdown = attachMenuDropdown({ trigger: actionToggle, menu: actionMenu, mode: "class-open", onOpen: () => { duplicateBtn.hidden = !state.id || !canCreate; } });
     recordMenu = recordMenus; updateBreadcrumbs();
     if (smartHost) panel.append(smartHost);
 
-    const stopActionMenu = (): void => { print.dispose(); actionMenuDropdown.dispose(); };
+    const stopActionMenu = (): void => { print.dispose(); bound.dispose(); actionMenuDropdown.dispose(); };
 
     form.addEventListener("submit", event => {
       event.preventDefault();

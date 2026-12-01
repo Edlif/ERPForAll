@@ -19,7 +19,6 @@ pub const SERVICE_MODELS: &[&str] = &[
     "ir.capability",
     "ir.config.setting.scope",
     "ir.config.setting.value",
-    "ir.cron",
     "ir.cron.trigger",
     "ir.module.category",
     "ir.module.module.dependency",

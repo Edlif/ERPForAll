@@ -327,6 +327,131 @@ fn product_demo_catalog_variants_vendors_pricelists_and_combos() {
     });
 }
 
+/// Call `ir.actions.server.erp_run` as the superuser (committed).
+async fn erp_run(orm: &Orm, action: i64, ids: Vec<i64>) -> erp_fields::Value {
+    let mut tx = orm.begin(SUPERUSER_ID).await.unwrap();
+    let records = tx.env().records("ir.actions.server").unwrap();
+    let answer = records
+        .call::<(i64, String, Vec<i64>), erp_fields::Value>(
+            &mut tx,
+            "erp_run",
+            (action, "res.partner".to_owned(), ids),
+        )
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+    answer
+}
+
+/// The demo automations (docs/automation.md): the Luau server action is offered on contacts and
+/// marks the selected ones without a phone number; the Luau scheduled action has its job row and
+/// its script clears the mark of a contact that got a phone number.
+#[test]
+fn base_demo_luau_automations_load_and_run() {
+    big_stack(async {
+        let db = TestDb::create().await.unwrap();
+        let orm = install(&db, true).await;
+        let demo_partners = "SELECT p.id FROM res_partner p JOIN ir_model_data d \
+             ON d.model='res.partner' AND d.res_id = p.id \
+             WHERE d.module='base' AND d.name LIKE 'partner_demo_%'";
+        let id_of = async |sql: &str| -> i64 { count(&orm, sql).await.parse().unwrap() };
+
+        let action = id_of(
+            "SELECT res_id::text FROM ir_model_data WHERE module='base' AND name='action_demo_flag_no_phone'",
+        )
+        .await;
+        assert_eq!(
+            count(
+                &orm,
+                &format!(
+                    "SELECT concat_ws('|', s.state, m.model, b.model, a.binding_type) FROM ir_act_server s \
+                     JOIN ir_model m ON m.id = s.model_id JOIN ir_actions a ON a.id = s.id \
+                     JOIN ir_model b ON b.id = a.binding_model_id WHERE s.id = {action}"
+                )
+            )
+            .await,
+            "code|res.partner|res.partner|action"
+        );
+
+        let ids: Vec<i64> = strings(&orm, &format!("SELECT x.id::text FROM ({demo_partners}) x"))
+            .await
+            .iter()
+            .map(|id| id.parse().unwrap())
+            .collect();
+        let without_phone = id_of(&format!(
+            "SELECT count(*)::text FROM res_partner WHERE phone IS NULL AND id IN ({demo_partners})"
+        ))
+        .await;
+        assert!(without_phone > 0 && (without_phone as usize) < ids.len());
+        let erp_fields::Value::Json(next) = erp_run(&orm, action, ids.clone()).await else {
+            panic!("the demo action answers a notification")
+        };
+        assert_eq!(next["type"], "ir.actions.client");
+        assert_eq!(next["tag"], "display_notification");
+        assert_eq!(
+            next["params"]["message"],
+            format!(
+                "{without_phone} of {} selected contacts have no phone number; their Reference is now NO-PHONE.",
+                ids.len()
+            )
+        );
+        // exactly the contacts without a phone number carry the mark
+        assert_eq!(
+            count(
+                &orm,
+                "SELECT concat_ws('|', count(*) FILTER (WHERE phone IS NULL), \
+                 count(*) FILTER (WHERE phone IS NOT NULL)) FROM res_partner WHERE ref = 'NO-PHONE'"
+            )
+            .await,
+            format!("{without_phone}|0")
+        );
+
+        // the scheduled action: daily, active, with its job row
+        let cron = id_of(
+            "SELECT res_id::text FROM ir_model_data WHERE module='base' AND name='cron_demo_unflag_phone'",
+        )
+        .await;
+        assert_eq!(
+            count(
+                &orm,
+                &format!(
+                    "SELECT concat_ws('|', c.interval_number, c.interval_type, c.active, s.state, \
+                     (SELECT count(*) FROM erp_job WHERE dedup_key = 'base.cron:' || c.id)) \
+                     FROM ir_cron c JOIN ir_act_server s ON s.id = c.ir_actions_server_id WHERE c.id = {cron}"
+                )
+            )
+            .await,
+            "1|days|t|code|1"
+        );
+        // its script, run as the queue runs it (no selected record)
+        let mut tx = orm.begin(SUPERUSER_ID).await.unwrap();
+        tx.batch(
+            "UPDATE res_partner SET phone = '+62 21 555 0299' \
+             WHERE id = (SELECT min(id) FROM res_partner WHERE ref = 'NO-PHONE')",
+        )
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+        let cron_action = id_of(&format!(
+            "SELECT ir_actions_server_id::text FROM ir_cron WHERE id = {cron}"
+        ))
+        .await;
+        assert_eq!(
+            erp_run(&orm, cron_action, Vec::new()).await,
+            erp_fields::Value::False
+        );
+        assert_eq!(
+            count(
+                &orm,
+                "SELECT concat_ws('|', count(*) FILTER (WHERE phone IS NULL), \
+                 count(*) FILTER (WHERE phone IS NOT NULL)) FROM res_partner WHERE ref = 'NO-PHONE'"
+            )
+            .await,
+            format!("{}|0", without_phone - 1)
+        );
+    });
+}
+
 /// dependency lacks demo is not asserted here)
 #[test]
 fn nothing_demo_exists_without_demo() {
@@ -339,6 +464,10 @@ fn nothing_demo_exists_without_demo() {
                 "SELECT count(*)::text FROM ir_model_data WHERE module='base' AND model='res.partner' AND name LIKE 'partner_demo_%'",
             ),
             ("demo rates", "SELECT count(*)::text FROM res_currency_rate"),
+            (
+                "demo automations",
+                "SELECT count(*)::text FROM ir_model_data WHERE module='base' AND model IN ('ir.actions.server','ir.cron')",
+            ),
             (
                 "product demo ids",
                 "SELECT count(*)::text FROM ir_model_data WHERE module='product' AND name LIKE '%\\_demo\\_%'",
