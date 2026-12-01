@@ -30,6 +30,20 @@ fn invalid() -> Error {
 fn unavailable() -> Error {
     Error::access("This ERP action is unavailable in this company.")
 }
+fn action_failure(status: u16) -> Error {
+    match status {
+        401 | 403 | 404 => unavailable(),
+        409 => Error::validation(
+            "The operation's state or authorization changed. Review its original receipt.",
+        ),
+        400 | 422 => Error::validation(
+            "The ERP action refused its arguments or the document's current state.",
+        ),
+        _ => Error::internal(format!(
+            "erp.ai.action_failed: The ERP action failed (HTTP {status})."
+        )),
+    }
+}
 fn spec_error(err: impl std::fmt::Display) -> Error {
     Error::programming(err.to_string())
 }
@@ -472,22 +486,7 @@ impl Business<'_> {
                 receipt["status"] = json!("awaiting_approval");
                 receipt["approval_request_id"] = json!(id);
             }
-            (401 | 403 | 404, _) => return Err(unavailable()),
-            (409, _) => {
-                return Err(Error::validation(
-                    "The operation's state or authorization changed. Review its original receipt.",
-                ));
-            }
-            (400 | 422, _) => {
-                return Err(Error::validation(
-                    "The ERP action refused its arguments or the document's current state.",
-                ));
-            }
-            (status, _) => {
-                return Err(Error::user(format!(
-                    "ERP operation failed (HTTP {status})."
-                )));
-            }
+            (status, _) => return Err(action_failure(status)),
         }
         Ok(receipt)
     }

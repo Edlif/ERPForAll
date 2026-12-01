@@ -1642,9 +1642,35 @@ async fn tool_publication_honors_admin_rights_versions_and_company_overrides() {
         )
         .await
         .unwrap();
-    capabilities::check_action(&mut admin, read_action, Some(("branches", 1)), false)
+    admin.commit().await.unwrap();
+    drop(admin);
+
+    // Native read actions start the session credential with a read-only transaction.
+    // Both direct actions and uploaded aliases validate there without changing session state.
+    let mut read = h
+        .orm()
+        .begin_opts(
+            erp_sdk::BeginOptions::new(UserId::new(7).unwrap())
+                .context(Context::new().with_company_id(first))
+                .read_only(read_action),
+        )
         .await
         .unwrap();
+    for binding in [None, Some(("branches", 1))] {
+        capabilities::check_action(&mut read, read_action, binding, false)
+            .await
+            .unwrap();
+    }
+    assert!(
+        capabilities::check_action(&mut read, read_action, Some(("branches", 2)), false)
+            .await
+            .is_err()
+    );
+    read.rollback().await.unwrap();
+    drop(read);
+
+    let mut admin = begin(7, first).await.unwrap();
+    let config = admin.env().records("ai.capability").unwrap();
     assert!(
         capabilities::check_action(&mut admin, read_action, Some(("branches", 2)), false)
             .await

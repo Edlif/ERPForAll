@@ -9,6 +9,31 @@ async fn operator(tx: &mut Transaction) -> Result<(i64, i64)> {
     }
     Ok((env.user_id().get(), cid))
 }
+fn settings_actions() -> Result<Vec<erp_sdk::client_actions::ClientActionDecl>> {
+    use erp_sdk::client_actions::ClientActionDecl;
+    Ok(vec![
+        ClientActionDecl::new("ai_base.tools", "Assistant tools", open_settings)?,
+        ClientActionDecl::new("ai_base.skills", "Assistant skills", open_settings)?,
+    ])
+}
+erp_sdk::client_action_declarations!(settings_actions);
+
+fn open_settings<'a>(
+    _env: &'a Env,
+    tx: &'a mut Transaction,
+    params: &'a serde_json::Map<String, Json>,
+) -> erp_sdk::BoxFuture<'a, Result<serde_json::Map<String, Json>>> {
+    Box::pin(async move {
+        operator(tx).await?;
+        if !params.is_empty() {
+            return Err(Error::validation(
+                "Assistant settings take no action parameters.",
+            ));
+        }
+        Ok(serde_json::Map::new())
+    })
+}
+
 fn value(j: Json) -> Value {
     Value::Json(Arc::new(j))
 }

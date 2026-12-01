@@ -25,6 +25,18 @@ fn config() -> toml::Value {
 }
 
 #[test]
+fn installed_addon_declares_both_capability_settings_actions() {
+    let registry =
+        erp_sdk::RegistryBuilder::new([&erp_addon_base::ADDON, &erp_addon_ai_base::ADDON])
+            .build()
+            .expect("AI Assistant registry");
+    let actions = erp_sdk::client_actions::registry_of(&registry).expect("client action registry");
+    for tag in ["ai_base.tools", "ai_base.skills"] {
+        assert!(actions.get(tag).is_some(), "missing menu action {tag}");
+    }
+}
+
+#[test]
 fn protected_file_loads_and_public_file_is_refused() {
     let dir = fixture();
     let loaded = Credentials::load(Some(&config()), dir.path()).unwrap();

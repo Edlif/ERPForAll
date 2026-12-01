@@ -2,6 +2,15 @@
 use super::*;
 
 #[test]
+fn action_failures_separate_access_and_validation_from_service_errors() {
+    assert_eq!(action_failure(403).kind().http_status(), 403);
+    assert_eq!(action_failure(422).kind().http_status(), 422);
+    let error = action_failure(500);
+    assert_eq!(error.kind().http_status(), 500);
+    assert!(error.message().starts_with("erp.ai.action_failed:"));
+}
+
+#[test]
 fn operation_slots_bind_retries_to_the_original_payload() {
     let request = Uuid::from_bytes([3; 16]);
     let mut first = Slots::default();

@@ -123,7 +123,8 @@ pub async fn disabled_actions(tx: &mut Transaction, names: &[&str]) -> Result<BT
 }
 
 /// Revalidate operator policy inside the authenticated native RPC transaction. Configuration
-/// writers take the matching exclusive lock, so an alias cannot change during an execution.
+/// writers take the matching exclusive lock for mutations. Reads validate the same metadata and
+/// authorization against the native read transaction's repeatable-read snapshot.
 ///
 /// # Errors
 /// Refuses disabled actions, stale aliases, changed effects and unapproved mutation policies.
@@ -134,11 +135,13 @@ pub async fn check_action(
     write: bool,
 ) -> Result<()> {
     let cid = company(tx)?;
-    tx.query(
-        "SELECT pg_advisory_xact_lock_shared(hashtext('ai_base.capability.policy')::bigint)",
-        &[],
-    )
-    .await?;
+    if write {
+        tx.query(
+            "SELECT pg_advisory_xact_lock_shared(hashtext('ai_base.capability.policy')::bigint)",
+            &[],
+        )
+        .await?;
+    }
     let unavailable = || Error::access("This Assistant action is unavailable in this company.");
     let mut keys = vec!["run_action", target];
     if let Some((key, _)) = alias {
