@@ -4208,12 +4208,25 @@ button.statusbar-step.is-passed:hover, button.statusbar-step:not(.is-current):ho
 
 /* Default workspace. Office Blue owns its own chrome; print keeps the document layout. */
 @media screen {
+  /* Glass blur lives on ::before so .app-bar never creates a position:fixed containing block
+     that would trap .home-menu-overlay, .mobile-drawer, or mobile .company-dropdown. */
   :root:not([data-office-theme]) .app-bar {
+    position: sticky;
+    top: 0;
+    z-index: 30;
+    background: transparent;
+    border-bottom: 1px solid var(--glass-hairline);
+    box-shadow: var(--glass-specular);
+  }
+  :root:not([data-office-theme]) .app-bar::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    z-index: -1;
     background: var(--glass-bg);
     -webkit-backdrop-filter: var(--glass-blur);
     backdrop-filter: var(--glass-blur);
-    border-bottom: 1px solid var(--glass-hairline);
-    box-shadow: var(--glass-specular);
+    pointer-events: none;
   }
   :root:not([data-office-theme]) .app-brand-btn {
     position: relative;
@@ -4393,6 +4406,7 @@ button.statusbar-step.is-passed:hover, button.statusbar-step:not(.is-current):ho
   }
   :root:not([data-office-theme]) .settings-blocks { padding: 16px 20px 24px; gap: 16px 32px; }
   :root:not([data-office-theme]) .list-results {
+    margin-top: 14px;
     border-color: var(--line);
     border-radius: var(--radius-panel);
     box-shadow: var(--shadow-card);
@@ -6418,8 +6432,23 @@ select.styled-select::picker-icon { display: none; }
     background-attachment: fixed;
   }
 
-  /* Frosted sticky navigation chrome: control panel & portal bar */
-  :root:not([data-office-theme]) .control-panel,
+  /* Frosted sticky navigation chrome: control panel (via ::before to avoid trapping fixed menus) & portal bar */
+  :root:not([data-office-theme]) .control-panel {
+    position: relative;
+    background: transparent;
+    border-bottom: 1px solid var(--glass-hairline);
+    box-shadow: var(--glass-specular);
+  }
+  :root:not([data-office-theme]) .control-panel::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    z-index: -1;
+    background: var(--glass-bg-subtle);
+    -webkit-backdrop-filter: var(--glass-blur);
+    backdrop-filter: var(--glass-blur);
+    pointer-events: none;
+  }
   :root:not([data-office-theme]) .portal-header {
     background: var(--glass-bg-subtle);
     -webkit-backdrop-filter: var(--glass-blur);
@@ -6564,6 +6593,10 @@ select.styled-select::picker-icon { display: none; }
     -webkit-backdrop-filter: var(--glass-blur);
     backdrop-filter: var(--glass-blur);
     border-inline-end-color: var(--glass-hairline);
+    padding-top: 14px;
+  }
+  :root:not([data-office-theme]) .search-panel-main .list-results {
+    margin-top: 14px;
   }
   :root:not([data-office-theme]) .operator-panel {
     border-radius: var(--radius-panel);
@@ -7314,9 +7347,9 @@ select.styled-select::picker-icon { display: none; }
     --glass-rim: none;
     --canvas-ambient: var(--canvas);
   }
+  :root:not([data-office-theme]) .app-bar::before,
+  :root:not([data-office-theme]) .control-panel::before,
   :root:not([data-office-theme]) :is(
-    .app-bar,
-    .control-panel,
     .portal-header,
     .home-menu-overlay,
     .login-card,

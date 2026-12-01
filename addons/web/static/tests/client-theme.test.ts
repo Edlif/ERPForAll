@@ -194,18 +194,26 @@ test("default theme defines complete Apple Glass tokens in light, dark and syste
   expect(rootBodies).toMatch(/--glass-blur-heavy:/);
 });
 
-test("Apple Glass chrome is scoped to the default theme and includes WebKit backdrop-filter parity", () => {
+test("Apple Glass chrome is scoped to the default theme and keeps fixed overlays untrapped", () => {
   const appBar = lastRule(clientCss, ":root:not([data-office-theme]) .app-bar", { media: "any" });
   expect(appBar.media).toBe("@media screen");
-  expect(appBar.body).toMatch(/background:\s*var\(--glass-bg\)/);
-  expect(appBar.body).toMatch(/-webkit-backdrop-filter:\s*var\(--glass-blur\)/);
-  expect(appBar.body).toMatch(/backdrop-filter:\s*var\(--glass-blur\)/);
+  expect(appBar.body).not.toMatch(/backdrop-filter/);
+
+  const appBarGlass = rulesOf(clientCss, ":root:not([data-office-theme]) .app-bar::before")
+    .find(r => r.media === "@media screen");
+  expect(appBarGlass?.body).toMatch(/background:\s*var\(--glass-bg\)/);
+  expect(appBarGlass?.body).toMatch(/-webkit-backdrop-filter:\s*var\(--glass-blur\)/);
+  expect(appBarGlass?.body).toMatch(/backdrop-filter:\s*var\(--glass-blur\)/);
 
   const controlPanel = lastRule(clientCss, ":root:not([data-office-theme]) .control-panel", { media: "any" });
   expect(controlPanel.media).toBe("@media screen");
-  expect(controlPanel.body).toMatch(/background:\s*var\(--glass-bg-subtle\)/);
-  expect(controlPanel.body).toMatch(/-webkit-backdrop-filter:\s*var\(--glass-blur\)/);
-  expect(controlPanel.body).toMatch(/backdrop-filter:\s*var\(--glass-blur\)/);
+  expect(controlPanel.body).not.toMatch(/backdrop-filter/);
+
+  const controlPanelGlass = rulesOf(clientCss, ":root:not([data-office-theme]) .control-panel::before")
+    .find(r => r.media === "@media screen");
+  expect(controlPanelGlass?.body).toMatch(/background:\s*var\(--glass-bg-subtle\)/);
+  expect(controlPanelGlass?.body).toMatch(/-webkit-backdrop-filter:\s*var\(--glass-blur\)/);
+  expect(controlPanelGlass?.body).toMatch(/backdrop-filter:\s*var\(--glass-blur\)/);
 
   const loginCard = lastRule(clientCss, ":root:not([data-office-theme]) .login-card", { media: "any" });
   expect(loginCard.body).toMatch(/background:\s*var\(--glass-bg-elevated\)/);
