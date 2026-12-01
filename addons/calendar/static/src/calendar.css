@@ -97,3 +97,21 @@
 .calendar-workspace [hidden] {
   display: none;
 }
+
+/* Apple Liquid Glass alignment for default theme */
+@media screen {
+  :root:not([data-office-theme]) .calendar-alert-panel {
+    background: var(--glass-bg-elevated);
+    -webkit-backdrop-filter: var(--glass-blur-heavy);
+    backdrop-filter: var(--glass-blur-heavy);
+    border: 1px solid var(--glass-hairline);
+    border-radius: var(--radius-overlay);
+    box-shadow: var(--shadow-menu), var(--glass-rim);
+  }
+}
+@media (prefers-reduced-transparency: reduce) {
+  :root:not([data-office-theme]) .calendar-alert-panel {
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
+}

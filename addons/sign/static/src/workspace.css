@@ -455,3 +455,29 @@
 .sign-list-upload-status[data-tone="error"] {
   color: var(--danger);
 }
+
+/* Apple Liquid Glass alignment for default theme */
+@media screen {
+  :root:not([data-office-theme]) .sign-editor-header {
+    border-bottom-color: var(--glass-hairline);
+  }
+  :root:not([data-office-theme]) :is(.sign-editor-viewer, .sign-editor-inspector) {
+    border-color: var(--line);
+    border-radius: var(--radius-panel);
+    box-shadow: var(--shadow-card);
+    overflow: hidden;
+  }
+  :root:not([data-office-theme]) .sign-viewer-tools {
+    background: var(--glass-bg);
+    -webkit-backdrop-filter: var(--glass-blur);
+    backdrop-filter: var(--glass-blur);
+    border-bottom-color: var(--glass-hairline);
+    box-shadow: var(--glass-specular);
+  }
+}
+@media (prefers-reduced-transparency: reduce) {
+  :root:not([data-office-theme]) .sign-viewer-tools {
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
+}

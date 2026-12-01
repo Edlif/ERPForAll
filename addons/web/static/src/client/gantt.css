@@ -649,3 +649,34 @@ button.gantt-bar:focus-visible {
     padding-inline-start: 1.25rem;
   }
 }
+
+/* Apple Liquid Glass alignment for default theme */
+@media screen {
+  :root:not([data-office-theme]) :is(.gantt-nav-group, .gantt-scales) {
+    background: var(--surface-subtle);
+    border-color: var(--glass-hairline);
+    border-radius: var(--radius-control);
+    padding: 2px;
+    gap: 2px;
+  }
+  :root:not([data-office-theme]) :is(.gantt-nav-btn, .gantt-scale-btn) {
+    border-inline-end: 0;
+    border-radius: calc(var(--radius-control) - 2px);
+  }
+  :root:not([data-office-theme]) .gantt-scale-btn[aria-pressed="true"] {
+    background: var(--surface);
+    color: var(--selected-text);
+    box-shadow: var(--shadow-sm);
+  }
+  :root:not([data-office-theme]) .gantt-scroll {
+    border-color: var(--line);
+    border-radius: var(--radius-panel);
+    box-shadow: var(--shadow-card);
+  }
+  :root:not([data-office-theme]) .gantt-search-input,
+  :root:not([data-office-theme]) .gantt-date-input {
+    background: var(--glass-bg-elevated);
+    border-color: var(--glass-hairline);
+    box-shadow: var(--shadow-sm);
+  }
+}

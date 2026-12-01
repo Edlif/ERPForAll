@@ -463,3 +463,16 @@
 .hr-overview-link span, .hr-overview-department span { overflow-wrap: anywhere; }
 .hr-overview-track { grid-column: 1 / -1; height: .3rem; overflow: hidden; border-radius: 1rem; background: var(--surface-subtle); }
 .hr-overview-track > span { display: block; height: 100%; background: var(--accent); border-radius: inherit; }
+
+/* Apple Liquid Glass alignment for default theme */
+@media screen {
+  :root:not([data-office-theme]) .hr-widget {
+    border-color: var(--line);
+    border-radius: var(--radius-panel);
+    box-shadow: var(--shadow-sm);
+  }
+  :root:not([data-office-theme]) .hr-overview-card {
+    border-radius: var(--radius-panel);
+    box-shadow: var(--shadow-card);
+  }
+}

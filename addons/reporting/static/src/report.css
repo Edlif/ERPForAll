@@ -100,3 +100,41 @@
   .report-cell { min-width: 80px; }
   .report-panel { box-sizing: border-box; position: fixed; inset-inline: 8px; width: auto; min-width: 0; max-height: 60dvh; overflow-y: auto; }
 }
+
+/* Apple Liquid Glass alignment for default theme */
+@media screen {
+  :root:not([data-office-theme]) .report-toolbar {
+    background: var(--glass-bg-subtle);
+    -webkit-backdrop-filter: var(--glass-blur);
+    backdrop-filter: var(--glass-blur);
+    border-bottom-color: var(--glass-hairline);
+    box-shadow: var(--glass-specular);
+  }
+  :root:not([data-office-theme]) .report-sheet {
+    border-color: var(--line);
+    border-radius: var(--radius-panel);
+    box-shadow: var(--shadow-card);
+  }
+  :root:not([data-office-theme]) :is(.report-panel, .report-menu) {
+    background: var(--glass-bg-elevated);
+    -webkit-backdrop-filter: var(--glass-blur-heavy);
+    backdrop-filter: var(--glass-blur-heavy);
+    border-color: var(--glass-hairline);
+    border-radius: var(--radius-overlay);
+    box-shadow: var(--shadow-menu), var(--glass-rim);
+  }
+  :root:not([data-office-theme]) .report-skeleton-row {
+    background: linear-gradient(90deg, var(--surface-subtle) 25%, var(--hover) 50%, var(--surface-subtle) 75%); /* ui-lint: allow gradient (skeleton shimmer animation) */
+    background-size: 200% 100%;
+    animation: erp-mail-shimmer 1.4s linear infinite;
+  }
+}
+@media (prefers-reduced-transparency: reduce) {
+  :root:not([data-office-theme]) :is(.report-toolbar, .report-panel, .report-menu) {
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  :root:not([data-office-theme]) .report-skeleton-row { animation: none; }
+}

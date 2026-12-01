@@ -357,3 +357,48 @@
 .ai-model-selection button { flex: none; width: max(44px, 2.75rem); min-height: max(44px, 2.75rem); background: transparent; border: 0; padding: 0; font-size: 1.125rem; color: var(--muted); cursor: pointer; }
 .ai-model-selection button:hover { color: var(--text); background: var(--hover); }
 .ai-model-picker :is(button,select):focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
+
+/* Apple Liquid Glass alignment for default theme */
+@media screen {
+  :root:not([data-office-theme]) :is(.ai-workspace-shell > section, .ai-workspace-studio, .ai-workspace-canvas-stage) {
+    border-color: var(--line);
+    border-radius: var(--radius-panel);
+    box-shadow: var(--shadow-card);
+  }
+  :root:not([data-office-theme]) .canvas-stage-header {
+    background: var(--glass-bg-subtle);
+    -webkit-backdrop-filter: var(--glass-blur);
+    backdrop-filter: var(--glass-blur);
+    border-bottom-color: var(--glass-hairline);
+  }
+  :root:not([data-office-theme]) .canvas-card-item {
+    border-color: var(--line);
+    border-radius: var(--radius-panel);
+    box-shadow: var(--shadow-sm);
+  }
+  :root:not([data-office-theme]) .canvas-view-switcher {
+    background: var(--surface-subtle);
+    border-color: var(--glass-hairline);
+    border-radius: var(--radius-control);
+  }
+  :root:not([data-office-theme]) .canvas-btn-switch.active {
+    background: var(--surface);
+    color: var(--selected-text);
+    box-shadow: var(--shadow-sm);
+  }
+  :root:not([data-office-theme]) .canvas-suggestion-chip {
+    border-radius: var(--radius-control);
+    box-shadow: var(--shadow-sm);
+  }
+  :root:not([data-office-theme]) .canvas-suggestion-chip:hover {
+    background: var(--selected);
+    border-color: var(--selected-line);
+    color: var(--selected-text);
+  }
+}
+@media (prefers-reduced-transparency: reduce) {
+  :root:not([data-office-theme]) .canvas-stage-header {
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
+}

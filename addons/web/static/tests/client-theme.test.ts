@@ -172,6 +172,8 @@ test("default theme defines complete Apple Glass tokens in light, dark and syste
     /--glass-bg-subtle:/,
     /--glass-hairline:/,
     /--glass-specular:/,
+    /--glass-rim:/,
+    /--shadow-thumb:/,
     /--shadow-card:/,
     /--field-rule:\s*#[0-9a-f]{6}/i,
     /--info:/,

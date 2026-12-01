@@ -209,3 +209,66 @@
 .documents-workspace[data-layout="grid"]:not([data-requests]) .document-mark.has-picture { width: 100%; background: var(--canvas); }
 .documents-workspace[data-layout="grid"]:not([data-requests]) .document-mark.has-picture > svg { display: none; }
 .documents-workspace[data-layout="grid"]:not([data-requests]) .document-mark.has-picture > img { display: block; max-width: 100%; max-height: 4.15rem; object-fit: contain; }
+
+/* Apple Liquid Glass alignment for default theme */
+@media screen {
+  :root:not([data-office-theme]) .documents-workspace { background: transparent; }
+  :root:not([data-office-theme]) .document-sidebar {
+    background: var(--glass-bg-subtle);
+    -webkit-backdrop-filter: var(--glass-blur);
+    backdrop-filter: var(--glass-blur);
+    border-inline-end-color: var(--glass-hairline);
+  }
+  :root:not([data-office-theme]) .document-details {
+    background: var(--glass-bg-elevated);
+    -webkit-backdrop-filter: var(--glass-blur-heavy);
+    backdrop-filter: var(--glass-blur-heavy);
+    border-inline-start-color: var(--glass-hairline);
+    box-shadow: var(--shadow-sm);
+  }
+  :root:not([data-office-theme]) .document-library { background: transparent; }
+  :root:not([data-office-theme]) .document-search {
+    background: var(--glass-bg-elevated);
+    border-color: var(--glass-hairline);
+    border-radius: var(--radius-panel);
+    box-shadow: var(--shadow-sm), var(--glass-specular);
+  }
+  :root:not([data-office-theme]) .document-search:focus-within {
+    background: var(--surface);
+    border-color: var(--accent);
+    box-shadow: 0 0 0 3px var(--focus-wash);
+  }
+  :root:not([data-office-theme]) .document-layouts {
+    background: var(--surface-subtle);
+    border-color: var(--glass-hairline);
+    border-radius: var(--radius-control);
+    padding: 2px;
+  }
+  :root:not([data-office-theme]) .document-icon-button[aria-pressed="true"] {
+    background: var(--surface);
+    color: var(--selected-text);
+    box-shadow: var(--shadow-sm);
+  }
+  :root:not([data-office-theme]) .document-selection,
+  :root:not([data-office-theme]) .document-destination {
+    background: var(--glass-bg-elevated);
+    border-color: var(--selected-line);
+    border-radius: var(--radius-panel);
+    box-shadow: var(--shadow-sm);
+  }
+  :root:not([data-office-theme]) .document-library table {
+    background: var(--surface);
+    border: 1px solid var(--line);
+    border-radius: var(--radius-panel);
+    box-shadow: var(--shadow-card);
+    overflow: hidden;
+  }
+  :root:not([data-office-theme]) .document-library th { background: var(--surface-subtle); }
+  :root:not([data-office-theme]) .document-library tbody tr[data-id]:hover { background: var(--hover); }
+}
+@media (prefers-reduced-transparency: reduce) {
+  :root:not([data-office-theme]) :is(.document-sidebar, .document-details) {
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
+}

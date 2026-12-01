@@ -169,3 +169,19 @@
   .ts-day button { grid-column: 3; }
   .ts-day small { grid-column: 1/-1; }
 }
+
+/* Apple Liquid Glass alignment for default theme */
+@media screen {
+  :root:not([data-office-theme]) .ts-days {
+    background: var(--line);
+    border-color: var(--line);
+    border-radius: var(--radius-panel);
+    box-shadow: var(--shadow-card);
+  }
+  :root:not([data-office-theme]) .ts-editor {
+    background: var(--surface);
+    border-color: var(--line);
+    border-radius: var(--radius-panel);
+    box-shadow: var(--shadow-card);
+  }
+}

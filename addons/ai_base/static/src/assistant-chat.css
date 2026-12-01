@@ -147,3 +147,42 @@
 .ai-session-error p { margin: 0; font-size: 13px; color: var(--danger); }
 /* The panel clips its rows at the dock edge; an inset ring stays visible there. */
 .ai-session-panel button:focus-visible, .ai-session-panel input:focus-visible { outline-offset: -2px; }
+
+/* Apple Liquid Glass alignment for default theme */
+@media screen {
+  :root:not([data-office-theme]) .ai-chat-dock {
+    background: var(--glass-bg-elevated);
+    -webkit-backdrop-filter: var(--glass-blur-heavy);
+    backdrop-filter: var(--glass-blur-heavy);
+    border-color: var(--glass-hairline);
+    border-radius: var(--radius-overlay) var(--radius-overlay) 0 0;
+    box-shadow: var(--shadow-dialog), var(--glass-rim);
+  }
+  :root:not([data-office-theme]) :is(.ai-chat-dock > header, .ai-session-head) {
+    background: var(--glass-bg-subtle);
+    border-bottom-color: var(--glass-hairline);
+  }
+  :root:not([data-office-theme]) .ai-chat-canvas-card {
+    background: var(--surface);
+    border-color: var(--line);
+    border-radius: var(--radius-panel);
+    box-shadow: var(--shadow-sm);
+  }
+  :root:not([data-office-theme]) .ai-chat-chip {
+    background: var(--surface);
+    border-color: var(--line);
+    border-radius: var(--radius-control);
+    box-shadow: var(--shadow-sm);
+  }
+  :root:not([data-office-theme]) .ai-chat-chip:hover {
+    background: var(--selected);
+    border-color: var(--selected-line);
+    color: var(--selected-text);
+  }
+}
+@media (prefers-reduced-transparency: reduce) {
+  :root:not([data-office-theme]) .ai-chat-dock {
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
+}
