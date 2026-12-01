@@ -2,6 +2,7 @@
 //! Credential-scoped business operations available to native MCP clients.
 mod catalog;
 mod request;
+pub use catalog::readable_field_descriptions;
 pub(crate) use catalog::{available, project, recheck_cached, require_existing};
 use erp_fields::{Error, Result};
 pub(crate) use request::Request;

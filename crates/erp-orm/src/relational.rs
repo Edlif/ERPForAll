@@ -427,6 +427,8 @@ pub enum CappedIds {
 struct RowCap {
     rows: u64,
     active_test: bool,
+    // An ordinary read applies the actual caller's rules before SQL pagination.
+    caller_offset: Option<u64>,
 }
 
 impl RowCap {
@@ -845,17 +847,24 @@ impl Transaction {
         else {
             return Ok(FxHashMap::default());
         };
-        let env = self
-            .field_env(env, spec.id, field.id)
-            .engine_sudo()
-            .with_context([("active_test", Value::Bool(false))]);
+        // Normal cache fills load relation members first and filter them on read. An
+        // authorized page must apply record rules before LIMIT/OFFSET and retain its company.
+        let caller_offset = cap.and_then(|cap| cap.caller_offset);
+        let env = if caller_offset.is_some() {
+            env.clone()
+        } else {
+            self.field_env(env, spec.id, field.id)
+                .engine_sudo()
+                .with_context([("active_test", Value::Bool(false))])
+        };
         let co = Records::empty(env, comodel.id);
         let mut domain = self.shared.relations.domain(spec.id, field.id);
         if let Some(cap) = cap {
             domain = cap.restrict(comodel, domain)?;
         }
         let filter = crate::search::compile_for(self, &co, &domain, false).await?;
-        let order = crate::search::order_for(self, &co, "", filter.params.len()).await?;
+        let sort = if caller_offset.is_some() { "id" } else { "" };
+        let order = crate::search::order_for(self, &co, sort, filter.params.len()).await?;
         let mut flush = filter.fields.clone();
         flush.extend(order.fields.iter().copied());
         crate::search::flush_read_inputs(self, &flush).await?;
@@ -896,6 +905,9 @@ impl Transaction {
         // call as any domain search; a capped read (an integer LIMIT after the order) per call
         let (sql, policy) = if let Some(cap) = cap {
             sql.push_str(&format!(" LIMIT {}", cap.rows));
+            if let Some(offset) = caller_offset {
+                sql.push_str(&format!(" OFFSET {offset}"));
+            }
             (sql, crate::search::PlanPolicy::PerCall)
         } else if predicate.is_some() && !filter.params.is_empty() {
             (sql, crate::search::PlanPolicy::PerCall)
@@ -1396,7 +1408,11 @@ impl Records {
             .relations
             .active_test(model, fs.id)
             .unwrap_or_else(|| self.env().context().active_test());
-        let bound = Some(RowCap { rows, active_test });
+        let bound = Some(RowCap {
+            rows,
+            active_test,
+            caller_offset: None,
+        });
         let mut values = match &fs.ty {
             FieldType::One2many { .. } => {
                 tx.fetch_o2m(self.env(), spec, fs, &[id], LineColumns::Only(&[]), bound)
@@ -1420,6 +1436,93 @@ impl Records {
             .x2many_visible(self.env(), model, fs.id, &targets)
             .await?;
         Ok(CappedIds::Within(visible.iter().map(|i| i.get()).collect()))
+    }
+
+    /// Read a bounded, ID-ordered page of an ordinary stored relation on an existing
+    /// singleton. The source, field, target model and target record rules are checked
+    /// in the caller's environment. Offset and limit count only visible members.
+    ///
+    /// # Errors
+    /// Returns access errors for refused records/fields, validation errors for shapes
+    /// that cannot be paged from storage, and propagates database failures.
+    pub async fn read_x2many_page(
+        &self,
+        tx: &mut Transaction,
+        field: &str,
+        offset: u64,
+        limit: u64,
+    ) -> Result<Vec<i64>> {
+        if limit == 0 || limit > 1001 || offset > 100_000 {
+            return Err(Error::validation("Invalid relation page bounds."));
+        }
+        let [owner] = self.rec_ids() else {
+            return Err(Error::validation(
+                "Select one record for relation traversal.",
+            ));
+        };
+        let owner_id = owner
+            .as_real()
+            .ok_or_else(|| Error::validation("Save the record first."))?;
+        self.check_access(tx, crate::Operation::Read).await?;
+        if self.exists(tx).await?.is_empty() {
+            return Err(Error::missing("Source record is unavailable."));
+        }
+        let registry = Arc::clone(self.env().registry());
+        let spec = registry.model_by_id(self.model_id());
+        if !tx
+            .has_field_access(self.env(), spec.name, field, crate::FieldOp::Read)
+            .await?
+        {
+            return Err(Error::access("Relation field is unavailable."));
+        }
+        let fs = crate::read::field_of(spec, field)?;
+        if !fs.store || fs.compute.is_some() || fs.related.is_some() || fs.inherited.is_some() {
+            return Err(Error::validation(
+                "This relation does not support stored pagination.",
+            ));
+        }
+        let target = comodel_of(&registry, fs)?;
+        let related = self.env().records(target.name)?;
+        related.check_access(tx, crate::Operation::Read).await?;
+        let active_test = tx
+            .shared
+            .relations
+            .active_test(spec.id, fs.id)
+            .unwrap_or_else(|| self.env().context().active_test());
+        let window = RowCap {
+            rows: limit,
+            active_test,
+            caller_offset: Some(offset),
+        };
+        match &fs.ty {
+            FieldType::One2many { inverse, .. } => {
+                tx.settle_computed_inverse(self, fs).await?;
+                let members = Domain::condition(inverse, Operator::Eq, owner_id.get())?
+                    & tx.shared.relations.domain(spec.id, fs.id);
+                let domain = window.restrict(target, members)?;
+                let options = crate::SearchOptions::new()
+                    .order("id")
+                    .active_test(false)
+                    .offset(offset)
+                    .limit(limit);
+                Ok(related.search_with(tx, &domain, &options).await?.ids())
+            }
+            FieldType::Many2many {
+                relation: Some(_), ..
+            } => {
+                let members = tx
+                    .fetch_m2m(self.env(), spec, fs, &[*owner], Some(window))
+                    .await?;
+                Ok(members
+                    .get(owner)
+                    .into_iter()
+                    .flat_map(|ids| ids.iter().map(|id| id.get()))
+                    .collect())
+            }
+            _ => Err(Error::validation(
+                "Select a stored one2many or many2many relation.",
+            )),
+        }
     }
 
     /// `records.field = value` with a recordset (one `write` on the whole set): a many2one takes a

@@ -50,7 +50,23 @@ fn invalid() -> Error {
     )
 }
 fn denied() -> Error {
-    Error::access("Assistant search cannot access this model or field.")
+    Error::access(
+        "This search is unavailable in the current session and company. Use find_models to discover available models.",
+    )
+}
+// Hidden, encrypted, secret and unknown fields are indistinguishable. Only describe the
+// supported shape of an already readable field.
+pub(crate) fn available_field(
+    field: Option<&erp_sdk::FieldSpec>,
+    readable: bool,
+) -> Result<&erp_sdk::FieldSpec> {
+    field.filter(|f| readable && !f.secret && !f.encrypted)
+        .ok_or_else(|| Error::access("A requested field is unavailable in this scope. Use describe_model to discover fields on the selected model."))
+}
+pub(crate) fn unsupported_field(tool: &str, field: &str) -> Error {
+    Error::validation(format!(
+        "{tool} cannot use {field} directly. Use describe_model for its type and read_relation to follow a stored link."
+    ))
 }
 fn name() -> Result<ToolName> {
     ToolName::new(TOOL).map_err(|e| Error::programming(e.to_string()))
@@ -303,44 +319,34 @@ pub async fn prepare(tx: &mut Transaction, call: &ToolCall) -> Result<SearchPlan
     }
     let all: Vec<_> = predicates.union(&projection).copied().collect();
     let readable = recs.fields_get(tx, Some(&all), Some(&["readonly"])).await?;
-    let safe = |field: &str| {
-        readable.contains_key(field)
-            && recs.spec().field(field).is_some_and(|s| {
-                s.store
-                    && !s.secret
-                    && s.related.is_none()
-                    && s.inherited.is_none()
-                    && !s.is_generated()
-                    && (s.compute.is_none() || (model == "product.product" && field == "lst_price"))
-                    && matches!(
-                        s.ty,
-                        FieldType::Id
-                            | FieldType::Boolean
-                            | FieldType::Integer
-                            | FieldType::BigInt
-                            | FieldType::Float { .. }
-                            | FieldType::Monetary { .. }
-                            | FieldType::Char { .. }
-                            | FieldType::Text
-                            | FieldType::Selection { .. }
-                            | FieldType::Date
-                            | FieldType::Datetime
-                            | FieldType::Uuid
-                            | FieldType::TimestampTz
-                    )
-            })
-    };
-    if !predicates.iter().all(|f| safe(f)) {
-        return Err(denied());
+    for name in all {
+        let field = available_field(recs.spec().field(name), readable.contains_key(name))?;
+        if !field.store
+            || field.related.is_some()
+            || field.inherited.is_some()
+            || field.is_generated()
+            || (field.compute.is_some() && !(model == "product.product" && name == "lst_price"))
+            || !matches!(
+                field.ty,
+                FieldType::Id
+                    | FieldType::Boolean
+                    | FieldType::Integer
+                    | FieldType::BigInt
+                    | FieldType::Float { .. }
+                    | FieldType::Monetary { .. }
+                    | FieldType::Char { .. }
+                    | FieldType::Text
+                    | FieldType::Selection { .. }
+                    | FieldType::Date
+                    | FieldType::Datetime
+                    | FieldType::Uuid
+                    | FieldType::TimestampTz
+            )
+        {
+            return Err(unsupported_field(TOOL, name));
+        }
     }
-    let fields: BTreeSet<String> = projection
-        .into_iter()
-        .filter(|f| safe(f))
-        .map(str::to_owned)
-        .collect();
-    if fields.is_empty() {
-        return Err(denied());
-    }
+    let fields = projection.into_iter().map(str::to_owned).collect();
     let domain = Json::Array(domain.clone());
     Domain::from_json(&domain).map_err(|_| invalid())?;
     Ok(SearchPlan {
@@ -359,6 +365,24 @@ pub async fn prepare(tx: &mut Transaction, call: &ToolCall) -> Result<SearchPlan
 mod tests {
     use super::*;
     use erp_sdk::ai::ToolCallId;
+
+    #[test]
+    fn unknown_masked_and_secret_fields_share_one_non_disclosing_result() {
+        let registry = erp_sdk::RegistryBuilder::new([&erp_addon_base::ADDON, &crate::ADDON])
+            .build()
+            .unwrap();
+        let params = registry.model("ir.config_parameter").unwrap();
+        let hidden = available_field(params.field("key"), false).unwrap_err();
+        let unknown = available_field(params.field("absent_field"), true).unwrap_err();
+        let secret = available_field(params.field("value"), true).unwrap_err();
+        assert_eq!(hidden.message(), unknown.message());
+        assert_eq!(hidden.message(), secret.message());
+        assert!(hidden.message().contains("describe_model"));
+        assert!(available_field(params.field("key"), true).is_ok());
+        let unsupported = unsupported_field(TOOL, "visible_relation");
+        assert_eq!(unsupported.kind(), erp_sdk::ErrorKind::Validation);
+        assert!(unsupported.message().contains("read_relation"));
+    }
 
     #[test]
     fn id_filters_accept_only_bounded_positive_ids() {

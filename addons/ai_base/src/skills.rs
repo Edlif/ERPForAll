@@ -15,11 +15,26 @@ use erp_sdk::{
     prelude::*,
 };
 
+erp_sdk::assistant_skill!(AssistantSkill {
+    name: "ai_base.knowledge_graph",
+    phrases: &[
+        "field relasi",
+        "kategori produk",
+        "model fields",
+        "product category",
+        "relasi",
+        "relationship"
+    ],
+    read_models: &["product.template"],
+    tools: &["describe_model", "read_relation"],
+    instruction: "Inspect readable field metadata before following a relation. Use the declared target and the active company's authorization. A genuinely empty product category is Tanpa kategori; an absent product is Tanpa produk. If classification is unavailable, report the limitation without including hidden information.",
+});
+
 const MAX_SELECTED: usize = 3;
 const MAX_DECLARATIONS: usize = 1024;
 const PROMPT_BYTES: usize = 1800;
 const MAX_INSTRUCTION: usize = 900;
-const MAX_PERMISSION_CHECKS: usize = 64;
+pub(crate) const MAX_PERMISSION_CHECKS: usize = 64;
 type Entry = (&'static str, &'static AssistantSkill);
 
 struct Phrase {
@@ -130,6 +145,20 @@ pub async fn select(
     question: &str,
     offered: &[ToolSpec],
 ) -> Result<Vec<ContentPart>> {
+    let effective = crate::capabilities::effective(tx).await?;
+    select_with_effective(tx, question, offered, &effective).await
+}
+
+/// Select native skills using the capability policy snapshot already loaded for the turn.
+///
+/// # Errors
+/// Returns the same access and catalog errors as [`select`].
+pub async fn select_with_effective(
+    tx: &mut Transaction,
+    question: &str,
+    offered: &[ToolSpec],
+    effective: &crate::capabilities::Effective,
+) -> Result<Vec<ContentPart>> {
     static CATALOG: OnceLock<Result<Catalog>> = OnceLock::new();
     let catalog = CATALOG
         .get_or_init(|| index(&extensions::items::<AssistantSkill>(SKILL_SLOT)?))
@@ -143,7 +172,8 @@ pub async fn select(
     }
     let installed = env.registry().addons().iter().map(|a| a.name).collect();
     let tools = offered.iter().map(|spec| spec.name().as_str()).collect();
-    let candidates = ranked(catalog, question, &installed, &tools);
+    let mut candidates = ranked(catalog, question, &installed, &tools);
+    candidates.retain(|s| effective.enabled("skill", s.name));
     authorized(tx, candidates, MAX_PERMISSION_CHECKS).await
 }
 

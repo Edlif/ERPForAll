@@ -77,7 +77,9 @@ fn invalid() -> Error {
 }
 
 fn denied() -> Error {
-    Error::access("Assistant aggregation cannot access this model or field.")
+    Error::access(
+        "This aggregation is unavailable in the current session and company. Use find_models to discover available models.",
+    )
 }
 
 fn name() -> Result<ToolName> {
@@ -535,36 +537,34 @@ async fn prepare_authorized(tx: &mut Transaction, call: &ToolCall) -> Result<Agg
         .fields_get(tx, Some(&check_vec), Some(&["readonly"]))
         .await?;
 
-    let is_safe_field = |field: &str| {
-        readable.contains_key(field)
-            && recs.spec().field(field).is_some_and(|s| {
-                s.store
-                    && !s.secret
-                    && !s.is_generated()
-                    && matches!(
-                        s.ty,
-                        FieldType::Id
-                            | FieldType::Boolean
-                            | FieldType::Integer
-                            | FieldType::BigInt
-                            | FieldType::Float { .. }
-                            | FieldType::Monetary { .. }
-                            | FieldType::Char { .. }
-                            | FieldType::Selection { .. }
-                            | FieldType::Date
-                            | FieldType::Datetime
-                            | FieldType::Many2one { .. }
-                    )
-            })
-    };
+    for name in &check_vec {
+        let field =
+            crate::search::available_field(recs.spec().field(name), readable.contains_key(*name))?;
+        if !field.store
+            || field.is_generated()
+            || !matches!(
+                field.ty,
+                FieldType::Id
+                    | FieldType::Boolean
+                    | FieldType::Integer
+                    | FieldType::BigInt
+                    | FieldType::Float { .. }
+                    | FieldType::Monetary { .. }
+                    | FieldType::Char { .. }
+                    | FieldType::Selection { .. }
+                    | FieldType::Date
+                    | FieldType::Datetime
+                    | FieldType::Many2one { .. }
+            )
+        {
+            return Err(crate::search::unsupported_field(TOOL, name));
+        }
+    }
 
     for f in &groupby {
         let (field, bucket) = f
             .split_once(':')
             .map_or((f.as_str(), None), |(field, bucket)| (field, Some(bucket)));
-        if !is_safe_field(field) {
-            return Err(denied());
-        }
         let date = recs
             .spec()
             .field(field)
@@ -583,9 +583,6 @@ async fn prepare_authorized(tx: &mut Transaction, call: &ToolCall) -> Result<Agg
     }
     for agg in &aggregates {
         let clean = agg.split(':').next().unwrap_or(agg.as_str());
-        if !is_safe_field(clean) {
-            return Err(denied());
-        }
         let metadata = recs.spec().field(clean).ok_or_else(denied)?;
         let operation = agg.split_once(':').ok_or_else(invalid)?.1;
         validate_measure(&metadata.ty, operation)?;
@@ -598,15 +595,6 @@ async fn prepare_authorized(tx: &mut Transaction, call: &ToolCall) -> Result<Agg
             return Err(Error::validation(format!(
                 "Group or filter on {currency} before combining currency amounts."
             )));
-        }
-    }
-    for item in raw_domain {
-        let triple = item.as_array().ok_or_else(invalid)?;
-        let [Json::String(field), _, _] = triple.as_slice() else {
-            return Err(invalid());
-        };
-        if !is_safe_field(field.as_str()) {
-            return Err(denied());
         }
     }
     let domain = Json::Array(raw_domain.clone());

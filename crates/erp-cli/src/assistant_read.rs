@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 //! Connect the native assistant's typed search and aggregation to the same authenticated, audited RPC as the web client.
+pub mod relations;
+
 use erp_addon_ai_base::{
     aggregate::{self, AggregatePlan},
     search::{self, SearchPlan},
@@ -92,7 +94,7 @@ pub async fn search_records(
         200 => {}
         401 | 403 | 404 => {
             return Err(Error::access(
-                "Assistant search cannot access this model or field.",
+                "The search is unavailable in the current session and company. Use describe_model to check the field selection.",
             ));
         }
         422 => {
@@ -191,7 +193,7 @@ pub async fn aggregate_records(
         200 => {}
         401 | 403 | 404 => {
             return Err(Error::access(
-                "Assistant aggregation cannot access this model or field.",
+                "The aggregation is unavailable in the current session and company. Use describe_model to check the field selection.",
             ));
         }
         422 => {

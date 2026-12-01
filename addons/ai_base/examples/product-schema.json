@@ -1,0 +1,7 @@
+{
+  "key": "product_schema",
+  "name": "Product schema",
+  "description": "Inspect the product template fields available to the signed-in user.",
+  "target": "describe_model",
+  "model": "product.template"
+}

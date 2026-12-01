@@ -262,9 +262,9 @@ fn a_provider_that_keeps_replying_empty_is_refused_after_the_correction_rounds()
         })
         .await
         .unwrap();
-        assert_eq!(response.status, 422, "{}", response.body);
+        assert_eq!(response.status, 502, "{}", response.body);
         assert!(
-            response.body.contains("erp.ai.provider_failed"),
+            response.body.contains("erp.ai.provider_incomplete"),
             "{}",
             response.body
         );

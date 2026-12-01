@@ -1082,6 +1082,44 @@ async fn private_operation_payload_is_immutable_and_consumed_with_the_business_t
             .await
             .is_err()
     );
+    // Retries cannot enroll the same native action under another published tool.
+    assert!(
+        operation::prepare_configured(
+            &mut tx,
+            session,
+            turn,
+            &key,
+            action,
+            payload,
+            Some(("review_sale", 1))
+        )
+        .await
+        .is_err()
+    );
+    let alias_key = erp_sdk::Uuid::from_bytes([10; 16]).to_string();
+    let alias_turn = erp_sdk::Uuid::from_bytes([11; 16]);
+    operation::prepare_configured(
+        &mut tx,
+        session,
+        alias_turn,
+        &alias_key,
+        action,
+        payload,
+        Some(("review_sale", 1)),
+    )
+    .await
+    .unwrap();
+    for alias in [None, Some(("review_sale", 2)), Some(("another_tool", 1))] {
+        assert!(
+            operation::prepare_configured(
+                &mut tx, session, alias_turn, &alias_key, action, payload, alias
+            )
+            .await
+            .is_err()
+        );
+    }
+    // A missing or unpublished configuration cannot execute through its private envelope.
+    assert!(operation::claim(&mut tx, &alias_key).await.is_err());
     tx.commit().await.unwrap();
     drop(tx);
     let mut other = begin(8).await.unwrap();
@@ -1481,5 +1519,171 @@ async fn partial_period_allowance_expires_after_its_inclusive_utc_date() {
         assert_eq!(err.sqlstate(), Some("23514"), "{err}");
         admin.rollback().await.unwrap();
     }
+    h.cleanup().await.unwrap();
+}
+
+#[tokio::test]
+async fn tool_publication_honors_admin_rights_versions_and_company_overrides() {
+    use erp_addon_ai_base::capabilities;
+    use erp_sdk::{Context, UserId, Value};
+    use erp_testkit::FieldPolicy;
+
+    let h = Harness::builder([&erp_addon_base::ADDON, &erp_addon_ai_base::ADDON])
+        .policy(FieldPolicy::new().member(7, ["base.group_system"]))
+        .build()
+        .await
+        .unwrap();
+    let first = seed_company(&h, "Tool owner").await;
+    let second = seed_company(&h, "Other company").await;
+    seed_user(&h, 7, first).await;
+    seed_user(&h, 8, second).await;
+    let begin = |uid, cid| {
+        h.orm().begin_with(
+            UserId::new(uid).unwrap(),
+            Context::new().with_company_id(cid),
+        )
+    };
+    let file =
+        include_str!("../examples/product-schema.json").replace("product.template", "res.partner");
+    let mut admin = begin(7, first).await.unwrap();
+    let config = admin.env().records("ai.capability").unwrap();
+    let tool = || "tool".to_string();
+    let key = || "product_schema".to_string();
+    let _: Value = config
+        .call(&mut admin, "save_draft", (tool(), file.clone()))
+        .await
+        .unwrap();
+    assert!(
+        capabilities::effective(&mut admin)
+            .await
+            .unwrap()
+            .tools
+            .is_empty()
+    );
+    let published: bool = config
+        .call(&mut admin, "publish", (tool(), key(), 1_i64, true))
+        .await
+        .unwrap();
+    assert!(published);
+    let effective = capabilities::effective(&mut admin).await.unwrap();
+    assert_eq!(effective.tools[0].key, key());
+    assert_eq!(effective.tools[0].version, 1);
+
+    let _: Value = config
+        .call(
+            &mut admin,
+            "save_draft",
+            (tool(), file.replace("available", "readable")),
+        )
+        .await
+        .unwrap();
+    let stale: erp_sdk::Result<bool> = config
+        .call(&mut admin, "publish", (tool(), key(), 1_i64, true))
+        .await;
+    assert!(stale.is_err());
+    let configured: bool = config
+        .call(
+            &mut admin,
+            "configure",
+            (tool(), key(), true, "disabled".to_string()),
+        )
+        .await
+        .unwrap();
+    assert!(configured);
+    assert!(
+        capabilities::effective(&mut admin)
+            .await
+            .unwrap()
+            .tools
+            .is_empty()
+    );
+    admin.commit().await.unwrap();
+    drop(admin);
+
+    let mut user = begin(8, second).await.unwrap();
+    assert_eq!(
+        capabilities::effective(&mut user).await.unwrap().tools[0].version,
+        1
+    );
+    let config = user.env().records("ai.capability").unwrap();
+    let refused: erp_sdk::Result<Value> =
+        config.call(&mut user, "save_draft", (tool(), file)).await;
+    assert!(refused.is_err());
+    user.rollback().await.unwrap();
+    drop(user);
+    let mut admin = begin(7, first).await.unwrap();
+    let config = admin.env().records("ai.capability").unwrap();
+    let Value::Json(history) = config
+        .call(&mut admin, "history", (tool(), key()))
+        .await
+        .unwrap()
+    else {
+        panic!("expected audit entries");
+    };
+    let actions: Vec<_> = history["events"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|e| e["action"].as_str().unwrap())
+        .collect();
+    assert_eq!(actions, ["configure", "draft", "publish", "draft"]);
+
+    let read_action = "res.company.action_all_company_branches";
+    let read_file = json!({"key":"branches", "name":"Company branches", "description":"Read company branches.", "target":read_action}).to_string();
+    let _: Value = config
+        .call(&mut admin, "save_draft", (tool(), read_file))
+        .await
+        .unwrap();
+    let _: bool = config
+        .call(
+            &mut admin,
+            "publish",
+            (tool(), "branches".to_owned(), 1_i64, true),
+        )
+        .await
+        .unwrap();
+    capabilities::check_action(&mut admin, read_action, Some(("branches", 1)), false)
+        .await
+        .unwrap();
+    assert!(
+        capabilities::check_action(&mut admin, read_action, Some(("branches", 2)), false)
+            .await
+            .is_err()
+    );
+    assert!(
+        capabilities::check_action(&mut admin, read_action, Some(("branches", 1)), true)
+            .await
+            .is_err()
+    );
+    let _: bool = config
+        .call(
+            &mut admin,
+            "configure",
+            (tool(), read_action.to_owned(), false, "inherit".to_owned()),
+        )
+        .await
+        .unwrap();
+    assert!(
+        capabilities::check_action(&mut admin, read_action, Some(("branches", 1)), false)
+            .await
+            .is_err()
+    );
+
+    let write_action = "ai.implementation.project.start_implementation";
+    let mutation = json!({"key":"start_project", "name":"Start project", "description":"Start an implementation project.", "target":write_action}).to_string();
+    let _: Value = config
+        .call(&mut admin, "save_draft", (tool(), mutation))
+        .await
+        .unwrap();
+    let unmanaged: erp_sdk::Result<bool> = config
+        .call(
+            &mut admin,
+            "publish",
+            (tool(), "start_project".to_owned(), 1_i64, true),
+        )
+        .await;
+    assert!(unmanaged.is_err());
+    admin.rollback().await.unwrap();
+    drop(admin);
     h.cleanup().await.unwrap();
 }

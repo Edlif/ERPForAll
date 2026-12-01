@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 //! Interactive access to the same explicitly offered and principal-filtered operations as MCP.
-use erp_addon_ai_base::operation;
+use erp_addon_ai_base::{capabilities, operation};
 use erp_fields::{Error, Result, Uuid, Value};
 use erp_orm::{BoxFuture, CompanyId, Context, CredentialOptions, Orm, PrincipalKind, Transaction};
 use erp_rpc::{
@@ -99,7 +99,7 @@ impl Catalog {
         }
     }
 
-    fn observe(&mut self, name: &str, read_only: bool) {
+    pub(crate) fn observe(&mut self, name: &str, read_only: bool) {
         if name == company_scope::CONSOLIDATED_SALES && !self.all_companies {
             return;
         }
@@ -122,6 +122,28 @@ impl Catalog {
         tx: &mut Transaction,
         call: &ToolCall,
     ) -> Result<ToolResult> {
+        self.find_page(service, auth, tx, call, None).await
+    }
+
+    pub(crate) async fn find_with_policy(
+        &mut self,
+        service: &RpcService,
+        auth: &Auth,
+        tx: &mut Transaction,
+        call: &ToolCall,
+        policy: &capabilities::Effective,
+    ) -> Result<ToolResult> {
+        self.find_page(service, auth, tx, call, Some(policy)).await
+    }
+
+    async fn find_page(
+        &mut self,
+        service: &RpcService,
+        auth: &Auth,
+        tx: &mut Transaction,
+        call: &ToolCall,
+        policy: Option<&capabilities::Effective>,
+    ) -> Result<ToolResult> {
         #[derive(Deserialize)]
         #[serde(deny_unknown_fields)]
         struct Input {
@@ -142,18 +164,36 @@ impl Catalog {
                 10,
             )
             .await?;
-        let mut items = Vec::new();
+        let mut candidates = Vec::with_capacity(page.len());
         for item in page {
             let value: Json =
                 serde_json::from_slice(&erp_fields::json::canonical(&item)).map_err(spec_error)?;
             let name = value["name"]
                 .as_str()
-                .ok_or_else(|| Error::invariant("Invalid tool catalog name."))?;
+                .ok_or_else(|| Error::invariant("Invalid tool catalog name."))?
+                .to_owned();
             let read_only = value["annotations"]["readOnlyHint"]
                 .as_bool()
                 .ok_or_else(|| Error::invariant("Invalid tool catalog effect."))?;
-            self.observe(name, read_only);
-            if self.offers.contains_key(name) {
+            candidates.push((name, read_only, value));
+        }
+        let names: Vec<_> = candidates.iter().map(|(k, _, _)| k.as_str()).collect();
+        let disabled = match policy {
+            Some(snapshot) => names
+                .iter()
+                .filter(|name| !snapshot.enabled("tool", name))
+                .map(|s| (*s).to_owned())
+                .collect(),
+            None => capabilities::disabled_actions(tx, &names).await?,
+        };
+        let mut items = Vec::new();
+        for (name, read_only, value) in candidates {
+            if disabled.contains(&name) {
+                self.offers.remove(&name);
+                continue;
+            }
+            self.observe(&name, read_only);
+            if self.offers.contains_key(&name) {
                 items.push(value);
             }
         }
@@ -243,6 +283,9 @@ fn arguments(text: &str) -> Result<Arguments> {
 }
 
 struct SessionCredential {
+    target: String,
+    alias: Option<(String, i32)>,
+    write: bool,
     authority: Option<meter::Authority>,
     auth: Arc<Auth>,
     secret: Arc<SessionSecret>,
@@ -277,6 +320,15 @@ impl RpcCredential for SessionCredential {
             {
                 return Err(unavailable());
             }
+            capabilities::check_action(
+                &mut tx,
+                &self.target,
+                self.alias
+                    .as_ref()
+                    .map(|(key, version)| (key.as_str(), *version)),
+                self.write,
+            )
+            .await?;
             Ok(tx)
         })
     }
@@ -315,12 +367,21 @@ impl AttemptHook for Claim {
 // consolidated sales even when the optional per-company breakdown exceeds the tool limit.
 fn action_result(name: &str, body: &[u8]) -> Result<Option<Json>> {
     const MAX_BYTES: usize = 16_384;
-    if body.len() > MAX_BYTES && name != company_scope::CONSOLIDATED_SALES {
+    use crate::assistant_turn::category_revenue;
+    let oversized = body.len() > MAX_BYTES;
+    if oversized
+        && !matches!(
+            name,
+            company_scope::CONSOLIDATED_SALES | category_revenue::ACTION
+        )
+    {
         return Ok(None);
     }
     let mut value: Json =
         serde_json::from_slice(body).map_err(|_| Error::invariant("Invalid ERP action result."))?;
-    if body.len() > MAX_BYTES {
+    if oversized && name == category_revenue::ACTION {
+        category_revenue::compact_result(&mut value, MAX_BYTES)?;
+    } else if oversized {
         let report = value
             .as_object_mut()
             .ok_or_else(|| Error::invariant("Invalid consolidated sales result."))?;
@@ -356,7 +417,7 @@ pub(crate) struct Business<'a> {
     pub company: CompanyId,
 }
 impl Business<'_> {
-    async fn begin(&self) -> Result<Transaction> {
+    pub(crate) async fn begin(&self) -> Result<Transaction> {
         let context = Context::from_pairs([(
             "allowed_company_ids",
             Value::list([Value::Int(self.company.get())]),
@@ -371,6 +432,7 @@ impl Business<'_> {
         name: &str,
         args: &Arguments,
         key: Option<IdempotencyKey>,
+        alias: Option<(&str, i32)>,
     ) -> Result<Json> {
         let (model, method) = name.rsplit_once('.').ok_or_else(invalid)?;
         let mut tx = self.begin().await?;
@@ -384,6 +446,9 @@ impl Business<'_> {
         )
         .assistant_in_company(self.company)
         .credential(Arc::new(SessionCredential {
+            target: name.to_owned(),
+            alias: alias.map(|(k, v)| (k.to_owned(), v)),
+            write: key.is_some(),
             authority: self.authority.cloned(),
             auth: self.auth.clone(),
             secret: self.secret.clone(),
@@ -433,15 +498,34 @@ impl Business<'_> {
         call: &ToolCall,
         binding: Option<(i64, Uuid, IdempotencyKey)>,
     ) -> Result<(ToolResult, Json)> {
+        self.run_configured(plan, call, binding, None).await
+    }
+
+    pub(crate) async fn run_configured(
+        &self,
+        plan: Action,
+        call: &ToolCall,
+        binding: Option<(i64, Uuid, IdempotencyKey)>,
+        alias: Option<(&str, i32)>,
+    ) -> Result<(ToolResult, Json)> {
+        if binding.is_some() == plan.read_only {
+            return Err(Error::invariant(
+                "Invalid Assistant action mutation binding.",
+            ));
+        }
         let key = if let Some((session, request, key)) = binding {
             let mut tx = self.begin().await?;
-            operation::prepare(
+            if alias.is_some() {
+                capabilities::check_action(&mut tx, &plan.name, alias, true).await?;
+            }
+            operation::prepare_configured(
                 &mut tx,
                 session,
                 request,
                 key.as_str(),
                 &plan.name,
                 std::str::from_utf8(&plan.args.bytes).map_err(spec_error)?,
+                alias,
             )
             .await?;
             tx.commit().await?;
@@ -449,7 +533,7 @@ impl Business<'_> {
         } else {
             None
         };
-        let receipt = self.dispatch(&plan.name, &plan.args, key).await?;
+        let receipt = self.dispatch(&plan.name, &plan.args, key, alias).await?;
         let model = plan.name.rsplit_once('.').ok_or_else(invalid)?.0;
         let result = labelled(call, Some(model), plan.args.ids, receipt.clone())?;
         Ok((result, public_receipt(receipt)))
@@ -460,14 +544,20 @@ impl Business<'_> {
         let pending = operation::pending(&mut tx, approval).await?;
         tx.rollback().await?;
         drop(tx);
-        let (key, name, args) = match pending {
+        let (key, name, args, alias) = match pending {
             operation::Resume::Receipt(receipt) => return Ok(receipt),
-            operation::Resume::Dispatch { key, name, args } => (key, name, args),
+            operation::Resume::Dispatch {
+                key,
+                name,
+                args,
+                alias,
+            } => (key, name, args, alias),
         };
         self.dispatch(
             &name,
             &arguments(&args)?,
             Some(IdempotencyKey::parse(&key).map_err(spec_error)?),
+            alias.as_ref().map(|(k, v)| (k.as_str(), *v)),
         )
         .await
         .map(public_receipt)

@@ -73,6 +73,46 @@ fn operation(method: &str) -> Operation {
     }
 }
 
+/// Project readable field metadata for an authenticated tool catalog. Callers independently
+/// restrict which models and relation targets their own credential is permitted to discover.
+///
+/// # Errors
+/// Propagates the ORM's authorization and metadata failures.
+pub async fn readable_field_descriptions(
+    records: &erp_orm::Records,
+    tx: &mut Transaction,
+    fields: Option<&[&str]>,
+    attributes: &[&str],
+    assistant_types: bool,
+) -> Result<BTreeMap<String, BTreeMap<String, Cell>>> {
+    let mut descriptions = records.fields_get(tx, fields, Some(attributes)).await?;
+    descriptions.retain(|name, _| {
+        records.spec().field(name).is_some_and(|spec| {
+            !spec.secret
+                && !spec.encrypted
+                && (spec.store || !spec.compute_sudo())
+                && (matches!(
+                    spec.ty,
+                    FieldType::Id
+                        | FieldType::Char { .. }
+                        | FieldType::Text
+                        | FieldType::Integer
+                        | FieldType::BigInt
+                        | FieldType::Boolean
+                        | FieldType::Selection { .. }
+                        | FieldType::Float { .. }
+                        | FieldType::Monetary { .. }
+                        | FieldType::Date
+                        | FieldType::Datetime
+                        | FieldType::Many2one { .. }
+                ) || assistant_types
+                    && (spec.ty.is_x2many()
+                        || matches!(spec.ty, FieldType::Uuid | FieldType::TimestampTz)))
+        })
+    });
+    Ok(descriptions)
+}
+
 async fn descriptions(
     service: &RpcService,
     orm: &Orm,
@@ -88,36 +128,14 @@ async fn descriptions(
         .copied()
         .filter(|f| selected.is_none_or(|s| s.contains(*f)))
         .collect();
-    let fields = records
-        .fields_get(tx, Some(&fields), Some(attributes))
-        .await?;
+    let fields =
+        readable_field_descriptions(&records, tx, Some(&fields), attributes, false).await?;
     let mut result = BTreeMap::new();
     let mut relation_visibility = BTreeMap::new();
     for (name, mut desc) in fields {
         let Some(spec) = records.spec().field(&name) else {
             continue;
         };
-        if spec.secret
-            || spec.encrypted
-            || !spec.store && spec.compute_sudo()
-            || !matches!(
-                spec.ty,
-                FieldType::Id
-                    | FieldType::Char { .. }
-                    | FieldType::Text
-                    | FieldType::Integer
-                    | FieldType::BigInt
-                    | FieldType::Boolean
-                    | FieldType::Selection { .. }
-                    | FieldType::Float { .. }
-                    | FieldType::Monetary { .. }
-                    | FieldType::Date
-                    | FieldType::Datetime
-                    | FieldType::Many2one { .. }
-            )
-        {
-            continue;
-        }
         if let Some(target) = spec.ty.comodel() {
             let visible = if let Some(&visible) = relation_visibility.get(target) {
                 visible

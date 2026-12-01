@@ -723,6 +723,79 @@ async fn spec_rel_026_x2many_values_filtered_unless_bypassed() {
 }
 
 #[tokio::test]
+async fn relation_pages_apply_record_rules_before_offset_on_both_collection_types() {
+    let child = "test_access.child";
+    let policy = DomainPolicy::builder(Otherwise::Allow)
+        .rule(OBJ, Operation::Read, cond("val", Operator::Gt, 0))
+        .rule(child, Operation::Read, cond("val", Operator::Gt, 0))
+        .build()
+        .unwrap();
+    let h = harness(policy).await;
+    let tagged: Vec<_> = [-1, 1, -1, 2]
+        .into_iter()
+        .map(|n| row(&[("val", Value::Int(n))]))
+        .collect();
+    let ids = create(&h, OBJ, &tagged).await;
+    let links = Value::list(ids.iter().copied().map(Value::Int));
+    let owner_id = create(
+        &h,
+        "test_access.container",
+        &[row(&[("some_ids", links.clone()), ("bypass_ids", links)])],
+    )
+    .await[0];
+    let children: Vec<_> = [-1, 1, -1, 2]
+        .into_iter()
+        .map(|n| {
+            row(&[
+                ("val", Value::Int(n)),
+                ("container_id", Value::Int(owner_id)),
+            ])
+        })
+        .collect();
+    let child_ids = create(&h, child, &children).await;
+    let mut tx = begin_as(&h, DEMO).await;
+    let owner = tx
+        .env()
+        .records("test_access.container")
+        .unwrap()
+        .browse([owner_id])
+        .unwrap();
+    for (field, expected) in [
+        ("some_ids", &ids),
+        ("bypass_ids", &ids),
+        ("child_ids", &child_ids),
+    ] {
+        // A warm privileged cache and a relation-level bypass must never enlarge a caller page.
+        assert_eq!(
+            owner
+                .sudo(true)
+                .related(&mut tx, field)
+                .await
+                .unwrap()
+                .len(),
+            4
+        );
+        assert_eq!(
+            owner.read_x2many_page(&mut tx, field, 0, 1).await.unwrap(),
+            [expected[1]]
+        );
+        assert_eq!(
+            owner.read_x2many_page(&mut tx, field, 1, 1).await.unwrap(),
+            [expected[3]]
+        );
+        assert!(
+            owner
+                .read_x2many_page(&mut tx, field, 2, 1)
+                .await
+                .unwrap()
+                .is_empty()
+        );
+    }
+    drop(tx);
+    h.cleanup().await.unwrap();
+}
+
+#[tokio::test]
 async fn spec_grp_027_web_read_filters_inaccessible_x2many_records() {
     let h = harness(read_positive()).await;
     let (container, allowed, _blocked) = linked(&h).await;

@@ -15,3 +15,6 @@ access_ai_implementation_step,Manage implementation steps,model_ai_implementatio
 access_ai_insight_own,Own reports and dashboards in the active company,model_ai_insight,base.group_user,crud,"[('company_id', '=', company_id), ('create_uid', '=', user.id)]"
 access_ai_insight_shared,Reports published to my groups in the active company,model_ai_insight,base.group_user,r,"[('company_id', '=', company_id), ('group_member', '=', True)]"
 access_ai_implementation_import,Read implementation import receipts,model_ai_implementation_import,ai_base.group_implementation,r,"[('step_id.project_id.company_id', '=', company_id)]"
+access_ai_capability_operator,Read Assistant definitions,model_ai_capability,base.group_system,r,
+access_ai_capability_company_operator,Read company Assistant settings,model_ai_capability_company,base.group_system,r,
+access_ai_capability_audit_operator,Read Assistant configuration history,model_ai_capability_audit,base.group_system,r,

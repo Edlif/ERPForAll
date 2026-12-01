@@ -4,6 +4,7 @@ erp_sdk::addon!(name = "ai_base", depends = ["base"], exact_only = true);
 
 pub mod aggregate;
 pub mod canvas;
+pub mod capabilities;
 pub mod catalog;
 pub mod compact;
 pub mod config;

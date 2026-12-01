@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: MIT OR Apache-2.0 -->
+<erp>
+  <record id="tools_action" model="ir.actions.client">
+    <field name="name">Tools</field><field name="tag">ai_base.tools</field>
+  </record>
+  <record id="skills_action" model="ir.actions.client">
+    <field name="name">Skills</field><field name="tag">ai_base.skills</field>
+  </record>
+  <menuitem id="tools_menu" name="Tools" parent="configuration_menu" action="tools_action" groups="base.group_system" sequence="50"/>
+  <menuitem id="skills_menu" name="Skills" parent="configuration_menu" action="skills_action" groups="base.group_system" sequence="60"/>
+  <menuitem id="workspace_configuration_menu" name="Configuration" parent="workspace_menu" groups="base.group_system" sequence="90"/>
+  <menuitem id="workspace_tools_menu" name="Tools" parent="workspace_configuration_menu" action="tools_action" groups="base.group_system" sequence="10"/>
+  <menuitem id="workspace_skills_menu" name="Skills" parent="workspace_configuration_menu" action="skills_action" groups="base.group_system" sequence="20"/>
+</erp>

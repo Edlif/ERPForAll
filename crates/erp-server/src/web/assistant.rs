@@ -372,6 +372,8 @@ impl WebApp {
                 };
                 let status = if err.message().starts_with("erp.ai.busy") {
                     StatusCode::TOO_MANY_REQUESTS
+                } else if err.message().starts_with("erp.ai.provider_incomplete:") {
+                    StatusCode::BAD_GATEWAY
                 } else {
                     StatusCode::from_u16(err.kind().http_status())
                         .unwrap_or(StatusCode::INTERNAL_SERVER_ERROR)

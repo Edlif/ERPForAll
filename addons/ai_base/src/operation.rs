@@ -35,6 +35,10 @@ pub struct AiOperation {
     pub request_key: Option<Arc<str>>,
     #[field(char, required = true, size = 128)]
     pub tool: Option<Arc<str>>,
+    #[field(char, size = 64)]
+    pub tool_alias: Option<Arc<str>>,
+    #[field(integer)]
+    pub alias_version: Option<i32>,
     #[field(text, required = true)]
     pub arguments: Option<Arc<str>>,
     #[field(text)]
@@ -109,14 +113,32 @@ pub async fn prepare(
     tool: &str,
     arguments: &str,
 ) -> Result<()> {
+    prepare_configured(tx, session, request, key, tool, arguments, None).await
+}
+
+/// Bind the operator-published version to the original mutation and its idempotency receipt.
+///
+/// # Errors
+/// Refuses replay under another alias, version or payload.
+pub async fn prepare_configured(
+    tx: &mut Transaction,
+    session: i64,
+    request: erp_sdk::Uuid,
+    key: &str,
+    tool: &str,
+    arguments: &str,
+    alias: Option<(&str, i32)>,
+) -> Result<()> {
+    let (alias_key, alias_version) = alias.unzip();
     let (uid, company) = actor(tx)?;
     let version = draft_version(tx, tool, arguments, false).await?;
-    let rows = tx.query("INSERT INTO ai_operation(session_id,owner_user_id,company_id,request_key,tool,arguments,completed,turn_request,draft_version)
-        SELECT id,$2,$3,$4,$5,$6,false,$7,$8 FROM ai_session WHERE id=$1 AND owner_user_id=$2 AND company_id=$3 AND state='open'
+    let rows = tx.query("INSERT INTO ai_operation(session_id,owner_user_id,company_id,request_key,tool,arguments,completed,turn_request,draft_version,tool_alias,alias_version)
+        SELECT id,$2,$3,$4,$5,$6,false,$7,$8,$9,$10 FROM ai_session WHERE id=$1 AND owner_user_id=$2 AND company_id=$3 AND state='open'
         ON CONFLICT (owner_user_id,request_key) DO UPDATE SET request_key=EXCLUDED.request_key
         WHERE ai_operation.session_id=EXCLUDED.session_id AND ai_operation.company_id=EXCLUDED.company_id
-          AND ai_operation.turn_request=EXCLUDED.turn_request AND ai_operation.tool=EXCLUDED.tool AND ai_operation.arguments=EXCLUDED.arguments AND ai_operation.draft_version IS NOT DISTINCT FROM EXCLUDED.draft_version RETURNING id",
-        &[&session,&uid,&company,&key,&tool,&arguments,&request.to_string(),&version]).await?;
+          AND ai_operation.turn_request=EXCLUDED.turn_request AND ai_operation.tool=EXCLUDED.tool AND ai_operation.arguments=EXCLUDED.arguments AND ai_operation.draft_version IS NOT DISTINCT FROM EXCLUDED.draft_version
+          AND ai_operation.tool_alias IS NOT DISTINCT FROM EXCLUDED.tool_alias AND ai_operation.alias_version IS NOT DISTINCT FROM EXCLUDED.alias_version RETURNING id",
+        &[&session,&uid,&company,&key,&tool,&arguments,&request.to_string(),&version,&alias_key,&alias_version]).await?;
     if rows.is_empty() {
         return Err(Error::validation(
             "erp.ai.operation_changed: the operation or its session changed; review the original request.",
@@ -131,7 +153,7 @@ pub async fn prepare(
 /// Refuses a missing or completed operation.
 pub async fn claim(tx: &mut Transaction, key: &str) -> Result<()> {
     let (uid, company) = actor(tx)?;
-    let rows=tx.query("SELECT op.id,op.tool::text,op.arguments,op.draft_version FROM ai_operation op
+    let rows=tx.query("SELECT op.id,op.tool::text,op.arguments,op.draft_version,op.tool_alias,op.alias_version FROM ai_operation op
         JOIN ai_session s ON s.id=op.session_id AND s.state='open'
         WHERE op.owner_user_id=$1 AND op.company_id=$2 AND op.request_key=$3 AND NOT op.completed FOR UPDATE OF op", &[&uid,&company,&key]).await?;
     let row = rows.first().ok_or_else(|| {
@@ -139,6 +161,27 @@ pub async fn claim(tx: &mut Transaction, key: &str) -> Result<()> {
             "erp.ai.operation_consumed: this operation is already complete or its session closed.",
         )
     })?;
+    let alias: Option<&str> = row.try_get(4).map_err(shape)?;
+    let version: Option<i32> = row.try_get(5).map_err(shape)?;
+    if let Some(alias) = alias_binding(alias, version)? {
+        let tool: &str = row.try_get(1).map_err(shape)?;
+        crate::capabilities::check_action(tx, tool, Some(alias), true).await?;
+        let (model, method) = tool
+            .rsplit_once('.')
+            .ok_or_else(|| Error::invariant("Invalid bound action."))?;
+        let env = tx.env();
+        let attempt = env
+            .operation_identity()
+            .ok_or_else(|| Error::access("This action requires an approved RPC execution."))?;
+        let operation = attempt.operation().as_str();
+        // The native gate consumes its exact request immediately before the attempt hook.
+        // Bind this consumption to the actor, action, key and operation in this transaction.
+        if tx.query("SELECT id FROM ir_approval_request WHERE requester_id=$1 AND request_key=$2
+            AND target_model=$3 AND target_method=$4 AND state='executed' AND operation=$5 AND revision_id IS NOT NULL",
+            &[&uid,&key,&model,&method,&operation]).await?.is_empty() {
+            return Err(Error::access("This tool requires an approved ERP request."));
+        }
+    }
     if let Some(saved) = row.try_get::<_, Option<&str>>(3).map_err(shape)? {
         let current = draft_version(
             tx,
@@ -159,6 +202,14 @@ pub async fn claim(tx: &mut Transaction, key: &str) -> Result<()> {
     Ok(())
 }
 
+fn alias_binding<T>(key: Option<T>, version: Option<i32>) -> Result<Option<(T, i32)>> {
+    match (key, version) {
+        (Some(k), Some(v)) if v > 0 => Ok(Some((k, v))),
+        (None, None) => Ok(None),
+        _ => Err(Error::invariant("Invalid Assistant tool version binding.")),
+    }
+}
+
 /// The current receipt of an approved workflow or the original arguments awaiting execution.
 pub enum Resume {
     /// Completed, denied or expired, with currently readable record references only.
@@ -168,6 +219,7 @@ pub enum Resume {
         key: String,
         name: String,
         args: String,
+        alias: Option<(String, i32)>,
     },
 }
 
@@ -177,7 +229,7 @@ pub enum Resume {
 /// Conceals unknown or inaccessible operations.
 pub async fn pending(tx: &mut Transaction, approval: i64) -> Result<Resume> {
     let (uid, company) = actor(tx)?;
-    let rows = tx.query("SELECT op.request_key::text,op.tool::text,op.arguments,op.session_id,op.turn_request::text FROM ai_operation op
+    let rows = tx.query("SELECT op.request_key::text,op.tool::text,op.arguments,op.session_id,op.turn_request::text,op.tool_alias,op.alias_version FROM ai_operation op
         JOIN ai_session s ON s.id=op.session_id AND s.state='open'
         JOIN ir_approval_request r ON r.requester_id=op.owner_user_id AND r.request_key=op.request_key
         WHERE r.id=$1 AND op.owner_user_id=$2 AND op.company_id=$3",
@@ -200,6 +252,10 @@ pub async fn pending(tx: &mut Transaction, approval: i64) -> Result<Resume> {
         key: key.to_owned(),
         name: row.try_get(1).map_err(shape)?,
         args: row.try_get(2).map_err(shape)?,
+        alias: alias_binding(
+            row.try_get(5).map_err(shape)?,
+            row.try_get(6).map_err(shape)?,
+        )?,
     })
 }
 

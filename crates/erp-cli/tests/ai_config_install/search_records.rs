@@ -181,9 +181,87 @@ fn session_search_reads_only_allowed_purchase_orders_through_audited_rpc() {
         let mut tx = installed.begin(SUPERUSER_ID).await.unwrap();
         assert_eq!(tx.query("SELECT COUNT(*) FROM erp_event.ir_audit_entry WHERE outcome='read_ok' AND model='purchase.order' AND method='web_search_read'",&[]).await.unwrap()[0].get::<_,i64>(0),1);
         tx.rollback().await.unwrap();
+        let mut session = auth
+            .begin_session(
+                &cookie,
+                erp_orm::CredentialOptions::new()
+                    .context(erp_orm::Context::from_pairs([(
+                        "allowed_company_ids",
+                        erp_sdk::Value::list([erp_sdk::Value::Int(main)]),
+                    )]))
+                    .read_only("assistant.relationships"),
+            )
+            .await
+            .unwrap()
+            .tx;
+        let lookup = |name: &str, args: Value| {
+            ToolCall::new(
+                ToolCallId::new("relationship").unwrap(),
+                name.to_owned(),
+                args,
+            )
+            .unwrap()
+        };
+        let schema = erp_cli::assistant_read::relations::execute(
+            &mut session,
+            &lookup(
+                "describe_model",
+                json!({"model":"purchase.order","field":"partner_id"}),
+            ),
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            schema.data().value()["fields"][0]["relation"],
+            "res.partner"
+        );
+        let inherited = erp_cli::assistant_read::relations::execute(
+            &mut session,
+            &lookup(
+                "describe_model",
+                json!({"model":"product.product","field":"categ_id"}),
+            ),
+        )
+        .await
+        .unwrap();
+        let category = &inherited.data().value()["fields"][0];
+        assert_eq!(category["relation"], "product.category");
+        assert_eq!(category["traversable"], true);
+        for (model, field, source, status, targets) in [
+            (
+                "purchase.order",
+                "partner_id",
+                orders[0],
+                "visible",
+                vec![vendor],
+            ),
+            (
+                "purchase.order",
+                "partner_id",
+                orders[1],
+                "unavailable",
+                vec![],
+            ),
+            ("res.partner", "parent_id", vendor, "empty", vec![]),
+            ("res.partner", "absent_field", vendor, "unavailable", vec![]),
+            ("report.job", "parts", job_id, "unavailable", vec![]),
+        ] {
+            let relation = erp_cli::assistant_read::relations::execute(
+                &mut session,
+                &lookup(
+                    "read_relation",
+                    json!({"model":model,"field":field,"id":source}),
+                ),
+            )
+            .await
+            .unwrap();
+            assert_eq!(relation.data().value()["status"], status, "{model}.{field}");
+            assert_eq!(relation.data().source().ids(), targets);
+        }
+        session.rollback().await.unwrap();
         let visible = run(tool(
             "report.job",
-            json!(["name", "parts"]),
+            json!(["name"]),
             json!([["id", "=", job_id]]),
             "id asc",
         ))
@@ -194,6 +272,33 @@ fn session_search_reads_only_allowed_purchase_orders_through_audited_rpc() {
             visible.data().value()["records"][0],
             json!({"id":job_id, "name":"Buyer report"})
         );
+        let mut errors = Vec::new();
+        for field in ["parts", "absent_field"] {
+            errors.push(
+                run(tool(
+                    "report.job",
+                    json!(["name", field]),
+                    json!([["id", "=", job_id]]),
+                    "id asc",
+                ))
+                .await
+                .unwrap_err()
+                .message()
+                .to_owned(),
+            );
+        }
+        assert_eq!(errors[0], errors[1]);
+        assert!(errors[0].contains("describe_model"));
+        let unsupported = run(tool(
+            "purchase.order",
+            json!(["name", "partner_id"]),
+            json!([["id", ">", 0]]),
+            "id asc",
+        ))
+        .await
+        .unwrap_err();
+        assert_eq!(unsupported.kind(), ErrorKind::Validation);
+        assert!(unsupported.message().contains("read_relation"));
         for (model, fields, domain, order) in [
             (
                 "report.job",
