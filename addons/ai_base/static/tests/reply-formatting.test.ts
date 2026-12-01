@@ -77,3 +77,10 @@ test("inline tables filter all rows and expand without changing the original num
   expect(reply.querySelector("[role=status]")?.textContent).toBe("0 dari 9 baris");
   field.value = ""; field.dispatchEvent(new Event("input")); expect(visible()).toHaveLength(6);
 });
+
+test("compact replies show the complete native-styled table without search controls", () => {
+  const reply = show(markdown);
+  expect(reply.querySelector(".list-table")).not.toBeNull();
+  expect(reply.querySelector("input[type=search]")).toBeNull();
+  expect(reply.textContent).toContain("53,047.92");
+});

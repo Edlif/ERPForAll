@@ -103,8 +103,8 @@
 .canvas-studio .canvas-render-error { margin: 16px; padding: 16px; }
 .canvas-studio .canvas-render-error button { margin-top: 12px; }
 @container canvas-frame (min-width: 48rem) {
-  .canvas-stage-viewport:not([data-empty="true"]) { grid-template-columns: minmax(146px,20%) minmax(0,1fr); }
-  .studio-index { display: block; }
+  .canvas-stage-viewport:has(.studio-tab + .studio-tab) { grid-template-columns: minmax(146px,20%) minmax(0,1fr); }
+  .studio-index:has(.studio-tab + .studio-tab) { display: block; }
   .studio-picker { display: none; }
 }
 @container canvas-frame (max-width: 31rem) {
@@ -180,3 +180,5 @@
 @media (prefers-reduced-motion: no-preference) {
   .canvas-flow-step .canvas-flow-label { transition: color var(--motion-fast) ease-out; }
 }
+
+.studio-picker:has(option:only-child) { display: none; }

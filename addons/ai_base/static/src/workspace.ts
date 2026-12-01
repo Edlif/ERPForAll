@@ -191,15 +191,17 @@ export async function workspace(env: ClientActionEnvironment): Promise<ClientAct
     update();
   }
   const resources = document.createElement("nav");
-  resources.setAttribute("aria-label", "Assistant tools");
+  resources.className = "ai-workspace-links";
+  resources.setAttribute("aria-label", "Related records");
   if (env.openMenuAction) {
     const addLink = (label: string, xmlId: string) => resources.append(button(label, () =>
       env.run(() => env.openMenuAction!(xmlId))));
     addLink("Saved Insights", "ai_base.insight_action");
     if (env.action.params["implementation_access"] === true) addLink("Implementation projects", "ai_base.implementation_projects");
+    const tools = env.panel.querySelector("[data-control-tools]") ?? env.controls;
+    tools.append(resources);
   }
-  resources.prepend(panels);
-  shell.append(resources, conversation, canvas.node);
+  shell.append(panels, conversation, canvas.node);
   env.host.append(shell);
   const unsubscribe = chat.subscribe(render);
   const unsubscribeDraft = chat.subscribeDraft(value => { input.value = value; update(); });
@@ -211,5 +213,5 @@ export async function workspace(env: ClientActionEnvironment): Promise<ClientAct
     if (input.isConnected && shell.dataset["pane"] === "chat") focusChat();
     else requestAnimationFrame(() => { if (input.isConnected && shell.dataset["pane"] === "chat") focusChat(); });
   }
-  return { dispose() { unsubscribe(); unsubscribeDraft(); releaseWorkspace(); panel?.dispose(); canvas.dispose(); shell.remove(); } };
+  return { dispose() { unsubscribe(); unsubscribeDraft(); releaseWorkspace(); panel?.dispose(); canvas.dispose(); resources.remove(); shell.remove(); } };
 }

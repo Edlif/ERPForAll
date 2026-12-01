@@ -106,6 +106,12 @@ export function renderRichTable(spec: TableSpec): HTMLElement {
     return [row as any];
   });
 
+  const numericColumns = normalizedCols.map((_, index) => {
+    const values = rawRows.map(row => row[index]).filter(value => value != null && value !== "");
+    return values.length > 0 && values.every(value => typeof value === "number" ||
+      (typeof value === "string" && /^[-+]?\d[\d.,]*$/.test(value)));
+  });
+
   let sortColIndex = -1;
   let sortAsc = true;
   let filterText = "";
@@ -118,6 +124,7 @@ export function renderRichTable(spec: TableSpec): HTMLElement {
   const searchBox = document.createElement("input");
   searchBox.type = "search";
   searchBox.placeholder = "Cari di tabel…";
+  searchBox.setAttribute("aria-label", "Cari di tabel");
   searchBox.className = "canvas-table-search";
 
   const exportBtn = document.createElement("button");
@@ -138,7 +145,7 @@ export function renderRichTable(spec: TableSpec): HTMLElement {
   scrollWrapper.className = "canvas-table-scroll";
 
   const table = document.createElement("table");
-  table.className = "canvas-data-table";
+  table.className = "list-table list-auto-layout canvas-data-table";
 
   const thead = table.createTHead();
   const headerRow = thead.insertRow();
@@ -147,6 +154,7 @@ export function renderRichTable(spec: TableSpec): HTMLElement {
     const th = document.createElement("th");
     th.scope = "col";
     th.className = "canvas-th-sortable";
+    th.classList.toggle("list-number", numericColumns[idx] === true);
     th.setAttribute("aria-sort", "none");
     th.tabIndex = 0;
 
@@ -237,8 +245,9 @@ export function renderRichTable(spec: TableSpec): HTMLElement {
     displayRows.forEach(row => {
       const tr = tbody.insertRow();
       const cells = Array.isArray(row) ? row : [row];
-      cells.forEach(val => {
+      cells.forEach((val, index) => {
         const td = tr.insertCell();
+        td.classList.toggle("list-number", numericColumns[index] === true);
         if (val === null || val === undefined) {
           td.textContent = "—";
           td.classList.add("cell-null");

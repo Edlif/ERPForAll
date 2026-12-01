@@ -168,8 +168,9 @@
 .canvas-table-search { flex: 1 1 12rem; }
 .canvas-table-count { font-size: 12px; color: var(--muted); margin-left: auto; }
 .canvas-table-scroll { overflow-x: auto; border: 1px solid var(--line); border-radius: var(--radius-control); }
-.canvas-data-table { width: 100%; border-collapse: collapse; font-size: 13px; text-align: start; }
-.canvas-data-table th, .canvas-data-table td { padding: 8px 12px; border-bottom: 1px solid var(--line); }
+.canvas-data-table { table-layout: auto; text-align: start; }
+.canvas-data-table td { white-space: normal; overflow-wrap: anywhere; }
+.canvas-data-table th:not(.list-number) { text-align: start; }
 .canvas-data-table th {
   background: var(--surface-subtle); color: var(--muted); font-size: 13px; font-weight: 500;
   cursor: pointer; user-select: none;
@@ -296,8 +297,7 @@
   grid-template-rows: minmax(0, 1fr); align-content: stretch;
   flex: 1 1 0; height: auto; min-height: 0; max-height: none;
 }
-.ai-workspace-fullpage:has(> nav) { grid-template-rows: auto minmax(0, 1fr); }
-.ai-workspace-fullpage > nav { grid-column: 1 / -1; display: flex; gap: 8px; flex-wrap: wrap; }
+.ai-workspace-links { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
 .ai-workspace-conversation { display: flex; flex-direction: column; min-height: 0; }
 .ai-workspace-conversation > header { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; padding: 8px 12px; border-bottom: 1px solid var(--line); }
 .ai-workspace-conversation > header h2 { padding: 0; border: 0; margin-inline-end: auto; }
@@ -317,7 +317,7 @@
 .ai-operation { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-block: 8px; }
 .ai-workspace-switch { display: none; }
 .ai-artifact-link { align-self: start; margin-block: .35rem; }
-.ai-workspace-fullpage > nav { align-items: center; }
+
 .ai-workspace-switch button[aria-pressed="true"] { background: var(--selected); color: var(--selected-text); border-color: var(--selected-line); font-weight: 600; }
 @container (max-width: 48rem) {
   .ai-workspace-fullpage { display: flex; flex-direction: column; }

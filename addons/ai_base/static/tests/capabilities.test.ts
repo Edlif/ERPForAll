@@ -5,6 +5,10 @@ import { capabilities } from "../src/capabilities";
 
 function settings(kind: "skill" | "tool") {
   const host = document.createElement("div");
+  const panel = document.createElement("header");
+  panel.innerHTML = "<div data-control-actions></div><div data-control-search></div><div data-control-tools></div>";
+  host.append(panel);
+  const controls = panel.querySelector<HTMLElement>("[data-control-actions]")!;
   const item = {
     key: "lookup",
     name: "Product lookup",
@@ -24,7 +28,7 @@ function settings(kind: "skill" | "tool") {
   });
   const view = capabilities(
     {
-      host,
+      host, panel, controls,
       currentCompanyId: 12,
       companies: [{ id: 12, name: "Company A" }],
       rpc: { call },
@@ -39,6 +43,7 @@ function settings(kind: "skill" | "tool") {
 test("saves the company override in the selected company and shows its audit history", async () => {
   const { host, call, view, button } = settings("tool");
   const handle = await view;
+  button("Product lookup").click();
   const select = host.querySelector("select")!;
   select.value = "disabled";
   button("Save settings").click();
@@ -55,7 +60,7 @@ test("saves the company override in the selected company and shows its audit his
     expect(host.textContent).toContain("No changes recorded."),
   );
   handle.dispose();
-  expect(host.childElementCount).toBe(0);
+  expect(host.querySelector(".ai-cap-settings,button,input")).toBeNull();
 });
 
 test("changing a skill after preview requires a new preview before saving", async () => {
@@ -81,4 +86,22 @@ test("changing a skill after preview requires a new preview before saving", asyn
       context: { allowed_company_ids: [12] },
     }),
   );
+});
+
+test("catalog navigation uses the shell slots and restores the filtered list", async () => {
+  const {host, view, button} = settings("tool");
+  await view;
+  const search = host.querySelector<HTMLInputElement>("[data-control-search] input")!;
+  expect(host.querySelector("[data-control-actions]")?.contains(button("Import tool"))).toBe(true);
+  search.value = "nonexistent";
+  search.dispatchEvent(new Event("input"));
+  expect(host.querySelector(".list-table tbody")?.textContent).toBe("No matching tools.");
+  search.value = "lookup";
+  search.dispatchEvent(new Event("input"));
+  button("Product lookup").click();
+  expect(host.querySelector<HTMLElement>(".list-results")?.hidden).toBe(true);
+  expect(host.querySelector(".content-sheet h2")?.textContent).toBe("Product lookup");
+  button("Back to tools").click();
+  expect(search.value).toBe("lookup");
+  expect(host.querySelector<HTMLElement>(".list-results")?.hidden).toBe(false);
 });

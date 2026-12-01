@@ -557,3 +557,14 @@ test("advancing a wide workflow reveals the current step inside its own timeline
   panel.querySelector<HTMLButtonElement>('[aria-label="Kembali ke langkah sebelumnya"]')!.click();
   expect(timeline.scrollLeft).toBe(0);
 });
+
+
+test("Canvas aligns quantity and formatted amount cells with their column headers", async () => {
+  const { renderRichTable } = await import("../src/canvas/canvas-table");
+  const view = renderRichTable({ columns: ["Category", "Lines", "IDR"], rows: [
+    ["Tanpa kategori", 13, "97.290.000"], ["Tanpa produk", 1, "950.000"],
+  ]});
+  expect(view.querySelectorAll("thead .list-number")).toHaveLength(2);
+  expect(view.querySelectorAll("tbody .list-number")).toHaveLength(4);
+  expect(view.querySelector("td:last-child")?.textContent).toBe("97.290.000");
+});

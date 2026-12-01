@@ -88,7 +88,8 @@ function fitsFormattingBudget(text: string): boolean {
 /** The text and totals supplied by the assistant stay intact while filtering a flat data table. */
 function tableControls(scroll: HTMLElement, table: HTMLTableElement): void {
   const body = table.tBodies.length === 1 ? table.tBodies[0] : undefined;
-  if (!body || body.rows.length < 2 || body.querySelector("[rowspan]:not([rowspan='1'])")) return;
+  const previewRows = 6;
+  if (!body || body.rows.length <= previewRows || body.querySelector("[rowspan]:not([rowspan='1'])")) return;
   const rows = Array.from(body.rows, element => ({ element, text: element.textContent?.toLocaleLowerCase() ?? "" }));
   const section = document.createElement("div"), toolbar = document.createElement("div");
   section.className = "ai-chat-data"; toolbar.className = "ai-chat-data-tools";
@@ -98,7 +99,6 @@ function tableControls(scroll: HTMLElement, table: HTMLTableElement): void {
   counter.setAttribute("role", "status");
   const more = document.createElement("button");
   more.type = "button"; more.className = "link ai-chat-data-more";
-  const previewRows = 6;
   let expanded = false;
   function apply() {
     const query = field.value.trim().toLocaleLowerCase();
@@ -156,6 +156,7 @@ export function renderConversationText(container: HTMLElement, text: string): vo
       scroll.setAttribute("aria-label", table.caption?.textContent?.trim() || "Conversation table");
       table.replaceWith(scroll);
       scroll.append(table);
+      table.classList.add("list-table", "list-auto-layout");
       tableControls(scroll, table);
     }
     const prose = document.createElement("div");
