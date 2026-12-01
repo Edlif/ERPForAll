@@ -991,3 +991,81 @@ test("embedded list hides conditional cells and omits a column when no line can 
   expect(mixed.node.textContent).not.toContain("PRIVATE");
   mixed.dispose();
 });
+
+test("line dialog renders form views containing a web_ribbon display widget (e.g. project.task subtasks)", async () => {
+  const { decodeAst, parseBoundedJson } = await import("../../../../web/packages/expr/src/index.js");
+  const active = field("active", "boolean", { invisible: true });
+  const invisibleWhenActive = decodeAst(parseBoundedJson('{"schema":1,"nodes":[{"kind":"name","name":"active"}]}'));
+  const fields = [title, active];
+  const subtaskOwner = {
+    ...books(),
+    label: "Subtasks",
+    relationField: null,
+    subview: {
+      ...subview,
+      list: [title],
+      fields: new Map(fields.map(f => [f.name, f])),
+      form: {
+        ...formView,
+        fields,
+        nodes: [{
+          kind: "root" as const,
+          children: [{
+            kind: "sheet" as const,
+            children: [
+              { kind: "ribbon" as const, text: "Archived", background: "danger" as const, invisible: invisibleWhenActive },
+              { kind: "field" as const, field: title, label: "Title", widget: "char" },
+              { kind: "field" as const, field: active, label: "Active", widget: "boolean" },
+            ],
+          }],
+        }],
+      },
+    },
+  };
+  const change = vi.fn();
+  const rpc = new RpcClient(async input => {
+    const path = String(input);
+    const body = path.endsWith("/default_get") ? { active: true } : { value: {} };
+    return new Response(JSON.stringify(body), { headers: { "Content-Type": "application/json" } });
+  }, () => {});
+  const messages = new MessageServices(document.body, error => { reports.push(error); });
+  const handle = fieldWidgets.get("one2many").render({
+    field: subtaskOwner,
+    value: [{ id: 10, title: "Archived subtask", active: false }],
+    rpc,
+    change,
+    run,
+    context: {},
+    messages,
+    report: error => { reports.push(error); },
+  });
+  try {
+    document.body.append(handle.node);
+    // 1. Creating a new active subtask opens without throwing and keeps the Archived ribbon hidden.
+    handle.node.querySelector<HTMLButtonElement>(".x2many-add")!.click();
+    await Promise.all(jobs);
+    let dialog = document.querySelector<HTMLDialogElement>("dialog.x2many-dialog")!;
+    expect(dialog).not.toBeNull();
+    expect(dialog.querySelector(".message-ribbon")).toBeNull();
+    const input = dialog.querySelector<HTMLInputElement>('input[name="title"]')!;
+    input.value = "Draft wireframes";
+    input.dispatchEvent(new Event("change"));
+    [...dialog.querySelectorAll<HTMLButtonElement>("button")].find(b => b.textContent === "Save & Close")!.click();
+    await vi.waitFor(() => expect(change).toHaveBeenCalledOnce());
+    expect(change.mock.calls[0]?.[0]).toEqual([
+      expect.objectContaining({ id: 10, title: "Archived subtask", active: false }),
+      expect.objectContaining({ title: "Draft wireframes", active: true }),
+    ]);
+
+    // 2. Opening an archived subtask shows the Archived ribbon inside the dialog.
+    handle.node.querySelector<HTMLTableRowElement>("tbody tr.x2many-row")!.click();
+    await Promise.all(jobs);
+    dialog = document.querySelector<HTMLDialogElement>("dialog.x2many-dialog")!;
+    expect(dialog.querySelector(".message-ribbon")?.textContent).toBe("Archived");
+    [...dialog.querySelectorAll<HTMLButtonElement>("button")].find(b => b.textContent === "Discard")!.click();
+    expect(reports).toEqual([]);
+  } finally {
+    handle.dispose();
+    messages.dispose();
+  }
+});

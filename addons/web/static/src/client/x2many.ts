@@ -3,6 +3,7 @@ import { passwordResetRows } from "./password-editor.js";
 import { t } from "./translate.js";
 import { actionButton, button, dialogCloseButton, el } from "./dom.js";
 import { renderFormLayout } from "./form-layout.js";
+import { renderRibbon, notificationPermissionWidget } from "./message-widgets.js";
 import { icon } from "./icons.js";
 import { array, integer, object, type Description, type Field, type Node, type Subview, type View } from "./metadata.js";
 import { applyOnchangeUpdate, lineFields, lineOnchangeValues, linePolicy, newLineKey, parentOnchangeValues, parseOnchangeWarning, specification, touchNewLine, type Line, type OnchangeWarning } from "./record.js";
@@ -607,7 +608,28 @@ async function openLine(environment: WidgetEnvironment, items: readonly Line[], 
       parent.append(handle.node);
       disposers.push(handle.dispose);
     };
-    const layout = renderFormLayout(body, nodes, renderField, new Map());
+    const layout = renderFormLayout(body, nodes, renderField, new Map(), undefined, undefined, {
+      displayWidget: (node, parent) => {
+        if (node.kind === "ribbon") {
+          if (node.hidden) return;
+          parent.append(renderRibbon({ text: node.text, background: node.background, ...(node.tooltip !== undefined ? { tooltip: node.tooltip } : {}) }));
+          return;
+        }
+        const messages = environment.messages;
+        if (!messages) throw new ClientError("unsupported", "Notification permission guidance requires the form message owner.");
+        const handle = notificationPermissionWidget({
+          open: () => {
+            messages.dialogs.alert({
+              title: "Browser notification permission",
+              message: "Notifications are blocked for this site. Review the site's notification permission in your browser settings.",
+            });
+          },
+          report,
+        });
+        parent.append(handle.node);
+        disposers.push(handle.dispose);
+      },
+    });
     disposers.push(layout.dispose);
     for (const control of body.querySelectorAll<HTMLInputElement | HTMLTextAreaElement>("input,textarea")) if (!control.disabled && !managed.has(control.name) && drafts.has(control.name)) {
       const draft = drafts.get(control.name)!; control.value = draft.value; control.dispatchEvent(new Event("input"));
