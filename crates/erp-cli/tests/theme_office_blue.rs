@@ -155,7 +155,7 @@ async fn theme_lifecycle() {
             .declarations
             .iter()
             .find(|d| d.key == ACTIVE_THEME_SETTING_KEY)
-            .expect("web.active_theme declaration must exist in General Settings");
+            .unwrap();
         assert_eq!(active_decl.app, "base");
         assert_eq!(active_decl.block, "Themes");
         tx.rollback().await.unwrap();
