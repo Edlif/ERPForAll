@@ -475,6 +475,24 @@
     box-shadow: var(--glass-specular);
   }
 }
+@media screen and (max-width: 760px) {
+  :root:not([data-office-theme]) :is(.sign-viewer-tools button, .sign-draft-actions .erp-button, .sign-editor-inspector button) {
+    min-height: 44px;
+    min-width: 44px;
+  }
+  :root:not([data-office-theme]) .sign-viewer-tools {
+    gap: 8px;
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+  }
+  :root:not([data-office-theme]) .sign-editor-inspector :is(input, select, textarea) {
+    min-height: 44px;
+    font-size: 16px;
+  }
+  :root:not([data-office-theme]) .sign-editor-inspector {
+    padding-bottom: calc(16px + env(safe-area-inset-bottom, 0px));
+  }
+}
 @media (prefers-reduced-transparency: reduce) {
   :root:not([data-office-theme]) .sign-viewer-tools {
     -webkit-backdrop-filter: none;

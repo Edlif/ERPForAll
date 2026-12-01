@@ -4216,9 +4216,55 @@ button.statusbar-step.is-passed:hover, button.statusbar-step:not(.is-current):ho
     box-shadow: var(--glass-specular);
   }
   :root:not([data-office-theme]) .app-brand-btn {
-    color: var(--selected-text);
+    position: relative;
+    color: var(--text);
+    background: transparent;
+    box-shadow: none;
+    font-weight: 700;
+    letter-spacing: -0.015em;
+    padding-inline: 8px 14px;
+    margin-inline-end: 2px;
+  }
+  :root:not([data-office-theme]) .app-brand-btn::after {
+    content: "";
+    position: absolute;
+    inset-inline-end: 0;
+    top: 7px;
+    bottom: 7px;
+    width: 1px;
+    background: var(--glass-hairline);
+    pointer-events: none;
+  }
+  :root:not([data-office-theme]) .app-brand-btn:hover {
+    background: var(--hover);
+    color: var(--text);
+  }
+  :root:not([data-office-theme]) .app-brand-btn[aria-current=page] {
     background: var(--selected);
+    color: var(--selected-text);
     box-shadow: inset 0 0 0 1px var(--selected-line);
+  }
+  :root:not([data-office-theme]) .nav-item[aria-current=page],
+  :root:not([data-office-theme]) .nav-more:has([aria-current=page]) > .nav-dropdown-toggle {
+    background: var(--selected);
+    color: var(--selected-text);
+    font-weight: 600;
+    box-shadow: inset 0 0 0 1px var(--selected-line);
+  }
+  :root:not([data-office-theme]) .systray {
+    gap: 6px;
+  }
+  :root:not([data-office-theme]) .systray .discuss-trigger {
+    border-color: transparent;
+    background: transparent;
+    border-radius: var(--radius-panel);
+    height: 32px;
+    min-height: 32px;
+    padding: 0 10px;
+    font-weight: 500;
+  }
+  :root:not([data-office-theme]) .systray .discuss-trigger:hover {
+    background: var(--hover);
   }
   :root:not([data-office-theme]) .home-grid {
     display: grid;
@@ -6573,49 +6619,246 @@ select.styled-select::picker-icon { display: none; }
     transition: transform 160ms cubic-bezier(0.32, 0.72, 0, 1);
   }
 
-  /* Form smart stat buttons bar: Apple glass-card ribbon */
+  /* Form smart stat buttons bar: Apple glass-card ribbon with comfortable breathing room */
   :root:not([data-office-theme]) .form-record-smart .form-button-box {
     background: var(--glass-bg-elevated);
     -webkit-backdrop-filter: var(--glass-blur);
     backdrop-filter: var(--glass-blur);
     border-color: var(--glass-hairline);
-    box-shadow: var(--shadow-card), var(--glass-specular);
+    border-radius: var(--radius-control);
+    box-shadow: var(--shadow-sm), var(--glass-specular);
+  }
+  :root:not([data-office-theme]) .form-record-smart .form-button-box > :is(.form-stat-button, .form-overflow-toggle) {
+    height: 36px;
+    min-height: 36px;
+    padding: 3px 12px;
+    gap: 8px;
+  }
+  :root:not([data-office-theme]) .form-record-smart .form-stat-button > svg.erp-icon {
+    width: 16px;
+    height: 16px;
+  }
+  :root:not([data-office-theme]) .form-record-smart .form-stat-field {
+    gap: 1px;
+  }
+  :root:not([data-office-theme]) .form-record-smart .form-stat-label {
+    font-size: 11px;
+    line-height: 13px;
   }
   :root:not([data-office-theme]) .form-record-smart .form-stat-button .form-stat-value {
+    font-size: 13px;
+    line-height: 15px;
     font-variant-numeric: tabular-nums;
     letter-spacing: -0.01em;
   }
 
-  /* Statusbar chevron track polish */
+  /* Control panel buttons, pager & view-switcher unified Apple geometry */
+  :root:not([data-office-theme]) .control-panel-form [data-control-actions] button,
+  :root:not([data-office-theme]) .control-panel-list [data-control-actions] button,
+  :root:not([data-office-theme]) .form-header-btn {
+    border-radius: var(--radius-control);
+    font-size: 13px;
+    font-weight: 500;
+  }
+  :root:not([data-office-theme]) .form-header-btn:not(.primary):not(.danger) {
+    background: var(--glass-bg-elevated);
+    border-color: var(--glass-hairline);
+    box-shadow: var(--shadow-sm);
+  }
+  :root:not([data-office-theme]) .form-header-btn:not(.primary):not(.danger):hover:not(:disabled) {
+    background: var(--surface);
+    border-color: var(--input-line);
+  }
+  :root:not([data-office-theme]) .form-pager {
+    gap: 4px;
+  }
+  :root:not([data-office-theme]) .form-pager .pager-btn {
+    display: inline-grid;
+    place-items: center;
+    width: 32px;
+    height: 32px;
+    min-height: 32px;
+    padding: 0;
+    font-size: 16px;
+    line-height: 1;
+    border-radius: var(--radius-control);
+    border-color: var(--glass-hairline);
+    background: var(--glass-bg-elevated);
+    color: var(--text);
+    box-shadow: var(--shadow-sm);
+  }
+  :root:not([data-office-theme]) .form-pager .pager-btn:hover:not(:disabled) {
+    background: var(--surface);
+    border-color: var(--input-line);
+  }
+  :root:not([data-office-theme]) .control-panel-form .view-switcher,
+  :root:not([data-office-theme]) .control-panel-list .view-switcher {
+    background: var(--glass-bg-subtle);
+    border-color: var(--glass-hairline);
+    border-radius: var(--radius-control);
+    padding: 2px;
+  }
+  :root:not([data-office-theme]) .control-panel-form .view-switcher .view-btn,
+  :root:not([data-office-theme]) .control-panel-list .view-switcher .view-btn {
+    border-radius: 6px;
+  }
+
+  /* Form viewport & sheet breathing room, field rhythm, totals card & anti-clipping */
+  :root:not([data-office-theme]) .record-form-workspace > .record-form-viewport,
+  :root:not([data-office-theme]) .record-form-viewport:not(:has(> .record-form-chatter)):not(:has(> .record-form-aside:not(:empty))) {
+    padding-top: 14px;
+    padding-bottom: 48px;
+  }
+  :root:not([data-office-theme]) .record-form-workspace > .record-form-viewport > .form-record-header:not(:empty) {
+    margin-block-end: 14px;
+  }
+  :root:not([data-office-theme]) .record-form-viewport > .content-sheet:has(.record-form) {
+    padding: 28px 32px 36px;
+    border-color: var(--glass-hairline);
+    border-radius: var(--radius-overlay);
+    box-shadow: var(--shadow-card), var(--glass-rim);
+  }
+  :root:not([data-office-theme]) .record-form:not(.settings-form) {
+    --form-label-cap: 9.5rem;
+  }
+  :root:not([data-office-theme]) .record-form:not(.settings-form) .form-sheet-layout {
+    gap: 20px 36px;
+  }
+  :root:not([data-office-theme]) .record-form :is(.form-title-heading, .form-title-field) .field-label > .field-read-value,
+  :root:not([data-office-theme]) .record-form :is(.form-title-heading, .form-title-field) input:not([type=checkbox]) {
+    letter-spacing: -0.025em;
+  }
+
+  /* Statusbar: calm frosted track, quiet inactive steps, elevated active accent step */
+  :root:not([data-office-theme]) .statusbar-track {
+    background: var(--glass-bg-elevated);
+    border-radius: var(--radius-control);
+    box-shadow: inset 0 0 0 1px var(--glass-hairline), var(--shadow-sm);
+  }
   :root:not([data-office-theme]) .statusbar-step {
-    background: var(--surface-subtle);
+    background: transparent;
+    color: var(--muted);
+    padding-inline: calc(var(--statusbar-notch) + 9px);
     transition: background-color var(--motion-fast) ease-out, color var(--motion-fast) ease-out, filter var(--motion-fast) ease-out;
   }
+  :root:not([data-office-theme]) .statusbar-item:first-child > .statusbar-step {
+    padding-inline-start: 16px;
+  }
+  :root:not([data-office-theme]) .statusbar-item:last-child > .statusbar-step {
+    padding-inline-end: 16px;
+  }
   :root:not([data-office-theme]) .statusbar-step.is-passed {
-    background: var(--selected);
-    color: var(--selected-text);
+    background: transparent;
+    color: var(--text);
   }
   :root:not([data-office-theme]) .statusbar-step.is-current {
     background: var(--accent);
     color: var(--on-accent);
+    font-weight: 600;
     box-shadow: var(--glass-button-specular);
   }
   :root:not([data-office-theme]) .statusbar-compact-trigger {
     box-shadow: var(--glass-button-specular), var(--shadow-sm);
   }
 
-  /* Notebook form tabs micro-polish */
+  /* Notebook form tabs: modern Apple bottom-indicator tabs (replaces legacy 3-sided box) */
   :root:not([data-office-theme]) .form-tabs-bar {
-    border-bottom-color: var(--line);
-    gap: 2px;
+    border-bottom: 1px solid var(--line);
+    gap: 4px;
+  }
+  :root:not([data-office-theme]) .record-form:not(.settings-form) .form-tabs {
+    gap: 4px;
+  }
+  :root:not([data-office-theme]) .record-form:not(.settings-form) .form-tab {
+    border: 0;
+    border-radius: 8px 8px 0 0;
+    padding: 8px 14px;
+    min-height: 38px;
+    color: var(--muted);
+    font-weight: 500;
+    margin-bottom: -1px;
+  }
+  :root:not([data-office-theme]) .record-form:not(.settings-form) .form-tab:hover:not(:disabled, [aria-selected=true]) {
+    background: var(--hover);
+    color: var(--text);
   }
   :root:not([data-office-theme]) .record-form:not(.settings-form) .form-tab[aria-selected=true] {
-    border-color: var(--line);
-    box-shadow: var(--shadow-sm);
+    border: 0;
+    background: transparent;
+    color: var(--accent);
+    font-weight: 600;
+    box-shadow: none;
   }
   :root:not([data-office-theme]) .record-form:not(.settings-form) .form-tab[aria-selected=true]::before {
+    inset: auto 8px 0 8px;
     height: 2.5px;
-    border-radius: 0 0 2px 2px;
+    border-radius: 2px 2px 0 0;
+    background: var(--accent);
+  }
+  :root:not([data-office-theme]) .record-form:not(.settings-form) .form-tab-panel {
+    padding-top: 18px;
+  }
+
+  /* Sublist (x2many) table polish, readable tax pills & crisp column-chooser spacing */
+  :root:not([data-office-theme]) .x2many-scroll {
+    border-color: var(--line);
+    border-radius: 10px;
+    box-shadow: var(--shadow-sm);
+  }
+  :root:not([data-office-theme]) .x2many-table thead th {
+    background: var(--surface-subtle);
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--muted);
+    padding: 9px 12px;
+    border-bottom: 1px solid var(--line);
+  }
+  :root:not([data-office-theme]) .x2many-table td {
+    padding: 9px 12px;
+  }
+  :root:not([data-office-theme]) .x2many-table tbody tr.x2many-row:hover {
+    background: var(--hover);
+  }
+  :root:not([data-office-theme]) .x2many-table th.column-choices-anchor {
+    --chooser-offset: 6px;
+    padding-inline-end: 38px;
+  }
+  :root:not([data-office-theme]) .x2many-table td:has(.many2many-tags) {
+    min-width: 96px;
+  }
+  :root:not([data-office-theme]) .x2many-table .field-readonly .many2many-tags .relation-chip {
+    padding: 0 9px;
+    height: 22px;
+    line-height: 20px;
+    border-radius: var(--radius-pill);
+    border-color: var(--selected-line);
+    font-size: 11.5px;
+    font-weight: 600;
+    max-width: 18ch;
+  }
+
+  /* Financial totals summary card polish */
+  :root:not([data-office-theme]) .record-form:not(.settings-form) .form-group:has(> .form-group-grid > .field-monetary ~ .field-monetary ~ .field-monetary):not(:has(> .form-group-grid > :not(.field-monetary), > .form-group-grid > .field-monetary > .field-label:not(.field-readonly))) {
+    margin-top: 8px;
+    padding: 14px 18px;
+    background: var(--surface-subtle);
+    border: 1px solid var(--line);
+    border-radius: var(--radius-panel);
+    box-shadow: var(--shadow-sm);
+  }
+  :root:not([data-office-theme]) .record-form:not(.settings-form) .form-group-grid:has(> .field-monetary ~ .field-monetary ~ .field-monetary):not(:has(> :not(.field-monetary)), :has(> .field-monetary > .field-label:not(.field-readonly))) > .field-monetary:last-child {
+    margin-top: 8px;
+    padding-top: 8px;
+  }
+
+  /* List view optical rhythm */
+  :root:not([data-office-theme]) .list-table thead th {
+    padding-block: 8px;
+    font-size: 12px;
+    letter-spacing: 0.01em;
+  }
+  :root:not([data-office-theme]) .list-table tbody td {
+    padding-block: 8px;
   }
 
   /* Status badges, facet chips & relation tags optical refinement */
@@ -6633,13 +6876,92 @@ select.styled-select::picker-icon { display: none; }
     font-weight: 500;
   }
 
-  /* Chatter composer & aside panels crisp elevation (preserves chatter token test contracts) */
+  /* Chatter composer, segmented header & timeline polish (preserves chatter token test contracts) */
   :root:not([data-office-theme]) .record-form-aside .form-group {
-    border-color: var(--line);
+    border-color: var(--glass-hairline);
     box-shadow: var(--shadow-card);
   }
-  :root:not([data-office-theme]) .record-form-chatter .erp-mail-composer:focus-within {
+  :root:not([data-office-theme]) .record-form-chatter .erp-mail-chatter {
+    --chatter-avatar: 32px;
+  }
+  :root:not([data-office-theme]) .record-form-chatter .erp-mail-chatter-header {
+    gap: 6px;
+    padding: 0 0 12px;
+  }
+  :root:not([data-office-theme]) .record-form-chatter .erp-mail-kinds {
+    gap: 2px;
+    padding: 2px;
+    background: var(--glass-bg-subtle);
+    border: 1px solid var(--glass-hairline);
+    border-radius: 9px;
+  }
+  :root:not([data-office-theme]) .record-form-chatter .erp-mail-kind {
+    height: 26px;
+    min-height: 26px;
+    padding: 0 10px;
+    border: 0;
+    border-radius: 7px;
+    background: transparent;
+    color: var(--muted);
+    font-size: 12.5px;
+    font-weight: 500;
+  }
+  :root:not([data-office-theme]) .record-form-chatter .erp-mail-kind:hover:not([aria-pressed="true"]) {
+    background: var(--hover);
+    color: var(--text);
+  }
+  :root:not([data-office-theme]) .record-form-chatter .erp-mail-kind[aria-pressed="true"] {
+    background: var(--accent);
+    color: var(--on-accent);
+    font-weight: 600;
+    box-shadow: var(--shadow-sm);
+  }
+  :root:not([data-office-theme]) .record-form-chatter .erp-mail-chatter-header :is(.erp-chatter-btn, .erp-mail-activities-button) {
+    height: 30px;
+    min-height: 30px;
+    padding: 0 9px;
+    font-size: 12.5px;
+    font-weight: 500;
+    border-radius: var(--radius-control);
+    border: 1px solid var(--glass-hairline);
+    background: var(--glass-bg-elevated);
+    box-shadow: var(--shadow-sm);
+  }
+  :root:not([data-office-theme]) .record-form-chatter .erp-mail-chatter-header :is(.erp-chatter-btn, .erp-mail-activities-button):hover {
+    background: var(--surface);
+    border-color: var(--input-line);
+  }
+  :root:not([data-office-theme]) .record-form-chatter .erp-mail-chatter-header :is(.erp-mail-chatter-attachment-btn, .erp-mail-followers-button) {
+    height: 30px;
+    min-height: 30px;
+    padding: 0 7px;
+    border-radius: var(--radius-control);
+  }
+  :root:not([data-office-theme]) .record-form-chatter .erp-chatter-composer .erp-mail-draft {
+    border-radius: 10px;
+    border-color: var(--glass-hairline);
+    background: var(--glass-bg-elevated);
+    box-shadow: var(--shadow-sm);
+    padding: 8px 12px;
+    font-size: 13.5px;
+  }
+  :root:not([data-office-theme]) .record-form-chatter .erp-chatter-composer .erp-mail-draft:focus {
+    background: var(--surface);
+    border-color: var(--accent);
     box-shadow: 0 0 0 3px var(--focus-wash);
+  }
+  :root:not([data-office-theme]) .record-form-chatter .erp-mail-day {
+    background: transparent;
+    padding: 10px 0 6px;
+    font-size: 11.5px;
+  }
+  :root:not([data-office-theme]) .record-form-chatter .erp-mail-chatter .erp-mail-message {
+    padding: 10px 0;
+  }
+  :root:not([data-office-theme]) .record-form-chatter .erp-mail-chatter .erp-mail-badge {
+    border-radius: var(--radius-pill);
+    padding: 1px 7px;
+    font-size: 10.5px;
   }
   :root:not([data-office-theme]) .record-form-chatter .erp-mail-activity-rows {
     box-shadow: var(--shadow-sm);
@@ -6710,6 +7032,274 @@ select.styled-select::picker-icon { display: none; }
     background: var(--input-line);
     border: 2px solid transparent;
     background-clip: padding-box;
+  }
+}
+
+/* ============================================================================
+   Pass 3 — Comprehensive Mobile UI/UX Polish (Touch Targets, Anti-Zoom,
+   Safe Areas, Bottom Sheets, Viewport Breathing Room & Zero Overflow)
+   ============================================================================ */
+@media screen and (max-width: 768px) {
+  /* Prevent iOS Safari auto-zoom on interactive inputs (requires >= 16px) */
+  :root:not([data-office-theme]) :is(
+    .login-card input,
+    .search-input,
+    .home-menu-search,
+    .company-search-input,
+    .record-form input:not([type=checkbox]):not([type=radio]),
+    .record-form select,
+    .record-form textarea,
+    .many2one-input,
+    .erp-mail-draft,
+    .message-dialog input:not([type=checkbox]):not([type=radio]),
+    .message-dialog select,
+    .message-dialog textarea
+  ) {
+    font-size: 16px;
+  }
+
+  /* Login screen touch ergonomics & safe area */
+  :root:not([data-office-theme]) .login-screen {
+    padding: max(20px, env(safe-area-inset-top, 0px)) 16px max(24px, env(safe-area-inset-bottom, 0px));
+  }
+  :root:not([data-office-theme]) .login-screen > .login-card {
+    padding: 28px 20px;
+  }
+  :root:not([data-office-theme]) .login-card input {
+    min-height: 46px;
+  }
+  :root:not([data-office-theme]) .login-card button[type=submit] {
+    min-height: 46px;
+  }
+  :root:not([data-office-theme]) .login-reveal {
+    min-height: 44px;
+    min-width: 44px;
+  }
+
+  /* Edge-safe floating overlays & 44px tappable rows */
+  :root:not([data-office-theme]) :is(
+    .user-dropdown,
+    .nav-dropdown-menu,
+    .activity-menu-dropdown,
+    .erp-search-autocomplete,
+    .erp-search-menu-panel,
+    .many2one-dropdown,
+    .breadcrumb-dropdown-menu,
+    .erp-mail-followers-popover
+  ) {
+    max-width: calc(100vw - 16px);
+  }
+  :root:not([data-office-theme]) :is(
+    .dropdown-item,
+    .user-menu-item,
+    .company-row,
+    .many2one-item,
+    .erp-search-menu-item,
+    .erp-autocomplete-item,
+    .statusbar-menu-item
+  ) {
+    min-height: 44px;
+  }
+
+  /* Safe-area breathing room for full-height overlays, notifications & discuss */
+  :root:not([data-office-theme]) .home-menu-overlay {
+    padding: 20px 16px calc(28px + env(safe-area-inset-bottom, 0px));
+  }
+  :root:not([data-office-theme]) .client-notifications {
+    inset-inline: 12px;
+    bottom: calc(12px + env(safe-area-inset-bottom, 0px));
+    max-width: none;
+  }
+  :root:not([data-office-theme]) .discuss-panel:not(.discuss-workspace) {
+    padding-bottom: env(safe-area-inset-bottom, 0px);
+  }
+}
+
+@media screen and (max-width: 700px) {
+  /* Free up vertical viewport on phones: keep app-bar sticky, let control-panel scroll */
+  :root:not([data-office-theme]) .control-panel-host {
+    position: static;
+  }
+  :root:not([data-office-theme]) .control-panel-host > .control-panel {
+    padding: 10px 12px;
+    gap: 8px 10px;
+  }
+  :root:not([data-office-theme]) .control-panel :is(
+    .view-btn,
+    .pager-btn,
+    .search-menu-toggle,
+    .search-clear-btn,
+    .list-data-toggle-btn,
+    .record-menu-btn,
+    .print-toggle-btn
+  ) {
+    min-height: 44px;
+    min-width: 44px;
+  }
+  :root:not([data-office-theme]) .control-panel .view-switcher {
+    height: auto;
+    gap: 4px;
+    padding: 3px;
+  }
+  :root:not([data-office-theme]) .control-panel .view-switcher .view-btn {
+    height: 44px;
+    min-height: 44px;
+    min-width: 44px;
+  }
+
+  /* List & sublist smooth touch scroll with readable natural column widths */
+  :root:not([data-office-theme]) .list-results {
+    margin-inline: 8px;
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+    overscroll-behavior-x: contain;
+    border-radius: 12px;
+  }
+  :root:not([data-office-theme]) .list-results .list-table {
+    table-layout: auto;
+    width: max-content;
+    min-width: 100%;
+  }
+  :root:not([data-office-theme]) .list-table thead th {
+    position: static;
+    padding-block: 10px;
+    white-space: nowrap;
+  }
+  :root:not([data-office-theme]) .list-table tbody td {
+    min-height: 44px;
+    padding-block: 10px;
+    white-space: nowrap;
+  }
+  :root:not([data-office-theme]) :is(.x2many-scroll, .pivot-scroll) {
+    -webkit-overflow-scrolling: touch;
+    overscroll-behavior-x: contain;
+  }
+  :root:not([data-office-theme]) .control-panel-form:has(> .form-record-smart) .form-breadcrumb-divider {
+    padding: 0 4px;
+  }
+
+  /* Kanban smooth horizontal snap board & 44px column actions */
+  :root:not([data-office-theme]) .kanban-board {
+    scroll-snap-type: x mandatory;
+    scroll-padding-inline: 12px;
+    -webkit-overflow-scrolling: touch;
+    padding: 10px 12px calc(20px + env(safe-area-inset-bottom, 0px));
+    gap: 12px;
+  }
+  :root:not([data-office-theme]) .kanban-column {
+    scroll-snap-align: start;
+    flex: 0 0 min(86vw, 340px);
+  }
+  :root:not([data-office-theme]) :is(.kanban-column-fold, .kanban-column-action, .kanban-move) {
+    min-width: 44px;
+    min-height: 44px;
+  }
+
+  /* Form workspace, smart buttons strip, statusbar & chatter ergonomics */
+  :root:not([data-office-theme]) .record-form-workspace {
+    margin-inline: 10px;
+  }
+  :root:not([data-office-theme]) .record-form-workspace > .record-form-viewport {
+    padding-top: 10px;
+    padding-bottom: calc(36px + env(safe-area-inset-bottom, 0px));
+  }
+  :root:not([data-office-theme]) .record-form-viewport > .content-sheet:has(.record-form) {
+    padding: 20px 16px 28px;
+    border-radius: 12px;
+  }
+  :root:not([data-office-theme]) .form-record-smart .form-button-box {
+    width: 100%;
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+    scrollbar-width: none;
+  }
+  :root:not([data-office-theme]) .form-record-smart .form-button-box::-webkit-scrollbar {
+    display: none;
+  }
+  :root:not([data-office-theme]) .form-record-smart .form-button-box > :is(.form-stat-button, .form-overflow-toggle) {
+    min-height: 44px;
+    height: auto;
+    padding: 6px 12px;
+  }
+  :root:not([data-office-theme]) .statusbar-compact-trigger,
+  :root:not([data-office-theme]) .statusbar-compact-value {
+    min-height: 44px;
+    height: 44px;
+    padding-inline: 14px;
+    border-radius: var(--radius-control);
+  }
+  :root:not([data-office-theme]) .form-header-btn {
+    min-height: 44px;
+    height: auto;
+    padding: 8px 14px;
+  }
+  :root:not([data-office-theme]) .form-tabs-bar {
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+    scrollbar-width: none;
+  }
+  :root:not([data-office-theme]) .form-tabs-bar::-webkit-scrollbar {
+    display: none;
+  }
+}
+
+@media screen and (max-width: 640px) {
+  /* Apple-style bottom-anchored glass sheets for mobile dialogs */
+  :root:not([data-office-theme]) dialog:not(.document-viewer) {
+    margin: auto 0 0;
+    width: 100%;
+    max-width: 100%;
+    max-height: 90dvh;
+    border-radius: 20px 20px 0 0;
+    border-bottom: 0;
+    padding-bottom: env(safe-area-inset-bottom, 0px);
+  }
+  :root:not([data-office-theme]) dialog:not(.document-viewer) :is(.message-dialog-footer, .wizard-footer) {
+    gap: 8px;
+    padding: 12px 16px max(12px, env(safe-area-inset-bottom, 0px));
+  }
+  :root:not([data-office-theme]) dialog:not(.document-viewer) :is(.message-dialog-footer, .wizard-footer) button {
+    min-height: 44px;
+    flex: 1 1 auto;
+  }
+
+  /* Chatter 44px mobile touch controls with clean spacing */
+  :root:not([data-office-theme]) .record-form-chatter .erp-mail-chatter-header {
+    gap: 8px;
+  }
+  :root:not([data-office-theme]) .record-form-chatter .erp-mail-kind {
+    height: 40px;
+    min-height: 40px;
+    padding: 0 12px;
+    font-size: 13px;
+  }
+  :root:not([data-office-theme]) .record-form-chatter .erp-mail-chatter-header :is(
+    .erp-chatter-btn,
+    .erp-mail-activities-button,
+    .erp-mail-chatter-attachment-btn,
+    .erp-mail-followers-button
+  ) {
+    min-height: 44px;
+    height: 44px;
+    padding: 0 12px;
+    font-size: 13px;
+  }
+  :root:not([data-office-theme]) .record-form-chatter .erp-chatter-composer .erp-mail-send {
+    min-height: 44px;
+    padding: 0 16px;
+  }
+
+  /* Receipt-style left/right financial totals alignment on narrow phones */
+  :root:not([data-office-theme]) .record-form:not(.settings-form) .form-group:has(> .form-group-grid > .field-monetary ~ .field-monetary ~ .field-monetary):not(:has(> .form-group-grid > :not(.field-monetary), > .form-group-grid > .field-monetary > .field-label:not(.field-readonly))) {
+    width: 100%;
+    box-sizing: border-box;
+  }
+  :root:not([data-office-theme]) .record-form:not(.settings-form) .form-group:has(> .form-group-grid > .field-monetary ~ .field-monetary ~ .field-monetary):not(:has(> .form-group-grid > :not(.field-monetary), > .form-group-grid > .field-monetary > .field-label:not(.field-readonly))) .field-label {
+    display: flex;
+    flex-direction: row;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 12px;
   }
 }
 

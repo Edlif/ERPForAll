@@ -36,6 +36,14 @@
     transform: translateY(-1px);
   }
 }
+@media screen and (max-width: 640px) {
+  :root:not([data-office-theme]) .crm-overview {
+    padding-bottom: calc(20px + env(safe-area-inset-bottom, 0px));
+  }
+  :root:not([data-office-theme]) :is(.crm-overview-row, .crm-overview-more) {
+    min-height: 44px;
+  }
+}
 @media (prefers-reduced-motion: reduce) {
   :root:not([data-office-theme]) :is(.crm-metric, .crm-overview-panel) { transition: none; }
   :root:not([data-office-theme]) .crm-metric:hover { transform: none; }

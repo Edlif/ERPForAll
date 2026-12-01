@@ -266,6 +266,24 @@
   :root:not([data-office-theme]) .document-library th { background: var(--surface-subtle); }
   :root:not([data-office-theme]) .document-library tbody tr[data-id]:hover { background: var(--hover); }
 }
+@media screen and (max-width: 768px) {
+  :root:not([data-office-theme]) :is(.document-icon-button, .document-quick-preview, .document-sidebar button, .document-details button) {
+    min-height: 44px;
+    min-width: 44px;
+  }
+  :root:not([data-office-theme]) .document-search input {
+    min-height: 44px;
+    font-size: 16px;
+  }
+  :root:not([data-office-theme]) .document-details {
+    border-radius: 18px 18px 0 0;
+    padding-bottom: calc(16px + env(safe-area-inset-bottom, 0px));
+  }
+  :root:not([data-office-theme]) .document-library {
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+  }
+}
 @media (prefers-reduced-transparency: reduce) {
   :root:not([data-office-theme]) :is(.document-sidebar, .document-details) {
     -webkit-backdrop-filter: none;

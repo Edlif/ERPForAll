@@ -223,3 +223,12 @@ test("reduced transparency restores solid opaque surfaces and disables backdrop 
   expect(reducedRoot).toMatch(/--canvas-ambient:\s*var\(--canvas\)/);
   expect(hasRule(clientCss, ":root:not([data-office-theme]) dialog::backdrop", /backdrop-filter:\s*none/)).toBe(true);
 });
+
+test("default theme enforces clean desktop form/chatter rhythm and mobile touch/anti-zoom/safe-area rules", () => {
+  expect(hasRule(clientCss, ":root:not([data-office-theme]) .record-form:not(.settings-form) .form-tab[aria-selected=true]", /border:\s*0/)).toBe(true);
+  expect(hasRule(clientCss, ":root:not([data-office-theme]) .x2many-table td:has(.many2many-tags)", /min-width:\s*96px/)).toBe(true);
+  expect(hasRule(clientCss, ":root:not([data-office-theme]) .record-form-chatter .erp-mail-kinds", /border-radius:\s*9px/)).toBe(true);
+  expect(clientCss).toMatch(/@media screen and \(max-width:\s*768px\)[\s\S]*?font-size:\s*16px/);
+  expect(clientCss).toMatch(/@media screen and \(max-width:\s*700px\)[\s\S]*?\.control-panel-host\s*\{\s*position:\s*static/);
+  expect(clientCss).toMatch(/@media screen and \(max-width:\s*640px\)[\s\S]*?dialog:not\(\.document-viewer\)[\s\S]*?safe-area-inset-bottom/);
+});
