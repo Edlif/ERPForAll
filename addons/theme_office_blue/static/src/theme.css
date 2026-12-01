@@ -1,100 +1,462 @@
 /*! SPDX-License-Identifier: MIT OR Apache-2.0 */
-/* Optional, database-selected light appearance. Default keeps its own palette. */
+/* Optional, database-selected light appearance: Enterprise Blue Flat Design.
+ * Pure 2D flat surfaces, zero drop shadows, zero blur, zero gradients,
+ * crisp 1px structural borders, sharp geometric radii (4px/6px), and WCAG AA+ contrast.
+ * Default theme keeps its own palette.
+ */
 :root[data-office-theme="office-blue"] {
   color-scheme: light;
   color: var(--text);
   background: var(--canvas);
-  --canvas: #f4f6f9; /* ui-lint: allow raw-colour (Office Blue semantic token definition) */
-  --surface: #ffffff; /* ui-lint: allow raw-colour (Office Blue semantic token definition) */
-  --surface-subtle: #edf1f6; /* ui-lint: allow raw-colour (Office Blue semantic token definition) */
-  --hover: #e5ecf4; /* ui-lint: allow raw-colour (Office Blue semantic token definition) */
-  --text: #1b2b40; /* ui-lint: allow raw-colour (Office Blue semantic token definition) */
-  --label: var(--muted);
-  --muted: #506176; /* ui-lint: allow raw-colour (Office Blue semantic token definition) */
-  --line: #d7e0e9; /* ui-lint: allow raw-colour (Office Blue semantic token definition) */
-  --input-line: #79899d; /* ui-lint: allow raw-colour (Office Blue semantic token definition) */
+
+  /* Surface hierarchy (Flat 2D Enterprise Blue) */
+  --canvas: #f5f7fb; /* ui-lint: allow raw-colour (Office Blue flat semantic token definition) */
+  --canvas-ambient: var(--canvas);
+  --surface: #ffffff; /* ui-lint: allow raw-colour (Office Blue flat semantic token definition) */
+  --surface-subtle: #edf2f8; /* ui-lint: allow raw-colour (Office Blue flat semantic token definition) */
+  --hover: #e2eaf4; /* ui-lint: allow raw-colour (Office Blue flat semantic token definition) */
+
+  /* Typography hierarchy */
+  --text: #0f172a; /* ui-lint: allow raw-colour (Office Blue flat semantic token definition: 17.85:1 on surface) */
+  --label: #334155; /* ui-lint: allow raw-colour (Office Blue flat semantic token definition: 10.3:1 on surface) */
+  --muted: #475569; /* ui-lint: allow raw-colour (Office Blue flat semantic token definition: 7.07:1 on canvas) */
+
+  /* Structural hairlines & control boundaries */
+  --line: #d4deeb; /* ui-lint: allow raw-colour (Office Blue flat semantic token definition) */
+  --input-line: #73849c; /* ui-lint: allow raw-colour (Office Blue flat semantic token definition: >=3.39:1 on surface/subtle) */
   --field-rule: var(--input-line);
-  --accent: #215b99; /* ui-lint: allow raw-colour (Office Blue semantic token definition) */
-  --accent-hover: #174777; /* ui-lint: allow raw-colour (Office Blue semantic token definition) */
-  --on-accent: #ffffff; /* ui-lint: allow raw-colour (Office Blue semantic token definition) */
-  --selected: #e1ecf8; /* ui-lint: allow raw-colour (Office Blue semantic token definition) */
-  --selected-hover: #d4e4f5; /* ui-lint: allow raw-colour (Office Blue semantic token definition) */
-  --selected-text: #174777; /* ui-lint: allow raw-colour (Office Blue semantic token definition) */
-  --selected-line: #829fbd; /* ui-lint: allow raw-colour (Office Blue semantic token definition) */
-  --focus: #215b99; /* ui-lint: allow raw-colour (Office Blue semantic token definition) */
-  --focus-wash: #215b9926; /* ui-lint: allow raw-colour (Office Blue semantic token definition) */
-  --danger: #a52330; /* ui-lint: allow raw-colour (Office Blue semantic token definition) */
-  --danger-bg: #fff0f0; /* ui-lint: allow raw-colour (Office Blue semantic token definition) */
-  --danger-line: #cf7e87; /* ui-lint: allow raw-colour (Office Blue semantic token definition) */
-  --warning: #794800; /* ui-lint: allow raw-colour (Office Blue semantic token definition) */
-  --warning-bg: #fff1ce; /* ui-lint: allow raw-colour (Office Blue semantic token definition) */
-  --warning-line: #b99a51; /* ui-lint: allow raw-colour (Office Blue semantic token definition) */
-  --success: #126238; /* ui-lint: allow raw-colour (Office Blue semantic token definition) */
-  --success-bg: #e5f4eb; /* ui-lint: allow raw-colour (Office Blue semantic token definition) */
-  --success-line: #7ba98e; /* ui-lint: allow raw-colour (Office Blue semantic token definition) */
-  --group-bg: #edf1f6; /* ui-lint: allow raw-colour (Office Blue semantic token definition) */
-  --group-text: #405673; /* ui-lint: allow raw-colour (Office Blue semantic token definition) */
-  --group-line: #a4b5ca; /* ui-lint: allow raw-colour (Office Blue semantic token definition) */
-  --highlight: #ffe098; /* ui-lint: allow raw-colour (Office Blue semantic token definition) */
-  --highlight-text: #47340f; /* ui-lint: allow raw-colour (Office Blue semantic token definition) */
-  --toggle-thumb: #ffffff; /* ui-lint: allow raw-colour (Office Blue semantic token definition) */
-  --launcher-fg: #ffffff; /* ui-lint: allow raw-colour (Office Blue semantic token definition) */
-  --backdrop: rgb(9 22 39 / 45%); /* ui-lint: allow raw-colour (Office Blue semantic token definition) */
-  --shadow-sm: 0 1px 3px rgb(20 40 70 / 6%); /* ui-lint: allow raw-colour (Office Blue semantic token definition) */
-  --shadow-menu: 0 8px 24px rgb(20 40 70 / 15%); /* ui-lint: allow raw-colour (Office Blue semantic token definition) */
-  --shadow-dialog: 0 16px 48px rgb(12 23 40 / 24%); /* ui-lint: allow raw-colour (Office Blue semantic token definition) */
-  --office-nav-bg: #162e50; /* ui-lint: allow raw-colour (Office Blue semantic token definition) */
-  --office-nav-fg: #edf3fb; /* ui-lint: allow raw-colour (Office Blue semantic token definition) */
-  --office-nav-muted: #b5c4d9; /* ui-lint: allow raw-colour (Office Blue semantic token definition) */
-  --office-nav-hover: #254568; /* ui-lint: allow raw-colour (Office Blue semantic token definition) */
-  --office-nav-selected: #305f90; /* ui-lint: allow raw-colour (Office Blue semantic token definition) */
-  --office-nav-line: #38506c; /* ui-lint: allow raw-colour (Office Blue semantic token definition) */
-  --office-nav-focus: #a4ceff; /* ui-lint: allow raw-colour (Office Blue semantic token definition) */
+
+  /* Brand & interactive Enterprise Blue */
+  --accent: #2563eb; /* ui-lint: allow raw-colour (Office Blue flat semantic token definition: 5.17:1 with white) */
+  --accent-hover: #1d4ed8; /* ui-lint: allow raw-colour (Office Blue flat semantic token definition: 6.70:1 with white) */
+  --on-accent: #ffffff; /* ui-lint: allow raw-colour (Office Blue flat semantic token definition) */
+  --selected: #e8f0fe; /* ui-lint: allow raw-colour (Office Blue flat semantic token definition) */
+  --selected-hover: #d6e4fd; /* ui-lint: allow raw-colour (Office Blue flat semantic token definition) */
+  --selected-text: #1d4ed8; /* ui-lint: allow raw-colour (Office Blue flat semantic token definition: 5.85:1 on selected) */
+  --selected-line: #7aa7f7; /* ui-lint: allow raw-colour (Office Blue flat semantic token definition) */
+  --focus: #2563eb; /* ui-lint: allow raw-colour (Office Blue flat semantic token definition: 5.17:1 on surface) */
+  --focus-wash: #2563eb24; /* ui-lint: allow raw-colour (Office Blue flat semantic token definition) */
+
+  /* Semantic feedback fills & crisp borders */
+  --info: #1d4ed8; /* ui-lint: allow raw-colour (Office Blue flat semantic token definition: 6.16:1 on info-bg) */
+  --info-bg: #eff6ff; /* ui-lint: allow raw-colour (Office Blue flat semantic token definition) */
+  --info-line: #93c5fd; /* ui-lint: allow raw-colour (Office Blue flat semantic token definition) */
+  --danger: #b4232c; /* ui-lint: allow raw-colour (Office Blue flat semantic token definition: 5.72:1 on danger-bg) */
+  --danger-bg: #fdecee; /* ui-lint: allow raw-colour (Office Blue flat semantic token definition) */
+  --danger-line: #e08a91; /* ui-lint: allow raw-colour (Office Blue flat semantic token definition) */
+  --warning: #8a4b08; /* ui-lint: allow raw-colour (Office Blue flat semantic token definition: 6.15:1 on warning-bg) */
+  --warning-bg: #fef3d6; /* ui-lint: allow raw-colour (Office Blue flat semantic token definition) */
+  --warning-line: #d8aa54; /* ui-lint: allow raw-colour (Office Blue flat semantic token definition) */
+  --success: #15623a; /* ui-lint: allow raw-colour (Office Blue flat semantic token definition: 6.67:1 on success-bg) */
+  --success-bg: #e7f7ee; /* ui-lint: allow raw-colour (Office Blue flat semantic token definition) */
+  --success-line: #74be95; /* ui-lint: allow raw-colour (Office Blue flat semantic token definition) */
+  --group-bg: #edf2f8; /* ui-lint: allow raw-colour (Office Blue flat semantic token definition) */
+  --group-text: #334e70; /* ui-lint: allow raw-colour (Office Blue flat semantic token definition) */
+  --group-line: #9cb2ce; /* ui-lint: allow raw-colour (Office Blue flat semantic token definition) */
+  --highlight: #fde68a; /* ui-lint: allow raw-colour (Office Blue flat semantic token definition) */
+  --highlight-text: #451a03; /* ui-lint: allow raw-colour (Office Blue flat semantic token definition) */
+  --toggle-thumb: #ffffff; /* ui-lint: allow raw-colour (Office Blue flat semantic token definition) */
+  --launcher-fg: #ffffff; /* ui-lint: allow raw-colour (Office Blue flat semantic token definition) */
+
+  /* Flat backdrop & strict zero-shadow / zero-glass elevation */
+  --backdrop: rgb(15 23 42 / 48%); /* ui-lint: allow raw-colour (Office Blue flat semantic token definition) */
+  --shadow-sm: none;
+  --shadow-card: none;
+  --shadow-menu: none;
+  --shadow-dialog: none;
+  --shadow-thumb: none;
+  --shadow-field-focus: inset 0 -2px 0 var(--accent);
+  --glass-bg: var(--surface);
+  --glass-bg-elevated: var(--surface);
+  --glass-bg-subtle: var(--surface-subtle);
+  --glass-border: var(--line);
+  --glass-hairline: var(--line);
+  --glass-specular: none;
+  --glass-rim: none;
+  --glass-button-specular: none;
+  --glass-blur: none;
+  --glass-blur-heavy: none;
+
+  /* Flat deep-navy sidebar palette (luminance 0.0088 < 0.18) */
+  --office-nav-bg: #0f172a; /* ui-lint: allow raw-colour (Office Blue flat semantic token definition) */
+  --office-nav-fg: #f1f5f9; /* ui-lint: allow raw-colour (Office Blue flat semantic token definition: 16.30:1 on bg) */
+  --office-nav-muted: #94a3b8; /* ui-lint: allow raw-colour (Office Blue flat semantic token definition: 6.96:1 on bg) */
+  --office-nav-hover: #1e293b; /* ui-lint: allow raw-colour (Office Blue flat semantic token definition: 13.35:1 with fg) */
+  --office-nav-selected: #1d4ed8; /* ui-lint: allow raw-colour (Office Blue flat semantic token definition: 6.12:1 with fg) */
+  --office-nav-line: #1e293b; /* ui-lint: allow raw-colour (Office Blue flat semantic token definition) */
+  --office-nav-focus: #bfdbfe; /* ui-lint: allow raw-colour (Office Blue flat semantic token definition: 4.72:1 on selected) */
+
+  /* Shell & geometric flat tokens */
   --header-bg: var(--surface);
   --header-fg: var(--text);
   --header-line: var(--line);
   --header-control-bg: var(--surface-subtle);
   --header-control-hover: var(--hover);
   --header-control-line: var(--line);
-  --radius-control: 6px;
-  --radius-panel: 8px;
-  --office-sidebar-size: clamp(196px, 16vw, 242px);
+  --brand: var(--accent);
+  --border: var(--line);
+  --text-muted: var(--muted);
+  --radius-control: 4px;
+  --radius-panel: 6px;
+  --radius-overlay: 6px;
+  --radius-pill: 4px;
+  --motion-fast: 120ms;
+  --motion-normal: 160ms;
+  --office-sidebar-size: clamp(204px, 16vw, 248px);
   --office-data-size: 13px;
   --office-menu-padding: 8px 12px;
 }
 
-/* Header search uses the authorized menu tree; disclosure uses the existing SVG. */
+/* ==========================================================================
+ * 1. Global Flat Design Primitives (Buttons, Inputs, Focus, Overlays)
+ * ========================================================================== */
+:root[data-office-theme="office-blue"] body {
+  background: var(--canvas);
+  color: var(--text);
+}
+
+:root[data-office-theme="office-blue"] :is(button, .erp-button-normal) {
+  border-radius: var(--radius-control);
+  box-shadow: none;
+  transition: background-color var(--motion-fast) ease, border-color var(--motion-fast) ease, color var(--motion-fast) ease;
+}
+
+:root[data-office-theme="office-blue"] button:not(.primary):not(.erp-btn-primary):not(.erp-button-primary):not(.link):not(.office-nav-item):not(.statusbar-step):not(.statusbar-compact-trigger):not(.view-btn):not(.gantt-scale-btn):not(.calendar-scale-btn):not(.graph-mode-btn):not(.form-tab):not(.form-stat-button):not(.stored-map-pin):not(.stored-map-cluster):hover:not(:disabled) {
+  background: var(--hover);
+  border-color: var(--input-line);
+}
+
+:root[data-office-theme="office-blue"] :is(.primary, .erp-btn-primary, .form-header-btn.erp-button-primary, button.primary) {
+  background: var(--accent);
+  border: 1px solid var(--accent);
+  color: var(--on-accent);
+  font-weight: 600;
+  box-shadow: none;
+}
+
+:root[data-office-theme="office-blue"] :is(.primary, .erp-btn-primary, .form-header-btn.erp-button-primary, button.primary):hover:not(:disabled) {
+  background: var(--accent-hover);
+  border-color: var(--accent-hover);
+}
+
+:root[data-office-theme="office-blue"] :is(.primary, .erp-btn-primary, .form-header-btn.erp-button-primary, button.primary):active:not(:disabled) {
+  background: var(--accent-hover);
+  border-color: var(--accent-hover);
+}
+
+:root[data-office-theme="office-blue"] .erp-btn-secondary {
+  background: var(--surface);
+  border: 1px solid var(--input-line);
+  color: var(--text);
+  box-shadow: none;
+}
+
+:root[data-office-theme="office-blue"] .erp-btn-secondary:hover:not(:disabled) {
+  background: var(--surface-subtle);
+  border-color: var(--accent);
+  color: var(--accent-hover);
+}
+
+:root[data-office-theme="office-blue"] :is(
+  input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="color"]),
+  select,
+  textarea
+) {
+  border-radius: var(--radius-control);
+  box-shadow: none;
+  transition: border-color var(--motion-fast) ease, background-color var(--motion-fast) ease;
+}
+
+/* Keep record-sheet underline fields crisp & flush (no curved bottom hairline) */
+:root[data-office-theme="office-blue"] .record-form:not(.settings-form) .field-group :is(
+  input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="color"]),
+  select
+) {
+  border-radius: 0;
+}
+
+:root[data-office-theme="office-blue"] :is(
+  input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="color"]),
+  select,
+  textarea
+):focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: -1px;
+  border-color: var(--focus);
+  box-shadow: none;
+}
+
+/* Crisp flat boolean toggle */
+:root[data-office-theme="office-blue"] .boolean-toggle {
+  border: 1px solid var(--input-line);
+  background: var(--surface-subtle);
+  border-radius: 999px;
+  box-shadow: none;
+}
+:root[data-office-theme="office-blue"] .boolean-toggle::after {
+  top: 1px;
+  left: 1px;
+  box-shadow: none;
+  border: 1px solid var(--input-line);
+}
+:root[data-office-theme="office-blue"] .boolean-toggle:checked {
+  background: var(--accent);
+  border-color: var(--accent);
+}
+:root[data-office-theme="office-blue"] .boolean-toggle:checked::after {
+  border-color: var(--accent);
+}
+
+/* Crisp flat checkboxes & radios */
+:root[data-office-theme="office-blue"] :is(.company-checkbox, input[type="checkbox"]:not(.boolean-toggle)) {
+  accent-color: var(--accent);
+  border-radius: 3px;
+}
+
+/* Crisp circular user avatars (explicitly preserved despite sharp control radii) */
+:root[data-office-theme="office-blue"] .user-avatar {
+  border-radius: 50%;
+  background: var(--accent);
+  color: var(--on-accent);
+  font-weight: 700;
+}
+
+/* Crisp flat badges, pills & relation chips */
+:root[data-office-theme="office-blue"] :is(.field-badge, .relation-chip, .many2many-tag, .erp-search-facet, .erp-autocomplete-badge, .kanban-stage-count, .selection-box) {
+  border-radius: var(--radius-control);
+  box-shadow: none;
+}
+:root[data-office-theme="office-blue"] .erp-search-facet {
+  background: var(--selected);
+  border: 1px solid var(--selected-line);
+  color: var(--selected-text);
+}
+:root[data-office-theme="office-blue"] .selection-box {
+  background: var(--selected);
+  border: 1px solid var(--selected-line);
+  color: var(--selected-text);
+}
+
+/* All floating popovers, dropdowns & dialogs: crisp 1px structural borders, zero shadows, zero blur */
+:root[data-office-theme="office-blue"] :is(
+  .user-dropdown,
+  .company-dropdown,
+  .nav-dropdown-menu,
+  .action-menu-dropdown,
+  .cog-menu-dropdown,
+  .debug-menu-dropdown,
+  .list-data-menu,
+  .erp-button-menu,
+  .erp-search-autocomplete,
+  .erp-search-menu-panel,
+  .pivot-field-menu,
+  .editor-popover,
+  .many2one-dropdown,
+  .statusbar-menu,
+  .office-menu-results
+) {
+  background: var(--surface);
+  border: 1px solid var(--input-line);
+  border-radius: var(--radius-overlay);
+  box-shadow: none;
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+
+:root[data-office-theme="office-blue"] :is(
+  dialog:not(.document-viewer),
+  .message-dialog,
+  .wizard-dialog,
+  .command-palette-dialog,
+  .addon-info-dialog,
+  .choice-dialog,
+  .client-error-dialog,
+  .client-block-feedback
+) {
+  background: var(--surface);
+  border: 1px solid var(--input-line);
+  border-radius: var(--radius-overlay);
+  box-shadow: none;
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+
+:root[data-office-theme="office-blue"] dialog::backdrop {
+  background: var(--backdrop);
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+
+:root[data-office-theme="office-blue"] :is(.client-notification, .client-notification-overflow) {
+  background: var(--surface);
+  border: 1px solid var(--input-line);
+  border-inline-start: 4px solid var(--accent);
+  border-radius: var(--radius-control);
+  box-shadow: none;
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+:root[data-office-theme="office-blue"] .client-notification[data-type="success"] { border-inline-start-color: var(--success); }
+:root[data-office-theme="office-blue"] .client-notification[data-type="warning"] { border-inline-start-color: var(--warning); }
+:root[data-office-theme="office-blue"] .client-notification[data-type="danger"] { border-inline-start-color: var(--danger); }
+
+/* ==========================================================================
+ * 2. Shell, Sidebar Navigation & Top App Bar
+ * ========================================================================== */
 :root[data-office-theme="office-blue"] .brand-logo-light { display: block; }
 :root[data-office-theme="office-blue"] .brand-logo-dark { display: none; }
 :root[data-office-theme="office-blue"] .office-navigation { display: none; }
-:root[data-office-theme="office-blue"] .office-header-search { position: relative; display: flex; align-items: center; flex: 1 1 200px; min-width: 0; max-width: 480px; }
-:root[data-office-theme="office-blue"] .office-header-search > .erp-icon { position: absolute; inset-inline-start: 12px; color: var(--muted); pointer-events: none; }
-:root[data-office-theme="office-blue"] .office-header-search > input { width: 100%; padding-inline: 36px 12px; background: var(--surface-subtle); border-color: var(--input-line); }
-:root[data-office-theme="office-blue"] .office-menu-results { position: absolute; top: calc(100% + 4px); inset-inline: 0; max-height: min(60vh,360px); overflow-y: auto; padding: 4px; background: var(--surface); border: 1px solid var(--line); z-index: 90; }
+:root[data-office-theme="office-blue"] .app-bar {
+  background: var(--header-bg);
+  color: var(--header-fg);
+  border-bottom: 1px solid var(--header-line);
+  box-shadow: none;
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+:root[data-office-theme="office-blue"] .office-header-search {
+  position: relative;
+  display: flex;
+  align-items: center;
+  flex: 1 1 200px;
+  min-width: 0;
+  max-width: 480px;
+}
+:root[data-office-theme="office-blue"] .office-header-search > .erp-icon {
+  position: absolute;
+  inset-inline-start: 12px;
+  color: var(--muted);
+  pointer-events: none;
+}
+:root[data-office-theme="office-blue"] .office-header-search > input {
+  width: 100%;
+  min-height: 34px;
+  padding-inline: 36px 12px;
+  background: var(--surface-subtle);
+  border: 1px solid var(--input-line);
+  border-radius: var(--radius-control);
+  color: var(--text);
+}
+:root[data-office-theme="office-blue"] .office-header-search > input:hover {
+  background: var(--surface);
+  border-color: var(--accent);
+}
+:root[data-office-theme="office-blue"] .office-header-search > input:focus-visible {
+  background: var(--surface);
+  border-color: var(--focus);
+  outline: 2px solid var(--focus);
+  outline-offset: -1px;
+}
+:root[data-office-theme="office-blue"] .office-menu-results {
+  position: absolute;
+  top: calc(100% + 4px);
+  inset-inline: 0;
+  max-height: min(60vh, 360px);
+  overflow-y: auto;
+  padding: 6px;
+  z-index: 90;
+}
 :root[data-office-theme="office-blue"] .office-menu-results[hidden] { display: none; }
-:root[data-office-theme="office-blue"] .office-menu-option { display: flex; align-items: center; gap: 8px; width: 100%; border: 0; background: transparent; text-align: start; white-space: normal; overflow-wrap: anywhere; }
+:root[data-office-theme="office-blue"] .office-menu-option {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-height: 36px;
+  padding-inline: 10px;
+  border: 0;
+  border-radius: var(--radius-control);
+  background: transparent;
+  color: var(--text);
+  text-align: start;
+  line-height: 1.4;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
 :root[data-office-theme="office-blue"] .office-menu-option:hover,
-:root[data-office-theme="office-blue"] .office-menu-option[aria-selected="true"] { background: var(--selected); color: var(--selected-text); }
-:root[data-office-theme="office-blue"] .office-menu-empty { padding: var(--office-menu-padding); margin: 0; color: var(--muted); }
+:root[data-office-theme="office-blue"] .office-menu-option[aria-selected="true"] {
+  background: var(--selected);
+  color: var(--selected-text);
+  font-weight: 600;
+}
+:root[data-office-theme="office-blue"] .office-menu-empty {
+  padding: var(--office-menu-padding);
+  margin: 0;
+  color: var(--muted);
+}
 
 :root[data-office-theme="office-blue"] .office-sidebar-toggle { display: none; }
 
 @media (min-width: 769px) {
-  :root[data-office-theme="office-blue"] .erp-client { display: grid; grid-template-columns: var(--office-sidebar-size) minmax(0,1fr); grid-template-rows: auto auto minmax(0,1fr); min-height: 100dvh; }
-  :root[data-office-theme="office-blue"] .app-bar { grid-column: 2; grid-row: 1; position: sticky; top: 0; z-index: 30; min-height: var(--app-bar-height); padding-block: 0; }
-  :root[data-office-theme="office-blue"] .app-navigation { grid-column: 1; grid-row: 1 / 4; position: sticky; top: 0; align-self: start; height: 100dvh; overflow: hidden; display: block; padding: 0; background: var(--office-nav-bg); color: var(--office-nav-fg); border: 0; }
-  :root[data-office-theme="office-blue"] .app-bar .brand { position: fixed; left: 16px; top: 8px; margin: 0; z-index: 40; border-color: transparent; background: transparent; }
+  :root[data-office-theme="office-blue"] .erp-client {
+    display: grid;
+    grid-template-columns: var(--office-sidebar-size) minmax(0, 1fr);
+    grid-template-rows: auto auto minmax(0, 1fr);
+    min-height: 100dvh;
+  }
+  :root[data-office-theme="office-blue"] .app-bar {
+    grid-column: 2;
+    grid-row: 1;
+    position: sticky;
+    top: 0;
+    z-index: 30;
+    min-height: var(--app-bar-height);
+    padding-block: 0;
+  }
+  :root[data-office-theme="office-blue"] .app-navigation {
+    grid-column: 1;
+    grid-row: 1 / 4;
+    position: sticky;
+    top: 0;
+    align-self: start;
+    height: 100dvh;
+    overflow: hidden;
+    display: block;
+    padding: 0;
+    background: var(--office-nav-bg);
+    color: var(--office-nav-fg);
+    border: 0;
+    border-inline-end: 1px solid var(--office-nav-line);
+  }
+  :root[data-office-theme="office-blue"] .app-bar .brand {
+    position: fixed;
+    left: 16px;
+    top: 8px;
+    margin: 0;
+    z-index: 40;
+    border-color: transparent;
+    background: transparent;
+    border-radius: var(--radius-control);
+  }
   :root[data-office-theme="office-blue"] .app-bar .brand-logo-light { display: none; }
   :root[data-office-theme="office-blue"] .app-bar .brand-logo-dark { display: block; }
   :root[data-office-theme="office-blue"] .app-bar .brand:hover { background: var(--office-nav-hover); }
   :root[data-office-theme="office-blue"] .office-sidebar-toggle {
-    display: inline-flex; align-items: center; justify-content: center; flex: none;
-    width: 34px; height: 34px; padding: 0; border: 1px solid var(--line);
-    border-radius: var(--radius-control); background: var(--surface); color: var(--text); cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex: none;
+    width: 34px;
+    height: 34px;
+    padding: 0;
+    border: 1px solid var(--line);
+    border-radius: var(--radius-control);
+    background: var(--surface);
+    color: var(--text);
+    cursor: pointer;
   }
-  :root[data-office-theme="office-blue"] .office-sidebar-toggle:hover { background: var(--hover); }
-  :root[data-office-theme="office-blue"] .office-sidebar-toggle:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
-  :root[data-office-theme="office-blue"] .erp-client.office-sidebar-hidden { grid-template-columns: 0 minmax(0,1fr); }
+  :root[data-office-theme="office-blue"] .office-sidebar-toggle:hover {
+    background: var(--selected);
+    border-color: var(--selected-line);
+    color: var(--selected-text);
+  }
+  :root[data-office-theme="office-blue"] .office-sidebar-toggle:focus-visible {
+    outline: 2px solid var(--focus);
+    outline-offset: 2px;
+  }
+  :root[data-office-theme="office-blue"] .erp-client.office-sidebar-hidden {
+    grid-template-columns: 0 minmax(0, 1fr);
+  }
   :root[data-office-theme="office-blue"] .office-sidebar-hidden .app-navigation { display: none; }
   :root[data-office-theme="office-blue"] .office-sidebar-hidden .app-bar .brand { position: static; }
   :root[data-office-theme="office-blue"] .office-sidebar-hidden .app-bar .brand:hover { background: var(--hover); }
@@ -102,125 +464,262 @@
   :root[data-office-theme="office-blue"] .office-sidebar-hidden .app-bar .brand-logo-light { display: block; }
   :root[data-office-theme="office-blue"] .office-sidebar-hidden .app-bar .brand:focus-visible { outline-color: var(--focus); }
   :root[data-office-theme="office-blue"] .app-navigation > :not(.office-navigation) { display: none; }
-  :root[data-office-theme="office-blue"] .office-navigation { display: flex; flex-direction: column; gap: 4px; height: calc(100% - var(--app-bar-height)); margin-block-start: var(--app-bar-height); padding: 12px 8px 24px; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; border-block-start: 1px solid var(--office-nav-line); }
+  :root[data-office-theme="office-blue"] .office-navigation {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    height: calc(100% - var(--app-bar-height));
+    margin-block-start: var(--app-bar-height);
+    padding: 12px 8px 24px;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    scrollbar-width: thin;
+    scrollbar-color: var(--office-nav-hover) var(--office-nav-bg);
+    border-block-start: 1px solid var(--office-nav-line);
+  }
   :root[data-office-theme="office-blue"] .client-notice { grid-column: 2; grid-row: 2; }
   :root[data-office-theme="office-blue"] #erp-content { grid-column: 2; grid-row: 3; min-width: 0; }
-  :root[data-office-theme="office-blue"] :is(.office-nav-item,.office-nav-group > summary) { display: flex; align-items: center; gap: 8px; width: 100%; min-height: 36px; padding: 8px; color: var(--office-nav-fg); background: transparent; border: 0; border-radius: var(--radius-control); justify-content: flex-start; text-align: start; white-space: normal; overflow-wrap: anywhere; font-size: var(--office-data-size); font-weight: 500; cursor: pointer; }
-  :root[data-office-theme="office-blue"] .office-nav-group > summary { list-style: none; }
-  :root[data-office-theme="office-blue"] .office-nav-group > summary::-webkit-details-marker { display: none; }
-  :root[data-office-theme="office-blue"] .office-nav-group > summary > span { flex: 1; min-width: 0; }
-  :root[data-office-theme="office-blue"] .office-nav-group > summary > .erp-icon:last-child { margin-inline-start: auto; }
-  :root[data-office-theme="office-blue"] .office-nav-group[open] > summary > .erp-icon:last-child { transform: rotate(180deg); }
-  :root[data-office-theme="office-blue"] .office-nav-children { padding-inline-start: 4px; margin: 4px 0 4px 8px; border-inline-start: 1px solid var(--office-nav-line); }
-  :root[data-office-theme="office-blue"] .office-nav-children .office-nav-children { margin-inline-start: 0; }
-  :root[data-office-theme="office-blue"] .office-nav-children .office-nav-children .office-nav-children { padding-inline-start: 0; border: 0; }
-  :root[data-office-theme="office-blue"] .office-nav-children :is(.office-nav-item,.office-nav-group > summary) > svg:first-child { width: 16px; height: 16px; flex-shrink: 0; color: var(--office-nav-muted); }
-  :root[data-office-theme="office-blue"] :is(.office-nav-item,.office-nav-group > summary):hover { background: var(--office-nav-hover); }
-  :root[data-office-theme="office-blue"] :is(.office-navigation,.app-bar .brand) :focus-visible { outline-color: var(--office-nav-focus); }
-  :root[data-office-theme="office-blue"] .app-bar .brand:focus-visible { outline-color: var(--office-nav-focus); }
-}
 
-@media (max-width: 1120px) {
-  :root[data-office-theme="office-blue"] { --office-sidebar-size: 176px; }
-}
-/* The header search covers apps and menus wherever it is shown, so the home screen does not repeat a search box under it. */
-@media (min-width: 769px) {
-  :root[data-office-theme="office-blue"] .home-menu-search { display: none; }
-}
-@media (max-width: 768px) {
-  :root[data-office-theme="office-blue"] .office-header-search { display: none; }
-  /* Phone: the drawer controls share the bar's row, as in the default theme. The navigation element precedes the bar in the DOM
-     (so Tab follows the visual order) and the same grid as the desktop block places both. */
-  :root[data-office-theme="office-blue"] .erp-client { display: grid; grid-template-columns: auto minmax(0,1fr); grid-template-rows: auto auto minmax(0,1fr); }
-  :root[data-office-theme="office-blue"] .app-navigation { grid-column: 1; grid-row: 1; min-height: var(--app-bar-height); padding: 0 0 0 8px; background: var(--header-bg); border: 0; border-bottom: 1px solid var(--header-line); }
-  :root[data-office-theme="office-blue"] .app-bar { grid-column: 2; grid-row: 1; min-width: 0; min-height: var(--app-bar-height); padding-block: 0; padding-inline: 8px 12px; gap: 8px; }
-  :root[data-office-theme="office-blue"] .app-bar .brand { min-width: 44px; flex-shrink: 1; }
-  :root[data-office-theme="office-blue"] .app-bar .brand img { height: 26px; min-width: 0; max-width: 100%; object-fit: contain; object-position: left; }
-  :root[data-office-theme="office-blue"] .client-notice { grid-column: 1 / -1; grid-row: 2; }
-  :root[data-office-theme="office-blue"] #erp-content { grid-column: 1 / -1; grid-row: 3; min-width: 0; }
-}
-/* The base makes the bar sticky from 701px (with the matching scroll-padding-top); the drawer controls follow it there. */
-@media (min-width: 701px) and (max-width: 768px) {
-  :root[data-office-theme="office-blue"] .app-navigation { position: sticky; top: 0; z-index: 31; }
-  /* The home overlay lives in the navigation and the systray menus in the bar (z-index 30): an open home menu must not cover a systray menu. */
-  :root[data-office-theme="office-blue"] .app-navigation.home-menu-open { z-index: 29; }
-}
-
-
-/* Module navigation and the document workspace share a single alignment grid. */
-@media (min-width: 769px) {
+  :root[data-office-theme="office-blue"] :is(.office-nav-item, .office-nav-group > summary) {
+    position: relative;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    width: 100%;
+    min-height: 36px;
+    padding: 7px 10px;
+    color: var(--office-nav-fg);
+    background: transparent;
+    border: 0;
+    border-radius: var(--radius-control);
+    justify-content: flex-start;
+    text-align: start;
+    white-space: normal;
+    overflow-wrap: anywhere;
+    font-size: var(--office-data-size);
+    font-weight: 500;
+    cursor: pointer;
+    transition: background-color var(--motion-fast) ease, color var(--motion-fast) ease;
+  }
   :root[data-office-theme="office-blue"] .office-navigation > .office-nav-group > summary {
     min-height: 38px;
     padding-inline: 10px;
-    font-size: 14px;
+    font-size: 13.5px;
     font-weight: 600;
+    letter-spacing: -0.01em;
+  }
+  :root[data-office-theme="office-blue"] .office-nav-group > summary { list-style: none; }
+  :root[data-office-theme="office-blue"] .office-nav-group > summary::-webkit-details-marker { display: none; }
+  :root[data-office-theme="office-blue"] .office-nav-group > summary > span { flex: 1; min-width: 0; }
+  :root[data-office-theme="office-blue"] .office-nav-group > summary > .erp-icon:last-child {
+    margin-inline-start: auto;
+    color: var(--office-nav-muted);
+    transition: transform var(--motion-fast) ease;
   }
   :root[data-office-theme="office-blue"] .office-nav-group[open] > summary {
     color: var(--office-nav-fg);
     background: var(--office-nav-hover);
   }
+  :root[data-office-theme="office-blue"] .office-nav-group[open] > summary > .erp-icon:last-child {
+    transform: rotate(180deg);
+    color: var(--office-nav-fg);
+  }
   :root[data-office-theme="office-blue"] .office-nav-children {
     margin: 4px 0 8px 12px;
-    padding-inline-start: 6px;
+    padding-inline-start: 8px;
+    border-inline-start: 1px solid var(--office-nav-line);
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+  }
+  :root[data-office-theme="office-blue"] .office-nav-children .office-nav-children { margin-inline-start: 0; }
+  :root[data-office-theme="office-blue"] .office-nav-children .office-nav-children .office-nav-children {
+    padding-inline-start: 0;
+    border: 0;
   }
   :root[data-office-theme="office-blue"] .office-nav-children :is(.office-nav-item, summary) {
     min-height: 32px;
     padding-block: 6px;
     line-height: 1.35;
   }
+  :root[data-office-theme="office-blue"] .office-nav-children :is(.office-nav-item, .office-nav-group > summary) > svg:first-child {
+    width: 16px;
+    height: 16px;
+    flex-shrink: 0;
+    color: var(--office-nav-muted);
+  }
+  :root[data-office-theme="office-blue"] :is(.office-nav-item, .office-nav-group > summary):hover {
+    background: var(--office-nav-hover);
+  }
+  /* Bold solid Flat Enterprise Blue active item with crisp left sky-blue indicator */
   :root[data-office-theme="office-blue"] .office-navigation .office-nav-item[aria-current="page"] {
-    color: var(--selected-text);
-    background: var(--selected);
+    color: var(--office-nav-fg);
+    background: var(--office-nav-selected);
     font-weight: 600;
   }
-  :root[data-office-theme="office-blue"] .office-nav-item[aria-current="page"] > svg:first-child {
-    color: currentColor;
+  :root[data-office-theme="office-blue"] .office-navigation .office-nav-item[aria-current="page"]::before {
+    content: "";
+    position: absolute;
+    inset-block: 4px;
+    inset-inline-start: 0;
+    inline-size: 3px;
+    border-radius: 0 2px 2px 0;
+    background: var(--office-nav-focus);
+    pointer-events: none;
   }
-}
-:root[data-office-theme="office-blue"] .office-header-search > input {
-  border-color: var(--line);
-  border-radius: var(--radius-control);
-}
-:root[data-office-theme="office-blue"] .office-header-search > input:focus-visible {
-  background: var(--surface);
-  border-color: var(--focus);
-}
-:root[data-office-theme="office-blue"] .office-menu-results {
-  padding: 6px;
-  border-radius: var(--radius-panel);
-  box-shadow: var(--shadow-menu);
-}
-:root[data-office-theme="office-blue"] .office-menu-option {
-  min-height: 36px;
-  padding-inline: 10px;
-  line-height: 1.4;
+  :root[data-office-theme="office-blue"] .office-nav-item[aria-current="page"] > svg:first-child,
+  :root[data-office-theme="office-blue"] .office-nav-children .office-nav-item[aria-current="page"] > svg:first-child {
+    color: var(--office-nav-fg);
+  }
+  :root[data-office-theme="office-blue"] :is(.office-navigation, .app-bar .brand) :focus-visible {
+    outline: 2px solid var(--office-nav-focus);
+    outline-offset: -2px;
+  }
+  :root[data-office-theme="office-blue"] .app-bar .brand:focus-visible {
+    outline: 2px solid var(--office-nav-focus);
+    outline-offset: 2px;
+  }
+  :root[data-office-theme="office-blue"] .home-menu-search { display: none; }
 }
 
-/* Apps keep their names alongside their icons, including names that need a second line. */
+@media (max-width: 1120px) {
+  :root[data-office-theme="office-blue"] { --office-sidebar-size: 184px; }
+}
+
+@media (max-width: 768px) {
+  :root[data-office-theme="office-blue"] .office-header-search { display: none; }
+  /* Phone: the drawer controls share the bar's row, as in the default theme. */
+  :root[data-office-theme="office-blue"] .erp-client {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    grid-template-rows: auto auto minmax(0, 1fr);
+  }
+  :root[data-office-theme="office-blue"] .app-navigation {
+    grid-column: 1;
+    grid-row: 1;
+    min-height: var(--app-bar-height);
+    padding: 0 0 0 8px;
+    background: var(--header-bg);
+    border: 0;
+    border-bottom: 1px solid var(--header-line);
+  }
+  :root[data-office-theme="office-blue"] .app-bar {
+    grid-column: 2;
+    grid-row: 1;
+    min-width: 0;
+    min-height: var(--app-bar-height);
+    padding-block: 0;
+    padding-inline: 8px 12px;
+    gap: 8px;
+  }
+  :root[data-office-theme="office-blue"] .app-bar .brand { min-width: 44px; flex-shrink: 1; }
+  :root[data-office-theme="office-blue"] .app-bar .brand img {
+    height: 26px;
+    min-width: 0;
+    max-width: 100%;
+    object-fit: contain;
+    object-position: left;
+  }
+  :root[data-office-theme="office-blue"] .client-notice { grid-column: 1 / -1; grid-row: 2; }
+  :root[data-office-theme="office-blue"] #erp-content { grid-column: 1 / -1; grid-row: 3; min-width: 0; }
+}
+
+@media (min-width: 701px) and (max-width: 768px) {
+  :root[data-office-theme="office-blue"] .app-navigation { position: sticky; top: 0; z-index: 31; }
+  :root[data-office-theme="office-blue"] .app-navigation.home-menu-open { z-index: 29; }
+}
+
+/* ==========================================================================
+ * 3. Control Panel, View Switcher, Search & Home Launcher
+ * ========================================================================== */
+:root[data-office-theme="office-blue"] .control-panel {
+  background: var(--surface);
+  border-bottom: 1px solid var(--line);
+  box-shadow: none;
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+
+:root[data-office-theme="office-blue"] .control-panel .breadcrumbs {
+  font-weight: 600;
+  color: var(--text);
+}
+
+:root[data-office-theme="office-blue"] :is(.erp-search-view, .search-form) {
+  background: var(--surface);
+  border: 1px solid var(--input-line);
+  border-radius: var(--radius-control);
+  box-shadow: none;
+}
+
+:root[data-office-theme="office-blue"] :is(.erp-search-view, .search-form):focus-within {
+  border-color: var(--accent);
+  outline: 1px solid var(--accent);
+}
+
+/* Crisp flat segmented view switcher */
+:root[data-office-theme="office-blue"] .view-switcher {
+  background: var(--surface-subtle);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-control);
+  padding: 2px;
+  gap: 2px;
+  box-shadow: none;
+}
+:root[data-office-theme="office-blue"] .view-switcher .view-btn {
+  border-radius: 3px;
+  color: var(--muted);
+  font-weight: 500;
+}
+:root[data-office-theme="office-blue"] .view-switcher .view-btn:hover:not(.active) {
+  background: var(--hover);
+  color: var(--text);
+}
+:root[data-office-theme="office-blue"] .view-switcher .view-btn.active {
+  background: var(--accent);
+  color: var(--on-accent);
+  font-weight: 600;
+  box-shadow: none;
+}
+
+/* Home app launcher grid: crisp flat architectural tiles */
+:root[data-office-theme="office-blue"] .home-menu-search {
+  border-radius: var(--radius-control);
+  border: 1px solid var(--input-line);
+  background: var(--surface);
+  box-shadow: none;
+}
 :root[data-office-theme="office-blue"] .home-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr));
-  gap: 8px;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 12.5rem), 1fr));
+  gap: 10px;
 }
 :root[data-office-theme="office-blue"] .app-tile {
   flex-direction: row;
   justify-content: flex-start;
   gap: 12px;
   min-height: 66px;
-  padding: 12px;
+  padding: 12px 14px;
   border: 1px solid var(--line);
+  border-radius: var(--radius-panel);
   background: var(--surface);
   box-shadow: none;
+  transition: background-color var(--motion-fast) ease, border-color var(--motion-fast) ease;
 }
-:root[data-office-theme="office-blue"] .app-tile:hover {
+:root[data-office-theme="office-blue"] .app-tile:hover,
+:root[data-office-theme="office-blue"] .app-tile.is-focused,
+:root[data-office-theme="office-blue"] .app-tile[aria-selected="true"] {
   transform: none;
-  border-color: var(--selected-line);
+  border-color: var(--accent);
   background: var(--selected);
+  box-shadow: none;
 }
 :root[data-office-theme="office-blue"] .app-icon {
   width: 36px;
   height: 36px;
   margin: 0;
+  border-radius: var(--radius-control);
+  box-shadow: none;
 }
 :root[data-office-theme="office-blue"] .app-icon > .erp-icon {
   width: 22px;
@@ -234,31 +733,40 @@
   font-weight: 600;
   color: var(--text);
 }
+
 @media (max-width: 768px) {
+  :root[data-office-theme="office-blue"] .mobile-drawer {
+    background: var(--surface);
+    border-inline-end: 1px solid var(--input-line);
+    box-shadow: none;
+  }
   :root[data-office-theme="office-blue"] .mobile-drawer-header {
     color: var(--office-nav-fg);
     background: var(--office-nav-bg);
     border-color: var(--office-nav-line);
   }
-  :root[data-office-theme="office-blue"] .drawer-close-btn {
-    color: var(--office-nav-fg);
-  }
-  :root[data-office-theme="office-blue"] .drawer-close-btn:is(:hover, :active) {
-    background: var(--office-nav-hover);
-  }
-  :root[data-office-theme="office-blue"] .drawer-close-btn:focus-visible {
-    outline-color: var(--office-nav-focus);
-  }
+  :root[data-office-theme="office-blue"] .drawer-close-btn { color: var(--office-nav-fg); }
+  :root[data-office-theme="office-blue"] .drawer-close-btn:is(:hover, :active) { background: var(--office-nav-hover); }
+  :root[data-office-theme="office-blue"] .drawer-close-btn:focus-visible { outline-color: var(--office-nav-focus); }
   :root[data-office-theme="office-blue"] .drawer-item {
     display: flex;
     align-items: center;
     justify-content: flex-start;
     gap: 10px;
+    min-height: 44px;
+    border-radius: var(--radius-control);
     text-align: start;
   }
-  :root[data-office-theme="office-blue"] .drawer-section-subtitle {
-    font-size: 13px;
+  :root[data-office-theme="office-blue"] .drawer-item[aria-current="page"] {
+    background: var(--selected);
+    color: var(--selected-text);
     font-weight: 600;
+  }
+  :root[data-office-theme="office-blue"] .drawer-section-subtitle {
+    font-size: 12.5px;
+    font-weight: 700;
+    letter-spacing: 0.02em;
+    text-transform: uppercase;
     padding-block: 12px 4px;
     color: var(--selected-text);
   }
@@ -267,94 +775,141 @@
   }
 }
 
-/* Office Blue workspace views. Keep the application controls and their behavior. */
+/* ==========================================================================
+ * 4. Settings, Addons & Theme Manager Cards
+ * ========================================================================== */
 :root[data-office-theme="office-blue"] .settings-container {
-  --settings-rail-width: clamp(164px, 15vw, 208px);
+  --settings-rail-width: clamp(172px, 15vw, 212px);
   background: var(--surface);
+  border-top: 1px solid var(--line);
 }
-
+:root[data-office-theme="office-blue"] .settings-sidebar {
+  background: var(--canvas);
+  border-inline-end: 1px solid var(--line);
+}
 :root[data-office-theme="office-blue"] .settings-sidebar-list {
-  gap: 4px;
+  gap: 3px;
   padding: 12px 8px;
 }
-
 :root[data-office-theme="office-blue"] .settings-app-tab {
   gap: 8px;
   min-height: 36px;
-  padding: 6px 8px;
+  padding: 6px 10px;
+  border: 1px solid transparent;
   border-radius: var(--radius-control);
   font-size: var(--office-data-size);
+  font-weight: 500;
 }
-
-:root[data-office-theme="office-blue"] .settings-app-tab:focus-visible {
-  outline-offset: -2px;
+:root[data-office-theme="office-blue"] .settings-app-tab:hover {
+  background: var(--hover);
 }
-
-:root[data-office-theme="office-blue"] .settings-section {
-  margin-block-end: 20px;
+:root[data-office-theme="office-blue"] .settings-app-tab[aria-selected="true"] {
+  background: var(--selected);
+  border-color: var(--selected-line);
+  color: var(--selected-text);
+  font-weight: 600;
 }
-
+:root[data-office-theme="office-blue"] .settings-app-tab:focus-visible { outline-offset: -2px; }
+:root[data-office-theme="office-blue"] .settings-section { margin-block-end: 20px; }
 :root[data-office-theme="office-blue"] .settings-section-title {
   gap: 8px;
-  min-height: 48px;
+  min-height: 46px;
   padding: 10px 20px;
-  font-size: 18px;
+  background: var(--surface-subtle);
+  border-block: 1px solid var(--line);
+  font-size: 16px;
+  font-weight: 700;
   line-height: 1.35;
+  color: var(--text);
 }
-
-:root[data-office-theme="office-blue"] .settings-section-title .settings-app-icon {
-  margin-inline-end: 0;
-}
-
+:root[data-office-theme="office-blue"] .settings-section-title .settings-app-icon { margin-inline-end: 0; }
 :root[data-office-theme="office-blue"] .settings-block-title {
   min-height: 34px;
   padding: 6px 20px;
-  font-size: 13px;
+  background: var(--canvas);
+  border-bottom: 1px solid var(--line);
+  font-size: 12.5px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  text-transform: uppercase;
+  color: var(--label);
 }
-
 :root[data-office-theme="office-blue"] .settings-blocks {
   gap: 20px 28px;
   padding: 16px 20px 20px;
 }
-
 :root[data-office-theme="office-blue"] .setting-block {
   gap: 8px;
   border-inline-start: 0;
   padding-inline-start: 0;
 }
-
-:root[data-office-theme="office-blue"] .setting-help {
-  line-height: 1.45;
-}
-
+:root[data-office-theme="office-blue"] .setting-help { line-height: 1.45; }
 :root[data-office-theme="office-blue"] .settings-scope-option[aria-checked="true"] {
-  background: var(--selected);
-  color: var(--selected-text);
+  background: var(--accent);
+  color: var(--on-accent);
+  font-weight: 600;
   box-shadow: none;
 }
 
-:root[data-office-theme="office-blue"] .list-results {
+/* Flat Theme Manager & Addons Cards */
+:root[data-office-theme="office-blue"] :is(.theme-card, .addon-tile) {
   background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-panel);
+  box-shadow: none;
+  transition: border-color var(--motion-fast) ease, background-color var(--motion-fast) ease;
+}
+:root[data-office-theme="office-blue"] :is(.theme-card, .addon-tile):hover {
+  border-color: var(--accent);
+  background: var(--surface);
+  transform: none;
+  box-shadow: none;
+}
+:root[data-office-theme="office-blue"] .theme-card[data-active="true"],
+:root[data-office-theme="office-blue"] .theme-card.is-active {
+  border: 2px solid var(--accent);
+  background: var(--selected);
+}
+
+/* ==========================================================================
+ * 5. Data Tables (List, One2Many Inline, Pivot, Activity, Reports)
+ * ========================================================================== */
+:root[data-office-theme="office-blue"] :is(.list-results, .x2many-scroll, .pivot-scroll, .report-scroll, .activity-matrix-scroll) {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-panel);
   box-shadow: none;
 }
 
 :root[data-office-theme="office-blue"] .list-table {
   font-size: var(--office-data-size);
 }
-
-:root[data-office-theme="office-blue"] .list-table thead th {
-  border-block-end-color: var(--selected-line);
+:root[data-office-theme="office-blue"] .list-table thead th,
+:root[data-office-theme="office-blue"] .x2many-table thead th,
+:root[data-office-theme="office-blue"] .pivot-table thead th,
+:root[data-office-theme="office-blue"] .report-table thead th {
+  background: var(--surface-subtle);
+  color: var(--label);
+  font-weight: 600;
+  border-block-end: 2px solid var(--selected-line);
 }
-
 :root[data-office-theme="office-blue"] .list-table th:is([aria-sort="ascending"], [aria-sort="descending"]) {
   background: var(--selected);
   color: var(--selected-text);
+  border-block-end-color: var(--accent);
 }
-
+:root[data-office-theme="office-blue"] .list-table tbody tr:hover > td,
+:root[data-office-theme="office-blue"] .x2many-table tbody tr:hover > td {
+  background: var(--canvas);
+}
 :root[data-office-theme="office-blue"] .list-table tbody .list-group-row > td {
+  background: var(--group-bg);
+  color: var(--group-text);
   font-weight: 600;
 }
-
+:root[data-office-theme="office-blue"] .list-table tbody .row-selected > td {
+  background: var(--selected);
+}
 :root[data-office-theme="office-blue"] .list-table tbody .row-selected > td:first-child {
   position: relative;
 }
@@ -363,86 +918,193 @@
   position: absolute;
   inset-block: 0;
   inset-inline-start: 0;
-  inline-size: 2px;
+  inline-size: 3px;
   background: var(--accent);
   pointer-events: none;
 }
 
+/* Crisp flat One2Many inline row editing */
+:root[data-office-theme="office-blue"] .x2many-table tbody tr.x2many-row-editing > td {
+  background: var(--selected);
+}
+:root[data-office-theme="office-blue"] .x2many-table td.x2many-cell-editing {
+  background: var(--surface);
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+  box-shadow: none;
+}
+:root[data-office-theme="office-blue"] .x2many-add-line {
+  color: var(--accent);
+  font-weight: 600;
+}
+:root[data-office-theme="office-blue"] .x2many-add-line:hover {
+  background: var(--selected);
+  color: var(--accent-hover);
+}
+
+/* Pivot totals & headers */
+:root[data-office-theme="office-blue"] .pivot-table .pivot-total-cell,
+:root[data-office-theme="office-blue"] .pivot-table .pivot-total-row > :is(th, td) {
+  background: var(--selected);
+  color: var(--selected-text);
+  font-weight: 600;
+}
+
+/* Financial / analytical report screen */
 :root[data-office-theme="office-blue"] .report-screen {
   gap: 8px;
   min-width: 0;
   padding: 8px var(--list-page-gutter) 20px;
 }
+:root[data-office-theme="office-blue"] .report-table :is(th, td) { padding-block: 5px; }
+:root[data-office-theme="office-blue"] .report-table .report-name-inner,
+:root[data-office-theme="office-blue"] .report-table .report-label { min-width: 0; }
 
-:root[data-office-theme="office-blue"] .report-table :is(th, td) {
-  padding-block: 4px;
+/* ==========================================================================
+ * 6. Record Forms, Statusbar, Smart Buttons, Notebook Tabs & Chatter
+ * ========================================================================== */
+:root[data-office-theme="office-blue"] #erp-content {
+  --record-gutter: 24px;
 }
-
-:root[data-office-theme="office-blue"] .report-table thead th {
-  border-block-end-color: var(--selected-line);
+:root[data-office-theme="office-blue"] #erp-content :is(
+  .record-form-viewport:not(.record-form-workspace > *),
+  .control-panel-form:has(> .form-record-smart)
+) {
+  padding-inline: max(var(--record-gutter), calc((100% - 1596px) / 2));
 }
-
-:root[data-office-theme="office-blue"] .report-table .report-name-inner {
+:root[data-office-theme="office-blue"] .record-form-viewport > .content-sheet:has(> .record-form:not(.settings-form)) {
+  box-sizing: border-box;
   min-width: 0;
+  padding: 24px clamp(16px, 3vw, 32px);
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-panel);
+  box-shadow: none;
+}
+:root[data-office-theme="office-blue"] .record-form-viewport > .content-sheet .record-form:not(.settings-form) .form-group-title {
+  color: var(--text);
+  font-weight: 700;
+  border-bottom: 1px solid var(--line);
+  padding-block-end: 8px;
+  margin-block-end: 10px;
+}
+:root[data-office-theme="office-blue"] .record-form-viewport > .content-sheet .record-form:not(.settings-form) .form-tab-panel {
+  padding-block-start: 16px;
+}
+:root[data-office-theme="office-blue"] .record-form-viewport > .content-sheet .record-form :is(.form-title-heading, .form-title-field) input:not([type="checkbox"]):focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: -2px;
 }
 
-:root[data-office-theme="office-blue"] .report-table .report-label {
-  min-width: 0;
+/* Flat Smart Button Bar */
+:root[data-office-theme="office-blue"] .form-record-smart .form-button-box {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-panel);
+  box-shadow: none;
+}
+:root[data-office-theme="office-blue"] .form-record-smart .form-button-box > :is(.form-stat-button, .form-overflow-toggle) {
+  border-radius: 0;
+  box-shadow: none;
+}
+:root[data-office-theme="office-blue"] .form-record-smart .form-button-box > :is(.form-stat-button, .form-overflow-toggle) + :is(.form-stat-button, .form-overflow-toggle) {
+  border-inline-start: 1px solid var(--line);
+}
+:root[data-office-theme="office-blue"] .form-record-smart .form-button-box > :is(.form-stat-button, .form-overflow-toggle):hover {
+  background: var(--selected);
+  color: var(--selected-text);
+}
+:root[data-office-theme="office-blue"] .form-stat-value {
+  color: var(--accent);
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
 }
 
-@media (min-width: 769px) and (max-width: 1040px) {
-  :root[data-office-theme="office-blue"] .settings-blocks {
-    grid-template-columns: minmax(0, 1fr);
-  }
+/* Flat Statusbar Pipeline */
+:root[data-office-theme="office-blue"] .statusbar-track {
+  background: var(--surface-subtle);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-control);
+  box-shadow: none;
+}
+:root[data-office-theme="office-blue"] .statusbar-step {
+  background: var(--surface-subtle);
+  color: var(--muted);
+  font-weight: 500;
+}
+:root[data-office-theme="office-blue"] .statusbar-step.is-passed {
+  background: var(--selected);
+  color: var(--selected-text);
+  font-weight: 600;
+}
+:root[data-office-theme="office-blue"] .statusbar-step.is-current {
+  background: var(--accent);
+  color: var(--on-accent);
+  font-weight: 700;
 }
 
-@media (max-width: 768px) {
-  :root[data-office-theme="office-blue"] .settings-scope-option {
-    min-height: 44px;
-  }
-
-  :root[data-office-theme="office-blue"] :is(.settings-section-title, .settings-block-title, .settings-blocks) {
-    padding-inline: 16px;
-  }
-
-  :root[data-office-theme="office-blue"] .control-panel-list [data-control-actions] button {
-    height: auto;
-    min-height: 44px;
-  }
-
-  :root[data-office-theme="office-blue"] .report-screen {
-    padding-inline: 12px;
-  }
-
-  :root[data-office-theme="office-blue"] .report-screen :is(.report-button, .report-search input) {
-    min-height: 44px;
-  }
-
-  :root[data-office-theme="office-blue"] .report-scroll {
-    scrollbar-width: thin;
-    scrollbar-color: var(--selected-line) var(--surface-subtle);
-  }
-
-  :root[data-office-theme="office-blue"] .report-table :is(.report-name, .report-name-head, .report-corner) {
-    min-width: 172px;
-    border-inline-end: 1px solid var(--line);
-  }
-
-  :root[data-office-theme="office-blue"] .report-table .report-name {
-    padding-inline-start: calc(8px + var(--level, 0) * 12px);
-  }
-
-  :root[data-office-theme="office-blue"] .report-table .report-name-inner {
-    max-inline-size: min(45vw, 200px);
-  }
-
-  :root[data-office-theme="office-blue"] .report-table .report-label {
-    white-space: normal;
-    overflow-wrap: anywhere;
-  }
+/* Flat Architectural Notebook Tabs */
+:root[data-office-theme="office-blue"] .form-tabs {
+  gap: 2px;
+  border-bottom: 1px solid var(--line);
+}
+:root[data-office-theme="office-blue"] .form-tab {
+  min-height: 38px;
+  border: 1px solid transparent;
+  border-bottom: 2px solid transparent;
+  border-radius: var(--radius-control) var(--radius-control) 0 0;
+  color: var(--muted);
+  font-weight: 500;
+}
+:root[data-office-theme="office-blue"] .form-tab:hover:not([aria-selected="true"]) {
+  background: var(--surface-subtle);
+  color: var(--text);
+}
+:root[data-office-theme="office-blue"] .form-tab[aria-selected="true"] {
+  background: var(--selected);
+  border-color: var(--line) var(--line) var(--accent);
+  border-bottom-width: 2px;
+  color: var(--selected-text);
+  font-weight: 700;
 }
 
-/* Office Blue dashboard and record workspace. Keep the existing data, action order and form grid. */
+/* Flat Chatter Column */
+:root[data-office-theme="office-blue"] .erp-mail-chatter {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-panel);
+  box-shadow: none;
+}
+:root[data-office-theme="office-blue"] .erp-mail-chatter .erp-mail-toolbar {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-control);
+  box-shadow: none;
+}
+
+/* ==========================================================================
+ * 7. Kanban Boards & Operational Dashboards
+ * ========================================================================== */
+:root[data-office-theme="office-blue"] .kanban-column {
+  background: var(--surface-subtle);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-panel);
+  box-shadow: none;
+}
+:root[data-office-theme="office-blue"] .kanban-card {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-panel);
+  box-shadow: none;
+  transition: border-color var(--motion-fast) ease, background-color var(--motion-fast) ease;
+}
+:root[data-office-theme="office-blue"] .kanban-card.kanban-card-open:hover {
+  border-color: var(--accent);
+  background: var(--surface);
+  transform: none;
+  box-shadow: none;
+}
+
 :root[data-office-theme="office-blue"] .kanban-grid:has(:is(.dashboard-card, .dashboard-card-error)) {
   grid-template-columns: repeat(auto-fill, minmax(min(100%, 21rem), 1fr));
   gap: 16px;
@@ -453,6 +1115,7 @@
 }
 :root[data-office-theme="office-blue"] .kanban-card:has(:is(.dashboard-card, .dashboard-card-error)) .kanban-card-title {
   font-size: 16px;
+  font-weight: 700;
   line-height: 24px;
 }
 :root[data-office-theme="office-blue"] .dashboard-card {
@@ -477,9 +1140,7 @@
 :root[data-office-theme="office-blue"] .dashboard-card button.dashboard-card-stat:has(> .dashboard-card-stat-amount) {
   grid-template-columns: minmax(2ch, auto) minmax(0, 1fr) minmax(0, max-content);
 }
-:root[data-office-theme="office-blue"] .dashboard-card-stat:focus-visible {
-  outline-offset: -2px;
-}
+:root[data-office-theme="office-blue"] .dashboard-card-stat:focus-visible { outline-offset: -2px; }
 :root[data-office-theme="office-blue"] .dashboard-card-stat-amount {
   max-inline-size: 17ch;
   white-space: normal;
@@ -487,90 +1148,36 @@
 }
 :root[data-office-theme="office-blue"] .dashboard-card-chart {
   padding: 8px 12px;
+  border: 1px solid var(--line);
   border-radius: var(--radius-control);
   background: var(--surface-subtle);
 }
 
-/* Workflow counters sit in a clean flat strip matching the Office Blue hairline aesthetic. */
-:root[data-office-theme="office-blue"] .dashboard-strip {
-  padding: 0;
-}
-:root[data-office-theme="office-blue"] .dashboard-items {
-  gap: 10px;
-}
+/* Flat workflow counter strip (strict zero-shadow border transitions) */
+:root[data-office-theme="office-blue"] .dashboard-strip { padding: 0; }
+:root[data-office-theme="office-blue"] .dashboard-items { gap: 10px; }
 :root[data-office-theme="office-blue"] :is(.dashboard-count, .dashboard-kpi, .dashboard-period-field) {
-  border-color: var(--line);
+  border: 1px solid var(--line);
   border-radius: var(--radius-panel);
   background: var(--surface);
   box-shadow: none;
 }
 :root[data-office-theme="office-blue"] .dashboard-count:hover:not(:disabled) {
-  border-color: var(--dash-line, var(--selected-line));
-  background: var(--surface);
-  box-shadow: 0 0 0 1px var(--dash-line, var(--selected-line));
+  border-color: var(--dash-line, var(--accent));
+  background: var(--canvas);
+  box-shadow: none;
 }
 :root[data-office-theme="office-blue"] .dashboard-count:is(:active:not(:disabled), [aria-pressed="true"]) {
-  border-color: var(--dash-fg, var(--selected-line));
+  border-color: var(--dash-fg, var(--accent));
   background: var(--dash-bg, var(--selected));
-  box-shadow: 0 0 0 1px var(--dash-fg, var(--selected-line));
+  box-shadow: none;
 }
 :root[data-office-theme="office-blue"] .dashboard-value {
   font-weight: 700;
   line-height: 1.2;
 }
 
-/* Shared record forms for invoices, transfers, purchase orders and sales orders. */
-:root[data-office-theme="office-blue"] #erp-content {
-  --record-gutter: 24px;
-}
-:root[data-office-theme="office-blue"] #erp-content :is(.record-form-viewport:not(.record-form-workspace > *), .control-panel-form:has(> .form-record-smart)) {
-  padding-inline: max(var(--record-gutter), calc((100% - 1596px) / 2));
-}
-:root[data-office-theme="office-blue"] .record-form-viewport > .content-sheet:has(> .record-form:not(.settings-form)) {
-  box-sizing: border-box;
-  min-width: 0;
-  padding: 24px clamp(16px, 3vw, 32px);
-  box-shadow: none;
-}
-:root[data-office-theme="office-blue"] .record-form-viewport > .content-sheet .record-form:not(.settings-form) .form-group-title {
-  color: var(--text);
-  padding-block-end: 8px;
-}
-:root[data-office-theme="office-blue"] .record-form-viewport > .content-sheet .record-form:not(.settings-form) .form-tab-panel {
-  padding-block-start: 16px;
-}
-:root[data-office-theme="office-blue"] .record-form-viewport > .content-sheet .record-form :is(.form-title-heading, .form-title-field) input:not([type="checkbox"]):focus-visible {
-  outline: 2px solid var(--focus);
-  outline-offset: -2px;
-}
-
-@media (max-width: 1120px) {
-  :root[data-office-theme="office-blue"] #erp-content { --record-gutter: 16px; }
-}
-@media (max-width: 700px) {
-  :root[data-office-theme="office-blue"] #erp-content { --record-gutter: 12px; }
-  :root[data-office-theme="office-blue"] .kanban-grid:has(:is(.dashboard-card, .dashboard-card-error)) { gap: 12px; }
-  :root[data-office-theme="office-blue"] .dashboard-card :is(.dashboard-card-stat, .dashboard-card-buttons button) { min-height: 44px; }
-  :root[data-office-theme="office-blue"] .dashboard-items {
-    grid-template-columns: repeat(auto-fit, minmax(min(100%, 8rem), 1fr));
-  }
-  :root[data-office-theme="office-blue"] .record-form-viewport > .content-sheet:has(> .record-form:not(.settings-form)) { padding: 16px; }
-}
-/* The settings scope gets its own row when the two navigation rails narrow the workspace. */
-@media (min-width: 769px) and (max-width: 1280px) {
-  :root[data-office-theme="office-blue"] .control-panel:has(.settings-toolbar) {
-    grid-template-columns: auto minmax(8rem, 1fr) minmax(10rem, 1fr);
-    row-gap: 8px;
-  }
-  :root[data-office-theme="office-blue"] .control-panel:has(.settings-toolbar) .settings-toolbar-scope {
-    grid-column: 1 / -1;
-    grid-row: 2;
-    justify-self: start;
-    max-width: 100%;
-  }
-}
-
-/* Count-only cards show the operational queue in two pairs; monetary rows keep full width. */
+/* Count-only cards show operational queue in two pairs; monetary rows keep full width. */
 :root[data-office-theme="office-blue"] .dashboard-card-stats:not(:has(.dashboard-card-stat-amount)) {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -589,8 +1196,251 @@
   font-size: 18px;
   line-height: 1.25;
 }
-@media (min-width: 769px) {
-  :root[data-office-theme="office-blue"] .office-nav-children .office-nav-item[aria-current="page"] > svg:first-child {
-    color: var(--selected-text);
+
+/* ==========================================================================
+ * 8. Gantt, Calendar, Graph, Hierarchy, Contact Map & Documents Workspace
+ * ========================================================================== */
+
+/* Flat Gantt View */
+:root[data-office-theme="office-blue"] .gantt-scroll {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-panel);
+  box-shadow: none;
+}
+:root[data-office-theme="office-blue"] :is(.gantt-nav-group, .gantt-scales) {
+  background: var(--surface-subtle);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-control);
+  box-shadow: none;
+}
+:root[data-office-theme="office-blue"] .gantt-scale-btn[aria-pressed="true"] {
+  background: var(--accent);
+  color: var(--on-accent);
+  font-weight: 600;
+  box-shadow: none;
+}
+:root[data-office-theme="office-blue"] .gantt-bar {
+  border-radius: 3px;
+  box-shadow: none;
+}
+:root[data-office-theme="office-blue"] .gantt-bar:hover {
+  box-shadow: none;
+  outline: 2px solid var(--accent-hover);
+  outline-offset: -1px;
+}
+
+/* Flat Calendar View */
+:root[data-office-theme="office-blue"] .calendar-scales {
+  background: var(--surface-subtle);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-control);
+  padding: 2px;
+}
+:root[data-office-theme="office-blue"] .calendar-scale-btn[aria-pressed="true"],
+:root[data-office-theme="office-blue"] .calendar-scale-btn.active {
+  background: var(--accent);
+  color: var(--on-accent);
+  border-radius: 3px;
+  font-weight: 600;
+}
+:root[data-office-theme="office-blue"] :is(.calendar-grid, .calendar-time-grid, .calendar-agenda) {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-panel);
+  box-shadow: none;
+}
+:root[data-office-theme="office-blue"] .calendar-event {
+  border-radius: var(--radius-control);
+  border-inline-start: 3px solid var(--accent);
+  box-shadow: none;
+}
+
+/* Flat Graph View */
+:root[data-office-theme="office-blue"] .graph-figure {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-panel);
+  box-shadow: none;
+}
+:root[data-office-theme="office-blue"] .graph-group {
+  background: var(--surface-subtle);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-control);
+  padding: 2px;
+}
+:root[data-office-theme="office-blue"] .graph-group button[aria-pressed="true"] {
+  background: var(--accent);
+  color: var(--on-accent);
+  border-radius: 3px;
+  font-weight: 600;
+}
+
+/* Flat Hierarchy View */
+:root[data-office-theme="office-blue"] .hierarchy-card {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-top: 3px solid var(--accent);
+  border-radius: var(--radius-panel);
+  box-shadow: none;
+}
+:root[data-office-theme="office-blue"] .hierarchy-card:hover {
+  border-color: var(--accent);
+  box-shadow: none;
+}
+
+/* Flat Contact Map View (solid HUD chips & popups, zero blur/shadow) */
+:root[data-office-theme="office-blue"] .stored-map {
+  border: 1px solid var(--line);
+  border-radius: var(--radius-panel);
+  box-shadow: none;
+}
+:root[data-office-theme="office-blue"] :is(
+  .stored-map-chip,
+  .stored-map-control-group,
+  .stored-map-hud-bl,
+  .stored-map-attribution,
+  .stored-map-layer-menu,
+  .stored-map-popup
+) {
+  background: var(--surface);
+  border: 1px solid var(--input-line);
+  border-radius: var(--radius-control);
+  box-shadow: none;
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+:root[data-office-theme="office-blue"] .stored-map-control-group > :first-child {
+  border-top-left-radius: 3px;
+  border-top-right-radius: 3px;
+}
+:root[data-office-theme="office-blue"] .stored-map-control-group > :last-child {
+  border-bottom-left-radius: 3px;
+  border-bottom-right-radius: 3px;
+}
+:root[data-office-theme="office-blue"] :is(.stored-map-pin, .stored-map-cluster) {
+  box-shadow: none;
+}
+
+/* Flat Documents Workspace */
+:root[data-office-theme="office-blue"] .documents-workspace {
+  background: var(--canvas);
+}
+:root[data-office-theme="office-blue"] :is(.document-sidebar, .document-details) {
+  background: var(--surface);
+  border-color: var(--line);
+  box-shadow: none;
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+:root[data-office-theme="office-blue"] .document-library table {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-panel);
+  box-shadow: none;
+}
+:root[data-office-theme="office-blue"] .document-library tbody tr[data-inspected] {
+  background: var(--selected);
+  box-shadow: inset 3px 0 0 var(--accent);
+}
+:root[data-office-theme="office-blue"] .document-search {
+  background: var(--surface);
+  border: 1px solid var(--input-line);
+  border-radius: var(--radius-control);
+  box-shadow: none;
+}
+:root[data-office-theme="office-blue"] .document-layouts {
+  background: var(--surface-subtle);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-control);
+  box-shadow: none;
+}
+:root[data-office-theme="office-blue"] .document-icon-button[aria-pressed="true"] {
+  background: var(--accent);
+  color: var(--on-accent);
+  border-color: var(--accent);
+  box-shadow: none;
+}
+:root[data-office-theme="office-blue"] .document-thumbnail :is(img, canvas) {
+  border: 1px solid var(--line);
+  box-shadow: none;
+}
+
+/* Flat Login Card */
+:root[data-office-theme="office-blue"] .login-card {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-panel);
+  box-shadow: none;
+}
+
+/* ==========================================================================
+ * 9. Responsive Breakpoints (Tablet & Mobile 44px Touch Targets)
+ * ========================================================================== */
+@media (min-width: 769px) and (max-width: 1280px) {
+  :root[data-office-theme="office-blue"] .control-panel:has(.settings-toolbar) {
+    grid-template-columns: auto minmax(8rem, 1fr) minmax(10rem, 1fr);
+    row-gap: 8px;
+  }
+  :root[data-office-theme="office-blue"] .control-panel:has(.settings-toolbar) .settings-toolbar-scope {
+    grid-column: 1 / -1;
+    grid-row: 2;
+    justify-self: start;
+    max-width: 100%;
+  }
+}
+
+@media (min-width: 769px) and (max-width: 1040px) {
+  :root[data-office-theme="office-blue"] .settings-blocks {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (max-width: 1120px) {
+  :root[data-office-theme="office-blue"] #erp-content { --record-gutter: 16px; }
+}
+
+@media (max-width: 768px) {
+  :root[data-office-theme="office-blue"] .settings-scope-option { min-height: 44px; }
+  :root[data-office-theme="office-blue"] :is(.settings-section-title, .settings-block-title, .settings-blocks) {
+    padding-inline: 16px;
+  }
+  :root[data-office-theme="office-blue"] .control-panel-list [data-control-actions] button {
+    height: auto;
+    min-height: 44px;
+  }
+  :root[data-office-theme="office-blue"] .report-screen { padding-inline: 12px; }
+  :root[data-office-theme="office-blue"] .report-screen :is(.report-button, .report-search input) { min-height: 44px; }
+  :root[data-office-theme="office-blue"] .report-scroll {
+    scrollbar-width: thin;
+    scrollbar-color: var(--selected-line) var(--surface-subtle);
+  }
+  :root[data-office-theme="office-blue"] .report-table :is(.report-name, .report-name-head, .report-corner) {
+    min-width: 172px;
+    border-inline-end: 1px solid var(--line);
+  }
+  :root[data-office-theme="office-blue"] .report-table .report-name {
+    padding-inline-start: calc(8px + var(--level, 0) * 12px);
+  }
+  :root[data-office-theme="office-blue"] .report-table .report-name-inner {
+    max-inline-size: min(45vw, 200px);
+  }
+  :root[data-office-theme="office-blue"] .report-table .report-label {
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+}
+
+@media (max-width: 700px) {
+  :root[data-office-theme="office-blue"] #erp-content { --record-gutter: 12px; }
+  :root[data-office-theme="office-blue"] .kanban-grid:has(:is(.dashboard-card, .dashboard-card-error)) { gap: 12px; }
+  :root[data-office-theme="office-blue"] .dashboard-card :is(.dashboard-card-stat, .dashboard-card-buttons button) {
+    min-height: 44px;
+  }
+  :root[data-office-theme="office-blue"] .dashboard-items {
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 8rem), 1fr));
+  }
+  :root[data-office-theme="office-blue"] .record-form-viewport > .content-sheet:has(> .record-form:not(.settings-form)) {
+    padding: 16px;
   }
 }
