@@ -61,15 +61,20 @@ impl Arguments {
 }
 
 fn spec(name: &str, description: &str) -> Result<ToolSpec> {
-    let mut properties = json!({"model":{"type":"string"},"field":{"type":"string"},
-        "offset":{"type":"integer","minimum":0,"maximum":MAX_OFFSET},
-        "limit":{"type":"integer","minimum":1,"maximum":MAX_LIMIT}});
-    let required = if name == RELATION {
-        properties["id"] = json!({"type":"integer","minimum":1});
-        json!(["model", "field", "id"])
+    // Both provider families receive the same schema. Bounds are enforced by Arguments::parse.
+    let mut properties = json!({
+        "model": {"type":"string"},
+        "offset": {"type":"integer","description":format!("Start at 0. Maximum offset is {MAX_OFFSET}.")},
+        "limit": {"type":"integer","description":format!("Return 1 to {MAX_LIMIT} items. Use {} for the default page.", default_limit())},
+    });
+    let mut required = vec!["model", "offset", "limit", "field"];
+    if name == RELATION {
+        properties["field"] = json!({"type":"string"});
+        properties["id"] = json!({"type":"integer","description":"Positive source record ID."});
+        required.push("id");
     } else {
-        json!(["model"])
-    };
+        properties["field"] = json!({"type":["string","null"],"description":"Technical field name, or null to list the model's fields."});
+    }
     let schema = json!({"type":"object","properties":properties,"required":required,"additionalProperties":false});
     let Json::Object(schema) = schema else {
         return Err(Error::programming("Invalid catalog tool schema."));
@@ -404,6 +409,26 @@ pub async fn execute(tx: &mut Transaction, call: &ToolCall) -> Result<ToolResult
 mod tests {
     #![allow(clippy::unwrap_used, reason = "validated test fixtures")]
     use super::*;
+
+    #[test]
+    fn relation_tools_support_openai_strict_mode_and_existing_page_defaults() {
+        for tool in [
+            describe_model_spec().unwrap(),
+            read_relation_spec().unwrap(),
+        ] {
+            erp_addon_ai_base::encoding::validate_openai_tool_schema(tool.input_schema()).unwrap();
+        }
+        let args =
+            Arguments::parse(DESCRIBE, &json!({"model":"product.template","field":null})).unwrap();
+        assert_eq!((args.offset, args.limit), (0, default_limit()));
+        assert!(
+            Arguments::parse(
+                RELATION,
+                &json!({"model":"product.template","field":"categ_id","id":1,"offset":0,"limit":25})
+            )
+            .is_ok()
+        );
+    }
 
     #[test]
     fn relation_request_accepts_one_typed_hop_and_bounded_page() {

@@ -11,8 +11,10 @@ pub(crate) fn estimate(
     transport: &ProviderTransport<'_>,
     request: &ToolTurnRequest,
 ) -> Result<i64> {
-    let bytes = transport.request_bytes(request).map_err(|_| {
-        Error::validation("erp.ai.message_invalid: message exceeds the provider request limit.")
+    let bytes = transport.request_bytes(request).map_err(|error| {
+        Error::validation(format!(
+            "erp.ai.message_invalid: could not prepare the provider request: {error}"
+        ))
     })?;
     i64::try_from(bytes)
         .map_err(|_| Error::validation("erp.ai.message_invalid: message is too large."))

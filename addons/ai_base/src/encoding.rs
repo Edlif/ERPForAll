@@ -15,6 +15,7 @@ mod admission;
 mod arguments;
 mod response;
 mod strict_schema;
+pub use strict_schema::validate as validate_openai_tool_schema;
 
 #[cfg(test)]
 mod tests;
@@ -184,7 +185,7 @@ impl<'route> RequestEncoder<'route> {
                     "input_schema": tool.input_schema()
                 })),
                 Family::OpenAiCompatible => {
-                    strict_schema::validate(tool.input_schema())
+                    validate_openai_tool_schema(tool.input_schema())
                         .map_err(|reason| format!("tool '{}': {reason}", tool.name()))?;
                     Ok(json!({
                         "type": "function",

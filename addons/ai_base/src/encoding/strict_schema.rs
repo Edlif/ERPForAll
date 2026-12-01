@@ -13,7 +13,11 @@ const LARGE_ENUM_MAX_CHARS: usize = 15_000;
 
 /// Checks the portable subset admitted with OpenAI strict mode. Keep the original schema
 /// unchanged: closing an open object or making a property mandatory would change its meaning.
-pub(super) fn validate(schema: &Map<String, Value>) -> Result<(), &'static str> {
+///
+/// # Errors
+///
+/// Returns the schema rule that failed, without including argument values.
+pub fn validate(schema: &Map<String, Value>) -> Result<(), &'static str> {
     if schema.get("type").and_then(Value::as_str) != Some("object") || schema.contains_key("anyOf")
     {
         return Err("strict schema root must be an object without anyOf");
