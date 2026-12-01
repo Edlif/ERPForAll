@@ -63,6 +63,7 @@ pub struct SchemaSyncOptions {
     lock_timeouts: StepTimeouts,
     lifecycle: bool,
     sql_roles: crate::SqlRoleBindings,
+    held: Vec<String>,
 }
 
 /// The timeouts of the statements of a step: two `lock_timeout`s, each within `1 ms..=i32::MAX ms`
@@ -121,6 +122,7 @@ impl SchemaSyncOptions {
             },
             lifecycle: false,
             sql_roles: crate::SqlRoleBindings::new(),
+            held: Vec::new(),
         }
     }
 
@@ -235,6 +237,32 @@ impl SchemaSyncOptions {
     /// The role bindings set by [`Self::sql_roles`].
     pub fn sql_role_bindings(&self) -> crate::SqlRoleBindings {
         self.sql_roles.clone()
+    }
+
+    /// Addons whose part of the synchronized models is left exactly as the database has it
+    /// (default: none): the column of a field only they declare, the table objects they declare
+    /// and the relation table of a many2many field only they declare are neither created nor
+    /// changed. The module system names the modules of an upgrade whose `pre` migrations have
+    /// not run yet, so an earlier module's own columns on a shared model exist for its data files
+    /// and `post` migrations while the later module's wait for its step.
+    ///
+    /// A model is left out whole, as if it had not been named, while one of its held columns is
+    /// missing from the table and it has a stored computed column that is new or whose backfill
+    /// was interrupted: filling that column reads records through the ORM, and a read selects
+    /// the held columns.
+    ///
+    /// A field that a held addon overrides but another addon declares too is not held: it is
+    /// synchronized as the registry declares it. A caller that must not change such a column
+    /// leaves the model out.
+    #[must_use]
+    pub fn holding(mut self, addons: Vec<String>) -> Self {
+        self.held = addons;
+        self
+    }
+
+    /// The addons set by [`Self::holding`].
+    pub fn held_addons(&self) -> &[String] {
+        &self.held
     }
 
     /// The row threshold above which a table is large; `None` for [`Self::inline`].

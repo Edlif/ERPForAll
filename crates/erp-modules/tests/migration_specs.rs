@@ -1766,3 +1766,240 @@ async fn a_later_module_without_pre_stage_does_not_hold_the_model() {
     drop(system);
     db.cleanup().await.unwrap();
 }
+
+const ITEM_NAME: &str = "[[model]]\nname = \"mig.item\"\ndescription = \"Item\"\n\n\
+                         [[model.field]]\nname = \"name\"\ntype = \"char\"\n";
+const ITEM_PARENT: &str = "\n[[model.field]]\nname = \"parent_id\"\ntype = \"many2one\"\n\
+                           comodel = \"mig.item\"\n";
+const ITEM_PARENT_NAME: &str = "\n[[model.field]]\nname = \"parent_name\"\ntype = \"char\"\n\
+                                related = \"parent_id.name\"\nstore = true\n";
+const ITEM_NOTE: &str = "\n[[model.field]]\nname = \"note\"\ntype = \"char\"\n";
+const ITEM_CODE: &str = "[[model]]\nextend = \"mig.item\"\n\n\
+                         [[model.field]]\nname = \"code\"\ntype = \"char\"\nrequired = true\n";
+const ITEM_TAG: &str = "\n[[model.field]]\nname = \"tag\"\ntype = \"char\"\nrequired = true\n";
+/// What a `post` migration of `y` sees of `x`'s columns, written to `migration_seen`.
+const SEE_HELD_COLUMNS: &str = "INSERT INTO migration_seen \
+     SELECT 'code nullable', is_nullable::text FROM information_schema.columns \
+     WHERE table_name = 'mig_item' AND column_name = 'code';\n\
+     INSERT INTO migration_seen \
+     SELECT 'tag columns', count(*)::text FROM information_schema.columns \
+     WHERE table_name = 'mig_item' AND column_name = 'tag';\n";
+
+/// `y` 1.1 adds a column to its model and fills it in a `post` migration. `x`, later in the run,
+/// owns a required column of the model and has a `pre` stage that adds and fills a second one.
+/// Only `x`'s part of the model waits for `x`'s step: `y`'s `post` migration sees `y`'s new
+/// column, `x`'s existing column is as it was and `x`'s new one is not there yet (issue 134).
+#[tokio::test]
+async fn an_earlier_modules_post_migration_sees_its_own_column_on_a_held_model() {
+    let addons = Addons::new();
+    addons
+        .file("y", "models/item.toml", ITEM_NAME)
+        .file("x", "models/item.toml", ITEM_CODE);
+    let db = TestDb::create().await.unwrap();
+    let (system, orm, admin) = installed_y_x(&addons, &db, |b| b).await;
+    exec(
+        &orm,
+        "INSERT INTO mig_item (name, code) VALUES ('first', 'c1'); \
+         CREATE TABLE migration_seen (what text PRIMARY KEY, value text);",
+    )
+    .await;
+    addons
+        .file("y", "models/item.toml", &format!("{ITEM_NAME}{ITEM_NOTE}"))
+        .file(
+            "y",
+            "migrations/1.1/post-a.sql",
+            &format!("UPDATE mig_item SET note = 'y-' || name;\n{SEE_HELD_COLUMNS}"),
+        )
+        .file("x", "models/item.toml", &format!("{ITEM_CODE}{ITEM_TAG}"))
+        .file(
+            "x",
+            "migrations/1.1/pre-a.sql",
+            "ALTER TABLE mig_item ADD COLUMN tag varchar;\n\
+             UPDATE mig_item SET tag = 't-' || note;\n",
+        );
+
+    let outcome = upgrade_y_x(&addons, &system, &admin)
+        .await
+        .unwrap_or_else(|e| panic!("upgrade of y and x: {e:?}"));
+    assert_eq!(outcome.upgraded, vec![n("y"), n("x")]);
+    assert_eq!(
+        rows(&outcome.orm, "SELECT note, tag FROM mig_item").await,
+        vec![vec![
+            Some("y-first".to_owned()),
+            Some("t-y-first".to_owned())
+        ]]
+    );
+    assert_eq!(
+        rows(
+            &outcome.orm,
+            "SELECT what, value FROM migration_seen ORDER BY what"
+        )
+        .await,
+        vec![
+            vec![Some("code nullable".to_owned()), Some("NO".to_owned())],
+            vec![Some("tag columns".to_owned()), Some("0".to_owned())],
+        ]
+    );
+    assert!(not_null(&outcome.orm, "mig_item", "code").await);
+    assert!(not_null(&outcome.orm, "mig_item", "tag").await);
+    drop(system);
+    db.cleanup().await.unwrap();
+}
+
+/// The later module's `pre` stage adds no column: the model can be read at the earlier step. A
+/// data file of `y` writes `y`'s new column through the ORM and a new stored related column of
+/// `y` is filled there, and `y`'s `post` migration reads both.
+#[tokio::test]
+async fn an_earlier_modules_data_and_computed_column_are_there_for_its_post_migration() {
+    let addons = Addons::new();
+    addons
+        .file(
+            "y",
+            "models/item.toml",
+            &format!("{ITEM_NAME}{ITEM_PARENT}"),
+        )
+        .file("x", "models/item.toml", ITEM_CODE);
+    let db = TestDb::create().await.unwrap();
+    let (system, orm, admin) = installed_y_x(&addons, &db, |b| b).await;
+    exec(
+        &orm,
+        "INSERT INTO mig_item (name, code) VALUES ('root', 'c1'); \
+         INSERT INTO mig_item (name, code, parent_id) \
+         SELECT 'leaf', 'c2', id FROM mig_item WHERE name = 'root'; \
+         CREATE TABLE migration_seen (what text PRIMARY KEY, value text);",
+    )
+    .await;
+    addons
+        .add(
+            "y",
+            "name = 'Y'\nversion = '1.1'\ndata = ['data/item.xml']\n",
+        )
+        .add("x", "name = 'X'\nversion = '1.1'\ndepends = ['y']\n")
+        .file(
+            "y",
+            "models/item.toml",
+            &format!("{ITEM_NAME}{ITEM_PARENT}{ITEM_PARENT_NAME}{ITEM_NOTE}"),
+        )
+        .file(
+            "y",
+            "data/item.xml",
+            "<odoo><record id=\"r1\" model=\"mig.item\"><field name=\"name\">one</field>\
+             <field name=\"code\">c3</field><field name=\"note\">from y</field></record></odoo>",
+        )
+        .file(
+            "y",
+            "migrations/1.1/post-a.sql",
+            "INSERT INTO migration_seen SELECT 'leaf parent', parent_name FROM mig_item \
+             WHERE name = 'leaf';\n\
+             INSERT INTO migration_seen SELECT 'one note', note FROM mig_item WHERE name = 'one';\n",
+        )
+        .file(
+            "x",
+            "migrations/1.1/pre-a.sql",
+            "UPDATE mig_item SET code = 'x-' || code;\n",
+        );
+
+    let outcome = system
+        .button_immediate_upgrade(&admin, &[n("y"), n("x")])
+        .await
+        .unwrap_or_else(|e| panic!("upgrade of y and x: {e:?}"));
+    assert_eq!(outcome.upgraded, vec![n("y"), n("x")]);
+    assert_eq!(
+        rows(
+            &outcome.orm,
+            "SELECT what, value FROM migration_seen ORDER BY what"
+        )
+        .await,
+        vec![
+            vec![Some("leaf parent".to_owned()), Some("root".to_owned())],
+            vec![Some("one note".to_owned()), Some("from y".to_owned())],
+        ]
+    );
+    // `x`'s `pre` migration ran after `y`'s data file wrote `one`
+    assert_eq!(
+        rows(
+            &outcome.orm,
+            "SELECT name, code FROM mig_item ORDER BY name"
+        )
+        .await,
+        vec![
+            vec![Some("leaf".to_owned()), Some("x-c2".to_owned())],
+            vec![Some("one".to_owned()), Some("x-c3".to_owned())],
+            vec![Some("root".to_owned()), Some("x-c1".to_owned())],
+        ]
+    );
+    drop(system);
+    db.cleanup().await.unwrap();
+}
+
+/// A read through the ORM selects every column of the model. While `x`'s new column is not in
+/// the table, `y`'s new stored related column cannot be filled at `y`'s step, so the whole model
+/// waits for `x`'s step as before; the upgrade fills it there.
+#[tokio::test]
+async fn a_computed_column_waits_while_a_held_column_is_missing() {
+    let addons = Addons::new();
+    addons
+        .file(
+            "y",
+            "models/item.toml",
+            &format!("{ITEM_NAME}{ITEM_PARENT}"),
+        )
+        .file("x", "models/item.toml", ITEM_CODE);
+    let db = TestDb::create().await.unwrap();
+    let (system, orm, admin) = installed_y_x(&addons, &db, |b| b).await;
+    exec(
+        &orm,
+        "INSERT INTO mig_item (name, code) VALUES ('root', 'c1'); \
+         INSERT INTO mig_item (name, code, parent_id) \
+         SELECT 'leaf', 'c2', id FROM mig_item WHERE name = 'root'; \
+         CREATE TABLE migration_seen (what text PRIMARY KEY, value text);",
+    )
+    .await;
+    addons
+        .file(
+            "y",
+            "models/item.toml",
+            &format!("{ITEM_NAME}{ITEM_PARENT}{ITEM_PARENT_NAME}{ITEM_NOTE}"),
+        )
+        .file(
+            "y",
+            "migrations/1.1/post-a.sql",
+            "INSERT INTO migration_seen SELECT 'note columns', count(*)::text \
+             FROM information_schema.columns \
+             WHERE table_name = 'mig_item' AND column_name = 'note';\n",
+        )
+        .file("x", "models/item.toml", &format!("{ITEM_CODE}{ITEM_TAG}"))
+        .file(
+            "x",
+            "migrations/1.1/pre-a.sql",
+            "ALTER TABLE mig_item ADD COLUMN tag varchar;\n\
+             UPDATE mig_item SET tag = 't-' || code;\n",
+        );
+
+    let outcome = upgrade_y_x(&addons, &system, &admin)
+        .await
+        .unwrap_or_else(|e| panic!("upgrade of y and x: {e:?}"));
+    assert_eq!(outcome.upgraded, vec![n("y"), n("x")]);
+    assert_eq!(
+        rows(
+            &outcome.orm,
+            "SELECT name, parent_name, tag FROM mig_item ORDER BY name"
+        )
+        .await,
+        vec![
+            vec![
+                Some("leaf".to_owned()),
+                Some("root".to_owned()),
+                Some("t-c2".to_owned())
+            ],
+            vec![Some("root".to_owned()), None, Some("t-c1".to_owned())],
+        ]
+    );
+    // the whole model waited: `y`'s plain new column was not there for `y`'s `post` migration
+    assert_eq!(
+        rows(&outcome.orm, "SELECT what, value FROM migration_seen").await,
+        vec![vec![Some("note columns".to_owned()), Some("0".to_owned())]]
+    );
+    drop(system);
+    db.cleanup().await.unwrap();
+}

@@ -423,6 +423,76 @@ impl RelationTables {
     }
 }
 
+/// The models of `specs` that an addon of `held` extends, each without what those addons own
+/// ([`SchemaSyncOptions::holding`]): a field only they declare has no column and no relation
+/// table here, and their table objects are gone, so the planner neither creates nor changes them.
+/// Field positions are kept, the ids of the other fields stay valid.
+fn held_back(specs: &[&ModelSpec], held: &[String]) -> Vec<ModelSpec> {
+    let is_held = |addon: &str| held.iter().any(|h| h == addon);
+    let owned =
+        |f: &FieldSpec| !f.modules.is_empty() && f.modules.iter().all(|addon| is_held(addon));
+    let mut out = Vec::new();
+    for spec in specs {
+        // a redeclared object has the name of the first one: it is held as well
+        let objects: Vec<&str> = spec
+            .mro
+            .iter()
+            .filter(|d| is_held(d.addon))
+            .flat_map(|d| d.table_objects.iter().map(|o| o.name))
+            .collect();
+        if objects.is_empty() && !spec.fields.iter().any(owned) {
+            continue;
+        }
+        let mut partial = ModelSpec::clone(spec);
+        for field in partial.fields.iter_mut().filter(|f| owned(f)) {
+            field.store = false;
+            if let FieldType::Many2many { relation, .. } = &mut field.ty {
+                *relation = None;
+            }
+        }
+        partial.table_objects.retain(|o| !objects.contains(&o.name));
+        out.push(partial);
+    }
+    out
+}
+
+/// Whether `column` is held back in `spec` ([`held_back`]): the registry's model has the column
+/// and `spec` leaves it out. Such a column is left exactly as the database has it.
+fn is_held_column(registry: &erp_registry::Registry, spec: &ModelSpec, column: &str) -> bool {
+    let full = registry.model_by_id(spec.id);
+    !std::ptr::eq(spec, full)
+        && full.field(column).is_some_and(FieldSpec::has_column)
+        && !spec.field(column).is_some_and(FieldSpec::has_column)
+}
+
+/// Whether the whole of `spec` waits for the later synchronization: it is partly held back, a
+/// held column is not in its table yet, and one of its stored computed columns is new or has an
+/// interrupted backfill. Filling that column reads the records, and a read selects every column
+/// of the model, the missing one included.
+fn waits_for_held_columns(
+    spec: &ModelSpec,
+    registry: &erp_registry::Registry,
+    cat: &Catalog,
+    graph: &crate::graph::ComputeGraph,
+) -> bool {
+    let full = registry.model_by_id(spec.id);
+    if std::ptr::eq(spec, full) {
+        return false;
+    }
+    let Some(existing) = cat.columns.get(&spec.table) else {
+        return false;
+    };
+    full.column_fields()
+        .any(|f| !existing.contains_key(f.name) && !spec.field_by_id(f.id).has_column())
+        && spec.column_fields().any(|f| {
+            graph.compute((spec.id, f.id)).is_some_and(|fc| fc.stored)
+                && (!existing.contains_key(f.name)
+                    || cat
+                        .pending_backfills
+                        .contains(&(spec.table.clone(), f.name.to_owned())))
+        })
+}
+
 /// The stored many2many relations of `specs` (REL §4.7.3–4.7.4).
 fn relation_tables(registry: &erp_registry::Registry, specs: &[&ModelSpec]) -> RelationTables {
     let mut out = RelationTables::default();
@@ -623,7 +693,11 @@ struct PendingProvenance {
 ///   or existing generated column lacks a provenance row.
 /// - Destructive conversions: ordinary to generated, generated to ordinary, storage kind switch
 ///   (VIRTUAL <-> STORED), output type change, or generation removal.
-fn check_generated_columns(specs: &[&ModelSpec], cat: &Catalog) -> Result<()> {
+fn check_generated_columns(
+    specs: &[&ModelSpec],
+    registry: &erp_registry::Registry,
+    cat: &Catalog,
+) -> Result<()> {
     for spec in specs {
         let existing_cols = cat.columns.get(&spec.table);
         let existing_gen = cat.generated_columns.get(&spec.table);
@@ -631,6 +705,9 @@ fn check_generated_columns(specs: &[&ModelSpec], cat: &Catalog) -> Result<()> {
 
         if let Some(prov_cols) = prov_map {
             for (col_name, prov) in prov_cols {
+                if is_held_column(registry, spec, col_name) {
+                    continue;
+                }
                 if prov.format_version != crate::schema_generated::GENERATED_FORMAT_VERSION {
                     return Err(Error::programming(format!(
                         "Generated field '{}.{}': unsupported provenance format; explicit migration required",
@@ -751,7 +828,9 @@ fn check_generated_columns(specs: &[&ModelSpec], cat: &Catalog) -> Result<()> {
 
         if let Some(gen_cols) = existing_gen {
             for col_name in gen_cols.keys() {
-                if spec.column_fields().all(|f| f.name != col_name.as_str()) {
+                if spec.column_fields().all(|f| f.name != col_name.as_str())
+                    && !is_held_column(registry, spec, col_name)
+                {
                     return Err(Error::programming(format!(
                         "Generated field '{}.{}': automatic conversion is refused; explicit migration required",
                         spec.name, col_name
@@ -1915,6 +1994,12 @@ impl Transaction {
                 .filter(|m| m.has_generic_table())
                 .collect()
         };
+        // what a held addon owns of these models is left to a later synchronization
+        let partial = held_back(&specs, options.held_addons());
+        let specs: Vec<&ModelSpec> = specs
+            .into_iter()
+            .map(|m| partial.iter().find(|p| p.id == m.id).unwrap_or(m))
+            .collect();
         check_name_collisions(&specs)?;
         let (views, specs): (Vec<_>, Vec<_>) = specs
             .into_iter()
@@ -2541,7 +2626,25 @@ impl Transaction {
         tables.push(crate::schema_sqlobj::OBJECT_TABLE.to_owned());
         let mut cat = self.catalog(&tables).await?;
         self.load_provenance(&mut cat, &tables).await?;
-        check_generated_columns(specs, &cat)?;
+        // a partly held model that cannot be read yet and has a column to compute waits whole
+        let waiting: Vec<ModelId> = specs
+            .iter()
+            .filter(|spec| waits_for_held_columns(spec, registry, &cat, &self.shared.graph))
+            .map(|spec| spec.id)
+            .collect();
+        let (kept, kept_relations);
+        let (specs, relations): (&[&ModelSpec], &RelationTables) = if waiting.is_empty() {
+            (specs, relations)
+        } else {
+            kept = specs
+                .iter()
+                .copied()
+                .filter(|spec| !waiting.contains(&spec.id))
+                .collect::<Vec<_>>();
+            kept_relations = relation_tables(registry, &kept);
+            (kept.as_slice(), &kept_relations)
+        };
+        check_generated_columns(specs, registry, &cat)?;
         // partitioned leaf models: adopt matching tables, recreate empty ones whose
         // partitioning changes, refuse the ones with rows
         let states: Vec<crate::partition::sync::TableState<'_>> = specs
@@ -3262,6 +3365,7 @@ impl Transaction {
                         *not_null != NotNull::No
                             && *name != "id"
                             && !columns.iter().any(|(_, c)| &c.name == *name)
+                            && !is_held_column(registry, spec, name)
                     })
                     .map(|(name, _)| name)
                     .collect();
