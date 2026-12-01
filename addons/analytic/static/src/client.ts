@@ -59,7 +59,9 @@ export function allocationWidget(env: WidgetEnvironment) {
     dialog.setAttribute("aria-label", t("Analytic distribution"));
     const heading = tag("h2", t("Analytic distribution"));
     const body = tag("div");
+    body.className = "analytic-allocation-body";
     const status = tag("p");
+    status.className = "analytic-allocation-status";
     status.setAttribute("role", "status");
     status.textContent = t("Loading dimensions…");
     const footer = tag("footer");
@@ -93,6 +95,7 @@ export function allocationWidget(env: WidgetEnvironment) {
           .item(rows.length - 1)
           ?.focus();
       });
+      add.classList.add("analytic-allocation-add");
       const apply = button(
         t("Apply"),
         () => {
@@ -117,6 +120,13 @@ export function allocationWidget(env: WidgetEnvironment) {
           0,
         );
         total.textContent = t("Total allocated") + " " + sum / 1000000 + "%";
+        total.dataset.status = !rows.length
+          ? "empty"
+          : sum === 100000000
+            ? "complete"
+            : sum > 100000000
+              ? "excess"
+              : "partial";
         status.textContent = "";
       }
       function render() {
@@ -151,13 +161,14 @@ export function allocationWidget(env: WidgetEnvironment) {
           label.append(percent);
           axes.append(label);
           set.append(axes);
-          if (!readonly)
-            set.append(
-              button(t("Remove allocation"), () => {
-                rows.splice(index, 1);
-                render();
-              }),
-            );
+          if (!readonly) {
+            const remove = button(t("Remove allocation"), () => {
+              rows.splice(index, 1);
+              render();
+            });
+            remove.classList.add("analytic-allocation-remove");
+            set.append(remove);
+          }
           body.append(set);
         }
         if (!rows.length)

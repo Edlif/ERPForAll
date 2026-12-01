@@ -1,67 +1,306 @@
+/*! SPDX-License-Identifier: MIT OR Apache-2.0 */
 .analytic-allocation-trigger {
   white-space: nowrap;
 }
+
+/* Unified 3-zone dialog anatomy (Header / Scrollable Body / Sticky Footer) */
 .analytic-allocation-dialog {
-  width: min(56rem, calc(100vw - 2rem));
-  max-height: 85dvh;
-  overflow: auto;
+  box-sizing: border-box;
+  width: min(60rem, calc(100vw - 2rem));
+  max-width: calc(100vw - 2rem);
+  max-height: min(86dvh, 48rem);
+  padding: 0;
+  overflow: hidden;
   color: var(--text);
   background: var(--surface, #fff);
-  border: 1px solid var(--border, #cbd1d4);
-  border-radius: 0.65rem;
-  padding: 1.25rem;
+  border: 1px solid var(--line, var(--border, #cbd1d4));
+  border-radius: var(--radius-overlay, 10px);
+  box-shadow: var(--shadow-dialog);
+}
+.analytic-allocation-dialog[open] {
+  display: flex;
+  flex-direction: column;
 }
 .analytic-allocation-dialog::backdrop {
-  background: rgb(20 28 31 / 45%);
+  background: var(--backdrop, rgb(20 28 31 / 45%));
 }
-.analytic-allocation-dialog h2 {
-  margin: 0 0 1rem;
-  font-size: 1.3rem;
+
+/* Dialog Header */
+.analytic-allocation-dialog > h2 {
+  flex: none;
+  margin: 0;
+  padding: 16px 24px;
+  font-size: 17px;
+  font-weight: 650;
+  line-height: 1.3;
+  letter-spacing: -0.01em;
+  color: var(--text);
+  border-bottom: 1px solid var(--line, var(--border, #cbd1d4));
+  background: var(--surface);
 }
+
+/* Scrollable Dialog Body */
+.analytic-allocation-dialog > div {
+  flex: 1 1 auto;
+  min-block-size: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 20px 24px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.analytic-allocation-dialog > div > p {
+  margin: 0;
+  padding: 16px;
+  border: 1px dashed var(--line, var(--border));
+  border-radius: var(--radius-panel, 8px);
+  background: var(--surface-subtle);
+  color: var(--muted);
+  font-size: 13.5px;
+  text-align: center;
+}
+
+/* Status / Validation Banner */
+.analytic-allocation-dialog > [role="status"] {
+  flex: none;
+  margin: 0 24px 12px;
+  padding: 8px 12px;
+  border: 1px solid var(--warning-line, var(--line));
+  border-radius: var(--radius-control, 6px);
+  background: var(--warning-bg, var(--surface-subtle));
+  color: var(--warning, var(--text));
+  font-size: 13px;
+  line-height: 1.4;
+}
+.analytic-allocation-dialog > [role="status"]:empty {
+  display: none;
+}
+
+/* Allocation Card (clean header strip + bottom-aligned field grid) */
 .analytic-allocation-dialog fieldset {
-  border: 1px solid var(--border, #cbd1d4);
-  padding: 0.85rem;
-  margin: 0 0 0.85rem;
-  border-radius: 0.4rem;
+  position: relative;
   min-width: 0;
+  margin: 0;
+  padding: 46px 18px 16px;
+  border: 1px solid var(--line, var(--border, #cbd1d4));
+  border-radius: var(--radius-panel, 8px);
+  background: var(--surface-subtle);
 }
-.analytic-allocation-dialog legend {
-  padding: 0 0.3rem;
-  font-weight: 600;
+.analytic-allocation-dialog fieldset + fieldset {
+  margin-top: 14px;
 }
+.analytic-allocation-dialog fieldset > legend {
+  position: absolute;
+  top: 13px;
+  inset-inline-start: 18px;
+  max-inline-size: calc(100% - 172px);
+  margin: 0;
+  padding: 0;
+  font-size: 13px;
+  font-weight: 700;
+  letter-spacing: 0.01em;
+  color: var(--text);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* Top-right Remove button inside each Allocation / Assignment card */
+.analytic-allocation-dialog fieldset > button:last-child,
+.analytic-allocation-remove {
+  position: absolute;
+  top: 8px;
+  inset-inline-end: 14px;
+  min-height: 28px;
+  padding: 4px 10px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-control, 6px);
+  background: transparent;
+  color: var(--danger);
+  font-size: 12.5px;
+  font-weight: 550;
+  line-height: 1.25;
+  cursor: pointer;
+}
+.analytic-allocation-dialog fieldset > button:last-child:hover,
+.analytic-allocation-remove:hover {
+  background: var(--danger-bg);
+  border-color: var(--danger-line);
+  color: var(--danger);
+}
+
+/* Spacious, baseline-aligned Dimension Grid (no cramped truncation, no vertical misalignment) */
 .analytic-allocation-axes {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 10rem), 1fr));
-  gap: 0.75rem;
-  margin-bottom: 0.65rem;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 15rem), 1fr));
+  align-items: end;
+  gap: 12px 16px;
+  margin: 0;
+  padding-top: 14px;
+  border-top: 1px solid var(--line, var(--border));
 }
-.analytic-allocation-axes label,
-.analytic-allocation-axes span,
+.analytic-allocation-axes > div,
+.analytic-allocation-axes > label {
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  gap: 5px;
+  min-width: 0;
+}
+.analytic-allocation-axes label {
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  gap: 5px;
+  margin: 0;
+  min-width: 0;
+  font-size: 12.5px;
+  font-weight: 600;
+  line-height: 1.3;
+  color: var(--label, var(--muted));
+}
+.analytic-allocation-axes span {
+  display: block;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--label, var(--muted));
+}
 .analytic-allocation-axes strong {
   display: block;
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--text);
 }
 .analytic-allocation-axes input,
 .analytic-allocation-axes select {
   width: 100%;
+  min-width: 0;
   box-sizing: border-box;
-  min-height: 2.25rem;
+  height: 36px;
+  min-height: 36px;
+  padding: 6px 10px;
+  border: 1px solid var(--input-line, var(--line));
+  border-radius: var(--radius-control, 6px);
+  background: var(--surface);
+  color: var(--text);
   font: inherit;
+  font-size: 13.5px;
+  font-weight: 400;
+  line-height: 1.35;
+  text-overflow: ellipsis;
+}
+.analytic-allocation-axes input[type="number"],
+.analytic-allocation-axes input[inputmode="decimal"] {
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+}
+.analytic-allocation-axes input[type="search"] {
+  height: 32px;
+  min-height: 32px;
+  font-size: 12.5px;
+}
+.analytic-allocation-axes select:hover:not(:disabled),
+.analytic-allocation-axes input:hover:not(:disabled):not([readonly]) {
+  border-color: var(--accent);
 }
 .analytic-allocation-axes [hidden],
 .analytic-allocation-dialog [hidden] {
   display: none;
 }
-.analytic-allocation-axes :is(select, input, button):focus-visible {
+.analytic-allocation-axes :is(select, input, button):focus-visible,
+.analytic-allocation-dialog :is(select, input, button):focus-visible {
   outline: 2px solid var(--focus);
-  outline-offset: 2px;
+  outline-offset: 1px;
 }
-.analytic-allocation-dialog footer {
+
+/* Add Allocation button */
+.analytic-allocation-add {
+  align-self: flex-start;
+  min-height: 34px;
+  padding: 6px 14px;
+  border: 1px dashed var(--input-line, var(--line));
+  border-radius: var(--radius-control, 6px);
+  background: var(--surface);
+  color: var(--accent);
+  font-weight: 600;
+}
+.analytic-allocation-add:hover {
+  background: var(--selected);
+  border-style: solid;
+  border-color: var(--accent);
+  color: var(--selected-text);
+}
+
+/* Sticky Dialog Footer with Semantic Status Pill */
+.analytic-allocation-dialog > footer {
+  flex: none;
   display: flex;
   align-items: center;
+  justify-content: flex-end;
   flex-wrap: wrap;
-  gap: 0.55rem;
+  gap: 8px;
+  padding: 14px 24px;
+  border-top: 1px solid var(--line, var(--border));
+  background: var(--surface-subtle);
 }
-.analytic-allocation-dialog output {
-  margin-right: auto;
+.analytic-allocation-dialog > footer output {
+  margin-inline-end: auto;
+  display: inline-flex;
+  align-items: center;
+  min-height: 28px;
+  padding: 3px 10px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-control, 6px);
+  background: var(--surface);
+  color: var(--text);
+  font-size: 13px;
+  font-weight: 650;
   font-variant-numeric: tabular-nums;
+}
+.analytic-allocation-dialog > footer output[data-status="complete"] {
+  background: var(--success-bg);
+  border-color: var(--success-line);
+  color: var(--success);
+}
+.analytic-allocation-dialog > footer output[data-status="partial"] {
+  background: var(--warning-bg);
+  border-color: var(--warning-line);
+  color: var(--warning);
+}
+.analytic-allocation-dialog > footer output[data-status="excess"] {
+  background: var(--danger-bg);
+  border-color: var(--danger-line);
+  color: var(--danger);
+}
+.analytic-allocation-dialog > footer button {
+  min-height: 34px;
+  padding: 6px 14px;
+}
+
+@media (max-width: 40rem) {
+  .analytic-allocation-dialog {
+    width: calc(100vw - 1rem);
+    max-width: calc(100vw - 1rem);
+    max-height: calc(100dvh - 1rem);
+  }
+  .analytic-allocation-dialog > h2,
+  .analytic-allocation-dialog > div,
+  .analytic-allocation-dialog > footer {
+    padding-inline: 16px;
+  }
+  .analytic-allocation-axes {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .analytic-allocation-dialog fieldset {
+    padding: 46px 14px 14px;
+  }
+  .analytic-allocation-dialog fieldset > legend {
+    inset-inline-start: 14px;
+  }
+  .analytic-allocation-dialog > footer button,
+  .analytic-allocation-add {
+    min-height: 44px;
+  }
 }

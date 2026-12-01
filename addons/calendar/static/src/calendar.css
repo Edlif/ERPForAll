@@ -1,61 +1,94 @@
+/*! SPDX-License-Identifier: MIT OR Apache-2.0 */
 .meeting-calendar-tools,
 .calendar-chips {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: 0.5rem;
+  gap: 8px;
 }
+
+/* Aligned 2-column Event Editor & Detail Dialog Body */
 .calendar-editor,
 .calendar-detail {
   max-width: 48rem;
-  display: flex;
-  align-items: flex-start;
-  gap: 0.8rem;
-  flex-wrap: wrap;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-items: end;
+  gap: 12px 16px;
 }
 .calendar-editor h2,
 .calendar-detail h2,
 .calendar-detail p,
 .calendar-detail ul,
-.calendar-editor fieldset {
+.calendar-editor fieldset,
+.calendar-chips,
+.calendar-field:has(textarea) {
+  grid-column: 1 / -1;
   width: 100%;
-  margin-block: 0.4rem;
+  margin-block: 0;
 }
 .calendar-field {
-  display: grid;
-  gap: 0.25rem;
-  flex: 1 1 15rem;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  gap: 5px;
+  min-width: 0;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--label, var(--muted));
 }
 .calendar-field input,
 .calendar-field select,
 .calendar-field textarea,
 .meeting-calendar-tools select {
-  padding: 0.45rem;
+  box-sizing: border-box;
+  width: 100%;
   min-width: 0;
   max-width: 100%;
+  min-height: 36px;
+  padding: 6px 10px;
+  border: 1px solid var(--input-line);
+  border-radius: var(--radius-control);
+  background: var(--surface);
+  color: var(--text);
   font: inherit;
+  font-size: 13.5px;
+  font-weight: 400;
+}
+.calendar-field textarea {
+  min-height: 88px;
+  resize: vertical;
 }
 .calendar-editor fieldset {
+  box-sizing: border-box;
   min-width: 0;
   display: flex;
   align-items: center;
-  gap: 0.5rem;
+  gap: 10px 14px;
   flex-wrap: wrap;
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-panel);
+  background: var(--surface-subtle);
 }
-.calendar-chips {
-  width: 100%;
+.calendar-editor fieldset legend {
+  padding: 0 6px;
+  font-size: 12.5px;
+  font-weight: 650;
+  color: var(--text);
 }
 .calendar-editor :focus-visible,
 .meeting-calendar-tools :focus-visible {
-  outline: 2px solid currentColor;
+  outline: 2px solid var(--focus, currentColor);
   outline-offset: 2px;
 }
-@media (max-width: 800px) {
-  .calendar-editor {
-    display: grid;
+@media (max-width: 640px) {
+  .calendar-editor,
+  .calendar-detail {
+    grid-template-columns: minmax(0, 1fr);
   }
   .meeting-calendar-tools button {
-    min-height: 2.75rem;
+    min-height: 44px;
   }
 }
 
@@ -63,35 +96,41 @@
   position: relative;
 }
 .calendar-alerts > button {
-  gap: 0.25rem;
+  gap: 4px;
 }
 .calendar-alert-panel {
   position: absolute;
   z-index: 20;
   inset-inline-end: 0;
-  top: 100%;
+  top: calc(100% + 6px);
   width: min(24rem, 88vw);
   max-height: 65vh;
   overflow: auto;
-  padding: 1rem;
+  padding: 12px 16px;
   background: var(--surface, #fff);
   color: var(--text, #202428);
-  border: 1px solid var(--border, #cdd1d6);
-  border-radius: 0.5rem;
-  box-shadow: 0 0.5rem 1.5rem #0002;
+  border: 1px solid var(--line, var(--border, #cdd1d6));
+  border-radius: var(--radius-overlay, 10px);
+  box-shadow: var(--shadow-menu);
 }
 .calendar-alert-panel[hidden] {
   display: none;
 }
 .calendar-alert-panel article {
-  border-bottom: 1px solid var(--border, #cdd1d6);
-  padding: 0.5rem 0;
+  border-bottom: 1px solid var(--line, var(--border, #cdd1d6));
+  padding: 10px 0;
+}
+.calendar-alert-panel article:last-child {
+  border-bottom: 0;
 }
 .calendar-alert-panel article p {
-  margin: 0.3rem 0;
+  margin: 4px 0 8px;
+  font-size: 13px;
+  color: var(--muted);
 }
 .calendar-alert-panel article button {
-  margin-inline-end: 0.4rem;
+  margin-inline-end: 6px;
+  min-height: 30px;
 }
 
 .calendar-workspace [hidden] {

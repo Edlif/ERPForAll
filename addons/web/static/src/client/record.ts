@@ -105,13 +105,27 @@ function lineVals(subview: Subview, line: Line, changed: readonly string[] | nul
   }
   return vals;
 }
+/** Decode nested many2many command arrays inside a parent onchange's one2many line payload. */
+function applyLinePayload(subview: Subview | undefined, previous: Line | undefined, patch: Record<string, unknown>, isNew: boolean): Line {
+  const base: Line = previous ? { ...previous } : {};
+  const fields = subview ? lineFields(subview) : undefined;
+  for (const [key, raw] of Object.entries(patch)) {
+    const field = fields?.find(candidate => candidate.name === key);
+    if (field?.kind === "many2many" && Array.isArray(raw) && raw.some(Array.isArray)) {
+      base[key] = relationDiff(isNew ? undefined : base[key], raw);
+    } else {
+      base[key] = raw;
+    }
+  }
+  return base;
+}
 /** Apply an onchange's one2many commands to the lines the form holds. */
-function lineDiff(previous: unknown, update: unknown): Line[] {
+function lineDiff(previous: unknown, update: unknown, subview?: Subview): Line[] {
   let values = lines(previous, "previous lines");
   for (const raw of array(update, "line commands")) {
     const command = array(raw, "line command"), code = command[0];
     if (code === 5) { values = []; continue; }
-    if (code === 0) { values.push({ ...object(command[2], "new line"), __key: newLineKey() }); continue; }
+    if (code === 0) { values.push({ ...applyLinePayload(subview, undefined, object(command[2], "new line"), true), __key: newLineKey() }); continue; }
     const ref = command[1];
     if (typeof ref === "string" && ref) {
       // a line not stored yet, named by the `__key` the client sent with it
@@ -120,18 +134,18 @@ function lineDiff(previous: unknown, update: unknown): Line[] {
       if (code !== 1) throw new ClientError("unsupported", "Onchange returned a line command for a line that is not stored yet.");
       const index = values.findIndex(unsaved);
       if (index < 0) throw new ClientError("server", "Onchange updated an unknown line.");
-      values[index] = { ...values[index], ...object(command[2], "line update") };
+      values[index] = applyLinePayload(subview, values[index], object(command[2], "line update"), false);
       continue;
     }
     if (typeof ref !== "number") throw new ClientError("unsupported", "Onchange returned a line command for a line that is not stored yet.");
     const id = integer(ref, "line id");
     if (id === 0) throw new ClientError("server", "Onchange returned a line command for a line it cannot name.");
     if (code === 2 || code === 3) values = values.filter(line => line["id"] !== id);
-    else if (code === 4) { if (!values.some(line => line["id"] === id)) values.push({ ...(command[2] && typeof command[2] === "object" ? object(command[2], "linked line") : {}), id }); }
+    else if (code === 4) { if (!values.some(line => line["id"] === id)) values.push({ ...(command[2] && typeof command[2] === "object" ? applyLinePayload(subview, undefined, object(command[2], "linked line"), true) : {}), id }); }
     else if (code === 1) {
       const index = values.findIndex(line => line["id"] === id);
       if (index < 0) throw new ClientError("server", "Onchange updated an unknown line.");
-      values[index] = { ...values[index], ...object(command[2], "line update"), id };
+      values[index] = { ...applyLinePayload(subview, values[index], object(command[2], "line update"), false), id };
     } else throw new ClientError("unsupported", "Unsupported line command.");
   }
   return values;
@@ -140,10 +154,15 @@ function writableValue(field: Field, value: unknown, initial?: unknown, refs = f
   if (field.kind === "one2many") return lineCommands(field, value, initial, refs);
   // RPC distinguishes JSON null (the ORM unset sentinel) from a boolean false.
   // Empty widgets/onchange values use false locally; retain it only for Boolean fields.
-  if (value === false && field.kind !== "boolean") return field.kind === "many2many" ? [[6, 0, []]] : null;
-  if (field.kind === "many2one") return value && typeof value === "object" ? integer(object(value)["id"], "relation id") : value;
+  if ((value === false || value === null || value === undefined) && field.kind !== "boolean") return field.kind === "many2many" ? [[6, 0, []]] : null;
+  if (field.kind === "many2one") {
+    if (Array.isArray(value)) return integer(value[0], "relation id");
+    return value && typeof value === "object" ? integer(object(value, "relation value")["id"], "relation id") : value;
+  }
   if (field.kind === "many2many") {
-    return [[6, 0, array(value, "relation values").map(item => typeof item === "number" ? integer(item, "relation id") : integer(object(item)["id"], "relation id"))]];
+    const raw = array(value, "relation values");
+    const items = raw.some(Array.isArray) ? relationDiff([], raw) : raw;
+    return [[6, 0, items.map(item => typeof item === "number" ? integer(item, "relation id") : integer(object(item, "relation value")["id"], "relation id"))]];
   }
   return value;
 }
@@ -191,7 +210,7 @@ export function applyOnchangeUpdate(fields: readonly Field[], current: Record<st
     const field = fields.find(candidate => candidate.name === key);
     if (!field) throw new ClientError("server", "Onchange returned an unrequested field.");
     const previous = firstCall ? undefined : values[key];
-    const resolved = field.kind === "many2many" ? relationDiff(previous, value) : field.kind === "one2many" ? lineDiff(previous, value) : value;
+    const resolved = field.kind === "many2many" ? relationDiff(previous, value) : field.kind === "one2many" ? lineDiff(previous, value, field.subview) : value;
     values = { ...values, [key]: resolved };
     keys.push(key);
   }
@@ -305,7 +324,7 @@ export class RecordState {
           if (field.kind === "one2many" && Object.hasOwn(this.values, field.name)) {
             const value = this.values[field.name];
             const items = value === false ? [] : array(value, "line defaults");
-            const normalized = items.some(Array.isArray) ? lineDiff(undefined, items) : items.map(id => ({ id: integer(id, "default line id") }));
+            const normalized = items.some(Array.isArray) ? lineDiff(undefined, items, field.subview) : items.map(id => ({ id: integer(id, "default line id") }));
             this.values = { ...this.values, [field.name]: normalized };
             continue;
           }

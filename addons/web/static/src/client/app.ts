@@ -439,7 +439,7 @@ export class HumanApp {
     this.header = region("[data-client-header]");
     const publishAppBarHeight = (): void => {
       const height = Math.round(this.header.getBoundingClientRect().height || this.header.offsetHeight);
-      if (height > 0) document.documentElement.style.setProperty("--app-bar-height", `${height}px`);
+      if (height > 0 && height <= 160) document.documentElement.style.setProperty("--app-bar-height", `${height}px`);
     };
     const appBarObserver = typeof ResizeObserver === "function" ? new ResizeObserver(publishAppBarHeight) : undefined;
     appBarObserver?.observe(this.header);

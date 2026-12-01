@@ -16,6 +16,11 @@ pub use operations::{VersionReceipt, append_file, create_file};
 pub use processing::job_kinds;
 pub use requests::FileRequest;
 
+#[erp_sdk::__private::linkme::distributed_slice(erp_sdk::views::FIELD_WIDGETS)]
+#[linkme(crate = erp_sdk::__private::linkme)]
+static PREVIEW: erp_sdk::views::WidgetDecl =
+    erp_sdk::views::WidgetDecl::new("documents.preview", &["many2one", "char"]);
+
 erp_sdk::mcp_business_model!(
     "documents.document",
     [

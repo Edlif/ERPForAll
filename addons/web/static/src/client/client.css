@@ -437,21 +437,21 @@ button.company-menu-button > [data-icon="building"] { display: none; }
 .erp-search-input-container { display: flex; align-items: center; flex-wrap: nowrap; gap: 4px; flex: 1; min-width: 0; }
 .erp-search-icon-wrapper { display: flex; align-items: center; color: var(--muted); padding: 0 4px; flex-shrink: 0; }
 /* Facets stay on one line inside the box and scroll, so adding one never changes the control panel's height. */
-.search-chips { display: flex; gap: 4px; align-items: center; flex-wrap: nowrap; flex: 0 1 auto; min-width: 0; max-width: 65%; overflow-x: auto; scrollbar-width: none; }
+.search-chips { display: flex; gap: 4px; align-items: center; flex-wrap: nowrap; flex: 0 1 auto; min-width: 0; max-width: 72%; overflow-x: auto; scrollbar-width: none; }
 .search-chips::-webkit-scrollbar { display: none; }
 .search-form > [role="alert"], .erp-search-view > [role="alert"] { position: absolute; top: calc(100% + 4px); left: 0; margin: 0; font-size: 12px; color: var(--danger); }
 .search-chips:empty { display: none; }
-.search-facet-chip { flex: none; display: inline-flex; align-items: center; gap: 5px; border-radius: var(--radius-control); padding: 2px 8px; font-size: 12px; line-height: 1.35; user-select: none; }
+.search-facet-chip { flex: 0 1 auto; max-width: 100%; min-width: 0; display: inline-flex; align-items: center; gap: 5px; border-radius: var(--radius-control); padding: 2px 6px 2px 8px; font-size: 12px; line-height: 1.35; user-select: none; }
 .erp-facet-field { background: var(--selected); color: var(--selected-text); border: 1px solid var(--selected-line); }
 .erp-facet-filter { background: var(--success-bg); color: var(--success); border: 1px solid var(--success-line); }
 .erp-facet-groupBy { background: var(--group-bg); color: var(--group-text); border: 1px solid var(--group-line); }
 .erp-facet-favorite { background: var(--warning-bg); color: var(--warning); border: 1px solid var(--warning-line); }
-.erp-facet-badge { font-weight: 600; font-size: 11px; display: inline-flex; align-items: center; gap: 2px; }
+.erp-facet-badge { flex: none; font-weight: 600; font-size: 11px; display: inline-flex; align-items: center; gap: 2px; }
 .erp-chip-icon { display: inline-block; vertical-align: middle; }
-.chip-text, .erp-facet-values { max-width: 220px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.chip-remove-btn, .erp-facet-remove { border: 0; background: transparent; padding: 0 2px; font-size: 11px; color: inherit; cursor: pointer; line-height: 1; opacity: 0.75; min-height: auto; }
+.chip-text, .erp-facet-values { min-width: 0; max-width: 220px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.chip-remove-btn, .erp-facet-remove { flex: none; border: 0; background: transparent; padding: 0 2px; font-size: 11px; color: inherit; cursor: pointer; line-height: 1; opacity: 0.75; min-height: auto; }
 .chip-remove-btn:hover, .erp-facet-remove:hover { opacity: 1; }
-.search-input, .o_searchview_input { border: 0; outline: 0; font-size: 13px; padding: 4px 6px; flex: 1; min-width: 100px; min-height: auto; background: transparent; }
+.search-input, .o_searchview_input { border: 0; outline: 0; font-size: 13px; padding: 4px 6px; flex: 1 1 64px; min-width: 64px; min-height: auto; background: transparent; }
 .search-menu-toggle { border: 0; background: transparent; color: var(--muted); padding: 4px; cursor: pointer; border-radius: 50%; display: flex; align-items: center; justify-content: center; min-height: 26px; width: 26px; }
 .search-menu-toggle:hover { background: var(--hover); color: var(--text); }
 .search-submit-btn { display: none; }
@@ -8550,6 +8550,239 @@ select.styled-select::picker-icon { display: none; }
   .kanban-card,
   .pivot-measures-toggle,
   .pivot-tool {
+    transition: none;
+  }
+}
+
+/* ==========================================================================
+ * 6. UI/UX Pro Max — Unified Dialogs & Custom Widgets Polish
+ *    Consistent 3-zone dialog anatomy, baseline-aligned form controls,
+ *    crisp hover/focus affordances, and responsive mobile ergonomics across
+ *    all native dialogs, pickers, editors, and widgets.
+ * ========================================================================== */
+
+/* Unified Dialog Headers, Close Buttons & Footers */
+.message-dialog-header,
+.wizard-heading,
+.addon-info-head {
+  padding: 15px 20px;
+  border-bottom: 1px solid var(--line);
+  background: var(--surface);
+}
+.message-dialog-header h2,
+.wizard-heading h2,
+.choice-dialog > h2 {
+  font-size: 18px;
+  font-weight: 650;
+  line-height: 1.3;
+  letter-spacing: -0.01em;
+}
+.message-dialog-close,
+.wizard-close {
+  width: 32px;
+  height: 32px;
+  min-width: 32px;
+  min-height: 32px;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: var(--radius-control);
+  background: transparent;
+  color: var(--muted);
+  transition: background-color var(--motion-fast) ease-out, color var(--motion-fast) ease-out, border-color var(--motion-fast) ease-out;
+}
+.message-dialog-close:hover,
+.wizard-close:hover {
+  background: var(--hover);
+  border-color: var(--line);
+  color: var(--text);
+}
+.message-dialog-footer,
+.wizard-footer {
+  padding: 12px 20px;
+  background: var(--surface-subtle);
+  border-top: 1px solid var(--line);
+  gap: 8px;
+}
+.choice-dialog {
+  padding: 20px 24px;
+}
+.choice-dialog > h2 {
+  margin: 0 0 12px;
+  padding-bottom: 10px;
+  border-bottom: 1px solid var(--line);
+}
+
+/* Select-Create ("Search more…") Dialog List & Cards */
+.select-create-list thead th {
+  padding: 8px 10px;
+  background: var(--surface-subtle);
+  color: var(--label, var(--muted));
+  font-size: 12.5px;
+  font-weight: 650;
+  border-bottom: 1px solid var(--line);
+}
+.select-create-list tbody tr {
+  transition: background-color var(--motion-fast) ease-out;
+}
+.select-create-list tbody tr:hover {
+  background: var(--canvas);
+}
+.select-create-list td {
+  padding: 4px 10px;
+}
+.select-create-list td button {
+  border-color: transparent;
+  background: transparent;
+  padding: 6px 4px;
+  font-weight: 500;
+}
+.select-create-list td button:hover {
+  background: transparent;
+  color: var(--accent);
+}
+
+/* Export & Import Dialogs */
+.export-dialog-body fieldset.record-export-scope {
+  padding: 10px 14px;
+  background: var(--surface-subtle);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-panel);
+}
+.record-export-scope legend {
+  font-size: 12.5px;
+  color: var(--label, var(--text));
+}
+.impex-field-list li[draggable] {
+  transition: border-color var(--motion-fast) ease-out, background-color var(--motion-fast) ease-out;
+}
+.impex-field-list li[draggable]:hover {
+  border-color: var(--selected-line);
+  background: var(--selected);
+}
+.impex-upload {
+  transition: border-color var(--motion-fast) ease-out, background-color var(--motion-fast) ease-out;
+}
+.impex-upload:hover {
+  border-color: var(--accent);
+}
+
+/* Date & Time Picker Popover Polish */
+.datetime-calendar-heading > button {
+  display: inline-grid;
+  place-items: center;
+  border-radius: var(--radius-control);
+  color: var(--muted);
+  transition: background-color var(--motion-fast) ease-out, color var(--motion-fast) ease-out;
+}
+.datetime-calendar-heading > button:hover {
+  color: var(--text);
+}
+.datetime-day {
+  transition: background-color var(--motion-fast) ease-out, border-color var(--motion-fast) ease-out, color var(--motion-fast) ease-out;
+}
+.datetime-day[aria-current="date"]:not([aria-selected="true"]) {
+  border-color: var(--selected-line);
+  font-weight: 650;
+  text-decoration: none;
+}
+
+/* Domain / Tree / Expression Builder Uniform Row Rhythm */
+.editor-tree-row {
+  align-items: center;
+  padding: 10px 12px;
+  border-radius: var(--radius-panel);
+}
+.editor-tree-row :is(input, select, button) {
+  min-height: 34px;
+}
+.editor-tree-group {
+  border-inline-start-color: var(--selected-line);
+}
+
+/* Signature Pad Widget */
+.signature-pad {
+  border-radius: var(--radius-panel);
+  padding: 14px 16px;
+  background: var(--surface-subtle);
+  gap: 10px;
+}
+.signature-pad legend {
+  font-size: 13px;
+  font-weight: 650;
+  padding: 0 6px;
+}
+.signature-modes {
+  display: inline-flex;
+  align-self: flex-start;
+  padding: 2px;
+  gap: 2px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-control);
+  background: var(--surface);
+}
+.signature-modes button {
+  border: 0;
+  min-height: 30px;
+  padding: 4px 12px;
+  font-size: 13px;
+  font-weight: 500;
+  background: transparent;
+}
+.signature-modes button[aria-pressed="true"] {
+  background: var(--accent);
+  color: var(--on-accent);
+  font-weight: 600;
+}
+.signature-canvas {
+  border-radius: var(--radius-control);
+  box-shadow: none;
+}
+
+/* File Editor, Menu Icon Picker, Color Picker & Many2One Dropdown Polish */
+.file-editor {
+  border-color: var(--line);
+  border-radius: var(--radius-panel);
+  background: var(--surface-subtle);
+  padding: 14px 16px;
+}
+.menu-icon-panel {
+  background: var(--surface-subtle);
+  padding: 12px;
+}
+.menu-icon-search {
+  min-height: 34px;
+}
+.many2one-dropdown {
+  padding: 4px;
+}
+.many2one-item {
+  border-radius: var(--radius-control);
+  padding: 7px 10px;
+  transition: background-color var(--motion-fast) ease-out, color var(--motion-fast) ease-out;
+}
+.many2one-create {
+  border-top: 1px solid var(--line);
+  margin-top: 2px;
+  padding-top: 8px;
+  font-style: normal;
+  font-weight: 600;
+}
+
+/* Document Viewer Toolbar Cohesion */
+.document-viewer-group + .document-viewer-group {
+  padding-inline-start: 10px;
+  border-inline-start: 1px solid var(--line);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .message-dialog-close,
+  .wizard-close,
+  .select-create-list tbody tr,
+  .impex-field-list li[draggable],
+  .impex-upload,
+  .datetime-calendar-heading > button,
+  .datetime-day,
+  .many2one-item {
     transition: none;
   }
 }

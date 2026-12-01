@@ -1,9 +1,70 @@
 /*! SPDX-License-Identifier: MIT OR Apache-2.0 */
-.stock-issue-preview { min-width: 0; }
-.stock-issue-controls, .stock-issue-preview dl { display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: end; }
-.stock-issue-controls label { display: grid; gap: 4px; }
-.stock-issue-controls input { width: 12ch; }
-.stock-issue-preview dt, .stock-issue-preview p { color: var(--muted); }
-.stock-issue-preview dd { margin: 0; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
-.stock-issue-preview [role="alert"] { color: var(--danger); }
-.stock-issue-preview button + button { margin-inline-start: 4px; }
+.stock-issue-preview {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 14px 16px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-panel);
+  background: var(--surface-subtle);
+}
+.stock-issue-controls,
+.stock-issue-preview dl {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px 16px;
+  align-items: end;
+  margin: 0;
+}
+.stock-issue-controls label {
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  gap: 5px;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--label, var(--muted));
+}
+.stock-issue-controls input {
+  width: 14ch;
+  min-height: 36px;
+  padding: 6px 10px;
+  border: 1px solid var(--input-line);
+  border-radius: var(--radius-control);
+  background: var(--surface);
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+}
+.stock-issue-preview dl > div {
+  display: grid;
+  gap: 2px;
+  padding: 8px 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-control);
+  background: var(--surface);
+}
+.stock-issue-preview dt,
+.stock-issue-preview p {
+  color: var(--muted);
+  font-size: 12px;
+  margin: 0;
+}
+.stock-issue-preview dd {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+.stock-issue-preview [role="alert"] {
+  padding: 8px 12px;
+  border: 1px solid var(--danger-line);
+  border-radius: var(--radius-control);
+  background: var(--danger-bg);
+  color: var(--danger);
+  font-size: 13px;
+}
+.stock-issue-preview button + button {
+  margin-inline-start: 4px;
+}

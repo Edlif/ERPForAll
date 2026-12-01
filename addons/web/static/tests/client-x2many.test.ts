@@ -2,7 +2,7 @@
 import { afterEach, expect, test, vi } from "vitest";
 import { createFieldControl } from "../src/client/fields.js";
 import { describeViews, type Description, type Field, type Subview, type View } from "../src/client/metadata.js";
-import { RecordState, lineCommands, specification, touchNewLine } from "../src/client/record.js";
+import { RecordState, applyOnchangeUpdate, lineCommands, lineOnchangeValues, specification, touchNewLine } from "../src/client/record.js";
 import { fieldWidgets } from "../src/client/registry.js";
 import { RpcClient } from "../src/client/transport.js";
 import { MessageServices } from "../src/client/messages.js";
@@ -1310,4 +1310,43 @@ test("lineCommands defers required-field validation during onchange (refs=true) 
   expect(lineCommands(o2m, [incompleteLine], [], true)).toEqual([[0, "line_99", { name: "Paper" }]]);
   // During save (`refs = false`), missing required Currency is strictly refused.
   expect(() => lineCommands(o2m, [incompleteLine], [], false)).toThrow("Currency is required.");
+});
+
+test("parent onchange one2many line updates decode nested many2many commands cleanly for follow-up inline edits", () => {
+  const taxField = field("tax_ids", "many2many", { label: "Taxes", relation: "account.tax" });
+  const qtyField = field("quantity", "float", { label: "Quantity" });
+  const lineForm: View = {
+    type: "form",
+    mode: "record",
+    fields: [qtyField, taxField],
+    nodes: [{ kind: "root", children: [
+      { kind: "field", field: qtyField, label: "Quantity", widget: "float" },
+      { kind: "field", field: taxField, label: "Taxes", widget: "many2many_tags" },
+    ] }],
+  };
+  const lineSub: Subview = {
+    model: "account.move.line",
+    list: [qtyField, taxField],
+    form: lineForm,
+    fields: new Map([[qtyField.name, qtyField], [taxField.name, taxField]]),
+  };
+  const o2m = field("invoice_line_ids", "one2many", {
+    label: "Invoice Lines",
+    relation: "account.move.line",
+    relationField: "move_id",
+    subview: lineSub,
+  });
+  const initial = { invoice_line_ids: [{ __key: "line_1", quantity: 1, tax_ids: [] }] };
+  const updated = applyOnchangeUpdate(
+    [o2m],
+    initial,
+    { invoice_line_ids: [[1, "line_1", { tax_ids: [[5, 0, 0], [4, 7, { id: 7, display_name: "VAT 11%" }]] }]] },
+    false,
+  );
+  const nextLines = updated.values["invoice_line_ids"] as Record<string, unknown>[];
+  expect(nextLines[0]!["tax_ids"]).toEqual([{ id: 7, display_name: "VAT 11%" }]);
+  // Subsequent inline edit (quantity -> 2) serializes tax_ids cleanly without "Invalid response.".
+  const editedLine = { ...nextLines[0], quantity: 2 };
+  expect(lineOnchangeValues(lineForm.fields, editedLine)).toEqual({ quantity: 2, tax_ids: [[6, 0, [7]]] });
+  expect(lineCommands(o2m, [editedLine], [], true)).toEqual([[0, "line_1", { quantity: 2, tax_ids: [[6, 0, [7]]] }]]);
 });

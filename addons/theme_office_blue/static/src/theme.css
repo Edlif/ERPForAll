@@ -103,6 +103,7 @@
   --motion-fast: 120ms;
   --motion-normal: 160ms;
   --office-sidebar-size: clamp(204px, 16vw, 248px);
+  --office-header-height: 52px;
   --office-data-size: 13px;
   --office-menu-padding: 8px 12px;
 }
@@ -121,7 +122,7 @@
   transition: background-color var(--motion-fast) ease, border-color var(--motion-fast) ease, color var(--motion-fast) ease;
 }
 
-:root[data-office-theme="office-blue"] button:not(.primary):not(.erp-btn-primary):not(.erp-button-primary):not(.link):not(.office-nav-item):not(.statusbar-step):not(.statusbar-compact-trigger):not(.view-btn):not(.gantt-scale-btn):not(.calendar-scale-btn):not(.graph-mode-btn):not(.form-tab):not(.form-stat-button):not(.stored-map-pin):not(.stored-map-cluster):hover:not(:disabled) {
+:root[data-office-theme="office-blue"] button:not(.primary):not(.erp-btn-primary):not(.erp-button-primary):not(.link):not(.office-nav-item):not(.statusbar-step):not(.statusbar-compact-trigger):not(.view-btn):not(.gantt-scale-btn):not(.calendar-scale-btn):not(.graph-mode-btn):not(.form-tab):not(.form-stat-button):not(.stored-map-pin):not(.stored-map-cluster):not(.chip-remove-btn):not(.erp-facet-remove):not(.relation-chip-remove):not(.search-menu-toggle):not(.search-clear-btn):not(.search-field-trigger):not(.many2one-clear-btn):not(.many2one-open-btn):not(.sort-button):not(.icon-button):not(.user-button):not(.brand):not(.x2many-add-line):hover:not(:disabled) {
   background: var(--hover);
   border-color: var(--input-line);
 }
@@ -391,7 +392,7 @@
   :root[data-office-theme="office-blue"] .erp-client {
     display: grid;
     grid-template-columns: var(--office-sidebar-size) minmax(0, 1fr);
-    grid-template-rows: auto auto minmax(0, 1fr);
+    grid-template-rows: var(--office-header-height) auto minmax(0, 1fr);
     min-height: 100dvh;
   }
   :root[data-office-theme="office-blue"] .app-bar {
@@ -400,7 +401,9 @@
     position: sticky;
     top: 0;
     z-index: 30;
-    min-height: var(--app-bar-height);
+    align-self: start;
+    height: var(--office-header-height);
+    min-height: var(--office-header-height);
     padding-block: 0;
   }
   :root[data-office-theme="office-blue"] .app-navigation {
@@ -468,8 +471,8 @@
     display: flex;
     flex-direction: column;
     gap: 2px;
-    height: calc(100% - var(--app-bar-height));
-    margin-block-start: var(--app-bar-height);
+    height: calc(100% - var(--office-header-height));
+    margin-block-start: var(--office-header-height);
     padding: 12px 8px 24px;
     overflow-y: auto;
     overscroll-behavior: contain;
@@ -597,7 +600,7 @@
   :root[data-office-theme="office-blue"] .app-navigation {
     grid-column: 1;
     grid-row: 1;
-    min-height: var(--app-bar-height);
+    min-height: var(--office-header-height);
     padding: 0 0 0 8px;
     background: var(--header-bg);
     border: 0;
@@ -607,7 +610,7 @@
     grid-column: 2;
     grid-row: 1;
     min-width: 0;
-    min-height: var(--app-bar-height);
+    min-height: var(--office-header-height);
     padding-block: 0;
     padding-inline: 8px 12px;
     gap: 8px;
@@ -1372,6 +1375,93 @@
   border: 1px solid var(--line);
   border-radius: var(--radius-panel);
   box-shadow: none;
+}
+
+/* Flat Design Parity for ALL Addon & Core Dialogs & Custom Widgets */
+:root[data-office-theme="office-blue"] :is(
+  .analytic-allocation-dialog,
+  .bill-split-dialog,
+  .bank-match-dialog,
+  .addon-uninstall-dialog,
+  .calendar-alert-panel,
+  .message-popover,
+  .field-color-palette,
+  .html-editor-toolbar,
+  .html-slash-menu
+) {
+  background: var(--surface);
+  border: 1px solid var(--input-line);
+  border-radius: var(--radius-overlay);
+  box-shadow: none;
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+
+:root[data-office-theme="office-blue"] :is(
+  .analytic-allocation-dialog fieldset,
+  .bill-inline-editor,
+  .bill-split-totals > span,
+  .bill-preview-scroll,
+  .bank-match-candidates,
+  .calendar-editor fieldset,
+  .stock-issue-preview,
+  .ledger-dimension-analysis,
+  .dimension-analysis-parameters,
+  .dimension-analysis-output:not(:empty),
+  .signature-pad,
+  .file-editor,
+  .editor-tree-row,
+  .menu-icon-panel,
+  .impex-picker-pane,
+  .select-create-card,
+  .document-viewer-page
+) {
+  border-color: var(--line);
+  border-radius: var(--radius-panel);
+  box-shadow: none;
+}
+
+:root[data-office-theme="office-blue"] :is(
+  .analytic-allocation-axes select,
+  .analytic-allocation-axes input,
+  .bill-row-amount strong,
+  .bank-match-dialog input[type="search"],
+  .calendar-field input,
+  .calendar-field select,
+  .calendar-field textarea,
+  .stock-issue-controls input,
+  .dimension-analysis select,
+  .dimension-analysis input
+) {
+  border-radius: var(--radius-control);
+  box-shadow: none;
+}
+
+:root[data-office-theme="office-blue"] .signature-modes {
+  background: var(--surface-subtle);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-control);
+}
+
+:root[data-office-theme="office-blue"] .signature-modes button[aria-pressed="true"] {
+  background: var(--accent);
+  color: var(--on-accent);
+  border-radius: 3px;
+}
+
+:root[data-office-theme="office-blue"] .datetime-day {
+  border-radius: var(--radius-control);
+}
+
+:root[data-office-theme="office-blue"] .datetime-calendar-grid td[aria-selected="true"] > .datetime-day {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--on-accent);
+}
+
+:root[data-office-theme="office-blue"] .bank-match-candidate:has(input:checked) {
+  background: var(--selected);
+  box-shadow: inset 3px 0 0 var(--accent);
 }
 
 /* ==========================================================================
