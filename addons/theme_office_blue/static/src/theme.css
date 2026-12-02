@@ -197,8 +197,14 @@
 }
 
 :root[data-office-theme="office-blue"] :is(.company-checkbox, input[type="checkbox"]:not(.boolean-toggle)) {
+  box-sizing: border-box;
+  width: 16px;
+  height: 16px;
+  min-width: 16px;
+  min-height: 16px;
+  padding: 0;
   accent-color: var(--accent);
-  border-radius: 3px;
+  border-radius: 4px;
 }
 
 :root[data-office-theme="office-blue"] .user-avatar {
@@ -758,33 +764,37 @@
   backdrop-filter: none;
 }
 
-/* Balanced search column width so filter chips + Search input never squish */
+/* Balanced search column width so filter chips + Search input stay on Row 1 even when rows are selected */
 :root[data-office-theme="office-blue"] .control-panel-list {
   grid-template-columns: auto minmax(0, 1fr) minmax(260px, 480px) auto;
 }
-/* When rows are selected, keep Row 1 spacious (Title + 7 selected + Print + Actions + Pager/Views)
- * and place Search neatly on Row 2 so nothing clips or truncates into "Sale..." / "Searc". */
 :root[data-office-theme="office-blue"] .control-panel-list:has(.selection-box:not([style*="display: none"])) {
-  grid-template-columns: auto minmax(0, 1fr) auto;
+  grid-template-columns: auto minmax(0, auto) minmax(220px, 1fr) auto;
 }
-:root[data-office-theme="office-blue"] .control-panel-list:has(.selection-box:not([style*="display: none"])) [data-control-actions] {
-  grid-column: 1;
-  grid-row: 1;
-}
-:root[data-office-theme="office-blue"] .control-panel-list:has(.selection-box:not([style*="display: none"])) .breadcrumbs {
-  grid-column: 2;
-  grid-row: 1;
-  min-width: 0;
-  flex-wrap: wrap;
-}
-:root[data-office-theme="office-blue"] .control-panel-list:has(.selection-box:not([style*="display: none"])) [data-control-tools] {
-  grid-column: 3;
-  grid-row: 1;
-}
-:root[data-office-theme="office-blue"] .control-panel-list:has(.selection-box:not([style*="display: none"])) [data-control-search] {
-  grid-column: 1 / -1;
-  grid-row: 2;
-  max-width: 520px;
+/* Only wrap Search onto Row 2 when the container is too narrow (<= 1080px) to fit selection actions + Search cleanly */
+@container (max-width: 1080px) {
+  :root[data-office-theme="office-blue"] .control-panel-list:has(.selection-box:not([style*="display: none"])) {
+    grid-template-columns: auto minmax(0, 1fr) auto;
+  }
+  :root[data-office-theme="office-blue"] .control-panel-list:has(.selection-box:not([style*="display: none"])) [data-control-actions] {
+    grid-column: 1;
+    grid-row: 1;
+  }
+  :root[data-office-theme="office-blue"] .control-panel-list:has(.selection-box:not([style*="display: none"])) .breadcrumbs {
+    grid-column: 2;
+    grid-row: 1;
+    min-width: 0;
+    flex-wrap: wrap;
+  }
+  :root[data-office-theme="office-blue"] .control-panel-list:has(.selection-box:not([style*="display: none"])) [data-control-tools] {
+    grid-column: 3;
+    grid-row: 1;
+  }
+  :root[data-office-theme="office-blue"] .control-panel-list:has(.selection-box:not([style*="display: none"])) [data-control-search] {
+    grid-column: 1 / -1;
+    grid-row: 2;
+    max-width: none;
+  }
 }
 
 :root[data-office-theme="office-blue"] .control-panel-form {

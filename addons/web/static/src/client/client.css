@@ -571,13 +571,17 @@ button.pager-count:focus-visible {
 .selection-box { display: inline-flex; flex: none; align-items: center; gap: 6px; margin-inline-start: 10px; }
 .selection-count { display: inline-flex; align-items: center; height: var(--list-action-control-size, 30px); padding: 0 10px; border: 1px solid var(--selected-line); border-radius: var(--radius-control); background: var(--selected); font-size: 12.5px; font-weight: 600; color: var(--selected-text); white-space: nowrap; box-sizing: border-box; }
 .control-panel-list .breadcrumbs { min-height: var(--list-action-control-size, 32px); }
-/* Keep list commands by the title and give the record search its share of the available workspace. */
-.control-panel-list { grid-template-columns: auto minmax(0, 1fr) minmax(220px, 1.25fr) auto; }
-.control-panel-list:has(.selection-box:not([style*="display: none"])) { grid-template-columns: auto minmax(0, 1fr) auto; }
-.control-panel-list:has(.selection-box:not([style*="display: none"])) [data-control-actions] { grid-column: 1; grid-row: 1; }
-.control-panel-list:has(.selection-box:not([style*="display: none"])) .breadcrumbs { grid-column: 2; grid-row: 1; min-width: 0; }
-.control-panel-list:has(.selection-box:not([style*="display: none"])) [data-control-tools] { grid-column: 3; grid-row: 1; }
-.control-panel-list:has(.selection-box:not([style*="display: none"])) [data-control-search] { grid-column: 1 / -1; grid-row: 2; max-width: 520px; }
+/* Keep list commands by the title and give the record search its share of the available workspace on a single row.
+   Only drop Search onto Row 2 on narrower viewports (<= 1080px container) when row-selection actions are visible. */
+.control-panel-list { grid-template-columns: auto minmax(0, 1fr) minmax(240px, 1.15fr) auto; }
+.control-panel-list:has(.selection-box:not([style*="display: none"])) { grid-template-columns: auto minmax(0, auto) minmax(220px, 1fr) auto; }
+@container (max-width: 1080px) {
+  .control-panel-list:has(.selection-box:not([style*="display: none"])) { grid-template-columns: auto minmax(0, 1fr) auto; }
+  .control-panel-list:has(.selection-box:not([style*="display: none"])) [data-control-actions] { grid-column: 1; grid-row: 1; }
+  .control-panel-list:has(.selection-box:not([style*="display: none"])) .breadcrumbs { grid-column: 2; grid-row: 1; min-width: 0; }
+  .control-panel-list:has(.selection-box:not([style*="display: none"])) [data-control-tools] { grid-column: 3; grid-row: 1; }
+  .control-panel-list:has(.selection-box:not([style*="display: none"])) [data-control-search] { grid-column: 1 / -1; grid-row: 2; max-width: none; }
+}
 .control-panel-list .breadcrumbs:has(> .selection-box) { flex-wrap: nowrap; }
 .control-panel-list .list-crumb-trail { display: flex; align-items: center; gap: 6px; min-width: 0; }
 .control-panel-list .breadcrumbs > .list-data-dropdown { flex: none; }
