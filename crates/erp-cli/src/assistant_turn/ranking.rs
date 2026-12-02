@@ -273,6 +273,10 @@ fn ranking_phrase(words: &[&str]) -> Option<usize> {
         &["dengan", "jumlah", "penjualan", "tertinggi"],
         &["dari", "baris", "pesanan", "penjualan", "terkonfirmasi"],
         &["dari", "pesanan", "penjualan", "terkonfirmasi"],
+        &["pada", "pesanan", "penjualan", "terkonfirmasi"],
+        &["di", "perusahaan", "ini"],
+        &["buat", "grafik", "batang", "di", "canvas"],
+        &["dan", "sertakan", "tautan", "dokumen", "sumber"],
         &[
             "dari",
             "pesanan",
@@ -324,6 +328,7 @@ mod tests {
             "Coba tampilkan 3 produk dengan penjualan tertinggi tahun ini",
             "Tampilkan grafik 3 produk terlaris berdasarkan jumlah unit yang terjual dari pesanan penjualan terkonfirmasi tahun ini.",
             "Show the top 3 best-selling products by units sold this year.",
+            "Tampilkan 3 produk terlaris tahun 2026 berdasarkan jumlah unit pada pesanan penjualan terkonfirmasi di perusahaan ini. Buat grafik batang di Canvas dan sertakan tautan dokumen sumber.",
         ] {
             let call = plan(question, "Asia/Jakarta", now)
                 .unwrap()

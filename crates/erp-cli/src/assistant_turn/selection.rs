@@ -35,6 +35,79 @@ pub(super) fn saved(id: &ToolCallId, query: &Json) -> Result<ToolCall> {
         .map_err(|e| Error::programming(e.to_string()))
 }
 
+/// Explicit references constrain a replay of the saved ranking, never a new catalog search.
+pub(super) struct CatalogRequest {
+    codes: Vec<String>,
+    currency: String,
+}
+
+impl CatalogRequest {
+    pub(super) fn parse(question: &str) -> Option<Self> {
+        let lower = question.trim().trim_end_matches('.').to_ascii_lowercase();
+        let (selection, currency) = lower.split_once(". tampilkan kode, nama, dan harga dalam ")?;
+        if currency.len() != 3 || !currency.bytes().all(|b| b.is_ascii_alphabetic()) {
+            return None;
+        }
+        let (intro, list) = selection.split_once(", hanya ")?;
+        let intro = intro
+            .strip_suffix(" pada tabel sebelumnya")
+            .or_else(|| intro.strip_suffix(" di tabel sebelumnya"))?;
+        let (prices, products) = intro.split_once(" dari ")?;
+        if !wants_previous_prices(&format!("{prices} tadi"))
+            || !matches!(products, "ketiga produk" | "produk")
+        {
+            return None;
+        }
+        let mut codes = Vec::new();
+        for item in list.replace(" dan ", ",").split(',') {
+            let code = item.trim();
+            if code.is_empty()
+                || !code
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
+            {
+                return None;
+            }
+            let code = code.to_ascii_uppercase();
+            if codes.contains(&code) {
+                return None;
+            }
+            codes.push(code);
+        }
+        Some(Self {
+            codes,
+            currency: currency.to_ascii_uppercase(),
+        })
+    }
+
+    pub(super) fn check(&self, records: &[Json]) -> Result<()> {
+        if self.codes.len() != records.len()
+            || self.codes.iter().any(|code| {
+                records
+                    .iter()
+                    .filter(|row| {
+                        row["code"]
+                            .as_str()
+                            .is_some_and(|c| c.eq_ignore_ascii_case(code))
+                    })
+                    .count()
+                    != 1
+            })
+        {
+            return Err(Error::user(
+                "Daftar kode berbeda dari produk dalam peringkat terbaru. Buka kembali peringkat untuk memeriksa kodenya.",
+            ));
+        }
+        if let Some(row) = records.iter().find(|r| r["currency"] != self.currency) {
+            return Err(Error::user(format!(
+                "Harga katalog {} tercatat dalam {}, sedangkan permintaan memakai {}.",
+                row["code"], row["currency"], self.currency
+            )));
+        }
+        Ok(())
+    }
+}
+
 pub(super) fn wants_previous_prices(question: &str) -> bool {
     let normalized = question.to_lowercase();
     let words: Vec<_> = normalized
@@ -141,7 +214,7 @@ pub(super) fn price_query(call: &ToolCall, ranking: &Json) -> Result<ToolCall> {
     if ids.is_empty() {
         return Err(Error::user("No products matched the preceding ranking."));
     }
-    ToolCall::new(call.id().clone(),"search_records".into(),json!({"model":"product.product","domain":[["id","in",ids]],"fields":["lst_price"],"order":"id asc","limit":ids.len()}))
+    ToolCall::new(call.id().clone(),"search_records".into(),json!({"model":"product.product","domain":[["id","in",ids]],"fields":["lst_price","default_code"],"order":"id asc","limit":ids.len()}))
         .map_err(|e|Error::programming(e.to_string()))
 }
 
@@ -218,10 +291,12 @@ pub(super) fn ranked_prices(
     let mut ordered = Vec::with_capacity(groups.len());
     for (index, group) in groups.iter().enumerate() {
         let id = variant_id(group).ok_or_else(missing)?;
-        let value = rows
+        let record = rows
             .iter()
             .find(|r| r["id"].as_i64() == Some(id))
-            .and_then(|r| r.get("lst_price"))
+            .ok_or_else(missing)?;
+        let value = record
+            .get("lst_price")
             .filter(|v| v.is_number() || v.is_string())
             .ok_or_else(missing)?;
         let variant = &group["product_id"];
@@ -231,6 +306,9 @@ pub(super) fn ranked_prices(
             .and_then(Json::as_str);
         let currency = currencies.get(&id).ok_or_else(missing)?;
         let mut row = json!({"rank":index+1, "id":id, "product":label, "catalog_price":value, "currency":currency});
+        if let Some(code) = record["default_code"].as_str() {
+            row["code"] = json!(code);
+        }
         for measure in ranking["aggregates"]
             .as_array()
             .into_iter()
@@ -279,6 +357,23 @@ mod tests {
     fn call(name: &str, args: Json) -> ToolCall {
         ToolCall::new(ToolCallId::new("followup").unwrap(), name.into(), args).unwrap()
     }
+    #[test]
+    fn explicit_codes_must_match_live_ranking_and_actual_currency() {
+        let prompt = "Tampilkan harga jual katalog dari ketiga produk pada tabel sebelumnya, hanya A480, KD01 dan KB01. Tampilkan kode, nama, dan harga dalam IDR.";
+        let request = CatalogRequest::parse(prompt).unwrap();
+        let mut rows = vec![
+            json!({"code":"KD01","currency":"IDR"}),
+            json!({"code":"KB01","currency":"IDR"}),
+            json!({"code":"A480","currency":"IDR"}),
+        ];
+        assert!(request.check(&rows).is_ok());
+        rows[1]["currency"] = json!("USD");
+        assert!(request.check(&rows).is_err());
+        rows[1] = json!({"code":"OTHER","currency":"IDR"});
+        assert!(request.check(&rows).is_err());
+        assert!(CatalogRequest::parse(&prompt.replace("Tampilkan harga", "Ubah harga")).is_none());
+    }
+
     #[test]
     fn historical_sales_unit_rankings_must_have_a_pinned_unit_before_price_replay() {
         let mut args = json!({"model":"sale.order.line","group_by":["product_id"],"domain":[],"aggregates":[]});

@@ -451,7 +451,9 @@ impl TextAssistant {
                 .iter()
                 .rev()
                 .find(|e| matches!(e.role(), erp_server::web::HistoryRole::User));
-            let price_followup = selection::wants_previous_prices(&message)
+            let catalog_request = selection::CatalogRequest::parse(&message);
+            let price_followup = (catalog_request.is_some()
+                || selection::wants_previous_prices(&message))
                 && previous_read.as_ref().map_or_else(
                     || {
                         previous_question.is_some_and(|e| {
@@ -587,6 +589,14 @@ Answer the user's question now in plain text using only the results already veri
                     let currency = selection::catalog_currencies(&mut tx, prices.data().source().ids()).await?;
                     tx.rollback().await?;
                     let joined = selection::ranked_prices(groups.data().value(), &prices, &currency)?;
+                    if let Some(request) = &catalog_request {
+                        let records = joined.data().value()["records"].as_array().ok_or_else(|| Error::invariant("Missing verified prices."))?;
+                        if let Err(reason) = request.check(records) {
+                            selection::remember(&mut read_query, &call);
+                            final_text = reason.message().to_owned();
+                            return Ok(());
+                        }
+                    }
                     let indonesian = message.to_lowercase().contains("harga");
                     let title = if indonesian { "Harga katalog produk dalam peringkat" } else { "Catalog prices of ranked products" };
                     if offered("render_canvas") {visuals.push(canvas::analytical_output("table", title, joined.data())?)?;}
