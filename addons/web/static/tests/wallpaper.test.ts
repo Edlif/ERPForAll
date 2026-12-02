@@ -18,18 +18,23 @@ afterEach(() => {
 });
 
 describe("workspace wallpaper & Liquid Glass backdrop", () => {
-  test("selects a preset, persists it, switches glass intensity, and resets cleanly", () => {
+  test("defaults to Liquid Teal, switches presets and glass intensity, and resets cleanly", () => {
     const host = document.createElement("div");
     document.body.append(host);
     host.append(renderWallpaperPicker());
 
-    const tahoeBtn = host.querySelector<HTMLButtonElement>('[data-wallpaper-preset="tahoe-sky"]')!;
+    const initial = initWorkspaceWallpaper();
+    expect(initial.mode).toBe("preset");
+    expect(initial.presetId).toBe("liquid-teal");
+    expect(document.documentElement.dataset["wallpaper"]).toBe("liquid-teal");
+
+    const tahoeBtn = host.querySelector<HTMLButtonElement>('[data-wallpaper-preset="tahoe-ribbon"]')!;
     expect(tahoeBtn).not.toBeNull();
     tahoeBtn.click();
 
-    expect(document.documentElement.dataset["wallpaper"]).toBe("tahoe-sky");
+    expect(document.documentElement.dataset["wallpaper"]).toBe("tahoe-ribbon");
     expect(document.documentElement.dataset["glassIntensity"]).toBe("balanced");
-    expect(document.documentElement.style.getPropertyValue("--workspace-bg-layer")).toContain("radial-gradient");
+    expect(document.documentElement.style.getPropertyValue("--workspace-bg-layer")).toContain("tahoe-ribbon.webp");
 
     const vividBtn = host.querySelector<HTMLButtonElement>('[data-glass-intensity="vivid"]')!;
     vividBtn.click();
@@ -40,9 +45,9 @@ describe("workspace wallpaper & Liquid Glass backdrop", () => {
     document.documentElement.removeAttribute("data-glass-intensity");
     const restored = initWorkspaceWallpaper();
     expect(restored.mode).toBe("preset");
-    expect(restored.presetId).toBe("tahoe-sky");
+    expect(restored.presetId).toBe("tahoe-ribbon");
     expect(restored.glassIntensity).toBe("vivid");
-    expect(document.documentElement.dataset["wallpaper"]).toBe("tahoe-sky");
+    expect(document.documentElement.dataset["wallpaper"]).toBe("tahoe-ribbon");
 
     const resetBtn = host.querySelector<HTMLButtonElement>(".wallpaper-reset-btn")!;
     resetBtn.click();

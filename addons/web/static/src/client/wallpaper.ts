@@ -9,6 +9,7 @@ export interface WallpaperPreset {
   id: string;
   label: string;
   description: string;
+  imageUrl?: string;
   cssBackground: string;
 }
 
@@ -34,60 +35,55 @@ export const WALLPAPER_PRESETS: readonly WallpaperPreset[] = [
     cssBackground: "linear-gradient(135deg, #f3f6f9 0%, #e7eef5 100%)",
   },
   {
-    id: "tahoe-sky",
-    label: "Tahoe Sky",
-    description: "Airy sky blue, horizon mist & soft sunlit clouds",
+    id: "liquid-teal",
+    label: "Liquid Teal",
+    description: "Sculpted ocean-teal frosted glass wave on bright pearl canvas",
+    imageUrl: "/theme_office_blue/static/wallpapers/liquid-teal.webp",
     cssBackground:
-      "radial-gradient(68% 60% at 14% 12%, #7dd3fc 0%, rgba(125,211,252,0) 64%), " +
-      "radial-gradient(62% 58% at 86% 18%, #c4b5fd 0%, rgba(196,181,253,0) 62%), " +
-      "radial-gradient(70% 56% at 54% 88%, #fed7aa 0%, rgba(254,215,170,0) 66%), " +
-      "linear-gradient(155deg, #bae6fd 0%, #e0f2fe 46%, #f0f9ff 74%, #e2e8f0 100%)",
+      'url("/theme_office_blue/static/wallpapers/liquid-teal.webp") center / cover no-repeat, ' +
+      "linear-gradient(145deg, #eef6f6 0%, #d5eceb 52%, #edf3f4 100%)",
   },
   {
-    id: "liquid-aurora",
-    label: "Liquid Aurora",
-    description: "Luminous teal, arctic cyan & soft violet silk",
+    id: "tahoe-ribbon",
+    label: "Tahoe Ribbon",
+    description: "Airy glacier-blue translucent silk ribbons on sunlit alabaster",
+    imageUrl: "/theme_office_blue/static/wallpapers/tahoe-ribbon.webp",
     cssBackground:
-      "radial-gradient(66% 58% at 16% 16%, #2dd4bf 0%, rgba(45,212,191,0) 62%), " +
-      "radial-gradient(60% 58% at 84% 20%, #818cf8 0%, rgba(129,140,248,0) 62%), " +
-      "radial-gradient(58% 54% at 48% 90%, #38bdf8 0%, rgba(56,189,248,0) 64%), " +
-      "linear-gradient(145deg, #ccfbf1 0%, #e0f2fe 50%, #ede9fe 100%)",
+      'url("/theme_office_blue/static/wallpapers/tahoe-ribbon.webp") center / cover no-repeat, ' +
+      "linear-gradient(155deg, #f8f5f0 0%, #dbeafe 54%, #e2e8f0 100%)",
   },
   {
-    id: "silk-dune",
-    label: "Silk Dune",
-    description: "Warm champagne, rose quartz & architectural sand",
+    id: "alpine-horizon",
+    label: "Alpine Horizon",
+    description: "Sunlit alpine mountain ridges fading into pastel morning mist",
+    imageUrl: "/theme_office_blue/static/wallpapers/alpine-horizon.webp",
     cssBackground:
-      "radial-gradient(64% 56% at 18% 18%, #fde68a 0%, rgba(253,230,138,0) 62%), " +
-      "radial-gradient(58% 54% at 82% 24%, #fbcfe8 0%, rgba(251,207,232,0) 62%), " +
-      "radial-gradient(66% 52% at 52% 90%, #bae6fd 0%, rgba(186,230,253,0) 64%), " +
-      "linear-gradient(150deg, #fef3c7 0%, #fff7ed 48%, #f1f5f9 100%)",
+      'url("/theme_office_blue/static/wallpapers/alpine-horizon.webp") center / cover no-repeat, ' +
+      "linear-gradient(160deg, #e7ecf4 0%, #cbd7e6 52%, #9db2c9 100%)",
   },
   {
-    id: "alpine-mist",
-    label: "Alpine Mist",
-    description: "Glacier slate blue, sage frost & crisp mountain air",
+    id: "architectural-silk",
+    label: "Architectural Silk",
+    description: "Minimalist curved travertine & frosted glass fins in morning light",
+    imageUrl: "/theme_office_blue/static/wallpapers/architectural-silk.webp",
     cssBackground:
-      "radial-gradient(62% 58% at 20% 15%, #93c5fd 0%, rgba(147,197,253,0) 62%), " +
-      "radial-gradient(56% 52% at 84% 22%, #a7f3d0 0%, rgba(167,243,208,0) 60%), " +
-      "radial-gradient(64% 54% at 50% 92%, #cbd5e1 0%, rgba(203,213,225,0) 64%), " +
-      "linear-gradient(160deg, #dbeafe 0%, #ecfeff 52%, #e2e8f0 100%)",
+      'url("/theme_office_blue/static/wallpapers/architectural-silk.webp") center / cover no-repeat, ' +
+      "linear-gradient(150deg, #f3f1ec 0%, #ddd7cc 48%, #a6b4c2 100%)",
   },
   {
-    id: "midnight-prism",
-    label: "Midnight Prism",
-    description: "Deep executive sapphire, indigo & teal refraction",
+    id: "midnight-aurora",
+    label: "Midnight Aurora",
+    description: "Deep midnight sapphire canvas with bioluminescent teal glass ribbons",
+    imageUrl: "/theme_office_blue/static/wallpapers/midnight-aurora.webp",
     cssBackground:
-      "radial-gradient(58% 54% at 18% 18%, #0ea5e9 0%, rgba(14,165,233,0) 62%), " +
-      "radial-gradient(56% 52% at 84% 24%, #7c3aed 0%, rgba(124,58,237,0) 60%), " +
-      "radial-gradient(62% 50% at 50% 92%, #14b8a6 0%, rgba(20,184,166,0) 64%), " +
-      "linear-gradient(155deg, #0f172a 0%, #1e293b 52%, #0f2942 100%)",
+      'url("/theme_office_blue/static/wallpapers/midnight-aurora.webp") center / cover no-repeat, ' +
+      "linear-gradient(155deg, #0b1320 0%, #12243a 52%, #0d1b2a 100%)",
   },
 ];
 
 export const DEFAULT_WALLPAPER_CONFIG: WallpaperConfig = {
-  mode: "none",
-  presetId: "none",
+  mode: "preset",
+  presetId: "liquid-teal",
   customDataUrl: null,
   customName: null,
   glassIntensity: "balanced",
@@ -115,10 +111,10 @@ export function loadWallpaperConfig(): WallpaperConfig {
     const customName = typeof parsed["customName"] === "string" ? parsed["customName"].slice(0, 120) : null;
     const glassIntensity = isIntensity(parsed["glassIntensity"]) ? parsed["glassIntensity"] : "balanced";
     if (mode === "custom" && !customDataUrl) {
-      return { ...DEFAULT_WALLPAPER_CONFIG, glassIntensity };
+      return { mode: "none", presetId: "none", customDataUrl: null, customName: null, glassIntensity };
     }
     if (mode === "preset" && presetId === "none") {
-      return { ...DEFAULT_WALLPAPER_CONFIG, customDataUrl, customName, glassIntensity };
+      return { mode: "none", presetId: "none", customDataUrl, customName, glassIntensity };
     }
     return { mode, presetId, customDataUrl, customName, glassIntensity };
   } catch {
@@ -262,7 +258,7 @@ export function renderWallpaperPicker(options: WallpaperPickerOptions = {}): HTM
   const uploadBtn = button(t("Upload image…"), () => fileInput.click(), "erp-button wallpaper-upload-btn");
   uploadBtn.prepend(icon("image"));
   const resetBtn = button(t("Reset"), () => {
-    commit({ ...DEFAULT_WALLPAPER_CONFIG });
+    commit({ mode: "none", presetId: "none", customDataUrl: null, customName: null, glassIntensity: "balanced" });
     options.onNotice?.(t("Workspace background reset to Clean Canvas."));
   }, "erp-button wallpaper-reset-btn");
   resetBtn.prepend(icon("refresh-cw"));
