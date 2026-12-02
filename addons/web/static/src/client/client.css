@@ -9428,3 +9428,332 @@ select.styled-select::picker-icon { display: none; }
     transform: none;
   }
 }
+
+/* ==========================================================================
+   Pass 5 — Workspace Background Wallpaper & True Liquid Glass Refraction
+   ========================================================================== */
+@media screen {
+  :root[data-wallpaper] {
+    background: transparent;
+  }
+  :root[data-wallpaper] body {
+    background: transparent;
+    position: relative;
+    min-height: 100dvh;
+  }
+  :root[data-wallpaper] body::before {
+    content: "";
+    position: fixed;
+    inset: 0;
+    z-index: -2;
+    background: var(--workspace-bg-layer);
+    background-size: cover;
+    background-position: center;
+    background-repeat: no-repeat;
+    pointer-events: none;
+  }
+  :root[data-wallpaper] body::after {
+    content: "";
+    position: fixed;
+    inset: 0;
+    z-index: -1;
+    background: var(--wallpaper-veil, rgb(255 255 255 / 14%)); /* ui-lint: allow raw-colour (wallpaper readability veil) */
+    pointer-events: none;
+  }
+  :root[data-theme="dark"][data-wallpaper] body::after {
+    background: var(--wallpaper-veil-dark, rgb(8 14 22 / 36%)); /* ui-lint: allow raw-colour (dark wallpaper readability veil) */
+  }
+
+  /* Glass intensity presets on Default (Apple Liquid Glass) */
+  :root[data-wallpaper][data-glass-intensity="subtle"]:not([data-office-theme]) {
+    --wallpaper-veil: rgb(255 255 255 / 26%); /* ui-lint: allow raw-colour (subtle veil) */
+    --glass-bg: rgb(255 255 255 / 82%); /* ui-lint: allow raw-colour (subtle glass bar) */
+    --glass-bg-elevated: rgb(255 255 255 / 84%); /* ui-lint: allow raw-colour (subtle glass panel) */
+    --glass-bg-subtle: rgb(248 251 254 / 78%); /* ui-lint: allow raw-colour (subtle glass track) */
+    --wallpaper-drawer-bg: rgb(255 255 255 / 78%); /* ui-lint: allow raw-colour (subtle drawer frost) */
+    --wallpaper-sheet-bg: rgb(255 255 255 / 93%); /* ui-lint: allow raw-colour (subtle sheet frost) */
+  }
+  :root[data-wallpaper][data-glass-intensity="balanced"]:not([data-office-theme]),
+  :root[data-wallpaper]:not([data-glass-intensity]):not([data-office-theme]) {
+    --wallpaper-veil: rgb(255 255 255 / 10%); /* ui-lint: allow raw-colour (balanced veil) */
+    --glass-bg: rgb(255 255 255 / 68%); /* ui-lint: allow raw-colour (balanced glass bar) */
+    --glass-bg-elevated: rgb(255 255 255 / 72%); /* ui-lint: allow raw-colour (balanced glass panel) */
+    --glass-bg-subtle: rgb(245 250 255 / 62%); /* ui-lint: allow raw-colour (balanced glass track) */
+    --wallpaper-drawer-bg: rgb(255 255 255 / 60%); /* ui-lint: allow raw-colour (balanced drawer frost) */
+    --wallpaper-sheet-bg: rgb(255 255 255 / 86%); /* ui-lint: allow raw-colour (balanced sheet frost) */
+  }
+  :root[data-wallpaper][data-glass-intensity="vivid"]:not([data-office-theme]) {
+    --wallpaper-veil: rgb(255 255 255 / 3%); /* ui-lint: allow raw-colour (vivid veil) */
+    --glass-bg: rgb(255 255 255 / 54%); /* ui-lint: allow raw-colour (vivid glass bar) */
+    --glass-bg-elevated: rgb(255 255 255 / 58%); /* ui-lint: allow raw-colour (vivid glass panel) */
+    --glass-bg-subtle: rgb(245 250 255 / 46%); /* ui-lint: allow raw-colour (vivid glass track) */
+    --wallpaper-drawer-bg: rgb(255 255 255 / 46%); /* ui-lint: allow raw-colour (vivid drawer frost) */
+    --wallpaper-sheet-bg: rgb(255 255 255 / 78%); /* ui-lint: allow raw-colour (vivid sheet frost) */
+  }
+  :root[data-theme="dark"][data-wallpaper]:not([data-office-theme]) {
+    --glass-bg: rgb(18 28 36 / 68%); /* ui-lint: allow raw-colour (dark glass bar over wallpaper) */
+    --glass-bg-elevated: rgb(22 33 42 / 72%); /* ui-lint: allow raw-colour (dark glass panel over wallpaper) */
+    --glass-bg-subtle: rgb(15 24 32 / 60%); /* ui-lint: allow raw-colour (dark glass track over wallpaper) */
+    --wallpaper-drawer-bg: rgb(20 30 39 / 64%); /* ui-lint: allow raw-colour (dark drawer frost) */
+    --wallpaper-sheet-bg: rgb(20 30 39 / 86%); /* ui-lint: allow raw-colour (dark sheet frost) */
+  }
+
+  /* Let wallpaper refract cleanly through Default theme Liquid Glass chrome & surfaces */
+  :root[data-wallpaper]:not([data-office-theme]) .home-menu-overlay {
+    background: rgb(255 255 255 / 10%); /* ui-lint: allow raw-colour (clear frosted overlay letting wallpaper breathe) */
+    -webkit-backdrop-filter: blur(10px) saturate(140%);
+    backdrop-filter: blur(10px) saturate(140%);
+  }
+  :root[data-theme="dark"][data-wallpaper]:not([data-office-theme]) .home-menu-overlay {
+    background: rgb(8 14 22 / 26%); /* ui-lint: allow raw-colour (dark frosted overlay over wallpaper) */
+  }
+  :root[data-wallpaper]:not([data-office-theme]) .home-menu-container {
+    background: var(--wallpaper-drawer-bg);
+    -webkit-backdrop-filter: blur(34px) saturate(200%);
+    backdrop-filter: blur(34px) saturate(200%);
+  }
+  :root[data-wallpaper]:not([data-office-theme]) .record-form-viewport > .content-sheet,
+  :root[data-wallpaper]:not([data-office-theme]) .list-results,
+  :root[data-wallpaper]:not([data-office-theme]) .settings-container {
+    background: var(--wallpaper-sheet-bg);
+    -webkit-backdrop-filter: blur(22px) saturate(175%);
+    backdrop-filter: blur(22px) saturate(175%);
+  }
+  :root[data-wallpaper]:not([data-office-theme]) .settings-sidebar {
+    background: var(--glass-bg-subtle);
+    -webkit-backdrop-filter: blur(22px) saturate(175%);
+    backdrop-filter: blur(22px) saturate(175%);
+  }
+}
+
+/* App Drawer quick backdrop button & expandable strip */
+.home-menu-backdrop-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  min-height: 32px;
+  padding: 0;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  background: rgb(255 255 255 / 55%); /* ui-lint: allow raw-colour (backdrop trigger pill) */
+  color: var(--muted);
+  flex-shrink: 0;
+  transition: background-color var(--motion-fast) ease-out, color var(--motion-fast) ease-out, border-color var(--motion-fast) ease-out;
+}
+.home-menu-backdrop-btn:hover,
+.home-menu-backdrop-btn[aria-expanded="true"] {
+  background: var(--selected);
+  color: var(--selected-text);
+  border-color: var(--selected-line);
+}
+.home-menu-backdrop-btn svg {
+  width: 16px;
+  height: 16px;
+}
+.home-menu-backdrop-panel {
+  padding: 14px 24px 16px;
+  border-bottom: 1px solid var(--glass-hairline, var(--line));
+  background: rgb(255 255 255 / 42%); /* ui-lint: allow raw-colour (drawer wallpaper strip) */
+}
+:root[data-theme="dark"] .home-menu-backdrop-panel {
+  background: rgb(255 255 255 / 4%); /* ui-lint: allow raw-colour (dark drawer wallpaper strip) */
+}
+.home-menu-backdrop-panel.hidden {
+  display: none;
+}
+
+/* Workspace Background & Liquid Glass Picker (Settings -> Themes & App Drawer) */
+.wallpaper-picker {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  margin-top: 8px;
+  padding: 18px 20px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-panel);
+  background: var(--surface);
+}
+.wallpaper-picker.is-compact {
+  margin-top: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  gap: 10px;
+}
+.wallpaper-picker-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 14px;
+  flex-wrap: wrap;
+}
+.wallpaper-picker-title-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+  flex: 1 1 260px;
+}
+.wallpaper-picker-title {
+  font-size: 14.5px;
+  font-weight: 650;
+  color: var(--text);
+}
+.wallpaper-picker-desc {
+  margin: 0;
+  font-size: 12.5px;
+  color: var(--muted);
+  line-height: 1.4;
+}
+.wallpaper-picker.is-compact .wallpaper-picker-desc {
+  display: none;
+}
+.wallpaper-picker-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+.wallpaper-picker-actions .erp-button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 32px;
+  height: 32px;
+  padding: 0 11px;
+  font-size: 12.5px;
+  font-weight: 550;
+}
+.wallpaper-picker-actions .erp-button svg {
+  width: 15px;
+  height: 15px;
+}
+.wallpaper-file-input {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  opacity: 0;
+  pointer-events: none;
+}
+.wallpaper-preset-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(112px, 1fr));
+  gap: 10px;
+}
+.wallpaper-picker.is-compact .wallpaper-preset-grid {
+  grid-template-columns: repeat(auto-fill, minmax(96px, 1fr));
+  gap: 8px;
+}
+.wallpaper-swatch-btn {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 6px;
+  padding: 5px;
+  min-height: 0;
+  border: 1.5px solid var(--line);
+  border-radius: 12px;
+  background: var(--surface);
+  text-align: center;
+  transition: border-color var(--motion-fast) ease-out, transform var(--motion-fast) ease-out, box-shadow var(--motion-fast) ease-out;
+}
+.wallpaper-swatch-btn:hover {
+  border-color: var(--input-line);
+  transform: translateY(-1px);
+  background: var(--surface);
+}
+.wallpaper-swatch-btn[aria-pressed="true"] {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--focus-wash);
+}
+.wallpaper-swatch-thumb {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 100%;
+  height: 54px;
+  border-radius: 8px;
+  border: 1px solid rgb(15 35 50 / 8%); /* ui-lint: allow raw-colour (swatch inner hairline) */
+  overflow: hidden;
+}
+.wallpaper-picker.is-compact .wallpaper-swatch-thumb {
+  height: 42px;
+}
+.wallpaper-swatch-thumb svg {
+  width: 20px;
+  height: 20px;
+  color: #ffffff; /* ui-lint: allow raw-colour (active check badge) */
+  filter: drop-shadow(0 1px 3px rgb(0 0 0 / 45%));
+}
+.wallpaper-swatch-label {
+  font-size: 12px;
+  font-weight: 550;
+  color: var(--text);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  padding: 0 2px 2px;
+}
+.wallpaper-intensity-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding-top: 6px;
+  border-top: 1px solid var(--line);
+}
+.wallpaper-intensity-row.is-muted {
+  opacity: 0.6;
+}
+.wallpaper-intensity-label {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--label);
+}
+.wallpaper-intensity-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-control);
+  background: var(--surface-subtle);
+}
+.wallpaper-intensity-btn {
+  border: 0;
+  min-height: 26px;
+  height: 26px;
+  padding: 0 11px;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 550;
+}
+.wallpaper-intensity-btn[aria-pressed="true"] {
+  background: var(--surface);
+  color: var(--selected-text);
+  box-shadow: var(--shadow-sm);
+}
+.wallpaper-status-note {
+  margin: 0;
+  font-size: 12.5px;
+  color: var(--muted);
+}
+.wallpaper-status-note.is-error {
+  color: var(--danger);
+}
+.wallpaper-status-note.hidden {
+  display: none;
+}
+
+@media print {
+  :root[data-wallpaper] body::before,
+  :root[data-wallpaper] body::after {
+    display: none;
+  }
+}

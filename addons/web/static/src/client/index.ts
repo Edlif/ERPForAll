@@ -17,6 +17,7 @@ import type { LoginPage as Login } from "../generated/human-ui.js";
 import { prepareClientMount } from "./mount-point.js";
 import { productName } from "./product-name.js";
 import { isPortalBootstrap, PortalApp } from "./portal-shell.js";
+import { initWorkspaceWallpaper } from "./wallpaper.js";
 class LoginPage extends Component<{ page: Login; productName: string }> {
   static override template = "web.HumanLogin";
   private form: HTMLFormElement | null = null;
@@ -68,6 +69,7 @@ class Shell extends Component<{ host: HTMLElement; bootstrap: unknown }> {
   }
 }
 export async function boot(documentRoot: Document = document): Promise<void> {
+  initWorkspaceWallpaper(documentRoot.documentElement);
   configureClientTemplates(templates);
   const host = prepareClientMount(documentRoot);
   const fail = (error: unknown): void => {

@@ -13,6 +13,7 @@ import { admitRequestContext } from "./dashboard-card.js";
 import { SearchModel, createSearchBar, readSearchArch, applySearchDefaults, splitSearchDefaults, namesViewFilter, namesFavorite, favoriteStore, SEARCH_DEFAULT_PREFIX, type SearchArch, type FavoriteItem } from "./search/index.js";
 import { readMenuModule, readSettingsTarget } from "./settings-items.js";
 import { icon, menuIcon } from "./icons.js";
+import { renderWallpaperPicker } from "./wallpaper.js";
 import { MessageServices } from "./messages.js";
 import { htmlFieldText } from "./html-field.js";
 import { noContentHelp } from "./message-widgets.js";
@@ -1927,7 +1928,22 @@ export class HumanApp {
 
     const countBadge = el("span", undefined, "home-menu-count");
     countBadge.setAttribute("aria-live", "polite");
-    header.append(searchIconWrap, searchInput, countBadge);
+
+    const backdropPanel = el("div", undefined, "home-menu-backdrop-panel hidden");
+    const backdropBtn = button("", () => {
+      const opening = backdropPanel.classList.contains("hidden");
+      backdropPanel.classList.toggle("hidden", !opening);
+      backdropBtn.setAttribute("aria-expanded", String(opening));
+      if (opening && !backdropPanel.hasChildNodes()) {
+        backdropPanel.append(renderWallpaperPicker({ compact: true }));
+      }
+    }, "home-menu-backdrop-btn");
+    backdropBtn.setAttribute("aria-label", "Workspace background & glass");
+    backdropBtn.setAttribute("title", "Workspace background & glass");
+    backdropBtn.setAttribute("aria-expanded", "false");
+    backdropBtn.append(icon("image"));
+
+    header.append(searchIconWrap, searchInput, countBadge, backdropBtn);
 
     if (isOverlay) {
       const closeBtn = button("", () => this.closeHomeMenu(), "home-menu-close-btn");
@@ -2110,7 +2126,7 @@ export class HumanApp {
 
     searchInput.addEventListener("input", applyFilters);
 
-    homeContent.append(header, categoriesBar, grid, emptyState);
+    homeContent.append(header, backdropPanel, categoriesBar, grid, emptyState);
     return homeContent;
   }
 

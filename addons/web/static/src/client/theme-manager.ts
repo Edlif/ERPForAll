@@ -4,6 +4,7 @@ import { icon } from "./icons.js";
 import { activateDatabaseTheme, type ThemeCatalog, type ThemeEntry } from "./theme.js";
 import { t } from "./translate.js";
 import type { RpcClient } from "./transport.js";
+import { renderWallpaperPicker } from "./wallpaper.js";
 
 export interface ThemeCardSearchEntry {
   element: HTMLElement;
@@ -244,6 +245,7 @@ export function renderThemeManager(
   }
 
   wrapper.append(grid);
+  wrapper.append(renderWallpaperPicker({ onNotice: notice }));
   container.append(wrapper);
   return searchEntries;
 }
