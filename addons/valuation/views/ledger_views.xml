@@ -74,6 +74,7 @@
     <field name="arch" type="xml">
       <form string="Inventory cost distribution" create="false" edit="false" delete="false">
         <header>
+          <button type="object" name="action_open_stock_move" string="Open stock move" invisible="not move_id"/>
           <button type="object" name="action_match_intercompany" string="Match intercompany receipt" groups="account.group_account_manager" invisible="not can_match_intercompany"/>
         </header>
         <sheet>
@@ -99,7 +100,7 @@
             <page name="source" string="Source evidence">
               <group>
                 <group string="Original records">
-                  <field name="move_id" string="Stock move" invisible="not move_id"/>
+                  <field name="move_id" string="Stock move" invisible="not move_id" options="{'no_open': True}"/>
                   <field name="move_line_id" string="Stock move line" invisible="not move_line_id"/>
                   <field name="adjustment_id" string="Approved adjustment" invisible="not adjustment_id"/>
                   <field name="lot_id" string="Lot or serial" invisible="not lot_id"/>

@@ -24,7 +24,8 @@ test("Cost Distributions opens the evidence list first and preserves the stock a
     "recognition_date", "product_id", "event", "quantity", "value", "currency_id", "move_id", "account_move_id",
   ]);
   const form = record(file, "distribution_form");
-  expect(form.querySelector('page[name="source"] field[name="move_id"]')).not.toBeNull();
+  expect(form.querySelector('header button[name="action_open_stock_move"]')?.getAttribute("invisible")).toBe("not move_id");
+  expect(form.querySelector('page[name="source"] field[name="move_id"]')?.getAttribute("options")).toBe("{'no_open': True}");
   expect(form.querySelector('page[name="journal"] field[name="account_move_id"]')).not.toBeNull();
 });
 

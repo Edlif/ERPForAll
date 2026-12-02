@@ -2,7 +2,7 @@
 //! A signed movement value is additive inside its posting book. Parallel books can
 //! value the same physical movement, even when their currencies match.
 use super::models::Distribution;
-use erp_sdk::{ValueMap, prelude::*, web::FormattedReadGroupingSets};
+use erp_sdk::{Operation, ValueMap, prelude::*, serde_json::json, web::FormattedReadGroupingSets};
 
 type Scope = (&'static str, &'static str);
 
@@ -58,6 +58,29 @@ fn check_scope(total: &ValueMap, scope: &[Scope]) -> Result<()> {
 
 #[methods(Distribution, addon = "valuation")]
 impl Distribution {
+    // Stock moves have a form inside a transfer, but no standalone menu action.
+    #[method]
+    #[rpc(effect=read)]
+    async fn action_open_stock_move(
+        this: &RecordSet<Distribution>,
+        tx: &mut Transaction,
+    ) -> Result<Value> {
+        let source = this.ensure_one()?;
+        let movement = source.as_records().related(tx, "move_id").await?;
+        if movement.is_empty() {
+            return Err(Error::validation(
+                "This distribution has no source stock move.",
+            ));
+        }
+        movement.check_access(tx, Operation::Read).await?;
+        let id = movement.int()?;
+        Ok(Value::Json(Arc::new(json!({
+            "type": "ir.actions.act_window", "name": format!("Stock move #{id}"),
+            "res_model": "stock.move", "res_id": id, "target": "current",
+            "views": [[false, "form"]]
+        }))))
+    }
+
     #[method(override)]
     async fn formatted_read_grouping_sets(
         this: &RecordSet<Distribution>,
