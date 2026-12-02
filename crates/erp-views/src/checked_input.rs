@@ -69,6 +69,16 @@ impl<'a> CheckedViewInput<'a> {
             .unwrap_or(FilterDecision::Deny)
     }
 
+    /// Remove nodes and their descendants from an already access-checked input. This
+    /// projection can only revoke visibility; the underlying cached arch stays immutable.
+    pub fn hide_nodes(&mut self, nodes: impl IntoIterator<Item = NodeIdx>) {
+        for node in nodes {
+            if let Some(verdict) = self.decisions.to_mut().get_mut(node.index()) {
+                *verdict = FilterDecision::Deny;
+            }
+        }
+    }
+
     /// Whether the authenticated request selected mobile presentation. Defaults to `false`.
     /// This descriptive flag grants no access and does not change any checked node decision.
     pub fn mobile(&self) -> bool {

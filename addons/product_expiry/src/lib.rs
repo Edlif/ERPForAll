@@ -5,7 +5,7 @@
 use std::collections::BTreeMap;
 
 use erp_addon_product::ProductTemplate;
-use erp_addon_stock::{StockLot, StockMoveLine};
+use erp_addon_stock::{StockLot, StockMoveLine, StockPicking};
 use erp_sdk::prelude::*;
 use erp_sdk::settings::{ScopeKind, SettingDecl};
 
@@ -30,7 +30,7 @@ fn settings() -> Result<Vec<SettingDecl>> {
         .app("stock")?
         .block("Traceability")?
         .sequence(60)
-        .help("Show lot expiration dates alongside lot numbers on printed delivery slips.")?
+        .help("Print expiration dates alongside lot numbers. Enable Tracking details on delivery documents to include the lot lines.")?
         .access(READ, &[ADMIN])?,
     ])
 }
@@ -156,9 +156,26 @@ pub struct ProductTemplateExpiry {
     pub alert_time: i32,
 }
 
+async fn require_lot_tracking(env: &Env, tx: &mut Transaction) -> Result<()> {
+    if !(env.principal().kind() == erp_sdk::PrincipalKind::System && env.su())
+        && !erp_addon_base::feature_gate::group_enabled(tx, "stock.group_production_lot").await?
+    {
+        return Err(Error::access(
+            "Enable Company-wide lot tracking in Inventory settings to use expiration dates.",
+        ));
+    }
+    Ok(())
+}
+
 #[methods(ProductTemplate, addon = "product_expiry")]
 impl ProductTemplateExpiry {
-    #[constrains("expiration_time", "use_time", "removal_time", "alert_time")]
+    #[constrains(
+        "use_expiration_date",
+        "expiration_time",
+        "use_time",
+        "removal_time",
+        "alert_time"
+    )]
     async fn _check_nonnegative_expiry_durations(
         this: &RecordSet<ProductTemplate>,
         tx: &mut Transaction,
@@ -169,6 +186,19 @@ impl ProductTemplateExpiry {
         let use_times = this.mapped(tx, ProductTemplateExpiry::USE_TIME).await?;
         let rem_times = this.mapped(tx, ProductTemplateExpiry::REMOVAL_TIME).await?;
         let alert_times = this.mapped(tx, ProductTemplateExpiry::ALERT_TIME).await?;
+        if this
+            .mapped(tx, ProductTemplateExpiry::USE_EXPIRATION_DATE)
+            .await?
+            .contains(&true)
+            || exp_times
+                .iter()
+                .chain(&use_times)
+                .chain(&rem_times)
+                .chain(&alert_times)
+                .any(|days| *days > 0)
+        {
+            require_lot_tracking(this.env(), tx).await?;
+        }
         for (((exp_t, use_t), rem_t), alert_t) in exp_times
             .into_iter()
             .zip(use_times)
@@ -305,11 +335,91 @@ impl StockLotExpiry {
     }
 }
 
+#[extend(StockPicking, addon = "product_expiry")]
+struct PickingExpiry {
+    /// Documents use the preference of their own company when printed together.
+    #[field(
+        boolean,
+        compute = "_compute_print_expiry",
+        string = "Print Lot Expiration"
+    )]
+    pub print_expiry: bool,
+}
+
+#[methods(StockPicking, addon = "product_expiry")]
+impl PickingExpiry {
+    #[compute(depends = ["company_id"])]
+    async fn _compute_print_expiry(
+        this: &RecordSet<StockPicking>,
+        tx: &mut Transaction,
+        out: &mut Assign<'_, StockPicking>,
+    ) -> Result<()> {
+        use erp_sdk::views::wire::{SettingValue, SettingsScope, WireId};
+        let mut flags = BTreeMap::new();
+        for (index, company) in this
+            .mapped(tx, StockPicking::COMPANY_ID)
+            .await?
+            .into_iter()
+            .enumerate()
+        {
+            let Some(id) = company.and_then(|id| id.as_real()).map(|id| id.get()) else {
+                out.set(index, PickingExpiry::PRINT_EXPIRY, false)?;
+                continue;
+            };
+            let enabled = if let Some(flag) = flags.get(&id) {
+                *flag
+            } else {
+                let wire = u64::try_from(id)
+                    .ok()
+                    .and_then(|id| WireId::try_from(id).ok())
+                    .ok_or_else(|| Error::invariant("Invalid company identity on transfer."))?;
+                let result = erp_addon_base::ir_config_setting::read_values(
+                    &this.env().sudo(true).with_company(id)?,
+                    tx,
+                    SettingsScope::Company { company_id: wire },
+                    vec![DISPLAY_EXPIRATION_ON_DELIVERY_SLIP.to_owned()],
+                )
+                .await?;
+                let Some(SettingValue::Boolean(flag)) =
+                    result.values.first().map(|entry| &entry.value)
+                else {
+                    return Err(Error::invariant(
+                        "The delivery slip expiration setting must be boolean.",
+                    ));
+                };
+                flags.insert(id, *flag);
+                *flag
+            };
+            out.set(index, PickingExpiry::PRINT_EXPIRY, enabled)?;
+        }
+        Ok(())
+    }
+}
+
 #[extend(StockMoveLine, addon = "product_expiry")]
 pub struct StockMoveLineExpiry {
     /// Expiration date recorded on this operation line (or copied from the selected lot).
     #[field(datetime, string = "Expiration Date")]
     pub expiration_date: Option<DateTime>,
+}
+
+#[methods(StockMoveLine, addon = "product_expiry")]
+impl StockMoveLineExpiry {
+    #[constrains("expiration_date")]
+    async fn _check_lot_tracking(
+        this: &RecordSet<StockMoveLine>,
+        tx: &mut Transaction,
+    ) -> Result<()> {
+        if this
+            .mapped(tx, StockMoveLineExpiry::EXPIRATION_DATE)
+            .await?
+            .iter()
+            .any(Option::is_some)
+        {
+            require_lot_tracking(this.env(), tx).await?;
+        }
+        Ok(())
+    }
 }
 
 #[cfg(test)]

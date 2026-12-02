@@ -48,7 +48,7 @@ pub fn items() -> Result<Vec<PanelItemDecl>> {
         .block("Controlling")?
         .sequence(20)
         .scope(ScopeKind::Company)
-        .access(&["account.group_account_manager", crate::COST_CENTER_GROUP])?,
+        .access(&["account.group_account_manager"])?,
         PanelItemDecl::group_toggle(
             "account.group_asset_cip",
             "Fixed Assets & Construction in Progress (CIP)",
@@ -65,7 +65,7 @@ pub fn items() -> Result<Vec<PanelItemDecl>> {
         .block("Fixed Assets & CIP")?
         .sequence(20)
         .scope(ScopeKind::Company)
-        .access(&["account.group_account_manager", crate::ASSET_CIP_GROUP])?,
+        .access(&["account.group_account_manager"])?,
         PanelItemDecl::group_toggle(
             "account.group_budget_avc",
             "Advanced Budgeting & Availability Control (AVC)",
@@ -82,7 +82,7 @@ pub fn items() -> Result<Vec<PanelItemDecl>> {
         .block("Budgeting & AVC")?
         .sequence(20)
         .scope(ScopeKind::Company)
-        .access(&["account.group_account_manager", crate::BUDGET_AVC_GROUP])?,
+        .access(&["account.group_account_manager"])?,
         PanelItemDecl::group_toggle(
             "account.group_group_consolidation",
             "Group Financial Statement Consolidation",
@@ -99,7 +99,7 @@ pub fn items() -> Result<Vec<PanelItemDecl>> {
         .block("Group Consolidation")?
         .sequence(20)
         .scope(ScopeKind::Global)
-        .access(&["account.group_account_manager", crate::CONSOLIDATION_GROUP])?,
+        .access(&["account.group_account_manager"])?,
     ])
 }
 fn resolve<'a>(

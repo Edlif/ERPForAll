@@ -55,6 +55,7 @@ pub fn validate_virement_lines_with_scale(deltas: &[Decimal], scale: u32) -> Res
 /// `account.budget.amendment`: approval-controlled budget revision document.
 #[model(
     name = "account.budget.amendment",
+    inherit = [crate::feature_gates::AccountingFeatureMixin],
     description = "Budget Amendment",
     order = "date desc, id desc",
     check_company_auto = true,
@@ -263,6 +264,7 @@ impl AccountBudgetAmendment {
         this: &RecordSet<AccountBudgetAmendment>,
         tx: &mut Transaction,
     ) -> Result<()> {
+        crate::require_feature(tx, crate::BUDGET_AVC_GROUP).await?;
         let doc = this.ensure_one()?;
         doc.as_records().check_access(tx, Operation::Write).await?;
         tx.flush().await?;
@@ -299,6 +301,7 @@ impl AccountBudgetAmendment {
         this: &RecordSet<AccountBudgetAmendment>,
         tx: &mut Transaction,
     ) -> Result<()> {
+        crate::require_feature(tx, crate::BUDGET_AVC_GROUP).await?;
         let doc = this.ensure_one()?;
         doc.as_records().check_access(tx, Operation::Write).await?;
         if !doc.env().su()
@@ -718,6 +721,7 @@ impl AccountBudgetAmendment {
         this: &RecordSet<AccountBudgetAmendment>,
         tx: &mut Transaction,
     ) -> Result<()> {
+        crate::require_feature(tx, crate::BUDGET_AVC_GROUP).await?;
         let doc = this.ensure_one()?;
         doc.as_records().check_access(tx, Operation::Write).await?;
         tx.flush().await?;
@@ -753,6 +757,7 @@ impl AccountBudgetAmendment {
 /// `account.budget.amendment.line`: individual budget line adjustment inside an amendment document.
 #[model(
     name = "account.budget.amendment.line",
+    inherit = [crate::feature_gates::AccountingFeatureMixin],
     description = "Budget Amendment Line",
     order = "id",
     check_company_auto = true,

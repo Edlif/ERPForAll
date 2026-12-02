@@ -46,7 +46,7 @@
                   <field name="reservation_method"/>
                   <field name="print_label"/>
                 </group>
-                <group string="Lots/Serial Numbers">
+                <group string="Lots/Serial Numbers" groups="stock.group_production_lot" feature_group="stock.group_production_lot">
                   <field name="use_create_lots"/>
                   <field name="use_existing_lots"/>
                 </group>
@@ -66,7 +66,7 @@
         <field name="warehouse_id"/>
         <filter name="incoming" string="Receipts" domain="[('code', '=', 'incoming')]"/>
         <filter name="outgoing" string="Deliveries" domain="[('code', '=', 'outgoing')]"/>
-        <filter name="internal" string="Internal Transfers" domain="[('code', '=', 'internal')]"/>
+        <filter name="internal" groups="stock.group_stock_multi_locations" feature_group="stock.group_stock_multi_locations" string="Internal Transfers" domain="[('code', '=', 'internal')]"/>
         <filter name="inactive" string="Archived" domain="[('active', '=', False)]"/>
         <group>
           <filter name="group_warehouse" string="Warehouse" context="{'group_by': 'warehouse_id'}"/>

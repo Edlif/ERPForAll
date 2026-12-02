@@ -3566,7 +3566,7 @@ async fn mto_procurement_chains_upstream_move_when_pull_rule_exists() {
             vec![
                 RawVals::new()
                     .set_cell("name", text("Test MTO Route"))
-                    .set_cell("company_id", Cell::Id(f.company)),
+                    .set_cell("company_id", Cell::Null),
             ],
         )
         .await
@@ -3631,6 +3631,23 @@ async fn mto_procurement_chains_upstream_move_when_pull_rule_exists() {
         )
         .await
         .unwrap();
+    // A manually active pull rule cannot run while Advanced routes is off. The explicitly
+    // enabled built-in MTO route remains available for a simple one-step warehouse.
+    let denied = f
+        .call(&mut tx, delivery, "action_confirm")
+        .await
+        .unwrap_err();
+    assert_eq!(denied.kind(), ErrorKind::UserError);
+    create(
+        &mut tx,
+        "ir.model.data",
+        RawVals::new()
+            .set_cell("module", text("stock"))
+            .set_cell("name", text("route_warehouse0_mto"))
+            .set_cell("model", text("stock.route"))
+            .set_cell("res_id", Cell::Id(route_id)),
+    )
+    .await;
     f.call(&mut tx, delivery, "action_confirm").await.unwrap();
 
     // Delivery move is waiting on its newly created upstream receipt move
@@ -3646,6 +3663,41 @@ async fn mto_procurement_chains_upstream_move_when_pull_rule_exists() {
         .map(|r| r.get(0))
         .collect();
     assert_eq!(origs.len(), 1);
+    // The built-in route is shared. Turning it on for another company must not
+    // restore this company's rules as a side effect of unarchiving the route.
+    let currency = env
+        .records("res.company")
+        .unwrap()
+        .browse([f.company])
+        .unwrap()
+        .cell(&mut tx, "currency_id")
+        .await
+        .unwrap();
+    let other = create(
+        &mut tx,
+        "res.company",
+        RawVals::new()
+            .set_cell("name", text("Independent MTO company"))
+            .set_cell("currency_id", currency),
+    )
+    .await;
+    for (company, enabled) in [(f.company, false), (other, true)] {
+        let mut changes = erp_sdk::ValueMap::new();
+        changes.insert("stock.replenish_on_order".into(), Value::Bool(enabled));
+        env.records("ir.config.setting")
+            .unwrap()
+            .call::<_, ()>(&mut tx, "_apply_value_changes", (Some(company), changes))
+            .await
+            .unwrap();
+    }
+    let states = tx.query(
+        "SELECT rt.active, r.active FROM stock_rule r JOIN stock_route rt ON rt.id = r.route_id \
+         WHERE rt.id = $1 AND r.company_id = $2",
+        &[&route_id, &f.company],
+    ).await.unwrap();
+    assert_eq!(states.len(), 1);
+    assert!(states[0].get::<_, bool>(0));
+    assert!(!states[0].get::<_, bool>(1));
     tx.rollback().await.unwrap();
 }
 

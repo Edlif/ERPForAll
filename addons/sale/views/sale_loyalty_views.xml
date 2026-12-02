@@ -16,7 +16,7 @@
           <field name="company_id" invisible="1"/>
         </group>
         <footer>
-          <button name="action_apply_discount" type="object" string="Apply" class="btn-primary"/>
+          <button name="action_apply_discount" feature_setting="sale.group_discount_per_so_line" type="object" string="Apply" class="btn-primary"/>
           <button special="cancel" string="Discard" data-hotkey="j"/>
         </footer>
       </form>

@@ -143,10 +143,10 @@
     <field name="inherit_id" ref="view_picking_form"/>
     <field name="arch" type="xml">
       <xpath expr="//button[@name='action_cancel']" position="after">
-        <button name="action_add_to_batch" type="object" string="Add to Batch" groups="stock.group_stock_picking_batch" invisible="state in ('done', 'cancel') or batch_id"/>
+        <button name="action_add_to_batch" type="object" string="Add to Batch" groups="stock.group_stock_picking_batch" feature_group="stock.group_stock_picking_batch" invisible="state in ('done', 'cancel') or batch_id"/>
       </xpath>
       <xpath expr="//field[@name='origin']" position="after">
-        <field name="batch_id" readonly="1" groups="stock.group_stock_picking_batch"/>
+        <field name="batch_id" readonly="1" groups="stock.group_stock_picking_batch" feature_group="stock.group_stock_picking_batch"/>
       </xpath>
     </field>
   </record>

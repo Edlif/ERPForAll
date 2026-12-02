@@ -316,6 +316,45 @@ pub struct PurchaseOrderLine {
 
 #[methods(PurchaseOrderLine, addon = "purchase")]
 impl PurchaseOrderLine {
+    #[constrains("analytic_account_id")]
+    async fn _check_feature_analytic_account_id(
+        this: &RecordSet<PurchaseOrderLine>,
+        tx: &mut Transaction,
+    ) -> Result<()> {
+        erp_addon_account::feature_gates::check_commercial_dimension(
+            tx,
+            this.as_records(),
+            "analytic_account_id",
+        )
+        .await
+    }
+
+    #[constrains("analytic_distribution")]
+    async fn _check_feature_analytic_distribution(
+        this: &RecordSet<PurchaseOrderLine>,
+        tx: &mut Transaction,
+    ) -> Result<()> {
+        erp_addon_account::feature_gates::check_commercial_dimension(
+            tx,
+            this.as_records(),
+            "analytic_distribution",
+        )
+        .await
+    }
+
+    #[constrains("asset_id")]
+    async fn _check_feature_asset_id(
+        this: &RecordSet<PurchaseOrderLine>,
+        tx: &mut Transaction,
+    ) -> Result<()> {
+        erp_addon_account::feature_gates::check_commercial_dimension(
+            tx,
+            this.as_records(),
+            "asset_id",
+        )
+        .await
+    }
+
     #[constrains("analytic_distribution", "order_id")]
     async fn _check_analytic_distribution(
         this: &RecordSet<PurchaseOrderLine>,

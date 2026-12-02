@@ -18,7 +18,7 @@
             <group name="purchase_bill_control" string="Vendor bills">
               <field name="purchase_method" widget="radio"/>
             </group>
-            <group name="purchase_warnings" string="Notice on purchase orders" groups="purchase.group_warning_purchase">
+            <group name="purchase_warnings" string="Notice on purchase orders" groups="purchase.group_warning_purchase" feature_group="purchase.group_warning_purchase">
               <field name="purchase_line_warn_msg" placeholder="e.g. Verify specification before ordering."/>
             </group>
           </group>

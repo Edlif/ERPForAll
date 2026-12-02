@@ -8,9 +8,9 @@
       <list create="false" delete="false">
         <field name="product_id"/>
         <field name="location_id"/>
-        <field name="lot_id" groups="stock.group_production_lot"/>
-        <field name="package_id" groups="stock.group_tracking_lot"/>
-        <field name="owner_id" groups="stock.group_tracking_owner"/>
+        <field name="lot_id" groups="stock.group_production_lot" feature_group="stock.group_production_lot"/>
+        <field name="package_id" groups="stock.group_tracking_lot" feature_group="stock.group_tracking_lot"/>
+        <field name="owner_id" groups="stock.group_tracking_owner" feature_group="stock.group_tracking_owner"/>
         <field name="quantity" string="On Hand"/>
         <field name="reserved_quantity" string="Reserved"/>
         <field name="available_quantity" string="Available"/>
@@ -35,9 +35,9 @@
             <group string="Stock Position">
               <field name="product_id" readonly="1"/>
               <field name="location_id" readonly="1"/>
-              <field name="lot_id" readonly="1" groups="stock.group_production_lot"/>
-              <field name="package_id" readonly="1" groups="stock.group_tracking_lot"/>
-              <field name="owner_id" readonly="1" groups="stock.group_tracking_owner"/>
+              <field name="lot_id" readonly="1" groups="stock.group_production_lot" feature_group="stock.group_production_lot"/>
+              <field name="package_id" readonly="1" groups="stock.group_tracking_lot" feature_group="stock.group_tracking_lot"/>
+              <field name="owner_id" readonly="1" groups="stock.group_tracking_owner" feature_group="stock.group_tracking_owner"/>
               <field name="company_id" readonly="1"/>
             </group>
             <group string="Quantities &amp; Physical Count">
@@ -65,9 +65,9 @@
       <list string="Physical Inventory" create="false" delete="false">
         <field name="location_id"/>
         <field name="product_id"/>
-        <field name="lot_id" groups="stock.group_production_lot"/>
-        <field name="package_id" groups="stock.group_tracking_lot"/>
-        <field name="owner_id" groups="stock.group_tracking_owner"/>
+        <field name="lot_id" groups="stock.group_production_lot" feature_group="stock.group_production_lot"/>
+        <field name="package_id" groups="stock.group_tracking_lot" feature_group="stock.group_tracking_lot"/>
+        <field name="owner_id" groups="stock.group_tracking_owner" feature_group="stock.group_tracking_owner"/>
         <field name="quantity" string="On Hand"/>
         <field name="inventory_quantity" string="Counted"/>
         <field name="inventory_diff_quantity" string="Difference"/>
@@ -85,16 +85,16 @@
       <search string="Stock">
         <field name="product_id"/>
         <field name="location_id"/>
-        <field name="lot_id"/>
-        <field name="package_id"/>
-        <field name="owner_id"/>
+        <field name="lot_id" groups="stock.group_production_lot" feature_group="stock.group_production_lot"/>
+        <field name="package_id" groups="stock.group_tracking_lot" feature_group="stock.group_tracking_lot"/>
+        <field name="owner_id" groups="stock.group_tracking_owner" feature_group="stock.group_tracking_owner"/>
         <filter name="internal_loc" string="Internal Locations" domain="[('location_id.usage', '=', 'internal')]"/>
         <filter name="counted" string="Counted" domain="[('inventory_quantity_set', '=', True)]"/>
         <filter name="to_count" string="Scheduled Counts" domain="[('inventory_date', '!=', False)]"/>
         <group>
           <filter name="groupby_product" string="Product" context="{'group_by': 'product_id'}"/>
           <filter name="groupby_location" string="Location" context="{'group_by': 'location_id'}"/>
-          <filter name="groupby_lot" string="Lot/Serial Number" context="{'group_by': 'lot_id'}"/>
+          <filter name="groupby_lot" groups="stock.group_production_lot" feature_group="stock.group_production_lot" string="Lot/Serial Number" context="{'group_by': 'lot_id'}"/>
         </group>
       </search>
     </field>
@@ -133,9 +133,9 @@
               <field name="note" placeholder="e.g. Initial stock or cycle count"/>
             </group>
             <group>
-              <field name="lot_id" groups="stock.group_production_lot"/>
-              <field name="package_id" groups="stock.group_tracking_lot"/>
-              <field name="owner_id" groups="stock.group_tracking_owner"/>
+              <field name="lot_id" groups="stock.group_production_lot" feature_group="stock.group_production_lot"/>
+              <field name="package_id" groups="stock.group_tracking_lot" feature_group="stock.group_tracking_lot"/>
+              <field name="owner_id" groups="stock.group_tracking_owner" feature_group="stock.group_tracking_owner"/>
               <field name="company_id"/>
             </group>
           </group>

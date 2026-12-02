@@ -33,6 +33,7 @@ use super::{MODEL, TEMPLATES, view_error};
 struct CompiledView {
     guarded: GuardedArch,
     plan: Arc<GuardPlan>,
+    features: Vec<(erp_sdk::views::NodeIdx, &'static str, String)>,
 }
 
 /// The response of [`get_view`].
@@ -196,7 +197,8 @@ async fn compile_view(tx: &mut Transaction, view_id: ViewId, model: &str) -> Res
         descriptors.push(r.into_descriptor().map_err(view_error)?);
     }
     let catalogue = ViewCatalogue::new(descriptors).map_err(engine_error)?;
-    let combined = catalogue.combine(view_id.get()).map_err(engine_error)?;
+    let mut combined = catalogue.combine(view_id.get()).map_err(engine_error)?;
+    let features = combined.take_feature_attributes();
 
     // Record guards: the applied views of the primary chain that are limited to groups. An
     // extension view cannot have `group_ids`, and a view without groups is never
@@ -222,7 +224,11 @@ async fn compile_view(tx: &mut Transaction, view_id: ViewId, model: &str) -> Res
     )
     .map_err(engine_error)?;
     let plan = Arc::new(host_access::plan_of(&guarded)?);
-    Ok(CompiledView { guarded, plan })
+    Ok(CompiledView {
+        guarded,
+        plan,
+        features,
+    })
 }
 
 /// Get the detailed composition of the requested view, filtered for `env`'s user.
@@ -325,13 +331,32 @@ async fn with_checked_view_inner<R>(
         .await?;
 
     // 3. The transaction decides the plan; the bridge compares it with the bundle and filters
+    use erp_sdk::settings::Feature;
+    let mut rules = Vec::with_capacity(compiled.features.len());
+    for (node, attr, key) in &compiled.features {
+        let feature = match *attr {
+            "feature_group" => Feature::Group(key.as_str()),
+            "feature_setting" => Feature::Setting(key.as_str()),
+            "feature_company_field" => Feature::CompanyField(key.as_str()),
+            _ => return Err(Error::invariant("Unknown view feature attribute.")),
+        };
+        rules.push((*node, feature));
+    }
+    let requested = rules.iter().map(|&(_, feature)| feature).collect();
+    let disabled = crate::feature_gate::disabled_features(env, tx, &requested).await?;
     let evaluation = tx.evaluate_guards(env, &compiled.plan).await?;
-    let input = match panel_budget {
+    let mut input = match panel_budget {
         Some(budget) => {
             host_access::checked_panel_view_input(env, &compiled.guarded, &evaluation, budget)?
         }
         None => host_access::checked_view_input(env, &compiled.guarded, &evaluation)?,
     };
+    input.hide_nodes(
+        rules
+            .into_iter()
+            .filter(|(_, rule)| disabled.contains(rule))
+            .map(|(node, _)| node),
+    );
     consume(&input, view_id, selected.notices())
 }
 

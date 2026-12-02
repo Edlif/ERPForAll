@@ -483,6 +483,14 @@ impl StockPicking {
         mut vals_list: Vec<RawVals>,
         sup: Super,
     ) -> Result<Records> {
+        crate::features::check_inputs(
+            this.as_records(),
+            tx,
+            &vals_list,
+            true,
+            crate::features::PICKING_FIELDS,
+        )
+        .await?;
         let records = this.as_records();
         // before the type defaults: no reference number is drawn for a create that is refused
         records.check_access(tx, Operation::Create).await?;
@@ -542,6 +550,14 @@ impl StockPicking {
         vals: RawVals,
         sup: Super,
     ) -> Result<()> {
+        crate::features::check_inputs(
+            this.as_records(),
+            tx,
+            std::slice::from_ref(&vals),
+            false,
+            crate::features::PICKING_FIELDS,
+        )
+        .await?;
         let records = this.as_records();
         check_write(
             records,
@@ -561,6 +577,23 @@ impl StockPicking {
             &vals,
         )
         .await?;
+        if let Some(Cell::Id(id)) = vals.get("picking_type_id") {
+            let kind = records
+                .env()
+                .records("stock.picking.type")?
+                .browse([*id])?
+                .cell(tx, "code")
+                .await?;
+            if matches!(kind, Cell::Str(code) if code.as_ref() == "internal") {
+                crate::features::require(
+                    records.env(),
+                    tx,
+                    crate::features::LOCATIONS,
+                    "Multiple locations",
+                )
+                .await?;
+            }
+        }
         if vals.contains("batch_id") {
             records.check_access(tx, Operation::Write).await?;
             crate::batch::refuse_link(tx)?;
@@ -727,6 +760,14 @@ impl StockMoveLine {
         mut vals_list: Vec<RawVals>,
         sup: Super,
     ) -> Result<Records> {
+        crate::features::check_inputs(
+            this.as_records(),
+            tx,
+            &vals_list,
+            true,
+            crate::features::LINE_FIELDS,
+        )
+        .await?;
         let records = this.as_records();
         check_create(
             records,
@@ -750,6 +791,14 @@ impl StockMoveLine {
         vals: RawVals,
         sup: Super,
     ) -> Result<()> {
+        crate::features::check_inputs(
+            this.as_records(),
+            tx,
+            std::slice::from_ref(&vals),
+            false,
+            crate::features::LINE_FIELDS,
+        )
+        .await?;
         let records = this.as_records();
         check_write(
             records,

@@ -8,7 +8,7 @@
       <list>
         <field name="complete_name"/>
         <field name="usage"/>
-        <field name="storage_category_id" groups="stock.group_adv_location"/>
+        <field name="storage_category_id" groups="stock.group_stock_multi_locations" feature_group="stock.group_stock_multi_locations"/>
         <field name="company_id"/>
       </list>
     </field>
@@ -39,8 +39,8 @@
             <group>
               <field name="barcode"/>
               <field name="replenish_location"/>
-              <field name="storage_category_id" groups="stock.group_adv_location"/>
-              <field name="removal_strategy_id" groups="stock.group_adv_location" options="{'no_open': True}"/>
+              <field name="storage_category_id" groups="stock.group_stock_multi_locations" feature_group="stock.group_stock_multi_locations"/>
+              <field name="removal_strategy_id" groups="stock.group_adv_location" feature_group="stock.group_adv_location" options="{'no_open': True}"/>
             </group>
           </group>
           <notebook>

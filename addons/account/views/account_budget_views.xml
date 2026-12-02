@@ -46,6 +46,7 @@
     </field>
   </record>
   <record id="action_account_budget_profile" model="ir.actions.act_window">
+    <field name="group_ids" eval="[Command.link(ref('account.group_account_manager'))]"/>
     <field name="name">Budget Control Profiles (AVC)</field>
     <field name="res_model">account.budget.profile</field>
     <field name="view_mode">list,form</field>
@@ -183,6 +184,7 @@
     </field>
   </record>
   <record id="action_account_budget" model="ir.actions.act_window">
+    <field name="group_ids" eval="[Command.link(ref('account.group_account_readonly'))]"/>
     <field name="name">Budgets</field>
     <field name="res_model">account.budget</field>
     <field name="view_mode">list,form</field>
@@ -272,6 +274,7 @@
     </field>
   </record>
   <record id="action_account_budget_amendment" model="ir.actions.act_window">
+    <field name="group_ids" eval="[Command.link(ref('account.group_account_readonly'))]"/>
     <field name="name">Budget Amendments</field>
     <field name="res_model">account.budget.amendment</field>
     <field name="view_mode">list,form</field>
@@ -361,16 +364,17 @@
     </field>
   </record>
   <record id="action_account_budget_commitment" model="ir.actions.act_window">
+    <field name="group_ids" eval="[Command.link(ref('account.group_account_readonly'))]"/>
     <field name="name">Budget Commitments (PO)</field>
     <field name="res_model">account.budget.commitment</field>
     <field name="view_mode">list,form</field>
     <field name="view_id" ref="view_account_budget_commitment_list"/>
   </record>
 
-  <menuitem id="menu_account_budget" name="Budgets" parent="menu_finance_entries" action="action_account_budget" groups="account.group_budget_avc" sequence="45"/>
-  <menuitem id="menu_account_budget_amendment" name="Budget Amendments" parent="menu_finance_entries" action="action_account_budget_amendment" groups="account.group_budget_avc" sequence="46"/>
-  <menuitem id="menu_account_budget_commitment" name="Budget Commitments" parent="menu_finance_entries" action="action_account_budget_commitment" groups="account.group_budget_avc" sequence="47"/>
-  <menuitem id="menu_account_budget_profile" name="Budget Control Profiles" parent="menu_finance_configuration" action="action_account_budget_profile" groups="account.group_budget_avc" sequence="81"/>
+  <menuitem id="menu_account_budget" name="Budgets" parent="menu_finance_entries" action="action_account_budget" groups="account.group_account_readonly" sequence="45"/>
+  <menuitem id="menu_account_budget_amendment" name="Budget Amendments" parent="menu_finance_entries" action="action_account_budget_amendment" groups="account.group_account_readonly" sequence="46"/>
+  <menuitem id="menu_account_budget_commitment" name="Budget Commitments" parent="menu_finance_entries" action="action_account_budget_commitment" groups="account.group_account_readonly" sequence="47"/>
+  <menuitem id="menu_account_budget_profile" name="Budget Control Profiles" parent="menu_finance_configuration" action="action_account_budget_profile" groups="account.group_account_manager" sequence="81"/>
   <record id="menu_account_budget" model="ir.ui.menu"><field name="web_icon">lucide:trending-up</field></record>
   <record id="menu_account_budget_amendment" model="ir.ui.menu"><field name="web_icon">lucide:notebook-pen</field></record>
   <record id="menu_account_budget_commitment" model="ir.ui.menu"><field name="web_icon">lucide:lock</field></record>

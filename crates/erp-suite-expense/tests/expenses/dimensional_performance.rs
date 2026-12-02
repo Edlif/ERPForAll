@@ -108,6 +108,15 @@ fn performance_reports_hierarchies_intersections_and_unique_open_sources() {
             .begin_with(SUPERUSER_ID, Context::new().with_company_id(company))
             .await
             .unwrap();
+        let env = tx.env();
+        for group in [
+            erp_addon_account::COST_CENTER_GROUP,
+            erp_addon_account::BUDGET_AVC_GROUP,
+        ] {
+            erp_addon_base::ir_config_setting::toggle_group(&env, &mut tx, group, true)
+                .await
+                .unwrap();
+        }
         verify_title_upgrade(&mut tx).await;
         let costs = dimension(&mut tx, company, "Cost centers").await;
         let projects = dimension(&mut tx, company, "Projects in delivery").await;

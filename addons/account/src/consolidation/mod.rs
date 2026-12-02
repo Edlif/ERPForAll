@@ -69,6 +69,7 @@ pub struct ResPartnerTradingPartner {
 /// types (closing / monthly average / historical), and intercompany tolerance.
 #[model(
     name = "account.consolidation.group",
+    inherit = [crate::feature_gates::AccountingFeatureMixin],
     description = "Consolidation Group",
     order = "code, name, id",
     keys = [key(
@@ -432,6 +433,7 @@ impl AccountConsolidationGroup {
         this: &RecordSet<AccountConsolidationGroup>,
         tx: &mut Transaction,
     ) -> Result<()> {
+        crate::require_feature(tx, crate::CONSOLIDATION_GROUP).await?;
         let grp = this.ensure_one()?;
         grp.as_records().check_access(tx, Operation::Write).await?;
         tx.flush().await?;
@@ -483,6 +485,7 @@ impl AccountConsolidationGroup {
         this: &RecordSet<AccountConsolidationGroup>,
         tx: &mut Transaction,
     ) -> Result<()> {
+        crate::require_feature(tx, crate::CONSOLIDATION_GROUP).await?;
         let grp = this.ensure_one()?;
         grp.as_records().check_access(tx, Operation::Write).await?;
         tx.flush().await?;
@@ -614,6 +617,7 @@ pub(crate) fn default_fs_code_for_account_type(account_type: &str) -> Result<&'s
 /// consolidation method (`full`, `proportional`, `equity`) and exact ownership percentage.
 #[model(
     name = "account.consolidation.unit",
+    inherit = [crate::feature_gates::AccountingFeatureMixin],
     description = "Consolidation Unit",
     order = "is_parent desc, id",
     company_access = direct(field = "company_id", branch = "exact", empty = "deny"),
@@ -769,6 +773,7 @@ impl AccountConsolidationUnit {
 /// `account.consolidation.account`: unified Group Chart of Accounts (Financial Statement Item).
 #[model(
     name = "account.consolidation.account",
+    inherit = [crate::feature_gates::AccountingFeatureMixin],
     description = "Group Financial Statement Item",
     order = "sequence, code, id",
     keys = [key(
@@ -901,6 +906,7 @@ impl AccountConsolidationAccount {
 /// `account.consolidation.account.map`: maps a local legal entity GL account into a Group FS Item.
 #[model(
     name = "account.consolidation.account.map",
+    inherit = [crate::feature_gates::AccountingFeatureMixin],
     description = "Consolidation Account Mapping",
     order = "company_id, account_id, id",
     company_access = direct(field = "company_id", branch = "exact", empty = "deny"),

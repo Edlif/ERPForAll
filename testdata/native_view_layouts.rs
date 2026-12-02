@@ -81,8 +81,11 @@ pub fn check_matching(
     let mut applied = BTreeSet::new();
     let mut errors = Vec::new();
     for (id, name, model) in roots {
-        let combined = catalogue.combine(id).map_err(|e| format!("{name}: {e}"))?;
+        let mut combined = catalogue.combine(id).map_err(|e| format!("{name}: {e}"))?;
         applied.extend(combined.applied_view_ids().iter().copied());
+        // The host consumes feature guards after inheritance. Validate the enabled layout
+        // so every optional control is checked against its native renderer.
+        combined.take_feature_attributes();
         let arch = combined.arch();
         for group in erp_views::validate::group_refs(arch)? {
             if !groups.contains(group) {

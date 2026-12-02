@@ -4,6 +4,10 @@ erp_sdk::addon!(name = "acceptance_notes", depends = ["base"]);
 
 pub mod models;
 
+use erp_sdk::settings::Feature;
+const SHARED_NOTES: Feature<'static> = Feature::Setting("acceptance_notes.enabled");
+erp_sdk::feature_gates!(&[(SHARED_NOTES, &["acceptance_notes.note_action"])]);
+
 /// Native settings owned by Notes and exposed only after its real installation.
 fn settings() -> erp_sdk::Result<Vec<erp_sdk::settings::SettingDecl>> {
     use erp_sdk::settings::{ScopeKind, SettingDecl};

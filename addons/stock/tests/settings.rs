@@ -282,7 +282,11 @@ fn stock_panel_items_distinguish_available_addons_from_unavailable_features() {
             "Expiry dates",
             "product_expiry",
         ),
-        ("stock.module_stock_sms", "Text delivery", "stock_sms"),
+        (
+            "stock.module_stock_sms",
+            "Delivery notifications",
+            "stock_sms",
+        ),
         ("stock.module_delivery", "Carriers", "delivery"),
         (
             "stock.module_stock_dropshipping",
@@ -378,6 +382,74 @@ fn stock_panel_items_distinguish_available_addons_from_unavailable_features() {
             item.scope_restriction(),
             None,
             "{key}: groups are database-wide"
+        );
+    }
+}
+
+#[test]
+fn inventory_options_gate_menu_bookmark_and_print_actions_together() {
+    use erp_sdk::settings::{FEATURE_GATES, Feature};
+    let targets: BTreeMap<_, _> = FEATURE_GATES
+        .iter()
+        .filter(|(addon, _)| addon.name == erp_addon_stock::ADDON.name)
+        .flat_map(|(_, rules)| rules.iter())
+        .flat_map(|(feature, ids)| ids.iter().map(move |id| (*id, *feature)))
+        .collect();
+    for (group, ids) in [
+        (
+            "stock.group_stock_multi_locations",
+            &[
+                "stock.menu_stock_internal",
+                "stock.action_picking_tree_internal",
+                "stock.action_stock_location",
+                "stock.action_stock_storage_category",
+                "stock.action_stock_putaway_rule",
+            ][..],
+        ),
+        (
+            "stock.group_adv_location",
+            &[
+                "stock.menu_stock_route",
+                "stock.action_stock_route",
+                "stock.action_stock_rule",
+            ],
+        ),
+        (
+            "stock.group_production_lot",
+            &["stock.menu_stock_lot", "stock.action_stock_lot"],
+        ),
+        (
+            "stock.group_tracking_lot",
+            &[
+                "stock.menu_stock_package",
+                "stock.action_stock_package",
+                "stock.action_stock_package_type",
+            ],
+        ),
+        (
+            "stock.group_stock_picking_batch",
+            &[
+                "stock.menu_stock_picking_batch",
+                "stock.action_picking_batch",
+            ],
+        ),
+        (
+            "stock.group_stock_lot_print_gs1",
+            &["stock.action_report_lot_label_gs1"],
+        ),
+    ] {
+        for id in ids {
+            assert_eq!(targets.get(id), Some(&Feature::Group(group)), "{id}");
+        }
+    }
+    for id in [
+        "stock.action_picking_tree_incoming",
+        "stock.action_picking_tree_outgoing",
+        "stock.action_report_deliveryslip",
+    ] {
+        assert!(
+            !targets.contains_key(id),
+            "{id} must remain available in a single-location warehouse"
         );
     }
 }

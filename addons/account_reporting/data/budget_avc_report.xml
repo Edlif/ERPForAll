@@ -73,6 +73,6 @@
     <field name="tag">reporting.report</field>
     <field name="params" eval="{'report': ref('report_budget_avc')}"/>
   </record>
-  <menuitem id="menu_budget_avc_report" name="Budget Availability Control" parent="menu_account_reporting" action="action_budget_avc_report" groups="account.group_budget_avc" sequence="66"/>
+  <menuitem id="menu_budget_avc_report" name="Budget Availability Control" parent="menu_account_reporting" action="action_budget_avc_report" groups="account.group_account_readonly" sequence="66"/>
   <record id="menu_budget_avc_report" model="ir.ui.menu"><field name="web_icon">lucide:shield-check</field></record>
 </erp>

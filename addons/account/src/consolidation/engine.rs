@@ -82,6 +82,7 @@ pub fn pair_ic_balances_inc(
 /// Consolidation Group and reporting period.
 #[model(
     name = "account.consolidation.run",
+    inherit = [crate::feature_gates::AccountingFeatureMixin],
     description = "Consolidation Run",
     order = "date_to desc, id desc"
 )]
@@ -346,6 +347,7 @@ impl AccountConsolidationRun {
         this: &RecordSet<AccountConsolidationRun>,
         tx: &mut Transaction,
     ) -> Result<()> {
+        crate::require_feature(tx, crate::CONSOLIDATION_GROUP).await?;
         let run = this.ensure_one()?;
         run.as_records().check_access(tx, Operation::Write).await?;
         tx.flush().await?;
@@ -1696,6 +1698,7 @@ impl AccountConsolidationRun {
         this: &RecordSet<AccountConsolidationRun>,
         tx: &mut Transaction,
     ) -> Result<()> {
+        crate::require_feature(tx, crate::CONSOLIDATION_GROUP).await?;
         let run = this.ensure_one()?;
         run.as_records().check_access(tx, Operation::Write).await?;
         tx.flush().await?;
@@ -1747,6 +1750,7 @@ impl AccountConsolidationRun {
 /// unrealized profit in inventory elimination, PPA amortization).
 #[model(
     name = "account.consolidation.adjustment",
+    inherit = [crate::feature_gates::AccountingFeatureMixin],
     description = "Consolidation Top-Side Adjustment",
     order = "date desc, id desc"
 )]
@@ -1955,6 +1959,7 @@ impl AccountConsolidationAdjustment {
         this: &RecordSet<AccountConsolidationAdjustment>,
         tx: &mut Transaction,
     ) -> Result<()> {
+        crate::require_feature(tx, crate::CONSOLIDATION_GROUP).await?;
         let adj = this.ensure_one()?;
         adj.as_records().check_access(tx, Operation::Write).await?;
         tx.flush().await?;
@@ -2038,6 +2043,7 @@ impl AccountConsolidationAdjustment {
 /// `account.consolidation.adjustment.line`: one line of a top-side consolidation adjustment.
 #[model(
     name = "account.consolidation.adjustment.line",
+    inherit = [crate::feature_gates::AccountingFeatureMixin],
     description = "Consolidation Adjustment Line",
     order = "id",
     company_access = unrestricted(reason = "Adjustment lines inherit scope from their parent consolidation run.")
@@ -2238,6 +2244,7 @@ impl AccountConsolidationAdjustmentLine {
 /// (`00_translated`, `10_manual_adjustment`, `20_ic_elimination`, `30_nci`).
 #[model(
     name = "account.consolidation.line",
+    inherit = [crate::feature_gates::AccountingFeatureMixin],
     description = "Consolidation Ledger Line",
     order = "consolidation_account_id, posting_level, id",
     company_access = unrestricted(reason = "Consolidation lines are generated from authorized unit reads inside a consolidation run."),

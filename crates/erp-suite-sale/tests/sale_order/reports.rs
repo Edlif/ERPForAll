@@ -632,3 +632,51 @@ fn a_salesperson_prints_own_quotations_only() {
         db.cleanup().await.unwrap();
     });
 }
+
+#[test]
+fn disabling_sales_margins_removes_the_columns_from_both_report_definitions() {
+    run(async {
+        let (db, installed) = cloned_sale().await;
+        let mut tx = installed.begin(SUPERUSER_ID).await.unwrap();
+        let company = xmlid(&mut tx, "base", "main_company").await;
+        admin(&mut tx).await;
+        let seller = user(&mut tx, "report-feature-seller", "group_sale_salesman").await;
+        let ledger = xmlid(&mut tx, "sale", "report_sales_ledger").await;
+        let product = xmlid(&mut tx, "sale", "report_sales_by_product").await;
+        tx.commit().await.unwrap();
+        let orm = policy_orm(&db, &installed).await;
+        for enabled in [false, true] {
+            let mut change = installed.begin(SUPERUSER_ID).await.unwrap();
+            set_setting(
+                &mut change,
+                erp_addon_sale::settings::DISPLAY_MARGINS,
+                Value::Bool(enabled),
+            )
+            .await;
+            change.commit().await.unwrap();
+            let mut tx = orm
+                .begin(erp_orm::UserId::new(seller).unwrap())
+                .await
+                .unwrap();
+            let env = tx.env().with_company(company).unwrap();
+            let bounds = erp_addon_reporting::settings::read(&env, &mut tx)
+                .await
+                .unwrap();
+            for id in [ledger, product] {
+                let report =
+                    erp_addon_reporting::definition::load(&env, &mut tx, id, true, &bounds)
+                        .await
+                        .unwrap();
+                for label in ["margin", "margin_pct"] {
+                    assert_eq!(
+                        report.columns.iter().any(|c| c.label == label),
+                        enabled,
+                        "report {id}: {label}"
+                    );
+                }
+                assert!(report.columns.iter().any(|c| c.label == "untaxed"));
+            }
+            tx.rollback().await.unwrap();
+        }
+    });
+}

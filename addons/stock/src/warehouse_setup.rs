@@ -254,7 +254,9 @@ pub(crate) async fn create_locations(
     }
     let env = without_defaults(records.env());
     let model = env.records("stock.location")?;
-    let view_ids = model.create(tx, views).await?.ids();
+    let view_ids = crate::features::create_derived(&model, tx, views)
+        .await?
+        .ids();
     // a barcode another location of the company already uses is left empty
     let mut candidates = Vec::new();
     let mut companies = Vec::new();
@@ -318,7 +320,10 @@ pub(crate) async fn create_locations(
             subs.push(vals);
         }
     }
-    let mut sub_ids = model.create(tx, subs).await?.ids().into_iter();
+    let mut sub_ids = crate::features::create_derived(&model, tx, subs)
+        .await?
+        .ids()
+        .into_iter();
     for (vals, generated) in vals_list.iter_mut().zip(plan.iter_mut()) {
         let Some(generated) = generated else {
             continue;
@@ -482,21 +487,8 @@ pub(crate) async fn create_operation_types(
     }
     tx.flush().await?;
     // Internal transfers start active only where storage locations are on for every user.
-    let rows = tx
-        .query(
-            "SELECT EXISTS (SELECT 1 FROM res_groups_implied_rel r \
-         JOIN ir_model_data u ON u.model = 'res.groups' AND u.module = 'base' \
-         AND u.name = 'group_user' AND u.res_id = r.gid \
-         JOIN ir_model_data m ON m.model = 'res.groups' AND m.module = 'stock' \
-         AND m.name = 'group_stock_multi_locations' AND m.res_id = r.hid)",
-            &[],
-        )
-        .await?;
-    let multi_locations: bool = rows
-        .first()
-        .ok_or_else(|| Error::internal("the storage-location setting probe returned no row"))?
-        .try_get(0)
-        .map_err(|e| Error::db("Reading the storage-location setting failed.").with_source(e))?;
+    let multi_locations =
+        erp_addon_base::feature_gate::group_enabled(tx, crate::features::LOCATIONS).await?;
     let rows = tx
         .query(
             "SELECT coalesce(max(sequence), 0)::int8 FROM stock_picking_type",
@@ -709,7 +701,8 @@ async fn create_ship_only_routes(tx: &mut Transaction, env: &Env, ids: &[i64]) -
                 .set_commands("warehouse_ids", [Command::set([warehouse])]))
         })
         .collect::<Result<Vec<_>>>()?;
-    let routes = env.records("stock.route")?.create(tx, route_values).await?;
+    let routes =
+        crate::features::create_derived(&env.records("stock.route")?, tx, route_values).await?;
     let route_ids = routes.ids();
     let rule_values = deliveries
         .iter()
@@ -731,7 +724,8 @@ async fn create_ship_only_routes(tx: &mut Transaction, env: &Env, ids: &[i64]) -
                 .set_cell("location_dest_id", Cell::Id(delivery.destination))
         })
         .collect();
-    let rules = env.records("stock.rule")?.create(tx, rule_values).await?;
+    let rules =
+        crate::features::create_derived(&env.records("stock.rule")?, tx, rule_values).await?;
     if route_ids.len() != deliveries.len() || rules.ids().len() != deliveries.len() {
         return Err(Error::invariant(
             "A ship-only warehouse route or rule was not created.",

@@ -24,3 +24,18 @@ fn declared_note_requires_name_company_and_owner() {
     assert_eq!(rich_body.ty.type_name(), "html");
     assert!(!rich_body.required);
 }
+
+#[test]
+fn shared_notes_are_controlled_by_the_switch_and_settings_remain_reachable() {
+    let (_, rules) = erp_sdk::settings::FEATURE_GATES
+        .iter()
+        .find(|(owner, _)| owner.name == addon_acceptance_notes::ADDON.name)
+        .expect("Notes must publish its feature gate");
+    assert_eq!(
+        *rules,
+        &[(
+            erp_sdk::settings::Feature::Setting("acceptance_notes.enabled"),
+            &["acceptance_notes.note_action"][..]
+        )]
+    );
+}

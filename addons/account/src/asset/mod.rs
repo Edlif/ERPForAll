@@ -158,6 +158,7 @@ async fn currency_scale(tx: &mut Transaction, currency_id: i64) -> Result<u32> {
 /// and default depreciation parameters.
 #[model(
     name = "account.asset.category",
+    inherit = [crate::feature_gates::AccountingFeatureMixin],
     description = "Asset Class",
     order = "code, name, id",
     check_company_auto = true,
@@ -308,6 +309,7 @@ impl AccountAssetCategory {
 /// schedules, CIP cost accumulation, multi-receiver capitalization, and disposal.
 #[model(
     name = "account.asset",
+    inherit = [crate::feature_gates::AccountingFeatureMixin],
     description = "Fixed Asset",
     order = "acquisition_date desc, id desc",
     check_company_auto = true,
@@ -904,6 +906,7 @@ impl AccountAsset {
         this: &RecordSet<AccountAsset>,
         tx: &mut Transaction,
     ) -> Result<()> {
+        crate::require_feature(tx, crate::ASSET_CIP_GROUP).await?;
         let asset = this.ensure_one()?;
         asset
             .as_records()
@@ -1034,6 +1037,7 @@ impl AccountAsset {
         this: &RecordSet<AccountAsset>,
         tx: &mut Transaction,
     ) -> Result<()> {
+        crate::require_feature(tx, crate::ASSET_CIP_GROUP).await?;
         let asset = this.ensure_one()?;
         asset
             .as_records()
@@ -1109,6 +1113,7 @@ impl AccountAsset {
         this: &RecordSet<AccountAsset>,
         tx: &mut Transaction,
     ) -> Result<()> {
+        crate::require_feature(tx, crate::ASSET_CIP_GROUP).await?;
         let asset = this.ensure_one()?;
         asset
             .as_records()
@@ -1127,6 +1132,7 @@ impl AccountAsset {
         this: &RecordSet<AccountAsset>,
         tx: &mut Transaction,
     ) -> Result<()> {
+        crate::require_feature(tx, crate::ASSET_CIP_GROUP).await?;
         let asset = this.ensure_one()?;
         asset
             .as_records()
@@ -1298,6 +1304,7 @@ impl AccountAsset {
     #[method]
     #[rpc(effect = write)]
     pub async fn action_close(this: &RecordSet<AccountAsset>, tx: &mut Transaction) -> Result<()> {
+        crate::require_feature(tx, crate::ASSET_CIP_GROUP).await?;
         let asset = this.ensure_one()?;
         asset
             .as_records()
@@ -1506,6 +1513,7 @@ async fn post_asset_depreciation(
 /// `account.asset.depreciation.line`: one scheduled depreciation installment of an asset.
 #[model(
     name = "account.asset.depreciation.line",
+    inherit = [crate::feature_gates::AccountingFeatureMixin],
     description = "Asset Depreciation Line",
     order = "sequence, id",
     check_company_auto = true,
@@ -1596,6 +1604,7 @@ impl AccountAssetDepreciationLine {}
 /// installments up to `cutoff_date` for a company.
 #[model(
     name = "account.asset.depreciation.run",
+    inherit = [crate::feature_gates::AccountingFeatureMixin],
     description = "Periodic Depreciation Run",
     order = "cutoff_date desc, id desc",
     check_company_auto = true,
@@ -1722,6 +1731,7 @@ impl AccountAssetDepreciationRun {
         this: &RecordSet<AccountAssetDepreciationRun>,
         tx: &mut Transaction,
     ) -> Result<()> {
+        crate::require_feature(tx, crate::ASSET_CIP_GROUP).await?;
         const MAX_LINES_PER_RUN: i64 = 500;
         let run = this.ensure_one()?;
         run.as_records().check_access(tx, Operation::Write).await?;

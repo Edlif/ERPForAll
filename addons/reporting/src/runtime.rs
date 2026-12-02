@@ -24,6 +24,15 @@ impl Prepared {
     }
 }
 
+/// Viewing or exporting a report requires ordinary access, its activation switch and
+/// any additional audience restrictions from the addon which supplies the report.
+pub(crate) async fn require_viewer(env: &Env, tx: &mut Transaction, id: i64) -> Result<()> {
+    let report = env.records("reporting.report")?.browse([id])?;
+    report.check_access(tx, erp_sdk::Operation::Read).await?;
+    erp_addon_base::feature_gate::require_record(env, tx, "reporting.report", id).await?;
+    report.call(tx, "_check_report_viewer", ()).await
+}
+
 pub(crate) async fn prepare(
     env: &Env,
     tx: &mut Transaction,
@@ -31,6 +40,7 @@ pub(crate) async fn prepare(
     input: &Json,
     strict: bool,
 ) -> Result<Prepared> {
+    require_viewer(env, tx, report).await?;
     let bounds = settings::read(env, tx).await?;
     let def = definition::load(env, tx, report, true, &bounds).await?;
     let provider = provider::find(env, &def.provider)?;

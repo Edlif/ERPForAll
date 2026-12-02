@@ -71,6 +71,22 @@ async fn read_partner_info(
     Ok(map)
 }
 
+async fn validate_notice(tx: &mut Transaction, label: &str, values: Vec<Value>) -> Result<()> {
+    if values.iter().any(Value::is_truthy)
+        && !erp_addon_base::feature_gate::group_enabled(tx, WARNING_GROUP).await?
+    {
+        return Err(Error::user(
+            "Enable Warnings in Purchase settings before entering a notice.",
+        ));
+    }
+    check_length(tx, &crate::ADDON, label, values).await
+}
+
+async fn show_warnings(env: &Env, tx: &mut Transaction) -> Result<bool> {
+    Ok(tx.has_group(env, WARNING_GROUP).await?
+        && erp_addon_base::feature_gate::group_enabled(tx, WARNING_GROUP).await?)
+}
+
 /// One banner line: the record label and its message; no separator when the record has no label.
 fn banner_entry(label: &str, msg: &str) -> String {
     if label.is_empty() {
@@ -100,7 +116,7 @@ impl PurchasePartnerWarnings {
         tx: &mut Transaction,
     ) -> Result<()> {
         let values = this.as_records().values(tx, "purchase_warn_msg").await?;
-        check_length(tx, &crate::ADDON, "Purchase order notice", values).await
+        validate_notice(tx, "Purchase order notice", values).await
     }
 }
 
@@ -127,7 +143,7 @@ impl PurchaseProductWarnings {
             .as_records()
             .values(tx, "purchase_line_warn_msg")
             .await?;
-        check_length(tx, &crate::ADDON, "Purchase order line notice", values).await
+        validate_notice(tx, "Purchase order line notice", values).await
     }
 }
 
@@ -144,7 +160,7 @@ impl PurchaseOrderLine {
         tx: &mut Transaction,
         out: &mut Assign<'_, PurchaseOrderLine>,
     ) -> Result<()> {
-        if !tx.has_group(this.env(), WARNING_GROUP).await? {
+        if !show_warnings(this.env(), tx).await? {
             for index in 0..this.len() {
                 out.set(index, PurchaseOrderLine::PURCHASE_LINE_WARN_MSG, None)?;
             }
@@ -208,7 +224,7 @@ impl PurchaseOrder {
         tx: &mut Transaction,
         out: &mut Assign<'_, PurchaseOrder>,
     ) -> Result<()> {
-        if !tx.has_group(this.env(), WARNING_GROUP).await? {
+        if !show_warnings(this.env(), tx).await? {
             for index in 0..this.len() {
                 out.set(index, PurchaseOrder::PURCHASE_WARNING_TEXT, None)?;
             }

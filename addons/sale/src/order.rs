@@ -1049,6 +1049,8 @@ impl SaleOrder {
                 );
             }
         }
+        crate::settings::filter_defaults(tx, &mut values, crate::settings::ORDER_FEATURE_FIELDS)
+            .await?;
         Ok(values)
     }
 
@@ -1068,6 +1070,13 @@ impl SaleOrder {
             .check_access(tx, Operation::Create)
             .await?;
         refuse_context_defaults(&env, "sales order", CREATE_REFUSED)?;
+        crate::settings::check_inputs(
+            tx,
+            Some(&env),
+            &vals_list,
+            crate::settings::ORDER_FEATURE_FIELDS,
+        )
+        .await?;
         for vals in &vals_list {
             refuse_operation_fields(tx, vals, CREATE_REFUSED)?;
             crate::amounts::refuse_derived(
@@ -1136,6 +1145,13 @@ impl SaleOrder {
         if records.is_empty() || vals.is_empty() {
             return sup.call(tx, records, (vals,)).await;
         }
+        crate::settings::check_inputs(
+            tx,
+            None,
+            std::slice::from_ref(&vals),
+            crate::settings::ORDER_FEATURE_FIELDS,
+        )
+        .await?;
         let written: BTreeSet<&str> = vals
             .iter()
             .map(|(name, _)| name)
@@ -1333,6 +1349,7 @@ impl SaleOrder {
     ) -> Result<()> {
         let records = this.as_records();
         records.check_access(tx, Operation::Write).await?;
+        crate::settings::require(tx, crate::settings::GROUP_PRICELIST).await?;
         let ids: BTreeSet<i64> = records.ids().into_iter().collect();
         if ids.is_empty() {
             return Ok(());

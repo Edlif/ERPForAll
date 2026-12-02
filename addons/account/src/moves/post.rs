@@ -333,6 +333,9 @@ impl Header {
 #[derive(Default)]
 struct LineFacts {
     native_allocations: bool,
+    controlling_input: bool,
+    asset_input: bool,
+    consolidation_input: bool,
     accountable: i64,
     unbalanced: Option<String>,
     mixed_off_balance: bool,
@@ -340,6 +343,32 @@ struct LineFacts {
     foreign_accounts: Vec<i64>,
     /// A line carries taxes or is a tax line, so the entry reaches the tax report.
     taxed: bool,
+}
+
+// Do not silently drop a supplied accounting dimension when posting an existing draft or import.
+// Native bill allocations and exact historical analytic / trading-partner reversals are exempt.
+fn require_posting_features(
+    lines: &LineFacts,
+    controlling: bool,
+    assets: bool,
+    consolidation: bool,
+) -> Result<()> {
+    if lines.asset_input && !assets {
+        return Err(Error::validation(
+            "This entry references a fixed asset. Enable Fixed Assets & Construction in Progress before posting or reversing its costs.",
+        ));
+    }
+    if lines.controlling_input && !controlling {
+        return Err(Error::validation(
+            "This entry has a cost-center allocation. Enable Cost Center & Profit Center Controlling before posting it.",
+        ));
+    }
+    if lines.consolidation_input && !consolidation {
+        return Err(Error::validation(
+            "This entry names an intercompany trading partner. Enable Group Financial Statement Consolidation before posting it.",
+        ));
+    }
+    Ok(())
 }
 
 /// Post the draft entries of `moves` (3). Atomic: a refusal leaves every entry as it
@@ -435,7 +464,26 @@ pub async fn post_moves(tx: &mut Transaction, moves: &Records) -> Result<()> {
         // Controlling: auto-assign default cost centers, enforce mandatory/locks/validity against
         // the resolved accounting dates, stamp intercompany trading partners, and check real-time
         // Budget AVC before posting.
-        crate::controlling::apply_default_cost_centers(tx, &ids).await?;
+        use erp_sdk::settings::Feature;
+        let feature_groups = BTreeSet::from([
+            Feature::Group(crate::COST_CENTER_GROUP),
+            Feature::Group(crate::CONSOLIDATION_GROUP),
+            Feature::Group(crate::ASSET_CIP_GROUP),
+            Feature::Group(crate::BUDGET_AVC_GROUP),
+        ]);
+        let disabled =
+            erp_addon_base::feature_gate::disabled_features(moves.env(), tx, &feature_groups)
+                .await?;
+        let controlling = !disabled.contains(&Feature::Group(crate::COST_CENTER_GROUP));
+        let budgeting = !disabled.contains(&Feature::Group(crate::BUDGET_AVC_GROUP));
+        let assets = !disabled.contains(&Feature::Group(crate::ASSET_CIP_GROUP));
+        let consolidation = !disabled.contains(&Feature::Group(crate::CONSOLIDATION_GROUP));
+        for lines in facts.values() {
+            require_posting_features(lines, controlling, assets, consolidation)?;
+        }
+        if controlling {
+            crate::controlling::apply_default_cost_centers(tx, &ids).await?;
+        }
         let dimensional: Vec<_> = pairs
             .iter()
             .copied()
@@ -444,10 +492,14 @@ pub async fn post_moves(tx: &mut Transaction, moves: &Records) -> Result<()> {
         if !dimensional.is_empty() {
             super::bill_ledger::materialize(tx, moves.env(), &dimensional).await?;
         }
-        crate::controlling::validate_move_cost_centers(tx, moves.env(), &pairs).await?;
-        stamp_trading_partners_for_moves(tx, &ids).await?;
+        if controlling {
+            crate::controlling::validate_move_cost_centers(tx, moves.env(), &pairs).await?;
+        }
+        if consolidation {
+            stamp_trading_partners_for_moves(tx, &ids).await?;
+        }
         let avc_touched =
-            crate::budget::avc::check_and_apply_move_avc(tx, moves.env(), &pairs).await?;
+            crate::budget::avc::apply_move_avc(tx, moves.env(), &pairs, budgeting).await?;
 
         set_state(tx, &pairs, "posted").await?;
         // the history of the entries (a no-op without a tracking addon such as the mail bridge)
@@ -467,12 +519,16 @@ pub async fn post_moves(tx: &mut Transaction, moves: &Records) -> Result<()> {
                 .map(|((id, date), h)| (*id, Cell::Date(h.date), Cell::Date(*date))),
         )?;
         number(tx, moves, &headers, &dates).await?;
-        create_analytic_lines_for_moves(tx, moves.env(), &ids).await?;
-        crate::asset::cip::record_cip_lines_for_moves(tx, moves.env(), &ids).await?;
+        create_analytic_lines_for_moves(tx, moves.env(), &ids, controlling).await?;
+        if assets {
+            crate::asset::cip::record_cip_lines_for_moves(tx, moves.env(), &ids).await?;
+        }
         if !avc_touched.is_empty() {
             crate::budget::refresh_budget_lines(tx, &avc_touched).await?;
         }
-        crate::budget::refresh_matching_budget_lines_for_moves(tx, &ids).await?;
+        if budgeting {
+            crate::budget::refresh_matching_budget_lines_for_moves(tx, &ids).await?;
+        }
         // customer and vendor ranks last, so the partner rows stay locked for the shortest time;
         // invoice documents only, so plain entries run no statement
         let documents: Vec<i64> = headers
@@ -517,6 +573,7 @@ async fn create_analytic_lines_for_moves(
     tx: &mut Transaction,
     env: &Env,
     move_ids: &[i64],
+    controlling: bool,
 ) -> Result<()> {
     if move_ids.is_empty() {
         return Ok(());
@@ -529,9 +586,10 @@ async fn create_analytic_lines_for_moves(
        l.analytic_distribution,l.analytic_account_id,cur.rounding,original.id
        FROM account_move_line l JOIN account_move m ON m.id=l.move_id JOIN res_company c ON c.id=l.company_id JOIN res_currency cur ON cur.id=c.currency_id {exact}
        WHERE l.move_id=ANY($1::int8[])
+         AND ($2::boolean OR original.id IS NOT NULL OR l.bill_source_line_id IS NOT NULL)
          AND (l.balance<>0 OR (l.bill_source_line_id IS NOT NULL AND l.amount_currency<>0))
          AND (l.analytic_account_id IS NOT NULL OR l.analytic_distribution IS NOT NULL OR l.analytic_reversal_line_id IS NOT NULL)
-       ORDER BY l.id",exact=crate::controlling::EXACT_REVERSAL_JOIN),&[&move_ids]).await?;
+       ORDER BY l.id",exact=crate::controlling::EXACT_REVERSAL_JOIN),&[&move_ids, &controlling]).await?;
     let originals: Vec<i64> = rows
         .iter()
         .map(|r| r.try_get::<_, Option<i64>>(11))
@@ -1590,29 +1648,36 @@ async fn line_facts(tx: &mut Transaction, ids: &[i64]) -> Result<BTreeMap<i64, L
     let text_types: Vec<&str> = TEXT_LINE_TYPES.to_vec();
     let rows = tx
         .query(
-            "SELECT m.id::int8, \
+            &format!("SELECT m.id::int8, \
              count(l.id) FILTER (WHERE l.display_type IS NULL \
                                  OR l.display_type <> ALL($2::text[]))::int8, \
              CASE WHEN COALESCE(sum(l.balance), 0) <> 0 THEN sum(l.balance)::text END, \
              COALESCE(array_agg(DISTINCT l.account_id::int8) \
-                      FILTER (WHERE a.active IS FALSE), '{}'), \
+                      FILTER (WHERE a.active IS FALSE), '{{}}'), \
              COALESCE(array_agg(DISTINCT l.account_id::int8) FILTER (WHERE l.account_id IS NOT NULL \
                AND NOT EXISTS (SELECT 1 FROM account_account_res_company_rel r \
                  WHERE r.account_account_id = l.account_id \
                    AND r.res_company_id = ANY (string_to_array(rtrim(co.parent_path, '/'), '/')::int8[]))), \
-               '{}'), \
+               '{{}}'), \
              COALESCE(bool_or(l.tax_line_id IS NOT NULL OR l.tax_repartition_line_id IS NOT NULL \
                OR EXISTS (SELECT 1 FROM account_move_line_account_tax_rel r \
                           WHERE r.account_move_line_id = l.id)), false), \
              COALESCE(bool_or(a.account_type = 'off_balance') \
                       AND bool_or(a.account_type <> 'off_balance'), false), \
              COALESCE(bool_or(l.bill_dimension_allocation IS NOT NULL OR (m.move_type IN ('in_invoice','in_refund') AND \
-                 (l.analytic_reversal_line_id IS NOT NULL OR (co.native_bill_dimensions AND a.internal_group='expense')))), false) \
+                 (l.analytic_reversal_line_id IS NOT NULL OR (co.native_bill_dimensions AND a.internal_group='expense')))), false), \
+             COALESCE(bool_or(original.id IS NULL AND l.bill_source_line_id IS NULL AND \
+                  (l.analytic_account_id IS NOT NULL OR coalesce(l.analytic_distribution,'{{}}'::jsonb) <> '{{}}'::jsonb) AND \
+                  NOT (coalesce(co.native_bill_dimensions,false) AND m.move_type IN ('in_invoice','in_refund') AND \
+                       l.display_type='product' AND coalesce(a.internal_group,'')='expense')),false), \
+             COALESCE(bool_or(l.asset_id IS NOT NULL),false), \
+             COALESCE(bool_or(l.trading_partner_company_id IS NOT NULL AND \
+                  l.trading_partner_company_id IS DISTINCT FROM original.trading_partner_company_id),false) \
              FROM account_move m \
              JOIN res_company co ON co.id = m.company_id \
              LEFT JOIN account_move_line l ON l.move_id = m.id \
              LEFT JOIN account_account a ON a.id = l.account_id \
-             WHERE m.id = ANY($1::int8[]) GROUP BY m.id ORDER BY m.id",
+             {exact} WHERE m.id = ANY($1::int8[]) GROUP BY m.id ORDER BY m.id", exact=crate::controlling::EXACT_REVERSAL_JOIN),
             &[&ids, &text_types],
         )
         .await?;
@@ -1629,6 +1694,9 @@ async fn line_facts(tx: &mut Transaction, ids: &[i64]) -> Result<BTreeMap<i64, L
                 taxed: row.try_get(5).map_err(db)?,
                 mixed_off_balance: row.try_get(6).map_err(db)?,
                 native_allocations: row.try_get(7).map_err(db)?,
+                controlling_input: row.try_get(8).map_err(db)?,
+                asset_input: row.try_get(9).map_err(db)?,
+                consolidation_input: row.try_get(10).map_err(db)?,
             },
         );
     }
@@ -2124,5 +2192,41 @@ mod tests {
             shifted_date(d(2024, 2, 1), d(2026, 11, 16), Month, true, true).unwrap(),
             d(2024, 2, 29)
         );
+    }
+}
+
+#[cfg(test)]
+mod feature_posting_tests {
+    use super::*;
+
+    #[test]
+    fn ordinary_postings_work_with_every_switch_off_and_tagged_drafts_need_their_switch() {
+        for (lines, required) in [
+            (
+                LineFacts {
+                    asset_input: true,
+                    ..Default::default()
+                },
+                (false, true, false),
+            ),
+            (
+                LineFacts {
+                    controlling_input: true,
+                    ..Default::default()
+                },
+                (true, false, false),
+            ),
+            (
+                LineFacts {
+                    consolidation_input: true,
+                    ..Default::default()
+                },
+                (false, false, true),
+            ),
+        ] {
+            assert!(require_posting_features(&lines, false, false, false).is_err());
+            assert!(require_posting_features(&lines, required.0, required.1, required.2).is_ok());
+        }
+        assert!(require_posting_features(&LineFacts::default(), false, false, false).is_ok());
     }
 }

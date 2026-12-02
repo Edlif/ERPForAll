@@ -92,9 +92,17 @@ pub(crate) async fn fill_from_types(
     vals_list: &mut [RawVals],
 ) -> Result<()> {
     let context = records.env().context();
-    let default_type = match context.get("default_picking_type_id") {
-        Some(Value::Int(id)) => Some(id),
-        _ => None,
+    let default_type = if vals_list.iter().any(|v| !v.contains("picking_type_id")) {
+        match records
+            .default_get(tx, &["picking_type_id"])
+            .await?
+            .get("picking_type_id")
+        {
+            Some(Value::Int(id)) => Some(*id),
+            _ => None,
+        }
+    } else {
+        None
     };
     // a reference given as the context default wins, as in the reference
     let default_named = matches!(
@@ -119,16 +127,38 @@ pub(crate) async fn fill_from_types(
         _ => None,
     };
     let mut rows: HashMap<i64, [Option<i64>; 4]> = HashMap::new();
+    let mut internal = false;
     for row in records
         .env()
         .records("stock.picking.type")?
         .browse(types)?
-        .read_with(tx, &TYPE_DEFAULTS, Load::Raw)
+        .read_with(
+            tx,
+            &[
+                "sequence_id",
+                "default_location_src_id",
+                "default_location_dest_id",
+                "company_id",
+                "code",
+            ],
+            Load::Raw,
+        )
         .await?
     {
         let id = id_of(row.get("id"))
             .ok_or_else(|| Error::internal("An operation type was read without its id."))?;
+        internal |=
+            matches!(row.get("code"), Some(Value::Str(code)) if code.as_ref() == "internal");
         rows.insert(id, TYPE_DEFAULTS.map(|field| id_of(row.get(field))));
+    }
+    if internal {
+        crate::features::require_create(
+            records,
+            tx,
+            crate::features::LOCATIONS,
+            "Multiple locations",
+        )
+        .await?;
     }
     for vals in vals_list.iter_mut() {
         // a missing type is left to the foreign key

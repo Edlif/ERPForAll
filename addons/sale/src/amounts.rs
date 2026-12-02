@@ -150,6 +150,9 @@ pub(crate) async fn heads(
     ] {
         columns.insert(field, orders.cells(tx, field).await?);
     }
+    let has_pricelist = columns["pricelist_id"].iter().any(|value| !value.is_null());
+    let use_pricelist =
+        has_pricelist && crate::settings::read_bool(tx, crate::settings::GROUP_PRICELIST).await?;
     let mut out = BTreeMap::new();
     for (i, id) in orders.ids().into_iter().enumerate() {
         let cell = |field: &str| -> Result<&Cell> {
@@ -167,7 +170,11 @@ pub(crate) async fn heads(
             Head {
                 company: required("company_id")?,
                 currency: required("currency_id")?,
-                pricelist: id_of(cell("pricelist_id")?, "pricelist_id")?,
+                pricelist: if use_pricelist {
+                    id_of(cell("pricelist_id")?, "pricelist_id")?
+                } else {
+                    None
+                },
                 fiscal_position: id_of(cell("fiscal_position_id")?, "fiscal_position_id")?,
                 date_order: match cell("date_order")? {
                     Cell::DateTime(at) => *at,
@@ -761,6 +768,13 @@ pub(crate) async fn head_for_onchange(
         None
     } else {
         id_of(&order.cell(tx, "pricelist_id").await?, "pricelist_id")?
+    };
+    let pricelist = if pricelist.is_some()
+        && !crate::settings::read_bool(tx, crate::settings::GROUP_PRICELIST).await?
+    {
+        None
+    } else {
+        pricelist
     };
     let fiscal_position = if order.is_empty() {
         None

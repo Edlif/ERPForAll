@@ -4,6 +4,24 @@
 use super::*;
 use erp_addon_base::ir_config_setting::{describe, toggle_group, write_values};
 
+async fn seed_warnings_enabled(tx: &mut Transaction, enabled: bool) {
+    let internal = xmlid(tx, "base", "group_user").await;
+    let warning = RecId::from_real(xmlid(tx, "purchase", "group_warning_purchase").await).unwrap();
+    let command = if enabled {
+        Command::Link(warning)
+    } else {
+        Command::Unlink(warning)
+    };
+    tx.env()
+        .records("res.groups")
+        .unwrap()
+        .browse([internal])
+        .unwrap()
+        .write(tx, RawVals::new().set_commands("implied_ids", [command]))
+        .await
+        .unwrap();
+}
+
 #[test]
 fn purchase_warnings_group_gating_validation_computation_and_settings_toggle() {
     run(async {
@@ -215,7 +233,8 @@ fn purchase_warnings_group_gating_validation_computation_and_settings_toggle() {
             .await
             .unwrap();
 
-        // Populate warning texts as superuser while the feature group is still disabled.
+        // Enter the notices while warnings are on; disabling preserves those historical values.
+        seed_warnings_enabled(&mut tx, true).await;
         setup_env
             .records("res.partner")
             .unwrap()
@@ -249,6 +268,15 @@ fn purchase_warnings_group_gating_validation_computation_and_settings_toggle() {
             )
             .await
             .unwrap();
+        seed_warnings_enabled(&mut tx, false).await;
+        let refusal = write(
+            &mut tx,
+            &partners.browse([vendor_id]).unwrap(),
+            RawVals::new().set_cell("purchase_warn_msg", text("Disabled notice")),
+        )
+        .await
+        .unwrap_err();
+        assert!(refusal.message().contains("Enable Warnings"));
         tx.commit().await.unwrap();
         drop(tx);
 
@@ -735,8 +763,6 @@ fn purchase_warnings_follow_the_callers_own_rights_and_current_notes() {
                 .set_cell("currency_id", Cell::Id(currency)),
         )
         .await;
-        let user_group = xmlid(&mut tx, "base", "group_user").await;
-        let warning_group = xmlid(&mut tx, "purchase", "group_warning_purchase").await;
         let buyer_group = xmlid(&mut tx, "purchase", "group_purchase_user").await;
         let manager_group = xmlid(&mut tx, "purchase", "group_purchase_manager").await;
         let system_group = xmlid(&mut tx, "base", "group_system").await;
@@ -751,6 +777,7 @@ fn purchase_warnings_follow_the_callers_own_rights_and_current_notes() {
         let narrow_buyer = user(&mut tx, "notice-narrow", &[buyer_group], &[company]).await;
         let manager = user(&mut tx, "notice-manager", &[manager_group], &[company]).await;
 
+        seed_warnings_enabled(&mut tx, true).await;
         let parent = create_one(
             &mut tx,
             company,
@@ -872,20 +899,6 @@ fn purchase_warnings_follow_the_callers_own_rights_and_current_notes() {
         )
         .await
         .unwrap();
-        tx.env()
-            .records("res.groups")
-            .unwrap()
-            .browse([user_group])
-            .unwrap()
-            .write(
-                &mut tx,
-                RawVals::new().set_commands(
-                    "implied_ids",
-                    [Command::Link(RecId::from_real(warning_group).unwrap())],
-                ),
-            )
-            .await
-            .unwrap();
         tx.commit().await.unwrap();
         drop(tx);
         let orm = purchase_policy_orm(&db, &orm, &[]).await;
@@ -1066,6 +1079,7 @@ fn purchase_notice_length_follows_the_system_parameter() {
         let orm = install(&db).await;
         let mut tx = orm.begin(SUPERUSER_ID).await.unwrap();
         let company = xmlid(&mut tx, "base", "main_company").await;
+        seed_warnings_enabled(&mut tx, true).await;
         let vendor = create_one(
             &mut tx,
             company,

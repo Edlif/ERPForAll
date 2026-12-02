@@ -278,10 +278,11 @@ fn crm_combined_layouts_render_with_the_native_view_contract()
     let mut applied = BTreeSet::new();
     let mut errors = Vec::new();
     for (id, name, model) in roots {
-        let combined = catalogue
+        let mut combined = catalogue
             .combine(id)
             .map_err(|err| format!("{name}: {err}"))?;
         applied.extend(combined.applied_view_ids());
+        combined.take_feature_attributes();
         let arch = combined.arch();
         let kind = arch.root().tag();
         if matches!(

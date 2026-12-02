@@ -5,8 +5,10 @@
 
 use std::collections::BTreeMap;
 
+use erp_addon_base::ResCompany;
 use erp_addon_base::ir_config_setting::read_values;
 use erp_addon_stock::picking::StockPicking;
+use erp_sdk::settings::Feature;
 use erp_sdk::views::wire::{SettingsScope, WireId};
 use erp_sdk::{ErrorKind, GroupValue, Operation, ReadGroup, prelude::*};
 
@@ -18,6 +20,50 @@ erp_sdk::addon!(
 
 const EMAIL_KEY: &str = "stock.stock_move_email_validation";
 const SMS_KEY: &str = "stock.stock_text_confirmation";
+
+erp_sdk::feature_gates!(&[(
+    Feature::CompanyField("stock_notifications_enabled"),
+    &[
+        "stock_sms.menu_stock_delivery_notification",
+        "stock_sms.action_stock_delivery_notification",
+    ]
+)]);
+
+#[extend(ResCompany, addon = "stock_sms")]
+struct NotificationCompany {
+    /// Exposes the delivery log when either notification channel is enabled.
+    #[field(
+        boolean,
+        compute = "_compute_stock_notifications_enabled",
+        string = "Delivery Notifications Enabled"
+    )]
+    pub stock_notifications_enabled: bool,
+}
+
+#[methods(ResCompany, addon = "stock_sms")]
+impl NotificationCompany {
+    #[compute(depends = [])]
+    async fn _compute_stock_notifications_enabled(
+        this: &RecordSet<ResCompany>,
+        tx: &mut Transaction,
+        out: &mut Assign<'_, ResCompany>,
+    ) -> Result<()> {
+        for (index, id) in this.rec_ids().iter().enumerate() {
+            let enabled = if let Some(id) = id.as_real() {
+                let (email, sms) = confirmation_flags(tx, id.get()).await?;
+                email || sms
+            } else {
+                false
+            };
+            out.set(
+                index,
+                NotificationCompany::STOCK_NOTIFICATIONS_ENABLED,
+                enabled,
+            )?;
+        }
+        Ok(())
+    }
+}
 
 fn default_now(_ctx: &erp_sdk::DefaultContext) -> Value {
     Value::DateTime(DateTime::now())
@@ -86,6 +132,83 @@ pub struct StockDeliveryNotification {
     pub state: Option<Arc<str>>,
 }
 
+#[methods(StockDeliveryNotification, addon = "stock_sms")]
+impl StockDeliveryNotification {
+    #[constrains(
+        "company_id",
+        "channel",
+        "picking_id",
+        "partner_id",
+        "recipient",
+        "message",
+        "sent_at",
+        "state"
+    )]
+    async fn _check_notification_channel(
+        this: &RecordSet<StockDeliveryNotification>,
+        tx: &mut Transaction,
+    ) -> Result<()> {
+        require_log_channels(this, tx).await
+    }
+
+    #[method(override)]
+    async fn unlink(
+        this: &RecordSet<StockDeliveryNotification>,
+        tx: &mut Transaction,
+        sup: Super,
+    ) -> Result<()> {
+        this.as_records()
+            .check_access(tx, Operation::Unlink)
+            .await?;
+        require_log_channels(this, tx).await?;
+        sup.call(tx, this.as_records(), ()).await
+    }
+}
+
+async fn require_log_channels(
+    records: &RecordSet<StockDeliveryNotification>,
+    tx: &mut Transaction,
+) -> Result<()> {
+    if records.env().principal().kind() == erp_sdk::PrincipalKind::System && records.env().su() {
+        return Ok(());
+    }
+    let companies = records
+        .mapped(tx, StockDeliveryNotification::COMPANY_ID)
+        .await?;
+    let channels = records
+        .mapped(tx, StockDeliveryNotification::CHANNEL)
+        .await?;
+    let mut checked = BTreeMap::new();
+    for (company, channel) in companies.into_iter().zip(channels) {
+        let Some(company) = company.and_then(|id| id.as_real()).map(|id| id.get()) else {
+            return Err(Error::validation(
+                "A delivery notification needs a company.",
+            ));
+        };
+        let flags = if let Some(flags) = checked.get(&company) {
+            *flags
+        } else {
+            let flags = confirmation_flags(tx, company).await?;
+            checked.insert(company, flags);
+            flags
+        };
+        if !channel_enabled(channel.as_deref(), flags) {
+            return Err(Error::user(
+                "Enable this delivery notification channel for the document's company first.",
+            ));
+        }
+    }
+    Ok(())
+}
+
+fn channel_enabled(channel: Option<&str>, (email, sms): (bool, bool)) -> bool {
+    match channel {
+        Some("email") => email,
+        Some("sms") => sms,
+        _ => false,
+    }
+}
+
 async fn confirmation_flags(tx: &mut Transaction, company_id: i64) -> Result<(bool, bool)> {
     let env = tx.env().sudo(true).with_company(company_id)?;
     let wire_company = u64::try_from(company_id)
@@ -101,19 +224,18 @@ async fn confirmation_flags(tx: &mut Transaction, company_id: i64) -> Result<(bo
         vec![EMAIL_KEY.to_owned(), SMS_KEY.to_owned()],
     )
     .await?;
-    let json = erp_sdk::serde_json::to_value(&read)
-        .map_err(|e| Error::internal(format!("delivery confirmation setting read: {e}")))?;
-    let values = json["values"].as_array().ok_or_else(|| {
-        Error::internal("delivery confirmation settings response missing 'values'")
-    })?;
     let flag = |key: &str| -> Result<bool> {
-        let entry = values
+        match read
+            .values
             .iter()
-            .find(|v| v["key"] == key)
-            .ok_or_else(|| Error::internal(format!("setting '{key}' missing from response")))?;
-        entry["value"]
-            .as_bool()
-            .ok_or_else(|| Error::internal(format!("setting '{key}' value is not a boolean")))
+            .find(|entry| entry.key == key)
+            .map(|entry| &entry.value)
+        {
+            Some(erp_sdk::views::wire::SettingValue::Boolean(enabled)) => Ok(*enabled),
+            _ => Err(Error::invariant(format!(
+                "Invalid delivery notification setting {key}."
+            ))),
+        }
     };
     Ok((flag(EMAIL_KEY)?, flag(SMS_KEY)?))
 }
@@ -194,6 +316,17 @@ impl StockPickingSms {
         let records = this.as_records();
         records.check_access(tx, Operation::Read).await?;
         let id = records.ensure_one()?.int()?;
+        let Cell::Id(company) = records.cell(tx, "company_id").await? else {
+            return Err(Error::invariant(
+                "Delivery notifications require a transfer company.",
+            ));
+        };
+        let (email, sms) = confirmation_flags(tx, company).await?;
+        if !email && !sms {
+            return Err(Error::user(
+                "Enable a delivery notification channel for this company first.",
+            ));
+        }
         let mut action = erp_sdk::ValueMap::new();
         action.insert("type".into(), Value::str("ir.actions.act_window"));
         action.insert("name".into(), Value::str("Delivery Notifications"));
@@ -335,6 +468,14 @@ pub fn format_confirmation_message(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn delivery_log_checks_the_channel_of_each_document() {
+        assert!(channel_enabled(Some("email"), (true, false)));
+        assert!(!channel_enabled(Some("sms"), (true, false)));
+        assert!(channel_enabled(Some("sms"), (false, true)));
+        assert!(!channel_enabled(Some("email"), (false, false)));
+    }
 
     #[test]
     fn formats_delivery_confirmation_with_and_without_origin() {

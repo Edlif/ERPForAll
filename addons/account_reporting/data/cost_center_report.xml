@@ -59,6 +59,6 @@
     <field name="tag">reporting.report</field>
     <field name="params" eval="{'report': ref('report_cost_center_performance')}"/>
   </record>
-  <menuitem id="menu_cost_center_performance" name="Cost Center Performance" parent="menu_account_reporting" action="action_cost_center_performance" groups="account.group_cost_center_controlling" sequence="62"/>
+  <menuitem id="menu_cost_center_performance" name="Cost Center Performance" parent="menu_account_reporting" action="action_cost_center_performance" groups="account.group_account_readonly" sequence="62"/>
   <record id="menu_cost_center_performance" model="ir.ui.menu"><field name="web_icon">lucide:network</field></record>
 </erp>

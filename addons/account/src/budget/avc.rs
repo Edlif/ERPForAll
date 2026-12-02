@@ -533,12 +533,27 @@ pub async fn check_and_apply_move_avc(
     env: &Env,
     move_dates: &[(i64, Date)],
 ) -> Result<Vec<i64>> {
+    let enabled = erp_addon_base::feature_gate::group_enabled(tx, crate::BUDGET_AVC_GROUP).await?;
+    apply_move_avc(tx, env, move_dates, enabled).await
+}
+
+pub(crate) async fn apply_move_avc(
+    tx: &mut Transaction,
+    env: &Env,
+    move_dates: &[(i64, Date)],
+    enabled: bool,
+) -> Result<Vec<i64>> {
     if move_dates.is_empty() {
         return Ok(Vec::new());
     }
     let (move_ids, dates): (Vec<i64>, Vec<Date>) = move_dates.iter().copied().unzip();
     if !lock_budget_lines_for_moves(tx, &move_ids).await? {
         return Ok(Vec::new());
+    }
+    // An invoice must liquidate an existing obligation even after AVC was switched off.
+    let released = reconcile_linked_bills(tx, &move_ids, &move_ids).await?;
+    if !enabled {
+        return Ok(released.into_keys().collect());
     }
     let lines = tx
         .query(
@@ -556,7 +571,6 @@ pub async fn check_and_apply_move_avc(
             &[&move_ids, &dates],
         )
         .await?;
-    let released = reconcile_linked_bills(tx, &move_ids, &move_ids).await?;
     let mut touched_budget_lines: Vec<_> = released.keys().copied().collect();
     let can_override = has_override_right(tx, env).await?;
     let mut postings =

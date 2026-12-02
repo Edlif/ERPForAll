@@ -104,10 +104,10 @@
           </group>
           <notebook>
             <page string="Routes" name="routes">
-              <field name="route_ids"/>
+              <field name="route_ids" groups="stock.group_adv_location" feature_group="stock.group_adv_location"/>
             </page>
             <page string="Storage Capacities" name="capacities">
-              <field name="storage_category_capacity_ids"/>
+              <field name="storage_category_capacity_ids" groups="stock.group_stock_multi_locations" feature_group="stock.group_stock_multi_locations"/>
             </page>
           </notebook>
         </sheet>

@@ -3,7 +3,7 @@ summary = "Delivery email and SMS confirmation notifications on transfer validat
 category = "Inventory"
 author = "ERPForAll"
 license = "MIT OR Apache-2.0"
-version = "1.1.0"
+version = "1.2.0"
 depends = ["base", "stock"]
 data = [
     "security/ir.access.csv",

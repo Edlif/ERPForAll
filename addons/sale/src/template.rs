@@ -78,6 +78,52 @@ pub struct SaleOrderTemplate {
 #[methods(SaleOrderTemplate, addon = "sale")]
 impl SaleOrderTemplate {
     #[method(override)]
+    async fn create(
+        this: &RecordSet<SaleOrderTemplate>,
+        tx: &mut Transaction,
+        vals_list: Vec<RawVals>,
+        sup: Super,
+    ) -> Result<Records> {
+        crate::settings::require(tx, crate::settings::USE_QUOTATION_TEMPLATES).await?;
+        crate::settings::check_inputs(
+            tx,
+            Some(this.env()),
+            &vals_list,
+            crate::settings::TEMPLATE_FEATURE_FIELDS,
+        )
+        .await?;
+        sup.call(tx, this.as_records(), (vals_list,)).await
+    }
+
+    #[method(override)]
+    async fn write(
+        this: &RecordSet<SaleOrderTemplate>,
+        tx: &mut Transaction,
+        vals: RawVals,
+        sup: Super,
+    ) -> Result<()> {
+        crate::settings::require(tx, crate::settings::USE_QUOTATION_TEMPLATES).await?;
+        crate::settings::check_inputs(
+            tx,
+            None,
+            std::slice::from_ref(&vals),
+            crate::settings::TEMPLATE_FEATURE_FIELDS,
+        )
+        .await?;
+        sup.call(tx, this.as_records(), (vals,)).await
+    }
+
+    #[method(override)]
+    async fn unlink(
+        this: &RecordSet<SaleOrderTemplate>,
+        tx: &mut Transaction,
+        sup: Super,
+    ) -> Result<()> {
+        crate::settings::require(tx, crate::settings::USE_QUOTATION_TEMPLATES).await?;
+        sup.call(tx, this.as_records(), ()).await
+    }
+
+    #[method(override)]
     async fn default_get(
         this: &RecordSet<SaleOrderTemplate>,
         tx: &mut Transaction,
@@ -92,6 +138,8 @@ impl SaleOrderTemplate {
         {
             values.insert("company_id".to_owned(), Value::Int(cid));
         }
+        crate::settings::filter_defaults(tx, &mut values, crate::settings::TEMPLATE_FEATURE_FIELDS)
+            .await?;
         Ok(values)
     }
 }
@@ -158,12 +206,34 @@ pub struct SaleOrderTemplateLine {
 #[methods(SaleOrderTemplateLine, addon = "sale")]
 impl SaleOrderTemplateLine {
     #[method(override)]
+    async fn write(
+        this: &RecordSet<SaleOrderTemplateLine>,
+        tx: &mut Transaction,
+        vals: RawVals,
+        sup: Super,
+    ) -> Result<()> {
+        crate::settings::require(tx, crate::settings::USE_QUOTATION_TEMPLATES).await?;
+        sup.call(tx, this.as_records(), (vals,)).await
+    }
+
+    #[method(override)]
+    async fn unlink(
+        this: &RecordSet<SaleOrderTemplateLine>,
+        tx: &mut Transaction,
+        sup: Super,
+    ) -> Result<()> {
+        crate::settings::require(tx, crate::settings::USE_QUOTATION_TEMPLATES).await?;
+        sup.call(tx, this.as_records(), ()).await
+    }
+
+    #[method(override)]
     async fn create(
         this: &RecordSet<SaleOrderTemplateLine>,
         tx: &mut Transaction,
         mut vals_list: Vec<RawVals>,
         sup: Super,
     ) -> Result<Records> {
+        crate::settings::require(tx, crate::settings::USE_QUOTATION_TEMPLATES).await?;
         let env = this.env().clone();
         for vals in &mut vals_list {
             if let Some(Cell::Id(pid)) = vals.get("product_id").cloned() {
@@ -265,12 +335,34 @@ pub struct SaleOrderTemplateOption {
 #[methods(SaleOrderTemplateOption, addon = "sale")]
 impl SaleOrderTemplateOption {
     #[method(override)]
+    async fn write(
+        this: &RecordSet<SaleOrderTemplateOption>,
+        tx: &mut Transaction,
+        vals: RawVals,
+        sup: Super,
+    ) -> Result<()> {
+        crate::settings::require(tx, crate::settings::USE_QUOTATION_TEMPLATES).await?;
+        sup.call(tx, this.as_records(), (vals,)).await
+    }
+
+    #[method(override)]
+    async fn unlink(
+        this: &RecordSet<SaleOrderTemplateOption>,
+        tx: &mut Transaction,
+        sup: Super,
+    ) -> Result<()> {
+        crate::settings::require(tx, crate::settings::USE_QUOTATION_TEMPLATES).await?;
+        sup.call(tx, this.as_records(), ()).await
+    }
+
+    #[method(override)]
     async fn create(
         this: &RecordSet<SaleOrderTemplateOption>,
         tx: &mut Transaction,
         mut vals_list: Vec<RawVals>,
         sup: Super,
     ) -> Result<Records> {
+        crate::settings::require(tx, crate::settings::USE_QUOTATION_TEMPLATES).await?;
         let env = this.env().clone();
         for vals in &mut vals_list {
             if let Some(Cell::Id(pid)) = vals.get("product_id").cloned() {
@@ -397,12 +489,48 @@ pub struct SaleOrderOption {
 #[methods(SaleOrderOption, addon = "sale")]
 impl SaleOrderOption {
     #[method(override)]
+    async fn default_get(
+        this: &RecordSet<SaleOrderOption>,
+        tx: &mut Transaction,
+        names: Vec<String>,
+        sup: Super,
+    ) -> Result<erp_sdk::ValueMap> {
+        let mut values = sup.call(tx, this.as_records(), (names,)).await?;
+        crate::settings::filter_defaults(tx, &mut values, crate::settings::DISCOUNT_FIELD).await?;
+        Ok(values)
+    }
+
+    #[method(override)]
+    async fn write(
+        this: &RecordSet<SaleOrderOption>,
+        tx: &mut Transaction,
+        vals: RawVals,
+        sup: Super,
+    ) -> Result<()> {
+        crate::settings::check_inputs(
+            tx,
+            None,
+            std::slice::from_ref(&vals),
+            crate::settings::DISCOUNT_FIELD,
+        )
+        .await?;
+        sup.call(tx, this.as_records(), (vals,)).await
+    }
+
+    #[method(override)]
     async fn create(
         this: &RecordSet<SaleOrderOption>,
         tx: &mut Transaction,
         mut vals_list: Vec<RawVals>,
         sup: Super,
     ) -> Result<Records> {
+        crate::settings::check_inputs(
+            tx,
+            Some(this.env()),
+            &vals_list,
+            crate::settings::DISCOUNT_FIELD,
+        )
+        .await?;
         let env = this.env().clone();
         let order_ids: BTreeSet<i64> = vals_list
             .iter()
@@ -586,6 +714,7 @@ impl SaleOrder {
             .as_records()
             .check_access(tx, Operation::Write)
             .await?;
+        crate::settings::require(tx, crate::settings::USE_QUOTATION_TEMPLATES).await?;
         let oid = order.as_records().ids()[0];
         let env = strip_default_context(order.env());
 
@@ -639,8 +768,12 @@ impl SaleOrder {
                         Cell::Date(Date::from_days(today.days() + days)),
                     );
                 }
-                uvals.insert("require_signature".into(), Cell::Bool(req_sig));
-                uvals.insert("require_payment".into(), Cell::Bool(req_pay));
+                let signature = req_sig
+                    && crate::settings::read_bool(tx, crate::settings::PORTAL_CONFIRMATION_SIGN).await?;
+                let payment = req_pay
+                    && crate::settings::read_bool(tx, crate::settings::PORTAL_CONFIRMATION_PAY).await?;
+                uvals.insert("require_signature".into(), Cell::Bool(signature));
+                uvals.insert("require_payment".into(), Cell::Bool(payment));
                 if let Some(n) = note
                     && !n.trim().is_empty()
                 {

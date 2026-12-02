@@ -125,6 +125,7 @@ impl StockPackage {
             .check_access(tx, Operation::Create)
             .await?;
         let env = this.env();
+        crate::features::require(env, tx, crate::features::PACKAGES, "Packages").await?;
         let today = match env.company_id()? {
             Some(cid) => erp_addon_base::company_calendar::business_date(tx, cid).await?,
             None => env.context_today()?,
@@ -158,6 +159,7 @@ impl StockPicking {
     ) -> Result<()> {
         let records = this.as_records().clone();
         records.check_access(tx, Operation::Write).await?;
+        crate::features::require(records.env(), tx, crate::features::PACKAGES, "Packages").await?;
         let id = records.ensure_one()?.int()?;
         tx.savepoint(async move |tx| {
             tx.flush().await?;
@@ -216,5 +218,38 @@ impl StockPicking {
             Ok(())
         })
         .await
+    }
+}
+
+#[methods(StockPackage, addon = "stock")]
+impl StockPackage {
+    #[method(override)]
+    async fn write(
+        this: &RecordSet<StockPackage>,
+        tx: &mut Transaction,
+        vals: RawVals,
+        sup: Super,
+    ) -> Result<()> {
+        crate::features::require(this.env(), tx, crate::features::PACKAGES, "Packages").await?;
+        sup.call(tx, this.as_records(), (vals,)).await
+    }
+    #[method(override)]
+    async fn unlink(
+        this: &RecordSet<StockPackage>,
+        tx: &mut Transaction,
+        sup: Super,
+    ) -> Result<()> {
+        crate::features::require(this.env(), tx, crate::features::PACKAGES, "Packages").await?;
+        sup.call(tx, this.as_records(), ()).await
+    }
+    #[method(override)]
+    async fn upsert(
+        this: &RecordSet<StockPackage>,
+        tx: &mut Transaction,
+        call: erp_sdk::UpsertCall,
+        sup: Super,
+    ) -> Result<erp_sdk::UpsertResult> {
+        crate::features::require(this.env(), tx, crate::features::PACKAGES, "Packages").await?;
+        sup.call(tx, this.as_records(), (call,)).await
     }
 }

@@ -320,6 +320,15 @@ impl ReportingReport {
         runtime::check_saved(this.env(), tx, &ids).await
     }
 
+    /// Addons may further restrict the audience of their own report definitions.
+    #[method]
+    async fn _check_report_viewer(
+        _this: &RecordSet<ReportingReport>,
+        _tx: &mut Transaction,
+    ) -> Result<()> {
+        Ok(())
+    }
+
     /// Open the saved definition in the report viewer as the current user.
     #[method]
     #[rpc(effect = read)]
@@ -329,6 +338,7 @@ impl ReportingReport {
     ) -> Result<Value> {
         let records = this.as_records();
         let id = records.ensure_one()?.int()?;
+        runtime::require_viewer(this.env(), tx, id).await?;
         let names = records.values(tx, "name").await?;
         let name = names
             .first()

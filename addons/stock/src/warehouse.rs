@@ -592,6 +592,14 @@ impl StockWarehouse {
             records.check_access(tx, erp_sdk::Operation::Create).await?;
             let mut vals_list = vals_list;
             crate::warehouse_setup::fill_defaults(&records, tx, &mut vals_list).await?;
+            crate::features::check_inputs(
+                &records,
+                tx,
+                &vals_list,
+                true,
+                crate::features::WAREHOUSE_FIELDS,
+            )
+            .await?;
             let plan =
                 crate::warehouse_setup::create_locations(&records, tx, &mut vals_list).await?;
             let created = sup.call(tx, &records, (vals_list,)).await?;
@@ -621,6 +629,14 @@ impl StockWarehouse {
         vals: RawVals,
         sup: Super,
     ) -> Result<()> {
+        crate::features::check_inputs(
+            this.as_records(),
+            tx,
+            std::slice::from_ref(&vals),
+            false,
+            crate::features::WAREHOUSE_FIELDS,
+        )
+        .await?;
         let steps_changed = vals.contains("reception_steps") || vals.contains("delivery_steps");
         if !this.is_empty() && vals.contains("company_id") {
             check_company_write(this.as_records(), tx, &vals).await?;

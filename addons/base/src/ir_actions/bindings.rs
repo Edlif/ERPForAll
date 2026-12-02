@@ -186,6 +186,17 @@ pub async fn get_bindings(tx: &mut Transaction, env: &Env, model: &str) -> Resul
         .await?;
     // one membership for every binding: the principal is resolved once, nothing is allocated per
     // binding
+    let disabled = crate::feature_gate::disabled_records(
+        env,
+        tx,
+        &[
+            "ir.actions.report",
+            "ir.actions.act_window",
+            "ir.actions.server",
+            "ir.actions.client",
+        ],
+    )
+    .await?;
     let membership = tx.group_membership(env).await?;
     let mut out = Bindings::default();
     for (entries, target) in [
@@ -193,6 +204,12 @@ pub async fn get_bindings(tx: &mut Transaction, env: &Env, model: &str) -> Resul
         (&shared.report, &mut out.report),
     ] {
         for entry in entries.iter() {
+            if disabled
+                .get(entry.kind)
+                .is_some_and(|ids| ids.contains(&entry.id.get()))
+            {
+                continue;
+            }
             if !entry.groups.is_empty() && !membership.has_any(&entry.groups)? {
                 continue;
             }
@@ -226,6 +243,7 @@ struct SharedBindings {
 
 /// One bound action in the cache.
 struct CachedBinding {
+    kind: &'static str,
     id: ActionId,
     /// What the caller gets.
     values: Arc<ValueMap>,
@@ -428,6 +446,7 @@ async fn read_typed(
             .map(|(_, _, t)| t.clone())
             .ok_or_else(|| Error::programming(format!("action {id} was not asked for")))?;
         let entry = CachedBinding {
+            kind: spec.name,
             id: ActionId::new(id).map_err(|_| bad("id"))?,
             values: Arc::new(values),
             groups,

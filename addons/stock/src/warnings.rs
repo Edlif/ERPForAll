@@ -59,7 +59,9 @@ impl StockPicking {
         tx: &mut Transaction,
         out: &mut Assign<'_, StockPicking>,
     ) -> Result<()> {
-        if !tx.has_group(this.env(), WARNING_GROUP).await? {
+        if !tx.has_group(this.env(), WARNING_GROUP).await?
+            || !erp_addon_base::feature_gate::group_enabled(tx, WARNING_GROUP).await?
+        {
             for index in 0..this.len() {
                 out.set(index, StockPicking::PICKING_WARNING_TEXT, None)?;
             }

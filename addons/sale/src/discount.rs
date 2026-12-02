@@ -100,6 +100,7 @@ impl SaleOrderDiscount {
             .as_records()
             .check_access(tx, Operation::Write)
             .await?;
+        crate::settings::require(tx, crate::settings::GROUP_DISCOUNT_PER_SO_LINE).await?;
         let order_id = wizard
             .get(tx, SaleOrderDiscount::SALE_ORDER_ID)
             .await?
@@ -317,6 +318,7 @@ impl SaleOrder {
     ) -> Result<Value> {
         let rec = this.ensure_one()?;
         rec.as_records().check_access(tx, Operation::Write).await?;
+        crate::settings::require(tx, crate::settings::GROUP_DISCOUNT_PER_SO_LINE).await?;
         let oid = rec.as_records().ids()[0];
         Ok(Value::Json(Arc::new(json!({
             "type": "ir.actions.act_window",

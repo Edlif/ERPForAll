@@ -61,6 +61,6 @@
     <record id="menu_analytic_report" model="ir.ui.menu"><field name="web_icon">lucide:git-branch</field></record>
   </data>
   <record id="action_dimension_analysis" model="ir.actions.client"><field name="name">Dimension analysis</field><field name="tag">account_reporting.dimension_analysis</field></record>
-  <menuitem id="menu_dimension_analysis" name="Dimension analysis" parent="menu_account_reporting" action="action_dimension_analysis" groups="account.group_account_readonly,account.group_cost_center_controlling" sequence="61"/>
+  <menuitem id="menu_dimension_analysis" name="Dimension analysis" parent="menu_account_reporting" action="action_dimension_analysis" groups="account.group_account_readonly" sequence="61"/>
   <record id="menu_dimension_analysis" model="ir.ui.menu"><field name="web_icon">lucide:layers</field></record>
 </erp>

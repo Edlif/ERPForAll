@@ -10,6 +10,7 @@ use super::db;
 /// bill or general ledger journal entry.
 #[model(
     name = "account.asset.cip.line",
+    inherit = [crate::feature_gates::AccountingFeatureMixin],
     description = "CIP Cost Accumulation Line",
     order = "date, id",
     check_company_auto = true,

@@ -75,6 +75,7 @@ pub fn allocate_settlement_amounts_scaled(
 /// or expensed to a Cost Center.
 #[model(
     name = "account.asset.settlement.rule",
+    inherit = [crate::feature_gates::AccountingFeatureMixin],
     description = "CIP Settlement Rule",
     order = "sequence, id",
     check_company_auto = true,
@@ -208,6 +209,7 @@ impl AccountAssetSettlementRule {
 /// `account.asset.settlement`: auditable CIP capitalization / settlement execution document.
 #[model(
     name = "account.asset.settlement",
+    inherit = [crate::feature_gates::AccountingFeatureMixin],
     description = "CIP Asset Settlement",
     order = "settlement_date desc, id desc",
     check_company_auto = true,
@@ -408,6 +410,7 @@ impl AccountAssetSettlement {
         this: &RecordSet<AccountAssetSettlement>,
         tx: &mut Transaction,
     ) -> Result<()> {
+        crate::require_feature(tx, crate::ASSET_CIP_GROUP).await?;
         let doc = this.ensure_one()?;
         doc.as_records().check_access(tx, Operation::Write).await?;
         tx.flush().await?;
@@ -894,6 +897,7 @@ impl AccountAssetSettlement {
         this: &RecordSet<AccountAssetSettlement>,
         tx: &mut Transaction,
     ) -> Result<()> {
+        crate::require_feature(tx, crate::ASSET_CIP_GROUP).await?;
         let doc = this.ensure_one()?;
         doc.as_records().check_access(tx, Operation::Write).await?;
         tx.flush().await?;
@@ -1136,6 +1140,7 @@ impl AccountAssetSettlement {
 /// `account.asset.settlement.line`: immutable breakdown of one receiver within a CIP settlement.
 #[model(
     name = "account.asset.settlement.line",
+    inherit = [crate::feature_gates::AccountingFeatureMixin],
     description = "CIP Settlement Receiver Line",
     order = "id",
     check_company_auto = true,

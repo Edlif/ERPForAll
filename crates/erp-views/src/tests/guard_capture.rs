@@ -752,3 +752,19 @@ fn panel_whitespace_domain_is_not_an_absent_domain() {
         capture_with(&format!("<search><searchpanel><field name='line_ids' select='multi' domain='{source}'/></searchpanel></search>"), &lookup()).unwrap();
     }
 }
+
+#[test]
+fn feature_guards_bind_to_their_nodes_without_changing_group_guards() {
+    let mut arch = combined(
+        r#"<form><group feature_setting="sale.quotes" groups="a.x"><field name="name" feature_group="a.y"/></group><field name="secret" feature_company_field="enabled"/></form>"#,
+    );
+    let guards = arch.take_feature_attributes();
+    assert_eq!(guards.len(), 3);
+    assert_eq!(guards[0].1, "feature_setting");
+    assert_eq!(arch.arch().tag_of(guards[0].0), "group");
+    assert_eq!(arch.arch().tag_of(guards[1].0), "field");
+    assert_ne!(guards[1].0, guards[2].0);
+    assert!(arch.to_xml().contains(r#"groups="a.x""#));
+    assert!(!arch.to_xml().contains("feature_"));
+    assert!(arch.take_feature_attributes().is_empty());
+}

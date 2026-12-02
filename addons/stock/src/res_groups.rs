@@ -3,28 +3,11 @@
 
 use erp_addon_base::ResGroups;
 use erp_sdk::prelude::*;
+use erp_sdk::settings::Feature;
+use std::collections::BTreeSet;
 
 #[extend(ResGroups, addon = "stock")]
 struct StockGroups {}
-
-async fn is_multi_locations_enabled(tx: &mut Transaction) -> Result<bool> {
-    let rows = tx
-        .query(
-            "SELECT EXISTS (SELECT 1 FROM res_groups_implied_rel r \
-             JOIN ir_model_data u ON u.model = 'res.groups' AND u.module = 'base' \
-              AND u.name = 'group_user' AND u.res_id = r.gid \
-             JOIN ir_model_data m ON m.model = 'res.groups' AND m.module = 'stock' \
-              AND m.name = 'group_stock_multi_locations' AND m.res_id = r.hid)",
-            &[],
-        )
-        .await?;
-    rows.first()
-        .ok_or_else(|| Error::internal("Multi-location group implication check returned no row."))?
-        .try_get(0)
-        .map_err(|e| {
-            Error::db("Failed to read multi-location group implication state.").with_source(e)
-        })
-}
 
 #[methods(ResGroups, addon = "stock")]
 impl StockGroups {
@@ -39,30 +22,47 @@ impl StockGroups {
             || vals.commands("implied_ids").is_some()
             || vals.contains("implied_by_ids")
             || vals.commands("implied_by_ids").is_some();
-        let was_enabled = if implied_changed {
-            tx.flush().await?;
-            is_multi_locations_enabled(tx).await?
-        } else {
-            false
-        };
+        if !implied_changed {
+            return sup.call(tx, this.as_records(), (vals,)).await;
+        }
+        let locations = Feature::Group(crate::features::LOCATIONS);
+        let routes = Feature::Group(crate::features::ROUTES);
+        let switches = BTreeSet::from([locations, routes]);
+        tx.flush().await?;
+        let before =
+            erp_addon_base::feature_gate::disabled_features(this.env(), tx, &switches).await?;
         sup.call(tx, this.as_records(), (vals,)).await?;
-        if implied_changed && !was_enabled {
-            tx.flush().await?;
-            // Only on the false -> true transition of Multiple Locations on base.group_user,
-            // activate active warehouses' Internal Moves operation types so Internal Transfers
-            // become selectable without overriding later manual archiving.
-            if is_multi_locations_enabled(tx).await? {
-                tx.execute(
-                    "UPDATE stock_picking_type pt \
-                     SET active = true \
-                     FROM stock_warehouse w \
-                     WHERE w.int_type_id = pt.id AND w.active IS TRUE AND pt.active IS NOT TRUE",
+        tx.flush().await?;
+        let after =
+            erp_addon_base::feature_gate::disabled_features(this.env(), tx, &switches).await?;
+        if !after.is_subset(&before) {
+            let multi_step = tx
+                .query(
+                    "SELECT 1 FROM stock_warehouse WHERE active AND \
+                     (reception_steps <> 'one_step' OR delivery_steps <> 'ship_only') LIMIT 1",
                     &[],
                 )
                 .await?;
-                tx.invalidate_model("stock.picking.type", Some(&["active"]))
-                    .await?;
+            if !multi_step.is_empty() {
+                return Err(Error::validation(
+                    "Set active warehouses to one-step receipts and deliveries before turning off Multiple locations or Advanced routes.",
+                ));
             }
+        }
+        // Only a location switch transition changes generated operation types. Other group
+        // edits preserve a warehouse manager's decision to archive one.
+        if before.contains(&locations) != after.contains(&locations) {
+            let enabled = !after.contains(&locations);
+            tx.execute(
+                "UPDATE stock_picking_type pt \
+                     SET active = $1 \
+                     FROM stock_warehouse w \
+                     WHERE w.int_type_id = pt.id AND w.active IS TRUE AND pt.active IS DISTINCT FROM $1",
+                &[&enabled],
+            )
+            .await?;
+            tx.invalidate_model("stock.picking.type", Some(&["active"]))
+                .await?;
         }
         Ok(())
     }

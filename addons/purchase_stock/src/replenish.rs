@@ -131,7 +131,23 @@ async fn replenish(tx: &mut Transaction, point: &Records) -> Result<Value> {
     }
     let stock = id(tx, point, "location_id").await?;
     let wh = id(tx, point, "warehouse_id").await?;
-    let route = id(tx, point, "route_id").await?;
+    let default_route = crate::buy_route::canonical(tx)
+        .await?
+        .ok_or_else(|| Error::invariant("The installed Buy route is missing."))?;
+    let route = match point.cell(tx, "route_id").await? {
+        Cell::Null => default_route.id,
+        Cell::Id(route) => route,
+        _ => return Err(Error::invariant("Invalid route on the reordering rule.")),
+    };
+    const ADVANCED_ROUTES: &str = "stock.group_adv_location";
+    if route != default_route.id
+        && (!erp_addon_base::feature_gate::group_enabled(tx, ADVANCED_ROUTES).await?
+            || (!env.su() && !tx.has_group(&env, ADVANCED_ROUTES).await?))
+    {
+        return Err(Error::access(
+            "Enable Advanced Routes in Inventory settings to replenish using a custom Buy route.",
+        ));
+    }
     direct_buy_route(tx, &env, company, wh, stock, route).await?;
     let product = id(tx, point, "product_id").await?;
     let unit = id(

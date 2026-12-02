@@ -52,7 +52,7 @@
           <button name="action_return_all" type="object" string="Return All" class="oe_highlight" invisible="not return_id or state in ('done', 'cancel')"/>
           <button name="action_assign" type="object" string="Check Availability" class="oe_highlight" invisible="state not in ('confirmed', 'waiting', 'assigned')"/>
           <button name="action_validate_transfer" type="object" string="Validate" data-hotkey="v" class="oe_highlight" invisible="state not in ('draft', 'confirmed', 'waiting', 'assigned')"/>
-          <button name="action_put_in_pack" type="object" string="Put in Pack" groups="stock.group_tracking_lot" invisible="state not in ('confirmed', 'waiting', 'assigned')"/>
+          <button name="action_put_in_pack" type="object" string="Put in Pack" groups="stock.group_tracking_lot" feature_group="stock.group_tracking_lot" invisible="state not in ('confirmed', 'waiting', 'assigned')"/>
           <button name="action_return" type="object" string="Return" invisible="state != 'done' or not show_return"/>
           <button name="action_exchange" type="object" string="Exchange" invisible="state != 'done' or not return_id"/>
           <button name="action_scrap" type="object" string="Scrap" invisible="state in ('draft', 'cancel')"/>
@@ -76,12 +76,12 @@
           <widget name="web_ribbon" title="Done" bg_color="bg-success" invisible="state != 'done'"/>
           <widget name="web_ribbon" title="Cancelled" bg_color="bg-danger" invisible="state != 'cancel'"/>
           <div class="oe_title"><h1><field name="name" readonly="state in ('done', 'cancel')"/></h1></div>
-          <field name="picking_warning_text" readonly="1" invisible="not picking_warning_text" groups="stock.group_warning_stock"/>
+          <field name="picking_warning_text" readonly="1" invisible="not picking_warning_text" groups="stock.group_warning_stock" feature_group="stock.group_warning_stock"/>
           <!-- a done or cancelled transfer keeps only the server's allow-list editable (origin, responsible) -->
           <group>
             <group>
               <field name="partner_id" readonly="state in ('done', 'cancel')"/>
-              <field name="owner_id" groups="stock.group_tracking_owner" readonly="state in ('done', 'cancel')"/>
+              <field name="owner_id" groups="stock.group_tracking_owner" feature_group="stock.group_tracking_owner" readonly="state in ('done', 'cancel')"/>
               <field name="picking_type_id" readonly="state in ('done', 'cancel')"/>
               <field name="location_id" readonly="state in ('done', 'cancel')"/>
               <field name="location_dest_id" readonly="state in ('done', 'cancel')"/>
@@ -115,7 +115,7 @@
                   <field name="date_done"/>
                 </group>
               </group>
-              <group name="delivery_signature" string="Delivery Signature" groups="stock.group_stock_sign_delivery">
+              <group name="delivery_signature" string="Delivery Signature" groups="stock.group_stock_sign_delivery" feature_group="stock.group_stock_sign_delivery">
                 <field name="signed_by" placeholder="Recipient name"/>
                 <field name="signature" placeholder="Recipient signature note or reference"/>
               </group>
@@ -173,10 +173,10 @@
         <field name="product_id"/>
         <field name="location_id"/>
         <field name="location_dest_id"/>
-        <field name="lot_id" groups="stock.group_production_lot"/>
-        <field name="lot_name" groups="stock.group_production_lot"/>
-        <field name="package_id" groups="stock.group_tracking_lot"/>
-        <field name="result_package_id" groups="stock.group_tracking_lot"/>
+        <field name="lot_id" groups="stock.group_production_lot" feature_group="stock.group_production_lot"/>
+        <field name="lot_name" groups="stock.group_production_lot" feature_group="stock.group_production_lot"/>
+        <field name="package_id" groups="stock.group_tracking_lot" feature_group="stock.group_tracking_lot"/>
+        <field name="result_package_id" groups="stock.group_tracking_lot" feature_group="stock.group_tracking_lot"/>
         <field name="quantity"/>
         <field name="uom_id" string="Unit"/>
       </list>
@@ -193,14 +193,14 @@
               <field name="product_id"/>
               <field name="quantity"/>
               <field name="uom_id" string="Unit"/>
-              <field name="lot_id" groups="stock.group_production_lot"/>
-              <field name="lot_name" groups="stock.group_production_lot"/>
+              <field name="lot_id" groups="stock.group_production_lot" feature_group="stock.group_production_lot"/>
+              <field name="lot_name" groups="stock.group_production_lot" feature_group="stock.group_production_lot"/>
             </group>
             <group>
               <field name="location_id"/>
               <field name="location_dest_id"/>
-              <field name="package_id" groups="stock.group_tracking_lot"/>
-              <field name="result_package_id" groups="stock.group_tracking_lot"/>
+              <field name="package_id" groups="stock.group_tracking_lot" feature_group="stock.group_tracking_lot"/>
+              <field name="result_package_id" groups="stock.group_tracking_lot" feature_group="stock.group_tracking_lot"/>
             </group>
           </group>
         </sheet>
@@ -270,7 +270,7 @@
     <field name="arch" type="xml">
       <search string="Moves History">
         <field name="product_id"/>
-        <field name="lot_id"/>
+        <field name="lot_id" groups="stock.group_production_lot" feature_group="stock.group_production_lot"/>
         <field name="location_id"/>
         <field name="location_dest_id"/>
         <field name="picking_id"/>
@@ -280,7 +280,7 @@
           <filter name="groupby_product" string="Product" context="{'group_by': 'product_id'}"/>
           <filter name="groupby_location" string="From" context="{'group_by': 'location_id'}"/>
           <filter name="groupby_location_dest" string="To" context="{'group_by': 'location_dest_id'}"/>
-          <filter name="groupby_lot" string="Lot/Serial" context="{'group_by': 'lot_id'}"/>
+          <filter name="groupby_lot" groups="stock.group_production_lot" feature_group="stock.group_production_lot" string="Lot/Serial" context="{'group_by': 'lot_id'}"/>
         </group>
       </search>
     </field>
@@ -295,7 +295,7 @@
   <menuitem id="menu_stock_operations" name="Operations" parent="menu_stock_root" sequence="10"/>
   <menuitem id="menu_stock_receipts" name="Receipts" parent="menu_stock_operations" action="action_picking_tree_incoming" sequence="10"/>
   <menuitem id="menu_stock_deliveries" name="Deliveries" parent="menu_stock_operations" action="action_picking_tree_outgoing" sequence="20"/>
-  <menuitem id="menu_stock_internal" name="Internal Transfers" parent="menu_stock_operations" action="action_picking_tree_internal" sequence="30"/>
+  <menuitem id="menu_stock_internal" name="Internal Transfers" parent="menu_stock_operations" action="action_picking_tree_internal" groups="stock.group_stock_multi_locations" sequence="30"/>
   <menuitem id="menu_stock_all_transfers" name="All Transfers" parent="menu_stock_operations" action="action_picking_tree_all" sequence="40"/>
 
   <record id="menu_stock_operations" model="ir.ui.menu"><field name="web_icon">lucide:workflow</field></record>

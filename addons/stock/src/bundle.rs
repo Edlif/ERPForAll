@@ -574,6 +574,15 @@ async fn compile_moves(
         .await?
         .with_env(o.env().clone());
     selected.check_access(tx, Operation::Read).await?;
+    if !selected.is_empty() {
+        crate::features::require(
+            o.env(),
+            tx,
+            crate::features::LOTS,
+            "Company-wide lot tracking",
+        )
+        .await?;
+    }
     for lot in selected.iter() {
         if matches!(lot.cell(tx,"company_id").await?,Cell::Id(c) if Some(c)!=o.env().company_id()?)
         {
@@ -880,19 +889,18 @@ async fn post(order: &Records, tx: &mut Transaction) -> Result<()> {
         .set_cell("picking_type_id", Cell::Id(op.int()?))
         .set_cell("origin", o.cell(tx, "name").await?);
     let now = Cell::DateTime(tx.now().unwrap_or_else(DateTime::now));
-    let picking = env
-        .records("stock.picking")?
-        .create(
-            tx,
-            vec![
-                common
-                    .clone()
-                    .set_cell("location_id", Cell::Id(stock_location))
-                    .set_cell("location_dest_id", Cell::Id(production_id))
-                    .set_cell("scheduled_date", now.clone()),
-            ],
-        )
-        .await?;
+    let picking = crate::features::create_derived(
+        &env.records("stock.picking")?,
+        tx,
+        vec![
+            common
+                .clone()
+                .set_cell("location_id", Cell::Id(stock_location))
+                .set_cell("location_dest_id", Cell::Id(production_id))
+                .set_cell("scheduled_date", now.clone()),
+        ],
+    )
+    .await?;
     // Link the draft in this savepoint so valuation admission recognizes both legs before it
     // takes stock locks. A refusal rolls the transfer and this link back together.
     tx.execute(

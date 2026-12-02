@@ -39,6 +39,31 @@ fn decode(err: impl std::error::Error + Send + Sync + 'static) -> Error {
     Error::db("Reading the receiving warehouse topology failed.").with_source(err)
 }
 
+pub(crate) struct BuyRoute {
+    pub(crate) id: i64,
+    active: bool,
+    company: Option<i64>,
+}
+
+pub(crate) async fn canonical(tx: &mut Transaction) -> Result<Option<BuyRoute>> {
+    tx.query(
+        "SELECT r.id, r.active, r.company_id FROM ir_model_data d \
+         JOIN stock_route r ON r.id=d.res_id WHERE d.module='purchase_stock' \
+         AND d.name='route_buy' AND d.model='stock.route'",
+        &[],
+    )
+    .await?
+    .first()
+    .map(|row| {
+        Ok(BuyRoute {
+            id: row.try_get(0).map_err(decode)?,
+            active: row.try_get(1).map_err(decode)?,
+            company: row.try_get(2).map_err(decode)?,
+        })
+    })
+    .transpose()
+}
+
 async fn provision(
     tx: &mut Transaction,
     env: &Env,
@@ -46,8 +71,7 @@ async fn provision(
     required: bool,
 ) -> Result<()> {
     tx.flush().await?;
-    let route=tx.query("SELECT d.res_id::int8,r.active,r.company_id FROM ir_model_data d JOIN stock_route r ON r.id=d.res_id WHERE d.module='purchase_stock' AND d.name='route_buy' AND d.model='stock.route'",&[]).await?;
-    let Some(row) = route.first() else {
+    let Some(route) = canonical(tx).await? else {
         // Stock can create warehouses while installing its own dependency, before bridge data exists.
         let installed:bool=tx.query("SELECT EXISTS (SELECT 1 FROM ir_module_module WHERE name='purchase_stock' AND state='installed')",&[]).await?[0].try_get(0).map_err(decode)?;
         return if required || installed {
@@ -56,11 +80,11 @@ async fn provision(
             Ok(())
         };
     };
-    if !row.try_get::<_, bool>(1).map_err(decode)? {
+    if !route.active {
         return Ok(());
     }
-    let route: i64 = row.try_get(0).map_err(decode)?;
-    let route_company: Option<i64> = row.try_get(2).map_err(decode)?;
+    let route_company = route.company;
+    let route = route.id;
     let rows=tx.query(
         "SELECT w.id,w.company_id,w.code,w.lot_stock_id,t.id,t.default_location_src_id \
          FROM stock_warehouse w JOIN stock_picking_type t ON t.id=w.in_type_id AND t.company_id=w.company_id \

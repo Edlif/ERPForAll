@@ -9,6 +9,7 @@ use std::collections::BTreeMap;
 /// partial settlement frees its own interval, including the currency rounding at each end.
 #[model(
     name = "account.asset.settlement.component",
+    inherit = [crate::feature_gates::AccountingFeatureMixin],
     description = "CIP Settlement Source Portion",
     order = "id",
     company_access = direct(field = "company_id", branch = "exact", empty = "deny")

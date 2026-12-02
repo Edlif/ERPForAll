@@ -308,16 +308,17 @@ fn stock_security_installed_role_matrix_and_model_coverage() {
     });
 }
 
-async fn set_groups(orm: &Orm, user: i64, command: Command) {
+async fn set_batch_enabled(orm: &Orm, enabled: bool) {
     let mut tx = orm.begin(SUPERUSER_ID).await.unwrap();
-    tx.env()
-        .records("res.users")
-        .unwrap()
-        .browse([user])
-        .unwrap()
-        .write(&mut tx, RawVals::new().set_commands("group_ids", [command]))
-        .await
-        .unwrap();
+    let env = tx.env();
+    erp_addon_base::ir_config_setting::toggle_group(
+        &env,
+        &mut tx,
+        "stock.group_stock_picking_batch",
+        enabled,
+    )
+    .await
+    .unwrap();
     tx.commit().await.unwrap();
 }
 
@@ -326,7 +327,7 @@ fn batch_group_refusal(error: &erp_sdk::Error, what: &str) {
     assert!(
         error
             .message()
-            .contains("Batch transfers are not turned on"),
+            .contains("Enable Batch transfers in Inventory settings"),
         "{what}: {}",
         error.message()
     );
@@ -344,7 +345,6 @@ fn stock_batch_flow_and_group_run_under_the_compiled_policy() {
         let users = roles(&installed).await;
         let company = xid(&installed, "base", "main_company").await;
         let stock_user = xid(&installed, "stock", "group_stock_user").await;
-        let batch_group = xid(&installed, "stock", "group_stock_picking_batch").await;
         let group_id = |id: i64| RecId::from_real(id).unwrap();
 
         // setup as the system: a receipt type, two ready receipts and a user with the batch group
@@ -437,7 +437,7 @@ fn stock_batch_flow_and_group_run_under_the_compiled_policy() {
         let grouped = user(&mut setup, "batch-user", company, stock_user).await;
         setup.install_audit_schema().await.unwrap();
         setup.commit().await.unwrap();
-        set_groups(&installed, grouped, Command::link(group_id(batch_group))).await;
+        set_batch_enabled(&installed, true).await;
 
         // the user with the group: create, add through the dialog, confirm, validate
         let orm = secure(&db, &installed).await;
@@ -511,7 +511,7 @@ fn stock_batch_flow_and_group_run_under_the_compiled_policy() {
         tx.commit().await.unwrap();
 
         // the user loses the group before the job runs: the queued job still finishes as that user
-        set_groups(&installed, grouped, Command::unlink(group_id(batch_group))).await;
+        set_batch_enabled(&installed, false).await;
         let orm = secure(&db, &installed).await;
         {
             // without the group the user is refused a batch action now: the step below runs as

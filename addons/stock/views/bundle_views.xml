@@ -24,7 +24,7 @@
         <field name="warehouse_id" readonly="state == 'done'"/>
         <field name="location_id" readonly="state == 'done'" domain="[('usage','=','internal')]"/>
         <field name="company_id" readonly="state == 'done'"/>
-        <field name="lot_ids" widget="many2many_tags" readonly="state == 'done'" invisible="original_id"/>
+        <field name="lot_ids" groups="stock.group_production_lot" feature_group="stock.group_production_lot" widget="many2many_tags" readonly="state == 'done'" invisible="original_id"/>
         <field name="disassembled_qty" readonly="1" invisible="state != 'done' or original_id"/>
         <field name="picking_id" readonly="1" invisible="state != 'done'"/>
         <field name="currency_id" invisible="1"/>

@@ -335,6 +335,13 @@ impl StockWarehouseOrderpoint {
                     .call::<(), Value>(tx, "action_replenish_buy", ())
                     .await;
             }
+            crate::features::require(
+                records.env(),
+                tx,
+                crate::features::ROUTES,
+                "Advanced routes",
+            )
+            .await?;
         }
 
         // Otherwise create a replenishment incoming transfer into `location_id`.

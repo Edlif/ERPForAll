@@ -4,6 +4,40 @@ use super::{installed, run};
 use erp_sdk::prelude::*;
 use erp_sdk::{Context, SUPERUSER_ID};
 
+async fn set_finance_features(tx: &mut Transaction, enabled: bool) {
+    let internal: i64 = tx
+        .query(
+            "SELECT res_id::int8 FROM ir_model_data WHERE module='base' AND name='group_user'",
+            &[],
+        )
+        .await
+        .unwrap()[0]
+        .get(0);
+    let groups = tx.query("SELECT res_id::int8 FROM ir_model_data WHERE module='account' AND name IN ('group_cost_center_controlling','group_asset_cip','group_budget_avc')", &[]).await.unwrap();
+    assert_eq!(groups.len(), 3);
+    tx.env()
+        .records("res.groups")
+        .unwrap()
+        .browse([internal])
+        .unwrap()
+        .write(
+            tx,
+            RawVals::new().set_commands(
+                "implied_ids",
+                groups.iter().map(|row| {
+                    let group = RecId::from_real(row.get(0)).unwrap();
+                    if enabled {
+                        Command::link(group)
+                    } else {
+                        Command::unlink(group)
+                    }
+                }),
+            ),
+        )
+        .await
+        .unwrap();
+}
+
 async fn create(tx: &mut Transaction, env: &Env, model: &str, fields: RawVals) -> Records {
     env.records(model)
         .unwrap()
@@ -144,24 +178,7 @@ fn finance_reader_opens_the_operational_and_capital_analytic_forms() {
         let (_db, orm, reader) = installed().await;
         let mut tx = orm.begin(SUPERUSER_ID).await.unwrap();
         let company:i64=tx.query("SELECT res_id::int8 FROM ir_model_data WHERE module='base' AND name='main_company'",&[]).await.unwrap()[0].get(0);
-        let groups = tx.query("SELECT res_id::int8 FROM ir_model_data WHERE module='account' AND name IN ('group_cost_center_controlling','group_asset_cip')", &[]).await.unwrap();
-        assert_eq!(groups.len(), 2);
-        tx.env()
-            .records("res.users")
-            .unwrap()
-            .browse([reader.get()])
-            .unwrap()
-            .write(
-                &mut tx,
-                RawVals::new().set_commands(
-                    "group_ids",
-                    groups
-                        .iter()
-                        .map(|row| Command::link(RecId::from_real(row.get(0)).unwrap())),
-                ),
-            )
-            .await
-            .unwrap();
+        set_finance_features(&mut tx, true).await;
         tx.commit().await.unwrap();
         drop(tx);
         let mut view_tx = orm
@@ -207,6 +224,7 @@ fn procurement_to_ledger(parallel: bool, native: bool) {
         let (_db, orm, _) = installed().await;
         let mut tx = orm.begin(SUPERUSER_ID).await.unwrap();
         let company:i64=tx.query("SELECT res_id::int8 FROM ir_model_data WHERE module='base' AND name='main_company'",&[]).await.unwrap()[0].get(0);
+        set_finance_features(&mut tx, true).await;
         let env = tx.env().with_company(company).unwrap();
         let today = erp_addon_base::company_calendar::business_date(&mut tx, company)
             .await
@@ -379,7 +397,7 @@ fn procurement_to_ledger(parallel: bool, native: bool) {
             RawVals::new().set_cell("vendor_id", Cell::Id(vendor.ids()[0])),
         )
         .await;
-        create(
+        let requested_line = create(
             &mut tx,
             &env,
             "purchase.request.line",
@@ -395,6 +413,40 @@ fn procurement_to_ledger(parallel: bool, native: bool) {
                 .set_cell("product_qty", dec(10)),
         )
         .await;
+        set_finance_features(&mut tx, false).await;
+        let (field, replacement) = if parallel {
+            (
+                "analytic_distribution",
+                Cell::Json(Arc::new(serde_json::json!({(a.to_string()):100}))),
+            )
+        } else {
+            ("analytic_account_id", Cell::Id(a))
+        };
+        let original = requested_line.cell(&mut tx, field).await.unwrap();
+        let err = tx
+            .savepoint(async |tx| {
+                requested_line
+                    .write(tx, RawVals::new().set_cell(field, replacement))
+                    .await
+            })
+            .await
+            .unwrap_err();
+        assert!(err.message().contains("Controlling"), "{err}");
+        // Ordinary edits still work on a request that predates deactivation.
+        requested_line
+            .write(&mut tx, RawVals::new().set_cell("price_unit", dec(100)))
+            .await
+            .unwrap();
+        assert_eq!(requested_line.cell(&mut tx, field).await.unwrap(), original);
+        requested_line
+            .write(&mut tx, RawVals::new().set_cell(field, Cell::Null))
+            .await
+            .unwrap();
+        set_finance_features(&mut tx, true).await;
+        requested_line
+            .write(&mut tx, RawVals::new().set_cell(field, original))
+            .await
+            .unwrap();
         request
             .call::<(), ()>(&mut tx, "action_submit", ())
             .await

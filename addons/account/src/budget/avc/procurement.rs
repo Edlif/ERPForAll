@@ -362,11 +362,12 @@ pub async fn sync_procurement_exposure(
     if locked.is_empty() {
         return Ok(());
     }
+    let enabled = erp_addon_base::feature_gate::group_enabled(tx, crate::BUDGET_AVC_GROUP).await?;
     let mut changes = Vec::new();
     let mut deltas = BTreeMap::<i64, Decimal>::new();
     for (stage, src) in sources {
         let mut old = active_rows(tx, stage, &src).await?;
-        if src.amount > Decimal::ZERO {
+        if enabled && src.amount > Decimal::ZERO {
             let carried: Vec<_> = old
                 .iter()
                 .filter_map(|(&orig, prev)| (prev.budget_id != orig).then_some(orig))
@@ -438,9 +439,12 @@ pub async fn sync_procurement_exposure(
     if changes.is_empty() {
         return Ok(());
     }
-    let can_override = has_override_right(tx, env).await?;
+    let can_override = enabled && has_override_right(tx, env).await?;
     let mut suffixes = BTreeMap::new();
     for (&line, &delta) in deltas.iter().filter(|(_, delta)| **delta > Decimal::ZERO) {
+        if !enabled {
+            continue;
+        }
         let verdict = verdict_on_change(tx, line, Decimal::ZERO, delta).await?;
         let (suffix, warning) = match verdict {
             AvcVerdict::Blocked(reason) if !can_override => return Err(Error::user(reason)),

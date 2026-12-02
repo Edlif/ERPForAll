@@ -83,6 +83,21 @@ async fn seed_security_groups(tx: &mut Transaction) {
         .await
         .unwrap();
     }
+    tx.execute(
+        "INSERT INTO res_groups_implied_rel(gid, hid)
+         SELECT u.res_id, f.res_id FROM ir_model_data u CROSS JOIN ir_model_data f
+         WHERE u.module='base' AND u.name='group_user' AND f.module='account'
+           AND f.name=ANY($1::text[]) ON CONFLICT DO NOTHING",
+        &[&[
+            "group_cost_center_controlling",
+            "group_asset_cip",
+            "group_budget_avc",
+            "group_group_consolidation",
+        ]
+        .as_slice()],
+    )
+    .await
+    .unwrap();
 }
 
 async fn ensure_currency(tx: &mut Transaction, code: &str, symbol: &str) -> i64 {
@@ -286,6 +301,31 @@ async fn feature_toggles_are_light_groups_declared_in_accounting_settings() {
         }
     }
 
+    tx.rollback().await.unwrap();
+    drop(tx);
+    h.cleanup().await.unwrap();
+}
+
+#[tokio::test]
+async fn disabling_a_previously_enabled_feature_refuses_the_workflow() {
+    let h = harness().await;
+    let mut tx = h.begin().await.unwrap();
+    seed_security_groups(&mut tx).await;
+    erp_addon_account::require_feature(&mut tx, erp_addon_account::CONSOLIDATION_GROUP)
+        .await
+        .unwrap();
+    tx.execute("DELETE FROM res_groups_implied_rel WHERE gid=(SELECT res_id FROM ir_model_data WHERE module='base' AND name='group_user') AND hid=(SELECT res_id FROM ir_model_data WHERE module='account' AND name='group_group_consolidation')", &[]).await.unwrap();
+    let err = tx
+        .env()
+        .records("account.consolidation.run")
+        .unwrap()
+        .call::<_, ()>(&mut tx, "action_execute_run", ())
+        .await
+        .unwrap_err();
+    assert_eq!(err.kind(), ErrorKind::Access);
+    erp_addon_account::require_feature(&mut tx, erp_addon_account::BUDGET_AVC_GROUP)
+        .await
+        .unwrap();
     tx.rollback().await.unwrap();
     drop(tx);
     h.cleanup().await.unwrap();

@@ -1,7 +1,7 @@
 //! Ordinary company-scoped records for exercising native addon installation and generic views.
 
-use erp_sdk::ValueMap;
 use erp_sdk::prelude::*;
+use erp_sdk::{RawVals, ValueMap};
 
 /// A note belongs to a company and an author; access is declared in the addon's security data.
 #[model(
@@ -47,8 +47,50 @@ pub struct Note {
     pub internal_memo: Option<Arc<str>>,
 }
 
+async fn require_enabled(env: &Env, tx: &mut Transaction) -> Result<()> {
+    if erp_addon_base::feature_gate::disabled_features(
+        env,
+        tx,
+        &std::collections::BTreeSet::from([crate::SHARED_NOTES]),
+    )
+    .await?
+    .is_empty()
+    {
+        Ok(())
+    } else {
+        Err(Error::access(
+            "Enable shared notes in Settings to change notes.",
+        ))
+    }
+}
+
 #[methods(Note, addon = "acceptance_notes")]
 impl Note {
+    #[method(override)]
+    async fn create(
+        this: &RecordSet<Note>,
+        tx: &mut Transaction,
+        vals_list: Vec<RawVals>,
+        sup: Super,
+    ) -> Result<Records> {
+        require_enabled(this.env(), tx).await?;
+        sup.call(tx, this.as_records(), (vals_list,)).await
+    }
+    #[method(override)]
+    async fn write(
+        this: &RecordSet<Note>,
+        tx: &mut Transaction,
+        vals: RawVals,
+        sup: Super,
+    ) -> Result<()> {
+        require_enabled(this.env(), tx).await?;
+        sup.call(tx, this.as_records(), (vals,)).await
+    }
+    #[method(override)]
+    async fn unlink(this: &RecordSet<Note>, tx: &mut Transaction, sup: Super) -> Result<()> {
+        require_enabled(this.env(), tx).await?;
+        sup.call(tx, this.as_records(), ()).await
+    }
     /// Supply company and owner from the bound caller without replacing explicit context defaults.
     ///
     /// # Errors

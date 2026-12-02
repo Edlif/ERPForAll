@@ -182,6 +182,13 @@ impl StockLocation {
         vals_list: Vec<RawVals>,
         sup: Super,
     ) -> Result<Records> {
+        crate::features::require_create(
+            this.as_records(),
+            tx,
+            crate::features::LOCATIONS,
+            "Multiple locations",
+        )
+        .await?;
         // a `default_<field>` context key or a stored `ir.default` would be filled in by the base
         // create after this check; `default_get` reports both
         let defaulted = !this
@@ -206,6 +213,13 @@ impl StockLocation {
         tx: &mut Transaction,
         sup: Super,
     ) -> Result<()> {
+        crate::features::require(
+            this.env(),
+            tx,
+            crate::features::LOCATIONS,
+            "Multiple locations",
+        )
+        .await?;
         sup.call(tx, this.as_records(), ()).await?;
         crate::res_company::invalidate_company_locations(tx).await
     }
@@ -465,4 +479,24 @@ pub struct ProductRemoval {
     /// Strategy key, for example `fifo`.
     #[field(char, required = true)]
     pub method: Option<Arc<str>>,
+}
+
+#[methods(StockLocation, addon = "stock")]
+impl StockLocation {
+    #[method(override)]
+    async fn upsert(
+        this: &RecordSet<StockLocation>,
+        tx: &mut Transaction,
+        call: erp_sdk::UpsertCall,
+        sup: Super,
+    ) -> Result<erp_sdk::UpsertResult> {
+        crate::features::require(
+            this.env(),
+            tx,
+            crate::features::LOCATIONS,
+            "Multiple locations",
+        )
+        .await?;
+        sup.call(tx, this.as_records(), (call,)).await
+    }
 }

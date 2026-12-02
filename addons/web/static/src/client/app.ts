@@ -267,7 +267,8 @@ export class HumanApp {
   private readonly userName: string;
   private readonly userId: number;
   private readonly companyId: number;
-  private readonly menus = new Map<number, Menu>();
+  private menus = new Map<number, Menu>();
+  private navigationRequest = 0;
   private readonly metadata = new MetadataCache();
   private readonly panelRecovery = new PanelRecoverySafety();
   /** Related lists opened by buttons; the tab's navigation store keeps them for a reload. */
@@ -454,6 +455,7 @@ export class HumanApp {
     this.loading = requestLoading(host);
     this.rpc = new RpcClient(window.fetch.bind(window), () => this.expire(), () => this.loading.begin(), model => {
       if (invalidatesMetadata(model)) { this.metadata.clear(); this.methodActions.clear(); }
+      if (model === "res.company" && !this.lifetime.signal.aborted) this.run(() => this.refreshFeatureNavigation());
       if (model === "approval.request.view") document.dispatchEvent(new Event("erp:activities-changed"));
     }, (event, options) => {
       if (this.expired || this.lifetime.signal.aborted) return;
@@ -1370,6 +1372,70 @@ export class HumanApp {
     this.record?.discard(); this.service?.discard();
   }
 
+  private async loadNavigation(refreshHeader: boolean): Promise<void> {
+    const request = ++this.navigationRequest;
+    const menuResponse = await this.rpc.call("ir.ui.menu", "erp_load_web_menus", { context: this.context }, { signal: this.lifetime.signal });
+    if (this.lifetime.signal.aborted || request !== this.navigationRequest) return;
+    const response = object(menuResponse);
+    if (response["wire_major"] !== 1 || response["registry_version"] !== this.registry) {
+      throw new ClientError("unsupported", "Menus changed. Reload the application.");
+    }
+
+    const menus = new Map<number, Menu>();
+    for (const value of array(response["nodes"], "menus")) {
+      const node = object(value), id = integer(node["id"], "menu id");
+      if (!id || menus.has(id)) throw new ClientError("server", "Invalid menu identity.");
+      const parentId = node["parent_id"] === null ? null : integer(node["parent_id"], "parent id");
+      const icon = node["icon"] === null || node["icon"] === undefined ? null : text(node["icon"], "menu icon");
+      const action = node["action_id"] === null ? null : integer(node["action_id"], "action id");
+      const children = array(node["children"], "menu children").map(child => integer(child, "menu child"));
+      const module = readMenuModule(node["module"]);
+      const rawKind = node["action_kind"];
+      if (rawKind !== undefined && rawKind !== null && rawKind !== "window" && rawKind !== "client") throw new ClientError("server", "Invalid menu action kind.");
+      menus.set(id, { module, id, label: text(node["label"], "menu label"), action, children, parentId, icon, kind: rawKind === "client" ? "client" : "window" });
+    }
+    const serverRoots = array(response["roots"], "menu roots").map(id => integer(id, "root menu"));
+    let displayRoots = serverRoots;
+    try {
+      const settingsResponse = await this.rpc.call("res.users.settings", "get_res_users_settings", {}, { signal: this.lifetime.signal });
+      const settings = object(settingsResponse);
+      if (typeof settings["homemenu_config"] === "string" && settings["homemenu_config"].trim().length > 0) {
+        const parsed = JSON.parse(settings["homemenu_config"]);
+        if (Array.isArray(parsed)) {
+          const customOrder = parsed.map(v => Number(v)).filter(n => Number.isInteger(n) && n > 0);
+          displayRoots = reorderApps(serverRoots, customOrder);
+        }
+      }
+    } catch (error) {
+      // The saved order is optional, so startup goes on with the default order; the user is told it was not applied.
+      if (!this.lifetime.signal.aborted && request === this.navigationRequest) this.messages.notifications.add(`Your saved app order could not be applied: ${error instanceof Error ? error.message : String(error)}`, { level: "danger" });
+    }
+
+    if (this.lifetime.signal.aborted || request !== this.navigationRequest) return;
+    const visited = new Set<number>();
+    const walk = (id: number, depth: number): void => {
+      const menu = menus.get(id);
+      if (!menu || visited.has(id) || depth > 32) throw new ClientError("server", "Invalid menu tree.");
+      visited.add(id);
+      for (const child of menu.children) walk(child, depth + 1);
+    };
+    for (const id of serverRoots) walk(id, 0);
+    if (visited.size !== menus.size) throw new ClientError("server", "Unreachable menu nodes.");
+    this.menus = menus;
+    this.rootMenuIds = displayRoots;
+    // Settings identity ties follow server order, independent of a personal home-menu reorder.
+    this.settingsRootMenuIds = serverRoots;
+    if (refreshHeader || this.approvalsMenu()) this.renderHeader(this.headerBootstrap);
+    this.headerMenuSearchReady?.();
+  }
+
+  private async refreshFeatureNavigation(): Promise<void> {
+    this.metadata.clear();
+    this.methodActions.clear();
+    await this.loadNavigation(true);
+    if (!this.lifetime.signal.aborted) this.renderNavigation(this.current);
+  }
+
   async start(resolveTheme = false): Promise<void> {
     if (this.lifetime.signal.aborted) return;
     if (resolveTheme) {
@@ -1379,60 +1445,8 @@ export class HumanApp {
       await this.applyUserColorScheme();
       if (this.lifetime.signal.aborted) return;
     }
-    const menuResponse = await this.rpc.call("ir.ui.menu", "erp_load_web_menus", { context: this.context }, { signal: this.lifetime.signal });
+    await this.loadNavigation(resolveTheme);
     if (this.lifetime.signal.aborted) return;
-    const response = object(menuResponse);
-    if (response["wire_major"] !== 1 || response["registry_version"] !== this.registry) {
-      throw new ClientError("unsupported", "Menus changed. Reload the application.");
-    }
-
-    this.menus.clear();
-    this.rootMenuIds = [];
-    for (const value of array(response["nodes"], "menus")) {
-      const node = object(value), id = integer(node["id"], "menu id");
-      if (!id || this.menus.has(id)) throw new ClientError("server", "Invalid menu identity.");
-      const parentId = node["parent_id"] === null ? null : integer(node["parent_id"], "parent id");
-      const icon = node["icon"] === null || node["icon"] === undefined ? null : text(node["icon"], "menu icon");
-      const action = node["action_id"] === null ? null : integer(node["action_id"], "action id");
-      const children = array(node["children"], "menu children").map(child => integer(child, "menu child"));
-      const module = readMenuModule(node["module"]);
-      const rawKind = node["action_kind"];
-      if (rawKind !== undefined && rawKind !== null && rawKind !== "window" && rawKind !== "client") throw new ClientError("server", "Invalid menu action kind.");
-      this.menus.set(id, { module, id, label: text(node["label"], "menu label"), action, children, parentId, icon, kind: rawKind === "client" ? "client" : "window" });
-    }
-    for (const id of array(response["roots"], "menu roots")) {
-      this.rootMenuIds.push(integer(id, "root menu"));
-    }
-
-    if (resolveTheme || this.approvalsMenu()) this.renderHeader(this.headerBootstrap);
-
-    // Settings identity ties follow server order, independent of a personal home-menu reorder.
-    this.settingsRootMenuIds = [...this.rootMenuIds];
-    try {
-      const settingsResponse = await this.rpc.call("res.users.settings", "get_res_users_settings", {}, { signal: this.lifetime.signal });
-      const settings = object(settingsResponse);
-      if (typeof settings["homemenu_config"] === "string" && settings["homemenu_config"].trim().length > 0) {
-        const parsed = JSON.parse(settings["homemenu_config"]);
-        if (Array.isArray(parsed)) {
-          const customOrder = parsed.map(v => Number(v)).filter(n => Number.isInteger(n) && n > 0);
-          this.rootMenuIds = reorderApps(this.rootMenuIds, customOrder);
-        }
-      }
-    } catch (error) {
-      // The saved order is optional, so startup goes on with the default order; the user is told it was not applied.
-      if (!this.lifetime.signal.aborted) this.messages.notifications.add(`Your saved app order could not be applied: ${error instanceof Error ? error.message : String(error)}`, { level: "danger" });
-    }
-
-    const visited = new Set<number>();
-    const walk = (id: number, depth: number): void => {
-      const menu = this.menus.get(id);
-      if (!menu || visited.has(id) || depth > 32) throw new ClientError("server", "Invalid menu tree.");
-      visited.add(id);
-      for (const child of menu.children) walk(child, depth + 1);
-    };
-    for (const id of this.rootMenuIds) walk(id, 0);
-    if (visited.size !== this.menus.size) throw new ClientError("server", "Unreachable menu nodes.");
-    this.headerMenuSearchReady?.();
 
     const initialRoute = this.entryRoute(history.state, new URL(window.location.href));
     // A reload keeps this entry's place in the tab's history and its trail; an address opened afresh has neither, and
@@ -2776,6 +2790,7 @@ export class HumanApp {
             registry: this.registry,
             options: widget.options,
             settingsNavigation: {
+              refreshFeatures: () => this.refreshFeatureNavigation(),
               scopePreferenceKey: `erp.settings.scope.${this.userId}.${actionId}`,
               currentCompanyId: this.currentCompanyId,
               roots: this.settingsRootMenuIds.map(id => {

@@ -40,6 +40,13 @@ impl StockPartner {
         tx: &mut Transaction,
     ) -> Result<()> {
         let values = this.as_records().values(tx, "picking_warn_msg").await?;
+        if values
+            .iter()
+            .any(|value| matches!(value, Value::Str(text) if !text.is_empty()))
+        {
+            crate::features::require(this.env(), tx, WARNING_GROUP, "Partner stock warnings")
+                .await?;
+        }
         erp_addon_base::warning_text::check_length(tx, &crate::ADDON, "Transfer notice", values)
             .await
     }

@@ -26,10 +26,12 @@ pub(crate) async fn toggle_mto_route(
     enabled: bool,
 ) -> Result<()> {
     let sudo = env.sudo(true);
+    tx.flush().await?;
     let mto_rows = tx
         .query(
-            "SELECT res_id::int8 FROM ir_model_data \
-             WHERE module = 'stock' AND name = 'route_warehouse0_mto' AND model = 'stock.route'",
+            "SELECT rt.id::int8 FROM stock_route rt JOIN ir_model_data md ON md.res_id = rt.id \
+             WHERE md.module = 'stock' AND md.name = 'route_warehouse0_mto' AND md.model = 'stock.route' \
+             FOR UPDATE OF rt",
             &[],
         )
         .await?;
@@ -38,43 +40,25 @@ pub(crate) async fn toggle_mto_route(
     };
     let route_id: i64 = row.try_get(0).map_err(db_err)?;
 
-    if !enabled {
-        // Deactivate only this company's MTO rules; keep the shared route active if other
-        // companies still have active MTO rules.
-        tx.execute(
-            "UPDATE stock_rule SET active = false WHERE route_id = $1 AND company_id = $2",
-            &[&route_id, &company_id],
-        )
-        .await?;
-        let remaining: i64 = tx
-            .query(
-                "SELECT count(*)::int8 FROM stock_rule WHERE route_id = $1 AND active IS TRUE",
-                &[&route_id],
-            )
-            .await?
-            .first()
-            .ok_or_else(|| Error::internal("MTO rule count returned no row."))?
-            .try_get(0)
-            .map_err(db_err)?;
-        if remaining == 0 {
-            sudo.records("stock.route")?
-                .browse([route_id])?
-                .write(tx, RawVals::new().set_cell("active", Cell::Bool(false)))
-                .await?;
-        }
-        tx.flush().await?;
-        return Ok(());
-    }
-
-    sudo.records("stock.route")?
-        .browse([route_id])?
-        .write(tx, RawVals::new().set_cell("active", Cell::Bool(true)))
-        .await?;
+    // The Settings callback controls only this built-in route and this company's rules.
+    // A regular route's archive/restore operation cascades to *all* its companies.
     tx.execute(
-        "UPDATE stock_rule SET active = true WHERE route_id = $1 AND company_id = $2",
-        &[&route_id, &company_id],
+        "UPDATE stock_rule SET active = $3 WHERE route_id = $1 AND company_id = $2",
+        &[&route_id, &company_id, &enabled],
     )
     .await?;
+    tx.execute(
+        "UPDATE stock_route SET active = $2 OR EXISTS \
+         (SELECT 1 FROM stock_rule WHERE route_id = $1 AND active IS TRUE) WHERE id = $1",
+        &[&route_id, &enabled],
+    )
+    .await?;
+    tx.invalidate_model("stock.rule", Some(&["active"])).await?;
+    tx.invalidate_model("stock.route", Some(&["active"]))
+        .await?;
+    if !enabled {
+        return Ok(());
+    }
     // Ensure each active warehouse of this company has an MTO pull rule from Vendors -> Stock
     // so confirming an MTO outgoing move can procure stock without manual rule authoring.
     let vendor_rows = tx
@@ -129,7 +113,7 @@ pub(crate) async fn toggle_mto_route(
             vals.insert("warehouse_id".into(), Cell::Id(wh_id));
             vals.insert("company_id".into(), Cell::Id(company_id));
             vals.insert("sequence".into(), Cell::Int(10));
-            rule_model.create(tx, vec![vals]).await?;
+            crate::features::create_derived(&rule_model, tx, vec![vals]).await?;
         }
     }
     tx.flush().await?;
@@ -175,6 +159,7 @@ pub(crate) async fn procure_mto_moves(
     let picking_model = env.records("stock.picking")?;
     let move_model = env.records("stock.move")?;
     let mut created_upstream = Vec::new();
+    let advanced = erp_addon_base::feature_gate::group_enabled(tx, crate::features::ROUTES).await?;
 
     for row in candidates {
         let dest_move_id: i64 = row.try_get(0).map_err(db_err)?;
@@ -224,6 +209,8 @@ pub(crate) async fn procure_mto_moves(
                  FROM stock_rule sr \
                  JOIN stock_route rt ON rt.id = sr.route_id \
                  WHERE sr.active IS TRUE AND rt.active IS TRUE \
+                   AND ($5 OR EXISTS (SELECT 1 FROM ir_model_data d WHERE d.model = 'stock.route' \
+                     AND d.module = 'stock' AND d.name = 'route_warehouse0_mto' AND d.res_id = rt.id)) \
                    AND sr.action IN ('pull', 'pull_push') \
                    AND sr.location_dest_id = $1 \
                    AND (sr.company_id = $2 OR sr.company_id IS NULL) \
@@ -239,7 +226,7 @@ pub(crate) async fn procure_mto_moves(
                    ) THEN 1 \
                    ELSE 2 END, \
                    rt.sequence, sr.sequence, sr.id LIMIT 1",
-                &[&needed_loc, &company_id, &dest_move_id, &product_id],
+                &[&needed_loc, &company_id, &dest_move_id, &product_id, &advanced],
             )
             .await?;
         let Some(rule) = rule_rows.first() else {
@@ -735,6 +722,11 @@ pub(crate) async fn propagate_push_and_downstream(
         )
         .await?;
     if push_candidates.is_empty() {
+        return Ok(());
+    }
+    // Already-linked downstream work above keeps its original commitments. Only new
+    // automatic push transfers depend on the Advanced routes switch.
+    if !erp_addon_base::feature_gate::group_enabled(tx, crate::features::ROUTES).await? {
         return Ok(());
     }
     let env = records.env();

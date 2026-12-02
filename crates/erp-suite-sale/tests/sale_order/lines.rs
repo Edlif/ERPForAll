@@ -1334,3 +1334,117 @@ fn confirmed_order_creates_a_single_draft_customer_invoice_at_its_terms() {
         tx.rollback().await.unwrap();
     });
 }
+
+#[test]
+fn disabled_sales_features_block_new_operations_and_keep_stored_line_prices() {
+    use erp_addon_sale::settings::{
+        DISPLAY_MARGINS, GROUP_DISCOUNT_PER_SO_LINE, GROUP_PRICELIST, PORTAL_CONFIRMATION_PAY,
+        PORTAL_CONFIRMATION_SIGN, USE_QUOTATION_TEMPLATES,
+    };
+
+    run(async {
+        let (_db, orm) = cloned_sale().await;
+        let mut tx = orm.begin(SUPERUSER_ID).await.unwrap();
+        let world = world(&mut tx).await;
+        let desk = product(&mut tx, "Desk", "consu", "order").await;
+        let quotation = new_order(&mut tx, &world).await;
+        let desk_line = product_line(&mut tx, &quotation, desk, 3).await;
+        write(
+            &mut tx,
+            &desk_line,
+            RawVals::new().set_cell("discount", Cell::Decimal(Decimal::from(10))),
+        )
+        .await
+        .unwrap();
+        let old_total = number(&mut tx, &quotation, "amount_total").await;
+        for key in [
+            DISPLAY_MARGINS,
+            GROUP_DISCOUNT_PER_SO_LINE,
+            GROUP_PRICELIST,
+            PORTAL_CONFIRMATION_SIGN,
+            USE_QUOTATION_TEMPLATES,
+        ] {
+            set_setting(&mut tx, key, Value::Bool(false)).await;
+        }
+        for (action, setting) in [
+            ("action_open_sign_wizard", "Online signature"),
+            ("action_apply_template", "Quotation templates"),
+            ("action_open_discount_wizard", "Discounts on order lines"),
+        ] {
+            let result = quotation
+                .call::<(), Value>(&mut tx, action, ())
+                .await
+                .map(|_| ());
+            refused(result, ErrorKind::UserError, setting);
+        }
+        refused(
+            act(&mut tx, &quotation, "action_update_prices").await,
+            ErrorKind::UserError,
+            "Pricelists",
+        );
+        let new = new_order(&mut tx, &world).await;
+        assert!(!flag(&mut tx, &new, "require_signature").await);
+        for field in ["require_signature", "require_payment"] {
+            assert!(
+                write(
+                    &mut tx,
+                    &new,
+                    RawVals::new().set_cell(field, Cell::Bool(true))
+                )
+                .await
+                .is_err()
+            );
+        }
+        assert_eq!(number(&mut tx, &quotation, "amount_total").await, old_total);
+        assert_eq!(
+            number(&mut tx, &desk_line, "discount").await,
+            Decimal::from(10)
+        );
+        assert!(
+            write(
+                &mut tx,
+                &desk_line,
+                RawVals::new().set_cell("discount", Cell::Decimal(Decimal::from(20)))
+            )
+            .await
+            .is_err()
+        );
+        let cost_change = write(
+            &mut tx,
+            &desk_line,
+            RawVals::new().set_cell("purchase_price", Cell::Decimal(Decimal::ZERO)),
+        )
+        .await;
+        refused(cost_change, ErrorKind::UserError, "Show margins");
+        let context_order = tx
+            .env()
+            .with_company(world.company)
+            .unwrap()
+            .with_context([("default_require_payment", Value::Bool(true))])
+            .records("sale.order")
+            .unwrap();
+        let result = context_order
+            .create(
+                &mut tx,
+                vec![RawVals::new().set_cell("partner_id", Cell::Id(world.customer))],
+            )
+            .await;
+        assert!(result.unwrap_err().message().contains("Online payment"));
+        write(
+            &mut tx,
+            &desk_line,
+            RawVals::new().set_cell("discount", Cell::Decimal(Decimal::ZERO)),
+        )
+        .await
+        .unwrap();
+        set_setting(&mut tx, PORTAL_CONFIRMATION_PAY, Value::Bool(true)).await;
+        write(
+            &mut tx,
+            &new,
+            RawVals::new().set_cell("require_payment", Cell::Bool(true)),
+        )
+        .await
+        .unwrap();
+        tx.rollback().await.unwrap();
+    });
+}

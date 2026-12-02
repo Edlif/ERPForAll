@@ -157,6 +157,7 @@ pub async fn find(tx: &mut Transaction, reference: &str) -> Result<PrintReport> 
             )));
         }
     }
+    crate::feature_gate::require_record(&tx.env(), tx, "ir.actions.report", report.id).await?;
     Ok(report)
 }
 

@@ -7,7 +7,7 @@
     <field name="inherit_id" ref="stock.product_template_form_stock_buttons"/>
     <field name="arch" type="xml">
       <xpath expr="//group[@name='traceability']" position="after">
-        <group name="expiry_dates" string="Dates" groups="stock.group_production_lot">
+        <group name="expiry_dates" string="Dates" groups="stock.group_production_lot" feature_group="stock.group_production_lot">
           <field name="use_expiration_date"/>
           <field name="expiration_time" invisible="not use_expiration_date"/>
           <field name="use_time" invisible="not use_expiration_date"/>
@@ -59,7 +59,7 @@
     <field name="inherit_id" ref="stock.view_stock_move_line_lines"/>
     <field name="arch" type="xml">
       <xpath expr="//field[@name='lot_name']" position="after">
-        <field name="expiration_date" groups="stock.group_production_lot"/>
+        <field name="expiration_date" groups="stock.group_production_lot" feature_group="stock.group_production_lot"/>
       </xpath>
     </field>
   </record>
@@ -70,8 +70,20 @@
     <field name="inherit_id" ref="stock.view_stock_move_line_form"/>
     <field name="arch" type="xml">
       <xpath expr="//field[@name='lot_name']" position="after">
-        <field name="expiration_date" groups="stock.group_production_lot"/>
+        <field name="expiration_date" groups="stock.group_production_lot" feature_group="stock.group_production_lot"/>
       </xpath>
     </field>
   </record>
+  <template id="report_delivery_lot_expiry" inherit_id="stock.report_picking_quantities">
+    <xpath expr="//small[@name='lot_detail']" position="inside">
+      <t t-if="show_expiry and (line.expiration_date or line.lot_id.expiration_date)">
+        <span> · Expiration: </span><span t-if="line.expiration_date" t-field="line.expiration_date"/><span t-else="" t-field="line.lot_id.expiration_date"/>
+      </t>
+    </xpath>
+  </template>
+  <template id="report_delivery_expiry_setting" inherit_id="stock.report_deliveryslip_document">
+    <xpath expr="//t[@t-set='show_expiry']" position="attributes">
+      <attribute name="t-value">o.print_expiry</attribute>
+    </xpath>
+  </template>
 </erp>

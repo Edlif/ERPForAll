@@ -27,9 +27,7 @@
               <field name="account_purchase_tax_id"/>
               <field name="account_price_include"/>
               <field name="tax_calculation_rounding_method"/>
-              <field name="tax_exigibility"/>
-              <field name="tax_cash_basis_journal_id" invisible="not tax_exigibility"/>
-              <field name="account_cash_rounding_enabled"/>
+              <field name="account_cash_rounding_enabled" string="Configure Cash Rounding Rules"/>
             </group>
           </group>
           <group string="Liquidity, Transfers &amp; Exchange Differences">
@@ -57,16 +55,9 @@
           <group string="Invoicing, Policies &amp; Lock Dates">
             <group>
               <field name="cost_method" groups="base.group_system"/>
-              <field name="anglo_saxon_accounting"/>
               <field name="account_storno"/>
               <field name="allow_posted_reset"/>
               <field name="native_bill_dimensions"/>
-              <field name="account_use_credit_limit"/>
-              <field name="account_default_credit_limit" invisible="not account_use_credit_limit"/>
-              <field name="display_invoice_amount_total_words"/>
-              <field name="qr_code"/>
-              <field name="quick_edit_mode"/>
-              <field name="autopost_bills"/>
               <field name="incoterm_id"/>
               <field name="invoice_terms"/>
             </group>
@@ -76,6 +67,21 @@
               <field name="purchase_lock_date"/>
               <field name="tax_lock_date"/>
               <field name="hard_lock_date"/>
+            </group>
+          </group>
+          <group string="Stored Preferences · Processing Not Yet Available">
+            <group>
+              <field name="anglo_saxon_accounting" readonly="1"/>
+              <field name="tax_exigibility" readonly="1"/>
+              <field name="tax_cash_basis_journal_id" readonly="1" invisible="not tax_exigibility"/>
+              <field name="account_use_credit_limit" readonly="1"/>
+              <field name="account_default_credit_limit" readonly="1" invisible="not account_use_credit_limit"/>
+            </group>
+            <group>
+              <field name="display_invoice_amount_total_words" readonly="1"/>
+              <field name="qr_code" readonly="1"/>
+              <field name="quick_edit_mode" readonly="1"/>
+              <field name="autopost_bills" readonly="1"/>
             </group>
           </group>
         </sheet>

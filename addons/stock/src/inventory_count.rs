@@ -42,11 +42,9 @@ pub(crate) async fn ensure_inventory_location(
     vals.insert("name".into(), Cell::Str("Inventory adjustment".into()));
     vals.insert("usage".into(), Cell::Str("inventory".into()));
     vals.insert("company_id".into(), Cell::Id(company_id));
-    let created = env
-        .sudo(true)
-        .records("stock.location")?
-        .create(tx, vec![vals])
-        .await?;
+    let created =
+        crate::features::create_derived(&env.sudo(true).records("stock.location")?, tx, vec![vals])
+            .await?;
     tx.flush().await?;
     created
         .ids()
@@ -706,6 +704,16 @@ impl StockInventoryAdjustmentNew {
             let owner_id: Option<i64> = row.try_get(5).map_err(db_err)?;
             let counted: Decimal = row.try_get(6).map_err(db_err)?;
             let note: Option<String> = row.try_get(7).map_err(db_err)?;
+
+            for (dimension, group, label) in [
+                (lot_id, crate::features::LOTS, "Company-wide lot tracking"),
+                (package_id, crate::features::PACKAGES, "Packages"),
+                (owner_id, crate::features::OWNERS, "Consignment"),
+            ] {
+                if dimension.is_some() {
+                    crate::features::require(records.env(), tx, group, label).await?;
+                }
+            }
 
             let current_rows = tx
                 .query(

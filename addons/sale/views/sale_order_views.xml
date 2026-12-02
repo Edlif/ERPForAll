@@ -23,9 +23,9 @@ The total with taxes and
         <field name="product_uom_qty"/>
         <field name="product_uom_id"/>
         <field name="price_unit"/>
-        <field name="discount" string="Disc. %"/>
+        <field name="discount" feature_setting="sale.group_discount_per_so_line" string="Disc. %"/>
         <field name="tax_ids" widget="many2many_tags"/>
-        <field name="company_id" invisible="1" readonly="1"/><field name="analytic_distribution" widget="analytic_distribution" groups="account.group_cost_center_controlling"/>
+        <field name="company_id" invisible="1" readonly="1"/><field name="analytic_distribution" widget="analytic_distribution" groups="account.group_cost_center_controlling" feature_group="account.group_cost_center_controlling"/>
         <field name="currency_id" invisible="1"/>
         <field name="price_subtotal"/>
         <field name="price_total" invisible="1"/>
@@ -50,14 +50,14 @@ The total with taxes and
               <field name="display_type"/>
               <field name="product_id" invisible="display_type" readonly="bundle_confirmed or qty_delivered &gt; 0 or qty_invoiced &gt; 0"/>
               <field name="name" required="0"/>
-              <field name="analytic_account_id" invisible="display_type" groups="account.group_cost_center_controlling"/><field name="company_id" invisible="1" readonly="1"/><field name="analytic_distribution" widget="analytic_distribution" invisible="display_type" groups="account.group_cost_center_controlling"/>
+              <field name="analytic_account_id" invisible="display_type" groups="account.group_cost_center_controlling" feature_group="account.group_cost_center_controlling"/><field name="company_id" invisible="1" readonly="1"/><field name="analytic_distribution" widget="analytic_distribution" invisible="display_type" groups="account.group_cost_center_controlling" feature_group="account.group_cost_center_controlling"/>
             </group>
             <group>
               <field name="product_uom_qty" invisible="display_type" readonly="bundle_confirmed"/>
               <field name="product_uom_id" invisible="display_type" readonly="bundle_confirmed or qty_delivered &gt; 0 or qty_invoiced &gt; 0"/>
               <field name="price_unit" invisible="display_type" readonly="bundle_confirmed"/>
               <field name="technical_price_unit" invisible="1"/>
-              <field name="discount" invisible="display_type" readonly="bundle_confirmed"/>
+              <field name="discount" feature_setting="sale.group_discount_per_so_line" invisible="display_type" readonly="bundle_confirmed"/>
               <field name="bundle_component_taxes" invisible="1"/>
               <field name="tax_ids" widget="many2many_tags" readonly="bundle_confirmed or bundle_component_taxes" domain="[('type_tax_use', '=', 'sale')]" invisible="display_type"/>
             </group>
@@ -73,9 +73,9 @@ The total with taxes and
               <field name="price_subtotal" invisible="display_type"/>
               <field name="price_tax" invisible="display_type"/>
               <field name="price_total" invisible="display_type"/>
-              <field name="purchase_price" invisible="display_type" groups="sales_team.group_sale_salesman"/>
-              <field name="margin" invisible="display_type" groups="sales_team.group_sale_salesman"/>
-              <field name="margin_percent" invisible="display_type" groups="sales_team.group_sale_salesman"/>
+              <field name="purchase_price" feature_setting="sale.display_margins" invisible="display_type" groups="sales_team.group_sale_salesman"/>
+              <field name="margin" feature_setting="sale.display_margins" invisible="display_type" groups="sales_team.group_sale_salesman"/>
+              <field name="margin_percent" feature_setting="sale.display_margins" invisible="display_type" groups="sales_team.group_sale_salesman"/>
             </group>
             <group>
               <field name="customer_lead" invisible="display_type"/>
@@ -180,11 +180,11 @@ The total with taxes and
           <button name="action_confirm" type="object" string="Confirm" data-hotkey="q" class="btn-primary" invisible="state not in ('draft', 'sent')"/>
           <button name="action_configure_sale_bundle" string="Choose components" type="object" invisible="not has_configurable_packages or locked or state not in ('draft','sent')"/>
           <button name="action_open_send_wizard" type="object" string="Send by Email" data-hotkey="g" invisible="state not in ('draft', 'sent')"/>
-          <button name="action_apply_template" type="object" string="Apply Template" invisible="state not in ('draft', 'sent') or locked or not sale_order_template_id"/>
+          <button name="action_apply_template" feature_setting="sale.use_quotation_templates" type="object" string="Apply Template" invisible="state not in ('draft', 'sent') or locked or not sale_order_template_id"/>
           <button name="action_add_optional_products" type="object" string="Add Options" invisible="state not in ('draft', 'sent') or locked or not sale_order_option_ids"/>
-          <button name="action_open_sign_wizard" type="object" string="Sign" invisible="state not in ('draft', 'sent') or locked"/>
-          <button name="action_update_prices" type="object" string="Update Prices" invisible="state not in ('draft', 'sent') or locked or not pricelist_id"/>
-          <button name="action_open_discount_wizard" type="object" string="Discount" invisible="state not in ('draft', 'sent') or locked"/>
+          <button name="action_open_sign_wizard" feature_setting="sale.portal_confirmation_sign" type="object" string="Sign" invisible="state not in ('draft', 'sent') or locked"/>
+          <button name="action_update_prices" feature_setting="sale.group_pricelist" type="object" string="Update Prices" invisible="state not in ('draft', 'sent') or locked or not pricelist_id"/>
+          <button name="action_open_discount_wizard" feature_setting="sale.group_discount_per_so_line" type="object" string="Discount" invisible="state not in ('draft', 'sent') or locked"/>
           <button name="action_open_coupon_wizard" type="object" string="Coupon" invisible="state not in ('draft', 'sent') or locked"/>
           <button name="action_open_invoice_wizard" type="object" string="Create Invoice" class="btn-primary"
                   groups="account.group_account_user" invisible="state != 'sale' or invoicing_closed"/>
@@ -213,10 +213,10 @@ The total with taxes and
               <field name="partner_shipping_id" readonly="locked or state == 'cancel'"/>
             </group>
             <group name="order_details">
-              <field name="sale_order_template_id" readonly="state not in ('draft', 'sent')"/>
+              <field name="sale_order_template_id" feature_setting="sale.use_quotation_templates" readonly="state not in ('draft', 'sent')"/>
               <field name="validity_date" readonly="state not in ('draft', 'sent')"/>
               <field name="date_order" readonly="state not in ('draft', 'sent')"/>
-              <field name="pricelist_id" readonly="state not in ('draft', 'sent')"/>
+              <field name="pricelist_id" feature_setting="sale.group_pricelist" readonly="state not in ('draft', 'sent')"/>
               <field name="currency_id" readonly="1"/>
               <field name="company_id" readonly="state not in ('draft', 'sent')"/>
               <field name="locked" invisible="1" readonly="1"/>
@@ -234,8 +234,8 @@ The total with taxes and
                   <field name="amount_untaxed"/>
                   <field name="amount_tax"/>
                   <field name="amount_total"/>
-                  <field name="margin" readonly="1" groups="sales_team.group_sale_salesman"/>
-                  <field name="margin_percent" readonly="1" groups="sales_team.group_sale_salesman"/>
+                  <field name="margin" feature_setting="sale.display_margins" readonly="1" groups="sales_team.group_sale_salesman"/>
+                  <field name="margin_percent" feature_setting="sale.display_margins" readonly="1" groups="sales_team.group_sale_salesman"/>
                 </group>
               </group>
             </page>
@@ -249,8 +249,8 @@ The total with taxes and
                   <field name="team_id" readonly="locked or state == 'cancel'"/>
                   <field name="client_order_ref" readonly="state == 'cancel'"/>
                   <field name="tag_ids" widget="many2many_tags" readonly="state == 'cancel'"/>
-                  <field name="require_signature" readonly="state not in ('draft', 'sent')"/>
-                  <field name="require_payment" readonly="state not in ('draft', 'sent')"/>
+                  <field name="require_signature" feature_setting="sale.portal_confirmation_sign" readonly="state not in ('draft', 'sent')"/>
+                  <field name="require_payment" feature_setting="sale.portal_confirmation_pay" readonly="state not in ('draft', 'sent')"/>
                 </group>
                 <group name="sale_info" string="Invoicing">
                   <field name="fiscal_position_id" readonly="state not in ('draft', 'sent')"/>

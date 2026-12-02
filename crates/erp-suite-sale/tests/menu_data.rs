@@ -156,3 +156,54 @@ fn purchasing_and_inventory_expose_one_menu_per_shared_action() -> Result<(), er
     }
     Ok(())
 }
+
+#[test]
+fn sale_order_form_exposes_each_optional_control_only_under_its_feature()
+-> Result<(), Box<dyn std::error::Error>> {
+    use erp_data::{DataOperation, FieldValue};
+    use erp_views::{ViewCatalogue, ViewDescriptor};
+    let xml = include_str!("../../../addons/sale/views/sale_order_views.xml");
+    let ops = erp_data::parse_xml_str(xml, "sale_order_views.xml", "sale", false)?;
+    let arch = ops
+        .iter()
+        .find_map(|op| {
+            let DataOperation::Record(record) = op else {
+                return None;
+            };
+            let FieldValue::Xml(arch) = record.field("arch")?.value() else {
+                return None;
+            };
+            (record.id()?.complete_name("sale") == "sale.view_order_form").then_some(arch)
+        })
+        .ok_or("missing Sales order form")?;
+    let form = ViewDescriptor::new(1, "sale.view_order_form", "sale.order", arch);
+    let mut combined = ViewCatalogue::new(vec![form])?.combine(1)?;
+    let guards = combined.take_feature_attributes();
+    for (name, key) in [
+        ("pricelist_id", "sale.group_pricelist"),
+        ("action_update_prices", "sale.group_pricelist"),
+        ("sale_order_template_id", "sale.use_quotation_templates"),
+        ("action_apply_template", "sale.use_quotation_templates"),
+        (
+            "action_open_discount_wizard",
+            "sale.group_discount_per_so_line",
+        ),
+        ("action_open_sign_wizard", "sale.portal_confirmation_sign"),
+        ("require_payment", "sale.portal_confirmation_pay"),
+        ("margin", "sale.display_margins"),
+    ] {
+        assert!(
+            guards.iter().any(|(node, attr, feature)| {
+                *attr == "feature_setting"
+                    && feature == key
+                    && combined
+                        .arch()
+                        .attrs_of(*node)
+                        .iter()
+                        .any(|(attr, value)| attr == "name" && value == name)
+            }),
+            "the Sales form must gate {name} with {key}"
+        );
+    }
+    Ok(())
+}

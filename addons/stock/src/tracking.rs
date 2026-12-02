@@ -65,6 +65,24 @@ impl StockProductTracking {
     }
 
     #[method(override)]
+    async fn create(
+        this: &RecordSet<ProductTemplate>,
+        tx: &mut Transaction,
+        vals_list: Vec<RawVals>,
+        sup: Super,
+    ) -> Result<Records> {
+        crate::features::check_inputs(
+            this.as_records(),
+            tx,
+            &vals_list,
+            true,
+            crate::features::PRODUCT_FIELDS,
+        )
+        .await?;
+        sup.call(tx, this.as_records(), (vals_list,)).await
+    }
+
+    #[method(override)]
     async fn write(
         this: &RecordSet<ProductTemplate>,
         tx: &mut Transaction,
@@ -72,6 +90,14 @@ impl StockProductTracking {
         sup: Super,
     ) -> Result<()> {
         this.as_records().check_access(tx, Operation::Write).await?;
+        crate::features::check_inputs(
+            this.as_records(),
+            tx,
+            std::slice::from_ref(&vals),
+            false,
+            crate::features::PRODUCT_FIELDS,
+        )
+        .await?;
         let new_tracking = match vals.get("tracking") {
             Some(Cell::Str(s)) => Some(Tracking::from_selection(Some(s.as_ref()))?),
             Some(Cell::Null) => Some(Tracking::Untracked),

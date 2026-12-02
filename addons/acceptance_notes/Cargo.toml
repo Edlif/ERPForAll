@@ -8,7 +8,6 @@ publish = false
 [dependencies]
 erp-sdk = { workspace = true }
 
-[dev-dependencies]
 erp-addon-base = { workspace = true }
 
 [lints]

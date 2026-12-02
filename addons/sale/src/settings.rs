@@ -1,10 +1,13 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 //! Declared settings of the Sales addon (`sale`).
 
+use std::collections::BTreeSet;
+
+use erp_addon_base::feature_gate::disabled_features;
 use erp_addon_base::ir_config_setting::read_values;
 use erp_sdk::prelude::*;
 use erp_sdk::serde_json;
-use erp_sdk::settings::{ScopeKind, SettingDecl, SettingsScope};
+use erp_sdk::settings::{Feature, ScopeKind, SettingDecl, SettingsScope};
 
 /// "Lock confirmed sales": a confirmed order is locked at once.
 pub const LOCK_CONFIRMED: &str = "sale.lock_confirmed_sales";
@@ -24,6 +27,27 @@ pub const PORTAL_CONFIRMATION_PAY: &str = "sale.portal_confirmation_pay";
 pub const USE_QUOTATION_TEMPLATES: &str = "sale.use_quotation_templates";
 /// Show profit margins on sales order lines and orders.
 pub const DISPLAY_MARGINS: &str = "sale.display_margins";
+
+erp_sdk::feature_gates!(&[
+    (
+        Feature::Setting(USE_QUOTATION_TEMPLATES),
+        &["sale.action_sale_order_template"]
+    ),
+    // The catalog action also serves POS. Only the Sales menu follows this setting.
+    (
+        Feature::Setting(GROUP_PRICELIST),
+        &["sale.menu_product_pricelist_main"]
+    ),
+    (
+        Feature::Setting(DISPLAY_MARGINS),
+        &[
+            "sale.sale_rep_col_margin",
+            "sale.sale_rep_col_margin_pct",
+            "sale.sale_prod_col_margin",
+            "sale.sale_prod_col_margin_pct",
+        ]
+    ),
+]);
 
 fn settings() -> Result<Vec<SettingDecl>> {
     let admin = |decl: SettingDecl| decl.access(&["base.group_user"], &["base.group_system"]);
@@ -109,18 +133,101 @@ fn settings() -> Result<Vec<SettingDecl>> {
 }
 erp_sdk::setting_declarations!(settings);
 
-async fn read_bool(tx: &mut Transaction, key: &str) -> Result<bool> {
-    let env = tx.env().sudo(true);
-    let read = read_values(&env, tx, SettingsScope::Global {}, vec![key.to_owned()]).await?;
-    let read = serde_json::to_value(&read)
-        .map_err(|error| Error::internal(format!("sales settings: {error}")))?;
-    let entry = read["values"]
-        .as_array()
-        .and_then(|values| values.iter().find(|v| v["key"] == key))
-        .ok_or_else(|| Error::internal(format!("sales setting '{key}' missing from response")))?;
-    entry["value"]
-        .as_bool()
-        .ok_or_else(|| Error::internal(format!("sales setting '{key}' is not a boolean")))
+pub(crate) async fn read_bool(tx: &mut Transaction, key: &str) -> Result<bool> {
+    let requested = BTreeSet::from([Feature::Setting(key)]);
+    Ok(disabled_features(&tx.env(), tx, &requested)
+        .await?
+        .is_empty())
+}
+
+pub(crate) async fn require(tx: &mut Transaction, key: &str) -> Result<()> {
+    if read_bool(tx, key).await? {
+        Ok(())
+    } else {
+        Err(feature_off(key))
+    }
+}
+
+fn feature_off(key: &str) -> Error {
+    let name = match key {
+        USE_QUOTATION_TEMPLATES => "Quotation templates",
+        GROUP_DISCOUNT_PER_SO_LINE => "Discounts on order lines & global discounts",
+        GROUP_PRICELIST => "Pricelists",
+        DISPLAY_MARGINS => "Show margins on orders",
+        PORTAL_CONFIRMATION_SIGN => "Online signature",
+        PORTAL_CONFIRMATION_PAY => "Online payment",
+        _ => return Error::programming(format!("Unknown Sales feature '{key}'.")),
+    };
+    Error::user(format!(
+        "Enable {name} in Sales settings to use this feature."
+    ))
+}
+
+pub(crate) const ORDER_FEATURE_FIELDS: &[(&str, &str)] = &[
+    ("pricelist_id", GROUP_PRICELIST),
+    ("sale_order_template_id", USE_QUOTATION_TEMPLATES),
+    ("require_signature", PORTAL_CONFIRMATION_SIGN),
+    ("require_payment", PORTAL_CONFIRMATION_PAY),
+];
+pub(crate) const DISCOUNT_FIELD: &[(&str, &str)] = &[("discount", GROUP_DISCOUNT_PER_SO_LINE)];
+pub(crate) const TEMPLATE_FEATURE_FIELDS: &[(&str, &str)] = &[
+    ("require_signature", PORTAL_CONFIRMATION_SIGN),
+    ("require_payment", PORTAL_CONFIRMATION_PAY),
+];
+
+// Clearing a disabled feature is legitimate. An unrelated edit need not revalidate
+// a stored discount, currency or signed quotation from before the switch changed.
+pub(crate) async fn check_inputs(
+    tx: &mut Transaction,
+    context_defaults: Option<&Env>,
+    rows: &[RawVals],
+    features: &[(&str, &str)],
+) -> Result<()> {
+    let mut requested = BTreeSet::new();
+    for &(field, key) in features {
+        let from_context = context_defaults
+            .and_then(|env| env.context().get(&format!("default_{field}")))
+            .is_some_and(|v| v.is_truthy());
+        if rows.iter().any(|row| {
+            row.get(field)
+                .map_or(from_context, |cell| Value::from_cell(cell).is_truthy())
+        }) {
+            requested.insert(Feature::Setting(key));
+        }
+    }
+    if let Some(Feature::Setting(key)) = disabled_features(&tx.env(), tx, &requested).await?.first()
+    {
+        return Err(feature_off(key));
+    }
+    Ok(())
+}
+
+// default_get also runs for imports and omitted fields in nested ORM creates.
+// Ignore latent per-user defaults for a feature while it is turned off.
+pub(crate) async fn filter_defaults(
+    tx: &mut Transaction,
+    values: &mut erp_sdk::ValueMap,
+    features: &[(&str, &str)],
+) -> Result<()> {
+    let requested = features
+        .iter()
+        .filter(|(field, _)| values.get(*field).is_some_and(Value::is_truthy))
+        .map(|&(_, key)| Feature::Setting(key))
+        .collect();
+    let disabled = disabled_features(&tx.env(), tx, &requested).await?;
+    for &(field, key) in features {
+        if disabled.contains(&Feature::Setting(key)) {
+            values.insert(
+                field.to_owned(),
+                match field {
+                    "discount" => Value::Decimal(Decimal::ZERO),
+                    "require_signature" | "require_payment" => Value::Bool(false),
+                    _ => Value::False,
+                },
+            );
+        }
+    }
+    Ok(())
 }
 
 /// The value of [`LOCK_CONFIRMED`], read with the framework's rights.
@@ -163,4 +270,39 @@ pub(crate) async fn quotation_validity_days(tx: &mut Transaction) -> Result<i32>
             "sales setting '{QUOTATION_VALIDITY_DAYS}' ({raw}) is out of i32 range"
         ))
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn optional_sales_navigation_targets_match_their_switch_and_leave_other_channels_independent() {
+        let targets: Vec<_> = FEATURE_GATES
+            .1
+            .iter()
+            .flat_map(|(switch, ids)| ids.iter().map(move |&id| (*switch, id)))
+            .collect();
+        assert!(targets.contains(&(
+            Feature::Setting(USE_QUOTATION_TEMPLATES),
+            "sale.action_sale_order_template"
+        )));
+        assert!(targets.contains(&(
+            Feature::Setting(GROUP_PRICELIST),
+            "sale.menu_product_pricelist_main"
+        )));
+        assert!(
+            !targets
+                .iter()
+                .any(|(_, id)| *id == "product.product_pricelist_action2")
+        );
+        for col in [
+            "sale.sale_rep_col_margin",
+            "sale.sale_rep_col_margin_pct",
+            "sale.sale_prod_col_margin",
+            "sale.sale_prod_col_margin_pct",
+        ] {
+            assert!(targets.contains(&(Feature::Setting(DISPLAY_MARGINS), col)));
+        }
+    }
 }

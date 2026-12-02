@@ -8,15 +8,12 @@ erp_sdk::model_ref!(AnalyticItem = "account.analytic.line");
 pub struct DimensionReport {}
 
 async fn report_access(env: &Env, tx: &mut Transaction) -> Result<i64> {
-    if !tx.has_group(env, "account.group_account_readonly").await?
-        && !tx
-            .has_group(env, "account.group_cost_center_controlling")
-            .await?
-    {
+    if !tx.has_group(env, "account.group_account_readonly").await? {
         return Err(Error::access(
             "Accounting access is required to analyse entries.",
         ));
     }
+    erp_addon_account::feature_gates::require_analytic_dimensions(env, tx).await?;
     env.records("account.analytic.line")?
         .check_access(tx, Operation::Read)
         .await?;

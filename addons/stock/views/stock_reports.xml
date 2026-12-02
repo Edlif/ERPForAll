@@ -41,7 +41,11 @@ The printed inventory documents of a transfer, built on the shared document part
                 <tr t-foreach="o.move_ids" t-as="move">
                     <td>
                         <span t-field="move.product_id"/>
-                        <t t-foreach="move.move_line_ids" t-as="line"><t t-if="line.lot_id or line.lot_name"><br/><small class="text-muted">Lot/Serial Number: <t t-out="line.lot_id.name or line.lot_name"/></small></t></t>
+                        <t t-if="show_lots">
+                            <t t-foreach="move.move_line_ids" t-as="line">
+                                <small t-if="line.lot_id or line.lot_name" class="text-muted" name="lot_detail"><br/>Lot/Serial Number: <t t-out="line.lot_id.name or line.lot_name"/></small>
+                            </t>
+                        </t>
                     </td>
                     <td class="text-end"><span t-field="move.product_uom_qty" t-options="{'widget': 'float', 'precision': move.product_unit_digits}"/> <span t-field="move.uom_id.name"/></td>
                     <td class="text-end"><t t-if="o.state == 'done'"><span t-field="move.quantity" t-options="{'widget': 'float', 'precision': move.product_unit_digits}"/> <span t-field="move.uom_id.name"/></t></td>
@@ -56,9 +60,11 @@ The printed inventory documents of a transfer, built on the shared document part
     <template id="report_deliveryslip_document">
         <div class="page">
             <t t-set="done_label">Delivered</t>
+            <t t-set="show_expiry" t-value="False"/>
+            <t t-set="show_lots" t-value="o.show_delivery_lots"/>
             <t t-call="stock.report_picking_head" title.translate="Delivery Slip" party.translate="Customer"/>
             <t t-call="stock.report_picking_quantities"/>
-            <t t-if="o.signed_by or o.signature" t-call="web.document_note" label.translate="Delivery Signature">
+            <t t-if="o.show_delivery_signature and (o.signed_by or o.signature)" t-call="web.document_note" label.translate="Delivery Signature">
                 <t t-if="o.signed_by"><strong t-out="o.signed_by"/></t>
                 <t t-if="o.signed_by and o.signature"> — </t>
                 <t t-if="o.signature"><span t-out="o.signature"/></t>
@@ -73,6 +79,8 @@ The printed inventory documents of a transfer, built on the shared document part
     <template id="report_receipt_document">
         <div class="page">
             <t t-set="done_label">Received</t>
+            <t t-set="show_expiry" t-value="False"/>
+            <t t-set="show_lots" t-value="True"/>
             <t t-call="stock.report_picking_head" title.translate="Receipt" party.translate="Vendor"/>
             <t t-call="stock.report_picking_quantities"/>
             <t t-call="web.document_signatures">
@@ -247,6 +255,7 @@ The printed inventory documents of a transfer, built on the shared document part
 
     <record id="action_report_lot_label_gs1" model="ir.actions.report">
         <field name="name">GS1 Lot/Serial Label</field>
+        <field name="group_ids" eval="[Command.link(ref('stock.group_stock_lot_print_gs1'))]"/>
         <field name="model">stock.lot</field>
         <field name="report_type">qweb-pdf</field>
         <field name="report_name">stock.report_lot_label_gs1</field>

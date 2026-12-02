@@ -42,7 +42,6 @@ fn a_manual_buy_rule_creates_one_vendor_rfq_only_below_minimum() {
                         .set_cell("company_id", Cell::Id(company))
                         .set_cell("warehouse_id", Cell::Id(warehouse))
                         .set_cell("location_id", Cell::Id(stock))
-                        .set_cell("route_id", Cell::Id(route))
                         .set_cell("product_max_qty", Cell::Decimal(dec("12"))),
                 ],
             )
@@ -72,6 +71,38 @@ fn a_manual_buy_rule_creates_one_vendor_rfq_only_below_minimum() {
             "Stock already meets this rule's minimum. No request for quotation is needed."
         );
         assert_eq!(count(&mut tx).await, before);
+        // The shipped one-step Buy route works without configuring Advanced Routes.
+        // A saved custom choice must not silently create an RFQ while that feature is off.
+        let custom = env
+            .records("stock.route")
+            .unwrap()
+            .create(
+                &mut tx,
+                vec![RawVals::new().set_cell("name", text("Special vendor route"))],
+            )
+            .await
+            .unwrap()
+            .ids()[0];
+        point
+            .write(
+                &mut tx,
+                RawVals::new().set_cell("route_id", Cell::Id(custom)),
+            )
+            .await
+            .unwrap();
+        let err = point
+            .call::<(), Value>(&mut tx, "action_replenish_buy", ())
+            .await
+            .unwrap_err();
+        assert!(err.message().contains("Advanced Routes"), "{err}");
+        assert_eq!(count(&mut tx).await, before);
+        point
+            .write(
+                &mut tx,
+                RawVals::new().set_cell("route_id", Cell::Id(route)),
+            )
+            .await
+            .unwrap();
         point
             .write(
                 &mut tx,

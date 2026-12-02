@@ -317,13 +317,7 @@ const GROUP: &str = "stock.group_stock_picking_batch";
 
 /// The batch actions are for users of the feature group.
 async fn require_group(env: &Env, tx: &mut Transaction) -> Result<()> {
-    if env.su() || tx.has_group(env, GROUP).await? {
-        Ok(())
-    } else {
-        Err(Error::access(
-            "Batch transfers are not turned on for you: ask an administrator to enable Batch transfers in the Inventory settings.",
-        ))
-    }
+    crate::features::require(env, tx, GROUP, "Batch transfers").await
 }
 
 fn bounded(text: &str) -> String {

@@ -234,6 +234,13 @@ impl StockRoute {
         mut vals_list: Vec<RawVals>,
         sup: Super,
     ) -> Result<Records> {
+        crate::features::require_create(
+            this.as_records(),
+            tx,
+            crate::features::ROUTES,
+            "Advanced routes",
+        )
+        .await?;
         guard_generated_create(this.as_records(), tx, &mut vals_list).await?;
         with_caller(this.as_records(), tx, async |tx| {
             sup.call(tx, this.as_records(), (vals_list,)).await
@@ -254,6 +261,13 @@ impl StockRoute {
         let records = this.as_records().clone();
         tx.savepoint(async move |tx| {
             authorize(&records, tx, &vals).await?;
+            crate::features::require(
+                records.env(),
+                tx,
+                crate::features::ROUTES,
+                "Advanced routes",
+            )
+            .await?;
             guard_generated_write(&records, tx, &vals).await?;
             for name in ["active", "warehouse_selectable"] {
                 if !matches!(vals.get(name), None | Some(Cell::Bool(_))) {
@@ -370,6 +384,8 @@ impl StockRoute {
     /// guard reads stock rows; the caller must be able to read them all.
     #[method(override)]
     async fn unlink(this: &RecordSet<StockRoute>, tx: &mut Transaction, sup: Super) -> Result<()> {
+        crate::features::require(this.env(), tx, crate::features::ROUTES, "Advanced routes")
+            .await?;
         let records = this.as_records();
         if records.is_empty() {
             return sup.call(tx, records, ()).await;
@@ -423,6 +439,13 @@ impl StockRule {
         mut vals_list: Vec<RawVals>,
         sup: Super,
     ) -> Result<Records> {
+        crate::features::require_create(
+            this.as_records(),
+            tx,
+            crate::features::ROUTES,
+            "Advanced routes",
+        )
+        .await?;
         guard_generated_create(this.as_records(), tx, &mut vals_list).await?;
         with_caller(this.as_records(), tx, async |tx| {
             sup.call(tx, this.as_records(), (vals_list,)).await
@@ -437,6 +460,8 @@ impl StockRule {
         vals: RawVals,
         sup: Super,
     ) -> Result<()> {
+        crate::features::require(this.env(), tx, crate::features::ROUTES, "Advanced routes")
+            .await?;
         guard_generated_write(this.as_records(), tx, &vals).await?;
         with_caller(this.as_records(), tx, async |tx| {
             sup.call(tx, this.as_records(), (vals,)).await
@@ -501,5 +526,15 @@ impl StockRule {
         _sup: Super,
     ) -> Result<erp_sdk::UpsertResult> {
         refuse_upsert(this.as_records(), tx).await
+    }
+}
+
+#[methods(StockRule, addon = "stock")]
+impl StockRule {
+    #[method(override)]
+    async fn unlink(this: &RecordSet<StockRule>, tx: &mut Transaction, sup: Super) -> Result<()> {
+        crate::features::require(this.env(), tx, crate::features::ROUTES, "Advanced routes")
+            .await?;
+        sup.call(tx, this.as_records(), ()).await
     }
 }

@@ -443,6 +443,64 @@ impl LinkRows {
             .copied()
     }
 }
+/// Include disabled ancestor menus and bound actions when describing a menu shortcut,
+/// just as the navigation tree does. Traverse only ancestors of published Settings links.
+async fn hidden_settings_links(
+    env: &Env,
+    tx: &mut Transaction,
+    links: &LinkRows,
+) -> Result<BTreeMap<String, BTreeSet<i64>>> {
+    if links.0.is_empty() {
+        return Ok(BTreeMap::new());
+    }
+    let mut hidden = crate::feature_gate::disabled_records(
+        env,
+        tx,
+        &["ir.ui.menu", "ir.actions.act_window", "ir.actions.client"],
+    )
+    .await?;
+    if hidden.is_empty() {
+        return Ok(hidden);
+    }
+    let menus: Vec<i64> = links
+        .0
+        .iter()
+        .filter_map(|((is_menu, _), id)| is_menu.then_some(*id))
+        .collect();
+    if menus.is_empty() {
+        return Ok(hidden);
+    }
+    let menu_ids: Vec<i64> = hidden
+        .get("ir.ui.menu")
+        .into_iter()
+        .flatten()
+        .copied()
+        .collect();
+    let actions: Vec<String> = hidden
+        .iter()
+        .filter(|(model, _)| model.as_str() != "ir.ui.menu")
+        .flat_map(|(model, ids)| ids.iter().map(move |id| format!("{model},{id}")))
+        .collect();
+    let rows = tx
+        .query(
+            "WITH RECURSIVE ancestors(link, menu) AS (
+             SELECT id, id FROM ir_ui_menu WHERE id=ANY($1::bigint[])
+             UNION
+             SELECT a.link, m.parent_id FROM ancestors a JOIN ir_ui_menu m ON m.id=a.menu
+                 WHERE m.parent_id IS NOT NULL
+         )
+         SELECT DISTINCT a.link::bigint FROM ancestors a JOIN ir_ui_menu m ON m.id=a.menu
+         WHERE m.id=ANY($2::bigint[]) OR m.action=ANY($3::text[])",
+            &[&menus, &menu_ids, &actions],
+        )
+        .await?;
+    let hidden_menus = hidden.entry("ir.ui.menu".into()).or_default();
+    for row in rows {
+        hidden_menus.insert(row.try_get(0).map_err(|_| corrupt())?);
+    }
+    Ok(hidden)
+}
+
 async fn link_rows(tx: &mut Transaction, targets: &[&LinkTarget]) -> Result<LinkRows> {
     let mut found: BTreeMap<(bool, String), Vec<i64>> = BTreeMap::new();
     for (menu, sql) in [(false, ACTION_LINKS), (true, MENU_LINKS)] {
@@ -835,7 +893,7 @@ pub async fn describe(
     scope: SettingsScope,
 ) -> Result<wire::SettingsDescription> {
     authorize_scope(env, tx, &scope).await?;
-    let (_, _, kind) = identity(&scope)?;
+    let (_, company_id, kind) = identity(&scope)?;
     let published = published(env, tx).await?;
     let registry = &published.registry;
     let mut result = Vec::new();
@@ -877,8 +935,27 @@ pub async fn describe(
     // kind skips it, because inside a resolver the same `Access` error would only leave items out. The
     // superuser's empty company list passes.
     tx.companies(env).await?;
+    let link_env = match company_id {
+        Some(company_id) => env.with_company(company_id)?,
+        None => env.clone(),
+    };
+    let hidden_links = hidden_settings_links(&link_env, tx, &published.links).await?;
     let mut items = Vec::new();
     for item in registry.items().filter(|item| item.shows_in(kind)) {
+        if let PanelItemKind::Link(target) = item.kind() {
+            let model = match target {
+                LinkTarget::Menu { .. } => "ir.ui.menu",
+                LinkTarget::Action { .. } => "ir.actions.act_window",
+                _ => return Err(unsupported_item()),
+            };
+            if published
+                .links
+                .id(target)
+                .is_some_and(|id| hidden_links.get(model).is_some_and(|ids| ids.contains(&id)))
+            {
+                continue;
+            }
+        }
         if !permits(env, tx, item.read_groups()).await? {
             continue;
         }

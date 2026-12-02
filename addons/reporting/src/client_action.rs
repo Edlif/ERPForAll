@@ -54,6 +54,7 @@ fn check<'a>(
 ) -> erp_sdk::BoxFuture<'a, Result<Map<String, Json>>> {
     Box::pin(async move {
         let (id, options) = report_params_of(params)?;
+        crate::runtime::require_viewer(env, tx, id).await?;
         let name = env
             .records("reporting.report")?
             .browse([id])?

@@ -92,6 +92,80 @@ pub struct AccountCashRounding {
     pub company_id: Option<RecId>,
 }
 
+// A shared rule uses the active company switch. Company-owned rules must also belong
+// to an enabled company, including when multiple companies are selected.
+async fn check_cash_rounding_companies(records: &Records, tx: &mut Transaction) -> Result<()> {
+    let env = records.env();
+    if env.principal().kind() == erp_sdk::PrincipalKind::System && env.su() {
+        return Ok(());
+    }
+    let active = tx
+        .companies(env)
+        .await?
+        .first()
+        .map(|id| id.get())
+        .ok_or_else(|| Error::access("Choose a company to configure cash rounding."))?;
+    let mut companies = records.related(tx, "company_id").await?.ids();
+    companies.push(active);
+    companies.sort_unstable();
+    companies.dedup();
+    let enabled = env
+        .records("res.company")?
+        .browse(companies.iter().copied())?
+        .values(tx, "account_cash_rounding_enabled")
+        .await?;
+    if enabled.len() != companies.len()
+        || !enabled
+            .iter()
+            .all(|value| matches!(value, Value::Bool(true)))
+    {
+        return Err(Error::access(
+            "Enable cash rounding rules in the company accounting settings.",
+        ));
+    }
+    Ok(())
+}
+
+#[methods(AccountCashRounding, addon = "account")]
+impl AccountCashRounding {
+    #[constrains(
+        "name",
+        "company_id",
+        "rounding",
+        "strategy",
+        "rounding_method",
+        "profit_account_id",
+        "loss_account_id"
+    )]
+    async fn _check_cash_rounding_enabled(
+        this: &RecordSet<AccountCashRounding>,
+        tx: &mut Transaction,
+    ) -> Result<()> {
+        check_cash_rounding_companies(this.as_records(), tx).await
+    }
+
+    #[method(override)]
+    async fn write(
+        this: &RecordSet<AccountCashRounding>,
+        tx: &mut Transaction,
+        vals: RawVals,
+        sup: Super,
+    ) -> Result<()> {
+        check_cash_rounding_companies(this.as_records(), tx).await?;
+        sup.call(tx, this.as_records(), (vals,)).await
+    }
+
+    #[method(override)]
+    async fn unlink(
+        this: &RecordSet<AccountCashRounding>,
+        tx: &mut Transaction,
+        sup: Super,
+    ) -> Result<()> {
+        check_cash_rounding_companies(this.as_records(), tx).await?;
+        sup.call(tx, this.as_records(), ()).await
+    }
+}
+
 /// One seed account definition inside a Chart of Accounts template.
 #[derive(Debug, Clone, Copy)]
 pub struct ChartAccountSpec {

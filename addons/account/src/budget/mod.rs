@@ -74,6 +74,7 @@ async fn resolve_default_year_bounds(
 /// `account.budget.profile`: Availability Control (AVC) tolerance and enforcement profile.
 #[model(
     name = "account.budget.profile",
+    inherit = [crate::feature_gates::AccountingFeatureMixin],
     description = "Budget Control Profile",
     order = "code, name, id",
     check_company_auto = true,
@@ -211,6 +212,7 @@ impl AccountBudgetProfile {
 /// live PO commitments, and actual spend tracking.
 #[model(
     name = "account.budget",
+    inherit = [crate::feature_gates::AccountingFeatureMixin],
     description = "Budget",
     order = "date_from desc, id desc",
     check_company_auto = true,
@@ -527,6 +529,7 @@ impl AccountBudget {
         this: &RecordSet<AccountBudget>,
         tx: &mut Transaction,
     ) -> Result<()> {
+        crate::require_feature(tx, crate::BUDGET_AVC_GROUP).await?;
         set_budget_state(this, tx, "confirm").await
     }
 
@@ -536,6 +539,7 @@ impl AccountBudget {
         this: &RecordSet<AccountBudget>,
         tx: &mut Transaction,
     ) -> Result<()> {
+        crate::require_feature(tx, crate::BUDGET_AVC_GROUP).await?;
         // Authorize and flush BEFORE running raw SQL normalization.
         this.as_records().check_access(tx, Operation::Write).await?;
         tx.flush().await?;
@@ -618,6 +622,7 @@ impl AccountBudget {
         this: &RecordSet<AccountBudget>,
         tx: &mut Transaction,
     ) -> Result<()> {
+        crate::require_feature(tx, crate::BUDGET_AVC_GROUP).await?;
         Self::action_refresh_practical(this, tx).await?;
         set_budget_state(this, tx, "done").await
     }
@@ -628,6 +633,7 @@ impl AccountBudget {
         this: &RecordSet<AccountBudget>,
         tx: &mut Transaction,
     ) -> Result<()> {
+        crate::require_feature(tx, crate::BUDGET_AVC_GROUP).await?;
         set_budget_state(this, tx, "cancel").await
     }
 
@@ -637,6 +643,7 @@ impl AccountBudget {
         this: &RecordSet<AccountBudget>,
         tx: &mut Transaction,
     ) -> Result<()> {
+        crate::require_feature(tx, crate::BUDGET_AVC_GROUP).await?;
         set_budget_state(this, tx, "draft").await
     }
 
@@ -649,6 +656,7 @@ impl AccountBudget {
         this: &RecordSet<AccountBudget>,
         tx: &mut Transaction,
     ) -> Result<()> {
+        crate::require_feature(tx, crate::BUDGET_AVC_GROUP).await?;
         this.as_records().check_access(tx, Operation::Write).await?;
         let bids = this.as_records().ids();
         let line_rows = tx
@@ -1001,6 +1009,7 @@ async fn set_budget_state(
 /// Cost Center Group), and/or CIP Asset with original/revised/released/committed/actual columns.
 #[model(
     name = "account.budget.line",
+    inherit = [crate::feature_gates::AccountingFeatureMixin],
     description = "Budget Line",
     order = "date_from, id",
     check_company_auto = true,

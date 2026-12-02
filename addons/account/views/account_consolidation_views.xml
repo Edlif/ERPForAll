@@ -158,6 +158,7 @@
     </field>
   </record>
   <record id="action_consolidation_group" model="ir.actions.act_window">
+    <field name="group_ids" eval="[Command.link(ref('account.group_account_manager'))]"/>
     <field name="name">Consolidation Groups</field>
     <field name="res_model">account.consolidation.group</field>
     <field name="view_mode">list,form</field>
@@ -343,13 +344,14 @@
     </field>
   </record>
   <record id="action_consolidation_run" model="ir.actions.act_window">
+    <field name="group_ids" eval="[Command.link(ref('account.group_account_readonly'))]"/>
     <field name="name">Consolidation Runs</field>
     <field name="res_model">account.consolidation.run</field>
     <field name="view_mode">list,form</field>
     <field name="view_id" ref="view_consolidation_run_list"/>
   </record>
 
-  <menuitem id="menu_consolidation_root" name="Consolidation" parent="menu_finance" groups="account.group_group_consolidation" sequence="65"/>
+  <menuitem id="menu_consolidation_root" name="Consolidation" parent="menu_finance" groups="account.group_account_readonly" sequence="65"/>
   <menuitem id="menu_consolidation_runs" name="Consolidation Runs" parent="menu_consolidation_root" action="action_consolidation_run" groups="account.group_account_readonly" sequence="10"/>
   <menuitem id="menu_consolidation_groups" name="Consolidation Groups" parent="menu_consolidation_root" action="action_consolidation_group" groups="account.group_account_manager" sequence="20"/>
   <record id="menu_consolidation_root" model="ir.ui.menu"><field name="web_icon">lucide:globe</field></record>

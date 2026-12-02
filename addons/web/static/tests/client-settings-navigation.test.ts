@@ -14,12 +14,15 @@ beforeEach(() => {
   configureClientTemplates([{ name: "web.HumanControlPanel", render: () => { const root = document.createElement("section"); root.setAttribute("data-control-panel", ""); for (const key of ["breadcrumbs", "search", "actions", "extension", "tools"]) { const child = document.createElement("div"); child.setAttribute(`data-control-${key}`, ""); root.append(child); } return root; } }]);
 });
 afterEach(() => { app?.dispose(); app = undefined; document.body.replaceChildren(); vi.unstubAllGlobals(); vi.restoreAllMocks(); history.replaceState(null, "", "/"); });
-async function start(target: unknown, options: { deny?: boolean; dirty?: boolean; writeGate?: Promise<void>; ambiguous?: boolean; duplicateRoots?: boolean; childOnly?: boolean } = {}) {
+async function start(target: unknown, options: { deny?: boolean; dirty?: boolean; writeGate?: Promise<void>; failMenuRefresh?: boolean; ambiguous?: boolean; duplicateRoots?: boolean; childOnly?: boolean } = {}) {
   history.replaceState(null, "", "/erp/action-21?view_type=form");
   const log: { method: string; body: Record<string, unknown> }[] = [];
   vi.stubGlobal("fetch", vi.fn(async (path: string, init: RequestInit) => {
     const body = JSON.parse(String(init.body)) as Record<string, unknown>, method = path.split("/").at(-1)!;
     log.push({ method, body });
+    if (options.failMenuRefresh && method === "erp_load_web_menus" && log.some(call => call.method === "erp_write_values")) {
+      return new Response(JSON.stringify({ message: "Menu service unavailable." }), { status: 503, headers: { "Content-Type": "application/json" } });
+    }
     if (options.deny && method === "erp_load_web_action_views" && (body["ids"] as number[] | undefined)?.[0] === 7) return new Response(JSON.stringify({ message: "Company access refused." }), { status: 403, headers: { "Content-Type": "application/json" } });
     if (method === "erp_write_values" && options.writeGate) await options.writeGate;
     if (method === "erp_write_values" && options.ambiguous) return new Response("null", { headers: { "Content-Type": "application/json" } });
@@ -82,6 +85,9 @@ test.each(["Save", "Discard"])("dirty %s completes through the shell before leav
   const writes = log.filter(call => call.method === "erp_write_values");
   expect(writes).toHaveLength(choice === "Save" ? 1 : 0);
   if (choice === "Save") {
+    const menuReloads = log.filter(call => call.method === "erp_load_web_menus");
+    expect(menuReloads).toHaveLength(2);
+    expect(log.indexOf(menuReloads[1]!)).toBeGreaterThan(log.indexOf(writes[0]!));
     expect(writes[0]!.body["changes"]).toEqual([{ key: "base.flag", value: true }]);
     expect(log.indexOf(writes[0]!)).toBeLessThan(log.findIndex(call => call.method === "erp_load_web_action_views" && (call.body["ids"] as number[] | undefined)?.[0] === 7));
   }
@@ -101,6 +107,17 @@ test("pending writes disable links and repeated activation cannot dispatch befor
   link().click(); link().click();
   await vi.waitFor(() => expect(entryUrl().pathname).toContain("action-7"));
   expect(log.filter(call => call.method === "erp_load_web_action_views" && (call.body["ids"] as number[] | undefined)?.[0] === 7)).toHaveLength(1);
+});
+
+test("a failed menu refresh reports the confirmed save without replaying it", async () => {
+  const { root, log } = await start({ kind: "action", id: 7, res_id: 9 }, { dirty: true, failMenuRefresh: true });
+  const checkbox = root.querySelector<HTMLInputElement>('input[type="checkbox"]')!;
+  checkbox.click();
+  const save = [...root.querySelectorAll<HTMLButtonElement>(".settings-toolbar button")].find(button => button.textContent === "Save")!;
+  save.click();
+  await vi.waitFor(() => expect(document.body.textContent).toContain("Settings saved. Reload the application to refresh menus."));
+  expect(log.filter(call => call.method === "erp_write_values")).toHaveLength(1);
+  expect(document.body.textContent).not.toContain("could not be confirmed");
 });
 
 test("an ambiguous write cannot be replayed by saving through a Settings link", async () => {

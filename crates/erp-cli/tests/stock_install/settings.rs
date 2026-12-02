@@ -870,7 +870,6 @@ fn inventory_settings_isolate_companies_and_describe_deferred_features() {
                 "stock",
                 "menu_stock_operations_replenishment",
             ),
-            ("stock.lot_serial_register", "stock", "menu_stock_lot"),
             ("stock.lot_user_access", "base", "settings_users_menu"),
         ] {
             let item = json["items"]
@@ -887,6 +886,14 @@ fn inventory_settings_isolate_companies_and_describe_deferred_features() {
                 super::security::xid(&orm, module, menu).await
             );
         }
+        assert!(
+            !json["items"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|row| row["key"] == "stock.lot_serial_register"),
+            "Settings links must also respect a disabled lot register"
+        );
         // stock.replenish_on_order is now a live boolean company setting rather than a deferred info item.
         assert!(
             !json["items"]
@@ -902,7 +909,11 @@ fn inventory_settings_isolate_companies_and_describe_deferred_features() {
                 "Expiry dates",
                 "product_expiry",
             ),
-            ("stock.module_stock_sms", "Text delivery", "stock_sms"),
+            (
+                "stock.module_stock_sms",
+                "Delivery notifications",
+                "stock_sms",
+            ),
             ("stock.module_delivery", "Carriers", "delivery"),
             (
                 "stock.module_stock_dropshipping",
@@ -1290,6 +1301,52 @@ fn inventory_group_toggle_turns_a_feature_on_and_off_for_every_internal_user() {
         assert!(!holds(&db, &installed, internal, "stock.group_tracking_lot").await);
         assert!(holds(&db, &installed, direct, "stock.group_tracking_lot").await);
 
+        // This operator can create packages according to the ACL and a direct feature grant.
+        // An old bookmark and a direct ORM write must still follow the global switch.
+        let package_action =
+            super::security::xid(&installed, "stock", "action_stock_package").await;
+        let verify_operator = async |enabled: bool| {
+            let orm = super::security::secure(&db, &installed).await;
+            let mut tx = orm
+                .begin(erp_orm::UserId::new(direct).unwrap())
+                .await
+                .unwrap();
+            let env = tx.env().with_company(company).unwrap();
+            let action = erp_addon_base::feature_gate::require_record(
+                &env,
+                &mut tx,
+                "ir.actions.act_window",
+                package_action,
+            )
+            .await;
+            let create = env
+                .records("stock.package")
+                .unwrap()
+                .create(
+                    &mut tx,
+                    vec![RawVals::new().set_cell("name", Cell::Str("PACKAGE-TEST".into()))],
+                )
+                .await;
+            if enabled {
+                action.unwrap();
+                assert_eq!(create.unwrap().len(), 1);
+            } else {
+                assert_eq!(action.unwrap_err().kind(), ErrorKind::Access);
+                assert_eq!(create.unwrap_err().kind(), ErrorKind::Access);
+                // Sudo on behalf of this same authenticated user is not the module installer.
+                let elevated = env.sudo(true).records("stock.package").unwrap();
+                let refused = elevated
+                    .create(
+                        &mut tx,
+                        vec![RawVals::new().set_cell("name", Cell::Str("SUDO-TEST".into()))],
+                    )
+                    .await
+                    .unwrap_err();
+                assert_eq!(refused.kind(), ErrorKind::Access);
+            }
+            tx.rollback().await.unwrap();
+        };
+        verify_operator(false).await;
         // Only Settings administrators; only declared group toggles.
         let refused = toggle(manager, PACKAGES, true).await.unwrap_err();
         assert_eq!(refused.kind(), ErrorKind::Access);
@@ -1313,6 +1370,7 @@ fn inventory_group_toggle_turns_a_feature_on_and_off_for_every_internal_user() {
             GroupToggleState::Enabled
         );
         assert!(holds(&db, &installed, internal, "stock.group_tracking_lot").await);
+        verify_operator(true).await;
         let orm = super::security::secure(&db, &installed).await;
         let mut tx = orm
             .begin(erp_orm::UserId::new(admin).unwrap())
@@ -1344,6 +1402,7 @@ fn inventory_group_toggle_turns_a_feature_on_and_off_for_every_internal_user() {
         );
         assert!(!holds(&db, &installed, internal, "stock.group_tracking_lot").await);
         assert!(holds(&db, &installed, direct, "stock.group_tracking_lot").await);
+        verify_operator(false).await;
         // The same answer again changes nothing.
         assert_eq!(
             toggle(admin, PACKAGES, false).await.unwrap(),

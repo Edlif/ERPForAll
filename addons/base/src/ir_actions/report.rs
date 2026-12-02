@@ -286,6 +286,7 @@ impl IrActionsReport {
                 records.ids().len()
             )));
         }
+        crate::feature_gate::require_record(this.env(), tx, MODEL, records.ids()[0]).await?;
         let one = |field: &'static str| -> Result<Value> {
             Err(Error::invariant(format!(
                 "ir.actions.report.{field} was not read for one record"

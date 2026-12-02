@@ -47,7 +47,7 @@ pub struct AccountAnalyticLineAccounting {
 
 /// Extends `account.analytic.distribution.model` with product matching for default cost center
 /// derivation.
-#[extend(AccountAnalyticDistributionModel, addon = "account")]
+#[extend(AccountAnalyticDistributionModel, addon = "account", inherit = [crate::feature_gates::AccountingFeatureMixin])]
 pub struct AccountAnalyticDistributionProduct {
     /// Optional product filter for default cost center assignment.
     #[field(
@@ -258,7 +258,7 @@ pub async fn validate_center_for_commitment(
 
 /// Extends `account.cost.allocation.run` so posting or reversing a secondary cost allocation run
 /// immediately refreshes matching validated budget lines.
-#[extend(AccountCostAllocationRun, addon = "account")]
+#[extend(AccountCostAllocationRun, addon = "account", inherit = [crate::feature_gates::AccountingFeatureMixin])]
 pub struct CostAllocationRunBudgetHook {}
 
 #[methods(AccountCostAllocationRun, addon = "account")]
@@ -269,6 +269,7 @@ impl CostAllocationRunBudgetHook {
         tx: &mut Transaction,
         sup: Super,
     ) -> Result<()> {
+        crate::require_feature(tx, crate::COST_CENTER_GROUP).await?;
         let run_ids = this.as_records().ids();
         tx.savepoint(async |tx| {
             sup.call(tx, this.as_records(), ()).await?;
@@ -283,6 +284,7 @@ impl CostAllocationRunBudgetHook {
         tx: &mut Transaction,
         sup: Super,
     ) -> Result<()> {
+        crate::require_feature(tx, crate::COST_CENTER_GROUP).await?;
         let run_ids = this.as_records().ids();
         tx.savepoint(async |tx| {
             let pre_targets = read_allocation_run_budget_targets(tx, &run_ids).await?;

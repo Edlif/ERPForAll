@@ -124,7 +124,7 @@ access_account_budget_reservation_user,account.budget.reservation.user,model_acc
 access_res_partner_bank_account_user,res.partner.bank.account.user,base.model_res_partner_bank,account.group_account_user,cru,
 access_analytic_combination_rule_manager,Manage blocked analytic combinations,analytic.model_account_analytic_combination_rule,account.group_account_manager,crud,
 access_analytic_line_finance_read,Read posted analytic items,analytic.model_account_analytic_line,account.group_account_readonly,r,
-access_analytic_line_controlling_read,Read controlling items,analytic.model_account_analytic_line,account.group_cost_center_controlling,r,
+access_analytic_line_controlling_read,Read unsealed controlling items,analytic.model_account_analytic_line,account.group_cost_center_controlling,r,"[('sealed','=',False)]"
 access_account_dimension_set_readonly,account.dimension.set.readonly,model_account_dimension_set,account.group_account_readonly,r,
 access_account_dimension_set_user,account.dimension.set.user,model_account_dimension_set,account.group_account_user,r,
 access_account_dimension_member_readonly,account.dimension.member.readonly,model_account_dimension_member,account.group_account_readonly,r,

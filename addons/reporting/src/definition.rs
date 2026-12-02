@@ -368,6 +368,13 @@ pub async fn load(
         other => return Err(fail(format!("hide zero '{other}' is unknown."))),
     };
 
+    let disabled = if strict {
+        erp_addon_base::feature_gate::disabled_records(env, tx, &["reporting.report.column"])
+            .await?
+    } else {
+        BTreeMap::new()
+    };
+    let disabled_columns = disabled.get("reporting.report.column");
     let mut columns = Vec::new();
     let mut absent: Vec<String> = Vec::new();
     for row in rows(
@@ -397,7 +404,10 @@ pub async fn load(
         }
         // a column of a group the caller is not in does not exist for the caller, nor do its values
         let groups = text(&row, "groups")?;
-        if strict && !groups.is_empty() && !tx.has_groups(env, &groups).await? {
+        let column_id = int(&row, "id")?;
+        if disabled_columns.is_some_and(|ids| ids.contains(&column_id))
+            || (strict && !groups.is_empty() && !tx.has_groups(env, &groups).await?)
+        {
             absent.push(label);
             continue;
         }

@@ -345,6 +345,30 @@ fn checked_spec() -> &'static erp_registry::ModelSpec {
 }
 
 #[test]
+fn disabled_feature_hides_its_subtree_without_revealing_role_restricted_siblings() {
+    let guarded = capture(
+        r#"<form><group><span label="optional"/></group><span groups="a.x" label="private"/><field name="name"/></form>"#,
+    );
+    let mut verdicts = Fake::allow_all(&guarded);
+    verdicts.node[0] = false;
+    let mut input = decide(&guarded, &verdicts)
+        .unwrap()
+        .into_checked_input(checked_spec());
+    let group = input.root().unwrap().children().next().unwrap().id();
+    input.hide_nodes([group]);
+    assert_eq!(
+        input
+            .root()
+            .unwrap()
+            .walk()
+            .map(|node| node.tag())
+            .collect::<Vec<_>>(),
+        ["form", "field"]
+    );
+    assert_eq!(input.to_xml(), r#"<form><field name="name"/></form>"#);
+}
+
+#[test]
 fn checked_typed_traversal_cannot_reach_denied_nodes() {
     let ga = capture(
         "<form>before<group groups=\"a.x\"><span secret=\"hidden\"/></group>after<field name=\"name\"/></form>",

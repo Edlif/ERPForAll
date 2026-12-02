@@ -29,6 +29,50 @@ fn declarations() -> Result<Vec<SettingDecl>> {
     ])
 }
 erp_sdk::setting_declarations!(declarations);
+erp_sdk::feature_gates!(&[(
+    erp_sdk::settings::Feature::Setting("base.test_enabled"),
+    &[
+        "base.settings_users_action",
+        "base.settings_users_menu",
+        "base.settings_people_menu"
+    ]
+)]);
+
+fn navigation_probe() -> Result<Vec<erp_sdk::settings::PanelItemDecl>> {
+    Ok(vec![
+        erp_sdk::settings::PanelItemDecl::menu_link(
+            "base.test_company_menu",
+            "Companies through People",
+            "base.settings_companies_menu",
+        )?
+        .access(&["base.group_system"])?,
+    ])
+}
+
+fn no_record_resolver<'a>(
+    _env: &'a Env,
+    _tx: &'a mut Transaction,
+    _scope: &'a erp_sdk::settings::SettingsScope,
+    key: &'a str,
+) -> erp_sdk::BoxFuture<'a, Result<erp_sdk::settings::PanelItemValue>> {
+    Box::pin(async move { Err(Error::invariant(format!("Unexpected resolver for {key}."))) })
+}
+erp_sdk::settings_panel_items!(navigation_probe, no_record_resolver);
+
+async fn assert_settings_shortcuts(env: &Env, tx: &mut Transaction, enabled: bool) {
+    use erp_sdk::views::wire::{SettingsItem, SettingsScope};
+    let page = erp_addon_base::ir_config_setting::describe(env, tx, SettingsScope::Global {})
+        .await
+        .unwrap();
+    let shows = |id| {
+        page.items
+            .iter()
+            .any(|item| matches!(item, SettingsItem::Link { key, .. } if key == id))
+    };
+    assert_eq!(shows("base.manage_users"), enabled, "directly gated action");
+    assert_eq!(shows("base.test_company_menu"), enabled, "gated ancestor");
+    assert!(shows("base.manage_companies"), "independent action");
+}
 
 #[test]
 fn settings_persist_revision_audit_and_reject_partial_batches() {
@@ -128,6 +172,21 @@ async fn persisted_settings() {
         initial.values[0].value,
         SettingValue::Boolean(false)
     ));
+    let action_id: i64 = tx.query("SELECT res_id::bigint FROM ir_model_data WHERE module='base' AND name='settings_users_action'", &[]).await.unwrap()[0].get(0);
+    let model = "ir.actions.act_window";
+    let disabled =
+        erp_addon_base::feature_gate::disabled_records(&env, &mut tx, &[model, "ir.ui.menu"])
+            .await
+            .unwrap();
+    assert!(disabled[model].contains(&action_id));
+    assert_settings_shortcuts(&env, &mut tx, false).await;
+    assert_eq!(
+        erp_addon_base::feature_gate::require_record(&env, &mut tx, model, action_id)
+            .await
+            .unwrap_err()
+            .kind(),
+        erp_sdk::ErrorKind::Access
+    );
     tx.rollback().await.unwrap();
     // Two independent first writers must share the newly inserted durable identity.
     let first_writer = async || {
@@ -168,6 +227,7 @@ async fn persisted_settings() {
         stored.values[0].value,
         SettingValue::Boolean(true)
     ));
+    assert_settings_shortcuts(&env, &mut tx, true).await;
     let stale = write_values(
         &env,
         &mut tx,
@@ -179,6 +239,9 @@ async fn persisted_settings() {
     .unwrap_err();
     assert_eq!(stale.kind(), erp_sdk::ErrorKind::Conflict);
     assert_eq!(stale.message(), "Settings changed; reload before saving.");
+    erp_addon_base::feature_gate::require_record(&env, &mut tx, model, action_id)
+        .await
+        .unwrap();
     let invalid = write_values(
         &env,
         &mut tx,

@@ -108,7 +108,7 @@ const MODULES: &[(&str, &str, &str, &str)] = &[
     ),
     (
         "stock.module_stock_sms",
-        "Text delivery",
+        "Delivery notifications",
         "Shipping",
         "stock_sms",
     ),

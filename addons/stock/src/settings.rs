@@ -155,9 +155,9 @@ fn declarations() -> Result<Vec<SettingDecl>> {
         company(SettingDecl::integer(DAY, "Annual count day", Company, 31, (1, 31))?,
             "Counting", 31, "Default: 31. Day of the month for annual physical inventory count scheduling; February ends at 28.")?,
         company(SettingDecl::boolean("stock.stock_move_email_validation", "Delivery email", Company, false)?,
-            "Shipping", 40, "Send an automatic delivery confirmation email log when an outgoing delivery is validated.")?,
+            "Shipping", 40, "Requires the Delivery notifications addon. Log an automatic email confirmation when an outgoing delivery is validated.")?,
         company(SettingDecl::boolean("stock.stock_text_confirmation", "Delivery text message", Company, false)?,
-            "Shipping", 41, "Send an automatic delivery SMS confirmation log when an outgoing delivery is validated.")?,
+            "Shipping", 41, "Requires the Delivery notifications addon. Log an automatic SMS confirmation when an outgoing delivery is validated.")?,
         company(SettingDecl::selection("stock.stock_confirmation_type", "Delivery text channel", Company, "sms", &[("sms", "SMS")])?,
             "Shipping", 42, "Channel used for delivery text confirmations (SMS).")?,
         SettingDecl::string("stock.barcode_separator", "Combined barcode separator", Global, ",", 16)?
@@ -240,6 +240,23 @@ impl StockSettings {
         changes: ValueMap,
         sup: Super,
     ) -> Result<()> {
+        if [
+            "stock.stock_move_email_validation",
+            "stock.stock_text_confirmation",
+        ]
+        .iter()
+        .any(|key| matches!(changes.get(*key), Some(Value::Bool(true))))
+            && !this
+                .env()
+                .registry()
+                .addons()
+                .iter()
+                .any(|addon| addon.name == "stock_sms")
+        {
+            return Err(Error::user(
+                "Install Delivery notifications in Inventory settings before enabling delivery email or text confirmations.",
+            ));
+        }
         if let Some(value) = changes.get(PICKING_POLICY) {
             let (Some(company), Value::Str(policy)) = (company, value) else {
                 return Err(Error::programming(

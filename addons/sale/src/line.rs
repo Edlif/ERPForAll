@@ -674,6 +674,49 @@ fn named(env: &Env, vals: &RawVals) -> bool {
 
 #[methods(SaleOrderLine, addon = "sale")]
 impl SaleOrderLine {
+    #[method(override)]
+    async fn default_get(
+        this: &RecordSet<SaleOrderLine>,
+        tx: &mut Transaction,
+        names: Vec<String>,
+        sup: Super,
+    ) -> Result<erp_sdk::ValueMap> {
+        let mut values: erp_sdk::ValueMap = sup.call(tx, this.as_records(), (names,)).await?;
+        if values.contains_key("purchase_price")
+            && !crate::settings::read_bool(tx, crate::settings::DISPLAY_MARGINS).await?
+        {
+            values.shift_remove("purchase_price");
+        }
+        crate::settings::filter_defaults(tx, &mut values, crate::settings::DISCOUNT_FIELD).await?;
+        Ok(values)
+    }
+
+    #[constrains("analytic_account_id")]
+    async fn _check_feature_analytic_account_id(
+        this: &RecordSet<SaleOrderLine>,
+        tx: &mut Transaction,
+    ) -> Result<()> {
+        erp_addon_account::feature_gates::check_commercial_dimension(
+            tx,
+            this.as_records(),
+            "analytic_account_id",
+        )
+        .await
+    }
+
+    #[constrains("analytic_distribution")]
+    async fn _check_feature_analytic_distribution(
+        this: &RecordSet<SaleOrderLine>,
+        tx: &mut Transaction,
+    ) -> Result<()> {
+        erp_addon_account::feature_gates::check_commercial_dimension(
+            tx,
+            this.as_records(),
+            "analytic_distribution",
+        )
+        .await
+    }
+
     #[constrains("analytic_distribution", "order_id")]
     async fn _check_analytic_distribution(
         this: &RecordSet<SaleOrderLine>,
@@ -1145,6 +1188,14 @@ impl SaleOrderLine {
     ) -> Result<Records> {
         let env = this.env().clone();
         refuse_context_defaults(&env, "sales order line", &DERIVED_FIELDS)?;
+        if vals_list
+            .iter()
+            .any(|vals| crate::order::given(&env, vals, "purchase_price"))
+        {
+            crate::settings::require(tx, crate::settings::DISPLAY_MARGINS).await?;
+        }
+        crate::settings::check_inputs(tx, Some(&env), &vals_list, crate::settings::DISCOUNT_FIELD)
+            .await?;
         let mut orders = BTreeSet::new();
         let mut products = BTreeSet::new();
         for vals in &vals_list {
@@ -1233,6 +1284,16 @@ impl SaleOrderLine {
         if records.is_empty() || vals.is_empty() {
             return sup.call(tx, records, (vals,)).await;
         }
+        if vals.contains("purchase_price") {
+            crate::settings::require(tx, crate::settings::DISPLAY_MARGINS).await?;
+        }
+        crate::settings::check_inputs(
+            tx,
+            None,
+            std::slice::from_ref(&vals),
+            crate::settings::DISCOUNT_FIELD,
+        )
+        .await?;
         let env = this.env().clone();
         let edit_bundle = [
             "product_id",

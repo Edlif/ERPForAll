@@ -153,6 +153,13 @@ impl StockLocation {
         vals: RawVals,
         sup: Super,
     ) -> Result<()> {
+        crate::features::require(
+            this.env(),
+            tx,
+            crate::features::LOCATIONS,
+            "Multiple locations",
+        )
+        .await?;
         crate::location::check_ownership_assignment(this, tx, &vals).await?;
         if !this.is_empty() {
             check_company_change(this, tx, &vals).await?;

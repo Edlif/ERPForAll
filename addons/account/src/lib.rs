@@ -19,6 +19,7 @@ pub const CONSOLIDATION_GROUP: &str = "account.group_group_consolidation";
 
 pub mod feature_gates;
 pub use feature_gates::require_feature;
+mod accounting_feature;
 pub mod asset;
 mod assistant_skills;
 pub mod bank;

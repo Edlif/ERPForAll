@@ -13,7 +13,7 @@
         </button>
       </xpath>
       <xpath expr="//page[@name='details']" position="inside">
-        <group name="purchase_warnings" string="Notice on purchase orders" groups="purchase.group_warning_purchase">
+        <group name="purchase_warnings" string="Notice on purchase orders" groups="purchase.group_warning_purchase" feature_group="purchase.group_warning_purchase">
           <field name="purchase_warn_msg" placeholder="e.g. Confirm lead time before ordering."/>
         </group>
       </xpath>

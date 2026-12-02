@@ -234,11 +234,9 @@ pub(crate) async fn ensure_scrap_location(
     vals.insert("name".into(), Cell::Str("Scrap".into()));
     vals.insert("usage".into(), Cell::Str("inventory".into()));
     vals.insert("company_id".into(), Cell::Id(company_id));
-    let created = env
-        .sudo(true)
-        .records("stock.location")?
-        .create(tx, vec![vals])
-        .await?;
+    let created =
+        crate::features::create_derived(&env.sudo(true).records("stock.location")?, tx, vec![vals])
+            .await?;
     tx.flush().await?;
     created
         .ids()
@@ -344,6 +342,14 @@ impl StockScrap {
         mut vals_list: Vec<RawVals>,
         sup: Super,
     ) -> Result<Records> {
+        crate::features::check_inputs(
+            this.as_records(),
+            tx,
+            &vals_list,
+            true,
+            crate::features::SCRAP_FIELDS,
+        )
+        .await?;
         this.as_records()
             .check_access(tx, Operation::Create)
             .await?;
@@ -410,6 +416,14 @@ impl StockScrap {
         vals: RawVals,
         sup: Super,
     ) -> Result<()> {
+        crate::features::check_inputs(
+            this.as_records(),
+            tx,
+            std::slice::from_ref(&vals),
+            false,
+            crate::features::SCRAP_FIELDS,
+        )
+        .await?;
         for forbidden in ["state", "move_id", "date_done"] {
             if vals.contains(forbidden) {
                 return Err(Error::validation(format!(

@@ -68,7 +68,11 @@ async fn project(tx: &mut Transaction, bill: &Records, id: i64) -> Result<Value>
     let reference: String = header.try_get(1).map_err(decode)?;
     crate::invoice::sync_lines(tx, env, &[id]).await?;
     tx.flush().await?;
-    crate::controlling::apply_default_cost_centers(tx, &[id]).await?;
+    let controlling =
+        erp_addon_base::feature_gate::group_enabled(tx, crate::COST_CENTER_GROUP).await?;
+    if controlling {
+        crate::controlling::apply_default_cost_centers(tx, &[id]).await?;
+    }
     let date = crate::moves::post::preview_date(tx, env, id).await?;
     bill_ledger::validate_inputs(tx, env, &[id], &[date]).await?;
     let allocations: BTreeMap<_, _> = bill_ledger::prepare(tx, &[id])
@@ -76,14 +80,16 @@ async fn project(tx: &mut Transaction, bill: &Records, id: i64) -> Result<Value>
         .into_iter()
         .map(|a| (a.source, a.legs))
         .collect();
-    let projected_sources: Vec<_> = allocations.keys().copied().collect();
-    crate::controlling::validate_unsplit_move_cost_centers(
-        tx,
-        env,
-        &[(id, date)],
-        &projected_sources,
-    )
-    .await?;
+    if controlling {
+        let projected_sources: Vec<_> = allocations.keys().copied().collect();
+        crate::controlling::validate_unsplit_move_cost_centers(
+            tx,
+            env,
+            &[(id, date)],
+            &projected_sources,
+        )
+        .await?;
+    }
     let dimension_ids = allocations
         .values()
         .flatten()

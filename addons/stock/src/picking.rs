@@ -344,6 +344,20 @@ pub struct StockPicking {
     /// `assigned` only while it is 0, that is, while every non-scrap move is make-to-stock.
     #[field(integer, required = true, readonly = true, copy = false, default = 0)]
     pub mto_nonscrap_count: i32,
+    /// Traceability lines included on customer-facing delivery slips.
+    #[field(
+        boolean,
+        compute = "_compute_delivery_disclosures",
+        string = "Show Delivery Lots"
+    )]
+    pub show_delivery_lots: bool,
+    /// Signed recipient details included on customer-facing delivery slips.
+    #[field(
+        boolean,
+        compute = "_compute_delivery_disclosures",
+        string = "Show Delivery Signature"
+    )]
+    pub show_delivery_signature: bool,
     /// Name of the recipient who signed the delivery.
     #[field(char, copy = false, string = "Signed By")]
     pub signed_by: Option<Arc<str>>,
@@ -362,4 +376,23 @@ pub struct StockPicking {
         string = "Transfer notices"
     )]
     pub picking_warning_text: Option<Arc<str>>,
+}
+
+#[methods(StockPicking, addon = "stock")]
+impl StockPicking {
+    #[compute(depends_context = ["uid"])]
+    async fn _compute_delivery_disclosures(
+        this: &RecordSet<StockPicking>,
+        tx: &mut Transaction,
+        out: &mut Assign<'_, StockPicking>,
+    ) -> Result<()> {
+        use erp_addon_base::feature_gate::group_enabled;
+        let lots = group_enabled(tx, "stock.group_lot_on_delivery_slip").await?;
+        let signature = group_enabled(tx, crate::features::SIGNATURE).await?;
+        for index in 0..this.len() {
+            out.set(index, StockPicking::SHOW_DELIVERY_LOTS, lots)?;
+            out.set(index, StockPicking::SHOW_DELIVERY_SIGNATURE, signature)?;
+        }
+        Ok(())
+    }
 }

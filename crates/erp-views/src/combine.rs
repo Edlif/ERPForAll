@@ -213,6 +213,23 @@ impl CombinedView {
         &self.arch
     }
 
+    /// Take presentation feature guards out of the combined tree before validating or
+    /// serializing its nodes. Node indices stay bound to this exact combined architecture.
+    pub fn take_feature_attributes(&mut self) -> Vec<(crate::NodeIdx, &'static str, String)> {
+        let mut found = Vec::new();
+        for (id, _) in self.arch.walk(self.arch.root_id()) {
+            for attr in ["feature_setting", "feature_group", "feature_company_field"] {
+                if let Some(key) = self.arch.attr(id, attr) {
+                    found.push((id.to_idx(), attr, key.to_owned()));
+                }
+            }
+        }
+        for &(idx, attr, _) in &found {
+            self.arch.remove_attribute(idx, attr);
+        }
+        found
+    }
+
     /// Takes the combined arch.
     pub fn into_arch(self) -> Arch {
         self.arch

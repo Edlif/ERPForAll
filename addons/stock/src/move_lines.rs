@@ -372,6 +372,10 @@ pub(crate) async fn create_lines(
         .await?;
     let roots = lock_move_roots(tx, &moves, &[]).await?;
     let rows = read_moves(tx, &moves).await?;
+    let use_putaway = vals_list
+        .iter()
+        .any(|line| !line.contains("location_dest_id"))
+        && erp_addon_base::feature_gate::group_enabled(tx, crate::features::LOCATIONS).await?;
     for vals in &mut vals_list {
         let move_id = match vals.get("move_id") {
             Some(cell) => cell_id(cell),
@@ -384,7 +388,7 @@ pub(crate) async fn create_lines(
         if matches!(row.state.as_str(), "done" | "cancel") {
             return Err(StockError::LineMoveClosed.into());
         }
-        let resolved_dest = if !vals.contains("location_dest_id") {
+        let resolved_dest = if use_putaway && !vals.contains("location_dest_id") {
             let qty_hint = match vals.get("quantity") {
                 Some(Cell::Decimal(d)) => *d,
                 _ => Decimal::ZERO,

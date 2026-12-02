@@ -1040,12 +1040,20 @@ export async function settingsView(
         const response = object(raw);
         if (response["wire_major"] !== 1) throw new ClientError("ambiguous", "Invalid settings save response. Reload to check the result.");
         checkScope(response["scope"], requested); text(response["revision"], "settings revision");
-        await load(requested); if (!disposed) notice("Settings saved.");
+        await load(requested);
       } catch (error) {
         if (error instanceof ClientError && (error.kind === "ambiguous" || error.status >= 500)) ambiguous = true;
         if (ambiguous) throw new ClientError("ambiguous", "The settings save could not be confirmed. Discard to reload the settings before another write.");
         throw error;
       }
+      if (disposed) return;
+      if (changes.some(change => typeof change.value === "boolean")) {
+        try { await options.navigation?.refreshFeatures?.(); }
+        catch (error) {
+          throw new ClientError("server", `Settings saved. Reload the application to refresh menus. ${error instanceof Error ? error.message : String(error)}`);
+        }
+      }
+      notice("Settings saved.");
     });
   };
 
