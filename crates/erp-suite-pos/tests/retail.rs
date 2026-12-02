@@ -194,6 +194,56 @@ fn cashier_cannot_edit_a_live_register_or_its_payment_method() {
         db.cleanup().await.unwrap();
     });
 }
+#[test]
+fn creating_a_company_provisions_its_basic_buy_rule_with_advanced_routes_off() {
+    run(async {
+        let (db, orm) = support::demo().await;
+        let application = support::application(&db, &orm).await;
+        let uid: i64 = db
+            .client()
+            .await
+            .unwrap()
+            .query_one(
+                "SELECT id FROM res_users WHERE login='retail-fixture-admin@example.invalid'",
+                &[],
+            )
+            .await
+            .unwrap()
+            .get(0);
+        let mut tx = application.begin(uid).await.unwrap();
+        let env = tx.env();
+        assert!(
+            !erp_addon_base::feature_gate::group_enabled(&mut tx, "stock.group_adv_location")
+                .await
+                .unwrap()
+        );
+        let company = env
+            .records("res.company")
+            .unwrap()
+            .create(
+                &mut tx,
+                vec![
+                    erp_orm::RawVals::new()
+                        .set_cell("name", Cell::Str("Basic receiving company".into())),
+                ],
+            )
+            .await
+            .unwrap()
+            .int()
+            .unwrap();
+        let count: i64 = tx.query(
+            "SELECT count(*) FROM stock_rule r JOIN stock_warehouse w ON w.id=r.generated_warehouse_id
+             WHERE r.company_id=$1 AND w.company_id=$1 AND r.generated_addon='purchase_stock'
+               AND r.generated_role='buy_receipt' AND r.picking_type_id=w.in_type_id",
+            &[&company]
+        ).await.unwrap()[0].get(0);
+        assert_eq!(count, 1);
+        tx.rollback().await.unwrap();
+        drop(tx);
+        db.cleanup().await.unwrap();
+    });
+}
+
 async fn scenario() {
     let (db, orm) = support::demo().await;
     let application = support::application(&db, &orm).await;

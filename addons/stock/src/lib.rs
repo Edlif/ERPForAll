@@ -90,7 +90,7 @@ pub use putaway::StockPutawayRule;
 pub use quant::{StockQuant, StockSerialPosition};
 pub use reference::StockReference;
 pub use route::{StockRoute, StockRule, StockTopologyVersion};
-pub use route_behavior::set_generated_identity;
+pub use route_behavior::{create_generated_warehouse_rule, set_generated_identity};
 pub use scrap::StockScrap;
 pub use stock_move::StockMove;
 pub use stock_move_line::{

@@ -63,6 +63,21 @@ async fn guard_generated_write(
     Ok(())
 }
 
+/// Provision a single native warehouse rule after the owning addon has verified the
+/// warehouse topology. The one-use create marker preserves the ordinary ORM checks.
+pub async fn create_generated_warehouse_rule(
+    tx: &mut Transaction,
+    env: &Env,
+    warehouse: i64,
+    addon: &str,
+    role: &str,
+    values: RawVals,
+) -> Result<()> {
+    let rules = env.records("stock.rule")?;
+    let rule = crate::features::create_derived(&rules, tx, vec![values]).await?;
+    set_generated_identity(tx, &rule, warehouse, addon, role).await
+}
+
 /// Records the warehouse, addon and role a generated `stock.route` or `stock.rule` fills (topology
 /// ADR D9). This is the one way to set them: the ORM `create` and `write` refuse these fields for
 /// every caller, so a warehouse generator creates the record first and then calls this native

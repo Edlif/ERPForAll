@@ -279,6 +279,7 @@ fn uses_option(values: &RawVals, defaults: &RawVals, field: &str) -> bool {
     }
     match input.get(field) {
         None | Some(Cell::Null | Cell::Bool(false)) => false,
+        Some(Cell::Ids(ids)) => !ids.is_empty(),
         Some(Cell::Str(value)) => {
             !value.is_empty()
                 && !matches!(
@@ -326,6 +327,21 @@ pub(crate) const SCRAP_FIELDS: &[(&str, &str, &str)] = &[
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn an_empty_route_selection_keeps_the_one_step_workflow_available() {
+        for ids in [vec![], RecId::from_real(7).into_iter().collect()] {
+            let selected = RawVals::new().set_cell("route_ids", Cell::Ids(ids.clone().into()));
+            assert_eq!(
+                uses_option(&selected, &RawVals::new(), "route_ids"),
+                !ids.is_empty()
+            );
+            assert_eq!(
+                uses_option(&RawVals::new(), &selected, "route_ids"),
+                !ids.is_empty()
+            );
+        }
+    }
+
     #[test]
     fn optional_inputs_check_effective_values_including_defaults() {
         let defaults = RawVals::new()

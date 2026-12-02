@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 //! Provision the direct Buy receiving rule using stock's generated-identity contract.
-use erp_addon_stock::{StockWarehouse, set_generated_identity};
+use erp_addon_stock::{StockWarehouse, create_generated_warehouse_rule};
 use erp_sdk::prelude::*;
 
 #[extend(StockWarehouse, addon = "purchase_stock")]
@@ -109,24 +109,23 @@ async fn provision(
         // The warehouse may belong to a newly created company that the caller could not
         // select at login. Ownership comes from the verified receiving graph above.
         let system = env.without_default_overrides().sudo(true);
-        let rule = system
-            .records("stock.rule")?
-            .create(
-                tx,
-                vec![
-                    RawVals::new()
-                        .set_cell("name", Cell::Str(format!("{code}: Buy").into()))
-                        .set_cell("company_id", Cell::Id(co))
-                        .set_cell("route_id", Cell::Id(route))
-                        .set_cell("active", Cell::Bool(true))
-                        .set_cell("action", Cell::Str("buy".into()))
-                        .set_cell("location_src_id", Cell::Id(src))
-                        .set_cell("location_dest_id", Cell::Id(loc))
-                        .set_cell("picking_type_id", Cell::Id(op)),
-                ],
-            )
-            .await?;
-        set_generated_identity(tx, &rule, wh, "purchase_stock", "buy_receipt").await?;
+        create_generated_warehouse_rule(
+            tx,
+            &system,
+            wh,
+            "purchase_stock",
+            "buy_receipt",
+            RawVals::new()
+                .set_cell("name", Cell::Str(format!("{code}: Buy").into()))
+                .set_cell("company_id", Cell::Id(co))
+                .set_cell("route_id", Cell::Id(route))
+                .set_cell("active", Cell::Bool(true))
+                .set_cell("action", Cell::Str("buy".into()))
+                .set_cell("location_src_id", Cell::Id(src))
+                .set_cell("location_dest_id", Cell::Id(loc))
+                .set_cell("picking_type_id", Cell::Id(op)),
+        )
+        .await?;
     }
     Ok(())
 }
