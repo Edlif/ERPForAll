@@ -119,8 +119,8 @@
 .document-library th { color: var(--doc-muted); font-size: .78rem; font-weight: 650; background: var(--canvas); }
 .document-library tbody tr[data-id]:hover { background: var(--canvas); }
 .document-library tbody tr[data-inspected] { background: var(--doc-soft); box-shadow: inset 3px 0 var(--doc-accent); }
-.document-library td:first-child:has(input) { width: 2.1rem; text-align: center; }
-.document-library input[type="checkbox"] { accent-color: var(--doc-accent); }
+.document-library td:first-child:has(input) { width: 2.35rem; text-align: center; vertical-align: middle; }
+.document-library input[type="checkbox"] { accent-color: var(--doc-accent); vertical-align: middle; }
 .document-name-content { display: flex; align-items: center; gap: .65rem; }
 .document-library td:nth-child(n+3) { font-size: .8rem; color: var(--doc-muted); white-space: nowrap; }
 .document-mark { display: inline-grid; place-items: center; flex: none; width: 2rem; height: 2.25rem; color: var(--muted); background: var(--surface-subtle); border-radius: .32rem; }
