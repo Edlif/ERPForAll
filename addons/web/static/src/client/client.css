@@ -51,16 +51,16 @@
   --glass-bg-subtle: rgb(245 248 251 / 92%); /* ui-lint: allow raw-colour (Apple Glass secondary surface) */
   --glass-border: rgb(255 255 255 / 70%); /* ui-lint: allow raw-colour (Apple Glass specular rim) */
   --glass-hairline: rgb(15 35 50 / 8%); /* ui-lint: allow raw-colour (Apple Glass hairline divider) */
-  --glass-specular: inset 0 1px 0 rgb(255 255 255 / 85%); /* ui-lint: allow raw-colour (Apple Glass top reflection) */
-  --glass-rim: inset 0 1px 0 rgb(255 255 255 / 92%), inset 0 0 0 1px rgb(255 255 255 / 45%); /* ui-lint: allow raw-colour (Apple Liquid Glass specular rim) */
-  --glass-button-specular: inset 0 1px 0 rgb(255 255 255 / 24%); /* ui-lint: allow raw-colour (primary tactile highlight) */
+  --glass-specular: inset 1px 1px 0 rgb(255 255 255 / 90%), inset 0 10px 22px -16px rgb(255 255 255 / 55%); /* ui-lint: allow raw-colour (Apple Liquid Glass upper-left studio sheen) */
+  --glass-rim: inset 1px 1px 0 rgb(255 255 255 / 94%), inset -1px -1px 0 rgb(255 255 255 / 32%), inset 0 0 0 1px rgb(255 255 255 / 42%); /* ui-lint: allow raw-colour (Apple Liquid Glass directional beveled rim) */
+  --glass-button-specular: inset 1px 1px 0 rgb(255 255 255 / 34%), inset 0 -1px 0 rgb(0 0 0 / 12%); /* ui-lint: allow raw-colour (primary Liquid Glass bevel) */
   --shadow-thumb: 0 1px 3px rgb(15 35 50 / 22%), 0 0 0 0.5px rgb(15 35 50 / 8%); /* ui-lint: allow raw-colour (iOS toggle thumb elevation) */
-  --glass-blur: blur(20px) saturate(180%);
-  --glass-blur-heavy: blur(26px) saturate(190%);
+  --glass-blur: blur(22px) saturate(185%);
+  --glass-blur-heavy: blur(28px) saturate(195%);
   --backdrop: rgb(15 28 38 / 32%); /* ui-lint: allow raw-colour (token definition) */
   --shadow-field-focus: inset 0 -2px 0 var(--accent);
-  --shadow-sm: 0 1px 2px rgb(15 35 50 / 4%), 0 2px 6px rgb(15 35 50 / 4%); /* ui-lint: allow raw-colour (token definition) */
-  --shadow-card: 0 1px 2px rgb(15 35 50 / 4%), 0 6px 20px rgb(15 35 50 / 5%); /* ui-lint: allow raw-colour (token definition) */
+  --shadow-sm: 0 1px 2px rgb(15 35 50 / 5%), 0 3px 8px -2px rgb(15 35 50 / 5%); /* ui-lint: allow raw-colour (token definition) */
+  --shadow-card: 0 1px 2px rgb(15 35 50 / 6%), 0 10px 28px -8px rgb(15 35 50 / 10%); /* ui-lint: allow raw-colour (Apple AO contact + ambient elevation) */
   --shadow-menu: 0 4px 12px rgb(15 35 50 / 7%), 0 14px 36px rgb(15 35 50 / 12%), var(--glass-specular); /* ui-lint: allow raw-colour (token definition) */
   --shadow-dialog: 0 10px 28px rgb(12 28 40 / 12%), 0 24px 64px rgb(12 28 40 / 20%), var(--glass-specular); /* ui-lint: allow raw-colour (token definition) */
   --radius-overlay: 10px; --overlay-padding: 6px; --overlay-dialog-padding: 20px;
@@ -9361,11 +9361,30 @@ select.styled-select::picker-icon { display: none; }
     margin: 0;
     border-radius: 16px;
     box-shadow: 0 4px 12px rgb(15 35 50 / 14%), 0 1px 3px rgb(15 35 50 / 8%); /* ui-lint: allow raw-colour (squircle icon elevation) */
-    transition: transform 180ms cubic-bezier(0.22, 1, 0.36, 1), box-shadow 180ms ease-out;
+    transition: transform 180ms cubic-bezier(0.22, 1, 0.36, 1), box-shadow 180ms ease-out, filter 180ms ease-out;
+  }
+  /* Continuous-squircle Apple Liquid Glass SVG icons: transparent outside squircle so AO + contact shadow hug the true G2 curve */
+  :root:not([data-office-theme]) .home-grid .app-icon:has(> .erp-icon-image) {
+    background: transparent;
+    border: 0;
+    border-radius: 0;
+    box-shadow: none;
+    overflow: visible;
+    filter: drop-shadow(0 6px 14px rgb(15 32 48 / 18%)) drop-shadow(0 1.5px 3px rgb(15 32 48 / 12%));
   }
   :root:not([data-office-theme]) .home-grid .app-tile:is(:hover, .is-focused, [aria-selected="true"]) .app-icon {
     transform: scale(1.06);
     box-shadow: 0 8px 22px rgb(15 35 50 / 20%), 0 2px 5px rgb(15 35 50 / 10%); /* ui-lint: allow raw-colour (squircle hover lift) */
+  }
+  :root:not([data-office-theme]) .home-grid .app-tile:is(:hover, .is-focused, [aria-selected="true"]) .app-icon:has(> .erp-icon-image) {
+    box-shadow: none;
+    filter: drop-shadow(0 10px 22px rgb(15 32 48 / 24%)) drop-shadow(0 2.5px 5px rgb(15 32 48 / 14%));
+  }
+  :root:not([data-office-theme]) .app-bar .app-brand-icon:has(> .erp-icon-image) {
+    background: transparent;
+    box-shadow: none;
+    overflow: visible;
+    filter: drop-shadow(0 1px 2px rgb(15 32 48 / 16%));
   }
   :root:not([data-office-theme]) .home-grid .app-icon > .erp-icon:not(.erp-icon-image) {
     width: 28px;
