@@ -134,11 +134,16 @@ export function renderAlerts(env: SystrayEnvironment) {
     panel.hidden = true;
     trigger.setAttribute("aria-expanded", "false");
   }
+  function onOtherSystrayOpen(event: Event) {
+    if ((event as CustomEvent<string>).detail !== "calendar.alerts" && !panel.hidden) close();
+  }
+  document.addEventListener("erp:systray-open", onOtherSystrayOpen);
   trigger.onclick = () => {
     if (!panel.hidden) {
       close();
       return;
     }
+    document.dispatchEvent(new CustomEvent("erp:systray-open", { detail: "calendar.alerts" }));
     panel.hidden = false;
     trigger.setAttribute("aria-expanded", "true");
     void load();
@@ -170,6 +175,7 @@ export function renderAlerts(env: SystrayEnvironment) {
     dispose() {
       controller.abort();
       window.clearInterval(timer);
+      document.removeEventListener("erp:systray-open", onOtherSystrayOpen);
       document.removeEventListener("pointerdown", outside);
       document.removeEventListener("visibilitychange", refresh);
       root.remove();

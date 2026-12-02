@@ -149,10 +149,12 @@
   }
 }
 @media screen and (max-width: 768px) {
-  :root:not([data-office-theme]) .calendar-alert-panel {
-    inset-inline: 8px;
+  .calendar-alert-panel {
+    position: fixed;
+    top: calc(var(--app-bar-height, 56px) + 6px);
+    inset-inline: 10px;
     width: auto;
-    max-width: calc(100vw - 16px);
+    max-width: none;
     padding-bottom: calc(12px + env(safe-area-inset-bottom, 0px));
   }
   :root:not([data-office-theme]) .calendar-workspace :is(button, .calendar-alert-panel article button) {

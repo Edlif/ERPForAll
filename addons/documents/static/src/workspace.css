@@ -165,18 +165,50 @@
 }
 @media (max-width: 700px) {
   .documents-workspace, .documents-workspace:has(.document-details:not([hidden])) { grid-template-columns: minmax(0,1fr); }
+  :root[data-wallpaper]:not([data-office-theme]) .document-library {
+    margin: 8px 10px 16px;
+    padding: 12px;
+    border-radius: var(--radius-panel);
+  }
   .document-sidebar { display: none; }
-  .documents-workspace[data-sidebar-open] .document-sidebar { display: block; order: 1; }
+  .documents-workspace[data-sidebar-open] .document-sidebar {
+    display: block;
+    order: 1;
+    max-height: 44dvh;
+    overflow-y: auto;
+    margin: 0 10px 8px;
+    border: 1px solid var(--glass-hairline, var(--doc-line));
+    border-radius: var(--radius-panel);
+    padding: .75rem;
+  }
   .documents-workspace[data-sidebar-open] .document-library { display: contents; }
-  .documents-workspace[data-sidebar-open] .document-heading { order: 0; padding: .8rem; margin: 0; }
+  .documents-workspace[data-sidebar-open] .document-heading { order: 0; padding: .8rem .85rem .5rem; margin: 0; }
   .documents-workspace[data-sidebar-open] .document-library > :not(.document-heading) { order: 2; }
   .document-heading > .document-icon-button { display: inline-grid; }
-  .document-tools > select { display: block; flex: 1; }
-  .document-search { flex-basis: 100%; }
-  .document-library { padding: .9rem .65rem; }
-  .document-heading { gap: .35rem; }
-  .document-heading h1 { flex: 1; font-size: 1.25rem; }
-  .document-heading .erp-button { font-size: .82rem; }
+  .document-tools > select {
+    display: block;
+    flex: 1 1 140px;
+    height: 40px;
+    min-height: 40px;
+    white-space: nowrap;
+    line-height: 1.25;
+    padding: .4rem 1.75rem .4rem .65rem;
+  }
+  .document-search { flex-basis: 100%; align-items: center; }
+  .documents-workspace .document-search select {
+    height: 36px;
+    min-height: 36px;
+    align-self: center;
+    white-space: nowrap;
+    margin: .2rem .3rem;
+    padding: 0 .5rem;
+    font-size: .82rem;
+    max-width: 44%;
+  }
+  .document-library { padding: .75rem .65rem; }
+  .document-heading { gap: .45rem; flex-wrap: nowrap; }
+  .document-heading h1 { flex: 1; font-size: 1.15rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .document-heading .erp-button { font-size: .82rem; white-space: nowrap; flex-shrink: 0; }
   .document-name-content { gap: .4rem; }
   .document-icon-button, .document-quick-preview { min-width: 2.5rem; min-height: 2.5rem; }
   .document-version-options > summary { padding-block: .4rem; }

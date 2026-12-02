@@ -218,8 +218,24 @@ export function assistantChat(env: SystrayEnvironment, request: typeof fetch = (
     panel.node.querySelector<HTMLInputElement>(".ai-session-search")?.focus();
     session.updateDock({ mode: "expanded" });
   };
+  const onOtherSystrayOpen = (event: Event) => {
+    if ((event as CustomEvent<string>).detail === "ai.chat" || dock.hidden) return;
+    if (typeof matchMedia === "function" && matchMedia("(max-width: 768px)").matches) {
+      panelOpen = false;
+      dock.hidden = true;
+      trigger.setAttribute("aria-expanded", "false");
+    }
+  };
+  document.addEventListener("erp:systray-open", onOtherSystrayOpen);
   sessionsButton.onclick = () => { if (panelOpen) closePanel(); else openPanel(); };
-  trigger.onclick = () => { if (dock.hidden || form.hidden) expand(); else minimize(); };
+  trigger.onclick = () => {
+    if (dock.hidden || form.hidden) {
+      document.dispatchEvent(new CustomEvent("erp:systray-open", { detail: "ai.chat" }));
+      expand();
+    } else {
+      minimize();
+    }
+  };
   fold.onclick = () => { if (form.hidden && !panelOpen) expand(); else if (panelOpen && minimized) expand(); else minimize(); };
   close.onclick = () => {
     panelOpen = false;
@@ -361,5 +377,5 @@ export function assistantChat(env: SystrayEnvironment, request: typeof fetch = (
     void session.send(prompt);
     thread.scrollTop = thread.scrollHeight;
   });
-  return { node: trigger, dispose() { lifetime.abort(); panel?.dispose(); unsubscribe?.(); unsubscribeDraft?.(); dock.remove(); trigger.remove(); } };
+  return { node: trigger, dispose() { lifetime.abort(); document.removeEventListener("erp:systray-open", onOtherSystrayOpen); panel?.dispose(); unsubscribe?.(); unsubscribeDraft?.(); dock.remove(); trigger.remove(); } };
 }

@@ -94,7 +94,8 @@
   .report-scope { padding: 12px; }
   .report-scroll { margin-inline: 0; max-height: none; }
   .report-status { padding-inline: 12px; }
-  .report-name, .report-name-head, .report-corner { min-width: 128px; max-width: 52vw; }
+  .report-name, .report-name-head, .report-corner { min-width: 152px; max-width: min(48vw, 196px); border-inline-end: 1px solid var(--line); }
+  .report-name-inner { max-inline-size: min(46vw, 184px); }
   .report-label { white-space: normal; overflow-wrap: anywhere; }
   .report-table .report-name { padding-inline-start: calc(4px + var(--level, 0) * 16px); }
   .report-cell { min-width: 80px; }

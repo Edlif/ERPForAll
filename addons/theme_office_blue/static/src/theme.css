@@ -714,12 +714,15 @@
     display: grid;
     grid-template-columns: auto minmax(0, 1fr);
     grid-template-rows: auto auto minmax(0, 1fr);
+    max-width: 100%;
+    overflow-x: clip;
   }
   :root[data-office-theme="office-blue"] .app-navigation {
     grid-column: 1;
     grid-row: 1;
     min-height: var(--office-header-height);
-    padding: 0 0 0 8px;
+    padding: 0 2px 0 6px;
+    gap: 2px;
     background: var(--header-bg);
     border: 0;
     border-bottom: 1px solid var(--header-line);
@@ -730,19 +733,72 @@
     min-width: 0;
     min-height: var(--office-header-height);
     padding-block: 0;
-    padding-inline: 8px 12px;
-    gap: 8px;
+    padding-inline: 4px 8px;
+    gap: 4px;
   }
-  :root[data-office-theme="office-blue"] .app-bar .brand { min-width: 44px; flex-shrink: 1; }
+  :root[data-office-theme="office-blue"] .app-bar .brand { min-width: 0; flex-shrink: 1; }
   :root[data-office-theme="office-blue"] .app-bar .brand img {
-    height: 26px;
+    height: 24px;
     min-width: 0;
     max-width: 100%;
     object-fit: contain;
     object-position: left;
   }
   :root[data-office-theme="office-blue"] .client-notice { grid-column: 1 / -1; grid-row: 2; }
-  :root[data-office-theme="office-blue"] #erp-content { grid-column: 1 / -1; grid-row: 3; min-width: 0; }
+  :root[data-office-theme="office-blue"] #erp-content { grid-column: 1 / -1; grid-row: 3; min-width: 0; max-width: 100%; overflow-x: clip; }
+}
+
+@media (max-width: 640px) {
+  :root[data-office-theme="office-blue"] .app-navigation {
+    padding: 0 2px 0 4px;
+    gap: 2px;
+  }
+  :root[data-office-theme="office-blue"] .app-navigation :is(.burger-btn, .app-switcher-btn) {
+    width: 36px;
+    min-width: 36px;
+    height: 36px;
+    min-height: 36px;
+    padding: 0;
+  }
+  :root[data-office-theme="office-blue"] .app-bar {
+    padding-inline: 4px 6px;
+    gap: 2px;
+  }
+  :root[data-office-theme="office-blue"] .app-bar .systray {
+    gap: 2px;
+    margin-inline-start: auto;
+  }
+  :root[data-office-theme="office-blue"] .app-bar .systray-custom-items {
+    gap: 2px;
+  }
+  :root[data-office-theme="office-blue"] .app-bar .systray .company-menu {
+    padding-inline-start: 0;
+    margin-inline-start: 0;
+  }
+  :root[data-office-theme="office-blue"] .app-bar .systray .company-menu::before {
+    display: none;
+  }
+  :root[data-office-theme="office-blue"] .app-bar .systray :is(
+    .discuss-trigger,
+    .activity-menu-trigger,
+    .systray-custom-items > button,
+    .systray-custom-items .calendar-alerts > button,
+    button.company-menu-button,
+    .user-button
+  ) {
+    width: 36px;
+    min-width: 36px;
+    height: 36px;
+    min-height: 36px;
+    padding: 0;
+    gap: 0;
+  }
+}
+
+@media (max-width: 480px) {
+  :root[data-office-theme="office-blue"] .app-bar > .brand {
+    display: none;
+  }
 }
 
 @media (min-width: 701px) and (max-width: 768px) {
@@ -794,6 +850,54 @@
     grid-column: 1 / -1;
     grid-row: 2;
     max-width: none;
+  }
+}
+
+@container (max-width: 600px) {
+  :root[data-office-theme="office-blue"] .control-panel-list,
+  :root[data-office-theme="office-blue"] .control-panel-list:has(.selection-box:not([style*="display: none"])) {
+    grid-template-columns: auto minmax(0, 1fr);
+    gap: 8px 8px;
+  }
+  :root[data-office-theme="office-blue"] .control-panel-list .breadcrumbs,
+  :root[data-office-theme="office-blue"] .control-panel-list:has(.selection-box:not([style*="display: none"])) .breadcrumbs {
+    grid-column: 1 / -1;
+    grid-row: 1;
+    min-width: 0;
+    flex-wrap: wrap;
+    row-gap: 6px;
+  }
+  :root[data-office-theme="office-blue"] .control-panel-list .breadcrumbs > .selection-box {
+    flex-basis: 100%;
+    margin-inline-start: 0;
+    flex-wrap: wrap;
+  }
+  :root[data-office-theme="office-blue"] .control-panel-list [data-control-actions],
+  :root[data-office-theme="office-blue"] .control-panel-list:has(.selection-box:not([style*="display: none"])) [data-control-actions] {
+    grid-column: 1;
+    grid-row: 2;
+  }
+  :root[data-office-theme="office-blue"] .control-panel-list [data-control-tools],
+  :root[data-office-theme="office-blue"] .control-panel-list:has(.selection-box:not([style*="display: none"])) [data-control-tools] {
+    grid-column: 2;
+    grid-row: 2;
+    min-width: 0;
+    display: flex;
+    flex-wrap: nowrap;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 6px;
+  }
+  :root[data-office-theme="office-blue"] .control-panel-list [data-control-search],
+  :root[data-office-theme="office-blue"] .control-panel-list:has(.selection-box:not([style*="display: none"])) [data-control-search] {
+    grid-column: 1 / -1;
+    grid-row: 3;
+    max-width: none;
+    min-width: 0;
+  }
+  :root[data-office-theme="office-blue"] .control-panel-list .list-state-tabs {
+    grid-column: 1 / -1;
+    grid-row: 4;
   }
 }
 

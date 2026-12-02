@@ -30,3 +30,29 @@
   border-color: var(--glass-hairline, var(--line));
   box-shadow: var(--shadow-card), var(--glass-rim, none);
 }
+
+@media (max-width: 640px) {
+  .ai-insight { padding: 10px 10px 24px; }
+  .ai-insight > header,
+  :root[data-wallpaper]:not([data-office-theme]) .ai-insight > header {
+    padding: 10px 14px;
+    margin-bottom: 12px;
+    gap: 10px;
+    flex-wrap: nowrap;
+  }
+  .ai-insight > header h1 {
+    font-size: 1.15rem;
+    line-height: 1.25;
+    min-width: 0;
+  }
+  .ai-insight > header button {
+    flex-shrink: 0;
+    min-height: 36px;
+  }
+  .ai-insight-panel { padding: 12px; }
+  .ai-insight-table button {
+    min-height: 36px;
+    display: inline-flex;
+    align-items: center;
+  }
+}

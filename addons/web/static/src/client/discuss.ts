@@ -233,12 +233,17 @@ export function renderDiscuss(options: Options): DiscussControl {
     }
   }
   function show() {
+    if (!workspace) document.dispatchEvent(new CustomEvent("erp:systray-open", { detail: "discuss" }));
     panel.hidden = false; trigger.setAttribute("aria-expanded", "true"); syncWatch(); void refresh();
   }
   function closeQuick() {
     if (workspace) return;
     ++generation; ++selection; closePicker(false); panel.hidden = true; trigger.setAttribute("aria-expanded", "false"); syncWatch();
   }
+  const onOtherSystrayOpen = (event: Event) => {
+    if ((event as CustomEvent<string>).detail !== "discuss" && !panel.hidden && !workspace) closeQuick();
+  };
+  document.addEventListener("erp:systray-open", onOtherSystrayOpen);
   async function invalidate() { bus?.postMessage("refresh"); await refresh(); }
   async function write(method: string, args: Record<string, unknown>) {
     await call(method, args, true);
@@ -477,7 +482,7 @@ export function renderDiscuss(options: Options): DiscussControl {
     },
     dispose() {
       if (dead) return;
-      dead = true; clearTimeout(searchTimer); syncWatch(); bus?.close(); notificationListeners.clear(); clearPrivate(); panel.remove(); node.remove();
+      dead = true; document.removeEventListener("erp:systray-open", onOtherSystrayOpen); clearTimeout(searchTimer); syncWatch(); bus?.close(); notificationListeners.clear(); clearPrivate(); panel.remove(); node.remove();
     }
   };
 }

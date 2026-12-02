@@ -4660,6 +4660,13 @@ button.statusbar-step.is-passed:hover, button.statusbar-step:not(.is-current):ho
 .column-choices label:hover, .column-choices label:focus-within { background: var(--hover); }
 .column-choices input { accent-color: var(--accent); }
 
+@media (max-width: 700px) {
+  /* On mobile thead th is not position: sticky; anchor the Choose columns trigger to its own th instead of floating over row 1. */
+  .list-table th.column-choices-anchor {
+    position: relative;
+  }
+}
+
 @media (max-width: 768px), (pointer: coarse) {
   :is(.list-table, .x2many-table):has(> thead > tr > .column-choices-anchor) {
     --column-touch-size: 44px;
@@ -9981,6 +9988,369 @@ select.styled-select::picker-icon { display: none; }
 }
 .wallpaper-status-note.hidden {
   display: none;
+}
+
+/* ============================================================================
+   Mobile UX & Responsive Remediation (<= 700px / <= 640px / <= 480px)
+   Eliminates horizontal page shift, header overflow, control-panel collisions,
+   crushed popovers, overflowing pivot columns, and sub-36px touch targets.
+   ============================================================================ */
+@media (max-width: 768px) {
+  .erp-client,
+  #erp-content {
+    max-width: 100%;
+    overflow-x: clip;
+  }
+}
+
+@media (max-width: 640px) {
+  /* 1. Default Theme Compact Top Bar — keeps all 8 controls + User Profile inside 390px with 0px overflow */
+  :root:not([data-office-theme]) {
+    --app-bar-height: 52px;
+  }
+  :root:not([data-office-theme]) header.app-bar {
+    min-height: var(--app-bar-height);
+    padding: 4px 8px;
+    gap: 4px;
+  }
+  :root:not([data-office-theme]) .app-bar > .app-navigation {
+    gap: 2px;
+    padding: 0;
+  }
+  :root:not([data-office-theme]) .app-bar > .app-navigation :is(.burger-btn, .app-switcher-btn) {
+    width: 36px;
+    min-width: 36px;
+    height: 36px;
+    min-height: 36px;
+    padding: 0;
+  }
+  :root:not([data-office-theme]) .app-bar .systray {
+    gap: 2px;
+    margin-inline-start: auto;
+  }
+  :root:not([data-office-theme]) .app-bar .systray-custom-items {
+    gap: 2px;
+  }
+  :root:not([data-office-theme]) .app-bar .systray .company-menu {
+    padding-inline-start: 0;
+    margin-inline-start: 0;
+  }
+  :root:not([data-office-theme]) .app-bar .systray .company-menu::before {
+    display: none;
+  }
+  :root:not([data-office-theme]) .app-bar .systray :is(
+    .discuss-trigger,
+    .activity-menu-trigger,
+    .systray-custom-items > button,
+    .systray-custom-items .calendar-alerts > button,
+    button.company-menu-button,
+    .user-button
+  ) {
+    width: 36px;
+    min-width: 36px;
+    height: 36px;
+    min-height: 36px;
+    padding: 0;
+    gap: 0;
+  }
+  :root:not([data-office-theme]) .app-bar .systray .user-button {
+    padding: 0;
+  }
+
+  /* 2. App Drawer Mobile Ergonomics & Scrollable Category Cue */
+  :root:not([data-office-theme]) .home-menu-overlay {
+    padding: 10px 10px 24px;
+  }
+  :root:not([data-office-theme]) .home-menu-container {
+    border-radius: 20px;
+  }
+  :root:not([data-office-theme]) .home-menu-header {
+    padding: 12px 14px;
+    gap: 8px;
+  }
+  :root:not([data-office-theme]) .home-menu-search {
+    font-size: 16px;
+  }
+  :root:not([data-office-theme]) .home-menu-backdrop-btn {
+    width: 36px;
+    min-width: 36px;
+    height: 36px;
+    min-height: 36px;
+  }
+  :root:not([data-office-theme]) .home-menu-categories {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    scrollbar-width: none;
+    padding: 10px 22px 6px 14px;
+    -webkit-mask-image: linear-gradient(90deg, #000 0%, #000 88%, transparent 100%); /* ui-lint: allow gradient (horizontal category pill scroll fade cue) */
+    mask-image: linear-gradient(90deg, #000 0%, #000 88%, transparent 100%); /* ui-lint: allow gradient (horizontal category pill scroll fade cue) */
+  }
+  :root:not([data-office-theme]) .home-menu-categories::-webkit-scrollbar {
+    display: none;
+  }
+  :root:not([data-office-theme]) .home-category-pill {
+    flex: none;
+    height: 36px;
+    min-height: 36px;
+    padding: 0 14px;
+    white-space: nowrap;
+  }
+
+  /* 3. Discuss Drawer Header Touch Targets */
+  .discuss-sidebar-head > button,
+  .discuss-thread-head > button {
+    min-width: 36px;
+    width: 36px;
+    min-height: 36px;
+    height: 36px;
+    padding: 0;
+  }
+
+  /* 4. List Search Bar & Filter Chips — readable chips, tappable close button, no iOS zoom */
+  .erp-search-input-container {
+    flex-wrap: wrap;
+    row-gap: 4px;
+  }
+  .search-chips {
+    max-width: 100%;
+    flex-wrap: wrap;
+    overflow-x: visible;
+  }
+  .search-facet-chip {
+    min-height: 28px;
+    padding: 2px 4px 2px 8px;
+    max-width: 100%;
+  }
+  .chip-text,
+  .erp-facet-values {
+    max-width: 160px;
+  }
+  .chip-remove-btn,
+  .erp-facet-remove {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 24px;
+    min-height: 24px;
+    font-size: 13px;
+  }
+  .search-input,
+  .o_searchview_input {
+    min-width: 110px;
+    min-height: 36px;
+    font-size: 16px;
+  }
+
+  /* 5. List KPI Strip — balanced compact 3-column horizontal strip without 2+1 hole */
+  .dashboard-strip {
+    margin-block: 4px 10px;
+    gap: 6px;
+  }
+  .dashboard-items {
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 104px), 1fr));
+    gap: 8px;
+  }
+  .dashboard-count,
+  .dashboard-kpi {
+    min-height: 54px;
+    padding: 8px 10px;
+    gap: 6px;
+  }
+  .dashboard-label {
+    font-size: 11.5px;
+    line-height: 1.25;
+  }
+  .dashboard-value {
+    font-size: 18px;
+  }
+  .dashboard-controls {
+    justify-content: flex-start;
+  }
+  .dashboard-controls select {
+    min-height: 38px;
+  }
+
+  /* 6. Compact Pager & View Switcher so Row 2 controls fit cleanly on 390px with 0 overlap */
+  .control-panel-list,
+  .control-panel-form {
+    --list-action-control-size: 38px;
+  }
+  .control-panel-list [data-control-tools] .pager,
+  .control-panel-form [data-control-tools] .pager {
+    gap: 4px;
+  }
+  .control-panel-list .pager-btn,
+  .control-panel-form .pager-btn,
+  .control-panel-list .pager button,
+  .control-panel-form .pager button {
+    min-width: 36px;
+    min-height: 38px;
+    height: 38px;
+    padding: 0 6px;
+  }
+  .control-panel-list .view-switcher .view-btn,
+  .control-panel-form .view-switcher .view-btn {
+    min-width: 36px;
+    min-height: 36px;
+    height: 36px;
+    padding: 0 6px;
+  }
+
+  /* 7. Calendar Compact Mobile Toolbar & Grid */
+  .calendar-toolbar,
+  :root[data-wallpaper]:not([data-office-theme]) .calendar-toolbar {
+    margin: 8px 10px;
+    padding: 8px 10px;
+    gap: 6px;
+  }
+  .calendar-body {
+    padding: 0 10px 12px;
+    gap: 10px;
+  }
+  .calendar-toolbar :is(button, select) {
+    min-height: 38px;
+  }
+  .calendar-scale,
+  .calendar-icon-button {
+    min-height: 38px;
+    min-width: 38px;
+  }
+  .calendar-hours {
+    padding-top: 6px;
+  }
+
+  /* 8. Pivot & Graph Mobile Toolbar Touch Targets */
+  .pivot-toolbar :is(.pivot-tool, .graph-toggle, .graph-mode),
+  .graph-toolbar :is(.pivot-tool, .graph-toggle, .graph-mode) {
+    min-height: 38px;
+  }
+
+  /* 9. Kanban Mobile Peeking Next Column & Card Title Touch Target */
+  .kanban-column {
+    flex: 0 0 min(82vw, 310px);
+    min-width: min(82vw, 310px);
+  }
+  .kanban-column .kanban-card-title {
+    min-height: 36px;
+    display: inline-flex;
+    align-items: center;
+  }
+
+  /* 10. Settings Wallpaper Picker Touch Targets */
+  .wallpaper-intensity-btn {
+    min-height: 36px;
+    height: 36px;
+    padding: 0 14px;
+  }
+  .wallpaper-picker-actions .erp-button {
+    min-height: 38px;
+    height: 38px;
+  }
+}
+
+@media (max-width: 480px) {
+  :root:not([data-office-theme]) .app-bar > .brand {
+    display: none;
+  }
+  /* Reclaim 32px of horizontal width in Month Calendar by hiding week-number gutter on narrow phones */
+  .calendar-month-row {
+    grid-template-columns: repeat(7, minmax(0, 1fr));
+  }
+  .calendar-month-heads > :first-child,
+  .calendar-week-cell {
+    display: none;
+  }
+}
+
+/* List Control Panel (<= 600px container): prevents selection-box colliding with pager/view-switcher */
+@container (max-width: 600px) {
+  .control-panel-list,
+  .control-panel-list:has(.selection-box:not([style*="display: none"])) {
+    grid-template-columns: auto minmax(0, 1fr);
+    gap: 8px 8px;
+  }
+  .control-panel-list .breadcrumbs,
+  .control-panel-list:has(.selection-box:not([style*="display: none"])) .breadcrumbs {
+    grid-column: 1 / -1;
+    grid-row: 1;
+    min-width: 0;
+    flex-wrap: wrap;
+    row-gap: 6px;
+    position: relative;
+  }
+  .control-panel-list .breadcrumbs > .selection-box {
+    flex-basis: 100%;
+    margin-inline-start: 0;
+    flex-wrap: wrap;
+  }
+  .control-panel-list [data-control-actions],
+  .control-panel-list:has(.selection-box:not([style*="display: none"])) [data-control-actions] {
+    grid-column: 1;
+    grid-row: 2;
+  }
+  .control-panel-list [data-control-tools],
+  .control-panel-list:has(.selection-box:not([style*="display: none"])) [data-control-tools] {
+    grid-column: 2;
+    grid-row: 2;
+    min-width: 0;
+    display: flex;
+    flex-wrap: nowrap;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 6px;
+  }
+  .control-panel-list [data-control-search],
+  .control-panel-list:has(.selection-box:not([style*="display: none"])) [data-control-search] {
+    grid-column: 1 / -1;
+    grid-row: 3;
+    max-width: none;
+    min-width: 0;
+  }
+  .control-panel-list .list-state-tabs {
+    grid-column: 1 / -1;
+    grid-row: 4;
+  }
+}
+
+/* Form Control Panel (<= 600px container): prevents + New colliding with < Previous Record button */
+@container record-controls (max-width: 600px) {
+  .control-panel-form:has(> .form-record-smart) {
+    grid-template-columns: auto minmax(0, 1fr);
+    column-gap: 8px;
+  }
+  .control-panel-form:has(> .form-record-smart) .breadcrumbs {
+    grid-column: 1 / -1;
+    grid-row: 1;
+  }
+  .control-panel-form:has(> .form-record-smart) [data-control-actions] {
+    grid-column: 1;
+    grid-row: 2;
+  }
+  .control-panel-form:has(> .form-record-smart) [data-control-tools] {
+    grid-column: 2;
+    grid-row: 2;
+    justify-self: end;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    min-width: 0;
+  }
+  .control-panel-form:has(> .form-record-smart) .form-record-smart {
+    grid-column: 1 / -1;
+    grid-row: 3;
+  }
+}
+
+/* Pivot Table Sticky First Column Cap (<= 700px): ensures numeric columns are immediately visible */
+@media (max-width: 700px) {
+  .pivot-table :is(.pivot-corner, .pivot-row-header) {
+    min-width: 120px;
+    max-width: min(46vw, 175px);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    box-shadow: 2px 0 6px -2px rgb(15 23 42 / 12%); /* ui-lint: allow raw-colour (sticky column edge separation) */
+  }
 }
 
 @media print {

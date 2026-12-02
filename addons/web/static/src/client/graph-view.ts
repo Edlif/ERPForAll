@@ -33,7 +33,16 @@ const MODE_LABELS: Record<GraphMode, string> = { bar: "Bar chart", line: "Line c
 const MODE_ICONS = { bar: "chart-column", line: "chart-line", pie: "chart-pie" } as const;
 /** Axis labels longer than this are cut with an ellipsis; the full label is in the mark's tooltip and the table. */
 const LABEL_CHARS = 16;
-const cut = (label: string): string => label.length > LABEL_CHARS ? `${label.slice(0, LABEL_CHARS - 1)}…` : label;
+const cut = (label: string, max = LABEL_CHARS): string => label.length > max ? `${label.slice(0, max - 1)}…` : label;
+
+function formatCompactTick(n: number): string {
+  const abs = Math.abs(n);
+  const sign = n < 0 ? "-" : "";
+  if (abs >= 1e9) return `${sign}${+(abs / 1e9).toFixed(1)}B`;
+  if (abs >= 1e6) return `${sign}${+(abs / 1e6).toFixed(1)}M`;
+  if (abs >= 1e3) return `${sign}${+(abs / 1e3).toFixed(1)}K`;
+  return Number.isInteger(n) ? String(n) : String(+n.toFixed(2));
+}
 
 /** What a click on a bar or slice asks the application to open: its records. */
 export interface GraphTarget { domain: unknown[]; labels: string[] }
@@ -161,20 +170,39 @@ export function mountGraph(options: GraphViewOptions): GraphView {
     return node;
   };
 
-  const drawAxes = (chart: SVGSVGElement, data: GraphData, box: { x: number; y: number; w: number; h: number }, min: number, max: number): ((v: number) => number) => {
-    const scale = (v: number): number => box.y + box.h - ((v - min) / (max - min || 1)) * box.h;
+  const computeTicks = (data: GraphData, min: number, max: number, compact: boolean): Array<{ tick: number; label: string }> => {
     // An integer measure (Count included) has no fractional values, so its ticks are whole numbers: formatNumeric refuses 0.25 as an integer.
     const step = data.measure.kind === "integer" ? Math.max(1, niceStep((max - min) / 4)) : niceStep((max - min) / 4);
+    const out: Array<{ tick: number; label: string }> = [];
     for (let tick = Math.ceil(min / step) * step; tick <= max + step / 1e6; tick += step) {
+      const normalized = Math.abs(tick) < step / 1e9 ? 0 : tick;
+      const label = compact ? formatCompactTick(normalized) : value(data, normalized);
+      out.push({ tick: normalized, label });
+    }
+    return out;
+  };
+
+  const drawAxes = (
+    chart: SVGSVGElement,
+    data: GraphData,
+    box: { x: number; y: number; w: number; h: number },
+    min: number,
+    max: number,
+    ticks: Array<{ tick: number; label: string }>,
+    narrow: boolean,
+  ): ((v: number) => number) => {
+    const scale = (v: number): number => box.y + box.h - ((v - min) / (max - min || 1)) * box.h;
+    for (const { tick, label } of ticks) {
       const y = scale(tick);
       chart.append(svg("line", { x1: box.x, x2: box.x + box.w, y1: y, y2: y }, tick === 0 ? "graph-axis" : "graph-grid"));
       const text = svg("text", { x: box.x - 8, y: y + 4, "text-anchor": "end" }, "graph-tick");
-      text.textContent = value(data, tick);
+      text.textContent = label;
       chart.append(text);
     }
     const band = box.w / Math.max(data.labels.length, 1);
     const angled = data.labels.length > 8 || band < 76;
     const stepIdx = angled && band < 22 ? Math.ceil(22 / Math.max(band, 1)) : 1;
+    const maxChars = narrow ? 12 : LABEL_CHARS;
     data.labels.forEach((label, index) => {
       if (index % stepIdx !== 0) return;
       const cx = box.x + band * (index + 0.5);
@@ -183,14 +211,14 @@ export function mountGraph(options: GraphViewOptions): GraphView {
         ? { x: cx, y: cy, "text-anchor": "start", transform: `rotate(35 ${cx} ${cy})` }
         : { x: cx, y: cy, "text-anchor": "middle" };
       const text = svg("text", attrs, "graph-tick");
-      text.textContent = cut(label);
+      text.textContent = cut(label, maxChars);
       chart.append(text);
     });
     return scale;
   };
 
   const drawChart = (data: GraphData, mode: GraphMode, isStacked: boolean): SVGSVGElement => {
-    const width = Math.max(figure.clientWidth || 800, 320), height = 360;
+    const width = Math.max(figure.clientWidth || 800, 300), height = width < 460 ? 330 : 360;
     const chart = svg("svg", { viewBox: `0 0 ${width} ${height}`, width: "100%", height, role: "img" }, "graph-chart");
     chart.setAttribute("aria-label", `${MODE_LABELS[mode]} of ${data.measure.label}. The figures are in the data table (Show data).`);
     if (mode === "pie") {
@@ -215,9 +243,18 @@ export function mountGraph(options: GraphViewOptions): GraphView {
     const tops = data.labels.map((_, x) => shown.reduce((sum, item) => sum + item.series.points[x]!.value, 0));
     const values = stack ? tops : shown.flatMap(item => item.series.points.map(p => p.value));
     const max = Math.max(0, ...values), min = Math.min(0, ...shown.flatMap(item => item.series.points.map(p => p.value)));
-    const angledLabels = data.labels.length > 8 || (width - 88) / Math.max(data.labels.length, 1) < 76;
-    const box = { x: 72, y: 12, w: Math.max(width - (angledLabels ? 140 : 88), 120), h: height - (angledLabels ? 92 : 48) };
-    const scale = drawAxes(chart, data, box, min, max === min ? min + 1 : max);
+    const hi = max === min ? min + 1 : max;
+    const narrow = width < 520;
+    const ticks = computeTicks(data, min, hi, narrow);
+    const maxTickChars = Math.max(2, ...ticks.map(item => item.label.length));
+    const leftPad = narrow
+      ? Math.max(44, Math.min(72, Math.ceil(maxTickChars * 7.2) + 14))
+      : Math.max(72, Math.min(112, Math.ceil(maxTickChars * 7.2) + 16));
+    const angledLabels = data.labels.length > 8 || (width - leftPad - 16) / Math.max(data.labels.length, 1) < 76;
+    const rightPad = angledLabels ? (narrow ? 28 : 56) : 16;
+    const bottomPad = angledLabels ? (narrow ? 76 : 92) : 48;
+    const box = { x: leftPad, y: 12, w: Math.max(width - leftPad - rightPad, 140), h: height - bottomPad };
+    const scale = drawAxes(chart, data, box, min, hi, ticks, narrow);
     const band = box.w / Math.max(data.labels.length, 1);
     const base = new Array<number>(data.labels.length).fill(0);
     shown.forEach((item, position) => {

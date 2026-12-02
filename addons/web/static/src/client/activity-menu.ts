@@ -548,10 +548,17 @@ export function renderActivityMenu(env: ActivityMenuEnvironment, initial?: Activ
     trigger,
     menu: dropdown,
     mode: "class-open",
-    onOpen: () => { void refresh(); },
+    onOpen: () => {
+      document.dispatchEvent(new CustomEvent("erp:systray-open", { detail: "activities" }));
+      void refresh();
+    },
     onClose: () => { openEpoch++; }
   });
   trigger.setAttribute("aria-controls", dropdown.id);
+  const onOtherSystrayOpen = (event: Event) => {
+    if ((event as CustomEvent<string>).detail !== "activities" && controller.isOpen()) controller.close();
+  };
+  document.addEventListener("erp:systray-open", onOtherSystrayOpen);
 
   const onActivityChange = () => {
     void refreshActivities(true);
@@ -592,6 +599,7 @@ export function renderActivityMenu(env: ActivityMenuEnvironment, initial?: Activ
     dispose: () => {
       if (disposed) return;
       disposed = true;
+      document.removeEventListener("erp:systray-open", onOtherSystrayOpen);
       document.removeEventListener("erp:activities-changed", onActivityChange);
       document.removeEventListener("visibilitychange", onVisibilityChange);
       clearTimeout(approvalTimer);
