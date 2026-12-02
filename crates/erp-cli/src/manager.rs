@@ -150,7 +150,9 @@ fn https_origin(origin: &str) -> Result<bool> {
         (false, "")
     };
     if authority.is_empty() || !authority.bytes().all(authority_byte) {
-        return Err(config_error(format!("public_origin = '{origin}' {ORIGIN_RULE}")));
+        return Err(config_error(format!(
+            "public_origin = '{origin}' {ORIGIN_RULE}"
+        )));
     }
     Ok(secure)
 }
@@ -195,7 +197,9 @@ impl ManagerConfig {
         };
         if !settings.instances_dir.is_dir() {
             let shown = settings.instances_dir.display();
-            return Err(config_error(format!("instances_dir {shown} is not a directory")));
+            return Err(config_error(format!(
+                "instances_dir {shown} is not a directory"
+            )));
         }
         let erp_binary = match settings.erp_binary {
             Some(binary) => binary,

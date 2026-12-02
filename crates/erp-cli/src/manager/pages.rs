@@ -187,7 +187,9 @@ impl Manager {
             let link = http::escape(&format!("{}/erp/login", settings.public_origin));
             let name = http::escape(&instance.name);
             let database = http::escape(&settings.database);
-            items.push_str(&format!("<li><a href=\"{link}\">{name}</a> ({database})</li>\n"));
+            items.push_str(&format!(
+                "<li><a href=\"{link}\">{name}</a> ({database})</li>\n"
+            ));
         }
         let mut body = String::from("<h1>Databases</h1>\n");
         if items.is_empty() {
@@ -195,7 +197,9 @@ impl Manager {
         } else {
             body.push_str(&format!("<ul>\n{items}</ul>\n"));
         }
-        body.push_str(&format!("<p><a href=\"{LIST_PATH}\">Manage the instances</a></p>\n"));
+        body.push_str(&format!(
+            "<p><a href=\"{LIST_PATH}\">Manage the instances</a></p>\n"
+        ));
         Ok(Response::html(200, page("Databases", &body)))
     }
 
@@ -264,7 +268,9 @@ impl Manager {
             Ok(verified) => verified,
             Err(error) => {
                 tracing::error!(target: "erp::manager", error = %error, "no password check");
-                return Err(server_error("the master password could not be checked".to_owned()));
+                return Err(server_error(
+                    "the master password could not be checked".to_owned(),
+                ));
             }
         };
         if !verified {
@@ -317,7 +323,9 @@ impl Manager {
         }
         if instances::port_in_use(settings.bind) {
             let port = settings.bind.port();
-            return Err(conflict(format!("port {port} is in use by another program")));
+            return Err(conflict(format!(
+                "port {port} is in use by another program"
+            )));
         }
         let mut children = lock(&self.children)?;
         let erp = &self.config.erp_binary;
@@ -445,7 +453,9 @@ fn row(instance: &Instance, token: &str) -> String {
         Ok(state) => state,
         Err(reason) => {
             let reason = http::escape(&reason);
-            html.push_str(&format!("<td colspan=\"2\">state unknown: {reason}</td></tr>\n"));
+            html.push_str(&format!(
+                "<td colspan=\"2\">state unknown: {reason}</td></tr>\n"
+            ));
             return html;
         }
     };
@@ -483,7 +493,9 @@ fn page(title: &str, body: &str) -> String {
     let mut html = String::from("<!doctype html>\n<html lang=\"en\">\n<head>\n");
     html.push_str("<meta charset=\"utf-8\">\n");
     html.push_str("<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n");
-    html.push_str(&format!("<title>{title} - erp manager</title>\n</head>\n<body>\n"));
+    html.push_str(&format!(
+        "<title>{title} - erp manager</title>\n</head>\n<body>\n"
+    ));
     html.push_str(body);
     html.push_str("</body>\n</html>\n");
     html
@@ -493,7 +505,9 @@ fn page(title: &str, body: &str) -> String {
 fn error_page(error: &HttpError) -> Response {
     let message = http::escape(&error.message);
     let mut body = format!("<h1>{}</h1>\n<p>{message}</p>\n", error.status);
-    body.push_str(&format!("<p><a href=\"{LIST_PATH}\">Back to the manager</a></p>\n"));
+    body.push_str(&format!(
+        "<p><a href=\"{LIST_PATH}\">Back to the manager</a></p>\n"
+    ));
     Response::html(error.status, page("Refused", &body))
 }
 

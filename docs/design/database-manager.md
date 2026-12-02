@@ -1,8 +1,8 @@
 # Database manager: design proposal
 
-Status: stage 1 is implemented on the `feature/database-manager` branch but has not been compiled, run or tested
-yet (it was written without a Rust toolchain at hand); stages 2 to 4 are a proposal. This file turns into a guide
-once the code is tested. What stage 1 does, where it differs from this proposal and how to try it:
+Status: stage 1 is implemented on the `feature/database-manager` branch. It compiles, passes clippy with
+`-D warnings` and its 32 unit tests (`cargo test -p erp-cli --lib manager`, on macOS arm64), but `erp manager serve`
+has not been run against real instances yet; stages 2 to 4 are a proposal. This file turns into a guide once it has. What stage 1 does, where it differs from this proposal and how to try it:
 [Stage 1 as implemented](#stage-1-as-implemented).
 
 ## Goal
@@ -95,7 +95,7 @@ loudly with the step that refused.
 
 ## Stages
 
-1. Read-only list, selector, and start and stop of instances. Implemented, not yet compiled (below).
+1. Read-only list, selector, and start and stop of instances. Implemented and unit-tested, not yet run (below).
 2. Create and delete.
 3. Back up and restore.
 4. Duplicate.
