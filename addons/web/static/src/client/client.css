@@ -9555,7 +9555,7 @@ select.styled-select::picker-icon { display: none; }
   }
 
   /* Chatter, Calendar, Graph, Gantt, Documents & Overview glass containers so NO dark text sits bare on wallpaper */
-  :root[data-wallpaper]:not([data-office-theme]) .record-form-chatter > .erp-mail-chatter {
+  :root[data-wallpaper]:not([data-office-theme]) .record-form-chatter .erp-mail-chatter {
     background: var(--wallpaper-sheet-bg);
     -webkit-backdrop-filter: blur(24px) saturate(180%);
     backdrop-filter: blur(24px) saturate(180%);
@@ -9564,7 +9564,7 @@ select.styled-select::picker-icon { display: none; }
     padding: 16px 18px;
     box-shadow: var(--shadow-card), var(--glass-rim);
   }
-  :root[data-wallpaper]:not([data-office-theme]) .record-form-aside > .record-aside-panel {
+  :root[data-wallpaper]:not([data-office-theme]) .record-form-aside .record-aside-panel {
     background: var(--wallpaper-sheet-bg);
     -webkit-backdrop-filter: blur(22px) saturate(180%);
     backdrop-filter: blur(22px) saturate(180%);
@@ -9656,15 +9656,23 @@ select.styled-select::picker-icon { display: none; }
   }
 }
 
-/* Keep Discuss popover tabs neatly on one crisp horizontal line */
+/* Keep Discuss popover nav tabs evenly balanced in a 2x2 grid so no tab clips against the sidebar divider */
 .discuss-panel:not(.discuss-workspace) .discuss-nav {
-  flex-wrap: nowrap;
-  overflow-x: auto;
-  scrollbar-width: none;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 5px;
 }
 .discuss-panel:not(.discuss-workspace) .discuss-nav button {
-  flex-shrink: 0;
+  width: 100%;
+  justify-content: center;
+  text-align: center;
   white-space: nowrap;
+  padding: 5px 8px;
+}
+
+/* Hide empty dialog footer bars (e.g. read-only record modals that already have the header close button) */
+.message-dialog-footer:not(:has(button)) {
+  display: none;
 }
 
 /* App Drawer quick backdrop button & expandable strip */
