@@ -6306,7 +6306,7 @@ button.statusbar-step.is-passed:hover, button.statusbar-step:not(.is-current):ho
 :where(.erp-client):has(> main > .discuss-workspace) { display: flex; flex-direction: column; height: 100dvh; }
 main:has(> .discuss-workspace) { display: flex; flex: 1 1 0; flex-direction: column; min-height: 0; }
 .discuss-panel {
-  position: fixed; inset: calc(var(--app-bar-height) + 8px) 12px auto auto; z-index: 30;
+  position: fixed; inset: calc(var(--app-bar-height) + 8px) 12px auto auto; z-index: 110;
   width: min(56rem, calc(100vw - 24px)); height: min(39rem, calc(100dvh - var(--app-bar-height) - 20px));
   display: grid; grid-template-columns: minmax(14rem, 32%) minmax(0, 1fr); grid-template-rows: minmax(0, 1fr) auto;
   overflow: hidden; border: 1px solid var(--line); border-radius: var(--radius-overlay); box-shadow: var(--shadow-menu);
@@ -6377,7 +6377,7 @@ main:has(> .discuss-workspace) { display: flex; flex: 1 1 0; flex-direction: col
 .discuss-chips:empty { display: none; }
 .discuss-chips button::after { content: " ×"; }
 .discuss-picker-actions { justify-content: flex-end; }
-.discuss-dock { position: fixed; z-index: 31; inset: auto 8px 8px auto; display: flex; gap: 8px; max-width: calc(100vw - 16px); overflow-x: auto; }
+.discuss-dock { position: fixed; z-index: 111; inset: auto 8px 8px auto; display: flex; gap: 8px; max-width: calc(100vw - 16px); overflow-x: auto; }
 .discuss-window { display: flex; flex-direction: column; flex: none; width: min(22rem, 85vw); height: min(32rem, 65dvh); background: var(--surface); color: var(--text); border: 1px solid var(--line); border-radius: var(--radius-panel); box-shadow: var(--shadow-menu); }
 .discuss-window > header { padding: 7px 12px; }
 .discuss-window > header h3 { flex: 1; font-size: .95rem; }
@@ -8972,6 +8972,7 @@ select.styled-select::picker-icon { display: none; }
     .discuss-trigger,
     .activity-menu-trigger,
     .systray-custom-items > button,
+    .systray-custom-items .calendar-alerts > button,
     button.company-menu-button,
     .user-button
   ) {
@@ -8993,7 +8994,8 @@ select.styled-select::picker-icon { display: none; }
   }
   :root:not([data-office-theme]) .app-bar .systray :is(
     .activity-menu-trigger,
-    .systray-custom-items > button:not(:has(span:not([hidden])))
+    .systray-custom-items > button:not(:has(span:not([hidden]))),
+    .systray-custom-items .calendar-alerts > button:not(:has(span:not([hidden])))
   ) {
     width: 34px;
     padding: 0;
@@ -9002,6 +9004,7 @@ select.styled-select::picker-icon { display: none; }
     .discuss-trigger,
     .activity-menu-trigger,
     .systray-custom-items > button,
+    .systray-custom-items .calendar-alerts > button,
     button.company-menu-button,
     .user-button
   ):hover {
@@ -9012,6 +9015,7 @@ select.styled-select::picker-icon { display: none; }
     .discuss-trigger,
     .activity-menu-trigger,
     .systray-custom-items > button,
+    .systray-custom-items .calendar-alerts > button,
     button.company-menu-button,
     .user-button
   )[aria-expanded="true"] {
@@ -9019,9 +9023,17 @@ select.styled-select::picker-icon { display: none; }
     color: var(--selected-text);
     border-color: var(--selected-line);
   }
-  :root:not([data-office-theme]) .app-bar .systray :is(.activity-menu-trigger, .systray-custom-items > button) svg {
+  :root:not([data-office-theme]) .app-bar .systray :is(.activity-menu-trigger, .systray-custom-items > button, .systray-custom-items .calendar-alerts > button) svg {
     width: 18px;
     height: 18px;
+  }
+  :root:not([data-office-theme]) .calendar-alert-panel {
+    z-index: 120;
+    background: var(--glass-bg-elevated);
+    -webkit-backdrop-filter: var(--glass-blur-heavy);
+    backdrop-filter: var(--glass-blur-heavy);
+    border-color: var(--glass-hairline);
+    box-shadow: var(--shadow-menu), var(--glass-rim);
   }
   :root:not([data-office-theme]) .app-bar .systray .company-menu {
     position: relative;

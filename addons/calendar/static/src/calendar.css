@@ -100,7 +100,7 @@
 }
 .calendar-alert-panel {
   position: absolute;
-  z-index: 20;
+  z-index: 120;
   inset-inline-end: 0;
   top: calc(100% + 6px);
   width: min(24rem, 88vw);
