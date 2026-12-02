@@ -7,7 +7,26 @@
 .ai-insight-panel { min-width: 0; padding: 16px; border: 1px solid var(--line); border-radius: var(--radius-panel); background: var(--surface); }
 .ai-insight-panel h2 { font-size: 1rem; }
 .ai-insight-source { margin-block: 8px 16px; color: var(--muted); overflow-wrap: anywhere; }
-.ai-insight-table { overflow-x: auto; }
-.ai-insight-table table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
-.ai-insight-table :is(th, td) { text-align: end; padding: 8px; border-bottom: 1px solid var(--line); }
+.ai-insight-table { overflow-x: auto; margin-top: 12px; border: 1px solid var(--line); border-radius: 10px; }
+.ai-insight-table table { width: 100%; border-collapse: collapse; font-size: 13px; font-variant-numeric: tabular-nums; }
+.ai-insight-table :is(th, td) { text-align: end; padding: 9px 12px; border-bottom: 1px solid var(--line); }
+.ai-insight-table thead th { background: var(--surface-subtle); color: var(--label, var(--muted)); font-size: 12px; font-weight: 650; }
+.ai-insight-table tbody tr:last-child :is(th, td) { border-bottom: 0; }
 .ai-insight-table th:first-child { text-align: start; }
+
+:root[data-wallpaper]:not([data-office-theme]) .ai-insight > header {
+  padding: 12px 18px;
+  background: var(--wallpaper-sheet-bg, var(--surface));
+  -webkit-backdrop-filter: blur(22px) saturate(180%);
+  backdrop-filter: blur(22px) saturate(180%);
+  border: 1px solid var(--glass-hairline, var(--line));
+  border-radius: var(--radius-panel);
+  box-shadow: var(--shadow-sm), var(--glass-rim, none);
+}
+:root[data-wallpaper]:not([data-office-theme]) .ai-insight-panel {
+  background: var(--wallpaper-sheet-bg, var(--surface));
+  -webkit-backdrop-filter: blur(22px) saturate(180%);
+  backdrop-filter: blur(22px) saturate(180%);
+  border-color: var(--glass-hairline, var(--line));
+  box-shadow: var(--shadow-card), var(--glass-rim, none);
+}
