@@ -1022,8 +1022,20 @@ impl AccountMoveLine {
         let amounts = ["balance", "amount_currency", "currency_id"]
             .iter()
             .any(|f| vals.contains(f));
+        // Parent move writes and the invoice synchronizer both use unchecked lines. Only a
+        // standalone edit owns the rebuild, once for all affected draft invoices.
+        let sync_invoice = !skip
+            && (["quantity", "price_unit", "discount", "tax_ids"]
+                .iter()
+                .any(|field| vals.contains(field))
+                || vals.commands("tax_ids").is_some());
         if !amounts {
-            return sup.call(tx, this.as_records(), (vals,)).await;
+            sup.call(tx, this.as_records(), (vals,)).await?;
+            if sync_invoice {
+                crate::invoice::sync_lines(tx, &env, &move_ids).await?;
+                check_balanced(tx, &move_ids).await?;
+            }
+            return Ok(());
         }
         // one write per (company currency or not, stored balance when only the currency changes,
         // derived balance of a foreign line)
@@ -1130,10 +1142,13 @@ impl AccountMoveLine {
                 None => unchecked(&records).write(tx, group_vals).await?,
             }
         }
+        if sync_invoice {
+            crate::invoice::sync_lines(tx, &env, &move_ids).await?;
+        }
         if !skip {
             super::refresh_entry_totals(tx, &move_ids).await?;
         }
-        if !skip && (vals.contains("balance") || vals.contains("amount_currency")) {
+        if !skip && (sync_invoice || vals.contains("balance") || vals.contains("amount_currency")) {
             check_balanced(tx, &move_ids).await?;
         }
         Ok(())

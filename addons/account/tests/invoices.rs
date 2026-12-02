@@ -671,6 +671,69 @@ async fn editing_the_lines_rebuilds_the_tax_and_receivable_lines() {
 }
 
 #[tokio::test]
+async fn direct_credit_note_quantity_write_reprices_the_draft_and_its_journal_items() {
+    let h = harness().await;
+    let mut tx = h.begin().await.unwrap();
+    let b = books(&mut tx, "Partial credit").await;
+    let model = moves(&tx, b.company);
+    let credit = model
+        .create(
+            &mut tx,
+            vec![invoice(
+                "out_refund",
+                b.customer,
+                vec![product_line("4", "100", "10", &[b.sale_tax])],
+            )],
+        )
+        .await
+        .unwrap();
+    assert_eq!(decimal(&credit, &mut tx, "amount_total").await, d("414"));
+    let ids = credit
+        .related(&mut tx, "invoice_line_ids")
+        .await
+        .unwrap()
+        .ids();
+    let line = model
+        .env()
+        .records("account.move.line")
+        .unwrap()
+        .browse(ids)
+        .unwrap();
+    line.write(
+        &mut tx,
+        RawVals::new().set_cell("quantity", Cell::Decimal(d("1"))),
+    )
+    .await
+    .unwrap();
+
+    for (field, expected) in [("price_subtotal", "90"), ("price_total", "103.5")] {
+        assert_eq!(decimal(&line, &mut tx, field).await, d(expected), "{field}");
+    }
+    for (field, expected) in [
+        ("amount_untaxed", "90"),
+        ("amount_tax", "13.5"),
+        ("amount_total", "103.5"),
+        ("amount_residual", "103.5"),
+    ] {
+        assert_eq!(
+            decimal(&credit, &mut tx, field).await,
+            d(expected),
+            "{field}"
+        );
+    }
+    assert_eq!(
+        items(&credit, &mut tx).await,
+        vec![
+            ("payment_term".to_owned(), b.receivable, d("-103.5")),
+            ("product".to_owned(), b.income, d("90")),
+            ("tax".to_owned(), b.sale_tax_account, d("13.5")),
+        ]
+    );
+    tx.rollback().await.unwrap();
+    h.cleanup().await.unwrap();
+}
+
+#[tokio::test]
 async fn a_zero_tax_makes_no_tax_line() {
     let h = harness().await;
     let mut tx = h.begin().await.unwrap();
