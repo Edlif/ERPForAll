@@ -444,7 +444,31 @@
 }
 
 .sign-list-upload-button {
-  min-block-size: 2.25rem;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  height: 34px;
+  min-block-size: 34px;
+  padding: 0 13px;
+  border-radius: var(--radius-control);
+  font-size: 13px;
+  font-weight: 550;
+  color: var(--text);
+  background: var(--surface);
+  border: 1px solid var(--line);
+  transition: background-color var(--motion-fast) ease-out, border-color var(--motion-fast) ease-out, color var(--motion-fast) ease-out, box-shadow var(--motion-fast) ease-out;
+}
+.sign-list-upload-button:hover:not(:disabled) {
+  background: var(--selected);
+  border-color: var(--selected-line);
+  color: var(--selected-text);
+}
+.sign-list-upload-button svg {
+  width: 15px;
+  height: 15px;
+  stroke-width: 1.9;
+  flex-shrink: 0;
 }
 
 .sign-list-upload-status {
@@ -458,6 +482,19 @@
 
 /* Apple Liquid Glass alignment for default theme */
 @media screen {
+  :root:not([data-office-theme]) .sign-list-upload-button {
+    background: var(--glass-bg-elevated);
+    -webkit-backdrop-filter: var(--glass-blur);
+    backdrop-filter: var(--glass-blur);
+    border-color: var(--glass-hairline);
+    box-shadow: var(--shadow-sm), var(--glass-rim);
+  }
+  :root:not([data-office-theme]) .sign-list-upload-button:hover:not(:disabled) {
+    background: var(--surface);
+    border-color: var(--selected-line);
+    color: var(--selected-text);
+    box-shadow: var(--shadow-card);
+  }
   :root:not([data-office-theme]) .sign-editor-header {
     border-bottom-color: var(--glass-hairline);
   }

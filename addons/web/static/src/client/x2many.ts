@@ -1015,7 +1015,11 @@ async function openLine(environment: WidgetEnvironment, items: readonly Line[], 
   };
   const buttons = (): void => {
     actions.replaceChildren();
-    if (readonly) { actions.append(button("Close", () => close(), "primary")); return; }
+    if (readonly) {
+      footer.hidden = true;
+      return;
+    }
+    footer.hidden = false;
     // Destructive first (pushed left), the primary action last.
     if (current !== null) {
       actions.append(actionButton("Delete", () => { const at = current!; working = working.filter((_, i) => i !== at); committed = true; close(); }, "danger"));

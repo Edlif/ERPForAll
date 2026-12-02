@@ -169,7 +169,8 @@ test("editing a stored line records which fields changed; a read-only one2many o
   const view = document.querySelector<HTMLDialogElement>("dialog.x2many-dialog")!;
   expect(view.querySelector('input[name="title"]')).toBeNull();
   expect(view.textContent).toContain("Foundation");
-  expect([...view.querySelectorAll("button")].map(b => b.getAttribute("aria-label") ?? b.textContent)).toEqual(["Close", "Close"]);
+  expect([...view.querySelectorAll("button")].map(b => b.getAttribute("aria-label") ?? b.textContent)).toEqual(["Close"]);
+  expect(view.querySelector<HTMLElement>(".message-dialog-footer")?.hidden).toBe(true);
 });
 
 test("a stored line saved through the form is written as one2many commands", async () => {
@@ -355,7 +356,7 @@ test("readonly line dialog propagates policy into every range endpoint", async (
   const dialog = document.querySelector<HTMLDialogElement>("dialog")!, inputs = dialog.querySelectorAll<HTMLInputElement>("input");
   expect(inputs).toHaveLength(2); for (const input of inputs) expect(input.disabled).toBe(true);
   expect(dialog.querySelector('[aria-haspopup="dialog"]')).toBeNull();
-  [...dialog.querySelectorAll("button")].find(button => button.textContent === "Close")!.click();
+  dialog.querySelector<HTMLButtonElement>('button[aria-label="Close"]')!.click();
   expect(change).not.toHaveBeenCalled(); expect(reports).toEqual([]); handle.dispose(); messages.dispose();
 });
 
@@ -1144,7 +1145,7 @@ test("opening a readonly one2many row evaluates modifiers that reference the inv
     expect(dialog.textContent).toContain("Demo Guide.pdf");
     // The inverse relationField itself is omitted from the dialog body while its modifier evaluates without NameError.
     expect(dialog.querySelector('[name="source_project_id"]')).toBeNull();
-    [...dialog.querySelectorAll<HTMLButtonElement>("button")].find(b => b.textContent === "Close")!.click();
+    dialog.querySelector<HTMLButtonElement>('button[aria-label="Close"]')!.click();
     expect(reports).toEqual([]);
   } finally {
     handle.dispose();

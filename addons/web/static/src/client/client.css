@@ -419,7 +419,8 @@ button.company-menu-button > [data-icon="building"] { display: none; }
 [data-control-extension]:empty, [data-control-search]:empty, [data-control-tools]:empty { display: none; }
 .list-headers:empty { display: none; }
 /* Addon list headers line up with the dashboard strip and the rows. */
-.list-headers:not(:empty) { margin: 0 var(--list-page-gutter) 12px; }
+.list-headers:not(:empty) { margin: 14px var(--list-page-gutter) 12px; }
+.list-headers:not(:empty) + .list-results { margin-top: 0; }
 .control-panel-search-area { flex: 2 1 340px; max-width: 540px; display: flex; justify-content: center; position: relative; }
 .control-panel-tools { display: flex; align-items: center; gap: 12px; flex: 1 1 180px; justify-content: flex-end; }
 .control-toolbar { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; width: 100%; justify-content: space-between; }
