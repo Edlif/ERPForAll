@@ -3,7 +3,7 @@ summary = "Product expiration dates, tracking and lot alerts"
 category = "Inventory"
 author = "ERPForAll"
 license = "MIT OR Apache-2.0"
-version = "1.2.0"
+version = "1.2.1"
 depends = ["base", "stock"]
 data = [
     "views/product_expiry_views.xml",

@@ -75,7 +75,7 @@
     </field>
   </record>
   <template id="report_delivery_lot_expiry" inherit_id="stock.report_picking_quantities">
-    <xpath expr="//small[@name='lot_detail']" position="inside">
+    <xpath expr="//t[@t-as='line']/small" position="inside">
       <t t-if="show_expiry and (line.expiration_date or line.lot_id.expiration_date)">
         <span> · Expiration: </span><span t-if="line.expiration_date" t-field="line.expiration_date"/><span t-else="" t-field="line.lot_id.expiration_date"/>
       </t>

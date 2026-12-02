@@ -43,7 +43,7 @@ The printed inventory documents of a transfer, built on the shared document part
                         <span t-field="move.product_id"/>
                         <t t-if="show_lots">
                             <t t-foreach="move.move_line_ids" t-as="line">
-                                <small t-if="line.lot_id or line.lot_name" class="text-muted" name="lot_detail"><br/>Lot/Serial Number: <t t-out="line.lot_id.name or line.lot_name"/></small>
+                                <small t-if="line.lot_id or line.lot_name" class="text-muted"><br/>Lot/Serial Number: <t t-out="line.lot_id.name or line.lot_name"/></small>
                             </t>
                         </t>
                     </td>
