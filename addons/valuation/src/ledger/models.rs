@@ -119,7 +119,12 @@ pub(crate) struct Distribution {
     grni_account_id: Option<RecId>,
     #[field(bigint)]
     purchase_line_id: erp_sdk::BigInt,
-    #[field(many2one, comodel = "account.move", ondelete = "restrict")]
+    #[field(
+        many2one,
+        comodel = "account.move",
+        ondelete = "restrict",
+        index = true
+    )]
     account_move_id: Option<RecId>,
 }
 
