@@ -4,7 +4,7 @@
     <field name="name">CRM Overview</field>
     <field name="tag">crm.overview</field>
   </record>
-  <menuitem id="menu_crm" name="CRM" groups="sales_team.group_sale_salesman" web_icon="lucide:target" sequence="30">
+  <menuitem id="menu_crm" name="CRM" groups="sales_team.group_sale_salesman" web_icon="base,static/description/icons/crm.svg" sequence="30">
     <menuitem id="menu_overview" name="Overview" action="overview_action" sequence="0"/>
     <menuitem id="menu_pipeline" name="Pipeline" action="pipeline_window" sequence="10"/>
     <menuitem id="menu_leads" name="Leads" action="lead_window" sequence="20"/>

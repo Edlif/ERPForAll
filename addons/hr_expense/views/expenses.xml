@@ -429,7 +429,7 @@
     <field name="res_model">account.budget.line</field>
     <field name="view_mode">list,form</field>
   </record>
-  <menuitem id="root" name="Expenses" groups="base.group_user" web_icon="lucide:receipt" sequence="51" />
+  <menuitem id="root" name="Expenses" groups="base.group_user" web_icon="base,static/description/icons/hr_expense.svg" sequence="51" />
   <menuitem id="menu_my" name="My expenses" sequence="10" action="action_claims" parent="root" />
   <menuitem id="menu_team" name="Team approvals" sequence="11" action="action_queue" parent="root" />
   <menuitem id="menu_finance" name="Finance" sequence="12" groups="account.group_account_user" parent="root" />

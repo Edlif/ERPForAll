@@ -2,7 +2,7 @@
 <!-- SPDX-License-Identifier: MIT OR Apache-2.0 -->
 <erp>
   <!-- App Root -->
-  <menuitem id="hr_menu_root" name="Employees" sequence="70" web_icon="lucide:users"/>
+  <menuitem id="hr_menu_root" name="Employees" sequence="70" web_icon="base,static/description/icons/hr.svg"/>
 
   <!-- Top-level App Navigation -->
   <menuitem id="hr_overview_menu" name="Dashboard" parent="hr_menu_root" action="workforce_overview_action" sequence="1" groups="base.group_user"/>

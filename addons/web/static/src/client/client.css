@@ -8805,6 +8805,453 @@ select.styled-select::picker-icon { display: none; }
   border-inline-start: 1px solid var(--line);
 }
 
+/* ==========================================================================
+   Pass 4 — Executive Header, Odoo-Style Colorful App Drawer, Search & Icons
+   ========================================================================== */
+
+/* Full-bleed crisp rendering for colorful SVG addon app icons everywhere */
+.app-icon:not(.app-icon-fallback) {
+  background: transparent;
+}
+.app-icon > .erp-icon-image {
+  width: 100%;
+  height: 100%;
+  display: block;
+  object-fit: cover;
+  border-radius: inherit;
+}
+.app-brand-btn > img.erp-icon-image {
+  width: 22px;
+  height: 22px;
+  border-radius: 6px;
+  object-fit: cover;
+  box-shadow: 0 1px 3px rgb(15 35 50 / 16%); /* ui-lint: allow raw-colour (subtle app-icon depth) */
+}
+.settings-app-icon:has(> img.erp-icon-image) {
+  background: transparent;
+  padding: 0;
+  overflow: hidden;
+  border-radius: 6px;
+}
+.settings-app-icon > img.erp-icon-image {
+  width: 100%;
+  height: 100%;
+  display: block;
+  object-fit: cover;
+  border-radius: 6px;
+}
+.addon-icon:has(> img.erp-icon-image) {
+  background: transparent;
+  padding: 0;
+  overflow: hidden;
+  box-shadow: 0 2px 6px rgb(15 35 50 / 12%); /* ui-lint: allow raw-colour (catalog app-icon elevation) */
+}
+.addon-icon > img.erp-icon-image {
+  width: 100%;
+  height: 100%;
+  display: block;
+  object-fit: cover;
+  border-radius: inherit;
+}
+.menu-icon-preview:has(> img.erp-icon-image) {
+  background: transparent;
+  overflow: hidden;
+}
+.menu-icon-preview > img.erp-icon-image {
+  width: 100%;
+  height: 100%;
+  display: block;
+  object-fit: cover;
+  border-radius: inherit;
+}
+:is(.dropdown-item, .drawer-item, .command-palette-item) > img.erp-icon-image {
+  width: 18px;
+  height: 18px;
+  border-radius: 5px;
+  object-fit: cover;
+  flex-shrink: 0;
+}
+
+/* Uniform crisp optical stroke weight across chrome, view-switcher & widget SVG icons */
+:is(
+  .app-bar,
+  .control-panel,
+  .view-switcher,
+  .form-stat-button,
+  .erp-mail-chatter,
+  .many2one-buttons,
+  .datetime-open,
+  .form-pager
+) svg.erp-icon {
+  stroke-width: 1.75;
+}
+
+@media screen {
+  /* Default (Apple Liquid Glass) — Smooth 56px Top Header & Unified Ghost Systray */
+  :root:not([data-office-theme]) {
+    --app-bar-height: 56px;
+  }
+  :root:not([data-office-theme]) .app-bar {
+    min-height: var(--app-bar-height);
+    padding: 6px 20px;
+    gap: 12px;
+    box-shadow: 0 1px 0 var(--glass-hairline), 0 4px 16px rgb(15 35 50 / 3%), var(--glass-specular); /* ui-lint: allow raw-colour (soft floating bar shadow) */
+  }
+  :root:not([data-office-theme]) .app-bar .brand {
+    padding: 4px 8px;
+    border-radius: 10px;
+    transition: background-color var(--motion-fast) ease-out;
+  }
+  :root:not([data-office-theme]) .app-bar > .app-navigation {
+    background: transparent;
+    border-bottom: 0;
+    min-height: 0;
+    padding: 0;
+    gap: 6px;
+  }
+  :root:not([data-office-theme]) .app-switcher-btn {
+    width: 36px;
+    height: 36px;
+    min-height: 36px;
+    padding: 0;
+    border-radius: 10px;
+    border: 1px solid transparent;
+    color: var(--accent);
+    background: transparent;
+    transition: background-color var(--motion-fast) ease-out, border-color var(--motion-fast) ease-out, color var(--motion-fast) ease-out, transform var(--motion-fast) ease-out;
+  }
+  :root:not([data-office-theme]) .app-switcher-btn:hover {
+    background: var(--hover);
+    border-color: var(--glass-hairline);
+  }
+  :root:not([data-office-theme]) [data-client-navigation].home-menu-open .app-switcher-btn {
+    background: var(--selected);
+    color: var(--selected-text);
+    border-color: var(--selected-line);
+    box-shadow: var(--shadow-sm);
+  }
+  :root:not([data-office-theme]) .app-switcher-btn .grid-icon,
+  :root:not([data-office-theme]) .app-switcher-btn svg {
+    width: 18px;
+    height: 18px;
+  }
+  :root:not([data-office-theme]) .app-brand-btn {
+    height: 34px;
+    gap: 8px;
+    padding-inline: 8px 14px;
+    border-radius: 9px;
+  }
+  :root:not([data-office-theme]) :is(.nav-item, .nav-dropdown-toggle) {
+    height: 34px;
+    padding: 0 11px;
+    gap: 6px;
+    border-radius: 9px;
+    font-size: 13.5px;
+    font-weight: 500;
+  }
+  :root:not([data-office-theme]) :is(.nav-item, .nav-dropdown-toggle) > svg.erp-icon {
+    width: 15px;
+    height: 15px;
+    opacity: 0.78;
+    transition: opacity var(--motion-fast) ease-out;
+  }
+  :root:not([data-office-theme]) :is(.nav-item, .nav-dropdown-toggle):is(:hover, [aria-current="page"], [aria-expanded="true"]) > svg.erp-icon {
+    opacity: 1;
+  }
+
+  /* Unified Systray: eliminates stray Calendar box border & aligns all header triggers */
+  :root:not([data-office-theme]) .app-bar .systray {
+    gap: 4px;
+  }
+  :root:not([data-office-theme]) .app-bar .systray-custom-items {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+  }
+  :root:not([data-office-theme]) .app-bar .systray :is(
+    .discuss-trigger,
+    .activity-menu-trigger,
+    .systray-custom-items > button,
+    button.company-menu-button,
+    .user-button
+  ) {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    height: 34px;
+    min-height: 34px;
+    padding: 0 10px;
+    border: 1px solid transparent;
+    border-radius: 9px;
+    background: transparent;
+    color: var(--header-fg);
+    box-shadow: none;
+    font-size: 13.5px;
+    font-weight: 500;
+    transition: background-color var(--motion-fast) ease-out, color var(--motion-fast) ease-out, border-color var(--motion-fast) ease-out;
+  }
+  :root:not([data-office-theme]) .app-bar .systray :is(
+    .activity-menu-trigger,
+    .systray-custom-items > button:not(:has(span:not([hidden])))
+  ) {
+    width: 34px;
+    padding: 0;
+  }
+  :root:not([data-office-theme]) .app-bar .systray :is(
+    .discuss-trigger,
+    .activity-menu-trigger,
+    .systray-custom-items > button,
+    button.company-menu-button,
+    .user-button
+  ):hover {
+    background: var(--hover);
+    border-color: transparent;
+  }
+  :root:not([data-office-theme]) .app-bar .systray :is(
+    .discuss-trigger,
+    .activity-menu-trigger,
+    .systray-custom-items > button,
+    button.company-menu-button,
+    .user-button
+  )[aria-expanded="true"] {
+    background: var(--selected);
+    color: var(--selected-text);
+    border-color: var(--selected-line);
+  }
+  :root:not([data-office-theme]) .app-bar .systray :is(.activity-menu-trigger, .systray-custom-items > button) svg {
+    width: 18px;
+    height: 18px;
+  }
+  :root:not([data-office-theme]) .app-bar .systray .company-menu {
+    position: relative;
+    padding-inline-start: 10px;
+    margin-inline-start: 4px;
+  }
+  :root:not([data-office-theme]) .app-bar .systray .company-menu::before {
+    content: "";
+    position: absolute;
+    inset-inline-start: 0;
+    top: 50%;
+    transform: translateY(-50%);
+    width: 1px;
+    height: 18px;
+    background: var(--line);
+    pointer-events: none;
+  }
+  :root:not([data-office-theme]) .app-bar .systray .user-button {
+    gap: 8px;
+    padding: 2px 10px 2px 3px;
+  }
+  :root:not([data-office-theme]) .app-bar .systray .user-avatar {
+    width: 28px;
+    height: 28px;
+    font-size: 12px;
+    font-weight: 650;
+    box-shadow: inset 0 0 0 1px rgb(255 255 255 / 22%); /* ui-lint: allow raw-colour (avatar specular ring) */
+  }
+
+  /* Odoo-19 / macOS Inspired App Drawer & Spotlight Search */
+  :root:not([data-office-theme]) .home-menu-overlay {
+    top: var(--app-bar-height);
+    padding: 36px 28px 56px;
+    background:
+      radial-gradient(62% 48% at 14% 6%, rgb(14 165 233 / 7%), transparent 68%),
+      radial-gradient(54% 46% at 88% 8%, rgb(139 92 246 / 6%), transparent 68%),
+      radial-gradient(50% 44% at 50% 96%, rgb(20 184 166 / 5%), transparent 70%),
+      var(--glass-bg-subtle); /* ui-lint: allow gradient (ambient Apple Glass launcher canvas) */
+    -webkit-backdrop-filter: var(--glass-blur-heavy);
+    backdrop-filter: var(--glass-blur-heavy);
+  }
+  :root:not([data-office-theme]) [data-client-content] > .home-menu-container {
+    padding: 36px 28px 56px;
+  }
+  :root:not([data-office-theme]) .home-menu-container {
+    max-width: 900px;
+    width: 100%;
+    margin: 0 auto;
+  }
+  :root:not([data-office-theme]) .home-menu-search {
+    width: 100%;
+    max-width: 480px;
+    height: 46px;
+    min-height: 46px;
+    margin: 0 auto 34px;
+    padding: 10px 18px 10px 44px;
+    border-radius: 14px;
+    border: 1px solid var(--glass-hairline);
+    background-color: var(--glass-bg-elevated);
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23526573' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Ccircle cx='11' cy='11' r='7.5'/%3E%3Cpath d='m20 20-3.8-3.8'/%3E%3C/svg%3E");
+    background-repeat: no-repeat;
+    background-position: 15px center;
+    background-size: 17px 17px;
+    font-size: 14.5px;
+    color: var(--text);
+    box-shadow: 0 2px 6px rgb(15 35 50 / 5%), 0 10px 26px rgb(15 35 50 / 5%), var(--glass-rim); /* ui-lint: allow raw-colour (Spotlight search depth) */
+    transition: background-color var(--motion-fast) ease-out, border-color var(--motion-fast) ease-out, box-shadow var(--motion-fast) ease-out;
+  }
+  :root[data-theme="dark"]:not([data-office-theme]) .home-menu-search {
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%239db0bd' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Ccircle cx='11' cy='11' r='7.5'/%3E%3Cpath d='m20 20-3.8-3.8'/%3E%3C/svg%3E");
+  }
+  :root:not([data-office-theme]) .home-menu-search::placeholder {
+    color: var(--muted);
+  }
+  :root:not([data-office-theme]) .home-menu-search:hover {
+    background-color: var(--surface);
+    border-color: var(--line);
+  }
+  :root:not([data-office-theme]) .home-menu-search:focus {
+    outline: none;
+    background-color: var(--surface);
+    border-color: var(--accent);
+    box-shadow: 0 0 0 4px var(--focus-wash), var(--shadow-card);
+  }
+  :root:not([data-office-theme]) .home-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(128px, 1fr));
+    gap: 14px 12px;
+    width: 100%;
+    max-width: 880px;
+    margin: 0 auto;
+  }
+  :root:not([data-office-theme]) .home-grid .app-tile {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: flex-start;
+    gap: 10px;
+    min-width: 0;
+    min-height: 112px;
+    padding: 14px 8px 12px;
+    background: transparent;
+    border: 1px solid transparent;
+    border-radius: 16px;
+    box-shadow: none;
+    text-align: center;
+    transition: background-color 160ms ease-out, border-color 160ms ease-out, box-shadow 160ms ease-out, transform 180ms cubic-bezier(0.22, 1, 0.36, 1);
+  }
+  :root:not([data-office-theme]) .home-grid .app-tile:is(:hover, .is-focused, [aria-selected="true"]) {
+    background: var(--glass-bg-elevated);
+    border-color: var(--glass-hairline);
+    box-shadow: var(--shadow-card), var(--glass-rim);
+    transform: translateY(-3px);
+  }
+  :root:not([data-office-theme]) .home-grid .app-tile:active {
+    transform: translateY(-1px) scale(0.985);
+  }
+  :root:not([data-office-theme]) .home-grid .app-icon {
+    width: 64px;
+    height: 64px;
+    margin: 0;
+    border-radius: 15px;
+    box-shadow: 0 4px 12px rgb(15 35 50 / 13%), 0 1px 3px rgb(15 35 50 / 8%); /* ui-lint: allow raw-colour (squircle icon elevation) */
+    transition: transform 180ms cubic-bezier(0.22, 1, 0.36, 1), box-shadow 180ms ease-out;
+  }
+  :root:not([data-office-theme]) .home-grid .app-tile:is(:hover, .is-focused, [aria-selected="true"]) .app-icon {
+    transform: scale(1.06);
+    box-shadow: 0 8px 20px rgb(15 35 50 / 18%), 0 2px 5px rgb(15 35 50 / 10%); /* ui-lint: allow raw-colour (squircle hover lift) */
+  }
+  :root:not([data-office-theme]) .home-grid .app-icon > .erp-icon:not(.erp-icon-image) {
+    width: 28px;
+    height: 28px;
+  }
+  :root:not([data-office-theme]) .home-grid .app-icon > .erp-icon-image {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    border-radius: inherit;
+  }
+  :root:not([data-office-theme]) .home-grid .app-caption {
+    width: 100%;
+    font-size: 13px;
+    font-weight: 550;
+    line-height: 1.3;
+    letter-spacing: -0.01em;
+    color: var(--text);
+    text-align: center;
+    white-space: normal;
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+  }
+
+  /* Polished View Switcher, Control Panel & Widget Icon Micro-Geometry */
+  :root:not([data-office-theme]) .view-switcher {
+    gap: 2px;
+    padding: 2px;
+    border-radius: 9px;
+  }
+  :root:not([data-office-theme]) .view-switcher .view-btn {
+    border: 1px solid transparent;
+    border-radius: 7px;
+    color: var(--muted);
+    transition: background-color var(--motion-fast) ease-out, color var(--motion-fast) ease-out, box-shadow var(--motion-fast) ease-out;
+  }
+  :root:not([data-office-theme]) .view-switcher .view-btn:hover:not(.active) {
+    background: var(--hover);
+    color: var(--text);
+  }
+  :root:not([data-office-theme]) .view-switcher .view-btn.active {
+    background: var(--surface);
+    color: var(--accent);
+    box-shadow: 0 1px 3px rgb(15 35 50 / 10%), 0 0 0 0.5px rgb(15 35 50 / 6%); /* ui-lint: allow raw-colour (segmented active pill) */
+  }
+  :root:not([data-office-theme]) .view-switcher .view-btn svg {
+    width: 16px;
+    height: 16px;
+  }
+  :root:not([data-office-theme]) :is(.many2one-buttons button, .datetime-open) {
+    border-radius: 7px;
+    color: var(--muted);
+    transition: background-color var(--motion-fast) ease-out, color var(--motion-fast) ease-out;
+  }
+  :root:not([data-office-theme]) :is(.many2one-buttons button, .datetime-open):hover:not(:disabled) {
+    background: var(--hover);
+    color: var(--accent);
+  }
+  :root:not([data-office-theme]) .form-record-smart .form-stat-button > svg.erp-icon {
+    color: var(--accent);
+  }
+}
+
+@media screen and (max-width: 700px) {
+  :root:not([data-office-theme]) .app-bar .systray .company-menu {
+    padding-inline-start: 0;
+    margin-inline-start: 0;
+  }
+  :root:not([data-office-theme]) .app-bar .systray .company-menu::before {
+    display: none;
+  }
+  :root:not([data-office-theme]) .home-menu-overlay,
+  :root:not([data-office-theme]) [data-client-content] > .home-menu-container {
+    padding: 20px 14px calc(28px + env(safe-area-inset-bottom, 0px));
+  }
+  :root:not([data-office-theme]) .home-menu-search {
+    height: 42px;
+    min-height: 42px;
+    margin-bottom: 22px;
+  }
+  :root:not([data-office-theme]) .home-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 10px 8px;
+  }
+  :root:not([data-office-theme]) .home-grid .app-tile {
+    padding: 10px 6px;
+    gap: 8px;
+    min-height: 92px;
+    border-radius: 14px;
+  }
+  :root:not([data-office-theme]) .home-grid .app-icon {
+    width: 52px;
+    height: 52px;
+    border-radius: 13px;
+  }
+  :root:not([data-office-theme]) .home-grid .app-caption {
+    font-size: 12px;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .message-dialog-close,
   .wizard-close,
@@ -8813,7 +9260,13 @@ select.styled-select::picker-icon { display: none; }
   .impex-upload,
   .datetime-calendar-heading > button,
   .datetime-day,
-  .many2one-item {
+  .many2one-item,
+  :root:not([data-office-theme]) .home-grid .app-tile,
+  :root:not([data-office-theme]) .home-grid .app-icon,
+  :root:not([data-office-theme]) .home-menu-search {
     transition: none;
+  }
+  :root:not([data-office-theme]) .home-grid .app-tile:is(:hover, .is-focused, [aria-selected="true"]) .app-icon {
+    transform: none;
   }
 }

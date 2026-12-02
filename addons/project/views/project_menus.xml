@@ -4,7 +4,7 @@
      (Settings, Projects, Default Stages, Task Stages, Tags, Activity Types) for managers/administrators.
      The app opens on the Overview. Sub-menu icons are set after the tree, as in the other business apps. -->
 <erp>
-  <menuitem id="menu_project_root" name="Project" groups="project.group_project_user" sequence="55" web_icon="lucide:folder-kanban">
+  <menuitem id="menu_project_root" name="Project" groups="project.group_project_user" sequence="55" web_icon="base,static/description/icons/project.svg">
     <menuitem id="menu_project_overview" name="Overview" action="project_overview_action" sequence="0"/>
     <menuitem id="menu_project_projects" name="Projects" action="project_project_action" sequence="10"/>
     <menuitem id="menu_project_tasks" name="Tasks" action="project_task_action" sequence="20"/>

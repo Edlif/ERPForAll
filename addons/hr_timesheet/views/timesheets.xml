@@ -30,7 +30,7 @@
   <record id="cost_share_form" model="ir.ui.view"><field name="name">hr.timesheet.cost.share.form</field><field name="model">hr.timesheet.cost.share</field>
     <field name="arch" type="xml"><form string="Approved cost allocation" create="0" edit="0" delete="0"><sheet><group><field name="work_date"/><field name="entry_id"/><field name="project_id"/><field name="dimensions"/><field name="minutes"/><field name="labour_cost"/></group></sheet></form></field></record>
   <record id="cost_share_action" model="ir.actions.act_window"><field name="name">Labour Cost by Analytic Distribution</field><field name="res_model">hr.timesheet.cost.share</field><field name="view_mode">pivot,list,form</field><field name="domain">[('company_id','=',context['allowed_company_ids'][0])]</field></record>
-  <menuitem id="root" name="Timesheets" sequence="76" web_icon="lucide:timer" groups="base.group_user"/>
+  <menuitem id="root" name="Timesheets" sequence="76" web_icon="base,static/description/icons/hr_timesheet.svg" groups="base.group_user"/>
   <menuitem id="mine" name="My Timesheet" parent="root" action="weekly" sequence="10"/>
   <menuitem id="approvals" name="Awaiting My Approval" parent="root" action="review_action" sequence="20"/>
   <menuitem id="weeks" name="Weekly Timesheets" parent="root" action="week_action" sequence="30"/>

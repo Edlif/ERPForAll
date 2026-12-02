@@ -10,7 +10,7 @@
     <field name="tag">approvals.configuration</field>
   </record>
   <menuitem id="approvals_menu" name="Approvals"
-            groups="base.group_user" web_icon="lucide:badge-check" sequence="15"/>
+            groups="base.group_user" web_icon="base,static/description/icons/approvals.svg" sequence="15"/>
   <!-- Clear the action also on databases upgrading from an actionable root. -->
   <record id="approvals_menu" model="ir.ui.menu"><field name="action" eval="None"/></record>
   <menuitem id="overview_menu" name="Overview" parent="approvals_menu" action="overview_window"

@@ -4,7 +4,7 @@
     <field name="name">POS Terminal</field>
     <field name="tag">point_of_sale.terminal</field>
   </record>
-  <menuitem id="menu_pos" name="Point of Sale" web_icon="lucide:store" sequence="36" groups="point_of_sale.group_cashier">
+  <menuitem id="menu_pos" name="Point of Sale" web_icon="base,static/description/icons/point_of_sale.svg" sequence="36" groups="point_of_sale.group_cashier">
     <menuitem id="menu_overview" name="Dashboard" sequence="0" action="config_board_window" />
     <menuitem id="menu_terminal" name="Terminal" sequence="1" action="terminal_action" />
     <menuitem id="menu_operations" name="Operations" sequence="5">

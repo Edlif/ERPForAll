@@ -112,7 +112,10 @@ export class HomeMenu {
       const iconBox = document.createElement("div");
       iconBox.className = "app-icon";
       iconBox.setAttribute("aria-hidden", "true");
-      iconBox.append(menuIcon(app.icon ?? null));
+      const appIcon = menuIcon(app.icon ?? null);
+      iconBox.append(appIcon);
+      if (!(appIcon instanceof HTMLImageElement)) iconBox.classList.add("app-icon-fallback");
+      else appIcon.addEventListener("error", () => iconBox.classList.add("app-icon-fallback"), { once: true });
 
       const caption = document.createElement("div");
       caption.className = "app-caption";
