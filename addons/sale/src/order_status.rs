@@ -125,7 +125,9 @@ impl SaleOrder {
                 .filter(|line| {
                     line.product
                         .and_then(|product| products.get(&product))
-                        .is_some_and(|facts| facts.kind.as_deref() == Some("consu"))
+                        .is_some_and(|facts| {
+                            matches!(facts.kind.as_deref(), Some("consu" | "combo"))
+                        })
                 })
                 .collect();
             let status = if states[index].as_deref() != Some("sale") || goods.is_empty() {

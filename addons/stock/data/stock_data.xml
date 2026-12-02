@@ -44,6 +44,11 @@ Default stock topology records that need no behaviour. The default warehouse
       <field name="location_id" ref="stock_location_virtual"/>
       <field name="usage">inventory</field>
     </record>
+    <record id="stock_location_kitting" model="stock.location">
+      <field name="name">Bundle Assembly</field>
+      <field name="location_id" ref="stock_location_virtual"/>
+      <field name="usage">production</field>
+    </record>
     <record id="stock_location_scrap" model="stock.location">
       <field name="name">Scrap</field>
       <field name="location_id" ref="stock_location_virtual"/>

@@ -30,66 +30,21 @@ impl PosConfig {
             .without_default_overrides();
         let origin = format!("POS-DEMO-OPEN/{}", register.int()?);
         let dated = tx.now().unwrap_or_else(DateTime::now);
-        let picking = env.records("stock.picking")?;
-        let prior = picking
-            .search(
-                tx,
-                &(Domain::field("origin")?.eq(origin.clone())
-                    & Domain::field("company_id")?.eq(company)),
-            )
+        let gift = env
+            .records("membership.reward")?
+            .browse([gift_reward])?
+            .related(tx, "product_id")
             .await?;
-        if prior.is_empty() {
-            let op = register.related(tx, "return_type_id").await?;
-            let common = RawVals::new()
-                .set_cell("company_id", Cell::Id(company))
-                .set_cell("picking_type_id", Cell::Id(op.int()?))
-                .set_cell("location_id", op.cell(tx, "default_location_src_id").await?)
-                .set_cell(
-                    "location_dest_id",
-                    op.cell(tx, "default_location_dest_id").await?,
-                )
-                .set_cell("origin", Cell::Str(origin.into()));
-            let receipt = picking
-                .create(
-                    tx,
-                    vec![
-                        common
-                            .clone()
-                            .set_cell("scheduled_date", Cell::DateTime(dated)),
-                    ],
-                )
-                .await?;
-            let gift = env
-                .records("membership.reward")?
-                .browse([gift_reward])?
-                .related(tx, "product_id")
-                .await?;
-            let products = env.records("product.product")?;
-            let mut lines = Vec::new();
-            for (product, quantity) in [(products.browse([sale_product])?, 100), (gift, 50)] {
-                lines.push(
-                    common
-                        .clone()
-                        .set_cell("picking_id", Cell::Id(receipt.int()?))
-                        .set_cell("product_id", Cell::Id(product.int()?))
-                        .set_cell("uom_id", product.cell(tx, "uom_id").await?)
-                        .set_cell("warehouse_id", op.cell(tx, "warehouse_id").await?)
-                        .set_cell("product_uom_qty", Cell::Decimal(Decimal::from(quantity)))
-                        .set_cell("date", Cell::DateTime(dated)),
-                );
-            }
-            env.records("stock.move")?.create(tx, lines).await?;
-            let () = receipt.call(tx, "button_validate", ()).await?;
-            if receipt.cell(tx, "state").await? != Cell::Str("done".into()) {
-                return Err(Error::validation(
-                    "The opening inventory receipt was not completed.",
-                ));
-            }
-        } else if prior.cell(tx, "state").await? != Cell::Str("done".into()) {
-            return Err(Error::validation(
-                "An incomplete retail demo opening receipt already exists.",
-            ));
-        }
+        let merchandise = env.records("product.product")?.browse([sale_product])?;
+        receive_demo_stock(
+            tx,
+            register,
+            &env,
+            origin,
+            dated,
+            &[(merchandise, 100), (gift, 50)],
+        )
+        .await?;
 
         let name = format!("Giliran pembukaan · {}", register.int()?);
         let shifts = env.records("pos.session")?;
@@ -124,6 +79,134 @@ impl PosConfig {
         }
         seed_member_sale(tx, &env, register, cashier, employee, dated).await
     }
+    /// A separate transfer lets already-seeded registers load the new examples without
+    /// replaying their original opening balances or replacing their live assortment.
+    #[method]
+    #[data_callable]
+    async fn _seed_demo_bundles(this: &RecordSet<PosConfig>, tx: &mut Transaction) -> Result<()> {
+        if !this.env().su() || this.env().context().get("install_demo") != Some(Value::Bool(true)) {
+            return Err(Error::access(
+                "Only the demo installer can seed the bundle example.",
+            ));
+        }
+        let register = this.ensure_one()?.as_records();
+        let company = register.related(tx, "company_id").await?.int()?;
+        let env = register
+            .env()
+            .with_company(company)?
+            .without_default_overrides();
+        let expected = demo_ref(tx, &env, "point_of_sale.demo_register").await?;
+        if register.int()? != expected.int()? {
+            return Err(Error::validation("Select the demo Gerai Jakarta register."));
+        }
+        let current: std::collections::BTreeSet<_> = register
+            .related(tx, "product_ids")
+            .await?
+            .ids()
+            .into_iter()
+            .collect();
+        let mut opening = Vec::new();
+        let mut assortment = Vec::new();
+        for (key, quantity, sell) in [
+            ("point_of_sale.demo_bundle_coffee", 12, false),
+            ("point_of_sale.demo_bundle_cup", 12, false),
+            ("point_of_sale.demo_bundle_keyboard", 12, true),
+            ("point_of_sale.demo_bundle_mouse", 24, true),
+            ("point_of_sale.demo_bundle_mouse_pro", 8, true),
+            ("point_of_sale.demo_bundle_office", 0, true),
+            ("point_of_sale.demo_bundle_hamper", 0, true),
+        ] {
+            let product = demo_ref(tx, &env, key).await?;
+            if sell && !current.contains(&product.int()?) {
+                assortment.push(Command::link(product.rec_ids()[0]));
+            }
+            if quantity > 0 {
+                opening.push((product, quantity));
+            }
+        }
+        if !assortment.is_empty() {
+            register
+                .write(tx, RawVals::new().set_commands("product_ids", assortment))
+                .await?;
+        }
+        let dated = tx.now().unwrap_or_else(DateTime::now);
+        receive_demo_stock(
+            tx,
+            register,
+            &env,
+            format!("POS-DEMO-BUNDLES/{}", register.int()?),
+            dated,
+            &opening,
+        )
+        .await
+    }
+}
+
+async fn receive_demo_stock(
+    tx: &mut Transaction,
+    register: &Records,
+    env: &Env,
+    origin: String,
+    dated: DateTime,
+    opening_products: &[(Records, i32)],
+) -> Result<()> {
+    let company = register.related(tx, "company_id").await?.int()?;
+    let picking = env.records("stock.picking")?;
+    let prior = picking
+        .search(
+            tx,
+            &(Domain::field("origin")?.eq(origin.clone())
+                & Domain::field("company_id")?.eq(company)),
+        )
+        .await?;
+    if prior.is_empty() {
+        let op = register.related(tx, "return_type_id").await?;
+        let common = RawVals::new()
+            .set_cell("company_id", Cell::Id(company))
+            .set_cell("picking_type_id", Cell::Id(op.int()?))
+            .set_cell("location_id", op.cell(tx, "default_location_src_id").await?)
+            .set_cell(
+                "location_dest_id",
+                op.cell(tx, "default_location_dest_id").await?,
+            )
+            .set_cell("origin", Cell::Str(origin.into()));
+        let receipt = picking
+            .create(
+                tx,
+                vec![
+                    common
+                        .clone()
+                        .set_cell("scheduled_date", Cell::DateTime(dated)),
+                ],
+            )
+            .await?;
+        let mut lines = Vec::new();
+        for (product, quantity) in opening_products {
+            lines.push(
+                common
+                    .clone()
+                    .set_cell("picking_id", Cell::Id(receipt.int()?))
+                    .set_cell("product_id", Cell::Id(product.int()?))
+                    .set_cell("uom_id", product.cell(tx, "uom_id").await?)
+                    .set_cell("warehouse_id", op.cell(tx, "warehouse_id").await?)
+                    .set_cell("product_uom_qty", Cell::Decimal(Decimal::from(*quantity)))
+                    .set_cell("date", Cell::DateTime(dated)),
+            );
+        }
+        env.records("stock.move")?.create(tx, lines).await?;
+        let () = receipt.call(tx, "button_validate", ()).await?;
+        if receipt.cell(tx, "state").await? != Cell::Str("done".into()) {
+            return Err(Error::validation(
+                "The opening inventory receipt was not completed.",
+            ));
+        }
+    } else if prior.cell(tx, "state").await? != Cell::Str("done".into()) {
+        return Err(Error::validation(
+            "An incomplete retail demo opening receipt already exists.",
+        ));
+    }
+
+    Ok(())
 }
 
 async fn demo_ref(tx: &mut Transaction, env: &Env, name: &str) -> Result<Records> {

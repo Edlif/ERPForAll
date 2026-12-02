@@ -12,7 +12,7 @@
  * - `meta`: sender leases, event cursors, diagnostics
  */
 import type { StoredCatalog } from "./offline-pricing.js";
-import type { SubmitResponse } from "./wire.js";
+import type { BundleSelection, SubmitResponse } from "./wire.js";
 
 export const POS_DB_NAME = "erpforall_pos_neon";
 export const POS_DB_VERSION = 1;
@@ -30,6 +30,7 @@ export function partitionKey(p: PosPartition): string {
 }
 
 export interface DraftLine {
+  readonly bundle?: BundleSelection;
   readonly key: string;
   readonly productId: number;
   readonly name: string;

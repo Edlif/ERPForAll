@@ -132,7 +132,152 @@ async fn tiers(list: &Records, tx: &mut Transaction) -> Result<BTreeSet<Decimal>
     }
     Ok(breaks)
 }
-pub(crate) async fn catalog(s: &Records, tx: &mut Transaction, previous: Option<i64>) -> Result<J> {
+async fn catalog_prices(
+    list: &Records,
+    tx: &mut Transaction,
+    pid: i64,
+    breaks: &BTreeSet<Decimal>,
+    at: DateTime,
+) -> Result<J> {
+    let mut prices = Vec::with_capacity(breaks.len());
+    for &min in breaks {
+        let n = price(list, tx, pid, min.max(Decimal::new(1, 12)), at).await?;
+        prices.push(json!({"min":min.to_string(),"unit":n.to_string()}));
+    }
+    Ok(J::Array(prices))
+}
+
+async fn is_bundle(p: &Records, tx: &mut Transaction) -> Result<bool> {
+    let template = p.related(tx, "product_tmpl_id").await?;
+    Ok(
+        template.cell(tx, "type").await? == Cell::Str("combo".into())
+            || template.cell(tx, "is_prepacked_bundle").await? == Cell::Bool(true),
+    )
+}
+async fn definition(cfg: &Records, tx: &mut Transaction, pid: i64) -> Result<Option<J>> {
+    let p = cfg.env().records("product.product")?.browse([pid])?;
+    if !is_bundle(&p, tx).await? {
+        return Ok(None);
+    }
+    let raw: String = p.call(tx, "_bundle_definition_v1", ()).await?;
+    let def = erp_sdk::serde_json::from_str::<J>(&raw)
+        .map_err(|_| invalid("Invalid product bundle definition."))?;
+    if def.is_null() {
+        return Err(invalid(
+            "Configure the bundle contents before publishing this SKU to POS.",
+        ));
+    }
+    Ok(Some(def))
+}
+
+async fn freeze_bundle(
+    s: &Records,
+    tx: &mut Transaction,
+    pid: i64,
+    mut def: J,
+    breaks: &BTreeSet<Decimal>,
+    at: DateTime,
+) -> Result<J> {
+    let cfg = s.related(tx, "config_id").await?;
+    let list = cfg.related(tx, "pricelist_id").await?;
+    let day = crate::operations::business_date(s, tx).await?;
+    let parent = cfg.env().records("product.product")?.browse([pid])?;
+    let from = parent
+        .related(tx, "product_tmpl_id")
+        .await?
+        .related(tx, "currency_id")
+        .await?;
+    let target = s.related(tx, "currency_id").await?;
+    let company = s.related(tx, "company_id").await?;
+    // The caller has already been admitted to this register. Only publish availability for
+    // the store's source location and company, restricted to the configured merchandise.
+    let location = cfg
+        .sudo(true)
+        .related(tx, "picking_type_id")
+        .await?
+        .related(tx, "default_location_src_id")
+        .await?
+        .int()?;
+    let quant = s.env().sudo(true).records("stock.quant")?;
+    let stock = def["mode"] == "stock";
+    if stock {
+        let free: Decimal = quant
+            .call(tx, "_bundle_free_qty_v1", (company.int()?, pid, location))
+            .await?;
+        def["bundle_free_qty"] = json!(free.to_string());
+        def["tracking_required"] = json!(
+            parent
+                .related(tx, "product_tmpl_id")
+                .await?
+                .cell(tx, "tracking")
+                .await?
+                != Cell::Str("none".into())
+        );
+    }
+    let slots = def["slots"]
+        .as_array_mut()
+        .filter(|slots| !slots.is_empty() && slots.len() <= 64)
+        .ok_or_else(|| invalid("A POS bundle needs 1–64 component slots."))?;
+    let mut cache = BTreeMap::new();
+    for slot in slots {
+        let options = slot["options"]
+            .as_array_mut()
+            .filter(|opts| !opts.is_empty() && opts.len() <= 256)
+            .ok_or_else(|| invalid("A POS bundle slot needs 1–256 options."))?;
+        for opt in options {
+            let id = id(&opt["product_id"])?;
+            let size = cache.len();
+            if let std::collections::btree_map::Entry::Vacant(entry) = cache.entry(id) {
+                if (size + 1) * breaks.len() > 20_000 {
+                    return Err(invalid("Too many component price tiers in one bundle."));
+                }
+                let mut product = item(&cfg, tx, id).await?;
+                let tmpl = cfg
+                    .env()
+                    .records("product.product")?
+                    .browse([id])?
+                    .related(tx, "product_tmpl_id")
+                    .await?;
+                product["tracking_required"] = json!(
+                    product["storable"] == true
+                        && tmpl.cell(tx, "tracking").await? != Cell::Str("none".into())
+                );
+                product["prices"] = catalog_prices(&list, tx, id, breaks, at).await?;
+                if !stock && product["storable"] == true {
+                    let free: Decimal = quant
+                        .call(tx, "_bundle_free_qty_v1", (company.int()?, id, location))
+                        .await?;
+                    product["bundle_free_qty"] = json!(free.to_string());
+                }
+                entry.insert(product);
+            }
+            opt["item"] = cache[&id].clone();
+            if from.int()? != target.int()? {
+                for k in ["extra", "weight"] {
+                    let n = decimal(&opt[k])?;
+                    if !n.is_zero() {
+                        let (converted, _): (Decimal, String) = from
+                            .call(
+                                tx,
+                                "_convert_with_factor",
+                                (target.rec_ids()[0], company.rec_ids()[0], day, n),
+                            )
+                            .await?;
+                        opt[k] = json!(converted.to_string());
+                    }
+                }
+            }
+        }
+    }
+    Ok(def)
+}
+
+pub(crate) async fn catalog(
+    s: &Records,
+    tx: &mut Transaction,
+    previous: Option<i64>,
+    bundles: bool,
+) -> Result<J> {
     let cfg = s.related(tx, "config_id").await?;
     let env = s.env();
     let company = relation(s.cell(tx, "company_id").await?)?;
@@ -154,13 +299,38 @@ pub(crate) async fn catalog(s: &Records, tx: &mut Transaction, previous: Option<
         ));
     }
     for pid in pids {
-        let mut i = item(&cfg, tx, pid).await?;
-        let mut prices = Vec::new();
-        for &min in &breaks {
-            let n = price(&list, tx, pid, min.max(Decimal::new(1, 12)), at).await?;
-            prices.push(json!({"min":min.to_string(),"unit":n.to_string()}));
+        let packaged = is_bundle(&env.records("product.product")?.browse([pid])?, tx).await?;
+        if packaged && !bundles {
+            continue;
         }
-        i["prices"] = J::Array(prices);
+        let mut i = item(&cfg, tx, pid).await?;
+        i["prices"] = catalog_prices(&list, tx, pid, &breaks, at).await?;
+        if packaged {
+            let frozen = tx
+                .savepoint(async |tx| {
+                    let def = definition(&cfg, tx, pid)
+                        .await?
+                        .ok_or_else(|| invalid("The bundle definition is missing."))?;
+                    freeze_bundle(s, tx, pid, def, &breaks, at).await
+                })
+                .await;
+            match frozen {
+                Ok(def) => i["bundle"] = def,
+                Err(error) if error.kind() == erp_sdk::ErrorKind::Validation => {
+                    i["bundle_unavailable"] = json!(error.to_string());
+                }
+                Err(error)
+                    if matches!(
+                        error.kind(),
+                        erp_sdk::ErrorKind::Access | erp_sdk::ErrorKind::Missing
+                    ) =>
+                {
+                    i["bundle_unavailable"] =
+                        json!("A required bundle component is unavailable to this register.");
+                }
+                Err(error) => return Err(error),
+            }
+        }
         if prior
             .as_ref()
             .is_none_or(|old| old["items"][pid.to_string()] != i)
@@ -185,6 +355,11 @@ pub(crate) async fn catalog(s: &Records, tx: &mut Transaction, previous: Option<
     let mut gift_items = serde_map();
     let mut gift_products = Vec::new();
     for gift_id in reward_products(&promotion)? {
+        if definition(&cfg, tx, gift_id).await?.is_some() {
+            return Err(invalid(
+                "Choose an individual product as a promotional gift.",
+            ));
+        }
         if items.contains_key(&gift_id.to_string()) {
             continue;
         }
@@ -236,7 +411,7 @@ pub(crate) async fn catalog(s: &Records, tx: &mut Transaction, previous: Option<
         None => Vec::new(),
     };
     Ok(
-        json!({"version":1,"catalog_id":version,"previous_id":previous,"business_date":date.to_string(),"currency_id":currency,"rounding":rounding.to_string(),"products":visible,"gift_products":gift_products,"removed_product_ids":removed,"payment_methods":methods,"promotion":promotion}),
+        json!({"version":if bundles{2}else{1},"catalog_id":version,"previous_id":previous,"business_date":date.to_string(),"currency_id":currency,"rounding":rounding.to_string(),"products":visible,"gift_products":gift_products,"removed_product_ids":removed,"payment_methods":methods,"promotion":promotion}),
     )
 }
 async fn stored_catalog(s: &Records, tx: &mut Transaction, id: i64) -> Result<J> {
@@ -275,6 +450,19 @@ fn reward_products(promotion: &J) -> Result<BTreeSet<i64>> {
 
 fn public_catalog_item(item: &J) -> Result<J> {
     let mut visible = public_line(item)?;
+    if let Some(bundle) = visible.get_mut("bundle") {
+        for slot in bundle["slots"]
+            .as_array_mut()
+            .ok_or_else(|| invalid("Missing bundle slots."))?
+        {
+            for option in slot["options"]
+                .as_array_mut()
+                .ok_or_else(|| invalid("Missing bundle options."))?
+            {
+                option["item"] = public_catalog_item(&option["item"])?;
+            }
+        }
+    }
     let taxes: J = erp_sdk::serde_json::from_str(
         item["taxes"]
             .as_str()
@@ -359,7 +547,7 @@ pub(crate) fn public_quote(mut quote: J) -> Result<J> {
 fn serde_map() -> erp_sdk::serde_json::Map<String, J> {
     erp_sdk::serde_json::Map::new()
 }
-fn frozen_unit(i: &J, q: Decimal) -> Result<Decimal> {
+pub(crate) fn frozen_unit(i: &J, q: Decimal) -> Result<Decimal> {
     for tier in i["prices"]
         .as_array()
         .ok_or_else(|| invalid("Missing frozen prices."))?
@@ -476,11 +664,14 @@ pub(crate) async fn quote(
     let list = cfg.related(tx, "pricelist_id").await?;
     let mut info = BTreeMap::new();
     let mut inputs = Vec::new();
+    let mut configured = BTreeMap::new();
+    let mut posting_count = 0;
+    let mut frozen_bundle_variants = BTreeSet::new();
     let at = tx.now().unwrap_or_else(DateTime::now);
     for l in array(&j["lines"], 256)? {
         let pid = id(&l["product_id"])?;
         let q = positive(&l["qty"])?;
-        let (i, unit) = if let Some(v) = &snapshot {
+        let (mut i, mut unit) = if let Some(v) = &snapshot {
             let i = frozen_item(v, pid, CatalogLine::Purchased)?;
             (i.clone(), frozen_unit(i, q)?)
         } else {
@@ -492,8 +683,42 @@ pub(crate) async fn quote(
                 price(&list, tx, pid, q, at).await?,
             )
         };
+        if snapshot.is_none()
+            && let Some(def) = definition(&cfg, tx, pid).await?
+        {
+            let breaks = tiers(&list, tx).await?;
+            i["bundle"] = freeze_bundle(s, tx, pid, def, &breaks, at).await?;
+        }
+        if let Some(config) = crate::bundles::configure(&i, l, unit)? {
+            unit = config.unit;
+            if snapshot.is_some() {
+                frozen_bundle_variants.insert(pid);
+                for choice in array(&l["bundle"]["slots"], 64)? {
+                    frozen_bundle_variants.insert(id(&choice["product_id"])?);
+                }
+            }
+            posting_count += config.posting_count();
+            configured.insert(key(&l["key"])?.to_owned(), config);
+        } else {
+            posting_count += 1;
+        }
+        if posting_count > 512 {
+            return Err(invalid("The receipt exceeds 512 allocated items."));
+        }
+        if let Some(free) = i["bundle"].get("bundle_free_qty").cloned() {
+            i["bundle_free_qty"] = free;
+        }
+        i.as_object_mut()
+            .ok_or_else(|| invalid("Invalid merchandise item."))?
+            .remove("bundle");
         info.insert(pid, i);
         inputs.push(json!({"key":l["key"],"product_id":pid,"qty":q.to_string(),"unit_price":unit.to_string()}));
+    }
+    if !frozen_bundle_variants.is_empty() {
+        env.records("product.product")?
+            .browse(frozen_bundle_variants.into_iter().collect::<Vec<_>>())?
+            .check_access(tx, Operation::Read)
+            .await?;
     }
     let store = match &snapshot {
         Some(v) => v["store"]
@@ -546,6 +771,10 @@ pub(crate) async fn quote(
             "The promotion quote must cover every cart line exactly once.",
         ));
     }
+    let gifts = array(&promo["gifts"], 256)?;
+    if posting_count + gifts.len() > 512 {
+        return Err(invalid("The receipt exceeds 512 allocated items."));
+    }
     for (l, src) in quoted.iter().zip(&inputs) {
         if l["key"] != src["key"] || l["product_id"] != src["product_id"] {
             return Err(invalid("The quoted line does not match the cart."));
@@ -557,48 +786,86 @@ pub(crate) async fn quote(
         let i = info
             .get(&pid)
             .ok_or_else(|| invalid("Missing priced product."))?;
-        let eff = decimal(&l["net"])?
-            .checked_div(q)
-            .ok_or_else(|| invalid("Invalid line quantity."))?;
-        let amounts: String = env
-            .records("account.tax")?
-            .call(
-                tx,
-                "_amount_from_sale_snapshot_v1",
-                (
-                    i["taxes"]
-                        .as_str()
-                        .ok_or_else(|| invalid("Missing tax snapshot."))?
-                        .to_owned(),
-                    eff,
-                    q,
+        let net = decimal(&l["net"])?;
+        let postings = if let Some(config) = configured.get(key(&l["key"])?) {
+            config
+                .postings(
+                    &env.records("product.product")?.browse([pid])?,
+                    tx,
+                    i,
+                    net,
+                    disc,
                     rounding,
-                ),
-            )
-            .await?;
-        let a = json(&amounts)?;
-        let mut row = i.clone();
-        row["key"] = l["key"].clone();
-        row["qty"] = src["qty"].clone();
-        row["unit_price"] = json!(unit.to_string());
-        row["taxable_unit"] = json!(eff.to_string());
-        row["discount"] = json!(disc.to_string());
-        row["is_gift"] = json!(false);
-        for f in ["net", "tax", "total", "entries"] {
-            row[f] = a[f].clone();
+                )
+                .await?
+        } else {
+            vec![crate::bundles::Posting {
+                item: i.clone(),
+                key: l["key"].clone(),
+                qty: q,
+                unit,
+                net,
+                discount: disc,
+                group: None,
+            }]
+        };
+        for part in postings {
+            let i = &part.item;
+            let q = part.qty;
+            let eff = part
+                .net
+                .checked_div(q)
+                .ok_or_else(|| invalid("Invalid receipt quantity."))?;
+            let amounts: String = env
+                .records("account.tax")?
+                .call(
+                    tx,
+                    "_amount_from_sale_snapshot_v1",
+                    (
+                        i["taxes"]
+                            .as_str()
+                            .ok_or_else(|| invalid("Missing tax snapshot."))?
+                            .to_owned(),
+                        eff,
+                        q,
+                        rounding,
+                    ),
+                )
+                .await?;
+            let a = json(&amounts)?;
+            let mut row = i.clone();
+            row["key"] = part.key;
+            row["qty"] = json!(q.to_string());
+            row["unit_price"] = json!(part.unit.to_string());
+            row["taxable_unit"] = json!(eff.to_string());
+            row["discount"] = json!(part.discount.to_string());
+            if let Some(group) = part.group {
+                row["bundle_group"] = group;
+            }
+            row["is_gift"] = json!(false);
+            for f in ["net", "tax", "total", "entries"] {
+                row[f] = a[f].clone();
+            }
+            total = add(total, decimal(&row["total"])?)?;
+            tax = add(tax, decimal(&row["tax"])?)?;
+            discount = add(discount, part.discount)?;
+            lines.push(row);
         }
-        total = add(total, decimal(&row["total"])?)?;
-        tax = add(tax, decimal(&row["tax"])?)?;
-        discount = add(discount, disc)?;
-        lines.push(row);
     }
-    for (n, g) in array(&promo["gifts"], 256)?.iter().enumerate() {
+    for (n, g) in gifts.iter().enumerate() {
         let pid = id(&g["product_id"])?;
         let mut i = if let Some(v) = &snapshot {
             frozen_item(v, pid, CatalogLine::Awarded)?.clone()
         } else {
             item(&cfg, tx, pid).await?
         };
+        if i.get("bundle").is_some()
+            || snapshot.is_none() && definition(&cfg, tx, pid).await?.is_some()
+        {
+            return Err(invalid(
+                "Choose an individual product as a promotional gift.",
+            ));
+        }
         i["key"] = json!(format!("gift:{n}"));
         i["qty"] = g["qty"].clone();
         i["is_gift"] = json!(true);
@@ -615,6 +882,7 @@ pub(crate) async fn quote(
         i["entries"] = json!([]);
         lines.push(i);
     }
+    crate::bundles::availability(&lines)?;
     if let Some(expected) = j["expected_total"].as_str() {
         if expected.parse::<Decimal>().ok() != Some(total) {
             return Err(invalid("The receipt total differs from the quoted total."));
@@ -676,6 +944,13 @@ mod tests {
             "affects":false,"affected":true,"factors":["66.67","33.33"]})
         );
         assert!(public.get("supplier_id").is_none() && public.get("income_account_id").is_none());
+        let kit = json!({"taxes":"[]","bundle":{"slots":[{"options":[{"item":row}]}]}});
+        let visible = public_catalog_item(&kit)?;
+        let component = &visible["bundle"]["slots"][0]["options"][0]["item"];
+        assert_eq!(component["taxes"], public["taxes"]);
+        assert!(
+            component.get("supplier_id").is_none() && component.get("income_account_id").is_none()
+        );
         let mut malformed = taxes;
         malformed[0]["parts"][0] = json!([7]);
         assert!(public_catalog_item(&json!({"taxes":malformed.to_string()})).is_err());

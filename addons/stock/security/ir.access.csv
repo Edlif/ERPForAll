@@ -55,3 +55,5 @@ access_stock_picking_to_batch_user,Inventory: stock.picking.to.batch (user),stoc
 access_stock_scrap_user,Inventory: stock.scrap (user),stock.model_stock_scrap,stock.group_stock_user,cru,
 access_stock_scrap_manager,Inventory: stock.scrap (manager),stock.model_stock_scrap,stock.group_stock_manager,crud,
 access_stock_inventory_adjustment_new_manager,Inventory: stock.inventory.adjustment.new (manager),stock.model_stock_inventory_adjustment_new,stock.group_stock_manager,crud,"[('create_uid', '=', user.id)]"
+access_stock_bundle_order_user,Inventory: bundle operations,stock.model_stock_bundle_order,stock.group_stock_user,crud,
+access_stock_bundle_availability_user,Inventory: bundle availability,stock.model_stock_bundle_availability,stock.group_stock_user,crud,"[('create_uid', '=', user.id)]"

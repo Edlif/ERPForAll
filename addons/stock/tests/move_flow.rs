@@ -3648,3 +3648,288 @@ async fn mto_procurement_chains_upstream_move_when_pull_rule_exists() {
     assert_eq!(origs.len(), 1);
     tx.rollback().await.unwrap();
 }
+
+/// Assembly quantities, historical costs and the original kit count must survive retries and
+/// partial reversals together. This exercises the public warehouse document and picking APIs.
+#[tokio::test]
+async fn bundle_assembly_replays_and_reverses_original_component_movements() {
+    let f = fixture().await;
+    let mut tx = f.h.begin().await.unwrap();
+    let env = f.env(&tx);
+    let site = create(
+        &mut tx,
+        "stock.location",
+        RawVals::new()
+            .set_cell("name", text("Bundle stock"))
+            .set_cell("usage", text("internal"))
+            .set_cell("company_id", Cell::Id(f.company)),
+    )
+    .await;
+    let root = location(&mut tx, "Bundle warehouse", "view").await;
+    let production = location(&mut tx, "Assembly", "production").await;
+    create(
+        &mut tx,
+        "ir.model.data",
+        RawVals::new()
+            .set_cell("module", text("stock"))
+            .set_cell("name", text("stock_location_kitting"))
+            .set_cell("model", text("stock.location"))
+            .set_cell("res_id", Cell::Id(production)),
+    )
+    .await;
+    let internal = create(
+        &mut tx,
+        "stock.picking.type",
+        RawVals::new()
+            .set_cell("name", text("Packing"))
+            .set_cell("code", text("internal"))
+            .set_cell("sequence_code", text("KIT"))
+            .set_cell("company_id", Cell::Id(f.company))
+            .set_cell("default_location_src_id", Cell::Id(site))
+            .set_cell("default_location_dest_id", Cell::Id(production)),
+    )
+    .await;
+    let warehouse = create(
+        &mut tx,
+        "stock.warehouse",
+        RawVals::new()
+            .set_cell("name", text("Packing warehouse"))
+            .set_cell("code", text("BN"))
+            .set_cell("company_id", Cell::Id(f.company))
+            .set_cell("lot_stock_id", Cell::Id(site))
+            .set_cell("view_location_id", Cell::Id(root))
+            .set_cell("int_type_id", Cell::Id(internal)),
+    )
+    .await;
+    let products = env.records("product.product").unwrap();
+    let component = products.browse([f.p]).unwrap();
+    component
+        .write(
+            &mut tx,
+            RawVals::new().set_cell("standard_price", Cell::Decimal(dec("12.50"))),
+        )
+        .await
+        .unwrap();
+    let template = env
+        .records("product.template")
+        .unwrap()
+        .create(
+            &mut tx,
+            vec![
+                RawVals::new()
+                    .set_cell("name", text("Box of two"))
+                    .set_cell("is_storable", Cell::Bool(true))
+                    .set_cell("is_prepacked_bundle", Cell::Bool(true)),
+            ],
+        )
+        .await
+        .unwrap();
+    let finished: i64 = tx
+        .query(
+            "SELECT id FROM product_product WHERE product_tmpl_id=$1",
+            &[&template.int().unwrap()],
+        )
+        .await
+        .unwrap()[0]
+        .get(0);
+    let slot = env
+        .records("product.bundle.slot")
+        .unwrap()
+        .create(
+            &mut tx,
+            vec![
+                RawVals::new()
+                    .set_cell("product_tmpl_id", Cell::Id(template.int().unwrap()))
+                    .set_cell("name", text("Pair"))
+                    .set_cell("default_product_id", Cell::Id(f.p))
+                    .set_cell("quantity", Cell::Decimal(dec("2"))),
+            ],
+        )
+        .await
+        .unwrap();
+    let base = RawVals::new()
+        .set_cell("company_id", Cell::Id(f.company))
+        .set_cell("warehouse_id", Cell::Id(warehouse))
+        .set_cell("product_id", Cell::Id(finished));
+    let orders = env.records("stock.bundle.order").unwrap();
+    let assembly = orders
+        .create(
+            &mut tx,
+            vec![base.clone().set_cell("quantity", Cell::Int(2))],
+        )
+        .await
+        .unwrap();
+
+    assert!(
+        assembly
+            .call::<_, ()>(&mut tx, "action_post", ())
+            .await
+            .is_err()
+    );
+    assert_eq!(
+        assembly.cell(&mut tx, "picking_id").await.unwrap(),
+        Cell::Null
+    );
+    apply_quant_changes(
+        &mut tx,
+        &[QuantChange::new(
+            QuantKey::new(f.company, f.p, site),
+            dec("4"),
+            Decimal::ZERO,
+        )],
+    )
+    .await
+    .unwrap();
+    assembly
+        .call::<_, ()>(&mut tx, "action_post", ())
+        .await
+        .unwrap();
+    assert_eq!(
+        assembly.cell(&mut tx, "stock_value").await.unwrap(),
+        Cell::Decimal(dec("50"))
+    );
+    assert!(
+        assembly
+            .write(&mut tx, RawVals::new().set_cell("quantity", Cell::Int(4)))
+            .await
+            .is_err()
+    );
+    let original = assembly.related(&mut tx, "picking_id").await.unwrap();
+    assembly
+        .call::<_, ()>(&mut tx, "action_post", ())
+        .await
+        .unwrap();
+    assert_eq!(
+        assembly.related(&mut tx, "picking_id").await.unwrap().ids(),
+        original.ids()
+    );
+    let at_site = |pid| erp_addon_stock::QuantFilter::new(f.company, pid, site).strict(true);
+    assert_eq!(
+        erp_addon_stock::available_quantity(&mut tx, &at_site(finished), false)
+            .await
+            .unwrap(),
+        dec("2")
+    );
+    assert_eq!(
+        erp_addon_stock::available_quantity(&mut tx, &at_site(f.p), false)
+            .await
+            .unwrap(),
+        Decimal::ZERO
+    );
+
+    // The current catalog can be edited, but cannot be used to mix a new composition with an
+    // existing SKU. Historical reversals still use the immutable original line costs and ratios.
+    component
+        .write(
+            &mut tx,
+            RawVals::new().set_cell("standard_price", Cell::Decimal(dec("18"))),
+        )
+        .await
+        .unwrap();
+    slot.write(
+        &mut tx,
+        RawVals::new().set_cell("quantity", Cell::Decimal(dec("3"))),
+    )
+    .await
+    .unwrap();
+    assert!(
+        products
+            .browse([finished])
+            .unwrap()
+            .call::<_, String>(&mut tx, "bundle_definition_v1", ())
+            .await
+            .is_err()
+    );
+    slot.unlink(&mut tx).await.unwrap();
+    let identity_change = template.clone();
+    let error = tx
+        .savepoint(async move |tx| {
+            identity_change
+                .write(
+                    tx,
+                    RawVals::new().set_cell("is_prepacked_bundle", Cell::Bool(false)),
+                )
+                .await
+        })
+        .await
+        .expect_err("a posted SKU cannot become ordinary goods even after its recipe was removed");
+    assert!(error.to_string().contains("assembled bundle"), "{error}");
+    template
+        .write(
+            &mut tx,
+            RawVals::new().set_cell("name", text("Updated bundle name")),
+        )
+        .await
+        .unwrap();
+
+    let reversal = base
+        .clone()
+        .set_cell("original_id", Cell::Id(assembly.int().unwrap()));
+    for returned in 1..=2 {
+        let order = orders
+            .create(
+                &mut tx,
+                vec![reversal.clone().set_cell("quantity", Cell::Int(1))],
+            )
+            .await
+            .unwrap();
+        order
+            .call::<_, ()>(&mut tx, "action_post", ())
+            .await
+            .unwrap();
+        order
+            .call::<_, ()>(&mut tx, "action_post", ())
+            .await
+            .unwrap();
+        assert_eq!(
+            order.cell(&mut tx, "stock_value").await.unwrap(),
+            Cell::Decimal(dec("25"))
+        );
+        let transfer = order
+            .related(&mut tx, "picking_id")
+            .await
+            .unwrap()
+            .int()
+            .unwrap();
+        let rows=tx.query("SELECT CASE WHEN product_id=$2 THEN 'finished' ELSE 'component' END, price_unit,quantity_product_uom FROM stock_move WHERE picking_id=$1 ORDER BY product_id",&[&transfer,&finished]).await.unwrap();
+        assert_eq!(rows.len(), 2);
+        for row in rows {
+            let label: String = row.get(0);
+            let (cost, qty) = if label == "finished" {
+                (dec("25"), dec("1"))
+            } else {
+                (dec("12.5"), dec("2"))
+            };
+            assert_eq!(
+                (row.get::<_, Decimal>(1), row.get::<_, Decimal>(2)),
+                (cost, qty)
+            );
+        }
+        assert_eq!(
+            assembly.cell(&mut tx, "disassembled_qty").await.unwrap(),
+            Cell::Int(returned)
+        );
+    }
+    let excessive = orders
+        .create(&mut tx, vec![reversal.set_cell("quantity", Cell::Int(1))])
+        .await
+        .unwrap();
+    assert!(
+        excessive
+            .call::<_, ()>(&mut tx, "action_post", ())
+            .await
+            .is_err()
+    );
+    assert_eq!(
+        erp_addon_stock::available_quantity(&mut tx, &at_site(f.p), false)
+            .await
+            .unwrap(),
+        dec("4")
+    );
+    assert_eq!(
+        erp_addon_stock::available_quantity(&mut tx, &at_site(finished), false)
+            .await
+            .unwrap(),
+        Decimal::ZERO
+    );
+}

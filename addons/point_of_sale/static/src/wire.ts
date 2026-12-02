@@ -148,7 +148,128 @@ export interface CatalogTaxDef {
   readonly factors: readonly string[];
 }
 
+export interface BundleSelection {
+  readonly version: 1;
+  readonly slots: readonly { readonly slot_id: number; readonly product_id: number }[];
+}
+export interface CatalogBundle {
+  readonly version: 1;
+  readonly tracking_required?: boolean;
+  readonly bundle_free_qty?: string;
+  readonly mode: "pick" | "stock";
+  readonly pricing: "parent" | "components";
+  readonly returns: "whole" | "component";
+  readonly slots: readonly {
+    readonly id: number;
+    readonly name: string;
+    readonly qty: string;
+    readonly default_product_id: number;
+    readonly options: readonly { product_id: number; extra: string; weight: string; item: CatalogProduct }[];
+  }[];
+}
+export interface ReceiptBundle {
+  returns: "whole" | "component";
+  key: string;
+  name: string;
+  qty: string;
+  unit_price: string;
+  contents: readonly { name: string; qty: string }[];
+}
+
+function decodeSelection(raw: unknown): BundleSelection {
+  const obj = asObject(raw, "bundle", ["version", "slots"]);
+  if (obj["version"] !== 1) fail("Unsupported bundle selection version.");
+  const seen = new Set<number>();
+  const slots = asArray(obj["slots"], "slots", 64).map(v => {
+    const slot = asObject(v, "slot", ["slot_id", "product_id"]);
+    const id = asPositiveId(slot["slot_id"], "slot_id");
+    if (seen.has(id)) fail("Duplicate bundle slot.");
+    seen.add(id);
+    return { slot_id: id, product_id: asPositiveId(slot["product_id"], "product_id") };
+  });
+  if (!slots.length) fail("Choose the bundle contents.");
+  return { version: 1, slots };
+}
+
+function decodeBundle(raw: unknown): CatalogBundle {
+  const b = asObject(raw, "bundle");
+  const mode = b["mode"],
+    pricing = b["pricing"],
+    returns = b["returns"];
+  if (
+    b["version"] !== 1 ||
+    (mode !== "pick" && mode !== "stock") ||
+    (pricing !== "parent" && pricing !== "components") ||
+    (returns !== "whole" && returns !== "component")
+  )
+    fail("Unknown bundle catalog format.");
+  const slots = asArray(b["slots"], "bundle slots", 64).map(value => {
+    const s = asObject(value, "bundle slot");
+    const options = asArray(s["options"], "bundle options", 256).map(rawOpt => {
+      const opt = asObject(rawOpt, "bundle option"),
+        item = asObject(opt["item"], "component");
+      if (item["bundle"] !== undefined) fail("Nested bundles cannot be sold.");
+      return {
+        product_id: asPositiveId(opt["product_id"], "component id"),
+        extra: asDecimalString(opt["extra"], "surcharge"),
+        weight: asDecimalString(opt["weight"], "allocation weight"),
+        item: decodeCatalogProduct(item, "component", true),
+      };
+    });
+    const defaultProduct = asPositiveId(s["default_product_id"], "default product");
+    const optionIds = new Set(options.map(option => option.product_id));
+    if (optionIds.size !== options.length || !optionIds.has(defaultProduct)) fail("Invalid default or duplicate bundle option.");
+    if (options.some(option => option.item.product_id !== option.product_id)) fail("Mismatched component in bundle catalog.");
+    if (mode === "stock" && (options.length !== 1 || returns !== "whole")) fail("A packed SKU requires one fixed configuration and whole-package returns.");
+    return {
+      id: asPositiveId(s["id"], "slot id"),
+      name: asNonEmptyString(s["name"], "slot name"),
+      qty: asPositiveDecimalString(s["qty"], "component quantity"),
+      default_product_id: defaultProduct,
+      options,
+    };
+  });
+  if (slots.length === 0 || new Set(slots.map(slot => slot.id)).size !== slots.length) fail("Bundle slots must be present and unique.");
+  return {
+    version: 1,
+    mode,
+    pricing,
+    returns,
+    slots,
+    ...(b["tracking_required"] === undefined
+      ? {}
+      : { tracking_required: asBoolean(b["tracking_required"], "tracking") }),
+    ...(b["bundle_free_qty"] === undefined
+      ? {}
+      : { bundle_free_qty: asDecimalString(b["bundle_free_qty"], "available quantity") }),
+  };
+}
+
+function decodeReceiptBundle(raw: unknown): ReceiptBundle {
+  const b = asObject(raw, "receipt bundle");
+  const policy = b["returns"];
+  if (policy !== "whole" && policy !== "component") fail("Unknown bundle return policy.");
+  return {
+    returns: policy,
+    key: asKey(b["key"], "bundle key"),
+    name: asNonEmptyString(b["name"], "bundle name"),
+    qty: asPositiveDecimalString(b["qty"], "bundle quantity"),
+    unit_price: asDecimalString(b["unit_price"], "bundle price"),
+    contents: asArray(b["contents"], "components", 64).map(v => {
+      const c = asObject(v, "component");
+      return {
+        name: asNonEmptyString(c["name"], "component name"),
+        qty: asPositiveDecimalString(c["qty"], "component quantity"),
+      };
+    }),
+  };
+}
+
 export interface CatalogProduct {
+  readonly bundle_unavailable?: string;
+  readonly bundle_free_qty?: string;
+  readonly bundle?: CatalogBundle;
+  readonly tracking_required?: boolean;
   readonly product_id: number;
   readonly name: string;
   readonly uom_id: number;
@@ -208,7 +329,7 @@ export interface PromotionCatalogSnapshot {
 }
 
 export interface CatalogResponse {
-  readonly version: 1;
+  readonly version: 1 | 2;
   readonly catalog_id: number;
   readonly previous_id: number | null;
   readonly business_date: string;
@@ -267,6 +388,16 @@ function decodeCatalogProduct(raw: unknown, label: string, requirePrices: boolea
     taxes,
     barcode: asOptionalString(o["barcode"], `${label}.barcode`, 128),
     prices,
+    ...(o["bundle_unavailable"] === undefined
+      ? {}
+      : { bundle_unavailable: asNonEmptyString(o["bundle_unavailable"], "unavailable bundle reason") }),
+    ...(o["bundle_free_qty"] === undefined
+      ? {}
+      : { bundle_free_qty: asDecimalString(o["bundle_free_qty"], "available quantity") }),
+    ...(o["bundle"] === undefined ? {} : { bundle: decodeBundle(o["bundle"]) }),
+    ...(o["tracking_required"] === undefined
+      ? {}
+      : { tracking_required: asBoolean(o["tracking_required"], "tracking_required") }),
   };
 }
 
@@ -338,14 +469,14 @@ export function decodeCatalogResponse(raw: unknown): CatalogResponse {
     "payment_methods",
     "promotion",
   ]);
-  if (o["version"] !== 1) fail(`Unsupported catalog version: ${String(o["version"])}.`);
+  if (o["version"] !== 1 && o["version"] !== 2) fail(`Unsupported catalog version: ${String(o["version"])}.`);
   const rounding = asPositiveDecimalString(o["rounding"], "catalog_v1.rounding");
   const promoObj = asObject(o["promotion"], "catalog_v1.promotion");
   const rules = asArray(promoObj["rules"], "catalog_v1.promotion.rules", 10_000).map((r, i) =>
     decodePromotionRule(r, `catalog_v1.promotion.rules[${i}]`),
   );
   return {
-    version: 1,
+    version: o["version"],
     catalog_id: asPositiveId(o["catalog_id"], "catalog_v1.catalog_id"),
     previous_id: asOptionalId(o["previous_id"], "catalog_v1.previous_id"),
     business_date: asIsoDate(o["business_date"], "catalog_v1.business_date"),
@@ -377,6 +508,7 @@ export function decodeCatalogResponse(raw: unknown): CatalogResponse {
 // ---------------------------------------------------------------------------
 
 export interface CartLineInput {
+  readonly bundle?: BundleSelection;
   readonly key: string;
   readonly product_id: number;
   readonly qty: string;
@@ -440,12 +572,13 @@ export function encodeCartPayload(input: CartPayloadInput): string {
   }
   const seenKeys = new Set<string>();
   const lines = input.lines.map((line, i) => {
-    const o = asObject(line, `cart.lines[${i}]`, ["key", "product_id", "qty"]);
+    const o = asObject(line, `cart.lines[${i}]`, ["key", "product_id", "qty", "bundle"]);
     const lineKey = asKey(o["key"], `cart.lines[${i}].key`);
     if (seenKeys.has(lineKey)) fail(`Duplicate line key "${lineKey}".`);
     seenKeys.add(lineKey);
     return {
       key: lineKey,
+      ...(o["bundle"] === undefined ? {} : { bundle: decodeSelection(o["bundle"]) }),
       product_id: asPositiveId(o["product_id"], `cart.lines[${i}].product_id`),
       qty: asPositiveDecimalString(o["qty"], `cart.lines[${i}].qty`),
     };
@@ -483,6 +616,7 @@ export function encodeCartPayload(input: CartPayloadInput): string {
 // ---------------------------------------------------------------------------
 
 export interface QuotedLine {
+  readonly bundle_group?: ReceiptBundle;
   readonly key: string;
   readonly product_id: number;
   readonly name: string;
@@ -550,6 +684,7 @@ function decodeQuotedLine(raw: unknown, label: string): QuotedLine {
   const o = asObject(raw, label);
   return {
     key: asNonEmptyString(o["key"], `${label}.key`, 128),
+    ...(o["bundle_group"] === undefined ? {} : { bundle_group: decodeReceiptBundle(o["bundle_group"]) }),
     product_id: asPositiveId(o["product_id"], `${label}.product_id`),
     name: asNonEmptyString(o["name"], `${label}.name`, 512),
     uom_id: asPositiveId(o["uom_id"], `${label}.uom_id`),
@@ -562,7 +697,9 @@ function decodeQuotedLine(raw: unknown, label: string): QuotedLine {
     is_gift: asBoolean(o["is_gift"], `${label}.is_gift`),
     ...(o["barcode"] !== undefined ? { barcode: asOptionalString(o["barcode"], `${label}.barcode`, 128) } : {}),
     ...(typeof o["storable"] === "boolean" ? { storable: o["storable"] } : {}),
-    ...(o["original_line_id"] !== undefined ? { original_line_id: asOptionalId(o["original_line_id"], `${label}.original_line_id`) } : {}),
+    ...(o["original_line_id"] !== undefined
+      ? { original_line_id: asOptionalId(o["original_line_id"], `${label}.original_line_id`) }
+      : {}),
   };
 }
 
@@ -741,7 +878,7 @@ export function encodeRefundPayload(input: RefundPayloadInput): string {
   const key = asKey(input.key, "refund.key");
   const session_id = asPositiveId(input.session_id, "refund.session_id");
   const reason = asNonEmptyString(input.reason, "refund.reason", 256).trim();
-  if (!Array.isArray(input.lines) || input.lines.length === 0 || input.lines.length > MAX_CART_LINES) {
+  if (!Array.isArray(input.lines) || input.lines.length === 0 || input.lines.length > 512) {
     fail("Select at least one receipt line to return.");
   }
   const seen = new Set<number>();

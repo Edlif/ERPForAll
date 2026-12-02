@@ -87,7 +87,7 @@ pub(crate) fn id_of(cell: &Cell, field: &str) -> Result<Option<i64>> {
     }
 }
 
-fn number(cell: &Cell, field: &str) -> Result<Decimal> {
+pub(crate) fn number(cell: &Cell, field: &str) -> Result<Decimal> {
     match cell {
         Cell::Null | Cell::Bool(false) => Ok(Decimal::ZERO),
         Cell::Decimal(value) => Ok(*value),
@@ -126,11 +126,11 @@ pub(crate) fn order_day(env: &Env, at: DateTime) -> Result<Date> {
 
 /// What a line reads of its order.
 pub(crate) struct Head {
-    company: i64,
-    currency: i64,
+    pub(crate) company: i64,
+    pub(crate) currency: i64,
     pricelist: Option<i64>,
     fiscal_position: Option<i64>,
-    date_order: DateTime,
+    pub(crate) date_order: DateTime,
 }
 
 /// The heads of `ids`, read as the caller (who reads the orders of the lines they change).
@@ -580,6 +580,7 @@ pub(crate) async fn sync_lines(tx: &mut Transaction, env: &Env, lines: &Records)
         "product_uom_qty",
         "discount",
         "tax_ids",
+        "bundle_snapshot",
     ] {
         columns.insert(field, lines.cells(tx, field).await?);
     }
@@ -622,25 +623,42 @@ pub(crate) async fn sync_lines(tx: &mut Transaction, env: &Env, lines: &Records)
                 })
             })
             .collect::<Result<_>>()?;
-        let result = compute::compute(&BaseLine {
-            price_unit: number(&get("price_unit", i), "price_unit")?,
-            quantity: number(&get("product_uom_qty", i), "product_uom_qty")?,
-            discount: number(&get("discount", i), "discount")?,
-            taxes: &taxes,
-            increment: table.get(rec(head.currency)?)?.increment(),
-        })?;
-        let tax = result
-            .total_included
-            .checked_sub(result.total_excluded)
-            .ok_or_else(|| Error::validation("A sales order line amount is out of range."))?;
+        let (net, tax, total) = if let Some(snapshot) =
+            crate::bundle::snapshot(&get("bundle_snapshot", i))?
+            && snapshot.mode == "pick"
+        {
+            crate::bundle::amounts_for(
+                tx,
+                env,
+                head,
+                &snapshot,
+                number(&get("price_unit", i), "price_unit")?,
+                number(&get("product_uom_qty", i), "product_uom_qty")?,
+                number(&get("discount", i), "discount")?,
+            )
+            .await?
+        } else {
+            let result = compute::compute(&BaseLine {
+                price_unit: number(&get("price_unit", i), "price_unit")?,
+                quantity: number(&get("product_uom_qty", i), "product_uom_qty")?,
+                discount: number(&get("discount", i), "discount")?,
+                taxes: &taxes,
+                increment: table.get(rec(head.currency)?)?.increment(),
+            })?;
+            let tax = result
+                .total_included
+                .checked_sub(result.total_excluded)
+                .ok_or_else(|| Error::validation("A sales order line amount is out of range."))?;
+            (result.total_excluded, tax, result.total_included)
+        };
         env.records("sale.order.line")?
             .browse([*id])?
             .write_base(
                 tx,
                 RawVals::new()
-                    .set_cell("price_subtotal", Cell::Decimal(result.total_excluded))
+                    .set_cell("price_subtotal", Cell::Decimal(net))
                     .set_cell("price_tax", Cell::Decimal(tax))
-                    .set_cell("price_total", Cell::Decimal(result.total_included)),
+                    .set_cell("price_total", Cell::Decimal(total)),
             )
             .await?;
     }
@@ -844,16 +862,32 @@ pub(crate) async fn preview_line_amounts(
     let discount = number(&line.cell(tx, "discount").await?, "discount")?;
     let tax_ids = ids_of(&line.cell(tx, "tax_ids").await?);
     let company_env = line.env().with_company(head.company)?;
-    let (subtotal, tax, total) = line_amounts(
-        tx,
-        &company_env,
-        head.currency,
-        price_unit,
-        quantity,
-        discount,
-        &tax_ids,
-    )
-    .await?;
+    let (subtotal, tax, total) = if let Some(snapshot) =
+        crate::bundle::snapshot(&line.cell(tx, "bundle_snapshot").await?)?
+        && snapshot.mode == "pick"
+    {
+        crate::bundle::amounts_for(
+            tx,
+            &company_env,
+            head,
+            &snapshot,
+            price_unit,
+            quantity,
+            discount,
+        )
+        .await?
+    } else {
+        line_amounts(
+            tx,
+            &company_env,
+            head.currency,
+            price_unit,
+            quantity,
+            discount,
+            &tax_ids,
+        )
+        .await?
+    };
     line.write_base(
         tx,
         RawVals::new()
@@ -906,6 +940,7 @@ pub(crate) async fn onchange_line_product(
         assign.insert("technical_price_unit".into(), Cell::Decimal(Decimal::ZERO));
     }
     line.write_base(tx, assign).await?;
+    crate::bundle::preview(tx, line, &head, true).await?;
     preview_line_amounts(tx, line, &head).await?;
     Ok(OnchangeResult::none())
 }
@@ -949,6 +984,7 @@ pub(crate) async fn onchange_line_qty_uom(
         )
         .await?;
     }
+    crate::bundle::preview(tx, line, &head, false).await?;
     preview_line_amounts(tx, line, &head).await?;
     Ok(OnchangeResult::none())
 }

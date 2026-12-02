@@ -10,6 +10,7 @@ erp_sdk::addon!(
 pub mod attribute;
 pub mod barcode;
 mod barcode_state;
+pub mod bundle;
 pub mod category;
 pub mod combo;
 pub mod custom_attribute;

@@ -5,9 +5,11 @@
  * - `addons/promotion/src/engine.rs` (rule ordering, stacking, exclusive tiers, allocations, gifts)
  * - `addons/account/src/tax/compute.rs` & `sync.rs::distribute` (batching, included/excluded/fixed/division taxes)
  */
-import { Decimal } from "./decimal.js";
+import { Decimal, ExactRatio } from "./decimal.js";
 import type {
   CartPayloadInput,
+  BundleSelection,
+  ReceiptBundle,
   CatalogPaymentMethod,
   CatalogProduct,
   CatalogResponse,
@@ -77,6 +79,115 @@ export function frozenUnitPrice(product: CatalogProduct, qty: Decimal): Decimal 
     }
   }
   throw new Error(`No catalog price tier for product ${product.product_id} at quantity ${qty.toString()}.`);
+}
+
+export function defaultSelection(p: CatalogProduct): BundleSelection | undefined {
+  return p.bundle
+    ? { version: 1, slots: p.bundle.slots.map(s => ({ slot_id: s.id, product_id: s.default_product_id })) }
+    : undefined;
+}
+
+interface ResolvedBundle {
+  unit: Decimal;
+  parts: { item: CatalogProduct; units: Decimal; weight: Decimal }[];
+  group: ReceiptBundle;
+  stocked: boolean;
+}
+
+export function resolveBundle(
+  product: CatalogProduct,
+  qty: Decimal,
+  key: string,
+  choices?: BundleSelection,
+): ResolvedBundle | undefined {
+  if (product.bundle_unavailable) throw new Error(product.bundle_unavailable);
+  const b = product.bundle;
+  if (!b) {
+    if (choices) throw new Error("This item is no longer a bundle in the selected catalog.");
+    return undefined;
+  }
+  if (b.mode === "stock" && b.tracking_required)
+    throw new Error(`${product.name} requires lot or serial selection before sale.`);
+  if (!choices || choices.version !== 1 || choices.slots.length !== b.slots.length)
+    throw new Error("Choose the contents of every bundle slot.");
+  if (!qty.isPositive() || qty.normalize().scale !== 0)
+    throw new Error("Sell whole quantities of a packaged product.");
+  let unit = b.pricing === "parent" ? frozenUnitPrice(product, qty) : Decimal.ZERO;
+  const parts = b.slots.map(slot => {
+    const selection = choices.slots.find(s => s.slot_id === slot.id);
+    const opt = slot.options.find(o => o.product_id === selection?.product_id);
+    if (!opt) throw new Error(`Choose an available option for ${slot.name}.`);
+    if (b.mode === "pick" && opt.item.tracking_required)
+      throw new Error(
+        `${opt.item.name} requires lot or serial selection and cannot be fulfilled by this register.`,
+      );
+    const units = Decimal.parse(slot.qty),
+      price = frozenUnitPrice(opt.item, qty.mul(units));
+    if (b.pricing === "components") unit = unit.add(price.mul(units));
+    unit = unit.add(Decimal.parse(opt.extra).mul(units));
+    const customWeight = Decimal.parse(opt.weight);
+    return { item: opt.item, units, weight: (customWeight.isZero() ? price : customWeight).mul(units) };
+  });
+  const group = {
+    returns: b.returns,
+    key,
+    name: product.name,
+    qty: qty.toString(),
+    unit_price: unit.toString(),
+    contents: parts.map(part => ({ name: part.item.name, qty: part.units.toString() })),
+  };
+  return { unit, parts, group, stocked: b.mode === "stock" };
+}
+
+function allocate(total: Decimal, weights: readonly Decimal[], rounding: Decimal): Decimal[] {
+  if (total.isZero()) return weights.map(() => Decimal.ZERO);
+  const sum = weights.reduce((a, w) => a.add(w), Decimal.ZERO);
+  if (!sum.isPositive())
+    throw new Error("Assign allocation weights to a priced bundle with zero-price components.");
+  let cumulative = Decimal.ZERO,
+    paid = Decimal.ZERO;
+  return weights.map(w => {
+    cumulative = cumulative.add(w);
+    const end = cumulative.eq(sum)
+      ? total
+      : ExactRatio.fromDecimal(total).mul(ExactRatio.quotient(cumulative, sum)).quantize(rounding);
+    const portion = end.sub(paid);
+    paid = end;
+    return portion;
+  });
+}
+
+/** Groups posted component lines for cashiers and printers; the original rows retain their allocations for refunds. */
+export function displayLines(lines: readonly QuotedLine[]): QuotedLine[] {
+  const result: QuotedLine[] = [];
+  const groups = new Map<string, number>();
+  for (const line of lines) {
+    const g = line.bundle_group;
+    if (!g) {
+      result.push(line);
+      continue;
+    }
+    const idx = groups.get(g.key);
+    if (idx === undefined) {
+      groups.set(g.key, result.length);
+      const sets = Decimal.parse(g.qty);
+      const contents = g.contents.map(c => ({ ...c, qty: sets.mul(Decimal.parse(c.qty)).toString() }));
+      result.push({
+        ...line,
+        key: g.key,
+        name: g.name,
+        qty: g.qty,
+        unit_price: g.unit_price,
+        bundle_group: { ...g, contents },
+      });
+    } else {
+      const prev = result[idx]!;
+      const sum = (field: "discount" | "net" | "tax" | "total") =>
+        Decimal.parse(prev[field]).add(Decimal.parse(line[field])).toString();
+      result[idx] = { ...prev, discount: sum("discount"), net: sum("net"), tax: sum("tax"), total: sum("total") };
+    }
+  }
+  return result;
 }
 
 // ---------------------------------------------------------------------------
@@ -548,13 +659,19 @@ export function quoteOffline(catalog: StoredCatalog, cart: CartPayloadInput): Of
 
   const rounding = Decimal.parse(catalog.rounding);
   const inputs: { key: string; product_id: number; qty: Decimal; unit_price: Decimal; product: CatalogProduct }[] = [];
+  const bundles = new Map<string, ResolvedBundle>();
+  let postingCount = 0;
   for (const l of cart.lines) {
     const product = productsById.get(l.product_id);
     if (!product) {
       throw new Error(`Product ${l.product_id} is missing from the offline catalog.`);
     }
     const qty = Decimal.parse(l.qty);
-    const unit = frozenUnitPrice(product, qty);
+    const bundle = resolveBundle(product, qty, l.key, l.bundle);
+    if (bundle) bundles.set(l.key, bundle);
+    postingCount += bundle && !bundle.stocked ? bundle.parts.length : 1;
+    if (postingCount > 512) throw new Error("The receipt exceeds 512 allocated items.");
+    const unit = bundle?.unit ?? frozenUnitPrice(product, qty);
     inputs.push({ key: l.key, product_id: l.product_id, qty, unit_price: unit, product });
   }
 
@@ -589,26 +706,52 @@ export function quoteOffline(catalog: StoredCatalog, cart: CartPayloadInput): Of
   for (let i = 0; i < promo.lines.length; i++) {
     const pl = promo.lines[i]!;
     const src = inputs[i]!;
-    const effUnit = pl.net.div(src.qty);
-    const taxed = computeLineTaxes(src.product.taxes, effUnit, src.qty, rounding);
-    grandTotal = grandTotal.add(taxed.total);
-    grandTax = grandTax.add(taxed.tax);
-    grandDiscount = grandDiscount.add(pl.discount);
-    quotedLines.push({
-      key: pl.key,
-      product_id: pl.product_id,
-      name: src.product.name,
-      uom_id: src.product.uom_id,
-      qty: src.qty.toString(),
-      unit_price: src.unit_price.toString(),
-      discount: pl.discount.toString(),
-      net: taxed.net.toString(),
-      tax: taxed.tax.toString(),
-      total: taxed.total.toString(),
-      is_gift: false,
-      barcode: src.product.barcode,
-      storable: src.product.storable,
-    });
+    const bundle = bundles.get(pl.key);
+    const weights = bundle?.parts.map(p => p.weight) ?? [];
+    const paid = bundle && !bundle.stocked ? allocate(pl.net, weights, rounding) : [];
+    const discounts = bundle && !bundle.stocked ? allocate(pl.discount, weights, rounding) : [];
+    const rows =
+      bundle && !bundle.stocked
+        ? bundle.parts.map((part, n) => ({
+            product: part.item,
+            key: `kit:${pl.key}:${n}`,
+            qty: part.units.mul(src.qty),
+            net: paid[n]!,
+            discount: discounts[n]!,
+            unit: paid[n]!.add(discounts[n]!).div(part.units.mul(src.qty)),
+          }))
+        : [
+            {
+              product: src.product,
+              key: pl.key,
+              qty: src.qty,
+              net: pl.net,
+              discount: pl.discount,
+              unit: src.unit_price,
+            },
+          ];
+    for (const row of rows) {
+      const taxed = computeLineTaxes(row.product.taxes, row.net.div(row.qty), row.qty, rounding);
+      grandTotal = grandTotal.add(taxed.total);
+      grandTax = grandTax.add(taxed.tax);
+      grandDiscount = grandDiscount.add(row.discount);
+      quotedLines.push({
+        key: row.key,
+        product_id: row.product.product_id,
+        name: row.product.name,
+        uom_id: row.product.uom_id,
+        qty: row.qty.toString(),
+        unit_price: row.unit.toString(),
+        discount: row.discount.toString(),
+        net: taxed.net.toString(),
+        tax: taxed.tax.toString(),
+        total: taxed.total.toString(),
+        is_gift: false,
+        barcode: row.product.barcode,
+        storable: row.product.storable,
+        ...(bundle ? { bundle_group: bundle.group } : {}),
+      });
+    }
   }
 
   for (let i = 0; i < promo.gifts.length; i++) {
@@ -634,6 +777,28 @@ export function quoteOffline(catalog: StoredCatalog, cart: CartPayloadInput): Of
     });
   }
 
+  const available = new Map<number, string>();
+  const demand = new Map<number, Decimal>();
+  for (const src of inputs) {
+    const b = bundles.get(src.key);
+    if (b?.stocked && src.product.bundle?.bundle_free_qty !== undefined)
+      available.set(src.product_id, src.product.bundle.bundle_free_qty);
+    if (b && !b.stocked)
+      for (const part of b.parts) {
+        if (part.item.bundle_free_qty !== undefined)
+          available.set(part.item.product_id, part.item.bundle_free_qty);
+      }
+  }
+  for (const item of quotedLines) {
+    demand.set(item.product_id, (demand.get(item.product_id) ?? Decimal.ZERO).add(Decimal.parse(item.qty)));
+  }
+  for (const [productId, free] of available) {
+    if (demand.get(productId)!.gt(Decimal.parse(free)))
+      blockers.push(
+        `Insufficient stock for ${quotedLines.find(line => line.product_id === productId)?.name} in the downloaded register catalog (${free} available).`,
+      );
+  }
+  if (quotedLines.length > 512) throw new Error("The receipt exceeds 512 allocated items.");
   const quote: QuoteResponse = {
     version: 1,
     business_date: catalog.business_date,

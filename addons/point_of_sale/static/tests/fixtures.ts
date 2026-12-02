@@ -5,6 +5,7 @@
  */
 import type {
   CatalogResponse,
+  CatalogProduct,
   QuoteResponse,
   ReceiptResponse,
   RegisterEventsResponse,
@@ -265,4 +266,68 @@ export const RESTAURANT_QUOTE_BILLS_FIXTURE: RestaurantQuoteBillsResponse = {
 export const RESTAURANT_CHECKOUT_FIXTURE: RestaurantCheckoutResponse = {
   order_id: 92,
   bill_ids: [301, 302],
+};
+
+const ordinary = JAKARTA_CATALOG_FIXTURE.products[0]!;
+const component: CatalogProduct = {
+  ...ordinary,
+  product_id: 50,
+  name: "Mouse",
+  prices: [{ min: "0", unit: "100" }],
+};
+const keyboard: CatalogProduct = {
+  ...ordinary,
+  product_id: 51,
+  name: "Keyboard",
+  prices: [{ min: "0", unit: "200" }],
+  tax_ids: [2],
+  taxes: [
+    {
+      id: 2,
+      seq: 1,
+      kind: "percent",
+      rate: "10",
+      included: false,
+      affects: false,
+      affected: true,
+      factors: ["100"],
+    },
+  ],
+};
+export const OFFICE_BUNDLE_FIXTURE: CatalogProduct = {
+  ...ordinary,
+  product_id: 60,
+  barcode: "8990000000148",
+  name: "Paket Kantor",
+  prices: [{ min: "0", unit: "300" }],
+  bundle: {
+    version: 1,
+    mode: "pick",
+    pricing: "parent",
+    returns: "component",
+    slots: [
+      {
+        id: 11,
+        name: "Keyboards",
+        qty: "1",
+        default_product_id: 51,
+        options: [{ product_id: 51, extra: "0", weight: "0", item: keyboard }],
+      },
+      {
+        id: 12,
+        name: "Mouse",
+        qty: "2",
+        default_product_id: 50,
+        options: [
+          { product_id: 50, extra: "0", weight: "0", item: component },
+          {
+            product_id: 52,
+            extra: "5",
+            weight: "0",
+            item: { ...component, product_id: 52, name: "Premium mouse" },
+          },
+        ],
+      },
+    ],
+  },
 };

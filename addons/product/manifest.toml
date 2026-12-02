@@ -4,7 +4,8 @@ summary = "Manage product templates, variants, pricelists, and vendor agreements
 category = "Sales/Sales"
 author = "ERPForAll"
 license = "MIT OR Apache-2.0"
-version = "1.8.1"
+version = "1.9.0"
+required_migrations = ["migrations/1.9/post-bundle-policies.sql"]
 depends = ["base", "uom"]
 data = [
     "security/product_security.xml",
@@ -15,6 +16,7 @@ data = [
     "views/product_category_views.xml",
     "views/product_attribute_views.xml",
     "views/product_template_attribute_line_views.xml",
+    "views/product_bundle_views.xml",
     "views/product_template_views.xml",
     "views/product_product_views.xml",
     "views/product_pricelist_views.xml",

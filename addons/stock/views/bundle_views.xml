@@ -1,0 +1,41 @@
+<?xml version="1.0" encoding="utf-8"?>
+<erp>
+  <record id="bundle_order_list" model="ir.ui.view">
+    <field name="name">stock.bundle.order.list</field>
+    <field name="model">stock.bundle.order</field>
+    <field name="arch" type="xml">
+      <list><field name="name"/><field name="product_id"/><field name="quantity"/><field name="warehouse_id"/>
+        <field name="original_id"/><field name="picking_id"/><field name="state" widget="badge"/></list>
+    </field>
+  </record>
+  <record id="bundle_order_form" model="ir.ui.view">
+    <field name="name">stock.bundle.order.form</field>
+    <field name="model">stock.bundle.order</field>
+    <field name="arch" type="xml">
+      <form><header>
+        <button name="action_post" type="object" string="Assemble" invisible="state != 'draft' or original_id" class="oe_highlight"/>
+        <button name="action_post" type="object" string="Disassemble" invisible="state != 'draft' or not original_id" class="oe_highlight"/>
+        <button name="action_disassemble" type="object" string="Disassemble…" invisible="state != 'done' or original_id or disassembled_qty >= quantity"/>
+        <field name="state" widget="statusbar" statusbar_visible="draft,done"/>
+      </header><sheet><div class="oe_title"><h1><field name="name" readonly="1"/></h1></div><group>
+        <field name="original_id" readonly="state == 'done'" domain="[('state','=','done'),('original_id','=',False)]"/>
+        <field name="product_id" required="1" domain="[('product_tmpl_id.is_prepacked_bundle','=',True)]" readonly="state == 'done'"/>
+        <field name="quantity" readonly="state == 'done'"/>
+        <field name="warehouse_id" readonly="state == 'done'"/>
+        <field name="location_id" readonly="state == 'done'" domain="[('usage','=','internal')]"/>
+        <field name="company_id" readonly="state == 'done'"/>
+        <field name="lot_ids" widget="many2many_tags" readonly="state == 'done'" invisible="original_id"/>
+        <field name="disassembled_qty" readonly="1" invisible="state != 'done' or original_id"/>
+        <field name="picking_id" readonly="1" invisible="state != 'done'"/>
+        <field name="currency_id" invisible="1"/>
+        <field name="stock_value" readonly="1" invisible="state != 'done'" groups="stock.group_stock_manager"/>
+      </group></sheet></form>
+    </field>
+  </record>
+  <record id="action_bundle_orders" model="ir.actions.act_window">
+    <field name="name">Bundle Assembly</field><field name="res_model">stock.bundle.order</field>
+    <field name="view_mode">list,form</field>
+  </record>
+  <menuitem id="menu_bundle_orders" name="Bundle Assembly" parent="menu_stock_operations" action="action_bundle_orders" sequence="72" groups="stock.group_stock_user"/>
+  <record id="menu_bundle_orders" model="ir.ui.menu"><field name="web_icon">lucide:package</field></record>
+</erp>

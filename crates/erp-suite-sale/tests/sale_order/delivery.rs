@@ -2181,3 +2181,243 @@ fn cancelling_one_order_cancels_a_draft_shared_with_another_order() {
         db.cleanup().await.unwrap();
     });
 }
+
+#[test]
+fn picked_bundle_has_one_sale_and_delivers_and_bills_each_accepted_slot_once() {
+    run(async {
+        let (db, orm) = cloned_sales(true).await;
+        let mut tx = orm.begin(SUPERUSER_ID).await.unwrap();
+        admin(&mut tx).await;
+        let world = world(&mut tx).await;
+        let env = tx.env().with_company(world.company).unwrap();
+        let salesperson = user(&mut tx, "bundle-seller", "group_sale_salesman").await;
+        super::lines::invoice_chart(&mut tx, &env, world.company).await;
+        super::prices::company_country(&mut tx, world.company).await;
+        let vat = super::prices::tax(&mut tx, world.company, "Bundle VAT", "10").await;
+        let products = env.records("product.product").unwrap();
+        let part = product(&mut tx, "Coffee bag", "consu").await;
+        let cup = product(&mut tx, "Gift cup", "consu").await;
+        let sku = product(&mut tx, "Coffee gift", "combo").await;
+        products
+            .browse([part])
+            .unwrap()
+            .write(
+                &mut tx,
+                RawVals::new().set_commands("taxes_id", [Command::set([id(vat)])]),
+            )
+            .await
+            .unwrap();
+        products
+            .browse([cup])
+            .unwrap()
+            .write(
+                &mut tx,
+                RawVals::new().set_commands("taxes_id", [Command::set([])]),
+            )
+            .await
+            .unwrap();
+        let parent = products.browse([sku]).unwrap();
+        parent
+            .write(
+                &mut tx,
+                RawVals::new().set_cell("list_price", Cell::Decimal(Decimal::from(40))),
+            )
+            .await
+            .unwrap();
+        let template = parent
+            .related(&mut tx, "product_tmpl_id")
+            .await
+            .unwrap()
+            .int()
+            .unwrap();
+        let slots = env.records("product.bundle.slot").unwrap();
+        let make_slot = |name: &str, product, count, weight| {
+            RawVals::new()
+                .set_cell("name", Cell::Str(name.into()))
+                .set_cell("product_tmpl_id", Cell::Id(template))
+                .set_cell("default_product_id", Cell::Id(product))
+                .set_cell("quantity", Cell::Decimal(Decimal::from(count)))
+                .set_cell("allocation_weight", Cell::Decimal(Decimal::from(weight)))
+        };
+        let taller_cup = product(&mut tx, "Tall gift cup", "consu").await;
+        let choices = env
+            .records("product.combo")
+            .unwrap()
+            .create(
+                &mut tx,
+                vec![
+                    RawVals::new()
+                        .set_cell("name", Cell::Str("Gift cups".into()))
+                        .set_commands(
+                            "combo_item_ids",
+                            [Command::create(
+                                RawVals::new()
+                                    .set_cell("product_id", Cell::Id(taller_cup))
+                                    .set_cell("extra_price", Cell::Decimal(Decimal::from(5))),
+                            )],
+                        ),
+                ],
+            )
+            .await
+            .unwrap();
+        let positions = slots
+            .create(
+                &mut tx,
+                vec![
+                    make_slot("Coffee", part, 1_i32, 2_i32),
+                    make_slot("Cups", cup, 2, 1).set_cell("combo_id", Cell::Id(choices.ids()[0])),
+                ],
+            )
+            .await
+            .unwrap();
+        let (order, line, reference) =
+            order_with_product(&mut tx, &world, salesperson, sku, RawVals::new()).await;
+        let order = env.records("sale.order").unwrap().browse([order]).unwrap();
+        let source = env
+            .records("sale.order.line")
+            .unwrap()
+            .browse([line])
+            .unwrap();
+        let action: Value = order
+            .call(&mut tx, "action_configure_sale_bundle", ())
+            .await
+            .unwrap();
+        let Value::Json(action) = action else {
+            panic!("expected the package configuration dialog")
+        };
+        assert_eq!(action["res_model"], "sale.bundle.configure");
+        let wizard = env
+            .records("sale.bundle.configure")
+            .unwrap()
+            .create(
+                &mut tx,
+                vec![
+                    RawVals::new()
+                        .set_cell("order_id", Cell::Id(order.ids()[0]))
+                        .set_cell("line_id", Cell::Id(line))
+                        .set_cell("slot_id", Cell::Id(positions.ids()[1]))
+                        .set_cell("product_id", Cell::Id(taller_cup)),
+                ],
+            )
+            .await
+            .unwrap();
+        assert_eq!(
+            wizard.cell(&mut tx, "price_delta").await.unwrap(),
+            Cell::Decimal(Decimal::from(10))
+        );
+        wizard
+            .call::<(), Value>(&mut tx, "action_apply", ())
+            .await
+            .unwrap();
+        assert_eq!(
+            source.cell(&mut tx, "price_unit").await.unwrap(),
+            Cell::Decimal(Decimal::from(50))
+        );
+        wizard
+            .write(
+                &mut tx,
+                RawVals::new().set_cell("product_id", Cell::Id(cup)),
+            )
+            .await
+            .unwrap();
+        wizard
+            .call::<(), Value>(&mut tx, "action_apply", ())
+            .await
+            .unwrap();
+        let snapshot = source.cell(&mut tx, "bundle_snapshot").await.unwrap();
+        assert_eq!(
+            order.cell(&mut tx, "amount_untaxed").await.unwrap(),
+            Cell::Decimal(Decimal::from(120))
+        );
+        assert_eq!(
+            order.cell(&mut tx, "amount_tax").await.unwrap(),
+            Cell::Decimal(Decimal::from(6))
+        );
+        act(&mut tx, &order, "action_confirm").await.unwrap();
+        assert_eq!(transfers(&mut tx, &reference).await, 1);
+        let moves=tx.query("SELECT m.product_id,m.product_uom_qty FROM stock_move m JOIN sale_stock_delivery_move_link l ON l.move_id=m.id WHERE l.sale_line_id=$1 ORDER BY l.bundle_slot",&[&line]).await.unwrap();
+        assert_eq!(moves.len(), 2);
+        assert_eq!(
+            (moves[0].get::<_, i64>(0), moves[0].get::<_, Decimal>(1)),
+            (part, Decimal::from(3))
+        );
+        assert_eq!(
+            (moves[1].get::<_, i64>(0), moves[1].get::<_, Decimal>(1)),
+            (cup, Decimal::from(6))
+        );
+        positions
+            .browse([positions.ids()[0]])
+            .unwrap()
+            .write(
+                &mut tx,
+                RawVals::new().set_cell("quantity", Cell::Decimal(Decimal::from(4))),
+            )
+            .await
+            .unwrap();
+        assert_eq!(
+            source.cell(&mut tx, "bundle_snapshot").await.unwrap(),
+            snapshot
+        );
+        assert!(
+            write(
+                &mut tx,
+                &source,
+                RawVals::new().set_cell("price_unit", Cell::Decimal(Decimal::ONE))
+            )
+            .await
+            .is_err()
+        );
+        order
+            .call::<(), Value>(&mut tx, "action_create_draft_invoice", ())
+            .await
+            .unwrap();
+        let rows=tx.query("SELECT i.product_id,i.quantity,i.price_subtotal,i.price_total,i.id FROM account_move_line i JOIN sale_invoice_item k ON k.invoice_item_id=i.id WHERE k.sale_line_id=$1 ORDER BY k.bundle_slot",&[&line]).await.unwrap();
+        assert_eq!(rows.len(), 2);
+        assert_eq!(
+            (
+                rows[0].get::<_, i64>(0),
+                rows[0].get::<_, Decimal>(1),
+                rows[0].get::<_, Decimal>(2),
+                rows[0].get::<_, Decimal>(3)
+            ),
+            (part, Decimal::from(3), Decimal::from(60), Decimal::from(66))
+        );
+        assert_eq!(
+            (
+                rows[1].get::<_, i64>(0),
+                rows[1].get::<_, Decimal>(1),
+                rows[1].get::<_, Decimal>(2)
+            ),
+            (cup, Decimal::from(6), Decimal::from(60))
+        );
+        let first_item = env
+            .records("account.move.line")
+            .unwrap()
+            .browse([rows[0].get::<_, i64>(4)])
+            .unwrap();
+        for field in ["price_unit", "quantity", "discount"] {
+            assert!(
+                write(
+                    &mut tx,
+                    &first_item,
+                    RawVals::new().set_cell(field, Cell::Decimal(Decimal::from(99)))
+                )
+                .await
+                .is_err(),
+                "{field} must keep the original component allocation"
+            );
+        }
+        assert_eq!(
+            source.cell(&mut tx, "qty_invoiced").await.unwrap(),
+            Cell::Decimal(Decimal::from(3))
+        );
+        assert!(
+            order
+                .call::<(), Value>(&mut tx, "action_create_draft_invoice", ())
+                .await
+                .is_err()
+        );
+        tx.rollback().await.unwrap();
+        db.cleanup().await.unwrap();
+    });
+}

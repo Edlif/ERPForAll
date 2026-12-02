@@ -3,9 +3,48 @@
  * Unified POS receipt & kitchen ticket document model and 58mm / 80mm thermal HTML renderer.
  * Values come strictly from ERP (`receipt_v1` / accepted quote) with masked member card numbers.
  */
+import {displayLines} from "./offline-pricing.js";
 import { el, t } from "@erpforall/client";
 import { Decimal, formatMoney } from "./decimal.js";
 import type { CatalogPaymentMethod, OrderState, QuotedLine, ReceiptResponse } from "./wire.js";
+
+import type { PosOrderLineRecord } from "./api.js";
+
+export interface ReturnItem {
+  id: number;
+  name: string;
+  remaining: Decimal;
+  wholeSets: boolean;
+  lines: { id: number; units: Decimal }[];
+}
+
+/** Keep the ERP receipt line IDs behind each return input so a whole-set return stays balanced. */
+export function returnItems(records: readonly PosOrderLineRecord[], priced: readonly QuotedLine[]): ReturnItem[] {
+  const groups = new Map<string, ReturnItem>();
+  const saved = new Map(priced.map(line => [line.key, line]));
+  const items: ReturnItem[] = [];
+  for (const line of records) {
+    const group = saved.get(line.key)?.bundle_group;
+    const remaining = Decimal.parse(line.qty).sub(Decimal.parse(line.returned_qty)).max(Decimal.ZERO);
+    if (!group || group.returns === "component") {
+      const name = group ? `${group.name} — ${line.name}` : line.name;
+      items.push({ id: line.id, name: line.is_gift ? `[${t("Gift")}] ${name}` : name,
+        remaining, wholeSets: false, lines: [{ id: line.id, units: Decimal.ONE }] });
+      continue;
+    }
+    const units = Decimal.parse(line.qty).div(Decimal.parse(group.qty));
+    const sets = remaining.div(units);
+    let entry = groups.get(group.key);
+    if (!entry) {
+      entry = { id: line.id, name: group.name, remaining: sets, wholeSets: true, lines: [] };
+      groups.set(group.key, entry);
+      items.push(entry);
+    }
+    entry.remaining = entry.remaining.min(sets);
+    entry.lines.push({ id: line.id, units });
+  }
+  return items;
+}
 
 export type PaperWidthMm = 58 | 80;
 
@@ -64,7 +103,7 @@ export function buildReceiptDocument(input: {
   for (const m of input.paymentMethods) methodNames.set(m.id, m.name);
 
   let subtotal = Decimal.ZERO;
-  for (const l of input.receipt.lines) {
+  for (const l of displayLines(input.receipt.lines)) {
     if (!l.is_gift) {
       subtotal = subtotal.add(Decimal.parse(l.qty).mul(Decimal.parse(l.unit_price)));
     }
@@ -194,7 +233,7 @@ export function renderReceiptElement(doc: ReceiptDocument, widthMm: PaperWidthMm
   paper.append(head);
 
   const items = el("div", undefined, "pos-receipt-items");
-  for (const line of doc.lines) {
+  for (const line of displayLines(doc.lines)) {
     const row = el("div", undefined, "pos-receipt-line");
     const title = el("div", line.is_gift ? `[${t("Gift")}] ${line.name}` : line.name, "pos-receipt-line-name");
     const detail = el("div", undefined, "pos-receipt-line-detail");
@@ -203,6 +242,10 @@ export function renderReceiptElement(doc: ReceiptDocument, widthMm: PaperWidthMm
       el("strong", money(line.total), "pos-num"),
     );
     row.append(title, detail);
+    if (line.bundle_group) {
+      for (const c of line.bundle_group.contents)
+        row.append(el("div", `${c.qty} × ${c.name}`, "pos-receipt-meta"));
+    }
     if (!Decimal.parse(line.discount).isZero()) {
       const disc = el("div", undefined, "pos-receipt-line-sub");
       disc.append(el("span", t("Discount")), el("span", `-${money(line.discount)}`, "pos-num"));

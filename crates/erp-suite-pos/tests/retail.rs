@@ -37,6 +37,118 @@ fn settle_return_and_reconcile_offline_receipts() {
 }
 
 #[test]
+fn issued_bundle_selection_posts_once_and_refunds_the_original_component() {
+    run(async {
+        let (db, orm) = support::demo().await;
+        let config = support::xid(&db, "point_of_sale", "demo_register").await;
+        let office = support::xid(&db, "point_of_sale", "demo_bundle_office").await;
+        let premium_mouse = support::xid(&db, "point_of_sale", "demo_bundle_mouse_pro").await;
+        let cash = support::xid(&db, "point_of_sale", "demo_cash").await;
+        let shift = support::shift(&orm, config).await;
+        let mut tx = orm.begin(SUPERUSER_ID).await.unwrap();
+        let s = tx
+            .env()
+            .records("pos.session")
+            .unwrap()
+            .browse([shift])
+            .unwrap();
+        let legacy = body(s.call::<_, Value>(&mut tx, "catalog_v1", ()).await.unwrap());
+        assert!(
+            !legacy["products"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|p| p["product_id"] == office)
+        );
+        let catalog = body(
+            s.call::<_, Value>(&mut tx, "catalog_v2", (None::<i64>,))
+                .await
+                .unwrap(),
+        );
+        let product = catalog["products"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|p| p["product_id"] == office)
+            .unwrap();
+        let slots: Vec<_> = product["bundle"]["slots"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|slot| {
+                let options = slot["options"].as_array().unwrap();
+                assert!(
+                    options
+                        .iter()
+                        .all(|o| o["item"].get("income_account_id").is_none())
+                );
+                let choice = options
+                    .iter()
+                    .find(|o| o["product_id"] == premium_mouse)
+                    .map(|o| &o["product_id"])
+                    .unwrap_or(&slot["default_product_id"]);
+                json!({"slot_id":slot["id"],"product_id":choice})
+            })
+            .collect();
+        let mut cart = json!({"key":"offline-office-pack","lines":[{"key":"a","product_id":office,"qty":"1",
+            "bundle":{"version":1,"slots":slots}}],"payments":[]});
+        let quote = call(&s, &mut tx, "quote_v1", &cart).await;
+        assert_eq!(quote["lines"].as_array().unwrap().len(), 2);
+        cart["catalog_id"] = catalog["catalog_id"].clone();
+        cart["expected_total"] = quote["total"].clone();
+        cart["payments"] = json!([{"method_id":cash,"amount":quote["total"]}]);
+        let first = call(&s, &mut tx, "submit_v1", &cart).await;
+        assert_eq!(first["state"], "paid");
+        assert_eq!(first, call(&s, &mut tx, "submit_v1", &cart).await);
+        let receipt = tx
+            .env()
+            .records("pos.order")
+            .unwrap()
+            .browse([first["order_id"].as_i64().unwrap()])
+            .unwrap();
+        let components = receipt.related(&mut tx, "line_ids").await.unwrap();
+        assert_eq!(components.len(), 2);
+        let mut mouse_line = None;
+        for line in components.iter() {
+            assert_eq!(
+                line.related(&mut tx, "stock_move_id")
+                    .await
+                    .unwrap()
+                    .cell(&mut tx, "state")
+                    .await
+                    .unwrap(),
+                Cell::Str("done".into())
+            );
+            if line.cell(&mut tx, "product_id").await.unwrap() == Cell::Id(premium_mouse) {
+                mouse_line = Some(line);
+            }
+        }
+        let mouse = mouse_line.unwrap();
+        let original_amount = mouse.cell(&mut tx, "total").await.unwrap();
+        let request = json!({"key":"return-mouse","session_id":shift,"reason":"Component return",
+             "lines":[{"line_id":mouse.int().unwrap(),"qty":"1"}],"refund_method_id":cash,"payments":[]});
+        let returned = call(&receipt, &mut tx, "refund_v1", &request).await;
+        assert_eq!(
+            original_amount,
+            Cell::Decimal(
+                -returned["total"]
+                    .as_str()
+                    .unwrap()
+                    .parse::<Decimal>()
+                    .unwrap()
+            )
+        );
+        assert_eq!(
+            returned,
+            call(&receipt, &mut tx, "refund_v1", &request).await
+        );
+        tx.rollback().await.unwrap();
+        drop(tx);
+        db.cleanup().await.unwrap();
+    });
+}
+
+#[test]
 fn cashier_cannot_edit_a_live_register_or_its_payment_method() {
     run(async {
         let (db, setup) = support::demo().await;

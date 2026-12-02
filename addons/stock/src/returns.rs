@@ -73,6 +73,7 @@ async fn create_reversal(
     )
     .await?;
     tx.flush().await?;
+    crate::bundle::guard_return(tx, &[source]).await?;
     let env = records.env().without_default_overrides();
     let types = env.records("stock.picking.type")?;
     let Cell::Id(original) = records.cell(tx, "picking_type_id").await? else {
@@ -356,6 +357,7 @@ pub(crate) async fn completion_origins(
             .check_access(tx, Operation::Read)
             .await?;
     }
+    crate::bundle::guard_return(tx, &ids).await?;
     Ok(ids)
 }
 

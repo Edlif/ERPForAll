@@ -100,7 +100,7 @@ describe("Stage 0 · POS Wire contracts & golden fixtures", () => {
 
     expect(() => decodeSubmitResponse({ ...JAKARTA_SUBMIT_FIXTURE, unexpected: true })).toThrow(WireValidationError);
     expect(() => decodeSubmitResponse({ ...JAKARTA_SUBMIT_FIXTURE, order_id: 0 })).toThrow(WireValidationError);
-    expect(() => decodeCatalogResponse({ ...JAKARTA_CATALOG_FIXTURE, version: 2 })).toThrow(WireValidationError);
+    expect(() => decodeCatalogResponse({ ...JAKARTA_CATALOG_FIXTURE, version: 3 })).toThrow(WireValidationError);
   });
 
   test("validates refund and restaurant payload encoders", () => {

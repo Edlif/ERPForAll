@@ -7,6 +7,7 @@ import { MemoryPosStorage, partitionKey } from "../src/storage.js";
 import { terminal } from "../src/terminal.js";
 import {
   JAKARTA_CATALOG_FIXTURE,
+  OFFICE_BUNDLE_FIXTURE,
   JAKARTA_QUOTE_FIXTURE,
   JAKARTA_RECEIPT_FIXTURE,
   JAKARTA_SUBMIT_FIXTURE,
@@ -20,6 +21,7 @@ const partition = partitionKey({ origin: location.origin, userId: 5, companyId: 
 
 async function openTestShift(options: {
   submit?: () => Response;
+  bundles?: boolean;
   cashMovement?: (key: string | null) => Response;
   storage?: MemoryPosStorage;
   alreadyOpen?: boolean;
@@ -87,7 +89,11 @@ async function openTestShift(options: {
     if (path.endsWith("/pos.session/action_open")) { sessionState = "open"; return ok(null); }
     if (path.endsWith("/res.currency/read")) return ok([{ id: 12, symbol: "Rp", position: "before" }]);
     if (path.endsWith("/membership.program/read")) return ok([{ id: 2, earn_step: "10000", point_value: "100" }]);
-    if (path.endsWith("/pos.session/catalog_v1")) return ok(JAKARTA_CATALOG_FIXTURE);
+    if (path.endsWith("/pos.session/catalog_v2")) {
+      return ok(options.bundles
+        ? { ...JAKARTA_CATALOG_FIXTURE, version: 2, products: [OFFICE_BUNDLE_FIXTURE] }
+        : JAKARTA_CATALOG_FIXTURE);
+    }
     if (path.endsWith("/pos.session/quote_v1")) return ok(JAKARTA_QUOTE_FIXTURE);
     if (path.endsWith("/membership.card/search_read")) {
       return ok([{ id: 12, name: "SAHABAT-0001", phone: "08123456789", partner_id: [101, "Budi Santoso"], program_id: [2, "Sahabat Kopi"], balance: "10", active: true }]);
@@ -419,7 +425,7 @@ test("Returns can read another shift but cannot open or resume it, including res
     expect(shift.host.textContent).not.toMatch(/Resume Shift|Open Shift/);
     const search = shift.fetcher.mock.calls.find(([url]) => String(url).endsWith("/pos.session/search_read"))!;
     expect(JSON.parse(String(search[1]?.body)).domain).toContainEqual(["cashier_id", "=", 5]);
-    expect(shift.fetcher.mock.calls.some(([url]) => String(url).endsWith("/pos.session/catalog_v1"))).toBe(false);
+    expect(shift.fetcher.mock.calls.some(([url]) => String(url).endsWith("/pos.session/catalog_v2"))).toBe(false);
     shift.handle.dispose();
   }
   const busy = await openTestShift({ manager: false, select: false, otherCashier: "open" });
@@ -465,4 +471,26 @@ test("a full page of history still finds the cashier’s live shift", async () =
   expect(requests[1].domain).toEqual([["config_id", "=", 7], ["cashier_id", "=", 5], ["state", "in", ["open", "scheduled"]]]);
   expect(requests[1].order).toBe("state asc, starts_at asc, id asc");
   shift.handle.dispose();
+});
+
+
+test("scanning a configurable bundle preserves distinct selections in the draft", async () => {
+  const shift = await openTestShift({ bundles: true, alreadyOpen: true });
+  try {
+    for (const [scan, option] of [["first", "52"], ["second", "50"]] as const) {
+      shift.bridge.emitScan({ device_id: "usb-1", scan_event_id: scan, value: "8990000000148" });
+      await shift.flush();
+      const choices = shift.host.querySelectorAll<HTMLSelectElement>("[data-pos-bundle-choice]");
+      expect(choices.length).toBe(2);
+      choices[1]!.value = option;
+      choices[1]!.dispatchEvent(new Event("change"));
+      shift.findBtn("Add to cart").click();
+      await shift.flush();
+    }
+    const [draft] = await shift.storage.getDrafts(partition);
+    expect(draft!.lines.map(line => line.bundle?.slots[1]?.product_id)).toEqual([52, 50]);
+    expect(draft!.lines.map(line => line.unitPrice)).toEqual(["310", "300"]);
+  } finally {
+    shift.handle.dispose();
+  }
 });

@@ -45,6 +45,7 @@
                 <group>
                   <field name="type"/>
                   <field name="is_storable"/>
+                  <field name="is_prepacked_bundle" invisible="type != 'consu'"/>
                   <field name="categ_id"/>
                   <field name="barcode"/>
                   <field name="default_code"/>
@@ -56,6 +57,13 @@
                   <field name="active"/>
                 </group>
               </group>
+            </page>
+            <page name="bundle_contents" string="Isi Paket" invisible="type != 'combo' and not is_prepacked_bundle">
+              <group>
+                <field name="bundle_pricing"/>
+                <field name="bundle_returns"/>
+              </group>
+              <field name="bundle_slot_ids"/>
             </page>
             <page string="Attributes &amp; Variants" name="variants">
               <field name="attribute_line_ids"/>

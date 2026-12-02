@@ -14,6 +14,7 @@ erp_sdk::addon!(
         "membership"
     ]
 );
+mod bundles;
 mod checkout;
 mod dashboard;
 mod demo;

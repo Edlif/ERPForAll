@@ -174,7 +174,10 @@ impl Cart {
         }
         let mut seen = BTreeSet::new();
         for l in lines {
-            object(l, &["key", "product_id", "qty"])?;
+            object(l, &["key", "product_id", "qty", "bundle"])?;
+            if let Some(b) = l.get("bundle") {
+                crate::bundles::selection(b)?;
+            }
             if !seen.insert(key(&l["key"])?) {
                 return Err(invalid("Line keys must be unique."));
             }

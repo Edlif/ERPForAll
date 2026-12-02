@@ -22,7 +22,7 @@ fn decode(error: impl std::error::Error + Send + Sync + 'static) -> Error {
 async fn linked(tx: &mut Transaction, ids: &[i64]) -> Result<Vec<i64>> {
     let rows = tx
         .query(
-            "SELECT sale_line_id FROM sale_stock_delivery_move_link
+            "SELECT DISTINCT sale_line_id FROM sale_stock_delivery_move_link
              WHERE sale_line_id=ANY($1) ORDER BY sale_line_id",
             &[&ids],
         )
@@ -32,7 +32,7 @@ async fn linked(tx: &mut Transaction, ids: &[i64]) -> Result<Vec<i64>> {
         .collect()
 }
 
-fn quantity_query() -> Result<String> {
+fn slots_cte() -> Result<String> {
     let convert =
         erp_addon_uom::stock::product_quantity_sql("qty", "source_factor", "dest_factor", "digits")
             .map_err(|error| {
@@ -40,35 +40,47 @@ fn quantity_query() -> Result<String> {
             })?;
     Ok(format!(
         "WITH sources AS (
-             SELECT l.id, l.product_id, l.product_uom_id AS unit, u.factor AS target_factor,
-                    link.company_id, root.id AS move, root.picking_id AS picking
+             SELECT l.id, root.product_id, CASE WHEN link.bundle_slot IS NULL THEN l.product_uom_id ELSE root.uom_id END AS unit, u.factor AS target_factor,
+                    link.company_id, root.id AS move, root.picking_id AS picking, link.bundle_slot,
+                    CASE WHEN link.bundle_slot IS NULL THEN 1::numeric ELSE (part->>'qty')::numeric END AS per
              FROM sale_stock_delivery_move_link link
              JOIN sale_order_line l ON l.id=link.sale_line_id AND l.company_id=link.company_id
              JOIN sale_stock_delivery_link header ON header.order_id=l.order_id AND header.company_id=l.company_id
              JOIN stock_move root ON root.id=link.move_id AND root.company_id=link.company_id AND root.picking_id=header.picking_id
-             JOIN uom_uom u ON u.id=l.product_uom_id
+             JOIN uom_uom u ON u.id=CASE WHEN link.bundle_slot IS NULL THEN l.product_uom_id ELSE root.uom_id END
+             LEFT JOIN LATERAL jsonb_array_elements(l.bundle_snapshot->'parts') part ON (part->>'slot')::bigint=link.bundle_slot
              WHERE l.id=ANY($1)
          ), shipments AS (
-             SELECT s.id,s.product_id,s.unit,s.target_factor,s.company_id,m.id AS move,m.picking_id AS picking
+             SELECT s.*,m.id AS shipment,m.picking_id AS transfer
              FROM sources s JOIN stock_move m ON (m.id=s.move OR m.backorder_root_move_id=s.move)
                  AND m.company_id=s.company_id AND m.product_id=s.product_id
          ), actual AS (
-             SELECT s.id,s.target_factor AS dest_factor,m.quantity AS qty,m.uom_factor AS source_factor,
+             SELECT s.id,s.move,s.target_factor AS dest_factor,m.quantity AS qty,m.uom_factor AS source_factor,
                     m.product_unit_digits AS digits,m.uom_id=s.unit AS same_unit,
-                    CASE WHEN m.id=s.move THEN 1 ELSE -1 END AS sign
+                    CASE WHEN m.id=s.shipment THEN 1 ELSE -1 END AS sign
              FROM shipments s
-             JOIN stock_move m ON (m.id=s.move OR m.origin_returned_move_id=s.move)
+             JOIN stock_move m ON (m.id=s.shipment OR m.origin_returned_move_id=s.shipment)
                               AND m.state='done' AND m.is_scrap IS NOT TRUE
                               AND m.product_id=s.product_id AND m.company_id=s.company_id
              JOIN stock_picking p ON p.id=m.picking_id AND p.company_id=s.company_id
              JOIN stock_location src ON src.id=m.location_id
              JOIN stock_location dst ON dst.id=m.location_dest_id
-             WHERE (m.id=s.move AND src.usage='internal' AND dst.usage='customer')
-                OR (m.origin_returned_move_id=s.move AND p.return_id=s.picking
+             WHERE (m.id=s.shipment AND src.usage='internal' AND dst.usage='customer')
+                OR (m.origin_returned_move_id=s.shipment AND p.return_id=s.transfer
                     AND src.usage='customer' AND dst.usage='internal')
-         )
-         SELECT s.id,COALESCE(SUM(a.sign * (CASE WHEN a.same_unit THEN a.qty ELSE {convert} END)),0)::numeric AS delivered
-         FROM sources s LEFT JOIN actual a ON a.id=s.id GROUP BY s.id ORDER BY s.id"
+         ), fulfilled AS (
+            SELECT s.id,s.bundle_slot,s.per,
+            COALESCE(SUM(CASE WHEN a.same_unit THEN a.qty ELSE {convert} END) FILTER(WHERE a.sign=1),0) AS gross,
+            COALESCE(SUM(CASE WHEN a.same_unit THEN a.qty ELSE {convert} END) FILTER(WHERE a.sign=-1),0) AS returned
+            FROM sources s LEFT JOIN actual a ON a.move=s.move GROUP BY s.id,s.move,s.bundle_slot,s.per
+         )"
+    ))
+}
+
+fn quantity_query() -> Result<String> {
+    Ok(format!(
+        "{} SELECT id,MIN(CASE WHEN bundle_slot IS NULL THEN gross-returned ELSE FLOOR((gross-returned)/per) END)::numeric AS delivered FROM fulfilled GROUP BY id ORDER BY id",
+        slots_cte()?
     ))
 }
 
@@ -99,6 +111,12 @@ pub(super) async fn refresh(tx: &mut Transaction, lines: &Records) -> Result<()>
     tx.flush().await?;
     let ids = lines.ids();
     lock_lines(tx, &ids).await?;
+    // Different backorders may return different slots with the same complete-kit count.
+    // Make their stock and billing projections share one sale-line snapshot on retry.
+    tx.execute(
+        "UPDATE sale_order_line SET write_date=write_date WHERE id=ANY($1) AND bundle_snapshot IS NOT NULL",
+        &[&ids],
+    ).await?;
     let projection = quantity_query()?;
     let update = format!(
         "UPDATE sale_order_line l SET qty_delivered=v.delivered, qty_delivered_method='stock_move'
@@ -106,11 +124,28 @@ pub(super) async fn refresh(tx: &mut Transaction, lines: &Records) -> Result<()>
          WHERE l.id=v.id AND (l.qty_delivered,l.qty_delivered_method) IS DISTINCT FROM (v.delivered,'stock_move')
          RETURNING l.id"
     );
+    let check = format!(
+        "{} SELECT f.id FROM fulfilled f JOIN sale_order_line l ON l.id=f.id
+        WHERE l.bundle_snapshot->>'returns'='whole'
+        GROUP BY f.id HAVING MIN(f.returned/f.per) <> MAX(f.returned/f.per)
+        OR bool_or(MOD(f.returned,f.per) <> 0 OR (f.bundle_slot IS NULL AND MOD(f.gross,1)<>0)) LIMIT 1",
+        slots_cte()?
+    );
+    if !tx.query(&check, &[&ids]).await?.is_empty() {
+        return Err(Error::validation(
+            "Move prepacked SKUs in whole units and return complete packages with each component in its original quantity.",
+        ));
+    }
     let changed = tx.query(&update, &[&ids]).await?;
+    // A component return may leave the same number of complete kits while changing the amount to credit.
+    let changed = changed.into_iter().chain(tx.query(
+        "SELECT DISTINCT sale_line_id FROM sale_stock_delivery_move_link WHERE sale_line_id=ANY($1) AND bundle_slot IS NOT NULL",
+        &[&ids],
+    ).await?).collect::<Vec<_>>();
     let changed = changed
         .iter()
         .map(|row| row.try_get(0).map_err(decode))
-        .collect::<Result<Vec<i64>>>()?;
+        .collect::<Result<std::collections::BTreeSet<i64>>>()?;
     if !changed.is_empty() {
         lines
             .browse(changed)?
@@ -122,6 +157,34 @@ pub(super) async fn refresh(tx: &mut Transaction, lines: &Records) -> Result<()>
 
 #[methods(SaleOrderLine, addon = "sale_stock")]
 impl DeliveredLine {
+    #[method(override)]
+    async fn _bundle_shipping(
+        this: &RecordSet<SaleOrderLine>,
+        tx: &mut Transaction,
+        sup: Super,
+    ) -> Result<BTreeMap<i64, (Decimal, Decimal)>> {
+        let line = this.ensure_one()?.as_records();
+        let sql = format!(
+            "{} SELECT bundle_slot,gross,returned FROM fulfilled WHERE bundle_slot IS NOT NULL",
+            slots_cte()?
+        );
+        let rows = tx.query(&sql, &[&line.ids()]).await?;
+        if rows.is_empty() {
+            return sup.call(tx, line, ()).await;
+        }
+        let mut result = BTreeMap::new();
+        for row in rows {
+            result.insert(
+                row.try_get(0).map_err(decode)?,
+                (
+                    row.try_get(1).map_err(decode)?,
+                    row.try_get(2).map_err(decode)?,
+                ),
+            );
+        }
+        Ok(result)
+    }
+
     #[method(override)]
     async fn _prepare_qty_delivered(
         this: &RecordSet<SaleOrderLine>,

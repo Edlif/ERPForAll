@@ -19,7 +19,7 @@ use erp_security::auth::{Auth, ClientAddr, CredentialOptions, HashPool, LoginReq
 use erp_security::{resolver::Resolver, source::PolicySource};
 use erp_testkit::TestDb;
 
-const MODELS: [&str; 14] = [
+const MODELS: [&str; 15] = [
     "product.category",
     "product.template",
     "product.product",
@@ -32,6 +32,7 @@ const MODELS: [&str; 14] = [
     "product.template.attribute.value",
     "product.combo",
     "product.combo.item",
+    "product.bundle.slot",
     "product.uom",
     "uom.uom",
 ];
@@ -213,16 +214,16 @@ fn product_installs_with_its_data_security_and_views() {
             "SELECT name FROM ir_model_data WHERE module='product' AND model='ir.actions.act_window' \
              AND name IN ('catalog_overview_action','product_template_action','product_product_action','product_pricelist_action2', \
                           'product_category_action_form','product_uom_action_view_list', \
-                          'product_attribute_action') ORDER BY name",
+                          'product_attribute_action','product_combo_action') ORDER BY name",
         )
         .await;
-        assert_eq!(actions.len(), 7, "actions: {actions:?}");
+        assert_eq!(actions.len(), 8, "actions: {actions:?}");
         let menus = strings(
             &orm,
             "SELECT name FROM ir_model_data WHERE module='product' AND model='ir.ui.menu' ORDER BY name",
         )
         .await;
-        assert_eq!(menus.len(), 7, "menus: {menus:?}");
+        assert_eq!(menus.len(), 8, "menus: {menus:?}");
         assert!(menus.iter().any(|id| id == "menu_catalog_overview"));
 
         let arch = strings(
@@ -232,7 +233,12 @@ fn product_installs_with_its_data_security_and_views() {
         )
         .await;
         let arch = &arch[0];
-        for needle in ["button_box", "General Information", "name=\"name\""] {
+        for needle in [
+            "button_box",
+            "General Information",
+            "bundle_slot_ids",
+            "name=\"name\"",
+        ] {
             assert!(arch.contains(needle), "form arch lacks {needle}");
         }
 

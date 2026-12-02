@@ -4,6 +4,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use erp_addon_account::moves::{AccountMove, AccountMoveLine};
+use erp_sdk::BigInt;
 use erp_sdk::prelude::*;
 use erp_sdk::{FieldOp, Operation};
 
@@ -13,6 +14,14 @@ use crate::{SaleOrder, SaleOrderLine};
     company_access = parent(edge = "sale_line_id"),
     constraints=[("_invoice_item", "UNIQUE (invoice_item_id)", "An invoice item has only one sales order line.")])]
 struct InvoiceItemLink {
+    /// Catalog slot captured with the source of a component invoice item.
+    #[field(bigint, copy = false)]
+    bundle_slot: Option<BigInt>,
+    /// Exact generated invoice installment. A reversal inherits the same commercial terms.
+    #[field(float, digits = "Product Price", copy = false)]
+    bundle_price: Decimal,
+    #[field(float, digits = "Product Unit", copy = false)]
+    bundle_quantity: Decimal,
     #[field(
         many2one,
         comodel = "sale.order.line",
@@ -32,6 +41,18 @@ struct InvoiceItemLink {
 
 #[extend(AccountMoveLine, addon = "sale")]
 struct SalesInvoiceItem {
+    /// Immutable source package slot on an allocated invoice item.
+    #[field(
+        bigint,
+        compute = "_compute_sale_line",
+        inverse = "_inverse_sale_bundle_slot",
+        compute_sudo = false,
+        copy = false,
+        groups = "sales_team.group_sale_salesman",
+        string = "Sales package slot"
+    )]
+    sale_bundle_slot: Option<BigInt>,
+
     /// Sales owns the association. Accounting stores no additional columns.
     #[field(
         many2one,
@@ -104,14 +125,16 @@ impl SalesInvoiceItem {
         out: &mut Assign<'_, AccountMoveLine>,
     ) -> Result<()> {
         let mut sources = BTreeMap::new();
+        let mut slots = BTreeMap::new();
         let rows = tx.query(
-            "SELECT invoice_item_id::int8, sale_line_id::int8 FROM sale_invoice_item WHERE invoice_item_id=ANY($1)",
+            "SELECT invoice_item_id::int8, sale_line_id::int8, bundle_slot FROM sale_invoice_item WHERE invoice_item_id=ANY($1)",
             &[&this.ids()],
         ).await?;
         for row in rows {
             let invoice: i64 = row.try_get(0).map_err(decode)?;
             let sale: i64 = row.try_get(1).map_err(decode)?;
             sources.insert(invoice, sale);
+            slots.insert(invoice, row.try_get::<_, Option<i64>>(2).map_err(decode)?);
         }
         let orders = this
             .env()
@@ -127,8 +150,24 @@ impl SalesInvoiceItem {
                 .and_then(|v| sources.get(&v.get()))
                 .and_then(|v| RecId::from_real(*v));
             out.set(index, SalesInvoiceItem::SALE_LINE_ID, source)?;
+            let slot = id
+                .as_real()
+                .or(id.origin())
+                .and_then(|v| slots.get(&v.get()).copied().flatten())
+                .map(BigInt::from_i64);
+            out.set(index, SalesInvoiceItem::SALE_BUNDLE_SLOT, slot)?;
         }
         Ok(())
+    }
+
+    #[method]
+    async fn _inverse_sale_bundle_slot(
+        _this: &RecordSet<AccountMoveLine>,
+        _tx: &mut Transaction,
+    ) -> Result<()> {
+        Err(Error::validation(
+            "A package invoice item keeps the original sales component.",
+        ))
     }
 
     #[method]
@@ -138,8 +177,15 @@ impl SalesInvoiceItem {
     ) -> Result<()> {
         this.as_records().check_access(tx, Operation::Write).await?;
         let desired = this.mapped(tx, SalesInvoiceItem::SALE_LINE_ID).await?;
-        tx.savepoint(async |tx| assign_sources(tx, this.as_records(), desired).await)
+        tx.savepoint(async |tx| {
+            assign_sources(
+                tx,
+                this.as_records(),
+                desired.into_iter().map(|id| (id, None)).collect(),
+            )
             .await
+        })
+        .await
     }
 
     #[method(override)]
@@ -149,7 +195,13 @@ impl SalesInvoiceItem {
         mut vals_list: Vec<RawVals>,
         sup: Super,
     ) -> Result<Records> {
-        if this.env().context().contains("default_sale_line_id") {
+        if this.env().context().contains("default_sale_line_id")
+            || this.env().context().contains("default_sale_bundle_slot")
+            || vals_list.iter().any(|v| {
+                v.contains("sale_bundle_slot")
+                    && !matches!(v.get("sale_line_id"), Some(Cell::Id(_)))
+            })
+        {
             return Err(Error::validation(
                 "Choose the sales source on the invoice item itself.",
             ));
@@ -174,24 +226,48 @@ impl SalesInvoiceItem {
         // Capture the caller's explicit source just as Accounting does for company account codes.
         let desired = vals_list
             .iter_mut()
-            .map(|vals| match vals.remove("sale_line_id") {
-                None | Some(Cell::Null) => Ok(None),
-                Some(Cell::Id(id)) if id > 0 => Ok(RecId::from_real(id)),
-                _ => Err(Error::validation(
-                    "Choose an existing sales order line as the invoice source.",
-                )),
+            .map(|vals| {
+                let source = match vals.remove("sale_line_id") {
+                    None | Some(Cell::Null) => None,
+                    Some(Cell::Id(id)) if id > 0 => RecId::from_real(id),
+                    _ => {
+                        return Err(Error::validation(
+                            "Choose an existing sales order line as the invoice source.",
+                        ));
+                    }
+                };
+                let slot = match vals.remove("sale_bundle_slot") {
+                    None | Some(Cell::Null) => None,
+                    Some(Cell::BigInt(slot)) if slot.get() > 0 => Some(slot),
+                    _ => return Err(Error::validation("Choose a valid sales package slot.")),
+                };
+                Ok((source, slot))
             })
             .collect::<Result<Vec<_>>>()?;
         tx.savepoint(async |tx| {
             let items: Records = sup.call(tx, this.as_records(), (vals_list,)).await?;
             assign_sources(tx, &items, desired).await?;
-            tx.invalidate_records(&items, Some(&["sale_line_id"]))
+            tx.invalidate_records(&items, Some(&["sale_line_id", "sale_bundle_slot"]))
                 .await?;
             Ok(items)
         })
         .await
     }
 
+    #[method(override)]
+    async fn write(
+        this: &RecordSet<AccountMoveLine>,
+        tx: &mut Transaction,
+        vals: RawVals,
+        sup: Super,
+    ) -> Result<()> {
+        if vals.contains("sale_bundle_slot") {
+            return Err(Error::validation(
+                "A package invoice item keeps the original sales component.",
+            ));
+        }
+        sup.call(tx, this.as_records(), (vals,)).await
+    }
     #[method(override)]
     async fn unlink(
         this: &RecordSet<AccountMoveLine>,
@@ -209,6 +285,11 @@ impl SalesInvoiceItem {
     }
 
     #[constrains(
+        "sale_bundle_slot",
+        "quantity",
+        "price_unit",
+        "discount",
+        "tax_ids",
         "sale_line_id",
         "product_id",
         "product_uom_id",
@@ -269,6 +350,7 @@ impl SalesInvoiceHeader {
                 }
             }
         }
+        validate_package_posting(tx, &moves.ids()).await?;
         sup.call(tx, moves, ()).await
     }
 
@@ -301,7 +383,7 @@ impl SalesInvoiceHeader {
         let src_ids: Vec<i64> = pairs.iter().map(|(s, _)| *s).collect();
         let rows = tx
             .query(
-                "SELECT k.invoice_item_id::int8, k.sale_line_id::int8, s.order_id::int8 \
+                "SELECT k.invoice_item_id::int8, k.sale_line_id::int8, s.order_id::int8, k.bundle_slot,k.bundle_price,k.bundle_quantity \
                  FROM sale_invoice_item k \
                  JOIN sale_order_line s ON s.id = k.sale_line_id \
                  WHERE k.invoice_item_id = ANY($1::int8[])",
@@ -321,11 +403,29 @@ impl SalesInvoiceHeader {
             let sale_line_id: i64 = row.try_get(1).map_err(decode)?;
             let order_id: i64 = row.try_get(2).map_err(decode)?;
             if let Some(&rev_line_id) = rev_by_src.get(&src_line_id) {
+                let slot = row
+                    .try_get::<_, Option<i64>>(3)
+                    .map_err(decode)?
+                    .map(|slot| Cell::BigInt(BigInt::from_i64(slot)))
+                    .unwrap_or(Cell::Null);
                 rev_line_ids.push(rev_line_id);
                 sale_line_ids.insert(sale_line_id);
                 order_ids.insert(order_id);
+                let price = row
+                    .try_get::<_, Option<Decimal>>(4)
+                    .map_err(decode)?
+                    .map(Cell::Decimal)
+                    .unwrap_or(Cell::Null);
+                let qty = row
+                    .try_get::<_, Option<Decimal>>(5)
+                    .map_err(decode)?
+                    .map(Cell::Decimal)
+                    .unwrap_or(Cell::Null);
                 new_links.push(
                     RawVals::new()
+                        .set_cell("bundle_price", price)
+                        .set_cell("bundle_quantity", qty)
+                        .set_cell("bundle_slot", slot)
                         .set_cell("invoice_item_id", Cell::Id(rev_line_id))
                         .set_cell("sale_line_id", Cell::Id(sale_line_id)),
                 );
@@ -340,7 +440,7 @@ impl SalesInvoiceHeader {
                 .env()
                 .records("account.move.line")?
                 .browse(rev_line_ids)?;
-            tx.invalidate_records(&items, Some(&["sale_line_id"]))
+            tx.invalidate_records(&items, Some(&["sale_line_id", "sale_bundle_slot"]))
                 .await?;
             let sol = this
                 .env()
@@ -413,12 +513,12 @@ impl SaleOrder {
 async fn assign_sources(
     tx: &mut Transaction,
     items: &Records,
-    desired: Vec<Option<RecId>>,
+    desired: Vec<(Option<RecId>, Option<BigInt>)>,
 ) -> Result<()> {
-    let mut affected: BTreeSet<RecId> = desired.iter().flatten().copied().collect();
+    let mut affected: BTreeSet<RecId> = desired.iter().filter_map(|(id, _)| *id).collect();
     let mut previous = BTreeMap::new();
     let previous_links = tx.query(
-        "SELECT id::int8, invoice_item_id::int8, sale_line_id::int8 FROM sale_invoice_item WHERE invoice_item_id=ANY($1)",
+        "SELECT id::int8, invoice_item_id::int8, sale_line_id::int8, bundle_slot FROM sale_invoice_item WHERE invoice_item_id=ANY($1)",
         &[&items.ids()],
     ).await?;
     for row in previous_links {
@@ -429,7 +529,14 @@ async fn assign_sources(
             RecId::from_real(sale)
                 .ok_or_else(|| Error::invariant("Invalid stored invoice source."))?,
         );
-        previous.insert(invoice, (link, sale));
+        previous.insert(
+            invoice,
+            (
+                link,
+                sale,
+                row.try_get::<_, Option<i64>>(3).map_err(decode)?,
+            ),
+        );
     }
     let sales = items.env().records("sale.order.line")?.browse_ids(affected);
     authorize_sources(tx, &sales).await?;
@@ -437,7 +544,7 @@ async fn assign_sources(
     let target_orders = items
         .env()
         .records("sale.order.line")?
-        .browse_ids(desired.iter().flatten().copied())
+        .browse_ids(desired.iter().filter_map(|(id, _)| *id))
         .related(tx, "order_id")
         .await?;
     if target_orders
@@ -453,29 +560,163 @@ async fn assign_sources(
     // Only the validated association is elevated. Invoice and sales operations retain
     // the requesting principal and neither document can be created through this model.
     let links = items.env().sudo(true).records("sale.invoice.item")?;
-    for (invoice, target) in items.ids().into_iter().zip(desired) {
+    for (invoice, (target, slot)) in items.ids().into_iter().zip(desired) {
         let target = target.and_then(RecId::as_real).map(|r| r.get());
         let old = previous.get(&invoice).copied();
-        if old.map(|(_, s)| s) == target {
+        if old.map(|(_, s, _)| s) == target {
             continue;
         }
-        if let Some((link, _)) = old {
+        if let Some((link, _, previous_slot)) = old {
+            if previous_slot.is_some() {
+                return Err(Error::validation(
+                    "Keep the original sales source on a package component.",
+                ));
+            }
             links.browse([link])?.unlink(tx).await?;
         }
         if let Some(sale) = target {
-            links
-                .create(
-                    tx,
-                    vec![
-                        RawVals::new()
-                            .set_cell("invoice_item_id", Cell::Id(invoice))
-                            .set_cell("sale_line_id", Cell::Id(sale)),
-                    ],
-                )
-                .await?;
+            let mut vals = RawVals::new()
+                .set_cell("invoice_item_id", Cell::Id(invoice))
+                .set_cell("sale_line_id", Cell::Id(sale));
+            if let Some(slot) = slot {
+                let source = sales.browse([sale])?;
+                let item = items.browse([invoice])?;
+                let (price, qty) = accepted_installment(tx, &source, &item, slot.get()).await?;
+                vals = vals
+                    .set_cell("bundle_slot", Cell::BigInt(slot))
+                    .set_cell("bundle_price", Cell::Decimal(price))
+                    .set_cell("bundle_quantity", Cell::Decimal(qty));
+            }
+            links.create(tx, vec![vals]).await?;
         }
     }
     check_links(tx, items.ids(), "l.id").await
+}
+
+/// An account user may post a derived draft without reading the quotation. Lock and validate
+/// only the commercial lines referenced by this posting before considering prior posted items.
+async fn validate_package_posting(tx: &mut Transaction, moves: &[i64]) -> Result<()> {
+    let affected = tx
+        .query(
+            "SELECT s.id FROM sale_order_line s
+          WHERE s.bundle_snapshot IS NOT NULL AND s.id IN (
+             SELECT k.sale_line_id FROM sale_invoice_item k
+             JOIN account_move_line i ON i.id=k.invoice_item_id WHERE i.move_id=ANY($1))
+          ORDER BY s.id FOR UPDATE",
+            &[&moves],
+        )
+        .await?;
+    let ids = affected
+        .iter()
+        .map(|r| r.try_get(0).map_err(decode))
+        .collect::<Result<Vec<i64>>>()?;
+    if ids.is_empty() {
+        return Ok(());
+    }
+    // A row lock by itself does not advance snapshots in REPEATABLE READ. Two
+    // accountants posting competing credits must conflict on a shared MVCC version.
+    tx.execute(
+        "UPDATE sale_order_line SET write_date=write_date WHERE id=ANY($1)",
+        &[&ids],
+    )
+    .await?;
+    check_links(tx, moves.to_vec(), "m.id").await?;
+    let violations = tx.query(
+        "WITH exposure AS (
+            SELECT s.id, s.product_uom_qty AS ordered, COALESCE((part->>'qty')::numeric,1) AS per,
+                   k.bundle_slot, s.bundle_snapshot->>'returns' AS policy,
+                   SUM(CASE m.move_type WHEN 'out_refund' THEN -i.quantity ELSE i.quantity END) AS qty,
+                   SUM(CASE m.move_type WHEN 'out_refund' THEN -i.price_total ELSE i.price_total END) AS amount
+              FROM sale_invoice_item k
+              JOIN account_move_line i ON i.id=k.invoice_item_id
+              JOIN account_move m ON m.id=i.move_id
+              JOIN sale_order_line s ON s.id=k.sale_line_id
+              LEFT JOIN LATERAL jsonb_array_elements(s.bundle_snapshot->'parts') part
+                     ON (part->>'slot')::bigint=k.bundle_slot
+             WHERE k.sale_line_id=ANY($1) AND m.move_type IN ('out_invoice','out_refund')
+               AND (m.state='posted' OR m.id=ANY($2))
+             GROUP BY s.id,k.bundle_slot,part
+         ) SELECT 1 FROM exposure WHERE qty<0 OR qty>ordered*per OR amount<0
+         UNION ALL
+           SELECT 1 FROM exposure WHERE policy='whole' GROUP BY id
+           HAVING MIN(qty/per)<>MAX(qty/per) OR bool_or(MOD(qty,per)<>0)
+              OR count(*)<>(SELECT CASE WHEN s.bundle_snapshot->>'mode'='pick'
+                         THEN jsonb_array_length(s.bundle_snapshot->'parts') ELSE 1 END
+                         FROM sale_order_line s WHERE s.id=exposure.id)
+         LIMIT 1", &[&ids,&moves],
+    ).await?;
+    if !violations.is_empty() {
+        return Err(Error::validation(
+            "Package invoice and credit quantities must respect the original composition, return policy and remaining invoiced balance.",
+        ));
+    }
+    Ok(())
+}
+
+/// Validate the proposed charge before the link exists. Accounting cannot change the quantity,
+/// price, taxes or discount of the generated installment after the source has been attached.
+/// Actual reversals copy the accepted values from the original source link.
+async fn accepted_installment(
+    tx: &mut Transaction,
+    source: &Records,
+    item: &Records,
+    slot: i64,
+) -> Result<(Decimal, Decimal)> {
+    let Some(data) = crate::bundle::snapshot(&source.cell(tx, "bundle_snapshot").await?)? else {
+        return Err(Error::validation(INCOMPATIBLE));
+    };
+    let index = data
+        .parts
+        .iter()
+        .position(|p| p.slot == slot)
+        .filter(|_| data.mode == "pick")
+        .ok_or_else(|| Error::validation(INCOMPATIBLE))?;
+    let num = crate::amounts::number;
+    let price = num(&source.cell(tx, "price_unit").await?, "price")?;
+    let discount = num(&source.cell(tx, "discount").await?, "discount")?;
+    let ordered = num(&source.cell(tx, "product_uom_qty").await?, "quantity")?;
+    let original =
+        crate::bundle::unit_prices(&data, price, discount, ordered, data.rounding)?[index];
+    let rows=tx.query(
+        "SELECT COALESCE(SUM(sign*i.quantity),0),
+                COALESCE(SUM(sign*ROUND(i.quantity*i.price_unit/$3::numeric)*$3::numeric),0)
+           FROM sale_invoice_item k JOIN account_move_line i ON i.id=k.invoice_item_id
+           JOIN account_move m ON m.id=i.move_id
+           CROSS JOIN LATERAL (SELECT CASE m.move_type WHEN 'out_refund' THEN -1 ELSE 1 END AS sign) direction
+          WHERE k.sale_line_id=$1 AND k.bundle_slot=$2 AND m.state IN ('draft','posted')
+            AND m.move_type IN ('out_invoice','out_refund')",
+        &[&source.int()?, &slot,&data.rounding],
+    ).await?;
+    let row = rows
+        .first()
+        .ok_or_else(|| Error::invariant("Missing package invoice balance."))?;
+    let billed = row.try_get(0).map_err(decode)?;
+    let amount = row.try_get(1).map_err(decode)?;
+    let qty = num(&item.cell(tx, "quantity").await?, "invoice quantity")?;
+    let item_price = num(&item.cell(tx, "price_unit").await?, "invoice unit price")?;
+    let item_discount = num(&item.cell(tx, "discount").await?, "invoice discount")?;
+    let refund = item
+        .related(tx, "move_id")
+        .await?
+        .cell(tx, "move_type")
+        .await?
+        == Cell::Str("out_refund".into());
+    if qty.is_zero() || !item_discount.is_zero() {
+        return Err(Error::validation(INCOMPATIBLE));
+    }
+    let expected = crate::bundle::installment_price(
+        original,
+        billed,
+        amount,
+        if refund { -qty } else { qty },
+        data.rounding,
+    )?;
+    if item_price != expected {
+        return Err(Error::validation(
+            "Use the allocated package component price from the sales order.",
+        ));
+    }
+    Ok((item_price, qty))
 }
 
 async fn check_links(tx: &mut Transaction, ids: Vec<i64>, owner: &'static str) -> Result<()> {
@@ -483,13 +724,17 @@ async fn check_links(tx: &mut Transaction, ids: Vec<i64>, owner: &'static str) -
     let query = format!("SELECT 1 FROM account_move_line l
         JOIN account_move m ON m.id = l.move_id
         JOIN sale_invoice_item link ON link.invoice_item_id=l.id JOIN sale_order_line s ON s.id=link.sale_line_id JOIN sale_order o ON o.id = s.order_id
+        LEFT JOIN LATERAL jsonb_array_elements(s.bundle_snapshot->'parts') part ON (part->>'slot')::bigint=link.bundle_slot
         WHERE {owner} = ANY($1) AND (m.move_type NOT IN ('out_invoice','out_refund')
         OR m.partner_id IS DISTINCT FROM o.partner_invoice_id
         OR m.company_id IS DISTINCT FROM o.company_id OR m.currency_id IS DISTINCT FROM o.currency_id
         OR s.display_type IS NOT NULL OR l.display_type IS DISTINCT FROM 'product'
         OR (NOT COALESCE(s.is_downpayment, false) AND s.product_id IS NULL)
-        OR s.product_id IS DISTINCT FROM l.product_id
-        OR s.product_uom_id IS DISTINCT FROM l.product_uom_id) LIMIT 1");
+        OR (CASE WHEN s.bundle_snapshot->>'mode'='pick' THEN part IS NULL OR link.bundle_quantity IS DISTINCT FROM l.quantity OR link.bundle_price IS DISTINCT FROM l.price_unit OR COALESCE(l.discount,0)<>0
+                    OR (part->>'product')::bigint IS DISTINCT FROM l.product_id OR (part->>'unit')::bigint IS DISTINCT FROM l.product_uom_id
+                    OR ARRAY(SELECT (v #>> '{{}}')::bigint FROM jsonb_array_elements(part->'taxes') v ORDER BY 1)
+                    IS DISTINCT FROM ARRAY(SELECT r.account_tax_id::bigint FROM account_move_line_account_tax_rel r WHERE r.account_move_line_id=l.id ORDER BY 1)
+                 ELSE link.bundle_slot IS NOT NULL OR s.product_id IS DISTINCT FROM l.product_id OR s.product_uom_id IS DISTINCT FROM l.product_uom_id END)) LIMIT 1");
     if !tx.query(&query, &[&ids]).await?.is_empty() {
         return Err(Error::validation(INCOMPATIBLE));
     }
@@ -524,6 +769,18 @@ pub(crate) async fn quantities(
             Error::validation("The invoiced sales quantity exceeds the decimal range.")
         })?;
         result.insert(id, quantity);
+    }
+    // The commercial unit is the package. Never add keyboards and mice as if both were packages.
+    let rows=tx.query("SELECT s.id, MIN(FLOOR(COALESCE(b.qty,0)/(part->>'qty')::numeric))::numeric
+        FROM sale_order_line s CROSS JOIN LATERAL jsonb_array_elements(s.bundle_snapshot->'parts') part
+        LEFT JOIN LATERAL(SELECT SUM(CASE m.move_type WHEN 'out_refund' THEN -l.quantity ELSE l.quantity END) qty
+           FROM sale_invoice_item k JOIN account_move_line l ON l.id=k.invoice_item_id JOIN account_move m ON m.id=l.move_id
+           WHERE k.sale_line_id=s.id AND k.bundle_slot=(part->>'slot')::bigint AND m.state IN ('draft','posted') AND m.move_type IN ('out_invoice','out_refund')) b ON true
+        WHERE s.id=ANY($1) AND s.bundle_snapshot->>'mode'='pick' GROUP BY s.id",&[&ids]).await?;
+    for row in rows {
+        let id = RecId::from_real(row.try_get(0).map_err(decode)?)
+            .ok_or_else(|| Error::invariant("Invalid package line."))?;
+        result.insert(id, row.try_get(1).map_err(decode)?);
     }
     Ok(result)
 }

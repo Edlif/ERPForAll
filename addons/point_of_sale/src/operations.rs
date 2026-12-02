@@ -586,6 +586,24 @@ impl PosSession {
         })
         .await
     }
+    /// Catalog protocol with frozen, customer-selectable kit components for capable terminals.
+    #[method]
+    #[rpc(effect=write)]
+    async fn catalog_v2(
+        this: &RecordSet<PosSession>,
+        tx: &mut Transaction,
+        previous_id: Option<i64>,
+    ) -> Result<Value> {
+        let s = this.ensure_one()?.as_records();
+        let env = session_env(s, tx, false).await?;
+        let s = s.with_env(env);
+        if state(&s, tx).await? != "open" {
+            return Err(invalid("Refresh the catalog from an open shift."));
+        }
+        pricing::catalog(&s, tx, previous_id, true)
+            .await
+            .map(response)
+    }
     #[method]
     #[rpc(effect=write)]
     async fn catalog_v1(this: &RecordSet<PosSession>, tx: &mut Transaction) -> Result<Value> {
@@ -595,7 +613,7 @@ impl PosSession {
         if state(&s, tx).await? != "open" {
             return Err(invalid("Download the catalog from an open register."));
         }
-        pricing::catalog(&s, tx, None).await.map(response)
+        pricing::catalog(&s, tx, None, false).await.map(response)
     }
     #[method]
     #[rpc(effect=write)]
@@ -610,7 +628,7 @@ impl PosSession {
         if state(&s, tx).await? != "open" {
             return Err(invalid("Refresh the catalog from an open shift."));
         }
-        pricing::catalog(&s, tx, Some(previous_id))
+        pricing::catalog(&s, tx, Some(previous_id), false)
             .await
             .map(response)
     }

@@ -28,7 +28,6 @@ import {
   type MembershipRewardRecord,
   type PartnerSummary,
   type PosCashEventRecord,
-  type PosOrderLineRecord,
   type PosOrderSummary,
   type PosRegisterRecord,
   type PosSessionRecord,
@@ -42,7 +41,15 @@ import {
   type PrintJobRecord,
 } from "./devices.js";
 import { describeRejectionReason, ensurePosTranslations } from "./i18n.js";
-import { applyCatalogDelta, frozenUnitPrice, quoteOffline, type StoredCatalog } from "./offline-pricing.js";
+import {
+  applyCatalogDelta,
+  defaultSelection,
+  displayLines,
+  frozenUnitPrice,
+  quoteOffline,
+  resolveBundle,
+  type StoredCatalog,
+} from "./offline-pricing.js";
 import { PosQueueCoordinator, type QueueDiagnostics } from "./queue.js";
 import { createPosStandaloneController } from "./pwa.js";
 import {
@@ -50,6 +57,8 @@ import {
   buildTestReceiptDocument,
   maskMemberCard,
   renderReceiptElement,
+  returnItems,
+  type ReturnItem,
   type PaperWidthMm,
   type ReceiptDocument,
 } from "./receipt.js";
@@ -72,6 +81,7 @@ import {
 import {
   encodeCartPayload,
   type CartPayloadInput,
+  type BundleSelection,
   type CatalogProduct,
   type QuoteResponse,
   type RegisterEventItem,
@@ -220,6 +230,7 @@ export async function terminal(
   let quoteTimer: ReturnType<typeof setTimeout> | null = null;
   let offlineBlockers: readonly string[] = [];
   let offlineCodeNeedsOnline = false;
+  let bundlePicker: { product: CatalogProduct; quantity: Decimal; choices: BundleSelection } | null = null;
   let ambiguousMatches: { raw: string; matches: readonly CatalogProduct[] } | null = null;
 
   // Member & customer search state
@@ -244,7 +255,8 @@ export async function terminal(
   let activeReceiptQueueId: string | null = null;
   let recentOrders: PosOrderSummary[] = [];
   let returnOrder: PosOrderSummary | null = null;
-  let returnLines: PosOrderLineRecord[] = [];
+  let returnLines: ReturnItem[] = [];
+  let returnRequest = 0;
   let returnQtys = new Map<number, string>();
   let returnReason = "";
   let returnMode: "method" | "voucher" = "method";
@@ -352,7 +364,12 @@ export async function terminal(
     const expectedTotal = forOffline && activeQuote ? activeQuote.total : undefined;
     return {
       key: activeDraft.cartKey,
-      lines: activeDraft.lines.map(l => ({ key: l.key, product_id: l.productId, qty: l.qty })),
+      lines: activeDraft.lines.map(l => ({
+        key: l.key,
+        product_id: l.productId,
+        qty: l.qty,
+        ...(l.bundle ? { bundle: l.bundle } : {}),
+      })),
       payments: tenders.map(item => ({
         method_id: item.method_id,
         amount: item.amount,
@@ -422,6 +439,7 @@ export async function terminal(
         if (disposed || seq !== quoteSequence || ac.signal.aborted) return null;
         // Fall through to offline quote only on network loss; business refusals stay visible!
         if (err instanceof Error && err.name === "ClientError" && (err as { kind?: string }).kind !== "network") {
+          activeQuote = null;
           quoteUpdating = false;
           setError(err);
           return null;
@@ -443,6 +461,7 @@ export async function terminal(
         return offlineRes.quote;
       } catch (err) {
         if (disposed || seq !== quoteSequence) return null;
+        activeQuote = null;
         quoteUpdating = false;
         setError(err);
         return null;
@@ -465,31 +484,54 @@ export async function terminal(
     else render();
   }
 
-  function addProductToCart(product: CatalogProduct, incrementQty = Decimal.ONE): void {
+  function addProductToCart(
+    product: CatalogProduct,
+    incrementQty = Decimal.ONE,
+    selected?: BundleSelection,
+  ): void {
     if (!activeDraft || submittingPayment) return;
-    clearAlert();
-    const existingIdx = activeDraft.lines.findIndex(l => l.productId === product.product_id);
-    if (existingIdx >= 0) {
-      const existing = activeDraft.lines[existingIdx]!;
-      const nextQty = Decimal.parse(existing.qty).add(incrementQty);
-      const nextUnit = frozenUnitPrice(product, nextQty);
-      const nextLines = activeDraft.lines.map((l, idx) =>
-        idx === existingIdx ? { ...l, qty: nextQty.toString(), unitPrice: nextUnit.toString() } : l,
+    if (product.bundle?.slots.some(slot => slot.options.length > 1) && !selected) {
+      bundlePicker = { product, quantity: incrementQty, choices: defaultSelection(product)! };
+      mobilePane = "catalog";
+      render();
+      root.querySelector<HTMLSelectElement>("[data-pos-bundle-choice]")?.focus();
+      return;
+    }
+    try {
+      const choices = selected ?? defaultSelection(product);
+      const signature = JSON.stringify(choices);
+      const priceFor = (qty: Decimal) =>
+        resolveBundle(product, qty, "preview", choices)?.unit ?? frozenUnitPrice(product, qty);
+
+      clearAlert();
+      const existingIdx = activeDraft.lines.findIndex(
+        l => l.productId === product.product_id && JSON.stringify(l.bundle) === signature,
       );
-      mutateDraft(d => ({ ...d, lines: nextLines }));
-      announce(`${product.name} × ${nextQty.toString()}`);
-    } else {
-      const unit = frozenUnitPrice(product, incrementQty);
-      const line: DraftLine = {
-        key: `line-${activeDraft.revision}-${product.product_id}`,
-        productId: product.product_id,
-        name: product.name,
-        qty: incrementQty.toString(),
-        unitPrice: unit.toString(),
-        barcode: product.barcode,
-      };
-      mutateDraft(d => ({ ...d, lines: [...d.lines, line] }));
-      announce(`${product.name} × ${incrementQty.toString()}`);
+      if (existingIdx >= 0) {
+        const existing = activeDraft.lines[existingIdx]!;
+        const nextQty = Decimal.parse(existing.qty).add(incrementQty);
+        const nextUnit = priceFor(nextQty);
+        const nextLines = activeDraft.lines.map((l, idx) =>
+          idx === existingIdx ? { ...l, qty: nextQty.toString(), unitPrice: nextUnit.toString() } : l,
+        );
+        mutateDraft(d => ({ ...d, lines: nextLines }));
+        announce(`${product.name} × ${nextQty.toString()}`);
+      } else {
+        const unit = priceFor(incrementQty);
+        const line: DraftLine = {
+          key: `line-${activeDraft.revision}-${product.product_id}`,
+          productId: product.product_id,
+          ...(choices ? { bundle: choices } : {}),
+          name: product.name,
+          qty: incrementQty.toString(),
+          unitPrice: unit.toString(),
+          barcode: product.barcode,
+        };
+        mutateDraft(d => ({ ...d, lines: [...d.lines, line] }));
+        announce(`${product.name} × ${incrementQty.toString()}`);
+      }
+    } catch (error) {
+      setError(error);
     }
   }
 
@@ -499,17 +541,23 @@ export async function terminal(
       mutateDraft(d => ({ ...d, lines: d.lines.filter(l => l.key !== lineKey) }));
       return;
     }
-    const nextLines = activeDraft.lines.map(l => {
-      if (l.key !== lineKey) return l;
-      const prod = activeCatalog?.products.find(p => p.product_id === l.productId);
-      const unitPrice = prod ? frozenUnitPrice(prod, nextQty).toString() : l.unitPrice;
-      return { ...l, qty: nextQty.normalize().toString(), unitPrice };
-    });
-    mutateDraft(d => ({ ...d, lines: nextLines }));
+    try {
+      const nextLines = activeDraft.lines.map(l => {
+        if (l.key !== lineKey) return l;
+        const prod = activeCatalog?.products.find(p => p.product_id === l.productId);
+        const unitPrice = prod
+          ? (resolveBundle(prod, nextQty, lineKey, l.bundle)?.unit ?? frozenUnitPrice(prod, nextQty)).toString()
+          : l.unitPrice;
+        return { ...l, qty: nextQty.normalize().toString(), unitPrice };
+      });
+      mutateDraft(d => ({ ...d, lines: nextLines }));
+    } catch (err) {
+      setError(err);
+    }
   }
 
   async function handleScannedValue(rawValue: string, symbology?: string): Promise<void> {
-    if (leavingRegister) return;
+    if (leavingRegister || bundlePicker) return;
     if (disposed || submittingPayment) return;
     if (testScanMode) {
       lastTestScan = `${rawValue}${symbology ? ` (${symbology})` : ""}`;
@@ -690,7 +738,7 @@ export async function terminal(
     }
     if (session.state === "open" && online) {
       try {
-        const delta = await api.loadCatalog(session.id, reg.company_id[0], cached?.catalog_id ?? null);
+        const delta = await api.loadBundleCatalog(session.id, reg.company_id[0], cached?.catalog_id ?? null);
         const merged = applyCatalogDelta(cached, delta);
         activeCatalog = merged;
         barcodeIndex = buildBarcodeIndex(merged.products);
@@ -906,7 +954,7 @@ export async function terminal(
       currencyPosition,
       locale,
       lines: quote.lines,
-      subtotal: quote.lines
+      subtotal: displayLines(quote.lines)
         .reduce((acc, l) => (l.is_gift ? acc : acc.add(Decimal.parse(l.qty).mul(Decimal.parse(l.unit_price)))), Decimal.ZERO)
         .normalize()
         .toString(),
@@ -1126,6 +1174,7 @@ export async function terminal(
       activeSession = null;
       activeRegister = null;
       activeCatalog = null;
+    bundlePicker = null;
       activeDraft = null;
       activeQuote = null;
       tab = "registers";
@@ -1381,7 +1430,7 @@ export async function terminal(
     const syncCatBtn = button("", () => env.run(async () => {
       if (!activeSession || !activeRegister) return;
       const pk = currentPartitionKey()!;
-      const delta = await api.loadCatalog(activeSession.id, activeRegister.company_id[0], activeCatalog?.catalog_id ?? null);
+      const delta = await api.loadBundleCatalog(activeSession.id, activeRegister.company_id[0], activeCatalog?.catalog_id ?? null);
       activeCatalog = applyCatalogDelta(activeCatalog, delta);
       barcodeIndex = buildBarcodeIndex(activeCatalog.products);
       await storage.putCatalog(pk, activeCatalog);
@@ -1412,9 +1461,25 @@ export async function terminal(
         qtyByProduct.set(l.productId, prev.add(Decimal.parse(l.qty)));
       }
       for (const product of filtered) {
-        const basePrice = frozenUnitPrice(product, Decimal.ONE);
+        const defaultChoices = defaultSelection(product);
+        let priceLabel: string;
+        let unavailable: string | undefined;
+        try {
+          const unit =
+            resolveBundle(product, Decimal.ONE, "preview", defaultChoices)?.unit ??
+            frozenUnitPrice(product, Decimal.ONE);
+          priceLabel = money(unit);
+        } catch (error) {
+          if (product.bundle?.slots.some(slot => slot.options.length > 1)) {
+            priceLabel = t("Choose options");
+          } else {
+            unavailable = errorMessage(error);
+            priceLabel = unavailable;
+          }
+        }
         const inCart = qtyByProduct.get(product.product_id);
         const tile = button("", () => addProductToCart(product), inCart?.isPositive() ? "pos-product-tile pos-product-tile-in-cart" : "pos-product-tile");
+        tile.disabled = unavailable !== undefined;
         if (inCart?.isPositive()) {
           tile.append(el("span", inCart.normalize().toString(), "pos-tile-qty-badge"));
         }
@@ -1423,7 +1488,7 @@ export async function terminal(
           el("span", product.name, "pos-product-name"),
           el("span", product.barcode ?? `#${product.product_id}`, "pos-product-code"),
         );
-        tile.append(info, el("span", money(basePrice), "pos-product-price"));
+        tile.append(info, el("span", priceLabel, "pos-product-price"));
         grid.append(tile);
       }
     };
@@ -1443,7 +1508,74 @@ export async function terminal(
       catScroll.append(box);
     }
 
-    catScroll.append(grid);
+    if (bundlePicker) {
+      const pending = bundlePicker;
+      const bundle = pending.product.bundle!;
+      const panel = el("section", undefined, "pos-bundle-picker");
+      panel.setAttribute("aria-label", pending.product.name);
+      panel.append(el("h3", pending.product.name, "pos-title"));
+      const status = el("output");
+      const apply = button(
+        t("Add to cart"),
+        () => {
+          bundlePicker = null;
+          addProductToCart(pending.product, pending.quantity, pending.choices);
+        },
+        "pos-btn pos-btn-primary",
+      );
+      function preview() {
+        try {
+          const resolved = resolveBundle(pending.product, pending.quantity, "preview", pending.choices)!;
+          status.textContent = money(resolved.unit.mul(pending.quantity));
+          apply.disabled = false;
+        } catch (error) {
+          status.textContent = errorMessage(error);
+          apply.disabled = true;
+        }
+      }
+      for (const slot of bundle.slots) {
+        const label = el("label", undefined, "pos-field");
+        label.append(el("span", `${slot.name} × ${slot.qty}`));
+        const select = document.createElement("select");
+        select.className = "pos-select";
+        select.dataset["posBundleChoice"] = "true";
+        for (const opt of slot.options) {
+          const row = document.createElement("option");
+          row.value = String(opt.product_id);
+          const extra = Decimal.parse(opt.extra).mul(Decimal.parse(slot.qty));
+          row.textContent = opt.item.name + (extra.isZero() ? "" : ` (+${money(extra)})`);
+          row.selected = pending.choices.slots.some(c => c.slot_id === slot.id && c.product_id === opt.product_id);
+          select.append(row);
+        }
+        select.addEventListener("change", () => {
+          pending.choices = {
+            version: 1,
+            slots: pending.choices.slots.map(c =>
+              c.slot_id === slot.id ? { slot_id: slot.id, product_id: Number(select.value) } : c,
+            ),
+          };
+          preview();
+        });
+        label.append(select);
+        panel.append(label);
+      }
+      preview();
+      panel.append(
+        status,
+        apply,
+        button(
+          t("Cancel"),
+          () => {
+            bundlePicker = null;
+            render();
+          },
+          "pos-btn",
+        ),
+      );
+      catScroll.append(panel);
+    } else {
+      catScroll.append(grid);
+    }
     catalogPane.append(catHead, catScroll);
 
     // RIGHT PANE: Cart + Member/Customer + Promo + Totals + Pay
@@ -1527,7 +1659,7 @@ export async function terminal(
     }
 
     // Cart items
-    const quotedByKey = new Map(activeQuote?.lines.map(l => [l.key, l]) ?? []);
+    const quotedByKey = new Map(displayLines(activeQuote?.lines ?? []).map(l => [l.key, l]));
     const cartList = el("div", undefined, "pos-cart-list");
     if (!activeDraft || activeDraft.lines.length === 0) {
       const emptyCart = el("div", undefined, "pos-empty-state");
@@ -1544,6 +1676,10 @@ export async function terminal(
         const displayTotal = qLine ? qLine.total : Decimal.parse(line.qty).mul(Decimal.parse(line.unitPrice)).toString();
         top.append(el("span", line.name, "pos-cart-row-name"), el("span", money(displayTotal), "pos-cart-row-total pos-num"));
         row.append(top);
+        if (qLine?.bundle_group)
+          row.append(
+            el("small", qLine.bundle_group.contents.map(c => `${c.qty} × ${c.name}`).join(" · "), "pos-subtitle"),
+          );
 
         const sub = el("div", undefined, "pos-subtitle");
         const unitStr = money(qLine ? qLine.unit_price : line.unitPrice);
@@ -2145,13 +2281,16 @@ export async function terminal(
     for (const ord of recentOrders) {
       const pick = button(`${ord.name} · ${money(ord.total)}`, () => env.run(async () => {
         if (!activeRegister) return;
+        const request = ++returnRequest;
+        const company = activeRegister.company_id[0];
+        const [records, receipt] = await Promise.all([
+          api.listOrderLines(ord.id, company),
+          api.readReceipt(ord.id, company),
+        ]);
+        if (disposed || request !== returnRequest || activeRegister?.company_id[0] !== company) return;
+        returnLines = returnItems(records, receipt.lines);
         returnOrder = ord;
-        returnLines = await api.listOrderLines(ord.id, activeRegister.company_id[0]);
-        returnQtys = new Map();
-        for (const l of returnLines) {
-          const rem = Decimal.parse(l.qty).sub(Decimal.parse(l.returned_qty)).max(Decimal.ZERO);
-          if (rem.isPositive()) returnQtys.set(l.id, rem.toString());
-        }
+        returnQtys = new Map(returnLines.map(l => [l.id, l.remaining.toString()]));
         render();
       }), returnOrder?.id === ord.id ? "pos-btn pos-btn-active pos-btn-block" : "pos-btn pos-btn-block");
       ordList.append(pick);
@@ -2178,7 +2317,7 @@ export async function terminal(
       table.append(thead);
       const tbody = el("tbody");
       for (const l of returnLines) {
-        const rem = Decimal.parse(l.qty).sub(Decimal.parse(l.returned_qty)).max(Decimal.ZERO);
+        const rem = l.remaining;
         const tr = el("tr");
         const qtyIn = document.createElement("input");
         qtyIn.type = "text";
@@ -2189,7 +2328,7 @@ export async function terminal(
         qtyIn.addEventListener("input", () => { returnQtys.set(l.id, qtyIn.value); });
         const tdIn = el("td", undefined, "pos-num");
         tdIn.append(qtyIn);
-        tr.append(el("td", l.is_gift ? `[${t("Gift")}] ${l.name}` : l.name), el("td", rem.toString(), "pos-num"), tdIn);
+        tr.append(el("td", l.name), el("td", rem.toString(), "pos-num"), tdIn);
         tbody.append(tr);
       }
       table.append(tbody);
@@ -2232,7 +2371,11 @@ export async function terminal(
         const lines: { line_id: number; qty: string }[] = [];
         for (const l of returnLines) {
           const val = parseUserDecimal(returnQtys.get(l.id) ?? "0", locale);
-          if (val && val.isPositive()) lines.push({ line_id: l.id, qty: val.normalize().toString() });
+          if (!val || val.isNegative() || val.gt(l.remaining)) throw new Error(t("Enter a return quantity within the remaining balance."));
+          if (l.wholeSets && val.normalize().scale !== 0) throw new Error(t("Return this bundle in complete sets."));
+          if (val.isPositive()) {
+            for (const line of l.lines) lines.push({ line_id: line.id, qty: val.mul(line.units).normalize().toString() });
+          }
         }
         if (lines.length === 0) throw new Error("Select at least one line with positive return quantity.");
         const res = await api.submitRefund(returnOrder.id, activeRegister.company_id[0], {

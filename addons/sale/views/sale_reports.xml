@@ -57,7 +57,12 @@ The printed sales documents, built on the shared document parts of the web addon
                         <t t-if="line.display_type in ('line_section', 'line_subsection')" t-call="web.document_line_section" columns="columns" text="line.name"/>
                         <t t-elif="line.display_type == 'line_note'" t-call="web.document_line_note" columns="columns" text="line.name"/>
                         <tr t-else="">
-                            <td t-field="line.name"/>
+                            <td>
+                                <span t-field="line.name"/>
+                                <t t-if="line.bundle_contents">
+                                    <div t-foreach="str(line.bundle_contents).split('\n')" t-as="component"><span t-out="component"/></div>
+                                </t>
+                            </td>
                             <td class="text-end"><span t-field="line.product_uom_qty"/> <span t-field="line.product_uom_id.name"/></td>
                             <td class="text-end"><span t-field="line.price_unit" t-options="{'widget': 'float', 'precision': o.currency_id.decimal_places}"/></td>
                             <td t-if="discounted" class="text-end"><span t-if="line.discount" t-field="line.discount"/></td>
@@ -69,7 +74,7 @@ The printed sales documents, built on the shared document parts of the web addon
             </t>
             <!-- A row per tax group. A line's tax amount is one number: when a line has taxes of
                  two groups it cannot be split, and one row of taxes is printed instead. -->
-            <t t-set="mixed" t-value="[line for line in o.order_line if line.tax_ids and len(line.tax_ids.tax_group_id.ids) &gt; 1]"/>
+            <t t-set="mixed" t-value="[line for line in o.order_line if (line.tax_ids and len(line.tax_ids.tax_group_id.ids) &gt; 1) or (line.bundle_contents and line.price_tax)]"/>
             <t t-call="web.document_totals">
                 <t t-call="web.document_total_row" label.translate="Untaxed Amount"><span t-field="o.amount_untaxed"/></t>
                 <t t-if="taxed and not mixed">

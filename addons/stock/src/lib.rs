@@ -37,6 +37,8 @@ erp_sdk::addon!(
 mod assistant_skills;
 mod barcode;
 pub mod batch;
+pub mod bundle;
+mod bundle_availability;
 pub mod error;
 pub mod inventory_count;
 mod link_defaults;

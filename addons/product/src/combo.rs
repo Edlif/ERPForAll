@@ -55,7 +55,11 @@ pub struct ProductComboItem {
     )]
     pub product_id: Option<RecId>,
 
-    /// Extra fee when this option is selected.
+    /// Allocation weight per unit; zero uses the transaction's standalone selling price.
+    #[field(float, digits = "Product Price", string = "Allocation Weight")]
+    pub allocation_weight: Decimal,
+
+    /// Extra fee per unit when this option is selected.
     #[field(float, digits = "Product Price")]
     pub extra_price: Decimal,
 }

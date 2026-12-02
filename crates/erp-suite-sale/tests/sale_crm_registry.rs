@@ -202,6 +202,21 @@ fn crm_combined_layouts_render_with_the_native_view_contract()
             "views/sale_order_views.xml",
             Some("view_order_form"),
         ),
+        (
+            "sale",
+            "views/sale_order_views.xml",
+            Some("view_sale_bundle_configure_form"),
+        ),
+        (
+            "sale",
+            "views/sale_order_views.xml",
+            Some("sale_order_line_view_list"),
+        ),
+        (
+            "sale",
+            "views/sale_order_views.xml",
+            Some("sale_order_line_view_form"),
+        ),
         ("crm", "views/leads.xml", None),
         ("crm", "views/configuration.xml", None),
         ("crm", "views/qualification.xml", None),

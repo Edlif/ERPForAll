@@ -1406,3 +1406,7 @@ html[data-pos-standalone="true"] [data-client-content] {
     box-shadow: none;
   }
 }
+
+.pos-bundle-picker { display: grid; gap: .85rem; padding: 1rem; }
+.pos-bundle-picker label { display: grid; gap: .35rem; }
+.pos-bundle-picker output { font-weight: 650; }

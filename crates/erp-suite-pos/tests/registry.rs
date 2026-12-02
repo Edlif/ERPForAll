@@ -80,7 +80,14 @@ fn retail_backoffice_and_demo_compose() -> Result<(), Box<dyn std::error::Error>
     let mut view_ids = BTreeMap::new();
     let mut views = Vec::new();
     let mut errors = Vec::new();
-    for addon in ["membership", "promotion", "point_of_sale", "pos_restaurant"] {
+    for addon in [
+        "product",
+        "stock",
+        "membership",
+        "promotion",
+        "point_of_sale",
+        "pos_restaurant",
+    ] {
         for area in ["views", "security", "demo"] {
             let dir = root.join(addon).join(area);
             if !dir.exists() {
@@ -88,6 +95,19 @@ fn retail_backoffice_and_demo_compose() -> Result<(), Box<dyn std::error::Error>
             }
             for entry in fs::read_dir(dir)? {
                 let path = entry?.path();
+                if matches!(addon, "product" | "stock")
+                    && !matches!(
+                        path.file_name().and_then(|name| name.to_str()),
+                        Some(
+                            "product_template_views.xml"
+                                | "product_bundle_views.xml"
+                                | "bundle_availability.xml"
+                                | "bundle_views.xml"
+                        )
+                    )
+                {
+                    continue;
+                }
                 if path.extension().and_then(|ext| ext.to_str()) != Some("xml") {
                     continue;
                 }

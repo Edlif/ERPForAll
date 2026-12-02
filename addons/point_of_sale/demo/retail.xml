@@ -155,6 +155,170 @@
     <field name="compute_price">fixed</field>
     <field name="fixed_price">80000</field>
   </record>
+  <record id="demo_bundle_coffee_tmpl" model="product.template" context="{'allowed_company_ids': [ref('membership.demo_operator')], 'create_product_product': False}">
+    <field name="name">Kopi Sangrai Hampers</field>
+    <field name="type">consu</field>
+    <field name="company_id" ref="membership.demo_operator"/>
+    <field name="categ_id" ref="product.product_category_goods"/>
+    <field name="uom_id" ref="uom.product_uom_unit"/>
+    <field name="list_price">80000</field>
+    <field name="taxes_id" eval="[Command.set([ref('demo_tax')])]"/>
+    <field name="supplier_taxes_id" eval="[Command.clear()]"/>
+    <field name="is_storable" eval="True"/>
+  </record>
+  <record id="demo_bundle_coffee" model="product.product">
+    <field name="product_tmpl_id" ref="demo_bundle_coffee_tmpl"/>
+    <field name="default_code">HMP-KOPI</field>
+    <field name="barcode">8990000000167</field>
+    <field name="standard_price">50000</field>
+  </record>
+  <record id="demo_bundle_cup_tmpl" model="product.template" context="{'allowed_company_ids': [ref('membership.demo_operator')], 'create_product_product': False}">
+    <field name="name">Cangkir Hampers</field>
+    <field name="type">consu</field>
+    <field name="company_id" ref="membership.demo_operator"/>
+    <field name="categ_id" ref="product.product_category_goods"/>
+    <field name="uom_id" ref="uom.product_uom_unit"/>
+    <field name="list_price">30000</field>
+    <field name="taxes_id" eval="[Command.set([ref('demo_tax')])]"/>
+    <field name="supplier_taxes_id" eval="[Command.clear()]"/>
+    <field name="is_storable" eval="True"/>
+  </record>
+  <record id="demo_bundle_cup" model="product.product">
+    <field name="product_tmpl_id" ref="demo_bundle_cup_tmpl"/>
+    <field name="default_code">HMP-CANGKIR</field>
+    <field name="barcode">8990000000174</field>
+    <field name="standard_price">15000</field>
+  </record>
+  <record id="demo_bundle_keyboard_tmpl" model="product.template" context="{'allowed_company_ids': [ref('membership.demo_operator')], 'create_product_product': False}">
+    <field name="name">Keyboard Kantor</field>
+    <field name="type">consu</field>
+    <field name="company_id" ref="membership.demo_operator"/>
+    <field name="categ_id" ref="product.product_category_goods"/>
+    <field name="uom_id" ref="uom.product_uom_unit"/>
+    <field name="list_price">275000</field>
+    <field name="taxes_id" eval="[Command.set([ref('demo_tax')])]"/>
+    <field name="supplier_taxes_id" eval="[Command.clear()]"/>
+    <field name="is_storable" eval="True"/>
+  </record>
+  <record id="demo_bundle_keyboard" model="product.product">
+    <field name="product_tmpl_id" ref="demo_bundle_keyboard_tmpl"/>
+    <field name="default_code">KB-JKT</field>
+    <field name="barcode">8990000000112</field>
+    <field name="standard_price">180000</field>
+  </record>
+  <record id="demo_bundle_mouse_tmpl" model="product.template" context="{'allowed_company_ids': [ref('membership.demo_operator')], 'create_product_product': False}">
+    <field name="name">Mouse Kantor</field>
+    <field name="type">consu</field>
+    <field name="company_id" ref="membership.demo_operator"/>
+    <field name="categ_id" ref="product.product_category_goods"/>
+    <field name="uom_id" ref="uom.product_uom_unit"/>
+    <field name="list_price">90000</field>
+    <field name="taxes_id" eval="[Command.set([ref('demo_tax')])]"/>
+    <field name="supplier_taxes_id" eval="[Command.clear()]"/>
+    <field name="is_storable" eval="True"/>
+  </record>
+  <record id="demo_bundle_mouse" model="product.product">
+    <field name="product_tmpl_id" ref="demo_bundle_mouse_tmpl"/>
+    <field name="default_code">MS-JKT</field>
+    <field name="barcode">8990000000129</field>
+    <field name="standard_price">50000</field>
+  </record>
+  <record id="demo_bundle_mouse_pro_tmpl" model="product.template" context="{'allowed_company_ids': [ref('membership.demo_operator')], 'create_product_product': False}">
+    <field name="name">Mouse Ergonomis</field>
+    <field name="type">consu</field>
+    <field name="company_id" ref="membership.demo_operator"/>
+    <field name="categ_id" ref="product.product_category_goods"/>
+    <field name="uom_id" ref="uom.product_uom_unit"/>
+    <field name="list_price">125000</field>
+    <field name="taxes_id" eval="[Command.set([ref('demo_tax')])]"/>
+    <field name="supplier_taxes_id" eval="[Command.clear()]"/>
+    <field name="is_storable" eval="True"/>
+  </record>
+  <record id="demo_bundle_mouse_pro" model="product.product">
+    <field name="product_tmpl_id" ref="demo_bundle_mouse_pro_tmpl"/>
+    <field name="default_code">MS-JKT-PRO</field>
+    <field name="barcode">8990000000136</field>
+    <field name="standard_price">72000</field>
+  </record>
+  <record id="demo_bundle_office_tmpl" model="product.template" context="{'allowed_company_ids': [ref('membership.demo_operator')], 'create_product_product': False}">
+    <field name="name">Paket Kantor</field>
+    <field name="type">combo</field>
+    <field name="company_id" ref="membership.demo_operator"/>
+    <field name="categ_id" ref="product.product_category_goods"/>
+    <field name="uom_id" ref="uom.product_uom_unit"/>
+    <field name="list_price">420000</field>
+    <field name="taxes_id" eval="[Command.clear()]"/>
+    <field name="supplier_taxes_id" eval="[Command.clear()]"/>
+    <field name="bundle_returns">component</field>
+  </record>
+  <record id="demo_bundle_office" model="product.product">
+    <field name="product_tmpl_id" ref="demo_bundle_office_tmpl"/>
+    <field name="default_code">PAKET-KTR</field>
+    <field name="barcode">8990000000143</field>
+    <field name="standard_price">0</field>
+  </record>
+  <record id="demo_bundle_hamper_tmpl" model="product.template" context="{'allowed_company_ids': [ref('membership.demo_operator')], 'create_product_product': False}">
+    <field name="name">Hampers Siap Jual</field>
+    <field name="type">consu</field>
+    <field name="company_id" ref="membership.demo_operator"/>
+    <field name="categ_id" ref="product.product_category_goods"/>
+    <field name="uom_id" ref="uom.product_uom_unit"/>
+    <field name="list_price">110000</field>
+    <field name="taxes_id" eval="[Command.set([ref('demo_tax')])]"/>
+    <field name="supplier_taxes_id" eval="[Command.clear()]"/>
+    <field name="is_storable" eval="True"/>
+    <field name="is_prepacked_bundle" eval="True"/>
+  </record>
+  <record id="demo_bundle_hamper" model="product.product">
+    <field name="product_tmpl_id" ref="demo_bundle_hamper_tmpl"/>
+    <field name="default_code">HAMPER-JKT</field>
+    <field name="barcode">8990000000150</field>
+    <field name="standard_price">65000</field>
+  </record>
+  <record id="demo_bundle_mouse_choices" model="product.combo">
+    <field name="name">Pilihan Mouse Kantor</field>
+    <field name="company_id" ref="membership.demo_operator"/>
+  </record>
+  <record id="demo_bundle_mouse_upgrade" model="product.combo.item">
+    <field name="combo_id" ref="demo_bundle_mouse_choices"/>
+    <field name="product_id" ref="demo_bundle_mouse_pro"/>
+    <field name="extra_price">35000</field>
+  </record>
+  <record id="demo_bundle_slot_keyboard" model="product.bundle.slot">
+    <field name="product_tmpl_id" ref="demo_bundle_office_tmpl"/>
+    <field name="name">Keyboard</field>
+    <field name="sequence">10</field>
+    <field name="default_product_id" ref="demo_bundle_keyboard"/>
+    <field name="quantity">1</field>
+  </record>
+  <record id="demo_bundle_slot_mouse" model="product.bundle.slot">
+    <field name="product_tmpl_id" ref="demo_bundle_office_tmpl"/>
+    <field name="name">Mouse</field>
+    <field name="sequence">20</field>
+    <field name="default_product_id" ref="demo_bundle_mouse"/>
+    <field name="quantity">2</field>
+    <field name="combo_id" ref="demo_bundle_mouse_choices"/>
+  </record>
+  <record id="demo_bundle_slot_coffee" model="product.bundle.slot">
+    <field name="product_tmpl_id" ref="demo_bundle_hamper_tmpl"/>
+    <field name="name">Kopi sangrai</field>
+    <field name="sequence">10</field>
+    <field name="default_product_id" ref="demo_bundle_coffee"/>
+    <field name="quantity">1</field>
+  </record>
+  <record id="demo_bundle_slot_mug" model="product.bundle.slot">
+    <field name="product_tmpl_id" ref="demo_bundle_hamper_tmpl"/>
+    <field name="name">Cangkir</field>
+    <field name="sequence">20</field>
+    <field name="default_product_id" ref="demo_bundle_cup"/>
+    <field name="quantity">1</field>
+  </record>
+  <record id="demo_bundle_assembly" model="stock.bundle.order">
+    <field name="company_id" ref="membership.demo_operator"/>
+    <field name="warehouse_id" search="[('company_id','=',ref('membership.demo_operator')),('active','=',True)]"/>
+    <field name="product_id" ref="demo_bundle_hamper"/>
+    <field name="quantity">3</field>
+  </record>
   <record id="demo_register" model="pos.config">
     <field name="name">Gerai Jakarta</field>
     <field name="code">JKT-01</field>
@@ -207,6 +371,7 @@
     <value eval="ref('demo_cashier')"/>
     <value eval="ref('demo_employee')"/>
   </function>
+  <function model="pos.config" name="_seed_demo_bundles"><value eval="[ref('demo_register')]"/></function>
   <record id="demo_register_partner" model="pos.config">
     <field name="name">Gerai Bandung</field>
     <field name="code">BDG-01</field>

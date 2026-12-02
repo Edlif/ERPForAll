@@ -5,6 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use erp_addon_sale::SaleOrder;
 use erp_addon_stock::StockPicking;
+use erp_sdk::BigInt;
 use erp_sdk::prelude::*;
 use erp_sdk::{Context, Env, ErrorKind, FieldOp, Operation};
 
@@ -53,10 +54,14 @@ struct SaleDeliveryLink {
     company_access = direct(field = "company_id", branch = "exact", empty = "deny"),
     constraints = [
         ("_move", "UNIQUE (move_id)", "A direct delivery move belongs to one order line."),
-        ("_line", "UNIQUE (sale_line_id)", "An order line has one initial direct delivery move.")
+        ("_line_slot", "UNIQUE NULLS NOT DISTINCT (sale_line_id, bundle_slot)", "An order line or package slot has one initial delivery move.")
     ],
 )]
 struct SaleDeliveryMoveLink {
+    /// Accepted package slot, independent of later edits to the product recipe.
+    #[field(bigint)]
+    bundle_slot: Option<BigInt>,
+
     #[field(
         many2one,
         comodel = "res.company",
@@ -103,6 +108,7 @@ struct DirectSalesOrder {
 }
 
 struct Demand {
+    slot: Option<i64>,
     line: i64,
     order: i64,
     company: i64,
@@ -194,6 +200,7 @@ async fn demand(
             "company_id",
             "display_type",
             "is_downpayment",
+            "bundle_snapshot",
             "product_id",
             "product_uom_id",
             "product_uom_qty",
@@ -204,7 +211,7 @@ async fn demand(
     let rows = tx
         .query(
             "SELECT l.id, l.order_id, l.company_id, l.product_id, l.product_uom_id, \
-                    l.product_uom_qty, l.display_type, l.is_downpayment \
+                    l.product_uom_qty, l.display_type, l.is_downpayment, l.bundle_snapshot::text \
              FROM sale_order_line l WHERE l.id = ANY($1) AND l.order_id = ANY($2) ORDER BY l.id",
             &[&lines, &ids],
         )
@@ -248,13 +255,60 @@ async fn demand(
         .iter()
         .map(|row| Ok((row.try_get::<_, i64>(0).map_err(decode)?, row.try_get::<_, String>(1).map_err(decode)?)))
         .collect::<Result<BTreeMap<_, _>>>()?;
+    let mut expanded = i64::try_from(items.len()).map_err(|_| row_limit(limit))?;
     for (product, row) in items {
+        let line: i64 = row.try_get(0).map_err(decode)?;
+        let order: i64 = row.try_get(1).map_err(decode)?;
+        let company: i64 = row.try_get(2).map_err(decode)?;
+        let qty: Decimal = row.try_get(5).map_err(decode)?;
+        if let Some(raw) = row.try_get::<_, Option<String>>(8).map_err(decode)? {
+            let recipe: erp_addon_sale::bundle::Snapshot = erp_sdk::serde_json::from_str(&raw)
+                .map_err(|_| Error::invariant("Invalid confirmed sales package."))?;
+            if recipe.mode == "pick" {
+                expanded -= 1;
+                let scope = company_scope(env, company);
+                let parts = authorize(
+                    tx,
+                    &scope,
+                    "product.product",
+                    recipe.parts.iter().map(|part| part.product),
+                    &["type", "uom_id"],
+                )
+                .await?;
+                for part in recipe.parts {
+                    let item = parts.browse([part.product])?;
+                    if item.cell(tx, "type").await? != Cell::Str("consu".into())
+                        || item.cell(tx, "uom_id").await? != Cell::Id(part.unit)
+                    {
+                        return Err(Error::validation(
+                            "The accepted component or its stock unit has changed; revise the quotation before confirming.",
+                        ));
+                    }
+                    result.entry(order).or_default().push(Demand {
+                        line,
+                        order,
+                        company,
+                        product: part.product,
+                        unit: part.unit,
+                        quantity: qty.checked_mul(part.qty).ok_or_else(|| {
+                            Error::validation("Bundle delivery quantity overflow.")
+                        })?,
+                        slot: Some(part.slot),
+                    });
+                    expanded += 1;
+                    if expanded > limit {
+                        return Err(row_limit(limit));
+                    }
+                }
+                continue;
+            }
+        }
         match kinds.get(&product).map(String::as_str) {
             Some("service") => continue,
             Some("consu") => {}
             Some(_) => {
                 return Err(Error::user(
-                    "Delivery of bundled products requires a later release.",
+                    "Configure this package on the quotation before confirming delivery.",
                 ));
             }
             None => return Err(Error::access(DEMAND_ACCESS)),
@@ -270,6 +324,7 @@ async fn demand(
         }
         let unit: Option<i64> = row.try_get(4).map_err(decode)?;
         let demand = Demand {
+            slot: None,
             line: row.try_get(0).map_err(decode)?,
             order: row.try_get(1).map_err(decode)?,
             company: row.try_get(2).map_err(decode)?,
@@ -502,6 +557,7 @@ impl Plan {
             ));
         };
         let picking_id = *picking_id;
+        let slots: Vec<Option<i64>> = self.moves.iter().map(|line| line.slot).collect();
         let lines: Vec<i64> = self.moves.iter().map(|line| line.line).collect();
         let values = self
             .moves
@@ -532,9 +588,9 @@ impl Plan {
             &[&self.company, &self.order, &picking_id],
         ).await?;
         tx.execute(
-            "INSERT INTO sale_stock_delivery_move_link (company_id, move_id, sale_line_id) \
-             SELECT $1, move_id, line_id FROM unnest($2::int8[], $3::int8[]) AS link(move_id, line_id)",
-            &[&self.company, &moves, &lines],
+            "INSERT INTO sale_stock_delivery_move_link (company_id, move_id, sale_line_id, bundle_slot) \
+             SELECT $1, move_id, line_id, slot FROM unnest($2::int8[], $3::int8[], $4::int8[]) AS link(move_id, line_id, slot)",
+            &[&self.company, &moves, &lines, &slots],
         ).await?;
         crate::delivered::refresh(tx, &env.records("sale.order.line")?.browse(lines)?).await?;
         tx.invalidate_records(&picking, Some(&["sale_order_id", "sale_order_count"]))

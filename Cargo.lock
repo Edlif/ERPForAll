@@ -1991,6 +1991,8 @@ dependencies = [
  "erp-addon-uom",
  "erp-sdk",
  "erp-testkit",
+ "rust_decimal",
+ "serde",
  "tokio",
  "toml 0.8.23",
 ]
@@ -8972,6 +8974,7 @@ dependencies = [
  "cfg-if",
  "once_cell",
  "rustversion",
+ "serde",
  "wasm-bindgen-macro",
  "wasm-bindgen-shared",
 ]

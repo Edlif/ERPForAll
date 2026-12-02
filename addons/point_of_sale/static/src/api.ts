@@ -328,6 +328,16 @@ export class PosApi {
     return decodeCatalogResponse(raw);
   }
 
+  async loadBundleCatalog(sessionId: number, companyId: number, previousId?: number | null): Promise<CatalogResponse> {
+    const raw = await this.rpc.call(
+      "pos.session",
+      "catalog_v2",
+      { ids: [sessionId], previous_id: previousId ?? null, context: this.ctx(companyId) },
+      { write: true },
+    );
+    return decodeCatalogResponse(raw);
+  }
+
   async quote(
     sessionId: number,
     companyId: number,

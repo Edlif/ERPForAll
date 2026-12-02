@@ -10,14 +10,14 @@ type Key = (i64, i64);
 // own endpoints and ownership; the picking defaults are not reliable evidence of a crossing.
 const PLAN: &str = "
 WITH candidates AS (
-    SELECT m.id AS move_id, l.id AS line_id, l.company_id, l.product_id, l.location_id,
+    SELECT p.id AS picking_id,m.id AS move_id, l.id AS line_id, l.company_id, l.product_id, l.location_id,
            l.location_dest_id, l.owner_id
     FROM public.stock_move m JOIN public.stock_picking p ON p.id=m.picking_id
     JOIN public.stock_move_line l ON l.move_id=m.id AND l.picking_id=p.id
     WHERE p.id=ANY($1) AND p.state NOT IN ('done','cancel') AND m.state NOT IN ('done','cancel')
       AND l.membership='open' AND l.active AND l.done_at IS NULL AND l.quantity_product_uom>0
     UNION ALL
-    SELECT m.id,NULL,m.company_id,m.product_id,m.location_id,m.location_dest_id,NULL
+    SELECT p.id,m.id,NULL,m.company_id,m.product_id,m.location_id,m.location_dest_id,NULL
     FROM public.stock_move m JOIN public.stock_picking p ON p.id=m.picking_id
     WHERE p.id=ANY($1) AND p.state='draft' AND m.state='draft'
       AND m.quantity=0 AND m.product_uom_qty>0
@@ -27,8 +27,11 @@ FROM candidates c
 JOIN public.product_product v ON v.id=c.product_id JOIN public.product_template t ON t.id=v.product_tmpl_id
 JOIN public.stock_location src ON src.id=c.location_id JOIN public.stock_location dst ON dst.id=c.location_dest_id
 JOIN public.res_company co ON co.id=c.company_id
-WHERE t.is_storable AND src.usage='supplier' AND dst.usage IN ('internal','transit')
-  AND dst.company_id=c.company_id AND (c.owner_id IS NULL OR c.owner_id=co.partner_id)
+WHERE t.is_storable AND (c.owner_id IS NULL OR c.owner_id=co.partner_id)
+  AND ((src.usage='supplier' AND dst.usage IN ('internal','transit') AND dst.company_id=c.company_id)
+       OR (EXISTS (SELECT 1 FROM public.stock_bundle_order b WHERE b.picking_id=c.picking_id)
+           AND ((src.usage='production' AND dst.usage='internal' AND dst.company_id=c.company_id)
+             OR (dst.usage='production' AND src.usage='internal' AND src.company_id=c.company_id))))
 LIMIT $2";
 
 const COMPLETED: &str = "
@@ -37,8 +40,11 @@ JOIN public.product_product v ON v.id=l.product_id JOIN public.product_template 
 JOIN public.stock_location src ON src.id=l.location_id JOIN public.stock_location dst ON dst.id=l.location_dest_id
 JOIN public.res_company co ON co.id=l.company_id
 WHERE l.id=ANY($1) AND l.membership='done' AND l.done_at IS NOT NULL AND l.quantity_product_uom>0
-  AND t.is_storable AND src.usage='supplier' AND dst.usage IN ('internal','transit')
-  AND dst.company_id=l.company_id AND (l.owner_id IS NULL OR l.owner_id=co.partner_id)";
+  AND t.is_storable AND (l.owner_id IS NULL OR l.owner_id=co.partner_id)
+  AND ((src.usage='supplier' AND dst.usage IN ('internal','transit') AND dst.company_id=l.company_id)
+       OR (EXISTS (SELECT 1 FROM public.stock_bundle_order b WHERE b.picking_id=l.picking_id)
+           AND ((src.usage='production' AND dst.usage='internal' AND dst.company_id=l.company_id)
+             OR (dst.usage='production' AND src.usage='internal' AND src.company_id=l.company_id))))";
 
 #[derive(Default)]
 struct Admitted(Option<BTreeSet<Key>>);
@@ -90,7 +96,7 @@ async fn authorize_plan(tx: &mut Transaction, records: &Records) -> Result<BTree
     let env = records.env();
     if !tx.has_group(env, "stock.group_stock_manager").await? {
         return Err(Error::access(
-            "Only stock managers may admit a valued stock receipt.",
+            "Only stock managers may admit a valued receipt or bundle operation.",
         ));
     }
     let over_limit = rows.len() > limit;

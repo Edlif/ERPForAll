@@ -15,7 +15,12 @@ pub const DISPLAY_TYPES: [&str; 3] = ["line_section", "line_subsection", "line_n
 /// the down-payment flag the guards read, and the invoicing method, quantities and status. Refused
 /// on create and write for every caller, also with sudo, through the order's line commands and as
 /// `default_<field>` context keys.
-const DERIVED_FIELDS: [&str; 11] = [
+const DERIVED_FIELDS: [&str; 16] = [
+    "bundle_snapshot",
+    "bundle_confirmed",
+    "bundle_contents",
+    "bundle_configurable",
+    "bundle_component_taxes",
     "state",
     "date_order",
     "company_id",
@@ -197,6 +202,24 @@ pub struct SaleOrderLine {
         string = "Product"
     )]
     pub product_id: Option<RecId>,
+    /// Explicit optional component selections keyed by catalog slot identifier.
+    #[field(json, string = "Package choices")]
+    pub bundle_choices: Option<erp_sdk::serde_json::Value>,
+    /// Immutable configuration, component tax identities and allocation weights for this order.
+    #[field(json, readonly = true, copy = false, string = "Package snapshot")]
+    pub bundle_snapshot: Option<erp_sdk::serde_json::Value>,
+    /// Keeps the first accepted composition immutable even if the document is later reopened.
+    #[field(boolean, readonly = true, default = false, copy = false)]
+    pub bundle_confirmed: bool,
+    /// Whether the package offers substitutions on the quotation.
+    #[field(boolean, readonly = true, copy = false)]
+    pub bundle_configurable: bool,
+    /// The tax labels on this commercial line summarize the taxes of its selected components.
+    #[field(boolean, readonly = true, copy = false)]
+    pub bundle_component_taxes: bool,
+    /// Human-readable list of the units sold in each package.
+    #[field(text, readonly = true, copy = false, string = "Package contents")]
+    pub bundle_contents: Option<Arc<str>>,
     /// The description; the product's name when a product is chosen.
     #[field(
         text,
@@ -776,7 +799,7 @@ impl SaleOrderLine {
             .filter(|(_, product)| {
                 product
                     .and_then(|product| facts.get(&product))
-                    .is_some_and(|facts| facts.kind.as_deref() == Some("consu"))
+                    .is_some_and(|facts| matches!(facts.kind.as_deref(), Some("consu" | "combo")))
             })
             .map(|(line, _)| *line)
             .collect();
@@ -866,7 +889,7 @@ impl SaleOrderLine {
 
     /// On a confirmed order, the ordered (policy `order`) or delivered (policy `delivery`)
     /// quantity less the invoiced one; zero otherwise (
-    #[compute(depends = ["state", "product_uom_qty", "qty_delivered", "qty_invoiced", "invoice_policy"])]
+    #[compute(depends = ["state", "product_uom_qty", "qty_delivered", "qty_invoiced", "invoice_policy", "invoice_item_link_ids", "invoice_item_link_ids.invoice_item_id.quantity", "invoice_item_link_ids.invoice_item_id.move_id.state", "invoice_item_link_ids.invoice_item_id.move_id.move_type"])]
     async fn _compute_qty_to_invoice(
         this: &RecordSet<SaleOrderLine>,
         tx: &mut Transaction,
@@ -879,6 +902,8 @@ impl SaleOrderLine {
         let ordered = this.mapped(tx, SaleOrderLine::PRODUCT_UOM_QTY).await?;
         let delivered = this.mapped(tx, SaleOrderLine::QTY_DELIVERED).await?;
         let invoiced = this.mapped(tx, SaleOrderLine::QTY_INVOICED).await?;
+        let snapshots = this.as_records().cells(tx, "bundle_snapshot").await?;
+        let records = this.as_records();
         let rows = states
             .into_iter()
             .zip(kinds)
@@ -893,6 +918,22 @@ impl SaleOrderLine {
                 })
             };
             let quantity = match (open, policy.as_deref()) {
+                (true, Some(policy)) if matches!(snapshots[index], Cell::Json(_)) => {
+                    let snap = crate::bundle::snapshot(&snapshots[index])?
+                        .ok_or_else(|| Error::invariant("Missing package composition."))?;
+                    if snap.mode == "pick" {
+                        let line = records.browse_ids([records.rec_ids()[index]]);
+                        let quantities =
+                            crate::bundle::invoice_balance(tx, &line, policy, &snap).await?;
+                        crate::bundle::pending_packages(&snap, &quantities.outstanding)?
+                    } else {
+                        left(if policy == "delivery" {
+                            delivered
+                        } else {
+                            ordered
+                        })?
+                    }
+                }
                 (true, Some("delivery")) => left(delivered)?,
                 (true, _) => left(ordered)?,
                 (false, _) => Decimal::ZERO,
@@ -914,13 +955,30 @@ impl SaleOrderLine {
         let lines = facts(this, tx).await?;
         let policies = this.mapped(tx, SaleOrderLine::INVOICE_POLICY).await?;
         let rec_ids = this.as_records().rec_ids().to_vec();
+        let packages: Vec<i64> = rec_ids
+            .iter()
+            .zip(this.as_records().cells(tx, "bundle_snapshot").await?)
+            .filter(|(_, cell)| matches!(cell, Cell::Json(_)))
+            .filter_map(|(id, _)| id.as_real().or(id.origin()).map(|v| v.get()))
+            .collect();
+        let mut billed_packages = BTreeSet::new();
+        if !packages.is_empty() {
+            let rows=tx.query("SELECT DISTINCT k.sale_line_id FROM sale_invoice_item k
+                JOIN account_move_line i ON i.id=k.invoice_item_id JOIN account_move m ON m.id=i.move_id
+                WHERE k.sale_line_id=ANY($1) AND m.move_type='out_invoice' AND m.state IN ('draft','posted')",&[&packages]).await?;
+            for row in rows {
+                billed_packages.insert(row.try_get::<_, i64>(0).map_err(|e| {
+                    Error::db("Reading invoiced package status failed.").with_source(e)
+                })?);
+            }
+        }
         let needs_delivery_check = lines.iter().zip(&policies).any(|(line, policy)| {
             line.state == "sale"
                 && !line.downpayment
                 && line.to_invoice.is_zero()
                 && line.invoiced < line.ordered
                 && policy.as_deref() == Some("delivery")
-                && !line.delivered.is_zero()
+                && (!line.delivered.is_zero() || billed_packages.contains(&line.id.get()))
         });
         let finished_deliveries: std::collections::BTreeSet<RecId> = if needs_delivery_check {
             this.as_records()
@@ -943,6 +1001,9 @@ impl SaleOrderLine {
             {
                 "upselling"
             } else if line.invoiced >= line.ordered
+                || (billed_packages.contains(&rec_id.get())
+                    && (policy.as_deref() == Some("order")
+                        || finished_deliveries.contains(&rec_id)))
                 || (policy.as_deref() == Some("delivery")
                     && !line.delivered.is_zero()
                     && finished_deliveries.contains(&rec_id))
@@ -1143,6 +1204,7 @@ impl SaleOrderLine {
             }
         }
         let lines = sup.call(tx, this.as_records(), (vals_list,)).await?;
+        crate::bundle::update(tx, &lines).await?;
         crate::amounts::sync_lines(tx, &env, &lines).await?;
         Ok(lines)
     }
@@ -1156,7 +1218,7 @@ impl SaleOrderLine {
     async fn write(
         this: &RecordSet<SaleOrderLine>,
         tx: &mut Transaction,
-        vals: RawVals,
+        mut vals: RawVals,
         sup: Super,
     ) -> Result<()> {
         refuse_derived(tx, &vals)?;
@@ -1172,7 +1234,54 @@ impl SaleOrderLine {
             return sup.call(tx, records, (vals,)).await;
         }
         let env = this.env().clone();
+        let edit_bundle = [
+            "product_id",
+            "product_uom_id",
+            "product_uom_qty",
+            "bundle_choices",
+        ]
+        .iter()
+        .any(|field| vals.contains(field));
+        let changes_price = ["price_unit", "discount", "tax_ids"]
+            .iter()
+            .any(|field| vals.contains(field) || vals.commands(field).is_some());
+        if edit_bundle || changes_price {
+            records.check_access(tx, erp_sdk::Operation::Write).await?;
+            records
+                .related(tx, "order_id")
+                .await?
+                .lock_for_update(tx, true)
+                .await?;
+            records.lock_for_update(tx, true).await?;
+        }
+        if !edit_bundle
+            && (vals.contains("tax_ids") || vals.commands("tax_ids").is_some())
+            && records
+                .cells(tx, "bundle_component_taxes")
+                .await?
+                .contains(&Cell::Bool(true))
+        {
+            return Err(Error::user(
+                "Taxes on a picked package come from its selected components and fiscal position.",
+            ));
+        }
         let lines = facts(this, tx).await?;
+        if edit_bundle || changes_price {
+            for ((line, snapshot), sealed) in lines
+                .iter()
+                .zip(records.cells(tx, "bundle_snapshot").await?)
+                .zip(records.cells(tx, "bundle_confirmed").await?)
+            {
+                if sealed == Cell::Bool(true)
+                    || (!matches!(line.state.as_str(), "draft" | "sent")
+                        && matches!(snapshot, Cell::Json(_)))
+                {
+                    return Err(Error::user(
+                        "The accepted package configuration, quantity and price are fixed. Use a return or a new quotation.",
+                    ));
+                }
+            }
+        }
         // a line never changes its order, directly or through another order's `order_line`
         // commands (which write the inverse here): both orders' states, locks and totals would
         // have to be checked and kept, and the reference has no flow that moves a line
@@ -1339,9 +1448,30 @@ impl SaleOrderLine {
                 )));
             }
         }
+        if vals.contains("product_id") && !vals.contains("bundle_choices") {
+            // A replacement SKU cannot inherit slot identities belonging to the old package.
+            if let Some(Cell::Id(target)) = vals.get("product_id") {
+                let changed: Vec<_> = lines
+                    .iter()
+                    .filter(|line| line.product.map(RecId::get) != Some(*target))
+                    .map(|l| l.id)
+                    .collect();
+                if !changed.is_empty() {
+                    records
+                        .browse_ids(changed)
+                        .write_base(tx, RawVals::new().set_cell("bundle_choices", Cell::Null))
+                        .await?;
+                }
+            } else {
+                vals.insert("bundle_choices".into(), Cell::Null);
+            }
+        }
         sup.call(tx, records, (vals,)).await?;
         if reprice || retax {
             crate::amounts::reprice(tx, &env, records, &manual, reprice, retax).await?;
+        }
+        if edit_bundle {
+            crate::bundle::update(tx, records).await?;
         }
         crate::amounts::sync_lines(tx, &env, records).await
     }
@@ -1357,6 +1487,16 @@ impl SaleOrderLine {
         let env = this.env().clone();
         let lines = facts(this, tx).await?;
         refuse_closed(&line_orders(tx, &env, &lines).await?, "deleted", true)?;
+        if this
+            .as_records()
+            .cells(tx, "bundle_confirmed")
+            .await?
+            .contains(&Cell::Bool(true))
+        {
+            return Err(Error::user(
+                "Keep confirmed package lines for delivery and credit tracking.",
+            ));
+        }
         let kept: Records = this.as_records().call(tx, "_check_line_unlink", ()).await?;
         if !kept.is_empty() {
             let set = RecordSet::<SaleOrderLine>::try_from(kept)?;

@@ -11,6 +11,10 @@ use erp_sdk::sql_objects::{
 pub static MANIFEST: SqlObjectManifest = SqlObjectManifest::new(
     "stock",
     &[
+        "bundle_identity_frozen",
+        "fn_bundle_identity",
+        "bundle_template_change",
+        "bundle_variant_change",
         "done_at_immutable",
         "done_row_fixed",
         "correction_row_immutable",
@@ -382,6 +386,80 @@ object!(
             "stock_policy_truncate_guard",
             "stock.location.policy",
             "fn_policy_keep"
+        )
+    )
+);
+
+// A document-line fast path may classify ordinary goods without loading a recipe. Therefore
+// a packed SKU's identity also has to survive catalog writes, including delegation and upsert.
+object!(
+    BUNDLE_IDENTITY,
+    SqlObjectDecl::condition(
+        "stock",
+        "bundle_identity_frozen",
+        SqlConditionDecl::new(
+            "ERP06",
+            "stock_bundle_identity_frozen",
+            crate::bundle::FROZEN_SKU
+        )
+        .kind(SqlConditionKind::Validation)
+    )
+);
+
+object!(
+    BUNDLE_IDENTITY_FUNCTION,
+    SqlObjectDecl::function(
+        "stock","fn_bundle_identity",
+        SqlFunctionDecl::new("stock_guard_bundle_identity", SqlLanguage::PlPgSql, SqlResult::Trigger,
+            r#"
+DECLARE frozen boolean;
+BEGIN
+    IF TG_TABLE_NAME = 'product_template' THEN
+        SELECT EXISTS (
+            SELECT 1 FROM old_rows o JOIN new_rows n ON n.id=o.id
+            JOIN public.product_product p ON p.product_tmpl_id=n.id
+            JOIN public.stock_bundle_recipe r ON r.product_id=p.id
+            WHERE (n.type,n.is_prepacked_bundle,n.is_storable,n.uom_id,n.tracking,n.company_id)
+                IS DISTINCT FROM (o.type,o.is_prepacked_bundle,o.is_storable,o.uom_id,o.tracking,o.company_id)
+        ) INTO frozen;
+    ELSE
+        SELECT EXISTS (
+            SELECT 1 FROM old_rows o JOIN new_rows n ON n.id=o.id
+            JOIN public.stock_bundle_recipe r ON r.product_id=n.id
+            WHERE n.product_tmpl_id IS DISTINCT FROM o.product_tmpl_id
+        ) INTO frozen;
+    END IF;
+    IF frozen THEN
+        RAISE EXCEPTION 'assembled SKU identity is frozen'
+            USING ERRCODE='ERP06', CONSTRAINT='stock_bundle_identity_frozen';
+    END IF;
+    RETURN NULL;
+END"#).deps(&[SqlDep::Model("stock.bundle.recipe"),SqlDep::Model("product.product"),
+    SqlDep::Model("product.template"),SqlDep::Object{addon:"stock",key:"bundle_identity_frozen"}])
+    )
+);
+
+object!(
+    BUNDLE_TEMPLATE_CHANGE,
+    SqlObjectDecl::trigger(
+        "stock",
+        "bundle_template_change",
+        update(
+            "stock_bundle_template_identity",
+            "product.template",
+            "fn_bundle_identity"
+        )
+    )
+);
+object!(
+    BUNDLE_VARIANT_CHANGE,
+    SqlObjectDecl::trigger(
+        "stock",
+        "bundle_variant_change",
+        update(
+            "stock_bundle_variant_identity",
+            "product.product",
+            "fn_bundle_identity"
         )
     )
 );

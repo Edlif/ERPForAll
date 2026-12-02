@@ -3,6 +3,7 @@
 
 use std::collections::BTreeMap;
 
+use erp_sdk::BigInt;
 use erp_sdk::money::{Increment, RoundingMode};
 use erp_sdk::prelude::*;
 use erp_sdk::settings::ParameterDecl;
@@ -168,6 +169,7 @@ async fn invoice_items(
             "product_uom_id",
             "tax_ids",
             "qty_to_invoice",
+            "bundle_snapshot",
             "invoice_policy",
             "is_downpayment",
             "display_type",
@@ -184,6 +186,22 @@ async fn invoice_items(
     let quantities = lines.cells(tx, "qty_to_invoice").await?;
     let kinds = lines.cells(tx, "display_type").await?;
     let advances = lines.cells(tx, "is_downpayment").await?;
+    let snapshots = lines.cells(tx, "bundle_snapshot").await?;
+    let package_lines: Vec<_> = lines
+        .ids()
+        .into_iter()
+        .zip(&snapshots)
+        .filter_map(|(id, snapshot)| matches!(snapshot, Cell::Json(_)).then_some(id))
+        .collect();
+    // A partial component credit can leave the number of complete invoiced packages
+    // unchanged. Publish an MVCC version so concurrent draft requests cannot claim it twice.
+    if !package_lines.is_empty() {
+        tx.execute(
+            "UPDATE sale_order_line SET write_date=write_date WHERE id=ANY($1)",
+            &[&package_lines],
+        )
+        .await?;
+    }
     let digits = erp_addon_base::decimal_precision::precision_get(env, tx, "Product Unit").await?;
     let precision = Increment::from_places(digits).map_err(|e| Error::validation(e.to_string()))?;
     let mut eligible = Vec::new();
@@ -203,7 +221,9 @@ async fn invoice_items(
         let qty = precision
             .quantize(qty, RoundingMode::HalfAwayFromZero)
             .map_err(|e| Error::validation(e.to_string()))?;
-        if qty.is_zero() {
+        if qty.is_zero()
+            && !crate::bundle::snapshot(&snapshots[index])?.is_some_and(|s| s.mode == "pick")
+        {
             continue;
         }
         if advances[index] == Cell::Bool(true) {
@@ -237,51 +257,149 @@ async fn invoice_items(
     let discounts = source.cells(tx, "discount").await?;
     let analytics = source.cells(tx, "analytic_account_id").await?;
     let distributions = source.cells(tx, "analytic_distribution").await?;
-    // When all remaining lines are negative (e.g. a customer return) or their net subtotal is
-    // negative, generate a customer credit note (`out_refund`) with negated positive quantities.
-    let mut net_estimate = Decimal::ZERO;
-    let all_negative = eligible.iter().all(|(_, qty)| *qty < Decimal::ZERO);
-    for (index, (_, qty)) in eligible.iter().enumerate() {
-        let price = match prices.get(index) {
-            Some(Cell::Decimal(p)) => *p,
-            _ => Decimal::ZERO,
-        };
-        let disc = match discounts.get(index) {
-            Some(Cell::Decimal(d)) => *d,
-            _ => Decimal::ZERO,
-        };
-        let factor = Decimal::ONE - disc / Decimal::from(100);
-        net_estimate += *qty * price * factor;
+    let mut rows = Vec::new();
+    let mut headings = BTreeMap::new();
+    for (index, (id, qty)) in eligible.into_iter().enumerate() {
+        let line = source.browse([id])?;
+        let base = RawVals::new()
+            .set_cell("sale_line_id", Cell::Id(id))
+            .set_cell("sequence", sequences[index].clone())
+            .set_cell("analytic_account_id", analytics[index].clone())
+            .set_cell("analytic_distribution", distributions[index].clone());
+        let price = crate::amounts::number(&prices[index], "price_unit")?;
+        let discount = crate::amounts::number(&discounts[index], "discount")?;
+        let snap = crate::bundle::snapshot(&line.cell(tx, "bundle_snapshot").await?)?;
+        if let Some(snap) = snap.as_ref()
+            && snap.mode == "pick"
+        {
+            let rounding = snap.rounding;
+            let order_qty =
+                crate::amounts::number(&line.cell(tx, "product_uom_qty").await?, "quantity")?;
+            let allocated = crate::bundle::unit_prices(snap, price, discount, order_qty, rounding)?;
+            let Cell::Str(policy) = line.cell(tx, "invoice_policy").await? else {
+                return Err(Error::validation(
+                    "Choose an invoicing policy for the package.",
+                ));
+            };
+            let balance = crate::bundle::invoice_balance(tx, &line, &policy, snap).await?;
+            let Cell::Str(name) = &descriptions[index] else {
+                return Err(Error::invariant("Missing sales package name."));
+            };
+            headings.insert(id, name.clone());
+            for ((part, remaining), unit_price) in
+                snap.parts.iter().zip(balance.outstanding).zip(allocated)
+            {
+                if remaining.is_zero() {
+                    continue;
+                }
+                let unit_price = crate::bundle::installment_price(
+                    unit_price,
+                    balance.billed.get(&part.slot).copied().unwrap_or_default(),
+                    balance
+                        .billed_amount
+                        .get(&part.slot)
+                        .copied()
+                        .unwrap_or_default(),
+                    remaining,
+                    rounding,
+                )?;
+                let tax_records = env
+                    .records("account.tax")?
+                    .browse(part.taxes.iter().copied())?;
+                tax_records.check_access(tx, Operation::Read).await?;
+                let vals = base
+                    .clone()
+                    .set_cell(
+                        "sale_bundle_slot",
+                        Cell::BigInt(BigInt::from_i64(part.slot)),
+                    )
+                    .set_cell("product_id", Cell::Id(part.product))
+                    .set_cell("product_uom_id", Cell::Id(part.unit))
+                    .set_cell("name", Cell::Str(format!("{name} · {}", part.name).into()))
+                    .set_cell("price_unit", Cell::Decimal(unit_price))
+                    .set_cell("discount", Cell::Decimal(Decimal::ZERO))
+                    .set_commands(
+                        "tax_ids",
+                        [Command::set(tax_records.rec_ids().iter().copied())],
+                    );
+                rows.push((vals, remaining, crate::bundle::mul(remaining, unit_price)?));
+            }
+        } else {
+            let description = match (&descriptions[index], snap) {
+                (Cell::Str(name), Some(data)) => Cell::Str(
+                    std::iter::once(name.to_string())
+                        .chain(
+                            data.parts
+                                .iter()
+                                .map(|p| format!("{} × {}", p.qty.normalize(), p.name)),
+                        )
+                        .collect::<Vec<_>>()
+                        .join("\n")
+                        .into(),
+                ),
+                (value, _) => value.clone(),
+            };
+            let vals = base
+                .set_cell("product_id", products[index].clone())
+                .set_cell("product_uom_id", units[index].clone())
+                .set_cell("name", description)
+                .set_cell("price_unit", prices[index].clone())
+                .set_cell("discount", discounts[index].clone())
+                .set_commands(
+                    "tax_ids",
+                    [Command::set(taxes.get(&id).into_iter().flatten().copied())],
+                );
+            rows.push((
+                vals,
+                qty,
+                crate::bundle::mul(
+                    crate::bundle::mul(qty, price)?,
+                    Decimal::ONE - discount / Decimal::from(100),
+                )?,
+            ));
+        }
+        if rows.len() as i64 > limit {
+            return Err(too_many(limit));
+        }
     }
-    let is_refund = all_negative || net_estimate < Decimal::ZERO;
+    if rows.is_empty() {
+        return Err(Error::user(
+            "This order has no remaining quantities to invoice.",
+        ));
+    }
+    let net = rows
+        .iter()
+        .try_fold(Decimal::ZERO, |total, (_, _, value)| {
+            total
+                .checked_add(*value)
+                .ok_or_else(|| Error::validation("Invoice amount exceeds the supported range."))
+        })?;
+    let is_refund = net < Decimal::ZERO || rows.iter().all(|(_, qty, _)| *qty < Decimal::ZERO);
     let move_type = if is_refund {
         "out_refund"
     } else {
         "out_invoice"
     };
-    let commands = eligible
-        .into_iter()
-        .enumerate()
-        .map(|(index, (id, qty))| {
-            let line_qty = if is_refund { -qty } else { qty };
-            let vals = RawVals::new()
-                .set_cell("sale_line_id", Cell::Id(id))
-                .set_cell("product_id", products[index].clone())
-                .set_cell("product_uom_id", units[index].clone())
-                .set_cell("name", descriptions[index].clone())
-                .set_cell("sequence", sequences[index].clone())
-                .set_cell("price_unit", prices[index].clone())
-                .set_cell("discount", discounts[index].clone())
-                .set_cell("analytic_account_id", analytics[index].clone())
-                .set_cell("analytic_distribution", distributions[index].clone())
-                .set_cell("quantity", Cell::Decimal(line_qty))
-                .set_commands(
-                    "tax_ids",
-                    [Command::set(taxes.get(&id).into_iter().flatten().copied())],
-                );
-            Command::create(vals)
-        })
-        .collect();
+    let mut commands = Vec::new();
+    for (vals, qty, _) in rows {
+        if let Some(Cell::Id(id)) = vals.get("sale_line_id")
+            && let Some(title) = headings.remove(id)
+        {
+            commands.push(Command::create(
+                RawVals::new()
+                    .set_cell(
+                        "sequence",
+                        vals.get("sequence").cloned().unwrap_or(Cell::Int(10)),
+                    )
+                    .set_cell("display_type", Cell::Str("line_section".into()))
+                    .set_cell("name", Cell::Str(title)),
+            ));
+        }
+        commands.push(Command::create(vals.set_cell(
+            "quantity",
+            Cell::Decimal(if is_refund { -qty } else { qty }),
+        )));
+    }
     Ok((move_type, commands))
 }
 

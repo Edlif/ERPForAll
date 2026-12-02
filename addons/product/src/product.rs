@@ -761,22 +761,21 @@ impl ProductProduct {
                 Vec::new()
             };
             if let Some(Cell::Bool(false)) = vals.get("active") {
-                let combo_item_model = this.env().sudo(true).records("product.combo.item")?;
                 let ids: Vec<i64> = this
                     .as_records()
                     .rec_ids()
                     .iter()
                     .map(|id| id.get())
                     .collect();
-                let d = Domain::condition("product_id", Operator::In, ids)?;
-                if combo_item_model.search_count(tx, &d, None).await? > 0 {
-                    return Err(Error::validation(
-                        "This product belongs to a combo, so it cannot be archived. Remove it from its combos first.",
-                    ));
-                }
+                crate::bundle::check_archive(this.env(), tx, &ids).await?;
             }
 
-            let units_changed = vals.contains("uom_id") || vals.contains("uom_ids") || vals.commands("uom_ids").is_some() || vals.contains("extra_uom_ids") || vals.commands("extra_uom_ids").is_some() || vals.contains("product_tmpl_id");
+            let units_changed = vals.contains("uom_id")
+                || vals.contains("uom_ids")
+                || vals.commands("uom_ids").is_some()
+                || vals.contains("extra_uom_ids")
+                || vals.commands("extra_uom_ids").is_some()
+                || vals.contains("product_tmpl_id");
             // A variant moved into a single-variant family ends that family's mirror.
             let mirrored = match vals.get("product_tmpl_id") {
                 Some(Cell::Id(id)) => crate::barcode::single_mirrors(tx, &[*id]).await?,
@@ -785,7 +784,12 @@ impl ProductProduct {
             sup.call(tx, this.as_records(), (vals,)).await?;
             crate::barcode::drop_stale_mirrors(tx, &mirrored).await?;
             if units_changed {
-                crate::packaging_lifecycle::register_units(this.as_records(), tx, &["uom_id", "uom_ids", "extra_uom_ids"]).await?;
+                crate::packaging_lifecycle::register_units(
+                    this.as_records(),
+                    tx,
+                    &["uom_id", "uom_ids", "extra_uom_ids"],
+                )
+                .await?;
             }
             if relevant {
                 crate::barcode::reconcile(tx, this.env(), &families, &[], keys).await?;

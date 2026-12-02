@@ -58,6 +58,27 @@ pub struct ProductTemplate {
     )]
     pub r#type: Option<Arc<str>>,
 
+    /// This tracked goods SKU is assembled from a fixed recipe before sale.
+    #[field(boolean, default = false, string = "Prepacked Bundle")]
+    pub is_prepacked_bundle: bool,
+
+    /// Commercial price source when a bundle is configured.
+    #[field(selection, selection = [("parent", "Bundle pricelist"), ("components", "Sum of components")], default = "parent", string = "Bundle Pricing")]
+    pub bundle_pricing: Option<Arc<str>>,
+
+    /// Permitted refund unit, saved with each transaction.
+    #[field(selection, selection = [("whole", "Complete bundle"), ("component", "Individual components allowed")], default = "whole", string = "Bundle Returns")]
+    pub bundle_returns: Option<Arc<str>>,
+
+    /// Ordered positions in the recipe; each has a mandatory default variant.
+    #[field(
+        one2many,
+        comodel = "product.bundle.slot",
+        inverse_name = "product_tmpl_id",
+        string = "Bundle Contents"
+    )]
+    pub bundle_slot_ids: Vec<RecId>,
+
     /// Inventory tracking flag; reset to false when the type is not `consu`.
     #[field(
         boolean,
@@ -416,7 +437,8 @@ impl ProductTemplate {
         sup: Super,
     ) -> Result<()> {
         tx.savepoint(async |tx| {
-            crate::packaging_lifecycle::before_template_unit_write(this.as_records(), tx, &vals).await?;
+            crate::packaging_lifecycle::before_template_unit_write(this.as_records(), tx, &vals)
+                .await?;
             let is_active_change = vals.get("active").cloned();
             let barcode_change = vals.get("barcode").cloned();
 
@@ -436,7 +458,6 @@ impl ProductTemplate {
             };
 
             if let Some(Cell::Bool(false)) = is_active_change {
-                let combo_item_model = this.env().sudo(true).records("product.combo.item")?;
                 let variant_ids = this
                     .mapped(tx, ProductTemplate::PRODUCT_VARIANT_IDS)
                     .await?;
@@ -445,20 +466,20 @@ impl ProductTemplate {
                     .flatten()
                     .map(|id| id.get())
                     .collect();
-                if !ids.is_empty() {
-                    let d = Domain::condition("product_id", Operator::In, ids)?;
-                    if combo_item_model.search_count(tx, &d, None).await? > 0 {
-                        return Err(Error::validation(
-                            "This product belongs to a combo, so it cannot be archived. Remove it from its combos first.",
-                        ));
-                    }
-                }
+                crate::bundle::check_archive(this.env(), tx, &ids).await?;
             }
 
-            let units_changed = vals.contains("uom_id") || vals.contains("uom_ids") || vals.commands("uom_ids").is_some();
+            let units_changed = vals.contains("uom_id")
+                || vals.contains("uom_ids")
+                || vals.commands("uom_ids").is_some();
             sup.call(tx, this.as_records(), (vals,)).await?;
             if units_changed {
-                crate::packaging_lifecycle::register_units(this.as_records(), tx, &["uom_id", "uom_ids"]).await?;
+                crate::packaging_lifecycle::register_units(
+                    this.as_records(),
+                    tx,
+                    &["uom_id", "uom_ids"],
+                )
+                .await?;
             }
 
             if let Some(Cell::Str(ref bc)) = barcode_change {

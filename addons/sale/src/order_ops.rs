@@ -231,6 +231,9 @@ impl SaleOrder {
                 ],
             )
             .await?;
+        if line.cell(tx, "bundle_configurable").await? == Cell::Bool(true) {
+            return line.call(tx, "action_configure_bundle", ()).await;
+        }
         Ok(Value::Json(Arc::new(
             erp_sdk::serde_json::json!({"type":"ir.actions.act_window","name":"Quotation Line",
             "res_model":"sale.order.line","res_id":line.ensure_one()?.int()?,"views":[[false,"form"]],"target":"current"}),
@@ -268,6 +271,7 @@ impl SaleOrder {
             if let Some(refusal) = refusal {
                 return Err(Error::validation(refusal));
             }
+            crate::bundle::seal(tx, records).await?;
             let values: Vals<SaleOrder> =
                 records.call(tx, "_prepare_confirmation_values", ()).await?;
             records.write_base(tx, values.into_raw()).await?;

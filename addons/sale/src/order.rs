@@ -211,6 +211,9 @@ pub struct SaleOrder {
         string = "Order Lines"
     )]
     pub order_line: Vec<RecId>,
+    /// A quotation can configure any saved line that offers substitutions.
+    #[field(boolean, compute = "_compute_has_configurable_packages")]
+    pub has_configurable_packages: bool,
     /// Invoicing closed by hand: the order counts as fully invoiced.
     #[field(
         boolean,
@@ -683,6 +686,44 @@ type TeamKey = (Option<i64>, Option<i64>, Option<i64>);
 
 #[methods(SaleOrder, addon = "sale")]
 impl SaleOrder {
+    #[compute(depends=["order_line.bundle_configurable","order_line.bundle_confirmed"])]
+    async fn _compute_has_configurable_packages(
+        this: &RecordSet<SaleOrder>,
+        tx: &mut Transaction,
+        out: &mut Assign<'_, SaleOrder>,
+    ) -> Result<()> {
+        for (index, order) in this.as_records().iter().enumerate() {
+            let lines = order.related(tx, "order_line").await?;
+            let configurable = lines
+                .cells(tx, "bundle_configurable")
+                .await?
+                .into_iter()
+                .zip(lines.cells(tx, "bundle_confirmed").await?)
+                .any(|(choices, sealed)| choices == Cell::Bool(true) && sealed != Cell::Bool(true));
+            out.set(index, SaleOrder::HAS_CONFIGURABLE_PACKAGES, configurable)?;
+        }
+        Ok(())
+    }
+    #[method]
+    #[rpc(effect=read)]
+    async fn action_configure_sale_bundle(
+        this: &RecordSet<SaleOrder>,
+        tx: &mut Transaction,
+    ) -> Result<Value> {
+        let order = this.ensure_one()?.as_records();
+        order.check_access(tx, Operation::Write).await?;
+        let lines = order.related(tx, "order_line").await?;
+        for line in lines.iter() {
+            if line.cell(tx, "bundle_configurable").await? == Cell::Bool(true)
+                && line.cell(tx, "bundle_confirmed").await? != Cell::Bool(true)
+            {
+                return line.call(tx, "action_configure_bundle", ()).await;
+            }
+        }
+        Err(Error::user(
+            "Add a configurable package to the quotation first.",
+        ))
+    }
     #[compute(depends = ["partner_id"])]
     async fn _compute_partner_invoice_id(
         this: &RecordSet<SaleOrder>,
@@ -1226,6 +1267,10 @@ impl SaleOrder {
         } else {
             None
         };
+        let refresh_recipe = !written.contains("pricelist_id")
+            && ["company_id", "date_order", "fiscal_position_id"]
+                .iter()
+                .any(|f| written.contains(*f));
         sup.call(tx, records, (vals,)).await?;
         if let Some((prior_currencies, lines, mut manual)) = pricelist_change {
             let new_currencies: BTreeMap<i64, Option<RecId>> = records
@@ -1253,6 +1298,23 @@ impl SaleOrder {
                 }
             }
             crate::amounts::reprice(tx, this.env(), &lines, &manual, true, false).await?;
+            crate::bundle::update(tx, &lines).await?;
+        }
+        if refresh_recipe {
+            let ids: Vec<_> = ids.iter().copied().collect();
+            let rows = tx.query("SELECT l.id FROM sale_order_line l JOIN sale_order o ON o.id=l.order_id WHERE l.order_id=ANY($1) AND l.bundle_snapshot IS NOT NULL AND o.state IN ('draft','sent') ORDER BY l.id",&[&ids]).await?;
+            let matched = rows
+                .iter()
+                .map(|r| {
+                    r.try_get(0).map_err(|e| {
+                        Error::db("Reading quotation package lines failed.").with_source(e)
+                    })
+                })
+                .collect::<Result<Vec<i64>>>()?;
+            let lines = this.env().records("sale.order.line")?.browse(matched)?;
+            lines.check_access(tx, Operation::Write).await?;
+            crate::bundle::update(tx, &lines).await?;
+            crate::amounts::sync_lines(tx, this.env(), &lines).await?;
         }
         if recurrency {
             // a new currency rounds every line and total again
@@ -1304,6 +1366,7 @@ impl SaleOrder {
             .await?;
         let empty_manual = BTreeSet::new();
         crate::amounts::reprice(tx, this.env(), &lines, &empty_manual, true, false).await?;
+        crate::bundle::update(tx, &lines).await?;
         crate::amounts::resync_orders(tx, this.env(), &ids).await
     }
 

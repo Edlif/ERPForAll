@@ -190,6 +190,34 @@ pub(crate) async fn fulfil(
         ));
     }
     picking.call::<(), ()>(tx, "button_validate", ()).await?;
+    // Check the settled source balances while Stock still holds its quant row locks. This
+    // handles competing offline receipts even on a location that allows negative stock.
+    if !refund {
+        let bundle_skus = lines
+            .iter()
+            .filter(|row| row.get("bundle_free_qty").is_some())
+            .map(|row| id(&row["product_id"]))
+            .collect::<Result<Vec<_>>>()?;
+        if !bundle_skus.is_empty() {
+            let shortage = Domain::field("company_id")?.eq(company)
+                & Domain::field("product_id")?.in_(bundle_skus)
+                & Domain::field("location_id")?.eq(src)
+                & Domain::field("lot_id")?.eq(false)
+                & Domain::field("package_id")?.eq(false)
+                & Domain::field("owner_id")?.eq(false)
+                & Domain::field("available_quantity")?.lt(0_i64);
+            if env
+                .records("stock.quant")?
+                .search_count(tx, &shortage, Some(1))
+                .await?
+                > 0
+            {
+                return Err(invalid(
+                    "The register no longer has enough loose, company-owned stock to fulfil this bundle.",
+                ));
+            }
+        }
+    }
     if picking.cell(tx, "state").await? != Cell::Str("done".into()) {
         return Err(invalid("Stock did not complete the register transfer."));
     }

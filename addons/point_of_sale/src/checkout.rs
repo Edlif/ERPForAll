@@ -517,7 +517,7 @@ async fn refund(orig: &Records, tx: &mut Transaction, mut cart: J) -> Result<J> 
     let mut total = Decimal::ZERO;
     let mut tax = Decimal::ZERO;
     let mut disc = Decimal::ZERO;
-    for req in array(&cart["lines"], 256)? {
+    for req in array(&cart["lines"], 512)? {
         object(req, &["line_id", "qty"])?;
         let lid = id(&req["line_id"])?;
         if !seen.insert(lid) {
@@ -567,6 +567,19 @@ async fn refund(orig: &Records, tx: &mut Transaction, mut cart: J) -> Result<J> 
                 RawVals::new().set_cell("returned_qty", Cell::Decimal(add(prev, qty)?)),
             )
             .await?;
+    }
+    crate::bundles::whole_returns(array(&old["lines"], 512)?, &rows)?;
+    // A partial return is described by the actual original component and quantity returned.
+    for row in &mut rows {
+        if let Some(group) = row.as_object_mut().and_then(|r| r.remove("bundle_group"))
+            && group["mode"] == "pick"
+        {
+            row["name"] = json!(format!(
+                "{} — {}",
+                group["name"].as_str().unwrap_or("Bundle"),
+                row["name"].as_str().unwrap_or("Component")
+            ));
+        }
     }
     if rows.is_empty() {
         return Err(invalid("Select receipt lines to return."));

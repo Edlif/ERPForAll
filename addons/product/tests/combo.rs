@@ -148,3 +148,110 @@ async fn test_combo_creation_and_extra_price() {
     let extra = item.cell(&mut tx, "extra_price").await.unwrap();
     assert_eq!(extra, Cell::Decimal(Decimal::new(250, 2)));
 }
+
+/// A bare legacy combo cannot be sold. The default and alternatives are real SKU identities,
+/// even if several SKUs share a display name.
+#[tokio::test]
+async fn bundle_snapshot_resolves_exact_variants_and_rejects_self_reference() {
+    let h = harness().await;
+    let mut tx = h.begin().await.unwrap();
+    let templates = tx.env().records("product.template").unwrap();
+    let mut variants = Vec::new();
+    for (name, kind) in [
+        ("Office kit", "combo"),
+        ("Mouse", "consu"),
+        ("Mouse", "consu"),
+    ] {
+        let tmpl = templates
+            .create(
+                &mut tx,
+                vec![
+                    RawVals::new()
+                        .set_cell("name", Cell::Str(name.into()))
+                        .set_cell("type", Cell::Str(kind.into())),
+                ],
+            )
+            .await
+            .unwrap();
+        variants.push(tmpl.related(&mut tx, "product_variant_id").await.unwrap());
+    }
+    let parent = &variants[0];
+    let default = variants[1].int().unwrap();
+    let substitute = variants[2].int().unwrap();
+    let ordinary: String = variants[1]
+        .call(&mut tx, "bundle_definition_v1", ())
+        .await
+        .unwrap();
+    assert_eq!(ordinary, "null");
+    let error = tx
+        .savepoint(async |tx| {
+            parent
+                .call::<_, String>(tx, "bundle_definition_v1", ())
+                .await
+        })
+        .await
+        .unwrap_err();
+    assert!(error.message().contains("at least one component"));
+    let group = tx
+        .env()
+        .records("product.combo")
+        .unwrap()
+        .create(
+            &mut tx,
+            vec![RawVals::new().set_cell("name", Cell::Str("Mouse options".into()))],
+        )
+        .await
+        .unwrap();
+    tx.env()
+        .records("product.combo.item")
+        .unwrap()
+        .create(
+            &mut tx,
+            vec![
+                RawVals::new()
+                    .set_cell("combo_id", Cell::Id(group.int().unwrap()))
+                    .set_cell("product_id", Cell::Id(substitute))
+                    .set_cell("extra_price", Cell::Decimal(35000.into())),
+            ],
+        )
+        .await
+        .unwrap();
+    let slots = tx.env().records("product.bundle.slot").unwrap();
+    let template = parent.related(&mut tx, "product_tmpl_id").await.unwrap();
+    let slot = slots
+        .create(
+            &mut tx,
+            vec![
+                RawVals::new()
+                    .set_cell("product_tmpl_id", Cell::Id(template.int().unwrap()))
+                    .set_cell("default_product_id", Cell::Id(default))
+                    .set_cell("combo_id", Cell::Id(group.int().unwrap()))
+                    .set_cell("quantity", Cell::Decimal(2.into()))
+                    .set_cell("name", Cell::Str("Mouse".into())),
+            ],
+        )
+        .await
+        .unwrap();
+    let raw: String = parent
+        .call(&mut tx, "bundle_definition_v1", ())
+        .await
+        .unwrap();
+    let doc: erp_sdk::serde_json::Value = erp_sdk::serde_json::from_str(&raw).unwrap();
+    assert_eq!(doc["mode"], "pick");
+    assert_eq!(doc["returns"], "whole");
+    assert_eq!(doc["slots"][0]["default_product_id"], default);
+    assert_eq!(doc["slots"][0]["options"][1]["product_id"], substitute);
+    assert!(
+        tx.savepoint(async |tx| variants[1]
+            .write(tx, RawVals::new().set_cell("active", Cell::Bool(false)))
+            .await)
+            .await
+            .is_err()
+    );
+    let self_ref = RawVals::new().set_cell("default_product_id", Cell::Id(parent.int().unwrap()));
+    assert!(
+        tx.savepoint(async |tx| slot.write(tx, self_ref).await)
+            .await
+            .is_err()
+    );
+}

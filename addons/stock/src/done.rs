@@ -355,11 +355,19 @@ async fn fill_demand(
         let id: i64 = row.try_get(0).map_err(decode)?;
         let demand: Decimal = row.try_get(1).map_err(decode)?;
         filled.push(id);
-        vals_list.push(
-            RawVals::new()
-                .set_cell("move_id", Cell::Id(id))
-                .set_cell("quantity", Cell::Decimal(demand)),
-        );
+        let mut vals = RawVals::new()
+            .set_cell("move_id", Cell::Id(id))
+            .set_cell("quantity", Cell::Decimal(demand));
+        if let Some((lot, destination)) = tx.extension::<crate::bundle::AssemblyLines>().0.get(&id)
+        {
+            // Assembly is performed in the named bin, including where putaway normally
+            // suggests a different destination for an incoming delivery.
+            vals.insert("location_dest_id".into(), Cell::Id(*destination));
+            if let Some(lot) = lot {
+                vals.insert("lot_id".into(), Cell::Id(*lot));
+            }
+        }
+        vals_list.push(vals);
     }
     if vals_list.is_empty() {
         return Ok(BTreeSet::new());

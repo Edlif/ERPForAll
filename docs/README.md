@@ -11,6 +11,8 @@ deploying ERPForAll from this repository.
 - [Deployment](deployment.md): a release build, roles and configuration, running as a service (systemd, Docker),
   HTTPS behind a reverse proxy, upgrades, backups and rollback.
 
+The [Product bundles guide](product-bundles.md) covers package setup, warehouse assembly and the Jakarta retail examples.
+
 The [Helpdesk guide](helpdesk.md) covers ticket operations, the customer portal and connecting a support mailbox.
 
 The [Automation guide](automation.md) covers server actions and scheduled actions written in Luau, with examples.

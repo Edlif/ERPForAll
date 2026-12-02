@@ -41,22 +41,31 @@ The total with taxes and
     <field name="priority" eval="10"/>
     <field name="arch" type="xml">
       <form string="Order Line">
+        <header>
+            <button name="action_configure_bundle" type="object" string="Choose components" invisible="not bundle_configurable or bundle_confirmed or state not in ('draft','sent')"/>
+        </header>
         <sheet>
           <group>
             <group>
               <field name="display_type"/>
-              <field name="product_id" invisible="display_type" readonly="qty_delivered &gt; 0 or qty_invoiced &gt; 0"/>
+              <field name="product_id" invisible="display_type" readonly="bundle_confirmed or qty_delivered &gt; 0 or qty_invoiced &gt; 0"/>
               <field name="name" required="0"/>
               <field name="analytic_account_id" invisible="display_type" groups="account.group_cost_center_controlling"/><field name="company_id" invisible="1" readonly="1"/><field name="analytic_distribution" widget="analytic_distribution" invisible="display_type" groups="account.group_cost_center_controlling"/>
             </group>
             <group>
-              <field name="product_uom_qty" invisible="display_type"/>
-              <field name="product_uom_id" invisible="display_type" readonly="qty_delivered &gt; 0 or qty_invoiced &gt; 0"/>
-              <field name="price_unit" invisible="display_type"/>
+              <field name="product_uom_qty" invisible="display_type" readonly="bundle_confirmed"/>
+              <field name="product_uom_id" invisible="display_type" readonly="bundle_confirmed or qty_delivered &gt; 0 or qty_invoiced &gt; 0"/>
+              <field name="price_unit" invisible="display_type" readonly="bundle_confirmed"/>
               <field name="technical_price_unit" invisible="1"/>
-              <field name="discount" invisible="display_type"/>
-              <field name="tax_ids" widget="many2many_tags" domain="[('type_tax_use', '=', 'sale')]" invisible="display_type"/>
+              <field name="discount" invisible="display_type" readonly="bundle_confirmed"/>
+              <field name="bundle_component_taxes" invisible="1"/>
+              <field name="tax_ids" widget="many2many_tags" readonly="bundle_confirmed or bundle_component_taxes" domain="[('type_tax_use', '=', 'sale')]" invisible="display_type"/>
             </group>
+          </group>
+          <group>
+            <field name="bundle_contents" readonly="1" invisible="not bundle_contents"/>
+            <field name="bundle_configurable" invisible="1"/><field name="bundle_confirmed" invisible="1"/>
+            <field name="state" invisible="1"/>
           </group>
           <group>
             <group>
@@ -169,6 +178,7 @@ The total with taxes and
       <form string="Sales Order">
         <header>
           <button name="action_confirm" type="object" string="Confirm" data-hotkey="q" class="btn-primary" invisible="state not in ('draft', 'sent')"/>
+          <button name="action_configure_sale_bundle" string="Choose components" type="object" invisible="not has_configurable_packages or locked or state not in ('draft','sent')"/>
           <button name="action_open_send_wizard" type="object" string="Send by Email" data-hotkey="g" invisible="state not in ('draft', 'sent')"/>
           <button name="action_apply_template" type="object" string="Apply Template" invisible="state not in ('draft', 'sent') or locked or not sale_order_template_id"/>
           <button name="action_add_optional_products" type="object" string="Add Options" invisible="state not in ('draft', 'sent') or locked or not sale_order_option_ids"/>
@@ -195,6 +205,7 @@ The total with taxes and
           <div class="oe_title">
             <h1><field name="name" readonly="1"/></h1>
           </div>
+          <field name="has_configurable_packages" invisible="1"/>
           <group name="sale_header">
             <group name="partner_details">
               <field name="partner_id" readonly="state not in ('draft', 'sent')"/>
@@ -347,6 +358,29 @@ The total with taxes and
           </group>
         </page>
       </xpath>
+    </field>
+  </record>
+  <record id="view_sale_bundle_configure_form" model="ir.ui.view">
+    <field name="name">sale.bundle.configure.form</field>
+    <field name="model">sale.bundle.configure</field>
+    <field name="arch" type="xml">
+      <form string="Configure package">
+        <group>
+          <field name="order_id" invisible="1"/>
+          <field name="line_id" domain="[('order_id','=',order_id),('bundle_configurable','=',True),('bundle_confirmed','=',False)]"/>
+          <field name="template_id" invisible="1"/>
+          <field name="currency_id" invisible="1"/>
+          <field name="option_ids" invisible="1"/>
+          <field name="slot_id" domain="[('product_tmpl_id','=',template_id)]"/>
+          <field name="product_id" domain="[('id','in',option_ids)]"/>
+          <field name="price_delta"/>
+          <field name="new_price"/>
+        </group>
+        <footer>
+          <button name="action_apply" type="object" string="Apply" class="btn-primary"/>
+          <button string="Cancel" special="cancel"/>
+        </footer>
+      </form>
     </field>
   </record>
 </erp>

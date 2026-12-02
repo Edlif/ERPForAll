@@ -46,6 +46,14 @@ For an offline sale retain its catalog ID and original `expected_total`. The ser
 
 Customer Service can look up receipts in the selected company and process refunds through an open shift assigned to them. A Retail Manager can process a refund through another open shift in the company. A refund payload contains `key`, `session_id`, `reason`, `lines` of `{line_id, qty}`, and `payments`. Specify explicit tenders, or send an empty payments array and either `refund_method_id` (exact automatic cash/bank reimbursement) or `issue_voucher: true`. Voucher restoration references the original voucher. Receipt line IDs are available from `pos.order.line_ids`. The last partial return receives any remaining currency rounding. A requested invoice or credit note must reproduce the recorded tax allocations.
 
+## Product bundles in the web register
+
+Publish a configured bundle variant in the register assortment. The cashier can scan the parent barcode or choose its tile, select an option for each slot and check the price before adding the bundle. The receipt shows the package price once and lists what it contains. A prepacked SKU consumes assembled inventory. A pick-on-sale bundle consumes its selected components and records their tax, discount and returnable value separately.
+
+Web terminals download `pos.session/catalog_v2(previous_id)`. Each option includes the price breaks, taxes and stock information issued for that shift. A cart line carries the parent variant, quantity and `bundle: {version: 1, slots: [{slot_id, product_id}]}`. Send only the selection. ERP derives all prices, postings and return rules. Clients using the version 1 catalog continue to receive ordinary merchandise.
+
+Offline cash sales use the original catalog ID and expected total on replay. The available quantity in that catalog is a snapshot. On fulfilment ERP checks the settled stock balances while holding the affected stock rows locked and rejects a shortage. The register refuses tracked components that require lot or serial input. Refunds use the original receipt allocation and enforce its whole-package or component return policy.
+
 ## Desktop middleware and register events (1.1)
 
 For the store service, desktop command queue, device bridge and pilot acceptance criteria, see the [store middleware plan](https://github.com/IndoERP/erpforall-pos-middleware/blob/main/docs/middleware-plan.md).

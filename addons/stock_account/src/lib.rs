@@ -21,6 +21,7 @@ pub mod valuation_03_state;
 pub mod valuation_04_layer;
 mod valuation_guards;
 
+mod bundle;
 mod cost_book;
 mod cost_policy;
 mod issue_preview;

@@ -19,6 +19,7 @@ erp_sdk::addon!(
 
 mod amounts;
 mod assistant_skills;
+pub mod bundle;
 mod consolidation;
 mod create_invoice;
 pub mod discount;
