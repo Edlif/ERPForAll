@@ -3177,9 +3177,10 @@ dialog, .client-block-feedback { box-shadow: var(--shadow-dialog); }
 @media (min-width: 641px) { .record-form:not(.settings-form) .form-group-grid:not(:has(> .form-group)) > .field-shell:has(> .field-link-action) > input { grid-column: 2; grid-row: 1; } }
 @media (min-width: 769px) { .record-form:not(.settings-form) .field-shell:has(> .field-link-action) > input { grid-column: 2; grid-row: 1; } }
 .record-form:not(.settings-form) .field-shell:has(> .field-link-action) > textarea { grid-column: 1 / -1; }
-/* Keep the related record link available. Secondary controls reclaim their space on pointer devices until hover or keyboard focus. */
+/* Keep the related record link available. Secondary controls stay visually quiet until hover or keyboard focus without shifting layout width (preventing multi-line hover jitter). */
 @media (hover: hover) and (pointer: fine) {
-  .many2one-control:not(:hover):not(:focus-within) :is(.many2one-clear-btn, .relation-search-more) { visibility: hidden; position: absolute; inset-inline-end: 0; }
+  .many2one-control :is(.many2one-clear-btn, .relation-search-more) { transition: opacity var(--motion-fast) ease-out; }
+  .many2one-control:not(:hover):not(:focus-within) :is(.many2one-clear-btn, .relation-search-more) { visibility: hidden; opacity: 0; pointer-events: none; }
 }
 .record-form:not(.settings-form) .many2one-readonly > .related-record-link > .related-record-arrow { width: 13px; height: 13px; color: var(--muted); opacity: .75; }
 .record-form:not(.settings-form) .many2one-readonly > .related-record-link:hover > .related-record-arrow { color: var(--accent); opacity: 1; }
@@ -3188,21 +3189,27 @@ dialog, .client-block-feedback { box-shadow: var(--shadow-dialog); }
 .field-invalid > .field-error { margin-top: 2px; }
 .record-form .field-label > .field-error { grid-column: 2; }
 /* At rest a selected address can wrap across lines. The actual combobox remains the sole
-   pointer and keyboard target in the same grid cell; focus exposes its normal single-line editor. */
+   pointer and keyboard target in the same grid cell; focus exposes its normal single-line editor.
+   Hide the underlying input's text color instead of painting an opaque white box so translucent
+   frosted form sheets show no rectangular sticker behind many2one values. */
 .many2one-rest-value { display: none; }
 .record-form-viewport .record-form .many2one-control:not(.x2many-table *):not(:focus-within):has(> .many2one-rest-value:not(:empty)) {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
   --relation-input-height: 100%;
 }
-.record-form-viewport .many2one-control:not(.x2many-table *):not(:focus-within):has(> .many2one-rest-value:not(:empty)) > .many2one-input { grid-area: 1 / 1; }
+.record-form-viewport .many2one-control:not(.x2many-table *):not(:focus-within):has(> .many2one-rest-value:not(:empty)) > .many2one-input {
+  grid-area: 1 / 1;
+  color: transparent;
+  caret-color: transparent;
+}
 .record-form-viewport .many2one-control:not(.x2many-table *):not(:focus-within) > .many2one-rest-value:not(:empty) {
   grid-area: 1 / 1;
   display: flex;
   align-items: center;
   align-self: stretch;
   z-index: 1;
-  background: var(--surface);
+  background: transparent;
   color: var(--text);
   font: inherit;
   overflow-wrap: anywhere;
@@ -7308,11 +7315,11 @@ select.styled-select::picker-icon { display: none; }
     transition: transform 160ms cubic-bezier(0.32, 0.72, 0, 1);
   }
 
-  /* Form smart stat buttons bar: crisp elevated capsule with comfortable vertical rhythm */
+  /* Form smart stat buttons bar: seamless single elevated capsule with straight vertical hairline dividers */
   :root:not([data-office-theme]) .form-record-smart .form-button-box {
-    background: var(--surface);
-    border-color: var(--line);
-    border-radius: var(--radius-control);
+    background: var(--glass-bg-elevated);
+    border-color: var(--glass-hairline);
+    border-radius: 10px;
     box-shadow: var(--shadow-sm);
   }
   :root:not([data-office-theme]) .form-record-smart .form-button-box > :is(.form-stat-button, .form-overflow-toggle) {
@@ -7320,6 +7327,24 @@ select.styled-select::picker-icon { display: none; }
     min-height: 38px;
     padding: 4px 13px;
     gap: 9px;
+    border: 0;
+    border-radius: 0;
+    background: transparent;
+    box-shadow: none;
+  }
+  :root:not([data-office-theme]) .form-record-smart .form-button-box > :first-child {
+    border-start-start-radius: 9px;
+    border-end-start-radius: 9px;
+  }
+  :root:not([data-office-theme]) .form-record-smart .form-button-box > :last-child {
+    border-start-end-radius: 9px;
+    border-end-end-radius: 9px;
+  }
+  :root:not([data-office-theme]) .form-record-smart .form-button-box > :is(.form-stat-button, .form-overflow-toggle) + :is(.form-stat-button, .form-overflow-toggle) {
+    border-inline-start: 1px solid var(--line);
+  }
+  :root:not([data-office-theme]) .form-record-smart .form-button-box > :is(.form-stat-button, .form-overflow-toggle):hover:not(:disabled) {
+    background: var(--selected);
   }
   :root:not([data-office-theme]) .form-record-smart .form-stat-button > svg.erp-icon {
     width: 16px;
@@ -7342,17 +7367,17 @@ select.styled-select::picker-icon { display: none; }
   /* Control panel buttons, pager & view-switcher unified Apple geometry */
   :root:not([data-office-theme]) .control-panel-form [data-control-actions] button,
   :root:not([data-office-theme]) .control-panel-list [data-control-actions] button,
-  :root:not([data-office-theme]) .form-header-btn {
+  :root:not([data-office-theme]) .form-header-btn:not(.form-stat-button) {
     border-radius: var(--radius-control);
     font-size: 13px;
     font-weight: 500;
   }
-  :root:not([data-office-theme]) .form-header-btn:not(.primary):not(.danger) {
+  :root:not([data-office-theme]) .form-header-btn:not(.form-stat-button):not(.primary):not(.danger) {
     background: var(--glass-bg-elevated);
     border-color: var(--glass-hairline);
     box-shadow: var(--shadow-sm);
   }
-  :root:not([data-office-theme]) .form-header-btn:not(.primary):not(.danger):hover:not(:disabled) {
+  :root:not([data-office-theme]) .form-header-btn:not(.form-stat-button):not(.primary):not(.danger):hover:not(:disabled) {
     background: var(--surface);
     border-color: var(--input-line);
   }
