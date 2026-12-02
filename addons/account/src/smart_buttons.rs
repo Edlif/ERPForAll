@@ -107,7 +107,8 @@ fn flat(found: BTreeMap<i64, Vec<i64>>) -> Vec<i64> {
     all
 }
 
-fn window(name: &str, model: &str, views: Vec<(i64, &str)>, ids: Vec<i64>) -> Value {
+/// Build a form for one readable document or a list restricted to the supplied readable IDs.
+pub fn window(name: &str, model: &str, views: Vec<(i64, &str)>, ids: Vec<i64>) -> Value {
     let context = ValueMap::from([("create".to_owned(), Value::Bool(false))]);
     if let [id] = ids.as_slice() {
         let form = views
@@ -183,6 +184,15 @@ async fn named_views(
             .ok_or_else(|| Error::invariant(format!("The accounting view {wanted} is missing.")))
     };
     Ok(vec![(find(list_name)?, "list"), (find(form_name)?, "form")])
+}
+
+/// List and form views for general journal entries, including inventory valuation entries.
+///
+/// # Errors
+///
+/// Returns an error if the accounting views are missing or cannot be read.
+pub async fn journal_entry_views(tx: &mut Transaction) -> Result<Vec<(i64, &'static str)>> {
+    named_views(tx, "view_move_list", "view_move_form").await
 }
 
 /// Per source record, in record order, how many `model` records the caller may read have the
@@ -437,7 +447,7 @@ impl AccountPayment {
                 .ids(),
             _ => Vec::new(),
         };
-        let views = named_views(tx, "view_move_list", "view_move_form").await?;
+        let views = journal_entry_views(tx).await?;
         Ok(window("Journal Entry", "account.move", views, move_ids))
     }
 }

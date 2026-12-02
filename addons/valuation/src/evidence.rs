@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 //! Navigate back to immutable stock evidence from the posted journal or vendor bill.
+mod movements;
+
 use erp_sdk::{Operation, prelude::*, serde_json::json};
 use std::collections::BTreeMap;
 erp_sdk::model_ref!(Voucher = "account.move");

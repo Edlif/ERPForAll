@@ -14,6 +14,21 @@ function record(file: string, id: string): Element {
   return node;
 }
 
+test("stock moves and journal entries expose their linked documents only to Accounting", () => {
+  const file = "valuation/views/ledger_views.xml";
+  for (const [view, parent, action, field, label] of [
+    ["stock_move_valuation_journals", "stock.view_stock_move_form", "action_open_valuation_journals", "valuation_journal_count", "Jurnal Valuasi"],
+    ["inventory_journal_sources", "account.view_move_form", "action_open_valued_stock_moves", "valued_stock_move_count", "Mutasi Stok"],
+  ]) {
+    const definition = record(file, view);
+    expect(definition.querySelector('[name="inherit_id"]')?.getAttribute("ref")).toBe(parent);
+    const button = definition.querySelector(`button.oe_stat_button[name="${action}"]`)!;
+    expect(button.getAttribute("groups")).toBe("account.group_account_readonly");
+    expect(button.getAttribute("invisible")).toBe(`${field} == 0`);
+    expect(button.querySelector(`field[name="${field}"][widget="statinfo"]`)?.getAttribute("string")).toBe(label);
+  }
+});
+
 test("Cost Distributions opens the evidence list first and preserves the stock and accounting links", () => {
   const file = "valuation/views/ledger_views.xml";
   const action = record(file, "action_distribution");

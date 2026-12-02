@@ -216,10 +216,21 @@
   <record id="action_periodic_worksheet" model="ir.actions.act_window"><field name="name">Periodic Inventory Worksheet</field><field name="res_model">stock.periodic.worksheet</field><field name="view_mode">form</field><field name="target">new</field></record>
   <menuitem id="menu_periodic_worksheet" name="Periodic Inventory Worksheet" parent="menu_stock_ledger" action="action_periodic_worksheet" groups="account.group_account_readonly" sequence="70"/>
   <record id="menu_periodic_worksheet" model="ir.ui.menu"><field name="web_icon">lucide:calculator</field></record>
+  <record id="stock_move_valuation_journals" model="ir.ui.view">
+    <field name="name">Stock move valuation journals</field><field name="model">stock.move</field>
+    <field name="inherit_id" ref="stock.view_stock_move_form"/><field name="arch" type="xml">
+      <xpath expr="//sheet/group" position="before">
+        <div name="button_box" class="oe_button_box">
+          <button type="object" name="action_open_valuation_journals" class="oe_stat_button" icon="lucide:book-open" groups="account.group_account_readonly" invisible="valuation_journal_count == 0"><field name="valuation_journal_count" widget="statinfo" string="Jurnal Valuasi"/></button>
+        </div>
+      </xpath>
+    </field>
+  </record>
   <record id="inventory_journal_sources" model="ir.ui.view">
     <field name="name">inventory journal sources</field><field name="model">account.move</field>
     <field name="inherit_id" ref="account.view_move_form"/><field name="arch" type="xml">
       <xpath expr="//div[@name='button_box']" position="inside">
+        <button type="object" name="action_open_valued_stock_moves" class="oe_stat_button" icon="lucide:boxes" groups="account.group_account_readonly" invisible="valued_stock_move_count == 0"><field name="valued_stock_move_count" widget="statinfo" string="Mutasi Stok"/></button>
         <button type="object" name="action_stock_distributions" class="oe_stat_button" icon="lucide:boxes" groups="account.group_account_readonly" invisible="stock_distribution_count == 0"><field name="stock_distribution_count" widget="statinfo" string="Inventory Costs"/></button>
         <button type="object" name="action_stock_allowance" class="oe_stat_button" icon="lucide:scale" groups="account.group_account_readonly" invisible="stock_allowance_count == 0"><field name="stock_allowance_count" widget="statinfo" string="Stock Allowances"/></button>
       </xpath>
