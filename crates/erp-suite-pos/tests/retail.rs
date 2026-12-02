@@ -210,7 +210,10 @@ fn creating_a_company_provisions_its_basic_buy_rule_with_advanced_routes_off() {
             .await
             .unwrap()
             .get(0);
-        let mut tx = application.begin(uid).await.unwrap();
+        let mut tx = application
+            .begin(erp_orm::UserId::new(uid).unwrap())
+            .await
+            .unwrap();
         let env = tx.env();
         assert!(
             !erp_addon_base::feature_gate::group_enabled(&mut tx, "stock.group_adv_location")
