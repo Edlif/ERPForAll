@@ -1,0 +1,91 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: MIT OR Apache-2.0 -->
+<erp>
+  <record id="report_inventory_gl" model="reporting.report">
+    <field name="name">Inventory to General Ledger</field>
+    <field name="provider">valuation.inventory_gl</field>
+    <field name="date_mode">single</field>
+    <field name="date_default">today</field>
+    <field name="comparison" eval="False"/>
+    <field name="multi_company" eval="False"/>
+  </record>
+  <record id="inventory_gl_source" model="reporting.report.column">
+    <field name="report_id" ref="report_inventory_gl"/>
+    <field name="sequence">10</field>
+    <field name="name">Stock ledger</field>
+    <field name="label">source</field>
+    <field name="kind">monetary</field>
+  </record>
+  <record id="inventory_gl_ledger" model="reporting.report.column">
+    <field name="report_id" ref="report_inventory_gl"/>
+    <field name="sequence">20</field>
+    <field name="name">General ledger</field>
+    <field name="label">ledger</field>
+    <field name="kind">monetary</field>
+  </record>
+  <record id="inventory_gl_difference" model="reporting.report.column">
+    <field name="report_id" ref="report_inventory_gl"/>
+    <field name="sequence">30</field>
+    <field name="name">Difference</field>
+    <field name="label">difference</field>
+    <field name="kind">monetary</field>
+  </record>
+  <record id="inventory_gl_allowance" model="reporting.report.column"><field name="report_id" ref="report_inventory_gl"/>
+    <field name="sequence">40</field><field name="name">NRV provision (credit)</field><field name="label">allowance</field><field name="kind">monetary</field>
+  </record>
+  <record id="action_inventory_gl" model="ir.actions.client">
+    <field name="name">Inventory to General Ledger</field>
+    <field name="tag">reporting.report</field>
+    <field name="params" eval="{'report': ref('report_inventory_gl')}"/>
+  </record>
+  <menuitem id="menu_inventory_gl" name="Inventory to General Ledger" parent="valuation.menu_stock_ledger" action="action_inventory_gl" groups="account.group_account_readonly" sequence="61"/>
+  <record id="menu_inventory_gl" model="ir.ui.menu"><field name="web_icon">lucide:scale</field></record>
+  <record id="report_receipts_bills" model="reporting.report">
+    <field name="name">Receipts Not Invoiced</field>
+    <field name="provider">valuation.receipts_bills</field>
+    <field name="date_mode">single</field>
+    <field name="date_default">today</field>
+    <field name="comparison" eval="False"/>
+    <field name="multi_company" eval="False"/>
+  </record>
+  <record id="receipts_bills_source" model="reporting.report.column">
+    <field name="report_id" ref="report_receipts_bills"/>
+    <field name="sequence">10</field>
+    <field name="name">Received at cost</field>
+    <field name="label">source</field>
+    <field name="kind">monetary</field>
+  </record>
+  <record id="receipts_bills_ledger" model="reporting.report.column">
+    <field name="report_id" ref="report_receipts_bills"/>
+    <field name="sequence">20</field>
+    <field name="name">Billed to clearing</field>
+    <field name="label">ledger</field>
+    <field name="kind">monetary</field>
+  </record>
+  <record id="receipts_bills_difference" model="reporting.report.column">
+    <field name="report_id" ref="report_receipts_bills"/>
+    <field name="sequence">30</field>
+    <field name="name">Open clearing</field>
+    <field name="label">difference</field>
+    <field name="kind">monetary</field>
+  </record>
+  <record id="receipts_bills_corrections" model="reporting.report.column">
+    <field name="report_id" ref="report_receipts_bills"/><field name="sequence">40</field>
+    <field name="name">Approved price differences</field><field name="label">corrections</field><field name="kind">monetary</field>
+  </record>
+  <record id="receipts_bills_open_qty" model="reporting.report.column">
+    <field name="report_id" ref="report_receipts_bills"/><field name="sequence">50</field>
+    <field name="name">Unbilled units</field><field name="label">open_qty</field><field name="kind">decimal</field>
+  </record>
+  <record id="receipts_bills_age" model="reporting.report.column">
+    <field name="report_id" ref="report_receipts_bills"/><field name="sequence">60</field>
+    <field name="name">Oldest open receipt (days)</field><field name="label">age</field><field name="kind">integer</field>
+  </record>
+  <record id="action_receipts_bills" model="ir.actions.client">
+    <field name="name">Receipts Not Invoiced</field>
+    <field name="tag">reporting.report</field>
+    <field name="params" eval="{'report': ref('report_receipts_bills')}"/>
+  </record>
+  <menuitem id="menu_receipts_bills" name="Receipts Not Invoiced" parent="valuation.menu_stock_ledger" action="action_receipts_bills" groups="account.group_account_readonly" sequence="62"/>
+  <record id="menu_receipts_bills" model="ir.ui.menu"><field name="web_icon">lucide:clipboard-list</field></record>
+</erp>

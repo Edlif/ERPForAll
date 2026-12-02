@@ -153,6 +153,10 @@ async fn value(
     let companies = &options.companies;
     let (valued, currency) = eligible(&env, cx.tx(), options, request.model).await?;
     let mut by: Vec<&str> = request.group.into_iter().collect();
+    let financial = env.registry().model("stock.cost.pool").is_some();
+    if financial && !by.contains(&"location_id") {
+        by.push("location_id");
+    }
     for field in ["product_id", "lot_id", "company_id"] {
         if !by.contains(&field) {
             by.push(field);
@@ -209,6 +213,7 @@ async fn value(
             key(product_at)?,
             key(lot_at)?,
             quantity,
+            at("location_id").map(key).transpose()?.flatten(),
         ));
     }
     let mut products: Vec<i64> = quants.iter().filter_map(|q| q.2).collect();
@@ -222,6 +227,45 @@ async fn value(
         });
     }
 
+    let mut financial_pools = BTreeMap::new();
+    if financial {
+        let keys: Vec<_> = quants
+            .iter()
+            .filter(|q| !q.4.is_zero())
+            .map(|q| json!({"co":q.1,"product":q.2,"lot":q.3,"location":q.5}))
+            .collect();
+        let pools: Value = env
+            .records("stock.quant")?
+            .call(
+                cx.tx(),
+                "_inventory_cost_pools",
+                (Value::Json(Arc::new(json!(keys))),),
+            )
+            .await?;
+        let Value::Json(values) = pools else {
+            return Err(Error::invariant("Invalid inventory pool response."));
+        };
+        for row in values
+            .as_array()
+            .ok_or_else(|| Error::invariant("Invalid inventory pool response."))?
+        {
+            let decimal = |i: usize| {
+                row[i]
+                    .as_str()
+                    .and_then(|s| s.parse::<Decimal>().ok())
+                    .ok_or_else(|| Error::invariant("Invalid inventory pool balance."))
+            };
+            financial_pools.insert(
+                (
+                    row[0].as_i64(),
+                    row[1].as_i64(),
+                    row[2].as_i64(),
+                    row[3].as_i64(),
+                ),
+                (decimal(4)?, decimal(5)?),
+            );
+        }
+    }
     let mut lots: Vec<i64> = quants.iter().filter_map(|q| q.3).collect();
     lots.sort_unstable();
     lots.dedup();
@@ -281,8 +325,20 @@ async fn value(
         .ok_or_else(|| Error::validation("Stock Value could not read the company currency."))?;
     let increment = Increment::new(number(selected, "rounding")?)?;
     let mut sums: BTreeMap<Option<i64>, ExactRatio> = BTreeMap::new();
-    for (group, company, product, lot, quantity) in quants {
+    for (group, company, product, lot, quantity, location) in quants {
         if quantity.is_zero() {
+            continue;
+        }
+        if let Some((units, cost)) = financial_pools.get(&(company, product, lot, location)) {
+            if units.is_zero() {
+                return Err(Error::validation(
+                    "This product has physical stock but no financial balance in its active inventory book. Review its approved opening inventory.",
+                ));
+            }
+            let worth = ExactRatio::quotient(quantity, *units)?
+                .checked_mul(&ExactRatio::from_decimal(*cost)?)?;
+            let sum = sums.entry(group).or_insert_with(ExactRatio::zero);
+            *sum = sum.checked_add(&worth)?;
             continue;
         }
         // The null-lot cost key prices tracked lots when the product is valued as a whole.
@@ -325,4 +381,19 @@ async fn value(
             ))
         })
         .collect()
+}
+
+erp_sdk::model_ref!(Quant = "stock.quant");
+#[extend(Quant, addon = "stock_account")]
+struct ValuedQuant {}
+#[methods(Quant, addon = "stock_account")]
+impl ValuedQuant {
+    #[method]
+    async fn _inventory_cost_pools(
+        _this: &RecordSet<Quant>,
+        _tx: &mut Transaction,
+        _groups: Value,
+    ) -> Result<Value> {
+        Ok(Value::Json(Arc::new(json!([]))))
+    }
 }

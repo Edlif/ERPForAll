@@ -1,0 +1,277 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: MIT OR Apache-2.0 -->
+<erp>
+  <menuitem id="menu_posting_config" name="Inventory Accounting" parent="account.menu_finance_configuration" sequence="75" groups="account.group_account_readonly"/>
+  <record id="menu_posting_config" model="ir.ui.menu">
+    <field name="web_icon">lucide:package</field>
+  </record>
+  <record id="view_posting_book_list" model="ir.ui.view">
+    <field name="name">view_posting_book_list</field>
+    <field name="model">stock.posting.book</field>
+    <field name="arch" type="xml">
+      <list>
+        <field name="name"/>
+        <field name="company_id"/>
+        <field name="purpose"/>
+        <field name="method"/>
+        <field name="effective_from"/>
+        <field name="effective_to"/>
+        <field name="published"/>
+      </list>
+    </field>
+  </record>
+  <record id="view_posting_book_form" model="ir.ui.view">
+    <field name="name">view_posting_book_form</field>
+    <field name="model">stock.posting.book</field>
+    <field name="arch" type="xml">
+      <form string="Inventory Posting Book">
+        <header>
+          <button type="object" name="action_publish" string="Publish book" class="btn-primary" groups="account.group_account_manager" invisible="published" confirm="Publish this book for its effective dates and freeze its accounting configuration?"/>
+        </header>
+        <sheet>
+          <group string="Book">
+            <field name="name" readonly="published"/>
+            <field name="company_id" readonly="published"/>
+            <field name="purpose" readonly="published"/>
+            <field name="cost_scope" readonly="published"/>
+            <field name="opening_reviewed" readonly="published" invisible="purpose == 'simulation'"/>
+            <field name="post_async" readonly="published" invisible="purpose != 'primary'"/>
+            <field name="method" readonly="published"/>
+          </group>
+          <group string="Effective dates">
+            <field name="effective_from" readonly="published"/>
+            <field name="effective_to"/>
+            <field name="published" readonly="1"/>
+          </group>
+          <notebook>
+            <page name="accounts" string="Default accounts">
+              <group>
+                <group string="Purchase and sale">
+                  <field name="journal_id" readonly="published"/>
+                  <field name="asset_id" readonly="published"/>
+                  <field name="grni_id" readonly="published"/>
+                  <field name="cogs_id" readonly="published"/>
+                  <field name="analytic_account_id" readonly="published"/>
+                </group>
+                <group string="Adjustments">
+                  <field name="adjustment_id" readonly="published"/>
+                  <field name="variance_id" readonly="published"/>
+                  <field name="opening_id" readonly="published"/>
+                </group>
+              </group>
+              <group>
+                <group string="Write-downs">
+                  <field name="nrv_expense_id" readonly="published"/>
+                  <field name="nrv_allowance_id" readonly="published"/>
+                </group>
+                <group string="Operations">
+                  <field name="wip_id" readonly="published"/>
+                  <field name="landed_cost_id" readonly="published"/>
+                </group>
+              </group>
+            </page>
+            <page name="rules" string="Posting rules">
+              <field name="rule_ids"/>
+            </page>
+          </notebook>
+        </sheet>
+      </form>
+    </field>
+  </record>
+  <record id="action_posting_book" model="ir.actions.act_window">
+    <field name="name">Posting Books</field>
+    <field name="res_model">stock.posting.book</field>
+    <field name="view_mode">list,form</field>
+  </record>
+  <menuitem id="menu_posting_books" name="Posting Books" parent="menu_posting_config" sequence="10" action="action_posting_book" groups="account.group_account_readonly"/>
+  <record id="menu_posting_books" model="ir.ui.menu">
+    <field name="web_icon">lucide:book-open</field>
+  </record>
+  <record id="view_posting_class_list" model="ir.ui.view">
+    <field name="name">view_posting_class_list</field>
+    <field name="model">stock.posting.class</field>
+    <field name="arch" type="xml">
+      <list>
+        <field name="name"/>
+        <field name="company_id"/>
+      </list>
+    </field>
+  </record>
+  <record id="view_posting_class_form" model="ir.ui.view">
+    <field name="name">view_posting_class_form</field>
+    <field name="model">stock.posting.class</field>
+    <field name="arch" type="xml">
+      <form>
+        <sheet>
+          <group>
+            <field name="name"/>
+            <field name="company_id"/>
+          </group>
+        </sheet>
+      </form>
+    </field>
+  </record>
+  <record id="action_posting_class" model="ir.actions.act_window">
+    <field name="name">Valuation Classes</field>
+    <field name="res_model">stock.posting.class</field>
+    <field name="view_mode">list,form</field>
+  </record>
+  <menuitem id="menu_posting_classes" name="Valuation Classes" parent="menu_posting_config" sequence="20" action="action_posting_class" groups="account.group_account_readonly"/>
+  <record id="menu_posting_classes" model="ir.ui.menu">
+    <field name="web_icon">lucide:tags</field>
+  </record>
+  <record id="view_posting_rule_list" model="ir.ui.view">
+    <field name="name">view_posting_rule_list</field>
+    <field name="model">stock.posting.rule</field>
+    <field name="arch" type="xml">
+      <list>
+        <field name="name"/>
+        <field name="book_id"/>
+        <field name="company_id"/>
+        <field name="site_id"/>
+        <field name="event"/>
+        <field name="effective_from"/>
+        <field name="effective_to"/>
+        <field name="published"/>
+      </list>
+    </field>
+  </record>
+  <record id="view_posting_rule_form" model="ir.ui.view">
+    <field name="name">view_posting_rule_form</field>
+    <field name="model">stock.posting.rule</field>
+    <field name="arch" type="xml">
+      <form string="Inventory Posting Rule">
+        <header>
+          <button type="object" name="action_publish" string="Publish rule" class="btn-primary" groups="account.group_account_manager" invisible="published" confirm="Publish this rule for the selected inventory scope and effective dates?"/>
+        </header>
+        <sheet>
+          <group string="Version">
+            <field name="name" readonly="published"/>
+            <field name="book_id" readonly="published"/>
+            <field name="company_id" readonly="published"/>
+            <field name="effective_from" readonly="published"/>
+            <field name="effective_to"/>
+            <field name="published" readonly="1"/>
+            <field name="reason" readonly="published"/>
+          </group>
+          <notebook>
+            <page name="scope" string="Scope">
+              <group>
+                <group string="Applies to">
+                  <field name="variant_id" readonly="published"/>
+                  <field name="template_id" readonly="published"/>
+                  <field name="category_id" readonly="published"/>
+                  <field name="class_id" readonly="published"/>
+                </group>
+                <group string="Warehouse and operation">
+                  <field name="site_id" readonly="published"/>
+                  <field name="event" readonly="published"/>
+                </group>
+              </group>
+              <group string="Cost policy">
+                <field name="assign_class_id" readonly="published"/>
+                <field name="method" readonly="published"/>
+              </group>
+            </page>
+            <page name="overrides" string="Account overrides">
+              <group>
+                <group string="Purchase and sale">
+                  <field name="journal_id" readonly="published"/>
+                  <field name="asset_id" readonly="published"/>
+                  <field name="grni_id" readonly="published"/>
+                  <field name="cogs_id" readonly="published"/>
+                  <field name="analytic_account_id" readonly="published"/>
+                </group>
+                <group string="Adjustments">
+                  <field name="adjustment_id" readonly="published"/>
+                  <field name="variance_id" readonly="published"/>
+                  <field name="opening_id" readonly="published"/>
+                </group>
+              </group>
+              <group>
+                <group string="Write-downs">
+                  <field name="nrv_expense_id" readonly="published"/>
+                  <field name="nrv_allowance_id" readonly="published"/>
+                </group>
+                <group string="Operations">
+                  <field name="wip_id" readonly="published"/>
+                  <field name="landed_cost_id" readonly="published"/>
+                </group>
+              </group>
+            </page>
+          </notebook>
+        </sheet>
+      </form>
+    </field>
+  </record>
+  <record id="action_posting_rule" model="ir.actions.act_window">
+    <field name="name">Posting Rules</field>
+    <field name="res_model">stock.posting.rule</field>
+    <field name="view_mode">list,form</field>
+  </record>
+  <menuitem id="menu_posting_rules" name="Posting Rules" parent="menu_posting_config" sequence="30" action="action_posting_rule" groups="account.group_account_readonly"/>
+  <record id="menu_posting_rules" model="ir.ui.menu">
+    <field name="web_icon">lucide:git-branch</field>
+  </record>
+  <record id="view_posting_preview_form" model="ir.ui.view">
+    <field name="name">view_posting_preview_form</field>
+    <field name="model">stock.posting.preview</field>
+    <field name="arch" type="xml">
+      <form string="Preview Inventory Posting">
+        <sheet>
+          <group string="Source transaction">
+            <field name="book_id"/>
+            <field name="product_id"/>
+            <field name="site_id"/>
+            <field name="accounting_date"/>
+            <field name="event"/>
+            <field name="sample_value"/>
+          </group>
+          <group>
+            <field name="result" readonly="1"/>
+          </group>
+        </sheet>
+      </form>
+    </field>
+  </record>
+  <record id="action_posting_preview" model="ir.actions.act_window">
+    <field name="name">Preview Posting Accounts</field>
+    <field name="res_model">stock.posting.preview</field>
+    <field name="view_mode">form</field>
+  </record>
+  <menuitem id="menu_posting_preview" name="Preview Posting Accounts" parent="menu_posting_config" sequence="40" action="action_posting_preview" groups="account.group_account_readonly"/>
+  <record id="menu_posting_preview" model="ir.ui.menu">
+    <field name="web_icon">lucide:search</field>
+  </record>
+  <record id="view_variant_posting_preview" model="ir.ui.view">
+    <field name="name">product.variant.inventory.posting.preview</field>
+    <field name="model">product.product</field>
+    <field name="inherit_id" ref="product.product_normal_form_view"/>
+    <field name="arch" type="xml">
+      <xpath expr="//sheet" position="before">
+        <header>
+          <button type="object" name="action_preview_inventory_posting" string="Preview posting accounts" groups="account.group_account_readonly"/>
+        </header>
+      </xpath>
+    </field>
+  </record>
+  <record id="view_posting_transition_list" model="ir.ui.view">
+    <field name="name">Inventory method transitions</field><field name="model">stock.posting.transition</field>
+    <field name="arch" type="xml"><list><field name="name"/><field name="book_id"/><field name="product_id"/><field name="site_id"/><field name="date"/><field name="old_method"/><field name="new_method"/><field name="state"/></list></field>
+  </record>
+  <record id="view_posting_transition_form" model="ir.ui.view">
+    <field name="name">Inventory method transition</field><field name="model">stock.posting.transition</field>
+    <field name="arch" type="xml"><form string="Inventory Method Transition"><header>
+      <button name="action_submit" type="object" string="Submit reconciliation" class="btn-primary" groups="account.group_account_user" invisible="state != 'draft'"/>
+      <button name="action_approve" type="object" string="Approve method change" class="btn-primary" groups="account.group_account_manager" invisible="state != 'submitted'" confirm="Adopt the new average cost method at the reconciled balance?"/>
+      <button name="action_withdraw" type="object" string="Withdraw" groups="account.group_account_user" invisible="state != 'submitted'"/>
+      <field name="state" widget="statusbar" statusbar_visible="draft,submitted,approved"/>
+    </header><sheet>
+      <group string="Scope and effective date"><field name="name" readonly="state != 'draft'"/><field name="book_id" readonly="state != 'draft'"/><field name="product_id" readonly="state != 'draft'"/><field name="site_id" readonly="state != 'draft'"/><field name="date" readonly="state != 'draft'"/><field name="reason" readonly="state != 'draft'"/></group>
+      <group string="Reconciled balance"><field name="old_method" readonly="1"/><field name="new_method" readonly="1"/><field name="quantity" readonly="1"/><field name="value" readonly="1"/><field name="currency_id" readonly="1"/><field name="account_id" readonly="1"/><field name="submitted_by" readonly="1"/><field name="approved_by" readonly="1"/></group>
+    </sheet></form></field>
+  </record>
+  <record id="action_posting_transition" model="ir.actions.act_window"><field name="name">Cost Method Transitions</field><field name="res_model">stock.posting.transition</field><field name="view_mode">list,form</field></record>
+  <menuitem id="menu_posting_transition" name="Cost Method Transitions" parent="menu_posting_config" sequence="50" action="action_posting_transition" groups="account.group_account_readonly"/>
+  <record id="menu_posting_transition" model="ir.ui.menu"><field name="web_icon">lucide:repeat</field></record>
+</erp>

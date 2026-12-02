@@ -1,0 +1,11 @@
+id,name,model_id/id,group_id/id,operation,domain
+access_stock_cost_distribution_read,Read stock.cost.distribution,model_stock_cost_distribution,account.group_account_readonly,r,
+access_stock_cost_allocation_read,Read stock.cost.allocation,model_stock_cost_allocation,account.group_account_readonly,r,
+access_stock_cost_pool_read,Read stock.cost.pool,model_stock_cost_pool,account.group_account_readonly,r,
+access_stock_cost_bill_clearing_read,Read stock.cost.bill.clearing,model_stock_cost_bill_clearing,account.group_account_readonly,r,
+access_inventory_publication,Read inventory publication,model_stock_cost_publication,account.group_account_readonly,r,
+access_bill_variance,Read purchase price differences,model_stock_cost_bill_variance,account.group_account_readonly,r,
+access_periodic_worksheet,Periodic inventory worksheet,model_stock_periodic_worksheet,account.group_account_readonly,crud,
+access_intercompany_match,Read intercompany stock matches,model_stock_intercompany_match,account.group_account_readonly,r,
+intercompany_match_scope,Match participants in active companies,model_stock_intercompany_match,,r,"[('company_id','in',company_ids),('buyer_id','in',company_ids)]"
+access_intercompany_wizard,Match intercompany stock,model_stock_intercompany_match_wizard,account.group_account_manager,crud,

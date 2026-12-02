@@ -190,3 +190,36 @@ pub async fn addon_catalogue() -> crate::Result<Option<AddonCatalogue>> {
         None => Ok(None),
     }
 }
+
+/// Activation is independent of the caller's access rights. Multiple gates on a record
+/// must all be enabled.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Feature<'a> {
+    /// A shared capability is available when at least one of the listed switches is on.
+    Any(&'a [Feature<'a>]),
+    /// A globally scoped boolean in the typed settings registry.
+    Setting(&'a str),
+    /// A light feature group implied by the internal user group.
+    Group(&'a str),
+    /// A boolean field of the active company.
+    CompanyField(&'a str),
+}
+
+/// Navigation or report records controlled by a feature, identified by external ID.
+pub type FeatureRules = &'static [(Feature<'static>, &'static [&'static str])];
+
+/// Feature mappings contributed by native addons, filtered by the installed registry.
+#[linkme::distributed_slice]
+pub static FEATURE_GATES: [(&'static crate::AddonDescriptor, FeatureRules)];
+
+/// Register external IDs whose availability follows the indicated feature switches.
+#[macro_export]
+#[allow(clippy::crate_in_macro_def, reason = "the invoking addon owns ADDON")]
+macro_rules! feature_gates {
+    ($rules:expr) => {
+        #[$crate::__private::linkme::distributed_slice($crate::settings::FEATURE_GATES)]
+        #[linkme(crate = $crate::__private::linkme)]
+        static FEATURE_GATES: (&$crate::AddonDescriptor, $crate::settings::FeatureRules) =
+            (&crate::ADDON, $rules);
+    };
+}

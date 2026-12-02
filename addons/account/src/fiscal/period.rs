@@ -193,6 +193,29 @@ const REFUSED: &str = "Fiscal periods are created when an entry is posted and ch
 
 #[methods(AccountFiscalPeriod, addon = "account")]
 impl AccountFiscalPeriod {
+    /// Subledgers may reject the close while dated postings or approved settlements are outstanding.
+    #[method]
+    async fn _check_subledger_close(
+        _this: &RecordSet<AccountFiscalPeriod>,
+        _tx: &mut Transaction,
+    ) -> Result<()> {
+        Ok(())
+    }
+
+    /// Admit an inventory cost source even when it has zero GL impact or only enters a management book.
+    #[method]
+    async fn _admit_inventory_cost(
+        this: &RecordSet<AccountFiscalPeriod>,
+        tx: &mut Transaction,
+        company: i64,
+        date: Date,
+    ) -> Result<()> {
+        let rows = [(company, date)];
+        super::ensure::ensure_for_rows(tx, this.env(), &rows).await?;
+        super::require_open_periods(tx, super::WriteClass::Stock, &rows).await?;
+        Ok(())
+    }
+
     /// Periods are created by `ensure_periods`, never through the record API.
     #[method(override)]
     async fn create(

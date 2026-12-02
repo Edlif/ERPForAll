@@ -1,0 +1,69 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: MIT OR Apache-2.0 -->
+<erp>
+  <record id="view_cost_adjustment_list" model="ir.ui.view">
+    <field name="name">stock.cost.adjustment.list</field>
+    <field name="model">stock.cost.adjustment</field>
+    <field name="arch" type="xml">
+      <list string="Inventory Cost Adjustments">
+        <field name="date"/><field name="name"/><field name="kind"/><field name="product_id"/>
+        <field name="site_id"/><field name="company_id"/><field name="value_change"/><field name="state"/>
+      </list>
+    </field>
+  </record>
+  <record id="view_cost_adjustment_form" model="ir.ui.view">
+    <field name="name">stock.cost.adjustment.form</field>
+    <field name="model">stock.cost.adjustment</field>
+    <field name="arch" type="xml">
+      <form string="Inventory Cost Adjustment">
+        <header>
+          <button name="action_preview_close" type="object" string="Preview Closing" invisible="kind != 'period_close' or state not in ('draft','submitted')"/>
+          <button name="action_submit" type="object" string="Submit" class="btn-primary" invisible="state != 'draft'"/>
+          <button name="action_approve" type="object" string="Approve and Post" groups="account.group_account_manager" class="btn-primary" invisible="state != 'submitted'" confirm="Post this inventory adjustment to the book?"/>
+          <button name="action_withdraw" type="object" string="Withdraw" invisible="state != 'submitted'"/>
+          <field name="state" widget="statusbar" statusbar_visible="draft,submitted,posted"/>
+        </header>
+        <sheet>
+          <group>
+            <group>
+              <field name="name" readonly="state != 'draft'"/>
+              <field name="kind" readonly="state != 'draft'"/>
+              <field name="company_id" readonly="state != 'draft'"/>
+              <field name="product_id" readonly="state != 'draft'"/>
+              <field name="site_id" readonly="state != 'draft'"/>
+              <field name="target_book_id" readonly="state != 'draft'"/>
+              <field name="date" readonly="state != 'draft'"/>
+            </group>
+            <group>
+              <field name="reverses_id" readonly="state != 'draft'" invisible="kind != 'period_reopen'"/>
+              <field name="opening_line_id" readonly="state != 'draft'" invisible="kind != 'opening_import'"/>
+              <field name="opening_line_id" string="Posted Labour or Overhead WIP Debit" readonly="state != 'draft'" invisible="kind != 'conversion_cost'"/>
+              <field name="parent_adjustment_id" invisible="not parent_adjustment_id"/>
+              <field name="origin_issue_id" invisible="not origin_issue_id"/>
+              <field name="lot_id" readonly="state != 'draft'" invisible="kind not in ('opening','opening_import')"/>
+              <field name="quantity" readonly="state != 'draft'" invisible="kind not in ('opening','opening_import')"/>
+              <field name="amount" string="Total Opening Cost" readonly="state != 'draft'" invisible="kind not in ('opening','opening_import')"/>
+              <field name="amount" string="New Standard Unit Cost" readonly="state != 'draft'" invisible="kind != 'standard_revaluation'"/>
+              <field name="amount" string="Total Net Realisable Value" readonly="state != 'draft'" invisible="kind != 'nrv'"/>
+              <field name="amount" string="Signed Receipt Cost Correction" readonly="state != 'draft'" invisible="kind not in ('landed_cost','downstream_cost')"/>
+              <field name="receipt_id" readonly="state != 'draft'" invisible="kind not in ('landed_cost','downstream_cost')"/>
+              <field name="receipt_id" string="Finished Production Receipt" readonly="state != 'draft'" invisible="kind != 'conversion_cost'"/>
+              <field name="amount" string="Actual Conversion Cost to Allocate" readonly="state != 'draft'" invisible="kind != 'conversion_cost'"/>
+              <field name="reason" readonly="state != 'draft'"/>
+            </group>
+          </group>
+          <group string="Approval and Accounting">
+            <group><field name="submitted_by"/><field name="approved_by"/></group>
+            <group><field name="book_id"/><field name="value_change"/><field name="account_move_id"/></group>
+          </group>
+        </sheet>
+      </form>
+    </field>
+  </record>
+  <record id="action_cost_adjustments" model="ir.actions.act_window">
+    <field name="name">Inventory Cost Adjustments</field>
+    <field name="res_model">stock.cost.adjustment</field><field name="view_mode">list,form</field>
+  </record>
+  <menuitem id="menu_cost_adjustments" name="Cost Adjustments" parent="account.menu_finance_entries" action="action_cost_adjustments" groups="account.group_account_user,account.group_account_manager" sequence="65"/>
+  <record id="menu_cost_adjustments" model="ir.ui.menu"><field name="web_icon">lucide:scale</field></record>
+</erp>

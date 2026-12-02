@@ -80,6 +80,27 @@ impl AccountMove {
         post_moves(tx, this.as_records()).await
     }
 
+    /// Resolve posting accounts supplied by installed vendor-bill integrations. Receives only
+    /// authorized, locked draft vendor documents sharing the final accounting date.
+    #[method]
+    pub async fn _prepare_vendor_posting(
+        _this: &RecordSet<AccountMove>,
+        _tx: &mut Transaction,
+        _date: Date,
+    ) -> Result<()> {
+        Ok(())
+    }
+
+    /// Let source subledgers protect posted vouchers that must be reversed at source.
+    #[method]
+    pub async fn _check_subledger_change(
+        _this: &RecordSet<AccountMove>,
+        _tx: &mut Transaction,
+        _reverse: bool,
+    ) -> Result<()> {
+        Ok(())
+    }
+
     /// Returns cancelled entries (or, when allowed by company policy, unlocked un-reconciled
     /// posted entries) to draft.
     #[method]
@@ -399,6 +420,18 @@ pub async fn post_moves(tx: &mut Transaction, moves: &Records) -> Result<()> {
             .map(|h| h.id)
             .zip(dates.iter().copied())
             .collect();
+        let mut vendor_dates = BTreeMap::<Date, Vec<i64>>::new();
+        for (header, date) in headers.iter().zip(&dates) {
+            if matches!(header.move_type.as_str(), "in_invoice" | "in_refund") {
+                vendor_dates.entry(*date).or_default().push(header.id);
+            }
+        }
+        for (date, bills) in vendor_dates {
+            let (): () = moves
+                .browse(bills)?
+                .call(tx, "_prepare_vendor_posting", (date,))
+                .await?;
+        }
         // Controlling: auto-assign default cost centers, enforce mandatory/locks/validity against
         // the resolved accounting dates, stamp intercompany trading partners, and check real-time
         // Budget AVC before posting.
@@ -621,6 +654,7 @@ pub async fn reset_moves(tx: &mut Transaction, moves: &Records) -> Result<()> {
             .map(|(id, _, _)| *id)
             .collect();
         if !posted.is_empty() {
+            let (): () = moves.browse(posted.iter().copied())?.call(tx, "_check_subledger_change", (false,)).await?;
             let disallowed: i64 = tx
                 .query(
                     "SELECT count(*)::int8 FROM account_move m \
@@ -1262,6 +1296,7 @@ pub async fn reverse_move_with_options(
     reason: Option<&str>,
 ) -> Result<i64> {
     authorize(tx, moves, "reverse").await?;
+    let (): () = moves.call(tx, "_check_subledger_change", (true,)).await?;
     let source_id = moves.ensure_one()?.int()?;
     let env = moves.env().clone();
     let reason_owned = reason

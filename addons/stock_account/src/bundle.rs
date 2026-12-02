@@ -1,7 +1,5 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
-//! A standard-price stock reclassification must conserve the actual standard inventory value.
-//! Published valuation histories require a dedicated two-sided journal/state writer. Until it
-//! exists they cannot use an operational transfer as a substitute for a financial posting.
+//! Standard-price bundle transfers conserve value when the financial writer is disabled.
 use erp_addon_stock::bundle::BundleOrder;
 use erp_sdk::Operation;
 use erp_sdk::money::ExactRatio;
@@ -12,6 +10,14 @@ struct BundleValue {}
 
 #[methods(BundleOrder, addon = "stock_account")]
 impl BundleValue {
+    #[method]
+    async fn _posts_bundle_costs(
+        _this: &RecordSet<BundleOrder>,
+        _tx: &mut Transaction,
+    ) -> Result<bool> {
+        Ok(false)
+    }
+
     #[method(override)]
     async fn _check_bundle_value(
         this: &RecordSet<BundleOrder>,
@@ -25,14 +31,6 @@ impl BundleValue {
         let company = order.related(tx, "company_id").await?.int()?;
         let items = env.records("product.product")?.browse(products.clone())?;
         items.check_access(tx, Operation::Read).await?;
-        let templates = items.related(tx, "product_tmpl_id").await?;
-        for method in templates.cells(tx, "cost_method").await? {
-            if method != Cell::Str("standard".into()) {
-                return Err(Error::user(
-                    "Bundle assembly currently supports standard-cost inventory. FIFO and average-cost items require a two-sided valuation writer.",
-                ));
-            }
-        }
         // The valuation addon holds its own admission keys during button_validate and excludes
         // sealed keys. An already-published primary ledger must never get ahead of its writer.
         let rows = tx.query(
@@ -43,6 +41,20 @@ impl BundleValue {
             return Err(Error::user(
                 "This bundle includes a product with a published valuation history. A two-sided valuation journal is required before assembly or disassembly.",
             ));
+        }
+        if order
+            .call::<(), bool>(tx, "_posts_bundle_costs", ())
+            .await?
+        {
+            return sup.call(tx, order, (products, signed_quantities)).await;
+        }
+        let templates = items.related(tx, "product_tmpl_id").await?;
+        for method in templates.cells(tx, "cost_method").await? {
+            if method != Cell::Str("standard".into()) {
+                return Err(Error::user(
+                    "Publish an inventory posting book to assemble bundles with moving-average or layered costs.",
+                ));
+            }
         }
         let costs: Vec<Decimal> = items.call(tx, "_get_standard_price", ()).await?;
         if items.ids() != products || costs.len() != signed_quantities.len() {

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 //! Exercise the stock completion callback under the ordinary request database login.
 
+mod movement_ledger;
 use super::*;
 use erp_modules::{AddonIndex, InitOptions, ModuleName, ModuleSystem};
 use erp_sdk::{
@@ -447,6 +448,7 @@ async fn observe_admission(
         .unlink_hook(erp_data::model_data::UNLINK_HOOK)
         .build()
         .unwrap();
+    movement_ledger::exercise(&runtime, company, product).await;
     let manager = UserId::new(manager).unwrap();
     let mut tx = runtime.begin_caller(manager).await.unwrap();
     assert_eq!(

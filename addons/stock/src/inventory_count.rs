@@ -288,7 +288,9 @@ async fn post_inventory_adjustment(
         &[&move_id, &uid],
     )
     .await?;
-    Ok(())
+    created_line
+        .call::<(), ()>(tx, "_after_stock_completion", ())
+        .await
 }
 
 #[methods(StockQuant, addon = "stock")]

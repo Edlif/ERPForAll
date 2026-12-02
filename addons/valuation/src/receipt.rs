@@ -265,6 +265,7 @@ impl ReceiptLine {
                 return Err(Error::new(erp_sdk::ErrorKind::Concurrency, "The completed receipt differs from its admitted valuation keys. Retry the operation.").with_sqlstate(Some("40001".to_owned())));
             }
         }
-        sup.call(tx, records, ()).await
+        sup.call(tx, records, ()).await?;
+        crate::ledger::complete(records, tx).await
     }
 }

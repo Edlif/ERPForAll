@@ -107,7 +107,7 @@
         <field name="account_journal_id"/>
         <field name="amount_total"/>
         <field name="company_id"/>
-        <field name="state" widget="badge" options="{'tone_warning': ['draft'], 'tone_success': ['done'], 'tone_muted': ['cancel']}"/>
+        <field name="state" widget="badge" options="{'tone_warning': ['draft','awaiting_cost'], 'tone_success': ['done'], 'tone_muted': ['cancel']}"/>
       </list>
     </field>
   </record>
@@ -121,7 +121,10 @@
           <button name="compute_landed_cost" type="object" string="Compute" invisible="state != 'draft'"/>
           <button name="button_validate" type="object" string="Validate" data-hotkey="v" class="oe_highlight" invisible="state != 'draft'"/>
           <button name="button_cancel" type="object" string="Cancel" data-hotkey="x" invisible="state != 'draft'"/>
-          <field name="state" widget="statusbar" statusbar_visible="draft,done"/>
+          <field name="has_cost_requests" invisible="1"/>
+          <button name="action_view_cost_requests" string="Cost Requests" groups="account.group_account_user,account.group_account_manager" type="object" invisible="not has_cost_requests"/>
+          <button name="action_withdraw_costs" string="Withdraw Cost Requests" type="object" invisible="state != 'awaiting_cost'"/>
+          <field name="state" widget="statusbar" statusbar_visible="draft,awaiting_cost,done"/>
         </header>
         <sheet>
           <widget name="web_ribbon" title="Posted" bg_color="bg-success" invisible="state != 'done'"/>

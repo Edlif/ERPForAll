@@ -481,6 +481,16 @@ impl BundleOrder {
         Ok(())
     }
 
+    /// A financial addon can replace the operational estimate with posted component cost.
+    #[method]
+    async fn _posted_bundle_value(
+        _this: &RecordSet<BundleOrder>,
+        _tx: &mut Transaction,
+        estimate: Decimal,
+    ) -> Result<Decimal> {
+        Ok(estimate)
+    }
+
     /// Both sides of the inventory transfer and the historical balance commit together.
     #[method]
     #[rpc(effect=write)]
@@ -975,6 +985,9 @@ async fn post(order: &Records, tx: &mut Transaction) -> Result<()> {
             "The available stock changed. Reserve sufficient stock for the bundle and retry.",
         ));
     }
+    let transferred_value: Decimal = o
+        .call(tx, "_posted_bundle_value", (transferred_value,))
+        .await?;
     tx.execute(
         "UPDATE stock_bundle_order SET state='done',write_uid=$2,currency_id=$3,stock_value=$4,location_id=$5,
          write_date=(now() AT TIME ZONE 'UTC') WHERE id=$1",

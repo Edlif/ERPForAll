@@ -653,6 +653,7 @@ impl StockScrap {
                     &[&scrap_id, &move_id, &uid],
                 )
                 .await?;
+                created_line.call::<(), ()>(tx, "_after_stock_completion", ()).await?;
             }
             records
                 .modified_external(tx, &["state", "date_done", "write_date"])

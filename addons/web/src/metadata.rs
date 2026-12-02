@@ -1073,7 +1073,27 @@ async fn load_menus(
     allowed_actions.extend(visible_client_actions(env, tx, &requested_client, admission).await?);
     allowed_actions.sort_unstable();
     let mut visible = admission.vector::<MenuRecord>(entries.len())?;
+    let disabled = erp_addon_base::feature_gate::disabled_records(
+        env,
+        tx,
+        &["ir.ui.menu", "ir.actions.act_window", CLIENT_ACTION_MODEL],
+    )
+    .await?;
     for entry in entries {
+        let model = if entry.client {
+            CLIENT_ACTION_MODEL
+        } else {
+            "ir.actions.act_window"
+        };
+        if disabled
+            .get("ir.ui.menu")
+            .is_some_and(|ids| ids.contains(&entry.id))
+            || entry
+                .action
+                .is_some_and(|id| disabled.get(model).is_some_and(|ids| ids.contains(&id)))
+        {
+            continue;
+        }
         if !in_groups(tx, &groups_env, &entry.groups).await? {
             continue;
         }
@@ -1273,6 +1293,8 @@ async fn load_client_action(
         ));
     }
     this.check_access(tx, Operation::Read).await?;
+    erp_addon_base::feature_gate::require_record(&env, tx, "ir.actions.client", this.ids()[0])
+        .await?;
     let rows = this
         .sudo(true)
         .read_with(
@@ -1344,6 +1366,8 @@ async fn load_action(
         ));
     }
     this.check_access(tx, Operation::Read).await?;
+    erp_addon_base::feature_gate::require_record(&env, tx, "ir.actions.act_window", this.ids()[0])
+        .await?;
     source_ids(admission, 1)?;
     let ids = this.ids();
     let action_id = ids[0];

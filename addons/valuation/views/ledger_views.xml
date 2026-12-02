@@ -1,0 +1,202 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: MIT OR Apache-2.0 -->
+<erp>
+  <menuitem id="menu_stock_ledger" name="Inventory Valuation" parent="account.menu_finance" groups="account.group_account_readonly" sequence="58"/>
+  <record id="menu_stock_ledger" model="ir.ui.menu"><field name="web_icon">lucide:boxes</field></record>
+  <record id="distribution_list" model="ir.ui.view">
+    <field name="name">stock.cost.distribution.list</field>
+    <field name="model">stock.cost.distribution</field>
+    <field name="arch" type="xml"><list create="false" edit="false" delete="false"><field name="recognition_date"/><field name="company_id"/><field name="product_id"/><field name="move_id"/><field name="event"/><field name="quantity"/><field name="value"/><field name="currency_id"/><field name="method"/><field name="site_id"/><field name="book_id"/><field name="account_move_id"/><field name="move_line_id"/><field name="adjustment_id"/></list></field>
+  </record>
+  <record id="distribution_form" model="ir.ui.view">
+    <field name="name">stock.cost.distribution.form</field>
+    <field name="model">stock.cost.distribution</field>
+    <field name="arch" type="xml">
+      <form string="Inventory cost distribution" create="false" edit="false" delete="false">
+        <header>
+          <button type="object" name="action_match_intercompany" string="Match intercompany receipt" groups="account.group_account_manager" invisible="not can_match_intercompany"/>
+        </header>
+        <sheet>
+          <group>
+            <group string="Stock movement">
+              <field name="can_match_intercompany" invisible="1"/>
+              <field name="product_id"/>
+              <field name="event" string="Operation"/>
+              <field name="recognition_date" string="Accounting date"/>
+              <field name="quantity" string="Quantity change"/>
+              <field name="value" string="Inventory value change"/>
+              <field name="currency_id" string="Book currency"/>
+            </group>
+            <group string="Valuation scope">
+              <field name="company_id"/>
+              <field name="book_id"/>
+              <field name="method" string="Cost method"/>
+              <field name="site_id" string="Movement warehouse" invisible="not site_id"/>
+              <field name="cost_site_id" string="Valuation warehouse" invisible="not cost_site_id"/>
+            </group>
+          </group>
+          <notebook>
+            <page name="source" string="Source evidence">
+              <group>
+                <group string="Original records">
+                  <field name="move_id" string="Stock move" invisible="not move_id"/>
+                  <field name="move_line_id" string="Stock move line" invisible="not move_line_id"/>
+                  <field name="adjustment_id" string="Approved adjustment" invisible="not adjustment_id"/>
+                  <field name="lot_id" string="Lot or serial" invisible="not lot_id"/>
+                  <field name="serial_id" string="Serial movement" invisible="not serial_id"/>
+                  <field name="purchase_line_id" string="Purchase order line ID" invisible="not purchase_line_id"/>
+                </group>
+                <group string="Purchase currency">
+                  <field name="transaction_currency_id"/>
+                  <field name="transaction_amount" string="Net document amount"/>
+                  <field name="exchange_rate" string="Document currency per book currency unit"/>
+                  <field name="transaction_rounding" string="Document rounding increment"/>
+                  <field name="source_value" string="Net amount in book currency"/>
+                </group>
+              </group>
+            </page>
+            <page name="journal" string="Accounting">
+              <group>
+                <group string="Journal entry">
+                  <field name="journal_id"/>
+                  <field name="account_move_id" string="Posted entry"/>
+                </group>
+                <group string="Accounts at posting">
+                  <field name="asset_account_id" string="Inventory control account"/>
+                  <field name="counterpart_account_id" invisible="not counterpart_account_id"/>
+                  <field name="grni_account_id" string="Goods received not invoiced" invisible="not purchase_line_id"/>
+                  <field name="analytic_account_id" invisible="not analytic_account_id"/>
+                </group>
+              </group>
+            </page>
+          </notebook>
+        </sheet>
+      </form>
+    </field>
+  </record>
+  <record id="action_distribution" model="ir.actions.act_window">
+    <field name="name">Cost Distributions</field>
+    <field name="res_model">stock.cost.distribution</field>
+    <field name="view_mode">list,form</field>
+  </record>
+  <menuitem id="menu_distribution" name="Cost Distributions" parent="menu_stock_ledger" action="action_distribution" groups="account.group_account_readonly" sequence="30"/>
+  <record id="menu_distribution" model="ir.ui.menu"><field name="web_icon">lucide:list-tree</field></record>
+  <record id="pool_list" model="ir.ui.view">
+    <field name="name">stock.cost.pool.list</field>
+    <field name="model">stock.cost.pool</field>
+    <field name="arch" type="xml"><list create="false" edit="false" delete="false"><field name="product_id"/><field name="company_id"/><field name="book_id"/><field name="cost_site_id"/><field name="method"/><field name="last_date"/><field name="quantity"/><field name="value"/></list></field>
+  </record>
+  <record id="pool_form" model="ir.ui.view">
+    <field name="name">stock.cost.pool.form</field>
+    <field name="model">stock.cost.pool</field>
+    <field name="arch" type="xml"><form create="false" edit="false" delete="false"><sheet><group><field name="product_id"/><field name="company_id"/><field name="book_id"/><field name="cost_site_id"/><field name="method"/><field name="last_date"/><field name="quantity"/><field name="value"/></group></sheet></form></field>
+  </record>
+  <record id="action_pool" model="ir.actions.act_window">
+    <field name="name">Inventory Cost Balances</field>
+    <field name="res_model">stock.cost.pool</field>
+    <field name="view_mode">list,form</field>
+  </record>
+  <menuitem id="menu_pool" name="Inventory Cost Balances" parent="menu_stock_ledger" action="action_pool" groups="account.group_account_readonly" sequence="35"/>
+  <record id="menu_pool" model="ir.ui.menu"><field name="web_icon">lucide:warehouse</field></record>
+  <record id="allocation_list" model="ir.ui.view">
+    <field name="name">stock.cost.allocation.list</field>
+    <field name="model">stock.cost.allocation</field>
+    <field name="arch" type="xml"><list create="false" edit="false" delete="false"><field name="product_id"/><field name="distribution_id"/><field name="source_id"/><field name="kind"/><field name="quantity"/><field name="value"/></list></field>
+  </record>
+  <record id="allocation_form" model="ir.ui.view">
+    <field name="name">stock.cost.allocation.form</field>
+    <field name="model">stock.cost.allocation</field>
+    <field name="arch" type="xml"><form create="false" edit="false" delete="false"><sheet><group><field name="product_id"/><field name="distribution_id"/><field name="source_id"/><field name="kind"/><field name="quantity"/><field name="value"/></group></sheet></form></field>
+  </record>
+  <record id="action_allocation" model="ir.actions.act_window">
+    <field name="name">Cost Allocations</field>
+    <field name="res_model">stock.cost.allocation</field>
+    <field name="view_mode">list,form</field>
+  </record>
+  <menuitem id="menu_allocation" name="Cost Allocations" parent="menu_stock_ledger" action="action_allocation" groups="account.group_account_readonly" sequence="40"/>
+  <record id="menu_allocation" model="ir.ui.menu"><field name="web_icon">lucide:git-branch</field></record>
+  <record id="bill_clearing_list" model="ir.ui.view">
+    <field name="name">stock.cost.bill.clearing.list</field>
+    <field name="model">stock.cost.bill.clearing</field>
+    <field name="arch" type="xml"><list create="false" edit="false" delete="false"><field name="recognition_date"/><field name="bill_id"/><field name="product_id"/><field name="purchase_line_id"/><field name="bill_line_id"/><field name="quantity"/><field name="account_id"/><field name="value"/></list></field>
+  </record>
+  <record id="bill_clearing_form" model="ir.ui.view">
+    <field name="name">stock.cost.bill.clearing.form</field>
+    <field name="model">stock.cost.bill.clearing</field>
+    <field name="arch" type="xml"><form create="false" edit="false" delete="false"><header><button type="object" name="action_review_difference" string="Review price difference" groups="account.group_account_manager"/></header><sheet><group><field name="recognition_date"/><field name="bill_id"/><field name="product_id"/><field name="purchase_line_id"/><field name="bill_line_id"/><field name="quantity"/><field name="account_id"/><field name="value"/></group></sheet></form></field>
+  </record>
+  <record id="action_bill_clearing" model="ir.actions.act_window">
+    <field name="name">Inventory Bill Clearing</field>
+    <field name="res_model">stock.cost.bill.clearing</field>
+    <field name="view_mode">list,form</field>
+  </record>
+  <menuitem id="menu_bill_clearing" name="Inventory Bill Clearing" parent="menu_stock_ledger" action="action_bill_clearing" groups="account.group_account_readonly" sequence="45"/>
+  <record id="menu_bill_clearing" model="ir.ui.menu"><field name="web_icon">lucide:receipt</field></record>
+  <record id="publication_list" model="ir.ui.view">
+    <field name="name">Inventory journal queue</field><field name="model">stock.cost.publication</field>
+    <field name="arch" type="xml"><list create="false" edit="false" delete="false"><field name="recognition_date"/><field name="label"/><field name="distribution_id"/><field name="journal_id"/><field name="state"/><field name="worker_status"/><field name="account_move_id"/></list></field>
+  </record>
+  <record id="publication_form" model="ir.ui.view">
+    <field name="name">Inventory journal publication</field><field name="model">stock.cost.publication</field>
+    <field name="arch" type="xml"><form create="false" edit="false" delete="false"><header><button type="object" name="action_retry" string="Retry publication" invisible="state != 'pending'" groups="account.group_account_manager"/></header><sheet><group><field name="label"/><field name="company_id"/><field name="recognition_date"/><field name="submitted_by"/><field name="state"/><field name="worker_status"/><field name="distribution_id"/><field name="journal_id"/><field name="account_move_id"/></group></sheet></form></field>
+  </record>
+  <record id="action_publication" model="ir.actions.act_window"><field name="name">Inventory Journal Queue</field><field name="res_model">stock.cost.publication</field><field name="view_mode">list,form</field></record>
+  <menuitem id="menu_publication" name="Inventory Journal Queue" parent="menu_stock_ledger" action="action_publication" groups="account.group_account_readonly" sequence="50"/>
+  <record id="menu_publication" model="ir.ui.menu"><field name="web_icon">lucide:clock</field></record>
+  <record id="periodic_worksheet_form" model="ir.ui.view">
+    <field name="name">Periodic inventory closing worksheet</field><field name="model">stock.periodic.worksheet</field>
+    <field name="arch" type="xml"><form string="Periodic Inventory Worksheet"><sheet><group>
+      <group><field name="company_id"/><field name="date_from"/><field name="date_to"/></group>
+      <group><field name="opening"/><field name="net_purchases"/><field name="acquisition"/><field name="closing"/></group>
+    </group><field name="evidence"/></sheet><footer><button name="action_calculate" type="object" string="Calculate proposed COGS" class="btn-primary"/><button string="Close" special="cancel"/></footer></form></field>
+  </record>
+  <record id="action_periodic_worksheet" model="ir.actions.act_window"><field name="name">Periodic Inventory Worksheet</field><field name="res_model">stock.periodic.worksheet</field><field name="view_mode">form</field><field name="target">new</field></record>
+  <menuitem id="menu_periodic_worksheet" name="Periodic Inventory Worksheet" parent="menu_stock_ledger" action="action_periodic_worksheet" groups="account.group_account_readonly" sequence="70"/>
+  <record id="menu_periodic_worksheet" model="ir.ui.menu"><field name="web_icon">lucide:calculator</field></record>
+  <record id="inventory_journal_sources" model="ir.ui.view">
+    <field name="name">inventory journal sources</field><field name="model">account.move</field>
+    <field name="inherit_id" ref="account.view_move_form"/><field name="arch" type="xml">
+      <xpath expr="//div[@name='button_box']" position="inside">
+        <button type="object" name="action_stock_distributions" class="oe_stat_button" icon="lucide:boxes" groups="account.group_account_readonly" invisible="stock_distribution_count == 0"><field name="stock_distribution_count" widget="statinfo" string="Inventory Costs"/></button>
+        <button type="object" name="action_stock_allowance" class="oe_stat_button" icon="lucide:scale" groups="account.group_account_readonly" invisible="stock_allowance_count == 0"><field name="stock_allowance_count" widget="statinfo" string="Stock Allowances"/></button>
+      </xpath>
+    </field>
+  </record>
+  <record id="inventory_bill_sources" model="ir.ui.view">
+    <field name="name">inventory bill sources</field><field name="model">account.move</field>
+    <field name="inherit_id" ref="account.view_invoice_form"/><field name="arch" type="xml">
+      <xpath expr="//div[@name='button_box']" position="inside">
+        <button type="object" name="action_inventory_bill_matching" class="oe_stat_button" icon="lucide:receipt" groups="account.group_account_readonly" invisible="inventory_matching_count == 0"><field name="inventory_matching_count" widget="statinfo" string="Receipt Matching"/></button>
+      </xpath>
+    </field>
+  </record>
+
+  <record id="intercompany_match_list" model="ir.ui.view">
+    <field name="name">Matched intercompany stock</field><field name="model">stock.intercompany.match</field>
+    <field name="arch" type="xml"><list create="false" edit="false" delete="false">
+      <field name="matched_at"/><field name="company_id"/><field name="buyer_id"/><field name="product_id"/>
+      <field name="quantity"/><field name="shipment_id"/><field name="receipt_id"/><field name="matched_by"/>
+    </list></field>
+  </record>
+  <record id="intercompany_match_form" model="ir.ui.view">
+    <field name="name">Intercompany stock sources</field><field name="model">stock.intercompany.match</field>
+    <field name="arch" type="xml"><form create="false" edit="false" delete="false"><sheet><group>
+      <group string="Outgoing delivery"><field name="company_id"/><field name="shipment_id"/></group>
+      <group string="Incoming receipt"><field name="buyer_id"/><field name="receipt_id"/></group>
+      <group string="Match"><field name="product_id"/><field name="quantity"/><field name="matched_by"/><field name="matched_at"/></group>
+    </group></sheet></form></field>
+  </record>
+  <record id="intercompany_match_action" model="ir.actions.act_window">
+    <field name="name">Intercompany Stock Matches</field><field name="res_model">stock.intercompany.match</field><field name="view_mode">list,form</field>
+  </record>
+  <menuitem id="menu_intercompany_matches" name="Intercompany Stock Matches" parent="menu_stock_ledger" action="intercompany_match_action" groups="account.group_account_readonly" sequence="48"/>
+  <record id="menu_intercompany_matches" model="ir.ui.menu"><field name="web_icon">lucide:arrow-left-right</field></record>
+  <record id="intercompany_match_wizard_form" model="ir.ui.view">
+    <field name="name">Match intercompany receipt</field><field name="model">stock.intercompany.match.wizard</field>
+    <field name="arch" type="xml"><form string="Match intercompany receipt"><sheet><group>
+      <field name="shipment_id" readonly="1"/><field name="delivery_move_id" readonly="1"/><field name="company_id" readonly="1"/><field name="product_id" readonly="1"/>
+      <field name="receipt_id" options="{'no_create': True}" domain="[('event','=','receipt'),('book_id.purpose','=','primary'),('product_id','=',product_id),('company_id','!=',company_id)]"/>
+      <field name="receipt_move_id" readonly="1" invisible="not receipt_id"/>
+    </group></sheet><footer><button type="object" name="action_match" string="Match outstanding quantities" class="btn-primary"/><button special="cancel" string="Cancel"/></footer></form></field>
+  </record>
+</erp>

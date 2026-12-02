@@ -419,6 +419,21 @@ impl IrUiMenu {
         let debug = Self::visibility_debug(env, tx, debug).await?;
         let groups_env = env.with_debug(debug);
         let memberships = tx.group_membership(&groups_env).await?;
+        let disabled = crate::feature_gate::disabled_records(
+            env,
+            tx,
+            &[
+                "ir.ui.menu",
+                "ir.actions.act_window",
+                "ir.actions.client",
+                "ir.actions.act_url",
+                "ir.actions.server",
+                "ir.actions.report",
+            ],
+        )
+        .await?;
+        let is_disabled =
+            |model: &str, id| disabled.get(model).is_some_and(|ids| ids.contains(&id));
         let mut visible_menu_candidates = BTreeSet::new();
 
         // Check group_no_one (debug mode requirement)
@@ -454,6 +469,9 @@ impl IrUiMenu {
                 Some(Value::Int(id)) if *id > 0 => *id,
                 _ => continue,
             };
+            if is_disabled("ir.ui.menu", id) {
+                continue;
+            }
             let gids = menu_group_ids(row)?;
             if gids.is_empty() {
                 visible_menu_candidates.insert(id);
@@ -525,6 +543,11 @@ impl IrUiMenu {
                         "Menu action reference id must be positive, got {res_id} on menu {menu_id}."
                     ),
                 ));
+            }
+
+            if is_disabled(model_name, res_id) {
+                visible_menu_candidates.remove(&menu_id);
+                continue;
             }
 
             // 1. Verify action model is supported

@@ -17,6 +17,8 @@ pub const BUDGET_AVC_GROUP: &str = "account.group_budget_avc";
 /// Feature group enabling Group Financial Statement Consolidation menus and fields.
 pub const CONSOLIDATION_GROUP: &str = "account.group_group_consolidation";
 
+pub mod feature_gates;
+pub use feature_gates::require_feature;
 pub mod asset;
 mod assistant_skills;
 pub mod bank;

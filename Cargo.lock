@@ -2351,6 +2351,8 @@ dependencies = [
 name = "erp-addon-valuation"
 version = "0.1.0"
 dependencies = [
+ "erp-addon-account",
+ "erp-addon-reporting",
  "erp-addon-stock",
  "erp-sdk",
 ]

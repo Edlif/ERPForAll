@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
-//! Optional role-separated admission for original company-owned incoming stock.
+//! Optional inventory costing, journal publication and receipt admission.
 use erp_sdk::sql_objects::{
     SqlBinding, SqlDep, SqlFunctionDecl, SqlLanguage, SqlObjectDecl, SqlObjectManifest, SqlResult,
     SqlScalar, SqlSecurity, SqlTableGrantDecl, SqlTableOp, SqlType,
@@ -8,11 +8,24 @@ use erp_sdk::sql_objects::{
 erp_sdk::addon!(
     name = "valuation",
     exact_only = true,
-    depends = ["base", "stock_account"]
+    depends = ["base", "account", "stock_account", "reporting"]
 );
 
+mod accounting_evidence;
+mod adjustment;
+mod billing;
+pub mod costing;
+mod evidence;
+mod fiscal;
+mod ledger;
 pub mod lifecycle;
+mod profile;
+mod publication;
 mod receipt;
+mod reconciliation;
+mod stock_report;
+mod trade_match;
+mod worksheet;
 
 pub(crate) const KEY_LIMIT: &str = "valuation.max_admission_keys_per_unit";
 pub(crate) const SOURCE_LIMIT: &str = "valuation.max_admission_source_rows";

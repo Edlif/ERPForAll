@@ -171,6 +171,21 @@ pub async fn sync_lock_dates(tx: &mut Transaction, company_id: i64) -> Result<Sy
             )));
         }
     }
+    if !changing.is_empty() {
+        let closing = tx
+            .query(
+                &format!(
+                    "{scope}SELECT p.id FROM account_fiscal_period p JOIN c ON c.id=p.company_id
+            WHERE p.id=ANY($2) AND p.status='open' AND p.date_to<=c.fiscal ORDER BY p.id"
+                ),
+                &[&company_id, &changing],
+            )
+            .await?
+            .iter()
+            .map(|r| r.try_get(0).map_err(db))
+            .collect::<Result<Vec<i64>>>()?;
+        check_subledger_close(tx, &closing).await?;
+    }
     let update = |set: &str, condition: &str| {
         format!(
             "{scope}UPDATE account_fiscal_period p SET {set} FROM c \
@@ -406,6 +421,17 @@ impl Lock {
     }
 }
 
+async fn check_subledger_close(tx: &mut Transaction, periods: &[i64]) -> Result<()> {
+    if !periods.is_empty() {
+        tx.env()
+            .records(super::PERIOD_MODEL)?
+            .browse(periods.iter().copied())?
+            .call::<_, ()>(tx, "_check_subledger_close", ())
+            .await?;
+    }
+    Ok(())
+}
+
 /// The exclusive advisory locks of `ids` (in id order), bounded by the transaction's
 /// `lock_timeout`.
 async fn lock_keys(tx: &mut Transaction, ids: &[i64]) -> Result<()> {
@@ -493,6 +519,7 @@ async fn begin(
     if all.len() != set.ids.len() {
         return Err(Error::missing("a period of the lock set no longer exists"));
     }
+    check_subledger_close(tx, &set.ids).await?;
     let user = tx.env().uid();
     let rows = tx.query(update, &[&set.ids, &user]).await?;
     let mut by_id: Vec<(i64, i32)> = rows
