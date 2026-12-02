@@ -76,11 +76,17 @@ impl Request {
     /// The length of the body: a POST declares one, a GET has none.
     fn content_length(&self) -> Result<usize, HttpError> {
         if self.header("transfer-encoding")?.is_some() {
-            return Err(HttpError::new(501, "chunked request bodies are not accepted"));
+            return Err(HttpError::new(
+                501,
+                "chunked request bodies are not accepted",
+            ));
         }
         let declared = self.header("content-length")?;
         if declared.is_none() && self.method == Method::Post {
-            return Err(HttpError::new(411, "a POST request must declare Content-Length"));
+            return Err(HttpError::new(
+                411,
+                "a POST request must declare Content-Length",
+            ));
         }
         let length = match declared {
             Some(text) => parse_length(text)?,
@@ -207,7 +213,10 @@ fn token_byte(byte: u8) -> bool {
 /// given twice and a malformed escape are refused, as in the server's forms.
 pub(super) fn form(request: &Request, allowed: &[&str]) -> Result<Fields, HttpError> {
     if request.header("content-type")? != Some("application/x-www-form-urlencoded") {
-        return Err(HttpError::new(415, "expected application/x-www-form-urlencoded"));
+        return Err(HttpError::new(
+            415,
+            "expected application/x-www-form-urlencoded",
+        ));
     }
     let text = match std::str::from_utf8(&request.body) {
         Ok(text) => text,
@@ -326,7 +335,9 @@ impl Response {
             head.push_str(&format!("{name}: {value}\r\n"));
         }
         head.push_str(&format!("Content-Length: {}\r\n", self.body.len()));
-        head.push_str(&format!("Content-Security-Policy: {CONTENT_SECURITY_POLICY}\r\n"));
+        head.push_str(&format!(
+            "Content-Security-Policy: {CONTENT_SECURITY_POLICY}\r\n"
+        ));
         head.push_str("Cache-Control: no-store\r\n");
         head.push_str("Referrer-Policy: same-origin\r\n");
         head.push_str("X-Content-Type-Options: nosniff\r\n");
@@ -446,8 +457,16 @@ mod tests {
         assert!(same_origin_form(Some("none"), None, origin));
         assert!(!same_origin_form(Some("same-site"), None, origin));
         assert!(!same_origin_form(Some("cross-site"), Some(origin), origin));
-        assert!(!same_origin_form(None, Some("http://127.0.0.1:8069"), origin));
-        assert!(!same_origin_form(None, Some("http://localhost:8070"), origin));
+        assert!(!same_origin_form(
+            None,
+            Some("http://127.0.0.1:8069"),
+            origin
+        ));
+        assert!(!same_origin_form(
+            None,
+            Some("http://localhost:8070"),
+            origin
+        ));
     }
 
     #[test]

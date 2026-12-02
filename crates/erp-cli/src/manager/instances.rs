@@ -120,7 +120,9 @@ pub(super) fn parse_settings(text: &str) -> Result<ServerSettings, String> {
     }
     let origin = raw.public_origin;
     if !origin.starts_with("http://") && !origin.starts_with("https://") {
-        return Err(format!("public_origin = '{origin}' is not an http:// or https:// origin"));
+        return Err(format!(
+            "public_origin = '{origin}' is not an http:// or https:// origin"
+        ));
     }
     Ok(ServerSettings {
         database,
@@ -426,7 +428,10 @@ assets_manifest = '/x/manifest.json'
     #[test]
     fn a_process_is_alive_by_the_install_scripts_rule() {
         assert!(looks_like_erp("S\n", "erp\n"));
-        assert!(looks_like_erp("Ss+", "/Users/me/erpforall/target/release/erp"));
+        assert!(looks_like_erp(
+            "Ss+",
+            "/Users/me/erpforall/target/release/erp"
+        ));
         assert!(!looks_like_erp("Z", "erp"));
         assert!(!looks_like_erp("Z+", "erp"));
         assert!(!looks_like_erp("", ""));
@@ -476,8 +481,12 @@ assets_manifest = '/x/manifest.json'
 
     #[test]
     fn ready_means_a_200_from_the_health_route() {
-        assert!(probe_ready(answering("HTTP/1.1 200 OK\r\nContent-Length: 5\r\n\r\nready")));
-        assert!(!probe_ready(answering("HTTP/1.1 503 Service Unavailable\r\n\r\n")));
+        assert!(probe_ready(answering(
+            "HTTP/1.1 200 OK\r\nContent-Length: 5\r\n\r\nready"
+        )));
+        assert!(!probe_ready(answering(
+            "HTTP/1.1 503 Service Unavailable\r\n\r\n"
+        )));
         let closed = TcpListener::bind("127.0.0.1:0").unwrap();
         let closed_address = closed.local_addr().unwrap();
         assert!(port_in_use(closed_address));
