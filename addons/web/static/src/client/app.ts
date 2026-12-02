@@ -1,4 +1,5 @@
 /*! SPDX-License-Identifier: MIT OR Apache-2.0 */
+import { readRelationChoice } from "./relation-picker.js";
 import { calendarProjections } from "./calendar-projection.js";
 import { setClientLanguage, t } from "./translate.js";
 import { clearProtectedTabState } from "./session-boundary.js";
@@ -3084,10 +3085,7 @@ export class HumanApp {
     }
     const searchModel = new SearchModel({
       model: description.model, fields: description.fields, viewFields: view.fields,
-      nameSearch: async (relation, name) => array(await this.rpc.call(relation, "web_name_search", { name, specification: { display_name: {} }, limit: 8, context }), "relation search").map(row => {
-        const found = object(row);
-        return { id: integer(found["id"], "relation id"), display_name: text(found["display_name"], "relation name") };
-      }),
+      nameSearch: async (relation, name) => array(await this.rpc.call(relation, "web_name_search", { name, specification: { display_name: {} }, limit: 8, context }), "relation search").map(readRelationChoice),
       userId: this.userId, companyId: this.companyId, initialDomain: baseDomain,
       // The search's Group By sets the rows (reference pivot_model.js), in the order chosen, with date intervals.
       groupBy: { load: async () => catalogue.groupBy, multiple: true, maxLevels: PIVOT_MAX_LEVELS }
@@ -3240,10 +3238,7 @@ export class HumanApp {
     }
     const searchModel = new SearchModel({
       model: description.model, fields: description.fields, viewFields: view.fields,
-      nameSearch: async (relation, name) => array(await this.rpc.call(relation, "web_name_search", { name, specification: { display_name: {} }, limit: 8, context }), "relation search").map(row => {
-        const found = object(row);
-        return { id: integer(found["id"], "relation id"), display_name: text(found["display_name"], "relation name") };
-      }),
+      nameSearch: async (relation, name) => array(await this.rpc.call(relation, "web_name_search", { name, specification: { display_name: {} }, limit: 8, context }), "relation search").map(readRelationChoice),
       userId: this.userId, companyId: this.companyId, initialDomain: baseDomain
     });
     // The list's dashboard cards narrow the calendar the same way (the pivot does this too).
@@ -3392,10 +3387,7 @@ export class HumanApp {
     }
     const searchModel = new SearchModel({
       model: description.model, fields: description.fields, viewFields: view.fields,
-      nameSearch: async (relation, name) => array(await this.rpc.call(relation, "web_name_search", { name, specification: { display_name: {} }, limit: 8, context }), "relation search").map(row => {
-        const found = object(row);
-        return { id: integer(found["id"], "relation id"), display_name: text(found["display_name"], "relation name") };
-      }),
+      nameSearch: async (relation, name) => array(await this.rpc.call(relation, "web_name_search", { name, specification: { display_name: {} }, limit: 8, context }), "relation search").map(readRelationChoice),
       userId: this.userId, companyId: this.companyId, initialDomain: baseDomain,
       // The search's Group By sets the axis, then the series (reference graph_model.js), with date intervals.
       groupBy: { load: async () => catalogue.groupBy, multiple: true, maxLevels: GRAPH_MAX_GROUPINGS }
@@ -3550,10 +3542,7 @@ export class HumanApp {
     }
     const searchModel = new SearchModel({
       model: description.model, fields: description.fields, viewFields: view.fields,
-      nameSearch: async (relation, name) => array(await this.rpc.call(relation, "web_name_search", { name, specification: { display_name: {} }, limit: 8, context }), "relation search").map(row => {
-        const found = object(row);
-        return { id: integer(found["id"], "relation id"), display_name: text(found["display_name"], "relation name") };
-      }),
+      nameSearch: async (relation, name) => array(await this.rpc.call(relation, "web_name_search", { name, specification: { display_name: {} }, limit: 8, context }), "relation search").map(readRelationChoice),
       userId: this.userId, companyId: this.companyId, initialDomain: scopedDomain,
       // The Group By menu of the list; the board draws the first grouping (the reference's kanban does the same).
       groupBy: { load: () => this.groupByCatalogue(description, context), multiple: true, maxLevels: 32, persist: true, accept: params => {
@@ -4174,10 +4163,7 @@ export class HumanApp {
     }
     const searchModel = new SearchModel({
       model: description.model, fields: description.fields, viewFields: view.fields,
-      nameSearch: async (relation, name) => array(await this.rpc.call(relation, "web_name_search", { name, specification: { display_name: {} }, limit: 8, context }), "relation search").map(row => {
-        const found = object(row);
-        return { id: integer(found["id"], "relation id"), display_name: text(found["display_name"], "relation name") };
-      }),
+      nameSearch: async (relation, name) => array(await this.rpc.call(relation, "web_name_search", { name, specification: { display_name: {} }, limit: 8, context }), "relation search").map(readRelationChoice),
       userId: this.userId, companyId: this.companyId, initialDomain: baseDomain,
     });
     await this.prepareSearch(searchModel, description, context, route, () => this.restoreDashboardFilters(searchModel, description, route, generation, baseDomain, context), scope.searchDefaults ?? new Map(), generation);
@@ -4321,10 +4307,7 @@ export class HumanApp {
     }
     const searchModel = new SearchModel({
       model: description.model, fields: description.fields, viewFields: view.fields,
-      nameSearch: async (relation, name) => array(await this.rpc.call(relation, "web_name_search", { name, specification: { display_name: {} }, limit: 8, context }), "relation search").map(row => {
-        const found = object(row);
-        return { id: integer(found["id"], "relation id"), display_name: text(found["display_name"], "relation name") };
-      }),
+      nameSearch: async (relation, name) => array(await this.rpc.call(relation, "web_name_search", { name, specification: { display_name: {} }, limit: 8, context }), "relation search").map(readRelationChoice),
       userId: this.userId, companyId: this.companyId, initialDomain: baseDomain,
     });
     await this.prepareSearch(searchModel, description, context, route, () => this.restoreDashboardFilters(searchModel, description, route, generation, baseDomain, context), scope.searchDefaults ?? new Map(), generation);
@@ -4562,7 +4545,7 @@ export class HumanApp {
     const unapplied = await applySearchDefaults(searchModel, await readArch(), defaults, async (relation, id) => {
       const rows = array(await this.rpc.call(relation, "web_read", { ids: [id], specification: { display_name: {} }, context }), "default record");
       if (rows.length !== 1) throw new ClientError("validation", `Record ${id} of ${relation} is not available.`);
-      return text(object(rows[0])["display_name"], "default record name");
+      return readRelationChoice(rows[0]).display_name;
     });
     if (unapplied.length && generation === this.generation && !this.expired) {
       this.messages.notifications.add(`This view opened without the default search ${unapplied.map(item => `“${item.name}” (${item.reason})`).join(", ")}.`, { level: "warning" });
@@ -4658,10 +4641,7 @@ export class HumanApp {
       viewFields: view.fields,
       nameSearch: async (relation, name) => array(await this.rpc.call(relation, "web_name_search", {
         name, specification: { display_name: {} }, limit: 8, context: context
-      }), "relation search").map(row => {
-        const found = object(row);
-        return { id: integer(found["id"], "relation id"), display_name: text(found["display_name"], "relation name") };
-      }),
+      }), "relation search").map(readRelationChoice),
       userId: this.userId,
       companyId: this.companyId,
       initialDomain: baseDomain,

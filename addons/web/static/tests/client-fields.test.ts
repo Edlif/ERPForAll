@@ -1,6 +1,6 @@
 /*! SPDX-License-Identifier: MIT OR Apache-2.0 */
 import { afterEach, expect, test, vi } from "vitest";
-import { createFieldControl, fieldControl } from "../src/client/fields.js";
+import { createFieldControl, displayValue, fieldControl } from "../src/client/fields.js";
 import { RpcClient } from "../src/client/transport.js";
 import { PopoverService } from "../src/client/popover.js";
 import { DialogService } from "../src/client/dialog-service.js";
@@ -183,6 +183,28 @@ function deferred(): { promise: Promise<Response>; resolve: (value: unknown) => 
   const promise = new Promise<Response>(done => { resolve = value => done(json(value)); });
   return { promise, resolve };
 }
+
+test("a cost distribution renders an unnamed stock move alongside its posted journal entry", () => {
+  const stockMove = { ...m2oField, name: "move_id", relation: "stock.move", label: "Stock move", readonly: true };
+  const postedEntry = { ...stockMove, name: "account_move_id", relation: "account.move", label: "Posted entry" };
+  const unnamed = { id: 54, display_name: false };
+  const entry = { id: 53, display_name: "VLST/2026/12/0009" };
+  expect(displayValue(stockMove, unnamed, "en-US")).toBe("#54");
+  expect(displayValue(stockMove, false, "en-US")).toBe("");
+  expect(() => displayValue(stockMove, { id: 54, display_name: {} }, "en-US")).toThrow("Invalid relation name");
+  const open = vi.fn(async (_model: string, _id: number) => {});
+  for (const viewContext of ["list", "form"] as const) {
+    for (const [field, value, label] of [[stockMove, unnamed, "#54"], [postedEntry, entry, entry.display_name]] as const) {
+      const control = createFieldControl({ field, value, viewContext, rpc: new RpcClient(fetch, () => {}), context: {},
+        change: vi.fn(), run: job => { void job(); }, openRecord: open });
+      const link = control.node.querySelector<HTMLButtonElement>(".many2one-open-btn")!;
+      expect(link.getAttribute("aria-label")).toBe(`Open ${field.label}: ${label}`);
+      link.click();
+      expect(open).toHaveBeenLastCalledWith(field.relation, value.id);
+      control.dispose();
+    }
+  }
+});
 
 test("many2one disposes shared overlay listeners and input searches", async () => {
   const add = vi.spyOn(document, "addEventListener"), remove = vi.spyOn(document, "removeEventListener");

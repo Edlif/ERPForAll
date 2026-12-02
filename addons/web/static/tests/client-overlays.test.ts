@@ -77,18 +77,23 @@ test("a destructive confirmation uses the danger style in the primary position, 
   expect(() => dialogs.confirm({ message: "x", destructive: "yes" as unknown as boolean })).toThrowError("Dialog destructive must be a boolean.");
 });
 
-test("the error dialog shares the dialog anatomy: header with a close button, body, footer", () => {
+test("the error dialog has one focused dismiss action and restores focus to its opener", () => {
   const controller = new ErrorDialog(dialogs);
+  const opener = document.createElement("button");
+  document.body.append(opener); opener.focus();
   controller.show(new Error("Boom"));
   const dialog = document.querySelector<HTMLDialogElement>("dialog.client-error-dialog")!;
   expect(dialog.dataset["size"]).toBe("md");
   expect(dialog.querySelector(".message-dialog-header h2")?.textContent).toBe("Unable to complete the operation");
-  const close = dialog.querySelector<HTMLButtonElement>(".message-dialog-header .message-dialog-close")!;
-  expect(close.getAttribute("aria-label")).toBe("Close");
+  const dismiss = [...dialog.querySelectorAll<HTMLButtonElement>("button")].filter(b => (b.getAttribute("aria-label") ?? b.textContent) === "Close");
+  expect(dismiss).toHaveLength(1);
+  const close = dismiss[0]!;
+  expect(document.activeElement).toBe(close);
   expect(dialog.querySelector(".message-dialog-body")?.textContent).toContain("Boom");
   expect(dialog.querySelector(".message-dialog-footer .primary")?.textContent).toBe("Close");
   close.click();
   expect(document.querySelector("dialog")).toBeNull();
+  expect(document.activeElement).toBe(opener);
 });
 
 test("the command palette hints before typing and uses the ellipsis character", async () => {

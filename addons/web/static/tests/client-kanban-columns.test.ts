@@ -580,7 +580,7 @@ test("a refused drag keeps the card, scroll position and keyboard focus in its o
   expect(cardsOf(columns(root)[0]!)[0]).toBe(card);
   expect([board.scrollLeft,board.scrollTop]).toEqual([13,8]);
   const dismiss = await vi.waitFor(() => {
-    const control = document.querySelector<HTMLButtonElement>("dialog[open] .message-dialog-close");
+    const control = document.querySelector<HTMLButtonElement>("dialog[open] [data-error-close]");
     expect(control).not.toBeNull();
     return control!;
   });
@@ -617,7 +617,7 @@ test("column archiving checks the full visible selection, refuses unauthorized r
   archive().click();
   await vi.waitFor(() => expect(document.querySelector("dialog[open]")?.textContent).toContain("cannot archive"));
   expect(of("action_archive")).toHaveLength(0);
-  document.querySelector<HTMLButtonElement>("dialog .message-dialog-close")!.click();
+  document.querySelector<HTMLButtonElement>("dialog[open] [data-error-close]")!.click();
   await vi.waitFor(() => expect(document.querySelector("dialog[open]")).toBeNull());
   options.denyArchive = false; archive().click();
   await vi.waitFor(() => expect(document.querySelector("dialog[open]")?.textContent).toContain("Archive 30 records"));

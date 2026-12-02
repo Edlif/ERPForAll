@@ -1,5 +1,5 @@
 /*! SPDX-License-Identifier: MIT OR Apache-2.0 */
-import { button, dialogCloseButton, el, errorMessage } from "./dom.js";
+import { button, el, errorMessage } from "./dom.js";
 import type { DialogHandle, DialogService } from "./dialog-service.js";
 import { ClientError } from "./transport.js";
 
@@ -72,12 +72,11 @@ export class ErrorDialog {
     const repeated = el("p"); repeated.setAttribute("data-error-repeated", ""); repeated.setAttribute("role", "status");
     this.present(dialog, heading, el("div", undefined, "message-dialog-body"), [message, ...(reference ? [reference] : []), details, repeated], close);
   }
-  /** The shared dialog anatomy (dialog-service.ts): header with the title and a close button, body, footer. */
+  /** The shared dialog anatomy (dialog-service.ts): header, body and a single dismiss action in the footer. */
   private present(dialog: HTMLDialogElement, heading: HTMLElement, body: HTMLElement, content: HTMLElement[], close: HTMLButtonElement): void {
     const actions = el("div", undefined, "actions"); actions.append(close);
     const header = el("header", undefined, "message-dialog-header");
-    const headerClose = dialogCloseButton(() => this.dispose());
-    header.append(heading, headerClose);
+    header.append(heading);
     body.append(...content);
     const footer = el("footer", undefined, "message-dialog-footer"); footer.append(actions);
     dialog.append(header, body, footer);

@@ -1,10 +1,11 @@
 /*! SPDX-License-Identifier: MIT OR Apache-2.0 */
 import type { FieldControl, FieldControlOptions } from "./fields.js";
 import { displayValue } from "./fields.js";
+import { readRelationChoice } from "./relation-picker.js";
 import { relationQuery } from "./field-relations.js";
 import { el } from "./dom.js";
 import { fieldShell } from "./field-shell.js";
-import { array, integer, object, text } from "./metadata.js";
+import { array, object } from "./metadata.js";
 import { ClientError } from "./transport.js";
 
 let nextRadioId = 0;
@@ -44,9 +45,7 @@ export function radioControl(options: FieldControlOptions): FieldControl {
       currentId = value;
       currentName = `#${value}`;
     } else if (value && typeof value === "object") {
-      const obj = object(value);
-      currentId = integer(obj["id"], "relation id");
-      currentName = text(obj["display_name"], "relation name");
+      ({ id: currentId, display_name: currentName } = readRelationChoice(value));
     }
   }
 
@@ -164,8 +163,8 @@ export function radioControl(options: FieldControlOptions): FieldControl {
         throw new ClientError("validation", `Field ${field.label} has more than ${RADIO_MANY2ONE_LIMIT} ${relation} choices; use the many2one widget instead of radio.`);
       }
       choices = rows.map(r => {
-        const rec = object(r);
-        return [integer(rec["id"], "id"), text(rec["display_name"], "display_name")] as const;
+        const { id, display_name } = readRelationChoice(r);
+        return [id, display_name] as const;
       });
       renderChoices(choices);
     });

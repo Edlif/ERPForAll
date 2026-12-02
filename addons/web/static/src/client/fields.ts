@@ -28,9 +28,12 @@ import { binaryControl } from "./binary-field.js";
 import { colorControl, colorPickerControl } from "./color.js";
 import { copyClipboardControl } from "./copy-clipboard.js";
 import type { NumericLocale } from "./numeric-values.js";
+import { readRelationChoice } from "./relation-picker.js";
 import { withRelationPicker } from "./field-picker.js";
 import "./x2many.js";
 import "./statusbar.js";
+
+const relationLabel = (item: unknown): string => typeof item === "number" ? `#${item}` : readRelationChoice(item).display_name;
 
 export function displayValue(field: Field, value: unknown, locale: string): string {
   if (value === null || value === undefined || value === false && field.kind !== "boolean") return "";
@@ -41,8 +44,7 @@ export function displayValue(field: Field, value: unknown, locale: string): stri
     return count === 1 ? "1 record" : `${new Intl.NumberFormat(locale).format(count)} records`;
   }
   if (field.relation) {
-    const name = (item: unknown): string => typeof item === "number" ? `#${item}` : text(object(item)["display_name"], "relation name");
-    return field.kind === "many2many" ? array(value, "relations").map(name).join(", ") : name(value);
+    return field.kind === "many2many" ? array(value, "relations").map(relationLabel).join(", ") : relationLabel(value);
   }
   if (typeof value === "number") return new Intl.NumberFormat(locale).format(value);
   if (typeof value === "string") return value;
@@ -151,7 +153,7 @@ function relationAutocomplete(options: RelationAutocompleteOptions): ReturnType<
           if (disposed || signal.aborted) { resolve([]); return; }
           const items: AutocompleteOption[] = rows.map(row => {
             const record = object(row);
-            return { id: integer(record["id"], "relation id"), display_name: text(record["display_name"], "relation name"), ...(field.options?.color_field ? { [field.options.color_field.name]: record[field.options.color_field.name] } : {}) };
+            return { ...readRelationChoice(record), ...(field.options?.color_field ? { [field.options.color_field.name]: record[field.options.color_field.name] } : {}) };
           }).filter(item => !skip.has(item.id)).slice(0, limit).map(item => ({ kind: "option", label: item.display_name, select: () => pick(item) }));
           if (items.length > 0) { const more = searchMoreOption(query); if (more) items.push(more); }
           const trimmedQuery = query.trim();
@@ -263,9 +265,7 @@ function many2oneControl({ field, value, rpc, context, change: changed, run, ope
     currentId = value;
     currentName = `#${value}`;
   } else if (value && typeof value === "object") {
-    const obj = object(value);
-    currentId = integer(obj["id"], "relation id");
-    currentName = text(obj["display_name"], "relation name");
+    ({ id: currentId, display_name: currentName } = readRelationChoice(value));
   }
 
   if (field.readonly) {
@@ -365,7 +365,6 @@ function many2manyControl({ field, value, rpc, context, change: changed, run, ed
   const editor = owner && "messages" in owner ? owner : undefined;
   const values = value ? array(value, "relations") : [];
   const idOf = (item: unknown): number => typeof item === "number" ? integer(item, "relation id") : integer(object(item)["id"], "relation id");
-  const nameOf = (item: unknown): string => typeof item === "number" ? `#${item}` : text(object(item)["display_name"], "relation name");
   const area = el(viewContext === "list" ? "span" : "div", undefined, "many2many-tags");
   const tags = el(viewContext === "list" ? "span" : "div", undefined, "tag-list");
   const limit = field.options?.tag_limit ?? values.length;
@@ -382,12 +381,12 @@ function many2manyControl({ field, value, rpc, context, change: changed, run, ed
         } else { if (typeof color !== "number" || !Number.isSafeInteger(color) || color < 0 || color > 11) throw new ClientError("server", "Invalid tag color."); tag.dataset["tagColor"] = String(color); }
       }
     }
-    tag.append(el("span", nameOf(item), "relation-chip-name"));
-    if (field.options?.can_open && openRecord) { const name = tag.querySelector(".relation-chip-name")!; const open = button(nameOf(item), () => run(() => openRecord(field.relation!, idOf(item))), "link-button"); name.replaceWith(open); }
+    tag.append(el("span", relationLabel(item), "relation-chip-name"));
+    if (field.options?.can_open && openRecord) { const name = tag.querySelector(".relation-chip-name")!; const open = button(relationLabel(item), () => run(() => openRecord(field.relation!, idOf(item))), "link-button"); name.replaceWith(open); }
 
     if (!field.readonly) {
       const remove = button("×", () => changed(values.filter(candidate => candidate !== item)), "relation-chip-remove");
-      remove.setAttribute("aria-label", `Remove ${nameOf(item)}`);
+      remove.setAttribute("aria-label", `Remove ${relationLabel(item)}`);
       tag.append(remove);
     }
     if (index >= limit) tag.hidden = true;
