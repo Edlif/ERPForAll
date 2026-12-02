@@ -9051,68 +9051,204 @@ select.styled-select::picker-icon { display: none; }
     box-shadow: inset 0 0 0 1px rgb(255 255 255 / 22%); /* ui-lint: allow raw-colour (avatar specular ring) */
   }
 
-  /* Odoo-19 / macOS Inspired App Drawer & Spotlight Search */
+  /* macOS 26 Tahoe Liquid Glass Floating Applications Drawer + Category Pills */
   :root:not([data-office-theme]) .home-menu-overlay {
     top: var(--app-bar-height);
-    padding: 36px 28px 56px;
+    padding: 28px 28px 44px;
     background:
-      radial-gradient(62% 48% at 14% 6%, rgb(14 165 233 / 7%), transparent 68%),
-      radial-gradient(54% 46% at 88% 8%, rgb(139 92 246 / 6%), transparent 68%),
-      radial-gradient(50% 44% at 50% 96%, rgb(20 184 166 / 5%), transparent 70%),
-      var(--glass-bg-subtle); /* ui-lint: allow gradient (ambient Apple Glass launcher canvas) */
-    -webkit-backdrop-filter: var(--glass-blur-heavy);
-    backdrop-filter: var(--glass-blur-heavy);
+      radial-gradient(64% 52% at 15% 8%, rgb(56 189 248 / 16%), transparent 66%),
+      radial-gradient(56% 48% at 86% 12%, rgb(139 92 246 / 12%), transparent 66%),
+      radial-gradient(52% 46% at 50% 94%, rgb(20 184 166 / 10%), transparent 70%),
+      rgb(232 241 248 / 76%); /* ui-lint: allow gradient (macOS Liquid Glass ambient backdrop) */
+    -webkit-backdrop-filter: blur(22px) saturate(180%);
+    backdrop-filter: blur(22px) saturate(180%);
+  }
+  :root[data-theme="dark"]:not([data-office-theme]) .home-menu-overlay {
+    background:
+      radial-gradient(64% 52% at 15% 8%, rgb(56 189 248 / 12%), transparent 66%),
+      radial-gradient(56% 48% at 86% 12%, rgb(139 92 246 / 12%), transparent 66%),
+      rgb(12 20 28 / 78%); /* ui-lint: allow gradient (macOS Liquid Glass dark ambient backdrop) */
   }
   :root:not([data-office-theme]) [data-client-content] > .home-menu-container {
-    padding: 36px 28px 56px;
+    margin: 28px auto 48px;
+    padding: 0;
   }
   :root:not([data-office-theme]) .home-menu-container {
-    max-width: 900px;
+    max-width: 960px;
     width: 100%;
     margin: 0 auto;
+    padding: 0;
+    align-items: stretch;
+    border-radius: 26px;
+    background: rgb(255 255 255 / 72%); /* ui-lint: allow raw-colour (macOS Liquid Glass floating panel) */
+    -webkit-backdrop-filter: blur(30px) saturate(190%);
+    backdrop-filter: blur(30px) saturate(190%);
+    border: 1px solid rgb(255 255 255 / 78%); /* ui-lint: allow raw-colour (Liquid Glass specular edge) */
+    box-shadow:
+      0 22px 60px rgb(15 35 50 / 13%),
+      0 4px 16px rgb(15 35 50 / 7%),
+      inset 0 1px 0 rgb(255 255 255 / 95%); /* ui-lint: allow raw-colour (Liquid Glass elevation) */
+    overflow: hidden;
+  }
+  :root[data-theme="dark"]:not([data-office-theme]) .home-menu-container {
+    background: rgb(23 33 41 / 78%); /* ui-lint: allow raw-colour (dark Liquid Glass floating panel) */
+    border-color: rgb(255 255 255 / 14%); /* ui-lint: allow raw-colour (dark Liquid Glass specular edge) */
+    box-shadow:
+      0 24px 64px rgb(0 0 0 / 44%),
+      inset 0 1px 0 rgb(255 255 255 / 14%); /* ui-lint: allow raw-colour (dark Liquid Glass elevation) */
+  }
+  :root:not([data-office-theme]) .home-menu-header {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    padding: 16px 24px 14px;
+    border-bottom: 1px solid var(--glass-hairline);
+    background: rgb(255 255 255 / 34%); /* ui-lint: allow raw-colour (Liquid Glass header tint) */
+  }
+  :root[data-theme="dark"]:not([data-office-theme]) .home-menu-header {
+    background: rgb(255 255 255 / 4%); /* ui-lint: allow raw-colour (dark Liquid Glass header tint) */
+  }
+  :root:not([data-office-theme]) .home-menu-search-icon {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 30px;
+    height: 30px;
+    border-radius: 9px;
+    background: rgb(15 35 50 / 6%); /* ui-lint: allow raw-colour (subtle search icon well) */
+    color: var(--accent);
+    flex-shrink: 0;
+  }
+  :root[data-theme="dark"]:not([data-office-theme]) .home-menu-search-icon {
+    background: rgb(255 255 255 / 8%); /* ui-lint: allow raw-colour (dark subtle search icon well) */
+  }
+  :root:not([data-office-theme]) .home-menu-search-icon svg {
+    width: 17px;
+    height: 17px;
   }
   :root:not([data-office-theme]) .home-menu-search {
-    width: 100%;
-    max-width: 480px;
-    height: 46px;
-    min-height: 46px;
-    margin: 0 auto 34px;
-    padding: 10px 18px 10px 44px;
-    border-radius: 14px;
-    border: 1px solid var(--glass-hairline);
-    background-color: var(--glass-bg-elevated);
-    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23526573' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Ccircle cx='11' cy='11' r='7.5'/%3E%3Cpath d='m20 20-3.8-3.8'/%3E%3C/svg%3E");
-    background-repeat: no-repeat;
-    background-position: 15px center;
-    background-size: 17px 17px;
-    font-size: 14.5px;
+    flex: 1 1 auto;
+    width: auto;
+    max-width: none;
+    height: 36px;
+    min-height: 36px;
+    margin: 0;
+    padding: 0 4px;
+    border: 0;
+    border-radius: 8px;
+    background: transparent;
+    box-shadow: none;
+    font-size: 19px;
+    font-weight: 450;
+    letter-spacing: -0.015em;
     color: var(--text);
-    box-shadow: 0 2px 6px rgb(15 35 50 / 5%), 0 10px 26px rgb(15 35 50 / 5%), var(--glass-rim); /* ui-lint: allow raw-colour (Spotlight search depth) */
-    transition: background-color var(--motion-fast) ease-out, border-color var(--motion-fast) ease-out, box-shadow var(--motion-fast) ease-out;
-  }
-  :root[data-theme="dark"]:not([data-office-theme]) .home-menu-search {
-    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%239db0bd' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Ccircle cx='11' cy='11' r='7.5'/%3E%3Cpath d='m20 20-3.8-3.8'/%3E%3C/svg%3E");
   }
   :root:not([data-office-theme]) .home-menu-search::placeholder {
     color: var(--muted);
+    opacity: 0.78;
   }
-  :root:not([data-office-theme]) .home-menu-search:hover {
-    background-color: var(--surface);
-    border-color: var(--line);
-  }
+  :root:not([data-office-theme]) .home-menu-search:hover,
   :root:not([data-office-theme]) .home-menu-search:focus {
     outline: none;
-    background-color: var(--surface);
+    background: transparent;
+    border-color: transparent;
+    box-shadow: none;
+  }
+  :root:not([data-office-theme]) .home-menu-count {
+    font-size: 12px;
+    font-weight: 500;
+    color: var(--muted);
+    padding: 3px 9px;
+    border-radius: 999px;
+    background: rgb(15 35 50 / 5%); /* ui-lint: allow raw-colour (count badge pill) */
+    white-space: nowrap;
+    flex-shrink: 0;
+  }
+  :root[data-theme="dark"]:not([data-office-theme]) .home-menu-count {
+    background: rgb(255 255 255 / 8%); /* ui-lint: allow raw-colour (dark count badge pill) */
+  }
+  :root:not([data-office-theme]) .home-menu-close-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 32px;
+    height: 32px;
+    min-height: 32px;
+    padding: 0;
+    border-radius: 999px;
+    border: 1px solid var(--glass-hairline);
+    background: rgb(255 255 255 / 55%); /* ui-lint: allow raw-colour (Liquid Glass close pill) */
+    color: var(--muted);
+    flex-shrink: 0;
+    transition: background-color var(--motion-fast) ease-out, color var(--motion-fast) ease-out;
+  }
+  :root:not([data-office-theme]) .home-menu-close-btn:hover {
+    background: var(--surface);
+    color: var(--text);
+  }
+  :root:not([data-office-theme]) .home-menu-close-btn svg {
+    width: 16px;
+    height: 16px;
+  }
+  :root:not([data-office-theme]) .home-menu-categories {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+    padding: 14px 24px 6px;
+  }
+  :root:not([data-office-theme]) .home-menu-categories.hidden,
+  :root:not([data-office-theme]) .home-menu-empty.hidden {
+    display: none;
+  }
+  :root:not([data-office-theme]) .home-category-pill {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    height: 30px;
+    min-height: 30px;
+    padding: 0 14px;
+    border-radius: 999px;
+    border: 1px solid rgb(15 35 50 / 8%); /* ui-lint: allow raw-colour (Liquid Glass category pill edge) */
+    background: rgb(255 255 255 / 66%); /* ui-lint: allow raw-colour (Liquid Glass category pill fill) */
+    color: var(--label);
+    font-size: 13px;
+    font-weight: 500;
+    box-shadow: 0 1px 2px rgb(15 35 50 / 4%), inset 0 1px 0 rgb(255 255 255 / 80%); /* ui-lint: allow raw-colour (pill specular depth) */
+    transition: background-color var(--motion-fast) ease-out, color var(--motion-fast) ease-out, border-color var(--motion-fast) ease-out, box-shadow var(--motion-fast) ease-out, transform var(--motion-fast) ease-out;
+  }
+  :root[data-theme="dark"]:not([data-office-theme]) .home-category-pill {
+    background: rgb(255 255 255 / 8%); /* ui-lint: allow raw-colour (dark category pill fill) */
+    border-color: rgb(255 255 255 / 12%); /* ui-lint: allow raw-colour (dark category pill edge) */
+    box-shadow: none;
+  }
+  :root:not([data-office-theme]) .home-category-pill:hover {
+    background: var(--surface);
+    color: var(--text);
+    border-color: var(--line);
+  }
+  :root:not([data-office-theme]) .home-category-pill[aria-pressed="true"] {
+    background: var(--accent);
+    color: var(--on-accent);
     border-color: var(--accent);
-    box-shadow: 0 0 0 4px var(--focus-wash), var(--shadow-card);
+    font-weight: 600;
+    box-shadow: 0 2px 8px rgb(10 115 119 / 26%), var(--glass-button-specular); /* ui-lint: allow raw-colour (active category glow) */
   }
   :root:not([data-office-theme]) .home-grid {
     display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(128px, 1fr));
-    gap: 14px 12px;
+    grid-template-columns: repeat(auto-fill, minmax(126px, 1fr));
+    gap: 14px 10px;
     width: 100%;
-    max-width: 880px;
-    margin: 0 auto;
+    max-width: none;
+    margin: 0;
+    padding: 18px 22px 28px;
+  }
+  :root:not([data-office-theme]) .home-menu-empty {
+    margin: 0;
+    padding: 36px 24px 48px;
+    text-align: center;
+    font-size: 14px;
+    color: var(--muted);
   }
   :root:not([data-office-theme]) .home-grid .app-tile {
     display: flex;
@@ -9125,16 +9261,21 @@ select.styled-select::picker-icon { display: none; }
     padding: 14px 8px 12px;
     background: transparent;
     border: 1px solid transparent;
-    border-radius: 16px;
+    border-radius: 18px;
     box-shadow: none;
     text-align: center;
     transition: background-color 160ms ease-out, border-color 160ms ease-out, box-shadow 160ms ease-out, transform 180ms cubic-bezier(0.22, 1, 0.36, 1);
   }
   :root:not([data-office-theme]) .home-grid .app-tile:is(:hover, .is-focused, [aria-selected="true"]) {
-    background: var(--glass-bg-elevated);
-    border-color: var(--glass-hairline);
-    box-shadow: var(--shadow-card), var(--glass-rim);
+    background: rgb(255 255 255 / 66%); /* ui-lint: allow raw-colour (Liquid Glass tile hover) */
+    border-color: rgb(255 255 255 / 80%); /* ui-lint: allow raw-colour (Liquid Glass tile rim) */
+    box-shadow: 0 6px 20px rgb(15 35 50 / 8%), inset 0 1px 0 rgb(255 255 255 / 90%); /* ui-lint: allow raw-colour (Liquid Glass tile lift) */
     transform: translateY(-3px);
+  }
+  :root[data-theme="dark"]:not([data-office-theme]) .home-grid .app-tile:is(:hover, .is-focused, [aria-selected="true"]) {
+    background: rgb(255 255 255 / 9%); /* ui-lint: allow raw-colour (dark tile hover) */
+    border-color: rgb(255 255 255 / 14%); /* ui-lint: allow raw-colour (dark tile rim) */
+    box-shadow: 0 6px 20px rgb(0 0 0 / 28%); /* ui-lint: allow raw-colour (dark tile lift) */
   }
   :root:not([data-office-theme]) .home-grid .app-tile:active {
     transform: translateY(-1px) scale(0.985);
@@ -9143,13 +9284,13 @@ select.styled-select::picker-icon { display: none; }
     width: 64px;
     height: 64px;
     margin: 0;
-    border-radius: 15px;
-    box-shadow: 0 4px 12px rgb(15 35 50 / 13%), 0 1px 3px rgb(15 35 50 / 8%); /* ui-lint: allow raw-colour (squircle icon elevation) */
+    border-radius: 16px;
+    box-shadow: 0 4px 12px rgb(15 35 50 / 14%), 0 1px 3px rgb(15 35 50 / 8%); /* ui-lint: allow raw-colour (squircle icon elevation) */
     transition: transform 180ms cubic-bezier(0.22, 1, 0.36, 1), box-shadow 180ms ease-out;
   }
   :root:not([data-office-theme]) .home-grid .app-tile:is(:hover, .is-focused, [aria-selected="true"]) .app-icon {
     transform: scale(1.06);
-    box-shadow: 0 8px 20px rgb(15 35 50 / 18%), 0 2px 5px rgb(15 35 50 / 10%); /* ui-lint: allow raw-colour (squircle hover lift) */
+    box-shadow: 0 8px 22px rgb(15 35 50 / 20%), 0 2px 5px rgb(15 35 50 / 10%); /* ui-lint: allow raw-colour (squircle hover lift) */
   }
   :root:not([data-office-theme]) .home-grid .app-icon > .erp-icon:not(.erp-icon-image) {
     width: 28px;
@@ -9223,18 +9364,35 @@ select.styled-select::picker-icon { display: none; }
   :root:not([data-office-theme]) .app-bar .systray .company-menu::before {
     display: none;
   }
-  :root:not([data-office-theme]) .home-menu-overlay,
+  :root:not([data-office-theme]) .home-menu-overlay {
+    padding: 12px 10px calc(24px + env(safe-area-inset-bottom, 0px));
+  }
   :root:not([data-office-theme]) [data-client-content] > .home-menu-container {
-    padding: 20px 14px calc(28px + env(safe-area-inset-bottom, 0px));
+    margin: 12px 10px 24px;
+    width: auto;
+  }
+  :root:not([data-office-theme]) .home-menu-container {
+    border-radius: 20px;
+  }
+  :root:not([data-office-theme]) .home-menu-header {
+    padding: 12px 14px;
   }
   :root:not([data-office-theme]) .home-menu-search {
-    height: 42px;
-    min-height: 42px;
-    margin-bottom: 22px;
+    font-size: 16px;
+  }
+  :root:not([data-office-theme]) .home-menu-categories {
+    padding: 10px 14px 4px;
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+  :root:not([data-office-theme]) .home-category-pill {
+    flex-shrink: 0;
   }
   :root:not([data-office-theme]) .home-grid {
     grid-template-columns: repeat(3, minmax(0, 1fr));
     gap: 10px 8px;
+    padding: 12px 12px 20px;
   }
   :root:not([data-office-theme]) .home-grid .app-tile {
     padding: 10px 6px;

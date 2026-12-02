@@ -1804,8 +1804,13 @@ export class HumanApp {
     const overlay = this.navigation.querySelector(".home-menu-overlay");
     if (overlay) {
       overlay.classList.toggle("hidden", !this.homeMenuOpen);
-      if (this.homeMenuOpen) overlay.replaceChildren(this.buildHomeContent());
-      else overlay.replaceChildren();
+      if (this.homeMenuOpen) {
+        const content = this.buildHomeContent(true);
+        overlay.replaceChildren(content);
+        content.querySelector<HTMLInputElement>(".home-menu-search")?.focus();
+      } else {
+        overlay.replaceChildren();
+      }
     }
     this.coverContent(overlay instanceof HTMLElement && this.homeMenuOpen, overlay instanceof HTMLElement ? overlay : null);
   }
@@ -1874,14 +1879,123 @@ export class HumanApp {
     }
   }
 
-  private buildHomeContent(): HTMLElement {
+  private appCategoryFor(moduleName: string | null): { key: string; label: string } {
+    switch (moduleName) {
+      case "crm":
+      case "sale":
+      case "point_of_sale":
+      case "membership":
+        return { key: "sales", label: "Sales & CRM" };
+      case "purchase":
+      case "stock":
+      case "product":
+      case "project":
+      case "helpdesk":
+        return { key: "operations", label: "Operations" };
+      case "account":
+      case "hr_expense":
+        return { key: "finance", label: "Finance" };
+      case "hr":
+      case "hr_leave":
+      case "hr_timesheet":
+      case "contacts":
+        return { key: "hr", label: "HR & People" };
+      case "mail":
+      case "ai_base":
+      case "documents":
+      case "sign":
+      case "approvals":
+      case "calendar":
+      case "acceptance_notes":
+        return { key: "productivity", label: "Productivity" };
+      default:
+        return { key: "system", label: "Administration" };
+    }
+  }
+
+  private buildHomeContent(isOverlay = false): HTMLElement {
     const homeContent = el("div", undefined, "home-menu-container");
+    const header = el("div", undefined, "home-menu-header");
+    const searchIconWrap = el("span", undefined, "home-menu-search-icon");
+    searchIconWrap.setAttribute("aria-hidden", "true");
+    searchIconWrap.append(icon("search"));
+
     const searchInput = el("input", undefined, "home-menu-search");
     searchInput.type = "search";
-    searchInput.placeholder = "Search apps…";
+    searchInput.placeholder = "Search applications…";
     searchInput.setAttribute("aria-label", "Search apps");
 
+    const countBadge = el("span", undefined, "home-menu-count");
+    countBadge.setAttribute("aria-live", "polite");
+    header.append(searchIconWrap, searchInput, countBadge);
+
+    if (isOverlay) {
+      const closeBtn = button("", () => this.closeHomeMenu(), "home-menu-close-btn");
+      closeBtn.setAttribute("aria-label", "Close applications drawer");
+      closeBtn.setAttribute("title", "Close (Esc)");
+      closeBtn.append(icon("x"));
+      header.append(closeBtn);
+    }
+
+    const categoriesBar = el("div", undefined, "home-menu-categories");
+    categoriesBar.setAttribute("role", "toolbar");
+    categoriesBar.setAttribute("aria-label", "Application categories");
+
     const grid = el("div", undefined, "home-grid");
+    const emptyState = el("p", "No matching applications.", "home-menu-empty hidden");
+
+    let activeCategory = "all";
+
+    const applyFilters = (): void => {
+      const term = searchInput.value.toLowerCase().trim();
+      let visibleCount = 0;
+      for (const tile of grid.querySelectorAll<HTMLElement>(".app-tile")) {
+        const textContent = tile.textContent?.toLowerCase() || "";
+        const categoryMatches = activeCategory === "all" || tile.dataset["category"] === activeCategory;
+        const termMatches = !term || textContent.includes(term);
+        const visible = categoryMatches && termMatches;
+        tile.style.display = visible ? "" : "none";
+        if (visible) visibleCount++;
+      }
+      countBadge.textContent = visibleCount === 1 ? "1 app" : `${visibleCount} apps`;
+      emptyState.classList.toggle("hidden", visibleCount > 0 || grid.childElementCount === 0);
+    };
+
+    const renderCategories = (): void => {
+      categoriesBar.replaceChildren();
+      const order = ["productivity", "sales", "operations", "finance", "hr", "system"];
+      const labels = new Map<string, string>();
+      const counts = new Map<string, number>();
+      for (const rootId of this.rootMenuIds) {
+        const rootMenu = this.menus.get(rootId);
+        if (!rootMenu) continue;
+        const cat = this.appCategoryFor(rootMenu.module);
+        labels.set(cat.key, cat.label);
+        counts.set(cat.key, (counts.get(cat.key) ?? 0) + 1);
+      }
+      const populated = order.filter(key => (counts.get(key) ?? 0) > 0);
+      if (populated.length < 2) {
+        categoriesBar.classList.add("hidden");
+        return;
+      }
+      categoriesBar.classList.remove("hidden");
+      const items: Array<{ key: string; label: string }> = [
+        { key: "all", label: "All Apps" },
+        ...populated.map(key => ({ key, label: labels.get(key)! })),
+      ];
+      for (const item of items) {
+        const pill = button(item.label, () => {
+          activeCategory = item.key;
+          for (const btn of categoriesBar.querySelectorAll<HTMLButtonElement>(".home-category-pill")) {
+            btn.setAttribute("aria-pressed", String(btn.dataset["category"] === activeCategory));
+          }
+          applyFilters();
+        }, "home-category-pill");
+        pill.dataset["category"] = item.key;
+        pill.setAttribute("aria-pressed", String(item.key === activeCategory));
+        categoriesBar.append(pill);
+      }
+    };
 
     const moveTile = (menuId: number, direction: -1 | 1): void => {
       const currentOrder = [...this.rootMenuIds];
@@ -1916,6 +2030,7 @@ export class HumanApp {
           else if (rootMenu.action !== null) await this.navigate({ action: String(rootMenu.action), menu: String(rootMenu.id) });
         }), "app-tile");
         tile.dataset["menuId"] = String(rootMenu.id);
+        tile.dataset["category"] = this.appCategoryFor(rootMenu.module).key;
         tile.draggable = true;
 
         tile.addEventListener("keydown", (e: KeyboardEvent) => {
@@ -1987,19 +2102,15 @@ export class HumanApp {
         tile.append(iconBox, caption);
         grid.append(tile);
       }
+      applyFilters();
     };
 
+    renderCategories();
     renderGridTiles();
 
-    searchInput.addEventListener("input", () => {
-      const term = searchInput.value.toLowerCase().trim();
-      for (const tile of grid.querySelectorAll<HTMLElement>(".app-tile")) {
-        const textContent = tile.textContent?.toLowerCase() || "";
-        tile.style.display = textContent.includes(term) ? "" : "none";
-      }
-    });
+    searchInput.addEventListener("input", applyFilters);
 
-    homeContent.append(searchInput, grid);
+    homeContent.append(header, categoriesBar, grid, emptyState);
     return homeContent;
   }
 
@@ -2280,6 +2391,9 @@ export class HumanApp {
       // Every render is a navigation and closes the home menu (both branches below reset homeMenuOpen): the home route
       // shows its grid as the page itself. The scroll lock is released without restoring the previous page's position.
       const homeOverlay = el("div", undefined, "home-menu-overlay hidden");
+      homeOverlay.addEventListener("click", (event: MouseEvent) => {
+        if (event.target === homeOverlay) this.closeHomeMenu();
+      });
       this.coverContent(false, homeOverlay, false);
 
       const backdrop = el("div", undefined, "mobile-drawer-backdrop hidden");
