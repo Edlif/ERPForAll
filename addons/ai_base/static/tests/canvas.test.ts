@@ -568,3 +568,31 @@ test("Canvas aligns quantity and formatted amount cells with their column header
   expect(view.querySelectorAll("tbody .list-number")).toHaveLength(4);
   expect(view.querySelector("td:last-child")?.textContent).toBe("97.290.000");
 });
+
+test("Canvas charts enforce Graph-View proportions, nice Y-axis ticks, compact labels, and donut share pills", () => {
+  const bar = renderBarChart({
+    title: "Revenue by Currency",
+    series: [
+      { label: "IDR", value: 49350000 },
+      { label: "USD", value: 12500000 },
+    ],
+    unit: "IDR",
+  });
+  expect(bar.querySelectorAll(".canvas-grid-line").length).toBeGreaterThanOrEqual(2);
+  expect(bar.querySelectorAll(".canvas-axis-tick").length).toBeGreaterThanOrEqual(3);
+  expect(bar.querySelector(".canvas-chart-unit")?.textContent).toBe("IDR");
+  const firstBarWidth = Number(bar.querySelector("rect.canvas-bar")?.getAttribute("width"));
+  expect(firstBarWidth).toBeLessThanOrEqual(44);
+  const valLabels = Array.from(bar.querySelectorAll(".canvas-bar-value"), n => n.textContent);
+  expect(valLabels).toContain("49.4M");
+
+  const donut = renderDonutChart({
+    title: "Share",
+    series: [
+      { label: "Sales", value: 75 },
+      { label: "Services", value: 25 },
+    ],
+  });
+  const pcts = Array.from(donut.querySelectorAll(".canvas-legend-pct"), n => n.textContent);
+  expect(pcts).toEqual(["75.0%", "25.0%"]);
+});

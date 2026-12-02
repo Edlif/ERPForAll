@@ -12,13 +12,14 @@ import {
 afterEach(() => {
   window.localStorage.clear();
   document.documentElement.removeAttribute("data-wallpaper");
+  document.documentElement.removeAttribute("data-wallpaper-tone");
   document.documentElement.removeAttribute("data-glass-intensity");
   document.documentElement.style.removeProperty("--workspace-bg-layer");
   document.body.replaceChildren();
 });
 
 describe("workspace wallpaper & Liquid Glass backdrop", () => {
-  test("defaults to Liquid Teal, switches presets and glass intensity, and resets cleanly", () => {
+  test("defaults to Liquid Teal, switches presets and glass intensity, sets tone, and resets cleanly", () => {
     const host = document.createElement("div");
     document.body.append(host);
     host.append(renderWallpaperPicker());
@@ -27,12 +28,20 @@ describe("workspace wallpaper & Liquid Glass backdrop", () => {
     expect(initial.mode).toBe("preset");
     expect(initial.presetId).toBe("liquid-teal");
     expect(document.documentElement.dataset["wallpaper"]).toBe("liquid-teal");
+    expect(document.documentElement.dataset["wallpaperTone"]).toBe("light");
+
+    const auroraBtn = host.querySelector<HTMLButtonElement>('[data-wallpaper-preset="midnight-aurora"]')!;
+    expect(auroraBtn).not.toBeNull();
+    auroraBtn.click();
+    expect(document.documentElement.dataset["wallpaper"]).toBe("midnight-aurora");
+    expect(document.documentElement.dataset["wallpaperTone"]).toBe("dark");
 
     const tahoeBtn = host.querySelector<HTMLButtonElement>('[data-wallpaper-preset="tahoe-ribbon"]')!;
     expect(tahoeBtn).not.toBeNull();
     tahoeBtn.click();
 
     expect(document.documentElement.dataset["wallpaper"]).toBe("tahoe-ribbon");
+    expect(document.documentElement.dataset["wallpaperTone"]).toBe("light");
     expect(document.documentElement.dataset["glassIntensity"]).toBe("balanced");
     expect(document.documentElement.style.getPropertyValue("--workspace-bg-layer")).toContain("tahoe-ribbon.webp");
 
@@ -42,6 +51,7 @@ describe("workspace wallpaper & Liquid Glass backdrop", () => {
 
     // Re-initializing from storage restores the exact state
     document.documentElement.removeAttribute("data-wallpaper");
+    document.documentElement.removeAttribute("data-wallpaper-tone");
     document.documentElement.removeAttribute("data-glass-intensity");
     const restored = initWorkspaceWallpaper();
     expect(restored.mode).toBe("preset");
@@ -52,6 +62,7 @@ describe("workspace wallpaper & Liquid Glass backdrop", () => {
     const resetBtn = host.querySelector<HTMLButtonElement>(".wallpaper-reset-btn")!;
     resetBtn.click();
     expect(document.documentElement.hasAttribute("data-wallpaper")).toBe(false);
+    expect(document.documentElement.hasAttribute("data-wallpaper-tone")).toBe(false);
     expect(document.documentElement.style.getPropertyValue("--workspace-bg-layer")).toBe("");
   });
 

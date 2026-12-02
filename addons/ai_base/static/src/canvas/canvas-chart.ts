@@ -13,20 +13,72 @@ export type ChartSpec = {
   unit?: string;
 };
 
+const SVG_NS = "http://www.w3.org/2000/svg";
+
+/** Cohesive analytical palette aligned with ERPForAll Graph View tokens (`--accent` + `--palette-N`). */
+const PALETTE = [
+  "var(--accent)",
+  "var(--palette-4)",
+  "var(--palette-11)",
+  "var(--palette-10)",
+  "var(--palette-2)",
+  "var(--palette-9)",
+  "var(--palette-7)",
+  "var(--palette-8)",
+  "var(--palette-5)",
+  "var(--palette-3)",
+  "var(--palette-1)",
+];
+
+let gradientCounter = 0;
+
+function svgEl<K extends keyof SVGElementTagNameMap>(
+  tag: K,
+  attrs?: Record<string, string | number>,
+  className?: string,
+): SVGElementTagNameMap[K] {
+  const node = document.createElementNS(SVG_NS, tag);
+  if (attrs) {
+    for (const [key, val] of Object.entries(attrs)) {
+      node.setAttribute(key, String(val));
+    }
+  }
+  if (className) node.setAttribute("class", className);
+  return node;
+}
+
 function formatNum(val: number, unit?: string): string {
   const formatted = new Intl.NumberFormat("id-ID", { maximumFractionDigits: 2 }).format(val);
   return unit ? `${formatted} ${unit}` : formatted;
 }
 
-const COLORS = [
-  "var(--accent)",
-  "var(--success)",
-  "var(--warning)",
-  "var(--danger)",
-  "var(--group-text)",
-  "var(--selected-text)",
-  "var(--focus)",
-];
+/** Compact financial / analytical formatter for Y-axis ticks & dense data labels. */
+function formatCompact(val: number): string {
+  const abs = Math.abs(val);
+  const sign = val < 0 ? "-" : "";
+  if (abs >= 1e12) return `${sign}${trimZero((abs / 1e12).toFixed(1))}T`;
+  if (abs >= 1e9) return `${sign}${trimZero((abs / 1e9).toFixed(1))}B`;
+  if (abs >= 1e6) return `${sign}${trimZero((abs / 1e6).toFixed(1))}M`;
+  if (abs >= 1e4) return `${sign}${trimZero((abs / 1e3).toFixed(1))}K`;
+  return new Intl.NumberFormat("id-ID", { maximumFractionDigits: 2 }).format(val);
+}
+
+function trimZero(raw: string): string {
+  return raw.endsWith(".0") ? raw.slice(0, -2) : raw;
+}
+
+function truncateLabel(label: string, maxChars: number): string {
+  return label.length > maxChars ? `${label.slice(0, maxChars - 1)}…` : label;
+}
+
+/** Clean 1 / 2 / 5 × 10^n tick interval matching ERPForAll Graph View. */
+function niceStep(rawStep: number): number {
+  if (!Number.isFinite(rawStep) || rawStep <= 0) return 1;
+  const power = Math.pow(10, Math.floor(Math.log10(rawStep)));
+  const fraction = rawStep / power;
+  const nice = fraction <= 1 ? 1 : fraction <= 2 ? 2 : fraction <= 5 ? 5 : 10;
+  return nice * power;
+}
 
 export function normalizeSeries(input: unknown): ChartPoint[] {
   if (Array.isArray(input)) {
@@ -50,21 +102,152 @@ export function normalizeSeries(input: unknown): ChartPoint[] {
   return [];
 }
 
-/** Scale signed values onto the available plot while keeping a visible zero baseline. */
-function verticalScale(series: ChartPoint[], height: number): (value: number) => number {
-  let minimum = 0, maximum = 0;
+interface AxisGeometry {
+  plotLeft: number;
+  plotTop: number;
+  plotWidth: number;
+  plotHeight: number;
+  svgWidth: number;
+  svgHeight: number;
+  minVal: number;
+  maxVal: number;
+  ticks: number[];
+  yAt: (value: number) => number;
+  angled: boolean;
+}
+
+function computeCartesianGeometry(series: ChartPoint[]): AxisGeometry {
+  let rawMin = 0;
+  let rawMax = 0;
   for (const point of series) {
-    minimum = Math.min(minimum, point.value);
-    maximum = Math.max(maximum, point.value);
+    rawMin = Math.min(rawMin, point.value);
+    rawMax = Math.max(rawMax, point.value);
   }
-  // Normalize before subtracting the extremes to avoid overflow in wide signed ranges.
-  const magnitude = Math.max(-minimum, maximum, 1);
-  const low = minimum / magnitude, high = maximum / magnitude;
-  return value => height - 12 - ((value / magnitude - low) / (high - low || 1)) * (height - 42);
+  if (rawMax === rawMin) rawMax = rawMin + 1;
+
+  const span = rawMax - rawMin;
+  const step = niceStep(span / 4);
+  const minVal = rawMin < 0 ? Math.floor(rawMin / step) * step : 0;
+  const maxVal = rawMax > 0 ? Math.ceil(rawMax / step) * step : 0;
+
+  const ticks: number[] = [];
+  const limit = maxVal + step * 1e-6;
+  for (let t = minVal; t <= limit; t += step) {
+    // Snap near-zero floating point drift back to exact 0
+    const snapped = Math.abs(t) < step * 1e-6 ? 0 : Number(t.toPrecision(10));
+    ticks.push(snapped);
+    if (ticks.length > 10) break;
+  }
+
+  const plotLeft = 64;
+  const plotRightPad = 64;
+  const plotTop = 26;
+  const angled = series.length > 6 || series.some(p => p.label.length > 14 && series.length > 4);
+  const plotBottomPad = angled ? 76 : 42;
+  const plotHeight = 232;
+
+  const minBandWidth = series.length > 8 ? 64 : 76;
+  const svgWidth = Math.max(680, plotLeft + plotRightPad + series.length * minBandWidth);
+  const plotWidth = svgWidth - plotLeft - plotRightPad;
+  const svgHeight = plotTop + plotHeight + plotBottomPad;
+
+  const denom = maxVal - minVal || 1;
+  const yAt = (value: number): number => {
+    const ratio = (value - minVal) / denom;
+    return Number((plotTop + plotHeight - ratio * plotHeight).toFixed(2));
+  };
+
+  return {
+    plotLeft,
+    plotTop,
+    plotWidth,
+    plotHeight,
+    svgWidth,
+    svgHeight,
+    minVal,
+    maxVal,
+    ticks,
+    yAt,
+    angled,
+  };
+}
+
+function appendUnitBadge(container: HTMLElement, unit?: string): void {
+  if (!unit) return;
+  const meta = document.createElement("div");
+  meta.className = "canvas-chart-meta";
+  const badge = document.createElement("span");
+  badge.className = "canvas-chart-unit";
+  badge.textContent = unit;
+  meta.append(badge);
+  container.append(meta);
 }
 
 /**
- * Render an interactive SVG bar chart with animated transitions and tooltips.
+ * Draw horizontal gridlines + zero baseline + Y-axis ticks.
+ * Keeps the zero baseline as the FIRST `<line>` element so signed-bar tests can read `querySelector("line")`.
+ */
+function drawCartesianAxes(
+  svg: SVGSVGElement,
+  geom: AxisGeometry,
+  series: ChartPoint[],
+): { baseline: number; band: number } {
+  const baseline = geom.yAt(0);
+  const rightEdge = geom.plotLeft + geom.plotWidth;
+
+  // Non-zero gridlines rendered as `<path>` so `<line>` uniquely identifies the zero baseline.
+  for (const tick of geom.ticks) {
+    if (tick === 0) continue;
+    const y = geom.yAt(tick);
+    svg.append(
+      svgEl(
+        "path",
+        { d: `M ${geom.plotLeft} ${y} H ${rightEdge}` },
+        "canvas-grid-line",
+      ),
+    );
+  }
+
+  // Zero baseline (first `<line>` in the SVG)
+  svg.append(
+    svgEl(
+      "line",
+      { x1: geom.plotLeft, y1: baseline, x2: rightEdge, y2: baseline },
+      "canvas-axis-zero",
+    ),
+  );
+
+  // Y-axis tick labels
+  for (const tick of geom.ticks) {
+    const y = geom.yAt(tick);
+    const label = svgEl(
+      "text",
+      { x: geom.plotLeft - 10, y: y + 4, "text-anchor": "end" },
+      "canvas-axis-tick",
+    );
+    label.textContent = formatCompact(tick);
+    svg.append(label);
+  }
+
+  // X-axis category labels
+  const band = geom.plotWidth / Math.max(series.length, 1);
+  const axisBottom = geom.plotTop + geom.plotHeight;
+  series.forEach((point, i) => {
+    const cx = geom.plotLeft + band * (i + 0.5);
+    const cy = axisBottom + (geom.angled ? 14 : 20);
+    const attrs: Record<string, string | number> = geom.angled
+      ? { x: cx, y: cy, "text-anchor": "end", transform: `rotate(-30 ${cx} ${cy})` }
+      : { x: cx, y: cy, "text-anchor": "middle" };
+    const textLabel = svgEl("text", attrs, "canvas-axis-label");
+    textLabel.textContent = truncateLabel(point.label, geom.angled ? 18 : 16);
+    svg.append(textLabel);
+  });
+
+  return { baseline, band };
+}
+
+/**
+ * Render a proportionate Graph-View-aligned SVG Bar Chart with Y-axis gridlines and tooltips.
  */
 export function renderBarChart(spec: ChartSpec): HTMLElement {
   const container = document.createElement("div");
@@ -77,81 +260,78 @@ export function renderBarChart(spec: ChartSpec): HTMLElement {
     return container;
   }
 
-  const height = 240;
-  const yAt = verticalScale(series, height);
-  const baseline = yAt(0);
-  const svgWidth = Math.max(338, series.length * 90 + 24);
-  const stepX = (svgWidth - 24) / series.length;
-  const barWidth = Math.min(60, stepX * 0.6);
+  appendUnitBadge(container, unit);
 
-  const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
-  svg.setAttribute("viewBox", `0 0 ${svgWidth} ${height + 40}`);
-  if (series.length > 3) svg.style.minWidth = `${svgWidth}px`;
-  svg.setAttribute("width", "100%");
-  svg.setAttribute("height", "100%");
-  svg.setAttribute("role", "img");
-  svg.setAttribute("aria-label", spec.title || "Grafik Batang");
+  const geom = computeCartesianGeometry(series);
+  const svg = svgEl(
+    "svg",
+    {
+      viewBox: `0 0 ${geom.svgWidth} ${geom.svgHeight}`,
+      width: "100%",
+      preserveAspectRatio: "xMidYMid meet",
+      role: "img",
+      "aria-label": spec.title || "Grafik Batang",
+    },
+    "canvas-chart-svg",
+  );
+  if (series.length > 8) {
+    svg.style.minWidth = `${geom.svgWidth}px`;
+  }
 
-  // Grid line at 0
-  const baseLine = document.createElementNS("http://www.w3.org/2000/svg", "line");
-  baseLine.setAttribute("x1", "40");
-  baseLine.setAttribute("y1", String(baseline));
-  baseLine.setAttribute("x2", String(svgWidth - 20));
-  baseLine.setAttribute("y2", String(baseline));
-  baseLine.setAttribute("stroke", "var(--line)");
-  baseLine.setAttribute("stroke-width", "1");
-  svg.append(baseLine);
+  const { baseline, band } = drawCartesianAxes(svg, geom, series);
+  const barWidth = Math.min(44, Math.max(16, band * 0.54));
+  const showValueLabels = series.length <= 10;
 
   series.forEach((point, i) => {
-    const x = 12 + (i + 0.5) * stepX - barWidth / 2;
-    const valueY = yAt(point.value);
-    const barHeight = Math.abs(valueY - baseline);
-    const y = Math.min(valueY, baseline);
-    const color = point.color || COLORS[i % COLORS.length] || "var(--accent)";
+    const cx = geom.plotLeft + band * (i + 0.5);
+    const x = Number((cx - barWidth / 2).toFixed(2));
+    const valueY = geom.yAt(point.value);
+    const barHeight = Number(Math.abs(valueY - baseline).toFixed(2));
+    const y = point.value < 0 ? baseline : valueY;
+    const color = point.color || (point.value < 0 ? "var(--palette-1)" : "var(--accent)");
 
-    // Bar rectangle
-    const rect = document.createElementNS("http://www.w3.org/2000/svg", "rect");
-    rect.setAttribute("x", String(x));
-    rect.setAttribute("y", String(y));
-    rect.setAttribute("width", String(barWidth));
-    rect.setAttribute("height", String(barHeight));
-    rect.setAttribute("rx", "4");
-    rect.setAttribute("fill", color);
-    rect.classList.add("canvas-bar");
+    const rect = svgEl(
+      "rect",
+      {
+        x,
+        y,
+        width: Number(barWidth.toFixed(2)),
+        height: barHeight,
+        rx: barHeight > 4 ? 4 : 0,
+        fill: color,
+      },
+      "canvas-bar",
+    );
 
-    // Value label on top
-    const textVal = document.createElementNS("http://www.w3.org/2000/svg", "text");
-    textVal.setAttribute("x", String(x + barWidth / 2));
-    textVal.setAttribute("y", String(point.value < 0 ? valueY + 12 : valueY - 6));
-    textVal.setAttribute("text-anchor", "middle");
-    textVal.setAttribute("font-size", "11");
-    textVal.setAttribute("font-weight", "600");
-    textVal.setAttribute("fill", "var(--text)");
-    textVal.textContent = formatNum(point.value, unit);
-
-    // Label below
-    const textLabel = document.createElementNS("http://www.w3.org/2000/svg", "text");
-    textLabel.setAttribute("x", String(x + barWidth / 2));
-    textLabel.setAttribute("y", String(height + 20));
-    textLabel.setAttribute("text-anchor", "middle");
-    textLabel.setAttribute("font-size", "11");
-    textLabel.setAttribute("fill", "var(--muted)");
-    const shortLabel = point.label.length > 16 ? point.label.slice(0, 15) + "…" : point.label;
-    textLabel.textContent = shortLabel;
-
-    const titleEl = document.createElementNS("http://www.w3.org/2000/svg", "title");
+    const titleEl = svgEl("title");
     titleEl.textContent = `${point.label}: ${formatNum(point.value, unit)}`;
     rect.append(titleEl);
+    svg.append(rect);
 
-    svg.append(rect, textVal, textLabel);
+    if (showValueLabels) {
+      const textVal = svgEl(
+        "text",
+        {
+          x: Number(cx.toFixed(2)),
+          y: Number((point.value < 0 ? valueY + 14 : valueY - 7).toFixed(2)),
+          "text-anchor": "middle",
+        },
+        "canvas-bar-value",
+      );
+      textVal.textContent = formatCompact(point.value);
+      svg.append(textVal);
+    }
   });
 
-  container.append(svg);
+  const scrollWrap = document.createElement("div");
+  scrollWrap.className = "canvas-chart-scroll";
+  scrollWrap.append(svg);
+  container.append(scrollWrap);
   return container;
 }
 
 /**
- * Render an interactive SVG Trend Line Chart.
+ * Render a proportionate Graph-View-aligned SVG Trend Line Chart with subtle area gradient.
  */
 export function renderLineChart(spec: ChartSpec): HTMLElement {
   const container = document.createElement("div");
@@ -164,90 +344,109 @@ export function renderLineChart(spec: ChartSpec): HTMLElement {
     return container;
   }
 
-  const height = 240;
-  const yAt = verticalScale(series, height);
-  const baseline = yAt(0);
-  const svgWidth = Math.max(338, series.length * 90 + 24);
-  const stepX = (svgWidth - 24) / series.length;
+  appendUnitBadge(container, unit);
 
-  const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
-  svg.setAttribute("viewBox", `0 0 ${svgWidth} ${height + 40}`);
-  if (series.length > 3) svg.style.minWidth = `${svgWidth}px`;
-  svg.setAttribute("width", "100%");
-  svg.setAttribute("height", "100%");
-  svg.setAttribute("role", "img");
-  svg.setAttribute("aria-label", spec.title || "Grafik Tren");
-
-  // Grid line at 0
-  const baseLine = document.createElementNS("http://www.w3.org/2000/svg", "line");
-  baseLine.setAttribute("x1", "40");
-  baseLine.setAttribute("y1", String(baseline));
-  baseLine.setAttribute("x2", String(svgWidth - 20));
-  baseLine.setAttribute("y2", String(baseline));
-  baseLine.setAttribute("stroke", "var(--line)");
-  baseLine.setAttribute("stroke-width", "1");
-  svg.append(baseLine);
-
-  const points = series.map((point, i) => {
-    const x = 12 + (i + 0.5) * stepX;
-    const y = yAt(point.value);
-    return { x, y, point };
-  });
-
-  if (points.length > 1) {
-    const pathD = points.map((p, i) => `${i === 0 ? "M" : "L"} ${p.x} ${p.y}`).join(" ");
-    const linePath = document.createElementNS("http://www.w3.org/2000/svg", "path");
-    linePath.setAttribute("d", pathD);
-    linePath.setAttribute("fill", "none");
-    linePath.setAttribute("stroke", "var(--accent)");
-    linePath.setAttribute("stroke-width", "3");
-    linePath.setAttribute("stroke-linecap", "round");
-    linePath.setAttribute("stroke-linejoin", "round");
-    linePath.classList.add("canvas-line-path");
-    svg.append(linePath);
+  const geom = computeCartesianGeometry(series);
+  const svg = svgEl(
+    "svg",
+    {
+      viewBox: `0 0 ${geom.svgWidth} ${geom.svgHeight}`,
+      width: "100%",
+      preserveAspectRatio: "xMidYMid meet",
+      role: "img",
+      "aria-label": spec.title || "Grafik Tren",
+    },
+    "canvas-chart-svg",
+  );
+  if (series.length > 8) {
+    svg.style.minWidth = `${geom.svgWidth}px`;
   }
 
-  points.forEach(({ x, y, point }, i) => {
-    const circle = document.createElementNS("http://www.w3.org/2000/svg", "circle");
-    circle.setAttribute("cx", String(x));
-    circle.setAttribute("cy", String(y));
-    circle.setAttribute("r", "5");
-    circle.setAttribute("fill", point.color || COLORS[i % COLORS.length] || "var(--accent)");
-    circle.setAttribute("stroke", "var(--surface)");
-    circle.setAttribute("stroke-width", "2");
-    circle.classList.add("canvas-line-point");
+  const gradId = `canvas-area-grad-${++gradientCounter}`;
+  const defs = svgEl("defs");
+  const linearGrad = svgEl("linearGradient", { id: gradId, x1: "0", y1: "0", x2: "0", y2: "1" });
+  linearGrad.append(
+    svgEl("stop", { offset: "0%", "stop-color": "var(--accent)", "stop-opacity": "0.18" }),
+    svgEl("stop", { offset: "100%", "stop-color": "var(--accent)", "stop-opacity": "0.01" }),
+  );
+  defs.append(linearGrad);
+  svg.append(defs);
 
-    const textVal = document.createElementNS("http://www.w3.org/2000/svg", "text");
-    textVal.setAttribute("x", String(x));
-    textVal.setAttribute("y", String(y - 10));
-    textVal.setAttribute("text-anchor", "middle");
-    textVal.setAttribute("font-size", "11");
-    textVal.setAttribute("font-weight", "600");
-    textVal.setAttribute("fill", "var(--text)");
-    textVal.textContent = formatNum(point.value, unit);
+  const { baseline, band } = drawCartesianAxes(svg, geom, series);
 
-    const textLabel = document.createElementNS("http://www.w3.org/2000/svg", "text");
-    textLabel.setAttribute("x", String(x));
-    textLabel.setAttribute("y", String(height + 20));
-    textLabel.setAttribute("text-anchor", "middle");
-    textLabel.setAttribute("font-size", "11");
-    textLabel.setAttribute("fill", "var(--muted)");
-    const shortLabel = point.label.length > 16 ? point.label.slice(0, 15) + "…" : point.label;
-    textLabel.textContent = shortLabel;
+  const points = series.map((point, i) => ({
+    x: Number((geom.plotLeft + band * (i + 0.5)).toFixed(2)),
+    y: geom.yAt(point.value),
+    point,
+  }));
 
-    const titleEl = document.createElementNS("http://www.w3.org/2000/svg", "title");
+  if (points.length > 1) {
+    const lineD = points.map((p, i) => `${i === 0 ? "M" : "L"} ${p.x} ${p.y}`).join(" ");
+    const first = points[0]!;
+    const last = points[points.length - 1]!;
+    const areaD = `${lineD} L ${last.x} ${baseline} L ${first.x} ${baseline} Z`;
+
+    svg.append(svgEl("path", { d: areaD, fill: `url(#${gradId})` }, "canvas-line-area"));
+    svg.append(
+      svgEl(
+        "path",
+        {
+          d: lineD,
+          fill: "none",
+          stroke: "var(--accent)",
+          "stroke-width": "2.5",
+          "stroke-linecap": "round",
+          "stroke-linejoin": "round",
+        },
+        "canvas-line-path",
+      ),
+    );
+  }
+
+  const showPointLabels = series.length <= 10;
+  points.forEach(({ x, y, point }) => {
+    const circle = svgEl(
+      "circle",
+      {
+        cx: x,
+        cy: y,
+        r: "4.5",
+        fill: point.color || "var(--accent)",
+        stroke: "var(--surface)",
+        "stroke-width": "2",
+      },
+      "canvas-line-point",
+    );
+
+    const titleEl = svgEl("title");
     titleEl.textContent = `${point.label}: ${formatNum(point.value, unit)}`;
     circle.append(titleEl);
+    svg.append(circle);
 
-    svg.append(circle, textVal, textLabel);
+    if (showPointLabels) {
+      const textVal = svgEl(
+        "text",
+        {
+          x,
+          y: Number((point.value < 0 ? y + 16 : y - 10).toFixed(2)),
+          "text-anchor": "middle",
+        },
+        "canvas-bar-value",
+      );
+      textVal.textContent = formatCompact(point.value);
+      svg.append(textVal);
+    }
   });
 
-  container.append(svg);
+  const scrollWrap = document.createElement("div");
+  scrollWrap.className = "canvas-chart-scroll";
+  scrollWrap.append(svg);
+  container.append(scrollWrap);
   return container;
 }
 
 /**
- * Render an interactive SVG Donut / Pie Chart.
+ * Render a clean Graph-View-aligned SVG Donut Chart with tabular percentage legend.
  */
 export function renderDonutChart(spec: ChartSpec): HTMLElement {
   const container = document.createElement("div");
@@ -261,16 +460,38 @@ export function renderDonutChart(spec: ChartSpec): HTMLElement {
   }
 
   const total = series.reduce((acc, p) => acc + Math.max(0, p.value), 0);
-  const size = 260;
-  const radius = 90;
+  const size = 216;
+  const radius = 78;
   const circumference = 2 * Math.PI * radius;
   const center = size / 2;
 
-  const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
-  svg.setAttribute("viewBox", `0 0 ${size} ${size}`);
-  svg.setAttribute("width", String(size));
-  svg.setAttribute("height", String(size));
-  svg.classList.add("canvas-donut-svg");
+  const svg = svgEl(
+    "svg",
+    {
+      viewBox: `0 0 ${size} ${size}`,
+      width: size,
+      height: size,
+      role: "img",
+      "aria-label": spec.title || "Grafik Donat",
+    },
+    "canvas-donut-svg",
+  );
+
+  // Subtle background track ring
+  svg.append(
+    svgEl(
+      "circle",
+      {
+        cx: center,
+        cy: center,
+        r: radius,
+        fill: "none",
+        stroke: "var(--line)",
+        "stroke-width": "22",
+      },
+      "canvas-donut-track",
+    ),
+  );
 
   let accumulated = 0;
   series.forEach((point, i) => {
@@ -278,20 +499,25 @@ export function renderDonutChart(spec: ChartSpec): HTMLElement {
     const fraction = total > 0 ? val / total : 0;
     const strokeDash = fraction * circumference;
     const offset = -accumulated * circumference;
-    const color = point.color || COLORS[i % COLORS.length] || "var(--accent)";
+    const color = point.color || PALETTE[i % PALETTE.length] || "var(--accent)";
 
-    const circle = document.createElementNS("http://www.w3.org/2000/svg", "circle");
-    circle.setAttribute("cx", String(center));
-    circle.setAttribute("cy", String(center));
-    circle.setAttribute("r", String(radius));
-    circle.setAttribute("fill", "none");
-    circle.setAttribute("stroke", color);
-    circle.setAttribute("stroke-width", "28");
-    circle.setAttribute("stroke-dasharray", `${strokeDash} ${circumference}`);
-    circle.setAttribute("stroke-dashoffset", String(offset));
-    circle.classList.add("canvas-donut-segment");
+    const circle = svgEl(
+      "circle",
+      {
+        cx: center,
+        cy: center,
+        r: radius,
+        fill: "none",
+        stroke: color,
+        "stroke-width": "22",
+        "stroke-dasharray": `${strokeDash} ${circumference}`,
+        "stroke-dashoffset": offset,
+        transform: `rotate(-90 ${center} ${center})`,
+      },
+      "canvas-donut-segment",
+    );
 
-    const titleEl = document.createElementNS("http://www.w3.org/2000/svg", "title");
+    const titleEl = svgEl("title");
     titleEl.textContent = `${point.label}: ${formatNum(val, unit)} (${(fraction * 100).toFixed(1)}%)`;
     circle.append(titleEl);
 
@@ -299,43 +525,62 @@ export function renderDonutChart(spec: ChartSpec): HTMLElement {
     accumulated += fraction;
   });
 
-  // Center summary text
-  const centerText = document.createElementNS("http://www.w3.org/2000/svg", "text");
-  centerText.setAttribute("x", String(center));
-  centerText.setAttribute("y", String(center - 5));
-  centerText.setAttribute("text-anchor", "middle");
-  centerText.setAttribute("font-size", "12");
-  centerText.setAttribute("fill", "var(--muted)");
-  centerText.textContent = "Total";
+  // Center summary
+  const centerLabel = svgEl(
+    "text",
+    { x: center, y: center - 8, "text-anchor": "middle" },
+    "canvas-donut-total-label",
+  );
+  centerLabel.textContent = "Total";
 
-  const totalText = document.createElementNS("http://www.w3.org/2000/svg", "text");
-  totalText.setAttribute("x", String(center));
-  totalText.setAttribute("y", String(center + 16));
-  totalText.setAttribute("text-anchor", "middle");
-  totalText.setAttribute("font-size", "14");
-  totalText.setAttribute("font-weight", "bold");
-  totalText.setAttribute("fill", "var(--text)");
-  totalText.textContent = formatNum(total, unit);
+  const totalText = svgEl(
+    "text",
+    { x: center, y: center + 14, "text-anchor": "middle" },
+    "canvas-donut-total-value",
+  );
+  totalText.textContent = formatCompact(total);
+  const totalTip = svgEl("title");
+  totalTip.textContent = formatNum(total, unit);
+  totalText.append(totalTip);
 
-  svg.append(centerText, totalText);
+  svg.append(centerLabel, totalText);
 
-  // Legend list
+  if (unit) {
+    const unitText = svgEl(
+      "text",
+      { x: center, y: center + 30, "text-anchor": "middle" },
+      "canvas-donut-total-unit",
+    );
+    unitText.textContent = truncateLabel(unit, 12);
+    svg.append(unitText);
+  }
+
+  // Tabular legend list with percentage share
   const legend = document.createElement("ul");
   legend.className = "canvas-donut-legend";
   series.forEach((p, i) => {
+    const val = Math.max(0, p.value);
+    const pct = total > 0 ? `${((val / total) * 100).toFixed(1)}%` : "0%";
+
     const li = document.createElement("li");
     const dot = document.createElement("span");
     dot.className = "canvas-legend-dot";
-    dot.style.background = p.color || COLORS[i % COLORS.length] || "var(--accent)";
+    dot.style.background = p.color || PALETTE[i % PALETTE.length] || "var(--accent)";
 
     const labelSpan = document.createElement("span");
     labelSpan.className = "canvas-legend-label";
     labelSpan.textContent = p.label;
+    labelSpan.title = p.label;
 
     const valSpan = document.createElement("strong");
+    valSpan.className = "canvas-legend-value";
     valSpan.textContent = formatNum(p.value, unit);
 
-    li.append(dot, labelSpan, valSpan);
+    const pctSpan = document.createElement("span");
+    pctSpan.className = "canvas-legend-pct";
+    pctSpan.textContent = pct;
+
+    li.append(dot, labelSpan, valSpan, pctSpan);
     legend.append(li);
   });
 

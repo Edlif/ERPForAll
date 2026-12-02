@@ -13,6 +13,25 @@
   background: var(--doc-paper);
   min-height: 70vh;
 }
+:root[data-wallpaper]:not([data-office-theme]) .documents-workspace {
+  background: transparent;
+}
+:root[data-wallpaper]:not([data-office-theme]) .document-sidebar {
+  background: var(--glass-bg-subtle);
+  -webkit-backdrop-filter: blur(22px) saturate(180%);
+  backdrop-filter: blur(22px) saturate(180%);
+  border-inline-end-color: var(--glass-hairline);
+}
+:root[data-wallpaper]:not([data-office-theme]) .document-library {
+  margin: 16px 20px 24px;
+  padding: 20px 24px;
+  background: var(--wallpaper-sheet-bg);
+  -webkit-backdrop-filter: blur(22px) saturate(180%);
+  backdrop-filter: blur(22px) saturate(180%);
+  border: 1px solid var(--glass-hairline);
+  border-radius: var(--radius-overlay);
+  box-shadow: var(--shadow-card), var(--glass-rim);
+}
 .documents-workspace:has(.document-details:not([hidden])) {
   grid-template-columns: clamp(11rem, 15vw, 14rem) minmax(0, 1fr) clamp(18rem, 25vw, 24rem);
 }

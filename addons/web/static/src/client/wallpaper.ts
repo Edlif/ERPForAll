@@ -9,6 +9,7 @@ export interface WallpaperPreset {
   id: string;
   label: string;
   description: string;
+  tone: "light" | "dark";
   imageUrl?: string;
   cssBackground: string;
 }
@@ -32,12 +33,14 @@ export const WALLPAPER_PRESETS: readonly WallpaperPreset[] = [
     id: "none",
     label: "Clean Canvas",
     description: "Neutral workspace without wallpaper",
+    tone: "light",
     cssBackground: "linear-gradient(135deg, #f3f6f9 0%, #e7eef5 100%)",
   },
   {
     id: "liquid-teal",
     label: "Liquid Teal",
     description: "Sculpted ocean-teal frosted glass wave on bright pearl canvas",
+    tone: "light",
     imageUrl: "/theme_office_blue/static/wallpapers/liquid-teal.webp",
     cssBackground:
       'url("/theme_office_blue/static/wallpapers/liquid-teal.webp") center / cover no-repeat, ' +
@@ -47,6 +50,7 @@ export const WALLPAPER_PRESETS: readonly WallpaperPreset[] = [
     id: "tahoe-ribbon",
     label: "Tahoe Ribbon",
     description: "Airy glacier-blue translucent silk ribbons on sunlit alabaster",
+    tone: "light",
     imageUrl: "/theme_office_blue/static/wallpapers/tahoe-ribbon.webp",
     cssBackground:
       'url("/theme_office_blue/static/wallpapers/tahoe-ribbon.webp") center / cover no-repeat, ' +
@@ -56,6 +60,7 @@ export const WALLPAPER_PRESETS: readonly WallpaperPreset[] = [
     id: "alpine-horizon",
     label: "Alpine Horizon",
     description: "Sunlit alpine mountain ridges fading into pastel morning mist",
+    tone: "light",
     imageUrl: "/theme_office_blue/static/wallpapers/alpine-horizon.webp",
     cssBackground:
       'url("/theme_office_blue/static/wallpapers/alpine-horizon.webp") center / cover no-repeat, ' +
@@ -65,6 +70,7 @@ export const WALLPAPER_PRESETS: readonly WallpaperPreset[] = [
     id: "architectural-silk",
     label: "Architectural Silk",
     description: "Minimalist curved travertine & frosted glass fins in morning light",
+    tone: "light",
     imageUrl: "/theme_office_blue/static/wallpapers/architectural-silk.webp",
     cssBackground:
       'url("/theme_office_blue/static/wallpapers/architectural-silk.webp") center / cover no-repeat, ' +
@@ -74,6 +80,7 @@ export const WALLPAPER_PRESETS: readonly WallpaperPreset[] = [
     id: "midnight-aurora",
     label: "Midnight Aurora",
     description: "Deep midnight sapphire canvas with bioluminescent teal glass ribbons",
+    tone: "dark",
     imageUrl: "/theme_office_blue/static/wallpapers/midnight-aurora.webp",
     cssBackground:
       'url("/theme_office_blue/static/wallpapers/midnight-aurora.webp") center / cover no-repeat, ' +
@@ -138,12 +145,14 @@ export function applyWallpaperConfig(config: WallpaperConfig, root: HTMLElement 
 
   if (!activePreset && !activeCustom) {
     root.removeAttribute("data-wallpaper");
+    root.removeAttribute("data-wallpaper-tone");
     root.removeAttribute("data-glass-intensity");
     root.style.removeProperty("--workspace-bg-layer");
     return;
   }
 
   root.dataset["wallpaper"] = activeCustom ? "custom" : activePreset!.id;
+  root.dataset["wallpaperTone"] = activeCustom ? "dark" : activePreset!.tone;
   root.dataset["glassIntensity"] = config.glassIntensity;
   root.style.setProperty(
     "--workspace-bg-layer",

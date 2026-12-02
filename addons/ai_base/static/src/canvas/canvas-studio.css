@@ -150,7 +150,351 @@
 .studio-metrics > div { padding: 16px; border: 1px solid var(--line); border-radius: var(--radius-panel); background: var(--surface-subtle); }
 .studio-metrics dt { font-size: 13px; color: var(--muted); }
 .studio-metrics dd { margin: 8px 0 0; font-size: clamp(22px,4cqw,36px); font-weight: 600; line-height: 1.15; letter-spacing: -0.03em; font-variant-numeric: tabular-nums; }
-.canvas-studio :is(.canvas-bar-chart,.canvas-line-chart) svg { display: block; height: auto; max-height: 380px; }
+
+/* ==========================================================================
+ * Graph-View-Aligned AI Canvas Charts & Executive Data Tables
+ * ========================================================================== */
+.canvas-chart {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 18px 20px 16px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  box-shadow: var(--shadow-sm);
+  min-width: 0;
+  box-sizing: border-box;
+}
+.canvas-chart-meta {
+  display: flex;
+  justify-content: flex-end;
+  align-items: center;
+  margin-bottom: -4px;
+}
+.canvas-chart-unit {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 9px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  background: var(--surface-subtle);
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+}
+.canvas-chart-scroll {
+  width: 100%;
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: thin;
+}
+:is(.canvas-bar-chart, .canvas-line-chart) svg.canvas-chart-svg {
+  display: block;
+  width: 100%;
+  max-width: 780px;
+  height: auto;
+  max-height: 330px;
+  margin-inline: auto;
+}
+.canvas-grid-line {
+  fill: none;
+  stroke: var(--line);
+  stroke-width: 1;
+  stroke-dasharray: 3 3;
+}
+.canvas-axis-zero {
+  stroke: var(--muted);
+  stroke-width: 1;
+  opacity: 0.72;
+}
+.canvas-axis-tick {
+  fill: var(--muted);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+.canvas-axis-label {
+  fill: var(--label, var(--muted));
+  font-size: 11.5px;
+  font-weight: 500;
+}
+.canvas-bar {
+  transition: opacity var(--motion-fast) ease-out, filter var(--motion-fast) ease-out;
+  cursor: pointer;
+}
+.canvas-bar:hover {
+  opacity: 0.88;
+  filter: brightness(1.06);
+}
+.canvas-bar-value {
+  fill: var(--text);
+  font-size: 11px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+.canvas-line-point {
+  cursor: pointer;
+  transition: r var(--motion-fast) ease-out;
+}
+.canvas-line-point:hover {
+  r: 6;
+}
+
+/* Donut Chart + Tabular Side Legend */
+.canvas-donut-chart {
+  flex-direction: row;
+  align-items: center;
+  justify-content: center;
+  gap: 28px;
+  flex-wrap: wrap;
+  padding: 22px 24px;
+}
+.canvas-donut-svg {
+  flex: none;
+  width: 216px;
+  height: 216px;
+  display: block;
+}
+.canvas-donut-segment {
+  cursor: pointer;
+  transition: opacity var(--motion-fast) ease-out;
+}
+.canvas-donut-segment:hover {
+  opacity: 0.84;
+}
+.canvas-donut-total-label {
+  fill: var(--muted);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+.canvas-donut-total-value {
+  fill: var(--text);
+  font-size: 18px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+.canvas-donut-total-unit {
+  fill: var(--muted);
+  font-size: 10.5px;
+  font-weight: 500;
+}
+.canvas-donut-legend {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  flex: 1 1 240px;
+  max-width: 380px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.canvas-donut-legend li {
+  display: grid;
+  grid-template-columns: 10px minmax(0, 1fr) auto auto;
+  align-items: center;
+  gap: 10px;
+  padding: 7px 10px;
+  border-radius: 9px;
+  border: 1px solid var(--line);
+  background: var(--surface-subtle);
+  font-size: 12.5px;
+}
+.canvas-legend-dot {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  flex: none;
+}
+.canvas-legend-label {
+  color: var(--text);
+  font-weight: 500;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.canvas-legend-value {
+  color: var(--text);
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.canvas-legend-pct {
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  min-width: 42px;
+  text-align: center;
+}
+
+/* Executive AI Canvas Data Tables & Pivot Tables */
+.canvas-table-container,
+.canvas-pivot-container {
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+  width: 100%;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: var(--surface);
+  box-shadow: var(--shadow-sm);
+  overflow: hidden;
+  min-width: 0;
+  box-sizing: border-box;
+}
+.canvas-table-toolbar,
+.canvas-pivot-toolbar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 10px;
+  padding: 10px 14px;
+  background: var(--surface-subtle);
+  border-bottom: 1px solid var(--line);
+}
+.canvas-table-search {
+  flex: 1 1 180px;
+  max-width: 280px;
+  min-height: 32px;
+  height: 32px;
+  padding: 0 12px;
+  border: 1px solid var(--input-line);
+  border-radius: 999px;
+  background: var(--surface);
+  color: var(--text);
+  font: inherit;
+  font-size: 12.5px;
+  box-sizing: border-box;
+  transition: border-color var(--motion-fast) ease-out, box-shadow var(--motion-fast) ease-out;
+}
+.canvas-table-search:focus {
+  outline: none;
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--focus-wash);
+}
+.canvas-table-export {
+  min-height: 32px;
+  height: 32px;
+  padding: 0 12px;
+  font-size: 12.5px;
+  font-weight: 550;
+  border-radius: 8px;
+}
+.canvas-table-count {
+  margin-inline-start: auto;
+  display: inline-flex;
+  align-items: center;
+  padding: 3px 10px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  background: var(--surface);
+  color: var(--muted);
+  font-size: 11.5px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+.canvas-table-scroll {
+  width: 100%;
+  max-height: 440px;
+  overflow: auto;
+  scrollbar-width: thin;
+}
+.canvas-data-table,
+.canvas-pivot-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13px;
+  color: var(--text);
+}
+.canvas-data-table thead th,
+.canvas-pivot-table thead th {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  padding: 10px 14px;
+  background: var(--surface-subtle);
+  color: var(--label, var(--muted));
+  font-size: 12px;
+  font-weight: 650;
+  text-align: start;
+  white-space: nowrap;
+  border-bottom: 1px solid var(--line);
+}
+.canvas-data-table thead th.canvas-th-sortable {
+  cursor: pointer;
+  user-select: none;
+  transition: background-color var(--motion-fast) ease-out, color var(--motion-fast) ease-out;
+}
+.canvas-data-table thead th.canvas-th-sortable:hover {
+  background: var(--hover);
+  color: var(--text);
+}
+.canvas-data-table thead th.active-sort {
+  color: var(--accent);
+}
+.canvas-sort-indicator {
+  display: inline-flex;
+  align-items: center;
+  vertical-align: middle;
+  margin-inline-start: 4px;
+}
+.canvas-sort-indicator svg {
+  width: 13px;
+  height: 13px;
+  transition: transform var(--motion-fast) ease-out;
+}
+.canvas-data-table th[aria-sort="ascending"] .canvas-sort-indicator svg {
+  transform: rotate(180deg);
+}
+.canvas-data-table tbody td,
+.canvas-pivot-table tbody td {
+  padding: 10px 14px;
+  border-bottom: 1px solid var(--line);
+  vertical-align: middle;
+  line-height: 1.45;
+}
+.canvas-data-table tbody tr:last-child td {
+  border-bottom: 0;
+}
+.canvas-data-table tbody tr:hover td {
+  background: var(--hover);
+}
+.canvas-data-table :is(th.list-number, td.list-number, td.cell-numeric) {
+  text-align: end;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.canvas-data-table td.cell-null {
+  color: var(--muted);
+}
+.canvas-data-table td.canvas-td-empty {
+  padding: 28px 16px;
+  text-align: center;
+  color: var(--muted);
+  font-size: 13px;
+}
+
+/* Liquid Glass alignment when workspace wallpaper is active */
+:root[data-wallpaper]:not([data-office-theme]) .canvas-studio .canvas-stage-header {
+  background: var(--wallpaper-sheet-bg, var(--surface));
+  -webkit-backdrop-filter: blur(22px) saturate(180%);
+  backdrop-filter: blur(22px) saturate(180%);
+}
+:root[data-wallpaper]:not([data-office-theme]) .canvas-studio .canvas-card-item,
+:root[data-wallpaper]:not([data-office-theme]) .canvas-studio .canvas-blank-state {
+  background: var(--wallpaper-sheet-bg, var(--surface));
+}
+:root[data-wallpaper]:not([data-office-theme]) .canvas-studio .canvas-stage-viewport {
+  background: transparent;
+}
 
 .canvas-flow-player { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: .5rem 1rem; margin-bottom: .75rem; }
 .canvas-flow-player [role="status"] { font-size: .875rem; font-weight: 600; color: var(--text); font-variant-numeric: tabular-nums; }
