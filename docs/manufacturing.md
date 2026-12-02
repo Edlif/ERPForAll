@@ -1,0 +1,27 @@
+# Manufacturing
+
+Install the **Manufacturing Suite** (`manufacturing`) for planning, production, barcode entry, inspection, subcontracting, cost accounting and lot traceability. Assign operators to Manufacturing Operator, staff who publish definitions and plan supply to Manufacturing Planner, and staff who close orders to Manufacturing Manager. Purchasing, quality and accounting actions also use the permissions of their respective applications.
+
+## Prepare a definition and release an order
+
+1. In **Manufacturing → Configuration → Work Centers**, enter each center's company and capacity. Use **Planning → Shifts and Downtime** to define when the center can be scheduled.
+2. Under **Bills of Materials and Recipes**, create a revision for the finished product. Choose discrete assembly or process manufacturing, enter its effective dates and base output, and add ordered operations. Enter components and outputs in each product's stock unit. Include one primary output matching the product and the base quantity.
+3. Publish the revision. **BoM Overview** shows material requirements and current material costs through subassemblies. The date selects the applicable revisions. Fixed inputs retain their quantity when the batch size changes. Inspect a component row to see its unit and product.
+4. Under **Operations → Manufacturing Orders**, select the revision, warehouse, locations, quantity and scheduled date. Release the order to generate its operations and material requirements. Each released order retains the requirements of its revision.
+5. On **Shop Floor**, start the assigned operation, record material consumption and output, and finish each operation. Specify the lot or serial for tracked materials. Post a correction against its original transaction to retain the audit trail. The manufacturing order links to the resulting inventory and cost records.
+
+## Plan supply
+
+Set the warehouse and date range in **Planning → Warehouse Plans**. Open **Forecast Products** and add supply rules for the products to plan. **Prepare Forecast Grid** creates missing weekly forecast cells. Running it again preserves values that planners have already entered. **Calculate Requirements** produces proposals for review. Use **Approve Supply** to create a manufacturing order or purchase order and **Open Supply** to inspect it. **Schedule Operations** uses the available shifts, capacity and downtime. Review its result under **Work Center Schedule**.
+
+## Try the demo definitions
+
+When demo data is enabled the suite creates three editable revisions in Main Company. Publish the desired revision and receive the required components into the warehouse before posting consumption.
+
+| Definition | Workflow to try | Evidence to check |
+| --- | --- | --- |
+| Display rack assembly | Fit a frame and two fastener kits, then inspect and pack one rack. When outsourcing an operation, configure its vendor and purchased service and use the vendor movement form for supply and receipts. | Operation timer history, component postings, the service purchase order and its transfer. |
+| Cocoa drink mix · 20 kg | Blend 8 kg of cocoa powder with 12 kg of sugar, identify the input lots and finished lot, and complete the packaging operation. | Open an input lot and select **Downstream lots** to see the output. Once the lot is delivered, **Potentially affected deliveries** opens the customer transfers. |
+| Water-based sample paint · 10 L | Mix base and colorant, then fill the primary output and a separate 0.2 L reference sample. Use a production transaction linked to the original posting when reworking a quantity. | Posted lots, quantities, by-product cost allocation and residual WIP in **Cost distributions**. |
+
+Under **Performance**, inspect operation-time variance, output and scrap, or work-center effectiveness. The effectiveness review uses shift capacity, recorded operating time and posted production evidence for the selected period.

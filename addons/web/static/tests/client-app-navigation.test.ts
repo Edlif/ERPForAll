@@ -606,6 +606,7 @@ test("collapsed breadcrumb trail groups ellipsis and previous link separate from
 
 test("an action opens on a first hierarchy or activity view, otherwise on its list", () => {
   expect(defaultViewType([[1, "kanban"], [2, "list"]], undefined)).toBe("list");
+  expect(defaultViewType([[1, "grid"], [2, "list"]], undefined)).toBe("grid");
   expect(defaultViewType([[1, "hierarchy"], [2, "list"]], undefined)).toBe("hierarchy");
   expect(defaultViewType([[1, "list"], [2, "hierarchy"]], undefined)).toBe("list");
   expect(defaultViewType([[1, "activity"], [2, "list"]], undefined)).toBe("activity");
@@ -620,7 +621,7 @@ test("an operational dashboard opens on its cards while a bookmark for one recor
   expect(defaultViewType(views, undefined, [{ widget: "char" }])).toBe("list");
 });
 
-test.each(["graph", "pivot", "calendar", "gantt"])("a %s action opens its declared view and preserves direct record bookmarks", view => {
+test.each(["graph", "pivot", "calendar", "gantt", "grid"])("a %s action opens its declared view and preserves direct record bookmarks", view => {
   const views = [[1, view], [2, "list"], [3, "form"]];
   expect(defaultViewType(views, undefined)).toBe(view);
   expect(defaultViewType(views, "5")).toBe("form");
@@ -662,4 +663,43 @@ test("a native Gantt opens from its window action, updates its bookmark, and hid
   date.value = "2026-12-07";
   date.dispatchEvent(new Event("change", { bubbles: true }));
   await vi.waitFor(() => expect(entryUrl().searchParams.get("gantt_date")).toBe("2026-12-07"));
+});
+
+test("a period grid opened from its action uses the stored model and warehouse filter", async () => {
+  const fallback = mockNoteFetch();
+  const response = (data: unknown) => new Response(JSON.stringify(data), {headers: {"Content-Type":"application/json"}});
+  const ref = (name: string) => ({model:"test.note",name});
+  const column = noteDescription.fields["test.note"].name;
+  const domain = [["warehouse_id","=",7]];
+  const description = {
+    ...noteDescription,
+    fields: {"test.note": {name:column,week:{...column,type:"date",label:"Week"},qty:{...column,type:"integer",label:"Quantity"}}},
+    views: [...noteDescription.views, {
+      identity:{kind:"stored",id:3},type:"grid",renderer:"web.grid",schema_major:1,root:0,
+      nodes:[{kind:"grid",row:ref("name"),period:ref("week"),measure:ref("qty"),edit:true}],
+    }],
+  };
+  let searched: unknown;
+  vi.stubGlobal("fetch", async (path: string, init?: RequestInit) => {
+    if (path.endsWith("erp_load_web_action_views") || path.endsWith("erp_load_web_action")) {
+      const action = {wire_major:1,id:20,name:"Weekly forecasts",model:"test.note",target:"current",
+        views:[{id:3,type:"grid"},{id:2,type:"list"},{id:1,type:"form"}],domain:{schema:1,nodes:[
+          {kind:"literal",value:{kind:"str",value:"warehouse_id"}}, {kind:"literal",value:{kind:"str",value:"="}},
+          {kind:"literal",value:{kind:"int",value:"7"}}, {kind:"tuple",items:[0,1,2]}, {kind:"list",items:[3]}
+        ]},context:null};
+      return response(actionMetadata(path,action,description));
+    }
+    if (path.endsWith("web_search_read")) {
+      searched = JSON.parse(String(init?.body)).domain;
+      return response({length:1,records:[{id:1,name:"Rack",week:"2026-12-07",qty:12}]});
+    }
+    return fallback(path,init);
+  });
+  history.replaceState(null, "", "/erp/action-20");
+  const root = host();
+  app = new HumanApp(root,bootstrap);
+  await app.start();
+  expect(root.querySelector('[aria-label="grid view"]')?.getAttribute("aria-current")).toBe("page");
+  expect(root.querySelector<HTMLInputElement>('.period-grid input')?.value).toBe("12");
+  expect(searched).toEqual(domain);
 });

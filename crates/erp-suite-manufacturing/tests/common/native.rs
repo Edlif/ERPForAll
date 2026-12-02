@@ -1,0 +1,37 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+use erp_sdk::AddonDescriptor;
+pub fn linked() -> erp_sdk::prelude::Result<[&'static AddonDescriptor; 30]> {
+    erp_manufacturing_report_provider::verify_registration()?;
+    Ok([
+        &erp_addon_account::ADDON,
+        &erp_addon_analytic::ADDON,
+        &erp_addon_barcodes::ADDON,
+        &erp_addon_barcodes_gs1_nomenclature::ADDON,
+        &erp_addon_base::ADDON,
+        &erp_addon_mail::ADDON,
+        &erp_addon_mrp::ADDON,
+        &erp_addon_mrp_barcode::ADDON,
+        &erp_addon_mrp_planning::ADDON,
+        &erp_addon_mrp_quality::ADDON,
+        &erp_manufacturing_report_provider::ADDON,
+        &erp_addon_mrp_subcontracting::ADDON,
+        &erp_addon_mrp_valuation::ADDON,
+        &erp_addon_product::ADDON,
+        &erp_addon_product_expiry::ADDON,
+        &erp_addon_purchase::ADDON,
+        &erp_addon_purchase_stock::ADDON,
+        &erp_addon_quality_control::ADDON,
+        &erp_addon_reporting::ADDON,
+        &erp_addon_sale::ADDON,
+        &erp_addon_sale_stock::ADDON,
+        &erp_addon_sales_team::ADDON,
+        &erp_addon_stock::ADDON,
+        &erp_addon_stock_account::ADDON,
+        &erp_addon_stock_barcode::ADDON,
+        &erp_addon_uom::ADDON,
+        &erp_addon_valuation::ADDON,
+        &erp_addon_web::ADDON,
+        &erp_addon_web_gantt::ADDON,
+        &erp_addon_web_grid::ADDON,
+    ])
+}

@@ -1,0 +1,283 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: MIT OR Apache-2.0 -->
+<erp>
+  <record id="forecast_list" model="ir.ui.view">
+    <field name="name">mrp.forecast.forecast_list</field>
+    <field name="model">mrp.forecast</field>
+    <field name="arch" type="xml">
+      <list string="Master Production Schedule">
+        <field name="warehouse_id"/>
+        <field name="product_id"/>
+        <field name="period_start"/>
+        <field name="quantity"/>
+      </list>
+    </field>
+  </record>
+  <record id="forecast_form" model="ir.ui.view">
+    <field name="name">mrp.forecast.forecast_form</field>
+    <field name="model">mrp.forecast</field>
+    <field name="arch" type="xml">
+      <form string="Master Production Schedule">
+        <sheet><group>
+        <field name="warehouse_id"/>
+        <field name="product_id"/>
+        <field name="period_start"/>
+        <field name="quantity"/>
+        </group></sheet>
+      </form>
+    </field>
+  </record>
+  <record id="forecast_grid" model="ir.ui.view">
+    <field name="name">mrp.forecast.forecast_grid</field>
+    <field name="model">mrp.forecast</field>
+    <field name="arch" type="xml">
+      <grid row="product_id" period="period_start" measure="quantity" scope="warehouse_id"/>
+    </field>
+  </record>
+  <record id="forecast_action" model="ir.actions.act_window">
+    <field name="name">Master Production Schedule</field>
+    <field name="res_model">mrp.forecast</field>
+    <field name="view_mode">grid,list,form</field>
+  </record>
+  <record id="forecast_action_grid" model="ir.actions.act_window.view">
+    <field name="act_window_id" ref="forecast_action"/>
+    <field name="view_id" ref="forecast_grid"/>
+    <field name="view_mode">grid</field>
+    <field name="sequence" eval="1"/>
+  </record>
+  <record id="forecast_action_list" model="ir.actions.act_window.view">
+    <field name="act_window_id" ref="forecast_action"/>
+    <field name="view_id" ref="forecast_list"/>
+    <field name="view_mode">list</field>
+    <field name="sequence" eval="2"/>
+  </record>
+  <record id="forecast_action_form" model="ir.actions.act_window.view">
+    <field name="act_window_id" ref="forecast_action"/>
+    <field name="view_id" ref="forecast_form"/>
+    <field name="view_mode">form</field>
+    <field name="sequence" eval="3"/>
+  </record>
+  <record id="policy_list" model="ir.ui.view">
+    <field name="name">mrp.supply.rule.policy_list</field>
+    <field name="model">mrp.supply.rule</field>
+    <field name="arch" type="xml">
+      <list string="Supply Rules">
+        <field name="warehouse_id"/>
+        <field name="product_id"/>
+        <field name="sourcing"/>
+        <field name="vendor_id"/>
+        <field name="lead_days"/>
+        <field name="lot_multiple"/>
+      </list>
+    </field>
+  </record>
+  <record id="policy_form" model="ir.ui.view">
+    <field name="name">mrp.supply.rule.policy_form</field>
+    <field name="model">mrp.supply.rule</field>
+    <field name="arch" type="xml">
+      <form string="Supply Rules">
+        <sheet><group>
+        <field name="warehouse_id"/>
+        <field name="product_id"/>
+        <field name="sourcing"/>
+        <field name="vendor_id"/>
+        <field name="lead_days"/>
+        <field name="lot_multiple"/>
+        </group></sheet>
+      </form>
+    </field>
+  </record>
+  <record id="policy_action" model="ir.actions.act_window">
+    <field name="name">Supply Rules</field>
+    <field name="res_model">mrp.supply.rule</field>
+    <field name="view_mode">list,form</field>
+  </record>
+  <record id="policy_action_list" model="ir.actions.act_window.view">
+    <field name="act_window_id" ref="policy_action"/>
+    <field name="view_id" ref="policy_list"/>
+    <field name="view_mode">list</field>
+    <field name="sequence" eval="1"/>
+  </record>
+  <record id="policy_action_form" model="ir.actions.act_window.view">
+    <field name="act_window_id" ref="policy_action"/>
+    <field name="view_id" ref="policy_form"/>
+    <field name="view_mode">form</field>
+    <field name="sequence" eval="2"/>
+  </record>
+  <record id="window_list" model="ir.ui.view">
+    <field name="name">mrp.capacity.window.window_list</field>
+    <field name="model">mrp.capacity.window</field>
+    <field name="arch" type="xml">
+      <list string="Shifts and Downtime">
+        <field name="name"/>
+        <field name="workcenter_id"/>
+        <field name="kind"/>
+        <field name="start_at"/>
+        <field name="end_at"/>
+      </list>
+    </field>
+  </record>
+  <record id="window_form" model="ir.ui.view">
+    <field name="name">mrp.capacity.window.window_form</field>
+    <field name="model">mrp.capacity.window</field>
+    <field name="arch" type="xml">
+      <form string="Shifts and Downtime">
+        <sheet><group>
+        <field name="name"/>
+        <field name="workcenter_id"/>
+        <field name="kind"/>
+        <field name="start_at"/>
+        <field name="end_at"/>
+        </group></sheet>
+      </form>
+    </field>
+  </record>
+  <record id="window_calendar" model="ir.ui.view">
+    <field name="name">mrp.capacity.window.window_calendar</field>
+    <field name="model">mrp.capacity.window</field>
+    <field name="arch" type="xml">
+      <calendar date_start="start_at" date_stop="end_at" color="workcenter_id" mode="week" quick_create="0">
+        <field name="name"/>
+        <field name="workcenter_id"/>
+        <field name="kind"/>
+      </calendar>
+    </field>
+  </record>
+  <record id="window_action" model="ir.actions.act_window">
+    <field name="name">Shifts and Downtime</field>
+    <field name="res_model">mrp.capacity.window</field>
+    <field name="view_mode">calendar,list,form</field>
+  </record>
+  <record id="window_action_calendar" model="ir.actions.act_window.view">
+    <field name="act_window_id" ref="window_action"/>
+    <field name="view_id" ref="window_calendar"/>
+    <field name="view_mode">calendar</field>
+    <field name="sequence" eval="1"/>
+  </record>
+  <record id="window_action_list" model="ir.actions.act_window.view">
+    <field name="act_window_id" ref="window_action"/>
+    <field name="view_id" ref="window_list"/>
+    <field name="view_mode">list</field>
+    <field name="sequence" eval="2"/>
+  </record>
+  <record id="window_action_form" model="ir.actions.act_window.view">
+    <field name="act_window_id" ref="window_action"/>
+    <field name="view_id" ref="window_form"/>
+    <field name="view_mode">form</field>
+    <field name="sequence" eval="3"/>
+  </record>
+  <record id="plan_list" model="ir.ui.view">
+    <field name="name">mrp.plan.plan_list</field>
+    <field name="model">mrp.plan</field>
+    <field name="arch" type="xml">
+      <list string="Warehouse Plans">
+        <field name="name"/>
+        <field name="warehouse_id"/>
+        <field name="date_from"/>
+        <field name="date_to"/>
+      </list>
+    </field>
+  </record>
+  <record id="plan_form" model="ir.ui.view">
+    <field name="name">mrp.plan.plan_form</field>
+    <field name="model">mrp.plan</field>
+    <field name="arch" type="xml">
+      <form string="Warehouse Plans">
+        <header>
+          <button type="object" name="action_supply_rules" string="Forecast Products"/>
+          <button type="object" name="action_prepare_forecast" string="Prepare Forecast Grid"/>
+          <button type="object" name="action_plan" string="Calculate Requirements" class="btn-primary"/>
+          <button type="object" name="action_schedule" string="Schedule Operations"/>
+        </header>
+        <sheet><group>
+        <field name="name"/>
+        <field name="warehouse_id"/>
+        <field name="date_from"/>
+        <field name="date_to"/>
+        </group></sheet>
+      </form>
+    </field>
+  </record>
+  <record id="plan_action" model="ir.actions.act_window">
+    <field name="name">Warehouse Plans</field>
+    <field name="res_model">mrp.plan</field>
+    <field name="view_mode">list,form</field>
+  </record>
+  <record id="plan_action_list" model="ir.actions.act_window.view">
+    <field name="act_window_id" ref="plan_action"/>
+    <field name="view_id" ref="plan_list"/>
+    <field name="view_mode">list</field>
+    <field name="sequence" eval="1"/>
+  </record>
+  <record id="plan_action_form" model="ir.actions.act_window.view">
+    <field name="act_window_id" ref="plan_action"/>
+    <field name="view_id" ref="plan_form"/>
+    <field name="view_mode">form</field>
+    <field name="sequence" eval="2"/>
+  </record>
+  <record id="proposal_list" model="ir.ui.view">
+    <field name="name">mrp.supply.proposal.proposal_list</field>
+    <field name="model">mrp.supply.proposal</field>
+    <field name="arch" type="xml">
+      <list string="Supply Proposals" create="0" edit="0" delete="0">
+        <field name="product_id"/>
+        <field name="sourcing"/>
+        <field name="quantity"/>
+        <field name="start_date"/>
+        <field name="need_date"/>
+        <field name="source"/>
+        <field name="state"/>
+      </list>
+    </field>
+  </record>
+  <record id="proposal_form" model="ir.ui.view">
+    <field name="name">mrp.supply.proposal.proposal_form</field>
+    <field name="model">mrp.supply.proposal</field>
+    <field name="arch" type="xml">
+      <form string="Supply Proposals" create="0" edit="0" delete="0">
+        <header>
+          <button type="object" name="action_approve" string="Approve Supply" class="btn-primary" invisible="state != 'proposed'"/>
+          <button type="object" name="action_approve" string="Open Supply" invisible="state != 'approved'"/>
+          <button type="object" name="action_source" string="Open Demand Source"/>
+          <field name="state" widget="statusbar"/>
+        </header>
+        <sheet><group>
+        <field name="plan_id"/>
+        <field name="product_id"/>
+        <field name="sourcing"/>
+        <field name="quantity"/>
+        <field name="start_date"/>
+        <field name="need_date"/>
+        <field name="source"/>
+        <field name="vendor_id"/>
+        <field name="bom_id"/>
+        <field name="purchase_id"/>
+        <field name="production_id"/>
+        </group></sheet>
+      </form>
+    </field>
+  </record>
+  <record id="proposal_action" model="ir.actions.act_window">
+    <field name="name">Supply Proposals</field>
+    <field name="res_model">mrp.supply.proposal</field>
+    <field name="view_mode">list,form</field>
+  </record>
+  <record id="proposal_action_list" model="ir.actions.act_window.view">
+    <field name="act_window_id" ref="proposal_action"/>
+    <field name="view_id" ref="proposal_list"/>
+    <field name="view_mode">list</field>
+    <field name="sequence" eval="1"/>
+  </record>
+  <record id="proposal_action_form" model="ir.actions.act_window.view">
+    <field name="act_window_id" ref="proposal_action"/>
+    <field name="view_id" ref="proposal_form"/>
+    <field name="view_mode">form</field>
+    <field name="sequence" eval="2"/>
+  </record>
+  <menuitem id="menu_planning" name="Planning" parent="mrp.menu_root" sequence="30" groups="mrp.group_mrp_planner"/>
+  <menuitem id="menu_plan" name="Warehouse Plans" parent="menu_planning" action="plan_action" sequence="10" groups="mrp.group_mrp_planner"/>
+  <menuitem id="menu_forecast" name="Master Production Schedule" parent="menu_planning" action="forecast_action" sequence="20" groups="mrp.group_mrp_planner"/>
+  <menuitem id="menu_proposal" name="Supply Proposals" parent="menu_planning" action="proposal_action" sequence="30" groups="mrp.group_mrp_planner"/>
+  <menuitem id="menu_window" name="Shifts and Downtime" parent="menu_planning" action="window_action" sequence="50" groups="mrp.group_mrp_planner"/>
+  <menuitem id="menu_policy" name="Supply Rules" parent="menu_planning" action="policy_action" sequence="60" groups="mrp.group_mrp_planner"/>
+</erp>

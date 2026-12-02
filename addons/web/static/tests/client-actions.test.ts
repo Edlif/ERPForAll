@@ -117,3 +117,8 @@ test("client action results keep their tag and params and refuse unknown members
   let deep: unknown = "leaf"; for (let i=0;i<8;i++) deep={child:deep};
   refused({...client,params:{deep}}, "server", "Client action params are too deeply nested.");
 });
+
+test("a scoped period grid opens first and retains its record filter", () => {
+  const grid = {...currentResult, views:[{id:null,type:"grid"},...currentResult.views]};
+  expect(decode(grid)).toEqual(grid);
+});

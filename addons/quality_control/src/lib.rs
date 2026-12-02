@@ -67,6 +67,9 @@ pub struct QualityTeam {
     company_access = direct(field = "company_id", branch = "exact", empty = "deny")
 )]
 pub struct QualityPoint {
+    /// Determines which workflow owns this point. Integration addons extend these choices.
+    #[field(selection,selection=[("transfer","Stock transfer")],default="transfer",required)]
+    pub inspection_scope: Option<Arc<str>>,
     /// Reference (e.g. `QCP/00001`).
     #[field(
         char,
@@ -955,7 +958,7 @@ async fn generate_quality_checks_for_pickings(
                 "SELECT qp.id::int8, qp.title, qp.team_id::int8, qp.test_type, \
                         qp.norm, qp.tolerance_min, qp.tolerance_max, qp.note, qp.product_id::int8 \
                  FROM quality_point qp \
-                 WHERE qp.active IS TRUE AND qp.company_id = $1 \
+                 WHERE qp.active IS TRUE AND COALESCE(qp.inspection_scope, 'transfer') = 'transfer' AND qp.company_id = $1 \
                    AND (qp.picking_type_id IS NULL OR qp.picking_type_id = $2) \
                  ORDER BY qp.id",
                 &[&company_id, &ptype_id],

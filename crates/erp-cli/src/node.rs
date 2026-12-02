@@ -189,9 +189,10 @@ impl Node {
                     crate::native_addons::UNINSTALL_MANIFESTS.iter().copied(),
                 )
                 .native_artifact_identities(crate::identity::native_artifact_identities()?)
-                .code(crate::native_addons::DESCRIPTORS.iter().copied())
+                .code(crate::native_addons::descriptors()?.iter().copied())
                 .not_linked(crate::native_addons::NOT_LINKED.iter().copied())
                 .view_types(erp_addon_web::view_type_contributions())
+                .view_types(erp_addon_web_grid::view_type_contributions())
                 .view_types(erp_addon_web_gantt::view_type_contributions())
                 .view_types(erp_addon_web_map::view_type_contributions())
                 .lifecycle_hook(Arc::new(crate::ui_assets::AssetLifecycle::new(

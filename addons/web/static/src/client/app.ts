@@ -33,6 +33,7 @@ import { applyContext, archState, decodePivotFields, paramsState, PIVOT_PARAMS, 
 import { saveFile } from "./file-save.js";
 import { mountPivot, type PivotCellTarget } from "./pivot-view.js";
 import { CALENDAR_PARAMS, CalendarModel, paramsFromState, readCalendarView, stateFromParams, type CalendarParams } from "./calendar.js";
+import { mountPeriodGrid } from "./period-grid.js";
 import { mountGantt } from "./gantt-view.js";
 import { mountCalendar } from "./calendar-view.js";
 import { GRAPH_MAX_GROUPINGS, GRAPH_PARAMS, GraphModel, graphGrouping, graphParams, graphParamsState, readGraphView, type GraphParams } from "./graph.js";
@@ -139,13 +140,13 @@ function retagCrumb(current: HTMLElement, tag: "h1" | "span"): void {
   current.replaceWith(replacement);
 }
 
-type SwitchableView = "list" | "form" | "pivot" | "calendar" | "gantt" | "graph" | "kanban" | "hierarchy" | "activity" | "map";
-const SWITCHABLE_VIEWS: readonly string[] = ["list", "form", "pivot", "calendar", "gantt", "graph", "kanban", "hierarchy", "activity", "map"];
+type SwitchableView = "list" | "form" | "pivot" | "calendar" | "gantt" | "graph" | "kanban" | "hierarchy" | "activity" | "map" | "grid";
+const SWITCHABLE_VIEWS: readonly string[] = ["list", "form", "pivot", "calendar", "gantt", "graph", "kanban", "hierarchy", "activity", "map", "grid"];
 const switchable = (view: string): view is SwitchableView => SWITCHABLE_VIEWS.includes(view);
 /** The route of a view switch. The pivot, the calendar and the graph keep their own state (`pivot_*`, `calendar_*`, `graph_*`), and their search models refuse a list's `search_groupby` (so do kanban, hierarchy and activity), so that one is not carried over. */
 function switchedRoute(route: Route, view: SwitchableView): Route {
   const next: Route = { ...route, id: view === "form" ? route.id : undefined, view_type: view };
-  if (view === "pivot" || view === "calendar" || view === "gantt" || view === "graph" || view === "hierarchy" || view === "activity" || view === "map") delete next.search_groupby;
+  if (view === "pivot" || view === "calendar" || view === "gantt" || view === "graph" || view === "hierarchy" || view === "activity" || view === "map" || view === "grid") delete next.search_groupby;
   else if ((view === "kanban" || route.view_type === "kanban") && next.search_groupby !== undefined) {
     let parsed: unknown;
     try { parsed = JSON.parse(next.search_groupby); } catch { throw new ClientError("validation", "Invalid grouping state."); }
@@ -168,8 +169,8 @@ function switchedRoute(route: Route, view: SwitchableView): Route {
 
 /** Labels remain available to assistive technology and tooltips. */
 function decorateViewButton(target: HTMLButtonElement, kind: SwitchableView): void {
-  const label = el("span", kind === "list" ? "List" : kind === "pivot" ? "Pivot" : kind === "calendar" ? "Calendar" : kind === "gantt" ? "Gantt" : kind === "graph" ? "Graph" : kind === "kanban" ? "Kanban" : kind === "hierarchy" ? "Hierarchy" : kind === "activity" ? "Activity" : kind === "map" ? "Map" : "Form", "view-button-label");
-  target.replaceChildren(icon(kind === "list" ? "list" : kind === "pivot" ? "layout-grid" : kind === "calendar" ? "calendar-days" : kind === "gantt" ? "chart-bar" : kind === "graph" ? "chart-column" : kind === "kanban" ? "kanban" : kind === "hierarchy" ? "network" : kind === "activity" ? "clock" : kind === "map" ? "map" : "panels-top-left"), label);
+  const label = el("span", kind === "list" ? "List" : kind === "pivot" ? "Pivot" : kind === "calendar" ? "Calendar" : kind === "gantt" ? "Gantt" : kind === "graph" ? "Graph" : kind === "kanban" ? "Kanban" : kind === "hierarchy" ? "Hierarchy" : kind === "activity" ? "Activity" : kind === "grid" ? "Period Grid" : kind === "map" ? "Map" : "Form", "view-button-label");
+  target.replaceChildren(icon(kind === "list" ? "list" : kind === "pivot" ? "layout-grid" : kind === "calendar" ? "calendar-days" : kind === "gantt" ? "chart-bar" : kind === "graph" ? "chart-column" : kind === "kanban" ? "kanban" : kind === "hierarchy" ? "network" : kind === "activity" ? "clock" : kind === "grid" ? "layout-grid" : kind === "map" ? "map" : "panels-top-left"), label);
   target.title = `${label.textContent} view`;
 }
 
@@ -200,7 +201,7 @@ function actionViews(action: Record<string, unknown>): unknown[][] {
 /** Open reports and operational dashboards on their declared presentation. Explicit view bookmarks take precedence. */
 export function defaultViewType(views: readonly unknown[][], recordId: string | undefined, boardFields?: readonly Pick<Field, "widget">[]): string {
   const first = String(views[0]?.[1]);
-  if (first === "graph" || first === "pivot" || first === "calendar" || first === "gantt" || (first === "kanban" && boardFields?.some(field => field.widget === "dashboard_card"))) {
+  if (first === "graph" || first === "pivot" || first === "calendar" || first === "gantt" || first === "grid" || (first === "kanban" && boardFields?.some(field => field.widget === "dashboard_card"))) {
     return recordId && views.some(view => view[1] === "form") ? "form" : first;
   }
   if (first === "hierarchy" || first === "activity" || first === "map") return first;
@@ -2854,7 +2855,7 @@ export class HumanApp {
           const hierarchy = await this.hierarchyView(staging, panel, actionTitle, description, view, route, generation, views as [number | null, string][], {baseDomain: actionDomain, context, hasForm, searchDefaults});
           nextDispose = hierarchy.dispose;
           stagedDisposers.push(nextDispose);
-        } else if (view.type === "activity" || view.type === "map" || view.type === "gantt") {
+        } else if (view.type === "activity" || view.type === "map" || view.type === "gantt" || view.type === "grid") {
           const hasForm = views.some(view => view[1] === "form");
           const canCreate = hasForm && view.canCreate !== false && !isFalsy(context["create"]);
           if (canCreate) controls.append(actionButton("New", () => this.run(() => this.navigate({ ...route, id: undefined, view_type: "form" })), "primary"));
@@ -4345,14 +4346,19 @@ export class HumanApp {
         if (url !== this.currentUrl) { this.writeHistory("replace", this.historyIndex, url); this.currentUrl = url; }
       },
     }) : undefined;
-    if (gantt) body.append(gantt.element);
+    const grid = view.type === "grid" ? mountPeriodGrid({
+      rpc: this.rpc, model: description.model, context, view, domain: effectiveDomain,
+      run: task => this.run(task), ...(open && { open }),
+    }) : undefined;
+    const schedule = grid ?? gantt;
+    if (schedule) body.append(schedule.element);
 
     const load = async (): Promise<void> => {
       const mine = ++request, current = (): boolean => mine === request && generation === this.generation && !this.expired;
       body.setAttribute("aria-busy", "true");
       void sidebar?.refresh(searchModel.getDomain());
-      if (gantt) {
-        try { await gantt.reload(); }
+      if (schedule) {
+        try { await schedule.reload(); }
         finally { if (current()) body.removeAttribute("aria-busy"); }
         return;
       }
@@ -4445,7 +4451,7 @@ export class HumanApp {
       });
     }
     try { await load(); }
-    catch (error) { gantt?.dispose(); sidebar?.dispose(); throw error; }
+    catch (error) { schedule?.dispose(); sidebar?.dispose(); throw error; }
     const searchBar = createSearchBar(searchModel, () => this.run(async () => {
       const parameters = new URLSearchParams();
       searchModel.serializeToUrlParams(parameters);
@@ -4476,7 +4482,7 @@ export class HumanApp {
     else (panel.querySelector(".control-panel-heading") || panel).append(el("div", undefined, "control-panel-tools"), switcher);
 
     this.wrapWithSearchPanel(staging, container, sidebar);
-    return { dispose: () => { request++; gantt?.dispose(); matrix?.dispose(); sidebar?.dispose(); searchBar.dispose(); } };
+    return { dispose: () => { request++; schedule?.dispose(); matrix?.dispose(); sidebar?.dispose(); searchBar.dispose(); } };
   }
 
   private async searchViewNodes(description: Description, context: Record<string, unknown>): Promise<Node[]> {
@@ -5582,7 +5588,7 @@ export class HumanApp {
         ...(sourceCompanyId === undefined ? {} : { sourceCompanyId }) });
       try {
         await this.navigate({ action: origin.action, menu: origin.menu, cids: origin.cids, method_action: id, model: normalized.model,
-          ...normalized.res_id === undefined ? { view_type: "list" } : { id: String(normalized.res_id), view_type: "form" } },
+          ...normalized.res_id === undefined ? { view_type: normalized.views[0]?.type === "grid" ? "grid" : "list" } : { id: String(normalized.res_id), view_type: "form" } },
           false, false, undefined, normalized.res_id === undefined ? undefined : { stack: true });
       } catch (error) { this.methodActions.remove(id); throw error; }
       if (this.current.method_action !== id) this.methodActions.remove(id);
@@ -5782,7 +5788,7 @@ export class HumanApp {
       try {
         // One record opens straight in its form, on top of the page the button is on.
         await this.navigate({ action: origin.action, menu: origin.menu, cids: origin.cids, method_action: id, model: result.model,
-          ...result.res_id === undefined ? { view_type: "list" } : { id: String(result.res_id), view_type: "form" } },
+          ...result.res_id === undefined ? { view_type: result.views[0]?.type === "grid" ? "grid" : "list" } : { id: String(result.res_id), view_type: "form" } },
           false, false, invocation, result.res_id === undefined ? undefined : { stack: true });
       } catch (error) {
         this.methodActions.remove(id);

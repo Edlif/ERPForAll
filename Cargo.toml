@@ -71,6 +71,15 @@ members = [
     "addons/documents_business",
     "addons/documents_hr",
     "addons/documents_sign",
+    "addons/web_grid",
+    "addons/mrp",
+    "addons/mrp_planning",
+    "addons/mrp_quality",
+    "addons/mrp_subcontracting",
+    "addons/mrp_valuation",
+    "addons/mrp_barcode",
+    "addons/mrp_reporting",
+    "integrations/manufacturing-report-provider",
     # sample WebAssembly addons: Rust code packed as .erpaddon components
     "examples/wasm/sample_library_wasm",
     "examples/wasm/sample_library_wasm_policy",
@@ -150,6 +159,15 @@ erp-addon-membership = { path = "addons/membership" }
 erp-addon-point_of_sale = { path = "addons/point_of_sale" }
 erp-addon-pos_restaurant = { path = "addons/pos_restaurant" }
 erp-addon-sale_crm = { path = "addons/sale_crm" }
+erp-addon-web-grid = { path = "addons/web_grid" }
+erp-addon-mrp = { path = "addons/mrp" }
+erp-addon-mrp-planning = { path = "addons/mrp_planning" }
+erp-addon-mrp-quality = { path = "addons/mrp_quality" }
+erp-addon-mrp-subcontracting = { path = "addons/mrp_subcontracting" }
+erp-addon-mrp-valuation = { path = "addons/mrp_valuation" }
+erp-addon-mrp-reporting = { path = "addons/mrp_reporting" }
+erp-manufacturing-report-provider = { path = "integrations/manufacturing-report-provider" }
+erp-addon-mrp-barcode = { path = "addons/mrp_barcode" }
 erp-addon-web-gantt = { path = "addons/web_gantt" }
 erp-addon-web-map = { path = "addons/web_map" }
 erp-addon-theme-office-blue = { path = "addons/theme_office_blue" }

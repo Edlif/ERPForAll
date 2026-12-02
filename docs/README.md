@@ -23,3 +23,5 @@ The [Workforce guide](workforce.md) covers Leave, Expenses, Timesheets, shared a
 
 Contributing rules (licence, sign-off, build and test commands) are in [CONTRIBUTING.md](../CONTRIBUTING.md);
 reporting a security problem is in [SECURITY.md](../SECURITY.md).
+
+The [manufacturing guide](manufacturing.md) covers weekly planning, shop-floor execution and the three demo definitions.

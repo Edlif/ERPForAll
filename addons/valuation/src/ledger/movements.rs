@@ -304,7 +304,20 @@ async fn process_book(
             counterpart = grni;
             amount
         } else if m.flow == Flow::ProductionIn {
-            match bundle::output_value(tx, m, &p, counterpart, inc).await? {
+            let source = match bundle::output_value(tx, m, &p, counterpart, inc).await? {
+                Some(v) => Some(v),
+                None => {
+                    env.records("stock.move")?
+                        .browse([m.movement])?
+                        .call(
+                            tx,
+                            "_production_output_value",
+                            (p.book_id, counterpart, m.qty, inc),
+                        )
+                        .await?
+                }
+            };
+            match source {
                 Some(cost) => cost,
                 None => m.qty.checked_mul(std.ok_or_else(|| Error::validation(
                     "Receiving actual-cost production requires a source with costed component consumption.",

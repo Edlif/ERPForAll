@@ -67,6 +67,7 @@ impl DescriptionPayload {
                 wire::ViewType::Graph => "web.graph",
                 wire::ViewType::Hierarchy => "web.hierarchy",
                 wire::ViewType::Activity => "web.activity",
+                wire::ViewType::Grid => "web.grid",
                 wire::ViewType::Map => "web.map",
                 wire::ViewType::Gantt => "web.gantt",
             };
@@ -101,6 +102,7 @@ impl DescriptionPayload {
                 wire::ViewType::Graph => "graph",
                 wire::ViewType::Hierarchy => "hierarchy",
                 wire::ViewType::Activity => "activity",
+                wire::ViewType::Grid => "grid",
                 wire::ViewType::Map => "map",
                 wire::ViewType::Gantt => "gantt",
             };
@@ -1195,6 +1197,15 @@ impl Output {
                     create: boolean(required(object, "create")?)?,
                 }
             }
+            "grid" => wire::ViewNode::Grid {
+                row: self.field(required(object, "row")?)?,
+                period: self.field(required(object, "period")?)?,
+                measure: self.field(required(object, "measure")?)?,
+                scope: optional(object, "scope")
+                    .map(|v| self.field(v))
+                    .transpose()?,
+                edit: boolean(required(object, "edit")?)?,
+            },
             "map" => wire::ViewNode::Map {
                 latitude: self.field(required(object, "latitude")?)?,
                 longitude: self.field(required(object, "longitude")?)?,
@@ -1482,6 +1493,7 @@ fn children(node: &wire::ViewNode) -> &[u32] {
         | wire::ViewNode::Activity { children, .. }
         | wire::ViewNode::SearchGroup { children, .. } => children,
         wire::ViewNode::Gantt { .. }
+        | wire::ViewNode::Grid { .. }
         | wire::ViewNode::Map { .. }
         | wire::ViewNode::Dashboard { .. }
         | wire::ViewNode::Field { .. }
@@ -1575,6 +1587,7 @@ fn validate_layout(
     let valid = match node {
         N::Form { .. }
         | N::Gantt { .. }
+        | N::Grid { .. }
         | N::Map { .. }
         | N::List { .. }
         | N::Search { .. }

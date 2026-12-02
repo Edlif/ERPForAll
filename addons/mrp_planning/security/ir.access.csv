@@ -1,0 +1,7 @@
+id,name,model_id/id,group_id/id,operation,domain
+access_plan_planner,Manage warehouse plans,model_mrp_plan,mrp.group_mrp_planner,crud,
+access_forecast_planner,Maintain weekly forecasts,model_mrp_forecast,mrp.group_mrp_planner,crud,
+access_rule_planner,Configure supply rules,model_mrp_supply_rule,mrp.group_mrp_planner,crud,
+access_proposal_planner,Review planning suggestions,model_mrp_supply_proposal,mrp.group_mrp_planner,r,
+access_window_planner,Plan capacity calendars,model_mrp_capacity_window,mrp.group_mrp_planner,crud,
+access_performance_planner,Analyze work center periods,model_mrp_performance_review,mrp.group_mrp_planner,crud,

@@ -1,0 +1,9 @@
+name = "Manufacturing Quality"
+category = "Manufacturing"
+version = "1.0.0"
+license = "MIT OR Apache-2.0"
+author = "ERPForAll"
+depends = ["base", "mrp", "quality_control"]
+auto_install = true
+exact_only = true
+data = ["security/groups.xml", "security/ir.access.csv", "views/production.xml"]

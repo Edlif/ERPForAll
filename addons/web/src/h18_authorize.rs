@@ -113,6 +113,7 @@ fn children(node: &wire::ViewNode) -> Result<&[u32]> {
         | Page { children, .. }
         | SearchGroup { children, .. } => Ok(children),
         Gantt { .. }
+        | Grid { .. }
         | Map { .. }
         | Dashboard { .. }
         | Field { .. }
@@ -163,6 +164,7 @@ fn children_mut(node: &mut wire::ViewNode) -> Result<Option<&mut Vec<u32>>> {
         | Page { children, .. }
         | SearchGroup { children, .. } => Ok(Some(children)),
         Gantt { .. }
+        | Grid { .. }
         | Map { .. }
         | Dashboard { .. }
         | Field { .. }
@@ -442,6 +444,16 @@ fn validate_builtin_field_models(model: &str, node: &wire::ViewNode) -> Result<(
         .into_iter()
         .flatten()
         .try_for_each(|f| require_builtin_root_field(model, "gantt", f)),
+        wire::ViewNode::Grid {
+            row,
+            scope,
+            period,
+            measure,
+            ..
+        } => [Some(row), scope.as_ref(), Some(period), Some(measure)]
+            .into_iter()
+            .flatten()
+            .try_for_each(|field| require_builtin_root_field(model, "grid", field)),
         wire::ViewNode::Map {
             latitude,
             longitude,

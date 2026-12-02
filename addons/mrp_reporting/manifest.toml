@@ -1,0 +1,8 @@
+name = "Manufacturing Reports"
+version = "1.0.0"
+category = "Manufacturing"
+author = "ERPForAll"
+license = "MIT OR Apache-2.0"
+depends = ["base", "mrp", "reporting"]
+data = ["views/reports.xml"]
+exact_only = true

@@ -1,0 +1,9 @@
+name = "Manufacturing Suite"
+summary = "Production, planning, shop floor, quality, subcontracting, traceability and valuation"
+category = "Manufacturing"
+version = "1.0.0"
+author = "ERPForAll"
+license = "MIT OR Apache-2.0"
+depends = ["base", "mrp", "mrp_planning", "mrp_quality", "mrp_barcode", "mrp_subcontracting", "mrp_reporting", "mrp_valuation", "product_expiry"]
+data = []
+demo = ["demo/workshop.xml"]

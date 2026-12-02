@@ -1,0 +1,190 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: MIT OR Apache-2.0 -->
+<erp>
+  <record id="bom_list" model="ir.ui.view">
+    <field name="name">mrp.bom.bom_list</field>
+    <field name="model">mrp.bom</field>
+    <field name="arch" type="xml">
+      <list string="Production Definitions">
+        <field name="name" />
+        <field name="product_id" />
+        <field name="revision" />
+        <field name="method" />
+        <field name="quantity" />
+        <field name="effective_from" />
+        <field name="effective_to" />
+        <field name="state" widget="badge" />
+        <field name="company_id" />
+      </list>
+    </field>
+  </record>
+  <record id="bom_form" model="ir.ui.view">
+    <field name="name">mrp.bom.bom_form</field>
+    <field name="model">mrp.bom</field>
+    <field name="arch" type="xml">
+      <form string="Production Definition">
+        <header>
+          <button name="action_new_revision" type="object" string="New Revision" groups="mrp.group_mrp_planner" invisible="state != 'published'" prompt="text" prompt-label="New revision code" prompt-required="1" prompt-max="64" />
+          <button groups="mrp.group_mrp_planner" name="action_publish" type="object" string="Publish" invisible="state != 'draft'" class="btn-primary" />
+          <field name="state" widget="statusbar" />
+        </header>
+        <sheet>
+          <div name="button_box" class="oe_button_box" />
+          <group>
+            <group>
+              <field name="name" readonly="state != 'draft'" />
+              <field name="product_id" readonly="state != 'draft'" />
+              <field name="revision" readonly="state != 'draft'" />
+              <field name="method" readonly="state != 'draft'" />
+            </group>
+            <group>
+              <field name="quantity" readonly="state != 'draft'" />
+              <field name="effective_from" readonly="state != 'draft'" />
+              <field name="effective_to" />
+              <field name="company_id" readonly="state != 'draft'" />
+            </group>
+          </group>
+          <notebook>
+            <page name="materials" string="Materials and Outputs">
+              <field name="line_ids" readonly="state != 'draft'" />
+            </page>
+            <page name="operations" string="Routing">
+              <field name="operation_ids" readonly="state != 'draft'" />
+            </page>
+          </notebook>
+        </sheet>
+      </form>
+    </field>
+  </record>
+  <record id="bom_line_list" model="ir.ui.view">
+    <field name="name">mrp.bom.line.bom_line_list</field>
+    <field name="model">mrp.bom.line</field>
+    <field name="arch" type="xml">
+      <list string="Recipe and Assembly Lines">
+        <field name="product_id" />
+        <field name="role" />
+        <field name="quantity" />
+        <field name="basis" />
+        <field name="uom_id" readonly="1" />
+        <field name="operation_id" />
+        <field name="issue_method" />
+      </list>
+    </field>
+  </record>
+  <record id="bom_line_form" model="ir.ui.view">
+    <field name="name">mrp.bom.line.bom_line_form</field>
+    <field name="model">mrp.bom.line</field>
+    <field name="arch" type="xml">
+      <form string="Definition Line">
+        <sheet>
+          <group>
+            <group>
+              <field name="bom_id" />
+              <field name="product_id" />
+              <field name="role" />
+              <field name="quantity" />
+              <field name="basis" />
+              <field name="uom_id" readonly="1" />
+            </group>
+            <group>
+              <field name="operation_id" />
+              <field name="phantom_bom_id" />
+              <field name="issue_method" invisible="role != 'component'" />
+              <field name="fixed_cost" invisible="role in ['component','primary']" />
+              <field name="allocation_percent" invisible="role in ['component','primary']" />
+            </group>
+          </group>
+        </sheet>
+      </form>
+    </field>
+  </record>
+  <record id="operation_list" model="ir.ui.view">
+    <field name="name">mrp.routing.operation.operation_list</field>
+    <field name="model">mrp.routing.operation</field>
+    <field name="arch" type="xml">
+      <list string="Production Operations">
+        <field name="sequence" />
+        <field name="name" />
+        <field name="workcenter_id" />
+        <field name="duration_minutes" />
+      </list>
+    </field>
+  </record>
+  <record id="operation_form" model="ir.ui.view">
+    <field name="name">mrp.routing.operation.operation_form</field>
+    <field name="model">mrp.routing.operation</field>
+    <field name="arch" type="xml">
+      <form string="Production Operation">
+        <sheet>
+          <group>
+            <group>
+              <field name="name" />
+              <field name="bom_id" />
+              <field name="sequence" />
+            </group>
+            <group>
+              <field name="workcenter_id" />
+              <field name="duration_minutes" />
+              <field name="instructions" />
+            </group>
+          </group>
+        </sheet>
+      </form>
+    </field>
+  </record>
+  <record id="workcenter_list" model="ir.ui.view">
+    <field name="name">mrp.workcenter.workcenter_list</field>
+    <field name="model">mrp.workcenter</field>
+    <field name="arch" type="xml">
+      <list string="Work Centers">
+        <field name="name" />
+        <field name="company_id" />
+        <field name="capacity" />
+        <field name="blocked" />
+      </list>
+    </field>
+  </record>
+  <record id="workcenter_form" model="ir.ui.view">
+    <field name="name">mrp.workcenter.workcenter_form</field>
+    <field name="model">mrp.workcenter</field>
+    <field name="arch" type="xml">
+      <form string="Work Center">
+        <sheet>
+          <field name="id" invisible="1" />
+          <group>
+            <group>
+              <field name="name" />
+              <field name="company_id" readonly="id" />
+              <field name="capacity" />
+            </group>
+            <group>
+              <field name="blocked" />
+              <field name="instructions" />
+            </group>
+          </group>
+          <notebook>
+            <page name="orders" string="Work Orders">
+              <field name="workorder_ids" readonly="1" />
+            </page>
+          </notebook>
+        </sheet>
+      </form>
+    </field>
+  </record>
+  <record id="workcenter_overview" model="ir.ui.view">
+    <field name="name">mrp.workcenter.workcenter_overview</field>
+    <field name="model">mrp.workcenter</field>
+    <field name="arch" type="xml">
+      <kanban string="Work Centers" create="0">
+        <templates>
+          <t t-name="card">
+            <main>
+              <field name="name" />
+              <field name="dashboard_card" widget="dashboard_card" />
+            </main>
+          </t>
+        </templates>
+      </kanban>
+    </field>
+  </record>
+</erp>

@@ -15,6 +15,7 @@ pub const SHELL_VIEW_TYPES: &[&str] = &[
     "pivot",
     "calendar",
     "gantt",
+    "grid",
     "graph",
     "kanban",
     "hierarchy",

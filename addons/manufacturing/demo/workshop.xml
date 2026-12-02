@@ -1,0 +1,269 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: MIT OR Apache-2.0 -->
+<erp>
+  <data noupdate="1">
+    <record id="center_bench" model="mrp.workcenter">
+      <field name="name">Assembly bench</field>
+      <field name="company_id" ref="base.main_company" />
+      <field name="capacity">1</field>
+    </record>
+    <record id="center_pack" model="mrp.workcenter">
+      <field name="name">Packaging</field>
+      <field name="company_id" ref="base.main_company" />
+      <field name="capacity">1</field>
+    </record>
+    <record id="center_kettle" model="mrp.workcenter">
+      <field name="name">Food mixing kettle</field>
+      <field name="company_id" ref="base.main_company" />
+      <field name="capacity">1</field>
+    </record>
+    <record id="center_mix" model="mrp.workcenter">
+      <field name="name">Paint mixer</field>
+      <field name="company_id" ref="base.main_company" />
+      <field name="capacity">1</field>
+    </record>
+    <record id="item_rack" model="product.template">
+      <field name="name">Display rack</field>
+      <field name="type">consu</field>
+      <field name="is_storable" eval="True" />
+      <field name="categ_id" ref="product.product_category_goods" />
+      <field name="uom_id" ref="uom.product_uom_unit" />
+      <field name="default_code">MFG-RACK</field>
+      <field name="standard_price">65</field>
+    </record>
+    <record id="item_frame" model="product.template">
+      <field name="name">Rack frame</field>
+      <field name="type">consu</field>
+      <field name="is_storable" eval="True" />
+      <field name="categ_id" ref="product.product_category_goods" />
+      <field name="uom_id" ref="uom.product_uom_unit" />
+      <field name="default_code">MFG-FRAME</field>
+      <field name="standard_price">45</field>
+    </record>
+    <record id="item_kit" model="product.template">
+      <field name="name">Fastener kit</field>
+      <field name="type">consu</field>
+      <field name="is_storable" eval="True" />
+      <field name="categ_id" ref="product.product_category_goods" />
+      <field name="uom_id" ref="uom.product_uom_unit" />
+      <field name="default_code">MFG-KIT</field>
+      <field name="standard_price">5</field>
+    </record>
+    <record id="item_blend" model="product.template">
+      <field name="name">Cocoa drink mix</field>
+      <field name="type">consu</field>
+      <field name="is_storable" eval="True" />
+      <field name="categ_id" ref="product.product_category_goods" />
+      <field name="uom_id" ref="uom.product_uom_kgm" />
+      <field name="default_code">MFG-BLEND</field>
+      <field name="standard_price">8</field>
+      <field name="tracking">lot</field>
+      <field name="use_expiration_date" eval="True" />
+      <field name="expiration_time">180</field>
+    </record>
+    <record id="item_cocoa" model="product.template">
+      <field name="name">Cocoa powder</field>
+      <field name="type">consu</field>
+      <field name="is_storable" eval="True" />
+      <field name="categ_id" ref="product.product_category_goods" />
+      <field name="uom_id" ref="uom.product_uom_kgm" />
+      <field name="default_code">MFG-COCOA</field>
+      <field name="standard_price">12</field>
+      <field name="tracking">lot</field>
+      <field name="use_expiration_date" eval="True" />
+      <field name="expiration_time">365</field>
+    </record>
+    <record id="item_sugar" model="product.template">
+      <field name="name">Cane sugar</field>
+      <field name="type">consu</field>
+      <field name="is_storable" eval="True" />
+      <field name="categ_id" ref="product.product_category_goods" />
+      <field name="uom_id" ref="uom.product_uom_kgm" />
+      <field name="default_code">MFG-SUGAR</field>
+      <field name="standard_price">3</field>
+      <field name="tracking">lot</field>
+      <field name="use_expiration_date" eval="True" />
+      <field name="expiration_time">365</field>
+    </record>
+    <record id="item_paint" model="product.template">
+      <field name="name">Water-based sample paint</field>
+      <field name="type">consu</field>
+      <field name="is_storable" eval="True" />
+      <field name="categ_id" ref="product.product_category_goods" />
+      <field name="uom_id" ref="uom.product_uom_litre" />
+      <field name="default_code">MFG-PAINT</field>
+      <field name="standard_price">9</field>
+      <field name="tracking">lot</field>
+    </record>
+    <record id="item_base" model="product.template">
+      <field name="name">Unpigmented paint base</field>
+      <field name="type">consu</field>
+      <field name="is_storable" eval="True" />
+      <field name="categ_id" ref="product.product_category_goods" />
+      <field name="uom_id" ref="uom.product_uom_litre" />
+      <field name="default_code">MFG-BASE</field>
+      <field name="standard_price">4</field>
+      <field name="tracking">lot</field>
+    </record>
+    <record id="item_color" model="product.template">
+      <field name="name">Water-based colorant</field>
+      <field name="type">consu</field>
+      <field name="is_storable" eval="True" />
+      <field name="categ_id" ref="product.product_category_goods" />
+      <field name="uom_id" ref="uom.product_uom_litre" />
+      <field name="default_code">MFG-COLOR</field>
+      <field name="standard_price">15</field>
+      <field name="tracking">lot</field>
+    </record>
+    <record id="item_sample" model="product.template">
+      <field name="name">Color reference sample</field>
+      <field name="type">consu</field>
+      <field name="is_storable" eval="True" />
+      <field name="categ_id" ref="product.product_category_goods" />
+      <field name="uom_id" ref="uom.product_uom_litre" />
+      <field name="default_code">MFG-SAMPLE</field>
+      <field name="standard_price">2</field>
+      <field name="tracking">lot</field>
+    </record>
+    <record id="bom_rack" model="mrp.bom">
+      <field name="name">Display rack assembly</field>
+      <field name="company_id" ref="base.main_company" />
+      <field name="product_id" search="[('product_tmpl_id', '=', ref('item_rack'))]" />
+      <field name="revision">A</field>
+      <field name="method">discrete</field>
+      <field name="quantity">1</field>
+      <field name="effective_from">2026-01-01</field>
+    </record>
+    <record id="op_rack_assembly" model="mrp.routing.operation">
+      <field name="name">Fit rack frame and hardware</field>
+      <field name="sequence">10</field>
+      <field name="bom_id" ref="bom_rack" />
+      <field name="workcenter_id" ref="center_bench" />
+      <field name="duration_minutes">15</field>
+    </record>
+    <record id="op_rack_pack" model="mrp.routing.operation">
+      <field name="name">Inspect and pack</field>
+      <field name="sequence">20</field>
+      <field name="bom_id" ref="bom_rack" />
+      <field name="workcenter_id" ref="center_pack" />
+      <field name="duration_minutes">5</field>
+    </record>
+    <record id="line_rack_1" model="mrp.bom.line">
+      <field name="bom_id" ref="bom_rack" />
+      <field name="product_id" search="[('product_tmpl_id', '=', ref('item_frame'))]" />
+      <field name="quantity">1</field>
+      <field name="role">component</field>
+      <field name="operation_id" ref="op_rack_assembly" />
+    </record>
+    <record id="line_rack_2" model="mrp.bom.line">
+      <field name="bom_id" ref="bom_rack" />
+      <field name="product_id" search="[('product_tmpl_id', '=', ref('item_kit'))]" />
+      <field name="quantity">2</field>
+      <field name="role">component</field>
+      <field name="operation_id" ref="op_rack_assembly" />
+    </record>
+    <record id="line_rack_3" model="mrp.bom.line">
+      <field name="bom_id" ref="bom_rack" />
+      <field name="product_id" search="[('product_tmpl_id', '=', ref('item_rack'))]" />
+      <field name="quantity">1</field>
+      <field name="role">primary</field>
+      <field name="operation_id" ref="op_rack_pack" />
+    </record>
+    <record id="bom_cocoa" model="mrp.bom">
+      <field name="name">Cocoa drink mix · 20 kg</field>
+      <field name="company_id" ref="base.main_company" />
+      <field name="product_id" search="[('product_tmpl_id', '=', ref('item_blend'))]" />
+      <field name="revision">A</field>
+      <field name="method">process</field>
+      <field name="quantity">20</field>
+      <field name="effective_from">2026-01-01</field>
+    </record>
+    <record id="op_cocoa_blend" model="mrp.routing.operation">
+      <field name="name">Weigh and blend by lot</field>
+      <field name="sequence">10</field>
+      <field name="bom_id" ref="bom_cocoa" />
+      <field name="workcenter_id" ref="center_kettle" />
+      <field name="duration_minutes">25</field>
+    </record>
+    <record id="op_cocoa_pack" model="mrp.routing.operation">
+      <field name="name">Weigh finished lot and pack</field>
+      <field name="sequence">20</field>
+      <field name="bom_id" ref="bom_cocoa" />
+      <field name="workcenter_id" ref="center_pack" />
+      <field name="duration_minutes">10</field>
+    </record>
+    <record id="line_cocoa_1" model="mrp.bom.line">
+      <field name="bom_id" ref="bom_cocoa" />
+      <field name="product_id" search="[('product_tmpl_id', '=', ref('item_cocoa'))]" />
+      <field name="quantity">8</field>
+      <field name="role">component</field>
+      <field name="operation_id" ref="op_cocoa_blend" />
+    </record>
+    <record id="line_cocoa_2" model="mrp.bom.line">
+      <field name="bom_id" ref="bom_cocoa" />
+      <field name="product_id" search="[('product_tmpl_id', '=', ref('item_sugar'))]" />
+      <field name="quantity">12</field>
+      <field name="role">component</field>
+      <field name="operation_id" ref="op_cocoa_blend" />
+    </record>
+    <record id="line_cocoa_3" model="mrp.bom.line">
+      <field name="bom_id" ref="bom_cocoa" />
+      <field name="product_id" search="[('product_tmpl_id', '=', ref('item_blend'))]" />
+      <field name="quantity">20</field>
+      <field name="role">primary</field>
+      <field name="operation_id" ref="op_cocoa_pack" />
+    </record>
+    <record id="bom_paint" model="mrp.bom">
+      <field name="name">Water-based sample paint · 10 L</field>
+      <field name="company_id" ref="base.main_company" />
+      <field name="product_id" search="[('product_tmpl_id', '=', ref('item_paint'))]" />
+      <field name="revision">A</field>
+      <field name="method">process</field>
+      <field name="quantity">10</field>
+      <field name="effective_from">2026-01-01</field>
+    </record>
+    <record id="op_paint_mix" model="mrp.routing.operation">
+      <field name="name">Combine base and colorant</field>
+      <field name="sequence">10</field>
+      <field name="bom_id" ref="bom_paint" />
+      <field name="workcenter_id" ref="center_mix" />
+      <field name="duration_minutes">15</field>
+    </record>
+    <record id="op_paint_finish" model="mrp.routing.operation">
+      <field name="name">Confirm colour and fill</field>
+      <field name="sequence">20</field>
+      <field name="bom_id" ref="bom_paint" />
+      <field name="workcenter_id" ref="center_mix" />
+      <field name="duration_minutes">10</field>
+    </record>
+    <record id="line_paint_1" model="mrp.bom.line">
+      <field name="bom_id" ref="bom_paint" />
+      <field name="product_id" search="[('product_tmpl_id', '=', ref('item_base'))]" />
+      <field name="quantity">9</field>
+      <field name="role">component</field>
+      <field name="operation_id" ref="op_paint_mix" />
+    </record>
+    <record id="line_paint_2" model="mrp.bom.line">
+      <field name="bom_id" ref="bom_paint" />
+      <field name="product_id" search="[('product_tmpl_id', '=', ref('item_color'))]" />
+      <field name="quantity">1.2</field>
+      <field name="role">component</field>
+      <field name="operation_id" ref="op_paint_mix" />
+    </record>
+    <record id="line_paint_3" model="mrp.bom.line">
+      <field name="bom_id" ref="bom_paint" />
+      <field name="product_id" search="[('product_tmpl_id', '=', ref('item_paint'))]" />
+      <field name="quantity">10</field>
+      <field name="role">primary</field>
+      <field name="operation_id" ref="op_paint_finish" />
+    </record>
+    <record id="line_paint_4" model="mrp.bom.line">
+      <field name="bom_id" ref="bom_paint" />
+      <field name="product_id" search="[('product_tmpl_id', '=', ref('item_sample'))]" />
+      <field name="quantity">0.2</field>
+      <field name="role">by_product</field>
+      <field name="operation_id" ref="op_paint_finish" />
+      <field name="allocation_percent">2</field>
+    </record>
+  </data>
+</erp>

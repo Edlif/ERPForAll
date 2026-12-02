@@ -9,7 +9,7 @@ export interface Route {
   menu?: string;
   model?: string;
   id?: string;
-  view_type?: "list" | "form" | "pivot" | "calendar" | "gantt" | "graph" | "kanban" | "hierarchy" | "activity" | "map";
+  view_type?: "list" | "form" | "pivot" | "calendar" | "gantt" | "graph" | "kanban" | "hierarchy" | "activity" | "map" | "grid";
   active_id?: string;
   cids?: string[];
   search?: string;
@@ -70,7 +70,7 @@ export function rpcId(value: string): number {
   return id;
 }
 /** The view types a route may name (the `view_type` union above), as the query value and as the page of a short address. */
-const VIEW_TYPES: readonly string[] = ["list", "form", "pivot", "calendar", "gantt", "graph", "kanban", "hierarchy", "activity", "map"] satisfies NonNullable<Route["view_type"]>[];
+const VIEW_TYPES: readonly string[] = ["list", "form", "pivot", "calendar", "gantt", "graph", "kanban", "hierarchy", "activity", "map", "grid"] satisfies NonNullable<Route["view_type"]>[];
 const queryKeys = ["debug", "menu", "model", "id", "view_type", "active_id", "search", "search_facets", "search_filters", "search_groupby", "method_action", "list_tab", "search_panel", "pivot_rows", "pivot_cols", "pivot_measures", "pivot_open", "pivot_sort", "calendar_scale", "calendar_date", "gantt_scale", "gantt_date", "gantt_offset", "gantt_query", "graph_mode", "graph_measure", "graph_groupby", "graph_order", "graph_stacked", "graph_cumulated", "kanban_fold", "kanban_scope"] as const;
 const routeKeys = new Set<string>(["action", ...queryKeys, "cids"]);
 const diagnosticKeys = new Set<string>([...routeKeys, "url", "path", "hash"]);

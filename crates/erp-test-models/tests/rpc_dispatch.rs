@@ -2131,6 +2131,44 @@ async fn json2_web_name_search() {
 }
 
 #[tokio::test]
+async fn conditional_numeric_edits_refuse_a_stale_grid_cell() {
+    let h = harness_with(
+        &[&erp_test_models::test_web::ADDON],
+        RpcConfig::default(),
+        false,
+    )
+    .await;
+    let created = sql(
+        &h,
+        "INSERT INTO test_web_person (name, sequence) VALUES ('Planner', 4) RETURNING id::text",
+    )
+    .await;
+    let id: i64 = created[0].as_ref().unwrap().parse().unwrap();
+    let payload = |value| {
+        json!({"ids":[id], "vals":{"sequence":value}, "expected":{"sequence":4}, "specification":{"sequence":{}}}).to_string()
+    };
+    let path = "/json/2/test_web.person/web_save";
+    let first = call(&h, path, &payload(9), alice()).await;
+    assert_eq!(ok(&first), json!([{"id":id,"sequence":9}]));
+    let stale = call(&h, path, &payload(7), alice()).await;
+    assert_error(
+        &stale,
+        409,
+        "erp.exceptions.LockError",
+        "The value changed since it was loaded. Refresh the grid and review the current value.",
+    );
+    assert_eq!(
+        sql(
+            &h,
+            &format!("SELECT sequence::text FROM test_web_person WHERE id={id}")
+        )
+        .await,
+        vec![Some("9".to_owned())]
+    );
+    h.cleanup().await.unwrap();
+}
+
+#[tokio::test]
 async fn json2_web_save_multi() {
     let h = harness_with(
         &[&erp_test_models::test_web::ADDON],

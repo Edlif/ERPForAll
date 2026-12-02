@@ -1,0 +1,2 @@
+id,name,model_id/id,group_id/id,operation,domain
+access_scan_operator,Manufacturing scan,mrp_barcode.model_mrp_barcode_scan,mrp.group_mrp_operator,cr,"[('create_uid', '=', user.id)]"

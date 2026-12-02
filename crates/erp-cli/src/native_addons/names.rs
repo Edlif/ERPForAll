@@ -74,6 +74,14 @@ pub const LINKED: &[&str] = &[
     "documents_business",
     "documents_hr",
     "documents_sign",
+    "web_grid",
+    "mrp",
+    "mrp_planning",
+    "mrp_quality",
+    "mrp_subcontracting",
+    "mrp_valuation",
+    "mrp_barcode",
+    "mrp_reporting",
 ];
 
 /// The reason for an addon that is only its manifest and its dependency declaration: offering it

@@ -89,6 +89,18 @@ pub(super) async fn carry(
                 JOIN stock_move m ON m.picking_id=o.picking_id JOIN stock_cost_distribution d ON d.move_id=m.id
                 WHERE o.picking_id=$1 AND o.company_id=$2 AND d.company_id=$2 AND d.book_id=$3 AND d.event='production_receipt'
                 ORDER BY d.product_id,d.id",&[&picking,&company,&book]).await?;
+            if rows.is_empty() {
+                let settles_from_wip: bool = env
+                    .records("stock.cost.distribution")?
+                    .browse([issue])?
+                    .call(tx, "_production_uses_order_settlement", ())
+                    .await?;
+                if settles_from_wip {
+                    // The correction belongs in the order WIP. Its own settlement allocates
+                    // even to earlier partial receipts, preserving fixed-value co-products.
+                    return r.try_get(3).map_err(db);
+                }
+            }
             (r.try_get(3).map_err(db)?, rows)
         }
         _ => return Ok(account),

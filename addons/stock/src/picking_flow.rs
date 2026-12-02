@@ -291,6 +291,51 @@ pub(crate) async fn delete_moves_of(records: &Records, tx: &mut Transaction) -> 
 
 #[methods(StockPicking, addon = "stock")]
 impl StockPicking {
+    /// An internal production workflow may create its warehouse's stock document even when
+    /// user-created internal transfers are hidden. Normal picking rights still apply.
+    #[method]
+    async fn _create_production_picking(
+        this: &RecordSet<StockPicking>,
+        tx: &mut Transaction,
+        warehouse_id: i64,
+        source_id: i64,
+        destination_id: i64,
+        origin: String,
+    ) -> Result<i64> {
+        let env = crate::warehouse_setup::without_defaults(this.env());
+        let warehouse = env.records("stock.warehouse")?.browse([warehouse_id])?;
+        warehouse.check_access(tx, Operation::Read).await?;
+        let company = warehouse.related(tx, "company_id").await?.int()?;
+        let locations = env
+            .records("stock.location")?
+            .browse([source_id, destination_id])?;
+        locations.check_access(tx, Operation::Read).await?;
+        let valid = tx.query("SELECT 1 FROM stock_location a, stock_location b WHERE a.id=$1 AND b.id=$2
+             AND a.active AND b.active AND (a.company_id IS NULL OR a.company_id=$3) AND (b.company_id IS NULL OR b.company_id=$3)
+             AND ((a.warehouse_id=$4 AND a.usage='internal' AND b.usage IN ('inventory','production'))
+               OR (b.warehouse_id=$4 AND b.usage='internal' AND a.usage IN ('inventory','production')))",
+             &[&source_id, &destination_id, &company, &warehouse_id]).await?;
+        if valid.is_empty() {
+            return Err(Error::validation(
+                "Select a warehouse bin and a production or scrap location.",
+            ));
+        }
+        let kind = warehouse
+            .with_context([("active_test", Value::Bool(false))])
+            .related(tx, "int_type_id")
+            .await?
+            .int()?;
+        let vals = RawVals::new()
+            .set_cell("company_id", Cell::Id(company))
+            .set_cell("picking_type_id", Cell::Id(kind))
+            .set_cell("origin", Cell::Str(origin.into()))
+            .set_cell("location_id", Cell::Id(source_id))
+            .set_cell("location_dest_id", Cell::Id(destination_id));
+        crate::features::create_derived(&env.records("stock.picking")?, tx, vec![vals])
+            .await?
+            .int()
+    }
+
     /// Done transfers and transfers without moves are
     /// refused by name; cancelled ones are left as they are.
     #[method]

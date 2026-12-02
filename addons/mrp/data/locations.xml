@@ -1,0 +1,7 @@
+<erp noupdate="1">
+  <record id="location_production" model="stock.location">
+    <field name="name">Manufacturing Work in Process</field>
+    <field name="location_id" ref="stock.stock_location_virtual"/>
+    <field name="usage">production</field>
+  </record>
+</erp>

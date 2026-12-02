@@ -1,0 +1,57 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<erp>
+  <record id="point_form" model="ir.ui.view">
+    <field name="name">quality.point.form.production</field>
+    <field name="model">quality.point</field>
+    <field name="inherit_id" ref="quality_control.view_quality_point_form" />
+    <field name="arch" type="xml">
+      <field name="picking_type_id" position="before">
+        <field name="inspection_scope" />
+        <field name="mrp_operation_id" invisible="inspection_scope != 'production'" />
+        <field name="mrp_each_lot" invisible="inspection_scope != 'production'" />
+      </field>
+      <field name="picking_type_id" position="attributes">
+        <attribute name="invisible">inspection_scope != 'transfer'</attribute>
+      </field>
+    </field>
+  </record>
+  <record id="check_form" model="ir.ui.view">
+    <field name="name">quality.check.form.production</field>
+    <field name="model">quality.check</field>
+    <field name="inherit_id" ref="quality_control.view_quality_check_form" />
+    <field name="arch" type="xml">
+      <field name="point_id" position="after">
+        <field name="mrp_production_id" readonly="1" invisible="not mrp_production_id" />
+        <field name="mrp_measurement_unit" readonly="1" invisible="not mrp_measurement_unit" />
+        <field name="mrp_workorder_id" readonly="1" invisible="not mrp_workorder_id" />
+        <field name="mrp_retests_id" readonly="1" invisible="not mrp_retests_id" />
+        <field name="mrp_retest_reason" readonly="1" invisible="not mrp_retests_id" />
+      </field>
+      <xpath expr="//header" position="inside">
+        <button name="action_mrp_retest" type="object" string="Request retest" prompt="text" prompt-label="Corrective action" prompt-required="1" groups="mrp_quality.group_mrp_inspector" invisible="not mrp_production_id or quality_state != 'fail'" />
+      </xpath>
+    </field>
+  </record>
+  <record id="production_form" model="ir.ui.view">
+    <field name="name">mrp.production.form.quality</field>
+    <field name="model">mrp.production</field>
+    <field name="inherit_id" ref="mrp.production_form" />
+    <field name="arch" type="xml">
+      <xpath expr="//notebook" position="inside">
+        <page name="quality" string="Quality">
+          <field name="mrp_check_ids" readonly="1" />
+        </page>
+      </xpath>
+    </field>
+  </record>
+  <record id="event_form" model="ir.ui.view">
+    <field name="name">mrp.event.form.quality</field>
+    <field name="model">mrp.event</field>
+    <field name="inherit_id" ref="mrp.event_form" />
+    <field name="arch" type="xml">
+      <xpath expr="//header" position="inside">
+        <button type="object" name="action_prepare_inspection" string="Prepare inspection" invisible="kind != 'produce' or state != 'draft'" />
+      </xpath>
+    </field>
+  </record>
+</erp>

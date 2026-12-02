@@ -685,6 +685,31 @@ pub fn gantt_schema() -> ViewResult<ViewSchema> {
     ViewSchema::new(REVISION, &GANTT_ROOT)
 }
 
+static GRID_NODE: SchemaNode = SchemaNode::Object(&[
+    SchemaProperty::required("row", &FIELD_REF),
+    SchemaProperty::optional("scope", &FIELD_REF),
+    SchemaProperty::required("period", &FIELD_REF),
+    SchemaProperty::required("edit", &BOOL),
+    SchemaProperty::required("measure", &FIELD_REF),
+]);
+static GRID_UNION: SchemaNode = SchemaNode::TaggedUnion {
+    discriminator: "kind",
+    variants: &[SchemaVariant::new("grid", &GRID_NODE)],
+};
+static GRID_NODES: SchemaNode = SchemaNode::Array {
+    item: &GRID_UNION,
+    max_items: 1,
+};
+static GRID_ROOT: SchemaNode = SchemaNode::Object(&[
+    SchemaProperty::required("root", &INT),
+    SchemaProperty::required("nodes", &GRID_NODES),
+]);
+
+/// Description contract for the optional editable period grid addon.
+pub fn grid_schema() -> ViewResult<ViewSchema> {
+    ViewSchema::new(REVISION, &GRID_ROOT)
+}
+
 static MAP_NODE: SchemaNode = SchemaNode::Object(&[
     SchemaProperty::required("latitude", &FIELD_REF),
     SchemaProperty::required("longitude", &FIELD_REF),
@@ -780,6 +805,7 @@ pub(crate) fn builtin_root(kind: crate::wire::ViewType) -> &'static SchemaNode {
         crate::wire::ViewType::Calendar => &CALENDAR_ROOT,
         crate::wire::ViewType::Graph => &GRAPH_ROOT,
         crate::wire::ViewType::Hierarchy => &HIERARCHY_ROOT,
+        crate::wire::ViewType::Grid => &GRID_ROOT,
         crate::wire::ViewType::Map => &MAP_ROOT,
         crate::wire::ViewType::Activity => &ACTIVITY_ROOT,
         crate::wire::ViewType::Gantt => &GANTT_ROOT,

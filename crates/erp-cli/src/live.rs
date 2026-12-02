@@ -108,9 +108,10 @@ async fn run(
         .schema_sync_options(options)
         .require_sql_objects(crate::native_addons::SQL_MANIFESTS.iter().copied())
         .require_sql_uninstall_guards(crate::native_addons::UNINSTALL_MANIFESTS.iter().copied())
-        .code(crate::native_addons::DESCRIPTORS.iter().copied())
+        .code(crate::native_addons::descriptors()?.iter().copied())
         .not_linked(crate::native_addons::NOT_LINKED.iter().copied())
         .view_types(erp_addon_web::view_type_contributions())
+        .view_types(erp_addon_web_grid::view_type_contributions())
         .view_types(erp_addon_web_gantt::view_type_contributions())
         .view_types(erp_addon_web_map::view_type_contributions())
         // Native lifecycle operations must retain and validate authentication's framework DDL

@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<erp>
+  <record id="scan_form" model="ir.ui.view">
+    <field name="name">mrp.barcode.scan.form</field>
+    <field name="model">mrp.barcode.scan</field>
+    <field name="arch" type="xml">
+      <form>
+        <header>
+          <button name="action_process" type="object" string="Post scan" class="btn-primary" />
+        </header>
+        <sheet>
+          <group>
+            <field name="production_id" />
+            <field name="kind" />
+            <field name="barcode" />
+            <field name="material_id" domain="[('production_id', '=', production_id)]" />
+          </group>
+        </sheet>
+      </form>
+    </field>
+  </record>
+  <record id="production_scan" model="ir.ui.view">
+    <field name="name">mrp.production.form.barcode</field>
+    <field name="model">mrp.production</field>
+    <field name="inherit_id" ref="mrp.production_form" />
+    <field name="arch" type="xml">
+      <xpath expr="//header" position="inside">
+        <button type="object" name="action_mrp_scan" string="Scan" invisible="state not in ['released','progress']" groups="mrp.group_mrp_operator" />
+      </xpath>
+    </field>
+  </record>
+</erp>

@@ -1,0 +1,9 @@
+name = "Manufacturing Planning"
+summary = "Weekly master schedule, time-phased material requirements and finite work center capacity"
+version = "1.0.0"
+category = "Manufacturing"
+license = "MIT OR Apache-2.0"
+author = "ERPForAll"
+depends = ["base", "web", "mrp", "web_grid", "web_gantt", "purchase_stock", "sale_stock"]
+exact_only = true
+data = ["security/ir.access.csv", "views/planning.xml", "views/performance.xml"]

@@ -1,0 +1,4 @@
+id,name,model_id/id,group_id/id,operation,domain
+access_order_account_read,Costed production order,mrp.model_mrp_production,account.group_account_user,r,
+charge_account_user,Production charges,mrp_valuation.model_mrp_cost_charge,account.group_account_user,crud,
+charge_account_reader,Production charge history,mrp_valuation.model_mrp_cost_charge,account.group_account_readonly,r,

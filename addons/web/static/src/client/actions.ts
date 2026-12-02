@@ -34,11 +34,13 @@ export function actionResult(raw: unknown): ActionResult {
       if (res_id === 0) throw new ClientError("server", "Invalid current-window record id.");
       const rawViews = array(value["views"], "current-window views");
       const shape = single ? "A current window that opens one record requires exactly one form view." : "A current window requires list, optionally followed by form.";
-      if (rawViews.length < 1 || rawViews.length > (single ? 1 : 2)) throw new ClientError("unsupported", shape);
+      const grid = !single && rawViews.length === 3 && object(rawViews[0], "current-window view")["type"] === "grid";
+      if (rawViews.length < 1 || rawViews.length > (single ? 1 : grid ? 3 : 2)) throw new ClientError("unsupported", shape);
       const views = rawViews.map((rawView, index): ActionView => {
         const view = object(rawView, "current-window view"); closed(view, ["id", "type"]);
         const type = view["type"];
-        if (type !== "list" && type !== "form" || (single || index === 1 ? type !== "form" : type !== "list")) throw new ClientError("unsupported", shape);
+        const wanted = grid ? ["grid", "list", "form"][index] : single || index === 1 ? "form" : "list";
+        if ((type !== "list" && type !== "form" && type !== "grid") || type !== wanted) throw new ClientError("unsupported", shape);
         const id = view["id"] === null ? null : integer(view["id"], "current-window view id");
         if (id === 0) throw new ClientError("server", "Invalid current-window view id.");
         return { id, type };

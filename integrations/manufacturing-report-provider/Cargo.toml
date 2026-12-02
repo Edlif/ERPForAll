@@ -1,0 +1,16 @@
+# SPDX-License-Identifier: MIT OR Apache-2.0
+[package]
+name = "erp-manufacturing-report-provider"
+description = "Native report provider for the manufacturing overview"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+erp-addon-mrp-reporting.workspace = true
+erp-addon-reporting.workspace = true
+erp-sdk.workspace = true
+
+[lints]
+workspace = true

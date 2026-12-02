@@ -109,7 +109,7 @@ pub(super) async fn approve(records: &Records, tx: &mut Transaction) -> Result<(
     }
     if !matches!(
         d.kind.as_str(),
-        "landed_cost" | "downstream_cost" | "conversion_cost"
+        "landed_cost" | "downstream_cost" | "conversion_cost" | "production_settlement"
     ) && d.receipt.is_some()
     {
         return Err(Error::validation(
@@ -138,7 +138,7 @@ pub(super) async fn approve(records: &Records, tx: &mut Transaction) -> Result<(
     }
     crate::billing::check_variance_source(tx, d.id).await?;
     let operation = match d.kind.as_str() {
-        "conversion_cost" => "production_receipt",
+        "conversion_cost" | "production_settlement" => "production_receipt",
         "opening_import" => "opening",
         "period_reopen" => "period_close",
         other => other,
@@ -255,7 +255,7 @@ pub(super) async fn approve(records: &Records, tx: &mut Transaction) -> Result<(
                 vec![(p.asset_id, value), (counter, -value)],
             )
         }
-        "landed_cost" | "downstream_cost" | "conversion_cost" => {
+        "landed_cost" | "downstream_cost" | "conversion_cost" | "production_settlement" => {
             late_cost(env, tx, &d, &mut p, unit, mode, inc).await?
         }
         "period_close" => close(env, tx, &d, &p, unit, mode, on_hand, gross, inc).await?,
@@ -324,12 +324,12 @@ async fn late_cost(
         .receipt
         .ok_or_else(|| Error::validation("Choose the original receipt distribution."))?;
     let r=tx.query("SELECT d.quantity,d.asset_account_id::bigint,d.recognition_date,
-        d.source_value+COALESCE((SELECT SUM(a.amount) FROM stock_cost_adjustment a WHERE a.receipt_id=d.id AND a.state='posted' AND a.kind IN ('landed_cost','downstream_cost','conversion_cost')),0),
+        d.source_value+COALESCE((SELECT SUM(a.amount) FROM stock_cost_adjustment a WHERE a.receipt_id=d.id AND a.state='posted' AND a.kind IN ('landed_cost','downstream_cost','conversion_cost','production_settlement')),0),
         d.counterpart_account_id FROM stock_cost_distribution d
         WHERE d.id=$1 AND d.company_id=$2 AND d.book_id=$3 AND d.product_id=$4 AND d.cost_site_id IS NOT DISTINCT FROM $5 AND d.quantity>0
           AND (($6='downstream_cost' AND d.event IN ('transfer_in','production_receipt'))
             OR ($6='landed_cost' AND d.event='receipt')
-            OR ($6='conversion_cost' AND d.event='production_receipt' AND EXISTS(SELECT 1 FROM stock_move m JOIN stock_bundle_order o ON o.picking_id=m.picking_id WHERE m.id=d.move_id AND o.company_id=d.company_id AND o.state='done')))",
+            OR ($6 IN ('conversion_cost','production_settlement') AND d.event='production_receipt'))",
         &[&receipt,&u.company,&u.book,&u.product,&u.site,&d.kind]).await?;
     let row = r.first().ok_or_else(|| {
         Error::validation(
@@ -364,7 +364,32 @@ async fn late_cost(
         p.journal_id = j;
     }
     let ap_account = crate::billing::variance_account(tx, d.id).await?;
-    let conversion_account = if d.kind == "conversion_cost" {
+    let source = env.records("stock.cost.distribution")?.browse([receipt])?;
+    let conversion_account = if d.kind == "production_settlement" {
+        let expected: Option<Decimal> = source
+            .call(tx, "_production_settlement_amount", (inc,))
+            .await?;
+        if expected != Some(paid) {
+            return Err(Error::validation(
+                "Production costs changed. Prepare this settlement again using the current order.",
+            ));
+        }
+        let wip: i64 = row.try_get(4).map_err(db)?;
+        if p.wip_id != Some(wip) {
+            return Err(Error::validation(
+                "Settlement must use the original WIP account.",
+            ));
+        }
+        Some(wip)
+    } else if d.kind == "conversion_cost" {
+        if !source
+            .call::<_, bool>(tx, "_production_conversion_source", ())
+            .await?
+        {
+            return Err(Error::validation(
+                "Select a finished production receipt for this conversion cost.",
+            ));
+        }
         let wip: i64 = row.try_get(4).map_err(db)?;
         if p.wip_id != Some(wip) {
             return Err(Error::validation(

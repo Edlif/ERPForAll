@@ -10381,3 +10381,12 @@ select.styled-select::picker-icon { display: none; }
     display: none;
   }
 }
+
+.period-grid .control-panel-tools { justify-content: flex-end; gap: .65rem; margin-block: .5rem; }
+.period-grid-scroll { overflow: auto; }
+.period-grid-table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+.period-grid-table th, .period-grid-table td { padding: .45rem .65rem; border-bottom: 1px solid var(--border, #cbd5d1); white-space: nowrap; }
+.period-grid-table th { text-align: start; }
+.period-grid-table td { text-align: end; }
+.period-grid-table input { width: 10ch; padding: .35rem; text-align: end; font: inherit; }
+.period-grid-table input[aria-invalid="true"] { outline: 2px solid var(--danger, #b43a38); }

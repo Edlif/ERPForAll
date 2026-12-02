@@ -97,6 +97,7 @@ pub(crate) fn restrict_root(view: &mut wire::View, rights: ModelRights) -> Resul
             *records_draggable &= rights.write;
             *archivable &= rights.write;
         }
+        wire::ViewNode::Grid { edit, .. } => *edit &= rights.write,
         wire::ViewNode::Gantt { create, .. } => *create &= rights.create,
         wire::ViewNode::Calendar {
             create,
@@ -147,6 +148,17 @@ mod tests {
 
     fn root(view: &wire::View) -> serde_json::Value {
         serde_json::to_value(&view.nodes[0]).expect("serializable root")
+    }
+
+    #[test]
+    fn grid_writeback_requires_xml_edit_and_model_write() {
+        for (xml, acl) in [(true, false), (true, true), (false, true)] {
+            let mut grid = view(
+                serde_json::json!({"kind":"grid","row":{"model":"budget.target","name":"account"},"period":{"model":"budget.target","name":"week"},"measure":{"model":"budget.target","name":"amount"},"edit":xml}),
+            );
+            restrict_root(&mut grid, ModelRights { write: acl, ..NONE }).unwrap();
+            assert_eq!(root(&grid)["edit"], xml && acl);
+        }
     }
 
     #[test]

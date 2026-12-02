@@ -193,6 +193,7 @@ choice!(ViewType {
     Pivot,
     Graph,
     Gantt,
+    Grid,
     Activity,
     Map,
     Hierarchy
@@ -208,6 +209,7 @@ impl ViewType {
             Self::Calendar => "calendar",
             Self::Pivot => "pivot",
             Self::Graph => "graph",
+            Self::Grid => "grid",
             Self::Gantt => "gantt",
             Self::Activity => "activity",
             Self::Map => "map",
@@ -225,6 +227,7 @@ impl ViewType {
             "calendar" => Some(Self::Calendar),
             "pivot" => Some(Self::Pivot),
             "graph" => Some(Self::Graph),
+            "grid" => Some(Self::Grid),
             "gantt" => Some(Self::Gantt),
             "activity" => Some(Self::Activity),
             "map" => Some(Self::Map),
@@ -1255,6 +1258,20 @@ pub enum ViewNode {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         #[cfg_attr(feature = "schema-gen", ts(optional))]
         label: Option<String>,
+    },
+    /// A dated measure for a row, optionally separated by a second dimension.
+    Grid {
+        row: FieldRef,
+        period: FieldRef,
+        measure: FieldRef,
+        edit: bool,
+        #[serde(
+            default,
+            deserialize_with = "present_optional",
+            skip_serializing_if = "Option::is_none"
+        )]
+        #[cfg_attr(feature = "schema-gen", ts(optional))]
+        scope: Option<FieldRef>,
     },
     /// A record interval positioned in a calendar lane by authorized root-model field handles.
     Gantt {

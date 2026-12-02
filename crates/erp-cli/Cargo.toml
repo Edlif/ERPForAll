@@ -27,6 +27,14 @@ erp-addon-mail = { workspace = true }
 erp-addon-product = { workspace = true }
 erp-addon-product-mail = { workspace = true }
 erp-addon-web.workspace = true
+erp-addon-web-grid.workspace = true
+erp-addon-mrp.workspace = true
+erp-addon-mrp-planning.workspace = true
+erp-addon-mrp-quality.workspace = true
+erp-addon-mrp-subcontracting.workspace = true
+erp-addon-mrp-valuation.workspace = true
+erp-manufacturing-report-provider.workspace = true
+erp-addon-mrp-barcode.workspace = true
 erp-addon-web-gantt.workspace = true
 erp-addon-web-map.workspace = true
 erp-addon-acceptance-notes.workspace = true

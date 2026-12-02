@@ -289,6 +289,18 @@ pub struct StockBarcodeScanLine {
 
 #[methods(StockBarcodeSession, addon = "stock_barcode")]
 impl StockBarcodeSession {
+    /// Domain addons share the scanner's configured GS1 and combined-code decoder.
+    #[method]
+    async fn _decode_stock_scan(
+        _this: &RecordSet<StockBarcodeSession>,
+        tx: &mut Transaction,
+        raw: String,
+    ) -> Result<(String, Option<String>, Decimal)> {
+        let separator = global_barcode_separator(tx).await?;
+        let scan = decode_scan_input(&raw, &separator)?;
+        Ok((scan.product_key, scan.lot_name, scan.quantity))
+    }
+
     #[method(override)]
     async fn default_get(
         this: &RecordSet<StockBarcodeSession>,

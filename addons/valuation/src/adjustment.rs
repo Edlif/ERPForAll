@@ -62,7 +62,7 @@ pub(crate) struct Adjustment {
     site_id: Option<RecId>,
     #[field(date, required = true, string = "Accounting Date")]
     date: Option<Date>,
-    #[field(selection, selection=[("opening","Opening inventory"),("opening_import","Import opening from posted GL"),("downstream_cost","Transferred or converted inventory cost"),("standard_revaluation","New standard cost"),("landed_cost","Receipt cost correction"),("conversion_cost","Production labour and overhead"),("nrv","Net realisable value"),("period_close","Close inventory period"),("period_reopen","Reopen inventory period")],required=true)]
+    #[field(selection, selection=[("opening","Opening inventory"),("opening_import","Import opening from posted GL"),("downstream_cost","Transferred or converted inventory cost"),("standard_revaluation","New standard cost"),("landed_cost","Receipt cost correction"),("conversion_cost","Production conversion cost"),("production_settlement","Production order settlement"),("nrv","Net realisable value"),("period_close","Close inventory period"),("period_reopen","Reopen inventory period")],required=true)]
     kind: Option<Arc<str>>,
     #[field(float, digits = 0, default = 0, string = "Opening Quantity")]
     quantity: Decimal,

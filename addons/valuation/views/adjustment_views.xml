@@ -37,7 +37,7 @@
             <group>
               <field name="reverses_id" readonly="state != 'draft'" invisible="kind != 'period_reopen'"/>
               <field name="opening_line_id" readonly="state != 'draft'" invisible="kind != 'opening_import'"/>
-              <field name="opening_line_id" string="Posted Labour or Overhead WIP Debit" readonly="state != 'draft'" invisible="kind != 'conversion_cost'"/>
+              <field name="opening_line_id" string="Posted Conversion WIP Debit" readonly="state != 'draft'" invisible="kind != 'conversion_cost'"/>
               <field name="parent_adjustment_id" invisible="not parent_adjustment_id"/>
               <field name="origin_issue_id" invisible="not origin_issue_id"/>
               <field name="lot_id" readonly="state != 'draft'" invisible="kind not in ('opening','opening_import')"/>
@@ -45,8 +45,8 @@
               <field name="amount" string="Total Opening Cost" readonly="state != 'draft'" invisible="kind not in ('opening','opening_import')"/>
               <field name="amount" string="New Standard Unit Cost" readonly="state != 'draft'" invisible="kind != 'standard_revaluation'"/>
               <field name="amount" string="Total Net Realisable Value" readonly="state != 'draft'" invisible="kind != 'nrv'"/>
-              <field name="amount" string="Signed Receipt Cost Correction" readonly="state != 'draft'" invisible="kind not in ('landed_cost','downstream_cost')"/>
-              <field name="receipt_id" readonly="state != 'draft'" invisible="kind not in ('landed_cost','downstream_cost')"/>
+              <field name="amount" string="Signed Receipt Cost Correction" readonly="state != 'draft'" invisible="kind not in ('landed_cost','downstream_cost','production_settlement')"/>
+              <field name="receipt_id" readonly="state != 'draft'" invisible="kind not in ('landed_cost','downstream_cost','production_settlement')"/>
               <field name="receipt_id" string="Finished Production Receipt" readonly="state != 'draft'" invisible="kind != 'conversion_cost'"/>
               <field name="amount" string="Actual Conversion Cost to Allocate" readonly="state != 'draft'" invisible="kind != 'conversion_cost'"/>
               <field name="reason" readonly="state != 'draft'"/>

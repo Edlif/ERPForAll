@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<erp>
+  <record id="production_cost" model="ir.ui.view">
+    <field name="name">mrp.production.form.cost</field>
+    <field name="model">mrp.production</field>
+    <field name="inherit_id" ref="mrp.production_form" />
+    <field name="arch" type="xml">
+      <xpath expr="//header" position="inside">
+        <button type="object" name="action_mrp_costs" string="Cost distributions" groups="account.group_account_user,account.group_account_readonly" />
+        <button type="object" name="action_mrp_charge" string="Add conversion charge" groups="account.group_account_user" invisible="state != 'produced'"/>
+        <button type="object" name="action_mrp_settle" string="Prepare settlement" groups="account.group_account_user" invisible="state not in ('produced','closed')" />
+      </xpath>
+      <xpath expr="//notebook" position="inside"><page string="Conversion costs" groups="account.group_account_user,account.group_account_readonly"><field name="mrp_charge_ids" readonly="1"/></page></xpath>
+    </field>
+  </record>
+</erp>

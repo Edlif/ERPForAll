@@ -6,6 +6,13 @@ use erp_registry::AddonDescriptor;
 mod names;
 pub use names::{DECLARED_ONLY, LINKED, NOT_LINKED};
 
+/// Return the native composition, including report-provider contributions shipped by the host.
+pub fn descriptors() -> crate::error::Result<&'static [&'static AddonDescriptor]> {
+    erp_manufacturing_report_provider::verify_registration()
+        .map_err(|err| crate::error::CliError::Execution(err.to_string()))?;
+    Ok(DESCRIPTORS)
+}
+
 /// The descriptors of [`LINKED`], in the same order. Every native composition site passes
 /// these and [`SQL_MANIFESTS`] to the module-system builder.
 pub static DESCRIPTORS: &[&AddonDescriptor] = &[
@@ -77,6 +84,14 @@ pub static DESCRIPTORS: &[&AddonDescriptor] = &[
     &erp_addon_documents_business::ADDON,
     &erp_addon_documents_hr::ADDON,
     &erp_addon_documents_sign::ADDON,
+    &erp_addon_web_grid::ADDON,
+    &erp_addon_mrp::ADDON,
+    &erp_addon_mrp_planning::ADDON,
+    &erp_addon_mrp_quality::ADDON,
+    &erp_addon_mrp_subcontracting::ADDON,
+    &erp_addon_mrp_valuation::ADDON,
+    &erp_addon_mrp_barcode::ADDON,
+    &erp_manufacturing_report_provider::ADDON,
 ];
 
 /// Expected SQL registrations of native addons; independent of the linked declarations.

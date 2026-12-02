@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: MIT OR Apache-2.0 -->
+<erp>
+  <record id="charge_list" model="ir.ui.view">
+    <field name="name">mrp.cost.charge.list</field>
+    <field name="model">mrp.cost.charge</field>
+    <field name="arch" type="xml"><list>
+      <field name="date"/><field name="name"/><field name="production_id"/><field name="workorder_id"/>
+      <field name="cost_element"/><field name="book_id"/><field name="amount"/>
+    </list></field>
+  </record>
+  <record id="charge_form" model="ir.ui.view">
+    <field name="name">mrp.cost.charge.form</field>
+    <field name="model">mrp.cost.charge</field>
+    <field name="arch" type="xml"><form>
+      <header>
+        <button name="action_allocate" type="object" string="Allocate to receipts" class="btn-primary"/>
+        <button name="action_reset" type="object" string="Reset draft allocations" confirm="Remove all draft allocations for this charge?"/>
+      </header>
+      <sheet><group>
+        <group><field name="name"/><field name="production_id"/><field name="workorder_id" domain="[('production_id', '=', production_id)]"/><field name="cost_element"/></group>
+        <group><field name="book_id"/><field name="source_line_id"/><field name="date"/><field name="amount"/></group>
+      </group><group string="Receipt allocations"><field name="adjustment_ids" readonly="1"/></group></sheet>
+    </form></field>
+  </record>
+  <record id="adjustment_charge" model="ir.ui.view">
+    <field name="name">stock.cost.adjustment.form.manufacturing</field><field name="model">stock.cost.adjustment</field>
+    <field name="inherit_id" ref="valuation.view_cost_adjustment_form"/>
+    <field name="arch" type="xml"><xpath expr="//field[@name='target_book_id']" position="after">
+      <field name="mrp_charge_id" string="Production charge" readonly="1" invisible="not mrp_charge_id"/>
+    </xpath></field>
+  </record>
+</erp>

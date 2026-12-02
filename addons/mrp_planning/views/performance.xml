@@ -1,0 +1,191 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- SPDX-License-Identifier: MIT OR Apache-2.0 -->
+<erp>
+  <record id="performance_list" model="ir.ui.view">
+    <field name="name">mrp.performance.review.performance_list</field>
+    <field name="model">mrp.performance.review</field>
+    <field name="arch" type="xml">
+      <list string="Work Center Effectiveness">
+        <field name="workcenter_id"/>
+        <field name="start_at"/>
+        <field name="end_at"/>
+        <field name="availability"/>
+        <field name="performance"/>
+        <field name="quality"/>
+        <field name="oee"/>
+      </list>
+    </field>
+  </record>
+  <record id="performance_form" model="ir.ui.view">
+    <field name="name">mrp.performance.review.performance_form</field>
+    <field name="model">mrp.performance.review</field>
+    <field name="arch" type="xml">
+      <form string="Work Center Effectiveness"><header>
+        <button name="action_timers" type="object" string="Timer Evidence"/>
+        <button name="action_output" type="object" string="Yield and Scrap"/>
+      </header><sheet><group>
+        <field name="workcenter_id"/>
+        <field name="start_at"/>
+        <field name="end_at"/>
+        <field name="availability"/>
+        <field name="performance"/>
+        <field name="quality"/>
+        <field name="oee"/>
+        <field name="basis"/>
+      </group></sheet></form>
+    </field>
+  </record>
+  <record id="performance_action" model="ir.actions.act_window">
+    <field name="name">Work Center Effectiveness</field>
+    <field name="res_model">mrp.performance.review</field>
+    <field name="view_mode">list,form</field>
+  </record>
+  <record id="performance_action_list" model="ir.actions.act_window.view">
+    <field name="act_window_id" ref="performance_action"/>
+    <field name="view_id" ref="performance_list"/>
+    <field name="view_mode">list</field>
+    <field name="sequence" eval="1"/>
+  </record>
+  <record id="performance_action_form" model="ir.actions.act_window.view">
+    <field name="act_window_id" ref="performance_action"/>
+    <field name="view_id" ref="performance_form"/>
+    <field name="view_mode">form</field>
+    <field name="sequence" eval="2"/>
+  </record>
+  <record id="variance_pivot" model="ir.ui.view">
+    <field name="name">mrp.workorder.variance_pivot</field>
+    <field name="model">mrp.workorder</field>
+    <field name="arch" type="xml">
+      <pivot string="Operation Times"><field name="workcenter_id" type="row"/><field name="production_id" type="row"/><field name="duration_minutes" type="measure" string="Planned minutes"/><field name="actual_minutes" type="measure" string="Actual minutes"/><field name="variance_minutes" type="measure" string="Actual less planned"/></pivot>
+    </field>
+  </record>
+  <record id="variance_graph" model="ir.ui.view">
+    <field name="name">mrp.workorder.variance_graph</field>
+    <field name="model">mrp.workorder</field>
+    <field name="arch" type="xml">
+      <graph string="Work Center Variance" type="bar"><field name="workcenter_id"/><field name="variance_minutes" type="measure" string="Actual less planned (min)"/></graph>
+    </field>
+  </record>
+  <record id="variance_list" model="ir.ui.view">
+    <field name="name">mrp.workorder.variance_list</field>
+    <field name="model">mrp.workorder</field>
+    <field name="arch" type="xml">
+      <list string="Operation Time Variance" create="0" edit="0" delete="0">
+        <field name="name"/>
+        <field name="production_id"/>
+        <field name="workcenter_id"/>
+        <field name="duration_minutes"/>
+        <field name="actual_minutes"/>
+        <field name="variance_minutes"/>
+      </list>
+    </field>
+  </record>
+  <record id="variance_action" model="ir.actions.act_window">
+    <field name="name">Operation Time Variance</field>
+    <field name="res_model">mrp.workorder</field>
+    <field name="view_mode">pivot,graph,list,form</field>
+    <field name="domain">[('state','=','done')]</field>
+  </record>
+  <record id="variance_action_pivot" model="ir.actions.act_window.view">
+    <field name="act_window_id" ref="variance_action"/>
+    <field name="view_id" ref="variance_pivot"/>
+    <field name="view_mode">pivot</field>
+    <field name="sequence" eval="1"/>
+  </record>
+  <record id="variance_action_graph" model="ir.actions.act_window.view">
+    <field name="act_window_id" ref="variance_action"/>
+    <field name="view_id" ref="variance_graph"/>
+    <field name="view_mode">graph</field>
+    <field name="sequence" eval="2"/>
+  </record>
+  <record id="variance_action_list" model="ir.actions.act_window.view">
+    <field name="act_window_id" ref="variance_action"/>
+    <field name="view_id" ref="variance_list"/>
+    <field name="view_mode">list</field>
+    <field name="sequence" eval="3"/>
+  </record>
+  <record id="output_list" model="ir.ui.view">
+    <field name="name">mrp.event.output_list</field>
+    <field name="model">mrp.event</field>
+    <field name="arch" type="xml">
+      <list string="Output and Scrap" create="0" edit="0" delete="0">
+        <field name="name"/>
+        <field name="production_id"/>
+        <field name="analysis_product_id"/>
+        <field name="analysis_center_id"/>
+        <field name="kind"/>
+        <field name="quantity"/>
+        <field name="lot_id"/>
+        <field name="write_date"/>
+      </list>
+    </field>
+  </record>
+  <record id="output_pivot" model="ir.ui.view">
+    <field name="name">mrp.event.output_pivot</field>
+    <field name="model">mrp.event</field>
+    <field name="arch" type="xml">
+      <pivot string="Output and Scrap"><field name="analysis_product_id" type="row"/><field name="kind" type="col"/></pivot>
+    </field>
+  </record>
+  <record id="output_graph" model="ir.ui.view">
+    <field name="name">mrp.event.output_graph</field>
+    <field name="model">mrp.event</field>
+    <field name="arch" type="xml">
+      <graph string="Production Transactions" type="bar"><field name="kind"/></graph>
+    </field>
+  </record>
+  <record id="output_search" model="ir.ui.view">
+    <field name="name">mrp.event.output_search</field>
+    <field name="model">mrp.event</field>
+    <field name="arch" type="xml">
+      <search><field name="analysis_product_id"/><field name="analysis_center_id"/><field name="production_id"/><field name="lot_id"/><filter name="scrap" string="Scrap" domain="[('kind','=','scrap')]"/></search>
+    </field>
+  </record>
+  <record id="output_action" model="ir.actions.act_window">
+    <field name="name">Output and Scrap</field>
+    <field name="res_model">mrp.event</field>
+    <field name="view_mode">list,pivot,graph,form</field>
+    <field name="domain">[('state','=','posted'),('kind','in',['produce','scrap','rework','unbuild'])]</field>
+    <field name="search_view_id" ref="output_search"/>
+  </record>
+  <record id="output_action_list" model="ir.actions.act_window.view">
+    <field name="act_window_id" ref="output_action"/>
+    <field name="view_id" ref="output_list"/>
+    <field name="view_mode">list</field>
+    <field name="sequence" eval="1"/>
+  </record>
+  <record id="output_action_pivot" model="ir.actions.act_window.view">
+    <field name="act_window_id" ref="output_action"/>
+    <field name="view_id" ref="output_pivot"/>
+    <field name="view_mode">pivot</field>
+    <field name="sequence" eval="2"/>
+  </record>
+  <record id="output_action_graph" model="ir.actions.act_window.view">
+    <field name="act_window_id" ref="output_action"/>
+    <field name="view_id" ref="output_graph"/>
+    <field name="view_mode">graph</field>
+    <field name="sequence" eval="3"/>
+  </record>
+  <record id="timers_action" model="ir.actions.act_window">
+    <field name="name">Operation Time Confirmations</field>
+    <field name="res_model">mrp.operation.confirmation</field>
+    <field name="view_mode">list,form</field>
+  </record>
+  <record id="timers_action_list" model="ir.actions.act_window.view">
+    <field name="act_window_id" ref="timers_action"/>
+    <field name="view_id" ref="mrp.confirmation_list"/>
+    <field name="view_mode">list</field>
+    <field name="sequence" eval="1"/>
+  </record>
+  <record id="timers_action_form" model="ir.actions.act_window.view">
+    <field name="act_window_id" ref="timers_action"/>
+    <field name="view_id" ref="mrp.confirmation_form"/>
+    <field name="view_mode">form</field>
+    <field name="sequence" eval="2"/>
+  </record>
+  <menuitem id="menu_performance" name="Performance" parent="mrp.menu_root" sequence="45" groups="mrp.group_mrp_planner"/>
+  <menuitem id="menu_report_performance" name="Work Center Effectiveness" parent="menu_performance" action="performance_action" sequence="10" groups="mrp.group_mrp_planner"/>
+  <menuitem id="menu_report_variance" name="Operation Time Variance" parent="menu_performance" action="variance_action" sequence="20" groups="mrp.group_mrp_planner"/>
+  <menuitem id="menu_report_output" name="Output and Scrap" parent="menu_performance" action="output_action" sequence="30" groups="mrp.group_mrp_planner"/>
+  <menuitem id="menu_report_timers" name="Operation Time Confirmations" parent="menu_performance" action="timers_action" sequence="40" groups="mrp.group_mrp_planner"/>
+</erp>

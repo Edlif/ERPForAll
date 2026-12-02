@@ -1,0 +1,1 @@
+<erp><record id="group_mrp_inspector" model="res.groups"><field name="name">Manufacturing Quality Inspector</field><field name="implied_ids" eval="[Command.link(ref('stock.group_stock_user')), Command.link(ref('mrp.group_mrp_operator'))]"/><field name="implied_by_ids" eval="[Command.link(ref('mrp.group_mrp_manager'))]"/></record></erp>

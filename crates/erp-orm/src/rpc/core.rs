@@ -1180,6 +1180,7 @@ const WEB_SAVE_PARAMS: &[ParamSpec] = &[
     param!("vals", ValueMap),
     param!("specification", Spec),
     param!("next_id", Option<i64>),
+    param!("expected", Option<ValueMap>),
 ];
 core_rpc!(
     WEB_SAVE,
@@ -1200,6 +1201,9 @@ fn bind_web_save<'a>(
         let vals: ValueMap = args.take("vals")?;
         let specification: Spec = args.take("specification")?;
         let next_id: Option<i64> = args.take("next_id")?;
+        if let Some(expected) = args.take::<Option<ValueMap>>("expected")? {
+            check_numeric_precondition(tx, &records, &vals, &expected).await?;
+        }
         let call = WebSave {
             vals,
             specification,
@@ -1207,6 +1211,53 @@ fn bind_web_save<'a>(
         };
         Ok(records.web_save(tx, call).await?.into_rpc()?)
     })
+}
+
+/// A period grid edits an existing measure conditionally. Check the previous typed
+/// value under the same row lock as the ordinary caller-authorized write.
+async fn check_numeric_precondition(
+    tx: &mut Transaction,
+    records: &Records,
+    vals: &ValueMap,
+    expected: &ValueMap,
+) -> Result<(), Error> {
+    if records.len() != 1 || expected.len() != 1 {
+        return Err(Error::validation(
+            "A conditional save requires one record and one numeric field.",
+        ));
+    }
+    let (name, _) = expected
+        .get_index(0)
+        .ok_or_else(|| Error::validation("Missing expected field."))?;
+    if !vals.contains_key(name.as_str())
+        || !records.spec().field(name).is_some_and(|f| {
+            f.has_column()
+                && matches!(
+                    f.ty,
+                    erp_fields::FieldType::Integer | erp_fields::FieldType::Float { .. }
+                )
+        })
+    {
+        return Err(Error::validation(
+            "The comparison field must be a stored numeric field being saved.",
+        ));
+    }
+    records.check_access(tx, Operation::Read).await?;
+    records.check_access(tx, Operation::Write).await?;
+    records.lock_for_update(tx, true).await?;
+    let previous = records.vals_from_values(expected)?;
+    let rows = records.read(tx, &[name]).await?;
+    let current = rows
+        .first()
+        .and_then(|row| row.get(name.as_str()))
+        .ok_or_else(|| Error::missing("The record no longer exists."))?;
+    let actual = records.vals_from_values([(name, current)])?;
+    if actual.get(name) != previous.get(name) {
+        return Err(Error::lock(
+            "The value changed since it was loaded. Refresh the grid and review the current value.",
+        ));
+    }
+    Ok(())
 }
 
 const WEB_SAVE_MULTI_PARAMS: &[ParamSpec] = &[

@@ -1,0 +1,509 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+use erp_sdk::{prelude::*, serde_json::json};
+
+erp_sdk::addon!(
+    name = "mrp_valuation",
+    exact_only = true,
+    depends = ["base", "mrp", "valuation"]
+);
+mod charge;
+use erp_sdk::Operation;
+use erp_sdk::money::{ExactRatio, Increment, RoundingMode};
+use std::collections::{BTreeMap, btree_map::Entry};
+erp_sdk::model_ref!(Move = "stock.move");
+erp_sdk::model_ref!(Distribution = "stock.cost.distribution");
+erp_sdk::model_ref!(Production = "mrp.production");
+
+fn db(e: impl std::error::Error + Send + Sync + 'static) -> Error {
+    Error::db("Reading production costing evidence.").with_source(e)
+}
+fn arithmetic() -> Error {
+    Error::validation("The production allocation exceeds the supported precision.")
+}
+fn share(amount: Decimal, numer: Decimal, denom: Decimal, inc: Decimal) -> Result<Decimal> {
+    if denom <= Decimal::ZERO || numer < Decimal::ZERO {
+        return Err(Error::validation(
+            "Output allocation requires a positive quantity and nonnegative weight.",
+        ));
+    }
+    Ok(ExactRatio::quotient(numer, denom)?
+        .checked_mul(&ExactRatio::from_decimal(amount)?)?
+        .quantize(&Increment::new(inc)?, RoundingMode::HalfAwayFromZero)?)
+}
+fn settlement_difference(
+    budget: Decimal,
+    ordered: Decimal,
+    previous: Decimal,
+    receipt: Decimal,
+    already_posted: Decimal,
+    increment: Decimal,
+) -> Result<Decimal> {
+    let next = previous.checked_add(receipt).ok_or_else(arithmetic)?;
+    share(budget, next, ordered, increment)?
+        .checked_sub(share(budget, previous, ordered, increment)?)
+        .and_then(|value| value.checked_sub(already_posted))
+        .ok_or_else(arithmetic)
+}
+struct Output {
+    key: i64,
+    primary: bool,
+    quantity: Decimal,
+    fixed: Decimal,
+    percent: Decimal,
+}
+/// Compute fixed outputs first, rounded cumulative shares next, and credit the exact residual to the primary output.
+fn budgets(
+    rows: &[Output],
+    total: Decimal,
+    inc: Decimal,
+    final_cost: bool,
+) -> Result<Vec<(i64, Decimal)>> {
+    let mut fixed = Decimal::ZERO;
+    let mut amounts = Vec::with_capacity(rows.len());
+    for r in rows {
+        let value = Increment::new(inc)?.quantize(
+            r.fixed.checked_mul(r.quantity).ok_or_else(arithmetic)?,
+            RoundingMode::HalfAwayFromZero,
+        )?;
+        fixed = fixed.checked_add(value).ok_or_else(arithmetic)?;
+        amounts.push((r.key, value));
+    }
+    let pool = total.checked_sub(fixed).ok_or_else(arithmetic)?;
+    if total < Decimal::ZERO || (final_cost && pool < Decimal::ZERO) {
+        return Err(Error::validation(
+            "Posted material and conversion costs must cover all fixed-value outputs before settlement.",
+        ));
+    }
+    if pool < Decimal::ZERO {
+        // A partial issue can fund only part of the fixed output allowance. Reserve
+        // what has actually been charged so physical output need not wait for a full batch.
+        let mut weight = Decimal::ZERO;
+        let mut allocated = Decimal::ZERO;
+        for (_, amount) in &mut amounts {
+            weight = weight.checked_add(*amount).ok_or_else(arithmetic)?;
+            let next = share(total, weight, fixed, inc)?;
+            *amount = next.checked_sub(allocated).ok_or_else(arithmetic)?;
+            allocated = next;
+        }
+        return Ok(amounts);
+    }
+    let mut percent = Decimal::ZERO;
+    let mut paid = Decimal::ZERO;
+    for (r, (_, v)) in rows
+        .iter()
+        .zip(&mut amounts)
+        .filter(|(r, _)| !r.primary && !r.quantity.is_zero() && r.fixed.is_zero())
+    {
+        percent = percent.checked_add(r.percent).ok_or_else(arithmetic)?;
+        if percent > Decimal::from(100) {
+            return Err(Error::validation(
+                "Secondary output shares exceed 100 percent.",
+            ));
+        }
+        let cumulative = share(pool, percent, 100.into(), inc)?;
+        *v = cumulative.checked_sub(paid).ok_or_else(arithmetic)?;
+        paid = cumulative;
+    }
+    let primary = rows
+        .iter()
+        .position(|r| r.primary)
+        .ok_or_else(|| Error::validation("The order has no primary output."))?;
+    amounts[primary].1 = pool.checked_sub(paid).ok_or_else(arithmetic)?;
+    Ok(amounts)
+}
+
+const COSTS:&str="
+ SELECT COALESCE(SUM(-d.source_value + COALESCE((SELECT SUM(a.amount) FROM stock_cost_issue_restatement a
+     WHERE a.distribution_id=d.id AND a.account_id=$3),0)),0),BOOL_AND(d.counterpart_account_id=$3)
+ FROM mrp_event e JOIN mrp_material m ON m.id=e.material_id JOIN stock_cost_distribution d ON d.move_id=e.move_id
+ WHERE e.production_id=$1 AND d.book_id=$2 AND
+ (d.event='production_issue' OR (d.event='production_receipt' AND m.role='component'))";
+const OUTPUTS:&str="
+ SELECT m.id,m.role,m.planned_qty,m.fixed_cost,m.allocation_percent,
+ COALESCE((SELECT SUM(d.quantity) FROM mrp_event e JOIN stock_cost_distribution d ON d.move_id=e.move_id
+     WHERE e.material_id=m.id AND d.book_id=$2 AND d.event='production_receipt'),0)
+ FROM mrp_material m WHERE m.production_id=$1 AND m.role<>'component' ORDER BY m.id";
+
+async fn allocations(
+    tx: &mut Transaction,
+    order: i64,
+    book: i64,
+    wip: i64,
+    inc: Decimal,
+    final_qty: bool,
+) -> Result<Vec<(Output, Decimal)>> {
+    let basis = tx.query(COSTS, &[&order, &book, &wip]).await?;
+    if basis[0].try_get::<_, Option<bool>>(1).map_err(db)? != Some(true) {
+        return Err(Error::validation(
+            "Post component consumption to the order's WIP account before receiving or settling production.",
+        ));
+    }
+    let materials: Decimal = basis[0].try_get(0).map_err(db)?;
+    let conversion:Decimal=tx.query("SELECT COALESCE(SUM(a.amount),0) FROM mrp_event e
+        JOIN stock_cost_distribution d ON d.move_id=e.move_id AND d.book_id=$2 AND d.event='production_receipt'
+        JOIN stock_cost_adjustment a ON a.receipt_id=d.id AND a.kind='conversion_cost' AND a.state='posted'
+        WHERE e.production_id=$1 AND e.kind='produce'",&[&order,&book]).await?[0].try_get(0).map_err(db)?;
+    let total = materials.checked_add(conversion).ok_or_else(arithmetic)?;
+    let mut outputs = Vec::new();
+    for row in tx.query(OUTPUTS, &[&order, &book]).await? {
+        outputs.push(Output {
+            key: row.try_get(0).map_err(db)?,
+            primary: row.try_get::<_, &str>(1).map_err(db)? == "primary",
+            quantity: row.try_get(if final_qty { 5 } else { 2 }).map_err(db)?,
+            fixed: row.try_get(3).map_err(db)?,
+            percent: row.try_get(4).map_err(db)?,
+        });
+    }
+    let values = budgets(&outputs, total, inc, final_qty)?;
+    Ok(outputs
+        .into_iter()
+        .zip(values.into_iter().map(|(_, v)| v))
+        .collect())
+}
+
+#[extend(Move, addon = "mrp_valuation")]
+struct OrderMove {}
+#[methods(Move, addon = "mrp_valuation")]
+impl OrderMove {
+    #[method(override)]
+    async fn _production_output_value(
+        this: &RecordSet<Move>,
+        tx: &mut Transaction,
+        book: i64,
+        wip: i64,
+        quantity: Decimal,
+        increment: Decimal,
+        sup: Super,
+    ) -> Result<Option<Decimal>> {
+        let r = this.ensure_one()?.as_records();
+        let rows = tx
+            .query(
+                "SELECT production_id,material_id,kind,original_id FROM mrp_event WHERE move_id=$1",
+                &[&r.int()?],
+            )
+            .await?;
+        let Some(row) = rows.first() else {
+            return sup.call(tx, r, (book, wip, quantity, increment)).await;
+        };
+        let order: i64 = row.try_get(0).map_err(db)?;
+        let material: i64 = row.try_get(1).map_err(db)?;
+        if row.try_get::<_, &str>(2).map_err(db)? == "unbuild" {
+            let original: i64 = row.try_get(3).map_err(db)?;
+            let basis=tx.query("SELECT SUM(-d.source_value+COALESCE((SELECT SUM(correction.amount) FROM stock_cost_issue_restatement correction
+                WHERE correction.distribution_id=d.id AND correction.account_id=$4),0)), -SUM(d.quantity)
+                FROM mrp_event e JOIN stock_cost_distribution d ON d.move_id=e.move_id
+                WHERE e.id=$1 AND e.production_id=$2 AND d.book_id=$3 AND d.event='production_issue' AND d.counterpart_account_id=$4",&[&original,&order,&book,&wip]).await?;
+            let (Some(cost), Some(qty)) = (
+                basis[0].try_get::<_, Option<Decimal>>(0).map_err(db)?,
+                basis[0].try_get::<_, Option<Decimal>>(1).map_err(db)?,
+            ) else {
+                return Err(Error::validation(
+                    "The reversed component has no matching cost history.",
+                ));
+            };
+            let prev:Decimal=tx.query("SELECT COALESCE(SUM(d.quantity),0) FROM mrp_event e JOIN stock_cost_distribution d ON d.move_id=e.move_id WHERE e.original_id=$1 AND e.kind='unbuild' AND d.book_id=$2 AND d.event='production_receipt'",&[&original,&book]).await?[0].try_get(0).map_err(db)?;
+            let next = prev.checked_add(quantity).ok_or_else(arithmetic)?;
+            return Ok(Some(
+                share(cost, next, qty, increment)?
+                    .checked_sub(share(cost, prev, qty, increment)?)
+                    .ok_or_else(arithmetic)?,
+            ));
+        }
+        let current = allocations(tx, order, book, wip, increment, false)
+            .await?
+            .into_iter()
+            .find(|(m, _)| m.key == material)
+            .ok_or_else(|| {
+                Error::validation("No financial output is defined for this stock movement.")
+            })?;
+        let prev:Decimal=tx.query("SELECT COALESCE(SUM(d.quantity),0) FROM mrp_event e JOIN stock_cost_distribution d ON d.move_id=e.move_id AND d.book_id=$2 AND d.event='production_receipt' WHERE e.material_id=$1",&[&material,&book]).await?[0].try_get(0).map_err(db)?;
+        let after = prev.checked_add(quantity).ok_or_else(arithmetic)?;
+        Ok(Some(
+            share(current.1, after, current.0.quantity, increment)?
+                .checked_sub(share(current.1, prev, current.0.quantity, increment)?)
+                .ok_or_else(arithmetic)?,
+        ))
+    }
+}
+
+#[extend(Distribution, addon = "mrp_valuation")]
+struct OrderCost {}
+#[methods(Distribution, addon = "mrp_valuation")]
+impl OrderCost {
+    #[method(override)]
+    async fn _production_conversion_source(
+        this: &RecordSet<Distribution>,
+        tx: &mut Transaction,
+        sup: Super,
+    ) -> Result<bool> {
+        let r = this.ensure_one()?.as_records();
+        if !tx.query("SELECT 1 FROM stock_cost_distribution d JOIN mrp_event e ON e.move_id=d.move_id JOIN mrp_production o ON o.id=e.production_id WHERE d.id=$1 AND d.event='production_receipt' AND e.kind='produce' AND o.company_id=d.company_id AND e.state='posted'",&[&r.int()?]).await?.is_empty(){return Ok(true);}
+        sup.call(tx, r, ()).await
+    }
+    #[method(override)]
+    async fn _production_uses_order_settlement(
+        this: &RecordSet<Distribution>,
+        tx: &mut Transaction,
+        sup: Super,
+    ) -> Result<bool> {
+        let r = this.ensure_one()?.as_records();
+        // Serialise a late material cost with order settlement and physical completion.
+        if !tx.query("SELECT o.id FROM stock_cost_distribution d JOIN mrp_event e ON e.move_id=d.move_id JOIN mrp_production o ON o.id=e.production_id WHERE d.id=$1 AND d.event='production_issue' AND o.company_id=d.company_id FOR UPDATE OF o",&[&r.int()?]).await?.is_empty(){return Ok(true);}
+        sup.call(tx, r, ()).await
+    }
+    #[method(override)]
+    async fn _production_settlement_amount(
+        this: &RecordSet<Distribution>,
+        tx: &mut Transaction,
+        increment: Decimal,
+        sup: Super,
+    ) -> Result<Option<Decimal>> {
+        let r = this.ensure_one()?.as_records();
+        let rows=tx.query("SELECT o.id,e.material_id,d.book_id,d.counterpart_account_id,d.quantity,d.source_value,
+            COALESCE((SELECT SUM(a.amount) FROM stock_cost_adjustment a WHERE a.receipt_id=d.id AND a.kind IN ('production_settlement','conversion_cost') AND a.state='posted'),0)
+            FROM stock_cost_distribution d JOIN mrp_event e ON e.move_id=d.move_id JOIN mrp_production o ON o.id=e.production_id
+            WHERE d.id=$1 AND e.kind='produce' AND e.state='posted' AND d.event='production_receipt' AND o.state IN ('produced','closed') FOR UPDATE OF o",&[&r.int()?]).await?;
+        let Some(row) = rows.first() else {
+            return sup.call(tx, r, (increment,)).await;
+        };
+        let order: i64 = row.try_get(0).map_err(db)?;
+        let material: i64 = row.try_get(1).map_err(db)?;
+        let book: i64 = row.try_get(2).map_err(db)?;
+        let wip: i64 = row.try_get(3).map_err(db)?;
+        let (m, total) = allocations(tx, order, book, wip, increment, true)
+            .await?
+            .into_iter()
+            .find(|(m, _)| m.key == material)
+            .ok_or_else(|| Error::invariant("Missing production result."))?;
+        let before:Decimal=tx.query("SELECT COALESCE(SUM(d.quantity),0) FROM mrp_event e JOIN stock_cost_distribution d ON d.move_id=e.move_id WHERE e.material_id=$1 AND d.book_id=$2 AND d.id<$3 AND d.event='production_receipt'",&[&material,&book,&r.int()?]).await?[0].try_get(0).map_err(db)?;
+        let base: Decimal = row.try_get(5).map_err(db)?;
+        let posted: Decimal = row.try_get(6).map_err(db)?;
+        let carrying = base.checked_add(posted).ok_or_else(arithmetic)?;
+        Ok(Some(settlement_difference(
+            total,
+            m.quantity,
+            before,
+            row.try_get(4).map_err(db)?,
+            carrying,
+            increment,
+        )?))
+    }
+}
+#[extend(Production, addon = "mrp_valuation")]
+struct CostOrder {}
+#[methods(Production, addon = "mrp_valuation")]
+impl CostOrder {
+    #[method]
+    #[rpc(effect=read)]
+    async fn action_mrp_costs(this: &RecordSet<Production>, tx: &mut Transaction) -> Result<Value> {
+        let r = this.ensure_one()?.as_records();
+        r.check_access(tx, Operation::Read).await?;
+        let ids = move_ids(r, tx).await?;
+        Ok(Value::Json(Arc::new(
+            json!({"name":"Order cost distributions","type":"ir.actions.act_window","res_model":"stock.cost.distribution","views":[[false,"list"],[false,"form"]],"domain":[["move_id","in",ids]],"target":"current"}),
+        )))
+    }
+    #[method]
+    #[rpc(effect=write)]
+    async fn action_mrp_settle(
+        this: &RecordSet<Production>,
+        tx: &mut Transaction,
+    ) -> Result<Value> {
+        let r = this.ensure_one()?.as_records();
+        r.check_access(tx, Operation::Read).await?;
+        let ids = settlement(r, tx, true).await?;
+        Ok(Value::Json(Arc::new(
+            json!({"name":"Production cost adjustments","type":"ir.actions.act_window","res_model":"stock.cost.adjustment","views":[[false,"list"],[false,"form"]],"domain":[["id","in",ids]],"target":"current"}),
+        )))
+    }
+    #[method(override)]
+    async fn _mrp_before_close(
+        this: &RecordSet<Production>,
+        tx: &mut Transaction,
+        sup: Super,
+    ) -> Result<()> {
+        let r = this.ensure_one()?.as_records();
+        let _: () = sup.call(tx, r, ()).await?;
+        settlement(r, tx, false).await?;
+        Ok(())
+    }
+}
+
+async fn move_ids(r: &Records, tx: &mut Transaction) -> Result<Vec<i64>> {
+    tx.query(
+        "SELECT move_id FROM mrp_event WHERE production_id=$1 AND move_id IS NOT NULL ORDER BY id",
+        &[&r.int()?],
+    )
+    .await?
+    .iter()
+    .map(|row| row.try_get(0).map_err(db))
+    .collect()
+}
+
+async fn settlement(r: &Records, tx: &mut Transaction, prepare: bool) -> Result<Vec<i64>> {
+    tx.flush().await?;
+    let oid = r.int()?;
+    let order = tx
+        .query(
+            "SELECT state FROM mrp_production WHERE id=$1 FOR UPDATE",
+            &[&oid],
+        )
+        .await?;
+    if !matches!(
+        order[0].try_get::<_, &str>(0).map_err(db)?,
+        "produced" | "closed"
+    ) {
+        return Err(Error::user(
+            "Finish production before calculating the final order cost.",
+        ));
+    }
+    if !prepare {
+        let pending=tx.query("SELECT 1 FROM mrp_event e JOIN stock_cost_distribution d ON d.move_id=e.move_id JOIN stock_cost_adjustment a ON a.receipt_id=d.id WHERE e.production_id=$1 AND a.kind IN ('conversion_cost','production_settlement') AND a.state IN ('draft','submitted') LIMIT 1",&[&oid]).await?;
+        if !pending.is_empty() {
+            return Err(Error::user(
+                "Approve outstanding conversion costs and settlement adjustments before closing.",
+            ));
+        }
+        let missing=tx.query("SELECT 1 FROM mrp_cost_charge c WHERE c.production_id=$1 AND NOT EXISTS(SELECT 1 FROM stock_cost_adjustment a WHERE a.mrp_charge_id=c.id) LIMIT 1",&[&oid]).await?;
+        if !missing.is_empty() {
+            return Err(Error::user(
+                "Allocate the recorded conversion charges before closing production.",
+            ));
+        }
+    }
+    let adjustments = r.env().records("stock.cost.adjustment")?;
+    if prepare {
+        adjustments.check_access(tx, Operation::Create).await?;
+    }
+    let missing=tx.query("WITH books AS (
+          SELECT DISTINCT d.book_id FROM mrp_event e JOIN stock_cost_distribution d ON d.move_id=e.move_id
+          WHERE e.production_id=$1 AND d.event IN ('production_issue','production_receipt'))
+        SELECT 1 FROM mrp_event e CROSS JOIN books b
+        WHERE e.production_id=$1 AND e.state='posted' AND e.kind IN ('produce','consume','rework','unbuild')
+          AND NOT EXISTS(SELECT 1 FROM stock_cost_distribution d WHERE d.move_id=e.move_id AND d.book_id=b.book_id
+              AND d.event IN ('production_issue','production_receipt')) LIMIT 1",&[&oid]).await?;
+    if !missing.is_empty() {
+        return Err(Error::validation(
+            "Every valuation book used on the order needs cost distributions for its posted material issues, output receipts and reversals.",
+        ));
+    }
+    // Resolve each book's cost pool once. Windowed running quantities preserve the exact
+    // residual on the last receipt even when the order has many partial or serial receipts.
+    let rows=tx.query("SELECT d.id,d.book_id,d.company_id,d.product_id,d.site_id,c.rounding,e.material_id,d.counterpart_account_id,d.quantity,
+       d.source_value+COALESCE((SELECT SUM(a.amount) FROM stock_cost_adjustment a WHERE a.receipt_id=d.id
+           AND a.kind IN ('production_settlement','conversion_cost') AND a.state='posted'),0),
+       COALESCE(SUM(d.quantity) OVER(PARTITION BY d.book_id,e.material_id ORDER BY d.id ROWS BETWEEN UNBOUNDED PRECEDING AND 1 PRECEDING),0)
+       FROM mrp_event e JOIN stock_cost_distribution d ON d.move_id=e.move_id JOIN res_currency c ON c.id=d.currency_id
+       WHERE e.production_id=$1 AND e.kind='produce' AND e.state='posted' AND d.event='production_receipt' ORDER BY d.id",&[&oid]).await?;
+    let mut pools = BTreeMap::<(i64, i64), BTreeMap<i64, (Decimal, Decimal)>>::new();
+    let mut results = Vec::new();
+    for row in rows {
+        let receipt: i64 = row.try_get(0).map_err(db)?;
+        let book: i64 = row.try_get(1).map_err(db)?;
+        let inc: Decimal = row.try_get(5).map_err(db)?;
+        let material: i64 = row.try_get(6).map_err(db)?;
+        let wip: i64 = row.try_get(7).map_err(db)?;
+        let pool = match pools.entry((book, wip)) {
+            Entry::Occupied(v) => v.into_mut(),
+            Entry::Vacant(v) => v.insert(
+                allocations(tx, oid, book, wip, inc, true)
+                    .await?
+                    .into_iter()
+                    .map(|(m, budget)| (m.key, (m.quantity, budget)))
+                    .collect(),
+            ),
+        };
+        let (quantity, budget) = pool
+            .get(&material)
+            .ok_or_else(|| Error::invariant("Missing production output costing evidence."))?;
+        let amount = settlement_difference(
+            *budget,
+            *quantity,
+            row.try_get(10).map_err(db)?,
+            row.try_get(8).map_err(db)?,
+            row.try_get(9).map_err(db)?,
+            inc,
+        )?;
+        if amount.is_zero() {
+            continue;
+        }
+        if !prepare {
+            return Err(Error::user(
+                "Prepare and approve the order's cost settlement before closing.",
+            ));
+        }
+        let pending=tx.query("SELECT id,amount FROM stock_cost_adjustment WHERE receipt_id=$1 AND kind='production_settlement' AND state IN ('draft','submitted') ORDER BY id",&[&receipt]).await?;
+        if let Some(existing) = pending.first() {
+            if existing.try_get::<_, Decimal>(1).map_err(db)? != amount {
+                return Err(Error::user(
+                    "Withdraw and update the pending settlement to match the recalculated amount.",
+                ));
+            }
+            results.push(existing.try_get(0).map_err(db)?);
+            continue;
+        }
+        let mut v = RawVals::new()
+            .set_cell("kind", Cell::Str("production_settlement".into()))
+            .set_cell(
+                "name",
+                Cell::Str(format!("Production #{oid} · receipt #{receipt}").into()),
+            )
+            .set_cell(
+                "reason",
+                Cell::Str("Allocate the final order cost to the goods actually received.".into()),
+            )
+            .set_cell("date", Cell::Date(r.env().context_today()?))
+            .set_cell("amount", Cell::Decimal(amount))
+            .set_cell("receipt_id", Cell::Id(receipt));
+        for (index, field) in [
+            (1, "target_book_id"),
+            (2, "company_id"),
+            (3, "product_id"),
+            (4, "site_id"),
+        ] {
+            if let Some(id) = row.try_get::<_, Option<i64>>(index).map_err(db)? {
+                v.insert(field.into(), Cell::Id(id));
+            }
+        }
+        results.push(adjustments.create(tx, vec![v]).await?.int()?);
+    }
+    Ok(results)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn out(id: i64, primary: bool, qty: i64, fixed: i64, pc: i64) -> Output {
+        Output {
+            key: id,
+            primary,
+            quantity: qty.into(),
+            fixed: fixed.into(),
+            percent: pc.into(),
+        }
+    }
+    #[test]
+    fn fixed_then_percent_and_residual_conserve_the_full_batch_cost() {
+        let items = [
+            out(1, true, 6, 0, 0),
+            out(2, false, 2, 10, 0),
+            out(3, false, 1, 0, 30),
+        ];
+        let v = budgets(&items, 101.into(), 1.into(), true).unwrap();
+        assert_eq!(v, vec![(1, 57.into()), (2, 20.into()), (3, 24.into())]);
+        assert!(budgets(&items, 12.into(), 1.into(), true).is_err());
+        assert_eq!(
+            budgets(&items, 12.into(), 1.into(), false).unwrap(),
+            vec![(1, 0.into()), (2, 12.into()), (3, 0.into())]
+        );
+    }
+    #[test]
+    fn partial_outputs_share_rounding_by_cumulative_quantity() {
+        let a = share(10.into(), 1.into(), 3.into(), 1.into()).unwrap();
+        let b = share(10.into(), 2.into(), 3.into(), 1.into()).unwrap();
+        assert_eq!(
+            (a, b - a, Decimal::from(10) - b),
+            (3.into(), 4.into(), 3.into())
+        );
+    }
+}

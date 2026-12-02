@@ -469,7 +469,20 @@ fn current_window(
             "A current window requires list, optionally followed by form.",
         ));
     };
-    if entries.is_empty() || entries.len() > 2 {
+    // Period grids can offer the same underlying records in the list and form views.
+    let grid = entries
+        .first()
+        .and_then(Json::as_array)
+        .and_then(|pair| pair.get(1))
+        .and_then(Json::as_str)
+        == Some("grid");
+    if entries.is_empty()
+        || if grid {
+            entries.len() != 3
+        } else {
+            entries.len() > 2
+        }
+    {
         return Err(fail(
             "A current window requires list, optionally followed by form.",
         ));
@@ -482,9 +495,10 @@ fn current_window(
         let [id, Json::String(kind)] = pair.as_slice() else {
             return Err(fail("A current-window view must be [id|false, type]."));
         };
-        let view_type = match (index, kind.as_str()) {
-            (0, "list") => wire::ViewType::List,
-            (1, "form") => wire::ViewType::Form,
+        let view_type = match (grid, index, kind.as_str()) {
+            (true, 0, "grid") => wire::ViewType::Grid,
+            (true, 1, "list") | (false, 0, "list") => wire::ViewType::List,
+            (true, 2, "form") | (false, 1, "form") => wire::ViewType::Form,
             _ => {
                 return Err(fail(
                     "A current window requires list, optionally followed by form.",
@@ -1059,6 +1073,14 @@ mod tests {
             assert_eq!(error.kind(), erp_sdk::ErrorKind::Validation, "{key}");
             assert_eq!(error.message(), expected, "{key}");
         }
+    }
+
+    #[test]
+    fn scoped_period_grid_preserves_its_domain_and_view_order() {
+        let raw = json!({"type":ACT_WINDOW,"name":"Forecasts","res_model":"library.loan","target":"current","views":[[false,"grid"],[false,"list"],[false,"form"]],"domain":[["id","=",42]]});
+        let result = serde_json::to_value(run(raw).unwrap()).unwrap();
+        assert_eq!(result["views"][0]["type"], "grid");
+        assert_eq!(result["domain"], json!([["id", "=", 42]]));
     }
 
     #[test]

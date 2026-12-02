@@ -1838,6 +1838,55 @@ dependencies = [
 ]
 
 [[package]]
+name = "erp-addon-mrp"
+version = "0.1.0"
+dependencies = [
+ "erp-sdk",
+]
+
+[[package]]
+name = "erp-addon-mrp-barcode"
+version = "0.1.0"
+dependencies = [
+ "erp-sdk",
+]
+
+[[package]]
+name = "erp-addon-mrp-planning"
+version = "0.1.0"
+dependencies = [
+ "erp-sdk",
+]
+
+[[package]]
+name = "erp-addon-mrp-quality"
+version = "0.1.0"
+dependencies = [
+ "erp-sdk",
+]
+
+[[package]]
+name = "erp-addon-mrp-reporting"
+version = "0.1.0"
+dependencies = [
+ "erp-sdk",
+]
+
+[[package]]
+name = "erp-addon-mrp-subcontracting"
+version = "0.1.0"
+dependencies = [
+ "erp-sdk",
+]
+
+[[package]]
+name = "erp-addon-mrp-valuation"
+version = "0.1.0"
+dependencies = [
+ "erp-sdk",
+]
+
+[[package]]
 name = "erp-addon-point_of_sale"
 version = "0.1.0"
 dependencies = [
@@ -2392,6 +2441,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "erp-addon-web-grid"
+version = "0.1.0"
+dependencies = [
+ "erp-sdk",
+]
+
+[[package]]
 name = "erp-addon-web-map"
 version = "0.1.0"
 dependencies = [
@@ -2468,6 +2524,12 @@ dependencies = [
  "erp-addon-hr-timesheet",
  "erp-addon-mail",
  "erp-addon-membership",
+ "erp-addon-mrp",
+ "erp-addon-mrp-barcode",
+ "erp-addon-mrp-planning",
+ "erp-addon-mrp-quality",
+ "erp-addon-mrp-subcontracting",
+ "erp-addon-mrp-valuation",
  "erp-addon-point_of_sale",
  "erp-addon-pos_restaurant",
  "erp-addon-product",
@@ -2503,10 +2565,12 @@ dependencies = [
  "erp-addon-valuation",
  "erp-addon-web",
  "erp-addon-web-gantt",
+ "erp-addon-web-grid",
  "erp-addon-web-map",
  "erp-data",
  "erp-expr",
  "erp-fields",
+ "erp-manufacturing-report-provider",
  "erp-modules",
  "erp-orm",
  "erp-pdf",
@@ -2638,6 +2702,15 @@ dependencies = [
  "serde_json",
  "syn 2.0.119",
  "trybuild",
+]
+
+[[package]]
+name = "erp-manufacturing-report-provider"
+version = "0.1.0"
+dependencies = [
+ "erp-addon-mrp-reporting",
+ "erp-addon-reporting",
+ "erp-sdk",
 ]
 
 [[package]]
@@ -3137,6 +3210,51 @@ dependencies = [
  "serde_json",
  "tokio",
  "tokio-postgres",
+]
+
+[[package]]
+name = "erp-suite-manufacturing"
+version = "0.1.0"
+dependencies = [
+ "erp-addon-account",
+ "erp-addon-analytic",
+ "erp-addon-barcodes",
+ "erp-addon-barcodes_gs1_nomenclature",
+ "erp-addon-base",
+ "erp-addon-mail",
+ "erp-addon-mrp",
+ "erp-addon-mrp-barcode",
+ "erp-addon-mrp-planning",
+ "erp-addon-mrp-quality",
+ "erp-addon-mrp-subcontracting",
+ "erp-addon-mrp-valuation",
+ "erp-addon-product",
+ "erp-addon-product_expiry",
+ "erp-addon-purchase",
+ "erp-addon-purchase_stock",
+ "erp-addon-quality_control",
+ "erp-addon-reporting",
+ "erp-addon-sale",
+ "erp-addon-sale_stock",
+ "erp-addon-sales_team",
+ "erp-addon-stock",
+ "erp-addon-stock_account",
+ "erp-addon-stock_barcode",
+ "erp-addon-uom",
+ "erp-addon-valuation",
+ "erp-addon-web",
+ "erp-addon-web-gantt",
+ "erp-addon-web-grid",
+ "erp-data",
+ "erp-fields",
+ "erp-manufacturing-report-provider",
+ "erp-modules",
+ "erp-orm",
+ "erp-sdk",
+ "erp-security",
+ "erp-testkit",
+ "erp-views",
+ "tokio",
 ]
 
 [[package]]
