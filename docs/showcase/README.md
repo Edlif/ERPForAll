@@ -1,33 +1,20 @@
-# ERPForAll End-to-End Full-Cycle Showcase
+# ERPForAll screenshot gallery
 
-Live screenshots and HD walkthrough video captured from a self-hosted ERPForAll instance populated with demo data, covering the complete **Procure-to-Pay → Warehouse → Order-to-Cash → Financial Reporting → HR** cycle.
+Captured on 2 December 2026 in the redesigned workspace using demo records. Select a screenshot to inspect it at capture resolution.
 
-## Full-Cycle Walkthrough Video
+| Screen | What to look for |
+| --- | --- |
+| [App launcher](current/launcher.jpg) | Find installed apps by name or business area in the glass workspace. |
+| [Purchase order](current/purchase.jpg) | Open the receipt and vendor bill from the same purchase order. |
+| [Shift calendar](current/shift-calendar.jpg) | See when each shift starts and open it for the assigned employee. |
+| [Project planning](current/project-gantt.jpg) | Review a task on the quarter timeline, drill into the week and open its record. |
+| [Organization chart](current/org-chart.jpg) | Follow reporting lines from the operations team to individual employees. |
+| [POS shift reconciliation](current/pos-close.jpg) | Compare expected and counted cash and follow the closing journal entry. |
+| [Vendor bill dimensions](current/bill-dimensions.jpg) | Inspect how one expense is posted across two cost centers in the journal. |
+| [Saved Insights](current/saved-insight.jpg) | Reopen the monthly sales chart and select a month to inspect the orders behind it. |
+| [Helpdesk board](current/helpdesk.jpg) | Track tickets across support stages on a kanban board. |
+| [Contact map](current/contact-map.jpg) | Open a partner pin to see its location in the contact directory. |
 
-<p align="center">
-  <a href="full-cycle-demo.mp4">
-    <img src="full-cycle-preview.gif" alt="ERPForAll full-cycle end-to-end walkthrough preview" width="960">
-  </a><br>
-  <a href="full-cycle-demo.mp4"><b>▶ Watch / Download Full HD Walkthrough Video (MP4 · 1280×720 · 1.5 MB)</b></a>
-</p>
+## Earlier walkthrough
 
-## Screenshot Gallery (1440×900 HiDPI)
-
-| # | Module | Screen | Preview |
-|---|---|---|---|
-| 01 | **Accounting** | Accounting Dashboard | [01-accounting-dashboard.png](screenshots/01-accounting-dashboard.png) |
-| 02 | **Purchase** | Confirmed Purchase Order (`PO00001`) with 3-Way Match & Chatter | [02-purchase-order.png](screenshots/02-purchase-order.png) |
-| 03 | **Inventory** | Warehouse Overview Operation Cards | [03-inventory-overview.png](screenshots/03-inventory-overview.png) |
-| 04 | **Inventory** | Validated Delivery Transfer (`Main/OUT/00002`) | [04-stock-transfer.png](screenshots/04-stock-transfer.png) |
-| 05 | **Sales** | Sales Quotation (`SO-DEMO-002`) with Optional Products & Margins | [05-sales-order.png](screenshots/05-sales-order.png) |
-| 06 | **Accounting** | Posted Customer Invoice (`INV/2026/00005`) | [06-customer-invoice.png](screenshots/06-customer-invoice.png) |
-| 07 | **Dynamic Reports** | Partner Ledger (Unfolded, Running Balance & Overdue Highlighting) | [07-partner-ledger.png](screenshots/07-partner-ledger.png) |
-| 08 | **Dynamic Reports** | General Ledger (Account Code + Name, Chronological Items) | [08-general-ledger.png](screenshots/08-general-ledger.png) |
-| 09 | **Dynamic Reports** | Trial Balance (Multi-Period Side-by-Side Comparison) | [09-trial-balance.png](screenshots/09-trial-balance.png) |
-| 10 | **Dynamic Reports** | Balance Sheet (Classified Assets = Liabilities + Equity) | [10-balance-sheet.png](screenshots/10-balance-sheet.png) |
-| 11 | **Dynamic Reports** | Profit and Loss (Gross Profit, Expenses & Net Profit) | [11-profit-and-loss.png](screenshots/11-profit-and-loss.png) |
-| 12 | **Dynamic Reports** | Purchase Report (Vendor → PO with Overdue Arrival Tone) | [12-purchase-report.png](screenshots/12-purchase-report.png) |
-| 13 | **Employees (HR)** | Employees Directory (Kanban Cards, Department Tree & Tags) | [13-hr-employees-kanban.png](screenshots/13-hr-employees-kanban.png) |
-| 14 | **Employees (HR)** | Visual Organization Chart (Hierarchy View) | [14-hr-org-chart.png](screenshots/14-hr-org-chart.png) |
-| 15 | **Employees (HR)** | Employee Profile Form with Embedded Org Chart & Tabs | [15-hr-employee-profile.png](screenshots/15-hr-employee-profile.png) |
-| 16 | **Employees (HR)** | Headcount Analysis (Interactive Department Bar Chart) | [16-hr-headcount-analytics.png](screenshots/16-hr-headcount-analytics.png) |
+The earlier recording follows purchasing, warehouse operations, sales, accounting and HR on a previous interface. [Watch the archived walkthrough](full-cycle-demo.mp4)
