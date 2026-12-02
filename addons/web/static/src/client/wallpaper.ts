@@ -96,6 +96,25 @@ export const DEFAULT_WALLPAPER_CONFIG: WallpaperConfig = {
   glassIntensity: "balanced",
 };
 
+function localizedPresetLabel(preset: WallpaperPreset): string {
+  switch (preset.id) {
+    case "none":
+      return t("Clean Canvas");
+    case "liquid-teal":
+      return t("Liquid Teal");
+    case "tahoe-ribbon":
+      return t("Tahoe Ribbon");
+    case "alpine-horizon":
+      return t("Alpine Horizon");
+    case "architectural-silk":
+      return t("Architectural Silk");
+    case "midnight-aurora":
+      return t("Midnight Aurora");
+    default:
+      return preset.label;
+  }
+}
+
 function isIntensity(value: unknown): value is GlassIntensity {
   return value === "subtle" || value === "balanced" || value === "vivid";
 }
@@ -335,7 +354,7 @@ export function renderWallpaperPicker(options: WallpaperPickerOptions = {}): HTM
       thumb.setAttribute("aria-hidden", "true");
       if (selected) thumb.append(icon("badge-check"));
 
-      const label = el("span", t(preset.label), "wallpaper-swatch-label");
+      const label = el("span", localizedPresetLabel(preset), "wallpaper-swatch-label");
       card.append(thumb, label);
       swatchGrid.append(card);
     }
