@@ -277,6 +277,16 @@ pub struct StockMoveLine {
         string = "Destination Package"
     )]
     pub result_package_id: Option<RecId>,
+    #[field(
+        many2one,
+        comodel = "stock.package",
+        copy = false,
+        index = "btree_not_null",
+        string = "Scanned Handling Unit"
+    )]
+    pub whole_package_id: Option<RecId>,
+    #[field(boolean, default = false, copy = false, string = "Automatic Putaway")]
+    pub auto_putaway: bool,
     /// Owner the stock is taken from. `restrict`: a key part.
     #[field(
         many2one,

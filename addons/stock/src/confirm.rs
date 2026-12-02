@@ -38,7 +38,7 @@ const PICKING_DEFAULTS: &str = "SELECT id, company_id, location_id, location_des
 /// Confirm the draft moves of `$1`: `waiting` behind origin moves, else `confirmed`; today's date
 /// `$2` as reservation date where the operation type reserves at confirmation.
 const CONFIRM: &str = "UPDATE stock_move m SET \
-       state = CASE WHEN EXISTS (SELECT 1 FROM stock_move_move_rel o WHERE o.move_dest_id = m.id) \
+       state = CASE WHEN EXISTS (SELECT 1 FROM stock_move_move_rel o JOIN stock_move origin ON origin.id=o.move_orig_id WHERE o.move_dest_id = m.id AND origin.state NOT IN ('done','cancel')) \
                     THEN 'waiting' ELSE 'confirmed' END, \
        reservation_date = CASE WHEN t.reservation_method = 'at_confirm' \
                                THEN $2::text::date ELSE m.reservation_date END \

@@ -48,3 +48,17 @@ fn voucher_reference_preserves_the_membership_reservation() -> Result<()> {
     assert!(validate_tenders(&bad).is_err());
     Ok(())
 }
+
+#[test]
+fn cart_preserves_one_bounded_trace_identity_per_item() {
+    let mut j = erp_sdk::serde_json::json!({"key":"trace","lines":[{"key":"1","product_id":2,"qty":"1","lot_name":"SN-001"}],"payments":[]});
+    assert!(Cart::validate(&j).is_ok());
+    for bad in [
+        erp_sdk::serde_json::json!("  "),
+        erp_sdk::serde_json::json!(123),
+        erp_sdk::serde_json::json!("A".repeat(257)),
+    ] {
+        j["lines"][0]["lot_name"] = bad;
+        assert!(Cart::validate(&j).is_err());
+    }
+}

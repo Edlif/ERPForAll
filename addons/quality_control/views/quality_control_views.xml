@@ -156,6 +156,7 @@
           <button name="do_measure" type="object" string="Check Measurement" class="oe_highlight" invisible="test_type != 'measure' or quality_state != 'none'"/>
           <button name="do_pass" type="object" string="Pass" class="oe_highlight" invisible="quality_state != 'none'"/>
           <button name="do_fail" type="object" string="Fail" invisible="quality_state != 'none'"/>
+          <button name="action_release_hold" type="object" string="Release Quality Hold" groups="stock.group_stock_manager" invisible="quality_state != 'fail' or released_at"/>
           <button name="action_create_alert" type="object" string="Create Quality Alert" invisible="quality_state != 'fail'"/>
           <field name="quality_state" widget="statusbar" statusbar_visible="none,pass,fail"/>
         </header>
@@ -185,6 +186,11 @@
               <field name="user_id" readonly="1"/>
             </group>
           </group>
+          <group>
+            <field name="release_note" invisible="quality_state != 'fail'" readonly="released_at" placeholder="Record the corrective action and reason for release"/>
+            <field name="released_by" readonly="1" invisible="not released_at"/>
+            <field name="released_at" readonly="1" invisible="not released_at"/>
+          </group>
           <notebook>
             <page name="worksheet" string="Worksheet &amp; Notes">
               <group>
@@ -208,6 +214,7 @@
         <field name="product_id"/>
         <filter name="filter_todo" string="To Do" domain="[('quality_state', '=', 'none')]"/>
         <filter name="filter_pass" string="Passed" domain="[('quality_state', '=', 'pass')]"/>
+        <filter name="filter_held" string="On Quality Hold" domain="[('quality_state', '=', 'fail'), ('released_at', '=', False), ('picking_id', '!=', False)]"/>
         <filter name="filter_fail" string="Failed" domain="[('quality_state', '=', 'fail')]"/>
         <group>
           <filter name="group_state" string="Status" context="{'group_by': 'quality_state'}"/>

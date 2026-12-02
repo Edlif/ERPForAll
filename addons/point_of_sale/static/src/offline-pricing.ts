@@ -667,6 +667,8 @@ export function quoteOffline(catalog: StoredCatalog, cart: CartPayloadInput): Of
       throw new Error(`Product ${l.product_id} is missing from the offline catalog.`);
     }
     const qty = Decimal.parse(l.qty);
+    if (product.tracking === "lot" || product.tracking === "serial")
+      blockers.push(`Verify the availability of ${product.name} online before accepting payment.`);
     const bundle = resolveBundle(product, qty, l.key, l.bundle);
     if (bundle) bundles.set(l.key, bundle);
     postingCount += bundle && !bundle.stocked ? bundle.parts.length : 1;

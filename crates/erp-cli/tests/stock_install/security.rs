@@ -37,6 +37,7 @@ const STOCK_MATRIX: &[(&str, [&str; 3])] = &[
     ("stock.picking.batch.result", ["", "r", "r"]),
     ("stock.picking.to.batch", ["", "crud", "crud"]),
     ("stock.picking.type", ["r", "r", "crud"]),
+    ("stock.placement.preview", ["", "crud", "crud"]),
     ("stock.putaway.rule", ["r", "r", "crud"]),
     ("stock.quant", ["r", "cru", "cru"]),
     ("stock.reference", ["cru", "cru", "cru"]),
@@ -49,6 +50,7 @@ const STOCK_MATRIX: &[(&str, [&str; 3])] = &[
     ("stock.topology.version", ["", "", ""]),
     ("stock.warehouse", ["r", "r", "crud"]),
     ("stock.warehouse.orderpoint", ["", "r", "crud"]),
+    ("stock.warehouse.transfer.stage", ["", "", ""]),
 ];
 
 const LIGHT: &[&str] = &[

@@ -19,6 +19,11 @@
     <field name="arch" type="xml">
       <form record_mode="record">
         <sheet>
+          <div class="oe_button_box" name="button_box">
+            <button name="action_view_bin_stock" type="object" class="oe_stat_button" string="Current Stock" icon="lucide:boxes"/>
+            <button name="action_view_movement_history" type="object" class="oe_stat_button" string="Movement History" icon="lucide:history"/>
+            <button name="action_view_customer_deliveries" type="object" class="oe_stat_button" string="Customer Deliveries" icon="lucide:truck"/>
+          </div>
           <div class="oe_title"><h1><field name="name"/></h1></div>
           <group>
             <group>

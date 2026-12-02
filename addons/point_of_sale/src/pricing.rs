@@ -71,8 +71,14 @@ async fn item(config: &Records, tx: &mut Transaction, pid: i64) -> Result<J> {
     } else {
         Some(relation(sup.cell(tx, "partner_id").await?)?)
     };
+    let tracking = text(
+        p.related(tx, "product_tmpl_id")
+            .await?
+            .cell(tx, "tracking")
+            .await?,
+    )?;
     Ok(
-        json!({"income_account_id":relation(config.cell(tx,"income_account_id").await?)?,"product_id":pid,"name":text(p.cell(tx,"display_name").await?)?,"uom_id":relation(p.cell(tx,"uom_id").await?)?,"storable":p.cell(tx,"is_storable").await?==Cell::Bool(true),"supplier_id":supplier,"tax_ids":admitted,"taxes":snap,"barcode":match p.cell(tx,"barcode").await?{Cell::Str(v)=>Some(v.to_string()),_=>None}}),
+        json!({"tracking":tracking,"income_account_id":relation(config.cell(tx,"income_account_id").await?)?,"product_id":pid,"name":text(p.cell(tx,"display_name").await?)?,"uom_id":relation(p.cell(tx,"uom_id").await?)?,"storable":p.cell(tx,"is_storable").await?==Cell::Bool(true),"supplier_id":supplier,"tax_ids":admitted,"taxes":snap,"barcode":match p.cell(tx,"barcode").await?{Cell::Str(v)=>Some(v.to_string()),_=>None}}),
     )
 }
 async fn price(
@@ -775,7 +781,7 @@ pub(crate) async fn quote(
     if posting_count + gifts.len() > 512 {
         return Err(invalid("The receipt exceeds 512 allocated items."));
     }
-    for (l, src) in quoted.iter().zip(&inputs) {
+    for ((l, src), cart_line) in quoted.iter().zip(&inputs).zip(array(&j["lines"], 256)?) {
         if l["key"] != src["key"] || l["product_id"] != src["product_id"] {
             return Err(invalid("The quoted line does not match the cart."));
         }
@@ -834,6 +840,14 @@ pub(crate) async fn quote(
                 .await?;
             let a = json(&amounts)?;
             let mut row = i.clone();
+            if let Some(lot) = cart_line.get("lot_name") {
+                if part.group.is_some() {
+                    return Err(invalid(
+                        "Tracked bundle contents need an individually identified receipt item.",
+                    ));
+                }
+                row["lot_name"] = lot.clone();
+            }
             row["key"] = part.key;
             row["qty"] = json!(q.to_string());
             row["unit_price"] = json!(part.unit.to_string());

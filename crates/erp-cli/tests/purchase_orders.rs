@@ -3028,7 +3028,7 @@ fn approving_a_purchase_order_creates_one_direct_receipt() {
         assert_eq!(
             error.message(),
             format!(
-                "Purchase order {reference} needs the warehouse's active one-step incoming operation. Other receipt routes require a later release."
+                "Purchase order {reference} needs an active receiving operation delivering to its configured warehouse receiving location."
             )
         );
         assert_eq!(state(&mut tx, &pending).await, "to approve");

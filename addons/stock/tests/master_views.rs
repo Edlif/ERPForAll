@@ -146,3 +146,29 @@ fn master_menus_point_at_every_action_and_load_last() {
         "report definitions must load before their menu actions"
     );
 }
+
+#[test]
+fn physical_traceability_and_placement_use_standard_forms() {
+    for file in ["stock_lot_views.xml", "stock_package_views.xml"] {
+        let xml = read(&format!("views/{file}"));
+        for action in [
+            "action_view_bin_stock",
+            "action_view_movement_history",
+            "action_view_customer_deliveries",
+        ] {
+            assert!(xml.contains(&format!(
+                r#"name="{action}" type="object" class="oe_stat_button""#
+            )));
+        }
+    }
+    let storage = read("views/stock_storage_views.xml");
+    for control in [
+        "action_preview_placement",
+        "stock.placement.preview",
+        "action_calculate",
+        "result_location_id",
+        "result_rule_id",
+    ] {
+        assert!(storage.contains(control), "{control}");
+    }
+}

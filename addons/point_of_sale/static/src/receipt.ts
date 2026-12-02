@@ -242,6 +242,7 @@ export function renderReceiptElement(doc: ReceiptDocument, widthMm: PaperWidthMm
       el("strong", money(line.total), "pos-num"),
     );
     row.append(title, detail);
+    if (line.lot_name) row.append(el("div", line.lot_name, "pos-receipt-meta"));
     if (line.bundle_group) {
       for (const c of line.bundle_group.contents)
         row.append(el("div", `${c.qty} × ${c.name}`, "pos-receipt-meta"));

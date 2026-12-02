@@ -174,7 +174,21 @@ impl Cart {
         }
         let mut seen = BTreeSet::new();
         for l in lines {
-            object(l, &["key", "product_id", "qty", "bundle"])?;
+            object(l, &["key", "product_id", "qty", "bundle", "lot_name"])?;
+            if let Some(value) = l.get("lot_name") {
+                let name = value
+                    .as_str()
+                    .ok_or_else(|| invalid("Scan or enter a lot/serial number."))?;
+                if name.trim().is_empty()
+                    || name.trim() != name
+                    || name.chars().count() > 256
+                    || name.chars().any(char::is_control)
+                {
+                    return Err(invalid(
+                        "Enter a valid lot/serial number, up to 256 characters.",
+                    ));
+                }
+            }
             if let Some(b) = l.get("bundle") {
                 crate::bundles::selection(b)?;
             }

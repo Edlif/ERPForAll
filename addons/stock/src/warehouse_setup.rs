@@ -639,12 +639,22 @@ pub(crate) async fn create_operation_types(
     .await?;
     tx.invalidate_model("stock.warehouse", Some(&TYPE_FIELDS))
         .await?;
-    create_ship_only_routes(tx, &env, &ids).await
+    create_ship_only_routes(tx, &env, &ids).await?;
+    let stepped: Vec<_> = warehouses
+        .iter()
+        .filter(|(_, g)| g.reception.as_ref() != "one_step" || g.delivery.as_ref() != "ship_only")
+        .map(|(id, _)| *id)
+        .collect();
+    crate::procurement::sync_warehouse_step_rules(&env, tx, &stepped).await
 }
 
 /// The route belongs to the warehouse whose new topology the caller just created. Existing
 /// choices survive, and the normal Stock route/rule creates still check the caller's rights.
-async fn create_ship_only_routes(tx: &mut Transaction, env: &Env, ids: &[i64]) -> Result<()> {
+pub(crate) async fn create_ship_only_routes(
+    tx: &mut Transaction,
+    env: &Env,
+    ids: &[i64],
+) -> Result<()> {
     struct Delivery {
         warehouse: i64,
         company: i64,

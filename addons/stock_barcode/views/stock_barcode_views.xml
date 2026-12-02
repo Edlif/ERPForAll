@@ -11,6 +11,8 @@
         <field name="product_id"/>
         <field name="lot_name"/>
         <field name="location_id"/>
+        <field name="package_id"/>
+        <field name="owner_id"/>
         <field name="quantity"/>
         <field name="note"/>
       </list>
@@ -31,6 +33,8 @@
             </group>
             <group>
               <field name="location_id" readonly="1"/>
+              <field name="package_id" readonly="1"/>
+              <field name="owner_id" readonly="1"/>
               <field name="quantity" readonly="1"/>
               <field name="scanned_at" readonly="1"/>
               <field name="note" readonly="1"/>
@@ -67,10 +71,11 @@
     <field name="arch" type="xml">
       <form string="Barcode Scanning">
         <header>
-          <button name="action_process_barcode" type="object" string="Scan Barcode" class="oe_highlight" invisible="state != 'open'"/>
-          <button name="action_validate_session" type="object" string="Validate / Apply" class="oe_highlight" invisible="state != 'open'"/>
+          <button name="action_process_barcode" type="object" string="Process Scan" class="oe_highlight" data-hotkey="s" invisible="state != 'open'"/>
+          <button name="action_validate_session" type="object" string="Finish Scanning" invisible="state != 'open'"/>
+          <button name="action_clear_scope" type="object" string="Clear Pallet and Owner" invisible="state != 'open'"/>
           <button name="action_cancel_session" type="object" string="Cancel" data-hotkey="x" invisible="state != 'open'"/>
-          <field name="state" widget="statusbar" statusbar_visible="open,done"/>
+          <field name="state" widget="statusbar" statusbar_visible="open,done,cancel"/>
         </header>
         <sheet>
           <widget name="web_ribbon" title="Completed" bg_color="bg-success" invisible="state != 'done'"/>
@@ -79,16 +84,27 @@
             <h1><field name="name" readonly="1"/></h1>
           </div>
           <group>
-            <group string="Operation">
-              <field name="mode" readonly="state != 'open'"/>
-              <field name="picking_id" readonly="state != 'open'" invisible="mode != 'transfer'"/>
-              <field name="location_id" readonly="state != 'open'" invisible="mode != 'inventory'"/>
-              <field name="company_id" readonly="state != 'open'"/>
-            </group>
-            <group string="Scanner Input">
-              <field name="barcode_input" readonly="state != 'open'" placeholder="Scan SKU, barcode, GS1-128 (01)...(10)... or combined barcode"/>
+            <group string="Scanner">
+              <field name="barcode_input" readonly="state != 'open'" placeholder="Scan bin, pallet, or product and lot"/>
               <field name="last_message" readonly="1"/>
               <field name="scanned_count" readonly="1"/>
+            </group>
+            <group string="Operation">
+              <field name="mode" readonly="state != 'open' or scanned_count > 0"/>
+              <field name="picking_id" readonly="state != 'open' or scanned_count > 0" invisible="mode != 'transfer'"/>
+              <field name="company_id" readonly="state != 'open' or scanned_count > 0"/>
+            </group>
+          </group>
+          <group string="Scan Scope">
+            <group>
+              <field name="location_id" readonly="state != 'open'" invisible="mode != 'inventory'"/>
+              <field name="scan_source_id" readonly="state != 'open'" invisible="mode != 'transfer'"/>
+              <field name="scan_destination_id" readonly="state != 'open'" invisible="mode != 'transfer'"/>
+            </group>
+            <group>
+              <field name="package_id" readonly="state != 'open'" groups="stock.group_tracking_lot" feature_group="stock.group_tracking_lot"/>
+              <field name="owner_id" readonly="state != 'open'" groups="stock.group_tracking_owner" feature_group="stock.group_tracking_owner"/>
+              <field name="exact_scope" readonly="state != 'open'" invisible="mode != 'inventory'"/>
             </group>
           </group>
           <notebook>

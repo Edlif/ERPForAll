@@ -263,6 +263,19 @@ pub struct QualityCheck {
         string = "Status"
     )]
     pub quality_state: Option<Arc<str>>,
+    /// Manager's documented disposition for a failed inspection.
+    #[field(text, copy = false, string = "Release Justification")]
+    pub release_note: Option<Arc<str>>,
+    #[field(
+        many2one,
+        comodel = "res.users",
+        readonly = true,
+        copy = false,
+        string = "Released By"
+    )]
+    pub released_by: Option<RecId>,
+    #[field(datetime, readonly = true, copy = false, string = "Released On")]
+    pub released_at: Option<DateTime>,
     /// UTC timestamp when the check was completed.
     #[field(datetime, readonly = true, string = "Control Date")]
     pub control_date: Option<DateTime>,
@@ -497,8 +510,24 @@ impl QualityCheck {
             .await?;
         let env = this.env();
         let active_company = env.company_id()?;
+        if [
+            "default_quality_state",
+            "default_control_date",
+            "default_user_id",
+            "default_released_by",
+            "default_released_at",
+        ]
+        .iter()
+        .any(|field| env.context().contains(field))
+        {
+            return Err(Error::validation(
+                "Quality outcomes and release details must be recorded through inspection actions.",
+            ));
+        }
         for vals in &mut vals_list {
             if vals.contains("quality_state")
+                || vals.contains("released_by")
+                || vals.contains("released_at")
                 || vals.contains("control_date")
                 || vals.contains("user_id")
             {
@@ -538,11 +567,47 @@ impl QualityCheck {
         vals: RawVals,
         sup: Super,
     ) -> Result<()> {
+        this.as_records().check_access(tx, Operation::Write).await?;
         let ids = this.ids();
         let guarded = tx
             .extension::<InspectionWriteGuard>()
             .0
             .is_some_and(|allowed| ids.as_slice() == [allowed]);
+        if vals.contains("released_by") || vals.contains("released_at") {
+            return Err(Error::validation(
+                "Use the quality hold release action to record its disposition.",
+            ));
+        }
+        if !ids.is_empty()
+            && [
+                "release_note",
+                "picking_id",
+                "product_id",
+                "lot_id",
+                "company_id",
+                "point_id",
+            ]
+            .iter()
+            .any(|field| vals.contains(field))
+        {
+            this.as_records().lock_for_update(tx, true).await?;
+            let release_only = vals.contains("release_note")
+                && ![
+                    "picking_id",
+                    "product_id",
+                    "lot_id",
+                    "company_id",
+                    "point_id",
+                ]
+                .iter()
+                .any(|field| vals.contains(field));
+            let immutable = tx.query("SELECT 1 FROM quality_check WHERE id=ANY($1) AND (released_at IS NOT NULL OR (quality_state='fail' AND NOT $2)) LIMIT 1", &[&ids,&release_only]).await?;
+            if !immutable.is_empty() {
+                return Err(Error::validation(
+                    "A failed inspection must retain its original transfer, product, lot and release record.",
+                ));
+            }
+        }
         if !guarded
             && (vals.contains("quality_state")
                 || vals.contains("control_date")
@@ -581,6 +646,22 @@ impl QualityCheck {
     }
 
     #[method(override)]
+    async fn upsert(
+        this: &RecordSet<QualityCheck>,
+        tx: &mut Transaction,
+        _call: erp_sdk::UpsertCall,
+        _sup: Super,
+    ) -> Result<erp_sdk::UpsertResult> {
+        this.as_records()
+            .check_access(tx, Operation::Create)
+            .await?;
+        this.as_records().check_access(tx, Operation::Write).await?;
+        Err(Error::validation(
+            "Create or update quality inspections through their regular workflow.",
+        ))
+    }
+
+    #[method(override)]
     async fn unlink(
         this: &RecordSet<QualityCheck>,
         tx: &mut Transaction,
@@ -593,6 +674,22 @@ impl QualityCheck {
         {
             return Err(Error::access(
                 "Only inventory managers can delete quality checks.",
+            ));
+        }
+        this.as_records()
+            .check_access(tx, Operation::Unlink)
+            .await?;
+        this.as_records().lock_for_update(tx, true).await?;
+        if !tx
+            .query(
+                "SELECT 1 FROM quality_check WHERE id=ANY($1) AND quality_state='fail' LIMIT 1",
+                &[&this.ids()],
+            )
+            .await?
+            .is_empty()
+        {
+            return Err(Error::validation(
+                "Keep failed inspections as evidence of their disposition.",
             ));
         }
         sup.call(tx, this.as_records(), ()).await
@@ -689,6 +786,43 @@ impl QualityCheck {
         let state = if passed { "pass" } else { "fail" };
         let uid = records.env().uid();
         complete_inspection_state(&records, tx, id, state, uid).await
+    }
+
+    /// A failed inspection holds the transfer until its disposition has been documented.
+    #[method]
+    #[rpc(effect = write)]
+    pub async fn action_release_hold(
+        this: &RecordSet<QualityCheck>,
+        tx: &mut Transaction,
+    ) -> Result<()> {
+        let records = this.as_records();
+        records.check_access(tx, Operation::Write).await?;
+        if !tx
+            .has_group(records.env(), "stock.group_stock_manager")
+            .await?
+        {
+            return Err(Error::access(
+                "Only inventory managers can release a quality hold.",
+            ));
+        }
+        let id = records.ensure_one()?.int()?;
+        records.lock_for_update(tx, true).await?;
+        let state = records.cell(tx, "quality_state").await?;
+        let reason = records.cell(tx, "release_note").await?;
+        validate_disposition(&state, &reason)?;
+        if records.cell(tx, "released_at").await? != Cell::Null {
+            return Ok(());
+        }
+        let uid = records.env().uid();
+        tx.execute(
+            "UPDATE quality_check SET released_at=now() AT TIME ZONE 'UTC', released_by=$2,
+                   write_date=now() AT TIME ZONE 'UTC', write_uid=$2 WHERE id=$1",
+            &[&id, &uid],
+        )
+        .await?;
+        records
+            .modified_external(tx, &["released_by", "released_at"])
+            .await
     }
 
     /// Create and open a `quality.alert` linked to this failed check.
@@ -1035,6 +1169,17 @@ async fn generate_quality_checks_for_pickings(
     Ok(())
 }
 
+fn validate_disposition(state: &Cell, reason: &Cell) -> Result<()> {
+    if matches!(state, Cell::Str(value) if value.as_ref() == "fail")
+        && matches!(reason, Cell::Str(value) if !value.trim().is_empty())
+    {
+        return Ok(());
+    }
+    Err(Error::user(
+        "Enter a disposition for the failed inspection before releasing its transfer.",
+    ))
+}
+
 async fn ensure_no_pending_quality_checks(tx: &mut Transaction, ids: &[i64]) -> Result<()> {
     if ids.is_empty() {
         return Ok(());
@@ -1042,8 +1187,10 @@ async fn ensure_no_pending_quality_checks(tx: &mut Transaction, ids: &[i64]) -> 
     tx.flush().await?;
     let rows = tx
         .query(
-            "SELECT count(*)::int8 FROM quality_check \
-             WHERE picking_id = ANY($1) AND quality_state = 'none'",
+            "SELECT count(*) FILTER (WHERE c.quality_state='none')::int8,
+                    count(*) FILTER (WHERE c.quality_state='fail' AND c.released_at IS NULL)::int8
+               FROM quality_check c JOIN stock_picking p ON p.id=c.picking_id
+              WHERE p.id=ANY($1) AND p.state NOT IN ('done','cancel')",
             &[&ids],
         )
         .await?;
@@ -1052,6 +1199,12 @@ async fn ensure_no_pending_quality_checks(tx: &mut Transaction, ids: &[i64]) -> 
         .ok_or_else(|| Error::internal("Pending quality check count returned no row."))?
         .try_get(0)
         .map_err(db_err)?;
+    let held_count: i64 = rows[0].try_get(1).map_err(db_err)?;
+    if held_count > 0 {
+        return Err(Error::user(format!(
+            "Transfer on quality hold. Resolve {held_count} failed inspection(s) and have an inventory manager release the hold."
+        )));
+    }
     if todo_count > 0 {
         return Err(Error::user(format!(
             "Complete all {todo_count} pending Quality Check(s) on this transfer before validating."
@@ -1196,6 +1349,17 @@ mod tests {
 
     fn dec(s: &str) -> Decimal {
         Decimal::from_str(s).expect("decimal")
+    }
+
+    #[test]
+    fn only_failed_inspections_with_a_disposition_can_be_released() {
+        let failed = Cell::Str("fail".into());
+        let note = Cell::Str("Supervisor accepted the repacked pallet.".into());
+        assert!(validate_disposition(&failed, &note).is_ok());
+        assert!(validate_disposition(&failed, &Cell::Str("  ".into())).is_err());
+        assert!(validate_disposition(&failed, &Cell::Null).is_err());
+        assert!(validate_disposition(&Cell::Str("none".into()), &note).is_err());
+        assert!(validate_disposition(&Cell::Str("pass".into()), &note).is_err());
     }
 
     #[test]

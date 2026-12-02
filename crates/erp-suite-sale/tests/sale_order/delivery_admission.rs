@@ -4,7 +4,7 @@
 use super::*;
 
 const SOURCE_ACCESS: &str = "The source records for this sales delivery are not accessible.";
-const ROUTE_ERROR: &str = "This sales order needs an active one-step warehouse with one outgoing make-to-stock delivery rule. Other routes require a later release.";
+const ROUTE_ERROR: &str = "Check the warehouse's delivery operation, locations and rules for the selected shipping steps.";
 
 #[test]
 fn hidden_unit_ancestor_refuses_before_elevated_stock_creation() {
@@ -279,7 +279,11 @@ fn unsupported_route_configuration_refuses_without_stock_side_effects() {
             refused_exact(
                 order.call::<(), ()>(&mut tx, "action_confirm", ()).await,
                 ErrorKind::UserError,
-                ROUTE_ERROR,
+                if sql.contains("pick_ship") {
+                    "The warehouse's active internal operation types must connect its stock location and dock in the configured step order."
+                } else {
+                    ROUTE_ERROR
+                },
             );
             assert_no_shipment(&mut tx, &order, &reference).await;
             tx.rollback().await.unwrap();
@@ -413,4 +417,116 @@ pub(super) async fn archived_route_prevents_split(tx: &mut Transaction, picking:
     )
     .await
     .unwrap();
+}
+
+#[test]
+fn pick_pack_ship_short_pick_limits_native_downstream_transfers_and_delivery_quantity() {
+    run(async {
+        let (db, orm) = cloned_sales(true).await;
+        let mut tx = orm.begin(SUPERUSER_ID).await.unwrap();
+        admin(&mut tx).await;
+        let world = world(&mut tx).await;
+        let env = tx.env().with_company(world.company).unwrap();
+        set_setting(
+            &mut tx,
+            "stock.group_stock_multi_locations",
+            Value::Bool(true),
+        )
+        .await;
+        set_setting(&mut tx, "stock.group_stock_adv_location", Value::Bool(true)).await;
+        let row = &tx
+            .query(
+                "SELECT id,lot_stock_id,pick_type_id FROM stock_warehouse WHERE company_id=$1",
+                &[&world.company],
+            )
+            .await
+            .unwrap()[0];
+        let (wh, loc, pick_type): (i64, i64, i64) = (row.get(0), row.get(1), row.get(2));
+        env.records("stock.warehouse")
+            .unwrap()
+            .browse([wh])
+            .unwrap()
+            .write(
+                &mut tx,
+                RawVals::new().set_cell("delivery_steps", Cell::Str("pick_pack_ship".into())),
+            )
+            .await
+            .unwrap();
+        env.records("stock.picking.type")
+            .unwrap()
+            .browse([pick_type])
+            .unwrap()
+            .write(
+                &mut tx,
+                RawVals::new().set_cell("create_backorder", Cell::Str("never".into())),
+            )
+            .await
+            .unwrap();
+        let salesperson = user(&mut tx, "pick-pack-ship", "group_sale_salesman").await;
+        let goods = product(&mut tx, "Staged product", "consu").await;
+        tx.execute("INSERT INTO stock_quant (company_id,product_id,location_id,quantity,reserved_quantity,in_date) VALUES ($1,$2,$3,2,0,now())",&[&world.company,&goods,&loc]).await.unwrap();
+        let (order_id, line_id, _) = order_with_product(
+            &mut tx,
+            &world,
+            salesperson,
+            goods,
+            RawVals::new().set_cell("warehouse_id", Cell::Id(wh)),
+        )
+        .await;
+        let order = env
+            .records("sale.order")
+            .unwrap()
+            .browse([order_id])
+            .unwrap();
+        let line = env
+            .records("sale.order.line")
+            .unwrap()
+            .browse([line_id])
+            .unwrap();
+        order
+            .call::<(), ()>(&mut tx, "action_confirm", ())
+            .await
+            .unwrap();
+        assert_eq!(
+            order.cell(&mut tx, "delivery_count").await.unwrap(),
+            Cell::Int(3)
+        );
+        let stages=tx.query("SELECT s.picking_id FROM stock_warehouse_transfer_stage s JOIN sale_stock_delivery_link l ON l.picking_id=s.root_id WHERE l.order_id=$1 ORDER BY s.step",&[&order_id]).await.unwrap();
+        let ids = stages
+            .iter()
+            .map(|r| r.get::<_, i64>(0))
+            .collect::<Vec<_>>();
+        assert_eq!(ids.len(), 3);
+        let picking = env.records("stock.picking").unwrap();
+        let final_stage = picking.browse([ids[2]]).unwrap();
+        let early = final_stage
+            .call::<(), ()>(&mut tx, "button_validate", ())
+            .await
+            .unwrap_err();
+        assert!(early.message().contains("preceding warehouse transfer"));
+        for (stage, id) in ids.iter().enumerate() {
+            let step = picking.browse([*id]).unwrap();
+            assert_eq!(
+                step.cell(&mut tx, "sale_order_count").await.unwrap(),
+                Cell::Int(1)
+            );
+            step.call::<(), ()>(&mut tx, "action_assign", ())
+                .await
+                .unwrap();
+            step.call::<(), ()>(&mut tx, "button_validate", ())
+                .await
+                .unwrap();
+            assert_eq!(
+                line.cell(&mut tx, "qty_delivered").await.unwrap(),
+                Cell::Decimal(if stage == 2 {
+                    Decimal::from(2)
+                } else {
+                    Decimal::ZERO
+                })
+            );
+        }
+        tx.rollback().await.unwrap();
+        drop(tx);
+        db.cleanup().await.unwrap();
+    });
 }

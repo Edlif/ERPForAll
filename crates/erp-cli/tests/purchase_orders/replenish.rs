@@ -159,6 +159,10 @@ fn a_manual_buy_rule_creates_one_vendor_rfq_only_below_minimum() {
             .unwrap()
             .browse([action["res_id"].as_i64().unwrap()])
             .unwrap();
+        assert_eq!(
+            order.cell(&mut tx, "warehouse_id").await.unwrap(),
+            Cell::Id(warehouse)
+        );
         assert_eq!(order.cell(&mut tx, "state").await.unwrap(), text("draft"));
         assert_eq!(
             order.cell(&mut tx, "partner_id").await.unwrap(),

@@ -105,3 +105,12 @@ pub struct StockLotNameScope {
     #[field(integer, required = true, default = 0)]
     pub company_count: i32,
 }
+
+/// Share a write fence across counts and transfers of the same serial. An unchanged-value
+/// update still advances its PostgreSQL row version, so a stale repeatable-read transaction
+/// retries before accepting a second receipt in a different bin.
+pub(crate) async fn fence_serial(tx: &mut Transaction, serial: i64) -> Result<()> {
+    tx.execute("UPDATE stock_lot SET name=name WHERE id=$1", &[&serial])
+        .await?;
+    Ok(())
+}

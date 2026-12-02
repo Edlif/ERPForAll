@@ -79,10 +79,13 @@ const READ_CANDIDATES: &str = "SELECT m.id, m.company_id, m.product_id, m.locati
 /// location or below it, oldest incoming date first, matching the product's tracking policy
 /// (lot-less for untracked products, lot/serial quants for tracked products). A plain read, no lock.
 const PROBE: &str = "SELECT g.ord, q.location_id, q.lot_id, q.package_id, q.owner_id, \
-       q.quantity - q.reserved_quantity \
+       q.quantity - q.reserved_quantity, COALESCE(method.method,'fifo') \
      FROM unnest($1::int8[], $2::int8[], $3::int8[]) WITH ORDINALITY \
           AS g(company_id, product_id, location_id, ord) \
      JOIN stock_location root ON root.id = g.location_id \
+     LEFT JOIN LATERAL (SELECT r.method FROM stock_location a JOIN product_removal r ON r.id=a.removal_strategy_id \
+        WHERE root.parent_path LIKE a.parent_path || '%' AND (a.company_id IS NULL OR a.company_id=g.company_id) \
+        ORDER BY length(a.parent_path) DESC LIMIT 1) method ON TRUE \
      JOIN product_product pp ON pp.id = g.product_id \
      JOIN product_template pt ON pt.id = pp.product_tmpl_id \
      JOIN stock_quant q ON q.company_id = g.company_id AND q.product_id = g.product_id \
@@ -91,7 +94,13 @@ const PROBE: &str = "SELECT g.ord, q.location_id, q.lot_id, q.package_id, q.owne
        AND q.quantity > 0 AND q.quantity > q.reserved_quantity \
      JOIN stock_location l ON l.id = q.location_id \
        AND l.parent_path LIKE root.parent_path || '%' \
-     ORDER BY g.ord, q.in_date, q.id";
+     LEFT JOIN stock_lot lot ON lot.id=q.lot_id \
+     ORDER BY g.ord, \
+       CASE WHEN method.method='fefo' THEN __REMOVAL_DATE__ END ASC NULLS LAST, \
+       CASE WHEN method.method='lifo' THEN q.in_date END DESC NULLS LAST, \
+       CASE WHEN method.method='closest' THEN length(l.parent_path)-length(replace(l.parent_path,'/','')) END, \
+       CASE WHEN method.method='closest' THEN l.complete_name END, \
+       q.in_date ASC NULLS LAST, q.id";
 
 /// Unpicked open lines of the moves `$1` that a reservation of the same key increases:
 /// the move's unit and destination, matching lot (never merging serial-tracked lines), no
@@ -155,7 +164,7 @@ struct Candidate {
 }
 
 /// A free balance the probe found, shared by the moves that read it.
-#[derive(Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 struct Slot {
     location: i64,
     lot: Option<i64>,
@@ -170,7 +179,36 @@ type SlotKey = (i64, i64, Slot);
 type LineKey = (i64, i64, Option<i64>, Option<i64>, Option<i64>);
 
 /// The probe's answer: the slots of each group in removal order, and the free quantity of each.
-type Probed = (Vec<Vec<SlotKey>>, HashMap<SlotKey, Decimal>);
+struct Probed {
+    slots: Vec<Vec<SlotKey>>,
+    free: HashMap<SlotKey, Decimal>,
+    least_packages: BTreeSet<usize>,
+}
+
+fn prefer_fewer_packages(slots: &mut [SlotKey], free: &HashMap<SlotKey, Decimal>) {
+    // Largest available packages minimize the number opened. Keep FIFO within each
+    // package and use loose stock first because it opens no package.
+    let mut totals = BTreeMap::new();
+    for key in slots.iter() {
+        if let Some(package) = key.2.package {
+            *totals.entry(package).or_insert(Decimal::ZERO) +=
+                free.get(key).copied().unwrap_or_default();
+        }
+    }
+    slots.sort_by_key(|key| {
+        (
+            key.2.package.is_some(),
+            std::cmp::Reverse(
+                key.2
+                    .package
+                    .and_then(|p| totals.get(&p))
+                    .copied()
+                    .unwrap_or_default(),
+            ),
+            key.2.package,
+        )
+    });
+}
 
 async fn count(tx: &mut Transaction, sql: &str, ids: &[i64]) -> Result<i64> {
     tx.query(sql, &[&ids])
@@ -206,21 +244,53 @@ async fn candidates(tx: &mut Transaction, moves: &[i64]) -> Result<Vec<Candidate
 async fn probe(tx: &mut Transaction, groups: &[(i64, i64, i64)]) -> Result<Probed> {
     let mut lists = vec![Vec::new(); groups.len()];
     let mut free = HashMap::new();
+    let mut least_packages = BTreeSet::new();
     if groups.is_empty() {
-        return Ok((lists, free));
+        return Ok(Probed {
+            slots: lists,
+            free,
+            least_packages,
+        });
     }
     let companies: Vec<i64> = groups.iter().map(|g| g.0).collect();
     let products: Vec<i64> = groups.iter().map(|g| g.1).collect();
     let locations: Vec<i64> = groups.iter().map(|g| g.2).collect();
-    for row in tx
-        .query(PROBE, &[&companies, &products, &locations])
-        .await?
-    {
+    let expiry =
+        tx.env().registry().model("stock.lot").is_some_and(|m| {
+            m.field("removal_date").is_some() && m.field("expiration_date").is_some()
+        });
+    let sql = PROBE.replace(
+        "__REMOVAL_DATE__",
+        if expiry {
+            "COALESCE(lot.removal_date,lot.expiration_date)"
+        } else {
+            "NULL::timestamp"
+        },
+    );
+    for row in tx.query(&sql, &[&companies, &products, &locations]).await? {
         let ord: i64 = row.try_get(0).map_err(decode)?;
         let index = usize::try_from(ord - 1)
             .ok()
             .filter(|i| *i < groups.len())
             .ok_or_else(|| Error::internal("The reservation probe named no group."))?;
+        let method: String = row.try_get(6).map_err(decode)?;
+        match method.as_str() {
+            "fifo" | "lifo" | "closest" => {}
+            "least_packages" => {
+                least_packages.insert(index);
+            }
+            "fefo" if expiry => {}
+            "fefo" => {
+                return Err(Error::user(
+                    "Install Product Expiry before reserving by FEFO.",
+                ));
+            }
+            _ => {
+                return Err(Error::validation(format!(
+                    "Unsupported stock removal strategy '{method}'."
+                )));
+            }
+        }
         let slot = Slot {
             location: row.try_get(1).map_err(decode)?,
             lot: row.try_get(2).map_err(decode)?,
@@ -231,7 +301,11 @@ async fn probe(tx: &mut Transaction, groups: &[(i64, i64, i64)]) -> Result<Probe
         free.insert((company, product, slot), row.try_get(5).map_err(decode)?);
         lists[index].push((company, product, slot));
     }
-    Ok((lists, free))
+    Ok(Probed {
+        slots: lists,
+        free,
+        least_packages,
+    })
 }
 
 /// The largest quantity in the move's unit whose product-unit quantity does not exceed `take`:
@@ -313,7 +387,12 @@ pub(crate) async fn assign_moves(
             groups.len() - 1
         });
     }
-    let (lists, mut free) = probe(tx, &groups).await?;
+    let Probed {
+        slots: mut lists,
+        mut free,
+        least_packages,
+    } = probe(tx, &groups).await?;
+    let staged_supply = crate::trade_steps::supply(tx, moves, true).await?;
     for c in &candidates {
         if c.missing <= Decimal::ZERO || c.chained || c.bypass || c.mto {
             continue;
@@ -326,11 +405,19 @@ pub(crate) async fn assign_moves(
             .ok_or_else(|| Error::internal("A unit snapshot was not captured."))?;
         let mut need = c.missing;
         let is_serial = c.tracking == "serial";
+        if least_packages.contains(&index) {
+            prefer_fewer_packages(&mut lists[index], &free);
+        }
         for slot in &lists[index] {
             if need <= Decimal::ZERO {
                 break;
             }
-            let available = free.get(slot).copied().unwrap_or_default();
+            let physical = free.get(slot).copied().unwrap_or_default();
+            let key = (slot.2.location, slot.2.lot, slot.2.package, slot.2.owner);
+            let available = match staged_supply.get(&c.id) {
+                Some(supplied) => physical.min(supplied.get(&key).copied().unwrap_or_default()),
+                None => physical,
+            };
             if available <= Decimal::ZERO {
                 continue;
             }
@@ -349,7 +436,7 @@ pub(crate) async fn assign_moves(
             if is_serial && taken != Decimal::ONE {
                 continue;
             }
-            free.insert(*slot, available - taken);
+            free.insert(*slot, physical - taken);
             need -= taken;
             takes.push((c.id, Some(slot.2), line));
         }
@@ -536,5 +623,41 @@ impl StockPicking {
         tx.flush().await?;
         let moves = picking_moves(tx, &records.ids()).await?;
         unreserve_moves(records, tx, &moves).await
+    }
+}
+
+#[cfg(test)]
+mod removal_tests {
+    use super::*;
+    #[test]
+    fn minimizes_packages_across_lots_and_respects_stock_taken_by_prior_moves() {
+        let key = |lot, package| {
+            (
+                1,
+                1,
+                Slot {
+                    location: 1,
+                    lot: Some(lot),
+                    package,
+                    owner: None,
+                },
+            )
+        };
+        let a = key(10, Some(3));
+        let b = key(11, Some(4));
+        let c = key(12, Some(4));
+        let loose = key(13, None);
+        let mut available = HashMap::from([
+            (a, Decimal::from(6)),
+            (b, Decimal::from(4)),
+            (c, Decimal::from(4)),
+            (loose, Decimal::ONE),
+        ]);
+        let mut slots = [a, b, c, loose];
+        prefer_fewer_packages(&mut slots, &available);
+        assert_eq!(slots, [loose, b, c, a]);
+        available.insert(b, Decimal::ZERO);
+        prefer_fewer_packages(&mut slots, &available);
+        assert_eq!(slots, [loose, a, b, c]);
     }
 }

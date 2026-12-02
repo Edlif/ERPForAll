@@ -90,8 +90,8 @@ async fn provision(
          FROM stock_warehouse w JOIN stock_picking_type t ON t.id=w.in_type_id AND t.company_id=w.company_id \
          JOIN stock_location src ON src.id=t.default_location_src_id AND src.usage='supplier' AND (src.company_id=w.company_id OR src.company_id IS NULL) \
          JOIN stock_location dst ON dst.id=w.lot_stock_id AND dst.usage='internal' AND (dst.company_id=w.company_id OR dst.company_id IS NULL) \
-         WHERE ($1::int8[] IS NULL OR w.id=ANY($1)) AND w.active AND w.reception_steps='one_step' \
-           AND ($3::int8 IS NULL OR $3=w.company_id) AND t.active AND t.code='incoming' AND t.default_location_dest_id=w.lot_stock_id \
+         WHERE ($1::int8[] IS NULL OR w.id=ANY($1)) AND w.active \
+           AND ($3::int8 IS NULL OR $3=w.company_id) AND t.active AND t.code='incoming' AND t.default_location_dest_id=CASE WHEN w.reception_steps='one_step' THEN w.lot_stock_id ELSE w.wh_input_stock_loc_id END \
            AND NOT EXISTS (SELECT 1 FROM stock_rule r WHERE \
               (r.generated_warehouse_id=w.id AND r.generated_addon='purchase_stock' AND r.generated_role='buy_receipt') \
               OR (r.route_id=$2 AND r.location_dest_id=w.lot_stock_id \

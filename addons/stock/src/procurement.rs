@@ -294,6 +294,51 @@ pub(crate) async fn procure_mto_moves(
     Ok(created_upstream)
 }
 
+/// Restore the generated operation defaults after a warehouse step change or upgrade.
+pub(crate) async fn sync_stage_locations(
+    tx: &mut Transaction,
+    warehouse_ids: &[i64],
+) -> Result<()> {
+    // Operation types are durable identities used by past pickings. Change their future
+    // defaults and enable the configured docks; historical picking endpoints stay captured.
+    tx.execute("UPDATE stock_location l SET active=true FROM stock_warehouse w
+        WHERE w.id=ANY($1) AND w.active AND l.company_id=w.company_id AND l.generated_warehouse_id=w.id AND l.generated_addon='stock'
+        AND ((l.id=w.wh_input_stock_loc_id AND w.reception_steps<>'one_step')
+          OR (l.id=w.wh_qc_stock_loc_id AND w.reception_steps='three_steps')
+          OR (l.id=w.wh_output_stock_loc_id AND w.delivery_steps<>'ship_only')
+          OR (l.id=w.wh_pack_stock_loc_id AND w.delivery_steps='pick_pack_ship'))",&[&warehouse_ids]).await?;
+    tx.execute("UPDATE stock_picking_type t SET
+        default_location_src_id=CASE t.generated_role
+          WHEN 'pick_type_id' THEN w.lot_stock_id WHEN 'pack_type_id' THEN w.wh_pack_stock_loc_id
+          WHEN 'out_type_id' THEN CASE WHEN w.delivery_steps='ship_only' THEN w.lot_stock_id ELSE w.wh_output_stock_loc_id END
+          WHEN 'qc_type_id' THEN w.wh_input_stock_loc_id
+          WHEN 'store_type_id' THEN CASE WHEN w.reception_steps='two_steps' THEN w.wh_input_stock_loc_id ELSE w.wh_qc_stock_loc_id END
+          ELSE t.default_location_src_id END,
+        default_location_dest_id=CASE t.generated_role
+          WHEN 'in_type_id' THEN CASE WHEN w.reception_steps='one_step' THEN w.lot_stock_id ELSE w.wh_input_stock_loc_id END
+          WHEN 'qc_type_id' THEN w.wh_qc_stock_loc_id WHEN 'store_type_id' THEN w.lot_stock_id
+          WHEN 'pick_type_id' THEN CASE WHEN w.delivery_steps='pick_ship' THEN w.wh_output_stock_loc_id ELSE w.wh_pack_stock_loc_id END
+          WHEN 'pack_type_id' THEN w.wh_output_stock_loc_id ELSE t.default_location_dest_id END,
+        active=CASE t.generated_role WHEN 'qc_type_id' THEN w.active AND w.reception_steps='three_steps'
+          WHEN 'store_type_id' THEN w.active AND w.reception_steps<>'one_step'
+          WHEN 'pick_type_id' THEN w.active AND w.delivery_steps<>'ship_only'
+          WHEN 'pack_type_id' THEN w.active AND w.delivery_steps='pick_pack_ship' ELSE t.active END
+        FROM stock_warehouse w WHERE w.id=ANY($1) AND w.id=t.generated_warehouse_id AND t.generated_addon='stock'
+          AND t.generated_role IN ('in_type_id','qc_type_id','store_type_id','pick_type_id','pack_type_id','out_type_id')",&[&warehouse_ids]).await?;
+    tx.invalidate_model("stock.location", Some(&["active"]))
+        .await?;
+    tx.invalidate_model(
+        "stock.picking.type",
+        Some(&[
+            "active",
+            "default_location_src_id",
+            "default_location_dest_id",
+        ]),
+    )
+    .await?;
+    Ok(())
+}
+
 /// Synchronize multi-step reception and delivery rules on `warehouse_ids` after
 /// `reception_steps` or `delivery_steps` changes.
 pub(crate) async fn sync_warehouse_step_rules(
@@ -304,6 +349,8 @@ pub(crate) async fn sync_warehouse_step_rules(
     if warehouse_ids.is_empty() {
         return Ok(());
     }
+    sync_stage_locations(tx, warehouse_ids).await?;
+    crate::warehouse_setup::create_ship_only_routes(tx, env, warehouse_ids).await?;
     let sudo = env.sudo(true);
     let route_model = sudo.records("stock.route")?;
     let rule_model = sudo.records("stock.rule")?;
@@ -625,17 +672,18 @@ async fn ensure_rule(
     picking_type_id: i64,
     sequence: i32,
 ) -> Result<()> {
-    let exists: i64 = tx
-        .query(
-            "SELECT count(*)::int8 FROM stock_rule \
-             WHERE route_id = $1 AND location_src_id = $2 AND location_dest_id = $3 \
-               AND action = $4 AND active IS TRUE",
-            &[&route_id, &src_loc, &dest_loc, &action],
-        )
-        .await?[0]
-        .try_get(0)
-        .map_err(db_err)?;
-    if exists > 0 {
+    let existing = tx.query("SELECT id,active FROM stock_rule WHERE route_id=$1
+        AND location_src_id=$2 AND location_dest_id=$3 AND action=$4 AND warehouse_id=$5
+        AND company_id=$6 AND picking_type_id=$7 AND procure_method=$8 ORDER BY active DESC,id LIMIT 1",
+        &[&route_id,&src_loc,&dest_loc,&action,&warehouse_id,&company_id,&picking_type_id,&procure_method]).await?;
+    if let Some(row) = existing.first() {
+        if !row.try_get::<_, bool>(1).map_err(db_err)? {
+            let id: i64 = row.try_get(0).map_err(db_err)?;
+            rule_model
+                .browse([id])?
+                .write(tx, RawVals::new().set_cell("active", Cell::Bool(true)))
+                .await?;
+        }
         return Ok(());
     }
     let mut vals = RawVals::new();
@@ -715,7 +763,7 @@ pub(crate) async fn propagate_push_and_downstream(
                AND sr.active IS TRUE AND sr.action = 'push' \
                AND (sr.company_id = m.company_id OR sr.company_id IS NULL) \
              JOIN stock_route rt ON rt.id = sr.route_id AND rt.active IS TRUE \
-             WHERE m.id = ANY($1) AND m.quantity > 0 \
+             WHERE m.id = ANY($1) AND m.quantity > 0 AND m.state='done' \
                AND NOT EXISTS (SELECT 1 FROM stock_move_move_rel r WHERE r.move_orig_id = m.id) \
              ORDER BY m.id, rt.sequence, sr.sequence, sr.id",
             &[&done_moves],

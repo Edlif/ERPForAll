@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
-//! Resolve only the warehouse's own single-step make-to-stock delivery route.
+//! Resolve the warehouse delivery topology and the customer-facing operation.
 
+use erp_addon_stock::trade_steps::{self, Direction, InternalStep};
 use erp_sdk::Env;
 use erp_sdk::prelude::*;
 
@@ -9,7 +10,8 @@ use super::delivery::{authorize, decode};
 pub(super) struct Route {
     pub(super) warehouse: i64,
     pub(super) operation: i64,
-    pub(super) rule: i64,
+    pub(super) rule: Option<i64>,
+    pub(super) stages: Vec<InternalStep>,
     pub(super) source: i64,
     pub(super) destination: i64,
 }
@@ -23,7 +25,7 @@ pub(super) async fn resolve(
 ) -> Result<Route> {
     let route_error = || {
         Error::user(
-            "This sales order needs an active one-step warehouse with one outgoing make-to-stock delivery rule. Other routes require a later release.",
+            "Check the warehouse's delivery operation, locations and rules for the selected shipping steps.",
         )
     };
     let warehouse = match configured {
@@ -32,7 +34,7 @@ pub(super) async fn resolve(
             let candidates = tx
                 .query(
                     "SELECT id FROM stock_warehouse WHERE company_id = $1 AND active \
-                       AND delivery_route_id IS NOT NULL \
+                       AND (delivery_route_id IS NOT NULL OR delivery_steps IN ('pick_ship','pick_pack_ship')) \
                      ORDER BY id LIMIT 2",
                     &[&company],
                 )
@@ -57,14 +59,15 @@ pub(super) async fn resolve(
             "lot_stock_id",
             "out_type_id",
             "delivery_route_id",
+            "wh_output_stock_loc_id",
         ],
     )
     .await?;
     let rows = tx
         .query(
-            "SELECT w.delivery_route_id, w.out_type_id, w.lot_stock_id \
+            "SELECT w.delivery_route_id, w.out_type_id, w.lot_stock_id, w.delivery_steps, w.wh_output_stock_loc_id \
              FROM stock_warehouse w WHERE w.id = $1 AND w.company_id = $2 \
-               AND w.active AND w.delivery_steps = 'ship_only'",
+               AND w.active",
             &[&warehouse, &company],
         )
         .await?;
@@ -74,6 +77,85 @@ pub(super) async fn resolve(
     let route: Option<i64> = row.try_get(0).map_err(decode)?;
     let operation: Option<i64> = row.try_get(1).map_err(decode)?;
     let source: i64 = row.try_get(2).map_err(decode)?;
+    let policy: &str = row.try_get(3).map_err(decode)?;
+    if policy != "ship_only" {
+        let dock: Option<i64> = row.try_get(4).map_err(decode)?;
+        let (Some(operation), Some(dock)) = (operation, dock) else {
+            return Err(route_error());
+        };
+        let stages = trade_steps::resolve(
+            tx,
+            warehouse,
+            company,
+            Direction::Outgoing,
+            policy,
+            source,
+            dock,
+        )
+        .await?;
+        for s in &stages {
+            let (operation, src, dst) = s.ids();
+            authorize(
+                tx,
+                scope,
+                "stock.picking.type",
+                [operation],
+                &[
+                    "company_id",
+                    "active",
+                    "code",
+                    "default_location_src_id",
+                    "default_location_dest_id",
+                ],
+            )
+            .await?;
+            authorize(
+                tx,
+                scope,
+                "stock.location",
+                [src, dst],
+                &["company_id", "active", "usage"],
+            )
+            .await?;
+        }
+        authorize(
+            tx,
+            scope,
+            "stock.picking.type",
+            [operation],
+            &[
+                "company_id",
+                "active",
+                "code",
+                "default_location_src_id",
+                "default_location_dest_id",
+            ],
+        )
+        .await?;
+        let rows=tx.query("SELECT default_location_dest_id FROM stock_picking_type WHERE id=$1 AND company_id=$2 AND warehouse_id=$3 AND code='outgoing' AND active AND default_location_src_id=$4", &[&operation,&company,&warehouse,&dock]).await?;
+        let [r] = rows.as_slice() else {
+            return Err(route_error());
+        };
+        let default: Option<i64> = r.try_get(0).map_err(decode)?;
+        let destination = customer_location(
+            tx,
+            scope,
+            company,
+            shipping,
+            dock,
+            default.ok_or_else(route_error)?,
+            false,
+        )
+        .await?;
+        return Ok(Route {
+            warehouse,
+            operation,
+            rule: None,
+            source: dock,
+            destination,
+            stages,
+        });
+    }
     let (Some(route), Some(operation)) = (route, operation) else {
         return Err(route_error());
     };
@@ -155,10 +237,43 @@ pub(super) async fn resolve(
     };
     let default_destination: i64 = row.try_get(0).map_err(decode)?;
     let force_destination: bool = row.try_get(1).map_err(decode)?;
+    let destination = customer_location(
+        tx,
+        scope,
+        company,
+        shipping,
+        source,
+        default_destination,
+        force_destination,
+    )
+    .await?;
+    Ok(Route {
+        warehouse,
+        operation,
+        rule: Some(rule),
+        source,
+        destination,
+        stages: Vec::new(),
+    })
+}
+
+async fn customer_location(
+    tx: &mut Transaction,
+    scope: &Env,
+    company: i64,
+    shipping: i64,
+    source: i64,
+    default_destination: i64,
+    force_destination: bool,
+) -> Result<i64> {
     let shipping = scope.records("res.partner")?.browse([shipping])?;
     let destination = match shipping.cell(tx, "property_stock_customer").await? {
         Cell::Id(id) if !force_destination || id == default_destination => id,
-        Cell::Id(_) => return Err(route_error()),
+        Cell::Id(_) => {
+            return Err(Error::user(
+                "The configured delivery rule requires its own customer destination.",
+            ));
+        }
         Cell::Null | Cell::Bool(false) => default_destination,
         _ => {
             return Err(Error::invariant(
@@ -193,11 +308,5 @@ pub(super) async fn resolve(
         ));
     }
 
-    Ok(Route {
-        warehouse,
-        operation,
-        rule,
-        source,
-        destination,
-    })
+    Ok(destination)
 }

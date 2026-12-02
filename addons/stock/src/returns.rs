@@ -424,30 +424,38 @@ pub(crate) async fn guard_completion(
     let exceeded = tx
         .query(
             "WITH proposed AS (
-             SELECT m.origin_returned_move_id AS origin, SUM(l.quantity_product_uom) AS qty
+             SELECT m.origin_returned_move_id AS origin, l.lot_id, SUM(l.quantity_product_uom) AS qty,
+                    GROUPING(l.lot_id) AS all_lots
                FROM stock_move_line l JOIN stock_move m ON m.id=l.move_id
                JOIN stock_picking p ON p.id=m.picking_id
               WHERE l.id=ANY($1) AND p.return_id IS NOT NULL AND m.origin_returned_move_id IS NOT NULL
                 AND m.is_scrap IS NOT TRUE
-              GROUP BY m.origin_returned_move_id
+              GROUP BY GROUPING SETS ((m.origin_returned_move_id), (m.origin_returned_move_id, l.lot_id))
          )
-         SELECT 1 FROM proposed pr JOIN stock_move src ON src.id=pr.origin
+         SELECT pr.all_lots FROM proposed pr JOIN stock_move src ON src.id=pr.origin
           WHERE pr.qty + COALESCE((
                 SELECT SUM(l.quantity_product_uom) FROM stock_move m
                   JOIN stock_picking p ON p.id=m.picking_id AND p.return_id=src.picking_id
                   JOIN stock_move_line l ON l.move_id=m.id AND l.membership='done'
                  WHERE m.origin_returned_move_id=src.id AND m.company_id=src.company_id
                    AND m.product_id=src.product_id AND m.state='done' AND m.is_scrap IS NOT TRUE
+                   AND (pr.all_lots=1 OR l.lot_id IS NOT DISTINCT FROM pr.lot_id)
           ),0) > COALESCE((
                 SELECT SUM(l.quantity_product_uom) FROM stock_move_line l
                  WHERE l.move_id=src.id AND l.membership='done'
+                   AND (pr.all_lots=1 OR l.lot_id IS NOT DISTINCT FROM pr.lot_id)
           ),0)
-          LIMIT 1",
+          ORDER BY pr.all_lots DESC LIMIT 1",
             &[&lines],
         )
         .await?;
-    if !exceeded.is_empty() {
-        return Err(Error::validation(EXCESS));
+    if let Some(row) = exceeded.first() {
+        let all_lots: i32 = row.try_get(0).map_err(decode)?;
+        return Err(Error::validation(if all_lots == 1 {
+            EXCESS
+        } else {
+            "The selected lot or serial number exceeds its remaining quantity on the original transfer."
+        }));
     }
     Ok(())
 }

@@ -74,8 +74,9 @@ const OTHER_TRANSFER: &str = "SELECT count(*) FROM stock_move_line l \
      WHERE l.id = ANY($1) AND l.picking_id IS DISTINCT FROM m.picking_id";
 
 /// Lines of `$1` that are in the ledger.
-const DONE_LINES: &str =
-    "SELECT count(*) FROM stock_move_line WHERE id = ANY($1) AND membership = 'done'";
+const LINE_GUARDS: &str =
+    "SELECT count(*) FILTER (WHERE membership='done'), count(*) FILTER (WHERE whole_package_id IS NOT NULL)
+       FROM stock_move_line WHERE id=ANY($1)";
 
 /// The reservation of each open, active line of `$1` with a quantity, for a storable product: its
 /// quant key and its quantity in the product unit (5).
@@ -191,15 +192,18 @@ fn validate_lot_defaults(env: &Env) -> Result<()> {
     Ok(())
 }
 
-async fn refuse_done(tx: &mut Transaction, lines: &[i64]) -> Result<()> {
-    let rows = tx.query(DONE_LINES, &[&lines]).await?;
-    let done: i64 = rows
+async fn guard_lines(tx: &mut Transaction, lines: &[i64], allow_staged: bool) -> Result<()> {
+    let rows = tx.query(LINE_GUARDS, &[&lines]).await?;
+    let counts = rows
         .first()
-        .ok_or_else(|| Error::internal("A count returned no row."))?
-        .try_get(0)
-        .map_err(decode)?;
-    if done > 0 {
+        .ok_or_else(|| Error::internal("A line status count returned no row."))?;
+    if counts.try_get::<_, i64>(0).map_err(decode)? > 0 {
         return Err(StockError::DoneLineChange.into());
+    }
+    if !allow_staged && counts.try_get::<_, i64>(1).map_err(decode)? > 0 {
+        return Err(Error::user(
+            "A scanned handling unit must move as a whole. Cancel the transfer to release its lines.",
+        ));
     }
     Ok(())
 }
@@ -351,6 +355,15 @@ pub(crate) async fn create_lines(
     }
     // a caller without the right gets the access error before any refusal of the values
     records.check_access(tx, Operation::Create).await?;
+    crate::package_transfer::check_marker_input(
+        tx.extension::<crate::package_transfer::StagingPackage>().0,
+        vals_list.iter().any(|v| v.contains("whole_package_id")),
+        records
+            .env()
+            .context()
+            .get("default_whole_package_id")
+            .as_ref(),
+    )?;
     validate_lot_defaults(records.env())?;
     let mut moves = BTreeSet::new();
     for vals in &vals_list {
@@ -371,11 +384,21 @@ pub(crate) async fn create_lines(
         .check_access(tx, Operation::Read)
         .await?;
     let roots = lock_move_roots(tx, &moves, &[]).await?;
+    crate::trade_steps::guard_ready(tx, &roots).await?;
     let rows = read_moves(tx, &moves).await?;
     let use_putaway = vals_list
         .iter()
         .any(|line| !line.contains("location_dest_id"))
         && erp_addon_base::feature_gate::group_enabled(tx, crate::features::LOCATIONS).await?;
+    let configured = if use_putaway {
+        let destinations: Vec<_> = rows.values().map(|m| m.location_dest_id).collect();
+        tx.query(
+            "SELECT location_in_id FROM stock_putaway_rule WHERE active AND location_in_id=ANY($1)              UNION SELECT id FROM stock_location WHERE id=ANY($1) AND storage_category_id IS NOT NULL",
+            &[&destinations],
+        ).await?.iter().map(|r|r.try_get::<_,i64>(0)).collect::<std::result::Result<BTreeSet<_>, _>>().map_err(decode)?
+    } else {
+        BTreeSet::new()
+    };
     for vals in &mut vals_list {
         let move_id = match vals.get("move_id") {
             Some(cell) => cell_id(cell),
@@ -388,29 +411,16 @@ pub(crate) async fn create_lines(
         if matches!(row.state.as_str(), "done" | "cancel") {
             return Err(StockError::LineMoveClosed.into());
         }
-        let resolved_dest = if use_putaway && !vals.contains("location_dest_id") {
-            let qty_hint = match vals.get("quantity") {
-                Some(Cell::Decimal(d)) => *d,
-                _ => Decimal::ZERO,
-            };
-            crate::putaway::resolve_putaway_location(
-                tx,
-                row.company_id,
-                row.product_id,
-                row.location_dest_id,
-                qty_hint,
-            )
-            .await?
-        } else {
-            row.location_dest_id
-        };
+        let automatic =
+            configured.contains(&row.location_dest_id) && !vals.contains("location_dest_id");
+        vals.insert("auto_putaway".into(), Cell::Bool(automatic));
         let defaults = [
             ("move_id", move_id.map(Cell::Id)),
             ("picking_id", row.picking_id.map(Cell::Id)),
             ("company_id", Some(Cell::Id(row.company_id))),
             ("product_id", Some(Cell::Id(row.product_id))),
             ("location_id", Some(Cell::Id(row.location_id))),
-            ("location_dest_id", Some(Cell::Id(resolved_dest))),
+            ("location_dest_id", Some(Cell::Id(row.location_dest_id))),
             ("uom_id", Some(Cell::Id(row.uom_id))),
             ("picked", Some(Cell::Bool(row.picked))),
         ];
@@ -423,6 +433,41 @@ pub(crate) async fn create_lines(
         }
     }
     fill_create_for(Target::Line, records, tx, &mut vals_list).await?;
+    let mut planned = crate::putaway::Planned::new();
+    for vals in &mut vals_list {
+        if !matches!(vals.get("auto_putaway"), Some(Cell::Bool(true))) {
+            continue;
+        }
+        let Some(row) = vals
+            .get("move_id")
+            .and_then(cell_id)
+            .and_then(|id| rows.get(&id))
+        else {
+            continue;
+        };
+        let qty = match vals.get("quantity_product_uom") {
+            Some(Cell::Decimal(q)) => *q,
+            _ => Decimal::ZERO,
+        };
+        let load = crate::putaway::Load::read(
+            tx,
+            row.company_id,
+            row.product_id,
+            qty,
+            vals.get("result_package_id").and_then(cell_id),
+            None,
+        )
+        .await?;
+        let chosen =
+            crate::putaway::resolve(tx, row.company_id, row.location_dest_id, &load, &planned)
+                .await?
+                .location;
+        planned
+            .entry((row.company_id, chosen))
+            .or_default()
+            .push(load);
+        vals.insert("location_dest_id".into(), Cell::Id(chosen));
+    }
     let created = sup.call(tx, records, (vals_list,)).await?;
     tx.flush().await?;
     // checked after the insert, so the company checks of a given transfer speak first
@@ -453,7 +498,7 @@ pub(crate) async fn create_lines(
 pub(crate) async fn write_lines(
     records: &Records,
     tx: &mut Transaction,
-    vals: RawVals,
+    mut vals: RawVals,
     sup: Super<(RawVals,), ()>,
 ) -> Result<()> {
     if records.is_empty() {
@@ -461,6 +506,11 @@ pub(crate) async fn write_lines(
     }
     // a caller without the right gets the access error before any refusal of the values
     records.check_access(tx, Operation::Write).await?;
+    let staging = tx.extension::<crate::package_transfer::StagingPackage>().0;
+    crate::package_transfer::check_marker_input(staging, vals.contains("whole_package_id"), None)?;
+    if vals.contains("location_dest_id") {
+        vals.insert("auto_putaway".into(), Cell::Bool(false));
+    }
     validate_lot_vals(&vals)?;
     if let Some(field) = RELINK_FIELDS.iter().find(|f| vals.contains(f)) {
         return Err(StockError::LineRelink {
@@ -470,7 +520,7 @@ pub(crate) async fn write_lines(
     }
     tx.flush().await?;
     let ids = records.ids();
-    refuse_done(tx, &ids).await?;
+    guard_lines(tx, &ids, staging).await?;
     let unit = LINE_UNIT_INPUTS.iter().any(|f| vals.contains(f))
         || LINE_SNAPSHOT_FIELDS.iter().any(|f| vals.contains(f));
     if !unit && !RESERVATION_FIELDS.iter().any(|f| vals.contains(f)) {
@@ -543,7 +593,8 @@ pub(crate) async fn unlink_lines(
     records.check_access(tx, Operation::Unlink).await?;
     tx.flush().await?;
     let ids = records.ids();
-    refuse_done(tx, &ids).await?;
+    let deferred = tx.extension::<DeferSettle>().active;
+    guard_lines(tx, &ids, deferred).await?;
     // the deferring unit (validation, cancellation) holds the locks and gives the reservations
     // back in its own single engine call
     if tx.extension::<DeferSettle>().active {

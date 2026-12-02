@@ -149,7 +149,17 @@ fn layouts(registry: std::sync::Arc<erp_sdk::Registry>) -> Result<(), Box<dyn st
                     _ => return Err(format!("Invalid parent for {xid}").into()),
                 };
                 let id = i64::try_from(views.len() + 1)?;
-                if owned {
+                // Operators enter and trace manufacturing materials through the shared Inventory forms.
+                let inventory_workflow = addon == "stock_barcode"
+                    || matches!(
+                        xid.as_str(),
+                        "stock.view_stock_placement_preview_form"
+                            | "stock.view_stock_putaway_rule_form"
+                            | "stock.view_stock_move_form"
+                            | "stock.view_stock_lot_form"
+                            | "stock.view_stock_package_form"
+                    );
+                if owned || inventory_workflow {
                     roots.insert(xid.clone());
                 }
                 views.insert(xid, (id, model.clone(), arch.clone(), parent));

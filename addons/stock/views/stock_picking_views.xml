@@ -145,6 +145,7 @@
     <field name="model">stock.move</field>
     <field name="arch" type="xml">
       <form string="Stock Move">
+        <header><button name="action_generate_serials" type="object" string="Generate Serial Lines" groups="stock.group_production_lot" feature_group="stock.group_production_lot" invisible="not can_generate_serials"/></header>
         <sheet>
           <group>
             <group>
@@ -160,6 +161,11 @@
               <field name="quantity" readonly="1"/>
               <field name="state" readonly="1"/>
             </group>
+          </group>
+          <field name="can_generate_serials" invisible="1"/>
+          <group groups="stock.group_production_lot" feature_group="stock.group_production_lot">
+            <field name="next_serial" invisible="not can_generate_serials" string="First serial number" placeholder="SN-0001"/>
+            <field name="next_serial_count" invisible="not can_generate_serials" string="Number of units"/>
           </group>
         </sheet>
       </form>

@@ -112,12 +112,12 @@ const READ_PICKINGS: &str = "SELECT p.id, p.state, p.move_count, \
 const READ_MOVES: &str = "SELECT m.id, m.picking_id, m.picked, m.quantity, m.product_uom_qty, \
        m.product_id, EXISTS (SELECT 1 FROM stock_move_move_rel r \
          JOIN stock_move d ON d.id = r.move_dest_id \
-         WHERE r.move_orig_id = m.id AND d.state NOT IN ('done', 'cancel')) \
+         WHERE r.move_orig_id = m.id AND d.state NOT IN ('done', 'cancel') AND NOT EXISTS (SELECT 1 FROM stock_warehouse_transfer_stage s WHERE s.picking_id=m.picking_id)) \
      FROM stock_move m WHERE m.picking_id = ANY($1) AND m.state NOT IN ('done', 'cancel') \
      ORDER BY m.id";
 
 /// The open, active lines of the moves `$1`.
-const READ_LINES: &str = "SELECT id, move_id, quantity, done_at IS NULL FROM stock_move_line \
+const READ_LINES: &str = "SELECT id, move_id, quantity, done_at IS NULL, picked FROM stock_move_line \
      WHERE move_id = ANY($1) AND membership = 'open' AND active ORDER BY id";
 
 /// What the done lines `$1` of storable products move: source key, destination, result package and
@@ -459,14 +459,27 @@ async fn validate(records: &Records, tx: &mut Transaction) -> Result<Vec<i64>> {
     if todo_pickings.is_empty() {
         return Err(StockError::AlreadyDone.into());
     }
+    crate::trade_steps::guard_ready(tx, &todo_pickings).await?;
+    crate::package_transfer::verify_package_work(tx, &todo_pickings).await?;
+    let scanned: Vec<i64> = records.call(tx, "_picked_line_pickings", ()).await?;
     // a draft transfer is confirmed on the way (without the early reservation: this unit makes one
     // engine call), and its moves without quantity take their demand
     let fresh: BTreeSet<i64> = if drafts.is_empty() {
         BTreeSet::new()
     } else {
         let draft = draft_moves(tx, &drafts).await?;
+        let unscanned = drafts
+            .iter()
+            .filter(|id| !scanned.contains(id))
+            .copied()
+            .collect::<Vec<_>>();
+        let fill = if unscanned.len() == drafts.len() {
+            draft.clone()
+        } else {
+            draft_moves(tx, &unscanned).await?
+        };
         confirm_moves(records, tx, &draft, false).await?;
-        fill_demand(records, tx, &draft).await?
+        fill_demand(records, tx, &fill).await?
     };
     let mut moves = Vec::new();
     for row in tx.query(READ_MOVES, &[&todo_pickings]).await? {
@@ -479,6 +492,33 @@ async fn validate(records: &Records, tx: &mut Transaction) -> Result<Vec<i64>> {
             product: row.try_get(5).map_err(decode)?,
             feeds_open: row.try_get(6).map_err(decode)?,
         });
+    }
+    // A confirmed reservation contributes to availability but only physically picked lines
+    // count as completed when the operator is scanning this transfer.
+    let mut scanned_moves = HashSet::new();
+    if !scanned.is_empty() {
+        let rows = tx.query(
+            "SELECT m.id, round(COALESCE(sum(l.quantity*l.uom_factor/m.uom_factor),0),m.product_unit_digits)
+             FROM stock_move m LEFT JOIN stock_move_line l ON l.move_id=m.id AND l.active AND l.membership='open' AND l.picked
+             WHERE m.picking_id=ANY($1) AND m.state NOT IN ('done','cancel') GROUP BY m.id",
+            &[&scanned],
+        ).await?;
+        let quantities = rows
+            .into_iter()
+            .map(|row| {
+                Ok((
+                    row.try_get::<_, i64>(0).map_err(decode)?,
+                    row.try_get::<_, Decimal>(1).map_err(decode)?,
+                ))
+            })
+            .collect::<Result<HashMap<_, _>>>()?;
+        for m in &mut moves {
+            if let Some(qty) = quantities.get(&m.id) {
+                m.quantity = *qty;
+                m.picked = *qty > Decimal::ZERO;
+                scanned_moves.insert(m.id);
+            }
+        }
     }
     let move_ids: Vec<i64> = moves.iter().map(|m| m.id).collect();
     let roots = lock_move_roots(tx, &move_ids, &todo_pickings).await?;
@@ -572,7 +612,9 @@ async fn validate(records: &Records, tx: &mut Transaction) -> Result<Vec<i64>> {
         let id: i64 = row.try_get(0).map_err(decode)?;
         let move_id: i64 = row.try_get(1).map_err(decode)?;
         let quantity: Decimal = row.try_get(2).map_err(decode)?;
-        if cancelled.contains(&move_id) || quantity.is_zero() {
+        let unscanned =
+            scanned_moves.contains(&move_id) && !row.try_get::<_, bool>(4).map_err(decode)?;
+        if cancelled.contains(&move_id) || quantity.is_zero() || unscanned {
             deleted.push(id);
         } else {
             done_lines.push(id);
@@ -615,7 +657,9 @@ async fn validate(records: &Records, tx: &mut Transaction) -> Result<Vec<i64>> {
                 .await?;
         }
     }
+    crate::putaway::complete(records, tx, &done_lines).await?;
     resolve_and_check_lots(records, tx, &done_lines).await?;
+    crate::trade_steps::guard_lines(tx, &move_ids, &done_lines).await?;
     crate::returns::guard_completion(records, tx, &origins, &done_lines).await?;
 
     // one engine call: the released reservations and the on-hand changes, netted per key
@@ -698,7 +742,9 @@ async fn validate(records: &Records, tx: &mut Transaction) -> Result<Vec<i64>> {
         .await?;
     notify_pickings(records, tx, &roots).await?;
     confirm_moves(records, tx, &backorders, true).await?;
-    crate::procurement::propagate_push_and_downstream(records, tx, &done_moves).await?;
+    done_moves.extend(cancel_moves);
+    let settled = crate::trade_steps::settle_short_supply(records, tx, &done_moves).await?;
+    crate::procurement::propagate_push_and_downstream(records, tx, &settled).await?;
     Ok(original_lines)
 }
 
@@ -815,6 +861,7 @@ async fn resolve_and_check_lots(
                             "Serial number cannot appear on multiple lines in the same validation for product '{name}'."
                         )));
                     }
+                    crate::lot::fence_serial(tx, sid).await?;
                     if dst_usage == "internal" && src_usage != "internal" {
                         let existing_qty: Decimal = tx
                             .query(
@@ -848,6 +895,15 @@ async fn resolve_and_check_lots(
 
 #[methods(StockPicking, addon = "stock")]
 impl StockPicking {
+    /// Transfers whose completion is explicitly recorded line by line by an installed workflow.
+    #[method]
+    async fn _picked_line_pickings(
+        _this: &RecordSet<StockPicking>,
+        _tx: &mut Transaction,
+    ) -> Result<Vec<i64>> {
+        Ok(Vec::new())
+    }
+
     /// Done transfers among them are
     /// skipped; see [`validate`] for the refusals.
     #[method]

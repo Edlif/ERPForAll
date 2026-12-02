@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
-//! Direct, one-step receipts of approved purchase orders.
+//! Receipts of approved purchase orders across the warehouse receiving stages.
 
 use std::collections::{BTreeMap, BTreeSet};
 
 use erp_addon_purchase::order::PurchaseOrder;
 use erp_addon_stock::StockPicking;
+use erp_addon_stock::trade_steps::{self, Direction, InternalStep, StageLine};
 use erp_sdk::prelude::*;
 use erp_sdk::{Env, ErrorKind, FieldOp, Operation};
 
@@ -79,6 +80,7 @@ struct PurchaseReceiptMoveLink {
 }
 
 struct OrderDemand {
+    warehouse: Option<i64>,
     order: i64,
     company: i64,
     vendor: i64,
@@ -95,6 +97,8 @@ struct LineDemand {
 }
 
 struct ReceiptPlan {
+    warehouse: i64,
+    stages: Vec<InternalStep>,
     order: OrderDemand,
     operation: i64,
     source: i64,
@@ -154,7 +158,13 @@ async fn authorize_demand(tx: &mut Transaction, orders: &Records) -> Result<()> 
     authorize_fields(
         tx,
         orders,
-        &["name", "company_id", "partner_id", "date_order"],
+        &[
+            "name",
+            "company_id",
+            "partner_id",
+            "date_order",
+            "warehouse_id",
+        ],
     )
     .await?;
     tx.flush().await?;
@@ -237,7 +247,7 @@ async fn demands(tx: &mut Transaction, orders: &[i64]) -> Result<Vec<OrderDemand
     let rows = tx
         .query(
             "SELECT o.id, o.company_id, o.partner_id, o.name, l.id, l.product_id, l.uom_id, \
-                    l.product_qty, COALESCE(l.date_planned, o.date_order), t.type \
+                    l.product_qty, COALESCE(l.date_planned, o.date_order), t.type,o.warehouse_id \
              FROM purchase_order o \
              JOIN purchase_order_line l ON l.order_id = o.id AND l.company_id = o.company_id \
              LEFT JOIN product_product p ON p.id = l.product_id \
@@ -284,6 +294,7 @@ async fn demands(tx: &mut Transaction, orders: &[i64]) -> Result<Vec<OrderDemand
         match result.entry(order) {
             std::collections::btree_map::Entry::Vacant(slot) => {
                 slot.insert(OrderDemand {
+                    warehouse: row.try_get(10).map_err(decode)?,
                     order,
                     company: row.try_get(1).map_err(decode)?,
                     vendor: row.try_get(2).map_err(decode)?,
@@ -321,16 +332,16 @@ async fn prepare(tx: &mut Transaction, orders: &Records) -> Result<Vec<ReceiptPl
         let warehouses = tx
             .query(
                 "SELECT w.reception_steps, w.lot_stock_id, t.id, t.default_location_src_id, \
-                    t.default_location_dest_id, t.code, t.active \
+                    t.default_location_dest_id, t.code, t.active, w.id, w.wh_input_stock_loc_id \
              FROM stock_warehouse w \
              LEFT JOIN stock_picking_type t ON t.id = w.in_type_id AND t.company_id = w.company_id \
-             WHERE w.company_id = $1 AND w.active ORDER BY w.id LIMIT 2",
-                &[&order.company],
+             WHERE w.company_id = $1 AND w.active AND ($2::bigint IS NULL OR w.id=$2) ORDER BY w.id LIMIT 2",
+                &[&order.company,&order.warehouse],
             )
             .await?;
         let [warehouse] = warehouses.as_slice() else {
             return Err(Error::user(format!(
-                "Purchase order {} needs exactly one active warehouse for direct receiving.",
+                "Purchase order {} needs a receiving warehouse. Choose an active warehouse on the purchase order.",
                 order.reference
             )));
         };
@@ -348,17 +359,29 @@ async fn prepare(tx: &mut Transaction, orders: &Records) -> Result<Vec<ReceiptPl
                 order.reference
             )));
         };
-        if steps != "one_step"
-            || kind != Some("incoming")
+        let wh_id: i64 = warehouse.try_get(7).map_err(decode)?;
+        let input: Option<i64> = warehouse.try_get(8).map_err(decode)?;
+        if kind != Some("incoming")
             || active != Some(true)
-            || stock != Some(destination)
+            || (if steps == "one_step" { stock } else { input }) != Some(destination)
         {
             return Err(Error::user(format!(
-                "Purchase order {} needs the warehouse's active one-step incoming operation. Other receipt routes require a later release.",
+                "Purchase order {} needs an active receiving operation delivering to its configured warehouse receiving location.",
                 order.reference
             )));
         }
         let scope = company_scope(orders.env(), order.company);
+        authorize_fields(
+            tx,
+            &scope.records("stock.warehouse")?.browse([wh_id])?,
+            &[
+                "reception_steps",
+                "lot_stock_id",
+                "in_type_id",
+                "wh_input_stock_loc_id",
+            ],
+        )
+        .await?;
         let vendor = scope.records("res.partner")?.browse([order.vendor])?;
         let source = match vendor.cell(tx, "property_stock_supplier").await? {
             Cell::Id(id) => id,
@@ -385,7 +408,19 @@ async fn prepare(tx: &mut Transaction, orders: &Records) -> Result<Vec<ReceiptPl
                 order.reference
             )));
         }
+        let stages = trade_steps::resolve(
+            tx,
+            wh_id,
+            order.company,
+            Direction::Incoming,
+            steps,
+            stock.ok_or_else(|| Error::user("The warehouse needs a stock location."))?,
+            destination,
+        )
+        .await?;
         plans.push(ReceiptPlan {
+            warehouse: wh_id,
+            stages,
             order,
             operation,
             source,
@@ -404,7 +439,7 @@ impl ReceiptPlan {
             .set_cell("picking_type_id", Cell::Id(self.operation))
             .set_cell("location_id", Cell::Id(self.source))
             .set_cell("location_dest_id", Cell::Id(self.destination))
-            .set_cell("origin", Cell::Str(self.order.reference.into()));
+            .set_cell("origin", Cell::Str(self.order.reference.as_str().into()));
         let scheduled = self
             .order
             .lines
@@ -433,6 +468,17 @@ impl ReceiptPlan {
             }
         };
         let lines: Vec<i64> = self.order.lines.iter().map(|line| line.line).collect();
+        let stage_lines = self
+            .order
+            .lines
+            .iter()
+            .map(|l| StageLine {
+                product: l.product,
+                unit: l.unit,
+                quantity: l.quantity,
+                scheduled: l.scheduled,
+            })
+            .collect::<Vec<_>>();
         let vals = self
             .order
             .lines
@@ -457,7 +503,20 @@ impl ReceiptPlan {
                 "Receipt move creation did not preserve the purchase lines.",
             ));
         }
-        let () = picking.call(tx, "action_confirm", ()).await?;
+        trade_steps::confirm(
+            tx,
+            &picking,
+            &move_ids,
+            company,
+            self.warehouse,
+            Direction::Incoming,
+            &self.stages,
+            &stage_lines,
+            self.order.vendor,
+            &self.order.reference,
+            scheduled,
+        )
+        .await?;
         tx.execute(
             "INSERT INTO purchase_stock_receipt_link (company_id, order_id, picking_id) VALUES ($1, $2, $3)",
             &[&company, &self.order.order, &picking_id],
@@ -482,6 +541,14 @@ impl ReceiptPlan {
 
 #[extend(PurchaseOrder, addon = "purchase_stock")]
 struct PurchaseOrderReceipt {
+    #[field(
+        many2one,
+        comodel = "stock.warehouse",
+        check_company = true,
+        ondelete = "restrict",
+        string = "Receiving Warehouse"
+    )]
+    warehouse_id: Option<RecId>,
     /// The original direct transfer visible to the order reader.
     #[field(
         many2one,
@@ -505,6 +572,28 @@ struct PurchaseOrderReceipt {
 
 #[methods(PurchaseOrder, addon = "purchase_stock")]
 impl PurchaseOrderReceipt {
+    #[method(override)]
+    async fn write(
+        this: &RecordSet<PurchaseOrder>,
+        tx: &mut Transaction,
+        vals: RawVals,
+        sup: Super,
+    ) -> Result<()> {
+        let orders = this.as_records();
+        if vals.contains("warehouse_id") && !orders.is_empty() {
+            orders.check_access(tx, Operation::Write).await?;
+            orders.lock_for_update(tx, false).await?;
+            tx.flush().await?;
+            let frozen=tx.query("SELECT 1 FROM purchase_order o WHERE id=ANY($1) AND
+                (o.state IS NULL OR o.state NOT IN ('draft','sent','to approve') OR EXISTS(SELECT 1 FROM purchase_stock_receipt_link l WHERE l.order_id=o.id)) LIMIT 1",&[&orders.ids()]).await?;
+            if !frozen.is_empty() {
+                return Err(Error::user(
+                    "Change the receiving warehouse before approving the purchase order.",
+                ));
+            }
+        }
+        sup.call(tx, orders, (vals,)).await
+    }
     #[compute(depends = ["state", "company_id"], depends_context = ["uid", "allowed_company_ids"])]
     async fn _compute_direct_receipt_id(
         this: &RecordSet<PurchaseOrder>,
@@ -583,20 +672,21 @@ impl PurchaseOrderReceipt {
         orders.check_access(tx, Operation::Write).await?;
         tx.savepoint(async move |tx| {
             let rows = tx.query(
-                "SELECT l.company_id, l.picking_id, p.state, \
-                        EXISTS(SELECT 1 FROM stock_picking child WHERE child.backorder_id = p.id) \
-                 FROM purchase_stock_receipt_link l JOIN stock_picking p ON p.id = l.picking_id \
-                 WHERE l.order_id = ANY($1) ORDER BY l.company_id, l.picking_id",
+                "SELECT l.company_id,p.id,p.state, \
+                        EXISTS(SELECT 1 FROM stock_picking child WHERE child.backorder_id=p.id),l.picking_id
+                 FROM purchase_stock_receipt_link l LEFT JOIN stock_warehouse_transfer_stage stage ON stage.root_id=l.picking_id
+                 JOIN stock_picking p ON p.id=COALESCE(stage.picking_id,l.picking_id) AND p.company_id=l.company_id
+                 WHERE l.order_id=ANY($1) ORDER BY l.company_id,l.picking_id,stage.step DESC NULLS LAST,p.id",
                 &[&orders.ids()],
             ).await?;
             for row in rows {
                 let has_backorder: bool = row.try_get(3).map_err(decode)?;
                 if has_backorder {
-                    return Err(Error::user("Cancelling a purchase order with a receipt backorder requires a later release."));
+                    return Err(Error::user("A receipt has already been partly completed. Return the received goods before closing the purchase order."));
                 }
                 let state: &str = row.try_get(2).map_err(decode)?;
                 if state == "done" {
-                    let picking: i64 = row.try_get(1).map_err(decode)?;
+                    let picking: i64 = row.try_get(4).map_err(decode)?;
                     return Err(Error::user(done_receipt(tx, orders.env(), picking).await?));
                 }
                 if state == "cancel" {
@@ -604,7 +694,12 @@ impl PurchaseOrderReceipt {
                 }
                 let company: i64 = row.try_get(0).map_err(decode)?;
                 let picking: i64 = row.try_get(1).map_err(decode)?;
-                let receipt = company_scope(orders.env(), company).records("stock.picking")?.browse([picking])?;
+                let root:i64=row.try_get(4).map_err(decode)?;
+                let scope=company_scope(orders.env(), company);
+                // Only reverse the internal stages created with this order, after the
+                // caller's purchase access check. The receipt itself retains its ACLs.
+                let scope=if picking==root {scope} else {scope.sudo(true)};
+                let receipt=scope.records("stock.picking")?.browse([picking])?;
                 let () = receipt.call(tx, "action_cancel", ()).await?;
             }
             sup.call(tx, &orders, ()).await
@@ -733,7 +828,10 @@ async fn readable_direct_documents(
              SELECT l.order_id, m.picking_id FROM stock_move m
              JOIN stock_move root ON root.id=m.backorder_root_move_id AND root.company_id=m.company_id
              JOIN purchase_stock_receipt_link l ON l.picking_id=root.picking_id AND l.company_id=m.company_id
-             WHERE m.picking_id=ANY($2)",
+             WHERE m.picking_id=ANY($2)
+             UNION SELECT l.order_id,stage.picking_id FROM purchase_stock_receipt_link l
+             JOIN stock_warehouse_transfer_stage stage ON stage.root_id=l.picking_id
+             WHERE stage.picking_id=ANY($2)",
                 &[order_ids, picking_ids],
             )
             .await?;

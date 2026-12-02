@@ -186,3 +186,13 @@ async fn ship_only_delivery_routes(tx: &mut Transaction, _from: &SemverVersion) 
     let env = tx.env();
     crate::warehouse_setup::backfill_ship_only_routes(tx, &env).await
 }
+
+/// Legacy step changes enabled rules without changing the operation types used by orders.
+/// Only repair generated defaults. Existing transfers retain their captured locations.
+#[erp_sdk::migration(addon = "stock", version = "1.20", stage = post)]
+async fn staged_operation_defaults(tx: &mut Transaction, _from: &SemverVersion) -> Result<()> {
+    let ids=tx.query("SELECT id FROM stock_warehouse WHERE reception_steps<>'one_step' OR delivery_steps<>'ship_only' ORDER BY id",&[])
+        .await?.iter().map(|r|r.try_get(0)).collect::<std::result::Result<Vec<i64>,_>>()
+        .map_err(|e|Error::db("Could not identify warehouses with multiple steps.").with_source(e))?;
+    crate::procurement::sync_stage_locations(tx, &ids).await
+}

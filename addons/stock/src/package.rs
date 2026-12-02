@@ -231,6 +231,16 @@ impl StockPackage {
         sup: Super,
     ) -> Result<()> {
         crate::features::require(this.env(), tx, crate::features::PACKAGES, "Packages").await?;
+        if let Some(parent) = vals.get("parent_package_id") {
+            let records = this.as_records();
+            records.check_access(tx, Operation::Write).await?;
+            tx.flush().await?;
+            let mut boxes = records.ids();
+            if let Cell::Id(id) = parent {
+                boxes.push(*id);
+            }
+            crate::package_transfer::fence_containers(tx, &boxes).await?;
+        }
         sup.call(tx, this.as_records(), (vals,)).await
     }
     #[method(override)]

@@ -21,6 +21,7 @@ use erp_sdk::{ErrorKind, Operation, ValueMap};
 use crate::location::StockLocation;
 use crate::picking::StockPicking;
 use crate::warehouse::StockWarehouse;
+use crate::{StockLot, StockPackage};
 
 /// The quants that count as on hand: those in internal locations.
 const INTERNAL: (&str, &str) = ("location_id.usage", "internal");
@@ -744,6 +745,146 @@ impl PartnerStockPickings {
             "Transfers",
             "stock.picking",
             vec![leaf("partner_id", "=", Value::Int(id))],
+        )
+        .await
+    }
+}
+
+#[methods(StockLot, addon = "stock")]
+impl StockLot {
+    #[method]
+    #[rpc(effect=read)]
+    async fn action_view_bin_stock(
+        this: &RecordSet<StockLot>,
+        tx: &mut Transaction,
+    ) -> Result<Value> {
+        let records = this.as_records();
+        let id = the_one(records, tx).await?;
+        window(
+            tx,
+            records,
+            "Current Stock",
+            "stock.quant",
+            vec![
+                leaf("lot_id", "=", Value::Int(id)),
+                leaf("location_id.usage", "=", Value::str("internal")),
+                leaf("quantity", "!=", Value::Int(0)),
+            ],
+        )
+        .await
+    }
+    #[method]
+    #[rpc(effect=read)]
+    async fn action_view_movement_history(
+        this: &RecordSet<StockLot>,
+        tx: &mut Transaction,
+    ) -> Result<Value> {
+        let records = this.as_records();
+        let id = the_one(records, tx).await?;
+        window(
+            tx,
+            records,
+            "Movement History",
+            "stock.move.line",
+            vec![
+                leaf("lot_id", "=", Value::Int(id)),
+                leaf("membership", "=", Value::str("done")),
+            ],
+        )
+        .await
+    }
+    #[method]
+    #[rpc(effect=read)]
+    async fn action_view_customer_deliveries(
+        this: &RecordSet<StockLot>,
+        tx: &mut Transaction,
+    ) -> Result<Value> {
+        let records = this.as_records();
+        let id = the_one(records, tx).await?;
+        window(
+            tx,
+            records,
+            "Customer Deliveries",
+            "stock.picking",
+            vec![
+                leaf("move_line_ids.lot_id", "=", Value::Int(id)),
+                leaf("state", "=", Value::str("done")),
+                leaf("picking_type_id.code", "=", Value::str("outgoing")),
+            ],
+        )
+        .await
+    }
+}
+
+#[methods(StockPackage, addon = "stock")]
+impl StockPackage {
+    #[method]
+    #[rpc(effect=read)]
+    async fn action_view_bin_stock(
+        this: &RecordSet<StockPackage>,
+        tx: &mut Transaction,
+    ) -> Result<Value> {
+        let records = this.as_records();
+        let id = the_one(records, tx).await?;
+        window(
+            tx,
+            records,
+            "Current Stock",
+            "stock.quant",
+            vec![
+                leaf("package_id", "child_of", Value::Int(id)),
+                leaf("location_id.usage", "=", Value::str("internal")),
+                leaf("quantity", "!=", Value::Int(0)),
+            ],
+        )
+        .await
+    }
+    #[method]
+    #[rpc(effect=read)]
+    async fn action_view_movement_history(
+        this: &RecordSet<StockPackage>,
+        tx: &mut Transaction,
+    ) -> Result<Value> {
+        let records = this.as_records();
+        let id = the_one(records, tx).await?;
+        window(
+            tx,
+            records,
+            "Movement History",
+            "stock.move.line",
+            vec![
+                Value::str("|"),
+                leaf("package_id", "child_of", Value::Int(id)),
+                leaf("result_package_id", "child_of", Value::Int(id)),
+                leaf("membership", "=", Value::str("done")),
+            ],
+        )
+        .await
+    }
+    #[method]
+    #[rpc(effect=read)]
+    async fn action_view_customer_deliveries(
+        this: &RecordSet<StockPackage>,
+        tx: &mut Transaction,
+    ) -> Result<Value> {
+        let records = this.as_records();
+        let id = the_one(records, tx).await?;
+        window(
+            tx,
+            records,
+            "Customer Deliveries",
+            "stock.picking",
+            vec![
+                Value::str("|"),
+                leaf("move_line_ids.package_id", "child_of", Value::Int(id)),
+                leaf(
+                    "move_line_ids.result_package_id",
+                    "child_of",
+                    Value::Int(id),
+                ),
+                leaf("state", "=", Value::str("done")),
+                leaf("picking_type_id.code", "=", Value::str("outgoing")),
+            ],
         )
         .await
     }

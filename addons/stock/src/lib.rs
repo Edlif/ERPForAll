@@ -53,6 +53,7 @@ mod operation_type_reservation;
 pub mod orderpoint;
 pub mod orderpoint_ops;
 pub mod package;
+mod package_transfer;
 pub mod picking;
 mod picking_detailed_operations;
 pub mod procurement;
@@ -74,6 +75,7 @@ pub mod stock_move;
 pub mod stock_move_line;
 pub mod storage;
 pub mod tracking;
+pub mod trade_steps;
 pub mod warehouse;
 mod warehouse_setup;
 mod warnings;
@@ -137,6 +139,7 @@ pub use done::{CANCELLED_PICKING_WRITABLE, DONE_MOVE_WRITABLE, DONE_PICKING_WRIT
 // The transfer's own rules: defaults and reference from the operation type, cancel, delete.
 mod picking_flow;
 mod returns;
+mod serial_receipt;
 mod smart_buttons;
 
 // Status changes of transfers written by the stock statements, reported for their history.

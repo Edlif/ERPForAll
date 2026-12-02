@@ -30,6 +30,7 @@ export function partitionKey(p: PosPartition): string {
 }
 
 export interface DraftLine {
+  readonly lotName?: string;
   readonly bundle?: BundleSelection;
   readonly key: string;
   readonly productId: number;

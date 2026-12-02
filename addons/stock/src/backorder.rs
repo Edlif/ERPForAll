@@ -126,9 +126,9 @@ pub(super) async fn split(
              WHERE m.id=ANY($1) AND (p.return_id IS NOT NULL OR m.origin_returned_move_id IS NOT NULL
                OR m.is_scrap IS TRUE OR m.is_inventory IS TRUE
                OR m.packaging_uom_id IS NOT NULL OR m.procure_method IS DISTINCT FROM 'make_to_stock'
-               OR NOT ((t.code='incoming' AND src.usage='supplier' AND dst.usage='internal')
+               OR (NOT EXISTS (SELECT 1 FROM stock_warehouse_transfer_stage s WHERE s.picking_id=p.id) AND (NOT ((t.code='incoming' AND src.usage='supplier' AND dst.usage='internal')
                     OR (t.code='outgoing' AND src.usage='internal' AND dst.usage='customer'))
-               OR EXISTS (SELECT 1 FROM stock_move_move_rel r WHERE r.move_orig_id=m.id OR r.move_dest_id=m.id))
+               OR EXISTS (SELECT 1 FROM stock_move_move_rel r WHERE r.move_orig_id=m.id OR r.move_dest_id=m.id))))
              LIMIT 1", &[&ids],
         ).await?;
         if !unsupported.is_empty() {
@@ -184,6 +184,25 @@ pub(super) async fn split(
                 "Some backorder movements could not be linked to their original demand.",
             ));
         }
+        let staged = tx
+            .execute(
+                "INSERT INTO stock_warehouse_transfer_stage (root_id,picking_id,step)
+             SELECT root_id,$2,step FROM stock_warehouse_transfer_stage WHERE picking_id=$1",
+                &[parent, &child_id],
+            )
+            .await?
+            > 0;
+        if staged {
+            // The remaining demand has the same suppliers and consumers as the
+            // original. All branches must settle before a subsequent stage can reserve.
+            tx.execute("WITH pairs AS (SELECT * FROM unnest($1::bigint[], $2::bigint[]) AS p(src,child))
+                INSERT INTO stock_move_move_rel(move_orig_id,move_dest_id)
+                SELECT r.move_orig_id,p.child FROM pairs p JOIN stock_move_move_rel r ON r.move_dest_id=p.src
+                UNION SELECT p.child,r.move_dest_id FROM pairs p JOIN stock_move_move_rel r ON r.move_orig_id=p.src
+                ON CONFLICT DO NOTHING",&[&ids,&child_ids]).await?;
+            tx.invalidate_model("stock.move", Some(&["move_orig_ids", "move_dest_ids"]))
+                .await?;
+        }
         tx.invalidate_model("stock.move", Some(&["backorder_root_move_id"]))
             .await?;
         // Keep the native UoM projection and counter triggers in sync with the completed fraction.
@@ -214,13 +233,14 @@ pub(super) async fn guard_identity(
         "picking_type_id",
         "location_id",
         "location_dest_id",
+        "uom_id",
     ];
     if !fields.iter().any(|field| vals.contains(field)) {
         return Ok(());
     }
     moves.check_access(tx, Operation::Write).await?;
     let linked: Vec<i64> = tx.query(
-        "SELECT id FROM stock_move WHERE id=ANY($1) AND backorder_root_move_id IS NOT NULL ORDER BY id",
+        "SELECT m.id FROM stock_move m WHERE m.id=ANY($1) AND (m.backorder_root_move_id IS NOT NULL OR EXISTS(SELECT 1 FROM stock_warehouse_transfer_stage stage WHERE stage.picking_id=m.picking_id)) ORDER BY m.id",
         &[&moves.ids()],
     ).await?.iter().map(|row| row.try_get(0)).collect::<std::result::Result<_,_>>()
      .map_err(|e| Error::db("Could not read the original demand of this stock move.").with_source(e))?;
@@ -237,7 +257,7 @@ pub(super) async fn guard_identity(
                 .any(|old| old != value)
         {
             return Err(Error::validation(
-                "The product, company, transfer and route of an automatic backorder remain with its original demand.",
+                "This warehouse demand retains its original product, unit, company, transfer and route.",
             ));
         }
     }

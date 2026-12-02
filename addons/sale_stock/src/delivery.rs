@@ -10,6 +10,7 @@ use erp_sdk::prelude::*;
 use erp_sdk::{Context, Env, ErrorKind, FieldOp, Operation};
 
 use super::route::{self, Route};
+use erp_addon_stock::trade_steps::{self, Direction, StageLine};
 
 const DEMAND_ACCESS: &str = "The source records for this sales delivery are not accessible.";
 
@@ -359,7 +360,7 @@ async fn plans(tx: &mut Transaction, orders: &Records) -> Result<Vec<Plan>> {
             "SELECT o.id FROM sale_order o WHERE o.id = ANY($1) AND (
              o.warehouse_id IS NOT NULL OR EXISTS (
                  SELECT 1 FROM stock_warehouse w WHERE w.company_id = o.company_id
-                   AND w.active AND w.delivery_route_id IS NOT NULL))",
+                   AND w.active AND (w.delivery_route_id IS NOT NULL OR w.delivery_steps IN ('pick_ship','pick_pack_ship'))))",
             &[&ids],
         )
         .await?
@@ -537,7 +538,7 @@ impl Plan {
             .set_cell("picking_type_id", Cell::Id(self.route.operation))
             .set_cell("location_id", Cell::Id(self.route.source))
             .set_cell("location_dest_id", Cell::Id(self.route.destination))
-            .set_cell("origin", Cell::Str(self.reference.into()))
+            .set_cell("origin", Cell::Str(self.reference.as_str().into()))
             .set_cell("partner_id", Cell::Id(self.shipping));
         let picking = env
             .records("stock.picking")?
@@ -559,6 +560,16 @@ impl Plan {
         let picking_id = *picking_id;
         let slots: Vec<Option<i64>> = self.moves.iter().map(|line| line.slot).collect();
         let lines: Vec<i64> = self.moves.iter().map(|line| line.line).collect();
+        let stage_lines = self
+            .moves
+            .iter()
+            .map(|l| StageLine {
+                product: l.product,
+                unit: Some(l.unit),
+                quantity: l.quantity,
+                scheduled: self.scheduled,
+            })
+            .collect::<Vec<_>>();
         let values = self
             .moves
             .into_iter()
@@ -571,7 +582,10 @@ impl Plan {
                     .set_cell("product_uom_qty", Cell::Decimal(line.quantity))
                     .set_cell("date", Cell::DateTime(self.scheduled))
                     .set_cell("warehouse_id", Cell::Id(self.route.warehouse))
-                    .set_cell("rule_id", Cell::Id(self.route.rule))
+                    .set_cell(
+                        "rule_id",
+                        self.route.rule.map(Cell::Id).unwrap_or(Cell::Null),
+                    )
                     .set_cell("procure_method", Cell::Str("make_to_stock".into()))
             })
             .collect();
@@ -582,7 +596,20 @@ impl Plan {
                 "Direct delivery did not preserve order-line membership.",
             ));
         }
-        let () = picking.call(tx, "action_confirm", ()).await?;
+        trade_steps::confirm(
+            tx,
+            &picking,
+            &moves,
+            self.company,
+            self.route.warehouse,
+            Direction::Outgoing,
+            &self.route.stages,
+            &stage_lines,
+            self.shipping,
+            &self.reference,
+            self.scheduled,
+        )
+        .await?;
         tx.execute(
             "INSERT INTO sale_stock_delivery_link (company_id, order_id, picking_id) VALUES ($1, $2, $3)",
             &[&self.company, &self.order, &picking_id],
@@ -674,13 +701,13 @@ impl DirectSalesOrder {
         orders.check_access(tx, Operation::Write).await?;
         tx.flush().await?;
         let open = tx.query(
-            "SELECT 1 FROM sale_stock_delivery_link l JOIN stock_picking p ON p.id = l.picking_id
+            "SELECT 1 FROM sale_stock_delivery_link l LEFT JOIN stock_warehouse_transfer_stage stage ON stage.root_id=l.picking_id JOIN stock_picking p ON p.id=COALESCE(stage.picking_id,l.picking_id)
              WHERE l.order_id = ANY($1) AND p.state IS DISTINCT FROM 'cancel' LIMIT 1",
             &[&orders.ids()],
         ).await?;
         if !open.is_empty() {
             return Err(Error::user(
-                "Cancel the linked transfer in Inventory before cancelling its sales order. Completed deliveries require the a later release returns workflow.",
+                "Cancel the linked transfer in Inventory before cancelling its sales order. Use a return transfer for goods already moved.",
             ));
         }
         sup.call(tx, orders, ()).await
@@ -702,7 +729,7 @@ impl DirectSalesOrder {
         for row in tx
             .query(
                 "SELECT DISTINCT l.order_id::int8 FROM sale_stock_delivery_link l \
-                 JOIN stock_picking p ON p.id = l.picking_id \
+                 LEFT JOIN stock_warehouse_transfer_stage stage ON stage.root_id=l.picking_id JOIN stock_picking p ON p.id=COALESCE(stage.picking_id,l.picking_id) \
                  WHERE l.order_id = ANY($1) AND p.state = 'done'",
                 &[&orders.ids()],
             )
@@ -776,7 +803,10 @@ async fn readable_direct_documents(
              SELECT l.order_id, m.picking_id FROM stock_move m
              JOIN stock_move root ON root.id=m.backorder_root_move_id AND root.company_id=m.company_id
              JOIN sale_stock_delivery_link l ON l.picking_id=root.picking_id AND l.company_id=m.company_id
-             WHERE m.picking_id=ANY($2)",
+             WHERE m.picking_id=ANY($2)
+             UNION SELECT l.order_id,stage.picking_id FROM sale_stock_delivery_link l
+             JOIN stock_warehouse_transfer_stage stage ON stage.root_id=l.picking_id
+             WHERE stage.picking_id=ANY($2)",
                 &[order_ids, picking_ids],
             )
             .await?;

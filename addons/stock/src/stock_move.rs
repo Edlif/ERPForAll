@@ -484,6 +484,9 @@ pub struct StockMove {
     /// Reference; its compute is's.
     #[field(char, readonly = true, copy = false, string = "Reference")]
     pub reference: Option<Arc<str>>,
+    /// Whether the current operation can create serial numbers at receipt.
+    #[field(boolean, compute = "_compute_can_generate_serials", readonly = true)]
+    pub can_generate_serials: bool,
     /// First serial or lot number to generate.
     #[field(char, string = "First SN/Lot")]
     pub next_serial: Option<Arc<str>>,

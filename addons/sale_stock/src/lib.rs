@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
-//! The direct one-step delivery bridge between Sales and Inventory.
+//! The delivery bridge between Sales and Inventory, using the warehouse's shipping steps.
 
 erp_sdk::addon!(
     name = "sale_stock",

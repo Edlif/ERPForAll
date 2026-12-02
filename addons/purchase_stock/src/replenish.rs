@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
-//! Manual, direct-warehouse Buy replenishment (/016/080).
+//! Manual warehouse Buy replenishment (/016/080).
 use erp_addon_product::{SellerInfo, SellerQuery};
 use erp_addon_stock::position::{PositionMeasure, PositionRequest, PositionScope, stock_position};
 use erp_addon_stock::{StockRule, StockWarehouseOrderpoint};
@@ -148,7 +148,7 @@ async fn replenish(tx: &mut Transaction, point: &Records) -> Result<Value> {
             "Enable Advanced Routes in Inventory settings to replenish using a custom Buy route.",
         ));
     }
-    direct_buy_route(tx, &env, company, wh, stock, route).await?;
+    warehouse_buy_route(tx, &env, company, wh, stock, route).await?;
     let product = id(tx, point, "product_id").await?;
     let unit = id(
         tx,
@@ -217,6 +217,7 @@ async fn replenish(tx: &mut Transaction, point: &Records) -> Result<Value> {
     let vals = RawVals::new()
         .set_cell("partner_id", Cell::Id(*partner))
         .set_cell("company_id", Cell::Id(company))
+        .set_cell("warehouse_id", Cell::Id(wh))
         .set_cell("origin", point.cell(tx, "name").await?)
         .set_commands("order_line", [Command::Create(line)]);
     let order = orders.create(tx, vec![vals]).await?;
@@ -225,7 +226,7 @@ async fn replenish(tx: &mut Transaction, point: &Records) -> Result<Value> {
     open_rfq(tx, &order).await
 }
 
-async fn direct_buy_route(
+async fn warehouse_buy_route(
     tx: &mut Transaction,
     env: &Env,
     company: i64,
@@ -233,43 +234,42 @@ async fn direct_buy_route(
     stock: i64,
     route: i64,
 ) -> Result<()> {
-    let eligible = tx
-        .query(
-            "SELECT id FROM stock_warehouse WHERE company_id=$1 AND active ORDER BY id LIMIT 2",
-            &[&company],
-        )
-        .await?;
-    let warehouses = eligible
-        .iter()
-        .map(|row| row.try_get::<_, i64>(0).map_err(db))
-        .collect::<Result<Vec<_>>>()?;
-    env.records("stock.warehouse")?
-        .browse(warehouses.iter().copied())?
-        .check_access(tx, Operation::Read)
-        .await?;
-    if warehouses != [warehouse] {
-        return Err(Error::user(
-            "Direct Buy replenishment requires one active receiving warehouse in this company.",
-        ));
-    }
     let wh = env.records("stock.warehouse")?.browse([warehouse])?;
+    wh.check_access(tx, Operation::Read).await?;
     let operation = id(tx, &wh, "in_type_id").await?;
     if wh.cell(tx, "active").await? != Cell::Bool(true)
-        || wh.cell(tx, "reception_steps").await? != Cell::Str("one_step".into())
         || id(tx, &wh, "lot_stock_id").await? != stock
         || id(tx, &wh, "company_id").await? != company
     {
         return Err(Error::user(
-            "Choose the stock location of an active one-step receiving warehouse.",
+            "Choose the stock location of an active receiving warehouse.",
         ));
     }
+    let Cell::Str(policy) = wh.cell(tx, "reception_steps").await? else {
+        return Err(Error::user("Set the receiving steps on the warehouse."));
+    };
+    let dock = if policy.as_ref() == "one_step" {
+        stock
+    } else {
+        id(tx, &wh, "wh_input_stock_loc_id").await?
+    };
+    erp_addon_stock::trade_steps::resolve(
+        tx,
+        warehouse,
+        company,
+        erp_addon_stock::trade_steps::Direction::Incoming,
+        &policy,
+        stock,
+        dock,
+    )
+    .await?;
     let incoming = env.records("stock.picking.type")?.browse([operation])?;
     if incoming.cell(tx, "active").await? != Cell::Bool(true)
         || incoming.cell(tx, "code").await? != Cell::Str("incoming".into())
-        || id(tx, &incoming, "default_location_dest_id").await? != stock
+        || id(tx, &incoming, "default_location_dest_id").await? != dock
     {
         return Err(Error::user(
-            "Configure this warehouse's active incoming operation to deliver directly to stock.",
+            "Configure this warehouse's incoming operation for its receiving steps.",
         ));
     }
     let supplier = id(tx, &incoming, "default_location_src_id").await?;

@@ -55,6 +55,12 @@ describe("Stage 0 · POS Wire contracts & golden fixtures", () => {
     expect(decodeRestaurantCheckoutResponse(RESTAURANT_CHECKOUT_FIXTURE).order_id).toBe(92);
   });
 
+  test("preserves the selected lot or serial when a draft is sent to the register", () => {
+    const cart = { key: "cart-a", lines: [{ key: "k1", product_id: 47, qty: "1", lot_name: "SN-021" }], payments: [] };
+    expect(JSON.parse(encodeCartPayload(cart)).lines[0].lot_name).toBe("SN-021");
+    expect(() => encodeCartPayload({ ...cart, lines: [{ ...cart.lines[0]!, lot_name: "" }] })).toThrow(WireValidationError);
+  });
+
   test("encodes canonical cart and refund payloads and rejects malformed inputs", () => {
     const encoded = encodeCartPayload({
       key: "reg-jkt-6c425ac0",

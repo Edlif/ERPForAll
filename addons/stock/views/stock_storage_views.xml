@@ -94,6 +94,7 @@
     <field name="model">stock.putaway.rule</field>
     <field name="arch" type="xml">
       <form record_mode="record">
+        <header><button name="action_preview_placement" type="object" string="Try Placement"/></header>
         <sheet>
           <group>
             <group string="When">
@@ -138,5 +139,23 @@
     <field name="view_mode">list,form</field>
     <field name="view_id" ref="view_stock_putaway_rule_list"/>
     <field name="search_view_id" ref="view_stock_putaway_rule_search"/>
+  </record>
+  <record id="view_stock_placement_preview_form" model="ir.ui.view">
+    <field name="name">stock.placement.preview.form</field>
+    <field name="model">stock.placement.preview</field>
+    <field name="arch" type="xml">
+      <form string="Try Placement">
+        <header><button name="action_calculate" type="object" string="Calculate Placement" class="oe_highlight"/></header>
+        <sheet>
+          <group>
+            <group string="Incoming Stock"><field name="product_id"/><field name="quantity"/><field name="package_type_id"/></group>
+            <group string="Warehouse"><field name="company_id"/><field name="location_id"/></group>
+          </group>
+          <group string="Placement Result">
+            <field name="result_location_id" readonly="1"/><field name="result_rule_id" readonly="1"/><field name="result_reason" readonly="1"/>
+          </group>
+        </sheet>
+      </form>
+    </field>
   </record>
 </erp>

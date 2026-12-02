@@ -21,18 +21,15 @@ async fn validate_item(tx: &mut Transaction, env: &Env, row: &J) -> Result<bool>
     if !stocked {
         return Ok(false);
     }
-    if product
-        .related(tx, "product_tmpl_id")
-        .await?
-        .cell(tx, "tracking")
-        .await?
-        != Cell::Str("none".into())
-    {
-        return Err(invalid(
-            "This item requires lot or serial selection before it can be fulfilled through POS.",
-        ));
-    }
+    let tracking = text(
+        product
+            .related(tx, "product_tmpl_id")
+            .await?
+            .cell(tx, "tracking")
+            .await?,
+    )?;
     let qty = positive(&row["qty"])?;
+    validate_tracking(&tracking, row["lot_name"].as_str(), qty)?;
     let unit = env.records("uom.uom")?.browse([id(&row["uom_id"])?])?;
     let rounded: Decimal = unit.call(tx, "round", (qty,)).await?;
     if rounded != qty {
@@ -41,6 +38,110 @@ async fn validate_item(tx: &mut Transaction, env: &Env, row: &J) -> Result<bool>
         ));
     }
     Ok(true)
+}
+
+fn validate_tracking(mode: &str, name: Option<&str>, qty: Decimal) -> Result<()> {
+    match (mode, name) {
+        ("none", None) | ("lot", Some(_)) => Ok(()),
+        ("serial", Some(_)) if qty == Decimal::ONE => Ok(()),
+        ("serial", Some(_)) => Err(invalid(
+            "Sell each serial number on a separate receipt item with quantity one.",
+        )),
+        ("lot" | "serial", None) => Err(invalid(
+            "Scan or enter the lot or serial number for this receipt item.",
+        )),
+        _ => Err(invalid(
+            "The selected identity does not match the product tracking policy.",
+        )),
+    }
+}
+
+/// Allocate only the register's own stock of this identity. The ordinary move-line writer
+/// reserves these exact keys, including their bins and packages, in the sale transaction.
+async fn tracked_lines(
+    tx: &mut Transaction,
+    item: &Records,
+    source: i64,
+    receipt_item: &Records,
+    input: &J,
+    refund: bool,
+    used: &mut BTreeMap<i64, Decimal>,
+) -> Result<Vec<RawVals>> {
+    let base = RawVals::new().set_cell("move_id", Cell::Id(item.int()?));
+    let qty = positive(&input["qty"])?;
+    let Some(name) = input["lot_name"].as_str() else {
+        return Ok(vec![base.set_cell("quantity", Cell::Decimal(qty))]);
+    };
+    if refund {
+        let original = receipt_item
+            .related(tx, "original_line_id")
+            .await?
+            .related(tx, "stock_move_id")
+            .await?;
+        let lots = tx.query("SELECT DISTINCT lot_id FROM stock_move_line WHERE move_id=$1 AND membership='done'", &[&original.int()?]).await?;
+        let [lot] = lots.as_slice() else {
+            return Err(invalid(
+                "The original receipt item must identify one shipped lot or serial number.",
+            ));
+        };
+        let lot: i64 = lot
+            .try_get(0)
+            .map_err(|_| invalid("The original sale has no tracked stock identity."))?;
+        return Ok(vec![
+            base.set_cell("lot_id", Cell::Id(lot))
+                .set_cell("quantity", Cell::Decimal(qty)),
+        ]);
+    }
+    let company = relation(item.cell(tx, "company_id").await?)?;
+    let product = id(&input["product_id"])?;
+    let rows = tx.query(
+        "SELECT q.id, q.location_id, q.package_id, q.lot_id, q.quantity-q.reserved_quantity
+           FROM stock_quant q JOIN stock_lot lot ON lot.id=q.lot_id
+           JOIN stock_location site ON site.id=$3
+           JOIN stock_location bin ON bin.id=q.location_id AND bin.parent_path LIKE site.parent_path || '%'
+          WHERE q.company_id=$1 AND q.product_id=$2 AND q.owner_id IS NULL AND lot.name=$4
+            AND (lot.company_id=$1 OR lot.company_id IS NULL) AND bin.usage='internal' AND bin.active
+            AND q.quantity>q.reserved_quantity ORDER BY q.id FOR UPDATE OF q",
+        &[&company,&product,&source,&name]).await?;
+    let mut remaining = qty;
+    let mut lines = Vec::new();
+    for row in rows {
+        let id: i64 = row
+            .try_get(0)
+            .map_err(|_| invalid("Invalid stock balance."))?;
+        let already = used.entry(id).or_default();
+        let free: Decimal = row
+            .try_get(4)
+            .map_err(|_| invalid("Invalid stock quantity."))?;
+        let take = (free - *already).min(remaining);
+        if take <= Decimal::ZERO {
+            continue;
+        }
+        let bin: i64 = row
+            .try_get(1)
+            .map_err(|_| invalid("Invalid register bin."))?;
+        let package: Option<i64> = row
+            .try_get(2)
+            .map_err(|_| invalid("Invalid stock package."))?;
+        let lot: i64 = row.try_get(3).map_err(|_| invalid("Invalid stock lot."))?;
+        let mut line = base
+            .clone()
+            .set_cell("location_id", Cell::Id(bin))
+            .set_cell("lot_id", Cell::Id(lot))
+            .set_cell("quantity", Cell::Decimal(take));
+        if let Some(package) = package {
+            line.insert("package_id".into(), Cell::Id(package));
+        }
+        lines.push(line);
+        *already += take;
+        remaining -= take;
+        if remaining.is_zero() {
+            return Ok(lines);
+        }
+    }
+    Err(invalid(
+        "Insufficient available stock for this lot or serial number at the register.",
+    ))
 }
 
 async fn route_location(
@@ -157,7 +258,7 @@ pub(crate) async fn fulfil(
 
     let mut move_vals = Vec::with_capacity(stocked.len());
     let mut sale_lines = Vec::with_capacity(stocked.len());
-    for line in stocked {
+    for &line in &stocked {
         let line_key = line["key"]
             .as_str()
             .ok_or_else(|| invalid("Missing receipt item key."))?;
@@ -188,6 +289,14 @@ pub(crate) async fn fulfil(
         return Err(Error::invariant(
             "Inventory did not preserve POS movement membership.",
         ));
+    }
+    if stocked.iter().any(|r| r.get("lot_name").is_some()) {
+        let mut used = BTreeMap::new();
+        let mut lines = Vec::new();
+        for ((movement, item), row) in moves.iter().zip(&sale_lines).zip(&stocked) {
+            lines.extend(tracked_lines(tx, &movement, src, item, row, refund, &mut used).await?);
+        }
+        env.records("stock.move.line")?.create(tx, lines).await?;
     }
     picking.call::<(), ()>(tx, "button_validate", ()).await?;
     // Check the settled source balances while Stock still holds its quant row locks. This
@@ -237,4 +346,17 @@ pub(crate) async fn fulfil(
         .await?;
     }
     Ok(Some(picking.int()?))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn tracked_receipts_require_one_identity_and_one_unit_for_serials() {
+        assert!(validate_tracking("serial", Some("SN1"), Decimal::TWO).is_err());
+        assert!(validate_tracking("serial", Some("SN1"), Decimal::ONE).is_ok());
+        assert!(validate_tracking("lot", Some("B17"), Decimal::TWO).is_ok());
+        assert!(validate_tracking("lot", None, Decimal::ONE).is_err());
+        assert!(validate_tracking("none", Some("SN1"), Decimal::ONE).is_err());
+    }
 }

@@ -19,6 +19,12 @@ erp_sdk::addon!(
     depends = ["base", "product", "barcodes_gs1_nomenclature", "stock"]
 );
 
+mod count;
+mod scope;
+mod transfer;
+
+use count::{CountScope, validate_tracking};
+
 const SEP_KEY: &str = "stock.barcode_separator";
 
 fn default_now(_ctx: &erp_sdk::DefaultContext) -> Value {
@@ -34,6 +40,8 @@ fn db_err(e: impl std::error::Error + Send + Sync + 'static) -> Error {
 pub struct DecodedScan {
     /// Product lookup key (GTIN, barcode, or SKU/default_code).
     pub product_key: String,
+    /// SSCC / explicitly prefixed pallet reference.
+    pub package_reference: Option<String>,
     /// Optional lot or serial number parsed from GS1 AI 10/21 or combined barcode token.
     pub lot_name: Option<String>,
     /// Scanned quantity (defaults to `1` when not encoded in GS1 AI 30).
@@ -50,11 +58,13 @@ pub fn decode_scan_input(raw: &str, separator: &str) -> Result<DecodedScan> {
     if trimmed.contains('(') || trimmed.starts_with("]C1") || trimmed.starts_with("]d2") {
         let elements = parse_gs1_elements(trimmed)?;
         let mut product_key = None;
+        let mut package_reference = None;
         let mut lot_name = None;
         let mut quantity = Decimal::ONE;
         for el in elements {
             match el.kind.as_str() {
                 "product" => product_key = Some(el.value),
+                "package" => package_reference = Some(el.value),
                 "lot" | "serial" => lot_name = Some(el.value),
                 "quantity" => {
                     let parsed = Decimal::from_str(&el.value).map_err(|_| {
@@ -68,15 +78,27 @@ pub fn decode_scan_input(raw: &str, separator: &str) -> Result<DecodedScan> {
                 _ => {}
             }
         }
-        if let Some(pk) = product_key {
+        if product_key.is_some() || package_reference.is_some() {
             return Ok(DecodedScan {
-                product_key: pk,
+                product_key: product_key.unwrap_or_default(),
+                package_reference,
                 lot_name,
                 quantity,
             });
         }
     }
 
+    if let Some(reference) = trimmed.strip_prefix("PALLET:") {
+        if reference.trim().is_empty() {
+            return Err(Error::user("Scan a pallet reference after PALLET:."));
+        }
+        return Ok(DecodedScan {
+            product_key: String::new(),
+            package_reference: Some(reference.trim().to_owned()),
+            lot_name: None,
+            quantity: Decimal::ONE,
+        });
+    }
     let parts = split_combined_barcode(trimmed, separator)?;
     let product_key = parts
         .first()
@@ -95,6 +117,7 @@ pub fn decode_scan_input(raw: &str, separator: &str) -> Result<DecodedScan> {
         Decimal::ONE
     };
     Ok(DecodedScan {
+        package_reference: None,
         product_key,
         lot_name,
         quantity,
@@ -183,6 +206,42 @@ pub struct StockBarcodeSession {
         string = "Location"
     )]
     pub location_id: Option<RecId>,
+    /// Current pallet and owner for a physical count.
+    #[field(
+        many2one,
+        comodel = "stock.package",
+        ondelete = "restrict",
+        string = "Pallet / Package"
+    )]
+    pub package_id: Option<RecId>,
+    #[field(
+        many2one,
+        comodel = "res.partner",
+        ondelete = "restrict",
+        check_company = true,
+        string = "Stock Owner"
+    )]
+    pub owner_id: Option<RecId>,
+    #[field(
+        boolean,
+        default = false,
+        string = "Confirm Scope (blank = loose / company-owned)"
+    )]
+    pub exact_scope: bool,
+    #[field(
+        many2one,
+        comodel = "stock.location",
+        check_company = true,
+        string = "Scan Source Bin"
+    )]
+    pub scan_source_id: Option<RecId>,
+    #[field(
+        many2one,
+        comodel = "stock.location",
+        check_company = true,
+        string = "Scan Destination Bin"
+    )]
+    pub scan_destination_id: Option<RecId>,
     /// Owning company.
     #[field(
         many2one,
@@ -276,6 +335,24 @@ pub struct StockBarcodeScanLine {
         string = "Location"
     )]
     pub location_id: Option<RecId>,
+    /// Physical dimensions captured at scan time; older records have an unconfirmed scope.
+    #[field(
+        many2one,
+        comodel = "stock.package",
+        ondelete = "restrict",
+        string = "Pallet / Package"
+    )]
+    pub package_id: Option<RecId>,
+    #[field(
+        many2one,
+        comodel = "res.partner",
+        check_company = true,
+        ondelete = "restrict",
+        string = "Stock Owner"
+    )]
+    pub owner_id: Option<RecId>,
+    #[field(boolean, default = false, string = "Confirmed Scope")]
+    pub exact_scope: bool,
     /// Quantity scanned.
     #[field(float, digits = "Product Unit", default = 1, string = "Quantity")]
     pub quantity: Decimal,
@@ -285,6 +362,584 @@ pub struct StockBarcodeScanLine {
     /// Resolution summary.
     #[field(char, string = "Note")]
     pub note: Option<Arc<str>>,
+}
+
+#[derive(Default)]
+struct Recording(bool);
+
+async fn record_scan(env: &Env, tx: &mut Transaction, values: RawVals) -> Result<()> {
+    let model = env.records("stock.barcode.scan.line")?;
+    let prior = std::mem::replace(&mut tx.extension::<Recording>().0, true);
+    let result = model.create(tx, vec![values]).await;
+    tx.extension::<Recording>().0 = prior;
+    result.map(|_| ())
+}
+
+#[methods(StockBarcodeScanLine, addon = "stock_barcode")]
+impl StockBarcodeScanLine {
+    #[method(override)]
+    async fn create(
+        this: &RecordSet<StockBarcodeScanLine>,
+        tx: &mut Transaction,
+        values: Vec<RawVals>,
+        sup: Super,
+    ) -> Result<Records> {
+        if !tx.extension::<Recording>().0 {
+            return Err(Error::user(
+                "Record a scan through its open barcode session.",
+            ));
+        }
+        sup.call(tx, this.as_records(), (values,)).await
+    }
+    #[method(override)]
+    async fn upsert(
+        _this: &RecordSet<StockBarcodeScanLine>,
+        _tx: &mut Transaction,
+        _call: erp_sdk::UpsertCall,
+        _sup: Super,
+    ) -> Result<erp_sdk::UpsertResult> {
+        Err(Error::user(
+            "Record a scan through its open barcode session.",
+        ))
+    }
+}
+
+async fn record_scope(
+    records: &Records,
+    tx: &mut Transaction,
+    field: &'static str,
+    id: i64,
+    message: &str,
+) -> Result<()> {
+    let mut vals = RawVals::new()
+        .set_cell(field, Cell::Id(id))
+        .set_cell("barcode_input", Cell::Null)
+        .set_cell("last_message", Cell::Str(message.into()));
+    if field == "location_id" {
+        vals.insert("package_id".into(), Cell::Null);
+        vals.insert("owner_id".into(), Cell::Null);
+        vals.insert("exact_scope".into(), Cell::Bool(false));
+    }
+    records.write(tx, vals).await
+}
+
+async fn apply_package(
+    records: &Records,
+    tx: &mut Transaction,
+    mode: &str,
+    picking: Option<i64>,
+    company: i64,
+    package: i64,
+) -> Result<()> {
+    if mode == "inventory" {
+        return record_scope(
+            records,
+            tx,
+            "package_id",
+            package,
+            "Pallet selected. Scan its contents.",
+        )
+        .await;
+    }
+    let picking = picking.ok_or_else(|| {
+        Error::user("Select an internal transfer before scanning a whole pallet.")
+    })?;
+    let target = transfer::lock_target(records.env(), tx, picking, company).await?;
+    target
+        .call::<(i64,), ()>(tx, "_scan_whole_package", (package,))
+        .await?;
+    let note = "Pallet and contents staged. Validate the transfer when scanning is complete.";
+    let session_id = records.int()?;
+    if tx.query("SELECT 1 FROM stock_barcode_scan_line WHERE session_id=$1 AND package_id=$2 AND product_id IS NULL LIMIT 1",&[&session_id,&package]).await?.is_empty() {
+        let reference=records.env().records("stock.package")?.browse([package])?.cell(tx,"name").await?;
+        let vals = RawVals::new()
+            .set_cell("session_id", Cell::Id(session_id))
+            .set_cell("barcode",reference)
+            .set_cell("package_id", Cell::Id(package))
+            .set_cell("quantity", Cell::Decimal(Decimal::ZERO))
+            .set_cell("note", Cell::Str(note.into()));
+        record_scan(records.env(), tx, vals).await?;
+    }
+    records
+        .write(
+            tx,
+            RawVals::new()
+                .set_cell("barcode_input", Cell::Null)
+                .set_cell("last_message", Cell::Str(note.into())),
+        )
+        .await
+}
+
+async fn process_scan(records: Records, tx: &mut Transaction, session_id: i64) -> Result<()> {
+    let env = records.env().clone();
+    tx.flush().await?;
+    transfer::lock_for_session(tx, session_id).await?;
+    let rows = tx
+        .query(
+            "SELECT state, mode, picking_id::int8, location_id::int8, company_id::int8, barcode_input, package_id, owner_id, COALESCE(exact_scope,false), scan_source_id, scan_destination_id \
+             FROM stock_barcode_session WHERE id = $1 FOR UPDATE",
+            &[&session_id],
+        )
+        .await?;
+    let Some(row) = rows.first() else {
+        return Err(Error::missing("Barcode session not found."));
+    };
+    let state: String = row.try_get(0).map_err(db_err)?;
+    if state != "open" {
+        return Err(Error::user("Only open barcode sessions can accept scans."));
+    }
+    let mode: String = row.try_get(1).map_err(db_err)?;
+    let picking_id: Option<i64> = row.try_get(2).map_err(db_err)?;
+    let location_id: Option<i64> = row.try_get(3).map_err(db_err)?;
+    let company_id: i64 = row.try_get(4).map_err(db_err)?;
+    let raw_input: Option<String> = row.try_get(5).map_err(db_err)?;
+    let mut count_scope = CountScope {
+        package: row.try_get(6).map_err(db_err)?,
+        owner: row.try_get(7).map_err(db_err)?,
+        exact: row.try_get(8).map_err(db_err)?,
+    };
+    let source_bin: Option<i64> = row.try_get(9).map_err(db_err)?;
+    let destination_bin: Option<i64> = row.try_get(10).map_err(db_err)?;
+    let raw = raw_input.unwrap_or_default();
+    let raw = raw.trim();
+    if let Some(reference) = raw.strip_prefix("OWNER:") {
+        let id = scope::owner_for_ref(&env, tx, company_id, reference.trim()).await?;
+        return record_scope(
+            &records,
+            tx,
+            "owner_id",
+            id,
+            "Stock owner selected. Scan the pallet or product.",
+        )
+        .await;
+    }
+    let (raw_key, bin_side) = if let Some(value) = raw.strip_prefix("SRC:") {
+        (value, Some("source"))
+    } else if let Some(value) = raw.strip_prefix("DST:") {
+        (value, Some("destination"))
+    } else {
+        (raw, None)
+    };
+    let sep = global_barcode_separator(tx).await?;
+    let decoded = decode_scan_input(raw_key, &sep)?;
+    if decoded.lot_name.is_none() && decoded.package_reference.is_none() {
+        let loc_rows=tx.query("SELECT id FROM stock_location WHERE barcode=$1 AND active AND (company_id IS NULL OR company_id=$2) LIMIT 2",&[&decoded.product_key,&company_id]).await?;
+        if loc_rows.len() > 1 {
+            return Err(Error::user(
+                "This barcode identifies several locations. Select the intended bin in the form.",
+            ));
+        }
+        if let Some(loc) = loc_rows.first() {
+            let id: i64 = loc.try_get(0).map_err(db_err)?;
+            scope::require_read(&env, tx, "stock.location", id).await?;
+            if mode == "inventory" {
+                if tx
+                    .query(
+                        "SELECT 1 FROM stock_location WHERE id=$1 AND usage='internal'",
+                        &[&id],
+                    )
+                    .await?
+                    .is_empty()
+                {
+                    return Err(Error::user(
+                        "Scan an internal storage bin for an inventory count.",
+                    ));
+                }
+                return record_scope(
+                    &records,
+                    tx,
+                    "location_id",
+                    id,
+                    "Bin selected. Scan a pallet or a product.",
+                )
+                .await;
+            }
+            let pid = picking_id
+                .ok_or_else(|| Error::user("Select a transfer before scanning a bin."))?;
+            transfer::lock_target(&env, tx, pid, company_id).await?;
+            return match (transfer::bin_sides(tx, pid, id).await?, bin_side) {
+                ((true, false), None) | ((true, _), Some("source")) => {
+                    record_scope(
+                        &records,
+                        tx,
+                        "scan_source_id",
+                        id,
+                        "Source bin confirmed. Scan the pallet or product.",
+                    )
+                    .await
+                }
+                ((false, true), None) | ((_, true), Some("destination")) => {
+                    record_scope(
+                        &records,
+                        tx,
+                        "scan_destination_id",
+                        id,
+                        "Destination bin confirmed for the following scans.",
+                    )
+                    .await
+                }
+                ((true, true), None) => Err(Error::user(
+                    "Use SRC: or DST: before this bin barcode to indicate the side of the transfer.",
+                )),
+                _ => Err(Error::user(
+                    "This bin is outside the selected side of the transfer.",
+                )),
+            };
+        }
+        if bin_side.is_some() {
+            return Err(Error::user("No active bin matches the scanned reference."));
+        }
+    }
+    let package = if let Some(reference) = decoded.package_reference.as_deref() {
+        Some(
+            scope::package_for_ref(tx, reference)
+                .await?
+                .ok_or_else(|| Error::user("This pallet reference does not exist."))?,
+        )
+    } else {
+        None
+    };
+    if let Some(id) = package {
+        scope::check_package(&env, tx, company_id, id).await?;
+        if !decoded.product_key.is_empty() {
+            count_scope.package = Some(id);
+        } else {
+            return apply_package(&records, tx, &mode, picking_id, company_id, id).await;
+        }
+    }
+    if let Some(owner) = count_scope.owner {
+        scope::check_owner(&env, tx, company_id, owner).await?;
+    }
+    if let Some(id) = count_scope.package {
+        scope::check_package(&env, tx, company_id, id).await?;
+    }
+    // Look up product by barcode or default_code scoped to the session's company.
+    let prod_rows = tx
+        .query(
+            "SELECT pp.id::int8, pt.uom_id::int8, COALESCE(pt.tracking,'none') \
+             FROM product_product pp \
+             JOIN product_template pt ON pt.id = pp.product_tmpl_id \
+             WHERE pp.active IS TRUE \
+               AND (pt.company_id IS NULL OR pt.company_id = $2) \
+               AND ( \
+                 lower(COALESCE(pp.barcode, '')) = lower($1) \
+                 OR lower(COALESCE(pp.default_code, '')) = lower($1) \
+                 OR lower(COALESCE(pt.barcode, '')) = lower($1) \
+                 OR lower(COALESCE(pt.default_code, '')) = lower($1) \
+               ) ORDER BY pt.company_id NULLS LAST, pp.id LIMIT 2",
+            &[&decoded.product_key, &company_id],
+        )
+        .await?;
+    if prod_rows.len() > 1 {
+        return Err(Error::user(
+            "This barcode identifies several active products. Scan the unique barcode of the intended variant.",
+        ));
+    }
+    let Some(prow) = prod_rows.first() else {
+        if decoded.lot_name.is_none()
+            && package.is_none()
+            && let Some(id) = scope::package_for_ref(tx, &decoded.product_key).await?
+        {
+            scope::check_package(&env, tx, company_id, id).await?;
+            return apply_package(&records, tx, &mode, picking_id, company_id, id).await;
+        }
+        return Err(Error::user(format!(
+            "No product or location matches barcode '{}'.",
+            decoded.product_key
+        )));
+    };
+    let product_id: i64 = prow.try_get(0).map_err(db_err)?;
+    let uom_id: i64 = prow.try_get(1).map_err(db_err)?;
+    let tracking: String = prow.try_get(2).map_err(db_err)?;
+    validate_tracking(&tracking, decoded.lot_name.as_deref(), decoded.quantity)?;
+    let prod_rec = env.records("product.product")?.browse(vec![product_id])?;
+    prod_rec.check_access(tx, Operation::Read).await?;
+    let product_label = match prod_rec.cell(tx, "display_name").await? {
+        Cell::Str(s) if !s.trim().is_empty() => s.to_string(),
+        _ => decoded.product_key.clone(),
+    };
+
+    let mut line_location_id = location_id;
+    let note = match mode.as_str() {
+        "transfer" => {
+            let Some(pid) = picking_id else {
+                return Err(Error::user(
+                    "Select a transfer before scanning items in Transfer mode.",
+                ));
+            };
+            let (dest, progress) = transfer::stage(
+                &env,
+                tx,
+                &transfer::Scan {
+                    picking: pid,
+                    company: company_id,
+                    product: product_id,
+                    unit: uom_id,
+                    tracking: &tracking,
+                    source: source_bin,
+                    destination: destination_bin,
+                    scope: count_scope,
+                    input: &decoded,
+                },
+            )
+            .await?;
+            line_location_id = Some(dest);
+            format!("{product_label} · {progress}")
+        }
+        "inventory" => {
+            let loc = location_id
+                .ok_or_else(|| Error::user("Select or scan a bin before counting products."))?;
+            scope::require_read(&env, tx, "stock.location", loc).await?;
+            count_scope
+                .validate(tx, company_id, loc, product_id, decoded.lot_name.as_deref())
+                .await?;
+            if tracking=="serial" && !tx.query("SELECT 1 FROM stock_barcode_scan_line WHERE session_id=$1 AND product_id=$2 AND lot_name=$3 LIMIT 1",
+                &[&session_id,&product_id,&decoded.lot_name]).await?.is_empty() {return Err(Error::user("This serial has already been counted in the current session."));}
+            format!("Counted +{} of {}.", decoded.quantity, product_label)
+        }
+        other => {
+            return Err(Error::validation(format!(
+                "Unsupported barcode session mode '{other}'."
+            )));
+        }
+    };
+
+    let mut scan_vals = RawVals::new();
+    scan_vals.insert("session_id".into(), Cell::Id(session_id));
+    scan_vals.insert("barcode".into(), Cell::Str(raw.trim().into()));
+    scan_vals.insert("product_id".into(), Cell::Id(product_id));
+    if let Some(lot) = &decoded.lot_name {
+        scan_vals.insert("lot_name".into(), Cell::Str(lot.as_str().into()));
+    }
+    if let Some(loc) = line_location_id {
+        scan_vals.insert("location_id".into(), Cell::Id(loc));
+    }
+    count_scope.add_to(&mut scan_vals);
+    scan_vals.insert("exact_scope".into(), Cell::Bool(count_scope.exact));
+    scan_vals.insert("quantity".into(), Cell::Decimal(decoded.quantity));
+    scan_vals.insert("note".into(), Cell::Str(note.as_str().into()));
+    record_scan(&env, tx, scan_vals).await?;
+
+    tx.execute(
+        "UPDATE stock_barcode_session SET barcode_input = NULL, last_message = $2 WHERE id = $1",
+        &[&session_id, &note],
+    )
+    .await?;
+    records
+        .modified_external(tx, &["barcode_input", "last_message"])
+        .await?;
+    Ok(())
+}
+
+async fn validate_session(
+    records: Records,
+    tx: &mut Transaction,
+    session_id: i64,
+) -> Result<Value> {
+    let env = records.env().clone();
+    tx.flush().await?;
+    transfer::lock_for_session(tx, session_id).await?;
+    let rows = tx
+        .query(
+            "SELECT state, mode, picking_id::int8, company_id::int8 \
+             FROM stock_barcode_session WHERE id = $1 FOR UPDATE",
+            &[&session_id],
+        )
+        .await?;
+    let Some(row) = rows.first() else {
+        return Err(Error::missing("Barcode session not found."));
+    };
+    let state: String = row.try_get(0).map_err(db_err)?;
+    if state == "done" {
+        return Ok(Value::False);
+    }
+    if state != "open" {
+        return Err(Error::user("Only open barcode sessions can be validated."));
+    }
+    let mode: String = row.try_get(1).map_err(db_err)?;
+    let picking_id: Option<i64> = row.try_get(2).map_err(db_err)?;
+    let company_id: i64 = row.try_get(3).map_err(db_err)?;
+
+    let uid = env.uid();
+    let msg = match mode.as_str() {
+        "transfer" => {
+            let Some(pid) = picking_id else {
+                return Err(Error::user("Select a transfer before validating."));
+            };
+            let picking = transfer::lock_target(&env, tx, pid, company_id).await?;
+            if picking.cell(tx, "state").await? != Cell::Str("done".into()) {
+                if tx
+                    .query(
+                        "SELECT 1 FROM stock_barcode_scan_line WHERE session_id=$1 LIMIT 1",
+                        &[&session_id],
+                    )
+                    .await?
+                    .is_empty()
+                {
+                    return Err(Error::user(
+                        "Scan a product or pallet before validating the transfer.",
+                    ));
+                }
+                let result: Value = picking.call(tx, "action_validate_transfer", ()).await?;
+                if result.is_truthy() {
+                    return Ok(result);
+                }
+                if picking.cell(tx, "state").await? != Cell::Str("done".into()) {
+                    return Err(Error::user(
+                        "The transfer still needs attention. Open it to finish validation.",
+                    ));
+                }
+            }
+            "Transfer validated via barcode session.".to_owned()
+        }
+        "inventory" => {
+            if !env.su() && !tx.has_group(&env, "stock.group_stock_manager").await? {
+                return Err(Error::access(
+                    "Only an Inventory Administrator can apply barcode inventory counts.",
+                ));
+            }
+            let agg_rows = tx
+                .query(
+                    "SELECT product_id::int8, location_id::int8, \
+                            NULLIF(trim(COALESCE(lot_name, '')), ''), sum(quantity),package_id,owner_id,bool_and(COALESCE(exact_scope,false)) \
+                     FROM stock_barcode_scan_line \
+                     WHERE session_id = $1 AND product_id IS NOT NULL \
+                     GROUP BY product_id, location_id,package_id,owner_id, \
+                              NULLIF(trim(COALESCE(lot_name, '')), '') \
+                     ORDER BY product_id, 2, 3 NULLS LAST, package_id NULLS LAST,owner_id NULLS LAST",
+                    &[&session_id],
+                )
+                .await?;
+            if agg_rows.is_empty() {
+                return Err(Error::user(
+                    "Scan at least one product before applying the inventory count.",
+                ));
+            }
+            let lot_model = env.records("stock.lot")?;
+            let adj_model = env.records("stock.inventory.adjustment.new")?;
+            let mut adjustments = BTreeMap::new();
+            let mut serials = std::collections::HashSet::new();
+            for arow in agg_rows {
+                let product_id: i64 = arow.try_get(0).map_err(db_err)?;
+                let loc_id: Option<i64> = arow.try_get(1).map_err(db_err)?;
+                let Some(loc_id) = loc_id else {
+                    return Err(Error::user(
+                        "A location is required to apply scanned counts.",
+                    ));
+                };
+                let lot_name: Option<String> = arow.try_get(2).map_err(db_err)?;
+                let counted: Decimal = arow.try_get(3).map_err(db_err)?;
+                let count_scope = CountScope {
+                    package: arow.try_get(4).map_err(db_err)?,
+                    owner: arow.try_get(5).map_err(db_err)?,
+                    exact: arow.try_get(6).map_err(db_err)?,
+                };
+                scope::require_read(&env, tx, "stock.location", loc_id).await?;
+                if let Some(id) = count_scope.package {
+                    scope::check_package(&env, tx, company_id, id).await?;
+                }
+                if let Some(id) = count_scope.owner {
+                    scope::check_owner(&env, tx, company_id, id).await?;
+                }
+                let product = env.records("product.product")?.browse([product_id])?;
+                product.check_access(tx, Operation::Read).await?;
+                let tracking = product
+                    .related(tx, "product_tmpl_id")
+                    .await?
+                    .cell(tx, "tracking")
+                    .await?;
+                let policy = match &tracking {
+                    Cell::Str(code) => code.as_ref(),
+                    Cell::Null => "none",
+                    _ => return Err(Error::invariant("Invalid product tracking policy.")),
+                };
+                validate_tracking(policy, lot_name.as_deref(), counted)?;
+                count_scope
+                    .validate(tx, company_id, loc_id, product_id, lot_name.as_deref())
+                    .await?;
+                let lot_id =
+                    if let Some(ref lname) = lot_name {
+                        let existing = tx
+                            .query(
+                                "SELECT id::int8 FROM stock_lot \
+                             WHERE product_id = $1 AND name = $2 \
+                               AND (company_id = $3 OR company_id IS NULL) \
+                             ORDER BY company_id NULLS LAST, id LIMIT 1",
+                                &[&product_id, &lname, &company_id],
+                            )
+                            .await?;
+                        if let Some(found) = existing.first() {
+                            Some(found.try_get::<_, i64>(0).map_err(db_err)?)
+                        } else {
+                            let mut lv = RawVals::new();
+                            lv.insert("name".into(), Cell::Str(lname.as_str().into()));
+                            lv.insert("product_id".into(), Cell::Id(product_id));
+                            lv.insert("company_id".into(), Cell::Id(company_id));
+                            let created = lot_model.create(tx, vec![lv]).await?;
+                            tx.flush().await?;
+                            Some(created.ids().into_iter().next().ok_or_else(|| {
+                                Error::invariant("Created stock.lot returned no id.")
+                            })?)
+                        }
+                    } else {
+                        None
+                    };
+
+                // Apply count through the inventory adjustment wizard so all balances
+                // flow through the quant engine (never calling StockQuant::create).
+                let mut av = RawVals::new();
+                av.insert("company_id".into(), Cell::Id(company_id));
+                av.insert("product_id".into(), Cell::Id(product_id));
+                av.insert("location_id".into(), Cell::Id(loc_id));
+                if let Some(lid) = lot_id {
+                    av.insert("lot_id".into(), Cell::Id(lid));
+                }
+                count_scope.add_to(&mut av);
+                av.insert("counted_quantity".into(), Cell::Decimal(counted));
+                av.insert("note".into(), Cell::Str("Barcode Inventory Count".into()));
+                if policy == "serial" && !serials.insert((product_id, lot_id)) {
+                    return Err(Error::user(
+                        "The same serial is present in several count balances. Review the count before applying it.",
+                    ));
+                }
+                let ordered = |id: Option<i64>| (id.is_none(), id);
+                adjustments.insert(
+                    (
+                        product_id,
+                        loc_id,
+                        ordered(lot_id),
+                        ordered(count_scope.package),
+                        ordered(count_scope.owner),
+                    ),
+                    av,
+                );
+            }
+            let applied = adjustments.len();
+            for av in adjustments.into_values() {
+                let wiz = adj_model.create(tx, vec![av]).await?;
+                let _: Value = wiz.call(tx, "action_apply", ()).await?;
+            }
+            format!("Applied barcode inventory count to {applied} stock line(s).")
+        }
+        other => {
+            return Err(Error::validation(format!(
+                "Unsupported barcode session mode '{other}'."
+            )));
+        }
+    };
+
+    tx.execute(
+        "UPDATE stock_barcode_session \
+         SET state = 'done', last_message = $2, write_uid = $3, \
+             write_date = (now() AT TIME ZONE 'UTC') \
+         WHERE id = $1",
+        &[&session_id, &msg, &uid],
+    )
+    .await?;
+    records
+        .modified_external(tx, &["state", "last_message"])
+        .await?;
+    Ok(Value::False)
 }
 
 #[methods(StockBarcodeSession, addon = "stock_barcode")]
@@ -434,6 +1089,29 @@ impl StockBarcodeSession {
         vals: RawVals,
         sup: Super,
     ) -> Result<()> {
+        this.as_records().check_access(tx, Operation::Write).await?;
+        let target_fields = ["company_id", "mode", "picking_id"];
+        if target_fields.iter().any(|field| vals.contains(field)) && !this.is_empty() {
+            let ids = this.ids();
+            tx.flush().await?;
+            tx.query(
+                "SELECT id FROM stock_barcode_session WHERE id=ANY($1) ORDER BY id FOR UPDATE",
+                &[&ids],
+            )
+            .await?;
+            if !tx
+                .query(
+                    "SELECT 1 FROM stock_barcode_scan_line WHERE session_id=ANY($1) LIMIT 1",
+                    &[&ids],
+                )
+                .await?
+                .is_empty()
+            {
+                return Err(Error::user(
+                    "Create a new session to change the transfer, mode or company after scanning.",
+                ));
+            }
+        }
         if vals.contains("state") {
             return Err(Error::validation(
                 "Barcode session status changes only through its session actions.",
@@ -485,7 +1163,8 @@ impl StockBarcodeSession {
             let rows = tx
                 .query(
                     "SELECT count(*)::int8 FROM stock_barcode_session \
-                     WHERE id = ANY($1) AND state = 'done'",
+                     WHERE id = ANY($1) AND (state = 'done' OR (mode='transfer' AND EXISTS (
+                        SELECT 1 FROM stock_barcode_scan_line line WHERE line.session_id=stock_barcode_session.id)))",
                     &[&ids],
                 )
                 .await?;
@@ -495,7 +1174,9 @@ impl StockBarcodeSession {
                 .try_get(0)
                 .map_err(db_err)?;
             if done > 0 {
-                return Err(Error::user("Completed barcode sessions cannot be deleted."));
+                return Err(Error::user(
+                    "Completed sessions and transfers with scan history cannot be deleted.",
+                ));
             }
         }
         sup.call(tx, this.as_records(), ()).await
@@ -512,250 +1193,8 @@ impl StockBarcodeSession {
         let records = this.as_records().clone();
         records.check_access(tx, Operation::Write).await?;
         let session_id = records.ensure_one()?.int()?;
-        let env = records.env().clone();
-        tx.savepoint(async move |tx| {
-            tx.flush().await?;
-            let rows = tx
-                .query(
-                    "SELECT state, mode, picking_id::int8, location_id::int8, company_id::int8, barcode_input \
-                     FROM stock_barcode_session WHERE id = $1 FOR UPDATE",
-                    &[&session_id],
-                )
-                .await?;
-            let Some(row) = rows.first() else {
-                return Err(Error::missing("Barcode session not found."));
-            };
-            let state: String = row.try_get(0).map_err(db_err)?;
-            if state != "open" {
-                return Err(Error::user("Only open barcode sessions can accept scans."));
-            }
-            let mode: String = row.try_get(1).map_err(db_err)?;
-            let picking_id: Option<i64> = row.try_get(2).map_err(db_err)?;
-            let location_id: Option<i64> = row.try_get(3).map_err(db_err)?;
-            let company_id: i64 = row.try_get(4).map_err(db_err)?;
-            let raw_input: Option<String> = row.try_get(5).map_err(db_err)?;
-            let raw = raw_input.unwrap_or_default();
-            let sep = global_barcode_separator(tx).await?;
-            let decoded = decode_scan_input(&raw, &sep)?;
-
-            let uid = env.uid();
-            // First check if a location barcode was scanned (in inventory mode).
-            if mode == "inventory" && decoded.lot_name.is_none() {
-                let loc_rows = tx
-                    .query(
-                        "SELECT id::int8, complete_name FROM stock_location \
-                         WHERE barcode = $1 AND active IS TRUE \
-                           AND (company_id IS NULL OR company_id = $2) LIMIT 1",
-                        &[&decoded.product_key, &company_id],
-                    )
-                    .await?;
-                if let Some(lrow) = loc_rows.first() {
-                    let loc_id: i64 = lrow.try_get(0).map_err(db_err)?;
-                    let loc_name: String = lrow.try_get(1).map_err(db_err)?;
-                    let msg = format!("Active location switched to {loc_name}.");
-                    tx.execute(
-                        "UPDATE stock_barcode_session \
-                         SET location_id = $2, barcode_input = NULL, last_message = $3, \
-                             write_uid = $4, write_date = (now() AT TIME ZONE 'UTC') \
-                         WHERE id = $1",
-                        &[&session_id, &loc_id, &msg, &uid],
-                    )
-                    .await?;
-                    records
-                        .modified_external(tx, &["location_id", "barcode_input", "last_message"])
-                        .await?;
-                    return Ok(());
-                }
-            }
-
-            // Look up product by barcode or default_code scoped to the session's company.
-            let prod_rows = tx
-                .query(
-                    "SELECT pp.id::int8, pt.uom_id::int8 \
-                     FROM product_product pp \
-                     JOIN product_template pt ON pt.id = pp.product_tmpl_id \
-                     WHERE pp.active IS TRUE \
-                       AND (pt.company_id IS NULL OR pt.company_id = $2) \
-                       AND ( \
-                         lower(COALESCE(pp.barcode, '')) = lower($1) \
-                         OR lower(COALESCE(pp.default_code, '')) = lower($1) \
-                         OR lower(COALESCE(pt.barcode, '')) = lower($1) \
-                         OR lower(COALESCE(pt.default_code, '')) = lower($1) \
-                       ) ORDER BY pt.company_id NULLS LAST, pp.id LIMIT 1",
-                    &[&decoded.product_key, &company_id],
-                )
-                .await?;
-            let Some(prow) = prod_rows.first() else {
-                return Err(Error::user(format!(
-                    "No product or location matches barcode '{}'.",
-                    decoded.product_key
-                )));
-            };
-            let product_id: i64 = prow.try_get(0).map_err(db_err)?;
-            let uom_id: i64 = prow.try_get(1).map_err(db_err)?;
-            let prod_rec = env.records("product.product")?.browse(vec![product_id])?;
-            prod_rec.check_access(tx, Operation::Read).await?;
-            let product_label = match prod_rec.cell(tx, "display_name").await? {
-                Cell::Str(s) if !s.trim().is_empty() => s.to_string(),
-                _ => decoded.product_key.clone(),
-            };
-
-            let mut line_location_id = location_id;
-            let note = match mode.as_str() {
-                "transfer" => {
-                    let Some(pid) = picking_id else {
-                        return Err(Error::user(
-                            "Select a transfer before scanning items in Transfer mode.",
-                        ));
-                    };
-                    let p_rows = tx
-                        .query(
-                            "SELECT state, location_id::int8, location_dest_id::int8 \
-                             FROM stock_picking WHERE id = $1 FOR UPDATE",
-                            &[&pid],
-                        )
-                        .await?;
-                    let Some(pk) = p_rows.first() else {
-                        return Err(Error::missing("Transfer not found."));
-                    };
-                    let pstate: String = pk.try_get(0).map_err(db_err)?;
-                    let p_src: i64 = pk.try_get(1).map_err(db_err)?;
-                    let p_dst: i64 = pk.try_get(2).map_err(db_err)?;
-                    line_location_id = Some(p_dst);
-                    if matches!(pstate.as_str(), "done" | "cancel") {
-                        return Err(Error::user(
-                            "Cannot scan items onto a completed or cancelled transfer.",
-                        ));
-                    }
-                    if pstate == "draft" {
-                        env.records("stock.picking")?
-                            .browse(vec![pid])?
-                            .call::<(), ()>(tx, "action_confirm", ())
-                            .await?;
-                        tx.flush().await?;
-                    }
-                    // Find an open move line for this product (matching lot_name if provided) or its move.
-                    let ml_rows = tx
-                        .query(
-                            "SELECT id::int8, quantity FROM stock_move_line \
-                             WHERE picking_id = $1 AND product_id = $2 \
-                               AND membership = 'open' AND active IS TRUE \
-                               AND ($3::text IS NULL OR COALESCE(lot_name, '') = $3) \
-                             ORDER BY id LIMIT 1",
-                            &[&pid, &product_id, &decoded.lot_name],
-                        )
-                        .await?;
-                    if let Some(ml) = ml_rows.first() {
-                        let ml_id: i64 = ml.try_get(0).map_err(db_err)?;
-                        let cur_qty: Decimal = ml.try_get(1).map_err(db_err)?;
-                        let next_qty = cur_qty + decoded.quantity;
-                        let mut wvals =
-                            RawVals::new().set_cell("quantity", Cell::Decimal(next_qty));
-                        if let Some(lot) = &decoded.lot_name {
-                            wvals.insert("lot_name".into(), Cell::Str(lot.as_str().into()));
-                        }
-                        env.records("stock.move.line")?
-                            .browse(vec![ml_id])?
-                            .write(tx, wvals)
-                            .await?;
-                    } else {
-                        // Find or create a move on this picking, then create an open move line.
-                        let mv_rows = tx
-                            .query(
-                                "SELECT id::int8, uom_id::int8 FROM stock_move \
-                                 WHERE picking_id = $1 AND product_id = $2 \
-                                   AND state NOT IN ('done', 'cancel') ORDER BY id LIMIT 1",
-                                &[&pid, &product_id],
-                            )
-                            .await?;
-                        let (move_id, mv_uom_id) = if let Some(mv) = mv_rows.first() {
-                            (
-                                mv.try_get::<_, i64>(0).map_err(db_err)?,
-                                mv.try_get::<_, i64>(1).map_err(db_err)?,
-                            )
-                        } else {
-                            let mut mvals = RawVals::new();
-                            mvals.insert("picking_id".into(), Cell::Id(pid));
-                            mvals.insert("product_id".into(), Cell::Id(product_id));
-                            mvals.insert("product_uom_qty".into(), Cell::Decimal(decoded.quantity));
-                            mvals.insert("uom_id".into(), Cell::Id(uom_id));
-                            mvals.insert("location_id".into(), Cell::Id(p_src));
-                            mvals.insert("location_dest_id".into(), Cell::Id(p_dst));
-                            let created_mv = env
-                                .records("stock.move")?
-                                .create(tx, vec![mvals])
-                                .await?;
-                            let mid = created_mv
-                                .ids()
-                                .into_iter()
-                                .next()
-                                .ok_or_else(|| {
-                                    Error::invariant("Created stock.move returned no id.")
-                                })?;
-                            (mid, uom_id)
-                        };
-                        let mut lvals = RawVals::new();
-                        lvals.insert("picking_id".into(), Cell::Id(pid));
-                        lvals.insert("move_id".into(), Cell::Id(move_id));
-                        lvals.insert("product_id".into(), Cell::Id(product_id));
-                        lvals.insert("uom_id".into(), Cell::Id(mv_uom_id));
-                        lvals.insert("location_id".into(), Cell::Id(p_src));
-                        lvals.insert("location_dest_id".into(), Cell::Id(p_dst));
-                        lvals.insert("quantity".into(), Cell::Decimal(decoded.quantity));
-                        if let Some(lot) = &decoded.lot_name {
-                            lvals.insert("lot_name".into(), Cell::Str(lot.as_str().into()));
-                        }
-                        env.records("stock.move.line")?
-                            .create(tx, vec![lvals])
-                            .await?;
-                    }
-                    format!(
-                        "Added +{} of {} to transfer.",
-                        decoded.quantity, product_label
-                    )
-                }
-                "inventory" => {
-                    if location_id.is_none() {
-                        return Err(Error::user(
-                            "Select or scan a Location before counting items in Inventory mode.",
-                        ));
-                    }
-                    format!("Counted +{} of {}.", decoded.quantity, product_label)
-                }
-                other => {
-                    return Err(Error::validation(format!(
-                        "Unsupported barcode session mode '{other}'."
-                    )));
-                }
-            };
-
-            let mut scan_vals = RawVals::new();
-            scan_vals.insert("session_id".into(), Cell::Id(session_id));
-            scan_vals.insert("barcode".into(), Cell::Str(raw.trim().into()));
-            scan_vals.insert("product_id".into(), Cell::Id(product_id));
-            if let Some(lot) = &decoded.lot_name {
-                scan_vals.insert("lot_name".into(), Cell::Str(lot.as_str().into()));
-            }
-            if let Some(loc) = line_location_id {
-                scan_vals.insert("location_id".into(), Cell::Id(loc));
-            }
-            scan_vals.insert("quantity".into(), Cell::Decimal(decoded.quantity));
-            scan_vals.insert("note".into(), Cell::Str(note.as_str().into()));
-            env.records("stock.barcode.scan.line")?
-                .create(tx, vec![scan_vals])
-                .await?;
-
-            tx.execute(
-                "UPDATE stock_barcode_session SET barcode_input = NULL, last_message = $2 WHERE id = $1",
-                &[&session_id, &note],
-            )
-            .await?;
-            records
-                .modified_external(tx, &["barcode_input", "last_message"])
-                .await?;
-            Ok(())
-        })
-        .await
+        tx.savepoint(async move |tx| process_scan(records, tx, session_id).await)
+            .await
     }
 
     /// Complete the scanning session: validates the linked transfer or applies scanned inventory counts.
@@ -764,145 +1203,36 @@ impl StockBarcodeSession {
     pub async fn action_validate_session(
         this: &RecordSet<StockBarcodeSession>,
         tx: &mut Transaction,
-    ) -> Result<()> {
+    ) -> Result<Value> {
         let records = this.as_records().clone();
         records.check_access(tx, Operation::Write).await?;
         let session_id = records.ensure_one()?.int()?;
-        let env = records.env().clone();
-        tx.savepoint(async move |tx| {
-            tx.flush().await?;
-            let rows = tx
-                .query(
-                    "SELECT state, mode, picking_id::int8, location_id::int8, company_id::int8 \
-                     FROM stock_barcode_session WHERE id = $1 FOR UPDATE",
-                    &[&session_id],
-                )
-                .await?;
-            let Some(row) = rows.first() else {
-                return Err(Error::missing("Barcode session not found."));
-            };
-            let state: String = row.try_get(0).map_err(db_err)?;
-            if state != "open" {
-                return Err(Error::user("Only open barcode sessions can be validated."));
-            }
-            let mode: String = row.try_get(1).map_err(db_err)?;
-            let picking_id: Option<i64> = row.try_get(2).map_err(db_err)?;
-            let default_loc: Option<i64> = row.try_get(3).map_err(db_err)?;
-            let company_id: i64 = row.try_get(4).map_err(db_err)?;
+        tx.savepoint(async move |tx| validate_session(records, tx, session_id).await)
+            .await
+    }
 
-            let uid = env.uid();
-            let msg = match mode.as_str() {
-                "transfer" => {
-                    let Some(pid) = picking_id else {
-                        return Err(Error::user("Select a transfer before validating."));
-                    };
-                    env.records("stock.picking")?
-                        .browse(vec![pid])?
-                        .call::<(), Value>(tx, "action_validate_transfer", ())
-                        .await?;
-                    "Transfer validated via barcode session.".to_owned()
-                }
-                "inventory" => {
-                    if !env.su() && !tx.has_group(&env, "stock.group_stock_manager").await? {
-                        return Err(Error::access(
-                            "Only an Inventory Administrator can apply barcode inventory counts.",
-                        ));
-                    }
-                    let agg_rows = tx
-                        .query(
-                            "SELECT product_id::int8, COALESCE(location_id, $2)::int8, \
-                                    NULLIF(trim(COALESCE(lot_name, '')), ''), sum(quantity) \
-                             FROM stock_barcode_scan_line \
-                             WHERE session_id = $1 AND product_id IS NOT NULL \
-                             GROUP BY product_id, COALESCE(location_id, $2), \
-                                      NULLIF(trim(COALESCE(lot_name, '')), '') \
-                             ORDER BY product_id, 2, 3 NULLS LAST",
-                            &[&session_id, &default_loc],
-                        )
-                        .await?;
-                    if agg_rows.is_empty() {
-                        return Err(Error::user(
-                            "Scan at least one product before applying the inventory count.",
-                        ));
-                    }
-                    let lot_model = env.records("stock.lot")?;
-                    let adj_model = env.records("stock.inventory.adjustment.new")?;
-                    let mut applied = 0usize;
-                    for arow in agg_rows {
-                        let product_id: i64 = arow.try_get(0).map_err(db_err)?;
-                        let loc_id: Option<i64> = arow.try_get(1).map_err(db_err)?;
-                        let Some(loc_id) = loc_id else {
-                            return Err(Error::user(
-                                "A location is required to apply scanned counts.",
-                            ));
-                        };
-                        let lot_name: Option<String> = arow.try_get(2).map_err(db_err)?;
-                        let counted: Decimal = arow.try_get(3).map_err(db_err)?;
-                        let lot_id = if let Some(ref lname) = lot_name {
-                            let existing = tx
-                                .query(
-                                    "SELECT id::int8 FROM stock_lot \
-                                     WHERE product_id = $1 AND name = $2 \
-                                       AND (company_id = $3 OR company_id IS NULL) \
-                                     ORDER BY company_id NULLS LAST, id LIMIT 1",
-                                    &[&product_id, &lname, &company_id],
-                                )
-                                .await?;
-                            if let Some(found) = existing.first() {
-                                Some(found.try_get::<_, i64>(0).map_err(db_err)?)
-                            } else {
-                                let mut lv = RawVals::new();
-                                lv.insert("name".into(), Cell::Str(lname.as_str().into()));
-                                lv.insert("product_id".into(), Cell::Id(product_id));
-                                lv.insert("company_id".into(), Cell::Id(company_id));
-                                let created = lot_model.create(tx, vec![lv]).await?;
-                                tx.flush().await?;
-                                Some(created.ids().into_iter().next().ok_or_else(|| {
-                                    Error::invariant("Created stock.lot returned no id.")
-                                })?)
-                            }
-                        } else {
-                            None
-                        };
-
-                        // Apply count through the inventory adjustment wizard so all balances
-                        // flow through the quant engine (never calling StockQuant::create).
-                        let mut av = RawVals::new();
-                        av.insert("company_id".into(), Cell::Id(company_id));
-                        av.insert("product_id".into(), Cell::Id(product_id));
-                        av.insert("location_id".into(), Cell::Id(loc_id));
-                        if let Some(lid) = lot_id {
-                            av.insert("lot_id".into(), Cell::Id(lid));
-                        }
-                        av.insert("counted_quantity".into(), Cell::Decimal(counted));
-                        av.insert("note".into(), Cell::Str("Barcode Inventory Count".into()));
-                        let wiz = adj_model.create(tx, vec![av]).await?;
-                        let _: Value = wiz.call(tx, "action_apply", ()).await?;
-                        applied += 1;
-                    }
-                    format!("Applied barcode inventory count to {applied} stock line(s).")
-                }
-                other => {
-                    return Err(Error::validation(format!(
-                        "Unsupported barcode session mode '{other}'."
-                    )));
-                }
-            };
-
-            tx.execute(
-                "UPDATE stock_barcode_session \
-                 SET state = 'done', last_message = $2, write_uid = $3, \
-                     write_date = (now() AT TIME ZONE 'UTC') \
-                 WHERE id = $1",
-                &[&session_id, &msg, &uid],
+    /// Leave the current pallet and owner before counting another balance in this bin.
+    #[method]
+    #[rpc(effect=write)]
+    pub async fn action_clear_scope(
+        this: &RecordSet<StockBarcodeSession>,
+        tx: &mut Transaction,
+    ) -> Result<()> {
+        this.as_records().ensure_one()?;
+        this.as_records()
+            .write(
+                tx,
+                RawVals::new()
+                    .set_cell("package_id", Cell::Null)
+                    .set_cell("owner_id", Cell::Null)
+                    .set_cell("exact_scope", Cell::Bool(false))
+                    .set_cell("barcode_input", Cell::Null)
+                    .set_cell(
+                        "last_message",
+                        Cell::Str("Pallet and owner cleared.".into()),
+                    ),
             )
-            .await?;
-            records
-                .modified_external(tx, &["state", "last_message"])
-                .await?;
-            Ok(())
-        })
-        .await
+            .await
     }
 
     /// Cancel an open barcode scanning session.
@@ -948,6 +1278,56 @@ pub struct StockPickingBarcode {}
 
 #[methods(StockPicking, addon = "stock_barcode")]
 impl StockPickingBarcode {
+    #[method(override)]
+    async fn _picked_line_pickings(
+        this: &RecordSet<StockPicking>,
+        tx: &mut Transaction,
+        sup: Super,
+    ) -> Result<Vec<i64>> {
+        let mut scanned: Vec<i64> = sup.call(tx, this.as_records(), ()).await?;
+        let rows = tx
+            .query(
+                "SELECT DISTINCT s.picking_id FROM stock_barcode_session s
+             WHERE s.picking_id=ANY($1) AND s.mode='transfer'
+               AND EXISTS (SELECT 1 FROM stock_barcode_scan_line l WHERE l.session_id=s.id)",
+                &[&this.ids()],
+            )
+            .await?;
+        for row in rows {
+            scanned.push(row.try_get(0).map_err(db_err)?);
+        }
+        Ok(scanned)
+    }
+
+    /// A backorder decision or a manual validation finishes the same physical transfer.
+    #[method(override)]
+    #[rpc(effect=write)]
+    async fn button_validate(
+        this: &RecordSet<StockPicking>,
+        tx: &mut Transaction,
+        sup: Super,
+    ) -> Result<()> {
+        let (): () = sup.call(tx, this.as_records(), ()).await?;
+        let ids = this.ids();
+        let uid = this.env().uid();
+        tx.flush().await?;
+        let rows=tx.query("UPDATE stock_barcode_session s SET state='done',last_message='Transfer completed.',write_uid=$2,write_date=(now() AT TIME ZONE 'UTC')
+               FROM stock_picking p WHERE p.id=ANY($1) AND p.state='done' AND s.picking_id=p.id AND s.company_id=p.company_id AND s.mode='transfer' AND s.state='open' RETURNING s.id", &[&ids,&uid]).await?;
+        let ids = rows
+            .iter()
+            .map(|r| r.try_get::<_, i64>(0))
+            .collect::<std::result::Result<Vec<_>, _>>()
+            .map_err(db_err)?;
+        if !ids.is_empty() {
+            this.env()
+                .records("stock.barcode.session")?
+                .browse(ids)?
+                .modified_external(tx, &["state", "last_message", "write_date"])
+                .await?;
+        }
+        Ok(())
+    }
+
     /// Open or create a barcode scanning session bound to this transfer.
     #[method]
     #[rpc(effect = write)]
@@ -958,6 +1338,12 @@ impl StockPickingBarcode {
         let records = this.as_records();
         records.check_access(tx, Operation::Write).await?;
         let picking_id = records.ensure_one()?.int()?;
+        tx.flush().await?;
+        tx.query(
+            "SELECT id FROM stock_picking WHERE id=$1 FOR UPDATE",
+            &[&picking_id],
+        )
+        .await?;
         let env = records.env();
         let rows = tx
             .query(
@@ -1011,6 +1397,27 @@ impl StockPickingBarcode {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn distinguishes_whole_pallet_labels_from_product_counts() {
+        let label = decode_scan_input("(00)123456789012345678", ",").unwrap();
+        assert_eq!(
+            label.package_reference.as_deref(),
+            Some("123456789012345678")
+        );
+        assert!(label.product_key.is_empty());
+        let content =
+            decode_scan_input("(00)123456789012345678(01)09501101530003(10)A", ",").unwrap();
+        assert_eq!(content.product_key, "09501101530003");
+        assert_eq!(content.package_reference, label.package_reference);
+        assert_eq!(
+            decode_scan_input("PALLET:PACK001", ",")
+                .unwrap()
+                .package_reference
+                .as_deref(),
+            Some("PACK001")
+        );
+    }
 
     #[test]
     fn decodes_gs1_and_combined_barcodes() {

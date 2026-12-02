@@ -8,6 +8,9 @@ import { registerTranslations, t } from "@erpforall/client";
 import type { PromotionRejection } from "./wire.js";
 
 const ID_CATALOG: Readonly<Record<string, string>> = {
+  "Scan a different serial number for each unit.": "Pindai nomor seri yang berbeda untuk setiap unit.",
+  "Serial number": "Nomor seri",
+  "Lot number": "Nomor lot",
   // Navigation & header
   "POS Terminal": "Terminal Kasir",
   "Registers & Shifts": "Gerai & Shift",

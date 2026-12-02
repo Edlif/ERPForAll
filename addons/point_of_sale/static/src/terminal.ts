@@ -230,6 +230,7 @@ export async function terminal(
   let quoteTimer: ReturnType<typeof setTimeout> | null = null;
   let offlineBlockers: readonly string[] = [];
   let offlineCodeNeedsOnline = false;
+  let trackingPicker: { product: CatalogProduct; quantity: Decimal; value: string } | null = null;
   let bundlePicker: { product: CatalogProduct; quantity: Decimal; choices: BundleSelection } | null = null;
   let ambiguousMatches: { raw: string; matches: readonly CatalogProduct[] } | null = null;
 
@@ -368,6 +369,7 @@ export async function terminal(
         key: l.key,
         product_id: l.productId,
         qty: l.qty,
+        ...(l.lotName ? { lot_name: l.lotName } : {}),
         ...(l.bundle ? { bundle: l.bundle } : {}),
       })),
       payments: tenders.map(item => ({
@@ -488,8 +490,16 @@ export async function terminal(
     product: CatalogProduct,
     incrementQty = Decimal.ONE,
     selected?: BundleSelection,
+    lotName?: string,
   ): void {
     if (!activeDraft || submittingPayment) return;
+    if (!product.bundle && product.tracking && product.tracking !== "none" && !lotName) {
+      trackingPicker = { product, quantity: incrementQty, value: "" };
+      mobilePane = "catalog";
+      render();
+      root.querySelector<HTMLInputElement>("[data-pos-tracking]")?.focus();
+      return;
+    }
     if (product.bundle?.slots.some(slot => slot.options.length > 1) && !selected) {
       bundlePicker = { product, quantity: incrementQty, choices: defaultSelection(product)! };
       mobilePane = "catalog";
@@ -505,8 +515,10 @@ export async function terminal(
 
       clearAlert();
       const existingIdx = activeDraft.lines.findIndex(
-        l => l.productId === product.product_id && JSON.stringify(l.bundle) === signature,
+        l => l.productId === product.product_id && l.lotName === lotName && JSON.stringify(l.bundle) === signature,
       );
+      if (product.tracking === "serial" && (existingIdx >= 0 || !incrementQty.eq(Decimal.ONE)))
+        throw new Error(t("Scan a different serial number for each unit."));
       if (existingIdx >= 0) {
         const existing = activeDraft.lines[existingIdx]!;
         const nextQty = Decimal.parse(existing.qty).add(incrementQty);
@@ -521,6 +533,7 @@ export async function terminal(
         const line: DraftLine = {
           key: `line-${activeDraft.revision}-${product.product_id}`,
           productId: product.product_id,
+          ...(lotName ? { lotName } : {}),
           ...(choices ? { bundle: choices } : {}),
           name: product.name,
           qty: incrementQty.toString(),
@@ -545,6 +558,8 @@ export async function terminal(
       const nextLines = activeDraft.lines.map(l => {
         if (l.key !== lineKey) return l;
         const prod = activeCatalog?.products.find(p => p.product_id === l.productId);
+        if (prod?.tracking === "serial" && !nextQty.eq(Decimal.ONE))
+          throw new Error(t("Scan a different serial number for each unit."));
         const unitPrice = prod
           ? (resolveBundle(prod, nextQty, lineKey, l.bundle)?.unit ?? frozenUnitPrice(prod, nextQty)).toString()
           : l.unitPrice;
@@ -556,9 +571,21 @@ export async function terminal(
     }
   }
 
+  function applyTracking(value: string): void {
+    const pending = trackingPicker;
+    const name = value.trim();
+    if (!pending || !name) return;
+    trackingPicker = null;
+    addProductToCart(pending.product, pending.quantity, undefined, name);
+  }
+
   async function handleScannedValue(rawValue: string, symbology?: string): Promise<void> {
     if (leavingRegister || bundlePicker) return;
     if (disposed || submittingPayment) return;
+    if (trackingPicker) {
+      applyTracking(rawValue);
+      return;
+    }
     if (testScanMode) {
       lastTestScan = `${rawValue}${symbology ? ` (${symbology})` : ""}`;
       announce(`Test scan: ${rawValue}`);
@@ -1175,6 +1202,7 @@ export async function terminal(
       activeRegister = null;
       activeCatalog = null;
     bundlePicker = null;
+    trackingPicker = null;
       activeDraft = null;
       activeQuote = null;
       tab = "registers";
@@ -1508,7 +1536,28 @@ export async function terminal(
       catScroll.append(box);
     }
 
-    if (bundlePicker) {
+    if (trackingPicker) {
+      const pending = trackingPicker;
+      const panel = el("form", undefined, "pos-bundle-picker");
+      const label = el("label", pending.product.tracking === "serial" ? t("Serial number") : t("Lot number"));
+      const input = document.createElement("input");
+      input.className = "pos-input";
+      input.setAttribute("data-pos-tracking", "");
+      input.required = true;
+      input.maxLength = 256;
+      input.value = pending.value;
+      input.addEventListener("input", () => { pending.value = input.value; });
+      label.append(input);
+      const apply = el("button", t("Add to cart"), "pos-btn pos-btn-primary");
+      apply.type = "submit";
+      panel.addEventListener("submit", event => {
+        event.preventDefault();
+        applyTracking(input.value);
+      });
+      panel.append(el("h3", pending.product.name, "pos-title"), label, apply,
+        button(t("Cancel"), () => { trackingPicker = null; render(); }, "pos-btn"));
+      catScroll.append(panel);
+    } else if (bundlePicker) {
       const pending = bundlePicker;
       const bundle = pending.product.bundle!;
       const panel = el("section", undefined, "pos-bundle-picker");
@@ -1676,6 +1725,7 @@ export async function terminal(
         const displayTotal = qLine ? qLine.total : Decimal.parse(line.qty).mul(Decimal.parse(line.unitPrice)).toString();
         top.append(el("span", line.name, "pos-cart-row-name"), el("span", money(displayTotal), "pos-cart-row-total pos-num"));
         row.append(top);
+        if (line.lotName) row.append(el("small", line.lotName, "pos-subtitle"));
         if (qLine?.bundle_group)
           row.append(
             el("small", qLine.bundle_group.contents.map(c => `${c.qty} × ${c.name}`).join(" · "), "pos-subtitle"),
@@ -1705,6 +1755,11 @@ export async function terminal(
         });
         const incBtn = button("+", () => updateLineQty(line.key, Decimal.parse(line.qty).add(Decimal.ONE)), "pos-btn");
         incBtn.setAttribute("aria-label", `Increase quantity of ${line.name}`);
+        if (activeCatalog?.products.find(p => p.product_id === line.productId)?.tracking === "serial") {
+          qtyIn.readOnly = true;
+          decBtn.disabled = true;
+          incBtn.disabled = true;
+        }
         qtyGroup.append(decBtn, qtyIn, incBtn);
 
         const remBtn = button("", () => updateLineQty(line.key, Decimal.ZERO), "pos-btn pos-btn-sm pos-btn-danger");

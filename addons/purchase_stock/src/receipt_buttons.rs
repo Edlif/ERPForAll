@@ -16,7 +16,11 @@ const ORDER_PICKINGS: &str = "SELECT l.order_id::int8, l.picking_id::int8 FROM p
     SELECT l.order_id::int8, m.picking_id::int8 FROM stock_move m \
     JOIN stock_move root ON root.id = m.backorder_root_move_id AND root.company_id = m.company_id \
     JOIN purchase_stock_receipt_link l ON l.picking_id = root.picking_id AND l.company_id = m.company_id \
-    WHERE l.order_id = ANY($1) AND m.picking_id IS NOT NULL";
+    WHERE l.order_id = ANY($1) AND m.picking_id IS NOT NULL
+    UNION
+    SELECT l.order_id, stage.picking_id FROM purchase_stock_receipt_link l
+    JOIN stock_warehouse_transfer_stage stage ON stage.root_id=l.picking_id
+    WHERE l.order_id=ANY($1)";
 /// Transfer id, order id.
 const PICKING_ORDERS: &str = "SELECT l.picking_id::int8, l.order_id::int8 FROM purchase_stock_receipt_link l \
     WHERE l.picking_id = ANY($1) \
@@ -24,7 +28,11 @@ const PICKING_ORDERS: &str = "SELECT l.picking_id::int8, l.order_id::int8 FROM p
     SELECT m.picking_id::int8, l.order_id::int8 FROM stock_move m \
     JOIN stock_move root ON root.id = m.backorder_root_move_id AND root.company_id = m.company_id \
     JOIN purchase_stock_receipt_link l ON l.picking_id = root.picking_id AND l.company_id = m.company_id \
-    WHERE m.picking_id = ANY($1)";
+    WHERE m.picking_id = ANY($1)
+    UNION
+    SELECT stage.picking_id, l.order_id FROM purchase_stock_receipt_link l
+    JOIN stock_warehouse_transfer_stage stage ON stage.root_id=l.picking_id
+    WHERE stage.picking_id=ANY($1)";
 
 /// `purchase.order` with the count of its receipts.
 #[extend(PurchaseOrder, addon = "purchase_stock")]

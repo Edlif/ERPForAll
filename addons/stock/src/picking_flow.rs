@@ -48,7 +48,10 @@ const PICKING_MOVES: &str = "SELECT id, state NOT IN ('done', 'cancel') FROM sto
 /// Moves of `$1` that an open move takes from.
 const FEEDS_OPEN: &str = "SELECT count(*) FROM stock_move_move_rel r \
      JOIN stock_move d ON d.id = r.move_dest_id \
-     WHERE r.move_orig_id = ANY($1) AND d.state NOT IN ('done', 'cancel')";
+     WHERE r.move_orig_id = ANY($1) AND d.state NOT IN ('done', 'cancel')
+       AND NOT EXISTS (SELECT 1 FROM stock_move o JOIN stock_warehouse_transfer_stage upstream ON upstream.picking_id=o.picking_id
+           JOIN stock_warehouse_transfer_stage downstream ON downstream.root_id=upstream.root_id AND downstream.step=upstream.step+1
+             AND downstream.picking_id=d.picking_id WHERE o.id=r.move_orig_id)";
 
 /// The open, active lines of the moves `$1`.
 const OPEN_LINES: &str = "SELECT id FROM stock_move_line \
@@ -248,7 +251,13 @@ pub(crate) async fn cancel_moves(
             &[&LINE_DERIVED_MOVE_FIELDS[..], &["picked", "procure_method"]].concat(),
         )
         .await?;
-    notify_pickings(records, tx, &roots).await
+    notify_pickings(records, tx, &roots).await?;
+    let staged:Vec<i64>=tx.query("SELECT m.id FROM stock_move m JOIN stock_warehouse_transfer_stage s ON s.picking_id=m.picking_id WHERE m.id=ANY($1)",&[&moves]).await?.iter().map(|r|r.try_get(0)).collect::<std::result::Result<_,_>>().map_err(decode)?;
+    if !staged.is_empty() {
+        let settled = crate::trade_steps::settle_short_supply(records, tx, &staged).await?;
+        crate::procurement::propagate_push_and_downstream(records, tx, &settled).await?;
+    }
+    Ok(())
 }
 
 /// The moves of the transfers `pickings`: `(all, open)`, ascending.

@@ -7,6 +7,7 @@
     <field name="inherit_id" ref="purchase.purchase_order_form"/>
     <field name="arch" type="xml">
       <xpath expr="//field[@name='date_planned']" position="after">
+        <field name="warehouse_id" readonly="state not in ['draft', 'sent', 'to approve']" domain="[('company_id', '=', company_id), ('active', '=', True)]" options="{'no_create': True}"/>
         <field name="direct_receipt_id" readonly="1" invisible="not direct_receipt_id"
                options="{'no_create': True}"/>
       </xpath>

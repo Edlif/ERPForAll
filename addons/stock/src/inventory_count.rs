@@ -170,13 +170,9 @@ async fn post_inventory_adjustment(
     diff_product_uom: Decimal,
     note: Option<&str>,
 ) -> Result<()> {
-    if diff_product_uom.is_zero() {
-        return Ok(());
-    }
-    let inv_loc = ensure_inventory_location(env, tx, company_id).await?;
     let uom_rows = tx
         .query(
-            "SELECT pt.uom_id::int8, pt.is_storable FROM product_product pp \
+            "SELECT pt.uom_id::int8, pt.is_storable, COALESCE(pt.tracking, 'none') FROM product_product pp \
              JOIN product_template pt ON pt.id = pp.product_tmpl_id WHERE pp.id = $1",
             &[&product_id],
         )
@@ -188,6 +184,88 @@ async fn post_inventory_adjustment(
     };
     let uom_id: i64 = uom_row.try_get(0).map_err(db_err)?;
     let is_storable: bool = uom_row.try_get(1).map_err(db_err)?;
+    let tracking: String = uom_row.try_get(2).map_err(db_err)?;
+    if matches!(tracking.as_str(), "lot" | "serial") && lot_id.is_none() {
+        return Err(Error::validation(
+            "Choose the lot or serial number for this count.",
+        ));
+    }
+    if let Some(lot) = lot_id {
+        env.records("stock.lot")?
+            .browse([lot])?
+            .check_access(tx, Operation::Read)
+            .await?;
+        let matching = tx.query(
+            "SELECT 1 FROM stock_lot WHERE id=$1 AND product_id=$2 AND (company_id IS NULL OR company_id=$3)",
+            &[&lot,&product_id,&company_id],
+        ).await?;
+        if tracking == "none" || matching.is_empty() {
+            return Err(Error::validation(
+                "Choose a lot or serial belonging to the counted product and company.",
+            ));
+        }
+    }
+    if diff_product_uom > Decimal::ZERO
+        && let Some(package) = package_id
+    {
+        crate::package_transfer::fence_containers(tx, &[package]).await?;
+        let conflict = tx
+            .query(
+                "SELECT 1 FROM stock_package box
+              JOIN stock_package pallet ON pallet.parent_package_id IS NULL
+                                       AND box.parent_path LIKE pallet.parent_path || '%'
+              JOIN stock_package nested ON nested.parent_path LIKE pallet.parent_path || '%'
+              JOIN stock_quant q ON q.package_id=nested.id AND q.quantity>0
+              JOIN stock_location actual ON actual.id=q.location_id
+              JOIN stock_location counted ON counted.id=$2
+             WHERE box.id=$1 AND actual.usage IN ('internal','transit')
+               AND counted.usage IN ('internal','transit')
+               AND (q.location_id<>counted.id OR q.company_id<>$3) LIMIT 1",
+                &[&package, &location_id, &company_id],
+            )
+            .await?;
+        if !conflict.is_empty() {
+            return Err(Error::validation(
+                "This pallet already has stock in a different company or bin. Move the pallet or unpack the item before counting it here.",
+            ));
+        }
+    }
+    if tracking == "serial"
+        && let Some(serial) = lot_id
+    {
+        crate::lot::fence_serial(tx, serial).await?;
+        let row = tx.query("SELECT COALESCE(SUM(q.quantity) FILTER (WHERE l.usage='internal'),0), COALESCE(SUM(q.quantity) FILTER (WHERE
+            q.location_id=$4 AND q.package_id IS NOT DISTINCT
+            FROM $5 AND q.owner_id IS NOT DISTINCT
+            FROM $6),0)
+            FROM stock_quant q
+            JOIN stock_location l ON l.id=q.location_id
+            WHERE q.company_id=$1 AND q.product_id=$2 AND q.lot_id=$3", &[&company_id,&product_id,&serial,&location_id,&package_id,&owner_id]).await?;
+        let total: Decimal = row[0].try_get(0).map_err(db_err)?;
+        let slot: Decimal = row[0].try_get(1).map_err(db_err)?;
+        let internal = tx
+            .query(
+                "SELECT usage='internal' FROM stock_location WHERE id=$1",
+                &[&location_id],
+            )
+            .await?;
+        let internal: bool = internal
+            .first()
+            .ok_or_else(|| Error::missing("Count location not found."))?
+            .try_get(0)
+            .map_err(db_err)?;
+        if !valid_serial_count(slot + diff_product_uom)
+            || (internal && !valid_serial_count(total + diff_product_uom))
+        {
+            return Err(Error::validation(
+                "A serial must represent zero or one unit, across all internal bins and packages. Move the existing unit before counting it elsewhere.",
+            ));
+        }
+    }
+    if diff_product_uom.is_zero() {
+        return Ok(());
+    }
+    let inv_loc = ensure_inventory_location(env, tx, company_id).await?;
 
     let (src_loc, dst_loc, abs_qty) = if diff_product_uom > Decimal::ZERO {
         (inv_loc, location_id, diff_product_uom)
@@ -808,5 +886,22 @@ impl StockInventoryAdjustmentNew {
             ))
         })
         .await
+    }
+}
+
+fn valid_serial_count(quantity: Decimal) -> bool {
+    quantity == Decimal::ZERO || quantity == Decimal::ONE
+}
+
+#[cfg(test)]
+mod count_tests {
+    use super::*;
+    #[test]
+    fn serial_counts_accept_only_physical_unit_counts() {
+        assert!(valid_serial_count(Decimal::ZERO));
+        assert!(valid_serial_count(Decimal::ONE));
+        assert!(!valid_serial_count(-Decimal::ONE));
+        assert!(!valid_serial_count(Decimal::from(2)));
+        assert!(!valid_serial_count(Decimal::new(5, 1)));
     }
 }

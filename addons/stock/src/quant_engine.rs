@@ -991,6 +991,12 @@ async fn apply_in_savepoint(
     tx.extension::<HeldKeys>().last = call;
     let (stored, standing, forbidding) = validate_keys(tx, &distinct, call).await?;
     tx.extension::<HeldKeys>().keep(&standing);
+    let packages: Vec<_> = changes
+        .iter()
+        .filter(|c| !c.quantity.is_zero())
+        .filter_map(|c| c.key.package_id)
+        .collect();
+    crate::package_transfer::fence_containers(tx, &packages).await?;
     let shape = shape(digits)?;
     let probed: HashSet<QuantKey> = changes.iter().filter(|c| c.probed).map(|c| c.key).collect();
     let floored: HashSet<QuantKey> = changes

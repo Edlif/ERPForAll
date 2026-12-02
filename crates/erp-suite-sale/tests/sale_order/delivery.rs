@@ -376,7 +376,7 @@ fn direct_delivery_confirms_saved_order_as_salesperson() {
         refused_exact(
             orders.call::<(), ()>(&mut tx, "action_cancel", ()).await,
             ErrorKind::UserError,
-            "Cancel the linked transfer in Inventory before cancelling its sales order. Completed deliveries require the a later release returns workflow.",
+            "Cancel the linked transfer in Inventory before cancelling its sales order. Use a return transfer for goods already moved.",
         );
         assert_eq!(text(&mut tx, &orders, "state").await, "sale");
         assert_eq!(transfers(&mut tx, &reference).await, 1);

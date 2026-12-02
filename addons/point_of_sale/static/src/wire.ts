@@ -266,6 +266,7 @@ function decodeReceiptBundle(raw: unknown): ReceiptBundle {
 }
 
 export interface CatalogProduct {
+  readonly tracking?: "none" | "lot" | "serial";
   readonly bundle_unavailable?: string;
   readonly bundle_free_qty?: string;
   readonly bundle?: CatalogBundle;
@@ -366,6 +367,9 @@ function decodeCatalogProduct(raw: unknown, label: string, requirePrices: boolea
   const o = asObject(raw, label);
   const taxIds = asArray(o["tax_ids"], `${label}.tax_ids`, 128).map((t, i) => asPositiveId(t, `${label}.tax_ids[${i}]`));
   const taxes = asArray(o["taxes"], `${label}.taxes`, 128).map((t, i) => decodeTaxDef(t, `${label}.taxes[${i}]`));
+  const tracking = o["tracking"];
+  if (tracking !== undefined && tracking !== "none" && tracking !== "lot" && tracking !== "serial")
+    fail(`Unsupported tracking mode in ${label}.`);
   const rawPrices = o["prices"];
   let prices: CatalogPriceTier[] = [];
   if (rawPrices !== undefined && rawPrices !== null) {
@@ -384,6 +388,7 @@ function decodeCatalogProduct(raw: unknown, label: string, requirePrices: boolea
     name: asNonEmptyString(o["name"], `${label}.name`, 512),
     uom_id: asPositiveId(o["uom_id"], `${label}.uom_id`),
     storable: asBoolean(o["storable"], `${label}.storable`),
+    ...(tracking === undefined ? {} : { tracking }),
     tax_ids: taxIds,
     taxes,
     barcode: asOptionalString(o["barcode"], `${label}.barcode`, 128),
@@ -508,6 +513,7 @@ export function decodeCatalogResponse(raw: unknown): CatalogResponse {
 // ---------------------------------------------------------------------------
 
 export interface CartLineInput {
+  readonly lot_name?: string;
   readonly bundle?: BundleSelection;
   readonly key: string;
   readonly product_id: number;
@@ -572,12 +578,13 @@ export function encodeCartPayload(input: CartPayloadInput): string {
   }
   const seenKeys = new Set<string>();
   const lines = input.lines.map((line, i) => {
-    const o = asObject(line, `cart.lines[${i}]`, ["key", "product_id", "qty", "bundle"]);
+    const o = asObject(line, `cart.lines[${i}]`, ["key", "product_id", "qty", "bundle", "lot_name"]);
     const lineKey = asKey(o["key"], `cart.lines[${i}].key`);
     if (seenKeys.has(lineKey)) fail(`Duplicate line key "${lineKey}".`);
     seenKeys.add(lineKey);
     return {
       key: lineKey,
+      ...(o["lot_name"] === undefined ? {} : { lot_name: asNonEmptyString(o["lot_name"], "lot or serial number", 256) }),
       ...(o["bundle"] === undefined ? {} : { bundle: decodeSelection(o["bundle"]) }),
       product_id: asPositiveId(o["product_id"], `cart.lines[${i}].product_id`),
       qty: asPositiveDecimalString(o["qty"], `cart.lines[${i}].qty`),
@@ -616,6 +623,7 @@ export function encodeCartPayload(input: CartPayloadInput): string {
 // ---------------------------------------------------------------------------
 
 export interface QuotedLine {
+  readonly lot_name?: string;
   readonly bundle_group?: ReceiptBundle;
   readonly key: string;
   readonly product_id: number;
@@ -697,6 +705,7 @@ function decodeQuotedLine(raw: unknown, label: string): QuotedLine {
     is_gift: asBoolean(o["is_gift"], `${label}.is_gift`),
     ...(o["barcode"] !== undefined ? { barcode: asOptionalString(o["barcode"], `${label}.barcode`, 128) } : {}),
     ...(typeof o["storable"] === "boolean" ? { storable: o["storable"] } : {}),
+    ...(o["lot_name"] == null ? {} : { lot_name: asNonEmptyString(o["lot_name"], "lot or serial number", 256) }),
     ...(o["original_line_id"] !== undefined
       ? { original_line_id: asOptionalId(o["original_line_id"], `${label}.original_line_id`) }
       : {}),

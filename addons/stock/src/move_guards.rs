@@ -244,6 +244,7 @@ impl StockMove {
         }
         if !roots.is_empty() {
             lock_pickings(tx, &roots).await?;
+            crate::trade_steps::guard_new_demand(tx, &roots).await?;
         }
         fill_from_pickings(records, tx, &mut vals_list).await?;
         fill_create(records, tx, &mut vals_list).await?;

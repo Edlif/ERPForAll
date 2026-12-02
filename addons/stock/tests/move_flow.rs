@@ -10,12 +10,36 @@
     reason = "tests"
 )]
 
-use erp_addon_stock::{QuantChange, QuantKey, apply_quant_changes};
+use erp_addon_stock::{QuantChange, QuantKey, StockPicking, apply_quant_changes};
 use erp_sdk::ErrorKind;
 use erp_sdk::prelude::*;
 use erp_testkit::{DomainPolicy, Harness, Otherwise};
 
 erp_sdk::addon!(name = "test_stock_move_flow", depends = ["stock"]);
+
+#[derive(Default)]
+struct ScanPicking(Option<i64>);
+
+#[extend(StockPicking, addon = "test_stock_move_flow")]
+struct ScannedPicking {}
+
+#[methods(StockPicking, addon = "test_stock_move_flow")]
+impl ScannedPicking {
+    #[method(override)]
+    async fn _picked_line_pickings(
+        this: &RecordSet<StockPicking>,
+        tx: &mut Transaction,
+        sup: Super,
+    ) -> Result<Vec<i64>> {
+        let mut ids: Vec<i64> = sup.call(tx, this.as_records(), ()).await?;
+        if let Some(id) = tx.extension::<ScanPicking>().0
+            && this.ids().contains(&id)
+        {
+            ids.push(id);
+        }
+        Ok(ids)
+    }
+}
 
 /// A test stand-in for `ir.model.data` (the real model lives in `erp-data`); the same as the other
 /// stock tests.
@@ -1806,6 +1830,41 @@ async fn validating_a_delivery_releases_its_reservation_and_takes_the_stock() {
     assert_eq!(picking_state(&mut tx, picking).await, "done");
 }
 
+#[tokio::test]
+async fn scanned_partial_asks_before_consuming_only_picked_lines() {
+    let f = fixture().await;
+    let mut tx = f.h.begin().await.unwrap();
+    f.stock(&mut tx, f.p, "5").await;
+    tx.commit().await.unwrap();
+    let mut tx = f.h.begin().await.unwrap();
+    let (picking, mv) = f.ready_delivery(&mut tx, f.p, "3").await;
+    tx.extension::<ScanPicking>().0 = Some(picking);
+    f.add_lines(
+        &mut tx,
+        vec![line(mv, "1").set_cell("picked", Cell::Bool(true))],
+    )
+    .await
+    .unwrap();
+
+    let error = f.validate(&mut tx, picking).await.unwrap_err();
+    user_error(&error, "short of its demand");
+    assert_eq!(f.quant(&mut tx, f.p).await, Some((dec("5"), dec("4"))));
+    let doc = f
+        .env(&tx)
+        .records("stock.picking")
+        .unwrap()
+        .browse([picking])
+        .unwrap();
+    let _: Value = doc
+        .call(&mut tx, "action_close_remainder", ())
+        .await
+        .unwrap();
+    assert_eq!(picking_state(&mut tx, picking).await, "done");
+    assert_eq!(move_row(&mut tx, mv).await.0, Decimal::ONE);
+    assert_eq!(memberships(&mut tx, mv).await, ["done"]);
+    assert_eq!(f.quant(&mut tx, f.p).await, Some((dec("4"), Decimal::ZERO)));
+}
+
 /// reference also cancels the unpicked remainder moves)
 #[tokio::test]
 async fn validation_refusals_are_named() {
@@ -3413,6 +3472,90 @@ async fn lot_and_serial_validation_creates_lots_and_enforces_tracking() {
     assert_eq!(lot_rows.len(), 1);
     let qty: Decimal = lot_rows[0].get(1);
     assert_eq!(qty, dec("5"));
+    tx.rollback().await.unwrap();
+}
+
+#[tokio::test]
+async fn returns_only_accept_lots_received_on_the_original_transfer() {
+    let f = fixture().await;
+    let mut tx = f.h.begin().await.unwrap();
+    let env = f.env(&tx);
+    let product = env
+        .records("product.product")
+        .unwrap()
+        .browse([f.p])
+        .unwrap();
+    product
+        .related(&mut tx, "product_tmpl_id")
+        .await
+        .unwrap()
+        .write(&mut tx, RawVals::new().set_cell("tracking", text("lot")))
+        .await
+        .unwrap();
+    let mut receipts = Vec::new();
+    for name in ["ORIGINAL-LOT", "OTHER-LOT"] {
+        let receipt = f.picking(&mut tx, f.receipt_type, f.vendor, f.l).await;
+        let stock_move = f
+            .move_in(&mut tx, Some(receipt), f.p, f.vendor, f.l, "1")
+            .await;
+        let lines = f
+            .add_lines(
+                &mut tx,
+                vec![line(stock_move, "1").set_cell("lot_name", text(name))],
+            )
+            .await
+            .unwrap();
+        f.call(&mut tx, receipt, "button_validate").await.unwrap();
+        let lot = env
+            .records("stock.move.line")
+            .unwrap()
+            .browse(lines)
+            .unwrap()
+            .cell(&mut tx, "lot_id")
+            .await
+            .unwrap();
+        receipts.push((receipt, stock_move, lot));
+    }
+    let returned = f.picking(&mut tx, f.delivery_type, f.l, f.vendor).await;
+    env.records("stock.picking")
+        .unwrap()
+        .browse([returned])
+        .unwrap()
+        .write(
+            &mut tx,
+            RawVals::new().set_cell("return_id", Cell::Id(receipts[0].0)),
+        )
+        .await
+        .unwrap();
+    let movement = env
+        .records("stock.move")
+        .unwrap()
+        .create(
+            &mut tx,
+            vec![
+                RawVals::new()
+                    .set_cell("company_id", Cell::Id(f.company))
+                    .set_cell("picking_id", Cell::Id(returned))
+                    .set_cell("product_id", Cell::Id(f.p))
+                    .set_cell("location_id", Cell::Id(f.l))
+                    .set_cell("location_dest_id", Cell::Id(f.vendor))
+                    .set_cell("origin_returned_move_id", Cell::Id(receipts[0].1))
+                    .set_cell("product_uom_qty", Cell::Decimal(dec("1"))),
+            ],
+        )
+        .await
+        .unwrap();
+    f.add_lines(
+        &mut tx,
+        vec![line(movement.ids()[0], "1").set_cell("lot_id", receipts[1].2.clone())],
+    )
+    .await
+    .unwrap();
+    let error = f
+        .call(&mut tx, returned, "button_validate")
+        .await
+        .unwrap_err();
+    assert!(error.message().contains("original transfer"), "{error}");
     tx.rollback().await.unwrap();
 }
 
