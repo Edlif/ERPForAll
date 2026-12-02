@@ -439,7 +439,9 @@ impl ProductTemplateStockButtons {
         Ok(())
     }
 
-    /// Open open/forecasted stock moves for this product.
+    /// Open the live Product Stock Position report scoped to this product (showing On Hand,
+    /// Free to Use, Incoming, Outgoing, and Forecasted quantities with clickable drilldowns).
+    /// Falls back to open stock moves if the position report is unavailable.
     #[method]
     #[rpc(effect = read)]
     async fn action_open_forecasted(
@@ -447,6 +449,39 @@ impl ProductTemplateStockButtons {
         tx: &mut Transaction,
     ) -> Result<Value> {
         let id = the_one(this.as_records(), tx).await?;
+        let report_id = match this.as_records().env().records("reporting.report") {
+            Ok(reports) => match reports
+                .search_with(
+                    tx,
+                    &Domain::field("provider")?.eq("stock.current_product_position"),
+                    &erp_sdk::SearchOptions::new().limit(1),
+                )
+                .await
+            {
+                Ok(found) => found.ids().first().copied(),
+                Err(error) if error.kind() == ErrorKind::Access => None,
+                Err(error) => return Err(error),
+            },
+            Err(_) => None,
+        };
+        if let Some(report_id) = report_id {
+            let provider = ValueMap::from([("product_tmpl_id".to_owned(), Value::Int(id))]);
+            let options = ValueMap::from([
+                ("provider".to_owned(), Value::Map(Arc::new(provider))),
+                ("hide_zero".to_owned(), Value::Bool(false)),
+            ]);
+            let params = ValueMap::from([
+                ("report".to_owned(), Value::Int(report_id)),
+                ("options".to_owned(), Value::Map(Arc::new(options))),
+            ]);
+            return Ok(Value::Map(Arc::new(ValueMap::from([
+                ("type".to_owned(), Value::str("ir.actions.client")),
+                ("tag".to_owned(), Value::str("reporting.report")),
+                ("name".to_owned(), Value::str("Forecasted Stock")),
+                ("target".to_owned(), Value::str("current")),
+                ("params".to_owned(), Value::Map(Arc::new(params))),
+            ]))));
+        }
         window(
             tx,
             this.as_records(),

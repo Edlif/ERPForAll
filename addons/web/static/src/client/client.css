@@ -3353,7 +3353,9 @@ dialog, .client-block-feedback { box-shadow: var(--shadow-dialog); }
   .record-form:not(.settings-form) :is(.preference-choice, .field-monetary) > .field-label { grid-column: 1 / -1; grid-template-columns: subgrid; }
   .record-form:not(.settings-form) .form-group-grid > .field-label:has(textarea) { grid-column: 1 / -1; }
   .record-form:not(.settings-form) .code-field.field-label { grid-column: 1 / -1; display: flex; flex-direction: column; align-items: stretch; gap: 6px; }
-  .record-form:not(.settings-form) .form-group-grid > .form-notebook, .record-form:not(.settings-form) .form-group-grid > .form-separator { grid-column: 1 / -1; }
+  .record-form:not(.settings-form) .form-group-grid > .form-notebook,
+  .record-form:not(.settings-form) .form-group-grid > .form-separator,
+  .record-form:not(.settings-form) .form-group-grid > section:not(.form-group) { grid-column: 1 / -1; }
 }
 /* A sheet can be narrower than the device when a sidebar or chatter is open. */
 .record-form-viewport > .content-sheet:has(> .record-form:not(.settings-form)) { container: record-sheet / inline-size; }

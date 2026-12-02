@@ -90,7 +90,9 @@ export class ReportScreen implements ClientActionHandle {
     this.phase = "loading"; this.initialOptions = undefined; this.failure = undefined; this.render();
     const restored = this.env.restored;
     const saved = restored && typeof restored === "object" ? (restored as Record<string, unknown>) : null;
-    const previous = saved && typeof saved["options"] === "object" && saved["options"] !== null ? saved["options"] as Options : false;
+    const paramOptions = this.env.action.params["options"];
+    const initialFromParams = paramOptions && typeof paramOptions === "object" && !Array.isArray(paramOptions) ? paramOptions as Options : false;
+    const previous = saved && typeof saved["options"] === "object" && saved["options"] !== null ? saved["options"] as Options : initialFromParams;
     try { await this.open(previous); }
     catch (error) {
       if (this.disposed) return;

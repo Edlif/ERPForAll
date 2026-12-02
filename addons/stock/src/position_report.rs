@@ -24,6 +24,7 @@ const SPEC: ProviderSpec = ProviderSpec::new("stock.current_product_position", 1
 struct Filters {
     scope: PositionScope,
     category: Option<i64>,
+    product_tmpl_id: Option<i64>,
 }
 
 fn id(value: &Json, key: &str) -> Result<i64> {
@@ -39,7 +40,10 @@ fn id(value: &Json, key: &str) -> Result<i64> {
 
 fn filters(options: &Options) -> Result<Filters> {
     for key in options.provider.keys() {
-        if !matches!(key.as_str(), "location_ids" | "strict" | "category_id") {
+        if !matches!(
+            key.as_str(),
+            "location_ids" | "strict" | "category_id" | "product_tmpl_id"
+        ) {
             return Err(Error::validation(format!(
                 "Stock position does not support option {key}."
             )));
@@ -87,7 +91,17 @@ fn filters(options: &Options) -> Result<Filters> {
         .filter(|value| !value.is_null())
         .map(|value| id(value, "category_id"))
         .transpose()?;
-    Ok(Filters { scope, category })
+    let product_tmpl_id = options
+        .provider
+        .get("product_tmpl_id")
+        .filter(|value| !value.is_null())
+        .map(|value| id(value, "product_tmpl_id"))
+        .transpose()?;
+    Ok(Filters {
+        scope,
+        category,
+        product_tmpl_id,
+    })
 }
 
 fn product_line(report: i64, product: i64) -> LineId {
@@ -102,6 +116,7 @@ async fn products(
     cx: &mut ReportCx<'_>,
     options: &Options,
     category: Option<i64>,
+    product_tmpl_id: Option<i64>,
     product: Option<i64>,
 ) -> Result<Records> {
     let (env, tx) = cx.parts();
@@ -120,6 +135,9 @@ async fn products(
             ));
         }
         domain = domain & Domain::field("categ_id")?.child_of(vec![category]);
+    }
+    if let Some(tmpl_id) = product_tmpl_id {
+        domain = domain & Domain::field("product_tmpl_id")?.eq(tmpl_id);
     }
     if let Some(id) = product {
         // Search narrows rows. The issued product ID, category, companies and stock scope
@@ -178,8 +196,12 @@ async fn report_rows(
     report: &ReportDef,
     options: &Options,
 ) -> Result<Expansion> {
-    let Filters { scope, category } = filters(options)?;
-    let products = products(cx, options, category, None).await?;
+    let Filters {
+        scope,
+        category,
+        product_tmpl_id,
+    } = filters(options)?;
+    let products = products(cx, options, category, product_tmpl_id, None).await?;
     let (env, tx) = cx.parts();
     let request = PositionRequest::new(products.ids(), Some(&options.companies), scope)?;
     let positions = stock_position(env, tx, &request).await?;
@@ -264,8 +286,12 @@ async fn report_source(
     if RecId::from_real(product).is_none() || line != &product_line(report.id, product) {
         return Err(refused());
     }
-    let Filters { scope, category } = filters(options)?;
-    let records = products(cx, options, category, Some(product)).await?;
+    let Filters {
+        scope,
+        category,
+        product_tmpl_id,
+    } = filters(options)?;
+    let records = products(cx, options, category, product_tmpl_id, Some(product)).await?;
     if records.is_empty() {
         return Err(refused());
     }
