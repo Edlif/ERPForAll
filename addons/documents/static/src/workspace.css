@@ -188,23 +188,35 @@
   .document-tools > select {
     display: block;
     flex: 1 1 140px;
+    appearance: none;
+    -webkit-appearance: none;
     height: 40px;
     min-height: 40px;
     white-space: nowrap;
     line-height: 1.25;
-    padding: .4rem 1.75rem .4rem .65rem;
+    padding: 0 30px 0 12px;
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' fill='%23626c73' viewBox='0 0 16 16'%3E%3Cpath d='M7.247 11.14 2.451 5.658C1.885 5.013 2.345 4 3.204 4h9.592a1 1 0 0 1 .753 1.659l-4.796 5.48a1 1 0 0 1-1.506 0z'/%3E%3C/svg%3E");
+    background-repeat: no-repeat;
+    background-position: right 10px center;
   }
   .document-search { flex-basis: 100%; align-items: center; }
   .documents-workspace .document-search select {
+    appearance: none;
+    -webkit-appearance: none;
     height: 36px;
     min-height: 36px;
     align-self: center;
     white-space: nowrap;
     margin: .2rem .3rem;
-    padding: 0 .5rem;
+    padding: 0 24px 0 10px;
     font-size: .82rem;
+    line-height: 36px;
     max-width: 44%;
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='11' height='11' fill='%23626c73' viewBox='0 0 16 16'%3E%3Cpath d='M7.247 11.14 2.451 5.658C1.885 5.013 2.345 4 3.204 4h9.592a1 1 0 0 1 .753 1.659l-4.796 5.48a1 1 0 0 1-1.506 0z'/%3E%3C/svg%3E");
+    background-repeat: no-repeat;
+    background-position: right 7px center;
   }
+  .documents-workspace select::picker-icon { display: none; }
   .document-library { padding: .75rem .65rem; }
   .document-heading { gap: .45rem; flex-wrap: nowrap; }
   .document-heading h1 { flex: 1; font-size: 1.15rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }

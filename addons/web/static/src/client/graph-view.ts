@@ -202,7 +202,7 @@ export function mountGraph(options: GraphViewOptions): GraphView {
     const band = box.w / Math.max(data.labels.length, 1);
     const angled = data.labels.length > 8 || band < 76;
     const stepIdx = angled && band < 22 ? Math.ceil(22 / Math.max(band, 1)) : 1;
-    const maxChars = narrow ? 12 : LABEL_CHARS;
+    const maxChars = narrow ? 10 : LABEL_CHARS;
     data.labels.forEach((label, index) => {
       if (index % stepIdx !== 0) return;
       const cx = box.x + band * (index + 0.5);
@@ -251,7 +251,7 @@ export function mountGraph(options: GraphViewOptions): GraphView {
       ? Math.max(44, Math.min(72, Math.ceil(maxTickChars * 7.2) + 14))
       : Math.max(72, Math.min(112, Math.ceil(maxTickChars * 7.2) + 16));
     const angledLabels = data.labels.length > 8 || (width - leftPad - 16) / Math.max(data.labels.length, 1) < 76;
-    const rightPad = angledLabels ? (narrow ? 28 : 56) : 16;
+    const rightPad = angledLabels ? (narrow ? 44 : 56) : 16;
     const bottomPad = angledLabels ? (narrow ? 76 : 92) : 48;
     const box = { x: leftPad, y: 12, w: Math.max(width - leftPad - rightPad, 140), h: height - bottomPad };
     const scale = drawAxes(chart, data, box, min, hi, ticks, narrow);

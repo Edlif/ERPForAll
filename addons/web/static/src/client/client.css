@@ -10001,6 +10001,10 @@ select.styled-select::picker-icon { display: none; }
     max-width: 100%;
     overflow-x: clip;
   }
+  /* Keep Choose columns trigger anchored to its own <th> in Default theme on mobile (overrides line 7914 position: static). */
+  :root:not([data-office-theme]) .list-table thead th.column-choices-anchor {
+    position: relative;
+  }
 }
 
 @media (max-width: 640px) {
@@ -10176,24 +10180,33 @@ select.styled-select::picker-icon { display: none; }
     --list-action-control-size: 38px;
   }
   .control-panel-list [data-control-tools] .pager,
-  .control-panel-form [data-control-tools] .pager {
+  .control-panel-form [data-control-tools] .pager,
+  .control-panel-form .form-pager {
     gap: 4px;
+    flex-shrink: 0;
   }
   .control-panel-list .pager-btn,
   .control-panel-form .pager-btn,
+  .control-panel-form .form-pager .pager-btn,
   .control-panel-list .pager button,
   .control-panel-form .pager button {
-    min-width: 36px;
-    min-height: 38px;
-    height: 38px;
-    padding: 0 6px;
+    width: 34px;
+    min-width: 34px;
+    min-height: 36px;
+    height: 36px;
+    padding: 0;
+  }
+  .control-panel-list .view-switcher,
+  .control-panel-form .view-switcher {
+    flex-shrink: 0;
   }
   .control-panel-list .view-switcher .view-btn,
   .control-panel-form .view-switcher .view-btn {
-    min-width: 36px;
+    width: 34px;
+    min-width: 34px;
     min-height: 36px;
     height: 36px;
-    padding: 0 6px;
+    padding: 0;
   }
 
   /* 7. Calendar Compact Mobile Toolbar & Grid */
@@ -10220,8 +10233,8 @@ select.styled-select::picker-icon { display: none; }
   }
 
   /* 8. Pivot & Graph Mobile Toolbar Touch Targets */
-  .pivot-toolbar :is(.pivot-tool, .graph-toggle, .graph-mode),
-  .graph-toolbar :is(.pivot-tool, .graph-toggle, .graph-mode) {
+  .pivot-toolbar :is(button, .pivot-tool, .graph-toggle, .graph-mode),
+  .graph-toolbar :is(button, .pivot-tool, .graph-toggle, .graph-mode) {
     min-height: 38px;
   }
 
@@ -10293,8 +10306,9 @@ select.styled-select::picker-icon { display: none; }
     grid-column: 2;
     grid-row: 2;
     min-width: 0;
+    width: 100%;
     display: flex;
-    flex-wrap: nowrap;
+    flex-wrap: wrap;
     align-items: center;
     justify-content: flex-end;
     gap: 6px;
@@ -10312,32 +10326,40 @@ select.styled-select::picker-icon { display: none; }
   }
 }
 
-/* Form Control Panel (<= 600px container): prevents + New colliding with < Previous Record button */
-@container record-controls (max-width: 600px) {
+/* Form Control Panel (<= 600px parent .control-panel-host container):
+   Query the parent container (not record-controls, which lives on .control-panel-form itself)
+   so .control-panel-form switches cleanly to 2 columns and + New never collides with < / view-switcher. */
+@container (max-width: 600px) {
+  .control-panel-form,
   .control-panel-form:has(> .form-record-smart) {
     grid-template-columns: auto minmax(0, 1fr);
     column-gap: 8px;
+    row-gap: 8px;
   }
+  .control-panel-form .breadcrumbs,
   .control-panel-form:has(> .form-record-smart) .breadcrumbs {
-    grid-column: 1 / -1;
-    grid-row: 1;
+    grid-area: 1 / 1 / auto / -1;
   }
+  .control-panel-form [data-control-actions],
   .control-panel-form:has(> .form-record-smart) [data-control-actions] {
-    grid-column: 1;
-    grid-row: 2;
+    grid-area: 2 / 1 / auto / 2;
+    align-self: start;
   }
+  .control-panel-form [data-control-tools],
   .control-panel-form:has(> .form-record-smart) [data-control-tools] {
-    grid-column: 2;
-    grid-row: 2;
-    justify-self: end;
+    grid-area: 2 / 2 / auto / -1;
+    justify-self: stretch;
+    width: 100%;
+    max-width: 100%;
     display: flex;
+    flex-wrap: wrap;
     align-items: center;
+    justify-content: flex-end;
     gap: 6px;
     min-width: 0;
   }
   .control-panel-form:has(> .form-record-smart) .form-record-smart {
-    grid-column: 1 / -1;
-    grid-row: 3;
+    grid-area: 3 / 1 / auto / -1;
   }
 }
 
