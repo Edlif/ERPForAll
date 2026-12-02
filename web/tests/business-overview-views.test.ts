@@ -14,6 +14,40 @@ function record(file: string, id: string): Element {
   return node;
 }
 
+test("Cost Distributions opens the evidence list first and preserves the stock and accounting links", () => {
+  const file = "valuation/views/ledger_views.xml";
+  const action = record(file, "action_distribution");
+  expect(action.querySelector('[name="view_mode"]')?.textContent).toBe("list,pivot,graph,form");
+  expect(action.querySelector('[name="view_id"]')?.getAttribute("ref")).toBe("distribution_list");
+  const list = record(file, "distribution_list").querySelector("list")!;
+  expect(Array.from(list.children, field => field.getAttribute("name"))).toEqual([
+    "recognition_date", "product_id", "event", "quantity", "value", "currency_id", "move_id", "account_move_id",
+  ]);
+  const form = record(file, "distribution_form");
+  expect(form.querySelector('page[name="source"] field[name="move_id"]')).not.toBeNull();
+  expect(form.querySelector('page[name="journal"] field[name="account_move_id"]')).not.toBeNull();
+});
+
+test("valuation charts use the signed book value and allow opening their contributing records", () => {
+  const file = "valuation/views/ledger_views.xml";
+  for (const type of ["pivot", "graph"]) {
+    const view = record(file, `distribution_${type}`).querySelector(type)!;
+    expect(view.getAttribute("disable_linking")).toBeNull();
+    expect(view.querySelector('field[type="measure"]')?.getAttribute("name")).toBe("value");
+    expect(view.querySelector('field[name="event"]')).not.toBeNull();
+    if (type === "pivot") {
+      expect(Array.from(view.querySelectorAll('[type="row"]'), field => field.getAttribute("name"))).toEqual(["site_id", "product_id"]);
+      expect(view.querySelector('[type="col"]')?.getAttribute("name")).toBe("event");
+    } else {
+      expect(view.getAttribute("type")).toBe("bar");
+    }
+  }
+  expect(record(file, "action_distribution").querySelector('[name="search_view_id"]')?.getAttribute("ref")).toBe("distribution_search");
+  const search = record(file, "distribution_search");
+  expect(search.querySelector('filter[name="customer_return"]')?.getAttribute("domain")).toBe("[('event', '=', 'customer_return')]");
+  for (const field of ["book_id", "currency_id", "product_id"]) expect(search.querySelector(`search > field[name="${field}"]`)).not.toBeNull();
+});
+
 test("Contacts overview counts use the native directory's company and individual filters", () => {
   const contacts = "contacts/views/contacts_views.xml";
   expect(record(contacts, "contacts_overview_action").querySelector('[name="search_view_id"]')?.getAttribute("ref")).toBe("base.partner_search");

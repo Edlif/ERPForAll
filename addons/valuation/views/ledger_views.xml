@@ -6,7 +6,67 @@
   <record id="distribution_list" model="ir.ui.view">
     <field name="name">stock.cost.distribution.list</field>
     <field name="model">stock.cost.distribution</field>
-    <field name="arch" type="xml"><list create="false" edit="false" delete="false"><field name="recognition_date"/><field name="company_id"/><field name="product_id"/><field name="move_id"/><field name="event"/><field name="quantity"/><field name="value"/><field name="currency_id"/><field name="method"/><field name="site_id"/><field name="book_id"/><field name="account_move_id"/><field name="move_line_id"/><field name="adjustment_id"/></list></field>
+    <field name="arch" type="xml">
+      <list create="false" edit="false" delete="false">
+        <field name="recognition_date" string="Accounting date"/>
+        <field name="product_id"/>
+        <field name="event" string="Operation"/>
+        <field name="quantity" string="Qty change"/>
+        <field name="value" string="Value change"/>
+        <field name="currency_id" string="Currency"/>
+        <field name="move_id" string="Stock move"/>
+        <field name="account_move_id" string="Posted entry"/>
+      </list>
+    </field>
+  </record>
+  <record id="distribution_pivot" model="ir.ui.view">
+    <field name="name">stock.cost.distribution.pivot</field>
+    <field name="model">stock.cost.distribution</field>
+    <field name="arch" type="xml">
+      <pivot string="Inventory value movements">
+        <field name="site_id" type="row" string="Movement warehouse"/>
+        <field name="product_id" type="row"/>
+        <field name="event" type="col" string="Operation"/>
+        <field name="value" type="measure" string="Inventory value change"/>
+      </pivot>
+    </field>
+  </record>
+  <record id="distribution_graph" model="ir.ui.view">
+    <field name="name">stock.cost.distribution.graph</field>
+    <field name="model">stock.cost.distribution</field>
+    <field name="arch" type="xml">
+      <graph string="Inventory value movements" type="bar" stacked="0">
+        <field name="event" string="Operation"/>
+        <field name="value" type="measure" string="Inventory value change"/>
+      </graph>
+    </field>
+  </record>
+  <record id="distribution_search" model="ir.ui.view">
+    <field name="name">stock.cost.distribution.search</field>
+    <field name="model">stock.cost.distribution</field>
+    <field name="arch" type="xml">
+      <search string="Cost Distributions">
+        <field name="product_id"/>
+        <field name="book_id" string="Posting book"/>
+        <field name="company_id"/>
+        <field name="currency_id" string="Book currency"/>
+        <field name="transaction_currency_id" string="Transaction currency"/>
+        <field name="site_id" string="Movement warehouse"/>
+        <field name="move_id" string="Stock move"/>
+        <field name="account_move_id" string="Posted entry"/>
+        <filter name="receipt" string="Receipts" domain="[('event', '=', 'receipt')]"/>
+        <filter name="delivery" string="Deliveries" domain="[('event', '=', 'delivery')]"/>
+        <filter name="customer_return" string="Customer returns" domain="[('event', '=', 'customer_return')]"/>
+        <filter name="vendor_return" string="Vendor returns" domain="[('event', '=', 'vendor_return')]"/>
+        <group>
+          <filter name="group_month" string="Accounting month" context="{'group_by': 'recognition_date:month'}"/>
+          <filter name="group_operation" string="Operation" context="{'group_by': 'event'}"/>
+          <filter name="group_warehouse" string="Movement warehouse" context="{'group_by': 'site_id'}"/>
+          <filter name="group_product" string="Product" context="{'group_by': 'product_id'}"/>
+          <filter name="group_book" string="Posting book" context="{'group_by': 'book_id'}"/>
+        </group>
+      </search>
+    </field>
   </record>
   <record id="distribution_form" model="ir.ui.view">
     <field name="name">stock.cost.distribution.form</field>
@@ -77,7 +137,9 @@
   <record id="action_distribution" model="ir.actions.act_window">
     <field name="name">Cost Distributions</field>
     <field name="res_model">stock.cost.distribution</field>
-    <field name="view_mode">list,form</field>
+    <field name="view_mode">list,pivot,graph,form</field>
+    <field name="view_id" ref="distribution_list"/>
+    <field name="search_view_id" ref="distribution_search"/>
   </record>
   <menuitem id="menu_distribution" name="Cost Distributions" parent="menu_stock_ledger" action="action_distribution" groups="account.group_account_readonly" sequence="30"/>
   <record id="menu_distribution" model="ir.ui.menu"><field name="web_icon">lucide:layers</field></record>

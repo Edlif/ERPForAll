@@ -4,6 +4,7 @@ use crate::{costing, profile::PostingProfile};
 use erp_sdk::{Command, prelude::*};
 use std::collections::BTreeMap;
 
+mod analysis;
 mod models;
 mod movements;
 mod store;
