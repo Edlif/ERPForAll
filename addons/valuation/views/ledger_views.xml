@@ -80,7 +80,7 @@
     <field name="view_mode">list,form</field>
   </record>
   <menuitem id="menu_distribution" name="Cost Distributions" parent="menu_stock_ledger" action="action_distribution" groups="account.group_account_readonly" sequence="30"/>
-  <record id="menu_distribution" model="ir.ui.menu"><field name="web_icon">lucide:list-tree</field></record>
+  <record id="menu_distribution" model="ir.ui.menu"><field name="web_icon">lucide:layers</field></record>
   <record id="pool_list" model="ir.ui.view">
     <field name="name">stock.cost.pool.list</field>
     <field name="model">stock.cost.pool</field>
@@ -190,7 +190,7 @@
     <field name="name">Intercompany Stock Matches</field><field name="res_model">stock.intercompany.match</field><field name="view_mode">list,form</field>
   </record>
   <menuitem id="menu_intercompany_matches" name="Intercompany Stock Matches" parent="menu_stock_ledger" action="intercompany_match_action" groups="account.group_account_readonly" sequence="48"/>
-  <record id="menu_intercompany_matches" model="ir.ui.menu"><field name="web_icon">lucide:arrow-left-right</field></record>
+  <record id="menu_intercompany_matches" model="ir.ui.menu"><field name="web_icon">lucide:network</field></record>
   <record id="intercompany_match_wizard_form" model="ir.ui.view">
     <field name="name">Match intercompany receipt</field><field name="model">stock.intercompany.match.wizard</field>
     <field name="arch" type="xml"><form string="Match intercompany receipt"><sheet><group>

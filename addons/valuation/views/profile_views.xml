@@ -273,5 +273,5 @@
   </record>
   <record id="action_posting_transition" model="ir.actions.act_window"><field name="name">Cost Method Transitions</field><field name="res_model">stock.posting.transition</field><field name="view_mode">list,form</field></record>
   <menuitem id="menu_posting_transition" name="Cost Method Transitions" parent="menu_posting_config" sequence="50" action="action_posting_transition" groups="account.group_account_readonly"/>
-  <record id="menu_posting_transition" model="ir.ui.menu"><field name="web_icon">lucide:repeat</field></record>
+  <record id="menu_posting_transition" model="ir.ui.menu"><field name="web_icon">lucide:refresh-cw</field></record>
 </erp>
