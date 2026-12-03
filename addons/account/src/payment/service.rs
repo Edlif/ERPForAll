@@ -12,7 +12,7 @@ use erp_sdk::prelude::*;
 
 use crate::moves::{POSTER_GROUP, post_moves};
 
-fn db(error: impl std::fmt::Display) -> Error {
+pub(super) fn db(error: impl std::fmt::Display) -> Error {
     Error::db(format!("A payment could not be read: {error}"))
 }
 
@@ -670,6 +670,16 @@ pub(super) async fn validate_payments(tx: &mut Transaction, payments: &Records) 
 ///
 /// Database errors.
 pub async fn refresh_payments(tx: &mut Transaction, moves: &[i64]) -> Result<()> {
+    refresh_status(tx, moves, true).await
+}
+
+/// Initialize just the imported payments from current residuals and matches, without emitting
+/// settlement events or changing any other payment in the same reconciliation graph.
+pub(super) async fn refresh_adopted(tx: &mut Transaction, moves: &[i64]) -> Result<()> {
+    refresh_status(tx, moves, false).await
+}
+
+async fn refresh_status(tx: &mut Transaction, moves: &[i64], track: bool) -> Result<()> {
     // per line: the residual in the payment currency when it is foreign, else the company's
     let rows = tx
         .query(
@@ -678,7 +688,7 @@ pub async fn refresh_payments(tx: &mut Transaction, moves: &[i64]) -> Result<()>
                  UNION SELECT cl.move_id FROM account_partial_reconcile pr \
                  JOIN account_move_line src ON src.id IN (pr.debit_move_id, pr.credit_move_id) \
                  JOIN account_move_line cl ON cl.id IN (pr.debit_move_id, pr.credit_move_id) \
-                 WHERE src.move_id = ANY($1::int8[])), \
+                 WHERE $2::bool AND src.move_id = ANY($1::int8[])), \
              pay AS ( \
                  SELECT p.id, p.move_id, p.state, p.amount, p.outstanding_account_id, \
                         p.destination_account_id, j.default_account_id, \
@@ -706,7 +716,7 @@ pub async fn refresh_payments(tx: &mut Transaction, moves: &[i64]) -> Result<()>
              GROUP BY pay.id, pay.state, pay.amount, pay.default_account_id, \
                       pay.outstanding_account_id, pay.cash \
              ORDER BY pay.id",
-            &[&moves],
+            &[&moves, &track],
         )
         .await?;
     if rows.is_empty() {
@@ -746,7 +756,7 @@ pub async fn refresh_payments(tx: &mut Transaction, moves: &[i64]) -> Result<()>
         &[&ids, &states, &reconciled, &matched],
     )
     .await?;
-    if !changes.is_empty() {
+    if track && !changes.is_empty() {
         let records = tx
             .env()
             .records("account.payment")?

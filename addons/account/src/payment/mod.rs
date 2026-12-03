@@ -13,6 +13,7 @@
 //! ([`AccountPaymentMethodLine`]) is that method on one journal, with the outstanding account it
 //! books to.
 
+mod adoption;
 pub mod batch;
 mod register;
 mod service;
@@ -23,7 +24,7 @@ use erp_sdk::prelude::*;
 
 /// The fields only the payment service writes: a caller value, a context default and a copy are
 /// refused or dropped.
-pub const SERVICE_OWNED: [&str; 7] = [
+pub const SERVICE_OWNED: [&str; 8] = [
     "state",
     "name",
     "move_id",
@@ -31,6 +32,7 @@ pub const SERVICE_OWNED: [&str; 7] = [
     "is_matched",
     "outstanding_account_id",
     "is_sent",
+    "history_adoption",
 ];
 
 /// What feeds the journal entry of a payment: refused on a payment that is no longer a draft
@@ -293,6 +295,11 @@ impl AccountPaymentMethodLine {
     order = "date desc, name desc, id desc",
     check_company_auto = true,
     company_access = direct(field = "company_id", branch = "exact", empty = "deny"),
+    unique_indexes = [(
+        "_adopted_move",
+        "(move_id) WHERE history_adoption IS NOT NULL",
+        "A historical journal entry already belongs to another payment."
+    )],
     constraints = [(
         "_check_amount_not_negative",
         "CHECK (amount >= 0)",
@@ -320,6 +327,9 @@ pub struct AccountPayment {
         string = "Journal Entry"
     )]
     pub move_id: Option<RecId>,
+    /// Original payment and entry identities, issued payment number, importing user and date.
+    #[field(json, readonly = true, copy = false, string = "Historical Adoption")]
+    pub history_adoption: Option<erp_sdk::serde_json::Value>,
     /// A bank, cash or credit-card journal.
     #[field(
         many2one,
@@ -721,6 +731,9 @@ impl AccountPayment {
             this.as_records()
                 .check_access(tx, erp_sdk::Operation::Write)
                 .await?;
+        }
+        if memo {
+            adoption::protect_original_memo(tx, &this.ids()).await?;
         }
         if !entry.is_empty() {
             service::refuse_posted(tx, &this.ids(), &entry.join(", ")).await?;

@@ -33,6 +33,7 @@ mod costing;
 pub mod fiscal;
 pub mod followup;
 pub mod fpos;
+mod history_entry;
 pub mod invoice;
 pub mod journal;
 pub mod ledger;

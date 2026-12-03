@@ -26,24 +26,6 @@ impl AccountBankStatementLine {
         }
         let lines = this.as_records();
         lines.check_access(tx, Operation::Write).await?;
-        let count = lines.ids().len();
-        if count == 0 || count > 200 || line_refs.len() != count || move_refs.len() != count {
-            return Err(Error::validation(
-                "Supply one pair of external IDs per statement line, up to 200.",
-            ));
-        }
-        for refs in [&line_refs, &move_refs] {
-            if refs.iter().collect::<BTreeSet<_>>().len() != count
-                || refs.iter().any(|r| {
-                    !r.split_once('.')
-                        .is_some_and(|(m, n)| !m.is_empty() && !n.is_empty() && r.len() <= 512)
-                })
-            {
-                return Err(Error::validation(
-                    "Each adoption needs a distinct qualified external ID.",
-                ));
-            }
-        }
         tx.flush().await?;
         tx.savepoint(async |tx| adopt_selected(tx, lines, &line_refs, &move_refs).await)
             .await
@@ -58,37 +40,12 @@ async fn adopt_selected(
 ) -> Result<()> {
     let env = lines.env();
     let count = lines.ids().len();
-    let identities = tx.query(
-                "SELECT l.res_id::int8, m.res_id::int8 FROM unnest($1::text[], $2::text[]) WITH ORDINALITY e(l,m,ordinal) \
-                 JOIN ir_model_data l ON l.module = split_part(e.l,'.',1) AND l.name = substr(e.l,strpos(e.l,'.')+1) AND l.model = 'account.bank.statement.line' \
-                 JOIN ir_model_data m ON m.module = split_part(e.m,'.',1) AND m.name = substr(e.m,strpos(e.m,'.')+1) AND m.model = 'account.move' \
-                 ORDER BY e.ordinal",
-                &[&line_refs, &move_refs],
-            ).await?;
-    let pairs = identities
-        .iter()
-        .map(|r| {
-            Ok((
-                r.try_get::<_, i64>(0).map_err(db)?,
-                r.try_get::<_, i64>(1).map_err(db)?,
-            ))
-        })
-        .collect::<Result<Vec<_>>>()?;
-    let (lids, mids): (Vec<_>, Vec<_>) = pairs.into_iter().unzip();
-    if lids.iter().copied().collect::<BTreeSet<_>>() != lines.ids().iter().copied().collect()
-        || mids.iter().collect::<BTreeSet<_>>().len() != count
-        || mids.len() != count
-    {
-        return Err(Error::validation(
-            "External IDs must resolve to this exact selection and distinct existing entries.",
-        ));
-    }
-    let moves = env.records("account.move")?.browse(mids.iter().copied())?;
-    moves.check_access(tx, Operation::Read).await?;
-    // All owners lock existing headers in stable order, including competing claims to the same move.
-    tx.query(
-        "SELECT id FROM account_move WHERE id=ANY($1) ORDER BY id FOR UPDATE",
-        &[&mids],
+    let (lids, mids) = crate::history_entry::resolve_and_lock(
+        tx,
+        lines,
+        "account.bank.statement.line",
+        line_refs,
+        move_refs,
     )
     .await?;
     tx.query(
@@ -107,7 +64,7 @@ async fn adopt_selected(
                      AND j.type IN ('bank','cash','credit') AND j.default_account_id IS NOT NULL AND l.amount<>0 \
                      AND x.total=0 AND x.liquid_count=1 AND x.liquid_currency=l.currency_id AND x.liquid_amount=l.amount \
                      AND (l.currency_id<>c.currency_id OR x.liquid_balance=l.amount) \
-                     AND NOT EXISTS(SELECT 1 FROM account_bank_statement_line other WHERE other.move_id=m.id)) IS TRUE AS fits \
+                     AND NOT EXISTS(SELECT 1 FROM account_bank_statement_line other WHERE other.move_id=m.id)) IS TRUE AS fits, m.id::int8 \
                  FROM unnest($1::int8[],$2::int8[],$3::text[],$4::text[]) e(lid,mid,lr,mr) \
                  JOIN account_bank_statement_line l ON l.id=e.lid JOIN account_move m ON m.id=e.mid \
                  JOIN account_journal j ON j.id=l.journal_id JOIN res_company c ON c.id=l.company_id \
@@ -125,6 +82,7 @@ async fn adopt_selected(
         ));
     }
     let mut changed = Vec::new();
+    let mut claimed_moves = Vec::new();
     let mut statements = BTreeSet::new();
     for r in checked {
         if r.try_get::<_, bool>(2).map_err(db)? {
@@ -136,6 +94,7 @@ async fn adopt_selected(
             ));
         }
         changed.push(r.try_get::<_, i64>(0).map_err(db)?);
+        claimed_moves.push(r.try_get::<_, i64>(4).map_err(db)?);
         if let Some(sid) = r.try_get::<_, Option<i64>>(1).map_err(db)? {
             statements.insert(sid);
         }
@@ -143,6 +102,9 @@ async fn adopt_selected(
     if changed.is_empty() {
         return Ok(());
     }
+    // A payment importer with an older repeatable-read snapshot must observe a conflict
+    // even when it targets a different subledger row. Both adopters update the same header.
+    tx.execute("UPDATE account_move SET origin_payment_id = NULL WHERE id = ANY($1) AND origin_payment_id IS NULL", &[&claimed_moves]).await?;
     // Statement balance refreshes must also serialize when different batches share a parent.
     let statements: Vec<_> = statements.into_iter().collect();
     tx.query(
