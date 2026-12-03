@@ -1,6 +1,9 @@
 /*! SPDX-License-Identifier: MIT OR Apache-2.0 */
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { afterEach, describe, expect, test } from "vitest";
 import {
+  WALLPAPER_PRESETS,
   WALLPAPER_STORAGE_KEY,
   applyWallpaperConfig,
   initWorkspaceWallpaper,
@@ -19,6 +22,22 @@ afterEach(() => {
 });
 
 describe("workspace wallpaper & Liquid Glass backdrop", () => {
+  test("every built-in image is served by Base on databases without an optional theme", () => {
+    const addon = resolve(process.cwd(), "..", "addons/base");
+    const declared = readFileSync(resolve(addon, "static/dist/manifest.json"), "utf8");
+    const manifest = JSON.parse(declared) as { static_files: string[] };
+    const images = WALLPAPER_PRESETS.filter(preset => preset.imageUrl !== undefined);
+    expect(images).toHaveLength(5);
+    for (const preset of images) {
+      const url = preset.imageUrl!;
+      expect(url).toMatch(/^\/base\/static\/wallpapers\//);
+      const path = url.slice("/base/".length);
+      expect(manifest.static_files).toContain(path);
+      expect(preset.cssBackground).toContain(url);
+      expect(readFileSync(resolve(addon, path)).subarray(8, 12).toString()).toBe("WEBP");
+    }
+  });
+
   test("defaults to Liquid Teal, switches presets and glass intensity, sets tone, and resets cleanly", () => {
     const host = document.createElement("div");
     document.body.append(host);

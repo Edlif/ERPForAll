@@ -41,9 +41,9 @@ export const WALLPAPER_PRESETS: readonly WallpaperPreset[] = [
     label: "Liquid Teal",
     description: "Sculpted ocean-teal frosted glass wave on bright pearl canvas",
     tone: "light",
-    imageUrl: "/theme_office_blue/static/wallpapers/liquid-teal.webp",
+    imageUrl: "/base/static/wallpapers/liquid-teal.webp",
     cssBackground:
-      'url("/theme_office_blue/static/wallpapers/liquid-teal.webp") center / cover no-repeat, ' +
+      'url("/base/static/wallpapers/liquid-teal.webp") center / cover no-repeat, ' +
       "linear-gradient(145deg, #eef6f6 0%, #d5eceb 52%, #edf3f4 100%)",
   },
   {
@@ -51,9 +51,9 @@ export const WALLPAPER_PRESETS: readonly WallpaperPreset[] = [
     label: "Tahoe Ribbon",
     description: "Airy glacier-blue translucent silk ribbons on sunlit alabaster",
     tone: "light",
-    imageUrl: "/theme_office_blue/static/wallpapers/tahoe-ribbon.webp",
+    imageUrl: "/base/static/wallpapers/tahoe-ribbon.webp",
     cssBackground:
-      'url("/theme_office_blue/static/wallpapers/tahoe-ribbon.webp") center / cover no-repeat, ' +
+      'url("/base/static/wallpapers/tahoe-ribbon.webp") center / cover no-repeat, ' +
       "linear-gradient(155deg, #f8f5f0 0%, #dbeafe 54%, #e2e8f0 100%)",
   },
   {
@@ -61,9 +61,9 @@ export const WALLPAPER_PRESETS: readonly WallpaperPreset[] = [
     label: "Alpine Horizon",
     description: "Sunlit alpine mountain ridges fading into pastel morning mist",
     tone: "light",
-    imageUrl: "/theme_office_blue/static/wallpapers/alpine-horizon.webp",
+    imageUrl: "/base/static/wallpapers/alpine-horizon.webp",
     cssBackground:
-      'url("/theme_office_blue/static/wallpapers/alpine-horizon.webp") center / cover no-repeat, ' +
+      'url("/base/static/wallpapers/alpine-horizon.webp") center / cover no-repeat, ' +
       "linear-gradient(160deg, #e7ecf4 0%, #cbd7e6 52%, #9db2c9 100%)",
   },
   {
@@ -71,9 +71,9 @@ export const WALLPAPER_PRESETS: readonly WallpaperPreset[] = [
     label: "Architectural Silk",
     description: "Minimalist curved travertine & frosted glass fins in morning light",
     tone: "light",
-    imageUrl: "/theme_office_blue/static/wallpapers/architectural-silk.webp",
+    imageUrl: "/base/static/wallpapers/architectural-silk.webp",
     cssBackground:
-      'url("/theme_office_blue/static/wallpapers/architectural-silk.webp") center / cover no-repeat, ' +
+      'url("/base/static/wallpapers/architectural-silk.webp") center / cover no-repeat, ' +
       "linear-gradient(150deg, #f3f1ec 0%, #ddd7cc 48%, #a6b4c2 100%)",
   },
   {
@@ -81,9 +81,9 @@ export const WALLPAPER_PRESETS: readonly WallpaperPreset[] = [
     label: "Midnight Aurora",
     description: "Deep midnight sapphire canvas with bioluminescent teal glass ribbons",
     tone: "dark",
-    imageUrl: "/theme_office_blue/static/wallpapers/midnight-aurora.webp",
+    imageUrl: "/base/static/wallpapers/midnight-aurora.webp",
     cssBackground:
-      'url("/theme_office_blue/static/wallpapers/midnight-aurora.webp") center / cover no-repeat, ' +
+      'url("/base/static/wallpapers/midnight-aurora.webp") center / cover no-repeat, ' +
       "linear-gradient(155deg, #0b1320 0%, #12243a 52%, #0d1b2a 100%)",
   },
 ];
