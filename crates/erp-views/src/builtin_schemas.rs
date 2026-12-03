@@ -685,9 +685,17 @@ pub fn gantt_schema() -> ViewResult<ViewSchema> {
     ViewSchema::new(REVISION, &GANTT_ROOT)
 }
 
+static GRID_LINES: SchemaNode = SchemaNode::Array {
+    item: &FIELD_REF,
+    max_items: 12,
+};
 static GRID_NODE: SchemaNode = SchemaNode::Object(&[
     SchemaProperty::required("row", &FIELD_REF),
     SchemaProperty::optional("scope", &FIELD_REF),
+    SchemaProperty::optional("unit", &FIELD_REF),
+    SchemaProperty::optional("available", &FIELD_REF),
+    SchemaProperty::optional("interval", &SHORT),
+    SchemaProperty::optional("lines", &GRID_LINES),
     SchemaProperty::required("period", &FIELD_REF),
     SchemaProperty::required("edit", &BOOL),
     SchemaProperty::required("measure", &FIELD_REF),

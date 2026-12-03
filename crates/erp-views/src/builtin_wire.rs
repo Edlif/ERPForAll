@@ -1198,6 +1198,23 @@ impl Output {
                 }
             }
             "grid" => wire::ViewNode::Grid {
+                available: optional(object, "available")
+                    .map(|v| self.field(v))
+                    .transpose()?,
+                unit: optional(object, "unit")
+                    .map(|v| self.field(v))
+                    .transpose()?,
+                interval: self.optional_text(object, "interval")?,
+                lines: optional(object, "lines")
+                    .map(|value| -> ViewResult<_> {
+                        let values = array(value)?;
+                        let mut fields = self.vector(values.len())?;
+                        for field in values {
+                            fields.push(self.field(field)?);
+                        }
+                        Ok(fields)
+                    })
+                    .transpose()?,
                 row: self.field(required(object, "row")?)?,
                 period: self.field(required(object, "period")?)?,
                 measure: self.field(required(object, "measure")?)?,

@@ -1272,6 +1272,34 @@ pub enum ViewNode {
         )]
         #[cfg_attr(feature = "schema-gen", ts(optional))]
         scope: Option<FieldRef>,
+        #[serde(
+            default,
+            deserialize_with = "present_optional",
+            skip_serializing_if = "Option::is_none"
+        )]
+        #[cfg_attr(feature = "schema-gen", ts(optional))]
+        unit: Option<FieldRef>,
+        #[serde(
+            default,
+            deserialize_with = "present_optional",
+            skip_serializing_if = "Option::is_none"
+        )]
+        #[cfg_attr(feature = "schema-gen", ts(optional))]
+        available: Option<FieldRef>,
+        #[serde(
+            default,
+            deserialize_with = "present_optional",
+            skip_serializing_if = "Option::is_none"
+        )]
+        #[cfg_attr(feature = "schema-gen", ts(optional))]
+        interval: Option<String>,
+        #[serde(
+            default,
+            deserialize_with = "present_optional",
+            skip_serializing_if = "Option::is_none"
+        )]
+        #[cfg_attr(feature = "schema-gen", ts(optional))]
+        lines: Option<Vec<FieldRef>>,
     },
     /// A record interval positioned in a calendar lane by authorized root-model field handles.
     Gantt {

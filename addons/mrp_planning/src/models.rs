@@ -55,6 +55,14 @@ pub struct MrpForecast {
         required = true
     )]
     pub product_id: Option<RecId>,
+    #[field(
+        many2one,
+        comodel = "uom.uom",
+        related = "product_id.uom_id",
+        readonly = true,
+        string = "Unit"
+    )]
+    pub uom_id: Option<RecId>,
     #[field(date, required = true, string = "Week beginning")]
     pub period_start: Option<Date>,
     #[field(
@@ -65,6 +73,53 @@ pub struct MrpForecast {
         default = 0
     )]
     pub quantity: Decimal,
+    #[field(
+        float,
+        digits = "Product Unit",
+        compute = "_compute_projection",
+        readonly = true,
+        string = "Opening stock"
+    )]
+    pub opening_qty: Decimal,
+    #[field(
+        float,
+        digits = "Product Unit",
+        compute = "_compute_projection",
+        readonly = true,
+        string = "Effective demand"
+    )]
+    pub demand_qty: Decimal,
+    #[field(
+        float,
+        digits = "Product Unit",
+        compute = "_compute_projection",
+        readonly = true,
+        string = "Committed replenishment"
+    )]
+    pub replenishment_qty: Decimal,
+    #[field(
+        float,
+        digits = "Product Unit",
+        compute = "_compute_projection",
+        readonly = true,
+        string = "Suggested replenishment"
+    )]
+    pub proposed_supply_qty: Decimal,
+    #[field(
+        float,
+        digits = "Product Unit",
+        compute = "_compute_projection",
+        readonly = true,
+        string = "Projected closing stock"
+    )]
+    pub projected_qty: Decimal,
+    #[field(
+        boolean,
+        compute = "_compute_projection",
+        readonly = true,
+        string = "Live projection available"
+    )]
+    pub projection_available: bool,
 }
 
 #[model(name = "mrp.supply.rule", description = "Manufacturing Supply Rule", check_company_auto = true, company_access = direct(field = "company_id", branch = "exact", empty = "deny"), rec_name = "product_id", keys = [key(name = "_product_wh", fields = ["warehouse_id", "product_id"], message = "Only one supply rule is allowed per warehouse and product.")], constraints = [("_parameters","CHECK (lead_days BETWEEN 0 AND 3650 AND lot_multiple > 0 AND lot_multiple < 'Infinity' AND (sourcing <> 'buy' OR vendor_id IS NOT NULL))","Choose a vendor for buying, a positive lot multiple, and a valid lead time.")])]

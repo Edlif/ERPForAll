@@ -6,6 +6,12 @@ use std::collections::{BTreeMap, BTreeSet};
 
 pub type Product = i64;
 pub type Day = i32;
+
+/// Dates count days from Thursday, 1970-01-01. MPS buckets begin on Mondays.
+pub fn week_start(day: Day) -> Day {
+    day - (day.rem_euclid(7) + 3).rem_euclid(7)
+}
+
 #[derive(Clone, Debug, Eq, PartialEq, Ord, PartialOrd)]
 pub struct Origin {
     pub model: &'static str,

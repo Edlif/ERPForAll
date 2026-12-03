@@ -55,7 +55,10 @@ fn forecasts_become_one_traceable_purchase_and_are_covered_on_the_next_run() {
         setup.commit().await.unwrap();
         let orm = policy_orm(&db, &initial).await;
         let mut tx = orm.begin(UserId::new(admin).unwrap()).await.unwrap();
-        let monday = Date::from_ymd(2030, 1, 7).unwrap();
+        let monday = tx.query(
+            "SELECT date_trunc('week', CURRENT_TIMESTAMP AT TIME ZONE tz)::date + 14 FROM res_company WHERE id=$1",
+            &[&company],
+        ).await.unwrap()[0].get::<_,Date>(0);
         let through = Date::from_days(monday.days() + 12 * 7 - 1);
         let plan = create(
             &mut tx,
@@ -106,6 +109,28 @@ fn forecasts_become_one_traceable_purchase_and_are_covered_on_the_next_run() {
             7.into()
         );
         action(&plan, &mut tx, "action_plan").await;
+        let weekly = tx
+            .env()
+            .records("mrp.forecast")
+            .unwrap()
+            .browse([first, buckets[1].get::<_, i64>(0)])
+            .unwrap();
+        assert_eq!(
+            weekly.cells(&mut tx, "projection_available").await.unwrap(),
+            vec![Cell::Bool(true); 2]
+        );
+        for (field, expected) in [
+            ("opening_qty", [0, -7]),
+            ("demand_qty", [7, 0]),
+            ("replenishment_qty", [0, 0]),
+            ("proposed_supply_qty", [10, 0]),
+            ("projected_qty", [-7, -7]),
+        ] {
+            assert_eq!(
+                weekly.cells(&mut tx, field).await.unwrap(),
+                expected.map(|q| Cell::Decimal(q.into()))
+            );
+        }
         let id = plan.int().unwrap();
         let proposals=tx.query("SELECT id,quantity,source_record,start_date FROM mrp_supply_proposal WHERE plan_id=$1",&[&id]).await.unwrap();
         assert_eq!(proposals.len(), 1);
@@ -130,6 +155,18 @@ fn forecasts_become_one_traceable_purchase_and_are_covered_on_the_next_run() {
             .int()
             .unwrap();
         assert_eq!(action(&pr, &mut tx, "action_approve").await, accepted);
+        // An approved RFQ is counted exactly once as a commitment and drops out of suggestions.
+        for (field, expected) in [
+            ("opening_qty", [0, 3]),
+            ("replenishment_qty", [10, 0]),
+            ("proposed_supply_qty", [0, 0]),
+            ("projected_qty", [3, 3]),
+        ] {
+            assert_eq!(
+                weekly.cells(&mut tx, field).await.unwrap(),
+                expected.map(|q| Cell::Decimal(q.into()))
+            );
+        }
         action(&plan, &mut tx, "action_plan").await;
         let results = tx
             .query(

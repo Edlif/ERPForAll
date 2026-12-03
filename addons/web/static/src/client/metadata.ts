@@ -97,6 +97,7 @@ export type Node = { kind: "field"; field: Field; label: string; widget: string 
   | GridNode | GanttNode | HierarchyNode | ActivityNode | { kind: "map"; latitude: Field; longitude: Field };
 export interface GridNode {
   kind: "grid"; row: Field; scope: Field | null; period: Field; measure: Field; edit: boolean;
+  unit?: Field | null; available?: Field | null; lines?: Field[]; interval?: "week" | null;
 }
 export type GanttScale = "day" | "week" | "month" | "quarter";
 export interface GanttNode {
@@ -361,7 +362,7 @@ export function describeViews(raw: unknown, model: string, registryVersion: stri
       else if (kind === "separator") closed(node, ["kind", "label"], "view node");
       else if (kind === "pivot") closed(node, ["kind", "children", "disable_linking", "display_quantity", ...["variant", "default_order"].filter(key => Object.hasOwn(node, key))], "view node");
       else if (kind === "pivot_field") closed(node, ["kind", "field", "label", "role", ...(Object.hasOwn(node, "interval") ? ["interval"] : [])], "view node");
-      else if (kind === "grid") closed(node, ["kind", "row", "period", "measure", "edit", ...(Object.hasOwn(node,"scope") ? ["scope"] : [])], "grid node");
+      else if (kind === "grid") closed(node, ["kind", "row", "period", "measure", "edit", ...["scope", "unit", "lines", "available", "interval"].filter(key => Object.hasOwn(node, key))], "grid node");
       else if (kind === "gantt") closed(node, ["kind","date_start","date_stop","default_scale","expand_groups","create", ...["group_by","label_field","color","label"].filter(key => Object.hasOwn(node,key))], "gantt node");
       else if (kind === "calendar") closed(node, ["kind", "children", "date_start", ...["date_stop", "all_day", "color"].filter(key => Object.hasOwn(node, key)), "mode", "scales", "create", "edit", "delete", "quick_create", "hide_date", "hide_time", "month_overflow", "event_limit"], "view node");
       else if (kind === "calendar_field") closed(node, ["kind", "field", "label", "invisible", "filters"], "view node");
@@ -625,13 +626,25 @@ export function describeViews(raw: unknown, model: string, registryVersion: stri
       if (kind === "grid") {
         const row = rootField(node["row"]), period = rootField(node["period"]), measure = rootField(node["measure"]);
         const scope = Object.hasOwn(node,"scope") ? rootField(node["scope"]) : null;
+        const unit = Object.hasOwn(node, "unit") ? rootField(node["unit"]) : null;
+        const lines = Object.hasOwn(node, "lines") ? array(node["lines"], "grid lines").map(handle => rootField(handle)) : undefined;
+        const available = Object.hasOwn(node, "available") ? rootField(node["available"]) : null;
+        if (available && (!lines || available.kind !== "boolean")) unsupported("Invalid grid availability field.");
+        const interval = node["interval"];
+        if (interval !== undefined && interval !== "week") unsupported("Unsupported grid interval.");
+        if (lines && (!lines.some(field => field.name === measure.name) || lines.length > 12 ||
+            lines.some(field => !["integer", "float"].includes(field.kind)) ||
+            new Set(lines.map(field => field.name)).size !== lines.length)) unsupported("Invalid grid lines.");
         if (period.kind !== "date" || !["integer","float"].includes(measure.kind) ||
-            ![row, scope].every(f => !f || ["char","many2one","selection"].includes(f.kind)) || row.name === scope?.name) {
+            ![row, scope, unit].every(f => !f || ["char","many2one","selection"].includes(f.kind)) || row.name === scope?.name) {
           unsupported("Invalid period grid fields.");
         }
         selected.push(row, period, measure);
         if (scope) selected.push(scope);
-        return { kind, row, scope, period, measure, edit: boolean(node["edit"], "grid edit") && !measure.readonly };
+        if (unit) selected.push(unit);
+        if (available) selected.push(available);
+        if (lines) selected.push(...lines.filter(field => field.name !== measure.name));
+        return { kind, row, scope, period, measure, unit, available, ...(lines ? {lines} : {}), ...(interval === "week" ? {interval} : {}), edit: boolean(node["edit"], "grid edit") && !measure.readonly };
       }
       if (kind === "gantt") {
         const optional = (key: string) => Object.hasOwn(node, key) ? rootField(node[key]) : null;

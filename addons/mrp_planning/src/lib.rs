@@ -21,6 +21,7 @@ mod engine;
 mod models;
 mod performance;
 mod planning;
+mod projection;
 
 fn decode(error: impl std::error::Error + Send + Sync + 'static) -> Error {
     Error::db("Could not read manufacturing planning data.").with_source(error)

@@ -34,6 +34,7 @@ import { saveFile } from "./file-save.js";
 import { mountPivot, type PivotCellTarget } from "./pivot-view.js";
 import { CALENDAR_PARAMS, CalendarModel, paramsFromState, readCalendarView, stateFromParams, type CalendarParams } from "./calendar.js";
 import { mountPeriodGrid } from "./period-grid.js";
+import { overviewToolbarButtons } from "./overview-toolbar.js";
 import { mountGantt } from "./gantt-view.js";
 import { mountCalendar } from "./calendar-view.js";
 import { GRAPH_MAX_GROUPINGS, GRAPH_PARAMS, GraphModel, graphGrouping, graphParams, graphParamsState, readGraphView, type GraphParams } from "./graph.js";
@@ -2862,7 +2863,7 @@ export class HumanApp {
           const hasForm = views.some(view => view[1] === "form");
           const canCreate = hasForm && view.canCreate !== false && !isFalsy(context["create"]);
           if (canCreate) controls.append(actionButton("New", () => this.run(() => this.navigate({ ...route, id: undefined, view_type: "form" })), "primary"));
-          const overview = await this.recordOverviewView(staging, panel, actionTitle, description, view, route, generation, views as [number | null, string][], {baseDomain: actionDomain, context, hasForm, searchDefaults});
+          const overview = await this.recordOverviewView(staging, panel, actionTitle, description, view, route, generation, views as [number | null, string][], {baseDomain: actionDomain, context, hasForm, actionHelp, searchDefaults});
           nextDispose = overview.dispose;
           stagedDisposers.push(nextDispose);
         } else {
@@ -4294,7 +4295,7 @@ export class HumanApp {
     return { dispose: () => { request++; tree?.dispose(); sidebar?.dispose(); searchBar.dispose(); } };
   }
 
-  private async recordOverviewView(staging: HTMLElement, panel: HTMLElement, actionTitle: string, description: Description, view: View, route: Route, generation: number, availableViews: [number | null, string][], scope: { baseDomain: unknown[]; context: Record<string, unknown>; hasForm: boolean; searchDefaults?: ReadonlyMap<string, unknown> }): Promise<{ dispose: () => void }> {
+  private async recordOverviewView(staging: HTMLElement, panel: HTMLElement, actionTitle: string, description: Description, view: View, route: Route, generation: number, availableViews: [number | null, string][], scope: { baseDomain: unknown[]; context: Record<string, unknown>; hasForm: boolean; actionHelp?: string; searchDefaults?: ReadonlyMap<string, unknown> }): Promise<{ dispose: () => void }> {
     const { context, baseDomain, hasForm } = scope;
     if (route.id !== undefined) throw new ClientError("validation", "This view shows multiple records; the address cannot name one record.");
     panel.classList.add("control-panel-list");
@@ -4351,6 +4352,9 @@ export class HumanApp {
     }) : undefined;
     const grid = view.type === "grid" ? mountPeriodGrid({
       rpc: this.rpc, model: description.model, context, view, domain: effectiveDomain,
+      locale: this.editorLocale.lang.replaceAll("_", "-"),
+      filtered: () => searchModel.getFacets().some(facet => facet.type !== "groupBy") || !!sidebar?.getDomain().length,
+      ...(scope.actionHelp && { emptyHelp: htmlFieldText(scope.actionHelp) }),
       run: task => this.run(task), ...(open && { open }),
     }) : undefined;
     const schedule = grid ?? gantt;
@@ -4484,6 +4488,9 @@ export class HumanApp {
     if (toolsArea) toolsArea.replaceChildren(switcher);
     else (panel.querySelector(".control-panel-heading") || panel).append(el("div", undefined, "control-panel-tools"), switcher);
 
+    const actions = panel.querySelector("[data-control-actions]") ?? panel;
+    actions.append(...overviewToolbarButtons(description.model, view.type, effectiveDomain,
+      this.pageNavigation(generation, route, () => actionTitle).openAction, task => this.run(task)));
     this.wrapWithSearchPanel(staging, container, sidebar);
     return { dispose: () => { request++; schedule?.dispose(); matrix?.dispose(); sidebar?.dispose(); searchBar.dispose(); } };
   }

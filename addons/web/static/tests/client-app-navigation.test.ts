@@ -688,9 +688,10 @@ test("a period grid opened from its action uses the stored model and warehouse f
     }],
   };
   let searched: unknown;
+  let populated = true;
   vi.stubGlobal("fetch", async (path: string, init?: RequestInit) => {
     if (path.endsWith("erp_load_web_action_views") || path.endsWith("erp_load_web_action")) {
-      const action = {wire_major:1,id:20,name:"Weekly forecasts",model:"test.note",target:"current",
+      const action = {wire_major:1,id:20,name:"Weekly forecasts",model:"test.note",target:"current",help:"<p>Open a warehouse plan to prepare its forecast periods.</p>",
         views:[{id:3,type:"grid"},{id:2,type:"list"},{id:1,type:"form"}],domain:{schema:1,nodes:[
           {kind:"literal",value:{kind:"str",value:"warehouse_id"}}, {kind:"literal",value:{kind:"str",value:"="}},
           {kind:"literal",value:{kind:"int",value:"7"}}, {kind:"tuple",items:[0,1,2]}, {kind:"list",items:[3]}
@@ -699,7 +700,7 @@ test("a period grid opened from its action uses the stored model and warehouse f
     }
     if (path.endsWith("web_search_read")) {
       searched = JSON.parse(String(init?.body)).domain;
-      return response({length:1,records:[{id:1,name:"Rack",week:"2026-12-07",qty:12}]});
+      return response(populated ? {length:1,records:[{id:1,name:"Rack",week:"2026-12-07",qty:12}]} : {length:0,records:[]});
     }
     return fallback(path,init);
   });
@@ -710,4 +711,8 @@ test("a period grid opened from its action uses the stored model and warehouse f
   expect(root.querySelector('[aria-label="grid view"]')?.getAttribute("aria-current")).toBe("page");
   expect(root.querySelector<HTMLInputElement>('.period-grid input')?.value).toBe("12");
   expect(searched).toEqual(domain);
+  populated = false;
+  root.querySelector<HTMLButtonElement>(".period-grid-refresh")!.click();
+  await vi.waitFor(() => expect(root.querySelector(".period-grid-empty p")?.textContent).toBe("Open a warehouse plan to prepare its forecast periods."));
+  expect(root.querySelector(".period-grid .pager")).toBeNull();
 });

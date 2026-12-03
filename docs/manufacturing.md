@@ -14,6 +14,8 @@ Install the **Manufacturing Suite** (`manufacturing`) for planning, production, 
 
 Set the warehouse and date range in **Planning → Warehouse Plans**. Open **Forecast Products** and add supply rules for the products to plan. **Prepare Forecast Grid** creates missing weekly forecast cells. Running it again preserves values that planners have already entered. **Calculate Requirements** produces proposals for review. Use **Approve Supply** to create a manufacturing order or purchase order and **Open Supply** to inspect it. **Schedule Operations** uses the available shifts, capacity and downtime. Review its result under **Work Center Schedule**.
 
+In **Master Production Schedule**, each product has a block of weekly quantities in its stock unit. Edit **Forecast** to change expected demand. The opening stock carries forward from the previous projected balance. Effective demand includes actual requirements and the forecast still outstanding after sales are accounted for. Firm replenishment contributes to projected closing stock. Suggested replenishment shows the supply proposals awaiting review. Weeks before the current week retain their recorded forecasts and show a dash for unavailable inventory projections.
+
 ## Try the demo definitions
 
 When demo data is enabled the suite creates three editable revisions in Main Company. Publish the desired revision and receive the required components into the warehouse before posting consumption.

@@ -140,6 +140,11 @@ test("the core client texts are extractable from the web addon", () => {
     "No {name} records yet", "Create your first {name} record with New.", "There is nothing to show here yet.", "Try another search or clear the filter."]) {
     expect(skeleton[text]).toBe("");
   }
+  for (const source of ["No periods yet", "Week {number}", "Projection unavailable for this period"]) {
+    expect(skeleton[source]).toBe("");
+  }
+  const planning = clientCatalogSkeleton("mrp_planning");
+  expect(planning).toMatchObject({ "Warehouse plans": "", "Supply proposals": "" });
   expect(Object.keys(skeleton)).toEqual([...Object.keys(skeleton)].sort());
   expect(() => clientCatalogSkeleton("../web")).toThrow("Invalid addon name");
 });

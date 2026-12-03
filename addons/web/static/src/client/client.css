@@ -10382,11 +10382,114 @@ select.styled-select::picker-icon { display: none; }
   }
 }
 
-.period-grid .control-panel-tools { justify-content: flex-end; gap: .65rem; margin-block: .5rem; }
-.period-grid-scroll { overflow: auto; }
-.period-grid-table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
-.period-grid-table th, .period-grid-table td { padding: .45rem .65rem; border-bottom: 1px solid var(--border, #cbd5d1); white-space: nowrap; }
-.period-grid-table th { text-align: start; }
-.period-grid-table td { text-align: end; }
-.period-grid-table input { width: 10ch; padding: .35rem; text-align: end; font: inherit; }
-.period-grid-table input[aria-invalid="true"] { outline: 2px solid var(--danger, #b43a38); }
+.grid-view, .grid-results { min-width: 0; }
+.period-grid {
+  min-width: 0;
+  margin: 8px var(--list-page-gutter) 24px;
+  color: var(--text);
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-panel);
+  box-shadow: var(--shadow-card);
+  overflow: hidden;
+}
+.period-grid-toolbar, .period-grid-actions, .period-grid-title, .period-grid-refresh {
+  display: flex;
+  align-items: center;
+}
+.period-grid-toolbar { flex-wrap: wrap; justify-content: space-between; gap: 10px 20px; padding: 14px 18px; }
+.period-grid-title { flex-wrap: wrap; gap: 2px 14px; min-width: 0; }
+.period-grid-title h2 { margin: 0; font-size: 1.15rem; line-height: 1.4; color: var(--text); }
+.period-grid-dates { color: var(--muted); font-size: .9rem; }
+.period-grid-actions { flex-wrap: wrap; gap: 10px; }
+.period-grid-refresh { gap: 6px; padding: 6px 10px; min-height: 34px; color: var(--label); }
+.period-grid-refresh .erp-icon { width: 15px; height: 15px; }
+.period-grid-content { border-top: 1px solid var(--line); }
+.period-grid-scroll { overflow: auto; overscroll-behavior-inline: contain; }
+.period-grid-scroll:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
+.period-grid-table {
+  width: 100%; border-collapse: separate; border-spacing: 0; font-variant-numeric: tabular-nums;
+}
+.period-grid-table th, .period-grid-table td {
+  box-sizing: border-box; padding: 8px 14px; border-block-end: 1px solid var(--line);
+  border-inline-end: 1px solid var(--line); vertical-align: middle;
+}
+.period-grid-table tr > :last-child { border-inline-end: 0; }
+.period-grid-table tbody:last-child tr:last-child > * { border-block-end: 0; }
+.period-grid-table thead { background: var(--surface-subtle); }
+.period-grid-table thead th { text-align: center; color: var(--label); line-height: 1.35; }
+.period-grid-table thead th[scope="colgroup"] { font-size: .83rem; font-weight: 600; }
+.period-grid-table time { white-space: nowrap; }
+.period-grid-table th.period-grid-corner, .period-grid-table .period-grid-row {
+  position: sticky; inset-inline-start: 0; z-index: 1; text-align: start;
+  width: clamp(10rem, 28vw, 24rem); min-width: 10rem; max-width: 24rem; white-space: normal; overflow-wrap: anywhere;
+}
+.period-grid-table .period-grid-corner { background: var(--surface-subtle); }
+.period-grid-table .period-grid-row {
+  font-weight: 600; color: var(--text); background: var(--surface);
+}
+.period-grid-metrics { --period-grid-product-col: clamp(10rem, 20vw, 19rem); }
+.period-grid-metrics th.period-grid-corner, .period-grid-metrics .period-grid-row {
+  width: var(--period-grid-product-col); min-width: var(--period-grid-product-col); max-width: var(--period-grid-product-col);
+}
+.period-grid-metrics .period-grid-row { vertical-align: top; }
+.period-grid-table .period-grid-line-heading {
+  position: sticky; inset-inline-start: var(--period-grid-product-col); z-index: 1;
+  min-width: 8rem; max-width: 13rem; white-space: normal; overflow-wrap: anywhere; text-align: start; font-weight: 400; color: var(--label);
+  background: var(--surface);
+}
+.period-grid-table thead .period-grid-line-heading { font-weight: 600; background: var(--surface-subtle); }
+.period-grid-week-range { display: block; margin-block-start: 3px; color: var(--muted); font-weight: 400; white-space: nowrap; }
+.period-grid-input-row .period-grid-line-heading { color: var(--accent); font-weight: 600; }
+.period-grid-table .period-grid-closing td, .period-grid-table .period-grid-closing .period-grid-line-heading {
+  font-weight: 600; background: var(--surface-subtle); border-block-end-color: var(--input-line);
+}
+.period-grid-table .period-grid-negative { color: var(--danger); }
+.period-grid-unit { display: block; color: var(--muted); font-size: .83rem; font-weight: 400; }
+.period-grid-table .period-grid-section { padding: 0; text-align: start; background: var(--selected); color: var(--selected-text); }
+.period-grid-scope {
+  display: inline-flex; align-items: center; flex-wrap: wrap; gap: 8px;
+  position: sticky; inset-inline-start: 0; padding: 7px 14px; font-size: .88rem; overflow-wrap: anywhere;
+}
+.period-grid-scope .erp-icon { width: 15px; height: 15px; flex-shrink: 0; }
+.period-grid-scope-field { font-weight: 400; }
+.period-grid-table td { min-width: 7.8rem; text-align: end; }
+.period-grid-table tbody tr:hover td, .period-grid-table tbody tr:hover .period-grid-row { background: var(--surface-subtle); }
+.period-grid-table input {
+  box-sizing: border-box; width: 100%; max-width: 13ch; min-height: 34px; padding: 4px 8px;
+  color: var(--text); font: inherit; font-variant-numeric: tabular-nums; text-align: end;
+  background: var(--surface); border: 1px solid var(--input-line); border-radius: var(--radius-control);
+}
+.period-grid-table input:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
+.period-grid-table input[aria-invalid="true"] { border-color: var(--danger); outline: 2px solid var(--danger); }
+.period-grid-missing { display: inline-block; padding-inline: 8px; color: var(--muted); }
+.period-grid-empty {
+  display: grid; justify-items: center; align-content: center; gap: 10px;
+  min-height: 260px; box-sizing: border-box; padding: 36px 24px; text-align: center;
+}
+.period-grid-empty h2 { margin: 0; font-size: 1.3rem; font-weight: 600; color: var(--text); }
+.period-grid-empty p { margin: 0; max-width: 53ch; color: var(--muted); line-height: 1.55; }
+.period-grid-empty-icon {
+  display: grid; place-items: center; width: 48px; height: 48px; margin-bottom: 4px;
+  color: var(--selected-text); background: var(--selected); border-radius: var(--radius-panel);
+}
+.period-grid-empty-icon .erp-icon { width: 24px; height: 24px; }
+@media (max-width: 600px) {
+  .period-grid { margin-inline: 8px; }
+  .period-grid-toolbar { padding: 10px 12px; gap: 8px; }
+  .period-grid-title { display: grid; flex: 1 1 10rem; gap: 2px; }
+  .period-grid-refresh { justify-content: center; width: 44px; }
+  .period-grid-refresh span { display: none; }
+  .period-grid-table thead th[scope="colgroup"] { text-align: start; }
+  .period-grid-table th.period-grid-corner, .period-grid-table .period-grid-row { width: 36vw; min-width: 7.2rem; max-width: 10rem; }
+  .period-grid-table th, .period-grid-table td { padding: 6px 8px; }
+  .period-grid-table td { min-width: 6rem; }
+  .period-grid-metrics { --period-grid-product-col: clamp(6.25rem, 27vw, 8rem); }
+  .period-grid-metrics th.period-grid-corner, .period-grid-metrics .period-grid-row {
+    width: var(--period-grid-product-col); min-width: var(--period-grid-product-col); max-width: var(--period-grid-product-col);
+  }
+  .period-grid-table .period-grid-line-heading { min-width: 8.25rem; max-width: 9rem; font-size: .9rem; }
+  .period-grid-week-range { font-size: .8rem; }
+  .period-grid-table input, .period-grid-refresh { min-height: 44px; }
+  .period-grid-empty { min-height: 230px; padding: 24px 16px; }
+}

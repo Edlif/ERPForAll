@@ -31,13 +31,16 @@
     <field name="name">mrp.forecast.forecast_grid</field>
     <field name="model">mrp.forecast</field>
     <field name="arch" type="xml">
-      <grid row="product_id" period="period_start" measure="quantity" scope="warehouse_id"/>
+      <grid row="product_id" unit="uom_id" scope="warehouse_id"
+            period="period_start" interval="week" measure="quantity" available="projection_available"
+            lines="opening_qty,quantity,demand_qty,replenishment_qty,proposed_supply_qty,projected_qty"/>
     </field>
   </record>
   <record id="forecast_action" model="ir.actions.act_window">
     <field name="name">Master Production Schedule</field>
     <field name="res_model">mrp.forecast</field>
     <field name="view_mode">grid,list,form</field>
+    <field name="help">Open Warehouse Plans and choose a warehouse and planning horizon. Add the products under Forecast Products, then select Prepare Forecast Grid to enter weekly quantities here.</field>
   </record>
   <record id="forecast_action_grid" model="ir.actions.act_window.view">
     <field name="act_window_id" ref="forecast_action"/>

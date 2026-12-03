@@ -30,6 +30,10 @@ pub struct GridActionType {
 struct Grid<'a> {
     row: &'a str,
     scope: Option<&'a str>,
+    unit: Option<&'a str>,
+    available: Option<&'a str>,
+    lines: Vec<&'a str>,
+    interval: Option<&'a str>,
     period: &'a str,
     measure: &'a str,
     edit: bool,
@@ -47,7 +51,16 @@ fn grid<'a>(input: &'a CheckedViewInput<'_>) -> ViewResult<Grid<'a>> {
     for (key, _) in root.attributes() {
         if !matches!(
             key,
-            "string" | "row" | "scope" | "period" | "measure" | "edit"
+            "string"
+                | "row"
+                | "scope"
+                | "period"
+                | "measure"
+                | "edit"
+                | "unit"
+                | "lines"
+                | "interval"
+                | "available"
         ) {
             return Err(invalid(format!("Unsupported grid attribute '{key}'.")));
         }
@@ -87,6 +100,40 @@ fn grid<'a>(input: &'a CheckedViewInput<'_>) -> ViewResult<Grid<'a>> {
             "Grid requires distinct row dimensions, a stored date, and a stored numeric measure.",
         ));
     }
+    let unit = root.attr("unit");
+    if let Some(name) = unit
+        && !matches!(
+            input.field_spec(name).map(|field| &field.ty),
+            Some(FieldType::Many2one { .. } | FieldType::Char { .. } | FieldType::Selection { .. })
+        )
+    {
+        return Err(invalid("Grid unit requires a relation, char or selection."));
+    }
+    let lines = match root.attr("lines") {
+        Some(names) => metric_lines(names, measure, |name| {
+            matches!(
+                input.field_spec(name).map(|field| &field.ty),
+                Some(FieldType::Integer | FieldType::Float { .. })
+            )
+        })?,
+        None => Vec::new(),
+    };
+    let available = root.attr("available");
+    if let Some(name) = available
+        && (lines.is_empty()
+            || !matches!(
+                input.field_spec(name).map(|field| &field.ty),
+                Some(FieldType::Boolean)
+            ))
+    {
+        return Err(invalid(
+            "Grid availability requires metric lines and a Boolean field.",
+        ));
+    }
+    let interval = root.attr("interval");
+    if interval.is_some_and(|value| value != "week") {
+        return Err(invalid("The supported grid interval is 'week'."));
+    }
     let edit = match root.attr("edit") {
         None | Some("1" | "true") => true,
         Some("0" | "false") => false,
@@ -95,10 +142,34 @@ fn grid<'a>(input: &'a CheckedViewInput<'_>) -> ViewResult<Grid<'a>> {
     Ok(Grid {
         row,
         scope,
+        unit,
+        available,
+        lines,
+        interval,
         period,
         measure,
         edit,
     })
+}
+
+fn metric_lines<'a>(
+    names: &'a str,
+    measure: &str,
+    numeric: impl Fn(&str) -> bool,
+) -> ViewResult<Vec<&'a str>> {
+    let mut lines = Vec::new();
+    for name in names.split(',').map(str::trim) {
+        if lines.len() == 12 || lines.contains(&name) || !numeric(name) {
+            return Err(invalid(
+                "Grid lines require at most twelve distinct numeric fields.",
+            ));
+        }
+        lines.push(name);
+    }
+    if !lines.contains(&measure) {
+        return Err(invalid("Grid lines must include the editable measure."));
+    }
+    Ok(lines)
 }
 
 fn validate(input: &CheckedViewInput<'_>, budget: &DescriptionBudget) -> ViewResult<()> {
@@ -129,12 +200,24 @@ impl Grid<'_> {
                             for (key, field) in [
                                 ("row", Some(self.row)),
                                 ("scope", self.scope),
+                                ("unit", self.unit),
+                                ("available", self.available),
                                 ("period", Some(self.period)),
                                 ("measure", Some(self.measure)),
                             ] {
                                 if let Some(field) = field {
                                     node.set(key, |v| v.field_handle(model, field))?;
                                 }
+                            }
+                            if !self.lines.is_empty() {
+                                node.set("lines", |v| {
+                                    v.array(self.lines.len(), |index, field| {
+                                        field.field_handle(model, self.lines[index])
+                                    })
+                                })?;
+                            }
+                            if let Some(interval) = self.interval {
+                                node.set("interval", |v| v.text(interval))?;
                             }
                             node.set("edit", |v| v.boolean(self.edit))
                         })
@@ -171,6 +254,24 @@ mod tests {
     };
 
     #[test]
+    fn metric_lines_are_unique_numeric_and_include_the_measure() {
+        let numeric = |name: &str| matches!(name, "forecast" | "stock");
+        assert_eq!(
+            metric_lines("stock, forecast", "forecast", numeric).unwrap(),
+            ["stock", "forecast"]
+        );
+        for fields in [
+            "stock",
+            "forecast,company",
+            "forecast,forecast",
+            "forecast,",
+            "",
+        ] {
+            assert!(metric_lines(fields, "forecast", numeric).is_err());
+        }
+    }
+
+    #[test]
     fn a_budget_grid_is_described_with_its_own_fields_and_write_policy()
     -> Result<(), Box<dyn std::error::Error>> {
         let decl = declaration()?;
@@ -178,6 +279,10 @@ mod tests {
         let grid = Grid {
             row: "account_id",
             scope: Some("company_id"),
+            unit: Some("currency_id"),
+            available: Some("is_current"),
+            lines: vec!["target", "balance"],
+            interval: Some("week"),
             period: "week",
             measure: "target",
             edit: false,
@@ -197,6 +302,10 @@ mod tests {
             ViewNode::Grid {
                 row,
                 scope: Some(scope),
+                unit: Some(unit),
+                available: Some(available),
+                lines: Some(lines),
+                interval: Some(interval),
                 period,
                 measure,
                 edit: false,
@@ -208,6 +317,16 @@ mod tests {
         assert_eq!(row.model, "budget.target");
         assert_eq!(row.name, "account_id");
         assert_eq!(scope.name, "company_id");
+        assert_eq!(unit.name, "currency_id");
+        assert_eq!(available.name, "is_current");
+        assert_eq!(interval, "week");
+        assert_eq!(
+            lines
+                .iter()
+                .map(|field| field.name.as_str())
+                .collect::<Vec<_>>(),
+            ["target", "balance"]
+        );
         assert_eq!(period.name, "week");
         assert_eq!(measure.name, "target");
         Ok(())

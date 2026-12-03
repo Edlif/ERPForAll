@@ -177,6 +177,17 @@ export function registerClientActionRedirect(tag: string, redirect: (environment
   checkClientActionTag(tag);
   clientActionRedirects.add(tag, redirect);
 }
+/** A native window action offered alongside one model's analytical view. */
+export interface OverviewToolbarAction {
+  model: string;
+  viewType: "grid" | "gantt" | "map" | "activity";
+  /** Use a getter for labels translated when the active language changes. */
+  readonly label: string;
+  request(domain: readonly unknown[]): ActionRequest;
+}
+export const overviewToolbarActions = new Registry<OverviewToolbarAction>("overview toolbar action");
+export function registerOverviewToolbarAction(key: string, action: OverviewToolbarAction): void { overviewToolbarActions.add(key, action); }
+
 export interface ControlPanelExtension { model: string; component: ComponentClass }
 /** A list header uses the list's data access and may start creation where the list allows New. */
 export interface ListHeaderEnvironment {
