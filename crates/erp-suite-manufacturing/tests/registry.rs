@@ -5,6 +5,7 @@
 mod native;
 use erp_data::{DataOperation, FieldValue, parse_xml_str};
 use erp_modules::Manifest;
+use erp_orm::dispatch::Dispatch;
 use erp_sdk::RegistryBuilder;
 use erp_views::{OwnerBoundViewTypes, ViewCatalogue, ViewDescriptor};
 use std::{
@@ -36,9 +37,9 @@ fn manufactured_inputs_outputs_and_transactions_compose_with_stock() {
         .build()
         .expect("manufacturing registry"),
     );
-    erp_orm::dispatch::Dispatch::build(&registry, &erp_modules::base_models::IMPLS)
+    let dispatch = Dispatch::build(&registry, &erp_modules::base_models::IMPLS)
         .expect("manufacturing method resolution");
-    layouts(registry.clone()).expect("manufacturing views");
+    layouts(registry.clone(), &dispatch).expect("manufacturing views");
     for (name, fields) in [
         (
             "mrp.production",
@@ -83,7 +84,10 @@ fn manufactured_inputs_outputs_and_transactions_compose_with_stock() {
     }
 }
 
-fn layouts(registry: std::sync::Arc<erp_sdk::Registry>) -> Result<(), Box<dyn std::error::Error>> {
+fn layouts(
+    registry: std::sync::Arc<erp_sdk::Registry>,
+    dispatch: &Dispatch,
+) -> Result<(), Box<dyn std::error::Error>> {
     let mut renderers = Vec::from(erp_addon_web::view_type_contributions());
     renderers.extend(erp_addon_web_gantt::view_type_contributions());
     renderers.extend(erp_addon_web_grid::view_type_contributions());
@@ -205,6 +209,28 @@ fn layouts(registry: std::sync::Arc<erp_sdk::Registry>) -> Result<(), Box<dyn st
         descriptors.push(descriptor);
     }
     let catalogue = ViewCatalogue::new(descriptors)?;
+    // These actions deliberately use their own visible labels. A statistic is optional.
+    // Check the real inherited forms so the inventory and manufacturing actions coexist.
+    let mut navigation = BTreeMap::from([
+        (
+            "mrp.bom_form",
+            &[("action_bom_overview", "BoM Overview")][..],
+        ),
+        (
+            "stock.view_stock_lot_form",
+            &[
+                ("action_view_bin_stock", "Current Stock"),
+                ("action_view_movement_history", "Movement History"),
+                ("action_view_customer_deliveries", "Customer Deliveries"),
+                ("action_upstream_lots", "Upstream lots"),
+                ("action_downstream_lots", "Downstream lots"),
+                (
+                    "action_recall_deliveries",
+                    "Potentially affected deliveries",
+                ),
+            ][..],
+        ),
+    ]);
     for (xid, (id, model, _, parent)) in &selected {
         if parent.is_some() {
             continue;
@@ -219,6 +245,31 @@ fn layouts(registry: std::sync::Arc<erp_sdk::Registry>) -> Result<(), Box<dyn st
         let model = registry
             .model(model)
             .ok_or_else(|| format!("Missing model for {xid}"))?;
+        if let Some(actions) = navigation.remove(xid.as_str()) {
+            assert_eq!(kind, "form", "{xid} must resolve to a form");
+            let mut buttons = BTreeSet::new();
+            let mut pending = vec![layout.arch().root()];
+            while let Some(node) = pending.pop() {
+                if node.tag() == "button"
+                    && node.attr("type") == Some("object")
+                    && let (Some(name), Some(label)) = (node.attr("name"), node.attr("string"))
+                {
+                    buttons.insert((name, label));
+                }
+                pending.extend(node.children());
+            }
+            for &(method, label) in actions {
+                assert!(
+                    buttons.contains(&(method, label)),
+                    "{xid} is missing the '{label}' object button for {method}"
+                );
+                assert!(
+                    !dispatch.targets(model.id, method).is_empty(),
+                    "{xid} cannot dispatch {}.{method}",
+                    model.name
+                );
+            }
+        }
         if matches!(kind, "grid" | "gantt") {
             // These renderers supply their own lowering callbacks. Binding their declarations
             // and compiling their inherited layout still checks ownership and view composition.
@@ -231,6 +282,11 @@ fn layouts(registry: std::sync::Arc<erp_sdk::Registry>) -> Result<(), Box<dyn st
         }
         layouts += 1;
     }
+    assert!(
+        navigation.is_empty(),
+        "Missing composed forms for navigation: {:?}",
+        navigation.keys()
+    );
     assert!(errors.is_empty(), "{}", errors.join("\n"));
     assert!(
         layouts > 25,

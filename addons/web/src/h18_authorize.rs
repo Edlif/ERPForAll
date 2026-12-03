@@ -244,7 +244,11 @@ fn prune(
                 visible += 1;
             }
         }
-        if matches!(node, wire::ViewNode::StatButton { .. }) && visible == 0 {
+        // A navigation button may declare only a label. If it declares statistics,
+        // require at least one of them to survive field authorization.
+        if matches!(node, wire::ViewNode::StatButton { children, .. } if !children.is_empty())
+            && visible == 0
+        {
             return Err(failure(
                 "A smart button requires at least one readable statistic field. Unsupported form layout requires a later release.",
             ));
@@ -1236,6 +1240,38 @@ mod tests {
                 )
             );
         }
+    }
+
+    #[test]
+    fn h18_authorize_keeps_label_only_related_record_button() {
+        let mut view = wire::View::new(
+            wire::ViewIdentity::generated(),
+            wire::ViewType::Form,
+            "web.form".to_owned(),
+            0,
+            vec![
+                wire::ViewNode::ButtonBox { children: vec![1] },
+                wire::ViewNode::StatButton {
+                    name: "action_bom_overview".to_owned(),
+                    button_type: wire::ButtonType::Object,
+                    label: "BoM Overview".to_owned(),
+                    variant: wire::ButtonVariant::Secondary,
+                    confirm: None,
+                    modifiers: wire::Modifiers::empty(),
+                    children: vec![],
+                    details: None,
+                },
+            ],
+        );
+        super::prune(
+            &mut view,
+            &[super::Decision::Keep, super::Decision::Keep],
+            &DescriptionBudget::new(),
+        )
+        .expect("label-only navigation is a readable related-record action");
+        assert!(
+            matches!(&view.nodes[1], wire::ViewNode::StatButton { label, children, .. } if label == "BoM Overview" && children.is_empty())
+        );
     }
 
     #[test]

@@ -621,6 +621,14 @@ test("an operational dashboard opens on its cards while a bookmark for one recor
   expect(defaultViewType(views, undefined, [{ widget: "char" }])).toBe("list");
 });
 
+test("a pinned grouped board opens on its workflow and preserves record bookmarks", () => {
+  const views = [[17, "kanban"], [null, "list"], [null, "form"]];
+  expect(defaultViewType(views, undefined, [], true)).toBe("kanban");
+  expect(defaultViewType(views, "8", [], true)).toBe("form");
+  expect(defaultViewType(views, undefined, [], false)).toBe("list");
+  expect(defaultViewType([[null, "kanban"], [null, "list"]], undefined, [], true)).toBe("list");
+});
+
 test.each(["graph", "pivot", "calendar", "gantt", "grid"])("a %s action opens its declared view and preserves direct record bookmarks", view => {
   const views = [[1, view], [2, "list"], [3, "form"]];
   expect(defaultViewType(views, undefined)).toBe(view);

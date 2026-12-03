@@ -143,6 +143,27 @@ test("XML smart buttons stay within sheet, preserve zero and never create editab
   expect(empty.querySelector(".form-button-box")).toBeNull();
 });
 
+test("a related-record button with no statistics displays its accessible label", () => {
+  const action: Node = {
+    kind: "stat_button", name: "action_bom_overview", label: "BoM Overview",
+    variant: "secondary", confirm: null, invisible: null, children: [],
+  };
+  const host = document.createElement("form");
+  let invoked = "";
+  renderFormLayout(host, [{ kind: "button_box", children: [action] }], renderField, new Map(), (node, parent) => {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.onclick = () => { invoked = node.name; };
+    parent.append(button);
+    return button;
+  });
+  const button = host.querySelector<HTMLButtonElement>("button")!;
+  expect(button.textContent).toBe("BoM Overview");
+  expect(button.getAttribute("aria-label")).toBe("BoM Overview");
+  button.click();
+  expect(invoked).toBe("action_bom_overview");
+});
+
 /// (partial: pruned/hidden title children create no empty external region)
 test("a title with no authorized visible fields creates no empty heading", () => {
   const form=document.createElement("form"), titleHost=document.createElement("div");

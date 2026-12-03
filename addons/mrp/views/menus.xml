@@ -16,6 +16,7 @@
     <field name="name">Shop Floor</field>
     <field name="res_model">mrp.workorder</field>
     <field name="view_mode">kanban,list,gantt,calendar,form</field>
+    <field name="view_id" ref="workorder_kanban" />
   </record>
   <record id="action_schedule" model="ir.actions.act_window">
     <field name="name">Work Center Schedule</field>

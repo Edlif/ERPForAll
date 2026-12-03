@@ -199,9 +199,11 @@ function actionViews(action: Record<string, unknown>): unknown[][] {
 }
 
 /** Open reports and operational dashboards on their declared presentation. Explicit view bookmarks take precedence. */
-export function defaultViewType(views: readonly unknown[][], recordId: string | undefined, boardFields?: readonly Pick<Field, "widget">[]): string {
+export function defaultViewType(views: readonly unknown[][], recordId: string | undefined, boardFields?: readonly Pick<Field, "widget">[], groupedBoard = false): string {
   const first = String(views[0]?.[1]);
-  if (first === "graph" || first === "pivot" || first === "calendar" || first === "gantt" || first === "grid" || (first === "kanban" && boardFields?.some(field => field.widget === "dashboard_card"))) {
+  const pinnedBoard = groupedBoard && typeof views[0]?.[0] === "number";
+  const openBoard = first === "kanban" && (pinnedBoard || boardFields?.some(field => field.widget === "dashboard_card"));
+  if (first === "graph" || first === "pivot" || first === "calendar" || first === "gantt" || first === "grid" || openBoard) {
     return recordId && views.some(view => view[1] === "form") ? "form" : first;
   }
   if (first === "hierarchy" || first === "activity" || first === "map") return first;
@@ -2746,7 +2748,8 @@ export class HumanApp {
           if (selected < 1) throw new ClientError("server", "Invalid action search view id.");
           description.searchViewId = selected;
         }
-        const viewType = route.view_type ?? defaultViewType(views, route.id, description.views.get("kanban")?.fields);
+        const kanban = description.views.get("kanban");
+        const viewType = route.view_type ?? defaultViewType(views, route.id, kanban?.fields, Boolean(kanban && kanbanRoot(kanban).defaultGroupBy));
         const view = description.views.get(viewType);
         if (!view) throw new ClientError("unsupported", "The requested view is unavailable.");
 
