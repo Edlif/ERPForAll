@@ -304,6 +304,12 @@ fn type_error(expected: &str, cell: &Cell) -> Error {
 pub trait FieldValue: Sized + Send + Sync + 'static {
     /// Read from a cell (with the type's null mapping).
     fn from_cell(cell: &Cell) -> Result<Self>;
+    /// Read a synchronous component compute argument. JSON transports relation ids as
+    /// numbers and exact numeric and temporal values as strings. Keep ordinary typed
+    /// ORM reads strict and interpret a transport value only for its declared field.
+    fn from_compute_cell(cell: &Cell) -> Result<Self> {
+        Self::from_cell(cell)
+    }
     /// Convert into a cell.
     fn into_cell(self) -> Cell;
 }
@@ -397,6 +403,13 @@ impl FieldValue for Decimal {
             other => Err(type_error("numeric", other)),
         }
     }
+    fn from_compute_cell(cell: &Cell) -> Result<Self> {
+        if let Cell::Str(text) = cell {
+            return Decimal::from_str_exact(text)
+                .map_err(|_| Error::validation("invalid exact decimal in a compute input"));
+        }
+        Self::from_cell(cell)
+    }
     fn into_cell(self) -> Cell {
         Cell::Decimal(self)
     }
@@ -432,6 +445,15 @@ impl FieldValue for Option<Date> {
             other => Err(type_error("date", other)),
         }
     }
+    fn from_compute_cell(cell: &Cell) -> Result<Self> {
+        if let Cell::Str(text) = cell {
+            return Date::parse_odoo(text)
+                .filter(|value| value.to_string() == text.as_ref())
+                .map(Some)
+                .ok_or_else(|| Error::validation("invalid date in a compute input"));
+        }
+        Self::from_cell(cell)
+    }
     fn into_cell(self) -> Cell {
         self.map_or(Cell::Null, Cell::Date)
     }
@@ -444,6 +466,15 @@ impl FieldValue for Option<DateTime> {
             Cell::DateTime(d) => Ok(Some(*d)),
             other => Err(type_error("datetime", other)),
         }
+    }
+    fn from_compute_cell(cell: &Cell) -> Result<Self> {
+        if let Cell::Str(text) = cell {
+            return DateTime::parse_odoo(text)
+                .filter(|value| value.to_string() == text.as_ref())
+                .map(Some)
+                .ok_or_else(|| Error::validation("invalid datetime in a compute input"));
+        }
+        Self::from_cell(cell)
     }
     fn into_cell(self) -> Cell {
         self.map_or(Cell::Null, Cell::DateTime)
@@ -592,6 +623,12 @@ impl FieldValue for Option<RecId> {
             // a new record's many2one may point at another new record (ENV §4.9)
             Cell::Id(id) => Ok(RecId::from_raw(*id)),
             other => Err(type_error("record id", other)),
+        }
+    }
+    fn from_compute_cell(cell: &Cell) -> Result<Self> {
+        match cell {
+            Cell::Int(id) => Self::from_cell(&Cell::Id(i64::from(*id))),
+            _ => Self::from_cell(cell),
         }
     }
     fn into_cell(self) -> Cell {
@@ -889,6 +926,70 @@ impl IntoFieldValue<Option<RecId>> for RecId {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn component_compute_input_uses_its_declared_type() {
+        let id = Cell::Int(42);
+        assert_eq!(
+            Option::<RecId>::from_compute_cell(&id)
+                .unwrap()
+                .unwrap()
+                .get(),
+            42
+        );
+        assert_eq!(i32::from_compute_cell(&id).unwrap(), 42);
+        assert!(Option::<RecId>::from_cell(&id).is_err());
+        assert_eq!(
+            Option::<RecId>::from_compute_cell(&Cell::Null).unwrap(),
+            None
+        );
+        let wide = Cell::Id(i64::from(i32::MAX) + 5);
+        assert_eq!(
+            Option::<RecId>::from_compute_cell(&wide)
+                .unwrap()
+                .unwrap()
+                .get(),
+            i64::from(i32::MAX) + 5
+        );
+        let text = Cell::Str("-12345678901234567890.12003".into());
+        assert_eq!(
+            Decimal::from_compute_cell(&text).unwrap().to_string(),
+            "-12345678901234567890.12003"
+        );
+        assert_eq!(
+            Option::<String>::from_compute_cell(&text)
+                .unwrap()
+                .as_deref(),
+            Some("-12345678901234567890.12003")
+        );
+        for invalid in ["NaN", "1.23456789012345678901234567890123456789"] {
+            assert!(Decimal::from_compute_cell(&Cell::Str(invalid.into())).is_err());
+        }
+        assert_eq!(
+            Decimal::from_compute_cell(&Cell::Null).unwrap(),
+            Decimal::ZERO
+        );
+        let leap = Date::from_ymd(2024, 2, 29).unwrap();
+        let date = Cell::Str("2024-02-29".into());
+        assert_eq!(
+            Option::<Date>::from_compute_cell(&date).unwrap(),
+            Some(leap)
+        );
+        let instant = Cell::Str("2024-02-29 14:15:16".into());
+        assert_eq!(
+            Option::<DateTime>::from_compute_cell(&instant).unwrap(),
+            DateTime::from_parts(leap, 14, 15, 16, 0)
+        );
+        assert_eq!(
+            Option::<DateTime>::from_compute_cell(&Cell::Null).unwrap(),
+            None
+        );
+        for invalid in ["2025-02-29", "2024-02-29 junk"] {
+            assert!(Option::<Date>::from_compute_cell(&Cell::Str(invalid.into())).is_err());
+        }
+        assert!(Option::<DateTime>::from_compute_cell(&date).is_err());
+        assert!(Option::<Date>::from_compute_cell(&instant).is_err());
+    }
 
     #[test]
     fn null_mapping() {

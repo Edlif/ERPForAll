@@ -525,7 +525,7 @@ impl<'a, M: Model> Batch<'a, M> {
     where
         M: Inherits<P>,
     {
-        T::from_cell(&self.read(i, field.name())?)
+        T::from_compute_cell(&self.read(i, field.name())?)
     }
 
     /// The values of a declared field for every record, in order.
@@ -684,6 +684,10 @@ impl<C> std::fmt::Debug for Many2one<C> {
 impl<C: Model> FieldValue for Many2one<C> {
     fn from_cell(cell: &Cell) -> Result<Self> {
         Option::<RecId>::from_cell(cell).map(Self::new)
+    }
+
+    fn from_compute_cell(cell: &Cell) -> Result<Self> {
+        Option::<RecId>::from_compute_cell(cell).map(Self::new)
     }
 
     fn into_cell(self) -> Cell {
