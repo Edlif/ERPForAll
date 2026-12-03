@@ -226,3 +226,13 @@ test("a read-only relation link, title relation, and tag chips in a line cell", 
 test("the Documents tags in a wizard dialog stay on one line", () => {
   expect(last(".wizard-dialog .many2many-tags .tag-list")).toMatch(/flex-wrap:\s*nowrap/);
 });
+
+test("multiple native actions wrap below the title and switcher in a narrow control panel", () => {
+  const panel = ".control-panel-list:has([data-control-actions] > button ~ button)";
+  const inCompactPanel = (child: string) =>
+    rulesOf(clientCss, panel + child).find(rule => rule.media === "@container (max-width: 768px)")?.body;
+  expect(inCompactPanel(" .breadcrumbs")).toMatch(/grid-column: 1; grid-row: 1;/);
+  expect(inCompactPanel(" [data-control-tools]")).toMatch(/grid-column: 2; grid-row: 1;/);
+  expect(inCompactPanel(" [data-control-actions]")).toMatch(/grid-column: 1 \/ -1; grid-row: 2;.*flex-wrap: wrap;/);
+  expect(inCompactPanel(" [data-control-search]")).toMatch(/grid-column: 1 \/ -1; grid-row: 3;/);
+});
