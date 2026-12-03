@@ -45,6 +45,8 @@
                 <group>
                   <field name="type"/>
                   <field name="is_storable"/>
+                  <field name="sale_ok"/>
+                  <field name="purchase_ok"/>
                   <field name="is_prepacked_bundle" invisible="type != 'consu'"/>
                   <field name="categ_id"/>
                   <field name="barcode"/>

@@ -58,6 +58,14 @@ pub struct ProductTemplate {
     )]
     pub r#type: Option<Arc<str>>,
 
+    /// Offer the product when selecting items on sales order lines.
+    #[field(boolean, default = true, string = "Can be Sold")]
+    pub sale_ok: bool,
+
+    /// Offer the product when selecting items on purchase order lines.
+    #[field(boolean, default = true, string = "Can be Purchased")]
+    pub purchase_ok: bool,
+
     /// This tracked goods SKU is assembled from a fixed recipe before sale.
     #[field(boolean, default = false, string = "Prepacked Bundle")]
     pub is_prepacked_bundle: bool,

@@ -15,14 +15,24 @@ use std::path::Path;
 
 use erp_fields::{Cell, ErrorKind, RecId};
 use erp_modules::{AddonIndex, InitOptions, ModuleName, ModuleSystem};
-use erp_orm::{Command, Context, Orm, RawVals, SUPERUSER_ID};
+use erp_orm::{Command, Context, Env, Orm, RawVals, Records, SUPERUSER_ID, Transaction};
 use erp_sdk::expr::ExprValue;
 use erp_testkit::{TemplateDb, TestDb};
 
+#[path = "final_state_forms/product_eligibility.rs"]
+mod product_eligibility;
 #[path = "final_state_forms/purchase_budget_billing.rs"]
 mod purchase_budget_billing;
 #[path = "final_state_forms/purchase_request.rs"]
 mod purchase_request;
+
+async fn create(tx: &mut Transaction, env: &Env, model: &str, fields: RawVals) -> Records {
+    env.records(model)
+        .unwrap()
+        .create(tx, vec![fields])
+        .await
+        .unwrap_or_else(|error| panic!("creating {model}: {error}"))
+}
 
 fn system_for_pool(pool: erp_testkit::deadpool_postgres::Pool) -> ModuleSystem {
     let mut index = AddonIndex::new(true);

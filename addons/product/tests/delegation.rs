@@ -466,3 +466,85 @@ async fn test_missing_default_unit_fails_loudly() {
         err.message()
     );
 }
+
+#[tokio::test]
+async fn sale_and_purchase_eligibility_follow_each_variants_template() {
+    let h = harness().await;
+    let mut tx = h.begin().await.unwrap();
+    let templates = tx.env().records("product.template").unwrap();
+    let products = tx.env().records("product.product").unwrap();
+    for (name, values, sell, buy) in [
+        ("General", RawVals::new(), true, true),
+        (
+            "Assembly",
+            RawVals::new().set_cell("purchase_ok", Cell::Bool(false)),
+            true,
+            false,
+        ),
+        (
+            "Supply",
+            RawVals::new().set_cell("sale_ok", Cell::Bool(false)),
+            false,
+            true,
+        ),
+    ] {
+        let template = templates
+            .create(
+                &mut tx,
+                vec![values.set_cell("name", Cell::Str(name.into()))],
+            )
+            .await
+            .unwrap();
+        let own = Domain::field("product_tmpl_id")
+            .unwrap()
+            .eq(template.ids()[0]);
+        let variant = products.search(&mut tx, &own).await.unwrap();
+        assert_eq!(variant.len(), 1);
+        for (field, expected) in [("sale_ok", sell), ("purchase_ok", buy)] {
+            assert_eq!(
+                template.cell(&mut tx, field).await.unwrap(),
+                Cell::Bool(expected)
+            );
+            assert_eq!(
+                variant.cell(&mut tx, field).await.unwrap(),
+                Cell::Bool(expected)
+            );
+            let eligible = own.clone() & Domain::field(field).unwrap().eq(true);
+            assert_eq!(
+                products.search(&mut tx, &eligible).await.unwrap().len(),
+                usize::from(expected)
+            );
+        }
+    }
+}
+
+#[tokio::test]
+async fn existing_catalog_products_remain_eligible_after_schema_upgrade() {
+    let h = harness().await;
+    let mut tx = h.begin().await.unwrap();
+    let template = tx
+        .env()
+        .records("product.template")
+        .unwrap()
+        .create(
+            &mut tx,
+            vec![RawVals::new().set_cell("name", Cell::Str("Existing assembly".into()))],
+        )
+        .await
+        .unwrap();
+    tx.flush().await.unwrap();
+    tx.batch("ALTER TABLE product_template DROP COLUMN sale_ok, DROP COLUMN purchase_ok")
+        .await
+        .unwrap();
+    let model = h.registry().model_id("product.template").unwrap();
+    tx.init_models(&[model]).await.unwrap();
+    let row = tx
+        .query(
+            "SELECT sale_ok, purchase_ok FROM product_template WHERE id = $1",
+            &[&template.ids()[0]],
+        )
+        .await
+        .unwrap();
+    assert!(row[0].get::<_, bool>("sale_ok"));
+    assert!(row[0].get::<_, bool>("purchase_ok"));
+}

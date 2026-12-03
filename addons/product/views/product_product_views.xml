@@ -40,6 +40,8 @@
               <field name="standard_price"/>
               <field name="uom_id" readonly="1"/>
               <field name="active"/>
+              <field name="sale_ok" readonly="1"/>
+              <field name="purchase_ok" readonly="1"/>
             </group>
           </group>
         </sheet>

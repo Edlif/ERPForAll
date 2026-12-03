@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 //! Full accounting evidence for a linked requisition, order, vendor bill and credit note.
-use super::{installed, run};
+use super::{create, installed, run};
 use erp_sdk::prelude::*;
 use erp_sdk::{Context, SUPERUSER_ID};
 
@@ -36,14 +36,6 @@ async fn set_finance_features(tx: &mut Transaction, enabled: bool) {
         )
         .await
         .unwrap();
-}
-
-async fn create(tx: &mut Transaction, env: &Env, model: &str, fields: RawVals) -> Records {
-    env.records(model)
-        .unwrap()
-        .create(tx, vec![fields])
-        .await
-        .unwrap()
 }
 
 async fn assigned(tx: &mut Transaction, lines: &[(i64, Decimal)], expected: (i64, i64, i64)) {
