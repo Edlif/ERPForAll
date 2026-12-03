@@ -495,11 +495,6 @@ async fn create_values(
         // a non-stored x2many with an inverse persists its new value (COMP §4.7)
         tx.inverse_x2many_cache(&given, field).await?;
     }
-    if !fields.is_empty() {
-        let given: FxHashSet<FieldId> = fields.iter().copied().collect();
-        tx.run_constraints(&created, &given, &FxHashSet::default())
-            .await?;
-    }
     if let Some(after_create) = after_create {
         after_create.run(tx, &created).await?;
     }

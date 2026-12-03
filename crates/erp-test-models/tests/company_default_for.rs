@@ -13,10 +13,11 @@ use erp_orm::{
     BeginOptions, CompanyId, Env, GroupSet, PrincipalBuilder, ReadGroup, Records, Resolution,
     SearchOptions, Transaction, UserId, ir_default,
 };
-use erp_sdk::{Cell, Domain, ErrorKind, Operation, Operator, RawVals, Value};
+use erp_sdk::{Cell, Command, Domain, ErrorKind, Operation, Operator, RawVals, Value};
 use erp_test_models::test_company_default_for as fx;
 use erp_testkit::{DomainPolicy, Harness, Otherwise};
 use std::num::NonZeroU64;
+use std::sync::atomic::Ordering;
 
 const TARGET: &str = "test_orm.company_default_for";
 
@@ -246,6 +247,84 @@ async fn a_float_write_changes_one_company() {
         setting(&mut tx, zero, "name").await,
         Value::str("Zero renamed")
     );
+    finish(tx, h).await;
+}
+
+#[tokio::test]
+async fn declared_constraints_on_defaults_see_the_final_values_once() {
+    let h = harness().await;
+    let mut tx = h.begin().await.unwrap();
+    let currency = currency(&mut tx).await;
+    let companies = tx
+        .env()
+        .with_context([("trace_default_checks", Value::Bool(true))])
+        .records("res.company")
+        .unwrap();
+    let row = |name: &str, count| {
+        RawVals::new()
+            .set_cell("name", Cell::Str(name.into()))
+            .set_cell("currency_id", Cell::Id(currency))
+            .set_cell("default_count", Cell::Int(count))
+    };
+    let calls = || fx::DEFAULT_COUNT_CHECKS.load(Ordering::Relaxed);
+    let before = calls();
+    // A mixed scalar + projection must see the supplied negative value on the second row.
+    let refused = tx
+        .savepoint(async |tx| companies.create(tx, vec![row("A", 2), row("B", -1)]).await)
+        .await
+        .unwrap_err();
+    assert_eq!(refused.kind(), ErrorKind::Validation, "{refused}");
+    assert_eq!(
+        refused.message(),
+        "A company default count cannot be negative"
+    );
+    assert_eq!(calls(), before + 1);
+    let refused = tx
+        .savepoint(async |tx| {
+            companies
+                .create(
+                    tx,
+                    vec![row("With children", -1).set_commands("child_ids", [Command::clear()])],
+                )
+                .await
+        })
+        .await
+        .unwrap_err();
+    assert_eq!(refused.kind(), ErrorKind::Validation, "{refused}");
+    assert_eq!(calls(), before + 2);
+    assert!(default_rows(&mut tx, "count").await.is_empty());
+    let before = calls();
+    let both = companies
+        .create(
+            &mut tx,
+            vec![
+                row("First", 2).set_commands("child_ids", [Command::clear()]),
+                row("Second", 4),
+            ],
+        )
+        .await
+        .unwrap();
+    assert_eq!(calls(), before + 1);
+    let set = |value| RawVals::new().set_cell("default_count", value);
+    let refused = tx
+        .savepoint(async |tx| both.write(tx, set(Cell::Int(-5))).await)
+        .await
+        .unwrap_err();
+    assert_eq!(refused.kind(), ErrorKind::Validation, "{refused}");
+    assert_eq!(calls(), before + 2);
+    assert_eq!(
+        both.cells(&mut tx, "default_count").await.unwrap(),
+        vec![Cell::Int(2), Cell::Int(4)]
+    );
+    both.write(
+        &mut tx,
+        set(Cell::Int(9)).set_commands("child_ids", [Command::clear()]),
+    )
+    .await
+    .unwrap();
+    assert_eq!(calls(), before + 3);
+    both.write(&mut tx, set(Cell::Null)).await.unwrap();
+    assert_eq!(calls(), before + 4);
     finish(tx, h).await;
 }
 

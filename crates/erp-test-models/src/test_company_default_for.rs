@@ -4,8 +4,12 @@
 //! and the `res.company` fields declared `company_default_for` over them. Load with `base`.
 
 use erp_sdk::prelude::*;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 erp_sdk::addon!(name = "test_company_default_for", depends = ["base"]);
+
+/// Number of constraint dispatches in the one test environment that requests tracing.
+pub static DEFAULT_COUNT_CHECKS: AtomicUsize = AtomicUsize::new(0);
 
 /// The target model (the reference's `test_orm.company_default_for`).
 #[model(
@@ -79,6 +83,28 @@ pub struct CompanyDefaults {
 
 #[methods(ResCompany, addon = "test_company_default_for")]
 impl CompanyDefaults {
+    #[constrains("default_count", "name", "child_ids")]
+    async fn _check_default_count(
+        this: &RecordSet<ResCompany>,
+        tx: &mut Transaction,
+    ) -> Result<()> {
+        let records = this.as_records();
+        if records.env().context().get("trace_default_checks") == Some(Value::Bool(true)) {
+            DEFAULT_COUNT_CHECKS.fetch_add(1, Ordering::Relaxed);
+        }
+        if records
+            .values(tx, "default_count")
+            .await?
+            .iter()
+            .any(|v| matches!(v, Value::Int(n) if *n < 0))
+        {
+            return Err(Error::validation(
+                "A company default count cannot be negative",
+            ));
+        }
+        Ok(())
+    }
+
     #[method]
     async fn _inverse_probe(this: &RecordSet<ResCompany>, tx: &mut Transaction) -> Result<()> {
         let records = this.as_records();

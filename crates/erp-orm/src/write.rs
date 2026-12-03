@@ -623,10 +623,11 @@ pub(crate) struct AfterCreate {
     /// Given values of company fields that mirror a company default, with the created row:
     /// written to `ir.default` before the related writes and the inverses.
     company_defaults: Vec<(FieldId, Cell, RecId)>,
+    /// Supplied x2many fields and company defaults become readable together after the INSERT.
+    deferred_fields: FxHashSet<FieldId>,
     related_writes: Vec<(crate::graph::Path, Cell, Vec<RecId>)>,
     inversed: Vec<(&'static str, Vec<FieldId>, Vec<RecId>)>,
-    /// Constraints already run (stored fields given or precomputed) or run by the caller
-    /// (the x2many fields): skipped among the inversed fields' constraints.
+    /// Fields already checked in the stored or deferred phase, skipped among inverses.
     skip: FxHashSet<FieldId>,
 }
 
@@ -640,6 +641,10 @@ impl AfterCreate {
         // before the related writes and the inverses, which may read the new default
         for (field, cell, id) in &self.company_defaults {
             tx.store_company_defaults(created.env(), spec, spec.field_by_id(*field), cell, &[*id])
+                .await?;
+        }
+        if !self.deferred_fields.is_empty() {
+            tx.run_constraints(created, &self.deferred_fields, &FxHashSet::default())
                 .await?;
         }
         if !self.related_writes.is_empty() {
@@ -1256,7 +1261,9 @@ async fn create_records_inner(
         }
         stored_names.extend(precomputed[r].iter().copied());
     }
-    tx.run_constraints(&created, &stored_names, postponed)
+    let mut deferred_fields = postponed.clone();
+    deferred_fields.extend(company_defaults.iter().map(|(_, field, _)| *field));
+    tx.run_constraints(&created, &stored_names, &deferred_fields)
         .await?;
 
     // Editable related fields through relations given at create write their targets (COMP §4.8),
@@ -1297,7 +1304,8 @@ async fn create_records_inner(
         company_defaults,
         related_writes,
         inversed,
-        skip: stored_names.union(postponed).copied().collect(),
+        skip: stored_names.union(&deferred_fields).copied().collect(),
+        deferred_fields,
     };
     let after_create = match after {
         AfterInsert::Nothing => {
@@ -2032,13 +2040,16 @@ pub(crate) async fn write_records(
     if !siblings.is_empty() {
         tx.recompute_fields(&env, model, &siblings).await?;
     }
-    let inversed: FxHashSet<FieldId> = inverses
+    // A mirror has already been persisted. Include its field in the same final validation
+    // phase as inverses, so a constraint naming both the mirror and a column runs only once.
+    let after_write_fields: FxHashSet<FieldId> = inverses
         .iter()
         .flat_map(|(_, fields)| fields.iter().copied())
+        .chain(company_defaults.iter().map(|(field, _)| *field))
         .collect();
     let guard = tx.guard();
     let depth = tx.protect(model, &protected, records.rec_ids());
-    let skip: FxHashSet<FieldId> = inversed.union(postponed).copied().collect();
+    let skip: FxHashSet<FieldId> = after_write_fields.union(postponed).copied().collect();
     let mut result = write_protected(tx, records, items, &inverses, &skip, &budget).await;
     for (path, cell) in related_writes {
         if result.is_err() {
@@ -2049,7 +2060,8 @@ pub(crate) async fn write_records(
     tx.unprotect_to(depth);
     guard.disarm();
     result?;
-    tx.run_constraints(records, &inversed, postponed).await?;
+    tx.run_constraints(records, &after_write_fields, postponed)
+        .await?;
     if spec.name == "ir.sequence" || spec.name == "ir.sequence.date_range" {
         crate::sequence::on_records_written(tx, records, &vals).await?;
     }
