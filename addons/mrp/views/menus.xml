@@ -48,4 +48,14 @@
   <menuitem id="menu_engineering" name="Bills of Materials and Recipes" sequence="30" parent="menu_root" action="action_boms" />
   <menuitem id="menu_config" name="Configuration" sequence="90" parent="menu_root" />
   <menuitem id="menu_centers" name="Work Centers" sequence="10" parent="menu_config" action="action_centers" />
+
+  <record id="menu_overview" model="ir.ui.menu"><field name="web_icon">lucide:panels-top-left</field></record>
+  <record id="menu_operations" model="ir.ui.menu"><field name="web_icon">lucide:workflow</field></record>
+  <record id="menu_orders" model="ir.ui.menu"><field name="web_icon">lucide:clipboard-list</field></record>
+  <record id="menu_floor" model="ir.ui.menu"><field name="web_icon">lucide:factory</field></record>
+  <record id="menu_events" model="ir.ui.menu"><field name="web_icon">lucide:move-horizontal</field></record>
+  <record id="menu_schedule" model="ir.ui.menu"><field name="web_icon">lucide:calendar-days</field></record>
+  <record id="menu_engineering" model="ir.ui.menu"><field name="web_icon">lucide:layers</field></record>
+  <record id="menu_config" model="ir.ui.menu"><field name="web_icon">lucide:settings</field></record>
+  <record id="menu_centers" model="ir.ui.menu"><field name="web_icon">lucide:wrench</field></record>
 </erp>

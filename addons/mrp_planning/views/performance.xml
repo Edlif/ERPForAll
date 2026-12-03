@@ -188,4 +188,10 @@
   <menuitem id="menu_report_variance" name="Operation Time Variance" parent="menu_performance" action="variance_action" sequence="20" groups="mrp.group_mrp_planner"/>
   <menuitem id="menu_report_output" name="Output and Scrap" parent="menu_performance" action="output_action" sequence="30" groups="mrp.group_mrp_planner"/>
   <menuitem id="menu_report_timers" name="Operation Time Confirmations" parent="menu_performance" action="timers_action" sequence="40" groups="mrp.group_mrp_planner"/>
+
+  <record id="menu_performance" model="ir.ui.menu"><field name="web_icon">lucide:chart-column</field></record>
+  <record id="menu_report_performance" model="ir.ui.menu"><field name="web_icon">lucide:target</field></record>
+  <record id="menu_report_variance" model="ir.ui.menu"><field name="web_icon">lucide:timer</field></record>
+  <record id="menu_report_output" model="ir.ui.menu"><field name="web_icon">lucide:recycle</field></record>
+  <record id="menu_report_timers" model="ir.ui.menu"><field name="web_icon">lucide:clipboard-check</field></record>
 </erp>

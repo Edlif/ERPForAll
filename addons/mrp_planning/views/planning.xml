@@ -283,4 +283,11 @@
   <menuitem id="menu_proposal" name="Supply Proposals" parent="menu_planning" action="proposal_action" sequence="30" groups="mrp.group_mrp_planner"/>
   <menuitem id="menu_window" name="Shifts and Downtime" parent="menu_planning" action="window_action" sequence="50" groups="mrp.group_mrp_planner"/>
   <menuitem id="menu_policy" name="Supply Rules" parent="menu_planning" action="policy_action" sequence="60" groups="mrp.group_mrp_planner"/>
+
+  <record id="menu_planning" model="ir.ui.menu"><field name="web_icon">lucide:calendar</field></record>
+  <record id="menu_plan" model="ir.ui.menu"><field name="web_icon">lucide:warehouse</field></record>
+  <record id="menu_forecast" model="ir.ui.menu"><field name="web_icon">lucide:calendar-days</field></record>
+  <record id="menu_proposal" model="ir.ui.menu"><field name="web_icon">lucide:list-todo</field></record>
+  <record id="menu_window" model="ir.ui.menu"><field name="web_icon">lucide:clock</field></record>
+  <record id="menu_policy" model="ir.ui.menu"><field name="web_icon">lucide:sliders-horizontal</field></record>
 </erp>

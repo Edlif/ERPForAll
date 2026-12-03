@@ -50,6 +50,8 @@
     <field name="params" eval="{'report': ref('report_bom')}"/>
   </record>
   <menuitem id="menu_bom_report" name="BoM Overview" parent="mrp.menu_root" action="action_bom_report" groups="mrp.group_mrp_planner" sequence="75"/>
+
+  <record id="menu_bom_report" model="ir.ui.menu"><field name="web_icon">lucide:network</field></record>
   <record id="bom_overview_form" model="ir.ui.view">
     <field name="name">mrp.bom.overview</field>
     <field name="model">mrp.bom</field>
