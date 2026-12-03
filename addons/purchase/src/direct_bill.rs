@@ -284,7 +284,7 @@ async fn billable_items(
         .map_err(|_| Error::invariant("Invalid direct bill source limit."))?;
     let rows = tx
         .query(
-            "SELECT id FROM purchase_order_line WHERE order_id=$1 ORDER BY sequence,id LIMIT $2",
+            "SELECT id FROM purchase_order_line WHERE order_id=$1 AND display_type IS NULL ORDER BY sequence,id LIMIT $2",
             &[&order_id, &probe],
         )
         .await?;

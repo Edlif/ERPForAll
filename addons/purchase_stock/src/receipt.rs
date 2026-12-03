@@ -187,6 +187,7 @@ async fn authorize_demand(tx: &mut Transaction, orders: &Records) -> Result<()> 
             .browse(lines.iter().copied())?,
         &[
             "order_id",
+            "display_type",
             "company_id",
             "product_id",
             "uom_id",
@@ -252,7 +253,7 @@ async fn demands(tx: &mut Transaction, orders: &[i64]) -> Result<Vec<OrderDemand
              JOIN purchase_order_line l ON l.order_id = o.id AND l.company_id = o.company_id \
              LEFT JOIN product_product p ON p.id = l.product_id \
              LEFT JOIN product_template t ON t.id = p.product_tmpl_id \
-             WHERE o.id = ANY($1) \
+             WHERE o.id = ANY($1) AND l.display_type IS NULL \
              ORDER BY o.company_id, o.id, l.sequence, l.id",
             &[&orders],
         )

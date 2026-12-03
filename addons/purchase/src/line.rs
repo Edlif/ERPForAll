@@ -56,6 +56,11 @@ const MICROS_PER_DAY: i64 = 86_400_000_000;
     order = "order_id, sequence, id",
     check_company_auto = true,
     company_access = direct(field = "company_id", branch = "exact", empty = "deny", parent = "order_id"),
+    constraints = [(
+        "_display_content",
+        "CHECK (display_type IS NULL OR (COALESCE(btrim(name), '') <> '' AND product_id IS NULL AND uom_id IS NULL AND date_planned IS NULL AND qty_received_method IS NULL AND COALESCE(product_qty,0)=0 AND COALESCE(price_unit,0)=0 AND COALESCE(technical_price_unit,0)=0 AND COALESCE(discount,0)=0 AND COALESCE(qty_received,0)=0 AND request_line_id IS NULL AND asset_id IS NULL AND analytic_account_id IS NULL AND (analytic_distribution IS NULL OR analytic_distribution = '{}'::jsonb)))",
+        "A purchase section or note needs text and cannot carry commercial quantities, prices, dates or accounting assignments."
+    )],
 )]
 pub struct PurchaseOrderLine {
     /// The order the line belongs to; deleting the order deletes its lines.
@@ -71,6 +76,13 @@ pub struct PurchaseOrderLine {
     /// The position of the line on its order.
     #[field(integer, default = 10, string = "Sequence")]
     pub sequence: i32,
+    /// A section or note in the document's original item sequence.
+    #[field(
+        selection,
+        selection = [("line_section", "Section"), ("line_note", "Note")],
+        string = "Line Type"
+    )]
+    pub display_type: Option<Arc<str>>,
     /// The product bought; required to confirm the order.
     #[field(
         many2one,
@@ -316,6 +328,58 @@ pub struct PurchaseOrderLine {
 
 #[methods(PurchaseOrderLine, addon = "purchase")]
 impl PurchaseOrderLine {
+    #[constrains("display_type", "tax_ids")]
+    async fn _check_display_taxes(
+        this: &RecordSet<PurchaseOrderLine>,
+        tx: &mut Transaction,
+    ) -> Result<()> {
+        let lines = this.as_records();
+        tx.flush_model(lines.model_id()).await?;
+        // A hidden or archived tax is still an assignment on the document.
+        if !tx
+            .query(
+                "SELECT 1 FROM purchase_order_line l
+                 JOIN account_tax_purchase_order_line_rel r ON r.purchase_order_line_id=l.id
+                 WHERE l.id=ANY($1) AND l.display_type IS NOT NULL LIMIT 1",
+                &[&lines.ids()],
+            )
+            .await?
+            .is_empty()
+        {
+            return Err(Error::validation(
+                "A purchase section or note cannot carry taxes.",
+            ));
+        }
+        Ok(())
+    }
+
+    #[onchange("display_type")]
+    async fn _onchange_display_type(
+        this: &RecordSet<PurchaseOrderLine>,
+        tx: &mut Transaction,
+    ) -> Result<OnchangeResult> {
+        let line = this.as_records();
+        if matches!(line.cell(tx, "display_type").await?, Cell::Str(_)) {
+            line.write_base(
+                tx,
+                RawVals::new()
+                    .set_cell("product_id", Cell::Null)
+                    .set_cell("uom_id", Cell::Null)
+                    .set_cell("date_planned", Cell::Null)
+                    .set_cell("product_qty", Cell::Decimal(Decimal::ZERO))
+                    .set_cell("price_unit", Cell::Decimal(Decimal::ZERO))
+                    .set_cell("technical_price_unit", Cell::Decimal(Decimal::ZERO))
+                    .set_cell("discount", Cell::Decimal(Decimal::ZERO))
+                    .set_cell("asset_id", Cell::Null)
+                    .set_cell("analytic_account_id", Cell::Null)
+                    .set_cell("analytic_distribution", Cell::Null)
+                    .set_commands("tax_ids", [Command::Set(vec![])]),
+            )
+            .await?;
+        }
+        Ok(OnchangeResult::none())
+    }
+
     #[constrains("analytic_account_id")]
     async fn _check_feature_analytic_account_id(
         this: &RecordSet<PurchaseOrderLine>,
@@ -433,7 +497,19 @@ impl PurchaseOrderLine {
         let before = approved_totals(tx, &env, &heads).await?;
         for vals in &mut vals_list {
             let order = id_of(vals.get("order_id"), "order_id")?.unwrap_or_default();
-            fill_line(tx, &env, &heads[&order], vals).await?;
+            if !vals.contains("display_type")
+                && let Some(Value::Str(kind)) = env.context().get("default_display_type")
+            {
+                vals.insert("display_type".into(), Cell::Str(kind));
+            }
+            if matches!(vals.get("display_type"), Some(Cell::Str(_))) {
+                vals.insert("qty_received_method".into(), Cell::Null);
+                if !vals.contains("product_qty") {
+                    vals.insert("product_qty".into(), Cell::Decimal(Decimal::ZERO));
+                }
+            } else {
+                fill_line(tx, &env, &heads[&order], vals).await?;
+            }
         }
         let lines = sup.call(tx, this.as_records(), (vals_list,)).await?;
         sync_lines(tx, &env, &lines).await?;
@@ -498,6 +574,19 @@ impl PurchaseOrderLine {
     ) -> Result<()> {
         refuse_line_fields(&vals, true)?;
         let lines = this.as_records().clone();
+        if let Some(kind) = vals.get("display_type") {
+            let display = matches!(kind, Cell::Str(_));
+            if lines
+                .cells(tx, "display_type")
+                .await?
+                .iter()
+                .any(|previous| matches!(previous, Cell::Str(_)) != display)
+            {
+                return Err(Error::validation(
+                    "A commercial purchase line and a section or note cannot be converted into one another.",
+                ));
+            }
+        }
         if let Some(target_order) = vals.get("order_id").cloned() {
             if lines.is_empty() {
                 return Err(Error::validation(
@@ -1789,6 +1878,7 @@ pub(crate) async fn orders_without_product(
             &Domain::and([
                 Domain::condition("order_id", Operator::In, orders.to_vec())?,
                 Domain::condition("product_id", Operator::Eq, false)?,
+                Domain::condition("display_type", Operator::Eq, false)?,
             ]),
         )
         .await?;

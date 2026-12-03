@@ -1332,7 +1332,7 @@ async fn reconcile_procurement(
              FROM purchase_order_line l \
              JOIN purchase_order o ON o.id = l.order_id \
              LEFT JOIN account_asset a ON a.id = l.asset_id \
-             WHERE l.order_id = ANY($1::int8[]) \
+             WHERE l.order_id = ANY($1::int8[]) AND l.display_type IS NULL \
              ORDER BY l.id",
             &[&order_ids],
         )

@@ -38,11 +38,15 @@ Printed documents of purchase orders, built on the shared document parts of the 
                     </tr>
                 </thead>
                 <tbody>
-                    <tr t-foreach="o.order_line" t-as="line">
-                        <td t-field="line.name"/>
-                        <td class="text-end" t-field="line.date_planned" t-options="{'widget': 'datetime', 'date_only': True}"/>
-                        <td class="text-end"><span t-field="line.product_qty"/> <span t-field="line.uom_id.name"/></td>
-                    </tr>
+                    <t t-foreach="o.order_line" t-as="line">
+                        <t t-if="line.display_type == 'line_section'" t-call="web.document_line_section" columns="3" text="line.name"/>
+                        <t t-elif="line.display_type == 'line_note'" t-call="web.document_line_note" columns="3" text="line.name"/>
+                        <tr t-else="">
+                            <td t-field="line.name"/>
+                            <td class="text-end" t-field="line.date_planned" t-options="{'widget': 'datetime', 'date_only': True}"/>
+                            <td class="text-end"><span t-field="line.product_qty"/> <span t-field="line.uom_id.name"/></td>
+                        </tr>
+                    </t>
                 </tbody>
             </t>
         </div>
@@ -71,15 +75,19 @@ Printed documents of purchase orders, built on the shared document parts of the 
                     </tr>
                 </thead>
                 <tbody>
-                    <tr t-foreach="o.order_line" t-as="line">
-                        <td t-field="line.name"/>
-                        <td class="text-end" t-field="line.date_planned" t-options="{'widget': 'datetime', 'date_only': True}"/>
-                        <td class="text-end"><span t-field="line.product_qty"/> <span t-field="line.uom_id.name"/></td>
-                        <td class="text-end"><span t-field="line.price_unit" t-options="{'widget': 'float', 'precision': o.currency_id.decimal_places}"/></td>
-                        <td t-if="has_discount" class="text-end"><t t-if="line.discount"><span t-field="line.discount"/></t></td>
-                        <td><t t-foreach="line.tax_ids" t-as="tax"><t t-out="tax.tax_label or tax.name"/><br t-if="not tax_last"/></t></td>
-                        <td class="text-end" t-field="line.price_subtotal"/>
-                    </tr>
+                    <t t-foreach="o.order_line" t-as="line">
+                        <t t-if="line.display_type == 'line_section'" t-call="web.document_line_section" columns="7 if has_discount else 6" text="line.name"/>
+                        <t t-elif="line.display_type == 'line_note'" t-call="web.document_line_note" columns="7 if has_discount else 6" text="line.name"/>
+                        <tr t-else="">
+                            <td t-field="line.name"/>
+                            <td class="text-end" t-field="line.date_planned" t-options="{'widget': 'datetime', 'date_only': True}"/>
+                            <td class="text-end"><span t-field="line.product_qty"/> <span t-field="line.uom_id.name"/></td>
+                            <td class="text-end"><span t-field="line.price_unit" t-options="{'widget': 'float', 'precision': o.currency_id.decimal_places}"/></td>
+                            <td t-if="has_discount" class="text-end"><t t-if="line.discount"><span t-field="line.discount"/></t></td>
+                            <td><t t-foreach="line.tax_ids" t-as="tax"><t t-out="tax.tax_label or tax.name"/><br t-if="not tax_last"/></t></td>
+                            <td class="text-end" t-field="line.price_subtotal"/>
+                        </tr>
+                    </t>
                 </tbody>
             </t>
             <t t-call="web.document_totals">

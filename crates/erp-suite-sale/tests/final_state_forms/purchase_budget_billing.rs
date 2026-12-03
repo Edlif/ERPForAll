@@ -523,6 +523,55 @@ fn procurement_to_ledger(parallel: bool, native: bool) {
             .await
             .unwrap()[0]
             .get(0);
+        let purchase_lines = env.records("purchase.order.line").unwrap();
+        let layout = purchase_lines
+            .create(
+                &mut tx,
+                vec![
+                    RawVals::new()
+                        .set_cell("order_id", Cell::Id(po.ids()[0]))
+                        .set_cell("display_type", text("line_section"))
+                        .set_cell("sequence", Cell::Int(1))
+                        .set_cell("name", text("Workshop materials")),
+                    RawVals::new()
+                        .set_cell("order_id", Cell::Id(po.ids()[0]))
+                        .set_cell("display_type", text("line_note"))
+                        .set_cell("sequence", Cell::Int(20))
+                        .set_cell("name", text("Include the packing list")),
+                ],
+            )
+            .await
+            .unwrap();
+        assert_eq!(
+            purchase_lines
+                .search(&mut tx, &Domain::field("order_id").unwrap().eq(po.ids()[0]))
+                .await
+                .unwrap()
+                .ids(),
+            [layout.ids()[0], po_line_id, layout.ids()[1]]
+        );
+        assert_eq!(
+            layout.cells(&mut tx, "qty_received_method").await.unwrap(),
+            vec![Cell::Null; 2]
+        );
+        for field in ["product_qty", "price_total", "qty_received", "qty_invoiced"] {
+            assert_eq!(
+                layout.cells(&mut tx, field).await.unwrap(),
+                vec![Cell::Decimal(Decimal::ZERO); 2],
+                "{field}"
+            );
+        }
+        let attempt = tx
+            .savepoint(async |tx| {
+                layout
+                    .write(
+                        tx,
+                        RawVals::new().set_cell("product_qty", Cell::Decimal(Decimal::ONE)),
+                    )
+                    .await
+            })
+            .await;
+        assert!(attempt.is_err(), "a note cannot purchase one unit");
         let po_line = env
             .records("purchase.order.line")
             .unwrap()
@@ -572,6 +621,17 @@ fn procurement_to_ledger(parallel: bool, native: bool) {
         assigned(&mut tx, &monitored, (600, 480, 0)).await;
         let bill = document(&mut tx, &po, "action_create_vendor_bill", "account.move").await;
         let item:i64=tx.query("SELECT bill_line_id::int8 FROM purchase_direct_bill_line WHERE purchase_line_id=$1 AND bill_id=$2",&[&po_line_id,&bill.ids()[0]]).await.unwrap()[0].get(0);
+        assert_eq!(
+            bill.related(&mut tx, "invoice_line_ids")
+                .await
+                .unwrap()
+                .len(),
+            1
+        );
+        assert_eq!(
+            layout.cells(&mut tx, "qty_to_invoice").await.unwrap(),
+            vec![Cell::Decimal(Decimal::ZERO); 2]
+        );
         let billed = env
             .records("account.move.line")
             .unwrap()

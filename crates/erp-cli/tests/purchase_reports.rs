@@ -252,6 +252,14 @@ fn rfq_and_purchase_order_print() {
                     ),
             )
         };
+        let layout = |kind: &str, name: &str, sequence: i32| {
+            Command::Create(
+                RawVals::new()
+                    .set_cell("display_type", text(kind))
+                    .set_cell("sequence", Cell::Int(sequence))
+                    .set_cell("name", text(name)),
+            )
+        };
         let order = |lines: Vec<Command>| {
             RawVals::new()
                 .set_cell("partner_id", Cell::Id(vendor))
@@ -264,11 +272,34 @@ fn rfq_and_purchase_order_print() {
                 vec![order(vec![
                     line("Hex bolt M8 zinc plated", "4", "0"),
                     line("Hex bolt M10 zinc plated", "6", "10"),
+                    layout("line_note", "Include washers", 20),
+                    layout("line_section", "Fasteners", 1),
                 ])],
             )
             .await
             .unwrap()
             .ids()[0];
+        let invalid_layout = tx
+            .savepoint(async |tx| {
+                env.records("purchase.order.line")?
+                    .create(
+                        tx,
+                        vec![
+                            RawVals::new()
+                                .set_cell("order_id", Cell::Id(short))
+                                .set_cell("display_type", text("line_note"))
+                                .set_cell("name", text("No taxes on this note"))
+                                .set_commands(
+                                    "tax_ids",
+                                    [Command::link(RecId::from_real(tax).unwrap())],
+                                ),
+                        ],
+                    )
+                    .await
+            })
+            .await
+            .unwrap_err();
+        assert!(invalid_layout.message().contains("cannot carry taxes"));
         let long = orders
             .create(
                 &mut tx,
@@ -365,10 +396,17 @@ fn rfq_and_purchase_order_print() {
         assert_eq!(bound, ["purchase.report_order", "purchase.report_rfq"]);
         tx.rollback().await.unwrap();
 
+        let check_layout = |page: &str| {
+            let section = page.find("Fasteners").expect("section printed");
+            let product = page.find("HexboltM8").expect("commercial item printed");
+            let note = page.find("Includewashers").expect("note printed");
+            assert!(section < product && product < note, "{page}");
+        };
         // request for quotation: no prices, no totals
         let pages = print(&orm, "purchase.report_rfq", &[short], "purchase-rfq.pdf").await;
         assert_eq!(pages.len(), 1);
         let page = &pages[0];
+        check_layout(page);
         for needle in [
             "RequestforQuotation",
             "Draft",
@@ -400,6 +438,7 @@ fn rfq_and_purchase_order_print() {
         .await;
         assert_eq!(pages.len(), 1);
         let page = &pages[0];
+        check_layout(page);
         for needle in [
             "PurchaseOrder",
             "SinarAbadi",
