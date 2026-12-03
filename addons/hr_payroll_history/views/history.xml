@@ -38,7 +38,10 @@
       <field name="approval_reference" readonly="id"/></group>
       <group><field name="taxable_gross" readonly="id" force_save="1"/><field name="tax_withheld" readonly="id" force_save="1"/><field name="pension_deduction" readonly="id" force_save="1"/><field name="religious_deduction" readonly="id" force_save="1"/></group>
       <group><field name="create_uid" string="Approved by" readonly="1"/><field name="create_date" string="Approved on" readonly="1"/><field name="payroll_revision" readonly="1"/></group>
-    </sheet></form></field>
+    </sheet><footer>
+      <button name="action_finish_review" type="object" string="Record decision" class="btn-primary" invisible="id" groups="hr_payroll.group_payroll_manager"/>
+      <button special="cancel" string="Close" class="btn-secondary"/>
+    </footer></form></field>
   </record>
   <record id="tax_review_list" model="ir.ui.view">
     <field name="name">hr.payroll.history.tax.review.list</field><field name="model">hr.payroll.history.tax.review</field>

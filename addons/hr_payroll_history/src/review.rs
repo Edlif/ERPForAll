@@ -211,6 +211,18 @@ impl Review {
         }
         sup.call(tx, records, (rows,)).await
     }
+
+    #[method]
+    #[rpc(effect=read)]
+    async fn action_finish_review(this: &RecordSet<Review>, tx: &mut Transaction) -> Result<Value> {
+        let review = this.as_records();
+        review.int()?;
+        review.check_access(tx, Operation::Read).await?;
+        Ok(Value::Map(
+            erp_sdk::ValueMap::from([("type".into(), Value::str("ir.actions.act_window_close"))])
+                .into(),
+        ))
+    }
 }
 
 #[methods(Slip, addon = "hr_payroll_history")]

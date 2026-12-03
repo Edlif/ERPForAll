@@ -40,6 +40,24 @@ async fn source(tx: &mut Transaction, company: i64) -> i64 {
 }
 async fn scoped_reviews() {
     let (db, orm, mut tx, company) = installed_company(true).await;
+    let footer_actions: bool = db
+        .client()
+        .await
+        .unwrap()
+        .query_one(
+            "SELECT xpath_exists('/form/footer/button[@name=\"action_finish_review\" and @type=\"object\"]', v.arch_db::xml)
+                AND xpath_exists('/form/footer/button[@special=\"cancel\"]', v.arch_db::xml)
+             FROM ir_ui_view v JOIN ir_model_data d ON d.res_id=v.id AND d.model='ir.ui.view'
+             WHERE d.module='hr_payroll_history' AND d.name='tax_review_form'",
+            &[],
+        )
+        .await
+        .unwrap()
+        .get(0);
+    assert!(
+        footer_actions,
+        "The historical review dialog needs a way to record or cancel the decision."
+    );
     let original = source(&mut tx, company).await;
     let currency = tx
         .env()
@@ -187,6 +205,14 @@ async fn scoped_reviews() {
     assert_eq!(
         next.cell(&mut retry, "payroll_revision").await.unwrap(),
         Cell::Int(2)
+    );
+    let close = next
+        .call::<_, Value>(&mut retry, "action_finish_review", ())
+        .await
+        .unwrap();
+    assert_eq!(
+        close.dict().unwrap().get("type").unwrap(),
+        Value::str("ir.actions.act_window_close")
     );
     assert_eq!(
         b.search(&mut retry, &erp_sdk::Domain::TRUE)
