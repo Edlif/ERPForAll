@@ -4701,13 +4701,17 @@ button.statusbar-step.is-passed:hover, button.statusbar-step:not(.is-current):ho
    Search Panel Sidebar (SectionsPanel) — Responsive across Landscape & Portrait
    ============================================================================ */
 .search-panel-layout {
+  --search-panel-top: var(--app-bar-height);
   display: grid;
   grid-template-columns: 236px minmax(0, 1fr);
   gap: 0;
   align-items: stretch;
-  min-height: calc(100dvh - 112px);
   min-width: 0;
   width: 100%;
+}
+/* Workspace has only the app bar. List and kanban also have a measured sticky toolbar. */
+.control-panel-host:not([hidden]) ~ .search-panel-layout {
+  --search-panel-top: calc(var(--app-bar-height) + var(--control-panel-height, 0px));
 }
 .search-panel-layout:has(> .search-panel.is-collapsed) {
   grid-template-columns: 42px minmax(0, 1fr);
@@ -4720,9 +4724,9 @@ button.statusbar-step.is-passed:hover, button.statusbar-step:not(.is-current):ho
 }
 .search-panel {
   position: sticky;
-  top: 0;
-  min-height: calc(100dvh - 112px);
-  max-height: calc(100dvh - 104px);
+  align-self: start;
+  top: var(--search-panel-top);
+  height: calc(100dvh - var(--search-panel-top));
   overflow-y: auto;
   padding: 12px 10px 16px 14px;
   border-inline-end: 1px solid var(--line);
@@ -4733,7 +4737,6 @@ button.statusbar-step.is-passed:hover, button.statusbar-step:not(.is-current):ho
 }
 .search-panel.is-collapsed {
   padding: 10px 6px;
-  min-height: calc(100dvh - 112px);
   overflow: visible;
 }
 .search-panel .search-panel-sections[hidden] {
@@ -4928,8 +4931,7 @@ button.statusbar-step.is-passed:hover, button.statusbar-step:not(.is-current):ho
   .search-panel,
   .search-panel.is-collapsed {
     position: static;
-    min-height: 0;
-    max-height: none;
+    height: auto;
     border-inline-end: 0;
     border-bottom: 1px solid var(--line);
     padding: 8px 12px;

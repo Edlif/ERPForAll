@@ -1,6 +1,7 @@
 /*! SPDX-License-Identifier: MIT OR Apache-2.0 */
 import { afterEach, expect, test, vi } from "vitest";
 import { readdirSync, readFileSync } from "node:fs";
+import { lastRule, rulesOf } from "./support/stylesheet.js";
 import { join, resolve } from "node:path";
 import { SearchModel } from "../src/client/search/search-model.js";
 import { createSearchBar } from "../src/client/search/search-bar.js";
@@ -225,6 +226,20 @@ test("the field selector is a menu dropdown, not a native select, and is keyboar
   expect(trigger.textContent).toBe("City");
   expect(trigger.getAttribute("aria-expanded")).toBe("false");
   bar.dispose();
+});
+
+test("the shared rail fills the viewport below the visible shell bars and shrinks to its contents on mobile", () => {
+  const css = readFileSync(join(root, "client.css"), "utf8");
+  expect(lastRule(css, ".search-panel-layout").body).toContain("--search-panel-top: var(--app-bar-height)");
+  expect(lastRule(css, ".control-panel-host:not([hidden]) ~ .search-panel-layout").body).toContain("var(--control-panel-height, 0px)");
+  const rail = lastRule(css, ".search-panel").body;
+  expect(rail).toContain("top: var(--search-panel-top)");
+  expect(rail).toContain("height: calc(100dvh - var(--search-panel-top))");
+  expect(lastRule(css, ".search-panel.is-collapsed").body).not.toMatch(/(?:min-|max-)?height:/);
+  for (const selector of [".search-panel", ".search-panel.is-collapsed"]) {
+    const narrow = rulesOf(css, selector).find(rule => rule.media === "@media (max-width: 1023px)");
+    expect(narrow?.body).toContain("height: auto");
+  }
 });
 
 test("the facet line never wraps and the selection summary is not a box", () => {
