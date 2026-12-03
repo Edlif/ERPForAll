@@ -131,6 +131,17 @@ async fn scoped_reviews() {
     let mut other = secured.begin_with(user, context.clone()).await.unwrap();
     let model = "hr.payroll.history.tax.review";
     let a = one.env().records(model).unwrap();
+    let fields = a
+        .fields_get(
+            &mut one,
+            Some(&["approval_reference", "tax_withheld", "payroll_revision"]),
+            Some(&["readonly"]),
+        )
+        .await
+        .unwrap();
+    assert_eq!(fields["approval_reference"]["readonly"], Value::Bool(false));
+    assert_eq!(fields["tax_withheld"]["readonly"], Value::Bool(false));
+    assert_eq!(fields["payroll_revision"]["readonly"], Value::Bool(true));
     assert!(
         a.browse([foreign_review])
             .unwrap()
@@ -205,6 +216,23 @@ async fn scoped_reviews() {
     assert_eq!(
         next.cell(&mut retry, "payroll_revision").await.unwrap(),
         Cell::Int(2)
+    );
+    assert!(
+        retry
+            .savepoint(async |tx| next
+                .write(
+                    tx,
+                    RawVals::new().set_cell("approval_reference", Cell::Str("edit".into()))
+                )
+                .await)
+            .await
+            .is_err()
+    );
+    assert!(
+        retry
+            .savepoint(async |tx| next.unlink(tx).await)
+            .await
+            .is_err()
     );
     let close = next
         .call::<_, Value>(&mut retry, "action_finish_review", ())

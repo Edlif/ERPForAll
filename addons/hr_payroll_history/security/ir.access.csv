@@ -6,4 +6,4 @@ reference_import,Import payroll references,model_hr_payroll_history_reference,hr
 slip_import,Import historical payslips,model_hr_payroll_history_slip,hr_payroll.group_payroll_manager,cru,
 detail_import,Import historical payroll details,model_hr_payroll_history_detail,hr_payroll.group_payroll_manager,cru,
 tax_review_read,Historical payslip tax basis reviews,model_hr_payroll_history_tax_review,hr_payroll.group_payroll_user,r,
-tax_review_approve,Approve historical payslip tax basis,model_hr_payroll_history_tax_review,hr_payroll.group_payroll_manager,cr,
+tax_review_approve,Approve historical payslip tax basis,model_hr_payroll_history_tax_review,hr_payroll.group_payroll_manager,cru,
