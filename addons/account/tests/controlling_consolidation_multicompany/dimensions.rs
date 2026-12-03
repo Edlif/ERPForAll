@@ -203,6 +203,39 @@ async fn split_by_three_dimensions_conserves_one_total_and_reverses_immutable_fa
     assert_eq!(rows[0].get::<_, Decimal>(1), dec("-60.01"));
     assert_eq!(rows[1].get::<_, Decimal>(1), dec("-40.00"));
     assert!(rows.iter().all(|row| row.get::<_, i64>(2) == 3));
+    // Both facts match project and region. Only the 60% slice also matches the
+    // requested cost center, present through primary and dimensional membership.
+    let budget = super::pooled::budget(&mut tx, company, 2026).await;
+    let budget_line = co_env(&tx, company)
+        .records("account.budget.line")
+        .unwrap()
+        .create(
+            &mut tx,
+            vec![
+                RawVals::new()
+                    .set_cell("name", Cell::Str("Regional launch".into()))
+                    .set_cell("budget_id", Cell::Id(budget.ids()[0]))
+                    .set_cell("date_from", Cell::Date(d(2026, 1, 1)))
+                    .set_cell("date_to", Cell::Date(d(2026, 12, 31)))
+                    .set_cell("original_amount", Cell::Decimal(dec("100")))
+                    .set_cell("account_id", Cell::Id(expense))
+                    .set_cell("analytic_account_id", Cell::Id(a))
+                    .set_commands(
+                        "dimension_account_ids",
+                        [Command::set([p, r].map(|id| RecId::from_real(id).unwrap()))],
+                    ),
+            ],
+        )
+        .await
+        .unwrap();
+    budget
+        .call::<_, ()>(&mut tx, "action_refresh_practical", ())
+        .await
+        .unwrap();
+    assert_eq!(
+        budget_line.cell(&mut tx, "practical_amount").await.unwrap(),
+        Cell::Decimal(dec("60.01"))
+    );
     let fact = co_env(&tx, company)
         .records("account.analytic.line")
         .unwrap()

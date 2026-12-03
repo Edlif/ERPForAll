@@ -27,7 +27,7 @@ pub(super) async fn group(tx: &mut Transaction, company: i64, ids: &[i64]) -> Re
         .unwrap()
 }
 
-async fn budget(tx: &mut Transaction, company: i64, year: i32) -> Records {
+pub(super) async fn budget(tx: &mut Transaction, company: i64, year: i32) -> Records {
     co_env(tx, company)
         .records("account.budget")
         .unwrap()
