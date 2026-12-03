@@ -38,8 +38,9 @@ pub async fn installed(modules: &[&str], demo: bool) -> (TestDb, Orm) {
         &erp_addon_web::ADDON,
         &erp_addon_web_gantt::ADDON,
     ];
-    let addons = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../addons")
+    let addons = std::env::var_os("ERP_TEST_ADDONS_ROOT")
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|| Path::new(env!("CARGO_MANIFEST_DIR")).join("../../addons"))
         .canonicalize()
         .unwrap();
     let mut index = AddonIndex::new(true);

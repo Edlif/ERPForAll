@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 //! Public ticket projection. A portal account gets no general ticket, update, or file CRUD.
 //! Every portal read, write and download resolves the current contact, mandate and company.
+mod correspondence;
 mod models;
 
 use crate::{Ticket, workflow};
@@ -225,11 +226,11 @@ fn actions() -> Result<Vec<ClientActionDecl>> {
 erp_sdk::client_action_declarations!(actions);
 
 async fn events(tx: &mut Transaction, id: i64, before: i64) -> Result<(Vec<Json>, i64)> {
-    let rows = tx.query("SELECT jsonb_build_object('id',u.id,'kind',u.kind,'body',u.body,'reference',u.reference,
+    let rows = tx.query("SELECT jsonb_build_object('id',u.id,'kind',u.kind,'body',u.body,'reference',u.reference,'author',u.public_author,
         'at',to_char(u.occurred_at,'YYYY-MM-DD HH24:MI:SS'), 'files',
         (SELECT COALESCE(jsonb_agg(jsonb_build_object('id',f.id,'name',f.filename) ORDER BY f.id),'[]'::jsonb) FROM helpdesk_public_file f WHERE f.update_id=u.id))
         FROM helpdesk_update u
-        WHERE u.ticket_id=$1 AND ($2::bigint=0 OR u.id<$2) ORDER BY u.id DESC LIMIT 51",&[&id,&before]).await?;
+        WHERE u.ticket_id=$1 AND ($2::bigint=0 OR (u.occurred_at,u.id)<(SELECT c.occurred_at,c.id FROM helpdesk_update c WHERE c.id=$2 AND c.ticket_id=$1)) ORDER BY u.occurred_at DESC,u.id DESC LIMIT 51",&[&id,&before]).await?;
     let mut items = rows
         .into_iter()
         .map(|r| r.try_get(0).map_err(|_| invalid_row()))

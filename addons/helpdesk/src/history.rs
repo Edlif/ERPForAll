@@ -43,20 +43,20 @@ struct OriginalEvent {
     author_partner_id: Option<i64>,
 }
 
-struct OriginalFields(serde_json::Map<String, Json>);
+pub(crate) struct OriginalFields(serde_json::Map<String, Json>);
 
 impl OriginalFields {
-    fn open(value: Json) -> Result<Self> {
+    pub(crate) fn open(value: Json) -> Result<Self> {
         match value {
             Json::Object(fields) => Ok(Self(fields)),
             _ => Err(Error::validation("Expected an original ticket object.")),
         }
     }
-    fn take<T: for<'de> Deserialize<'de>>(&mut self, field: &str) -> Result<T> {
+    pub(crate) fn take<T: for<'de> Deserialize<'de>>(&mut self, field: &str) -> Result<T> {
         serde_json::from_value(self.0.remove(field).unwrap_or(Json::Null))
             .map_err(|_| Error::validation(format!("Invalid original ticket field {field}.")))
     }
-    fn finish(self) -> Result<()> {
+    pub(crate) fn finish(self) -> Result<()> {
         if let Some(field) = self.0.keys().next() {
             return Err(Error::validation(format!(
                 "Unknown original ticket field {field}."

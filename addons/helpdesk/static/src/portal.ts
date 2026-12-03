@@ -207,7 +207,7 @@ async function screen(env: ClientActionEnvironment, agent: boolean): Promise<Cli
     const ol = el("ol", undefined, "helpdesk-timeline");
     for (const entry of entries) {
       const li = el("li"), at = date(entry["at"]);
-      const author = entry["kind"] === "customer" ? t("Customer") : entry["kind"] === "agent" ? t("Support") : "";
+      const author = typeof entry["author"] === "string" ? entry["author"] : entry["kind"] === "customer" ? t("Customer") : entry["kind"] === "agent" ? t("Support") : "";
       if (author || at) li.append(el("small", [author, at ? fmt.format(at) : ""].filter(Boolean).join(" · ")));
       li.append(el("p", string(entry["body"])));
       if (entry["reference"]) li.append(el("strong", string(entry["reference"]), "helpdesk-ref"));

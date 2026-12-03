@@ -3,6 +3,8 @@
 #![allow(clippy::unwrap_used, reason = "disposable database fixtures")]
 
 mod common;
+#[path = "portal/correspondence.rs"]
+mod correspondence;
 use erp_fields::{Cell, ErrorKind, RecId, Value, ValueMap};
 use erp_orm::{
     BeginOptions, Command, Operation, OperationIdentity, Orm, RawVals, SUPERUSER_ID, Transaction,
@@ -394,6 +396,8 @@ fn a_manager_restores_closed_evidence_without_live_service_effects() {
         let (agent, _) = user(&mut tx, "history-agent", company, org, agent_group).await;
         let (customer, contact) =
             user(&mut tx, "history-customer", company, org, portal_group).await;
+        let (outsider, _) =
+            user(&mut tx, "history-other-contact", company, org, portal_group).await;
         tx.commit().await.unwrap();
         drop(tx);
         let orm = common::policy_orm(&db, &installed).await;
@@ -498,6 +502,7 @@ fn a_manager_restores_closed_evidence_without_live_service_effects() {
         assert_eq!(count, 0);
         tx.commit().await.unwrap();
         drop(tx);
+        correspondence::check(&orm, ticket, manager, agent, customer, outsider, contact).await;
         let mut tx = start(&orm, manager).await;
         let row = tx
             .env()

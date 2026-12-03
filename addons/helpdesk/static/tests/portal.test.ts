@@ -45,3 +45,15 @@ test("a directly invited customer sees only the resolution action granted for th
   expect(env.host.querySelector("textarea")).toBeNull();
   screen.dispose();
 });
+
+
+test("the original public author and plain text survive in the signed ticket timeline", async () => {
+  const { env } = mount("helpdesk.my_tickets", 19, {
+    ...detail, events: [{ id: 47, kind: "correspondence", author: "Original reader", at: "2021-06-04 17:00:00", body: "<strong>Received</strong>", files: [] }],
+  });
+  const screen = await tickets(env);
+  expect(env.host.textContent).toContain("Original reader");
+  expect(env.host.textContent).toContain("<strong>Received</strong>");
+  expect([...env.host.querySelectorAll("strong")].some(node => node.textContent === "Received")).toBe(false);
+  screen.dispose();
+});

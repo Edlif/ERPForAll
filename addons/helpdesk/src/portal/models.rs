@@ -114,7 +114,9 @@ impl TicketGrant {
 }
 
 #[model(name = "helpdesk.update", description = "Public Ticket Update", rec_name = "kind",
-    company_access = parent(edge = "ticket_id"), order = "id desc")]
+    company_access = parent(edge = "ticket_id"), order = "occurred_at desc,id desc",
+    indexes=[("_timeline","(ticket_id,occurred_at DESC,id DESC)")],
+    constraints=[("_origin","UNIQUE(ticket_id,source_key)","This public message was already restored.")])]
 pub struct PublicUpdate {
     #[field(
         many2one,
@@ -125,7 +127,7 @@ pub struct PublicUpdate {
     )]
     pub ticket_id: Option<RecId>,
     #[field(selection, required, selection = [
-        ("customer", "Customer"), ("agent", "Support"), ("status", "Status"),
+        ("customer", "Customer"), ("agent", "Support"), ("status", "Status"), ("correspondence","Original correspondence"),
         ("promise", "Update commitment"), ("milestone", "After-sales progress")])]
     pub kind: Option<Arc<str>>,
     #[field(text, required)]
@@ -134,6 +136,24 @@ pub struct PublicUpdate {
     pub reference: Option<Arc<str>>,
     #[field(datetime, required)]
     pub occurred_at: Option<DateTime>,
+    #[field(
+        char,
+        readonly,
+        copy = false,
+        groups = "helpdesk.group_helpdesk_manager"
+    )]
+    pub source_key: Option<Arc<str>>,
+    #[field(char, readonly, copy = false, string = "Original public author")]
+    pub public_author: Option<Arc<str>>,
+    #[field(
+        many2one,
+        comodel = "res.partner",
+        readonly,
+        copy = false,
+        ondelete = "restrict",
+        groups = "helpdesk.group_helpdesk_manager"
+    )]
+    pub original_author_id: Option<RecId>,
 }
 
 #[model(name = "helpdesk.public.file", description = "Public Reply Attachment", rec_name = "filename",
