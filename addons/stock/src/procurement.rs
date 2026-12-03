@@ -298,7 +298,11 @@ pub(crate) async fn procure_mto_moves(
 pub(crate) async fn sync_stage_locations(
     tx: &mut Transaction,
     warehouse_ids: &[i64],
+    preserve_custom: bool,
 ) -> Result<()> {
+    // A warehouse write is buffered. Bring its new policies into SQL before deriving
+    // locations, operations and pull/push rules so the first save applies the chosen steps.
+    tx.flush().await?;
     // Operation types are durable identities used by past pickings. Change their future
     // defaults and enable the configured docks; historical picking endpoints stay captured.
     tx.execute("UPDATE stock_location l SET active=true FROM stock_warehouse w
@@ -324,7 +328,15 @@ pub(crate) async fn sync_stage_locations(
           WHEN 'pick_type_id' THEN w.active AND w.delivery_steps<>'ship_only'
           WHEN 'pack_type_id' THEN w.active AND w.delivery_steps='pick_pack_ship' ELSE t.active END
         FROM stock_warehouse w WHERE w.id=ANY($1) AND w.id=t.generated_warehouse_id AND t.generated_addon='stock'
-          AND t.generated_role IN ('in_type_id','qc_type_id','store_type_id','pick_type_id','pack_type_id','out_type_id')",&[&warehouse_ids]).await?;
+          AND t.generated_role IN ('in_type_id','qc_type_id','store_type_id','pick_type_id','pack_type_id','out_type_id')
+          AND (NOT $2 OR CASE t.generated_role
+              WHEN 'in_type_id' THEN t.default_location_dest_id IN (w.lot_stock_id,w.wh_input_stock_loc_id)
+              WHEN 'out_type_id' THEN t.default_location_src_id IN (w.lot_stock_id,w.wh_output_stock_loc_id)
+              WHEN 'store_type_id' THEN t.default_location_src_id IN (w.wh_input_stock_loc_id,w.wh_qc_stock_loc_id) AND t.default_location_dest_id=w.lot_stock_id
+              WHEN 'qc_type_id' THEN t.default_location_src_id=w.wh_input_stock_loc_id AND t.default_location_dest_id=w.wh_qc_stock_loc_id
+              WHEN 'pick_type_id' THEN t.default_location_src_id=w.lot_stock_id AND t.default_location_dest_id IN (w.wh_pack_stock_loc_id,w.wh_output_stock_loc_id)
+              WHEN 'pack_type_id' THEN t.default_location_src_id=w.wh_pack_stock_loc_id AND t.default_location_dest_id=w.wh_output_stock_loc_id
+              ELSE false END)",&[&warehouse_ids,&preserve_custom]).await?;
     tx.invalidate_model("stock.location", Some(&["active"]))
         .await?;
     tx.invalidate_model(
@@ -345,12 +357,24 @@ pub(crate) async fn sync_warehouse_step_rules(
     env: &Env,
     tx: &mut Transaction,
     warehouse_ids: &[i64],
+    preserve_custom: bool,
 ) -> Result<()> {
     if warehouse_ids.is_empty() {
         return Ok(());
     }
-    sync_stage_locations(tx, warehouse_ids).await?;
+    sync_stage_locations(tx, warehouse_ids, preserve_custom).await?;
     crate::warehouse_setup::create_ship_only_routes(tx, env, warehouse_ids).await?;
+    // The default one-step leg is tagged. Keep it available again when switching back to
+    // direct shipping, provided the warehouse still uses its unmodified generated rule.
+    tx.execute("UPDATE stock_rule r SET active=(w.delivery_steps='ship_only') FROM stock_warehouse w
+        JOIN stock_picking_type t ON t.id=w.out_type_id JOIN stock_route route ON route.id=w.delivery_route_id
+        WHERE w.id=ANY($1) AND w.active AND route.active AND route.generated_warehouse_id=w.id
+          AND route.generated_addon='stock' AND route.generated_role='delivery_route_id'
+          AND r.generated_warehouse_id=w.id AND r.generated_addon='stock' AND r.generated_role='ship_only_delivery'
+          AND r.warehouse_id=w.id AND r.company_id=w.company_id AND r.route_id=route.id
+          AND r.action='pull' AND r.procure_method='make_to_stock' AND r.picking_type_id=t.id
+          AND r.location_src_id=w.lot_stock_id AND r.location_dest_id=t.default_location_dest_id
+          AND r.active IS DISTINCT FROM (w.delivery_steps='ship_only')",&[&warehouse_ids]).await?;
     let sudo = env.sudo(true);
     let route_model = sudo.records("stock.route")?;
     let rule_model = sudo.records("stock.rule")?;
@@ -362,7 +386,7 @@ pub(crate) async fn sync_warehouse_step_rules(
                     wh_pack_stock_loc_id::int8, wh_output_stock_loc_id::int8, \
                     in_type_id::int8, int_type_id::int8, pick_type_id::int8, \
                     pack_type_id::int8, out_type_id::int8, store_type_id::int8, qc_type_id::int8 \
-             FROM stock_warehouse WHERE id = ANY($1) ORDER BY id",
+             FROM stock_warehouse WHERE active AND id = ANY($1) ORDER BY id",
             &[&warehouse_ids],
         )
         .await?;
@@ -397,19 +421,27 @@ pub(crate) async fn sync_warehouse_step_rules(
         let store_type: Option<i64> = row.try_get(15).map_err(db_err)?;
         let qc_type: Option<i64> = row.try_get(16).map_err(db_err)?;
 
-        // Deactivate stale multi-step reception rules before activating the chosen step count.
+        // Old releases did not tag these stage rules. Match the generated route, role and
+        // endpoints before retiring obsolete legs, leaving administrator rules on the route alone.
         tx.execute(
-            "UPDATE stock_rule SET active = false \
-             WHERE warehouse_id = $1 AND company_id = $2 AND action = 'push' \
-               AND route_id IN (SELECT id FROM stock_route WHERE name->>'en_US' IN ($3, $4) AND company_id = $2)",
-            &[
-                &wh_id,
-                &company_id,
-                &format!("{wh_name}: Receive in 2 steps"),
-                &format!("{wh_name}: Receive in 3 steps"),
-            ],
-        )
-        .await?;
+            "UPDATE stock_rule r SET active=false FROM stock_route route, stock_warehouse w
+             WHERE w.id=$1 AND r.active AND r.route_id=route.id AND r.company_id=w.company_id
+               AND route.company_id=w.company_id AND r.warehouse_id=w.id
+               AND EXISTS (SELECT 1 FROM (VALUES
+                 ('Receive in 2 steps','Inbound → Stock','push',w.wh_input_stock_loc_id,w.lot_stock_id,w.store_type_id,'make_to_stock',w.reception_steps='two_steps'),
+                 ('Receive in 3 steps','Inbound → Quality Control','push',w.wh_input_stock_loc_id,w.wh_qc_stock_loc_id,w.qc_type_id,'make_to_stock',w.reception_steps='three_steps'),
+                 ('Receive in 3 steps','Quality Control → Stock','push',w.wh_qc_stock_loc_id,w.lot_stock_id,w.store_type_id,'make_to_stock',w.reception_steps='three_steps'),
+                 ('Deliver in 2 steps','Stock → Output (Pick)','pull',w.lot_stock_id,w.wh_output_stock_loc_id,w.pick_type_id,'make_to_stock',w.delivery_steps='pick_ship'),
+                 ('Deliver in 2 steps','Output → Customers (Ship)','pull',w.wh_output_stock_loc_id,$2::int8,w.out_type_id,'make_to_order',w.delivery_steps='pick_ship'),
+                 ('Deliver in 3 steps','Stock → Packing (Pick)','pull',w.lot_stock_id,w.wh_pack_stock_loc_id,w.pick_type_id,'make_to_stock',w.delivery_steps='pick_pack_ship'),
+                 ('Deliver in 3 steps','Packing → Output (Pack)','pull',w.wh_pack_stock_loc_id,w.wh_output_stock_loc_id,w.pack_type_id,'make_to_order',w.delivery_steps='pick_pack_ship'),
+                 ('Deliver in 3 steps','Output → Customers (Ship)','pull',w.wh_output_stock_loc_id,$2::int8,w.out_type_id,'make_to_order',w.delivery_steps='pick_pack_ship')
+               ) AS g(route,rule,action,src,dest,picking,method,selected)
+               WHERE NOT g.selected AND route.name->>'en_US'=w.name || ': ' || g.route
+                 AND r.name->>'en_US'=w.name || ': ' || g.rule AND r.action=g.action AND r.procure_method=g.method
+                 AND r.location_src_id=g.src AND r.location_dest_id=g.dest AND r.picking_type_id=COALESCE(g.picking,w.int_type_id))",
+            &[&wh_id,&customer_loc],
+        ).await?;
         // Multi-step reception push rules
         if reception == "two_steps"
             && let (Some(inp), Some(st_type)) = (input_loc, store_type.or(int_type))
@@ -493,19 +525,6 @@ pub(crate) async fn sync_warehouse_step_rules(
             .await?;
         }
 
-        // Deactivate stale multi-step delivery rules before activating the chosen step count.
-        tx.execute(
-            "UPDATE stock_rule SET active = false \
-             WHERE warehouse_id = $1 AND company_id = $2 AND action = 'pull' \
-               AND route_id IN (SELECT id FROM stock_route WHERE name->>'en_US' IN ($3, $4) AND company_id = $2)",
-            &[
-                &wh_id,
-                &company_id,
-                &format!("{wh_name}: Deliver in 2 steps"),
-                &format!("{wh_name}: Deliver in 3 steps"),
-            ],
-        )
-        .await?;
         // Multi-step delivery pull rules
         if let Some(cust) = customer_loc {
             if delivery == "pick_ship"
@@ -619,7 +638,7 @@ pub(crate) async fn sync_warehouse_step_rules(
         }
     }
     tx.flush().await?;
-    Ok(())
+    tx.invalidate_model("stock.rule", Some(&["active"])).await
 }
 
 async fn ensure_route(
@@ -630,17 +649,21 @@ async fn ensure_route(
 ) -> Result<i64> {
     let existing = tx
         .query(
-            "SELECT id::int8 FROM stock_route \
+            "SELECT id::int8, active FROM stock_route \
              WHERE name->>'en_US' = $1 AND company_id = $2 ORDER BY id LIMIT 1",
             &[&name, &company_id],
         )
         .await?;
     if let Some(r) = existing.first() {
         let rid: i64 = r.try_get(0).map_err(db_err)?;
-        route_model
-            .browse([rid])?
-            .write(tx, RawVals::new().set_cell("active", Cell::Bool(true)))
-            .await?;
+        if !r.try_get::<_, bool>(1).map_err(db_err)? {
+            // Only the selected stage rules should be enabled. The normal route write
+            // also reactivates every administrator-owned rule on this route.
+            tx.execute("UPDATE stock_route SET active=true WHERE id=$1", &[&rid])
+                .await?;
+            tx.invalidate_model("stock.route", Some(&["active"]))
+                .await?;
+        }
         return Ok(rid);
     }
     let mut vals = RawVals::new();

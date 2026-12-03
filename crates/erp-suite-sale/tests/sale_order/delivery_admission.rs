@@ -452,6 +452,24 @@ fn pick_pack_ship_short_pick_limits_native_downstream_transfers_and_delivery_qua
             )
             .await
             .unwrap();
+        let topology=tx.query("SELECT w.delivery_steps,p.active,p.default_location_dest_id=w.wh_pack_stock_loc_id,
+            outbound.default_location_src_id=w.wh_output_stock_loc_id FROM stock_warehouse w JOIN stock_picking_type p ON p.id=w.pick_type_id
+            JOIN stock_picking_type outbound ON outbound.id=w.out_type_id WHERE w.id=$1",&[&wh]).await.unwrap();
+        assert_eq!(topology[0].get::<_, &str>(0), "pick_pack_ship");
+        assert!(
+            topology[0].get::<_, bool>(1)
+                && topology[0].get::<_, bool>(2)
+                && topology[0].get::<_, bool>(3),
+            "The first save publishes the newly selected operation defaults"
+        );
+        let rules=tx.query("SELECT count(*) FILTER (WHERE route.name->>'en_US'=w.name || ': Deliver in 3 steps'),
+            count(*) FILTER (WHERE r.generated_role='ship_only_delivery') FROM stock_warehouse w
+            JOIN stock_rule r ON r.warehouse_id=w.id AND r.active JOIN stock_route route ON route.id=r.route_id
+            WHERE w.id=$1",&[&wh]).await.unwrap();
+        assert_eq!(
+            (rules[0].get::<_, i64>(0), rules[0].get::<_, i64>(1)),
+            (3, 0)
+        );
         env.records("stock.picking.type")
             .unwrap()
             .browse([pick_type])

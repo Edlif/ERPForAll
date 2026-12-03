@@ -645,7 +645,7 @@ pub(crate) async fn create_operation_types(
         .filter(|(_, g)| g.reception.as_ref() != "one_step" || g.delivery.as_ref() != "ship_only")
         .map(|(id, _)| *id)
         .collect();
-    crate::procurement::sync_warehouse_step_rules(&env, tx, &stepped).await
+    crate::procurement::sync_warehouse_step_rules(&env, tx, &stepped, false).await
 }
 
 /// The route belongs to the warehouse whose new topology the caller just created. Existing

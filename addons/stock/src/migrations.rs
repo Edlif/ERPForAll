@@ -194,5 +194,41 @@ async fn staged_operation_defaults(tx: &mut Transaction, _from: &SemverVersion) 
     let ids=tx.query("SELECT id FROM stock_warehouse WHERE reception_steps<>'one_step' OR delivery_steps<>'ship_only' ORDER BY id",&[])
         .await?.iter().map(|r|r.try_get(0)).collect::<std::result::Result<Vec<i64>,_>>()
         .map_err(|e|Error::db("Could not identify warehouses with multiple steps.").with_source(e))?;
-    crate::procurement::sync_stage_locations(tx, &ids).await
+    crate::procurement::sync_stage_locations(tx, &ids, true).await
+}
+
+/// Up through 1.20.2 the warehouse write could publish new step counts alongside
+/// the previous policy's generated operations. This also catches a change back to
+/// direct shipping or receiving. Deliberately customised endpoints are preserved.
+#[erp_sdk::migration(addon = "stock", version = "1.20.3", stage = post)]
+async fn repair_stale_step_defaults(tx: &mut Transaction, _from: &SemverVersion) -> Result<()> {
+    let rows=tx.query("SELECT DISTINCT w.id FROM stock_warehouse w JOIN stock_picking_type t
+        ON t.generated_warehouse_id=w.id AND t.generated_addon='stock' AND t.company_id=w.company_id
+        WHERE w.active AND (w.reception_steps<>'one_step' OR w.delivery_steps<>'ship_only'
+          OR EXISTS (SELECT 1 FROM stock_rule r JOIN stock_route route ON route.id=r.route_id
+                     WHERE r.active AND r.warehouse_id=w.id AND route.company_id=w.company_id
+                       AND route.name->>'en_US' IN (w.name || ': Receive in 2 steps',w.name || ': Receive in 3 steps',
+                                                    w.name || ': Deliver in 2 steps',w.name || ': Deliver in 3 steps'))
+          OR CASE t.generated_role
+          WHEN 'in_type_id' THEN (w.reception_steps='one_step' AND t.default_location_dest_id=w.wh_input_stock_loc_id)
+                              OR (w.reception_steps<>'one_step' AND t.default_location_dest_id=w.lot_stock_id)
+          WHEN 'out_type_id' THEN (w.delivery_steps='ship_only' AND t.default_location_src_id=w.wh_output_stock_loc_id)
+                               OR (w.delivery_steps<>'ship_only' AND t.default_location_src_id=w.lot_stock_id)
+          WHEN 'qc_type_id' THEN t.active IS DISTINCT FROM (w.reception_steps='three_steps')
+          WHEN 'store_type_id' THEN t.active IS DISTINCT FROM (w.reception_steps<>'one_step')
+                               OR (w.reception_steps='three_steps' AND t.default_location_src_id=w.wh_input_stock_loc_id)
+                               OR (w.reception_steps='two_steps' AND t.default_location_src_id=w.wh_qc_stock_loc_id)
+          WHEN 'pack_type_id' THEN t.active IS DISTINCT FROM (w.delivery_steps='pick_pack_ship')
+          WHEN 'pick_type_id' THEN t.active IS DISTINCT FROM (w.delivery_steps<>'ship_only')
+                              OR (w.delivery_steps='pick_ship' AND t.default_location_dest_id=w.wh_pack_stock_loc_id)
+                              OR (w.delivery_steps='pick_pack_ship' AND t.default_location_dest_id=w.wh_output_stock_loc_id)
+          ELSE false END) ORDER BY w.id",&[]).await?;
+    let ids = rows
+        .iter()
+        .map(|r| r.try_get(0))
+        .collect::<std::result::Result<Vec<i64>, _>>()
+        .map_err(|e| {
+            Error::db("Could not identify stale warehouse operation defaults.").with_source(e)
+        })?;
+    crate::procurement::sync_warehouse_step_rules(&tx.env(), tx, &ids, true).await
 }
