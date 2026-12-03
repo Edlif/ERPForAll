@@ -1,0 +1,9 @@
+name = "Indonesia Payroll Bank Files"
+summary = "Prepare and reconcile BSI CUZ and Mandiri Kopra payroll files"
+version = "1.0.0"
+category = "Human Resources"
+license = "MIT OR Apache-2.0"
+author = "ERPForAll"
+depends = ["base","hr_payroll_account"]
+icon = "lucide:landmark"
+data = ["security/ir.access.csv","views/export.xml"]

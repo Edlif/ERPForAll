@@ -8,7 +8,7 @@ use std::sync::Arc;
 
 use erp_fields::{Cell, Error, FieldType, RecId, Result};
 use erp_registry::{FieldId, ModelSpec};
-use rustc_hash::FxHashSet;
+use rustc_hash::{FxHashMap, FxHashSet};
 
 use crate::Transaction;
 use crate::commands::Command;
@@ -268,17 +268,40 @@ pub(crate) async fn cache_created_relations(tx: &mut Transaction, created: &Reco
         })
         .collect();
     for field in m2o_fields {
-        let mut by_target: Vec<(Cell, Vec<RecId>)> = Vec::new();
-        for id in created.rec_ids() {
-            let Some(cell) = tx.cache.get(model, field.id, *id).filter(|c| !c.is_null()) else {
+        let inverse_fields = tx.shared.relations.inverses(model, field.id);
+        let capture = tx.o2m_capture_relevant(model, field.id);
+        let mut positions = FxHashMap::<RecId, usize>::default();
+        let mut by_target: Vec<(RecId, Vec<RecId>)> = Vec::new();
+        for &child in created.rec_ids() {
+            let Some(owner) = tx
+                .cache
+                .get(model, field.id, child)
+                .as_ref()
+                .and_then(crate::relational::id_of)
+            else {
                 continue;
             };
-            match by_target.iter_mut().find(|(c, _)| *c == cell) {
-                Some((_, ids)) => ids.push(*id),
-                None => by_target.push((cell, vec![*id])),
+            // Inserted children have no old owner to remove. A real owner with no cached inverse
+            // needs no patch unless a captured relation change must still be emitted.
+            if !capture
+                && !owner.is_new()
+                && !inverse_fields
+                    .iter()
+                    .any(|&(owner_model, inverse)| tx.cache.contains(owner_model, inverse, owner))
+            {
+                continue;
             }
+            let position = *positions.entry(owner).or_insert_with(|| {
+                let index = by_target.len();
+                by_target.push((owner, Vec::new()));
+                index
+            });
+            by_target[position].1.push(child);
         }
-        for (target, ids) in by_target {
+        // Hashing determines membership only. Notifications and each owner's children stay
+        // in input order, including for domain-filtered inverses and captured changes.
+        for (owner, ids) in by_target {
+            let target = Cell::Id(owner.get());
             let recs = created.browse_ids(ids.iter().copied());
             let old = vec![Some(Cell::Null); ids.len()];
             tx.update_inverses(model, field.id, &recs, &old, &target)

@@ -1335,3 +1335,21 @@ fn pre_cancelled_cpu_script_never_succeeds() {
         .unwrap_err();
     assert!(matches!(error, ScriptError::Cancelled), "{error:?}");
 }
+
+#[test]
+fn prepared_text_keeps_globals_and_quotas_local_to_each_execution() {
+    let sandbox = LuauSandbox::new(ScriptLimits::default().with_steps(128).unwrap());
+    let program = sandbox.prepare("if value == 'loop' then while true do end end; local before = seen; seen=value; return before or value").unwrap();
+    for value in ["first", "loop", "second"] {
+        let mut ctx = ScriptContext::new();
+        ctx.set_value("value", value).unwrap();
+        let result = program.eval(&ctx);
+        if value == "loop" {
+            assert_limit(result, LimitKind::Steps, 128);
+        } else {
+            assert_eq!(result.unwrap(), s(value));
+        }
+    }
+    assert!(sandbox.prepare("bad\0source").is_err());
+    assert!(sandbox.prepare("local =").is_err());
+}

@@ -1,0 +1,5 @@
+id,name,model_id/id,group_id/id,operation,domain
+book_read,Read payroll journals,model_hr_payroll_book,hr_payroll.group_payroll_user,r,
+book_config,Configure payroll journals,model_hr_payroll_book,group_payroll_finance,crud,
+mapping_read,Read payroll mappings,model_hr_payroll_account_map,group_payroll_finance,crud,
+posting_read,Read payroll postings,model_hr_payroll_posting,group_payroll_finance,r,

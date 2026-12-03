@@ -1,0 +1,516 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+//! Payslip confidentiality and approval-time consistency across pay runs.
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    reason = "integration fixture"
+)]
+
+use erp_fields::{Cell, Date, Decimal, RecId};
+use erp_modules::{AddonIndex, InitOptions, ModuleName, ModuleSystem};
+use erp_orm::{Command, Context, Orm, RawVals, Records, SUPERUSER_ID, Transaction};
+use erp_rpc::{Caller, RpcCall, RpcConfig, RpcService};
+use erp_security::auth::{Auth, ClientAddr, CredentialOptions, HashPool, LoginRequest};
+use erp_security::{resolver::Resolver, source::PolicySource};
+use erp_testkit::TestDb;
+use serde_json::{Value, json};
+use std::{path::Path, sync::Arc};
+
+const PASSWORD: &str = "payslip-test-user-password";
+struct Host;
+impl erp_rpc::RpcHost for Host {
+    fn language_active(&self, code: &str) -> erp_fields::Result<bool> {
+        Ok(code == "en_US")
+    }
+    fn has_capability(
+        &self,
+        _: &erp_orm::Principal,
+        _: &erp_orm::Capability,
+    ) -> erp_fields::Result<bool> {
+        Ok(false)
+    }
+}
+
+async fn create(tx: &mut Transaction, model: &str, vals: RawVals) -> Records {
+    tx.env()
+        .records(model)
+        .unwrap()
+        .create(tx, vec![vals])
+        .await
+        .unwrap_or_else(|e| panic!("{model}: {e}"))
+}
+fn named(name: &str, company: i64) -> RawVals {
+    RawVals::new()
+        .set_cell("name", Cell::Str(name.into()))
+        .set_cell("company_id", Cell::Id(company))
+}
+async fn call(
+    service: &RpcService,
+    who: &erp_orm::Principal,
+    model: &str,
+    method: &str,
+    body: &Value,
+) -> (u16, Value) {
+    let response = service
+        .call(RpcCall::json2(
+            &format!("/json/2/{model}/{method}"),
+            serde_json::to_vec(body).unwrap(),
+            Caller::Principal(who.clone()),
+        ))
+        .await;
+    let json = serde_json::from_slice(response.body()).unwrap();
+    (response.status(), json)
+}
+
+async fn principal(auth: &Auth, login: &str) -> erp_orm::Principal {
+    let session = auth
+        .authenticate(LoginRequest::new(
+            login,
+            PASSWORD,
+            ClientAddr::InProcess("hr-company-access-test"),
+        ))
+        .await
+        .unwrap();
+    let mut begun = auth
+        .begin_session(session.session().secret(), CredentialOptions::new())
+        .await
+        .unwrap();
+    let principal = begun.tx.env().principal().clone();
+    begun.tx.rollback().await.unwrap();
+    principal
+}
+
+async fn seed_company(
+    tx: &mut Transaction,
+    company: i64,
+    first: &Cell,
+    people: &[(&str, Option<i64>)],
+) {
+    let structure = create(tx, "hr.payroll.structure", named("Salary", company))
+        .await
+        .ids()[0];
+    create(
+        tx,
+        "hr.salary.rule",
+        named("Basic", company)
+            .set_cell("structure_id", Cell::Id(structure))
+            .set_cell("code", Cell::Str("BASIC".into()))
+            .set_cell("kind", Cell::Str("luau".into()))
+            .set_cell(
+                "formula",
+                Cell::Str("return money.add(wage,contract_values.BONUS)".into()),
+            ),
+    )
+    .await;
+    for (name, member) in people.iter().copied() {
+        let mut vals = named(name, company);
+        if let Some(member) = member {
+            vals = vals.set_cell("user_id", Cell::Id(member));
+        }
+        let person = create(tx, "hr.employee", vals).await.ids()[0];
+        let contract = create(
+            tx,
+            "hr.employee.version",
+            RawVals::new()
+                .set_cell("name", Cell::Str("Agreement".into()))
+                .set_cell("employee_id", Cell::Id(person))
+                .set_cell("date_start", first.clone())
+                .set_cell("payroll_structure_id", Cell::Id(structure))
+                .set_cell("wage", Cell::Decimal(Decimal::from(1000))),
+        )
+        .await;
+        create(
+            tx,
+            "hr.payroll.contract.parameter",
+            RawVals::new()
+                .set_cell("company_id", Cell::Id(company))
+                .set_cell("contract_id", Cell::Id(contract.ids()[0]))
+                .set_cell("code", Cell::Str("BONUS".into()))
+                .set_cell(
+                    "amount",
+                    Cell::Decimal(Decimal::from_str_exact("150.12345678").unwrap()),
+                ),
+        )
+        .await;
+    }
+}
+async fn check() {
+    let db = TestDb::builder().pool_size(10).create().await.unwrap();
+    let root = std::env::var_os("ERP_TEST_ADDONS_ROOT")
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|| Path::new(env!("CARGO_MANIFEST_DIR")).join("../../addons"));
+    let root = root.canonicalize().unwrap();
+    let addons = [
+        &erp_addon_base::ADDON,
+        &erp_addon_web::ADDON,
+        &erp_addon_web_gantt::ADDON,
+        &erp_addon_uom::ADDON,
+        &erp_addon_mail::ADDON,
+        &erp_addon_approvals::ADDON,
+        &erp_addon_hr::ADDON,
+        &erp_addon_hr_leave::ADDON,
+        &erp_addon_hr_payroll::ADDON,
+    ];
+    let mut index = AddonIndex::new(true);
+    for a in addons {
+        index.add_dev_path(root.join(a.name));
+    }
+    let identities = index
+        .discover_entries()
+        .unwrap()
+        .into_iter()
+        .map(|(name, entry)| {
+            let identity = erp_modules::artifact_identity::ArtifactSnapshot::capture(
+                name.as_str(),
+                Path::new(entry.source_location()),
+            )
+            .unwrap();
+            (name, identity.digest().to_owned())
+        })
+        .collect();
+    let system = ModuleSystem::builder(db.pool().clone(), index)
+        .native_artifact_identities(identities)
+        .view_types(erp_addon_web::view_type_contributions())
+        .view_types(erp_addon_web_gantt::view_type_contributions())
+        .require_core_tables(erp_security::auth::core_tables())
+        .require_core_tables(erp_addon_base::partner_hierarchy::core_tables())
+        .code(addons)
+        .build()
+        .unwrap();
+    let init = Box::pin(system.initialize(InitOptions::new().with_skip_auto_install(true)))
+        .await
+        .unwrap();
+    let env = init.orm.env(SUPERUSER_ID, Context::new());
+    let outcome =
+        Box::pin(system.button_immediate_install(&env, &[ModuleName::new("hr_payroll").unwrap()]))
+            .await
+            .unwrap();
+    assert!(outcome.post_commit.is_clean());
+    let orm = Box::pin(system.load()).await.unwrap().orm;
+    let client = db.client().await.unwrap();
+    let company: i64 = client
+        .query_one(
+            "SELECT res_id FROM ir_model_data WHERE module='base' AND name='main_company'",
+            &[],
+        )
+        .await
+        .unwrap()
+        .get(0);
+    let mut tx = orm
+        .begin_with(SUPERUSER_ID, Context::new().with_company_id(company))
+        .await
+        .unwrap();
+
+    let user = async |tx: &mut Transaction, name: &str, module: &str, group: &str| {
+        let group: i64 = client
+            .query_one(
+                "SELECT res_id FROM ir_model_data WHERE module=$1 AND name=$2",
+                &[&module, &group],
+            )
+            .await
+            .unwrap()
+            .get(0);
+        create(
+            tx,
+            "res.users",
+            named(name, company)
+                .set_cell("login", Cell::Str(name.into()))
+                .set_cell("password", Cell::Str(PASSWORD.into()))
+                .set_commands(
+                    "group_ids",
+                    [Command::Set(vec![RecId::from_real(group).unwrap()])],
+                )
+                .set_commands(
+                    "company_ids",
+                    [Command::Set(vec![RecId::from_real(company).unwrap()])],
+                ),
+        )
+        .await
+        .ids()[0]
+    };
+    user(&mut tx, "payroll-fixture-admin", "base", "group_system").await;
+    let own = user(&mut tx, "payroll-owner", "base", "group_user").await;
+    user(
+        &mut tx,
+        "payroll-officer",
+        "hr_payroll",
+        "group_payroll_user",
+    )
+    .await;
+    let first = Cell::Date(Date::from_ymd(2026, 1, 1).unwrap());
+    let last = Cell::Date(Date::from_ymd(2026, 1, 31).unwrap());
+    seed_company(
+        &mut tx,
+        company,
+        &first,
+        &[("My employee", Some(own)), ("My colleague", None)],
+    )
+    .await;
+    // The leave addon has its own approval tests. Seed the persisted upstream slots here so
+    // payroll independently checks accepted versus pending leave and clipped local-date hours.
+    tx.execute("UPDATE hr_employee SET work_schedule_id=(SELECT res_id FROM ir_model_data WHERE module='hr_leave' AND name='office_schedule') WHERE user_id=$1 AND company_id=$2", &[&own,&company]).await.unwrap();
+    tx.execute("INSERT INTO hr_attendance(employee_id,company_id,revision,check_in,check_out) SELECT id,company_id,1,'2025-12-31 16:00'::timestamp,'2025-12-31 19:00'::timestamp FROM hr_employee WHERE user_id=$1", &[&own]).await.unwrap();
+    for (label, state) in [
+        ("Frozen approved hours", "approved"),
+        ("Pending hours", "draft"),
+    ] {
+        tx.execute("WITH source_request AS (INSERT INTO hr_leave_request(name,company_id,employee_id,type_id,unit,start_on,end_on,state) SELECT $2,e.company_id,e.id,t.res_id,'day','2026-01-05','2026-01-05',$3 FROM hr_employee e CROSS JOIN ir_model_data t WHERE e.user_id=$1 AND t.module='hr_leave' AND t.name='type_sick' RETURNING id) INSERT INTO hr_leave_slot(request_id,day,start_at,end_at) SELECT id,'2026-01-05','2026-01-05 02:00','2026-01-05 04:00' FROM source_request", &[&own,&label,&state]).await.unwrap();
+    }
+    let batch = async |tx: &mut Transaction, name: &str, kind: &str| {
+        let r = create(
+            tx,
+            "hr.payslip.run",
+            named(name, company)
+                .set_cell("kind", Cell::Str(kind.into()))
+                .set_cell("date_from", first.clone())
+                .set_cell("date_to", last.clone()),
+        )
+        .await;
+        r.call::<_, ()>(tx, "action_compute", ()).await.unwrap();
+        r.ids()[0]
+    };
+    let approved = batch(&mut tx, "January", "regular").await;
+    let open = batch(&mut tx, "January supplement", "adjustment").await;
+    tx.commit().await.unwrap();
+    let mut tx = orm
+        .begin_with(SUPERUSER_ID, Context::new().with_company_id(company))
+        .await
+        .unwrap();
+    let row=client.query_one("SELECT s.calculation_context FROM hr_payslip s JOIN hr_employee e ON e.id=s.employee_id WHERE e.user_id=$1 AND s.run_id=$2", &[&own,&approved]).await.unwrap();
+    let totals: Value = serde_json::from_str(row.get::<_, &str>(0)).unwrap();
+    assert_eq!(totals["contract_values"]["BONUS"], "150.12345678");
+    for (key, n) in [
+        ("scheduled_days", 22),
+        ("scheduled_hours", 176),
+        ("worked_days", 1),
+        ("worked_hours", 2),
+        ("leave_hours", 2),
+    ] {
+        let value = Decimal::from_str_exact(totals[key].as_str().unwrap()).unwrap();
+        assert_eq!(value, Decimal::from(n), "{key}");
+    }
+    let runs = tx.env().records("hr.payslip.run").unwrap();
+    runs.browse([approved])
+        .unwrap()
+        .call::<_, ()>(&mut tx, "action_approve", ())
+        .await
+        .unwrap();
+    let mut contender = orm
+        .begin_with(SUPERUSER_ID, Context::new().with_company_id(company))
+        .await
+        .unwrap();
+    let competing_run = contender
+        .env()
+        .records("hr.payslip.run")
+        .unwrap()
+        .browse([open])
+        .unwrap();
+    assert_eq!(
+        competing_run.cell(&mut contender, "state").await.unwrap(),
+        Cell::Str("computed".into())
+    );
+    let (committed, competing) = tokio::join!(
+        tx.commit(),
+        competing_run.call::<_, ()>(&mut contender, "action_approve", ())
+    );
+    committed.unwrap();
+    assert!(
+        competing.is_err(),
+        "concurrent approvals of the same employee/year must revalidate"
+    );
+    contender.rollback().await.unwrap();
+    // A freshly retried request explains the stale withholding basis to the operator.
+    let mut tx = orm
+        .begin_with(SUPERUSER_ID, Context::new().with_company_id(company))
+        .await
+        .unwrap();
+    let err = tx
+        .env()
+        .records("hr.payslip.run")
+        .unwrap()
+        .browse([open])
+        .unwrap()
+        .call::<_, ()>(&mut tx, "action_approve", ())
+        .await
+        .unwrap_err();
+    assert!(err.to_string().contains("since computation"), "{err}");
+    tx.commit().await.unwrap();
+    let revision: i32 = client
+        .query_one(
+            "SELECT max(revision) FROM hr_payroll_employee_year WHERE company_id=$1",
+            &[&company],
+        )
+        .await
+        .unwrap()
+        .get(0);
+    assert_eq!(
+        revision, 1,
+        "a rejected approval must leave all revisions unchanged"
+    );
+    let mut tx = orm.begin(SUPERUSER_ID).await.unwrap();
+    let currency = tx
+        .env()
+        .records("res.company")
+        .unwrap()
+        .browse([company])
+        .unwrap()
+        .cell(&mut tx, "currency_id")
+        .await
+        .unwrap();
+    let foreign = create(
+        &mut tx,
+        "res.company",
+        RawVals::new()
+            .set_cell("name", Cell::Str("Foreign Payroll".into()))
+            .set_cell("currency_id", currency),
+    )
+    .await
+    .ids()[0];
+    tx.commit().await.unwrap();
+    let mut tx = orm
+        .begin_with(SUPERUSER_ID, Context::new().with_company_id(foreign))
+        .await
+        .unwrap();
+    // Even a payroll officer cannot read the published results of an unassigned company.
+    seed_company(&mut tx, foreign, &first, &[("Foreign employee", None)]).await;
+    let run = create(
+        &mut tx,
+        "hr.payslip.run",
+        named("Foreign January", foreign)
+            .set_cell("date_from", first.clone())
+            .set_cell("date_to", last.clone()),
+    )
+    .await;
+    run.call::<_, ()>(&mut tx, "action_compute", ())
+        .await
+        .unwrap();
+    run.call::<_, ()>(&mut tx, "action_approve", ())
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+    let registry = Arc::clone(orm.registry());
+    let policy = PolicySource::build(Arc::clone(&registry), db.pool().clone())
+        .await
+        .unwrap();
+    let secured = Orm::builder(Arc::clone(&registry), db.pool().clone())
+        .require_core_tables(erp_security::auth::core_tables())
+        .resolver(Resolver::for_registry(&registry).unwrap())
+        .policy(Arc::new(policy) as Arc<dyn erp_orm::PolicyProvider>)
+        .impls(erp_modules::base_models::IMPLS.iter().copied())
+        .constraints(erp_modules::base_models::CONSTRAINTS.iter().copied())
+        .build()
+        .unwrap();
+    let auth = Auth::new(
+        secured.clone(),
+        erp_security::auth::AuthConfig::DEFAULT,
+        HashPool::global(),
+    )
+    .await
+    .unwrap();
+    let me = principal(&auth, "payroll-owner").await;
+    let officer = principal(&auth, "payroll-officer").await;
+    let service = RpcService::new(secured.clone(), Host, RpcConfig::default());
+    for (model, table) in [
+        ("hr.payslip", "hr_payslip"),
+        ("hr.payslip.line", "hr_payslip_line"),
+    ] {
+        let (status, res) = call(
+            &service,
+            &me,
+            model,
+            "search_read",
+            &json!({"domain":[],"fields":["name"]}),
+        )
+        .await;
+        assert_eq!(status, 200, "{res}");
+        assert_eq!(res.as_array().unwrap().len(), 1, "{res}");
+        let mine = res[0]["id"].as_i64().unwrap();
+        let (status, res) = call(
+            &service,
+            &officer,
+            model,
+            "search_read",
+            &json!({"domain":[],"fields":["name"]}),
+        )
+        .await;
+        assert_eq!(status, 200, "{res}");
+        assert_eq!(res.as_array().unwrap().len(), 4, "{res}");
+        let record: i64 = client
+            .query_one(
+                &format!("SELECT id FROM {table} WHERE company_id=$1"),
+                &[&foreign],
+            )
+            .await
+            .unwrap()
+            .get(0);
+        let (status, res) = call(
+            &service,
+            &officer,
+            model,
+            "read",
+            &json!({"ids":[record],"fields":["name"]}),
+        )
+        .await;
+        assert_eq!(status, 403, "{res}");
+        let private_field = if model == "hr.payslip" {
+            "calculation_context"
+        } else {
+            "calculation"
+        };
+        let (status, res) = call(
+            &service,
+            &me,
+            model,
+            "read",
+            &json!({"ids":[mine],"fields":[private_field]}),
+        )
+        .await;
+        assert_eq!(status, 403, "{res}");
+        let statement = format!("SELECT id FROM {table} WHERE id <> $1");
+        for row in client.query(&statement, &[&mine]).await.unwrap() {
+            let denied: i64 = row.get(0);
+            let (status, res) = call(
+                &service,
+                &me,
+                model,
+                "read",
+                &json!({"ids":[denied],"fields":["name"]}),
+            )
+            .await;
+            assert_eq!(status, 403, "{res}");
+        }
+    }
+    let mut tx = secured
+        .begin_opts(erp_orm::BeginOptions::for_principal(officer))
+        .await
+        .unwrap();
+    let err = tx
+        .env()
+        .records("hr.payslip.run")
+        .unwrap()
+        .browse([open])
+        .unwrap()
+        .call::<_, ()>(&mut tx, "action_approve", ())
+        .await
+        .unwrap_err();
+    assert_eq!(err.kind(), erp_fields::ErrorKind::Access, "{err}");
+    tx.rollback().await.unwrap();
+}
+#[test]
+#[allow(clippy::panic, reason = "test failure details")]
+fn employees_read_only_own_approved_slips_and_approvals_reject_stale_tax_bases() {
+    std::thread::Builder::new()
+        .stack_size(32 * 1024 * 1024)
+        .spawn(|| {
+            tokio::runtime::Builder::new_multi_thread()
+                .worker_threads(2)
+                .enable_all()
+                .build()
+                .unwrap()
+                .block_on(check())
+        })
+        .unwrap()
+        .join()
+        .unwrap();
+}

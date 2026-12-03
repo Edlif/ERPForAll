@@ -122,6 +122,46 @@ pub struct IrDatedParameter {
 
 #[methods(IrDatedParameter, addon = "base")]
 impl IrDatedParameter {
+    /// Native addon entry point to resolve an auditable batch of decimal parameters.
+    #[method]
+    async fn _resolve_decimal_parameters(
+        this: &RecordSet<IrDatedParameter>,
+        tx: &mut Transaction,
+        keys: Vec<String>,
+        company: i64,
+        date: Date,
+    ) -> Result<Value> {
+        let company = RecId::from_real(company)
+            .ok_or_else(|| Error::validation("A company is required to resolve parameters."))?;
+        let names: Vec<_> = keys.iter().map(String::as_str).collect();
+        let snapshot = resolve_many(this.env(), tx, &names, company, date).await?;
+        let mut rows = erp_sdk::ValueMap::new();
+        for key in names {
+            let row = snapshot.get(key)?;
+            rows.insert(
+                key.into(),
+                Value::Map(
+                    erp_sdk::ValueMap::from([
+                        (
+                            "value".into(),
+                            Value::str(snapshot.decimal(key)?.to_string()),
+                        ),
+                        ("id".into(), Value::Int(row.record_id)),
+                        ("date_from".into(), Value::str(row.date_from.to_string())),
+                        (
+                            "date_to".into(),
+                            row.date_to
+                                .map(|d| Value::str(d.to_string()))
+                                .unwrap_or(Value::False),
+                        ),
+                    ])
+                    .into(),
+                ),
+            );
+        }
+        Ok(Value::Map(rows.into()))
+    }
+
     /// A value must parse as its kind (a decimal keeps its digits exactly).
     #[constrains("value_kind", "value")]
     async fn _check_value(this: &RecordSet<IrDatedParameter>, tx: &mut Transaction) -> Result<()> {

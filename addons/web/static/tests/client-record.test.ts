@@ -1,6 +1,6 @@
 /*! SPDX-License-Identifier: MIT OR Apache-2.0 */
 import { expect, test } from "vitest";
-import { RecordState } from "../src/client/record.js";
+import { applyOnchangeUpdate, RecordState } from "../src/client/record.js";
 import { RpcClient } from "../src/client/transport.js";
 import type { Field } from "../src/client/metadata.js";
 const fields: Field[] = [{ name: "name", kind: "char", label: "Name", readonly: false, required: true, selection: null, relation: null, relationField: null }];
@@ -317,3 +317,27 @@ test("editable related field shows typed value right after web_save and normaliz
   expect(state.values["website"]).toBe("http://sync.example");
 });
 
+
+
+test("a batch of one2many updates looks up each stored line without repeatedly scanning the collection", () => {
+  const field: Field = { ...fields[0]!, name: "line_ids", kind: "one2many" };
+  let reads = 0;
+  const previous = Array.from({ length: 256 }, (_, i) => ({ get id() { reads++; return i + 1; }, amount: 0 }));
+  const update = Array.from({ length: previous.length }, (_, i) => [1, previous.length - i, { amount: 5 }]);
+  const answer = applyOnchangeUpdate([field], { line_ids: previous }, { line_ids: update }, false);
+  expect(reads).toBeLessThan(previous.length * 8);
+  expect(answer.values["line_ids"]).toEqual(previous.map(row => ({ id: row.id, amount: 5 })));
+  expect(previous.every(row => row.amount === 0)).toBe(true);
+});
+
+test("one2many commands keep first-match order and handle removed, relinked and newly persisted rows", () => {
+  const field: Field = { ...fields[0]!, name: "line_ids", kind: "one2many" };
+  const previous = [{ id: 2, name: "first" }, { id: 2, name: "second" }, { __key: "draft" }];
+  const resolve = (commands: unknown[]) => applyOnchangeUpdate([field], { line_ids: previous }, { line_ids: commands }, false).values["line_ids"];
+  expect(resolve([[1, 2, { name: "updated" }], [4, 2, {}]])).toEqual([{ id: 2, name: "updated" }, previous[1], previous[2]]);
+  expect(resolve([[4, 2, {}], [1, "draft", { id: 7 }], [1, 7, { name: "saved" }], [3, 2, 0], [4, 2, { name: "linked again" }]])).toEqual([
+    { __key: "draft", id: 7, name: "saved" }, { id: 2, name: "linked again" },
+  ]);
+  expect(resolve([[1, 2, {}], [5, 0, 0], [4, 2, {}]])).toEqual([{ id: 2 }]);
+  expect(() => resolve([[1, 2, {}], [2, 2, 0], [1, 2, {}]])).toThrow("unknown line");
+});

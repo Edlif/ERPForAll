@@ -29,7 +29,8 @@ pub struct HrEmployeeVersion {
     #[field(
         many2one,
         comodel = "res.company",
-        compute = "_compute_company_id",
+        related = "employee_id.company_id",
+        readonly,
         store = true,
         index = true,
         string = "Company"
@@ -111,32 +112,6 @@ pub struct HrEmployeeVersion {
 
 #[methods(HrEmployeeVersion, addon = "hr")]
 impl HrEmployeeVersion {
-    #[compute(depends = ["employee_id", "employee_id.company_id"])]
-    async fn _compute_company_id(
-        this: &RecordSet<HrEmployeeVersion>,
-        tx: &mut Transaction,
-        out: &mut Assign<'_, HrEmployeeVersion>,
-    ) -> Result<()> {
-        let employees = this.env().records("hr.employee")?;
-        let emp_ids = this.mapped(tx, HrEmployeeVersion::EMPLOYEE_ID).await?;
-        for (index, emp_opt) in emp_ids.into_iter().enumerate() {
-            let company = if let Some(eid) = emp_opt {
-                match employees
-                    .browse([eid.get()])?
-                    .cell(tx, "company_id")
-                    .await?
-                {
-                    Cell::Id(cid) => RecId::from_real(cid),
-                    _ => None,
-                }
-            } else {
-                None
-            };
-            out.set(index, HrEmployeeVersion::COMPANY_ID, company)?;
-        }
-        Ok(())
-    }
-
     #[constrains("date_start", "date_end")]
     async fn _check_dates(this: &RecordSet<HrEmployeeVersion>, tx: &mut Transaction) -> Result<()> {
         let starts = this.mapped(tx, HrEmployeeVersion::DATE_START).await?;

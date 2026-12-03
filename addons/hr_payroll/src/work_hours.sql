@@ -1,0 +1,38 @@
+-- Calculate local calendar days touched by a shift, clipping both attendance and approved
+-- leave to the eligible contract period. Only totals for previously authorized contracts leave SQL.
+WITH periods AS (
+    SELECT v.id, v.employee_id, greatest(v.date_start, $3::date) AS first,
+           least(coalesce(v.date_end,$4::date),$4::date) AS last, coalesce(v.work_schedule_id, e.work_schedule_id) AS schedule, e.work_location_id, coalesce(ws.tz,co.tz) AS tz
+      FROM hr_employee_version v JOIN res_company co ON co.id=v.company_id
+      JOIN hr_employee e ON e.id=v.employee_id
+      LEFT JOIN hr_work_schedule ws ON ws.id=coalesce(v.work_schedule_id,e.work_schedule_id)
+     WHERE v.company_id=$1 AND v.id=ANY($2::bigint[])
+), days AS (
+    SELECT p.id, p.employee_id, d.day::date AS day,
+           (d.day AT TIME ZONE p.tz) AT TIME ZONE 'UTC' AS utc_start,
+           ((d.day+interval '1 day') AT TIME ZONE p.tz) AT TIME ZONE 'UTC' AS utc_end
+      FROM periods p CROSS JOIN LATERAL
+           generate_series(p.first::timestamp,p.last::timestamp,interval '1 day') d(day)
+), scheduled AS (
+    SELECT p.id,sum(i.end_minute-i.start_minute)::numeric/60 AS hours,count(DISTINCT d.day) AS days
+      FROM periods p JOIN days d ON d.id=p.id
+      JOIN hr_leave_interval i ON i.schedule_id=p.schedule AND i.weekday=extract(isodow FROM d.day)
+     WHERE NOT EXISTS (SELECT 1 FROM hr_leave_holiday h WHERE h.company_id=$1 AND h.day=d.day
+                          AND (h.location_id IS NULL OR h.location_id=p.work_location_id))
+     GROUP BY p.id
+), attendance_days AS (
+    SELECT d.id,d.day,
+           sum(extract(epoch FROM least(a.check_out,d.utc_end)-greatest(a.check_in,d.utc_start))) AS seconds,
+           bool_or(a.check_out IS NULL) AS open
+      FROM days d JOIN hr_attendance a ON a.company_id=$1 AND a.employee_id=d.employee_id
+       AND a.check_in<d.utc_end AND (a.check_out IS NULL OR a.check_out>d.utc_start)
+     GROUP BY d.id,d.day
+), attendance AS (
+    SELECT id,sum(seconds)/3600 AS hours,count(*) AS days,bool_or(open) AS open FROM attendance_days GROUP BY id
+), leave_hours AS (
+    SELECT p.id,sum(extract(epoch FROM (s.end_at-s.start_at)))/3600 AS hours
+      FROM periods p JOIN hr_leave_request r ON r.company_id=$1 AND r.employee_id=p.employee_id AND r.state='approved'
+      JOIN hr_leave_slot s ON s.request_id=r.id AND s.day BETWEEN p.first AND p.last GROUP BY p.id
+)
+SELECT p.id,coalesce(a.hours,0)::numeric,coalesce(a.days,0)::bigint,coalesce(l.hours,0)::numeric,coalesce(a.open,false),coalesce(s.hours,0)::numeric,coalesce(s.days,0)::bigint
+  FROM periods p LEFT JOIN attendance a ON a.id=p.id LEFT JOIN leave_hours l ON l.id=p.id LEFT JOIN scheduled s ON s.id=p.id

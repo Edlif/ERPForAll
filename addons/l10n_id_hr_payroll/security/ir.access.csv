@@ -1,0 +1,2 @@
+id,name,model_id/id,group_id/id,operation,domain
+id_export_manager,Indonesian payroll declarations,model_hr_payroll_id_export,hr_payroll.group_payroll_manager,crud,

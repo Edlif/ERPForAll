@@ -1,0 +1,10 @@
+name = "Indonesian Payroll"
+summary = "PPh 21, BPJS, THR, overtime, contract compensation and payroll declarations"
+version = "1.0.0"
+category = "Human Resources/Payroll"
+author = "ERPForAll"
+license = "MIT OR Apache-2.0"
+icon = "lucide:banknote"
+countries = ["ID"]
+depends = ["base", "hr_payroll"]
+data = ["security/ir.access.csv", "views/indonesia.xml"]

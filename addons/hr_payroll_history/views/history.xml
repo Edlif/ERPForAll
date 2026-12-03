@@ -1,0 +1,64 @@
+<?xml version="1.0" encoding="utf-8"?>
+<erp>
+  <record id="history_slip_list" model="ir.ui.view">
+    <field name="name">hr.payroll.history.slip.list</field><field name="model">hr.payroll.history.slip</field>
+    <field name="arch" type="xml">
+      <list string="Historical Payslips" create="0" edit="0" delete="0">
+        <field name="name"/><field name="source_employee_id"/><field name="employee_id"/><field name="date_from"/><field name="date_to"/>
+        <field name="net_amount"/><field name="state"/><field name="company_id"/>
+      </list>
+    </field>
+  </record>
+  <record id="history_slip_form" model="ir.ui.view">
+    <field name="name">hr.payroll.history.slip.form</field><field name="model">hr.payroll.history.slip</field>
+    <field name="arch" type="xml">
+      <form string="Historical Payslip" create="0" edit="0" delete="0">
+        <sheet>
+          <group><field name="name"/><field name="employee_id"/><field name="source_employee_id"/><field name="company_id"/><field name="state"/>
+            <field name="date_from"/><field name="date_to"/><field name="paid"/><field name="credit_note"/>
+            <field name="gross_amount"/><field name="source_tax_amount"/><field name="net_amount"/>
+          </group>
+          <notebook>
+            <page string="Original lines" name="details"><field name="detail_ids" readonly="1" context="{'list_view_ref':'hr_payroll_history.detail_ids_sublist'}"/></page>
+            <page string="Tax contributions" name="tax"><group><field name="tax_totals_verified"/><field name="taxable_gross"/>
+              <field name="tax_withheld"/><field name="pension_deduction"/><field name="job_expense"/><field name="religious_deduction"/></group></page>
+            <page string="Source" name="source"><group><field name="source_system"/><field name="source_key"/>
+              <field name="run_id"/><field name="journal_id"/><field name="structure_id"/><field name="contract_id"/></group>
+              <field name="evidence" readonly="1"/></page>
+          </notebook>
+        </sheet>
+      </form>
+    </field>
+  </record>
+  <record id="history_ref_form" model="ir.ui.view">
+    <field name="name">hr.payroll.history.reference.form</field><field name="model">hr.payroll.history.reference</field>
+    <field name="arch" type="xml"><form string="Payroll Source Record" create="0" edit="0" delete="0"><sheet>
+      <group><field name="name"/><field name="kind"/><field name="source_key"/><field name="source_system"/><field name="company_id"/>
+        <field name="move_id" invisible="kind != 'journal'"/></group><field name="evidence" readonly="1"/>
+    </sheet></form></field>
+  </record>
+  <record id="history_detail_form" model="ir.ui.view">
+    <field name="name">hr.payroll.history.detail.form</field><field name="model">hr.payroll.history.detail</field>
+    <field name="arch" type="xml"><form string="Historical Detail" create="0" edit="0" delete="0"><sheet><group>
+      <field name="name"/><field name="code"/><field name="kind"/><field name="slip_id"/><field name="rule_id"/>
+      <field name="amount"/><field name="unit_amount"/><field name="quantity"/><field name="rate"/>
+      <field name="days"/><field name="hours"/><field name="source_key"/><field name="source_system"/>
+      </group><field name="evidence" readonly="1"/></sheet></form></field>
+  </record>
+  <record id="action_history" model="ir.actions.act_window">
+    <field name="name">Historical Payslips</field><field name="res_model">hr.payroll.history.slip</field><field name="view_mode">list,form</field>
+  </record>
+  <menuitem id="menu_history" name="Historical Payslips" parent="hr_payroll.menu_payroll" action="action_history" groups="hr_payroll.group_payroll_user" sequence="70"/>
+  <record id="menu_history" model="ir.ui.menu"><field name="web_icon">lucide:archive</field></record>
+  <record id="employee_history" model="ir.ui.view">
+    <field name="name">hr.employee.form.payroll.history</field><field name="model">hr.employee</field>
+    <field name="inherit_id" ref="hr.hr_employee_view_form"/>
+    <field name="arch" type="xml"><xpath expr="//notebook" position="inside">
+      <page name="historic_payslips" string="Historical Payslips" groups="hr_payroll.group_payroll_user">
+        <field name="historical_payslip_ids" readonly="1" context="{'list_view_ref':'hr_payroll_history.history_slip_list'}"/>
+      </page>
+    </xpath></field>
+  </record>
+  <record id="detail_ids_sublist" model="ir.ui.view"><field name="name">hr.payroll.history.detail.detail_ids.list</field><field name="model">hr.payroll.history.detail</field><field name="priority">32</field><field name="arch" type="xml"><list create="0" edit="0" delete="0"><field name="sequence"/><field name="kind"/><field name="code"/><field name="name"/>
+                <field name="quantity"/><field name="rate"/><field name="unit_amount"/><field name="amount"/></list></field></record>
+</erp>

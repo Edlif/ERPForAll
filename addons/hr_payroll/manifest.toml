@@ -1,0 +1,9 @@
+name = "Payroll"
+summary = "Compute and approve employee pay using salary structures and exact Luau formulas"
+version = "1.0.0"
+license = "MIT OR Apache-2.0"
+author = "ERPForAll"
+category = "Human Resources/Employees"
+icon = "lucide:banknote"
+depends = ["base", "web", "hr", "hr_leave"]
+data = ["security/groups.xml", "security/ir.access.csv", "views/payroll.xml", "views/reports.xml"]

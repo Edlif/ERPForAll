@@ -663,13 +663,29 @@ fn contract_history_company_follows_the_employee() {
             "hr.employee.version",
             named("CTR-1")
                 .set_cell("employee_id", Cell::Id(person))
-                .set_cell("date_start", Cell::Date(date(2025, 1, 1))),
+                .set_cell("date_start", Cell::Date(date(2025, 1, 1)))
+                .set_cell("wage", Cell::Decimal(5000.into())),
         )
         .await;
         assert_eq!(
             cell(&mut tx, "hr.employee.version", version, "company_id").await,
             Cell::Id(other)
         );
+        // A supplied company must never reassign a contract independently of its employee.
+        let forgery = tx
+            .savepoint(async |tx| {
+                records(tx, "hr.employee.version", version)
+                    .write(tx, RawVals::new().set_cell("company_id", Cell::Id(company)))
+                    .await?;
+                tx.flush().await
+            })
+            .await;
+        if forgery.is_ok() {
+            assert_eq!(
+                cell(&mut tx, "hr.employee.version", version, "company_id").await,
+                Cell::Id(other)
+            );
+        }
         records(&tx, "hr.employee", person)
             .write(
                 &mut tx,

@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<erp>
+  <record id="structure_id_rules" model="ir.ui.view">
+    <field name="name">hr.payroll.structure.form.indonesia</field>
+    <field name="model">hr.payroll.structure</field><field name="inherit_id" ref="hr_payroll.structure_form"/>
+    <field name="arch" type="xml"><xpath expr="//sheet" position="before"><header><button name="action_install_indonesia_rules" type="object" string="Install Indonesian salary rules" groups="hr_payroll.group_payroll_manager" icon="lucide:plus"/></header></xpath></field>
+  </record>
+  <record id="contract_id_profile" model="ir.ui.view">
+    <field name="name">hr.employee.version.form.indonesia</field>
+    <field name="model">hr.employee.version</field><field name="inherit_id" ref="hr.hr_employee_version_view_form"/>
+    <field name="arch" type="xml"><xpath expr="//sheet" position="inside">
+      <group string="Payroll Indonesia" groups="hr_payroll.group_payroll_user">
+        <group string="Pajak dan masa kerja"><field name="id_tax_recipient"/><field name="id_ptkp"/><field name="id_service_start"/><field name="id_employment_end"/><field name="id_pkwt_start"/><field name="id_fixed_allowance"/></group>
+        <group string="BPJS"><field name="id_jkn"/><field name="id_minimum_wage"/><field name="id_jht"/><field name="id_jp"/><field name="id_jkk_risk"/><field name="id_jkm"/><field name="id_jkp"/></group>
+        <group string="Identitas pelaporan" groups="hr_payroll.group_payroll_manager"><field name="id_payroll_tin"/><field name="id_payroll_kpj"/><field name="id_payroll_jkn_number"/></group>
+      </group>
+    </xpath></field>
+  </record>
+  <record id="declaration_form" model="ir.ui.view">
+    <field name="name">hr.payroll.id.export.form</field><field name="model">hr.payroll.id.export</field>
+    <field name="arch" type="xml"><form string="Indonesian payroll declaration"><group>
+      <field name="run_id"/><field name="channel"/><field name="reporting_date"/>
+      <field name="taxpayer_id" invisible="channel in ['sipp','edabu']"/>
+      <field name="business_id" invisible="channel in ['sipp','edabu']"/>
+      <field name="bpjs_employer" invisible="channel not in ['sipp','edabu']"/>
+      <field name="supplements" invisible="channel in ['sipp','edabu']"/>
+    </group><footer><button name="action_download" type="object" string="Download file" class="btn-primary"/><button string="Close" special="cancel"/></footer></form></field>
+  </record>
+  <record id="run_declaration" model="ir.ui.view"><field name="name">hr.payslip.run.form.indonesia</field><field name="model">hr.payslip.run</field>
+    <field name="inherit_id" ref="hr_payroll.run_form"/><field name="arch" type="xml"><xpath expr="//header" position="inside"><button name="action_id_declaration" type="object" string="Indonesian declaration" invisible="state != 'approved'" groups="hr_payroll.group_payroll_manager"/></xpath></field></record>
+</erp>

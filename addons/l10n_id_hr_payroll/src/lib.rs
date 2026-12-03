@@ -1,0 +1,965 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+//! Indonesian statutory payroll.
+erp_sdk::addon!(
+    name = "l10n_id_hr_payroll",
+    depends = ["base", "hr_payroll"]
+);
+mod audit;
+mod contract;
+mod declarations;
+mod history;
+mod statute;
+use erp_sdk::{Load, Operation, ValueMap, prelude::*};
+use std::collections::{BTreeMap, BTreeSet};
+
+type Row = BTreeMap<String, Value>;
+erp_sdk::model_ref!(Run = "hr.payslip.run");
+erp_sdk::model_ref!(Structure = "hr.payroll.structure");
+#[extend(Run, addon = "l10n_id_hr_payroll")]
+pub struct IndonesiaRun {}
+#[extend(Structure, addon = "l10n_id_hr_payroll")]
+pub struct IndonesiaStructure {}
+
+const RULES: &[(&str, &str, bool)] = &[
+    ("ID_BASIC", "Gaji pokok", true),
+    ("ID_FIXED", "Tunjangan tetap", true),
+    (
+        "ID_VARIABLE",
+        "Tunjangan, bonus dan insentif kena pajak",
+        true,
+    ),
+    ("ID_REIMBURSE", "Penggantian biaya bebas pajak", true),
+    ("ID_THR", "Tunjangan hari raya", true),
+    ("ID_OVERTIME", "Upah lembur", true),
+    ("ID_PKWT", "Kompensasi PKWT", true),
+    (
+        "ID_SEVERANCE_BASE",
+        "Kompensasi dikenakan PPh 21 final",
+        false,
+    ),
+    ("ID_PPH21_FINAL", "PPh 21 final kompensasi pesangon", true),
+    ("ID_BPJS_BASE", "Upah dilaporkan BPJS", false),
+    ("ID_JKN_EE", "JKN pegawai", true),
+    ("ID_JKN_ER", "JKN pemberi kerja", false),
+    ("ID_JHT_EE", "JHT pegawai", true),
+    ("ID_JHT_ER", "JHT pemberi kerja", false),
+    ("ID_JP_EE", "JP pegawai", true),
+    ("ID_JP_ER", "JP pemberi kerja", false),
+    ("ID_JKK", "JKK pemberi kerja", false),
+    ("ID_JKM", "JKM pemberi kerja", false),
+    ("ID_JKP", "JKP dari pemerintah dan rekomposisi", false),
+    ("ID_ZAKAT", "Zakat melalui pemberi kerja", true),
+    ("ID_TAX_GROSS", "Penghasilan bruto PPh 21", false),
+    (
+        "ID_TAX_DEDUCTION",
+        "Pengurang pajak selain biaya jabatan",
+        false,
+    ),
+    ("ID_PPH21", "PPh 21 dipotong", true),
+];
+pub(crate) fn id(v: Option<&Value>) -> Result<i64> {
+    match v {
+        Some(Value::Int(n)) => Ok(*n),
+        _ => Err(Error::validation("Expected a payroll record identifier.")),
+    }
+}
+pub(crate) fn text_of(v: Option<&Value>) -> Result<&str> {
+    match v {
+        Some(Value::Str(s)) => Ok(s),
+        _ => Err(Error::validation(
+            "Indonesian payroll text setting is missing.",
+        )),
+    }
+}
+pub(crate) fn money(v: Option<&Value>) -> Result<i64> {
+    let decimal = match v {
+        Some(Value::Int(i)) => return Ok(*i),
+        Some(Value::Float(0.0)) => return Ok(0),
+        Some(Value::Decimal(d)) => *d,
+        Some(Value::Str(s)) => Decimal::from_str_exact(s)
+            .map_err(|_| Error::validation("Enter an exact rupiah amount."))?,
+        _ => return Err(Error::validation("Missing Indonesian payroll amount.")),
+    };
+    // Prorated contract pay can be fractional. Settle each slip component to nearest rupiah.
+    let rounded = if decimal.fract().abs() >= Decimal::new(5, 1) {
+        decimal
+            .trunc()
+            .checked_add(if decimal.is_sign_negative() {
+                -Decimal::ONE
+            } else {
+                Decimal::ONE
+            })
+            .ok_or_else(|| Error::validation("Rupiah amount overflow."))?
+    } else {
+        decimal.trunc()
+    };
+    i64::try_from(rounded).map_err(|_| Error::validation("Rupiah amount is out of range."))
+}
+fn add(a: i64, b: i64) -> Result<i64> {
+    a.checked_add(b)
+        .ok_or_else(|| Error::validation("Indonesian payroll amount overflow."))
+}
+fn map(v: Option<&Value>) -> Result<&ValueMap> {
+    match v {
+        Some(Value::Map(m)) => Ok(m),
+        _ => Err(Error::validation("Missing payroll calculation context.")),
+    }
+}
+fn flag(value: Option<&Value>) -> bool {
+    matches!(value, Some(Value::Bool(true)))
+}
+fn opt_date(value: Option<&Value>) -> Result<Option<Date>> {
+    match value {
+        None | Some(Value::False) => Ok(None),
+        v => Ok(Some(history::record_date(v)?)),
+    }
+}
+fn valid<T>(r: std::result::Result<T, &'static str>) -> Result<T> {
+    r.map_err(Error::validation)
+}
+const PROFILE_FIELDS: &[&str] = &[
+    "id",
+    "id_tax_recipient",
+    "id_ptkp",
+    "id_service_start",
+    "id_employment_end",
+    "id_pkwt_start",
+    "id_minimum_wage",
+    "id_fixed_allowance",
+    "id_jkn",
+    "id_jht",
+    "id_jp",
+    "id_jkm",
+    "id_jkp",
+    "id_jkk_risk",
+    "date_start",
+];
+fn months_milli(start: Date, end: Date) -> Result<i64> {
+    let (sy, sm, sd) = start.ymd();
+    let (ey, em, ed) = end.ymd();
+    if end < start {
+        return Err(Error::validation(
+            "Employment start follows the payroll date.",
+        ));
+    }
+    let mut months = i64::from(ey - sy) * 12 + i64::from(em) - i64::from(sm);
+    // Count full months on their calendar anniversary and use actual days for the residual.
+    let month_end = |year: i32, month: u32| -> Result<u32> {
+        let next = if month == 12 {
+            Date::from_ymd(year + 1, 1, 1)
+        } else {
+            Date::from_ymd(year, month + 1, 1)
+        };
+        Ok(Date::from_days(
+            next.ok_or_else(|| Error::validation("Invalid anniversary."))?
+                .days()
+                - 1,
+        )
+        .ymd()
+        .2)
+    };
+    let mut year = ey;
+    let mut month = em;
+    if ed < sd.min(month_end(year, month)?) {
+        months -= 1;
+        if month == 1 {
+            year -= 1;
+            month = 12;
+        } else {
+            month -= 1;
+        }
+    }
+    let days = month_end(year, month)?;
+    let anchor = Date::from_ymd(year, month, sd.min(days))
+        .ok_or_else(|| Error::validation("Invalid anniversary."))?;
+    let (ny, nm) = if month == 12 {
+        (year + 1, 1)
+    } else {
+        (year, month + 1)
+    };
+    let next = Date::from_ymd(ny, nm, sd.min(month_end(ny, nm)?))
+        .ok_or_else(|| Error::validation("Invalid anniversary."))?;
+    Ok(months * 1000
+        + i64::from(end.days() - anchor.days()) * 1000 / i64::from(next.days() - anchor.days()))
+}
+struct CalcRow<'a> {
+    profile: &'a ValueMap,
+    ctx: &'a ValueMap,
+    run_kind: &'a str,
+    period: Date,
+}
+impl CalcRow<'_> {
+    fn input(&self, key: &str) -> Result<Option<i64>> {
+        map(self.ctx.get("inputs"))?
+            .get(key)
+            .map(|v| money(Some(v)))
+            .transpose()
+    }
+    fn prior_line(&self, key: &str) -> Result<i64> {
+        let m = map(self.ctx.get("results"))?;
+        money(m.get(key)).map_err(|_| {
+            Error::validation(format!(
+                "Compute {key} before this Indonesian payroll rule."
+            ))
+        })
+    }
+    fn regular(&self) -> bool {
+        self.run_kind == "regular"
+    }
+    fn amount(&self, code: &str, prior: &history::Prior, audit: &mut audit::Audit) -> Result<i64> {
+        let monthly = money(self.ctx.get("indonesian_monthly_wage"))?;
+        let fixed = money(self.profile.get("id_fixed_allowance"))?;
+        let start = opt_date(self.profile.get("id_service_start"))?
+            .unwrap_or(history::record_date(self.profile.get("date_start"))?);
+        let end = opt_date(self.profile.get("id_employment_end"))?;
+        let last_segment = history::record_date(self.ctx.get("indonesian_segment_to"))?
+            == self.period
+            || end == Some(history::record_date(self.ctx.get("indonesian_segment_to"))?);
+        let regular = self.regular();
+        let segment_end = history::record_date(self.ctx.get("indonesian_segment_to"))?;
+        let calendar_month_ends =
+            Date::from_days(segment_end.days() + 1).ymd().1 != segment_end.ymd().1;
+        // Collect once on the closing segment, including a genuine mid-month departure.
+        let bpjs_due = regular && last_segment && (calendar_month_ends || end == Some(segment_end));
+        let recipient = text_of(self.profile.get("id_tax_recipient")).map_err(|_| {
+            Error::validation("Select the Indonesian PPh 21 recipient type on the contract.")
+        })?;
+        audit.integer("monthly_basic_wage", monthly);
+        audit.integer("fixed_allowances", fixed);
+        audit.text("recipient", recipient);
+        if let Some(Value::Str(status)) = self.profile.get("id_ptkp") {
+            audit.text("ptkp_status", status);
+        }
+        let base = || self.prior_line("ID_BPJS_BASE");
+        let result = match code {
+            "ID_BASIC" => {
+                if regular {
+                    money(self.ctx.get("wage"))?
+                } else {
+                    0
+                }
+            }
+            "ID_FIXED" => {
+                if regular {
+                    let a = history::record_date(self.ctx.get("indonesian_segment_from"))?;
+                    let b = history::record_date(self.ctx.get("indonesian_segment_to"))?;
+                    let (y, m, _) = b.ymd();
+                    let next = if m == 12 {
+                        Date::from_ymd(y + 1, 1, 1)
+                    } else {
+                        Date::from_ymd(y, m + 1, 1)
+                    };
+                    let days = next
+                        .ok_or_else(|| Error::validation("Invalid payroll month."))?
+                        .days()
+                        - Date::from_ymd(y, m, 1)
+                            .ok_or_else(|| Error::validation("Invalid payroll month."))?
+                            .days();
+                    valid(statute::ratio(
+                        fixed,
+                        i64::from(b.days() - a.days() + 1),
+                        i64::from(days),
+                        true,
+                    ))?
+                } else {
+                    0
+                }
+            }
+            "ID_VARIABLE" | "ID_REIMBURSE" => self.input(code)?.unwrap_or(0),
+            "ID_ZAKAT" => -valid(statute::nonnegative(self.input(code)?.unwrap_or(0)))?,
+            "ID_THR" | "ID_PKWT" => {
+                let is_thr = code == "ID_THR";
+                // PKWT requires an explicit event. Ending a dated wage revision alone is not a termination.
+                let event = if is_thr {
+                    let eligible = match self.input("ID_THR_ELIGIBLE")? {
+                        None => recipient != "professional",
+                        Some(0) => false,
+                        Some(1) if recipient != "professional" => true,
+                        _ => {
+                            return Err(Error::validation(
+                                "Use ID_THR_ELIGIBLE=0 or 1 for an employed recipient.",
+                            ));
+                        }
+                    };
+                    self.run_kind == "thr" && eligible
+                } else {
+                    self.input("ID_PKWT_DUE")? == Some(1)
+                };
+                if !event || !last_segment {
+                    0
+                } else {
+                    let base = self
+                        .input("ID_SERVICE_WAGE")?
+                        .unwrap_or(add(monthly, fixed)?);
+                    let tenure = match self.input("ID_SERVICE_MONTHS_MILLI")? {
+                        Some(n) => n,
+                        None if is_thr => months_milli(start, self.period)?,
+                        None => {
+                            let agreement = opt_date(self.profile.get("id_pkwt_start"))?
+                                .ok_or_else(|| {
+                                    Error::validation(
+                                        "Set the current fixed-term agreement start date for PKWT.",
+                                    )
+                                })?;
+                            let last = history::record_date(self.ctx.get("indonesian_segment_to"))?;
+                            months_milli(agreement, Date::from_days(last.days() + 1))?
+                        }
+                    };
+                    audit.integer("entitlement_wage", base);
+                    audit.integer("service_months_milli", tenure);
+                    valid(statute::service_pay(base, tenure, is_thr))?
+                }
+            }
+            "ID_SEVERANCE_BASE" => {
+                let compensation = self.prior_line("ID_PKWT")?;
+                if compensation == 0 {
+                    0
+                } else {
+                    match self.input("ID_PKWT_TAX_TREATMENT")? {
+                        Some(1) => 0,
+                        Some(2) => compensation,
+                        _ => {
+                            return Err(Error::validation(
+                                "Classify the PKWT payment: ID_PKWT_TAX_TREATMENT=1 for ordinary income, or 2 for lump-sum severance under PP 68/2009.",
+                            ));
+                        }
+                    }
+                }
+            }
+            "ID_PPH21_FINAL" => {
+                let gross = self.prior_line("ID_SEVERANCE_BASE")?;
+                if gross == 0 {
+                    0
+                } else {
+                    let prior = self.input("ID_PRIOR_SEVERANCE")?.ok_or_else(||Error::validation("Supply total previous instalments for this severance entitlement, including explicit zero."))?;
+                    audit.integer("severance_payment", gross);
+                    audit.integer("previous_severance", prior);
+                    -valid(statute::severance_tax(gross, prior))?
+                }
+            }
+            "ID_OVERTIME" => {
+                // Compute each day's tier independently. The input suffix is the day-of-month.
+                let wage = self
+                    .input("ID_OVERTIME_BASE")?
+                    .unwrap_or(add(monthly, fixed)?);
+                let wage = if let Some(all_in) = self.input("ID_MONTHLY_TOTAL_WAGE")? {
+                    wage.max(valid(statute::ratio(all_in, 75, 100, true))?)
+                } else {
+                    wage
+                };
+                audit.integer("overtime_monthly_base", wage);
+                audit.integer("monthly_hour_divisor", 173);
+                let mut days = BTreeSet::new();
+                let mut weekday_minutes = BTreeMap::<i32, i64>::new();
+                let mut sum = 0;
+                for (k, v) in map(self.ctx.get("inputs"))? {
+                    if let Some(suffix) = k.strip_prefix("ID_OT_") {
+                        let (day_type, day) = suffix.rsplit_once('_').ok_or_else(|| {
+                            Error::validation(
+                                "Use ID_OT_WEEKDAY_DD or a holiday code with a day number.",
+                            )
+                        })?;
+                        let (y, m, _) = self.period.ymd();
+                        let day = day
+                            .parse::<u32>()
+                            .ok()
+                            .and_then(|d| Date::from_ymd(y, m, d))
+                            .ok_or_else(|| Error::validation("Invalid overtime date."))?;
+                        if day < history::record_date(self.ctx.get("indonesian_segment_from"))?
+                            || day > history::record_date(self.ctx.get("indonesian_segment_to"))?
+                        {
+                            return Err(Error::validation(
+                                "Overtime falls outside this contract segment.",
+                            ));
+                        }
+                        if !days.insert(day) {
+                            return Err(Error::validation(
+                                "Supply one overtime classification per calendar day.",
+                            ));
+                        }
+                        let minutes = money(Some(v))?;
+                        if day_type == "WEEKDAY" {
+                            // Unix day zero is Thursday. Group by a Monday-based calendar week.
+                            let total = weekday_minutes
+                                .entry((day.days() + 3).div_euclid(7))
+                                .or_default();
+                            *total = add(*total, minutes)?;
+                            if *total > 18 * 60 {
+                                return Err(Error::validation(
+                                    "Weekday overtime exceeds 18 hours in one week.",
+                                ));
+                            }
+                        }
+                        sum = add(
+                            sum,
+                            valid(statute::overtime(
+                                wage,
+                                minutes,
+                                &day_type.to_ascii_lowercase(),
+                            ))?,
+                        )?;
+                    }
+                }
+                sum
+            }
+            "ID_BPJS_BASE" => {
+                for field in ["id_jkn", "id_jht", "id_jp", "id_jkm", "id_jkp"] {
+                    audit.flag(field, flag(self.profile.get(field)));
+                }
+                if let Some(Value::Str(risk)) = self.profile.get("id_jkk_risk") {
+                    audit.text("id_jkk_risk", risk);
+                }
+                if bpjs_due {
+                    valid(statute::nonnegative(
+                        self.input("ID_BPJS_WAGE")?.unwrap_or(add(monthly, fixed)?),
+                    ))?
+                } else {
+                    0
+                }
+            }
+            "ID_JKN_EE" | "ID_JKN_ER" => {
+                audit.text(
+                    "contribution_status",
+                    if !flag(self.profile.get("id_jkn")) {
+                        "not_enrolled"
+                    } else if bpjs_due {
+                        "due"
+                    } else {
+                        "off_cycle"
+                    },
+                );
+                if !flag(self.profile.get("id_jkn")) || !bpjs_due {
+                    0
+                } else {
+                    let floor = money(self.profile.get("id_minimum_wage"))?;
+                    if floor <= 0 {
+                        return Err(Error::validation(
+                            "Set the regional minimum wage on the contract for JKN.",
+                        ));
+                    }
+                    let employee = code == "ID_JKN_EE";
+                    let rate = if employee { 100 } else { 400 };
+                    let wage = base()?;
+                    if floor > 12_000_000 {
+                        return Err(Error::validation("JKN minimum exceeds wage ceiling."));
+                    }
+                    audit.integer("reported_wage", wage);
+                    audit.integer("minimum_wage", floor);
+                    audit.integer("ceiling", 12_000_000);
+                    audit.integer("basis", wage.clamp(floor, 12_000_000));
+                    audit.integer("rate_bps", rate);
+                    let v = valid(statute::contribution(wage, floor, 12_000_000, rate))?;
+                    if employee { -v } else { v }
+                }
+            }
+            "ID_JHT_EE" | "ID_JHT_ER" | "ID_JP_EE" | "ID_JP_ER" | "ID_JKM" | "ID_JKP"
+            | "ID_JKK" => {
+                let wage = base()?;
+                audit.integer("reported_wage", wage);
+                if code == "ID_JKK"
+                    && let Some(Value::Str(risk)) = self.profile.get("id_jkk_risk")
+                {
+                    audit.text("jkk_risk", risk);
+                }
+                if wage == 0 {
+                    audit.text("contribution_status", "zero_base");
+                    return Ok(0);
+                }
+                let (rate, cap, negative) = match code {
+                    "ID_JHT_EE" if flag(self.profile.get("id_jht")) => (200, i64::MAX, true),
+                    "ID_JHT_ER" if flag(self.profile.get("id_jht")) => (370, i64::MAX, false),
+                    "ID_JP_EE" if flag(self.profile.get("id_jp")) => (
+                        100,
+                        valid(statute::pension_cap(&self.period.to_string()))?,
+                        true,
+                    ),
+                    "ID_JP_ER" if flag(self.profile.get("id_jp")) => (
+                        200,
+                        valid(statute::pension_cap(&self.period.to_string()))?,
+                        false,
+                    ),
+                    "ID_JKM" if flag(self.profile.get("id_jkm")) => (30, i64::MAX, false),
+                    "ID_JKP" if flag(self.profile.get("id_jkp")) => (
+                        if self.period.to_string().as_str() >= "2025-02-07" {
+                            36
+                        } else {
+                            46
+                        },
+                        5_000_000,
+                        false,
+                    ),
+                    "ID_JKK" => (
+                        match text_of(self.profile.get("id_jkk_risk"))? {
+                            "none" => 0,
+                            "very_low" => 24,
+                            "low" => 54,
+                            "medium" => 89,
+                            "high" => 127,
+                            "very_high" => 174,
+                            _ => {
+                                return Err(Error::validation(
+                                    "Select a JKK risk class on the contract.",
+                                ));
+                            }
+                        },
+                        i64::MAX,
+                        false,
+                    ),
+                    _ => (0, i64::MAX, false),
+                };
+                audit.integer("basis", wage.min(cap));
+                audit.integer("rate_bps", rate);
+                if cap != i64::MAX {
+                    audit.integer("ceiling", cap);
+                }
+                let v = valid(statute::contribution(wage, 0, cap, rate))?;
+                if negative { -v } else { v }
+            }
+            "ID_TAX_GROSS" => [
+                "ID_BASIC",
+                "ID_FIXED",
+                "ID_VARIABLE",
+                "ID_THR",
+                "ID_PKWT",
+                "ID_OVERTIME",
+                "ID_JKN_ER",
+                "ID_JKK",
+                "ID_JKM",
+            ]
+            .iter()
+            .try_fold(0_i64, |sum, k| add(sum, self.prior_line(k)?))?
+            .checked_sub(self.prior_line("ID_SEVERANCE_BASE")?)
+            .ok_or_else(|| Error::validation("Taxable gross overflow."))?,
+            "ID_TAX_DEDUCTION" => ["ID_JHT_EE", "ID_JP_EE", "ID_ZAKAT"]
+                .iter()
+                .try_fold(0, |s, k| add(s, -self.prior_line(k)?))?,
+            "ID_PPH21" => {
+                let gross = self.prior_line("ID_TAX_GROSS")?;
+                let (y, m, _) = self.period.ymd();
+                let final_month = recipient == "employee"
+                    && (m == 12 || end.is_some_and(|d| d.ymd().0 == y && d.ymd().1 == m));
+                if final_month && prior.unverified_year
+                    || (recipient == "employee" || recipient == "monthly_temp")
+                        && prior.unverified_month
+                {
+                    return Err(Error::validation(
+                        "Reconcile outstanding payroll history tax bases before computing PPh 21.",
+                    ));
+                }
+                audit.integer("slip_gross", gross);
+                audit.text("service_start", &start.to_string());
+                audit.text(
+                    "employment_end",
+                    &end.map(|d| d.to_string()).unwrap_or_default(),
+                );
+                let tax = match recipient {
+                    "employee" if final_month => {
+                        let (sy, sm, _) = start.ymd();
+                        if sy > y || sy == y && sm > m {
+                            return Err(Error::validation(
+                                "Service start is after this tax period.",
+                            ));
+                        }
+                        let months = i64::from(m - if sy == y { sm } else { 1 } + 1);
+                        let annual_gross = add(prior.annual.gross, gross)?;
+                        let deductions =
+                            add(prior.annual.deducted, self.prior_line("ID_TAX_DEDUCTION")?)?;
+                        let calculation = valid(statute::annual_calculation(
+                            text_of(self.profile.get("id_ptkp"))?,
+                            annual_gross,
+                            months,
+                            deductions,
+                        ))?;
+                        audit.text("schedule", "Article 17 resident progressive");
+                        audit.integer("annual_gross", annual_gross);
+                        audit.integer("employment_months", months);
+                        audit.integer("allowable_deductions", deductions);
+                        audit.integer("job_expense", calculation.office_expense);
+                        audit.integer("ptkp", calculation.ptkp);
+                        audit.integer("taxable_income", calculation.taxable);
+                        audit.integer("annual_due", calculation.tax);
+                        audit.integer("already_withheld", prior.annual.withheld);
+                        calculation
+                            .tax
+                            .checked_sub(prior.annual.withheld)
+                            .ok_or_else(|| Error::validation("Annual withholding overflow."))?
+                    }
+                    "employee" | "monthly_temp" => {
+                        let ptkp = text_of(self.profile.get("id_ptkp"))?;
+                        let base = add(prior.monthly.gross, gross)?;
+                        let rate = valid(statute::monthly_rate(ptkp, base))?;
+                        audit.text("ter_annex", valid(statute::ter_category(ptkp))?);
+                        audit.text(
+                            "rate_source",
+                            "https://peraturan.go.id/id/pp-no-58-tahun-2023",
+                        );
+                        audit.integer("basis", base);
+                        audit.integer("rate_bps", rate);
+                        audit.integer("already_withheld", prior.monthly.withheld);
+                        valid(statute::monthly_tax(ptkp, base))?
+                            .checked_sub(prior.monthly.withheld)
+                            .ok_or_else(|| Error::validation("Monthly withholding overflow."))?
+                    }
+                    "daily" => {
+                        let days = self.input("ID_PAY_DAYS")?.ok_or_else(|| {
+                            Error::validation("Set ID_PAY_DAYS for a non-monthly temporary worker.")
+                        })?;
+                        let tax = valid(statute::daily_tax(gross, days))?;
+                        audit.integer("paid_days", days);
+                        if i128::from(gross) <= 2_500_000 * i128::from(days) {
+                            audit.text("schedule", "TER daily");
+                            audit.integer(
+                                "rate_bps",
+                                if i128::from(gross) <= 450_000 * i128::from(days) {
+                                    0
+                                } else {
+                                    50
+                                },
+                            );
+                        } else {
+                            audit.text("schedule", "Article 17 on 50% of average daily gross");
+                        }
+                        tax
+                    }
+                    "professional" => {
+                        audit.text("schedule", "Article 17 on 50% of gross fees");
+                        audit.integer("basis", gross / 2);
+                        valid(statute::nonemployee_tax(gross))?
+                    }
+                    _ => return Err(Error::validation("Unsupported PPh 21 recipient type.")),
+                };
+                tax.checked_neg()
+                    .ok_or_else(|| Error::validation("PPh 21 amount overflow."))?
+            }
+            _ => return Err(Error::validation("Unrecognized Indonesian statutory rule.")),
+        };
+        Ok(result)
+    }
+}
+
+#[methods(Structure, addon = "l10n_id_hr_payroll")]
+impl IndonesiaStructure {
+    /// Seed only an empty structure. Existing complete installations remain repeatable.
+    #[method]
+    #[rpc(effect=write)]
+    async fn action_install_indonesia_rules(
+        this: &RecordSet<Structure>,
+        tx: &mut Transaction,
+    ) -> Result<bool> {
+        this.ensure_one()?;
+        manager(tx, this.env()).await?;
+        let record = this.as_records();
+        record.check_access(tx, Operation::Write).await?;
+        record.lock_for_update(tx, true).await?;
+        let company = match record.cell(tx, "company_id").await? {
+            Cell::Id(i) => i,
+            _ => return Err(Error::validation("Choose a company.")),
+        };
+        let structure = record.int()?;
+        let rules = this.env().records("hr.salary.rule")?;
+        let existing = rules
+            .search(
+                tx,
+                &Domain::condition("structure_id", Operator::Eq, structure)?,
+            )
+            .await?
+            .read(tx, &["code"])
+            .await?;
+        let found: BTreeSet<String> = existing
+            .iter()
+            .map(|r| text_of(r.get("code")).map(str::to_owned))
+            .collect::<Result<_>>()?;
+        if RULES.iter().all(|(code, _, _)| found.contains(*code)) {
+            return Ok(true);
+        }
+        if !found.is_empty() {
+            return Err(Error::validation(
+                "Install the Indonesian rule set on an empty salary structure.",
+            ));
+        }
+        let vals = RULES
+            .iter()
+            .enumerate()
+            .map(|(index, (code, label, net))| {
+                RawVals::new()
+                    .set_cell("structure_id", Cell::Id(structure))
+                    .set_cell("company_id", Cell::Id(company))
+                    .set_cell("code", Cell::Str((*code).into()))
+                    .set_cell("name", Cell::Str((*label).into()))
+                    .set_cell("kind", Cell::Str("localization".into()))
+                    .set_cell("sequence", Cell::Int((index as i32 + 1) * 10))
+                    .set_cell("affects_net", Cell::Bool(*net))
+            })
+            .collect();
+        rules.create(tx, vals).await?;
+        Ok(true)
+    }
+}
+async fn manager(tx: &mut Transaction, env: &Env) -> Result<()> {
+    if !env.su()
+        && !tx
+            .has_group(env, "hr_payroll.group_payroll_manager")
+            .await?
+    {
+        return Err(Error::access(
+            "Only payroll managers can configure or export Indonesian payroll.",
+        ));
+    }
+    Ok(())
+}
+#[methods(Run, addon = "l10n_id_hr_payroll")]
+impl IndonesiaRun {
+    #[method(override)]
+    async fn _prepare_payroll_rule_rows(
+        this: &RecordSet<Run>,
+        tx: &mut Transaction,
+        codes: Vec<String>,
+        rows: Value,
+        sup: Super,
+    ) -> Result<Value> {
+        let applicable = codes.iter().any(|code| RULES.iter().any(|r| code == r.0));
+        let result: Value = sup.call(tx, this.as_records(), (codes, rows)).await?;
+        if !applicable {
+            return Ok(result);
+        }
+        let Value::List(items) = result else {
+            return Err(Error::validation("Expected a list of payroll contexts."));
+        };
+        Ok(Value::List(prepare_rows(this, tx, items).await?))
+    }
+    #[method(override)]
+    async fn _compute_payroll_rule(
+        this: &RecordSet<Run>,
+        tx: &mut Transaction,
+        code: String,
+        rows: Value,
+        sup: Super,
+    ) -> Result<Value> {
+        if !RULES.iter().any(|r| r.0 == code) {
+            return sup.call(tx, this.as_records(), (code, rows)).await;
+        }
+        let Value::List(mut items) = rows else {
+            return Err(Error::validation("Expected a list of payroll contexts."));
+        };
+        if items.is_empty() {
+            return Ok(Value::List(items));
+        }
+        if !map(items.first())?.contains_key("indonesian_payroll_header") {
+            // Also support direct native callers of the scalar localization hook.
+            items = prepare_rows(this, tx, items).await?;
+        }
+        let header = map(map(items.first())?.get("indonesian_payroll_header"))?;
+        let company = id(header.get("company_id"))?;
+        let period = history::record_date(header.get("date_to"))?;
+        let start = history::record_date(header.get("date_from"))?;
+        let kind = text_of(header.get("kind"))?;
+        let contexts = items
+            .iter()
+            .map(|v| map(Some(v)))
+            .collect::<Result<Vec<_>>>()?;
+        let employees = contexts
+            .iter()
+            .map(|ctx| id(ctx.get("employee_id")))
+            .collect::<Result<Vec<_>>>()?;
+        let mut history = if code == "ID_PPH21" {
+            if !matches!(header.get("structure_id"), Some(Value::Int(_))) {
+                ensure_single_structure(tx, this.env(), company, start, period, &employees).await?;
+            }
+            let (year, month, _) = period.ymd();
+            let mut annual = month == 12;
+            for context in &contexts {
+                let profile = map(context.get("indonesian_payroll_profile"))?;
+                annual |= opt_date(profile.get("id_employment_end"))?
+                    .is_some_and(|d| d.ymd().0 == year && d.ymd().1 == month);
+            }
+            history::load(
+                tx,
+                this.env(),
+                company,
+                this.as_records().int()?,
+                period,
+                &employees,
+                annual,
+            )
+            .await?
+        } else {
+            BTreeMap::new()
+        };
+        let mut amounts = Vec::with_capacity(contexts.len());
+        let empty_prior = history::Prior::default();
+        let audit_template = audit::Audit::new(&code, period);
+        for (ctx, employee) in contexts.into_iter().zip(employees) {
+            let profile = map(ctx.get("indonesian_payroll_profile"))?;
+            let calc = CalcRow {
+                ctx,
+                profile,
+                run_kind: kind,
+                period,
+            };
+            let prior = history.get(&employee).unwrap_or(&empty_prior);
+            let mut audit = audit_template.clone();
+            let value = calc.amount(&code, prior, &mut audit)?;
+            if code == "ID_PPH21" {
+                let prior = history.entry(employee).or_default();
+                let gross = calc.prior_line("ID_TAX_GROSS")?;
+                let deducted = calc.prior_line("ID_TAX_DEDUCTION")?;
+                let withheld = value
+                    .checked_neg()
+                    .ok_or_else(|| Error::validation("PPh 21 amount overflow."))?;
+                prior
+                    .annual
+                    .add(gross, deducted, withheld, period.ymd().1)?;
+                prior
+                    .monthly
+                    .add(gross, deducted, withheld, period.ymd().1)?;
+            }
+            amounts.push(audit.output(value));
+        }
+        Ok(Value::list(amounts))
+    }
+}
+
+async fn prepare_rows(
+    this: &RecordSet<Run>,
+    tx: &mut Transaction,
+    mut items: Arc<[Value]>,
+) -> Result<Arc<[Value]>> {
+    this.ensure_one()?;
+    let run = this.as_records();
+    let header = run
+        .read_with(
+            tx,
+            &["company_id", "date_from", "date_to", "kind", "structure_id"],
+            Load::Raw,
+        )
+        .await?
+        .pop()
+        .ok_or_else(|| Error::validation("Missing payroll batch."))?;
+    let company = id(header.get("company_id"))?;
+    let period = history::record_date(header.get("date_to"))?;
+    let start = history::record_date(header.get("date_from"))?;
+    if start.ymd().0 != period.ymd().0 || start.ymd().1 != period.ymd().1 || start.ymd().0 < 2024 {
+        return Err(Error::validation(
+            "Select one Indonesian payroll tax month from January 2024 onward.",
+        ));
+    }
+    let currency = run
+        .env()
+        .records("res.company")?
+        .browse([company])?
+        .related(tx, "currency_id")
+        .await?
+        .cell(tx, "name")
+        .await?;
+    if !matches!(currency,Cell::Str(ref currency) if currency.as_ref()=="IDR") {
+        return Err(Error::validation(
+            "Indonesian statutory payroll requires the IDR company currency.",
+        ));
+    }
+
+    let ids = items
+        .iter()
+        .map(|v| id(map(Some(v))?.get("contract_id")))
+        .collect::<Result<Vec<_>>>()?;
+    let profiles: BTreeMap<i64, Row> = this
+        .env()
+        .records("hr.employee.version")?
+        .browse(ids)?
+        .read_with(tx, PROFILE_FIELDS, Load::Raw)
+        .await?
+        .into_iter()
+        .map(|r| Ok((id(r.get("id"))?, r)))
+        .collect::<Result<_>>()?;
+    let header = Value::Map(Arc::new(header.into_iter().collect()));
+    let profiles = profiles
+        .into_iter()
+        .map(|(id, row)| (id, Value::Map(Arc::new(row.into_iter().collect()))))
+        .collect::<BTreeMap<_, _>>();
+    for item in Arc::make_mut(&mut items) {
+        let Value::Map(row) = item else {
+            return Err(Error::validation("Invalid payroll context."));
+        };
+        let fields = Arc::make_mut(row);
+        for (key, source) in [
+            ("indonesian_segment_from", "date_from"),
+            ("indonesian_segment_to", "date_to"),
+        ] {
+            let day = history::record_date(fields.get(source))?;
+            fields.insert(key.into(), Value::Date(day));
+        }
+        let monthly = money(fields.get("monthly_wage"))?;
+        fields.insert("indonesian_monthly_wage".into(), Value::Int(monthly));
+        let profile = profiles
+            .get(&id(fields.get("contract_id"))?)
+            .ok_or_else(|| Error::validation("Contract payroll profile is inaccessible."))?;
+        fields.insert("indonesian_payroll_profile".into(), profile.clone());
+        fields.insert("indonesian_payroll_header".into(), header.clone());
+    }
+    Ok(items)
+}
+
+/// A rule's batch covers one structure. Two different structures for the same worker
+/// must be approved sequentially so the second payroll can include the first withholding.
+async fn ensure_single_structure(
+    tx: &mut Transaction,
+    env: &Env,
+    company: i64,
+    start: Date,
+    end: Date,
+    employees: &[i64],
+) -> Result<()> {
+    let domain = Domain::and([
+        Domain::condition("company_id", Operator::Eq, company)?,
+        Domain::condition("employee_id", Operator::In, employees.to_vec())?,
+        Domain::condition("state", Operator::In, vec!["running", "expired"])?,
+        Domain::condition("payroll_structure_id", Operator::Ne, false)?,
+        Domain::condition("date_start", Operator::Le, end.to_string())?,
+        Domain::or([
+            Domain::condition("date_end", Operator::Eq, false)?,
+            Domain::condition("date_end", Operator::Ge, start.to_string())?,
+        ]),
+    ]);
+    let rows = env
+        .records("hr.employee.version")?
+        .search(tx, &domain)
+        .await?
+        .read_with(tx, &["employee_id", "payroll_structure_id"], Load::Raw)
+        .await?;
+    let mut assignments = BTreeMap::new();
+    for row in rows {
+        let structure = id(row.get("payroll_structure_id"))?;
+        if assignments
+            .insert(id(row.get("employee_id"))?, structure)
+            .is_some_and(|old| old != structure)
+        {
+            return Err(Error::validation(
+                "A worker changed salary structures within this period. Create a batch per structure and approve the worker’s contract segments chronologically for PPh 21.",
+            ));
+        }
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod contract_tests {
+    use super::*;
+
+    #[test]
+    fn fixed_term_final_day_counts_and_calendar_anniversaries_handle_leap_months() {
+        let start = Date::from_ymd(2024, 1, 1).unwrap();
+        let end = Date::from_ymd(2024, 12, 31).unwrap();
+        assert_eq!(
+            months_milli(start, Date::from_days(end.days() + 1)).unwrap(),
+            12_000
+        );
+        assert_eq!(
+            months_milli(
+                Date::from_ymd(2024, 1, 31).unwrap(),
+                Date::from_ymd(2024, 2, 29).unwrap()
+            )
+            .unwrap(),
+            1_000
+        );
+        assert!(months_milli(end, start).is_err());
+    }
+}

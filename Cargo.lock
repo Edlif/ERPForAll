@@ -1810,10 +1810,45 @@ dependencies = [
 ]
 
 [[package]]
+name = "erp-addon-hr-payroll"
+version = "0.1.0"
+dependencies = [
+ "erp-sdk",
+]
+
+[[package]]
+name = "erp-addon-hr-payroll-account"
+version = "0.1.0"
+dependencies = [
+ "erp-sdk",
+]
+
+[[package]]
+name = "erp-addon-hr-payroll-history"
+version = "0.1.0"
+dependencies = [
+ "erp-sdk",
+]
+
+[[package]]
 name = "erp-addon-hr-timesheet"
 version = "0.1.0"
 dependencies = [
  "erp-addon-analytic",
+ "erp-sdk",
+]
+
+[[package]]
+name = "erp-addon-l10n-id-hr-payroll"
+version = "0.1.0"
+dependencies = [
+ "erp-sdk",
+]
+
+[[package]]
+name = "erp-addon-l10n-id-hr-payroll-bank"
+version = "0.1.0"
+dependencies = [
  "erp-sdk",
 ]
 
@@ -2521,7 +2556,12 @@ dependencies = [
  "erp-addon-hr-expense",
  "erp-addon-hr-leave",
  "erp-addon-hr-leave-timesheet",
+ "erp-addon-hr-payroll",
+ "erp-addon-hr-payroll-account",
+ "erp-addon-hr-payroll-history",
  "erp-addon-hr-timesheet",
+ "erp-addon-l10n-id-hr-payroll",
+ "erp-addon-l10n-id-hr-payroll-bank",
  "erp-addon-mail",
  "erp-addon-membership",
  "erp-addon-mrp",
@@ -3190,11 +3230,19 @@ dependencies = [
 name = "erp-suite-hr"
 version = "0.1.0"
 dependencies = [
+ "erp-addon-account",
+ "erp-addon-analytic",
  "erp-addon-approvals",
  "erp-addon-base",
  "erp-addon-hr",
  "erp-addon-hr-leave",
+ "erp-addon-hr-payroll",
+ "erp-addon-hr-payroll-account",
+ "erp-addon-hr-payroll-history",
+ "erp-addon-l10n-id-hr-payroll",
+ "erp-addon-l10n-id-hr-payroll-bank",
  "erp-addon-mail",
+ "erp-addon-product",
  "erp-addon-uom",
  "erp-addon-web",
  "erp-addon-web-gantt",

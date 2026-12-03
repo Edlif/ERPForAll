@@ -57,6 +57,11 @@ members = [
     "addons/helpdesk_account",
     "addons/calendar",
     "addons/hr_leave",
+    "addons/hr_payroll",
+    "addons/hr_payroll_account",
+    "addons/hr_payroll_history",
+    "addons/l10n_id_hr_payroll",
+    "addons/l10n_id_hr_payroll_bank",
     "addons/hr_expense",
     "addons/documents_expense",
     "addons/sale_expense",
@@ -208,6 +213,11 @@ erp-addon-helpdesk-stock = { path = "addons/helpdesk_stock" }
 erp-addon-helpdesk-account = { path = "addons/helpdesk_account" }
 erp-addon-calendar = { path = "addons/calendar" }
 erp-addon-hr-leave = { path = "addons/hr_leave" }
+erp-addon-hr-payroll = { path = "addons/hr_payroll" }
+erp-addon-hr-payroll-account = { path = "addons/hr_payroll_account" }
+erp-addon-hr-payroll-history = { path = "addons/hr_payroll_history" }
+erp-addon-l10n-id-hr-payroll = { path = "addons/l10n_id_hr_payroll" }
+erp-addon-l10n-id-hr-payroll-bank = { path = "addons/l10n_id_hr_payroll_bank" }
 erp-addon-hr-expense = { path = "addons/hr_expense" }
 erp-addon-documents-expense = { path = "addons/documents_expense" }
 erp-addon-sale-expense = { path = "addons/sale_expense" }

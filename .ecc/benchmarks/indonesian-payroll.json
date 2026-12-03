@@ -1,0 +1,100 @@
+{
+  "workload": "One Indonesian regular payroll batch for March 2026, 1000 domestic permanent employees (K/0), basic wage IDR 10000000, all standard BPJS programs, very low JKK risk. No previous March withholding or additional inputs.",
+  "database": "PostgreSQL 18",
+  "platform": "macOS arm64",
+  "employees": 1000,
+  "rules": 23,
+  "persisted_lines": 23000,
+  "net_rupiah_per_employee": 9338650,
+  "measured": "Opening the ORM transaction, action_compute, and transaction commit. Fixture installation and persisted-value verification are outside the timer.",
+  "command": "ERP_PAYROLL_BENCH_EMPLOYEES=1000 cargo test -p erp-suite-hr --test payroll_indonesia -- --ignored --nocapture",
+  "debug": {
+    "baseline_ms": [
+      13292,
+      12886,
+      11062
+    ],
+    "prepared_rows_ms": [
+      5797,
+      5209,
+      4103
+    ],
+    "prepared_rows_orm_statements": [
+      42,
+      42,
+      42
+    ],
+    "baseline_median_ms": 12886,
+    "prepared_rows_median_ms": 5209,
+    "note": "Three fresh batches using the same data and verified net amount. The development laptop also ran builds during this measurement. ORM counts are internal to the timed transaction."
+  },
+  "debug_verification": {
+    "compute_and_commit_ms": [
+      4924,
+      5649,
+      5261
+    ],
+    "orm_statements": [
+      42,
+      42,
+      42
+    ],
+    "line_and_audit_sha256": "080656a0bb606988c35095b358f8fc87bd1bf0c23a06f477f5100165106d70cc"
+  },
+  "release": {
+    "build": "Native modules, ORM and PostgreSQL using production profile Rust release optimization level 3, codegen-units 16 and debug assertions disabled. A standalone fixture driver uses the integration test workload. Local calls run in one transaction per batch.",
+    "with_migration_history": {
+      "compute_and_commit_ms": [
+        971,
+        914,
+        985
+      ],
+      "median_ms": 971,
+      "orm_statements": [
+        42,
+        42,
+        42
+      ],
+      "line_and_audit_sha256": "080656a0bb606988c35095b358f8fc87bd1bf0c23a06f477f5100165106d70cc"
+    },
+    "verification": "The persisted checksum includes employee ID, net pay, rule code, sequence, affects_net, amount and the full calculation snapshot for all 23000 lines. The fixture separately asserts all net amounts equal IDR 9338650.",
+    "comparison_without_migration_history": {
+      "baseline_workflow_rs_sha256": "f87e76b14c57188da1b9f02070181704b7971a8f357d696c01db4b0dc3e9ac77",
+      "optimized_workflow_rs_sha256": "c8c8628be4303f8a059ba201369891d3d26fe704399c0fd51db10159e4c59f98",
+      "baseline_l10n_lib_rs_sha256": "f64e36798d5e46b5b41a105d941714d34e3814a0a67779f9f7b21479835d0e72",
+      "optimized_l10n_lib_rs_sha256": "051bb12e448c64eeef26e17958e4b6b25cc3b33c007f6c8f518626810636c21f",
+      "baseline_ms": [
+        1115,
+        1450,
+        1005,
+        4130,
+        2772,
+        2694,
+        1105,
+        982,
+        1216
+      ],
+      "prepared_rows_ms": [
+        996,
+        949,
+        892,
+        1352,
+        2080,
+        1579,
+        1107,
+        1448,
+        1051
+      ],
+      "baseline_median_ms": 1216,
+      "prepared_rows_median_ms": 1107,
+      "baseline_and_prepared_orm_statements_per_sample": 41,
+      "line_and_audit_sha256": "080656a0bb606988c35095b358f8fc87bd1bf0c23a06f477f5100165106d70cc",
+      "order": "Each invocation produced three fresh batches. Invocation order was baseline, optimized, optimized, baseline, baseline, optimized. Other repo builds were active intermittently on this host.",
+      "initial_optimized_samples_during_linking_ms": [
+        3517,
+        2267,
+        1410
+      ]
+    }
+  }
+}

@@ -1,0 +1,763 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+//! Indonesian localization installed through the native module registry on PostgreSQL.
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    reason = "integration fixtures assert typed runtime values and include the model or module on failure"
+)]
+
+#[path = "support/payroll_views.rs"]
+mod payroll_views;
+
+use erp_fields::{Cell, Date, Decimal, RecId, Value};
+use erp_modules::{AddonIndex, InitOptions, ModuleName, ModuleSystem};
+use erp_orm::{Command, Context, RawVals, Records, SUPERUSER_ID, Transaction};
+use erp_testkit::TestDb;
+use std::path::Path;
+
+async fn create(tx: &mut Transaction, model: &str, vals: RawVals) -> Records {
+    tx.env()
+        .records(model)
+        .unwrap()
+        .create(tx, vec![vals])
+        .await
+        .unwrap_or_else(|e| panic!("{model}: {e}"))
+}
+fn named(name: &str, company: i64) -> RawVals {
+    RawVals::new()
+        .set_cell("name", Cell::Str(name.into()))
+        .set_cell("company_id", Cell::Id(company))
+}
+async fn installed_company() -> (TestDb, erp_orm::Orm, Transaction, i64) {
+    let db = TestDb::create().await.unwrap();
+    let root = std::env::var_os("ERP_TEST_ADDONS_ROOT")
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|| Path::new(env!("CARGO_MANIFEST_DIR")).join("../../addons"))
+        .canonicalize()
+        .unwrap();
+    let addons = [
+        &erp_addon_base::ADDON,
+        &erp_addon_web::ADDON,
+        &erp_addon_web_gantt::ADDON,
+        &erp_addon_uom::ADDON,
+        &erp_addon_product::ADDON,
+        &erp_addon_analytic::ADDON,
+        &erp_addon_account::ADDON,
+        &erp_addon_mail::ADDON,
+        &erp_addon_approvals::ADDON,
+        &erp_addon_hr::ADDON,
+        &erp_addon_hr_leave::ADDON,
+        &erp_addon_hr_payroll::ADDON,
+        &erp_addon_hr_payroll_history::ADDON,
+        &erp_addon_l10n_id_hr_payroll::ADDON,
+    ];
+    let mut index = AddonIndex::new(true);
+    for a in addons {
+        index.add_dev_path(root.join(a.name));
+    }
+    let identities = index
+        .discover_entries()
+        .unwrap()
+        .into_iter()
+        .map(|(name, entry)| {
+            let identity = erp_modules::artifact_identity::ArtifactSnapshot::capture(
+                name.as_str(),
+                Path::new(entry.source_location()),
+            )
+            .unwrap();
+            (name, identity.digest().to_owned())
+        })
+        .collect();
+    let system = ModuleSystem::builder(db.pool().clone(), index)
+        .native_artifact_identities(identities)
+        .view_types(erp_addon_web::view_type_contributions())
+        .view_types(erp_addon_web_gantt::view_type_contributions())
+        .require_core_tables(erp_security::auth::core_tables())
+        .require_core_tables(erp_addon_base::partner_hierarchy::core_tables())
+        .require_sql_objects([&erp_addon_account::reconcile::history_guard::MANIFEST])
+        .require_sql_uninstall_guards([&erp_addon_account::reconcile::history_guard::UNINSTALL])
+        .code(addons)
+        .build()
+        .unwrap();
+    let init = Box::pin(system.initialize(InitOptions::new().with_skip_auto_install(true)))
+        .await
+        .unwrap();
+    let mut orm = init.orm;
+    for module in ["hr_payroll", "l10n_id_hr_payroll", "hr_payroll_history"] {
+        let env = orm.env(SUPERUSER_ID, Context::new());
+        let installed =
+            Box::pin(system.button_immediate_install(&env, &[ModuleName::new(module).unwrap()]))
+                .await
+                .unwrap_or_else(|e| panic!("Install {module}: {e}"));
+        assert!(installed.post_commit.is_clean());
+        orm = Box::pin(system.load()).await.unwrap().orm;
+    }
+    payroll_views::check(&db, &orm, &["l10n_id_hr_payroll", "hr_payroll_history"]).await;
+    let registry = orm.registry().clone();
+    let store = std::sync::Arc::new(erp_sdk::blob::AttachmentRuntime::single(
+        "main",
+        std::sync::Arc::new(erp_sdk::blob::MemoryStore::new()),
+        erp_sdk::blob::AttachmentLimits::default(),
+    ));
+    let builder = || {
+        orm.rebuild(registry.clone())
+            .generation_attachment(erp_orm::GenerationAttachment::new(
+                registry.clone(),
+                store.clone(),
+            ))
+    };
+    let upload_orm = builder().build().unwrap();
+    let uploader = std::sync::Arc::new(erp_addon_base::attachments::Uploader::new(&upload_orm));
+    let orm = builder()
+        .generation_attachment(erp_orm::GenerationAttachment::new(registry, uploader))
+        .build()
+        .unwrap();
+    // Stage once before opening the long-lived test transaction so that it can see the store.
+    erp_addon_base::attachments::Uploader::new(&orm)
+        .stage(
+            &orm.env(SUPERUSER_ID, Context::new()),
+            &mut std::io::Cursor::new(b"fixture"),
+            erp_addon_base::attachments::StageRequest::named("fixture.txt"),
+        )
+        .await
+        .unwrap();
+    let client = db.client().await.unwrap();
+    let company: i64 = client
+        .query_one(
+            "SELECT res_id FROM ir_model_data WHERE module='base' AND name='main_company'",
+            &[],
+        )
+        .await
+        .unwrap()
+        .get(0);
+    let mut tx = orm
+        .begin_with(SUPERUSER_ID, Context::new().with_company_id(company))
+        .await
+        .unwrap();
+    let idr: i64 = client
+        .query_one("SELECT id FROM res_currency WHERE name='IDR'", &[])
+        .await
+        .unwrap()
+        .get(0);
+    tx.env()
+        .records("res.company")
+        .unwrap()
+        .browse([company])
+        .unwrap()
+        .write(
+            &mut tx,
+            RawVals::new().set_cell("currency_id", Cell::Id(idr)),
+        )
+        .await
+        .unwrap();
+    (db, orm, tx, company)
+}
+async fn check() {
+    let (db, orm, mut tx, company) = installed_company().await;
+
+    let client = db.client().await.unwrap();
+    let structure = create(&mut tx, "hr.payroll.structure", named("Indonesia", company)).await;
+    for _ in 0..2 {
+        assert!(
+            structure
+                .call::<_, bool>(&mut tx, "action_install_indonesia_rules", ())
+                .await
+                .unwrap()
+        );
+    }
+    let employee = create(&mut tx, "hr.employee", named("Synthetic employee", company))
+        .await
+        .int()
+        .unwrap();
+    let day = |m, d| Cell::Date(Date::from_ymd(2026, m, d).unwrap());
+    let contract = create(
+        &mut tx,
+        "hr.employee.version",
+        RawVals::new()
+            .set_cell("name", Cell::Str("Synthetic".into()))
+            .set_cell("employee_id", Cell::Id(employee))
+            .set_cell("date_start", day(1, 1))
+            .set_cell("id_service_start", day(1, 1))
+            .set_cell("payroll_structure_id", Cell::Id(structure.int().unwrap()))
+            .set_cell("id_tax_recipient", Cell::Str("employee".into()))
+            .set_cell("id_ptkp", Cell::Str("K/0".into()))
+            .set_cell("id_payroll_tin", Cell::Str("0000000000000001".into()))
+            .set_cell("id_jkk_risk", Cell::Str("none".into()))
+            .set_cell("wage", Cell::Decimal(Decimal::from(10_000_000))),
+    )
+    .await;
+    let reference = create(
+        &mut tx,
+        "hr.payroll.history.reference",
+        named("Source employee", company)
+            .set_cell("kind", Cell::Str("employee".into()))
+            .set_cell("source_key", Cell::Str("employee-1".into()))
+            .set_cell("source_system", Cell::Str("synthetic".into()))
+            .set_cell("evidence", Cell::Str("{}".into())),
+    )
+    .await
+    .int()
+    .unwrap();
+    // Ten approved frozen monthly statements plus one live November statement enter December.
+    let mut example_archive = None;
+    for month in 1..=10 {
+        let frozen = create(
+            &mut tx,
+            "hr.payroll.history.slip",
+            named("Source slip", company)
+                .set_cell("source_employee_id", Cell::Id(reference))
+                .set_cell("source_system", Cell::Str("synthetic".into()))
+                .set_cell("source_key", Cell::Str(month.to_string().into()))
+                .set_cell("state", Cell::Str("done".into()))
+                .set_cell("employee_id", Cell::Id(employee))
+                .set_cell("evidence", Cell::Str("{}".into()))
+                .set_cell("date_from", day(month, 1))
+                .set_cell("date_to", day(month, 28))
+                .set_cell("tax_totals_verified", Cell::Bool(true))
+                .set_cell("taxable_gross", Cell::Decimal(Decimal::from(10_000_000)))
+                .set_cell("tax_withheld", Cell::Decimal(Decimal::from(200_000))),
+        )
+        .await;
+        if month == 1 {
+            example_archive = Some(frozen.int().unwrap());
+        }
+    }
+    let mut downloads = Vec::new();
+    for (month, last, expected) in [(11, 30, 200_000), (12, 31, 575_000)] {
+        let batch = create(
+            &mut tx,
+            "hr.payslip.run",
+            named("Test payroll", company)
+                .set_cell("date_from", day(month, 1))
+                .set_cell("date_to", day(month, last)),
+        )
+        .await;
+        batch
+            .call::<_, ()>(&mut tx, "action_compute", ())
+            .await
+            .unwrap();
+        batch
+            .call::<_, ()>(&mut tx, "action_approve", ())
+            .await
+            .unwrap();
+        let slip = batch.related(&mut tx, "slip_ids").await.unwrap();
+        assert_eq!(
+            slip.cell(&mut tx, "net_amount").await.unwrap(),
+            Cell::Decimal(Decimal::from(10_000_000 - expected))
+        );
+        let lines = slip
+            .related(&mut tx, "line_ids")
+            .await
+            .unwrap()
+            .read(&mut tx, &["code", "calculation"])
+            .await
+            .unwrap();
+        let row = lines
+            .iter()
+            .find(|r| r.get("code") == Some(&Value::str("ID_PPH21")))
+            .unwrap();
+        let Some(Value::Str(calc)) = row.get("calculation") else {
+            panic!("Missing statutory audit")
+        };
+        let calc: serde_json::Value = serde_json::from_str(calc).unwrap();
+        if month == 11 {
+            assert_eq!(calc["localized"]["ter_annex"], "A");
+            assert_eq!(calc["localized"]["rate_bps"], 200);
+        } else {
+            assert_eq!(calc["localized"]["already_withheld"], 2_200_000);
+            assert_eq!(calc["localized"]["annual_due"], 2_775_000);
+        }
+        let wiz = batch
+            .call::<_, Value>(&mut tx, "action_id_declaration", ())
+            .await
+            .unwrap();
+        assert_eq!(
+            wiz.dict().unwrap().get("res_model").unwrap(),
+            Value::str("hr.payroll.id.export")
+        );
+        let channel = if month == 11 { "bpmp" } else { "bpa1" };
+        let form = RawVals::new()
+            .set_cell("run_id", Cell::Id(batch.int().unwrap()))
+            .set_cell("channel", Cell::Str(channel.into()))
+            .set_cell("reporting_date", day(month, last));
+        let exp = create(&mut tx, "hr.payroll.id.export", form).await;
+        let missing = exp
+            .call::<_, Value>(&mut tx, "action_download", ())
+            .await
+            .unwrap_err();
+        assert!(missing.to_string().contains("missing"), "{missing}");
+        let supplement = serde_json::json!({ employee.to_string(): {
+            "Position": "Staff & analyst", "SalaryPensionJhtTht": 120_000_000,
+            "OtherBenefit": 0, "IncomeTaxBenefit": 0, "Honorarium": 0, "InsurancePaidByEmployer": 0,
+            "Natura": 0, "TantiemBonusThr": 0, "PensionContributionJhtThtFee": 0, "Zakat": 0
+        }});
+        exp.write(
+            &mut tx,
+            RawVals::new()
+                .set_cell("supplements", Cell::Str(supplement.to_string().into()))
+                .set_cell("business_id", Cell::Str("0000000000000001000000".into()))
+                .set_cell("taxpayer_id", Cell::Str("0000000000000001".into())),
+        )
+        .await
+        .unwrap();
+        let action = exp
+            .call::<_, Value>(&mut tx, "action_download", ())
+            .await
+            .unwrap();
+        let url = action.dict().unwrap().get("url").unwrap();
+        let Value::Str(url) = url else {
+            panic!("attachment URL")
+        };
+        let file: i64 = url
+            .strip_prefix("/erp/content/")
+            .unwrap()
+            .split('?')
+            .next()
+            .unwrap()
+            .parse()
+            .unwrap();
+        let bytes = erp_sdk::attachments::read(&mut tx, file, 64 * 1024)
+            .await
+            .unwrap();
+        let xml = std::str::from_utf8(&bytes).unwrap();
+        assert!(xml.contains("Staff &amp; analyst"), "{xml}");
+        if month == 11 {
+            assert!(
+                xml.contains("<Gross>10000000</Gross>") && xml.contains("<Rate>2</Rate>"),
+                "{xml}"
+            );
+        } else {
+            assert!(
+                xml.contains("<SalaryPensionJhtTht>120000000</SalaryPensionJhtTht>"),
+                "{xml}"
+            );
+        }
+        downloads.push(file);
+    }
+    assert_eq!(
+        contract.cell(&mut tx, "id_tax_recipient").await.unwrap(),
+        Cell::Str("employee".into())
+    );
+    // Use a separate structure so the employer and employee portions are independently visible.
+    let insurance = create(&mut tx, "hr.payroll.structure", named("Insurance", company)).await;
+    insurance
+        .call::<_, bool>(&mut tx, "action_install_indonesia_rules", ())
+        .await
+        .unwrap();
+    let member = create(
+        &mut tx,
+        "hr.employee",
+        named("Synthetic covered member", company),
+    )
+    .await
+    .int()
+    .unwrap();
+    create(
+        &mut tx,
+        "hr.employee.version",
+        RawVals::new()
+            .set_cell("name", Cell::Str("Covered contract".into()))
+            .set_cell("employee_id", Cell::Id(member))
+            .set_cell("date_start", day(3, 1))
+            .set_cell("payroll_structure_id", Cell::Id(insurance.int().unwrap()))
+            .set_cell("id_tax_recipient", Cell::Str("employee".into()))
+            .set_cell("id_ptkp", Cell::Str("K/3".into()))
+            .set_cell("id_jkn", Cell::Bool(true))
+            .set_cell("id_jp", Cell::Bool(true))
+            .set_cell("id_jht", Cell::Bool(true))
+            .set_cell("id_jkm", Cell::Bool(true))
+            .set_cell("id_jkk_risk", Cell::Str("very_low".into()))
+            .set_cell("id_minimum_wage", Cell::Decimal(Decimal::from(5_000_000)))
+            .set_cell("id_payroll_kpj", Cell::Str("00000123456".into()))
+            .set_cell("id_payroll_jkn_number", Cell::Str("0000001234567".into()))
+            .set_cell("wage", Cell::Decimal(Decimal::from(20_000_000))),
+    )
+    .await;
+    let batch = create(
+        &mut tx,
+        "hr.payslip.run",
+        named("Insurance March", company)
+            .set_cell("date_from", day(3, 1))
+            .set_cell("date_to", day(3, 31))
+            .set_cell("structure_id", Cell::Id(insurance.int().unwrap())),
+    )
+    .await;
+    batch
+        .call::<_, ()>(&mut tx, "action_compute", ())
+        .await
+        .unwrap();
+    batch
+        .call::<_, ()>(&mut tx, "action_approve", ())
+        .await
+        .unwrap();
+    let slips = batch.related(&mut tx, "slip_ids").await.unwrap();
+    let lines = slips.related(&mut tx, "line_ids").await.unwrap();
+    let mut cover = lines
+        .read(&mut tx, &["sequence", "code", "amount", "calculation"])
+        .await
+        .unwrap();
+    // Direct scalar callers lack the prepared snapshot. Reconcile every audited value and
+    // signed result with what the normal prepared workflow stored, in the same rule order.
+    cover.sort_by_key(|r| match r.get("sequence") {
+        Some(Value::Int(n)) => *n,
+        _ => panic!("missing sequence"),
+    });
+    let Cell::Id(contract_id) = slips.cell(&mut tx, "contract_id").await.unwrap() else {
+        panic!("missing contract")
+    };
+    let mut ordinary = erp_sdk::ValueMap::from_iter([
+        ("employee_id".into(), Value::Int(member)),
+        ("contract_id".into(), Value::Int(contract_id)),
+        ("date_from".into(), Value::str("2026-03-01")),
+        ("date_to".into(), Value::str("2026-03-31")),
+        ("wage".into(), Value::str("20000000")),
+        ("monthly_wage".into(), Value::str("20000000")),
+        ("inputs".into(), Value::Map(Default::default())),
+    ]);
+    let mut prior_results = erp_sdk::ValueMap::new();
+    for row in &cover {
+        let Some(Value::Str(code)) = row.get("code") else {
+            panic!("missing code")
+        };
+        ordinary.insert(
+            "results".into(),
+            Value::Map(std::sync::Arc::new(prior_results.clone())),
+        );
+        let result: Value = batch
+            .call(
+                &mut tx,
+                "_compute_payroll_rule",
+                (
+                    code.to_string(),
+                    Value::list([Value::Map(std::sync::Arc::new(ordinary.clone()))]),
+                ),
+            )
+            .await
+            .unwrap();
+        let Value::List(result) = result else {
+            panic!("missing result")
+        };
+        let Value::Map(out) = &result[0] else {
+            panic!("no localized output")
+        };
+        let Some(Value::Str(n)) = out.get("amount") else {
+            panic!("missing amount")
+        };
+        assert_eq!(
+            Value::Decimal(Decimal::from_str_exact(n).unwrap()),
+            *row.get("amount").unwrap()
+        );
+        let Some(Value::Map(audit)) = out.get("audit") else {
+            panic!("missing audit")
+        };
+        let expected = serde_json::Value::Object(
+            audit
+                .iter()
+                .map(|(key, value)| {
+                    let v = match value {
+                        Value::Str(s) => serde_json::json!(s.as_ref()),
+                        Value::Int(n) => serde_json::json!(n),
+                        Value::Bool(b) => serde_json::json!(b),
+                        _ => panic!("unexpected audit type"),
+                    };
+                    (key.clone(), v)
+                })
+                .collect(),
+        );
+        let Some(Value::Str(detail)) = row.get("calculation") else {
+            panic!("missing calculation")
+        };
+        assert_eq!(
+            serde_json::from_str::<serde_json::Value>(detail).unwrap()["localized"],
+            expected,
+            "{code}"
+        );
+        prior_results.insert(code.to_string(), Value::str(n.as_ref()));
+    }
+    for (code, expected, rate, ceiling) in [
+        ("ID_JKN_EE", -120_000, 100, 12_000_000),
+        ("ID_JKN_ER", 480_000, 400, 12_000_000),
+        ("ID_JP_EE", -110_863, 100, 11_086_300),
+        ("ID_JP_ER", 221_726, 200, 11_086_300),
+    ] {
+        let row = cover
+            .iter()
+            .find(|r| r.get("code") == Some(&Value::str(code)))
+            .unwrap();
+        let Value::Str(calculation) = row.get("calculation").unwrap() else {
+            panic!("missing frozen payroll calculation")
+        };
+        let calc: serde_json::Value = serde_json::from_str(calculation).unwrap();
+        assert_eq!(calc["localized"]["rate_bps"], rate);
+        assert_eq!(calc["localized"]["ceiling"], ceiling);
+        assert_eq!(calc["localized"]["schedule_revision"], "ID-2026.12.1");
+        let amount = row.get("amount").unwrap();
+        assert_eq!(amount, &Value::Decimal(Decimal::from(expected)), "{code}");
+    }
+    for (channel, number) in [("sipp", "00000123456"), ("edabu", "0000001234567")] {
+        let exp = create(
+            &mut tx,
+            "hr.payroll.id.export",
+            RawVals::new()
+                .set_cell("run_id", Cell::Id(batch.int().unwrap()))
+                .set_cell("channel", Cell::Str(channel.into()))
+                .set_cell("reporting_date", day(3, 31))
+                .set_cell("bpjs_employer", Cell::Str("TEST001".into())),
+        )
+        .await;
+        let action = exp
+            .call::<_, Value>(&mut tx, "action_download", ())
+            .await
+            .unwrap();
+        let Value::Str(url) = action.dict().unwrap().get("url").unwrap() else {
+            panic!("Expected a file URL")
+        };
+        let file = url
+            .strip_prefix("/erp/content/")
+            .unwrap()
+            .split('?')
+            .next()
+            .unwrap()
+            .parse::<i64>()
+            .unwrap();
+        let bytes = erp_sdk::attachments::read(&mut tx, file, 64 * 1024)
+            .await
+            .unwrap();
+        assert!(
+            std::str::from_utf8(&bytes)
+                .unwrap()
+                .contains(&format!("\"{number}\",2026-03,20000000"))
+        );
+        downloads.push(file);
+    }
+    let get_group = |module: &str, name: &str| {
+        format!("SELECT res_id FROM ir_model_data WHERE module='{module}' AND name='{name}'")
+    };
+    let mut users = Vec::new();
+    for (login, module, group) in [
+        ("Synthetic administrator", "base", "group_system"),
+        (
+            "Synthetic payroll officer",
+            "hr_payroll",
+            "group_payroll_user",
+        ),
+    ] {
+        let group: i64 = client
+            .query_one(&get_group(module, group), &[])
+            .await
+            .unwrap()
+            .get(0);
+        users.push(
+            named(login, company)
+                .set_cell("login", Cell::Str(login.replace(' ', "_").into()))
+                .set_commands(
+                    "company_ids",
+                    [Command::Set(vec![RecId::from_real(company).unwrap()])],
+                )
+                .set_commands(
+                    "group_ids",
+                    [Command::Set(vec![RecId::from_real(group).unwrap()])],
+                ),
+        );
+    }
+    let users = tx
+        .env()
+        .records("res.users")
+        .unwrap()
+        .create(&mut tx, users)
+        .await
+        .unwrap();
+    let officer = users.ids()[1];
+    tx.commit().await.unwrap();
+    let mut check_archive = orm
+        .begin_with(SUPERUSER_ID, Context::new().with_company_id(company))
+        .await
+        .unwrap();
+    let file = check_archive
+        .env()
+        .records("hr.payroll.history.slip")
+        .unwrap()
+        .browse([example_archive.unwrap()])
+        .unwrap();
+    let error = file
+        .write(
+            &mut check_archive,
+            RawVals::new().set_cell("taxable_gross", Cell::Decimal(Decimal::ONE)),
+        )
+        .await
+        .unwrap_err();
+    assert!(
+        error.to_string().to_lowercase().contains("immutable"),
+        "{error}"
+    );
+    check_archive.rollback().await.unwrap();
+    let mut restricted = orm
+        .begin_with(
+            erp_sdk::UserId::new(officer).unwrap(),
+            Context::new().with_company_id(company),
+        )
+        .await
+        .unwrap();
+    for file in downloads {
+        assert!(
+            erp_sdk::attachments::read(&mut restricted, file, 64 * 1024)
+                .await
+                .is_err()
+        );
+    }
+    restricted.rollback().await.unwrap();
+}
+#[test]
+fn native_pph21_reconciles_frozen_and_live_slips_and_opens_declaration() {
+    run_db(check);
+}
+
+fn run_db<F: std::future::Future<Output = ()> + 'static>(work: fn() -> F) {
+    std::thread::Builder::new()
+        .stack_size(32 * 1024 * 1024)
+        .spawn(move || {
+            tokio::runtime::Builder::new_multi_thread()
+                .worker_threads(2)
+                .enable_all()
+                .build()
+                .unwrap()
+                .block_on(work())
+        })
+        .unwrap()
+        .join()
+        .unwrap();
+}
+
+/// Run explicitly using cargo test -p erp-suite-hr --test payroll_indonesia -- --ignored --nocapture
+#[test]
+#[ignore = "operational payroll benchmark; creates a disposable PostgreSQL fixture"]
+fn benchmark_indonesian_statutory_payroll() {
+    run_db(measure_payroll);
+}
+
+async fn measure_payroll() {
+    let count =
+        std::env::var("ERP_PAYROLL_BENCH_EMPLOYEES").map_or(100, |s| s.parse::<usize>().unwrap());
+    assert!((1..=10_000).contains(&count));
+    let (db, orm, mut tx, company) = installed_company().await;
+    let client = db.client().await.unwrap();
+    let structure = create(
+        &mut tx,
+        "hr.payroll.structure",
+        named("Monthly Indonesian payroll", company),
+    )
+    .await;
+    structure
+        .call::<_, bool>(&mut tx, "action_install_indonesia_rules", ())
+        .await
+        .unwrap();
+    let days = |month, day| Cell::Date(Date::from_ymd(2026, month, day).unwrap());
+    let group = tx
+        .env()
+        .records("hr.employee")
+        .unwrap()
+        .create(
+            &mut tx,
+            (1..=count)
+                .map(|i| named(&format!("Synthetic worker {i}"), company))
+                .collect(),
+        )
+        .await
+        .unwrap();
+    let contract = group
+        .ids()
+        .iter()
+        .map(|id| {
+            RawVals::new()
+                .set_cell("name", Cell::Str("Monthly contract".into()))
+                .set_cell("employee_id", Cell::Id(*id))
+                .set_cell("date_start", days(1, 1))
+                .set_cell("payroll_structure_id", Cell::Id(structure.int().unwrap()))
+                .set_cell("id_tax_recipient", Cell::Str("employee".into()))
+                .set_cell("id_ptkp", Cell::Str("K/0".into()))
+                .set_cell("id_jkn", Cell::Bool(true))
+                .set_cell("id_jht", Cell::Bool(true))
+                .set_cell("id_jp", Cell::Bool(true))
+                .set_cell("id_jkm", Cell::Bool(true))
+                .set_cell("id_jkp", Cell::Bool(true))
+                .set_cell("id_jkk_risk", Cell::Str("very_low".into()))
+                .set_cell("id_minimum_wage", Cell::Decimal(Decimal::from(5_000_000)))
+                .set_cell("wage", Cell::Decimal(Decimal::from(10_000_000)))
+        })
+        .collect();
+    tx.env()
+        .records("hr.employee.version")
+        .unwrap()
+        .create(&mut tx, contract)
+        .await
+        .unwrap();
+    let structure_id = structure.int().unwrap();
+    let rule_count = tx
+        .env()
+        .records("hr.salary.rule")
+        .unwrap()
+        .search_count(
+            &mut tx,
+            &erp_sdk::Domain::condition("structure_id", erp_sdk::Operator::Eq, structure_id)
+                .unwrap(),
+            None,
+        )
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+    for sample in 1..=3 {
+        let mut tx = orm
+            .begin_with(SUPERUSER_ID, Context::new().with_company_id(company))
+            .await
+            .unwrap();
+        let batch = create(
+            &mut tx,
+            "hr.payslip.run",
+            named("March payroll", company)
+                .set_cell("date_from", days(3, 1))
+                .set_cell("date_to", days(3, 31))
+                .set_cell("structure_id", Cell::Id(structure_id)),
+        )
+        .await
+        .int()
+        .unwrap();
+        tx.commit().await.unwrap();
+        let now = std::time::Instant::now();
+        let mut tx = orm
+            .begin_with(SUPERUSER_ID, Context::new().with_company_id(company))
+            .await
+            .unwrap();
+        tx.env()
+            .records("hr.payslip.run")
+            .unwrap()
+            .browse([batch])
+            .unwrap()
+            .call::<_, ()>(&mut tx, "action_compute", ())
+            .await
+            .unwrap();
+        let queries = tx.query_count();
+        tx.commit().await.unwrap();
+        let elapsed = now.elapsed().as_millis();
+        let row=client.query_one("SELECT count(distinct s.id), count(l.id), min(s.net_amount)::text, max(s.net_amount)::text FROM hr_payslip s JOIN hr_payslip_line l ON l.slip_id=s.id WHERE s.run_id=$1", &[&batch]).await.unwrap();
+        let slips: i64 = row.get(0);
+        let lines: i64 = row.get(1);
+        assert_eq!(slips, count as i64);
+        assert_eq!(lines as u64, slips as u64 * rule_count);
+        // 10m - 100k JKN - 200k JHT - 100k JP - (10.454m gross × 2.5% TER A).
+        for column in [2, 3] {
+            assert_eq!(
+                Decimal::from_str_exact(row.get::<_, &str>(column)).unwrap(),
+                Decimal::from(9_338_650)
+            );
+        }
+        let digest: String = client.query_one(
+            "SELECT encode(sha256(convert_to(string_agg(jsonb_build_array(s.employee_id,s.net_amount,l.code,l.sequence,l.affects_net,l.amount,l.calculation::jsonb)::text,E'\n' ORDER BY s.employee_id,l.sequence,l.code),'UTF8')),'hex') FROM hr_payslip s JOIN hr_payslip_line l ON l.slip_id=s.id WHERE s.run_id=$1",
+            &[&batch],
+        ).await.unwrap().get(0);
+        println!(
+            "{}",
+            serde_json::json!({"sample":sample,"employees":count,"rules":rule_count,"persisted_lines":lines,"compute_and_commit_ms":elapsed,"orm_statements":queries,"audit_sha256":digest})
+        );
+    }
+}

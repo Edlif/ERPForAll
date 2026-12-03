@@ -1,0 +1,9 @@
+name = "Payroll Accounting"
+summary = "Post approved payroll to company journals and trace reversals"
+version = "1.0.0"
+category = "Human Resources"
+license = "MIT OR Apache-2.0"
+author = "ERPForAll"
+depends = ["base", "account", "hr_payroll"]
+icon = "lucide:book-open"
+data = ["security/groups.xml", "security/ir.access.csv", "views/payroll.xml"]

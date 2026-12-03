@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="utf-8"?>
+<erp>
+  <record id="book_list" model="ir.ui.view"><field name="name">Payroll journals</field><field name="model">hr.payroll.book</field><field name="arch" type="xml"><list><field name="name"/><field name="company_id"/><field name="journal_id"/></list></field></record>
+  <record id="book_form" model="ir.ui.view"><field name="name">Payroll journal</field><field name="model">hr.payroll.book</field><field name="arch" type="xml"><form><sheet><group><field name="name"/><field name="company_id"/><field name="journal_id" domain="[('type','=','general')]"/></group></sheet></form></field></record>
+  <record id="book_action" model="ir.actions.act_window"><field name="name">Payroll Journals</field><field name="res_model">hr.payroll.book</field><field name="view_mode">list,form</field></record>
+  <menuitem id="menu_books" name="Payroll Journals" parent="hr_payroll.menu_payroll" action="book_action" sequence="80" groups="hr_payroll_account.group_payroll_finance"/>
+  <record id="menu_books" model="ir.ui.menu"><field name="web_icon">lucide:book-open</field></record>
+  <record id="mapping_list" model="ir.ui.view"><field name="name">Salary rule accounts</field><field name="model">hr.payroll.account.map</field><field name="arch" type="xml"><list><field name="company_id"/><field name="rule_id"/><field name="debit_id"/><field name="credit_id"/><field name="memo"/></list></field></record>
+  <record id="mapping_form" model="ir.ui.view"><field name="name">Salary rule accounts</field><field name="model">hr.payroll.account.map</field><field name="arch" type="xml"><form><sheet><group><field name="company_id"/><field name="rule_id"/><field name="memo"/><field name="debit_id" invisible="memo"/><field name="credit_id" invisible="memo"/></group></sheet></form></field></record>
+  <record id="mapping_action" model="ir.actions.act_window"><field name="name">Salary Rule Accounts</field><field name="res_model">hr.payroll.account.map</field><field name="view_mode">list,form</field></record>
+  <menuitem id="menu_maps" name="Salary Rule Accounts" parent="hr_payroll.menu_payroll" action="mapping_action" sequence="81" groups="hr_payroll_account.group_payroll_finance"/>
+  <record id="menu_maps" model="ir.ui.menu"><field name="web_icon">lucide:book-open</field></record>
+  <record id="run_account_form" model="ir.ui.view"><field name="name">Payroll batch journals</field><field name="model">hr.payslip.run</field><field name="inherit_id" ref="hr_payroll.run_form"/><field name="arch" type="xml">
+    <xpath expr="//header" position="inside"><button type="object" name="action_post_payroll" string="Post Journal" groups="hr_payroll_account.group_payroll_finance" invisible="state != 'approved' or posting_ids"/><button type="object" name="action_reverse_payroll" string="Reverse Journal" groups="hr_payroll_account.group_payroll_finance" invisible="not posting_ids"/></xpath>
+    <xpath expr="//sheet" position="inside"><group string="Accounting" groups="hr_payroll_account.group_payroll_finance"><field name="posting_ids" readonly="1" context="{'list_view_ref':'hr_payroll_account.posting_ids_sublist'}"/></group></xpath>
+  </field></record>
+  <record id="slip_account_form" model="ir.ui.view"><field name="name">Payslip journal</field><field name="model">hr.payslip</field><field name="inherit_id" ref="hr_payroll.payslip_form"/><field name="arch" type="xml">
+    <xpath expr="//header" position="inside"><button name="action_open_payroll_entry" type="object" string="Payroll Journal" groups="hr_payroll_account.group_payroll_finance" invisible="state != 'approved'"/></xpath>
+  </field></record>
+  <record id="move_payroll_form" model="ir.ui.view"><field name="name">Journal payroll batch</field><field name="model">account.move</field><field name="inherit_id" ref="account.view_move_form"/><field name="arch" type="xml">
+    <xpath expr="//field[@name='reset_blocked']" position="after"><field name="payroll_posting_ids" invisible="1" groups="hr_payroll_account.group_payroll_finance"/><field name="payroll_reversal_ids" invisible="1" groups="hr_payroll_account.group_payroll_finance"/></xpath>
+    <xpath expr="//header" position="inside"><button type="object" name="action_open_payroll_batch" string="Payroll Batch" groups="hr_payroll_account.group_payroll_finance" invisible="not payroll_posting_ids and not payroll_reversal_ids"/></xpath>
+  </field></record>
+  <record id="posting_ids_sublist" model="ir.ui.view"><field name="name">hr.payroll.posting.posting_ids.list</field><field name="model">hr.payroll.posting</field><field name="priority">32</field><field name="arch" type="xml"><list><field name="move_id"/><field name="reversal_id"/></list></field></record>
+</erp>

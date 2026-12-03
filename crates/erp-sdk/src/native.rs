@@ -597,8 +597,8 @@ pub mod __private {
 pub mod script {
     pub use erp_data::{XmlId, model_data::env_ref};
     pub use erp_script::{
-        Evaluation, HostError, LimitKind, LuauSandbox, ScriptCancellation, ScriptContext,
-        ScriptError, ScriptLimits, ScriptValue,
+        Evaluation, HostError, LimitKind, LuauSandbox, PreparedScript, ScriptCancellation,
+        ScriptContext, ScriptError, ScriptLimits, ScriptValue,
     };
 }
 

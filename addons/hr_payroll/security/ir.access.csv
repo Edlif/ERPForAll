@@ -1,0 +1,17 @@
+id,name,model_id/id,group_id/id,operation,domain
+structure_reader,Salary structures,model_hr_payroll_structure,group_payroll_user,r,
+structure_manager,Manage salary structures,model_hr_payroll_structure,group_payroll_manager,crud,
+rule_reader,Read salary rules,model_hr_salary_rule,group_payroll_user,r,
+rule_manager,Manage salary rules,model_hr_salary_rule,group_payroll_manager,crud,
+run_user,Prepare payroll batches,model_hr_payslip_run,group_payroll_user,crud,
+input_user,Prepare payroll inputs,model_hr_payslip_input,group_payroll_user,crud,
+slip_reader,Review payslips,model_hr_payslip,group_payroll_user,r,
+line_reader,Review payslip lines,model_hr_payslip_line,group_payroll_user,r,
+category_reader,Read salary categories,model_hr_salary_rule_category,group_payroll_user,r,
+category_manager,Manage salary categories,model_hr_salary_rule_category,group_payroll_manager,crud,
+preview_user,Test salary formula,model_hr_payroll_formula_preview,group_payroll_user,crud,
+request_user,Queue payroll computation,model_hr_payroll_compute_request,group_payroll_user,cr,
+slip_own,My approved payslips,model_hr_payslip,base.group_user,r,"[('employee_id.user_id','=',user.id),('state','=','approved')]"
+line_own,My approved payslip lines,model_hr_payslip_line,base.group_user,r,"[('slip_id.employee_id.user_id','=',user.id),('slip_id.state','=','approved')]"
+contract_value_reader,Review contract payroll values,model_hr_payroll_contract_parameter,group_payroll_user,r,
+contract_value_manager,Manage contract payroll values,model_hr_payroll_contract_parameter,group_payroll_manager,crud,

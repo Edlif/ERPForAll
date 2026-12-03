@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<erp noupdate="1">
+  <record id="privilege_payroll" model="res.groups.privilege">
+    <field name="name">Payroll</field>
+    <field name="description">Prepare and approve company payroll.</field>
+  </record>
+  <record id="group_payroll_user" model="res.groups">
+    <field name="name">Payroll Officer</field>
+    <field name="sequence">10</field>
+    <field name="privilege_id" ref="privilege_payroll"/>
+    <field name="implied_ids" eval="[Command.link(ref('hr.group_hr_user'))]"/>
+  </record>
+  <record id="group_payroll_manager" model="res.groups">
+    <field name="name">Payroll Manager</field>
+    <field name="sequence">20</field>
+    <field name="privilege_id" ref="privilege_payroll"/>
+    <field name="implied_ids" eval="[Command.link(ref('group_payroll_user'))]"/>
+    <field name="implied_by_ids" eval="[Command.link(ref('base.group_system'))]"/>
+  </record>
+</erp>

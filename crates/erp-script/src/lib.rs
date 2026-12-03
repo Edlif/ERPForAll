@@ -24,5 +24,5 @@ mod value;
 pub use context::{HostFn, ScriptContext};
 pub use error::{BoxedHostError, HostError, LimitKind, ScriptError, ScriptResult, SourceIssue};
 pub use limits::{NATIVE_NESTING_MAX, PATTERN_MAX_BYTES, PATTERN_SUBJECT_MAX_BYTES, ScriptLimits};
-pub use sandbox::{Evaluation, LuauSandbox, ScriptCancellation};
+pub use sandbox::{Evaluation, LuauSandbox, PreparedScript, ScriptCancellation};
 pub use value::{LUAU_EXACT_INT_MAX, ScriptValue};

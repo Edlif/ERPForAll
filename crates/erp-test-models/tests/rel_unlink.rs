@@ -398,3 +398,94 @@ async fn budget_delete_one_one2many_line() {
     drop(tx);
     h.cleanup().await.unwrap();
 }
+
+/// Alternating parents exercise the noncontiguous owner groups in a single create. The domain
+/// on the second inverse must still be applied before, and after, an explicit invalidation.
+#[tokio::test]
+async fn batch_create_keeps_each_cached_filtered_inverse_consistent() {
+    let h = support::rel_orm().await;
+    let mut tx = h.begin().await.unwrap();
+    let owners = create(
+        &mut tx,
+        "test_rel.discussion",
+        &[&[("name", Value::str("A"))], &[("name", Value::str("B"))]],
+    )
+    .await;
+    let a = owners.ids()[0];
+    let b = owners.ids()[1];
+    let messages = create(
+        &mut tx,
+        "test_rel.message",
+        &[
+            &[
+                ("discussion", Value::Int(a)),
+                ("important", Value::Bool(true)),
+            ],
+            &[("discussion", Value::Int(b))],
+            &[("discussion", Value::Int(a))],
+            &[
+                ("discussion", Value::Int(b)),
+                ("important", Value::Bool(true)),
+            ],
+            &[],
+        ],
+    )
+    .await;
+    let m = messages.ids();
+    for _ in 0..2 {
+        for (index, all, filtered) in [
+            (0, vec![m[0], m[2]], vec![m[0]]),
+            (1, vec![m[1], m[3]], vec![m[3]]),
+        ] {
+            let owner = owners.at(index).unwrap();
+            assert_eq!(owner.related(&mut tx, "messages").await.unwrap().ids(), all);
+            assert_eq!(
+                owner
+                    .related(&mut tx, "important_messages")
+                    .await
+                    .unwrap()
+                    .ids(),
+                filtered
+            );
+        }
+        tx.invalidate_all().await.unwrap();
+    }
+}
+
+/// Reproduce with --ignored --nocapture and the same fixture on the baseline and candidate.
+#[tokio::test]
+#[ignore = "PostgreSQL bulk-create performance measurement"]
+async fn measure_many2one_create_with_distinct_uncached_owners() {
+    use std::time::Instant;
+    let h = support::rel_orm().await;
+    let mut tx = h.begin().await.unwrap();
+    let owners = tx
+        .env()
+        .records("test_rel.discussion")
+        .unwrap()
+        .create(&mut tx, (0..10000).map(|_| RawVals::new()).collect())
+        .await
+        .unwrap()
+        .ids();
+    tx.commit().await.unwrap();
+    let mut times = Vec::new();
+    for _ in 0..7 {
+        let mut tx = h.begin().await.unwrap();
+        let rows = owners
+            .iter()
+            .map(|id| RawVals::new().set_cell("discussion", erp_sdk::Cell::Id(*id)))
+            .collect();
+        let start = Instant::now();
+        let children = tx
+            .env()
+            .records("test_rel.message")
+            .unwrap()
+            .create(&mut tx, rows)
+            .await
+            .unwrap();
+        assert_eq!(children.len(), owners.len());
+        tx.commit().await.unwrap();
+        times.push(start.elapsed().as_secs_f64());
+    }
+    eprintln!("Bulk create 10000 rows, one distinct owner per row, seconds {times:?}");
+}

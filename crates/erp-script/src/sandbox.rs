@@ -8,8 +8,8 @@
 use std::cell::{Cell, RefCell};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::rc::Rc;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, LazyLock};
 use std::time::Instant;
 
 use indexmap::IndexMap;
@@ -102,11 +102,50 @@ pub struct LuauSandbox {
     limits: ScriptLimits,
 }
 
+/// A validated text program compiled by this process. Each evaluation still owns its own VM,
+/// globals, host context and execution limits. Bytecode is never accepted from callers.
+pub struct PreparedScript {
+    sandbox: LuauSandbox,
+    bytecode: Vec<u8>,
+}
+
+impl PreparedScript {
+    /// Execute this program with a fresh host context and return its single result.
+    pub fn eval(&self, ctx: &ScriptContext) -> ScriptResult<ScriptValue> {
+        Ok(self
+            .sandbox
+            .evaluate(
+                Program::Compiled(&self.bytecode),
+                ctx,
+                &ScriptCancellation::default(),
+            )?
+            .value)
+    }
+}
+
+#[derive(Clone, Copy)]
+enum Program<'a> {
+    Text(&'a str),
+    Compiled(&'a [u8]),
+}
+
 impl LuauSandbox {
     /// A sandbox with the given (validated) limits.
     #[must_use]
     pub fn new(limits: ScriptLimits) -> Self {
         Self { limits }
+    }
+
+    /// Compile validated UTF-8 source once for repeated isolated evaluations.
+    pub fn prepare(&self, source: &str) -> ScriptResult<PreparedScript> {
+        let source = validate_source(source.as_bytes(), &self.limits)?;
+        let bytecode = mlua::chunk::Compiler::new()
+            .compile(source)
+            .map_err(|e| load_error(e, &self.limits))?;
+        Ok(PreparedScript {
+            sandbox: self.clone(),
+            bytecode,
+        })
     }
 
     /// The active limits.
@@ -152,7 +191,18 @@ impl LuauSandbox {
             return Err(ScriptError::Cancelled);
         }
         let text = validate_source(source, &self.limits)?;
-        match catch_unwind(AssertUnwindSafe(|| self.run_text(text, ctx, cancellation))) {
+        self.evaluate(Program::Text(text), ctx, cancellation)
+    }
+
+    fn evaluate(
+        &self,
+        program: Program<'_>,
+        ctx: &ScriptContext,
+        cancellation: &ScriptCancellation,
+    ) -> ScriptResult<Evaluation> {
+        match catch_unwind(AssertUnwindSafe(|| {
+            self.execute(program, ctx, cancellation)
+        })) {
             Ok(result) => result,
             Err(payload) => Err(ScriptError::Panic {
                 context: "evaluation".to_string(),
@@ -161,9 +211,9 @@ impl LuauSandbox {
         }
     }
 
-    fn run_text(
+    fn execute(
         &self,
-        text: &str,
+        program: Program<'_>,
         ctx: &ScriptContext,
         cancellation: &ScriptCancellation,
     ) -> ScriptResult<Evaluation> {
@@ -200,10 +250,12 @@ impl LuauSandbox {
             },
         };
 
-        let func = lua
-            .load(text)
+        let chunk = match program {
+            Program::Text(source) => lua.load(source).set_mode(ChunkMode::Text),
+            Program::Compiled(code) => lua.load(code).set_mode(ChunkMode::Binary),
+        };
+        let func = chunk
             .set_name(CHUNK_NAME)
-            .set_mode(ChunkMode::Text)
             .set_environment(env.clone())
             .into_function();
         let func = match func {
@@ -761,9 +813,18 @@ fn wrap_error(lua: &Lua, original: Function, globals: &Table) -> mlua::Result<Fu
     // The helper only uses its two arguments; give it an empty, frozen environment anyway.
     let env = lua.create_table()?;
     env.set_readonly(true);
-    lua.load(ERROR_WRAPPER)
+    // This constant wrapper is identical across every VM. Only compiler output enters the loader.
+    static HELPER: LazyLock<Result<Vec<u8>, String>> = LazyLock::new(|| {
+        mlua::chunk::Compiler::new()
+            .compile(ERROR_WRAPPER)
+            .map_err(|e| e.to_string())
+    });
+    let compiled = HELPER
+        .as_ref()
+        .map_err(|e| mlua::Error::RuntimeError(e.clone()))?;
+    lua.load(compiled.as_slice())
         .set_name(HELPER_CHUNK_NAME)
-        .set_mode(ChunkMode::Text)
+        .set_mode(ChunkMode::Binary)
         .set_environment(env)
         .into_function()?
         .call::<Function>((original, typeof_fn))

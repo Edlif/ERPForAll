@@ -1,0 +1,119 @@
+<?xml version="1.0" encoding="utf-8"?>
+<erp>
+  <record id="run_list" model="ir.ui.view">
+    <field name="name">hr.payslip.run.list</field><field name="model">hr.payslip.run</field>
+    <field name="arch" type="xml"><list string="Payroll batches"><field name="name"/><field name="company_id"/><field name="date_from"/><field name="date_to"/><field name="kind"/><field name="state"/></list></field>
+  </record>
+  <record id="run_form" model="ir.ui.view">
+    <field name="name">hr.payslip.run.form</field><field name="model">hr.payslip.run</field>
+    <field name="arch" type="xml">
+      <form string="Payroll batch">
+        <header>
+          <button name="action_compute" type="object" string="Compute payslips" class="btn-primary" invisible="state != 'draft'"/>
+          <button name="action_approve" type="object" string="Approve payroll" class="btn-primary" groups="hr_payroll.group_payroll_manager" invisible="state != 'computed'"/>
+          <button name="action_reset" type="object" string="Return to draft" invisible="state != 'computed'"/>
+          <field name="state" widget="statusbar"/>
+        </header>
+        <sheet>
+          <group><field name="id" invisible="1"/><field name="name" readonly="state != 'draft'"/><field name="company_id" readonly="id"/><field name="kind" readonly="state != 'draft'"/><field name="structure_id" readonly="state != 'draft'"/><field name="date_from" readonly="state != 'draft'"/><field name="date_to" readonly="state != 'draft'"/><field name="approved_by" readonly="1" invisible="state != 'approved'"/></group>
+          <notebook>
+            <page string="Payslips"><field name="slip_ids" readonly="1" context="{'list_view_ref':'hr_payroll.slip_ids_sublist'}"/></page>
+            <page string="Inputs"><field name="input_ids" context="{'list_view_ref':'hr_payroll.input_ids_sublist','default_company_id':company_id}" readonly="state != 'draft'"/></page>
+          </notebook>
+        </sheet>
+      </form>
+    </field>
+  </record>
+  <record id="payslip_list" model="ir.ui.view">
+    <field name="name">hr.payslip.list</field><field name="model">hr.payslip</field>
+    <field name="arch" type="xml"><list string="Payslips" create="0" delete="0"><field name="name"/><field name="employee_id"/><field name="run_id" groups="hr_payroll.group_payroll_user"/><field name="date_from"/><field name="date_to"/><field name="net_amount"/><field name="state"/></list></field>
+  </record>
+  <record id="payslip_form" model="ir.ui.view">
+    <field name="name">hr.payslip.form</field><field name="model">hr.payslip</field>
+    <field name="arch" type="xml"><form string="Payslip" create="0" edit="0" delete="0"><header><field name="state" widget="statusbar"/></header><sheet>
+      <group><field name="name"/><field name="employee_id"/><field name="company_id"/><field name="run_id" groups="hr_payroll.group_payroll_user"/><field name="contract_id" groups="hr_payroll.group_payroll_user"/><field name="structure_id" groups="hr_payroll.group_payroll_user"/><field name="date_from"/><field name="date_to"/><field name="net_amount"/></group>
+      <notebook><page string="Calculation"><field name="line_ids" readonly="1" context="{'list_view_ref':'hr_payroll.line_ids_sublist'}"/></page>
+      <page string="Source values" groups="hr_payroll.group_payroll_user"><field name="calculation_context" readonly="1"/></page></notebook>
+    </sheet></form></field>
+  </record>
+  <record id="line_form" model="ir.ui.view">
+    <field name="name">hr.payslip.line.form</field><field name="model">hr.payslip.line</field>
+    <field name="arch" type="xml"><form string="Payslip line" create="0" edit="0" delete="0"><sheet><group><field name="slip_id"/><field name="name"/><field name="code"/><field name="amount"/><field name="affects_net"/><field name="rule_id" groups="hr_payroll.group_payroll_user"/><field name="calculation" groups="hr_payroll.group_payroll_user"/></group></sheet></form></field>
+  </record>
+  <record id="rule_list" model="ir.ui.view">
+    <field name="name">hr.salary.rule.list</field><field name="model">hr.salary.rule</field>
+    <field name="arch" type="xml"><list string="Salary rules"><field name="sequence"/><field name="code"/><field name="name"/><field name="structure_id"/><field name="kind"/><field name="affects_net"/></list></field>
+  </record>
+  <record id="preview_form" model="ir.ui.view"><field name="name">hr.payroll.formula.preview.form</field><field name="model">hr.payroll.formula.preview</field><field name="arch" type="xml"><form string="Test salary formula"><group><field name="rule_id"/><field name="sample" widget="code" options="{'mode':'json'}" placeholder='{"wage":"10000000","inputs":{},"results":{},"categories":{}}'/></group><footer><button name="action_simulate" type="object" string="Calculate" class="btn-primary"/><button special="cancel" string="Close"/></footer></form></field></record>
+  <record id="rule_form" model="ir.ui.view">
+    <field name="name">hr.salary.rule.form</field><field name="model">hr.salary.rule</field>
+    <field name="arch" type="xml"><form string="Salary rule"><header><button name="action_open_preview" type="object" string="Test formula" invisible="kind != 'luau'"/></header><sheet><group><field name="name"/><field name="company_id"/><field name="structure_id"/><field name="code"/><field name="sequence"/><field name="kind"/><field name="category_id"/><field name="effective_from"/><field name="effective_to"/><field name="affects_net"/><field name="required_input" invisible="kind != 'input'"/><field name="amount" invisible="kind != 'fixed'"/><field name="rate" invisible="kind != 'percentage'"/><field name="base_code" invisible="kind != 'percentage'"/><field name="requires_codes" invisible="kind != 'luau'"/><field name="parameter_keys" invisible="kind != 'luau'"/></group><group><field name="formula" string="Luau formula" invisible="kind != 'luau'" widget="code" options="{'mode':'lua'}" placeholder="return money.mul(wage, '0.10')"/></group></sheet></form></field>
+  </record>
+  <record id="structure_list" model="ir.ui.view">
+    <field name="name">hr.payroll.structure.list</field><field name="model">hr.payroll.structure</field>
+    <field name="arch" type="xml"><list string="Salary structures"><field name="name"/><field name="company_id"/></list></field>
+  </record>
+  <record id="structure_form" model="ir.ui.view">
+    <field name="name">hr.payroll.structure.form</field><field name="model">hr.payroll.structure</field>
+    <field name="arch" type="xml"><form string="Salary structure"><sheet><group><field name="name"/><field name="company_id"/></group><notebook><page string="Salary rules"><field name="rule_ids" context="{'list_view_ref':'hr_payroll.rule_ids_sublist','default_company_id':company_id}"/></page></notebook></sheet></form></field>
+  </record>
+  <record id="contract_parameter_list" model="ir.ui.view">
+    <field name="name">hr.payroll.contract.parameter.list</field><field name="model">hr.payroll.contract.parameter</field>
+    <field name="arch" type="xml"><list string="Contract payroll values"><field name="code"/><field name="amount"/></list></field>
+  </record>
+  <record id="contract_parameter_form" model="ir.ui.view">
+    <field name="name">hr.payroll.contract.parameter.form</field><field name="model">hr.payroll.contract.parameter</field>
+    <field name="arch" type="xml"><form string="Contract payroll value"><sheet><group><field name="company_id"/><field name="contract_id"/><field name="code"/><field name="amount"/></group></sheet></form></field>
+  </record>
+  <record id="contract_payroll_form" model="ir.ui.view"><field name="name">hr.employee.version.payroll</field><field name="model">hr.employee.version</field><field name="inherit_id" ref="hr.hr_employee_version_view_form"/><field name="arch" type="xml"><xpath expr="//field[@name='wage']" position="after"><field name="payroll_structure_id" groups="hr_payroll.group_payroll_user"/>
+    <field name="payroll_parameter_ids" groups="hr_payroll.group_payroll_user" context="{'default_company_id':company_id,'list_view_ref':'hr_payroll.contract_parameter_list','form_view_ref':'hr_payroll.contract_parameter_form'}"/></xpath></field></record>
+  <record id="employee_payroll_form" model="ir.ui.view"><field name="name">hr.employee.payroll</field><field name="model">hr.employee</field><field name="inherit_id" ref="hr.hr_employee_view_form"/><field name="arch" type="xml"><xpath expr="//header" position="inside"><button type="object" name="action_open_payslips" string="Open payslips" groups="hr_payroll.group_payroll_user"/></xpath><xpath expr="//notebook" position="inside"><page string="Payslips" groups="hr_payroll.group_payroll_user"><field name="payslip_ids" readonly="1" context="{'list_view_ref':'hr_payroll.payslip_ids_sublist'}"/></page></xpath></field></record>
+  <record id="action_runs" model="ir.actions.act_window"><field name="name">Payroll batches</field><field name="res_model">hr.payslip.run</field><field name="view_mode">list,form</field></record>
+  <record id="action_payslips" model="ir.actions.act_window"><field name="name">Payslips</field><field name="res_model">hr.payslip</field><field name="view_mode">list,form</field></record>
+  <record id="action_structures" model="ir.actions.act_window"><field name="name">Salary structures</field><field name="res_model">hr.payroll.structure</field><field name="view_mode">list,form</field></record>
+  <record id="action_rules" model="ir.actions.act_window"><field name="name">Salary rules</field><field name="res_model">hr.salary.rule</field><field name="view_mode">list,form</field></record>
+  <menuitem id="menu_payroll" name="Payroll" parent="hr.hr_menu_root" sequence="45" groups="hr_payroll.group_payroll_user"/>
+  <record id="menu_payroll" model="ir.ui.menu"><field name="web_icon">lucide:banknote</field></record>
+  <menuitem id="menu_runs" name="Payroll batches" parent="menu_payroll" action="action_runs" sequence="10"/>
+  <record id="menu_runs" model="ir.ui.menu"><field name="web_icon">lucide:calendar-days</field></record>
+  <menuitem id="menu_payslips" name="Payslips" parent="menu_payroll" action="action_payslips" sequence="20"/>
+  <record id="menu_payslips" model="ir.ui.menu"><field name="web_icon">lucide:receipt</field></record>
+  <menuitem id="menu_structures" name="Salary structures" parent="menu_payroll" action="action_structures" sequence="80"/>
+  <record id="menu_structures" model="ir.ui.menu"><field name="web_icon">lucide:layers</field></record>
+  <menuitem id="menu_rules" name="Salary rules" parent="menu_payroll" action="action_rules" sequence="85"/>
+  <record id="menu_rules" model="ir.ui.menu"><field name="web_icon">lucide:calculator</field></record>
+  <record id="action_check_batches" model="ir.actions.server">
+    <field name="name">Check payroll batch status</field><field name="model_id" ref="model_hr_payslip_run"/><field name="binding_model_id" ref="model_hr_payslip_run"/>
+    <field name="group_ids" eval="[Command.link(ref('group_payroll_user'))]"/><field name="state">code</field>
+    <field name="code"><![CDATA[local ids = {}
+for _, record in ipairs(records) do table.insert(ids, record.id) end
+local counts = { draft = 0, computed = 0, approved = 0 }
+for _, batch in ipairs(env.read("hr.payslip.run", ids, {"state"})) do
+    counts[batch.state] += 1
+end
+return { type = "ir.actions.client", tag = "display_notification", params = {
+    title = "Payroll status",
+    message = string.format("%d draft, %d awaiting approval, %d approved", counts.draft, counts.computed, counts.approved)
+} }
+]]></field>
+  </record>
+  <record id="category_list" model="ir.ui.view"><field name="name">hr.salary.rule.category.list</field><field name="model">hr.salary.rule.category</field><field name="arch" type="xml"><list><field name="code"/><field name="name"/><field name="company_id"/></list></field></record>
+  <record id="category_form" model="ir.ui.view"><field name="name">hr.salary.rule.category.form</field><field name="model">hr.salary.rule.category</field><field name="arch" type="xml"><form><group><field name="code"/><field name="name"/><field name="company_id"/></group></form></field></record>
+  <record id="action_categories" model="ir.actions.act_window"><field name="name">Salary rule categories</field><field name="res_model">hr.salary.rule.category</field><field name="view_mode">list,form</field></record>
+  <menuitem id="menu_categories" name="Salary rule categories" action="action_categories" parent="menu_payroll" sequence="90"/>
+  <record id="action_queue_compute" model="ir.actions.server"><field name="name">Compute draft payroll batches</field><field name="model_id" ref="model_hr_payslip_run"/><field name="binding_model_id" ref="model_hr_payslip_run"/><field name="group_ids" eval="[Command.link(ref('group_payroll_user'))]"/><field name="state">code</field><field name="code"><![CDATA[for _, batch in ipairs(records) do
+    env.create("hr.payroll.compute.request", {run_id = batch.id})
+end
+return {type="ir.actions.client",tag="display_notification",params={title="Payroll",message=string.format("%d batch(es) queued", #records)}}
+]]></field></record>
+  <record id="action_my_payslips" model="ir.actions.act_window">
+    <field name="name">My Payslips</field><field name="res_model">hr.payslip</field><field name="view_mode">list,form</field>
+    <field name="domain">[('employee_id.user_id','=',uid),('state','=','approved')]</field>
+  </record>
+  <menuitem id="menu_my_payslips" name="My Payslips" parent="hr.hr_menu_root" action="action_my_payslips" groups="base.group_user" sequence="24"/>
+  <record id="slip_ids_sublist" model="ir.ui.view"><field name="name">hr.payslip.slip_ids.list</field><field name="model">hr.payslip</field><field name="priority">32</field><field name="arch" type="xml"><list><field name="name"/><field name="employee_id"/><field name="date_from"/><field name="date_to"/><field name="net_amount"/><field name="state"/></list></field></record>
+  <record id="input_ids_sublist" model="ir.ui.view"><field name="name">hr.payslip.input.input_ids.list</field><field name="model">hr.payslip.input</field><field name="priority">32</field><field name="arch" type="xml"><list><field name="company_id" invisible="1"/><field name="employee_id"/><field name="contract_id"/><field name="code"/><field name="amount"/></list></field></record>
+  <record id="line_ids_sublist" model="ir.ui.view"><field name="name">hr.payslip.line.line_ids.list</field><field name="model">hr.payslip.line</field><field name="priority">32</field><field name="arch" type="xml"><list><field name="sequence"/><field name="code"/><field name="name"/><field name="amount"/><field name="affects_net"/></list></field></record>
+  <record id="rule_ids_sublist" model="ir.ui.view"><field name="name">hr.salary.rule.rule_ids.list</field><field name="model">hr.salary.rule</field><field name="priority">32</field><field name="arch" type="xml"><list><field name="sequence"/><field name="code"/><field name="name"/><field name="kind"/><field name="affects_net"/></list></field></record>
+  <record id="payslip_ids_sublist" model="ir.ui.view"><field name="name">hr.payslip.payslip_ids.list</field><field name="model">hr.payslip</field><field name="priority">32</field><field name="arch" type="xml"><list><field name="name"/><field name="date_from"/><field name="date_to"/><field name="net_amount"/><field name="state"/></list></field></record>
+</erp>

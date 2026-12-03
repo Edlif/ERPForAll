@@ -122,28 +122,56 @@ function applyLinePayload(subview: Subview | undefined, previous: Line | undefin
 /** Apply an onchange's one2many commands to the lines the form holds. */
 function lineDiff(previous: unknown, update: unknown, subview?: Subview): Line[] {
   let values = lines(previous, "previous lines");
-  for (const raw of array(update, "line commands")) {
+  const commands = array(update, "line commands");
+  // Bulk onchange responses can link or update every row. Keep a first-match index for this
+  // response only; a single command can use a scan without allocating a map.
+  let stored: Map<number, number> | undefined;
+  function storedIndex(id: number): number {
+    if (commands.length === 1) return values.findIndex(line => line["id"] === id);
+    if (!stored) {
+      stored = new Map();
+      for (const [index, line] of values.entries()) {
+        const key = line["id"];
+        if (typeof key === "number" && !stored.has(key)) stored.set(key, index);
+      }
+    }
+    return stored.get(id) ?? -1;
+  }
+  for (const raw of commands) {
     const command = array(raw, "line command"), code = command[0];
-    if (code === 5) { values = []; continue; }
-    if (code === 0) { values.push({ ...applyLinePayload(subview, undefined, object(command[2], "new line"), true), __key: newLineKey() }); continue; }
+    if (code === 5) { values = []; stored?.clear(); continue; }
+    if (code === 0) {
+      const line = { ...applyLinePayload(subview, undefined, object(command[2], "new line"), true), __key: newLineKey() };
+      values.push(line);
+      // A server-supplied projection can already carry its stored ID.
+      if ("id" in line && typeof line.id === "number" && stored && !stored.has(line.id)) stored.set(line.id, values.length - 1);
+      continue;
+    }
     const ref = command[1];
     if (typeof ref === "string" && ref) {
       // a line not stored yet, named by the `__key` the client sent with it
       const unsaved = (line: Line): boolean => line["id"] === undefined && line["__key"] === ref;
-      if (code === 2 || code === 3) { values = values.filter(line => !unsaved(line)); continue; }
+      if (code === 2 || code === 3) { values = values.filter(line => !unsaved(line)); stored = undefined; continue; }
       if (code !== 1) throw new ClientError("unsupported", "Onchange returned a line command for a line that is not stored yet.");
       const index = values.findIndex(unsaved);
       if (index < 0) throw new ClientError("server", "Onchange updated an unknown line.");
       values[index] = applyLinePayload(subview, values[index], object(command[2], "line update"), false);
+      if (values[index]!["id"] !== undefined) stored = undefined;
       continue;
     }
     if (typeof ref !== "number") throw new ClientError("unsupported", "Onchange returned a line command for a line that is not stored yet.");
     const id = integer(ref, "line id");
     if (id === 0) throw new ClientError("server", "Onchange returned a line command for a line it cannot name.");
-    if (code === 2 || code === 3) values = values.filter(line => line["id"] !== id);
-    else if (code === 4) { if (!values.some(line => line["id"] === id)) values.push({ ...(command[2] && typeof command[2] === "object" ? applyLinePayload(subview, undefined, object(command[2], "linked line"), true) : {}), id }); }
-    else if (code === 1) {
-      const index = values.findIndex(line => line["id"] === id);
+    if (code === 2 || code === 3) {
+      values = values.filter(line => line["id"] !== id);
+      stored = undefined;
+    } else if (code === 4) {
+      if (storedIndex(id) < 0) {
+        values.push({ ...(command[2] && typeof command[2] === "object" ? applyLinePayload(subview, undefined, object(command[2], "linked line"), true) : {}), id });
+        stored?.set(id, values.length - 1);
+      }
+    } else if (code === 1) {
+      const index = storedIndex(id);
       if (index < 0) throw new ClientError("server", "Onchange updated an unknown line.");
       values[index] = { ...applyLinePayload(subview, values[index], object(command[2], "line update"), false), id };
     } else throw new ClientError("unsupported", "Unsupported line command.");
