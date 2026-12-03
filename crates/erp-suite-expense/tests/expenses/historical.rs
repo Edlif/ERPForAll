@@ -343,5 +343,8 @@ async fn person(tx: &mut Transaction, name: &str, group: i64, company: i64) -> i
 #[path = "historical/claimant.rs"]
 mod claimant;
 
+#[path = "historical/empty.rs"]
+mod empty;
+
 #[path = "historical/streamed.rs"]
 mod streamed;

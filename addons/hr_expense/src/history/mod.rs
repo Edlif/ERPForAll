@@ -50,7 +50,7 @@ pub struct Report {
     pub source_system: Option<Arc<str>>,
     #[field(char, required)]
     pub source_key: Option<Arc<str>>,
-    #[field(selection,selection=[("employee","Employee"),("company","Company")],required)]
+    #[field(selection,selection=[("employee","Employee"),("company","Company")])]
     pub paid_by: Option<Arc<str>>,
     #[field(selection,selection=[("draft","Draft"),("submitted","Submitted"),("approved","Approved"),("posted","Posted"),("paid","Paid"),("reversed","Reversed"),("refused","Refused")],required)]
     pub state: Option<Arc<str>>,

@@ -166,20 +166,35 @@ async fn evidence(tx: &mut Transaction, env: &Env, v: &Json, company: i64) -> Re
             "Use the original company's accounting currency.",
         ));
     }
-    let paid_by = text(v, "paid_by")?;
     let state = text(v, "state")?;
     let total = amount(v, "amount_company")?;
-    if !matches!(paid_by, "employee" | "company")
-        || !matches!(
-            state,
-            "draft" | "submitted" | "approved" | "posted" | "paid" | "reversed" | "refused"
-        )
-        || total < Decimal::ZERO
+    if !matches!(
+        state,
+        "draft" | "submitted" | "approved" | "posted" | "paid" | "reversed" | "refused"
+    ) || total < Decimal::ZERO
     {
         return Err(invalid("payer, state or amount"));
     }
     let movement = optional_id(v, "move_id")?;
     let reversal = optional_id(v, "reversal_id")?;
+    let original_items = list(v, "items")?;
+    let original_settlements = list(v, "settlements")?;
+    let paid_by = match v.get("paid_by") {
+        Some(Json::String(payer)) if matches!(payer.as_str(), "employee" | "company") => {
+            Some(payer.as_str())
+        }
+        None | Some(Json::Null)
+            if matches!(state, "draft" | "submitted" | "refused")
+                && total == Decimal::ZERO
+                && original_items.is_empty()
+                && movement.is_none()
+                && reversal.is_none()
+                && original_settlements.is_empty() =>
+        {
+            None
+        }
+        _ => return Err(invalid("paid_by")),
+    };
     if matches!(state, "posted" | "paid" | "reversed") != movement.is_some()
         || (state == "reversed") != reversal.is_some()
     {
@@ -214,7 +229,10 @@ async fn evidence(tx: &mut Transaction, env: &Env, v: &Json, company: i64) -> Re
         .set_cell("company_currency_id", Cell::Id(curr))
         .set_cell("date", Cell::Date(date(v, "date")?))
         .set_cell("state", Cell::Str(state.into()))
-        .set_cell("paid_by", Cell::Str(paid_by.into()))
+        .set_cell(
+            "paid_by",
+            paid_by.map_or(Cell::Null, |v| Cell::Str(v.into())),
+        )
         .set_cell("amount_company", Cell::Decimal(total))
         .set_cell("original", Cell::Json(Arc::new(v.clone())));
     if let Some(m) = movement {
@@ -247,7 +265,7 @@ async fn evidence(tx: &mut Transaction, env: &Env, v: &Json, company: i64) -> Re
     let mut actual_total = Decimal::ZERO;
     let mut used = BTreeSet::new();
     let mut currencies = BTreeSet::from([curr]);
-    for item in list(v, "items")? {
+    for item in original_items {
         keys(
             item,
             &[
@@ -319,7 +337,7 @@ async fn evidence(tx: &mut Transaction, env: &Env, v: &Json, company: i64) -> Re
     }
     let mut partials = BTreeSet::new();
     let mut matched = Decimal::ZERO;
-    for payment in list(v, "settlements")? {
+    for payment in original_settlements {
         keys(
             payment,
             &[
@@ -362,7 +380,7 @@ async fn evidence(tx: &mut Transaction, env: &Env, v: &Json, company: i64) -> Re
         return Err(invalid("settlements exceed the original amount"));
     }
     if state == "paid" && matched != total {
-        if paid_by == "employee" {
+        if paid_by == Some("employee") {
             return Err(Error::validation(
                 "Employee reimbursement must match the original reconciled settlement total.",
             ));
