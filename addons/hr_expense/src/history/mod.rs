@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 //! Dated claims received from a previous system. Live reimbursement and posting never select these records.
+use erp_sdk::ValueMap;
 use erp_sdk::prelude::*;
 mod ledger;
 mod restore;
@@ -99,6 +100,38 @@ pub struct Report {
         copy = false
     )]
     pub original: Option<erp_sdk::serde_json::Value>,
+}
+
+#[methods(Report, addon = "hr_expense")]
+impl Report {
+    #[method]
+    #[rpc(effect=read)]
+    async fn action_open_receipts(this: &RecordSet<Report>, tx: &mut Transaction) -> Result<Value> {
+        let report = this.as_records();
+        let id = report.ensure_one()?.int()?;
+        report.check_access(tx, erp_sdk::Operation::Read).await?;
+        Ok(Value::Map(Arc::new(ValueMap::from([
+            ("type".into(), Value::str("ir.actions.act_window")),
+            ("name".into(), Value::str("Original receipts")),
+            ("res_model".into(), Value::str("hr.expense.history.receipt")),
+            ("target".into(), Value::str("current")),
+            (
+                "views".into(),
+                Value::list([
+                    Value::list([Value::False, Value::str("list")]),
+                    Value::list([Value::False, Value::str("form")]),
+                ]),
+            ),
+            (
+                "domain".into(),
+                Value::list([Value::list([
+                    Value::str("report_id"),
+                    Value::str("="),
+                    Value::Int(id),
+                ])]),
+            ),
+        ]))))
+    }
 }
 
 #[model(name="hr.expense.history.item",description="Historical expense item",

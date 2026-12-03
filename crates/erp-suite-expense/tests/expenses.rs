@@ -723,9 +723,37 @@ async fn verify_spend_report(tx: &mut Transaction, company: i64) {
 }
 
 async fn verify_expense_views(tx: &mut Transaction, finance: bool) {
+    let action: i64 = tx
+        .query(
+            "SELECT res_id::bigint FROM ir_model_data WHERE module='hr_expense' AND name='action_history'",
+            &[],
+        )
+        .await
+        .unwrap()[0]
+        .get(0);
+    let _: Value = tx
+        .env()
+        .records("ir.actions.act_window")
+        .unwrap()
+        .browse([action])
+        .unwrap()
+        .call(
+            tx,
+            "erp_load_web_action_views",
+            (
+                1u64,
+                Option::<erp_sdk::ValueMap>::None,
+                Option::<bool>::None,
+            ),
+        )
+        .await
+        .unwrap();
     let mut errors = Vec::new();
     for (model, kinds) in [
         ("hr.expense", &["list", "form", "search"][..]),
+        ("hr.expense.history", &["list", "form"][..]),
+        ("hr.expense.history.item", &["list", "form"][..]),
+        ("hr.expense.history.receipt", &["list", "form"][..]),
         ("hr.expense.category", &["list", "form"][..]),
         ("hr.expense.split", &["list", "form"][..]),
         ("hr.expense.advance", &["list", "form"][..]),
@@ -744,6 +772,9 @@ async fn verify_expense_views(tx: &mut Transaction, finance: bool) {
             && !matches!(
                 model,
                 "hr.expense"
+                    | "hr.expense.history"
+                    | "hr.expense.history.item"
+                    | "hr.expense.history.receipt"
                     | "hr.expense.category"
                     | "hr.expense.split"
                     | "hr.expense.advance"

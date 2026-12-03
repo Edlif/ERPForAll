@@ -213,6 +213,25 @@ fn completed_expense_evidence_binds_existing_books_and_keeps_the_receipt_private
                 .unwrap(),
             costline
         );
+        let Value::Map(action) = r
+            .call::<_, Value>(&mut tx, "action_open_receipts", ())
+            .await
+            .unwrap()
+        else {
+            panic!("Expected original receipt navigation");
+        };
+        assert_eq!(
+            action.get("res_model"),
+            Some(&Value::str("hr.expense.history.receipt"))
+        );
+        assert_eq!(
+            action.get("domain"),
+            Some(&Value::list([Value::list([
+                Value::str("report_id"),
+                Value::str("="),
+                Value::Int(id)
+            ])]))
+        );
         let file = r.related(&mut tx, "receipt_ids").await.unwrap();
         let receipt_id = file.int().unwrap();
         file.call::<_, ()>(&mut tx, "restore_content", ("YWJj".to_owned(),))
