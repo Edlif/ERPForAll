@@ -17,6 +17,97 @@ async fn harness() -> Harness {
 }
 
 #[tokio::test]
+async fn generated_default_variant_uses_its_templates_active_state() {
+    let h = harness().await;
+    let mut tx = h.begin().await.unwrap();
+    let templates = tx
+        .env()
+        .records("product.template")
+        .unwrap()
+        .create(
+            &mut tx,
+            vec![
+                RawVals::new().set_cell("name", Cell::Str("Active item".into())),
+                RawVals::new()
+                    .set_cell("name", Cell::Str("Archived item".into()))
+                    .set_cell("active", Cell::Bool(false)),
+            ],
+        )
+        .await
+        .unwrap();
+    let variants = tx
+        .env()
+        .with_context([("active_test", Value::Bool(false))])
+        .records("product.product")
+        .unwrap();
+    for (id, expected) in templates.ids().iter().zip([true, false]) {
+        let domain = Domain::condition("product_tmpl_id", Operator::Eq, *id).unwrap();
+        let child = variants.search(&mut tx, &domain).await.unwrap();
+        assert_eq!(child.len(), 1);
+        assert_eq!(
+            child.cell(&mut tx, "active").await.unwrap(),
+            Cell::Bool(expected)
+        );
+    }
+}
+
+#[tokio::test]
+async fn rpc_import_of_archived_template_keeps_its_generated_variant_archived() -> Result<()> {
+    use erp_sdk::rpc::{Exposure, RpcArgs};
+
+    let h = harness().await;
+    let mut tx = h.begin().await.unwrap();
+    let model = h.registry().model_id("product.template").unwrap();
+    let Some(Exposure::Exposed(load)) = h.orm().exposure().get(model, "load") else {
+        return Err(Error::validation(
+            "The product template load RPC must be exposed",
+        ));
+    };
+    let templates = tx.env().records("product.template").unwrap();
+    let args = RpcArgs::new(erp_sdk::ValueMap::from([
+        (
+            "fields".into(),
+            Value::list([Value::str("name"), Value::str("active")]),
+        ),
+        (
+            "data".into(),
+            Value::list([Value::list([
+                Value::str("Archived catalogue item"),
+                Value::str("false"),
+            ])]),
+        ),
+    ]));
+    let result = load.call(&mut tx, templates, args).await.unwrap();
+    let Value::Map(output) = result else {
+        return Err(Error::validation("import returned no result"));
+    };
+    assert!(matches!(output.get("messages"), Some(Value::List(items)) if items.is_empty()));
+    let Some(Value::List(ids)) = output.get("ids") else {
+        return Err(Error::validation("import returned no template IDs"));
+    };
+    let [Value::Int(id)] = ids.as_ref() else {
+        return Err(Error::validation("expected one imported template"));
+    };
+    let variants = tx.env().records("product.product").unwrap();
+    let domain = Domain::condition("product_tmpl_id", Operator::Eq, *id).unwrap();
+    assert!(variants.search(&mut tx, &domain).await.unwrap().is_empty());
+    let archived = tx
+        .env()
+        .with_context([("active_test", Value::Bool(false))])
+        .records("product.product")
+        .unwrap()
+        .search(&mut tx, &domain)
+        .await
+        .unwrap();
+    assert_eq!(archived.len(), 1);
+    assert_eq!(
+        archived.cell(&mut tx, "active").await.unwrap(),
+        Cell::Bool(false)
+    );
+    Ok(())
+}
+
+#[tokio::test]
 async fn test_variant_generation_always_matrix() {
     let h = harness().await;
     let mut tx = h.begin().await.unwrap();

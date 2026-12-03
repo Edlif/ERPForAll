@@ -375,14 +375,16 @@ impl ProductTemplate {
             if !bypass_create_variant {
                 let prod_model = this.env().records("product.product")?;
                 let mut variant_values = Vec::new();
-                for (tmpl_id, (barcode, default_code, standard_price)) in
-                    records.rec_ids().iter().zip(mirrored)
+                let active_flags = records.cells(tx, "active").await?;
+                for ((tmpl_id, (barcode, default_code, standard_price)), active) in
+                    records.rec_ids().iter().zip(mirrored).zip(active_flags)
                 {
                     let tmpl = this.browse(vec![tmpl_id.get()])?;
                     let attr_lines = tmpl.mapped(tx, ProductTemplate::ATTRIBUTE_LINE_IDS).await?;
                     if attr_lines.iter().flatten().next().is_none() {
-                        let mut prod_vals =
-                            RawVals::new().set_cell("product_tmpl_id", Cell::Id(tmpl_id.get()));
+                        let mut prod_vals = RawVals::new()
+                            .set_cell("product_tmpl_id", Cell::Id(tmpl_id.get()))
+                            .set_cell("active", active);
                         if let Some(bc) = barcode {
                             prod_vals = prod_vals.set_cell("barcode", Cell::Str(bc));
                         }
