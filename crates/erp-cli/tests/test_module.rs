@@ -42,11 +42,22 @@ struct RecordingExecutor {
     install_count: Arc<AtomicUsize>,
     upgrade_count: Arc<AtomicUsize>,
     uninstall_count: Arc<AtomicUsize>,
+    package_reads: Arc<AtomicUsize>,
+    packages: Vec<Arc<erp_modules::Manifest>>,
     /// `(requested, plan)` of each call.
     requests: Arc<Mutex<Vec<Call>>>,
 }
 
 impl ModuleLifecycleExecutor for RecordingExecutor {
+    fn installed_package_manifests(
+        &self,
+        _: &DatabaseName,
+        _: Option<&erp_server::config::ServerConfig>,
+    ) -> erp_cli::Result<Vec<Arc<erp_modules::Manifest>>> {
+        self.package_reads.fetch_add(1, Ordering::SeqCst);
+        Ok(self.packages.clone())
+    }
+
     fn execute(
         &self,
         operation: ModuleOperation,
@@ -162,6 +173,50 @@ fn test_module_install_dependency_resolution_topological_order() {
 
     // Must resolve base first, then addon_a, then addon_b
     assert_eq!(names, vec!["base", "addon_a", "addon_b"]);
+}
+
+#[test]
+fn live_planner_resolves_transitive_installed_packages_once() {
+    let tmp = tempdir().expect("tempdir");
+    create_mock_addon(tmp.path(), "base", &[]);
+    create_mock_addon(tmp.path(), "document", &["pack", "helper"]);
+    let manifest = |name: &str, dependency: &str| {
+        let toml = format!(
+            "name = '{name}'\nversion = '1.0.0'\nlicense = 'MIT'\ndepends = ['{dependency}']"
+        );
+        Arc::new(erp_modules::Manifest::from_toml(name, &toml).expect("valid package manifest"))
+    };
+    let executor = RecordingExecutor {
+        packages: vec![manifest("pack", "helper"), manifest("helper", "base")],
+        ..Default::default()
+    };
+    let operation = |dry_run| {
+        ModuleAction::Install(
+            ModuleOpArgs::new(
+                DatabaseName::new("test_db").unwrap(),
+                vec![ModuleName::new("document").unwrap()],
+            )
+            .with_addons_path(vec![tmp.path().to_owned()])
+            .with_dry_run(dry_run),
+        )
+    };
+    assert!(matches!(
+        execute_module_command_with_executor(&operation(true), &executor),
+        Err(CliError::MissingDependency { .. })
+    ));
+    assert_eq!(executor.package_reads.load(Ordering::SeqCst), 0);
+    let plan = execute_module_command_with_executor(&operation(false), &executor).unwrap();
+    assert_eq!(
+        plan.iter().map(ModuleName::as_str).collect::<Vec<_>>(),
+        ["base", "helper", "pack", "document"]
+    );
+    assert_eq!(executor.package_reads.load(Ordering::SeqCst), 1);
+    let missing = RecordingExecutor::default();
+    assert!(matches!(
+        execute_module_command_with_executor(&operation(false), &missing),
+        Err(CliError::MissingDependency { .. })
+    ));
+    assert!(missing.requests.lock().unwrap().is_empty());
 }
 
 #[test]

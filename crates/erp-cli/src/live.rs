@@ -32,6 +32,41 @@ const POOL_SIZE: usize = 4;
 pub struct DefaultLifecycleExecutor;
 
 impl ModuleLifecycleExecutor for DefaultLifecycleExecutor {
+    fn installed_package_manifests(
+        &self,
+        database: &DatabaseName,
+        config: Option<&erp_server::config::ServerConfig>,
+    ) -> Result<Vec<Arc<erp_modules::Manifest>>> {
+        let connection = match config {
+            Some(config) => config.owner_connection(),
+            None => connection_config(database)?,
+        };
+        crate::human::runtime()?.block_on(async {
+            // Discovery only. Verify the stored components through the same lifecycle as the
+            // executing node without binding a second settings catalogue or recovering jobs.
+            let pool = lifecycle_pool(connection, POOL_SIZE)?;
+            let host = WasmHost::new().map_err(|e| {
+                CliError::Execution(format!("could not start the WebAssembly host: {e}"))
+            })?;
+            let packages =
+                WasmPackages::new(Arc::new(HostLoader::new(Arc::new(host), Limits::default())));
+            let system = Arc::new(
+                ModuleSystem::builder(pool, AddonIndex::new(false))
+                    .package_runtime(packages.clone())
+                    .build()
+                    .map_err(operation_error)?,
+            );
+            WasmLifecycle::new(system.clone(), packages)
+                .admit_installed_packages()
+                .await
+                .map_err(operation_error)?;
+            let manifests = system
+                .with_index(AddonIndex::discover_all)
+                .map_err(operation_error)?;
+            Ok(manifests.into_values().collect())
+        })
+    }
+
     fn execute(
         &self,
         operation: ModuleOperation,

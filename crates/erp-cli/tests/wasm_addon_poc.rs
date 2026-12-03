@@ -487,6 +487,68 @@ fn big_stack(body: impl std::future::Future<Output = ()> + Send + 'static) {
         .unwrap();
 }
 
+/// An installed package has no source directory in a normal release. A local CLI install must
+/// admit that dependency just as the server's installation endpoint does.
+#[test]
+#[ignore = "needs the sample package built by scripts/wasm-poc.sh (ERP_POC_PACKAGES)"]
+fn directory_addon_can_depend_on_a_database_package() {
+    big_stack(async {
+        let db = TestDb::create().await.unwrap();
+        let role = format!("{}_web", db.name());
+        create_role(&db, &role).await;
+        let dir = tempfile::tempdir().unwrap();
+        let addons = dir.path().join("addons");
+        copy_dir(
+            &Path::new(env!("CARGO_MANIFEST_DIR")).join("../../addons"),
+            &addons,
+        );
+        assert!(!addons.join("sample_library_wasm").exists());
+        let config = config(dir.path(), &db, free_port(), &role, &addons);
+        initialize(&config, dir.path());
+        let install = |name: &str| {
+            erp(&[
+                "module".as_ref(),
+                "install".as_ref(),
+                "-d".as_ref(),
+                db.name().as_ref(),
+                "--config".as_ref(),
+                config.as_os_str(),
+                name.as_ref(),
+            ])
+        };
+        let base = install("sample_library");
+        assert!(base.status.success(), "{}", text(&base.stderr));
+        result_of(&operator(
+            "install",
+            &config,
+            db.name(),
+            &package("sample_library_wasm"),
+            &["--approve", "none"],
+        ));
+        let extension = addons.join("library_extension");
+        fs::create_dir_all(extension.join("models")).unwrap();
+        fs::write(extension.join("manifest.toml"), "name='Library Extension'\nversion='1.0.0'\nlicense='MIT'\nauthor='Test'\ndepends=['sample_library_wasm']\n").unwrap();
+        fs::write(extension.join("models/wizard.toml"), "[[model]]\nextend='sample_library.lend.wizard'\n[[model.field]]\nname='review_note'\ntype='char'\n").unwrap();
+        let result = install("library_extension");
+        assert!(result.status.success(), "{}", text(&result.stderr));
+        let client = db.client().await.unwrap();
+        let states: Vec<String> = client
+            .query(
+                "SELECT state FROM ir_module_module
+                 WHERE name IN ('sample_library_wasm','library_extension') ORDER BY name",
+                &[],
+            )
+            .await
+            .unwrap()
+            .iter()
+            .map(|row| row.get(0))
+            .collect();
+        assert_eq!(states, ["installed", "installed"]);
+        drop(client);
+        drop_role(db, &role).await;
+    });
+}
+
 // ---- 1. a running server -----------------------------------------------------------------------
 
 /// stored packages at start-up; no LISTEN-delivery or cache-key tuple proof)

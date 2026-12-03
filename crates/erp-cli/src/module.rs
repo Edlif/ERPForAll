@@ -2,10 +2,11 @@
 
 use crate::args::{DatabaseName, ModuleAction, ModuleOpArgs};
 use crate::error::{CliError, Result};
-use erp_modules::{AddonIndex, LoadMode, ModuleGraph, ModuleName, ModuleState};
+use erp_modules::{AddonIndex, LoadMode, Manifest, ModuleGraph, ModuleName, ModuleState};
 use erp_server::config::ServerConfig;
 use std::collections::{BTreeMap, BinaryHeap, HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 pub mod chart_defaults;
 
@@ -216,6 +217,19 @@ impl std::fmt::Display for ExecutionReport {
 /// [`erp_modules::ModuleSystem`] in one transaction per operation; tests
 /// substitute their own executor.
 pub trait ModuleLifecycleExecutor: Send + Sync {
+    /// Manifests of installed, admitted packages for a dependency absent from the addon directories.
+    /// Called at most once during live planning. Offline planners never open the database.
+    ///
+    /// # Errors
+    /// Returns the target's connection or package admission error.
+    fn installed_package_manifests(
+        &self,
+        _database: &DatabaseName,
+        _config: Option<&ServerConfig>,
+    ) -> Result<Vec<Arc<Manifest>>> {
+        Ok(Vec::new())
+    }
+
     /// Run `operation` on the database of `request`.
     ///
     /// # Errors
@@ -470,7 +484,7 @@ fn resolve_and_execute<E: ModuleLifecycleExecutor>(
         index.add_dev_path(path);
     }
 
-    let discovered = index
+    let mut discovered = index
         .discover_all()
         .map_err(|e| map_discovery_error(e, addons_path))?;
 
@@ -583,7 +597,18 @@ fn resolve_and_execute<E: ModuleLifecycleExecutor>(
                 queue.push_back(mod_name.clone());
             }
 
+            let mut checked_packages = false;
             while let Some(current) = queue.pop_front() {
+                if !discovered.contains_key(&current) && !args.dry_run && !checked_packages {
+                    let packages =
+                        executor.installed_package_manifests(&args.database, config.as_ref())?;
+                    for manifest in packages {
+                        discovered
+                            .entry(manifest.name().clone())
+                            .or_insert(manifest);
+                    }
+                    checked_packages = true;
+                }
                 if let Some(manifest) = discovered.get(&current) {
                     for dep in manifest.depends() {
                         parent_map
