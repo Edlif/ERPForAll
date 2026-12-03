@@ -156,9 +156,25 @@ fn physical_traceability_and_placement_use_standard_forms() {
             "action_view_movement_history",
             "action_view_customer_deliveries",
         ] {
-            assert!(xml.contains(&format!(
-                r#"name="{action}" type="object" class="oe_stat_button""#
-            )));
+            let button = xml
+                .lines()
+                .find(|line| {
+                    line.contains(&format!(
+                        r#"name="{action}" type="object" class="oe_stat_button""#
+                    ))
+                })
+                .expect("native traceability button");
+            let (_, icon) = button
+                .split_once(r#"icon="lucide:"#)
+                .expect("Lucide button icon");
+            let (name, _) = icon.split_once('"').expect("icon name");
+            let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../../web/vendor/lucide/icons")
+                .join(format!("{name}.svg"));
+            assert!(
+                path.is_file(),
+                "{file}: the web client does not ship the {name} icon for {action}"
+            );
         }
     }
     let storage = read("views/stock_storage_views.xml");
