@@ -22,6 +22,7 @@ mod assistant_skills;
 pub mod bundle;
 mod consolidation;
 mod create_invoice;
+mod customer_pricing;
 pub mod discount;
 pub mod downpayment;
 mod invoice_buttons;

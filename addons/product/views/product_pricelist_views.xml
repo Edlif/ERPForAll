@@ -110,4 +110,19 @@
     <field name="view_mode">form</field>
     <field name="sequence" eval="20"/>
   </record>
+  <record id="partner_form_customer_pricelist" model="ir.ui.view">
+    <field name="name">res.partner.form.customer.pricelist</field>
+    <field name="model">res.partner</field><field name="inherit_id" ref="base.partner_form"/>
+    <field name="arch" type="xml"><xpath expr="//field[@name='industry_id']" position="after">
+      <field name="property_product_pricelist" invisible="parent_id and not is_company"/>
+      <field name="commercial_partner_id" string="Customer pricelist from" invisible="not parent_id or is_company" readonly="1"/>
+    </xpath></field>
+  </record>
+  <record id="company_form_customer_pricelist" model="ir.ui.view">
+    <field name="name">res.company.form.customer.pricelist</field>
+    <field name="model">res.company</field><field name="inherit_id" ref="base.settings_companies_form"/>
+    <field name="arch" type="xml"><xpath expr="//field[@name='currency_id']" position="after">
+      <field name="default_customer_pricelist_id" domain="['|', ('company_id', '=', False), ('company_id', '=', id)]"/>
+    </xpath></field>
+  </record>
 </erp>

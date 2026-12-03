@@ -1676,3 +1676,276 @@ fn offered_quotation_operations_use_catalog_pricing_and_the_native_mail_composer
         assert_eq!(text(&mut tx, &order, "state").await, "draft");
     });
 }
+
+#[test]
+fn new_quotes_use_the_commercial_customers_company_price_and_preserve_explicit_choices() {
+    run(async {
+        let (_db, orm) = cloned_sale().await;
+        let mut tx = orm.begin(SUPERUSER_ID).await.unwrap();
+        let home = world(&mut tx).await;
+        let companies = tx.env().records("res.company").unwrap();
+        let primary = companies.browse([home.company]).unwrap();
+        let currency = many2one(&mut tx, &primary, "currency_id").await.unwrap();
+        let other = create(
+            &mut tx,
+            "res.company",
+            RawVals::new()
+                .set_cell("name", Cell::Str("Independent shop".into()))
+                .set_cell("currency_id", Cell::Id(currency)),
+        )
+        .await;
+        let parent = partner(
+            &mut tx,
+            RawVals::new()
+                .set_cell("name", Cell::Str("Commercial customer".into()))
+                .set_cell("is_company", Cell::Bool(true)),
+        )
+        .await;
+        let root_a = tx
+            .env()
+            .with_company(home.company)
+            .unwrap()
+            .records("res.partner")
+            .unwrap()
+            .browse([parent])
+            .unwrap();
+        let root_b = tx
+            .env()
+            .with_company(other)
+            .unwrap()
+            .records("res.partner")
+            .unwrap()
+            .browse([parent])
+            .unwrap();
+        let price = |label: &str, company| {
+            RawVals::new()
+                .set_cell("name", Cell::Str(label.into()))
+                .set_cell("currency_id", Cell::Id(currency))
+                .set_cell("company_id", company)
+        };
+        let base = create(&mut tx, "product.pricelist", price("Default", Cell::Null)).await;
+        let preset = create(
+            &mut tx,
+            "product.pricelist",
+            price("Commercial A", Cell::Id(home.company)),
+        )
+        .await;
+        let b_price = tx
+            .env()
+            .with_company(other)
+            .unwrap()
+            .records("product.pricelist")
+            .unwrap()
+            .create(&mut tx, vec![price("Commercial B", Cell::Id(other))])
+            .await
+            .unwrap()
+            .int()
+            .unwrap();
+        let existing = new_order(&mut tx, &home).await;
+        primary
+            .write(
+                &mut tx,
+                RawVals::new().set_cell("default_customer_pricelist_id", Cell::Id(base)),
+            )
+            .await
+            .unwrap();
+        assert_eq!(many2one(&mut tx, &existing, "pricelist_id").await, None);
+        let by_default = new_order(&mut tx, &home).await;
+        assert_eq!(
+            many2one(&mut tx, &by_default, "pricelist_id").await,
+            Some(base)
+        );
+        root_a
+            .write(
+                &mut tx,
+                RawVals::new().set_cell("property_product_pricelist", Cell::Id(preset)),
+            )
+            .await
+            .unwrap();
+        root_b
+            .write(
+                &mut tx,
+                RawVals::new().set_cell("property_product_pricelist", Cell::Id(b_price)),
+            )
+            .await
+            .unwrap();
+        let child = partner(
+            &mut tx,
+            RawVals::new()
+                .set_cell("name", Cell::Str("Shipping contact".into()))
+                .set_cell("parent_id", Cell::Id(parent)),
+        )
+        .await;
+        let a = World {
+            customer: child,
+            company: home.company,
+        };
+        let orders = tx.env().records("sale.order").unwrap();
+        let raw_quote = |company, reference: &str| {
+            RawVals::new()
+                .set_cell("name", Cell::Str(reference.into()))
+                .set_cell("partner_id", Cell::Id(child))
+                .set_cell("company_id", Cell::Id(company))
+        };
+        let quotes = orders
+            .create(
+                &mut tx,
+                vec![
+                    raw_quote(home.company, "A/one"),
+                    raw_quote(other, "B/one"),
+                    raw_quote(home.company, "A/two"),
+                ],
+            )
+            .await
+            .unwrap();
+        assert_eq!(
+            quotes.cells(&mut tx, "pricelist_id").await.unwrap(),
+            vec![Cell::Id(preset), Cell::Id(b_price), Cell::Id(preset)]
+        );
+        let qa = quotes.iter().next().unwrap();
+        for (raw, wanted) in [(Cell::Id(base), Some(base)), (Cell::Null, None)] {
+            let manual = order(&mut tx, &a, RawVals::new().set_cell("pricelist_id", raw)).await;
+            assert_eq!(many2one(&mut tx, &manual, "pricelist_id").await, wanted);
+        }
+        let form = tx
+            .env()
+            .with_company(home.company)
+            .unwrap()
+            .records("sale.order")
+            .unwrap();
+        let context_company = form
+            .with_context([("default_company_id", Value::Int(other))])
+            .create(
+                &mut tx,
+                vec![
+                    RawVals::new()
+                        .set_cell("name", Cell::Str("B/context".into()))
+                        .set_cell("partner_id", Cell::Id(child)),
+                ],
+            )
+            .await
+            .unwrap();
+        assert_eq!(
+            many2one(&mut tx, &context_company, "company_id").await,
+            Some(other)
+        );
+        assert_eq!(
+            many2one(&mut tx, &context_company, "pricelist_id").await,
+            Some(b_price)
+        );
+        let context_clear = form
+            .with_context([("default_pricelist_id", Value::False)])
+            .create(
+                &mut tx,
+                vec![RawVals::new().set_cell("partner_id", Cell::Id(child))],
+            )
+            .await
+            .unwrap();
+        assert_eq!(
+            many2one(&mut tx, &context_clear, "pricelist_id").await,
+            None
+        );
+        let obj = |entries: Vec<(&str, Value)>| {
+            Value::Map(std::sync::Arc::new(
+                entries
+                    .into_iter()
+                    .map(|(k, v)| (k.to_owned(), v))
+                    .collect(),
+            ))
+        };
+        let identifier = obj(vec![("id", obj(vec![]))]);
+        let spec = obj(vec![("pricelist_id", obj(vec![("fields", identifier)]))]);
+        let onchange = form
+            .web_call(
+                &mut tx,
+                "onchange",
+                &obj(vec![
+                    (
+                        "values",
+                        obj(vec![
+                            ("partner_id", Value::Int(child)),
+                            ("company_id", Value::Int(home.company)),
+                        ]),
+                    ),
+                    ("field_names", Value::list([Value::str("partner_id")])),
+                    ("fields_spec", spec),
+                ]),
+            )
+            .await
+            .unwrap();
+        let proposed = onchange
+            .dict()
+            .unwrap()
+            .get("value")
+            .unwrap()
+            .dict()
+            .unwrap()
+            .get("pricelist_id")
+            .unwrap();
+        assert_eq!(
+            proposed.dict().unwrap().get("id").unwrap(),
+            Value::Int(preset)
+        );
+        root_a
+            .write(
+                &mut tx,
+                RawVals::new().set_cell("property_product_pricelist", Cell::Null),
+            )
+            .await
+            .unwrap();
+        let cleared = new_order(&mut tx, &a).await;
+        assert_eq!(many2one(&mut tx, &cleared, "pricelist_id").await, None);
+        assert_eq!(many2one(&mut tx, &qa, "pricelist_id").await, Some(preset));
+        assert_eq!(
+            many2one(&mut tx, &root_b, "property_product_pricelist").await,
+            Some(b_price)
+        );
+        assert!(
+            tx.savepoint(async |tx| root_a
+                .write(
+                    tx,
+                    RawVals::new().set_cell("property_product_pricelist", Cell::Id(b_price))
+                )
+                .await)
+                .await
+                .is_err()
+        );
+        assert!(
+            tx.savepoint(async |tx| primary
+                .write(
+                    tx,
+                    RawVals::new().set_cell("default_customer_pricelist_id", Cell::Id(b_price))
+                )
+                .await)
+                .await
+                .is_err()
+        );
+        let missing = tx
+            .savepoint(async |tx| {
+                primary
+                    .write(
+                        tx,
+                        RawVals::new().set_cell(
+                            "default_customer_pricelist_id",
+                            Cell::Id(i64::from(i32::MAX)),
+                        ),
+                    )
+                    .await
+            })
+            .await
+            .unwrap_err();
+        assert_eq!(missing.kind(), ErrorKind::Validation);
+        set_setting(
+            &mut tx,
+            erp_addon_sale::settings::GROUP_PRICELIST,
+            Value::Bool(false),
+        )
+        .await;
+        let no_feature = new_order(&mut tx, &home).await;
+        assert_eq!(many2one(&mut tx, &no_feature, "pricelist_id").await, None);
+        assert_eq!(
+            many2one(&mut tx, &by_default, "pricelist_id").await,
+            Some(base)
+        );
+    });
+}

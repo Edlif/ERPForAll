@@ -996,6 +996,14 @@ impl SaleOrder {
         Ok(())
     }
 
+    #[onchange("partner_id", "company_id")]
+    async fn _onchange_customer_pricelist(
+        this: &RecordSet<SaleOrder>,
+        tx: &mut Transaction,
+    ) -> Result<OnchangeResult> {
+        crate::customer_pricing::preview(tx, this.as_records()).await
+    }
+
     /// Recomputes live line amounts and order totals (`amount_untaxed`, `amount_tax`,
     /// `amount_total`) in memory before Save.
     #[onchange("order_line")]
@@ -1099,7 +1107,9 @@ impl SaleOrder {
         let current = env.company_id()?;
         for vals in &mut vals_list {
             if !vals.contains("company_id")
-                && let Some(company) = current
+                && let Some(company) = given_id(&env, vals, "company_id")?
+                    .map(RecId::get)
+                    .or(current)
             {
                 vals.insert("company_id".into(), Cell::Id(company));
             }
@@ -1128,6 +1138,7 @@ impl SaleOrder {
             }
             fill_addresses(tx, &env, vals).await?;
         }
+        crate::customer_pricing::fill_new(tx, &env, &mut vals_list).await?;
         sup.call(tx, this.as_records(), (vals_list,)).await
     }
 

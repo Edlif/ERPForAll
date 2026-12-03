@@ -22,6 +22,7 @@ mod packaging_actions;
 mod packaging_lifecycle;
 
 mod names;
+mod partner_pricing;
 pub mod pricelist;
 pub mod product;
 pub mod product_uom;
@@ -36,6 +37,7 @@ pub use attribute::{ProductAttribute, ProductAttributeValue};
 pub use category::ProductCategory;
 pub use combo::{ProductCombo, ProductComboItem};
 pub use custom_attribute::ProductAttributeCustomValue;
+pub use partner_pricing::check_customer_pricelists;
 pub use pricelist::{ProductPricelist, ProductPricelistItem};
 pub use product::{ProductProduct, ProductProductMethods};
 pub use product_uom::{ProductUom, UomUomPackagings};
