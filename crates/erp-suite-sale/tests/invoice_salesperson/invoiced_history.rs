@@ -8,7 +8,7 @@ fn object<const N: usize>(values: [(&str, Value); N]) -> Value {
     ))
 }
 
-async fn sequence_cursors(tx: &mut Transaction) -> Vec<(String, Option<i64>)> {
+pub(super) async fn sequence_cursors(tx: &mut Transaction) -> Vec<(String, Option<i64>)> {
     tx.query("SELECT sequencename::text,last_value FROM pg_sequences WHERE schemaname=current_schema() AND sequencename ~ '^ir_sequence_[0-9]' UNION ALL SELECT concat('gapless:',id),number_next::bigint FROM ir_sequence WHERE implementation='no_gap' ORDER BY 1",&[])
         .await.unwrap().iter().map(|r|(r.get(0),r.get(1))).collect()
 }
@@ -590,7 +590,7 @@ async fn check_open_delivery(
     ev
 }
 
-async fn stock_outputs(tx: &mut Transaction) -> [i64; 6] {
+pub(super) async fn stock_outputs(tx: &mut Transaction) -> [i64; 6] {
     let rows=tx.query("SELECT (SELECT count(*) FROM stock_picking),(SELECT count(*) FROM stock_move),(SELECT count(*) FROM stock_move_line),(SELECT count(*) FROM stock_quant),(SELECT count(*) FROM stk_value_source),(SELECT count(*) FROM account_move)",&[]).await.unwrap();
     std::array::from_fn(|i| rows[0].get(i))
 }

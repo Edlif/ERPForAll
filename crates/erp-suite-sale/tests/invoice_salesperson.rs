@@ -879,3 +879,6 @@ mod layout_provenance;
 
 #[path = "invoice_salesperson/invoiced_history.rs"]
 mod invoiced_history;
+
+#[path = "invoice_salesperson/completed_receipts.rs"]
+mod completed_receipts;

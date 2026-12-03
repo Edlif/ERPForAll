@@ -9,6 +9,7 @@ use std::collections::BTreeMap;
 use std::str::FromStr;
 
 mod acceptance;
+mod completed_receipt;
 mod invoiced_sale;
 mod open_delivery;
 mod originals;
@@ -119,6 +120,20 @@ impl TradeHistoryReceipt {
         let receipts = this.as_records();
         let data = evidence_map(tx, receipts, evidence).await?;
         tx.savepoint(async |tx| acceptance::restore(tx, receipts, &data).await)
+            .await
+    }
+
+    /// Restore original completion times for a fully evidenced, non-storable incoming receipt.
+    #[method]
+    #[rpc(effect = write, model)]
+    async fn restore_completed_receipt(
+        this: &RecordSet<TradeHistoryReceipt>,
+        tx: &mut Transaction,
+        evidence: Value,
+    ) -> Result<i64> {
+        let receipts = this.as_records();
+        let data = evidence_map(tx, receipts, evidence).await?;
+        tx.savepoint(async |tx| completed_receipt::restore(tx, receipts, &data).await)
             .await
     }
 

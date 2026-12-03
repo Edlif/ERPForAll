@@ -133,16 +133,16 @@ const LINE_EFFECTS: &str = "SELECT l.company_id, l.product_id, l.location_id, l.
 // The done marks keep a done time a row already has (the done-time guard refuses changing one) and
 // stamp the write audit with the validating user `$2`.
 const LINES_DONE: &str = "UPDATE stock_move_line SET membership = 'done', picked = true, \
-       done_at = COALESCE(done_at, (now() AT TIME ZONE 'UTC')), \
+       done_at = COALESCE(done_at, $3::timestamp, (now() AT TIME ZONE 'UTC')), \
        write_uid = $2, write_date = (now() AT TIME ZONE 'UTC') WHERE id = ANY($1)";
 /// The moves validation cancels (no quantity, no demand); the cancel action has its own statement.
 const MOVES_CANCEL_EMPTY: &str = "UPDATE stock_move SET state = 'cancel', \
        write_uid = $2, write_date = (now() AT TIME ZONE 'UTC') WHERE id = ANY($1)";
 const MOVES_DONE: &str = "UPDATE stock_move SET state = 'done', picked = true, \
-       date = (now() AT TIME ZONE 'UTC'), done_at = COALESCE(done_at, (now() AT TIME ZONE 'UTC')), \
+       date = COALESCE($3::timestamp, (now() AT TIME ZONE 'UTC')), done_at = COALESCE(done_at, $3::timestamp, (now() AT TIME ZONE 'UTC')), \
        write_uid = $2, write_date = (now() AT TIME ZONE 'UTC') WHERE id = ANY($1)";
-const PICKINGS_DONE: &str = "UPDATE stock_picking SET date_done = (now() AT TIME ZONE 'UTC'), \
-       priority = '0', write_uid = $2, write_date = (now() AT TIME ZONE 'UTC') WHERE id = ANY($1)";
+const PICKINGS_DONE: &str = "UPDATE stock_picking SET date_done = COALESCE($3::timestamp, (now() AT TIME ZONE 'UTC')), \
+       priority = CASE WHEN $3::timestamp IS NULL THEN '0' ELSE priority END, write_uid = $2, write_date = (now() AT TIME ZONE 'UTC') WHERE id = ANY($1)";
 
 const DONE_MOVES: &str = "SELECT count(*) FROM stock_move WHERE id = ANY($1) AND state = 'done'";
 const DONE_PICKINGS: &str =
@@ -705,7 +705,6 @@ async fn validate(records: &Records, tx: &mut Transaction) -> Result<Vec<i64>> {
     apply_quant_changes_in_chunks(tx, &changes).await?;
 
     let env = records.env();
-    let uid = env.uid();
     if !deleted.is_empty() {
         let lines = env.records("stock.move.line")?.browse(deleted)?;
         tx.extension::<DeferSettle>().active = true;
@@ -713,39 +712,83 @@ async fn validate(records: &Records, tx: &mut Transaction) -> Result<Vec<i64>> {
         tx.extension::<DeferSettle>().active = false;
         result?;
     }
-    if !done_lines.is_empty() {
-        tx.execute(LINES_DONE, &[&done_lines, &uid]).await?;
-        env.records("stock.move.line")?
-            .browse(done_lines)?
-            .modified_external(tx, &["membership", "picked", "done_at", "write_date"])
-            .await?;
-    }
-    sync_moves(tx, &move_ids).await?;
-    if !cancel_moves.is_empty() {
-        tx.execute(MOVES_CANCEL_EMPTY, &[&cancel_moves, &uid])
-            .await?;
-    }
-    if !done_moves.is_empty() {
-        tx.execute(MOVES_DONE, &[&done_moves, &uid]).await?;
-    }
-    tx.execute(PICKINGS_DONE, &[&todo_pickings, &uid]).await?;
-    // `write_uid` is not notified: an external change of a relational field is not supported yet
-    let mut fields: Vec<&str> = LINE_DERIVED_MOVE_FIELDS.to_vec();
-    fields.extend(["picked", "date", "done_at", "write_date"]);
-    env.records("stock.move")?
-        .browse(move_ids)?
-        .modified_external(tx, &fields)
-        .await?;
-    env.records("stock.picking")?
-        .browse(todo_pickings)?
-        .modified_external(tx, &["date_done", "priority", "write_date"])
-        .await?;
+    stamp_completion(
+        records,
+        tx,
+        Completion {
+            roots: &todo_pickings,
+            moves: &move_ids,
+            done_moves: &done_moves,
+            cancel_moves: &cancel_moves,
+            lines: &done_lines,
+            effective_at: None,
+        },
+    )
+    .await?;
     notify_pickings(records, tx, &roots).await?;
     confirm_moves(records, tx, &backorders, true).await?;
     done_moves.extend(cancel_moves);
     let settled = crate::trade_steps::settle_short_supply(records, tx, &done_moves).await?;
     crate::procurement::propagate_push_and_downstream(records, tx, &settled).await?;
     Ok(original_lines)
+}
+
+/// Share the terminal state, derived quantities, and record-cache notifications between
+/// a live validation and a verified historical receipt. The audit clock always remains current.
+struct Completion<'a> {
+    roots: &'a [i64],
+    moves: &'a [i64],
+    done_moves: &'a [i64],
+    cancel_moves: &'a [i64],
+    lines: &'a [i64],
+    effective_at: Option<DateTime>,
+}
+async fn stamp_completion(
+    records: &Records,
+    tx: &mut Transaction,
+    finish: Completion<'_>,
+) -> Result<()> {
+    let env = records.env();
+    let uid = env.uid();
+    let Completion {
+        roots: todo_pickings,
+        moves: move_ids,
+        done_moves,
+        cancel_moves,
+        lines: done_lines,
+        effective_at,
+    } = finish;
+    if !done_lines.is_empty() {
+        tx.execute(LINES_DONE, &[&done_lines, &uid, &effective_at])
+            .await?;
+        env.records("stock.move.line")?
+            .browse(done_lines.iter().copied())?
+            .modified_external(tx, &["membership", "picked", "done_at", "write_date"])
+            .await?;
+    }
+    sync_moves(tx, move_ids).await?;
+    if !cancel_moves.is_empty() {
+        tx.execute(MOVES_CANCEL_EMPTY, &[&cancel_moves, &uid])
+            .await?;
+    }
+    if !done_moves.is_empty() {
+        tx.execute(MOVES_DONE, &[&done_moves, &uid, &effective_at])
+            .await?;
+    }
+    tx.execute(PICKINGS_DONE, &[&todo_pickings, &uid, &effective_at])
+        .await?;
+    // `write_uid` is not notified: an external change of a relational field is not supported yet
+    let mut fields: Vec<&str> = LINE_DERIVED_MOVE_FIELDS.to_vec();
+    fields.extend(["picked", "date", "done_at", "write_date"]);
+    env.records("stock.move")?
+        .browse(move_ids.iter().copied())?
+        .modified_external(tx, &fields)
+        .await?;
+    env.records("stock.picking")?
+        .browse(todo_pickings.iter().copied())?
+        .modified_external(tx, &["date_done", "priority", "write_date"])
+        .await?;
+    Ok(())
 }
 
 /// Resolve `lot_name` into `stock.lot` records and verify lot/serial tracking rules on lines
@@ -895,6 +938,106 @@ async fn resolve_and_check_lots(
 
 #[methods(StockPicking, addon = "stock")]
 impl StockPicking {
+    /// Internal entry point for an installed importer which has resolved the original aliases.
+    /// Physical or financial stock effects require a separate dated reconciliation.
+    #[method]
+    async fn _complete_original_receipt(
+        this: &RecordSet<StockPicking>,
+        tx: &mut Transaction,
+        move_details: Vec<(i64, i64)>,
+        product_units: Vec<(i64, i64)>,
+        quantities: Vec<String>,
+        at: DateTime,
+        replay: bool,
+    ) -> Result<()> {
+        let picking = this.as_records();
+        if !picking.env().su() {
+            return Err(Error::access(
+                "A verified migration receipt is required to restore an original completion.",
+            ));
+        }
+        let id = picking.ensure_one()?.int()?;
+        let company = picking
+            .env()
+            .company_id()?
+            .ok_or_else(|| Error::access("Select the original receipt's company."))?;
+        if at > DateTime::now()
+            || move_details.is_empty()
+            || move_details.len() != product_units.len()
+            || move_details.len() != quantities.len()
+        {
+            return Err(Error::validation(
+                "A past completion and complete movement evidence are required.",
+            ));
+        }
+        let (moves, details): (Vec<_>, Vec<_>) = move_details.into_iter().unzip();
+        let (products, units): (Vec<_>, Vec<_>) = product_units.into_iter().unzip();
+        picking.check_access(tx, Operation::Write).await?;
+        picking.lock_for_update(tx, false).await?;
+        for (field, expected) in [("move_ids", &moves), ("move_line_ids", &details)] {
+            let records = picking.related(tx, field).await?;
+            records.check_access(tx, Operation::Write).await?;
+            records.lock_for_update(tx, false).await?;
+            let supplied: BTreeSet<_> = expected.iter().copied().collect();
+            if supplied.len() != expected.len()
+                || records.ids().into_iter().collect::<BTreeSet<_>>() != supplied
+            {
+                return Err(Error::validation(
+                    "Every original detail and movement must match exactly once.",
+                ));
+            }
+        }
+        for field in ["purchase_order_count", "sale_order_count"] {
+            if !replay
+                && picking.spec().field(field).is_some()
+                && !matches!(picking.cell(tx, field).await?, Cell::Int(0) | Cell::Null)
+            {
+                return Err(Error::validation(
+                    "Restore commercial receipt links separately from the original warehouse movement.",
+                ));
+            }
+        }
+        tx.flush().await?;
+        let matches = tx
+            .query(
+                include_str!("original_receipt.sql"),
+                &[
+                    &id,
+                    &company,
+                    &moves,
+                    &details,
+                    &products,
+                    &units,
+                    &quantities,
+                    &at,
+                    &replay,
+                ],
+            )
+            .await?;
+        if matches.len() != moves.len() {
+            return Err(Error::validation(
+                "The original evidence must match a direct, untracked, non-storable supplier receipt and its completion state.",
+            ));
+        }
+        if !replay {
+            stamp_completion(
+                picking,
+                tx,
+                Completion {
+                    roots: &[id],
+                    moves: &moves,
+                    done_moves: &moves,
+                    cancel_moves: &[],
+                    lines: &details,
+                    effective_at: Some(at),
+                },
+            )
+            .await?;
+            notify_pickings(picking, tx, &[id]).await?;
+        }
+        Ok(())
+    }
+
     /// Transfers whose completion is explicitly recorded line by line by an installed workflow.
     #[method]
     async fn _picked_line_pickings(
