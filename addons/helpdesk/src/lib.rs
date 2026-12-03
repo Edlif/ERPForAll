@@ -5,6 +5,7 @@ erp_sdk::addon!(name = "helpdesk", depends = ["base", "web", "mail"]);
 mod bridge;
 pub use bridge::BRIDGE_SQL;
 mod calendar;
+mod history;
 mod inbound;
 mod models;
 mod policy;

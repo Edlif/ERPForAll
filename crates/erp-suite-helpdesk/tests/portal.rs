@@ -368,3 +368,215 @@ fn reporter_can_reply_and_download_while_pic_can_monitor_until_revoked() {
         );
     });
 }
+
+/// A historical closure must not emit the standard creation message, route an agent or start
+/// another cycle. Dates and the original source observations survive a replay byte for byte.
+#[test]
+fn a_manager_restores_closed_evidence_without_live_service_effects() {
+    common::run(|| async {
+        let (db, installed) = common::installed(&["helpdesk"], false).await;
+        let mut tx = installed.begin(SUPERUSER_ID).await.unwrap();
+        let company = xid(&mut tx, "base", "main_company").await;
+        common::ensure_admin(&mut tx, company).await;
+        let team = xid(&mut tx, "helpdesk", "team_support").await;
+        let resolved = xid(&mut tx, "helpdesk", "stage_resolved").await;
+        let opened = xid(&mut tx, "helpdesk", "stage_open").await;
+        let manager_group = xid(&mut tx, "helpdesk", "group_helpdesk_manager").await;
+        let agent_group = xid(&mut tx, "helpdesk", "group_helpdesk_agent").await;
+        let portal_group = xid(&mut tx, "base", "group_portal").await;
+        let org = create(
+            &mut tx,
+            "res.partner",
+            RawVals::new().set_cell("name", Cell::Str("Customer".into())),
+        )
+        .await;
+        let (manager, _) = user(&mut tx, "history-manager", company, org, manager_group).await;
+        let (agent, _) = user(&mut tx, "history-agent", company, org, agent_group).await;
+        let (customer, contact) =
+            user(&mut tx, "history-customer", company, org, portal_group).await;
+        tx.commit().await.unwrap();
+        drop(tx);
+        let orm = common::policy_orm(&db, &installed).await;
+        let source = serde_json::json!({"source":"prior service desk","key":"source-7","reference":"PRIOR-731",
+            "name":"Resolved request","company_id":company,"team_id":team,"stage_id":resolved,
+            "original_stage":"Archived resolution","priority":"1","partner_id":contact,"organization_id":org,
+            "user_id":agent,"opened_at":"2021-06-01 10:00:00","first_response_at":"2021-06-01 10:15:00",
+            "response_due_at":"2021-06-01 12:00:00","resolved_at":"2021-06-04 18:00:00",
+            "events":[{"key":"e1","kind":"first resolution","at":"2021-06-02 17:30:00","actor_id":agent},
+            {"key":"e2","kind":"reopened","at":"2021-06-03 08:00:00","actor_id":customer}]});
+        let arg = |src: &Json| ("original", Value::Str(src.to_string().into()));
+        let mut tx = start(&orm, agent).await;
+        assert_eq!(
+            call(&mut tx, "restore_closed_history", &[arg(&source)])
+                .await
+                .unwrap_err()
+                .kind(),
+            ErrorKind::Access
+        );
+        drop(tx);
+        let mut tx = start(&orm, manager).await;
+        let mut wrong = source.clone();
+        wrong["stage_id"] = opened.into();
+        assert!(
+            call(&mut tx, "restore_closed_history", &[arg(&wrong)])
+                .await
+                .is_err()
+        );
+        let mut wrong = source.clone();
+        wrong["company_id"] = 999_999.into();
+        assert_eq!(
+            call(&mut tx, "restore_closed_history", &[arg(&wrong)])
+                .await
+                .unwrap_err()
+                .kind(),
+            ErrorKind::Access
+        );
+        let mut wrong = source.clone();
+        wrong["resolved_at"] = "2019-06-01 10:00:00".into();
+        assert!(
+            call(&mut tx, "restore_closed_history", &[arg(&wrong)])
+                .await
+                .is_err()
+        );
+        let ticket = call(&mut tx, "restore_closed_history", &[arg(&source)])
+            .await
+            .unwrap()
+            .as_i64()
+            .unwrap();
+        assert_eq!(
+            call(&mut tx, "restore_closed_history", &[arg(&source)])
+                .await
+                .unwrap(),
+            ticket
+        );
+        let mut conflict = source.clone();
+        conflict["name"] = "Changed".into();
+        assert!(
+            call(&mut tx, "restore_closed_history", &[arg(&conflict)])
+                .await
+                .is_err()
+        );
+        let row = tx
+            .env()
+            .records("helpdesk.ticket")
+            .unwrap()
+            .browse([ticket])
+            .unwrap();
+        assert_eq!(
+            row.cell(&mut tx, "state").await.unwrap(),
+            Cell::Str("resolved".into())
+        );
+        assert_eq!(
+            row.cell(&mut tx, "reference").await.unwrap(),
+            Cell::Str("PRIOR-731".into())
+        );
+        for field in [
+            "opened_at",
+            "resolved_at",
+            "first_response_at",
+            "response_due_at",
+        ] {
+            assert_eq!(
+                row.cell(&mut tx, field).await.unwrap(),
+                Cell::DateTime(
+                    erp_fields::DateTime::parse_odoo(source[field].as_str().unwrap()).unwrap()
+                )
+            );
+        }
+        for field in [
+            "next_update_at",
+            "risk_at",
+            "cycle_started_at",
+            "resolution_due_at",
+        ] {
+            assert_eq!(row.cell(&mut tx, field).await.unwrap(), Cell::Null);
+        }
+        assert!(
+            matches!(row.cell(&mut tx,"original_history").await.unwrap(),Cell::Json(received) if received.as_ref()==&source)
+        );
+        let count: i64=tx.query("SELECT (SELECT count(*) FROM mail_message WHERE model='helpdesk.ticket' AND res_id=$1) + (SELECT count(*) FROM helpdesk_update WHERE ticket_id=$1) + (SELECT count(*) FROM helpdesk_sla_cycle WHERE ticket_id=$1)",&[&ticket]).await.unwrap()[0].get(0);
+        assert_eq!(count, 0);
+        tx.commit().await.unwrap();
+        drop(tx);
+        let mut tx = start(&orm, manager).await;
+        let row = tx
+            .env()
+            .records("helpdesk.ticket")
+            .unwrap()
+            .browse([ticket])
+            .unwrap();
+        assert!(
+            row.write(
+                &mut tx,
+                RawVals::new().set_cell("original_key", Cell::Str("modified".into()))
+            )
+            .await
+            .is_err()
+        );
+        drop(tx);
+        let mut tx = start(&orm, customer).await;
+        let detail = call(&mut tx, "portal_detail", &[("ticket_id", ticket.into())])
+            .await
+            .unwrap();
+        assert!(!detail.to_string().contains("first resolution"));
+        assert!(
+            call(&mut tx, "restore_closed_history", &[arg(&source)])
+                .await
+                .is_err()
+        );
+        let reopened = call(&mut tx, "portal_reopen", &[("ticket_id", ticket.into())])
+            .await
+            .unwrap();
+        assert_eq!(reopened["state"], "open");
+        tx.commit().await.unwrap();
+        drop(tx);
+        let mut tx = start(&orm, manager).await;
+        let row = tx
+            .env()
+            .records("helpdesk.ticket")
+            .unwrap()
+            .browse([ticket])
+            .unwrap();
+        assert!(matches!(
+            row.cell(&mut tx, "resolution_due_at").await.unwrap(),
+            Cell::DateTime(_)
+        ));
+        assert!(
+            matches!(row.cell(&mut tx,"original_history").await.unwrap(),Cell::Json(received) if received.as_ref()==&source)
+        );
+        let mut unknown_response = source.clone();
+        let header = unknown_response.as_object_mut().unwrap();
+        header.remove("first_response_at");
+        header.remove("response_due_at");
+        header.insert("key".into(), "source-8".into());
+        header.insert("reference".into(), "PRIOR-732".into());
+        let second = call(&mut tx, "restore_closed_history", &[arg(&unknown_response)])
+            .await
+            .unwrap()
+            .as_i64()
+            .unwrap();
+        tx.commit().await.unwrap();
+        drop(tx);
+        let mut tx = start(&orm, customer).await;
+        call(&mut tx, "portal_reopen", &[("ticket_id", second.into())])
+            .await
+            .unwrap();
+        tx.commit().await.unwrap();
+        drop(tx);
+        let mut tx = start(&orm, manager).await;
+        let row = tx
+            .env()
+            .records("helpdesk.ticket")
+            .unwrap()
+            .browse([second])
+            .unwrap();
+        assert_eq!(
+            row.cell(&mut tx, "response_started_at").await.unwrap(),
+            row.cell(&mut tx, "cycle_started_at").await.unwrap()
+        );
+        assert!(matches!(
+            row.cell(&mut tx, "response_due_at").await.unwrap(),
+            Cell::DateTime(_)
+        ));
+    });
+}

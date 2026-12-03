@@ -8,10 +8,14 @@ use crate::models::Ticket;
 use crate::policy::{Policy, assign, date, eligible, integer, one, string};
 
 const MANAGED: &[&str] = &[
+    "original_source",
+    "original_key",
+    "original_history",
     "reference",
     "organization_id",
     "state",
     "opened_at",
+    "response_started_at",
     "response_due_at",
     "first_response_at",
     "resolution_due_at",
@@ -238,23 +242,15 @@ async fn transition(
         ticket.related(tx, "sla_team_id").await?
     };
     let policy = Policy::load(tx, &team).await?;
-    let mut due = date(tx, ticket, "resolution_due_at").await?;
     let mut paused = integer(tx, ticket, "paused_seconds").await?;
-    if let Cell::DateTime(since) = ticket.cell(tx, "paused_at").await? {
-        let elapsed = policy.calendar.work_between(since, current)?;
-        paused = paused
-            .checked_add(
-                i32::try_from(elapsed / 1_000_000)
-                    .map_err(|_| Error::validation("Pause exceeds the supported range."))?,
-            )
-            .ok_or_else(|| Error::validation("Pause exceeds the supported range."))?;
-        due = policy.calendar.deadline(due, elapsed)?;
-        timestamp(vals, "resolution_due_at", due);
-        vals.insert("paused_seconds".into(), Cell::Int(paused));
-    }
+    let unanswered = ticket.cell(tx, "first_response_at").await? == Cell::Null;
+    let mut response_due = match ticket.cell(tx, "response_due_at").await? {
+        Cell::DateTime(due) => Some(due),
+        _ => None,
+    };
     vals.insert("paused_at".into(), Cell::Null);
     vals.insert("state".into(), Cell::Str(new.into()));
-    if old.as_ref() == "resolved" {
+    let due = if old.as_ref() == "resolved" {
         vals.insert("sla_team_id".into(), Cell::Id(one(&team)?));
         vals.insert("resolved_at".into(), Cell::Null);
         vals.insert("resolution_met".into(), Cell::Bool(false));
@@ -262,14 +258,36 @@ async fn transition(
         vals.insert("paused_seconds".into(), Cell::Int(0));
         vals.insert("rating".into(), Cell::Int(0));
         timestamp(vals, "cycle_started_at", current);
-        due = policy.calendar.deadline(current, policy.resolution)?;
+        let due = policy.calendar.deadline(current, policy.resolution)?;
         timestamp(vals, "resolution_due_at", due);
         timestamp(
             vals,
             "next_update_at",
             policy.calendar.deadline(current, policy.update)?,
         );
-    }
+        if unanswered && response_due.is_none() {
+            let due = policy.calendar.deadline(current, policy.response)?;
+            timestamp(vals, "response_started_at", current);
+            timestamp(vals, "response_due_at", due);
+            response_due = Some(due);
+        }
+        due
+    } else {
+        let mut due = date(tx, ticket, "resolution_due_at").await?;
+        if let Cell::DateTime(since) = ticket.cell(tx, "paused_at").await? {
+            let elapsed = policy.calendar.work_between(since, current)?;
+            paused = paused
+                .checked_add(
+                    i32::try_from(elapsed / 1_000_000)
+                        .map_err(|_| Error::validation("Pause exceeds the supported range."))?,
+                )
+                .ok_or_else(|| Error::validation("Pause exceeds the supported range."))?;
+            due = policy.calendar.deadline(due, elapsed)?;
+            timestamp(vals, "resolution_due_at", due);
+            vals.insert("paused_seconds".into(), Cell::Int(paused));
+        }
+        due
+    };
     match new {
         "waiting" => {
             if policy.pause {
@@ -321,7 +339,6 @@ async fn transition(
         }
         _ => return Err(Error::validation("Unknown Helpdesk status.")),
     }
-    let unanswered = ticket.cell(tx, "first_response_at").await? == Cell::Null;
     let resolution_warning = policy
         .calendar
         .before(due, (policy.resolution / 4).min(60 * MINUTE))?;
@@ -329,7 +346,9 @@ async fn transition(
         ("resolved", _) | ("waiting", false) if new == "resolved" || policy.pause => None,
         (_, true) => {
             let response_warning = policy.calendar.before(
-                date(tx, ticket, "response_due_at").await?,
+                response_due.ok_or_else(|| {
+                    Error::validation("The open ticket has no response deadline.")
+                })?,
                 (policy.response / 4).min(60 * MINUTE),
             )?;
             Some(if new == "waiting" && policy.pause {
@@ -375,6 +394,10 @@ pub(crate) async fn public_reply(
         move_to(tx, ticket, "open").await?;
     }
     let team = ticket.related(tx, "sla_team_id").await?;
+    if state.as_ref() == "resolved" && team.is_empty() {
+        // A reply on an archived case cannot establish when its previous service clock began.
+        return Ok(());
+    }
     let policy = Policy::load(tx, &team).await?;
     let at = now(tx);
     let mut vals = RawVals::new();
@@ -386,7 +409,10 @@ pub(crate) async fn public_reply(
         );
     }
     if ticket.cell(tx, "first_response_at").await? == Cell::Null {
-        let start = date(tx, ticket, "opened_at").await?;
+        let start = match ticket.cell(tx, "response_started_at").await? {
+            Cell::DateTime(at) => at,
+            _ => date(tx, ticket, "opened_at").await?,
+        };
         let due = date(tx, ticket, "response_due_at").await?;
         timestamp(&mut vals, "first_response_at", at);
         vals.insert(
@@ -494,6 +520,9 @@ impl Ticket {
     ) -> Result<Records> {
         let model = this.as_records();
         model.check_access(tx, Operation::Create).await?;
+        if crate::history::restoring(model.env()) {
+            return sup.call(tx, model, (rows,)).await;
+        }
         tx.savepoint(async move |tx| {
             for vals in &mut rows {
                 initial(tx, model, vals).await?;
@@ -573,7 +602,19 @@ impl Ticket {
             if let Some(stage_id) = as_id(vals.get("stage_id")) {
                 let stage = this.env().records("helpdesk.stage")?.browse([stage_id])?;
                 let state = string(tx, &stage, "state").await?;
-                if state != string(tx, records, "state").await? {
+                let previous = string(tx, records, "state").await?;
+                if state != previous {
+                    // A closed historical assignment need not be an eligible assignment today.
+                    if previous.as_ref() == "resolved" && !vals.contains("user_id")
+                        && records.cell(tx, "sla_team_id").await? == Cell::Null
+                        && let Cell::Id(owner) = records.cell(tx, "user_id").await?
+                    {
+                        let team = records.related(tx, "team_id").await?;
+                        if !eligible(tx, &team).await?.contains(&owner) {
+                            vals.insert("user_id".into(), Cell::Null);
+                            reroute = true;
+                        }
+                    }
                     transition(tx, records, &mut vals, &state).await?;
                     status = Some(state);
                 }
@@ -619,7 +660,8 @@ impl Ticket {
                     "The ticket and team must belong to the same company.",
                 ));
             }
-            if let Cell::Id(uid) = ticket.cell(tx, "user_id").await?
+            if !crate::history::restoring(ticket.env())
+                && let Cell::Id(uid) = ticket.cell(tx, "user_id").await?
                 && !eligible(tx, &team).await?.contains(&uid)
             {
                 return Err(Error::validation(

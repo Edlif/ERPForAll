@@ -116,8 +116,33 @@ pub struct Tag {
 }
 
 /// Helpdesk Ticket.
-#[model(name = "helpdesk.ticket", description = "Helpdesk Ticket", inherit = [MailThread,MailActivityMixin], order = "priority desc, next_update_at, id", indexes = [("_routing_load", "(team_id, user_id) WHERE state <> 'resolved'")], constraints = [("_ref_unique", "unique(company_id, reference)", "The ticket reference must be unique for this company.")], company_access = direct(field = "company_id", branch = "exact", empty = "deny"))]
+#[model(name = "helpdesk.ticket", description = "Helpdesk Ticket", inherit = [MailThread,MailActivityMixin], order = "priority desc, next_update_at, id", indexes = [("_routing_load", "(team_id, user_id) WHERE state <> 'resolved'")], constraints = [("_ref_unique", "unique(company_id, reference)", "The ticket reference must be unique for this company."), ("_original_key", "unique(company_id, original_source, original_key)", "This original ticket was already restored.")], company_access = direct(field = "company_id", branch = "exact", empty = "deny"))]
 pub struct Ticket {
+    #[field(
+        char,
+        string = "Source system",
+        readonly,
+        copy = false,
+        groups = "helpdesk.group_helpdesk_manager"
+    )]
+    pub original_source: Option<Arc<str>>,
+    #[field(
+        char,
+        string = "Original ticket ID",
+        readonly,
+        copy = false,
+        groups = "helpdesk.group_helpdesk_manager"
+    )]
+    pub original_key: Option<Arc<str>>,
+    #[field(
+        json,
+        string = "Original ticket history",
+        readonly,
+        copy = false,
+        groups = "helpdesk.group_helpdesk_manager"
+    )]
+    pub original_history: Option<erp_sdk::serde_json::Value>,
+
     #[field(char, string = "Subject", required = true, index = true)]
     pub name: Option<Arc<str>>,
     #[field(text, string = "Customer description")]
@@ -206,6 +231,13 @@ pub struct Ticket {
     pub assignment_reason: Option<Arc<str>>,
     #[field(datetime, readonly = true, copy = false, string = "Opened at")]
     pub opened_at: Option<DateTime>,
+    #[field(
+        datetime,
+        readonly = true,
+        copy = false,
+        string = "First response clock started"
+    )]
+    pub response_started_at: Option<DateTime>,
     #[field(
         datetime,
         readonly = true,
