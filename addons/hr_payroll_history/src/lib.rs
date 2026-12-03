@@ -6,7 +6,9 @@ erp_sdk::addon!(
     depends = ["base", "web", "hr_payroll", "account"]
 );
 
+mod review;
 use erp_sdk::prelude::*;
+use review::Review;
 
 #[model(name = "hr.payroll.history.reference", description = "Historical payroll reference",
     company_access = direct(field = "company_id", branch = "exact", empty = "deny"),
@@ -156,6 +158,14 @@ pub struct Slip {
         string = "Original slip details"
     )]
     pub detail_ids: Vec<RecId>,
+    #[field(
+        one2many,
+        comodel = "hr.payroll.history.tax.review",
+        inverse_name = "slip_id",
+        readonly,
+        string = "Tax basis reviews"
+    )]
+    pub tax_review_ids: Vec<RecId>,
 }
 
 #[model(name = "hr.payroll.history.detail", description = "Historical payslip detail",
@@ -267,3 +277,5 @@ macro_rules! frozen {
 frozen!(Reference);
 frozen!(Slip);
 frozen!(Detail);
+
+frozen!(Review);

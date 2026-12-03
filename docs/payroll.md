@@ -43,4 +43,6 @@ Both assumed layouts use YYYYMMDD and preserve leading account digits. The CUZ d
 
 Install `hr_payroll_history` and use the Odoo 16 payroll profile in IndoERP migration-tools to map the source companies and employees. Prepare and review the private configuration for live rules and tax control totals. Historical slips keep source status, line values, worked days, inputs and links to shared source journals. The migration-tools profile documents preparation, reruns and reconciliation. [Migration tools](https://github.com/IndoERP/migration-tools)
 
+When a finalized source slip arrived before its tax classification, a payroll manager can open **Historical Payslips**, select the slip and choose **Review tax basis**. Enter the signed taxable gross, withholding, eligible pension and religious deductions, including explicit zeroes. Cite the approval document. A refund can carry negative withholding. The slip must link to a native employee. Each decision records its author, timestamp and payroll revision. To correct it, select the same slip and supersede its latest decision. Return affected computed batches to draft and recompute before approval.
+
 The benchmark drivers use synthetic employees and compare every persisted line and take-home amount across both engines. [Reproducing the payroll benchmark](../scripts/benchmarks/payroll/README.md)

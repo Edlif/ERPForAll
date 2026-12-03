@@ -776,7 +776,7 @@ impl IndonesiaRun {
                 tx,
                 this.env(),
                 company,
-                this.as_records().int()?,
+                history::BasisAt::Compute(this.as_records().int()?),
                 period,
                 &employees,
                 annual,

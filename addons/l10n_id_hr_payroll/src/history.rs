@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 //! Approved current-year values from native slips and verified migrated payroll history.
-use super::{id, money, text_of};
+use super::{Row, id, money, text_of};
 use erp_sdk::{Load, prelude::*};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -37,11 +37,85 @@ pub(crate) struct Prior {
     pub unverified_month: bool,
 }
 
+pub(crate) enum BasisAt<'a> {
+    Compute(i64),
+    Approved {
+        run: i64,
+        revisions: &'a BTreeMap<i64, i64>,
+    },
+}
+
+async fn accepted_reviews(
+    tx: &mut Transaction,
+    env: &Env,
+    slips: &[Row],
+    at: &BasisAt<'_>,
+) -> Result<BTreeMap<i64, Row>> {
+    let model = "hr.payroll.history.tax.review";
+    if tx.registry().model(model).is_none() {
+        return Ok(BTreeMap::new());
+    }
+    let mut slots = BTreeMap::new();
+    for slip in slips {
+        if !matches!(slip.get("tax_totals_verified"), Some(Value::Bool(true))) {
+            slots.insert(id(slip.get("id"))?, id(slip.get("employee_id"))?);
+        }
+    }
+    if slots.is_empty() {
+        return Ok(BTreeMap::new());
+    }
+    let mut result = BTreeMap::<i64, (i64, Row)>::new();
+    for row in env
+        .records(model)?
+        .search(
+            tx,
+            &Domain::condition(
+                "slip_id",
+                Operator::In,
+                slots.keys().copied().collect::<Vec<_>>(),
+            )?,
+        )
+        .await?
+        .read_with(
+            tx,
+            &[
+                "slip_id",
+                "payroll_revision",
+                "taxable_gross",
+                "pension_deduction",
+                "religious_deduction",
+                "tax_withheld",
+            ],
+            Load::Raw,
+        )
+        .await?
+    {
+        let slip = id(row.get("slip_id"))?;
+        let rev = id(row.get("payroll_revision"))?;
+        if let BasisAt::Approved { revisions, .. } = at {
+            let limit = slots
+                .get(&slip)
+                .and_then(|employee| revisions.get(employee))
+                .ok_or_else(|| Error::invariant("Missing approved employee revision."))?;
+            if rev > *limit {
+                continue;
+            }
+        }
+        if result.get(&slip).is_none_or(|(latest, _)| rev > *latest) {
+            result.insert(slip, (rev, row));
+        }
+    }
+    Ok(result
+        .into_iter()
+        .map(|(slip, (_, row))| (slip, row))
+        .collect())
+}
+
 pub(crate) async fn load(
     tx: &mut Transaction,
     env: &Env,
     company: i64,
-    run: i64,
+    at: BasisAt<'_>,
     period: Date,
     employees: &[i64],
     annual: bool,
@@ -71,6 +145,7 @@ pub(crate) async fn load(
             .read_with(
                 tx,
                 &[
+                    "id",
                     "employee_id",
                     "date_to",
                     "tax_totals_verified",
@@ -82,15 +157,20 @@ pub(crate) async fn load(
                 Load::Raw,
             )
             .await?;
+        let mut accepted = accepted_reviews(tx, env, &rows, &at).await?;
         for row in rows {
             let entry = priors.entry(id(row.get("employee_id"))?).or_default();
             let hist_date = record_date(row.get("date_to"))?;
             let same = month == hist_date.ymd().1;
-            if !matches!(row.get("tax_totals_verified"), Some(Value::Bool(true))) {
+            let row = if matches!(row.get("tax_totals_verified"), Some(Value::Bool(true))) {
+                row
+            } else if let Some(review) = accepted.remove(&id(row.get("id"))?) {
+                review
+            } else {
                 entry.unverified_year = true;
                 entry.unverified_month |= same;
                 continue;
-            }
+            };
             let gross = money(row.get("taxable_gross"))?;
             let deductions = money(row.get("pension_deduction"))?
                 .checked_add(money(row.get("religious_deduction"))?)
@@ -104,22 +184,41 @@ pub(crate) async fn load(
             }
         }
     }
+    let mut native_domain = vec![
+        common,
+        Domain::condition("state", Operator::Eq, "approved")?,
+    ];
+    if let BasisAt::Compute(run) = at {
+        native_domain.push(Domain::condition("run_id", Operator::Ne, run)?);
+    }
     let slips = env
         .records("hr.payslip")?
-        .search(
-            tx,
-            &Domain::and([
-                common,
-                Domain::condition("state", Operator::Eq, "approved")?,
-                Domain::condition("run_id", Operator::Ne, run)?,
-            ]),
-        )
+        .search(tx, &Domain::and(native_domain))
         .await?;
     let mut ownership = BTreeMap::new();
     for r in slips
-        .read_with(tx, &["id", "employee_id", "date_to"], Load::Raw)
+        .read_with(
+            tx,
+            &[
+                "id",
+                "employee_id",
+                "date_to",
+                "run_id",
+                "prior_payroll_revision",
+            ],
+            Load::Raw,
+        )
         .await?
     {
+        if let BasisAt::Approved { run, revisions } = &at {
+            let employee = id(r.get("employee_id"))?;
+            let cutoff = revisions
+                .get(&employee)
+                .ok_or_else(|| Error::invariant("Missing approved employee revision."))?;
+            if id(r.get("run_id"))? != *run && id(r.get("prior_payroll_revision"))? >= *cutoff {
+                continue;
+            }
+        }
         ownership.insert(
             id(r.get("id"))?,
             (

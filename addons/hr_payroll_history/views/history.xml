@@ -13,6 +13,7 @@
     <field name="name">hr.payroll.history.slip.form</field><field name="model">hr.payroll.history.slip</field>
     <field name="arch" type="xml">
       <form string="Historical Payslip" create="0" edit="0" delete="0">
+        <header><button name="action_review_tax_basis" type="object" string="Review tax basis" groups="hr_payroll.group_payroll_manager" invisible="tax_totals_verified or not employee_id or state not in ['done','paid']"/></header>
         <sheet>
           <group><field name="name"/><field name="employee_id"/><field name="source_employee_id"/><field name="company_id"/><field name="state"/>
             <field name="date_from"/><field name="date_to"/><field name="paid"/><field name="credit_note"/>
@@ -21,7 +22,7 @@
           <notebook>
             <page string="Original lines" name="details"><field name="detail_ids" readonly="1" context="{'list_view_ref':'hr_payroll_history.detail_ids_sublist'}"/></page>
             <page string="Tax contributions" name="tax"><group><field name="tax_totals_verified"/><field name="taxable_gross"/>
-              <field name="tax_withheld"/><field name="pension_deduction"/><field name="job_expense"/><field name="religious_deduction"/></group></page>
+              <field name="tax_withheld"/><field name="pension_deduction"/><field name="job_expense"/><field name="religious_deduction"/></group><field name="tax_review_ids" readonly="1"/></page>
             <page string="Source" name="source"><group><field name="source_system"/><field name="source_key"/>
               <field name="run_id"/><field name="journal_id"/><field name="structure_id"/><field name="contract_id"/></group>
               <field name="evidence" readonly="1"/></page>
@@ -29,6 +30,19 @@
         </sheet>
       </form>
     </field>
+  </record>
+  <record id="tax_review_form" model="ir.ui.view">
+    <field name="name">hr.payroll.history.tax.review.form</field><field name="model">hr.payroll.history.tax.review</field>
+    <field name="arch" type="xml"><form string="Tax basis review" delete="0"><sheet>
+      <field name="id" invisible="1"/><group><field name="slip_id" readonly="id"/><field name="supersedes_id" domain="[('slip_id', '=', slip_id)]" readonly="id"/>
+      <field name="approval_reference" readonly="id"/></group>
+      <group><field name="taxable_gross" readonly="id" force_save="1"/><field name="tax_withheld" readonly="id" force_save="1"/><field name="pension_deduction" readonly="id" force_save="1"/><field name="religious_deduction" readonly="id" force_save="1"/></group>
+      <group><field name="create_uid" string="Approved by" readonly="1"/><field name="create_date" string="Approved on" readonly="1"/><field name="payroll_revision" readonly="1"/></group>
+    </sheet></form></field>
+  </record>
+  <record id="tax_review_list" model="ir.ui.view">
+    <field name="name">hr.payroll.history.tax.review.list</field><field name="model">hr.payroll.history.tax.review</field>
+    <field name="arch" type="xml"><list edit="0" delete="0"><field name="approval_reference"/><field name="taxable_gross"/><field name="tax_withheld"/><field name="create_uid"/><field name="create_date"/></list></field>
   </record>
   <record id="history_ref_form" model="ir.ui.view">
     <field name="name">hr.payroll.history.reference.form</field><field name="model">hr.payroll.history.reference</field>

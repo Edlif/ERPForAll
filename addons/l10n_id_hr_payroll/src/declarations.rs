@@ -402,15 +402,31 @@ impl Declaration {
         let fields = slips
             .read_with(
                 tx,
-                &["id", "employee_id", "contract_id", "date_to"],
+                &[
+                    "id",
+                    "employee_id",
+                    "contract_id",
+                    "date_to",
+                    "prior_payroll_revision",
+                ],
                 Load::Raw,
             )
             .await?;
+        let mut revisions = BTreeMap::new();
         let mut owners = BTreeMap::new();
         let mut contracts_by_slip = BTreeMap::new();
         let mut contracts = BTreeMap::<i64, (Date, i64)>::new();
         for slip in fields {
             let employee = id(slip.get("employee_id"))?;
+            let rev = id(slip.get("prior_payroll_revision"))?;
+            if revisions
+                .insert(employee, rev)
+                .is_some_and(|previous| previous != rev)
+            {
+                return Err(Error::invariant(
+                    "Inconsistent prior payroll revisions on approved slips.",
+                ));
+            }
             owners.insert(id(slip.get("id"))?, employee);
             contracts_by_slip.insert(id(slip.get("id"))?, id(slip.get("contract_id"))?);
             let pair = (
@@ -550,7 +566,10 @@ impl Declaration {
                 tx,
                 this.env(),
                 company,
-                0,
+                history::BasisAt::Approved {
+                    run: run_id,
+                    revisions: &revisions,
+                },
                 period,
                 &emp_ids,
                 channel == "bpa1",

@@ -126,8 +126,34 @@ pub(crate) async fn approve(
         .any(|(employee, rev)| actual.get(employee).map(|v| i64::from(*v)) != Some(rev + 1))
     {
         return Err(Error::validation(
-            "Another payroll for this employee and year was approved since computation. Return the batch to draft and recompute its tax basis.",
+            "The prior tax basis for this employee and year has changed since computation. Return the batch to draft and recompute its tax basis.",
         ));
     }
     Ok(())
+}
+
+#[methods(EmployeeYear, addon = "hr_payroll")]
+impl EmployeeYear {
+    /// Changing the accepted prior tax basis invalidates draft calculations the same way
+    /// approving an earlier slip does. The history addon checks access to the source slip.
+    #[method]
+    async fn _advance_tax_basis_revision(
+        this: &RecordSet<EmployeeYear>,
+        tx: &mut Transaction,
+        company: i64,
+        year: i32,
+        employees: Vec<i64>,
+    ) -> Result<Vec<i32>> {
+        let people = employees.iter().copied().collect();
+        advance(tx, this.env(), company, year, &people).await?;
+        let revision = revisions(tx, this.env(), company, year, &people).await?;
+        employees
+            .iter()
+            .map(|employee| {
+                revision.get(employee).copied().ok_or_else(|| {
+                    Error::invariant("Missing payroll revision after tax basis review.")
+                })
+            })
+            .collect()
+    }
 }

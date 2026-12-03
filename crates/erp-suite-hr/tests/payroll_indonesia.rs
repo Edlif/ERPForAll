@@ -10,6 +10,9 @@
 #[path = "support/payroll_views.rs"]
 mod payroll_views;
 
+#[path = "payroll_indonesia/review_access.rs"]
+mod review_access;
+
 use erp_fields::{Cell, Date, Decimal, RecId, Value};
 use erp_modules::{AddonIndex, InitOptions, ModuleName, ModuleSystem};
 use erp_orm::{Command, Context, RawVals, Records, SUPERUSER_ID, Transaction};
@@ -29,7 +32,7 @@ fn named(name: &str, company: i64) -> RawVals {
         .set_cell("name", Cell::Str(name.into()))
         .set_cell("company_id", Cell::Id(company))
 }
-async fn installed_company() -> (TestDb, erp_orm::Orm, Transaction, i64) {
+async fn installed_company(with_history: bool) -> (TestDb, erp_orm::Orm, Transaction, i64) {
     let db = TestDb::create().await.unwrap();
     let root = std::env::var_os("ERP_TEST_ADDONS_ROOT")
         .map(std::path::PathBuf::from)
@@ -84,16 +87,20 @@ async fn installed_company() -> (TestDb, erp_orm::Orm, Transaction, i64) {
         .await
         .unwrap();
     let mut orm = init.orm;
-    for module in ["hr_payroll", "l10n_id_hr_payroll", "hr_payroll_history"] {
+    let mut modules = vec!["hr_payroll", "l10n_id_hr_payroll"];
+    if with_history {
+        modules.push("hr_payroll_history");
+    }
+    for module in &modules {
         let env = orm.env(SUPERUSER_ID, Context::new());
         let installed =
-            Box::pin(system.button_immediate_install(&env, &[ModuleName::new(module).unwrap()]))
+            Box::pin(system.button_immediate_install(&env, &[ModuleName::new(*module).unwrap()]))
                 .await
                 .unwrap_or_else(|e| panic!("Install {module}: {e}"));
         assert!(installed.post_commit.is_clean());
         orm = Box::pin(system.load()).await.unwrap().orm;
     }
-    payroll_views::check(&db, &orm, &["l10n_id_hr_payroll", "hr_payroll_history"]).await;
+    payroll_views::check(&db, &orm, &modules[1..]).await;
     let registry = orm.registry().clone();
     let store = std::sync::Arc::new(erp_sdk::blob::AttachmentRuntime::single(
         "main",
@@ -153,8 +160,18 @@ async fn installed_company() -> (TestDb, erp_orm::Orm, Transaction, i64) {
         .unwrap();
     (db, orm, tx, company)
 }
+fn decision(slip: i64, reference: &str, withheld: i64) -> RawVals {
+    RawVals::new()
+        .set_cell("slip_id", Cell::Id(slip))
+        .set_cell("approval_reference", Cell::Str(reference.into()))
+        .set_cell("taxable_gross", Cell::Decimal(Decimal::from(10_000_000)))
+        .set_cell("tax_withheld", Cell::Decimal(Decimal::from(withheld)))
+        .set_cell("pension_deduction", Cell::Decimal(Decimal::ZERO))
+        .set_cell("religious_deduction", Cell::Decimal(Decimal::ZERO))
+}
+
 async fn check() {
-    let (db, orm, mut tx, company) = installed_company().await;
+    let (db, orm, mut tx, company) = installed_company(true).await;
 
     let client = db.client().await.unwrap();
     let structure = create(&mut tx, "hr.payroll.structure", named("Indonesia", company)).await;
@@ -214,7 +231,7 @@ async fn check() {
                 .set_cell("evidence", Cell::Str("{}".into()))
                 .set_cell("date_from", day(month, 1))
                 .set_cell("date_to", day(month, 28))
-                .set_cell("tax_totals_verified", Cell::Bool(true))
+                .set_cell("tax_totals_verified", Cell::Bool(month != 1))
                 .set_cell("taxable_gross", Cell::Decimal(Decimal::from(10_000_000)))
                 .set_cell("tax_withheld", Cell::Decimal(Decimal::from(200_000))),
         )
@@ -224,6 +241,9 @@ async fn check() {
         }
     }
     let mut downloads = Vec::new();
+    let mut accepted = None;
+    let archive = example_archive.unwrap();
+    let review = tx.env().records("hr.payroll.history.tax.review").unwrap();
     for (month, last, expected) in [(11, 30, 200_000), (12, 31, 575_000)] {
         let batch = create(
             &mut tx,
@@ -233,6 +253,66 @@ async fn check() {
                 .set_cell("date_to", day(month, last)),
         )
         .await;
+        if month == 12 {
+            let e = tx
+                .savepoint(async |tx| batch.call::<_, ()>(tx, "action_compute", ()).await)
+                .await
+                .unwrap_err();
+            assert!(
+                e.to_string()
+                    .contains("outstanding payroll history tax bases"),
+                "{e}"
+            );
+            let mut incomplete = decision(archive, "REF-A", -200_000);
+            incomplete.remove("tax_withheld");
+            let e = tx
+                .savepoint(async |tx| review.create(tx, vec![incomplete]).await)
+                .await
+                .unwrap_err();
+            assert!(e.to_string().contains("tax_withheld"), "{e}");
+            let first = review
+                .create(&mut tx, vec![decision(archive, "REF-A", -200_000)])
+                .await
+                .unwrap();
+            let e = tx
+                .savepoint(async |tx| {
+                    review
+                        .create(tx, vec![decision(archive, "REF-A", -200_000)])
+                        .await
+                })
+                .await
+                .unwrap_err();
+            assert!(e.to_string().contains("most recent"), "{e}");
+            batch
+                .call::<_, ()>(&mut tx, "action_compute", ())
+                .await
+                .unwrap();
+            let slip = batch.related(&mut tx, "slip_ids").await.unwrap();
+            assert_eq!(
+                slip.cell(&mut tx, "net_amount").await.unwrap(),
+                Cell::Decimal(Decimal::from(9_025_000))
+            );
+            let second = review
+                .create(
+                    &mut tx,
+                    vec![
+                        decision(archive, "REF-B", 200_000)
+                            .set_cell("supersedes_id", Cell::Id(first.int().unwrap())),
+                    ],
+                )
+                .await
+                .unwrap();
+            accepted = Some(second.int().unwrap());
+            let e = tx
+                .savepoint(async |tx| batch.call::<_, ()>(tx, "action_approve", ()).await)
+                .await
+                .unwrap_err();
+            assert!(e.to_string().contains("since computation"), "{e}");
+            batch
+                .call::<_, ()>(&mut tx, "action_reset", ())
+                .await
+                .unwrap();
+        }
         batch
             .call::<_, ()>(&mut tx, "action_compute", ())
             .await
@@ -331,6 +411,56 @@ async fn check() {
             assert!(
                 xml.contains("<SalaryPensionJhtTht>120000000</SalaryPensionJhtTht>"),
                 "{xml}"
+            );
+        }
+        if month == 12 {
+            let correction = decision(archive, "REF-C", -100_000)
+                .set_cell("supersedes_id", Cell::Id(accepted.unwrap()))
+                .set_cell("taxable_gross", Cell::Decimal(Decimal::from(5_000_000)));
+            let corrected = review.create(&mut tx, vec![correction]).await.unwrap();
+            assert_eq!(
+                corrected.cell(&mut tx, "create_uid").await.unwrap(),
+                Cell::Id(SUPERUSER_ID.get())
+            );
+            assert!(
+                tx.savepoint(async |tx| corrected.unlink(tx).await)
+                    .await
+                    .is_err()
+            );
+            let again = exp
+                .call::<_, Value>(&mut tx, "action_download", ())
+                .await
+                .unwrap();
+            let Value::Str(url) = again.dict().unwrap().get("url").unwrap() else {
+                panic!("Expected declaration link")
+            };
+            let fid: i64 = url
+                .strip_prefix("/erp/content/")
+                .unwrap()
+                .split('?')
+                .next()
+                .unwrap()
+                .parse()
+                .unwrap();
+            assert_eq!(
+                bytes,
+                erp_sdk::attachments::read(&mut tx, fid, 64 * 1024)
+                    .await
+                    .unwrap()
+            );
+            let source = tx
+                .env()
+                .records("hr.payroll.history.slip")
+                .unwrap()
+                .browse([archive])
+                .unwrap();
+            assert_eq!(
+                source.cell(&mut tx, "tax_totals_verified").await.unwrap(),
+                Cell::Bool(false)
+            );
+            assert_eq!(
+                source.cell(&mut tx, "tax_withheld").await.unwrap(),
+                Cell::Decimal(Decimal::from(200_000))
             );
         }
         downloads.push(file);
@@ -599,6 +729,16 @@ async fn check() {
         )
         .await
         .unwrap();
+    let decisions = restricted
+        .env()
+        .records("hr.payroll.history.tax.review")
+        .unwrap();
+    assert!(
+        decisions
+            .create(&mut restricted, vec![decision(archive, "UNAUTHORIZED", 1)])
+            .await
+            .is_err()
+    );
     for file in downloads {
         assert!(
             erp_sdk::attachments::read(&mut restricted, file, 64 * 1024)
@@ -611,6 +751,66 @@ async fn check() {
 #[test]
 fn native_pph21_reconciles_frozen_and_live_slips_and_opens_declaration() {
     run_db(check);
+}
+
+#[test]
+fn indonesian_payroll_computes_without_optional_history() {
+    run_db(check_standalone);
+}
+async fn check_standalone() {
+    let (_db, _orm, mut tx, company) = installed_company(false).await;
+    assert!(tx.registry().model("hr.payroll.history.slip").is_none());
+    let structure = create(
+        &mut tx,
+        "hr.payroll.structure",
+        named("Standalone", company),
+    )
+    .await;
+    structure
+        .call::<_, bool>(&mut tx, "action_install_indonesia_rules", ())
+        .await
+        .unwrap();
+    let emp = create(
+        &mut tx,
+        "hr.employee",
+        named("Standalone employee", company),
+    )
+    .await
+    .int()
+    .unwrap();
+    let d = |m, day| Cell::Date(Date::from_ymd(2026, m, day).unwrap());
+    create(
+        &mut tx,
+        "hr.employee.version",
+        RawVals::new()
+            .set_cell("name", Cell::Str("Standalone contract".into()))
+            .set_cell("employee_id", Cell::Id(emp))
+            .set_cell("date_start", d(1, 1))
+            .set_cell("id_service_start", d(1, 1))
+            .set_cell("payroll_structure_id", Cell::Id(structure.int().unwrap()))
+            .set_cell("id_tax_recipient", Cell::Str("employee".into()))
+            .set_cell("id_ptkp", Cell::Str("K/0".into()))
+            .set_cell("id_jkk_risk", Cell::Str("none".into()))
+            .set_cell("wage", Cell::Decimal(Decimal::from(10_000_000))),
+    )
+    .await;
+    let batch = create(
+        &mut tx,
+        "hr.payslip.run",
+        named("Final standalone payroll", company)
+            .set_cell("date_from", d(12, 1))
+            .set_cell("date_to", d(12, 31)),
+    )
+    .await;
+    batch
+        .call::<_, ()>(&mut tx, "action_compute", ())
+        .await
+        .unwrap();
+    batch
+        .call::<_, ()>(&mut tx, "action_approve", ())
+        .await
+        .unwrap();
+    assert_eq!(batch.related(&mut tx, "slip_ids").await.unwrap().len(), 1);
 }
 
 fn run_db<F: std::future::Future<Output = ()> + 'static>(work: fn() -> F) {
@@ -640,7 +840,7 @@ async fn measure_payroll() {
     let count =
         std::env::var("ERP_PAYROLL_BENCH_EMPLOYEES").map_or(100, |s| s.parse::<usize>().unwrap());
     assert!((1..=10_000).contains(&count));
-    let (db, orm, mut tx, company) = installed_company().await;
+    let (db, orm, mut tx, company) = installed_company(true).await;
     let client = db.client().await.unwrap();
     let structure = create(
         &mut tx,
