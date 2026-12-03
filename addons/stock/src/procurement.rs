@@ -401,7 +401,7 @@ pub(crate) async fn sync_warehouse_step_rules(
         tx.execute(
             "UPDATE stock_rule SET active = false \
              WHERE warehouse_id = $1 AND company_id = $2 AND action = 'push' \
-               AND route_id IN (SELECT id FROM stock_route WHERE name IN ($3, $4) AND company_id = $2)",
+               AND route_id IN (SELECT id FROM stock_route WHERE name->>'en_US' IN ($3, $4) AND company_id = $2)",
             &[
                 &wh_id,
                 &company_id,
@@ -497,7 +497,7 @@ pub(crate) async fn sync_warehouse_step_rules(
         tx.execute(
             "UPDATE stock_rule SET active = false \
              WHERE warehouse_id = $1 AND company_id = $2 AND action = 'pull' \
-               AND route_id IN (SELECT id FROM stock_route WHERE name IN ($3, $4) AND company_id = $2)",
+               AND route_id IN (SELECT id FROM stock_route WHERE name->>'en_US' IN ($3, $4) AND company_id = $2)",
             &[
                 &wh_id,
                 &company_id,
@@ -631,7 +631,7 @@ async fn ensure_route(
     let existing = tx
         .query(
             "SELECT id::int8 FROM stock_route \
-             WHERE name = $1 AND company_id = $2 ORDER BY id LIMIT 1",
+             WHERE name->>'en_US' = $1 AND company_id = $2 ORDER BY id LIMIT 1",
             &[&name, &company_id],
         )
         .await?;

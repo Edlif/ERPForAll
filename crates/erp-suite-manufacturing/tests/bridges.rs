@@ -561,3 +561,84 @@ async fn validate_movement(tx: &mut Transaction, transfer: &Records, quantity: i
         .await
         .unwrap();
 }
+
+#[test]
+fn inventory_manager_can_record_a_quality_release_only_through_its_action() {
+    common::run(|| async {
+        let (db, bootstrap) = installed(&["quality_control"], false).await;
+        let mut setup = bootstrap.begin(SUPERUSER_ID).await.unwrap();
+        let company = xid(&mut setup, "base", "main_company").await;
+        let admin = ensure_admin(&mut setup, company).await;
+        let manager = xid(&mut setup, "stock", "group_stock_manager").await;
+        setup
+            .env()
+            .records("res.users")
+            .unwrap()
+            .browse([admin])
+            .unwrap()
+            .write(
+                &mut setup,
+                RawVals::new().set_commands(
+                    "group_ids",
+                    [erp_orm::Command::link(
+                        erp_fields::RecId::from_real(manager).unwrap(),
+                    )],
+                ),
+            )
+            .await
+            .unwrap();
+        setup.commit().await.unwrap();
+        let orm = policy_orm(&db, &bootstrap).await;
+        let mut tx = orm.begin(UserId::new(admin).unwrap()).await.unwrap();
+        let check = create(
+            &mut tx,
+            "quality.check",
+            RawVals::new()
+                .set_cell("title", Cell::Str("Damaged pallet wrap".into()))
+                .set_cell("company_id", Cell::Id(company)),
+        )
+        .await;
+        check.call::<(), ()>(&mut tx, "do_fail", ()).await.unwrap();
+        assert!(
+            check
+                .call::<(), ()>(&mut tx, "action_release_hold", ())
+                .await
+                .is_err()
+        );
+        assert!(
+            check
+                .write(
+                    &mut tx,
+                    RawVals::new().set_cell("released_by", Cell::Id(admin))
+                )
+                .await
+                .is_err()
+        );
+        check
+            .write(
+                &mut tx,
+                RawVals::new()
+                    .set_cell("release_note", Cell::Str("Rewrapped and inspected".into())),
+            )
+            .await
+            .unwrap();
+        check
+            .call::<(), ()>(&mut tx, "action_release_hold", ())
+            .await
+            .unwrap();
+        let released_at = check.cell(&mut tx, "released_at").await.unwrap();
+        assert!(matches!(released_at, Cell::DateTime(_)));
+        assert_eq!(
+            check.cell(&mut tx, "released_by").await.unwrap(),
+            Cell::Id(admin)
+        );
+        check
+            .call::<(), ()>(&mut tx, "action_release_hold", ())
+            .await
+            .unwrap();
+        assert_eq!(
+            check.cell(&mut tx, "released_at").await.unwrap(),
+            released_at
+        );
+    });
+}

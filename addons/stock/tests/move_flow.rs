@@ -1865,6 +1865,60 @@ async fn scanned_partial_asks_before_consuming_only_picked_lines() {
     assert_eq!(f.quant(&mut tx, f.p).await, Some((dec("4"), Decimal::ZERO)));
 }
 
+#[tokio::test]
+async fn keeping_an_internal_backorder_preserves_the_bins_and_remaining_demand() {
+    let f = fixture().await;
+    let mut tx = f.h.begin().await.unwrap();
+    let destination = location(&mut tx, "Packing bin", "internal").await;
+    let typ = create(
+        &mut tx,
+        "stock.picking.type",
+        RawVals::new()
+            .set_cell("name", text("Internal moves"))
+            .set_cell("code", text("internal"))
+            .set_cell("company_id", Cell::Id(f.company))
+            .set_cell("default_location_src_id", Cell::Id(f.l))
+            .set_cell("default_location_dest_id", Cell::Id(destination))
+            .set_cell("reservation_method", text("manual"))
+            .set_cell("create_backorder", text("ask")),
+    )
+    .await;
+    f.stock(&mut tx, f.p, "3").await;
+    tx.commit().await.unwrap();
+
+    let mut tx = f.h.begin().await.unwrap();
+    let picking = f.picking(&mut tx, typ, f.l, destination).await;
+    let mv = f
+        .move_in(&mut tx, Some(picking), f.p, f.l, destination, "3")
+        .await;
+    f.call(&mut tx, picking, "action_confirm").await.unwrap();
+    f.add_lines(
+        &mut tx,
+        vec![line(mv, "1").set_cell("picked", Cell::Bool(true))],
+    )
+    .await
+    .unwrap();
+    tx.extension::<ScanPicking>().0 = Some(picking);
+    let doc = f
+        .env(&tx)
+        .records("stock.picking")
+        .unwrap()
+        .browse([picking])
+        .unwrap();
+    let _: Value = doc
+        .call(&mut tx, "action_keep_backorder", ())
+        .await
+        .unwrap();
+    let rows=tx.query("SELECT p.location_id,p.location_dest_id,m.product_uom_qty,m.backorder_root_move_id
+                       FROM stock_picking p JOIN stock_move m ON m.picking_id=p.id WHERE p.backorder_id=$1",&[&picking]).await.unwrap();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].get::<_, i64>(0), f.l);
+    assert_eq!(rows[0].get::<_, i64>(1), destination);
+    assert_eq!(rows[0].get::<_, Decimal>(2), dec("2"));
+    assert_eq!(rows[0].get::<_, i64>(3), mv);
+    assert_eq!(move_row(&mut tx, mv).await.0, Decimal::ONE);
+}
+
 /// reference also cancels the unpicked remainder moves)
 #[tokio::test]
 async fn validation_refusals_are_named() {

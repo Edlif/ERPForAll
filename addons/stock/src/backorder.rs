@@ -127,13 +127,16 @@ pub(super) async fn split(
                OR m.is_scrap IS TRUE OR m.is_inventory IS TRUE
                OR m.packaging_uom_id IS NOT NULL OR m.procure_method IS DISTINCT FROM 'make_to_stock'
                OR (NOT EXISTS (SELECT 1 FROM stock_warehouse_transfer_stage s WHERE s.picking_id=p.id) AND (NOT ((t.code='incoming' AND src.usage='supplier' AND dst.usage='internal')
-                    OR (t.code='outgoing' AND src.usage='internal' AND dst.usage='customer'))
+                    OR (t.code='outgoing' AND src.usage='internal' AND dst.usage='customer')
+                    OR (t.code='internal' AND src.usage='internal' AND dst.usage='internal'
+                        AND src.id<>dst.id AND (src.company_id IS NULL OR src.company_id=p.company_id)
+                        AND (dst.company_id IS NULL OR dst.company_id=p.company_id)))
                OR EXISTS (SELECT 1 FROM stock_move_move_rel r WHERE r.move_orig_id=m.id OR r.move_dest_id=m.id))))
              LIMIT 1", &[&ids],
         ).await?;
         if !unsupported.is_empty() {
             return Err(Error::user(
-                "Automatic backorders support direct vendor receipts and customer deliveries. Split routed or return transfers separately.",
+                "This movement needs a manual split. Automatic backorders support direct receipts, deliveries, internal transfers between company bins, and stages of warehouse trade routes.",
             ));
         }
         // A constraint on an already-authorized source move survives archiving and target

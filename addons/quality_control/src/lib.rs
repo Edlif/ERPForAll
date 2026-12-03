@@ -472,6 +472,15 @@ async fn complete_inspection_state(
     vals.insert("quality_state".into(), Cell::Str(state.into()));
     vals.insert("control_date".into(), Cell::DateTime(DateTime::now()));
     vals.insert("user_id".into(), Cell::Id(uid));
+    write_inspection_fields(records, tx, id, vals).await
+}
+
+async fn write_inspection_fields(
+    records: &Records,
+    tx: &mut Transaction,
+    id: i64,
+    vals: RawVals,
+) -> Result<()> {
     let previous = tx.extension::<InspectionWriteGuard>().0.replace(id);
     let result = records.write(tx, vals).await;
     tx.extension::<InspectionWriteGuard>().0 = previous;
@@ -573,7 +582,7 @@ impl QualityCheck {
             .extension::<InspectionWriteGuard>()
             .0
             .is_some_and(|allowed| ids.as_slice() == [allowed]);
-        if vals.contains("released_by") || vals.contains("released_at") {
+        if !guarded && (vals.contains("released_by") || vals.contains("released_at")) {
             return Err(Error::validation(
                 "Use the quality hold release action to record its disposition.",
             ));
@@ -813,16 +822,10 @@ impl QualityCheck {
         if records.cell(tx, "released_at").await? != Cell::Null {
             return Ok(());
         }
-        let uid = records.env().uid();
-        tx.execute(
-            "UPDATE quality_check SET released_at=now() AT TIME ZONE 'UTC', released_by=$2,
-                   write_date=now() AT TIME ZONE 'UTC', write_uid=$2 WHERE id=$1",
-            &[&id, &uid],
-        )
-        .await?;
-        records
-            .modified_external(tx, &["released_by", "released_at"])
-            .await
+        let mut vals = RawVals::new();
+        vals.insert("released_by".into(), Cell::Id(records.env().uid()));
+        vals.insert("released_at".into(), Cell::DateTime(DateTime::now()));
+        write_inspection_fields(records, tx, id, vals).await
     }
 
     /// Create and open a `quality.alert` linked to this failed check.
