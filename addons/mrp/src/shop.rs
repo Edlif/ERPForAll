@@ -80,7 +80,7 @@ async fn change(
     }
     tx.execute("UPDATE mrp_workorder SET state=$2,actual_minutes=actual_minutes+
         CASE WHEN started_at IS NOT NULL THEN greatest(0,extract(epoch FROM ((now() AT TIME ZONE 'UTC')-started_at))/60) ELSE 0 END,
-        started_at=CASE WHEN $2='running' THEN now() AT TIME ZONE 'UTC' ELSE NULL END,write_uid=$3,write_date=now() WHERE id=$1",&[&id,&next,&r.env().uid()]).await?;
+        started_at=CASE WHEN $2::varchar='running' THEN now() AT TIME ZONE 'UTC' ELSE NULL END,write_uid=$3,write_date=now() WHERE id=$1",&[&id,&next,&r.env().uid()]).await?;
     if order_state == "released" {
         tx.execute(
             "UPDATE mrp_production SET state='progress',write_uid=$2,write_date=now() WHERE id=$1",

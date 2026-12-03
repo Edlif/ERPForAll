@@ -301,6 +301,14 @@ async fn check(case: Case<'_>) {
         .await
         .unwrap();
         assert_eq!(
+            op.cell(&mut tx, "state").await.unwrap(),
+            Cell::Str("running".into())
+        );
+        assert!(matches!(
+            op.cell(&mut tx, "started_at").await.unwrap(),
+            Cell::DateTime(_)
+        ));
+        assert_eq!(
             op.related(&mut tx, "confirmation_ids").await.unwrap().len(),
             1
         );
@@ -322,6 +330,7 @@ async fn check(case: Case<'_>) {
             op.cell(&mut tx, "state").await.unwrap(),
             Cell::Str("paused".into())
         );
+        assert_eq!(op.cell(&mut tx, "started_at").await.unwrap(), Cell::Null);
         op.call::<_, ()>(
             &mut tx,
             "record_operation",
