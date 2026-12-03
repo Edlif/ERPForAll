@@ -580,3 +580,6 @@ fn a_manager_restores_closed_evidence_without_live_service_effects() {
         ));
     });
 }
+
+#[path = "portal/named.rs"]
+mod named;

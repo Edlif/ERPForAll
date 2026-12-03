@@ -221,6 +221,12 @@ async function screen(env: ClientActionEnvironment, agent: boolean): Promise<Cli
     reset(); loaded = item; selected = id(item["id"]);
     if (!agent) page.append(action(t("Back to tickets"), () => leaveDraft(() => listPage(0))));
     heading(string(item["reference"]), string(item["name"]));
+    if (agent && typeof item["portal_path"] === "string") {
+      const customerLink = el("a", t("Customer ticket link"));
+      customerLink.href = new URL(item["portal_path"], window.location.origin).href;
+      customerLink.target = "_blank"; customerLink.rel = "noopener";
+      page.append(customerLink);
+    }
     const status = stateLabel(item["state"]), resolved = item["state"] === "resolved", at = date(item["next_update_at"]);
     const facts = el("dl", undefined, "helpdesk-facts");
     const actor = item["actor"] === "customer" ? t("Customer") : item["actor"] === "done" ? t("Completed") : t("Support");
@@ -244,17 +250,21 @@ async function screen(env: ClientActionEnvironment, agent: boolean): Promise<Cli
       if (item["can_reply"]) page.append(promiseForm());
       else page.append(el("p", t("Verify and link the customer on the ticket before publishing updates.")));
     }
-    if (resolved && item["can_reply"] && !agent) {
+    if (resolved && item["can_rate"] && !agent) {
       const stars = el("select");
       for (let i = 1; i <= 5; i++) { const option=el("option", String(i)); option.value=String(i); stars.append(option); }
       const rating = Number(item["rating"]); stars.value = String(rating || 5);
       const { block, send } = form(t("Rate the resolution"), t("Save rating"), async () =>
         renderDetail(row(await write("portal_rate", { ticket_id: selected, stars: Number(stars.value) }))));
       block.append(field(t("Rating (1–5)"), stars), send);
-      page.append(block, action(t("Reopen ticket"), async () => renderDetail(row(await write("portal_reopen", { ticket_id: selected })))));
+      page.append(block);
+    }
+    if (resolved && item["can_reopen"] && !agent) {
+      page.append(action(t("Reopen ticket"), async () => renderDetail(row(await write("portal_reopen", { ticket_id: selected })))));
     }
   }
-  await attempt(() => agent ? loadDetail(id(env.action.params["ticket_id"])) : listPage(0));
+  const selectedTicket = env.action.params["ticket_id"] ?? new URL(window.location.href).searchParams.get("ticket_id");
+  await attempt(() => (agent || selectedTicket != null) ? loadDetail(id(Number(selectedTicket))) : listPage(0));
   return { dispose() { disposed = true; abort.abort(); editor?.dispose(); pending = undefined; root.remove(); },
     edits: { dirty: () => dirty, busy: () => busy,
       save: async () => {

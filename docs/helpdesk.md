@@ -43,6 +43,19 @@ wizard. Reopening a follow-up takes the agent to the existing document. The port
 published progress and customer references. Install the Inventory and Accounting connectors
 with demo data to inspect the damaged-delivery example.
 
+### Invite contacts to one ticket
+
+A Helpdesk manager can open **Portal access** on a ticket and enable **Use named portal contacts**.
+Each listed contact can open the direct customer link and download files published in the conversation.
+Select **Show in ticket directory** to include it in the contact's list. Grant reply, reopen and
+rating independently. The contact must sign in and select the ticket's company. An empty contact list
+keeps the case internal. Removing a contact takes effect on its next request, including downloads.
+
+Agents can copy the **Customer ticket link** from the customer conversation. Named cases publish
+updates in the authenticated portal. The mail connector sends incoming threaded replies for those
+cases to the review queue. When restoring a completed case, set `portal_named_only` in its original
+envelope to restrict access from the moment the ticket is created. Add verified contacts afterwards.
+
 ## Receiving email
 
 Configure the company's SMTP relay and job runner as described in [deployment](deployment.md#company-smtp-relays).

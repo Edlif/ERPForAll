@@ -77,6 +77,12 @@
             <page name="ticket" string="Customer request">
               <group><field name="description"/><field name="next_action" readonly="1"/><field name="next_update_at" readonly="1"/></group>
             </page>
+            <page name="portal_contacts" string="Portal access" groups="helpdesk.group_helpdesk_manager">
+              <field name="portal_named_only"/>
+              <field name="portal_contact_ids" invisible="not portal_named_only">
+                <list editable="bottom"><field name="contact_id"/><field name="listed"/><field name="can_reply"/><field name="can_reopen"/><field name="can_rate"/></list>
+              </field>
+            </page>
             <page name="service" string="Service commitments">
               <group>
                 <group><field name="opened_at" readonly="1"/><field name="response_due_at" readonly="1"/><field name="first_response_at" readonly="1"/><field name="first_response_minutes" readonly="1"/><field name="response_met" readonly="1"/></group>

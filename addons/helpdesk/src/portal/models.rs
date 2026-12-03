@@ -62,6 +62,57 @@ impl PortalGrant {
     }
 }
 
+/// A row authorizes direct portal detail and its public files for one named contact.
+#[model(name = "helpdesk.portal.ticket.grant", description = "Named Ticket Contact", rec_name = "contact_id",
+    company_access = parent(edge = "ticket_id"),
+    constraints = [("_one_contact", "unique(ticket_id, contact_id)", "This contact already has access to this ticket.")])]
+pub struct TicketGrant {
+    #[field(
+        many2one,
+        comodel = "helpdesk.ticket",
+        required,
+        index = true,
+        ondelete = "cascade"
+    )]
+    pub ticket_id: Option<RecId>,
+    #[field(
+        many2one,
+        comodel = "res.partner",
+        required,
+        index = true,
+        ondelete = "cascade"
+    )]
+    pub contact_id: Option<RecId>,
+    #[field(boolean, default = false, string = "Show in ticket directory")]
+    pub listed: bool,
+    #[field(boolean, default = false, string = "May reply")]
+    pub can_reply: bool,
+    #[field(boolean, default = false, string = "May reopen")]
+    pub can_reopen: bool,
+    #[field(boolean, default = false, string = "May rate")]
+    pub can_rate: bool,
+}
+
+#[methods(TicketGrant, addon = "helpdesk")]
+impl TicketGrant {
+    #[constrains("ticket_id", "contact_id")]
+    async fn _check_scope(this: &RecordSet<TicketGrant>, tx: &mut Transaction) -> Result<()> {
+        for grant in this.as_records().iter() {
+            let ticket = grant.related(tx, "ticket_id").await?;
+            ticket.check_access(tx, erp_sdk::Operation::Write).await?;
+            let contact = grant.related(tx, "contact_id").await?;
+            contact.check_access(tx, erp_sdk::Operation::Read).await?;
+            let company = contact.cell(tx, "company_id").await?;
+            if company != Cell::Null && company != ticket.cell(tx, "company_id").await? {
+                return Err(Error::validation(
+                    "Choose a contact available to this ticket's company.",
+                ));
+            }
+        }
+        Ok(())
+    }
+}
+
 #[model(name = "helpdesk.update", description = "Public Ticket Update", rec_name = "kind",
     company_access = parent(edge = "ticket_id"), order = "id desc")]
 pub struct PublicUpdate {

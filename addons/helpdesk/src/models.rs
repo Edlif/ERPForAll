@@ -143,6 +143,23 @@ pub struct Ticket {
     )]
     pub original_history: Option<erp_sdk::serde_json::Value>,
 
+    #[field(
+        boolean,
+        default = false,
+        string = "Use named portal contacts",
+        groups = "helpdesk.group_helpdesk_manager"
+    )]
+    pub portal_named_only: bool,
+    #[field(
+        one2many,
+        comodel = "helpdesk.portal.ticket.grant",
+        inverse_name = "ticket_id",
+        string = "Portal contacts",
+        groups = "helpdesk.group_helpdesk_manager",
+        copy = false
+    )]
+    pub portal_contact_ids: Vec<RecId>,
+
     #[field(char, string = "Subject", required = true, index = true)]
     pub name: Option<Arc<str>>,
     #[field(text, string = "Customer description")]

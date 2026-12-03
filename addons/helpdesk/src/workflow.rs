@@ -378,7 +378,9 @@ pub(crate) async fn public_reply(
     agent: bool,
 ) -> Result<()> {
     ticket_lock(tx, ticket).await?;
-    if agent && ticket.cell(tx, "partner_id").await? == Cell::Null {
+    if agent && ticket.cell(tx, "partner_id").await? == Cell::Null
+        && tx.query("SELECT 1 FROM helpdesk_ticket t WHERE t.id=$1 AND t.portal_named_only AND EXISTS(SELECT FROM helpdesk_portal_ticket_grant g WHERE g.ticket_id=t.id)", &[&ticket.int()?]).await?.is_empty()
+    {
         return Err(Error::validation(
             "Verify and link the reporting customer before sending a public reply.",
         ));

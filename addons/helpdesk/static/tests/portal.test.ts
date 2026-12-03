@@ -7,10 +7,10 @@ const item = { id: 19, name: "Replacement", reference: "HD-19", state: "open" };
 const detail = { ...item, owner: "Repair Team", next_action: "Collect the parcel", next_update_at: "2025-01-01 10:00:00",
   actor: "support", can_reply: false, agent: false, rating: 0, events: [], before_event: 0,
   milestones: [{ kind: "return", body: "Return received", reference: "RET-47", at: "2025-01-01 09:00:00" }] };
-function mount(tag: string) {
-  const call = vi.fn(async (_model: string, method: string) => method === "portal_index" ? { tickets: [item], teams: [], before_id: 0 } : detail);
+function mount(tag: string, initialTicket?: number, response: Record<string, unknown> = detail) {
+  const call = vi.fn(async (_model: string, method: string) => method === "portal_index" ? { tickets: [item], teams: [], before_id: 0 } : response);
   const env = { host: document.createElement("div"), controls: document.createElement("div"),
-    editorLocale: { lang: "en_US", tz: "Asia/Jakarta" }, action: { tag, params: { ticket_id: 19 } },
+    editorLocale: { lang: "en_US", tz: "Asia/Jakarta" }, action: { tag, params: initialTicket ? {ticket_id: initialTicket} : tag === "helpdesk.public_conversation" ? { ticket_id: 19 } : {} },
     rpc: { call }, run: (f: () => Promise<void>) => void f(), notice: vi.fn(),
   } as unknown as ClientActionEnvironment;
   return { env, call };
@@ -31,5 +31,17 @@ test("internal conversation requests the selected ticket through an authorized d
   const { env, call } = mount("helpdesk.public_conversation");
   const screen = await conversation(env);
   expect(call).toHaveBeenCalledWith("helpdesk.ticket", "agent_detail", expect.objectContaining({ ticket_id: 19 }), expect.anything());
+  screen.dispose();
+});
+
+test("a directly invited customer sees only the resolution action granted for this ticket", async () => {
+  const { env, call } = mount("helpdesk.my_tickets", 19, {
+    ...detail, state: "resolved", can_reply: false, can_rate: true, can_reopen: false,
+  });
+  const screen = await tickets(env);
+  expect(call).toHaveBeenCalledWith("helpdesk.ticket", "portal_detail", expect.objectContaining({ticket_id: 19}), expect.anything());
+  expect(env.host.textContent).toContain("Rate the resolution");
+  expect(env.host.textContent).not.toContain("Reopen ticket");
+  expect(env.host.querySelector("textarea")).toBeNull();
   screen.dispose();
 });

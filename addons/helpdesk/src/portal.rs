@@ -88,6 +88,30 @@ pub(crate) async fn record_status(
     Ok(())
 }
 
+#[derive(Clone, Copy)]
+struct Permissions {
+    reply: bool,
+    reopen: bool,
+    rate: bool,
+}
+
+impl Permissions {
+    const REPORTER: Self = Self {
+        reply: true,
+        reopen: true,
+        rate: true,
+    };
+
+    fn from_projection(row: &Json) -> Result<Self> {
+        let flag = |field: &str| row[field].as_bool().ok_or_else(invalid_row);
+        Ok(Self {
+            reply: flag("can_reply")?,
+            reopen: flag("can_reopen")?,
+            rate: flag("can_rate")?,
+        })
+    }
+}
+
 struct Customer {
     company: i64,
     partner: i64,
@@ -137,17 +161,16 @@ impl Customer {
             .collect()
     }
 
-    async fn ticket(&self, tx: &mut Transaction, id: i64, write: bool) -> Result<(Records, bool)> {
+    async fn ticket(&self, tx: &mut Transaction, id: i64) -> Result<(Records, Permissions)> {
         if id <= 0 {
             return Err(denied());
         }
         let rows = self.visible(tx, 0, id).await?;
         let row = rows.first().ok_or_else(denied)?;
-        let owns = row["can_reply"].as_bool().ok_or_else(invalid_row)?;
-        if write && !owns {
-            return Err(denied());
-        }
-        Ok((self.env.records("helpdesk.ticket")?.browse([id])?, owns))
+        Ok((
+            self.env.records("helpdesk.ticket")?.browse([id])?,
+            Permissions::from_projection(row)?,
+        ))
     }
 }
 
@@ -167,11 +190,17 @@ fn actions() -> Result<Vec<ClientActionDecl>> {
             "My Support Tickets",
             |env, tx, params| {
                 Box::pin(async move {
-                    if !params.is_empty() {
-                        return Err(Error::validation("My Support Tickets takes no parameters."));
+                    let customer = Customer::identify(tx, env).await?;
+                    if params.is_empty() {
+                        return Ok(Default::default());
                     }
-                    Customer::identify(tx, env).await?;
-                    Ok(Default::default())
+                    let id = params
+                        .get("ticket_id")
+                        .and_then(Json::as_i64)
+                        .filter(|_| params.len() == 1)
+                        .ok_or_else(denied)?;
+                    customer.ticket(tx, id).await?;
+                    Ok(params.clone())
                 })
             },
         )?
@@ -223,7 +252,7 @@ fn page_cursor(items: &mut Vec<Json>) -> Result<i64> {
 async fn detail(
     tx: &mut Transaction,
     ticket: &Records,
-    can_reply: bool,
+    permissions: Permissions,
     agent: bool,
 ) -> Result<Value> {
     let id = ticket.int()?;
@@ -232,6 +261,7 @@ async fn detail(
     let rows = tx.query("SELECT jsonb_build_object('id',t.id,'reference',t.reference,'name',t.name,
         'state',t.state,'description',t.description,'rating',COALESCE(t.rating,0),'next_action',t.next_action,
         'reporter_linked',t.partner_id IS NOT NULL,
+        'has_portal_contacts',t.portal_named_only AND EXISTS(SELECT FROM helpdesk_portal_ticket_grant g WHERE g.ticket_id=t.id),
         'owner',COALESCE(p.name,team.name),'next_update_at',to_char(t.next_update_at,'YYYY-MM-DD HH24:MI:SS'),
         'actor',CASE t.state WHEN 'waiting' THEN 'customer' WHEN 'resolved' THEN 'done' ELSE 'support' END)
         FROM helpdesk_ticket t JOIN helpdesk_team team ON team.id=t.team_id LEFT JOIN res_users u ON u.id=t.user_id
@@ -241,10 +271,33 @@ async fn detail(
         .ok_or_else(denied)?
         .try_get(0)
         .map_err(|_| invalid_row())?;
+    if agent {
+        let path = tx.query(
+            "SELECT '/erp/action-' || d.res_id || '?cids=' || t.company_id || '&ticket_id=' || t.id
+             FROM helpdesk_ticket t JOIN ir_model_data d ON d.module='helpdesk' AND d.name='portal_tickets_action'
+             WHERE t.id=$1", &[&id]).await?;
+        record["portal_path"] = json!(
+            path.first()
+                .ok_or_else(invalid_row)?
+                .try_get::<_, String>(0)
+                .map_err(|_| invalid_row())?
+        );
+    }
     let (items, before) = events(tx, id, 0).await?;
     record["events"] = Json::Array(items);
     record["before_event"] = json!(before);
-    record["can_reply"] = json!(can_reply && record["reporter_linked"] == true);
+    record["can_reply"] = json!(
+        permissions.reply
+            && (!agent
+                || record["reporter_linked"] == true
+                || record["has_portal_contacts"] == true)
+    );
+    record["can_reopen"] = json!(permissions.reopen && !agent);
+    record["can_rate"] = json!(permissions.rate && !agent);
+    record
+        .as_object_mut()
+        .ok_or_else(invalid_row)?
+        .remove("has_portal_contacts");
     record["agent"] = json!(agent);
     let Value::Json(milestones) = ticket.call(tx, "_helpdesk_public_milestones", ()).await? else {
         return Err(invalid_row());
@@ -308,6 +361,7 @@ async fn reply(
     tx: &mut Transaction,
     ticket: &Records,
     agent: bool,
+    permissions: Permissions,
     body: &str,
     filename: &str,
     content: String,
@@ -332,7 +386,7 @@ async fn reply(
             let upload = (!filename.is_empty()).then_some(id);
             crate::inbound::notify_customer(tx, ticket, body, upload).await?;
         }
-        detail(tx, ticket, true, agent).await
+        detail(tx, ticket, permissions, agent).await
     })
     .await
 }
@@ -371,7 +425,7 @@ impl Ticket {
         ticket_id: i64,
     ) -> Result<Value> {
         let customer = Customer::identify(tx, this.env()).await?;
-        let (ticket, owns) = customer.ticket(tx, ticket_id, false).await?;
+        let (ticket, owns) = customer.ticket(tx, ticket_id).await?;
         detail(tx, &ticket, owns, false).await
     }
 
@@ -383,7 +437,7 @@ impl Ticket {
         ticket_id: i64,
     ) -> Result<Value> {
         let ticket = agent_ticket(tx, this.env(), ticket_id, Operation::Read).await?;
-        detail(tx, &ticket, true, true).await
+        detail(tx, &ticket, Permissions::REPORTER, true).await
     }
 
     #[method]
@@ -429,7 +483,7 @@ impl Ticket {
             .records("helpdesk.ticket")?
             .create(tx, vec![values])
             .await?;
-        detail(tx, &ticket, true, false).await
+        detail(tx, &ticket, Permissions::REPORTER, false).await
     }
 
     #[method]
@@ -443,8 +497,11 @@ impl Ticket {
         content: String,
     ) -> Result<Value> {
         let customer = Customer::identify(tx, this.env()).await?;
-        let (ticket, _) = customer.ticket(tx, ticket_id, true).await?;
-        reply(tx, &ticket, false, &body, &filename, content).await
+        let (ticket, permissions) = customer.ticket(tx, ticket_id).await?;
+        if !permissions.reply {
+            return Err(denied());
+        }
+        reply(tx, &ticket, false, permissions, &body, &filename, content).await
     }
 
     #[method]
@@ -458,7 +515,16 @@ impl Ticket {
         content: String,
     ) -> Result<Value> {
         let ticket = agent_ticket(tx, this.env(), ticket_id, Operation::Write).await?;
-        reply(tx, &ticket, true, &body, &filename, content).await
+        reply(
+            tx,
+            &ticket,
+            true,
+            Permissions::REPORTER,
+            &body,
+            &filename,
+            content,
+        )
+        .await
     }
 
     #[method]
@@ -488,7 +554,7 @@ impl Ticket {
         let body = format!("Next update {at} UTC. {next_action}\n{reason}");
         append_public(tx, &ticket, "promise", &body, None).await?;
         crate::inbound::notify_customer(tx, &ticket, &body, None).await?;
-        detail(tx, &ticket, true, true).await
+        detail(tx, &ticket, Permissions::REPORTER, true).await
     }
 
     #[method]
@@ -499,13 +565,16 @@ impl Ticket {
         ticket_id: i64,
     ) -> Result<Value> {
         let customer = Customer::identify(tx, this.env()).await?;
-        let (ticket, _) = customer.ticket(tx, ticket_id, true).await?;
+        let (ticket, permissions) = customer.ticket(tx, ticket_id).await?;
+        if !permissions.reopen {
+            return Err(denied());
+        }
         ticket.lock_for_update(tx, true).await?;
         if ticket.cell(tx, "state").await? != Cell::Str("resolved".into()) {
             return Err(Error::validation("Only a resolved ticket can be reopened."));
         }
         ticket.call::<(), ()>(tx, "action_reopen", ()).await?;
-        detail(tx, &ticket, true, false).await
+        detail(tx, &ticket, permissions, false).await
     }
 
     #[method]
@@ -517,14 +586,17 @@ impl Ticket {
         stars: i64,
     ) -> Result<Value> {
         let customer = Customer::identify(tx, this.env()).await?;
-        let (ticket, _) = customer.ticket(tx, ticket_id, true).await?;
+        let (ticket, permissions) = customer.ticket(tx, ticket_id).await?;
+        if !permissions.rate {
+            return Err(denied());
+        }
         workflow::rate(
             tx,
             &ticket,
             i32::try_from(stars).map_err(|_| Error::validation("Choose a rating from 1 to 5."))?,
         )
         .await?;
-        detail(tx, &ticket, true, false).await
+        detail(tx, &ticket, permissions, false).await
     }
 
     #[method]
@@ -570,9 +642,6 @@ async fn readable_ticket(tx: &mut Transaction, env: &Env, id: i64) -> Result<Rec
         agent_ticket(tx, env, id, Operation::Read).await
     } else {
         let customer = Customer::identify(tx, env).await?;
-        customer
-            .ticket(tx, id, false)
-            .await
-            .map(|(ticket, _)| ticket)
+        customer.ticket(tx, id).await.map(|(ticket, _)| ticket)
     }
 }

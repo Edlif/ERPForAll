@@ -183,6 +183,17 @@ pub(crate) async fn notify_customer(
         .ensure_one()?
         .check_access(tx, Operation::Write)
         .await?;
+    // Named audiences use the authenticated portal. An old reporting address is not a recipient grant.
+    if !tx
+        .query(
+            "SELECT 1 FROM helpdesk_ticket WHERE id=$1 AND portal_named_only",
+            &[&ticket.int()?],
+        )
+        .await?
+        .is_empty()
+    {
+        return Ok(());
+    }
     let rows = tx.query(
         "SELECT nullif(trim(p.email),''),t.reference::text,b.name::text,p.id::bigint,t.company_id::bigint
          FROM helpdesk_ticket t JOIN res_partner p ON p.id=t.partner_id

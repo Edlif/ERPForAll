@@ -26,6 +26,7 @@ struct Original {
     organization_id: Option<i64>,
     user_id: Option<i64>,
     priority: String,
+    portal_named_only: Option<bool>,
     opened_at: String,
     resolved_at: String,
     first_response_at: Option<String>,
@@ -97,6 +98,7 @@ impl Original {
             organization_id: f.take("organization_id")?,
             user_id: f.take("user_id")?,
             priority: f.take("priority")?,
+            portal_named_only: f.take("portal_named_only")?,
             opened_at: f.take("opened_at")?,
             resolved_at: f.take("resolved_at")?,
             first_response_at: f.take("first_response_at")?,
@@ -169,6 +171,9 @@ impl Original {
             .set_cell("priority", Cell::Str(self.priority.as_str().into()))
             .set_cell("opened_at", Cell::DateTime(opened))
             .set_cell("resolved_at", Cell::DateTime(resolved));
+        if let Some(named) = self.portal_named_only {
+            vals.insert("portal_named_only".into(), Cell::Bool(named));
+        }
         if let Some(s) = &self.description {
             vals.insert("description".into(), Cell::Str(s.as_str().into()));
         }
