@@ -69,7 +69,14 @@ it("opens an authorized folder with a bounded metadata query and loads version h
   grid.click();
   expect(grid.getAttribute("aria-pressed")).toBe("true");
   expect(host.querySelector(".documents-workspace")?.getAttribute("data-layout")).toBe("grid");
+  const rail = host.querySelector("aside.search-panel")!;
+  const toggle = rail.querySelector<HTMLButtonElement>(".search-panel-toggle")!;
+  expect(toggle.getAttribute("aria-expanded")).toBe("true");
+  toggle.click();
+  expect(rail.querySelector<HTMLElement>(".search-panel-sections")!.hidden).toBe(true);
   button("Upload files").click();
+  expect(toggle.getAttribute("aria-expanded")).toBe("true");
+  expect(button("Finance").title).toBe("Finance");
   expect(button("Choose files").disabled).toBe(true);
   button("Finance").click();
   expect(button("Choose files").disabled).toBe(false);

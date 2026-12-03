@@ -7,11 +7,9 @@
   --doc-soft: var(--selected);
   --doc-accent: var(--accent);
   display: grid;
-  grid-template-columns: clamp(11rem, 17vw, 15rem) minmax(0, 1fr);
   align-items: start;
   color: var(--doc-ink);
   background: var(--doc-paper);
-  min-height: 70vh;
 }
 :root[data-wallpaper]:not([data-office-theme]) .documents-workspace {
   background: transparent;
@@ -32,17 +30,16 @@
   border-radius: var(--radius-overlay);
   box-shadow: var(--shadow-card), var(--glass-rim);
 }
-.documents-workspace:has(.document-details:not([hidden])) {
-  grid-template-columns: clamp(11rem, 15vw, 14rem) minmax(0, 1fr) clamp(18rem, 25vw, 24rem);
+.document-workspace-content { min-width: 0; }
+@media (min-width: 1051px) {
+  .document-workspace-content:has(.document-details:not([hidden])) {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) clamp(18rem, 25vw, 24rem);
+    align-items: start;
+  }
 }
 .documents-workspace *, .documents-workspace *::before { box-sizing: border-box; }
 .documents-workspace [hidden] { display: none !important; }
-.document-sidebar {
-  align-self: stretch;
-  padding: 1.35rem .8rem;
-  background: var(--canvas);
-  border-inline-end: 1px solid var(--doc-line);
-}
 .document-sidebar h2 {
   color: var(--doc-muted);
   font-size: .75rem;
@@ -67,6 +64,12 @@
   width: 100%;
   overflow-wrap: anywhere;
 }
+.document-sidebar .erp-folder-label {
+  min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis;
+}
+.document-sidebar .erp-folder-entry:is(:focus-visible, [aria-current]) .erp-folder-label {
+  white-space: normal; overflow-wrap: anywhere;
+}
 .document-sidebar svg { flex: none; width: 1rem; height: 1rem; }
 .document-collection:hover, .document-sidebar summary:hover, .documents-workspace .erp-folder-entry:hover,
 .document-icon-button:hover { background: var(--doc-soft); }
@@ -88,7 +91,6 @@
 .document-heading h1 { font-size: clamp(1.35rem, 2vw, 1.85rem); line-height: 1.18; letter-spacing: -.025em; margin: 0; overflow-wrap: anywhere; }
 .document-count { font-size: .8rem; font-variant-numeric: tabular-nums; font-weight: 600; color: var(--doc-muted); }
 .document-heading .erp-button-primary { margin-inline-start: auto; display: inline-flex; align-items: center; gap: .35rem; }
-.document-heading > .document-icon-button { display: none; }
 .document-tools { flex-wrap: wrap; }
 .document-tools:has(.document-search) { margin-bottom: 1.1rem; }
 .documents-workspace input:not([type="checkbox"]), .documents-workspace select {
@@ -160,31 +162,14 @@
 .documents-workspace[data-layout="grid"]:not([data-requests]) .document-quick-preview { position: absolute; inset: .3rem .3rem auto auto; }
 .documents-workspace[data-layout="grid"]:not([data-requests]) tr:has(.document-empty) { grid-column: 1/-1; }
 @media (max-width: 1050px) {
-  .documents-workspace:has(.document-details:not([hidden])) { grid-template-columns: clamp(11rem, 17vw, 15rem) minmax(0, 1fr); }
   .document-details { position: fixed; z-index: 10; inset: auto .6rem .6rem auto; width: min(24rem, calc(100% - 1.2rem)); max-height: 76vh; max-height: 76dvh; border: 1px solid var(--doc-line); border-radius: .6rem; box-shadow: 0 .6rem 2.4rem #14282c38; }
 }
 @media (max-width: 700px) {
-  .documents-workspace, .documents-workspace:has(.document-details:not([hidden])) { grid-template-columns: minmax(0,1fr); }
   :root[data-wallpaper]:not([data-office-theme]) .document-library {
     margin: 8px 10px 16px;
     padding: 12px;
     border-radius: var(--radius-panel);
   }
-  .document-sidebar { display: none; }
-  .documents-workspace[data-sidebar-open] .document-sidebar {
-    display: block;
-    order: 1;
-    max-height: 44dvh;
-    overflow-y: auto;
-    margin: 0 10px 8px;
-    border: 1px solid var(--glass-hairline, var(--doc-line));
-    border-radius: var(--radius-panel);
-    padding: .75rem;
-  }
-  .documents-workspace[data-sidebar-open] .document-library { display: contents; }
-  .documents-workspace[data-sidebar-open] .document-heading { order: 0; padding: .8rem .85rem .5rem; margin: 0; }
-  .documents-workspace[data-sidebar-open] .document-library > :not(.document-heading) { order: 2; }
-  .document-heading > .document-icon-button { display: inline-grid; }
   .document-tools > select {
     display: block;
     flex: 1 1 140px;

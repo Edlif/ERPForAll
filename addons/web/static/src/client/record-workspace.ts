@@ -86,6 +86,14 @@ export function createFolderPanel(options: FolderPanelOptions) {
     options.select(path.at(-1)?.id ?? null);
     void refresh().catch(options.report);
   }
+  function folderButton(name: string, next: FolderEntry[], withIcon = false) {
+    const item = button("", () => navigate(next), "erp-folder-entry");
+    const label = el("span", name, "erp-folder-label");
+    item.title = name;
+    if (withIcon) item.append(icon("folder"));
+    item.append(label);
+    return item;
+  }
   async function load(append: boolean) {
     const ticket = ++generation;
     const page = await options.children(path.at(-1)?.id ?? null, append ? offset : 0);
@@ -93,9 +101,7 @@ export function createFolderPanel(options: FolderPanelOptions) {
     if (!append) list.replaceChildren();
     list.querySelector("[data-more]")?.remove();
     for (const entry of page.items) {
-      const item = button(entry.name, () => navigate([...path, entry]), "erp-folder-entry");
-      item.prepend(icon("folder"));
-      list.append(item);
+      list.append(folderButton(entry.name, [...path, entry], true));
     }
     offset = (append ? offset : 0) + page.items.length;
     if (offset < page.total && page.items.length) {
@@ -105,9 +111,9 @@ export function createFolderPanel(options: FolderPanelOptions) {
     }
   }
   async function refresh() {
-    trail.replaceChildren(button(options.rootLabel, () => navigate([]), "erp-folder-entry"));
+    trail.replaceChildren(folderButton(options.rootLabel, []));
     path.forEach((entry, i) =>
-      trail.append(button(entry.name, () => navigate(path.slice(0, i + 1)), "erp-folder-entry")),
+      trail.append(folderButton(entry.name, path.slice(0, i + 1))),
     );
     trail.lastElementChild?.setAttribute("aria-current", "location");
     list.replaceChildren();

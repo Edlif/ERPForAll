@@ -110,6 +110,47 @@ function parseRangeValues(raw: unknown): { parentField: string | false; values: 
   return { parentField, values };
 }
 
+let panelId = 0;
+
+/** Shared shell for filter sections or addon navigation. Desktop and narrow layouts
+ * remember their own disclosure state as the viewport changes. */
+export function createSidebarPanel(labels: { region: string; summary: string; show: string; hide: string }) {
+  const element = el("aside", undefined, "search-panel");
+  element.setAttribute("aria-label", labels.region);
+  const header = el("div", undefined, "search-panel-top");
+  const summary = el("span", labels.summary, "search-panel-mobile-label");
+  const body = el("div", undefined, "search-panel-sections");
+  body.id = `sidebar-sections-${++panelId}`;
+  const media = window.matchMedia?.("(max-width: 1023px)");
+  const narrow = () => media?.matches ?? window.innerWidth < 1024;
+  let desktopOpen = true, narrowOpen = false;
+  const toggleButton = button("", () => setOpen(body.hidden === true), "search-panel-toggle");
+  toggleButton.append(icon("panels-top-left"));
+  toggleButton.setAttribute("aria-controls", body.id);
+  header.append(summary, toggleButton);
+  element.append(header, body);
+  function sync() {
+    const open = narrow() ? narrowOpen : desktopOpen;
+    if (!open && body.contains(document.activeElement)) toggleButton.focus();
+    body.hidden = !open;
+    element.classList.toggle("is-collapsed", !open);
+    toggleButton.setAttribute("aria-expanded", String(open));
+    toggleButton.title = open ? labels.hide : labels.show;
+    toggleButton.setAttribute("aria-label", toggleButton.title);
+  }
+  function setOpen(open: boolean) {
+    if (narrow()) narrowOpen = open;
+    else desktopOpen = open;
+    sync();
+  }
+  sync();
+  media?.addEventListener?.("change", sync);
+  return { element, body, summary, toggleButton, setOpen,
+    closeOnNarrow() { if (narrow()) setOpen(false); },
+    dispose() { media?.removeEventListener?.("change", sync); element.remove(); },
+  };
+}
+
 /** Build the reusable left-hand Search Panel sidebar for any view matching `panel.viewTypes`. */
 export function createSearchPanelSidebar(options: SearchPanelOptions): SearchPanelSidebar {
   const { model, panel, rpc, context, selection, report } = options;
@@ -150,37 +191,12 @@ export function createSearchPanelSidebar(options: SearchPanelOptions): SearchPan
   };
   const onChange = (): void => options.onChange(getSelection());
 
-  let collapsed = false;
-  let mobileOpen = false;
   let disposed = false;
   let requestSeq = 0;
-
-  const sidebar = el("aside", undefined, "search-panel");
-  sidebar.setAttribute("aria-label", "Categories and filters");
-
-  const headerBar = el("div", undefined, "search-panel-top");
-  const mobileSummary = el("span", "Categories", "search-panel-mobile-label");
-  const toggleButton = button("", () => {
-    const narrow = typeof window !== "undefined" && window.innerWidth < 1024;
-    if (narrow) {
-      mobileOpen = !mobileOpen;
-      sidebar.classList.toggle("is-mobile-open", mobileOpen);
-      toggleButton.setAttribute("aria-expanded", String(mobileOpen));
-    } else {
-      collapsed = !collapsed;
-      sidebar.classList.toggle("is-collapsed", collapsed);
-      toggleButton.setAttribute("aria-expanded", String(!collapsed));
-      toggleButton.title = collapsed ? "Show categories panel" : "Hide categories panel";
-    }
-  }, "search-panel-toggle");
-  toggleButton.append(icon("panels-top-left"));
-  toggleButton.setAttribute("aria-label", "Toggle categories panel");
-  toggleButton.setAttribute("aria-expanded", "true");
-  toggleButton.title = "Hide categories panel";
-
-  const body = el("div", undefined, "search-panel-sections");
-  headerBar.append(mobileSummary, toggleButton);
-  sidebar.append(headerBar, body);
+  const shell = createSidebarPanel({
+    region: "Categories and filters", summary: "Categories", show: "Show categories panel", hide: "Hide categories panel",
+  });
+  const { element: sidebar, body, summary: mobileSummary, toggleButton } = shell;
 
   const categoryDomain = (excludeId?: number): unknown[] => {
     const domain: unknown[] = [];
@@ -372,6 +388,7 @@ export function createSearchPanelSidebar(options: SearchPanelOptions): SearchPan
         render();
         onChange();
       });
+      labelEl.title = item.label;
       labelEl.append(checkbox, el("span", item.label, "search-panel-label"));
       if (section.enable_counters && item.count !== undefined) {
         labelEl.append(el("span", String(item.count), "search-panel-count"));
@@ -460,7 +477,7 @@ export function createSearchPanelSidebar(options: SearchPanelOptions): SearchPan
     dispose: () => {
       disposed = true;
       requestSeq++;
-      sidebar.remove();
+      shell.dispose();
     },
   };
 }

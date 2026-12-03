@@ -3,6 +3,7 @@ import {
   attachmentViewerFile,
   button,
   createFolderPanel,
+  createSidebarPanel,
   createDropzone,
   el,
   errorMessage,
@@ -42,7 +43,7 @@ export async function workspace(env: ClientActionEnvironment): Promise<ClientAct
     }
     return limits;
   }
-  const root = el("section", undefined, "documents-workspace"),
+  const root = el("section", undefined, "documents-workspace search-panel-layout"),
     main = el("section", undefined, "document-library"),
     details = el("aside");
   details.className = "document-details";
@@ -170,7 +171,7 @@ export async function workspace(env: ClientActionEnvironment): Promise<ClientAct
       folder = id;
       folderName = folders.current()?.name ?? "";
       folderForm.open = false;
-      if (!choosingDestination) setSidebar(false);
+      if (!choosingDestination) rail.closeOnNarrow();
       privateFolder.checked = id === null;
       privateFolder.disabled = id !== null;
       const isPrivate = id !== null && privateFolders.has(id);
@@ -241,7 +242,11 @@ export async function workspace(env: ClientActionEnvironment): Promise<ClientAct
   sharing.append(el("summary", tr("Manage readers", "Kelola pembaca")), readers);
   sharing.className = "document-sharing";
   folders.element.append(folderForm, sharing);
-  const rail = el("aside", undefined, "document-sidebar");
+  const rail = createSidebarPanel({
+    region: tr("Library navigation", "Navigasi pustaka"), summary: tr("Library", "Pustaka"),
+    show: tr("Show library panel", "Tampilkan panel pustaka"), hide: tr("Hide library panel", "Sembunyikan panel pustaka"),
+  });
+  rail.element.classList.add("document-sidebar");
   const collections = el("nav", undefined, "document-collections");
   collections.setAttribute("aria-label", tr("Library", "Pustaka"));
   collections.append(el("h2", tr("Library", "Pustaka")));
@@ -257,14 +262,14 @@ export async function workspace(env: ClientActionEnvironment): Promise<ClientAct
         folders.home();
         return;
       }
-      setSidebar(false);
+      rail.closeOnNarrow();
       reset();
     }, "document-collection");
     item.prepend(icon(collectionIcons[value]!));
     item.dataset["collection"] = value;
     collections.append(item);
   }
-  rail.append(collections, folders.element);
+  rail.body.append(collections, folders.element);
   let choosingDestination = false;
   const choose = el("div", undefined, "document-destination");
   choose.hidden = true;
@@ -273,30 +278,22 @@ export async function workspace(env: ClientActionEnvironment): Promise<ClientAct
   const acceptDestination = button(tr("Choose files", "Pilih berkas"), () => {
     choosingDestination = false;
     choose.hidden = true;
-    setSidebar(false);
+    rail.closeOnNarrow();
     upload();
   }, "erp-button erp-button-primary");
   choose.append(chooseText, acceptDestination, iconButton(tr("Cancel upload", "Batalkan unggahan"), "x", () => {
     choosingDestination = false;
     choose.hidden = true;
-    setSidebar(false);
+    rail.closeOnNarrow();
     uploadButton.focus();
   }));
-  const toggleFolders = iconButton(tr("Browse folders", "Jelajahi folder"), "menu", () => {
-    setSidebar(!root.hasAttribute("data-sidebar-open"));
-  });
-  function setSidebar(open: boolean) {
-    root.toggleAttribute("data-sidebar-open", open);
-    toggleFolders.setAttribute("aria-expanded", String(open));
-  }
-  setSidebar(false);
   const inputs = new Set<HTMLInputElement>();
   function upload(revision?: WorkspaceRecord, request?: WorkspaceRecord) {
     if (!folder && !revision && !request) {
       choosingDestination = true;
       choose.hidden = false;
       acceptDestination.disabled = true;
-      setSidebar(true);
+      rail.setOpen(true);
       const firstFolder = folders.element.querySelector<HTMLButtonElement>(".erp-folder-trail + div button");
       (firstFolder ?? addFolder).focus();
       return;
@@ -396,7 +393,7 @@ export async function workspace(env: ClientActionEnvironment): Promise<ClientAct
   newRequest.prepend(icon("plus"));
   const title = el("h1"), count = el("span", undefined, "document-count");
   const heading = el("header", undefined, "document-heading");
-  heading.append(toggleFolders, title, count, uploadButton, newRequest);
+  heading.append(title, count, uploadButton, newRequest);
   const searchBox = el("div", undefined, "document-search");
   searchBox.append(icon("search"), search, scope);
   const layouts = el("div", undefined, "document-layouts");
@@ -441,14 +438,16 @@ export async function workspace(env: ClientActionEnvironment): Promise<ClientAct
   );
   pager.append(prev, summary, next);
   main.append(heading, toolbar, choose, selection, table, pager);
-  root.append(rail, main, details);
+  const content = el("div", undefined, "document-workspace-content");
+  content.append(main, details);
+  root.append(rail.element, content);
   details.setAttribute("aria-label", tr("File details", "Detail berkas"));
   root.addEventListener("keydown", event => {
     if (event.key !== "Escape") return;
     if (!details.hidden) closeDetails(true);
-    else if (root.hasAttribute("data-sidebar-open")) {
-      setSidebar(false);
-      toggleFolders.focus();
+    else if (rail.element.contains(document.activeElement) && !rail.body.hidden) {
+      rail.setOpen(false);
+      rail.toggleButton.focus();
     }
   });
   env.host.append(root);
@@ -988,6 +987,7 @@ export async function workspace(env: ClientActionEnvironment): Promise<ClientAct
       signal.abort();
       inputs.clear();
       folders.dispose();
+      rail.dispose();
       root.remove();
     },
   };

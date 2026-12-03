@@ -1,6 +1,6 @@
 /*! SPDX-License-Identifier: MIT OR Apache-2.0 */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { createSearchPanelSidebar } from "../src/client/search-panel.js";
+import { createSearchPanelSidebar, createSidebarPanel } from "../src/client/search-panel.js";
 import { renderHierarchyTree, type HierarchyState } from "../src/client/hierarchy.js";
 import { renderActivityMatrix, type ActivityItemRow, type ActivityMatrixOptions } from "../src/client/activity-view.js";
 import { kanbanLayout, renderKanbanCards } from "../src/client/kanban.js";
@@ -101,6 +101,57 @@ describe("SearchPanelSidebar", () => {
     expect(after).not.toBe(before);
     expect(document.activeElement).toBe(after);
     sidebar.dispose();
+  });
+
+  it("keeps long tag names and their counts separate and preserves the selected checkbox", async () => {
+    const name = "DEMO Nusantara · Pembukaan gerai Bandung";
+    const filters: SectionsPanel = { ...panel(), sections: [{
+      kind: "filter", id: 1, label: "Tag", field: field("tag_ids", "many2many"), icon: "tag",
+      enable_counters: true, expand: true, limit: 100, default_values: [], domain: null, group_by: null,
+    }] };
+    const range = { call: vi.fn(async () => ({ values: [{ id: 7, display_name: name, __count: 14 }] })) };
+    const sidebar = createSearchPanelSidebar({ model: "documents.document", panel: filters, context: {},
+      rpc: range as unknown as RpcClient, onChange: () => {} });
+    document.body.append(sidebar.element);
+    await sidebar.refresh([]);
+    const row = sidebar.element.querySelector<HTMLLabelElement>("label.search-panel-check")!;
+    expect(row.title).toBe(name);
+    expect(row.querySelector(".search-panel-label")?.textContent).toBe(name);
+    expect(row.querySelector(".search-panel-count")?.textContent).toBe("14");
+    const checkbox = row.querySelector("input")!;
+    checkbox.focus();
+    checkbox.click();
+    expect(document.activeElement).toBe(sidebar.element.querySelector("input:checked"));
+    expect(sidebar.getDomain()).toEqual([["tag_ids", "in", [7]]]);
+    sidebar.dispose();
+  });
+
+  it("remembers desktop and narrow disclosure separately and returns focus when the panel hides", () => {
+    const media = Object.assign(new EventTarget(), { matches: false });
+    vi.stubGlobal("matchMedia", () => media);
+    try {
+      const rail = createSidebarPanel({ region: "Library", summary: "Library", show: "Show library", hide: "Hide library" });
+      const folder = document.createElement("button");
+      rail.body.append(folder);
+      document.body.append(rail.element);
+      expect(rail.toggleButton.getAttribute("aria-controls")).toBe(rail.body.id);
+      folder.focus();
+      media.matches = true;
+      media.dispatchEvent(new Event("change"));
+      expect(document.activeElement).toBe(rail.toggleButton);
+      expect(rail.body.hidden).toBe(true);
+      rail.toggleButton.click();
+      expect(rail.body.hidden).toBe(false);
+      rail.closeOnNarrow();
+      expect(rail.toggleButton.getAttribute("aria-expanded")).toBe("false");
+      media.matches = false;
+      media.dispatchEvent(new Event("change"));
+      expect(rail.body.hidden).toBe(false);
+      expect(rail.toggleButton.getAttribute("aria-label")).toBe("Hide library");
+      rail.dispose();
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 });
 

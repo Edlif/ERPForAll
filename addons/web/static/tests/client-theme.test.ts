@@ -259,6 +259,14 @@ test("duplicate theme ids or invalid stylesheet paths are refused", async () => 
 
 const clientCss = readFileSync(resolve(process.cwd(), "..", "addons/web/static/src/client/client.css"), "utf8");
 
+test("the drawer actions use the theme's paired foreground and surface colours", () => {
+  for (const selector of [":root:not([data-office-theme]) .home-menu-close-btn", ".home-menu-backdrop-btn"]) {
+    const declarations = rulesOf(clientCss, selector).map(rule => rule.body).join(" ");
+    expect(declarations).toMatch(/background:\s*var\(--surface-subtle\)/);
+    expect(declarations).toMatch(/color:\s*var\(--text\)/);
+  }
+});
+
 test("default theme defines complete Apple Glass tokens in light, dark and system dark palettes", () => {
   const requiredTokens = [
     /--canvas-ambient:/,
