@@ -724,7 +724,9 @@ td button.link { border: 0; background: transparent; color: var(--accent); paddi
 .login-screen { min-height: 100dvh; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 28px; padding: 32px 16px; background: var(--login-bg); color: var(--login-fg); }
 :where(.login-brand) .login-logo { display: block; height: 44px; width: auto; }
 .login-card { width: 100%; max-width: 400px; padding: 32px; background: var(--login-card); border: 1px solid var(--login-line); border-radius: 12px; box-shadow: var(--shadow-sm); }
-.login-card h1 { margin: 0 0 20px; font-size: 22px; line-height: 1.3; font-weight: 650; letter-spacing: -.01em; text-wrap: balance; }
+.login-card h1 { margin: 0 0 6px; font-size: 22px; line-height: 1.3; font-weight: 650; letter-spacing: -.015em; text-wrap: balance; }
+.login-card-header { margin: 0 0 22px; }
+.login-subtitle { margin: 0; font-size: 13.5px; line-height: 1.45; color: var(--login-muted); }
 .login-card form { display: flex; flex-direction: column; gap: 16px; }
 .login-field { display: flex; flex-direction: column; gap: 6px; }
 .login-field label { font-size: 13px; font-weight: 600; color: var(--login-label); }
@@ -3898,6 +3900,8 @@ button.statusbar-step.is-passed:hover, button.statusbar-step:not(.is-current):ho
 /* The toolbar's buttons set their own display, which would override the hidden attribute. */
 .graph-toolbar [hidden] { display: none; }
 .graph-figure { margin-inline: var(--list-page-gutter, 24px); min-width: 0; }
+.graph-figure:empty, .graph-figure[hidden], .pivot-scroll:empty, .pivot-scroll[hidden] { display: none; }
+.view-empty-card[hidden], .view-empty-actions[hidden] { display: none; }
 .graph-chart { display: block; max-width: 100%; overflow: visible; }
 .graph-grid { stroke: var(--line); stroke-width: 1; }
 .graph-axis { stroke: var(--muted); stroke-width: 1; }
@@ -9372,14 +9376,14 @@ select.styled-select::picker-icon { display: none; }
     box-shadow: 0 4px 12px rgb(15 35 50 / 14%), 0 1px 3px rgb(15 35 50 / 8%); /* ui-lint: allow raw-colour (squircle icon elevation) */
     transition: transform 180ms cubic-bezier(0.22, 1, 0.36, 1), box-shadow 180ms ease-out, filter 180ms ease-out;
   }
-  /* Continuous-squircle Apple Liquid Glass SVG icons: transparent outside squircle so AO + contact shadow hug the true G2 curve */
+  /* Continuous-squircle Apple Liquid Glass SVG icons: crisp flat-plane optical glass with subtle springboard contact shadow */
   :root:not([data-office-theme]) .home-grid .app-icon:has(> .erp-icon-image) {
     background: transparent;
     border: 0;
     border-radius: 0;
     box-shadow: none;
     overflow: visible;
-    filter: drop-shadow(0 6px 14px rgb(15 32 48 / 18%)) drop-shadow(0 1.5px 3px rgb(15 32 48 / 12%));
+    filter: drop-shadow(0 3px 8px rgb(15 32 48 / 11%)) drop-shadow(0 1px 2px rgb(15 32 48 / 7%));
   }
   :root:not([data-office-theme]) .home-grid .app-tile:is(:hover, .is-focused, [aria-selected="true"]) .app-icon {
     transform: scale(1.06);
@@ -9387,7 +9391,7 @@ select.styled-select::picker-icon { display: none; }
   }
   :root:not([data-office-theme]) .home-grid .app-tile:is(:hover, .is-focused, [aria-selected="true"]) .app-icon:has(> .erp-icon-image) {
     box-shadow: none;
-    filter: drop-shadow(0 10px 22px rgb(15 32 48 / 24%)) drop-shadow(0 2.5px 5px rgb(15 32 48 / 14%));
+    filter: drop-shadow(0 7px 16px rgb(15 32 48 / 17%)) drop-shadow(0 2px 4px rgb(15 32 48 / 10%));
   }
   :root:not([data-office-theme]) .app-bar .app-brand-icon:has(> .erp-icon-image) {
     background: transparent;
@@ -10492,4 +10496,289 @@ select.styled-select::picker-icon { display: none; }
   .period-grid-week-range { font-size: .8rem; }
   .period-grid-table input, .period-grid-refresh { min-height: 44px; }
   .period-grid-empty { min-height: 230px; padding: 24px 16px; }
+}
+
+/* ==========================================================================
+   Polished Empty States (Kanban, Graph, Pivot) & Apple Liquid Glass Login
+   ========================================================================== */
+
+.view-empty-card {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  width: min(100%, 480px);
+  min-height: 240px;
+  margin: clamp(24px, 7vh, 64px) auto;
+  padding: 36px 28px;
+  text-align: center;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-overlay);
+  box-shadow: var(--shadow-sm);
+}
+.graph-empty-card,
+.pivot-empty-card {
+  width: min(calc(100% - 2 * var(--list-page-gutter, 24px)), 520px);
+}
+.view-empty-icon {
+  display: grid;
+  place-items: center;
+  width: 56px;
+  height: 56px;
+  margin-bottom: 6px;
+  border-radius: 16px;
+  background: var(--selected);
+  border: 1px solid var(--selected-line);
+  color: var(--accent);
+}
+.view-empty-icon .erp-icon {
+  width: 26px;
+  height: 26px;
+  stroke-width: 1.75;
+}
+.view-empty-card[data-state="unavailable"] .view-empty-icon {
+  background: var(--danger-soft, rgb(220 38 38 / 10%)); /* ui-lint: allow raw-colour (unavailable tint) */
+  border-color: rgb(220 38 38 / 24%); /* ui-lint: allow raw-colour (unavailable border) */
+  color: var(--danger);
+}
+.view-empty-title {
+  margin: 0;
+  font-size: 18px;
+  font-weight: 620;
+  line-height: 1.3;
+  letter-spacing: -0.015em;
+  color: var(--text);
+}
+.view-empty-body,
+.view-empty-card .pivot-status {
+  margin: 0;
+  max-width: 40ch;
+  padding: 0;
+  font-size: 14px;
+  line-height: 1.55;
+  color: var(--muted);
+  background: transparent;
+  border: 0;
+  box-shadow: none;
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+.view-empty-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px;
+  margin-top: 10px;
+}
+.view-empty-cta {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-height: 38px;
+  padding: 0 16px;
+  border-radius: 10px;
+  font-size: 13.5px;
+  font-weight: 600;
+}
+.view-empty-cta .erp-icon {
+  width: 15px;
+  height: 15px;
+}
+
+@media screen {
+  :root:not([data-office-theme]) .view-empty-card {
+    background: var(--glass-bg-elevated);
+    -webkit-backdrop-filter: blur(26px) saturate(185%);
+    backdrop-filter: blur(26px) saturate(185%);
+    border: 1px solid var(--glass-hairline);
+    border-radius: 22px;
+    box-shadow: var(--shadow-card), var(--glass-rim);
+  }
+  :root[data-wallpaper]:not([data-office-theme]) .view-empty-card {
+    background: var(--wallpaper-sheet-bg);
+    -webkit-backdrop-filter: blur(28px) saturate(190%);
+    backdrop-filter: blur(28px) saturate(190%);
+  }
+  :root:not([data-office-theme]) .view-empty-icon {
+    background: linear-gradient(180deg, rgb(13 148 136 / 14%) 0%, rgb(13 148 136 / 7%) 100%); /* ui-lint: allow gradient (glass empty icon badge) */
+    border-color: rgb(13 148 136 / 20%); /* ui-lint: allow raw-colour (glass empty icon rim) */
+    box-shadow: inset 0 1px 0 rgb(255 255 255 / 72%), 0 4px 12px rgb(10 42 52 / 7%); /* ui-lint: allow raw-colour (glass empty icon depth) */
+  }
+  :root[data-theme="dark"]:not([data-office-theme]) .view-empty-icon {
+    background: linear-gradient(180deg, rgb(45 212 191 / 18%) 0%, rgb(13 148 136 / 10%) 100%); /* ui-lint: allow gradient (dark glass empty icon badge) */
+    border-color: rgb(45 212 191 / 24%); /* ui-lint: allow raw-colour (dark glass empty icon rim) */
+    box-shadow: inset 0 1px 0 rgb(255 255 255 / 14%), 0 4px 12px rgb(0 0 0 / 26%); /* ui-lint: allow raw-colour (dark glass empty icon depth) */
+  }
+  :root[data-wallpaper]:not([data-office-theme]) .view-empty-card .pivot-status:not(:empty) {
+    max-width: 40ch;
+    margin: 0;
+    padding: 0;
+    background: transparent;
+    border: 0;
+    border-radius: 0;
+    box-shadow: none;
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
+  :root[data-wallpaper]:not([data-office-theme]) .kanban-scope {
+    background: var(--wallpaper-sheet-bg);
+    -webkit-backdrop-filter: blur(22px) saturate(180%);
+    backdrop-filter: blur(22px) saturate(180%);
+    border-color: var(--glass-hairline);
+    box-shadow: var(--shadow-sm), var(--glass-rim);
+  }
+  :root[data-wallpaper]:not([data-office-theme]) .list-load-error {
+    max-width: 520px;
+    margin: 28px auto;
+    padding: 18px 22px;
+    text-align: center;
+    background: var(--wallpaper-sheet-bg);
+    -webkit-backdrop-filter: blur(22px) saturate(180%);
+    backdrop-filter: blur(22px) saturate(180%);
+    border: 1px solid rgb(220 38 38 / 26%); /* ui-lint: allow raw-colour (frosted error border) */
+    border-radius: 16px;
+    box-shadow: var(--shadow-card), var(--glass-rim);
+  }
+
+  /* Apple Liquid Glass Login Screen — cohesive ambient mesh + frosted glass card */
+  :root:not([data-office-theme]) main.login-screen {
+    position: relative;
+    isolation: isolate;
+    gap: 24px;
+    padding: 40px 20px;
+    background:
+      radial-gradient(62% 52% at 16% 18%, rgb(45 212 191 / 22%) 0%, rgb(45 212 191 / 0%) 66%),
+      radial-gradient(56% 52% at 86% 24%, rgb(56 189 248 / 20%) 0%, rgb(56 189 248 / 0%) 68%),
+      radial-gradient(60% 56% at 74% 86%, rgb(13 148 136 / 20%) 0%, rgb(13 148 136 / 0%) 70%),
+      radial-gradient(48% 44% at 18% 82%, rgb(125 211 252 / 18%) 0%, rgb(125 211 252 / 0%) 72%),
+      linear-gradient(155deg, #f3f8f9 0%, #e4f0f2 48%, #ebf3f6 100%); /* ui-lint: allow gradient (Apple Liquid Teal login ambient mesh) */
+  }
+  :root[data-theme="dark"]:not([data-office-theme]) main.login-screen {
+    background:
+      radial-gradient(58% 50% at 18% 20%, rgb(20 184 166 / 22%) 0%, rgb(20 184 166 / 0%) 66%),
+      radial-gradient(52% 48% at 84% 24%, rgb(56 189 248 / 18%) 0%, rgb(56 189 248 / 0%) 68%),
+      radial-gradient(58% 54% at 72% 86%, rgb(14 116 144 / 24%) 0%, rgb(14 116 144 / 0%) 70%),
+      linear-gradient(155deg, #09121c 0%, #0d1c2b 52%, #0a1724 100%); /* ui-lint: allow gradient (Midnight Aurora dark login ambient mesh) */
+  }
+  :root:not([data-office-theme]) main.login-screen .login-brand {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    filter: drop-shadow(0 2px 10px rgb(10 42 52 / 8%));
+  }
+  :root:not([data-office-theme]) main.login-screen > .login-card {
+    max-width: 416px;
+    padding: 36px 34px 32px;
+    background: rgb(255 255 255 / 72%); /* ui-lint: allow raw-colour (Apple Liquid Glass login card) */
+    -webkit-backdrop-filter: blur(34px) saturate(195%);
+    backdrop-filter: blur(34px) saturate(195%);
+    border: 1px solid rgb(255 255 255 / 86%); /* ui-lint: allow raw-colour (Apple Liquid Glass login rim) */
+    border-radius: 24px;
+    box-shadow:
+      0 24px 60px -16px rgb(10 42 52 / 16%),
+      0 6px 18px -4px rgb(10 42 52 / 8%),
+      inset 0 1px 0 rgb(255 255 255 / 94%),
+      inset 0 -1px 0 rgb(10 42 52 / 4%); /* ui-lint: allow raw-colour (Apple Liquid Glass login depth) */
+  }
+  :root[data-theme="dark"]:not([data-office-theme]) main.login-screen > .login-card {
+    background: rgb(18 30 40 / 74%); /* ui-lint: allow raw-colour (dark glass login card) */
+    border-color: rgb(255 255 255 / 14%); /* ui-lint: allow raw-colour (dark glass login rim) */
+    box-shadow:
+      0 28px 64px -16px rgb(0 0 0 / 56%),
+      inset 0 1px 0 rgb(255 255 255 / 14%); /* ui-lint: allow raw-colour (dark glass login depth) */
+  }
+  :root:not([data-office-theme]) main.login-screen .login-card h1 {
+    font-size: 24px;
+    font-weight: 680;
+    letter-spacing: -0.024em;
+  }
+  :root:not([data-office-theme]) main.login-screen .login-field label {
+    font-size: 13px;
+    font-weight: 600;
+    color: var(--text);
+  }
+  :root:not([data-office-theme]) main.login-screen .login-card input:not([type=hidden]) {
+    min-height: 44px;
+    padding: 0 14px;
+    border-radius: 12px;
+    background: rgb(255 255 255 / 82%); /* ui-lint: allow raw-colour (frosted glass input) */
+    border: 1px solid rgb(15 35 50 / 13%); /* ui-lint: allow raw-colour (frosted glass input hairline) */
+    box-shadow: inset 0 1px 2px rgb(15 35 50 / 4%); /* ui-lint: allow raw-colour (subtle input recess) */
+  }
+  :root[data-theme="dark"]:not([data-office-theme]) main.login-screen .login-card input:not([type=hidden]) {
+    background: rgb(10 20 28 / 62%); /* ui-lint: allow raw-colour (dark frosted glass input) */
+    border-color: rgb(255 255 255 / 14%); /* ui-lint: allow raw-colour (dark frosted input hairline) */
+  }
+  :root:not([data-office-theme]) main.login-screen .login-card input:not([type=hidden]):hover {
+    border-color: rgb(15 35 50 / 24%); /* ui-lint: allow raw-colour (frosted input hover) */
+  }
+  :root:not([data-office-theme]) main.login-screen .login-card input:not([type=hidden]):focus {
+    background: var(--surface);
+    border-color: var(--accent);
+    box-shadow: 0 0 0 3.5px rgb(13 148 136 / 16%); /* ui-lint: allow raw-colour (teal focus ring) */
+  }
+  :root:not([data-office-theme]) main.login-screen .login-reveal {
+    top: 50%;
+    transform: translateY(-50%);
+    right: 6px;
+    min-height: 32px;
+    border-radius: 8px;
+  }
+  :root:not([data-office-theme]) main.login-screen .login-submit.primary {
+    min-height: 46px;
+    border: 0;
+    border-radius: 12px;
+    background: linear-gradient(180deg, #108b8f 0%, #0a6e72 100%); /* ui-lint: allow gradient (Apple Liquid Teal primary CTA) */
+    color: #ffffff; /* ui-lint: allow raw-colour (primary CTA label) */
+    box-shadow:
+      0 10px 22px -8px rgb(10 110 114 / 48%),
+      inset 0 1px 0 rgb(255 255 255 / 26%); /* ui-lint: allow raw-colour (primary CTA glow and rim) */
+    transition: transform 150ms ease-out, box-shadow 180ms ease-out, filter 180ms ease-out;
+  }
+  :root:not([data-office-theme]) main.login-screen .login-submit.primary:hover {
+    filter: brightness(1.04);
+    box-shadow:
+      0 14px 28px -8px rgb(10 110 114 / 54%),
+      inset 0 1px 0 rgb(255 255 255 / 32%); /* ui-lint: allow raw-colour (primary CTA hover glow) */
+  }
+  :root:not([data-office-theme]) main.login-screen .login-submit.primary:active {
+    transform: scale(0.985);
+  }
+  :root:not([data-office-theme]) main.login-screen .login-footer {
+    padding: 6px 14px;
+    border-radius: 999px;
+    background: rgb(255 255 255 / 58%); /* ui-lint: allow raw-colour (glass database badge) */
+    -webkit-backdrop-filter: blur(14px) saturate(160%);
+    backdrop-filter: blur(14px) saturate(160%);
+    border: 1px solid rgb(255 255 255 / 78%); /* ui-lint: allow raw-colour (glass database badge rim) */
+    box-shadow: 0 2px 10px rgb(10 42 52 / 6%); /* ui-lint: allow raw-colour (glass database badge shadow) */
+    font-weight: 500;
+    letter-spacing: 0.01em;
+  }
+  :root[data-theme="dark"]:not([data-office-theme]) main.login-screen .login-footer {
+    background: rgb(18 30 40 / 62%); /* ui-lint: allow raw-colour (dark glass database badge) */
+    border-color: rgb(255 255 255 / 12%); /* ui-lint: allow raw-colour (dark glass database badge rim) */
+  }
+}
+
+@media screen and (max-width: 640px) {
+  .view-empty-card {
+    min-height: 200px;
+    margin: 20px auto;
+    padding: 28px 20px;
+  }
+  .graph-empty-card,
+  .pivot-empty-card {
+    width: calc(100% - 24px);
+  }
+  :root:not([data-office-theme]) main.login-screen {
+    justify-content: center;
+    padding: max(28px, env(safe-area-inset-top, 0px)) 16px max(28px, env(safe-area-inset-bottom, 0px));
+  }
+  :root:not([data-office-theme]) main.login-screen > .login-card {
+    padding: 28px 22px 26px;
+    border-radius: 20px;
+  }
 }

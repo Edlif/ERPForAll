@@ -149,9 +149,17 @@ export function mountGraph(options: GraphViewOptions): GraphView {
   const figure = el("div", undefined, "graph-figure");
   const legend = el("div", undefined, "graph-legend");
   legend.setAttribute("role", "group"); legend.setAttribute("aria-label", "Legend");
+  const emptyCard = el("div", undefined, "view-empty-card graph-empty-card");
+  emptyCard.hidden = true;
+  const emptyGlyph = el("div", undefined, "view-empty-icon");
+  emptyGlyph.setAttribute("aria-hidden", "true");
+  const emptyTitle = el("h2", "", "view-empty-title");
   const status = el("p", undefined, "pivot-status muted");
   status.setAttribute("role", "status");
-  root.append(toolbar, figure, legend, status);
+  const emptyActions = el("div", undefined, "view-empty-actions");
+  emptyActions.hidden = true;
+  emptyCard.append(emptyGlyph, emptyTitle, status, emptyActions);
+  root.append(toolbar, figure, legend, emptyCard);
 
   const value = (data: GraphData, n: number): string => formatNumeric(n, data.measure.kind, locale, data.measure.kind === "float" ? 2 : undefined);
   const linking = (): boolean => options.open !== undefined && !model.config.disableLinking;
@@ -340,12 +348,30 @@ export function mountGraph(options: GraphViewOptions): GraphView {
     for (const node of modeButtons) node.setAttribute("aria-pressed", String(node.dataset["mode"] === state.mode));
     tableToggle.setAttribute("aria-pressed", String(asTable));
     tableToggle.textContent = asTable ? "Show chart" : "Show data";
+    const showEmpty = (kind: "unavailable" | "empty" | "pie-zero", title: string, message: string): void => {
+      figure.hidden = true;
+      emptyCard.hidden = false;
+      emptyCard.dataset["state"] = kind;
+      emptyGlyph.replaceChildren(icon(kind === "pie-zero" ? "chart-pie" : "chart-column"));
+      emptyTitle.textContent = title;
+      status.textContent = message;
+      emptyActions.replaceChildren();
+      if (kind === "pie-zero") {
+        const switchBar = button("Switch to Bar chart", "erp-button erp-button-primary view-empty-cta", () => act(() => model.setLocal({ mode: "bar" })));
+        emptyActions.append(switchBar);
+        emptyActions.hidden = false;
+      } else {
+        emptyActions.hidden = true;
+      }
+    };
     status.textContent = "";
     download.disabled = asTable || data.unavailable || data.empty || (state.mode === "pie" && !data.slices.length);
     figure.replaceChildren(); legend.replaceChildren(); legend.hidden = true;
-    if (data.unavailable) { status.textContent = "Unable to load the chart. Adjust the search or reload the page."; return; }
-    if (data.empty) { status.textContent = "There is nothing to show: no record matches the search."; return; }
-    if (state.mode === "pie" && !data.slices.length) { status.textContent = "A pie chart shows only values above zero, and this measure has none. Choose a bar or line chart."; return; }
+    if (data.unavailable) { showEmpty("unavailable", "Chart unavailable", "Unable to load the chart. Adjust the search or reload the page."); return; }
+    if (data.empty) { showEmpty("empty", "No chart data", "There is nothing to show: no record matches the search."); return; }
+    if (state.mode === "pie" && !data.slices.length) { showEmpty("pie-zero", "No positive values", "A pie chart shows only values above zero, and this measure has none. Choose a bar or line chart."); return; }
+    emptyCard.hidden = true;
+    figure.hidden = false;
     figure.append(asTable ? drawTable(data, state.mode) : drawChart(data, state.mode, state.stacked));
     drawLegend(data, state.mode);
   };

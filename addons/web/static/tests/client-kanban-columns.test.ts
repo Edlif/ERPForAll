@@ -692,6 +692,7 @@ test("a stale scope in a bookmark cannot widen the board to other pipelines", as
   expect(of("web_read_group")).toHaveLength(0);
   expect(of("default_get")).toHaveLength(0);
   expect(root.textContent).toContain("Choose an available Pipeline");
+  expect(root.querySelector(".kanban-scope-empty .kanban-empty-cta")?.textContent).toContain("Choose Pipeline");
   expect(root.querySelector("[data-control-actions] button.primary")).toBeNull();
 });
 

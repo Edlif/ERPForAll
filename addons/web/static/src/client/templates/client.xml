@@ -16,7 +16,10 @@
         <img class="login-logo brand-logo-dark" src="/erp/brand/logo-dark.svg" alt="" width="168" height="45"/>
       </div>
       <section class="login-card" aria-labelledby="login-title">
-        <h1 id="login-title">Sign in</h1>
+        <div class="login-card-header">
+          <h1 id="login-title">Sign in</h1>
+          <p class="login-subtitle">Enter your credentials to continue</p>
+        </div>
         <p role="alert" class="login-error" t-if="this.props.page.error" t-out="this.props.page.error"/>
         <form action="/erp/login" method="post" t-on-submit="this.onSubmit">
           <input type="hidden" name="csrf_token" t-att-value="this.props.page.csrf"/>

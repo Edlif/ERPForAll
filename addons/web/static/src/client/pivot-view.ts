@@ -92,11 +92,17 @@ export function mountPivot(options: PivotViewOptions): PivotView {
     }));
   }
   const scroller = el("div", undefined, "table-scroll pivot-scroll");
+  const emptyCard = el("div", undefined, "view-empty-card pivot-empty-card");
+  emptyCard.hidden = true;
+  const emptyGlyph = el("div", undefined, "view-empty-icon");
+  emptyGlyph.setAttribute("aria-hidden", "true");
+  const emptyTitle = el("h2", "", "view-empty-title");
   const status = el("p", undefined, "pivot-status muted");
   status.setAttribute("role", "status");
+  emptyCard.append(emptyGlyph, emptyTitle, status);
   const fieldMenu = el("div", undefined, "nav-dropdown-menu pivot-field-menu");
   fieldMenu.setAttribute("role", "menu"); fieldMenu.setAttribute("aria-label", "Expand by");
-  root.append(toolbar, scroller, status, fieldMenu);
+  root.append(toolbar, scroller, emptyCard, fieldMenu);
   const dropdown = attachMenuDropdown({ trigger, menu, mode: "class-open", items: () => [...menu.querySelectorAll<HTMLElement>("[role=menuitemcheckbox]")] });
 
   // A zero is shown for a group that has records whose measure holds no value; a group with no records is left blank.
@@ -378,9 +384,20 @@ export function mountPivot(options: PivotViewOptions): PivotView {
     const reason = table.unavailable ? "The table could not be loaded, so there is nothing to download." : !table.measures.length ? "No measure is selected." : !table.hasData ? "There is nothing to show: no record matches the search." : sending ? "The download is being prepared." : "";
     downloadButton.disabled = reason !== "";
     if (reason) downloadButton.title = reason; else downloadButton.removeAttribute("title");
-    if (table.unavailable) { scroller.replaceChildren(); status.textContent = "Unable to load the table. Adjust the search or reload the page."; return; }
-    if (!table.measures.length) { scroller.replaceChildren(); status.textContent = "No measure is selected. Choose one in the Measures menu."; return; }
-    if (!table.hasData) { scroller.replaceChildren(); status.textContent = "There is nothing to show: no record matches the search."; return; }
+    const showEmpty = (kind: "unavailable" | "no-measure" | "empty", heading: string, message: string): void => {
+      scroller.replaceChildren();
+      scroller.hidden = true;
+      emptyCard.hidden = false;
+      emptyCard.dataset["state"] = kind;
+      emptyGlyph.replaceChildren(icon(kind === "no-measure" ? "sliders-horizontal" : "inbox"));
+      emptyTitle.textContent = heading;
+      status.textContent = message;
+    };
+    if (table.unavailable) { showEmpty("unavailable", "Table unavailable", "Unable to load the table. Adjust the search or reload the page."); return; }
+    if (!table.measures.length) { showEmpty("no-measure", "No measure selected", "No measure is selected. Choose one in the Measures menu."); return; }
+    if (!table.hasData) { showEmpty("empty", "No table data", "There is nothing to show: no record matches the search."); return; }
+    emptyCard.hidden = true;
+    scroller.hidden = false;
     scroller.replaceChildren(drawTable(table));
   };
 

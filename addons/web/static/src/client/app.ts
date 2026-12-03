@@ -3584,8 +3584,9 @@ export class HumanApp {
 
     const results = el("div", undefined, "kanban-view");
     const body = el("div", undefined, "kanban-results");
+    let openScopePicker: (() => void) | undefined;
     if (scopeField) {
-      const picker = button("", () => {
+      openScopePicker = (): void => {
         const dialog = selectCreateDialog({ dialogs: this.messages.dialogs, rpc: this.rpc, model: scopeField.relation!, domain: [], context,
           title: `Choose ${scopeField.label}`, signal: this.lifetime.signal,
           select: choice => {
@@ -3597,7 +3598,8 @@ export class HumanApp {
             });
           },
         });
-      }, "erp-button kanban-scope-picker");
+      };
+      const picker = button("", openScopePicker, "erp-button kanban-scope-picker");
       picker.append(el("span", selected?.display_name ?? `Choose ${scopeField.label}`), icon("chevron-down"));
       picker.setAttribute("aria-label", selected ? `${scopeField.label}: ${selected.display_name}. Change ${scopeField.label}` : `Choose ${scopeField.label}`);
       picker.setAttribute("aria-haspopup", "dialog");
@@ -3647,6 +3649,28 @@ export class HumanApp {
       const message = el("p", sentence, "list-load-error");
       message.setAttribute("role", "alert"); body.replaceChildren(message);
     };
+    const scopeNeeded = (scopeLabelText: string): void => {
+      body.removeAttribute("aria-busy");
+      count.textContent = "No selection"; previous.disabled = true; next.disabled = true;
+      if (results.isConnected) this.listContext = undefined;
+      cards?.dispose(); cards = undefined; clearBoard();
+      const card = el("div", undefined, "empty-state view-empty-card kanban-empty-card kanban-scope-empty");
+      card.setAttribute("role", "status");
+      const glyph = el("div", undefined, "view-empty-icon");
+      glyph.setAttribute("aria-hidden", "true");
+      glyph.append(icon("folder-kanban"));
+      const heading = el("h2", `Select a ${scopeLabelText}`, "view-empty-title");
+      const detail = el("p", `Choose an available ${scopeLabelText} to view this board.`, "view-empty-body");
+      card.append(glyph, heading, detail);
+      if (openScopePicker) {
+        const actions = el("div", undefined, "view-empty-actions");
+        const cta = button("", openScopePicker, "erp-button erp-button-primary view-empty-cta kanban-empty-cta");
+        cta.append(icon("folder"), el("span", `Choose ${scopeLabelText}`));
+        actions.append(cta);
+        card.append(actions);
+      }
+      body.replaceChildren(card);
+    };
 
     const fetchRows = async (from: number): Promise<{ records: Record<string, unknown>[]; length: number }> => {
       forgetBinaryContent(this.rpc);
@@ -3672,13 +3696,18 @@ export class HumanApp {
     };
     const noRecords = (): HTMLElement => {
       const empty = noContentHelp();
+      empty.classList.add("view-empty-card", "kanban-empty-card");
+      const glyph = el("div", undefined, "view-empty-icon");
+      glyph.setAttribute("aria-hidden", "true");
       if (searchModel.getFacets().some(facet => facet.type !== "groupBy")) {
-        empty.replaceChildren(el("h2", "No matching records"), el("p", "Try another search or clear the filter."));
+        glyph.append(icon("search"));
+        empty.replaceChildren(glyph, el("h2", "No matching records", "view-empty-title"), el("p", "Try another search or clear the filter.", "view-empty-body"));
       } else {
+        glyph.append(icon("kanban"));
         const canCreate = scope.canCreate && (!scopeField || selected !== undefined);
         const hint = scope.actionHelp ? htmlFieldText(scope.actionHelp)
           : canCreate ? "Create a record to begin working here." : "Records appear here once they exist.";
-        empty.replaceChildren(el("h2", "No records yet"), el("p", hint));
+        empty.replaceChildren(glyph, el("h2", "No records yet", "view-empty-title"), el("p", hint, "view-empty-body"));
       }
       return empty;
     };
@@ -4007,7 +4036,7 @@ export class HumanApp {
     const load = async (): Promise<void> => {
       const mine = ++request, current = (): boolean => mine === request && generation === this.generation && !this.expired;
       if (scopeField && !selected) {
-        unavailable(`Choose an available ${scopeField.label} to view this board.`, "No selection");
+        scopeNeeded(scopeField.label);
         return;
       }
       void sidebar?.refresh(searchModel.getDomain());

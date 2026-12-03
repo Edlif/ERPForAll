@@ -175,6 +175,8 @@ test("a search with no record draws no chart and says so", async () => {
   expect(model.data().empty).toBe(true);
   const view = mountGraph({ model, locale: american, run: job => { void job(); } });
   expect(view.element.querySelector(".graph-chart")).toBeNull();
+  expect(view.element.querySelector<HTMLElement>(".graph-figure")!.hidden).toBe(true);
+  expect(view.element.querySelector<HTMLElement>(".graph-empty-card")!.hidden).toBe(false);
   expect(view.element.querySelector(".pivot-status")!.textContent).toBe("There is nothing to show: no record matches the search.");
 });
 

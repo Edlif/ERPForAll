@@ -2295,6 +2295,15 @@
 }
 
 /* Flat Parity for Login, Dialogs & Custom Addon Widgets */
+:root[data-office-theme="office-blue"] .login-screen {
+  background: linear-gradient(160deg, #f3f7fc 0%, #e7f0fa 100%); /* ui-lint: allow gradient (Office Blue executive login backdrop) */
+}
+:root[data-office-theme="office-blue"] .view-empty-card {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-panel);
+  box-shadow: none;
+}
 :root[data-office-theme="office-blue"] :is(
   .login-card,
   .analytic-allocation-dialog fieldset,
