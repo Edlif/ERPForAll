@@ -1459,6 +1459,11 @@ pub enum ActionResult {
         #[cfg_attr(feature = "schema-gen", ts(type = "Record<string, unknown>"))]
         context: BTreeMap<String, serde_json::Value>,
     },
+    /// Download one attachment through the authenticated native content route.
+    AttachmentDownload {
+        /// The attachment id. Its content route rechecks the current principal's rights.
+        attachment_id: WireId,
+    },
     /// Close the current dialog.
     Close {},
     /// Show a text notification, optionally closing the dialog afterwards.

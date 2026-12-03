@@ -1552,7 +1552,11 @@ views: Array<ActionView>,
 /**
  * Literal `default_<field>` values only; keys and values are bounded by the producer.
  */
-context: Record<string, unknown>, } | { "kind": "close", } | { "kind": "notification",
+context: Record<string, unknown>, } | { "kind": "attachment_download",
+/**
+ * The attachment id. Its content route rechecks the current principal's rights.
+ */
+attachment_id: WireId, } | { "kind": "close", } | { "kind": "notification",
 /**
  * Optional short heading.
  */

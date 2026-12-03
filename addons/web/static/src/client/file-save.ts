@@ -12,3 +12,17 @@ export function saveFile(blob: Blob, fileName: string): void {
   // The browser has started the download by the time this fires; the address is not needed after it.
   setTimeout(() => URL.revokeObjectURL(url), 30_000);
 }
+
+/** Let the browser stream an authorized native file while keeping the current form open. */
+export function downloadAttachment(attachmentId: number): void {
+  const link = document.createElement("a");
+  link.href = `/erp/content/${attachmentId}?download=true`;
+  link.download = "";
+  link.hidden = true;
+  document.body.append(link);
+  try {
+    link.click();
+  } finally {
+    link.remove();
+  }
+}

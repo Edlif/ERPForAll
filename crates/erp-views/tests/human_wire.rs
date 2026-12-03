@@ -230,6 +230,7 @@ fn wizard_footer_and_action_result_shapes_are_closed() {
     for result in [
         json!({"kind":"none"}),
         json!({"kind":"close"}),
+        json!({"kind":"attachment_download","attachment_id":47}),
         json!({"kind":"window","name":"Lend","model":"library.loan","res_id":null,
                "views":[{"id":null,"type":"form"}],"context":{"default_book_id":7}}),
         json!({"kind":"notification","title":null,"message":"Done","level":"success","then_close":true}),
@@ -242,6 +243,8 @@ fn wizard_footer_and_action_result_shapes_are_closed() {
     for bad in [
         json!({"wire_major":2,"result":{"kind":"close"}}),
         json!({"wire_major":1,"result":{"kind":"reload"}}),
+        json!({"wire_major":1,"result":{"kind":"attachment_download","attachment_id":0}}),
+        json!({"wire_major":1,"result":{"kind":"attachment_download","attachment_id":47,"url":"other"}}),
         json!({"wire_major":1,"result":{"kind":"notification","title":null,"message":"x","level":"loud","then_close":false}}),
     ] {
         assert!(serde_json::from_value::<ActionResultEnvelope>(bad).is_err());

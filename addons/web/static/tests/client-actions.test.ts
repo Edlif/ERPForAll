@@ -1,5 +1,6 @@
 /*! SPDX-License-Identifier: MIT OR Apache-2.0 */
-import { expect, test } from "vitest";
+import { downloadAttachment } from "../src/client/file-save.js";
+import { expect, test, vi } from "vitest";
 import { actionResult } from "../src/client/actions.js";
 import { ClientError } from "../src/client/transport.js";
 const decode = (result: unknown) => actionResult({wire_major:1,result});
@@ -121,4 +122,27 @@ test("client action results keep their tag and params and refuse unknown members
 test("a scoped period grid opens first and retains its record filter", () => {
   const grid = {...currentResult, views:[{id:null,type:"grid"},...currentResult.views]};
   expect(decode(grid)).toEqual(grid);
+});
+
+test("native attachment results carry only a positive file id", () => {
+  expect(decode({kind:"attachment_download",attachment_id:47})).toEqual({kind:"attachment_download",attachment_id:47});
+  for (const value of [0,-1,"47",Number.MAX_SAFE_INTEGER+1]) expect(() => decode({kind:"attachment_download",attachment_id:value})).toThrow();
+  expect(() => decode({kind:"attachment_download",attachment_id:47,url:"/elsewhere"})).toThrow();
+});
+
+test("an authenticated attachment starts a browser download without changing the current page", () => {
+  let path = "";
+  const click = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(function (this: HTMLAnchorElement) {
+    expect(this.isConnected).toBe(true);
+    expect(this.hasAttribute("download")).toBe(true);
+    path = this.getAttribute("href") ?? "";
+  });
+  try {
+    const page = location.href;
+    downloadAttachment(47);
+    expect(path).toBe("/erp/content/47?download=true");
+    expect(click).toHaveBeenCalledTimes(1);
+    expect(document.querySelector("a[download]")).toBeNull();
+    expect(location.href).toBe(page);
+  } finally { click.mockRestore(); }
 });

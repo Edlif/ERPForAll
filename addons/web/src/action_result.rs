@@ -192,12 +192,38 @@ fn dictionary(members: &Map<String, Json>, lookup: &dyn ModelLookup) -> Result<w
             Some(Json::String(tag)) if tag == NOTIFY_TAG => notification(members),
             _ => client(members),
         },
+        "ir.actions.act_url" => attachment_download(members),
         ACT_REPORT => report(members, lookup),
         other => Err(fail(format!(
             "Action type '{}' is not supported as a method result.",
             shown(other)
         ))),
     }
+}
+
+/// An attachment download has one native path and one positive ID. No raw URL reaches the browser.
+fn attachment_download(members: &Map<String, Json>) -> Result<wire::ActionResult> {
+    reject_members(members, &["type", "url", "target"], "Attachment download")?;
+    if members
+        .get("target")
+        .is_some_and(|target| !matches!(target.as_str(), Some("self" | "download")))
+    {
+        return Err(fail("Unsupported attachment download target."));
+    }
+    let id = members
+        .get("url")
+        .and_then(Json::as_str)
+        .and_then(|url| url.strip_prefix("/erp/content/"))
+        .and_then(|path| path.strip_suffix("?download=true"))
+        .filter(|digits| {
+            !digits.is_empty()
+                && !digits.starts_with('0')
+                && digits.bytes().all(|b| b.is_ascii_digit())
+        })
+        .and_then(|digits| digits.parse::<u64>().ok())
+        .and_then(|id| wire::WireId::try_from(id).ok())
+        .ok_or_else(|| fail("Only an authenticated native attachment download is supported."))?;
+    Ok(wire::ActionResult::AttachmentDownload { attachment_id: id })
 }
 
 /// `report_action`'s dictionary: the report, its model and the records of `context.active_ids`.
@@ -906,6 +932,29 @@ mod tests {
 
     fn message(value: Json) -> String {
         run(value).expect_err("must be refused").to_string()
+    }
+
+    #[test]
+    fn attachment_action_preserves_a_native_id_and_refuses_arbitrary_urls() {
+        for target in ["download", "self"] {
+            let result=run(json!({"type":"ir.actions.act_url","url":"/erp/content/47?download=true","target":target})).unwrap();
+            assert!(
+                matches!(result,wire::ActionResult::AttachmentDownload{attachment_id} if u64::from(attachment_id)==47)
+            );
+        }
+        for url in [
+            "https://example.org/file",
+            "//example.org/file",
+            "/erp/content/0?download=true",
+            "/erp/content/01?download=true",
+            "/erp/content/../47?download=true",
+            "/erp/content/47?download=true&extra=x",
+            "/erp/content/9007199254740992?download=true",
+            "/erp/content/47/other?download=true",
+        ] {
+            assert!(run(json!({"type":"ir.actions.act_url","url":url})).is_err());
+        }
+        assert!(run(json!({"type":"ir.actions.act_url","url":"/erp/content/47?download=true","target":"new"})).is_err());
     }
 
     fn window_json() -> Json {

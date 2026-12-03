@@ -143,6 +143,12 @@ export function actionResult(raw: unknown): ActionResult {
       check(params, 0);
       return { kind: "client", id, name, tag, params };
     }
+    case "attachment_download": {
+      closed(value, ["kind", "attachment_id"]);
+      const attachment_id = integer(value["attachment_id"], "attachment id");
+      if (attachment_id <= 0) throw new ClientError("server", "Invalid attachment id.");
+      return { kind: "attachment_download", attachment_id };
+    }
     case "report": {
       closed(value, ["kind", "name", "report", "model", "ids"]);
       const name = bounded(value["name"], "report name", 256), report = bounded(value["report"], "report", 128), model = bounded(value["model"], "report model", 256);

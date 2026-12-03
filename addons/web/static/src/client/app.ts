@@ -1,4 +1,5 @@
 /*! SPDX-License-Identifier: MIT OR Apache-2.0 */
+import { downloadAttachment } from "./file-save.js";
 import { showExpiredSession } from "./status-page.js";
 import { readRelationChoice } from "./relation-picker.js";
 import { calendarProjections } from "./calendar-projection.js";
@@ -5823,6 +5824,10 @@ export class HumanApp {
       if (!result.then_close) { if (!source) await refresh(); return; }
       if (!source) throw new ClientError("validation", "Invalid transition: no action dialog to close.");
       await source.close(true); return;
+    }
+    if (result.kind === "attachment_download") {
+      downloadAttachment(result.attachment_id);
+      return;
     }
     if (result.kind === "report") {
       // The print request checks the report and the records again; a dialog that asked for it is done. It closes first:
