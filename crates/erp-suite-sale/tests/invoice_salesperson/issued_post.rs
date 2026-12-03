@@ -76,3 +76,6 @@ fn issued_schedules_keep_the_sales_and_purchasing_posting_vetoes() {
         f.db.cleanup().await.unwrap();
     });
 }
+
+#[path = "issued_purchase_origins.rs"]
+mod purchase_origins;
