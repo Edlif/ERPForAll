@@ -27,10 +27,26 @@ pub struct DualNote {
     /// Naive UTC datetime used by temporal bridge tests.
     #[field(datetime)]
     pub returned_at: Option<DateTime>,
+    /// Amount used by the exact decimal bridge test.
+    #[field(float, digits = (28, 6))]
+    pub amount: Decimal,
 }
 
 #[methods(Dual)]
 impl DualNote {
+    #[method(wire)]
+    async fn replace_amount(
+        this: &RecordSet<Dual>,
+        tx: &mut Transaction,
+        amount: String,
+    ) -> Result<String> {
+        let record = this.ensure_one()?;
+        let old = record.get(tx, Self::AMOUNT).await?;
+        let new = Decimal::from_str_exact(&amount)
+            .map_err(|_| Error::validation("Invalid decimal amount."))?;
+        record.set(tx, Self::AMOUNT, new).await?;
+        Ok(old.to_string())
+    }
     /// Read the old temporal values, then write new ones through typed field handles.
     #[method(wire)]
     async fn temporal_swap(

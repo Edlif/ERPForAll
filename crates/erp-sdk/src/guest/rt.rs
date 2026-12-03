@@ -5,7 +5,8 @@
 //! as the user and company of the call (taken from the host's store, never from this crate).
 
 use erp_fields::{
-    Cell, Date, DateTime, Error, ErrorKind, FieldValue, IntoFieldValue, RecId, Result, serde_json,
+    Cell, Date, DateTime, Decimal, Error, ErrorKind, FieldValue, IntoFieldValue, RecId, Result,
+    serde_json,
 };
 use erp_guest::{
     BoundaryError, BoundaryErrorKind, CallContext, ColumnData, GuestMethodFn, RecordId,
@@ -439,7 +440,12 @@ fn cell_at(data: &ColumnData, index: usize) -> Result<Cell> {
                 .collect::<Result<Vec<_>>>()?;
             Cell::Ids(ids.into())
         }
-        ColumnData::ColOptDecimal(_) => return Err(unsupported("decimal")),
+        ColumnData::ColOptDecimal(values) => match values.get(index).ok_or_else(missing)? {
+            None => Cell::Null,
+            Some(text) => Cell::Decimal(Decimal::from_str_exact(text).map_err(|_| {
+                Error::internal("the host returned an invalid or unrepresentable decimal")
+            })?),
+        },
         ColumnData::ColOptDate(v) => v
             .get(index)
             .ok_or_else(missing)?
@@ -469,6 +475,7 @@ fn scalar_of(cell: Cell) -> Result<ScalarValue> {
         Cell::Int(i) => ScalarValue::ValInt(i64::from(i)),
         Cell::Id(id) => ScalarValue::ValId(id),
         Cell::Float(f) => ScalarValue::ValFloat(f),
+        Cell::Decimal(value) => ScalarValue::ValDecimal(value.to_string()),
         Cell::Date(d) => ScalarValue::ValDate(d.days()),
         Cell::DateTime(d) => ScalarValue::ValDatetime(d.micros()),
         Cell::Uuid(_) | Cell::Xid8(_) | Cell::TimestampTz(_) | Cell::Bytes(_) => {

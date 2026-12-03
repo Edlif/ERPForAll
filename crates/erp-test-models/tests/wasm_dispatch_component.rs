@@ -216,6 +216,42 @@ async fn a_component_over_native() {
 }
 
 #[tokio::test]
+#[ignore = "requires the built test_wasm_dual_b component"]
+async fn a_guest_reads_and_writes_decimal_fields_exactly() {
+    let w = world(false, caps_all(), Limits::default()).await;
+    let mut tx = begin(&w).await;
+    let id = make_record(&mut tx, 1).await;
+    let exact = "-9007199254740993.125001";
+    let before = call(
+        &mut tx,
+        &[id],
+        "replace_amount",
+        &serde_json::json!([exact]).to_string(),
+    )
+    .await
+    .unwrap();
+    assert_eq!(serde_json::from_str::<String>(&before).unwrap(), "0");
+    let stored = tx
+        .env()
+        .records(MODEL)
+        .unwrap()
+        .browse([id])
+        .unwrap()
+        .cell(&mut tx, "amount")
+        .await
+        .unwrap();
+    assert_eq!(
+        stored,
+        erp_fields::Cell::Decimal(erp_fields::Decimal::from_str_exact(exact).unwrap())
+    );
+    let before = call(&mut tx, &[id], "replace_amount", r#"["1.000001"]"#)
+        .await
+        .unwrap();
+    assert_eq!(serde_json::from_str::<String>(&before).unwrap(), exact);
+    tx.rollback().await.unwrap();
+}
+
+#[tokio::test]
 #[ignore = "needs the wasm32-wasip2 build of test_wasm_dual_b; run by scripts/ci.sh"]
 async fn native_over_a_component_definition() {
     let w = world(true, caps_all(), Limits::default()).await;
