@@ -19,26 +19,8 @@ use erp_addon_account::budget::avc::{
 use erp_sdk::{Command, Context, Decimal, ErrorKind, prelude::*};
 use erp_testkit::Harness;
 
-erp_sdk::addon!(name = "test_account_controls", depends = ["account"]);
-
-/// Feature checks resolve group identities through the ORM as well as PostgreSQL.
-#[model(
-    name = "ir.model.data",
-    description = "External ID",
-    addon = "test_account_controls"
-)]
-pub struct ControlTestIdentity {
-    #[field(char, required = true)]
-    pub module: Option<Arc<str>>,
-    #[field(char, required = true)]
-    pub name: Option<Arc<str>>,
-    #[field(char, required = true)]
-    pub model: Option<Arc<str>>,
-    #[field(many2one_reference, model_field = "model")]
-    pub res_id: i64,
-    #[field(boolean, default = false)]
-    pub noupdate: bool,
-}
+#[path = "support/external_ids.rs"]
+mod external_ids;
 
 async fn harness() -> Harness {
     Harness::builder([
@@ -48,7 +30,7 @@ async fn harness() -> Harness {
         &erp_addon_product::ADDON,
         &erp_addon_analytic::ADDON,
         &erp_addon_account::ADDON,
-        &ADDON,
+        &external_ids::ADDON,
     ])
     .require_sql_objects([&erp_addon_account::reconcile::history_guard::MANIFEST])
     .schema_sync_options(erp_testkit::SchemaSyncOptions::inline().lifecycle(true))

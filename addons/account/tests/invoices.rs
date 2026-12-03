@@ -14,6 +14,11 @@ use erp_sdk::prelude::*;
 use erp_sdk::{Command, ErrorKind};
 use erp_testkit::Harness;
 
+#[path = "support/external_ids.rs"]
+mod external_ids;
+#[path = "support/posting_groups.rs"]
+mod posting_groups;
+
 fn native_models() -> erp_testkit::HarnessBuilder {
     Harness::builder([
         &erp_addon_base::ADDON,
@@ -22,6 +27,7 @@ fn native_models() -> erp_testkit::HarnessBuilder {
         &erp_addon_product::ADDON,
         &erp_addon_analytic::ADDON,
         &erp_addon_account::ADDON,
+        &external_ids::ADDON,
     ])
     .require_sql_objects([&erp_addon_account::reconcile::history_guard::MANIFEST])
 }
@@ -1168,6 +1174,7 @@ async fn foreign_currency(tx: &mut Transaction, company: i64, rates: &[(&str, &s
 async fn a_foreign_bill_below_one_home_cent_still_requires_its_expense_dimensions() {
     let h = harness().await;
     let mut tx = h.begin().await.unwrap();
+    posting_groups::seed(&mut tx, true).await;
     let b = books(&mut tx, "Required foreign expense").await;
     let foreign = foreign_currency(&mut tx, b.company, &[("2026-01-01", "5")]).await;
     let env = tx.env().with_company(b.company).unwrap();
@@ -1230,6 +1237,7 @@ async fn a_foreign_bill_below_one_home_cent_still_requires_its_expense_dimension
 async fn foreign_only_ledger_share_keeps_its_analytic_quantity_and_reverses_it() {
     let h = harness().await;
     let mut tx = h.begin().await.unwrap();
+    posting_groups::seed(&mut tx, false).await;
     let books = books(&mut tx, "Small foreign amounts").await;
     let foreign = foreign_currency(
         &mut tx,
@@ -1795,7 +1803,8 @@ async fn syncing_an_unchanged_invoice_does_not_write_its_header() {
         .await
         .unwrap();
     let env = tx.env().with_company(b.company).unwrap();
-    // the control: a changed price makes the sync write the header, which replaces the marker
+    // A price edit runs the sync as part of the line write.
+    mark_header(&entry, &mut tx).await;
     entry
         .related(&mut tx, "invoice_line_ids")
         .await
@@ -1806,8 +1815,6 @@ async fn syncing_an_unchanged_invoice_does_not_write_its_header() {
         )
         .await
         .unwrap();
-    mark_header(&entry, &mut tx).await;
-    sync_lines(&mut tx, &env, &entry.ids()).await.unwrap();
     assert_eq!(decimal(&entry, &mut tx, "amount_total").await, d("230"));
     assert!(
         !header_untouched(&entry, &mut tx).await,

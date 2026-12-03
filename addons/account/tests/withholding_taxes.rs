@@ -13,8 +13,12 @@ use erp_sdk::Command;
 use erp_sdk::prelude::*;
 use erp_testkit::Harness;
 
-/// The invoice harness, with `ir_model_data` created before the schema so posting can resolve the
-/// settings groups it needs to create fiscal periods.
+#[path = "support/external_ids.rs"]
+mod external_ids;
+#[path = "support/posting_groups.rs"]
+mod posting_groups;
+
+/// Posting resolves the fiscal period settings groups through their external IDs.
 async fn harness() -> Harness {
     Harness::builder([
         &erp_addon_base::ADDON,
@@ -23,63 +27,13 @@ async fn harness() -> Harness {
         &erp_addon_product::ADDON,
         &erp_addon_analytic::ADDON,
         &erp_addon_account::ADDON,
+        &external_ids::ADDON,
     ])
     .require_sql_objects([&erp_addon_account::reconcile::history_guard::MANIFEST])
-    .before_schema(
-        "CREATE TABLE IF NOT EXISTS ir_model_data (\
-         id bigserial PRIMARY KEY, \
-         module text NOT NULL, \
-         name text NOT NULL, \
-         model text NOT NULL, \
-         res_id int8 NOT NULL, \
-         noupdate boolean NOT NULL DEFAULT false\
-         )",
-    )
     .schema_sync_options(erp_testkit::SchemaSyncOptions::inline().lifecycle(true))
     .build()
     .await
     .unwrap()
-}
-
-/// The groups the settings registry looks up by external id.
-async fn seed_security_groups(tx: &mut Transaction) {
-    for (module, name, label) in [
-        ("base", "group_user", "Internal User"),
-        ("base", "group_system", "Settings"),
-        ("base", "group_erp_manager", "Access Rights"),
-        ("account", "group_account_readonly", "Accounting Readonly"),
-        ("account", "group_account_user", "Accounting User"),
-        ("account", "group_account_manager", "Accounting Manager"),
-        ("account", "group_budget_override", "Budget Override"),
-        (
-            "account",
-            "group_cost_center_controlling",
-            "Cost Center Controlling",
-        ),
-        ("account", "group_asset_cip", "Asset & CIP"),
-        ("account", "group_budget_avc", "Budget AVC"),
-        (
-            "account",
-            "group_group_consolidation",
-            "Group Consolidation",
-        ),
-    ] {
-        let gid: i64 = tx
-            .query(
-                "INSERT INTO res_groups (name) VALUES (jsonb_build_object('en_US', $1::text)) RETURNING id::int8",
-                &[&label],
-            )
-            .await
-            .unwrap()[0]
-            .get(0);
-        tx.execute(
-            "INSERT INTO ir_model_data (module, name, model, res_id, noupdate) \
-             VALUES ($1, $2, 'res.groups', $3, true)",
-            &[&module, &name, &gid],
-        )
-        .await
-        .unwrap();
-    }
 }
 
 fn text(value: &str) -> Cell {
@@ -309,8 +263,8 @@ struct Books {
 }
 
 /// The books, after seeding the groups posting needs.
-async fn books(tx: &mut Transaction, name: &str) -> Books {
-    seed_security_groups(tx).await;
+async fn books(tx: &mut Transaction, name: &str, cost_centers: bool) -> Books {
+    posting_groups::seed(tx, cost_centers).await;
     let company = company(tx, name).await;
     let income = account(tx, company, "400000", "income").await;
     let expense = account(tx, company, "600000", "expense").await;
@@ -746,7 +700,7 @@ async fn invoice_for_the_net(
 async fn vendor_bills_with_vat_and_withholding_post_and_are_paid_for_the_net() {
     let h = harness().await;
     let mut tx = h.begin().await.unwrap();
-    let b = books(&mut tx, "Bills").await;
+    let b = books(&mut tx, "Bills", false).await;
     // what lets purchase and sale order lines accept a withholding tax
     let taxes = tx
         .env()
@@ -774,7 +728,7 @@ async fn vendor_bills_with_vat_and_withholding_post_and_are_paid_for_the_net() {
 async fn customer_invoices_with_vat_and_withholding_post_and_are_paid_for_the_net() {
     let h = harness().await;
     let mut tx = h.begin().await.unwrap();
-    let b = books(&mut tx, "Invoices").await;
+    let b = books(&mut tx, "Invoices", false).await;
     let inv = side(&b, "out_invoice");
     invoice_for_the_net(&mut tx, &b, &inv, "1000", inv.taxes).await;
     let included = [b.sale_pph23_incl, b.sale_vat_incl];
@@ -788,7 +742,7 @@ async fn customer_invoices_with_vat_and_withholding_post_and_are_paid_for_the_ne
 async fn a_vat_collector_withholding_cancels_the_vat_of_an_invoice() {
     let h = harness().await;
     let mut tx = h.begin().await.unwrap();
-    let b = books(&mut tx, "Collector").await;
+    let b = books(&mut tx, "Collector", false).await;
     let expected = sorted(vec![
         item("payment_term", b.receivable, d("1000")),
         item("product", b.income, d("-1000")),
@@ -818,7 +772,7 @@ async fn a_vat_collector_withholding_cancels_the_vat_of_an_invoice() {
 async fn a_withholding_tax_alone_leaves_less_to_pay_than_the_subtotal() {
     let h = harness().await;
     let mut tx = h.begin().await.unwrap();
-    let b = books(&mut tx, "Alone").await;
+    let b = books(&mut tx, "Alone", false).await;
 
     let bill = create(
         &mut tx,
@@ -883,7 +837,7 @@ async fn a_withholding_tax_alone_leaves_less_to_pay_than_the_subtotal() {
 async fn withholding_lines_take_the_side_opposite_to_the_vat_on_every_document_type() {
     let h = harness().await;
     let mut tx = h.begin().await.unwrap();
-    let b = books(&mut tx, "Sides").await;
+    let b = books(&mut tx, "Sides", false).await;
     for move_type in ["out_invoice", "out_refund", "in_invoice", "in_refund"] {
         let side = side(&b, move_type);
         let s = side.sign;
@@ -910,7 +864,7 @@ async fn withholding_lines_take_the_side_opposite_to_the_vat_on_every_document_t
 async fn withholding_and_vat_lines_are_rounded_per_line() {
     let h = harness().await;
     let mut tx = h.begin().await.unwrap();
-    let b = books(&mut tx, "Rounding").await;
+    let b = books(&mut tx, "Rounding", false).await;
     let company = tx
         .env()
         .records("res.company")
@@ -968,7 +922,7 @@ async fn allocated_bill_keeps_single_tax_base_payable_and_settles_the_net() {
     use erp_sdk::serde_json::json;
     let h = harness().await;
     let mut tx = h.begin().await.unwrap();
-    let b = books(&mut tx, "Dimensional bills").await;
+    let b = books(&mut tx, "Dimensional bills", true).await;
     let other = company(&mut tx, "Separate ledger").await;
     let env = tx.env().with_company(b.company).unwrap();
     env.records("res.company")

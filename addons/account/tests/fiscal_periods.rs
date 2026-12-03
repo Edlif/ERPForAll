@@ -46,6 +46,13 @@ async fn rc(h: &Harness) -> Transaction {
         .unwrap()
 }
 
+/// Close the current lock phase before observing its committed generation in a fresh transaction.
+async fn next_phase(mut tx: Transaction, h: &Harness, options: BeginOptions) -> Transaction {
+    tx.commit().await.unwrap();
+    drop(tx);
+    h.orm().begin_opts(options).await.unwrap()
+}
+
 fn calendar(day: i64, month: i64) -> FiscalCalendar {
     FiscalCalendar::new(FiscalYearEnd::new(day, month).unwrap(), 12).unwrap()
 }
@@ -439,7 +446,7 @@ async fn lock_dates_close_and_reopen_periods_with_the_refusals_of_the_date_model
 
     // stock-lock January, then the fiscal-year lock cannot reopen it: lower the stock lock first
     let jan = period_id(&h, root, d(2024, 1, 10)).await;
-    let mut tx = rc(&h).await;
+    let mut tx = h.begin().await.unwrap();
     let set = PeriodSet::of(&mut tx, jan).await.unwrap();
     assert_eq!(
         set.ids().len(),
@@ -447,6 +454,7 @@ async fn lock_dates_close_and_reopen_periods_with_the_refusals_of_the_date_model
         "the branch's January moves with the root's"
     );
     let run = stock_lock_begin(&mut tx, &set).await.unwrap();
+    let mut tx = next_phase(tx, &h, system().isolation(Isolation::ReadCommitted)).await;
     assert_eq!(
         stock_lock_complete(&mut tx, &run).await.unwrap(),
         LockOutcome::Applied
@@ -543,7 +551,7 @@ async fn lock_runs_are_two_step_idempotent_and_superseded_by_generation() {
     .unwrap();
     let jan = period_id(&h, root, d(2024, 1, 1)).await;
     let feb = period_id(&h, root, d(2024, 2, 1)).await;
-    let mut tx = rc(&h).await;
+    let mut tx = h.begin().await.unwrap();
     let jan_set = PeriodSet::of(&mut tx, jan).await.unwrap();
     let feb_set = PeriodSet::of(&mut tx, feb).await.unwrap();
 
@@ -569,6 +577,7 @@ async fn lock_runs_are_two_step_idempotent_and_superseded_by_generation() {
     };
     let again = stock_lock_begin(&mut tx, &jan_set).await.unwrap();
     assert_eq!(first.generations(), again.generations());
+    let mut tx = next_phase(tx, &h, system().isolation(Isolation::ReadCommitted)).await;
     let stale = LockRun::resume(jan_set.clone(), vec![first.generations()[0] - 1]).unwrap();
     let LockOutcome::NotApplied(states) = stock_lock_reset(&mut tx, &stale).await.unwrap() else {
         panic!("a stale generation must not apply");
@@ -592,8 +601,10 @@ async fn lock_runs_are_two_step_idempotent_and_superseded_by_generation() {
         stock_lock_reset(&mut tx, &first).await.unwrap(),
         LockOutcome::Applied
     );
+    let mut tx = next_phase(tx, &h, system()).await;
     let rerun = stock_lock_begin(&mut tx, &jan_set).await.unwrap();
     assert_eq!(rerun.generations()[0], first.generations()[0] + 1);
+    let mut tx = next_phase(tx, &h, system().isolation(Isolation::ReadCommitted)).await;
     let LockOutcome::NotApplied(states) = stock_lock_complete(&mut tx, &first).await.unwrap()
     else {
         panic!("the superseded run must not complete");
@@ -603,6 +614,7 @@ async fn lock_runs_are_two_step_idempotent_and_superseded_by_generation() {
         stock_lock_complete(&mut tx, &rerun).await.unwrap(),
         LockOutcome::Applied
     );
+    let mut tx = next_phase(tx, &h, system()).await;
     let error = stock_lock_begin(&mut tx, &jan_set).await.unwrap_err();
     assert_refused(&error, ErrorKind::Validation, "already stock_locked");
     tx.commit().await.unwrap();
@@ -940,20 +952,19 @@ async fn period_operations_act_only_on_the_callers_companies() {
     set_dates(&h, mine, Some(d(2024, 1, 31)), None, None).await;
     let my_jan = period_id(&h, mine, d(2024, 1, 10)).await;
     let branch_feb = period_id(&h, branch, d(2024, 2, 10)).await;
-    let mut tx = h
-        .orm()
-        .begin_opts(manager(&[mine]).isolation(Isolation::ReadCommitted))
-        .await
-        .unwrap();
+    let mut tx = manager_in(&h, &[mine]).await;
     assert_eq!(sync_lock_dates(&mut tx, mine).await.unwrap().closed, 2);
     let set = PeriodSet::of(&mut tx, my_jan).await.unwrap();
     assert_eq!(set.ids().len(), 2, "the branch's January moves with mine");
     let run = stock_lock_begin(&mut tx, &set).await.unwrap();
+    let mut tx = next_phase(tx, &h, manager(&[mine]).isolation(Isolation::ReadCommitted)).await;
     assert_eq!(
         stock_lock_reset(&mut tx, &run).await.unwrap(),
         LockOutcome::Applied
     );
+    let mut tx = next_phase(tx, &h, manager(&[mine])).await;
     let run = hard_lock_begin(&mut tx, &set).await.unwrap();
+    let mut tx = next_phase(tx, &h, manager(&[mine]).isolation(Isolation::ReadCommitted)).await;
     assert_eq!(
         hard_lock_complete(&mut tx, &run).await.unwrap(),
         LockOutcome::Applied
@@ -965,6 +976,7 @@ async fn period_operations_act_only_on_the_callers_companies() {
             .is_open()
     );
     // a branch follows the company the manager holds
+    let mut tx = next_phase(tx, &h, manager(&[mine])).await;
     sync_lock_dates(&mut tx, branch).await.unwrap();
     assert_eq!(
         PeriodSet::of(&mut tx, branch_feb)
@@ -1563,7 +1575,7 @@ async fn period_stamps_are_utc_whatever_the_session_time_zone() {
     let jan = period_id(&h, root, d(2024, 1, 1)).await;
     let mut stamps = Vec::new();
 
-    let mut tx = rc(&h).await;
+    let mut tx = h.begin().await.unwrap();
     tx.batch(ZONE).await.unwrap();
     let set = PeriodSet::of(&mut tx, jan).await.unwrap();
     stock_lock_begin(&mut tx, &set).await.unwrap();

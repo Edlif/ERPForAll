@@ -14,6 +14,11 @@ use erp_sdk::migrations::SemverVersion;
 use erp_sdk::prelude::*;
 use erp_testkit::Harness;
 
+#[path = "support/external_ids.rs"]
+mod external_ids;
+#[path = "support/posting_groups.rs"]
+mod posting_groups;
+
 async fn harness() -> Harness {
     Harness::builder([
         &erp_addon_base::ADDON,
@@ -22,58 +27,13 @@ async fn harness() -> Harness {
         &erp_addon_product::ADDON,
         &erp_addon_analytic::ADDON,
         &erp_addon_account::ADDON,
+        &external_ids::ADDON,
     ])
     .require_sql_objects([&erp_addon_account::reconcile::history_guard::MANIFEST])
-    // posting reads external ids, which a harness without data files does not create
-    .before_schema(
-        "CREATE TABLE IF NOT EXISTS ir_model_data (\
-         id bigserial PRIMARY KEY, \
-         module text NOT NULL, \
-         name text NOT NULL, \
-         model text NOT NULL, \
-         res_id int8 NOT NULL, \
-         noupdate boolean NOT NULL DEFAULT false\
-         )",
-    )
     .schema_sync_options(erp_testkit::SchemaSyncOptions::inline().lifecycle(true))
     .build()
     .await
     .unwrap()
-}
-
-/// The groups the posting settings name, under their external ids (as
-/// `tests/controlling_consolidation_multicompany.rs` seeds them).
-async fn seed_security_groups(tx: &mut Transaction) {
-    for (module, name) in [
-        ("base", "group_user"),
-        ("base", "group_system"),
-        ("base", "group_erp_manager"),
-        ("account", "group_account_readonly"),
-        ("account", "group_account_user"),
-        ("account", "group_account_manager"),
-        ("account", "group_budget_override"),
-        ("account", "group_cost_center_controlling"),
-        ("account", "group_asset_cip"),
-        ("account", "group_budget_avc"),
-        ("account", "group_group_consolidation"),
-    ] {
-        let group: i64 = tx
-            .query(
-                "INSERT INTO res_groups (name) VALUES (jsonb_build_object('en_US', $1::text)) \
-                 RETURNING id::int8",
-                &[&name],
-            )
-            .await
-            .unwrap()[0]
-            .get(0);
-        tx.execute(
-            "INSERT INTO ir_model_data (module, name, model, res_id, noupdate) \
-             VALUES ($1, $2, 'res.groups', $3, true)",
-            &[&module, &name, &group],
-        )
-        .await
-        .unwrap();
-    }
 }
 
 fn text(value: &str) -> Cell {
@@ -173,7 +133,7 @@ struct Books {
 }
 
 async fn books(tx: &mut Transaction) -> Books {
-    seed_security_groups(tx).await;
+    posting_groups::seed(tx, false).await;
     let company = company(tx).await;
     let income = account(tx, company, "400000", "income").await;
     let expense = account(tx, company, "600000", "expense").await;
