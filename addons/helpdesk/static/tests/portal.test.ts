@@ -34,6 +34,20 @@ test("internal conversation requests the selected ticket through an authorized d
   screen.dispose();
 });
 
+test("a supported active-record link checks the ticket without visiting its directory", async () => {
+  const previous = window.location.href;
+  try {
+    window.history.replaceState(null, "", "/erp/action-5?active_id=47&cids=2");
+    const {env, call} = mount("helpdesk.my_tickets");
+    const screen = await tickets(env);
+    expect(call).toHaveBeenCalledWith("helpdesk.ticket", "portal_detail", expect.objectContaining({ticket_id: 47}), expect.anything());
+    expect(call.mock.calls.some(([,method]) => method === "portal_index")).toBe(false);
+    screen.dispose();
+  } finally {
+    window.history.replaceState(null, "", previous);
+  }
+});
+
 test("a directly invited customer sees only the resolution action granted for this ticket", async () => {
   const { env, call } = mount("helpdesk.my_tickets", 19, {
     ...detail, state: "resolved", can_reply: false, can_rate: true, can_reopen: false,

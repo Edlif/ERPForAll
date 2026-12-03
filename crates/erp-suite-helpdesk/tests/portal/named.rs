@@ -189,11 +189,10 @@ fn named_portal_contacts_receive_only_their_ticket_capabilities() {
         )
         .await
         .unwrap();
-        assert!(
-            staff_reply["portal_path"]
-                .as_str()
-                .unwrap()
-                .ends_with(&format!("ticket_id={hidden}"))
+        let action = xid(&mut tx, "helpdesk", "portal_tickets_action").await;
+        assert_eq!(
+            staff_reply["portal_path"],
+            format!("/erp/action-{action}?active_id={hidden}&cids={company}")
         );
         let messages:i64=tx.query("SELECT count(*) FROM mail_outgoing WHERE source_model='helpdesk.ticket' AND source_id=$1",&[&hidden]).await.unwrap()[0].get(0);
         assert_eq!(messages, 0);

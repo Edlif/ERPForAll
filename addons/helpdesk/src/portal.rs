@@ -277,7 +277,7 @@ async fn detail(
         .map_err(|_| invalid_row())?;
     if agent {
         let path = tx.query(
-            "SELECT '/erp/action-' || d.res_id || '?cids=' || t.company_id || '&ticket_id=' || t.id
+            "SELECT '/erp/action-' || d.res_id || '?active_id=' || t.id || '&cids=' || t.company_id
              FROM helpdesk_ticket t JOIN ir_model_data d ON d.module='helpdesk' AND d.name='portal_tickets_action'
              WHERE t.id=$1", &[&id]).await?;
         record["portal_path"] = json!(
