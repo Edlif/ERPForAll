@@ -131,6 +131,8 @@
             <group>
               <field name="partner_id" readonly="state in ('purchase', 'cancel')"/>
               <field name="requisition_id" readonly="state in ('purchase', 'cancel')"/>
+              <field name="partner_ref" readonly="state in ('purchase', 'cancel')"/>
+              <field name="payment_term_id" readonly="state in ('purchase', 'cancel')"/>
               <field name="origin" readonly="state == 'cancel'"/>
               <field name="currency_id" readonly="state in ('purchase', 'cancel')"/>
               <field name="company_id" readonly="state != 'draft'"/>

@@ -83,7 +83,7 @@ async fn create_draft(tx: &mut Transaction, order: &Records, order_id: i64) -> R
     let env = caller.with_context_replaced(Context::new().with_company_id(company_id));
     let invoices = env.records("account.move")?;
     invoices.check_access(tx, Operation::Create).await?;
-    for field in ["partner_invoice_id", "currency_id"] {
+    for field in ["partner_invoice_id", "currency_id", "payment_term_id"] {
         order
             .related(tx, field)
             .await?
@@ -102,6 +102,9 @@ async fn create_draft(tx: &mut Transaction, order: &Records, order_id: i64) -> R
         .set_cell("partner_id", order.cell(tx, "partner_invoice_id").await?)
         .set_cell("currency_id", order.cell(tx, "currency_id").await?)
         .set_commands("invoice_line_ids", items);
+    if let term @ Cell::Id(_) = order.cell(tx, "payment_term_id").await? {
+        vals.insert("invoice_payment_term_id".into(), term);
+    }
     // without an order salesperson the invoice takes Accounting's default
     if let salesperson @ Cell::Id(_) = order.cell(tx, "user_id").await? {
         vals.insert("invoice_user_id".into(), salesperson);

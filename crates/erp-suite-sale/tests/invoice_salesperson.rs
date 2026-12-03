@@ -378,13 +378,13 @@ async fn posted_invoice(f: &Fixture, tx: &mut Transaction) -> (Records, Records)
 }
 
 /// A draft vendor bill of a confirmed purchase order for a service.
-async fn vendor_bill(f: &Fixture, tx: &mut Transaction) -> (Records, Records) {
+async fn vendor_bill(f: &Fixture, tx: &mut Transaction, details: RawVals) -> (Records, Records) {
     let env = env_of(tx, f.company);
     let order = create(
         tx,
         f.company,
         "purchase.order",
-        RawVals::new()
+        details
             .set_cell("partner_id", Cell::Id(f.vendor))
             .set_cell("company_id", Cell::Id(f.company))
             .set_commands(
@@ -447,6 +447,14 @@ fn sales_order_invoice_carries_salesperson_and_order_number() {
         let mut tx = f.installed.begin(SUPERUSER_ID).await.unwrap();
         let env = env_of(&tx, f.company);
         let order = confirmed_sale(&mut tx, f.company, f.customer, f.seller, f.desk).await;
+        let term = xmlid(&mut tx, "account", "account_payment_term_30days").await;
+        order
+            .write(
+                &mut tx,
+                RawVals::new().set_cell("payment_term_id", Cell::Id(term)),
+            )
+            .await
+            .unwrap();
         let action: Value = order
             .call(&mut tx, "action_create_draft_invoice", ())
             .await
@@ -460,7 +468,23 @@ fn sales_order_invoice_carries_salesperson_and_order_number() {
         assert_eq!(invoice.cell(&mut tx, "invoice_origin").await.unwrap(), name);
         assert_eq!(invoice.cell(&mut tx, "ref").await.unwrap(), name);
 
+        assert_eq!(
+            invoice
+                .cell(&mut tx, "invoice_payment_term_id")
+                .await
+                .unwrap(),
+            Cell::Id(term)
+        );
+
         let advance = confirmed_sale(&mut tx, f.company, f.customer, f.seller, f.desk).await;
+        let advance_term = xmlid(&mut tx, "account", "account_payment_term_45days").await;
+        advance
+            .write(
+                &mut tx,
+                RawVals::new().set_cell("payment_term_id", Cell::Id(advance_term)),
+            )
+            .await
+            .unwrap();
         let wizard = create(
             &mut tx,
             f.company,
@@ -480,6 +504,13 @@ fn sales_order_invoice_carries_salesperson_and_order_number() {
             .await
             .unwrap();
         let down_payment = opened(&env, action, "account.move");
+        assert_eq!(
+            down_payment
+                .cell(&mut tx, "invoice_payment_term_id")
+                .await
+                .unwrap(),
+            Cell::Id(advance_term)
+        );
         assert_eq!(
             down_payment.cell(&mut tx, "invoice_user_id").await.unwrap(),
             Cell::Id(f.seller)
@@ -620,10 +651,41 @@ fn purchase_order_bill_carries_the_order_number() {
     run(async {
         let f = setup().await;
         let mut tx = f.installed.begin(SUPERUSER_ID).await.unwrap();
-        let (order, bill) = vendor_bill(&f, &mut tx).await;
+        let term = xmlid(&mut tx, "account", "account_payment_term_30days").await;
+        let details = RawVals::new()
+            .set_cell("payment_term_id", Cell::Id(term))
+            .set_cell("partner_ref", text("Vendor order 7"))
+            .set_cell("origin", text("Request 3"));
+        let (order, bill) = vendor_bill(&f, &mut tx, details).await;
         let name = order.cell(&mut tx, "name").await.unwrap();
         assert_eq!(bill.cell(&mut tx, "invoice_origin").await.unwrap(), name);
         assert_eq!(bill.cell(&mut tx, "ref").await.unwrap(), name);
+        assert_eq!(
+            order.cell(&mut tx, "partner_ref").await.unwrap(),
+            text("Vendor order 7")
+        );
+        assert_eq!(
+            order.cell(&mut tx, "origin").await.unwrap(),
+            text("Request 3")
+        );
+        assert_eq!(
+            bill.cell(&mut tx, "invoice_payment_term_id").await.unwrap(),
+            Cell::Id(term)
+        );
+        let other_term = xmlid(&mut tx, "account", "account_payment_term_45days").await;
+        let (_, second) = vendor_bill(
+            &f,
+            &mut tx,
+            RawVals::new().set_cell("payment_term_id", Cell::Id(other_term)),
+        )
+        .await;
+        assert_eq!(
+            second
+                .cell(&mut tx, "invoice_payment_term_id")
+                .await
+                .unwrap(),
+            Cell::Id(other_term)
+        );
         assert_eq!(
             bill.cell(&mut tx, "invoice_user_id").await.unwrap(),
             Cell::Null
@@ -730,7 +792,7 @@ fn vendor_credit_note_keeps_the_order_number() {
         let f = setup().await;
         let mut tx = f.installed.begin(SUPERUSER_ID).await.unwrap();
         let env = env_of(&tx, f.company);
-        let (order, bill) = vendor_bill(&f, &mut tx).await;
+        let (order, bill) = vendor_bill(&f, &mut tx, RawVals::new()).await;
         bill.call::<(), ()>(&mut tx, "action_post", ())
             .await
             .unwrap();

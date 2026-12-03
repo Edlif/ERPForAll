@@ -133,6 +133,14 @@ pub struct SaleOrder {
     /// The source document.
     #[field(char, string = "Source Document")]
     pub origin: Option<Arc<str>>,
+    /// Explicit terms passed to invoices or bills created from this order.
+    #[field(
+        many2one,
+        comodel = "account.payment.term",
+        check_company = true,
+        string = "Payment Terms"
+    )]
+    pub payment_term_id: Option<RecId>,
     /// The promised delivery date.
     #[field(datetime, copy = false, string = "Delivery Date")]
     pub commitment_date: Option<DateTime>,
@@ -1020,6 +1028,7 @@ impl SaleOrder {
             .with(SaleOrder::PARTNER_ID)
             .with(SaleOrder::PARTNER_INVOICE_ID)
             .with(SaleOrder::PARTNER_SHIPPING_ID)
+            .with(SaleOrder::PAYMENT_TERM_ID)
             .with(SaleOrder::COMMITMENT_DATE)
             .with(SaleOrder::ORDER_LINE))
     }

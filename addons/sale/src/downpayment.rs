@@ -327,6 +327,9 @@ impl SaleAdvancePaymentInv {
                     )
                     .set_cell("currency_id", currency_cell)
                     .set_commands("invoice_line_ids", [Command::create(inv_line)]);
+                if let term @ Cell::Id(_) = order_raw.cell(tx, "payment_term_id").await? {
+                    inv_vals.insert("invoice_payment_term_id".into(), term);
+                }
                 // without an order salesperson the invoice takes Accounting's default
                 if let salesperson @ Cell::Id(_) = order_raw.cell(tx, "user_id").await? {
                     inv_vals.insert("invoice_user_id".into(), salesperson);

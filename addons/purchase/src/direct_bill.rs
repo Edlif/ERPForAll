@@ -230,7 +230,7 @@ async fn draft_or_open(
     }
     let bill_date = erp_addon_base::company_calendar::business_date(tx, company).await?;
     let name = order.cell(tx, "name").await?;
-    let header = RawVals::new()
+    let mut header = RawVals::new()
         .set_cell("move_type", Cell::Str("in_invoice".into()))
         .set_cell("company_id", Cell::Id(company))
         .set_cell("partner_id", order.cell(tx, "partner_id").await?)
@@ -239,6 +239,9 @@ async fn draft_or_open(
         .set_cell("ref", name.clone())
         .set_cell("invoice_origin", name)
         .set_commands("invoice_line_ids", items);
+    if let term @ Cell::Id(_) = order.cell(tx, "payment_term_id").await? {
+        header.insert("invoice_payment_term_id".into(), term);
+    }
     // A row lock alone leaves the PO visible to a transaction whose snapshot predates
     // this bill. Publish a new tuple version with the document, preserving audit fields.
     let changed = tx

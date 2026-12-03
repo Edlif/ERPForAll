@@ -247,6 +247,7 @@ The total with taxes and
                 <group name="sales_person" string="Sales">
                   <field name="user_id" readonly="locked or state == 'cancel'"/>
                   <field name="team_id" readonly="locked or state == 'cancel'"/>
+                  <field name="payment_term_id" readonly="state == 'cancel' or locked"/>
                   <field name="client_order_ref" readonly="state == 'cancel'"/>
                   <field name="tag_ids" widget="many2many_tags" readonly="state == 'cancel'"/>
                   <field name="require_signature" feature_setting="sale.portal_confirmation_sign" readonly="state not in ('draft', 'sent')"/>

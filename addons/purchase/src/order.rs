@@ -27,7 +27,14 @@ pub const NEW_NAME: &str = "New";
 
 /// The deadline too: it
 /// sets the day the company-currency total converts at, which the approval question reads.
-pub const CONFIRMED_FIELDS: [&str; 4] = ["partner_id", "currency_id", "company_id", "date_order"];
+pub const CONFIRMED_FIELDS: [&str; 6] = [
+    "partner_id",
+    "currency_id",
+    "company_id",
+    "date_order",
+    "payment_term_id",
+    "partner_ref",
+];
 
 /// The posted vendor bills of the orders (a linked bill is always a vendor bill: the source guard
 /// of `direct_bill_integrity.rs`): order id, order number, bill number, bill id, the first per
@@ -98,6 +105,17 @@ pub struct PurchaseOrder {
     /// The document that caused this order, for people to read; never matched.
     #[field(char, copy = false, string = "Source")]
     pub origin: Option<Arc<str>>,
+    /// Explicit terms passed to invoices or bills created from this order.
+    #[field(
+        many2one,
+        comodel = "account.payment.term",
+        check_company = true,
+        string = "Payment Terms"
+    )]
+    pub payment_term_id: Option<RecId>,
+    /// The vendor's own order reference.
+    #[field(char, copy = false, string = "Vendor Reference")]
+    pub partner_ref: Option<Arc<str>>,
     /// The date by which the request should be confirmed; now when none is given.
     #[field(
         datetime,
