@@ -195,9 +195,14 @@ async fn installed() -> (TestDb, Orm, erp_sdk::UserId) {
 /// compiled forms resolve the groups their nodes name.
 async fn policy_orm(db: &TestDb, installed: &Orm) -> Orm {
     let registry = std::sync::Arc::clone(installed.registry());
-    let source = erp_security::source::PolicySource::build(registry.clone(), db.pool().clone())
+    let policy_pool = erp_orm::pool::create_pool(db.config(), 1).unwrap();
+    let source = erp_security::source::PolicySource::build(registry.clone(), policy_pool)
         .await
         .unwrap();
+    let baseline = erp_orm::Signal::read(&db.client().await.unwrap())
+        .await
+        .unwrap();
+    let signal = erp_orm::Signal::new(baseline).with_refresh(source.clone());
     Orm::builder(registry.clone(), db.pool().clone())
         .generation_attachment(erp_orm::GenerationAttachment::new(
             registry.clone(),
@@ -210,6 +215,7 @@ async fn policy_orm(db: &TestDb, installed: &Orm) -> Orm {
         .require_core_tables(erp_addon_base::partner_hierarchy::core_tables())
         .resolver(erp_security::resolver::Resolver::for_registry(&registry).unwrap())
         .policy(std::sync::Arc::new(source) as std::sync::Arc<dyn erp_orm::PolicyProvider>)
+        .signal(signal)
         .impls(erp_modules::base_models::IMPLS.iter().copied())
         .constraints(erp_modules::base_models::CONSTRAINTS.iter().copied())
         .unlink_hook(erp_data::model_data::UNLINK_HOOK)
@@ -340,17 +346,10 @@ fn guarded() -> Vec<Guarded> {
             states: vec![("posted", item), ("cancel", item)],
         },
         Guarded {
-            model: "account.move.line",
-            view: Some("view_invoice_line_form"),
-            status: "parent_state",
-            names: vec![("purchase_source_line_id", no())],
-            states: vec![("posted", item), ("cancel", item)],
-        },
-        Guarded {
             model: "account.payment",
             view: None,
             status: "state",
-            names: vec![("move_id", no())],
+            names: vec![("move_id", no()), ("history_adoption", no())],
             states: vec![
                 ("paid", Rule::Deny(payment_fixed())),
                 ("reconciled", Rule::Deny(payment_final_fixed())),
@@ -359,6 +358,21 @@ fn guarded() -> Vec<Guarded> {
             ],
         },
     ];
+    // Ordinary invoice lines and vendor bill lines with recorded native dimensions use
+    // different editors. Both must keep their allocation read-only after posting.
+    for eligible in [false, true] {
+        forms.push(Guarded {
+            model: "account.move.line",
+            view: Some("view_invoice_line_form"),
+            status: "parent_state",
+            names: vec![
+                ("purchase_source_line_id", no()),
+                ("bill_dimension_eligible", ExprValue::Bool(eligible)),
+                ("bill_dimension_clear_only", no()),
+            ],
+            states: vec![("posted", item), ("cancel", item)],
+        });
+    }
     // A cancelled order refuses every write until it is set back to draft.
     let links = || {
         vec![

@@ -5,37 +5,16 @@ use erp_sdk::prelude::*;
 use erp_sdk::{Context, SUPERUSER_ID};
 
 async fn set_finance_features(tx: &mut Transaction, enabled: bool) {
-    let internal: i64 = tx
-        .query(
-            "SELECT res_id::int8 FROM ir_model_data WHERE module='base' AND name='group_user'",
-            &[],
-        )
-        .await
-        .unwrap()[0]
-        .get(0);
-    let groups = tx.query("SELECT res_id::int8 FROM ir_model_data WHERE module='account' AND name IN ('group_cost_center_controlling','group_asset_cip','group_budget_avc')", &[]).await.unwrap();
-    assert_eq!(groups.len(), 3);
-    tx.env()
-        .records("res.groups")
-        .unwrap()
-        .browse([internal])
-        .unwrap()
-        .write(
-            tx,
-            RawVals::new().set_commands(
-                "implied_ids",
-                groups.iter().map(|row| {
-                    let group = RecId::from_real(row.get(0)).unwrap();
-                    if enabled {
-                        Command::link(group)
-                    } else {
-                        Command::unlink(group)
-                    }
-                }),
-            ),
-        )
-        .await
-        .unwrap();
+    let env = tx.env();
+    for group in [
+        erp_addon_account::COST_CENTER_GROUP,
+        erp_addon_account::ASSET_CIP_GROUP,
+        erp_addon_account::BUDGET_AVC_GROUP,
+    ] {
+        erp_addon_base::ir_config_setting::toggle_group(&env, tx, group, enabled)
+            .await
+            .unwrap();
+    }
 }
 
 async fn assigned(tx: &mut Transaction, lines: &[(i64, Decimal)], expected: (i64, i64, i64)) {
@@ -167,47 +146,134 @@ fn posted_dimension_sets_keep_partial_billing_and_budget_commitments_once() {
 #[test]
 fn finance_reader_opens_the_operational_and_capital_analytic_forms() {
     run(async {
-        let (_db, orm, reader) = installed().await;
-        let mut tx = orm.begin(SUPERUSER_ID).await.unwrap();
-        let company:i64=tx.query("SELECT res_id::int8 FROM ir_model_data WHERE module='base' AND name='main_company'",&[]).await.unwrap()[0].get(0);
-        set_finance_features(&mut tx, true).await;
-        tx.commit().await.unwrap();
-        drop(tx);
-        let mut view_tx = orm
-            .begin_with(reader, Context::new().with_company_id(company))
+        let (db, orm, reader) = installed().await;
+        let mut setup = orm.begin(SUPERUSER_ID).await.unwrap();
+        let env = setup.env();
+        let company = setup.query("SELECT res_id::int8 FROM ir_model_data WHERE module='base' AND name='main_company'", &[]).await.unwrap()[0].get::<_, i64>(0);
+        let internal = setup
+            .query(
+                "SELECT res_id::int8 FROM ir_model_data WHERE module='base' AND name='group_user'",
+                &[],
+            )
             .await
-            .unwrap();
-        for (model, field) in [
+            .unwrap()[0]
+            .get::<_, i64>(0);
+        let user = create(
+            &mut setup,
+            &env,
+            "res.users",
+            RawVals::new()
+                .set_cell("name", Cell::Str("Internal employee".into()))
+                .set_cell("login", Cell::Str("form-coverage-employee".into()))
+                .set_cell("company_id", Cell::Id(company))
+                .set_commands(
+                    "company_ids",
+                    [Command::set([RecId::from_real(company).unwrap()])],
+                )
+                .set_commands(
+                    "group_ids",
+                    [Command::set([RecId::from_real(internal).unwrap()])],
+                ),
+        )
+        .await;
+        let employee = erp_sdk::UserId::new(user.ids()[0]).unwrap();
+        setup.commit().await.unwrap();
+        drop(setup);
+
+        let operational = [
             ("purchase.request.line", "analytic_distribution"),
             ("purchase.order.line", "analytic_distribution"),
             ("sale.order.line", "analytic_distribution"),
+        ];
+        let capital = [
             ("account.budget.line", "dimension_account_ids"),
             ("account.asset", "analytic_distribution"),
             ("account.asset.settlement.rule", "analytic_distribution"),
             ("account.asset.settlement", "component_ids"),
-        ] {
-            let view = vec![Value::list([Value::False, Value::str("form")])];
-            let Value::Json(compiled) = view_tx
-                .env()
-                .records(model)
-                .unwrap()
-                .call(
-                    &mut view_tx,
-                    "get_views",
-                    (view, 1_u64, None::<erp_fields::ValueMap>),
+        ];
+        for enabled in [false, true, false] {
+            let mut settings = orm
+                .begin_with(reader, Context::new().with_company_id(company))
+                .await
+                .unwrap();
+            set_finance_features(&mut settings, enabled).await;
+            settings.commit().await.unwrap();
+            drop(settings);
+
+            let mut view_tx = orm
+                .begin_with(reader, Context::new().with_company_id(company))
+                .await
+                .unwrap();
+            let env = view_tx.env();
+            assert_eq!(
+                view_tx
+                    .has_group(&env, erp_addon_account::COST_CENTER_GROUP)
+                    .await
+                    .unwrap(),
+                enabled
+            );
+            for &(model, field) in operational.iter().chain(capital.iter().filter(|_| enabled)) {
+                let form = vec![Value::list([Value::False, Value::str("form")])];
+                let Value::Json(compiled) = env
+                    .records(model)
+                    .unwrap()
+                    .call(
+                        &mut view_tx,
+                        "get_views",
+                        (form, 1_u64, None::<erp_fields::ValueMap>),
+                    )
+                    .await
+                    .unwrap_or_else(|err| panic!("get_views {model}: {err}"))
+                else {
+                    panic!("{model} must return a compiled form");
+                };
+                let visible = compiled["views"].as_array().unwrap().iter().any(|view| {
+                    view["nodes"].as_array().unwrap().iter().any(|node| {
+                        node["kind"] == "field"
+                            && node["field"]["model"] == model
+                            && node["field"]["name"] == field
+                    })
+                });
+                assert_eq!(
+                    visible, enabled,
+                    "{model}.{field} with finance features enabled={enabled}"
+                );
+            }
+            view_tx.rollback().await.unwrap();
+            drop(view_tx);
+
+            let mut employee_tx = orm
+                .begin_with(employee, Context::new().with_company_id(company))
+                .await
+                .unwrap();
+            let employee_env = employee_tx.env();
+            assert_eq!(
+                employee_env
+                    .records("account.asset")
+                    .unwrap()
+                    .check_access(&mut employee_tx, erp_sdk::Operation::Read)
+                    .await
+                    .unwrap_err()
+                    .kind(),
+                erp_fields::ErrorKind::Access
+            );
+            assert_eq!(
+                erp_addon_base::ir_config_setting::toggle_group(
+                    &employee_env,
+                    &mut employee_tx,
+                    erp_addon_account::COST_CENTER_GROUP,
+                    !enabled
                 )
                 .await
-                .unwrap_or_else(|err| panic!("get_views {model}: {err}"))
-            else {
-                panic!("{model} must return a compiled form");
-            };
-            assert!(
-                compiled.to_string().contains(field),
-                "{model} form is missing {field}"
+                .unwrap_err()
+                .kind(),
+                erp_fields::ErrorKind::Access
             );
+            employee_tx.rollback().await.unwrap();
+            drop(employee_tx);
         }
-        view_tx.rollback().await.unwrap();
-        drop(view_tx);
+        drop(orm);
+        db.cleanup().await.unwrap();
     });
 }
 
