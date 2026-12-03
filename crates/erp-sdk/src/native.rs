@@ -1,6 +1,9 @@
 //! The native backend of the addon API: the ORM, registry and database crates behind one surface.
 //! Selected for every target except `wasm32-*` (`cfg(not(target_family = "wasm"))`); see `lib.rs`.
 
+/// WHATWG URL parsing for native addons that handle browser destinations.
+pub use url::Url;
+
 /// Trusted native SQL-object declarations and their linked registration collector.
 /// Addons use this facade instead of depending on framework crates. The registry still requires
 /// an independently supplied manifest; these declarations do not authorize request-time DDL.

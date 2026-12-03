@@ -15,6 +15,7 @@ pub(super) struct Message {
     author_partner_id: Option<i64>,
     occurred_at: String,
     body: String,
+    literal_links: Vec<[usize; 2]>,
 }
 
 impl Message {
@@ -26,6 +27,9 @@ impl Message {
             author_partner_id: fields.take("author_partner_id")?,
             occurred_at: fields.take("occurred_at")?,
             body: fields.take("body")?,
+            literal_links: fields
+                .take::<Option<_>>("literal_links")?
+                .unwrap_or_default(),
         };
         fields.finish()?;
         Ok(result)
@@ -49,6 +53,13 @@ impl Message {
             .set_cell("public_author", Cell::Str(self.author.as_str().into()))
             .set_cell("occurred_at", Cell::DateTime(time))
             .set_cell("body", Cell::Str(self.body.as_str().into()));
+        if !self.literal_links.is_empty() {
+            validate_literal_links(&self.body, &self.literal_links)?;
+            values.insert(
+                "literal_links".into(),
+                Cell::Json(Arc::new(serde_json::json!(self.literal_links))),
+            );
+        }
         if let Some(partner) = self.author_partner_id {
             if partner <= 0 {
                 return Err(Error::validation("Choose a valid original author contact."));
@@ -57,6 +68,53 @@ impl Message {
         }
         Ok(values)
     }
+}
+
+/// Walk the body once. JavaScript counts UTF-16 code units, while Rust slices use UTF-8 bytes.
+fn validate_literal_links(body: &str, ranges: &[[usize; 2]]) -> Result<()> {
+    if ranges.len() > 256 {
+        return Err(Error::validation(
+            "Declare at most 256 original links per message.",
+        ));
+    }
+    let invalid_range =
+        || Error::validation("Use ordered, non-overlapping character ranges for original links.");
+    let mut chars = body.char_indices();
+    let (mut units, mut byte) = (0, 0);
+    let mut advance = |target| {
+        while units < target {
+            let (offset, ch) = chars.next().ok_or_else(invalid_range)?;
+            units += ch.len_utf16();
+            byte = offset + ch.len_utf8();
+        }
+        if units == target {
+            Ok(byte)
+        } else {
+            Err(invalid_range())
+        }
+    };
+    for &[start, end] in ranges {
+        if end <= start {
+            return Err(invalid_range());
+        }
+        let begin = advance(start)?;
+        let address = &body[begin..advance(end)?];
+        let valid = address.len() <= 4096
+            && address.strip_prefix("https://").is_some_and(|rest| {
+                let host = rest.split(['/', '?', '#']).next().unwrap_or_default();
+                !host.is_empty() && !host.contains('@')
+            })
+            && !address
+                .chars()
+                .any(|ch| ch.is_whitespace() || ch.is_control() || ch == '\\')
+            && erp_sdk::Url::parse(address).is_ok_and(|url| url.has_host());
+        if !valid {
+            return Err(Error::validation(
+                "An original link must display its full HTTPS address without credentials.",
+            ));
+        }
+    }
+    Ok(())
 }
 
 #[methods(Ticket, addon = "helpdesk")]
@@ -147,7 +205,8 @@ pub(super) async fn restore_messages(
             .query(
                 "SELECT id::bigint,source_key,public_author,original_author_id::bigint,
                     to_char(occurred_at,'YYYY-MM-DD HH24:MI:SS'),coalesce(body,''),
-                    EXISTS(SELECT FROM helpdesk_public_file f WHERE f.update_id=helpdesk_update.id AND f.attachment_id IS NOT NULL)
+                    EXISTS(SELECT FROM helpdesk_public_file f WHERE f.update_id=helpdesk_update.id AND f.attachment_id IS NOT NULL),
+                    coalesce(literal_links,'[]'::jsonb)
                FROM helpdesk_update WHERE ticket_id=$1 AND source_key=ANY($2::text[])",
                 &[&id, &keys],
             )
@@ -164,6 +223,8 @@ pub(super) async fn restore_messages(
             author_partner_id: row.get(3),
             occurred_at: row.get(4),
             body: row.get(5),
+            literal_links: serde_json::from_value(row.get(7))
+                .map_err(|_| Error::validation("Invalid stored original message links."))?,
         };
         stored.insert(msg.source_key.clone(), (row.get::<_, i64>(0), msg));
     }
@@ -204,6 +265,7 @@ impl PublicUpdate {
     ) -> Result<Records> {
         if vals_list.iter().any(|v| {
             v.contains("source_key")
+                || v.contains("literal_links")
                 || v.contains("public_author")
                 || v.contains("original_author_id")
                 || v.get("kind") == Some(&Cell::Str("correspondence".into()))
@@ -224,6 +286,7 @@ impl PublicUpdate {
         sup: Super,
     ) -> Result<()> {
         if vals.contains("source_key")
+            || vals.contains("literal_links")
             || vals.contains("public_author")
             || vals.contains("original_author_id")
             || vals.get("kind") == Some(&Cell::Str("correspondence".into()))

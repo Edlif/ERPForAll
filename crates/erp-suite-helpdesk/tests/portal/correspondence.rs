@@ -22,7 +22,7 @@ pub(super) async fn check(
     outsider: i64,
     contact: i64,
 ) {
-    let messages: Vec<Json> = (0..52)
+    let mut messages: Vec<Json> = (0..52)
         .map(|index| {
             serde_json::json!({
                 "source_key": format!("public-{index}"),"author":"Original public author",
@@ -32,6 +32,11 @@ pub(super) async fn check(
             })
         })
         .collect();
+    let address = "https://manual.example.test/returns";
+    let prefix = format!("📦 {address} ");
+    let link_start = prefix.encode_utf16().count();
+    messages[0]["body"] = format!("{prefix}{address}").into();
+    messages[0]["literal_links"] = serde_json::json!([[link_start, link_start + address.len()]]);
     let batch = Json::Array(messages.clone());
     let mut tx = start(orm, agent).await;
     assert!(restore(&mut tx, ticket, &batch).await.is_err());
@@ -47,6 +52,45 @@ pub(super) async fn check(
     let ids = restore(&mut tx, ticket, &batch).await.unwrap();
     assert_eq!(ids.len(), locked.len());
     assert_eq!(restore(&mut tx, ticket, &batch).await.unwrap(), ids);
+    let mut omitted = messages[0].clone();
+    omitted.as_object_mut().unwrap().remove("literal_links");
+    assert!(
+        restore(&mut tx, ticket, &serde_json::json!([omitted]))
+            .await
+            .is_err()
+    );
+    for (body, ranges) in [
+        (
+            format!("📦{address}"),
+            serde_json::json!([[1, address.len() + 2]]),
+        ),
+        (
+            address.to_owned(),
+            serde_json::json!([[0, address.len()], [0, address.len()]]),
+        ),
+        (
+            address.to_owned(),
+            serde_json::json!([[0, address.len() + 1]]),
+        ),
+        (
+            "https://user@example.test/private".to_owned(),
+            serde_json::json!([[0, 33]]),
+        ),
+        (
+            "http://example.test".to_owned(),
+            serde_json::json!([[0, 19]]),
+        ),
+    ] {
+        let mut invalid = messages[0].clone();
+        invalid["source_key"] = "invalid-original-link".into();
+        invalid["body"] = body.into();
+        invalid["literal_links"] = ranges;
+        assert!(
+            restore(&mut tx, ticket, &serde_json::json!([invalid]))
+                .await
+                .is_err()
+        );
+    }
     let mut unknown = messages[0].clone();
     unknown["parent_private_note"] = "private evidence".into();
     assert!(
@@ -85,6 +129,7 @@ pub(super) async fn check(
     for (i, msg) in first.iter().enumerate() {
         assert_eq!(msg["id"], ids[i]);
         assert_eq!(msg["body"], messages[i]["body"]);
+        assert_eq!(msg.get("literal_links"), messages[i].get("literal_links"));
         assert_eq!(msg["at"], messages[i]["occurred_at"]);
         assert_eq!(msg["author"], "Original public author");
         assert!(msg.get("source_key").is_none());

@@ -132,6 +132,9 @@ pub struct PublicUpdate {
     pub kind: Option<Arc<str>>,
     #[field(text)]
     pub body: Option<Arc<str>>,
+    /// Half-open UTF-16 ranges of visible HTTPS addresses linked by the original author.
+    #[field(json, readonly, copy = false)]
+    pub literal_links: Option<erp_sdk::serde_json::Value>,
     #[field(char)]
     pub reference: Option<Arc<str>>,
     #[field(datetime, required)]

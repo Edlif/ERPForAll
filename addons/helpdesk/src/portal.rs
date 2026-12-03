@@ -231,6 +231,7 @@ async fn events(tx: &mut Transaction, id: i64, before: i64) -> Result<(Vec<Json>
     let rows = tx.query("SELECT jsonb_build_object('id',u.id,'kind',u.kind,'body',COALESCE(u.body,''),'reference',u.reference,'author',u.public_author,
         'at',to_char(u.occurred_at,'YYYY-MM-DD HH24:MI:SS'), 'files',
         (SELECT COALESCE(jsonb_agg(jsonb_strip_nulls(jsonb_build_object('id',f.id,'name',f.filename,'attachment_id',f.attachment_id)) ORDER BY f.id),'[]'::jsonb) FROM helpdesk_public_file f WHERE f.update_id=u.id))
+        || CASE WHEN u.literal_links IS NULL THEN '{}'::jsonb ELSE jsonb_build_object('literal_links',u.literal_links) END
         FROM helpdesk_update u
         WHERE u.ticket_id=$1 AND ($2::bigint=0 OR (u.occurred_at,u.id)<(SELECT c.occurred_at,c.id FROM helpdesk_update c WHERE c.id=$2 AND c.ticket_id=$1)) ORDER BY u.occurred_at DESC,u.id DESC LIMIT 51",&[&id,&before]).await?;
     let mut items = rows

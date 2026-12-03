@@ -20,6 +20,32 @@ function id(value: unknown): number {
 function string(value: unknown): string {
   return typeof value === "string" ? value : "";
 }
+function messageBody(entry: Data): HTMLElement {
+  const body = string(entry["body"]);
+  const ranges = entry["literal_links"];
+  if (ranges === undefined) return el("p", body);
+  const invalid = () => new Error(t("Invalid original message link."));
+  if (!Array.isArray(ranges) || ranges.length > 256) throw invalid();
+  const paragraph = el("p");
+  let previous = 0;
+  for (const range of ranges) {
+    if (!Array.isArray(range) || range.length !== 2) throw invalid();
+    const [start, end] = range;
+    if (!Number.isSafeInteger(start) || !Number.isSafeInteger(end)
+      || start < previous || end <= start || end > body.length) throw invalid();
+    const text = body.slice(start, end);
+    const authority = /^https:\/\/([^/?#]+)/.exec(text)?.[1];
+    if (!authority || authority.includes("@") || /[\s\\\u0000-\u001f\u007f]/u.test(text) || !URL.canParse(text)) throw invalid();
+    const link = el("a", text);
+    link.href = text;
+    link.target = "_blank";
+    link.rel = "noopener noreferrer";
+    paragraph.append(body.slice(previous, start), link);
+    previous = end;
+  }
+  paragraph.append(body.slice(previous));
+  return paragraph;
+}
 function stateLabel(value: unknown): string {
   switch (value) {
     case "new": return t("Received");
@@ -220,7 +246,7 @@ async function screen(env: ClientActionEnvironment, agent: boolean): Promise<Cli
       const li = el("li"), at = date(entry["at"]);
       const author = typeof entry["author"] === "string" ? entry["author"] : entry["kind"] === "customer" ? t("Customer") : entry["kind"] === "agent" ? t("Support") : "";
       if (author || at) li.append(el("small", [author, at ? fmt.format(at) : ""].filter(Boolean).join(" · ")));
-      li.append(el("p", string(entry["body"])));
+      li.append(messageBody(entry));
       if (entry["reference"]) li.append(el("strong", string(entry["reference"]), "helpdesk-ref"));
       for (const file of list(entry["files"] ?? [])) {
         const name = string(file["name"]);

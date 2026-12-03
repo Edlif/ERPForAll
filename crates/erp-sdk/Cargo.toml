@@ -41,6 +41,7 @@ serde = { workspace = true }
 # tool-calling arguments, schemas and labelled data (`ai::tools`)
 serde_json = { workspace = true }
 thiserror = { workspace = true }
+url = "2.5.9"
 
 # Guest backend (`wasm32-wasip2`): the component bindings and the collector the guard proved on
 # WebAssembly.

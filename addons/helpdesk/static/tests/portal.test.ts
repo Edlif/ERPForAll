@@ -110,6 +110,24 @@ test("a dated original streams from its authorized native content route", async 
   screen.dispose();
 });
 
+test("a restored message links only its author's marked occurrence of a visible address", async () => {
+  const url = "https://docs.example.test/support";
+  const prefix = `😄 ${url} <b>read</b> `;
+  const body = prefix + url;
+  const {env, call} = mount("helpdesk.my_tickets", 19, {...detail, events: [{
+    kind: "correspondence", body, literal_links: [[prefix.length, body.length]],
+  }]});
+  const screen = await tickets(env);
+  const links = [...env.host.querySelectorAll("a")].filter(a => a.href === url);
+  expect(links).toHaveLength(1);
+  expect(links[0]?.previousSibling?.textContent).toBe(prefix);
+  expect(links[0]?.parentElement?.textContent).toBe(body);
+  expect(links[0]?.rel).toBe("noopener noreferrer");
+  expect(links[0]?.parentElement?.querySelector("b, img, iframe")).toBeNull();
+  expect(call).toHaveBeenCalledTimes(1);
+  screen.dispose();
+});
+
 test("a customer reads published service quantities in their original order", async () => {
   const facts = {unit: "Hours", total: "1.5", display_total: "01:30", rows: [
     {date: "2025-06-12", worker: "Technician", description: "Final check", display_quantity: "00:00"},
