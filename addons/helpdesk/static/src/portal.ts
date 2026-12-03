@@ -302,7 +302,9 @@ async function screen(env: ClientActionEnvironment, agent: boolean): Promise<Cli
       page.append(action(t("Reopen ticket"), async () => renderDetail(row(await write("portal_reopen", { ticket_id: selected })))));
     }
   }
-  const selectedTicket = env.action.params["ticket_id"] ?? new URL(window.location.href).searchParams.get("active_id");
+  const location = new URL(window.location.href);
+  const addressed = location.pathname === `/erp/action-${env.action.id}` ? location.searchParams.get("active_id") : null;
+  const selectedTicket = env.action.params["ticket_id"] ?? addressed;
   await attempt(() => (agent || selectedTicket != null) ? loadDetail(id(Number(selectedTicket))) : listPage(0));
   return { dispose() { disposed = true; abort.abort(); editor?.dispose(); pending = undefined; root.remove(); },
     edits: { dirty: () => dirty, busy: () => busy,

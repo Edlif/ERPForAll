@@ -11,7 +11,7 @@ use erp_views::wire::{PORTAL_ACTIONS_METHOD, PortalAction};
 const CLIENT_ACTION_MODEL: &str = "ir.actions.client";
 /// The group whose members are internal users: the whole web client is theirs.
 const INTERNAL_GROUP: &str = "base.group_user";
-/// The query members a portal shell address may carry: the company choice and the debug switch.
+/// Shell-wide preferences. An active-record hint belongs exclusively to the authorized action.
 const PORTAL_QUERY_KEYS: [&str; 2] = ["cids", "debug"];
 
 /// The portal-capable client actions the caller may open; none when no installed addon provides the method.
@@ -117,11 +117,13 @@ pub(super) async fn sign_in_destination(
 }
 
 /// Whether canonical shell address `canonical` is one a portal shell may open: `/erp` or `/erp/action-<id>` of one
-/// of `actions`, with no query member but the company choice and the debug switch (no menu, model, record or view).
+/// of `actions`. Only a listed action can carry a record hint. Its business method authorizes that record.
 pub(super) fn portal_route(canonical: &str, actions: &[PortalAction]) -> bool {
     let (path, query) = canonical.split_once('?').unwrap_or((canonical, ""));
-    let query_allowed = url::form_urlencoded::parse(query.as_bytes())
-        .all(|(key, _)| PORTAL_QUERY_KEYS.contains(&key.as_ref()));
+    let query_allowed = url::form_urlencoded::parse(query.as_bytes()).all(|(key, value)| {
+        PORTAL_QUERY_KEYS.contains(&key.as_ref())
+            || (key == "active_id" && path != routes::ERP && crate::redirect::record_id(&value))
+    });
     if !query_allowed {
         return false;
     }
@@ -158,11 +160,15 @@ mod tests {
             "/erp?debug=1",
             "/erp/action-7",
             "/erp/action-9?cids=1%2C2",
+            "/erp/action-7?active_id=42&cids=1",
         ] {
             assert!(portal_route(allowed, &portal), "{allowed}");
         }
         for refused in [
             "/erp/action-8",
+            "/erp/action-8?active_id=42",
+            "/erp?active_id=42",
+            "/erp/action-7?active_id=-1",
             "/erp/action-07x",
             "/erp/action-7?menu=3",
             "/erp/action-7?model=res.partner&id=1",

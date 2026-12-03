@@ -2052,13 +2052,15 @@ async fn portal_user_with_a_portal_action_gets_the_portal_shell_and_nothing_else
 
     // The shell and the portal action's own address serve the portal bootstrap.
     let portal_address = format!("/erp/action-{}", shell.portal_action);
-    // The company choice and the debug switch are the only query members it keeps.
+    // A permitted action can address a business record. The action checks the requested record.
     let with_company = format!("{portal_address}?cids={company}");
+    let with_record = format!("{portal_address}?active_id=47&cids={company}");
     for address in [
         "/erp",
         "/erp?debug=1",
         portal_address.as_str(),
         with_company.as_str(),
+        with_record.as_str(),
     ] {
         let (status, _, html) =
             send(&router, get_accepting(address, html_accept, Some(&pat))).await;
@@ -2093,6 +2095,7 @@ async fn portal_user_with_a_portal_action_gets_the_portal_shell_and_nothing_else
     // Any other address keeps the internal-only refusal: an internal action, a view, a menu.
     let refused = [
         format!("/erp/action-{}", shell.internal_action),
+        format!("/erp/action-{}?active_id=47", shell.internal_action),
         format!("/erp/action-{}?view_type=list", shell.portal_action),
         format!("/erp/action-{}?menu=1", shell.portal_action),
     ];
@@ -2131,7 +2134,10 @@ async fn portal_user_with_a_portal_action_gets_the_portal_shell_and_nothing_else
 
     // The login lands the portal user on the shell, the other one on the login-success page.
     let internal_address = format!("/erp/action-{}", shell.internal_action);
-    let second_address = format!("/erp/action-{}?cids={company}", shell.second_portal_action);
+    let second_address = format!(
+        "/erp/action-{}?active_id=47&cids={company}",
+        shell.second_portal_action
+    );
     for (login, password, requested, expected) in [
         // A link to the second permitted action, with its company choice, lands there.
         (

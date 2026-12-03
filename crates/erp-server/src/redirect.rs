@@ -575,7 +575,7 @@ fn named(segment: &str, bare: bool) -> Option<&str> {
     };
     (record_id(id) && name.map_or(bare, slug)).then_some(id)
 }
-fn record_id(value: &str) -> bool {
+pub(crate) fn record_id(value: &str) -> bool {
     !value.starts_with('0')
         && value.bytes().all(|b| b.is_ascii_digit())
         && value.parse::<i64>().is_ok_and(|id| id > 0)

@@ -54,13 +54,15 @@ export interface PortalOptions {
   choose?: (title: string, message: string, choices: readonly string[]) => Promise<string | null>;
 }
 
-/** The query members a portal address carries over (the company choice and the debug switch), as `?…` or "". */
-export function portalQuery(search: string): string {
+/** Keep company and debug preferences across tabs, and an addressed record when staying on the same action. */
+export function portalQuery(search: string, sameAction = false): string {
   const source = new URLSearchParams(search), kept = new URLSearchParams();
   for (const key of PORTAL_QUERY_KEYS) {
     const value = source.get(key);
     if (value !== null) kept.set(key, value);
   }
+  const record = source.get("active_id");
+  if (sameAction && record !== null && /^[1-9][0-9]*$/.test(record) && Number.isSafeInteger(Number(record))) kept.set("active_id", record);
   const query = kept.toString();
   return query ? `?${query}` : "";
 }
@@ -69,10 +71,10 @@ const PORTAL_QUERY_KEYS = ["cids", "debug"] as const;
 
 /**
  * The sign-in address after the session expired at `location` (the internal shell's `loginReturnUrl`): back to the
- * same screen with its company choice and debug switch, nothing else of the address.
+ * same screen and its addressed record, company choice and debug switch.
  */
 export function portalLoginAddress(location: Pick<Location, "pathname" | "search">): string {
-  return loginReturnUrl({ pathname: location.pathname, search: portalQuery(location.search) });
+  return loginReturnUrl({ pathname: location.pathname, search: portalQuery(location.search, ACTION_ADDRESS.test(location.pathname)) });
 }
 const PANEL_ID = "portal-panel";
 
@@ -241,7 +243,8 @@ export class PortalApp {
       });
       if (generation !== this.generation) { handle.dispose(); return; }
       this.current = { id, handle };
-      const address = `/erp/action-${id}${portalQuery(window.location.search)}`;
+      const path = `/erp/action-${id}`;
+      const address = path + portalQuery(window.location.search, window.location.pathname === path);
       if (window.location.pathname + window.location.search !== address) history.replaceState(history.state, "", address);
     } catch (error) {
       if (generation !== this.generation) return;

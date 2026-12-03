@@ -184,6 +184,18 @@ test("a tab switches the screen, the address picks a listed action, and nothing 
   app.dispose();
 });
 
+test("a permitted screen retains its own record on reload and drops it when switching tabs", async () => {
+  history.replaceState(null, "", "/erp/action-12?active_id=47&cids=3");
+  const app = portal(host(), bootstrap(), { rpc: fakeRpc([]) });
+  await app.start();
+  expect(new URL(location.href).searchParams.get("active_id")).toBe("47");
+  expect(portalLoginAddress(location)).toBe(`/erp/login?redirect=${encodeURIComponent("/erp/action-12?cids=3&active_id=47")}`);
+  await app.open(11);
+  expect(location.pathname + location.search).toBe("/erp/action-11?cids=3");
+  expect(portalQuery("?active_id=0", true)).toBe("");
+  app.dispose();
+});
+
 test("selecting the active tab is a no-op", async () => {
   const calls: unknown[][] = [];
   const root = host();

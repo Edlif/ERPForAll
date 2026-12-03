@@ -10,7 +10,7 @@ const detail = { ...item, owner: "Repair Team", next_action: "Collect the parcel
 function mount(tag: string, initialTicket?: number, response: Record<string, unknown> = detail) {
   const call = vi.fn(async (_model: string, method: string) => method === "portal_index" ? { tickets: [item], teams: [], before_id: 0 } : response);
   const env = { host: document.createElement("div"), controls: document.createElement("div"),
-    editorLocale: { lang: "en_US", tz: "Asia/Jakarta" }, action: { tag, params: initialTicket ? {ticket_id: initialTicket} : tag === "helpdesk.public_conversation" ? { ticket_id: 19 } : {} },
+    editorLocale: { lang: "en_US", tz: "Asia/Jakarta" }, action: { id: 5, tag, params: initialTicket ? {ticket_id: initialTicket} : tag === "helpdesk.public_conversation" ? { ticket_id: 19 } : {} },
     rpc: { call }, run: (f: () => Promise<void>) => void f(), notice: vi.fn(),
   } as unknown as ClientActionEnvironment;
   return { env, call };
@@ -43,6 +43,12 @@ test("a supported active-record link checks the ticket without visiting its dire
     expect(call).toHaveBeenCalledWith("helpdesk.ticket", "portal_detail", expect.objectContaining({ticket_id: 47}), expect.anything());
     expect(call.mock.calls.some(([,method]) => method === "portal_index")).toBe(false);
     screen.dispose();
+    window.history.replaceState(null, "", "/erp/action-6?active_id=47&cids=2");
+    const other = mount("helpdesk.my_tickets");
+    const viaTab = await tickets(other.env);
+    expect(other.call).toHaveBeenCalledWith("helpdesk.ticket", "portal_index", expect.anything(), expect.anything());
+    expect(other.call.mock.calls.some(([,method]) => method === "portal_detail")).toBe(false);
+    viaTab.dispose();
   } finally {
     window.history.replaceState(null, "", previous);
   }
