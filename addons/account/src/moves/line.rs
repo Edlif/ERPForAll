@@ -923,6 +923,7 @@ impl AccountMoveLine {
             LockScope::Tax,
         )
         .await?;
+        crate::product_accounts::fill_new(tx, &env, &mut vals_list).await?;
         let entries = move_entries(tx, &env, &move_ids).await?;
         let mut conversions = Vec::new();
         let mut targets = Vec::new();

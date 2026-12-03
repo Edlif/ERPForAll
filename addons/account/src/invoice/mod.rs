@@ -7,10 +7,6 @@
 //! also converts the balances of a foreign-currency invoice again at the new date. Posting checks
 //! live in [`post`] and are called by the posting service.
 //!
-//! Not in this cut (each refused or left visible, never guessed): receipts, early payment discount
-//! and cash rounding of payment terms, product account mappings
-//! (product lines take the journal's default account), fiscal positions, cash
-//! rounding, payments (the amount due is the total, the payment state `not_paid`).
 
 pub mod bank;
 mod header;
@@ -21,7 +17,7 @@ mod settings;
 mod sync;
 
 pub(crate) use header::{clear_salesperson_on_type_change, fill_create_salesperson};
-pub(crate) use sync::{company_with_parents, fallback_account as partner_account};
+pub(crate) use sync::{ancestor_path, company_with_parents, fallback_account as partner_account};
 pub use sync::{sync_lines, sync_lines_redated};
 
 use erp_sdk::Command;
@@ -108,9 +104,7 @@ fn new_move_type(env: &Env, vals: &RawVals) -> Result<Option<Arc<str>>> {
     }
 }
 
-/// Fills what a new draft invoice needs before the entry defaults run: its move type, a sale or
-/// purchase journal, the accounting date from the invoice date and the account
-/// of new product lines. Does nothing for other entries.
+/// Set the draft invoice type, journal and accounting date before the entry defaults run.
 pub(crate) async fn prepare_create(
     tx: &mut Transaction,
     env: &Env,
@@ -135,22 +129,18 @@ pub(crate) async fn prepare_create(
             }
         },
     };
-    let journal = match id_cell(vals.get("journal_id"), "journal_id")? {
-        Some(journal) => journal,
-        None => {
-            let company = match id_cell(vals.get("company_id"), "company_id")? {
-                Some(company) => company,
-                None => env.company_id()?.ok_or_else(|| {
-                    Error::user("No company is active: give the invoice a company.")
-                })?,
-            };
-            let journal = invoice_journal(tx, env, company, &move_type, currency).await?;
-            vals.insert("journal_id".into(), Cell::Id(journal));
-            journal
-        }
-    };
+    if id_cell(vals.get("journal_id"), "journal_id")?.is_none() {
+        let company = match id_cell(vals.get("company_id"), "company_id")? {
+            Some(company) => company,
+            None => env
+                .company_id()?
+                .ok_or_else(|| Error::user("No company is active: give the invoice a company."))?,
+        };
+        let journal = invoice_journal(tx, env, company, &move_type, currency).await?;
+        vals.insert("journal_id".into(), Cell::Id(journal));
+    }
     date_from_invoice_date(vals);
-    fill_line_accounts(tx, env, vals, journal).await
+    Ok(())
 }
 
 /// Fills the partner's default payment terms and the taxes of the new product lines of a draft
@@ -205,8 +195,7 @@ pub(super) async fn partner_terms(
     id_cell(Some(&cell), field)
 }
 
-/// Prepares a write of draft entries: fills the account of new product lines and the accounting
-/// date from the invoice date. True when the write touches invoices in a way that needs
+/// Derive the accounting date and prepare draft line taxes. Return true when the write needs
 /// [`sync_lines`] afterwards.
 pub(crate) async fn prepare_write(
     tx: &mut Transaction,
@@ -231,21 +220,11 @@ pub(crate) async fn prepare_write(
         return Ok(false);
     }
     date_from_invoice_date(vals);
-    if has_new_lines(vals) {
-        let journal = match id_cell(vals.get("journal_id"), "journal_id")? {
-            Some(journal) => journal,
-            None => {
-                let journals = records.cells(tx, "journal_id").await?;
-                match journals.as_slice() {
-                    [one] => id_cell(Some(one), "journal_id")?
-                        .ok_or_else(|| Error::invariant("an invoice has no journal"))?,
-                    _ => {
-                        return Err(Error::user("Add invoice lines to one invoice at a time."));
-                    }
-                }
-            }
-        };
-        fill_line_accounts(tx, records.env(), vals, journal).await?;
+    if has_new_lines(vals)
+        && records.len() != 1
+        && id_cell(vals.get("journal_id"), "journal_id")?.is_none()
+    {
+        return Err(Error::user("Add invoice lines to one invoice at a time."));
     }
     if needs_taxes(vals) {
         let context = write_tax_context(tx, records, vals).await?;
@@ -535,59 +514,6 @@ pub(crate) async fn fill_line_taxes(
             .collect()
     };
     line.insert_commands("tax_ids".into(), vec![Command::Set(taxes)]);
-    Ok(())
-}
-
-/// New product lines without an account take the journal's default account (
-/// partial: product accounts are not available yet); without one the save is refused
-/// with what to configure.
-async fn fill_line_accounts(
-    tx: &mut Transaction,
-    env: &Env,
-    vals: &mut RawVals,
-    journal: i64,
-) -> Result<()> {
-    let mut default: Option<Option<i64>> = None;
-    for field in ["line_ids", "invoice_line_ids"] {
-        let Some(mut commands) = vals.remove_commands(field) else {
-            continue;
-        };
-        for command in &mut commands {
-            let Command::Create(line) = command else {
-                continue;
-            };
-            let product = match line.get("display_type") {
-                None | Some(Cell::Null) => true,
-                Some(Cell::Str(kind)) => kind.as_ref() == "product",
-                Some(_) => false,
-            };
-            if !product || id_cell(line.get("account_id"), "account_id")?.is_some() {
-                continue;
-            }
-            let account = match default {
-                Some(account) => account,
-                None => {
-                    let cell = env
-                        .records("account.journal")?
-                        .browse([journal])?
-                        .cell(tx, "default_account_id")
-                        .await?;
-                    let account = id_cell(Some(&cell), "default_account_id")?;
-                    default = Some(account);
-                    account
-                }
-            };
-            let account = account.ok_or_else(|| {
-                Error::user(format!(
-                    "Choose an account on each invoice line, or give journal {journal} a default \
-                     account in Accounting, Configuration, Journals (accounts set on products are not \
-                     available yet)."
-                ))
-            })?;
-            line.insert("account_id".into(), Cell::Id(account));
-        }
-        vals.insert_commands(field.into(), commands);
-    }
     Ok(())
 }
 

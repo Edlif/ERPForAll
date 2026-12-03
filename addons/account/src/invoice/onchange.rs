@@ -250,7 +250,7 @@ async fn preview_line_amounts(
 #[methods(AccountMoveLine, addon = "account")]
 impl AccountMoveLine {
     /// Proposes the product's name, unit, sale or purchase price (converted to the invoice
-    /// currency when needed), default journal account, taxes of the invoice company, and updates
+    /// currency when needed), posting account, taxes of the invoice company, and updates
     /// line subtotal/total in memory before Save.
     #[onchange("product_id")]
     async fn _onchange_product_invoice(
@@ -325,15 +325,16 @@ impl AccountMoveLine {
         };
         assign.insert_commands("tax_ids".into(), vec![Command::Set(taxes)]);
         if id_of(&line.cell(tx, "account_id").await?, "account_id")?.is_none()
-            && let Some(journal) = head.journal
-            && let Some(account) = id_of(
-                &company_env
-                    .records("account.journal")?
-                    .browse([journal])?
-                    .cell(tx, "default_account_id")
-                    .await?,
-                "default_account_id",
-            )?
+            && let Some(account) = crate::product_accounts::propose(
+                tx,
+                &company_env,
+                head.company,
+                sale,
+                head.journal,
+                head.date.or(head.invoice_date),
+                product,
+            )
+            .await?
         {
             assign.insert("account_id".into(), Cell::Id(account));
         }

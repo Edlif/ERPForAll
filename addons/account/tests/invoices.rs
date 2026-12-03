@@ -1982,8 +1982,18 @@ async fn live_onchange_computes_draft_invoice_line_and_header_totals_before_save
     );
     assert_eq!(lmap.get("price_total").unwrap(), Value::Decimal(d("230")));
 
-    // The bill dimension control follows the company, vendor document and expense journal
-    // chosen on a virtual unsaved parent. Selecting the product supplies its default account.
+    // Selecting a product uses its company-scoped posting account on a virtual bill.
+    let product_expense = account(&mut tx, b.company, "529072", "expense_direct_cost").await;
+    env.records("product.template")
+        .unwrap()
+        .browse([tmpl])
+        .unwrap()
+        .write(
+            &mut tx,
+            RawVals::new().set_cell("property_account_expense_id", Cell::Id(product_expense)),
+        )
+        .await
+        .unwrap();
     env.records("res.company")
         .unwrap()
         .browse([b.company])
@@ -2035,7 +2045,7 @@ async fn live_onchange_computes_draft_invoice_line_and_header_totals_before_save
     let bill_values = bill_values.dict().unwrap();
     assert_eq!(
         bill_values.get("account_id").unwrap(),
-        Value::Int(b.expense)
+        Value::Int(product_expense)
     );
     assert_eq!(
         bill_values.get("bill_dimension_eligible").unwrap(),
@@ -2250,3 +2260,6 @@ mod receipts;
 
 #[path = "invoices/issued_installments.rs"]
 mod issued_installments;
+
+#[path = "invoices/product_accounts.rs"]
+mod product_accounts;

@@ -9,14 +9,15 @@ use super::decode;
 pub(super) async fn resolve(
     tx: &mut Transaction,
     company: i64,
-    role: i64,
+    role: &str,
     date: Date,
 ) -> Result<Option<i64>> {
     let rows = tx
         .query(
             "SELECT s.account_id FROM account_default_key k JOIN account_default_segment s \
              ON s.key_id = k.id AND s.company_id = k.company_id \
-             WHERE k.company_id = $1 AND k.role_id = $2 AND s.effective_from <= $3 \
+             JOIN account_default_role r ON r.id = k.role_id \
+             WHERE k.company_id = $1 AND r.key = $2 AND s.effective_from <= $3 \
              ORDER BY s.effective_from DESC, s.generation DESC LIMIT 1",
             &[&company, &role, &date],
         )

@@ -238,10 +238,12 @@ impl AccountLockPolicy {
         let configuration =
             crate::company::validation::prepare_write(this.as_records(), tx, &vals).await?;
         let calendar_changed = vals.contains("tz");
-        let valuation_changed = vals.contains(crate::company::valuation::FIELD);
+        let role_changed = crate::company::valuation::ROLE_FIELDS
+            .iter()
+            .any(|field| vals.contains(field));
         let patch = patch_from(&vals)?;
         if patch.empty() {
-            if configuration || calendar_changed || valuation_changed {
+            if configuration || calendar_changed || role_changed {
                 // Roll back even when a native caller catches a later company/field constraint.
                 return tx
                     .savepoint(async move |tx| {
@@ -298,14 +300,13 @@ impl AccountLockPolicy {
                  without lock dates, then change them through the lock policy."
             )));
         }
-        if context.contains("default_account_stock_valuation_id")
-            || vals_list
-                .iter()
-                .any(|vals| vals.contains(crate::company::valuation::FIELD))
-        {
-            return Err(Error::validation(
-                "Set account_stock_valuation_id after creating the company.",
-            ));
+        if let Some(field) = crate::company::valuation::ROLE_FIELDS.iter().find(|field| {
+            context.contains(&format!("default_{field}"))
+                || vals_list.iter().any(|vals| vals.contains(field))
+        }) {
+            return Err(Error::validation(format!(
+                "Set {field} after creating the company."
+            )));
         }
         if context.contains("default_fpos_revision") {
             return Err(Error::validation(crate::fpos::FENCE_REFUSED));

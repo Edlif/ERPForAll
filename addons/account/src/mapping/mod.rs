@@ -59,7 +59,7 @@ impl DefaultRole {
         }
     }
 
-    fn accepts(self, account_type: &str) -> bool {
+    pub(crate) fn accepts(self, account_type: &str) -> bool {
         match self {
             Self::Receivable => account_type == "asset_receivable",
             Self::Payable => account_type == "liability_payable",
@@ -138,8 +138,7 @@ impl CompanyDefault {
                 return Err(Error::validation("Invalid accounting configuration date"));
             }
         };
-        let role = self.role_id(tx).await?;
-        let account = storage::resolve(tx, self.company, role, date).await?;
+        let account = storage::resolve(tx, self.company, self.role.key(), date).await?;
         if let Some(account) = account {
             self.validate_account(tx, env, account, false).await?;
         }
@@ -226,10 +225,15 @@ impl CompanyDefault {
             let date = self.business_date(tx, env).await?;
             writer.advance(tx).await?;
             writer.write(tx, role, key, date, account).await?;
-            if self.role == DefaultRole::StockValuation {
+            let field = match self.role {
+                DefaultRole::StockValuation => Some(crate::company::valuation::FIELD),
+                DefaultRole::Income => Some("income_account_id"),
+                DefaultRole::Expense => Some("expense_account_id"),
+                _ => None,
+            };
+            if let Some(field) = field {
                 let company = env.records("res.company")?.browse([self.company])?;
-                tx.invalidate_records(&company, Some(&[crate::company::valuation::FIELD]))
-                    .await?;
+                tx.invalidate_records(&company, Some(&[field])).await?;
             }
             Ok(true)
         })

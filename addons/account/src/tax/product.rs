@@ -87,6 +87,7 @@ impl TaxProduct {
         sup: Super,
     ) -> Result<Records> {
         super::admit(this.as_records(), tx, &rows, Operation::Create).await?;
+        crate::product_accounts::admit_templates(tx, this.env(), &rows, true).await?;
         tx.savepoint(async |tx| {
             for vals in &mut rows {
                 let missing: Vec<&str> = FIELDS
@@ -144,6 +145,13 @@ impl TaxProduct {
             tx,
             std::slice::from_ref(&vals),
             Operation::Write,
+        )
+        .await?;
+        crate::product_accounts::admit_templates(
+            tx,
+            this.env(),
+            std::slice::from_ref(&vals),
+            false,
         )
         .await?;
         tx.savepoint(async |tx| {

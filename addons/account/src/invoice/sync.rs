@@ -1208,20 +1208,23 @@ pub(crate) async fn fallback_account(
 /// `company` and its parent companies, from its `parent_path` (`1/4/9/` for company 9 under 4
 /// under 1); a company without a path has no parent.
 pub(crate) fn company_with_parents(company: i64, path: Option<&str>) -> Result<Vec<i64>> {
+    ancestor_path("company", company, path)
+}
+
+pub(crate) fn ancestor_path(label: &str, record: i64, path: Option<&str>) -> Result<Vec<i64>> {
     let Some(path) = path.filter(|p| !p.is_empty()) else {
-        return Ok(vec![company]);
+        return Ok(vec![record]);
     };
     let unreadable = || {
         Error::invariant(format!(
-            "the parent path {path:?} of company {company} is not a list of company ids ending \
-             with the company"
+            "the parent path {path:?} of {label} {record} must end in its own record ID"
         ))
     };
     let mut companies = Vec::new();
     for part in path.strip_suffix('/').unwrap_or(path).split('/') {
         companies.push(part.parse::<i64>().map_err(|_| unreadable())?);
     }
-    if companies.last() != Some(&company) {
+    if companies.last() != Some(&record) {
         return Err(unreadable());
     }
     Ok(companies)

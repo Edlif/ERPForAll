@@ -9,10 +9,12 @@
       <xpath expr="//notebook" position="inside">
         <page name="accounting" string="Accounting">
           <group>
-            <group name="receivables" string="Sales Taxes">
+            <group name="receivables" string="Sales">
+              <field name="property_account_income_id" groups="account.group_account_user"/>
               <field name="taxes_id" widget="many2many_tags"/>
             </group>
-            <group name="payables" string="Purchase Taxes">
+            <group name="payables" string="Purchases">
+              <field name="property_account_expense_id" groups="account.group_account_user"/>
               <field name="supplier_taxes_id" widget="many2many_tags"/>
             </group>
           </group>

@@ -214,8 +214,8 @@ fn text_of(value: &Option<Arc<str>>) -> &str {
 
 #[methods(AccountAccount, addon = "account")]
 impl AccountAccount {
-    /// Suitability is read by the nonstored company valuation field. Its target is stored in
-    /// dated mapping tables, so the ORM's relation dependency graph cannot see this edge.
+    /// The computed company accounts resolve dated chart mappings. Invalidate their cached
+    /// results whenever an account's suitability changes.
     #[method(override)]
     async fn write(
         this: &RecordSet<AccountAccount>,
@@ -229,7 +229,7 @@ impl AccountAccount {
         sup.call(tx, this.as_records(), (vals,)).await?;
         if suitability_changed {
             // Invalidate every caller-context slot without reading or exposing other companies.
-            tx.invalidate_model("res.company", Some(&[crate::company::valuation::FIELD]))
+            tx.invalidate_model("res.company", Some(&crate::company::valuation::ROLE_FIELDS))
                 .await?;
         }
         Ok(())

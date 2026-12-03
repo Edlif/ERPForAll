@@ -46,6 +46,7 @@ mod partner_control;
 pub mod partner_rank;
 pub mod payment;
 pub mod payterm;
+mod product_accounts;
 pub mod reconcile;
 pub mod recurring;
 mod res_groups;

@@ -30,6 +30,10 @@
               <field name="account_cash_rounding_enabled" string="Configure Cash Rounding Rules"/>
             </group>
           </group>
+          <group string="Default Product Accounts" groups="account.group_account_manager">
+            <field name="income_account_id" domain="[('company_ids', 'parent_of', id), ('active', '=', True), ('account_type', 'not in', ['asset_receivable','liability_payable','asset_cash','liability_credit_card','off_balance'])]"/>
+            <field name="expense_account_id" domain="[('company_ids', 'parent_of', id), ('active', '=', True), ('account_type', 'not in', ['asset_receivable','liability_payable','asset_cash','liability_credit_card','off_balance'])]"/>
+          </group>
           <group string="Liquidity, Transfers &amp; Exchange Differences">
             <group>
               <field name="transfer_account_id" domain="[('company_ids', 'parent_of', id)]"/>
