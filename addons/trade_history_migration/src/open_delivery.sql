@@ -9,6 +9,10 @@ JOIN stock_picking_type t ON t.id=p.picking_type_id AND t.id=w.out_type_id
     AND t.company_id=$3 AND t.warehouse_id=w.id AND t.code='outgoing'
 JOIN stock_location dest ON dest.id=p.location_dest_id AND dest.usage='customer'
 JOIN stock_move m ON m.id=e.movement AND m.picking_id=p.id AND m.company_id=$3
+-- Registered factors are immutable after catalog use. Compare amounts in their
+-- common root exactly; rounding a near miss cannot establish the original demand.
+LEFT JOIN uom_reference_use su ON su.uom_id=l.product_uom_id
+LEFT JOIN uom_reference_use mu ON mu.uom_id=m.uom_id
 JOIN product_product v ON v.id=l.product_id AND v.id=m.product_id
 JOIN product_template template ON template.id=v.product_tmpl_id
 JOIN stock_move_line d ON d.move_id=m.id AND d.picking_id=p.id AND d.company_id=$3
@@ -18,7 +22,11 @@ WHERE p.state='assigned' AND p.origin=o.name AND p.partner_id=o.partner_shipping
   AND NOT EXISTS (SELECT 1 FROM stock_picking child WHERE child.backorder_id=p.id OR child.return_id=p.id)
   AND NOT EXISTS (SELECT 1 FROM stock_warehouse_transfer_stage stage WHERE stage.root_id=p.id OR stage.picking_id=p.id)
   AND m.state='assigned' AND m.location_id=p.location_id AND m.location_dest_id=p.location_dest_id
-  AND m.uom_id=l.product_uom_id AND m.product_uom_qty=l.product_uom_qty AND m.date=p.scheduled_date
+  AND m.date=p.scheduled_date
+  AND ((m.uom_id=l.product_uom_id AND m.product_uom_qty=l.product_uom_qty)
+       OR (m.uom_id<>l.product_uom_id AND su.root_id=mu.root_id
+           AND su.factor>0 AND mu.factor=m.uom_factor AND mu.factor>0
+           AND m.product_uom_qty*mu.factor=l.product_uom_qty*su.factor))
   AND m.quantity=e.reserved::numeric AND m.quantity=m.product_uom_qty
   AND m.done_at IS NULL AND NOT m.picked AND m.backorder_root_move_id IS NULL
   AND m.origin_returned_move_id IS NULL AND m.is_scrap IS NOT TRUE AND m.is_inventory IS NOT TRUE

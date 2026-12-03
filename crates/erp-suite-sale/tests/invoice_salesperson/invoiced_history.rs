@@ -15,7 +15,16 @@ async fn sequence_cursors(tx: &mut Transaction) -> Vec<(String, Option<i64>)> {
 
 #[test]
 fn billed_stock_order_adopts_original_items_atomically_and_replays_after_posting() {
-    run(async {
+    billed_stock_order(false);
+}
+
+#[test]
+fn original_reservation_compares_different_units_in_their_exact_dimension() {
+    billed_stock_order(true);
+}
+
+fn billed_stock_order(alternate_units: bool) {
+    run(async move {
         let f = setup().await;
         let system = build_system(f.db.pool().clone(), true);
         let modules =
@@ -268,7 +277,16 @@ fn billed_stock_order_adopts_original_items_atomically_and_replays_after_posting
             ),
             (1, 0, 2, 1)
         );
-        let shipping = check_open_delivery(&mut tx, &env, &order, &original, receipt, date).await;
+        let shipping = check_open_delivery(
+            &mut tx,
+            &env,
+            &order,
+            &original,
+            receipt,
+            date,
+            alternate_units,
+        )
+        .await;
         tx.commit().await.unwrap();
         let mut locked = orm.begin(SUPERUSER_ID).await.unwrap();
         env_of(&locked, f.company)
@@ -354,6 +372,7 @@ async fn check_open_delivery(
     original: &erp_sdk::ValueMap,
     receipt: i64,
     date: &str,
+    alternate_units: bool,
 ) -> erp_sdk::ValueMap {
     let company = env.company_id().unwrap().unwrap();
     let routes=tx.query("SELECT out_type_id, lot_stock_id FROM stock_warehouse WHERE company_id=$1 ORDER BY id LIMIT 1",&[&company]).await.unwrap();
@@ -364,19 +383,46 @@ async fn check_open_delivery(
     ids.sort_unstable();
     let lines = env.records("sale.order.line").unwrap().browse(ids).unwrap();
     let products = lines.cells(tx, "product_id").await.unwrap();
-    let units = lines.cells(tx, "product_uom_id").await.unwrap();
+    let unit = xmlid(tx, "uom", "product_uom_unit").await;
+    let (units, demands) = if alternate_units {
+        let mut units = Vec::new();
+        for (name, ratio) in [
+            ("Nominal piece", Decimal::ONE),
+            ("Half piece", Decimal::new(5, 1)),
+        ] {
+            let alt = create(
+                tx,
+                company,
+                "uom.uom",
+                RawVals::new()
+                    .set_cell("name", text(name))
+                    .set_cell("relative_uom_id", Cell::Id(unit))
+                    .set_cell("relative_factor", Cell::Decimal(ratio)),
+            )
+            .await;
+            units.push(alt);
+        }
+        // Catalog units marked as used retain their dimensional roots and exact factors.
+        erp_addon_uom::references::register(env, tx, &units)
+            .await
+            .unwrap();
+        (units, [Decimal::TWO, Decimal::from(4)])
+    } else {
+        (vec![unit; 2], [Decimal::TWO; 2])
+    };
     let move_values = products
         .into_iter()
         .zip(units)
-        .map(|(product, unit)| {
+        .zip(demands)
+        .map(|((product, unit), demand)| {
             Command::create(
                 RawVals::new()
                     .set_cell("company_id", Cell::Id(company))
                     .set_cell("product_id", product)
-                    .set_cell("uom_id", unit)
+                    .set_cell("uom_id", Cell::Id(unit))
                     .set_cell("location_id", Cell::Id(source))
                     .set_cell("location_dest_id", Cell::Id(dest))
-                    .set_cell("product_uom_qty", Cell::Decimal(Decimal::TWO))
+                    .set_cell("product_uom_qty", Cell::Decimal(demand))
                     .set_cell("date", stamp.clone()),
             )
         })
@@ -439,7 +485,10 @@ async fn check_open_delivery(
         "pairs".into(),
         object([
             ("__import__.s1", pair(1, "2")),
-            ("__import__.s2", pair(2, "2")),
+            (
+                "__import__.s2",
+                pair(2, if alternate_units { "4" } else { "2" }),
+            ),
         ]),
     );
     let mut wrong = ev.clone();
@@ -464,6 +513,45 @@ async fn check_open_delivery(
         order.cell(tx, "delivery_count").await.unwrap(),
         Cell::Int(0)
     );
+    // Simulate incoming historical documents with a numerically identical unit
+    // from another dimension, then a same-root unit whose demand only rounds to match.
+    let hour = xmlid(tx, "uom", "product_uom_hour").await;
+    let near = create(
+        tx,
+        company,
+        "uom.uom",
+        RawVals::new()
+            .set_cell("name", text("Nearly one piece"))
+            .set_cell("relative_uom_id", Cell::Id(unit))
+            .set_cell("relative_factor", Cell::Decimal(Decimal::new(100001, 5))),
+    )
+    .await;
+    erp_addon_uom::references::register(env, tx, &[hour, near])
+        .await
+        .unwrap();
+    for mismatched in [hour, near] {
+        tx.execute(
+            "UPDATE sale_order_line SET product_uom_id=$1 WHERE id=$2",
+            &[&mismatched, &lines.ids()[0]],
+        )
+        .await
+        .unwrap();
+        let rejected = import
+            .call::<_, i64>(tx, "restore_open_delivery", submit(ev.clone()))
+            .await
+            .unwrap_err();
+        assert_eq!(rejected.kind(), ErrorKind::Validation);
+        assert_eq!(
+            order.cell(tx, "delivery_count").await.unwrap(),
+            Cell::Int(0)
+        );
+    }
+    tx.execute(
+        "UPDATE sale_order_line SET product_uom_id=$1 WHERE id=$2",
+        &[&unit, &lines.ids()[0]],
+    )
+    .await
+    .unwrap();
     for _ in 0..2 {
         assert_eq!(
             import
