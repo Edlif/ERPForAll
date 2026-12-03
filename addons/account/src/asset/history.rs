@@ -37,95 +37,190 @@ impl AccountAsset {
         original_book_value: String,
         #[arg(default = Vec::<String>::new())] acquisition_refs: Vec<String>,
     ) -> Result<()> {
-        crate::require_feature(tx, crate::ASSET_CIP_GROUP).await?;
-        let asset = this.ensure_one()?.as_records();
-        let env = asset.env();
-        if !env.su() && !tx.has_group(env, "account.group_account_manager").await? {
-            return Err(Error::access(
-                "Only Accounting Managers can adopt an issued depreciation board.",
-            ));
-        }
-        asset.check_access(tx, Operation::Write).await?;
-        if acquisition_refs.len() > 600
-            || acquisition_refs.iter().any(|r| !qualified(r))
-            || acquisition_refs.iter().collect::<BTreeSet<_>>().len() != acquisition_refs.len()
-        {
-            return Err(Error::validation(
-                "Supply distinct original acquisition item IDs.",
-            ));
-        }
-        let count = installment_refs.len();
-        if !qualified(&asset_ref)
-            || !(1..=600).contains(&count)
-            || move_refs.len() != count
-            || dates.len() != count
-            || amounts.len() != count
-            || posted_count < 0
-            || posted_count as usize > count
-            || installment_refs.iter().any(|s| !qualified(s))
-            || installment_refs.iter().collect::<BTreeSet<_>>().len() != count
-        {
-            return Err(Error::validation(
-                "Supply a complete board of at most 600 uniquely identified installments.",
-            ));
-        }
-        let mut unique = BTreeSet::new();
-        for (index, alias) in move_refs.iter().enumerate() {
-            if alias.is_empty() && index >= posted_count as usize {
-                continue;
-            }
-            if !qualified(alias) || !unique.insert(alias) {
-                return Err(Error::validation(
-                    "Each existing installment journal requires its own qualified external ID.",
-                ));
-            }
-        }
-        let dates = dates
-            .iter()
-            .map(|d| {
-                Date::parse_odoo(d).ok_or_else(|| Error::validation("Invalid installment date."))
-            })
-            .collect::<Result<Vec<_>>>()?;
-        let parse = |s: &str| {
-            Decimal::from_str_exact(s)
-                .map_err(|_| Error::validation("Supply exact decimal amounts."))
-        };
-        let amounts = amounts
-            .iter()
-            .map(|s| parse(s))
-            .collect::<Result<Vec<_>>>()?;
-        let book = parse(&original_book_value)?;
-        if amounts.iter().any(|v| *v <= Decimal::ZERO) || dates.windows(2).any(|w| w[0] >= w[1]) {
-            return Err(Error::validation(
-                "Installments must be positive and their dates strictly increasing.",
-            ));
-        }
-        let mut evidence = Vec::with_capacity(count);
-        for i in 0..count {
-            evidence.push(json!({"installment":installment_refs[i],"entry":move_refs[i],"date":dates[i].to_string(),"amount":amounts[i].normalize().to_string()}));
-        }
-        let source = json!({"asset":asset_ref,"posted_count":posted_count,"book":book.normalize().to_string(),"installments":evidence,"acquisitions":acquisition_refs});
-        tx.flush().await?;
-        tx.savepoint(async |tx| {
-            adopt(
-                tx,
-                asset,
-                &asset_ref,
-                &installment_refs,
-                &move_refs,
-                &dates,
-                &amounts,
-                posted_count,
-                book,
-                &source,
-                &acquisition_refs,
-            )
-            .await
-        })
+        restore_board(
+            this,
+            tx,
+            asset_ref,
+            installment_refs,
+            move_refs,
+            dates,
+            amounts,
+            posted_count,
+            original_book_value,
+            acquisition_refs,
+            Vec::new(),
+        )
+        .await
+    }
+
+    /// The source records a cumulative amount after each issued installment. It
+    /// determines the order of distinct booked entries that share an accounting date.
+    #[method]
+    #[rpc(effect = write)]
+    pub async fn action_adopt_depreciation_board_with_cumulative(
+        this: &RecordSet<AccountAsset>,
+        tx: &mut Transaction,
+        asset_ref: String,
+        installment_refs: Vec<String>,
+        move_refs: Vec<String>,
+        dates: Vec<String>,
+        amounts: Vec<String>,
+        posted_count: i64,
+        original_book_value: String,
+        #[arg(default = Vec::<String>::new())] acquisition_refs: Vec<String>,
+        cumulative_amounts: Vec<String>,
+    ) -> Result<()> {
+        restore_board(
+            this,
+            tx,
+            asset_ref,
+            installment_refs,
+            move_refs,
+            dates,
+            amounts,
+            posted_count,
+            original_book_value,
+            acquisition_refs,
+            cumulative_amounts,
+        )
         .await
     }
 }
 
+async fn restore_board(
+    this: &RecordSet<AccountAsset>,
+    tx: &mut Transaction,
+    asset_ref: String,
+    installment_refs: Vec<String>,
+    move_refs: Vec<String>,
+    dates: Vec<String>,
+    amounts: Vec<String>,
+    posted_count: i64,
+    original_book_value: String,
+    acquisition_refs: Vec<String>,
+    cumulative_amounts: Vec<String>,
+) -> Result<()> {
+    crate::require_feature(tx, crate::ASSET_CIP_GROUP).await?;
+    let asset = this.ensure_one()?.as_records();
+    let env = asset.env();
+    if !env.su() && !tx.has_group(env, "account.group_account_manager").await? {
+        return Err(Error::access(
+            "Only Accounting Managers can adopt an issued depreciation board.",
+        ));
+    }
+    asset.check_access(tx, Operation::Write).await?;
+    if acquisition_refs.len() > 600
+        || acquisition_refs.iter().any(|r| !qualified(r))
+        || acquisition_refs.iter().collect::<BTreeSet<_>>().len() != acquisition_refs.len()
+    {
+        return Err(Error::validation(
+            "Supply distinct original acquisition item IDs.",
+        ));
+    }
+    let count = installment_refs.len();
+    if !qualified(&asset_ref)
+        || !(1..=600).contains(&count)
+        || move_refs.len() != count
+        || dates.len() != count
+        || amounts.len() != count
+        || posted_count < 0
+        || posted_count as usize > count
+        || installment_refs.iter().any(|s| !qualified(s))
+        || installment_refs.iter().collect::<BTreeSet<_>>().len() != count
+    {
+        return Err(Error::validation(
+            "Supply a complete board of at most 600 uniquely identified installments.",
+        ));
+    }
+    let mut unique = BTreeSet::new();
+    for (index, alias) in move_refs.iter().enumerate() {
+        if alias.is_empty() && index >= posted_count as usize {
+            continue;
+        }
+        if !qualified(alias) || !unique.insert(alias) {
+            return Err(Error::validation(
+                "Each existing installment journal requires its own qualified external ID.",
+            ));
+        }
+    }
+    let dates = dates
+        .iter()
+        .map(|d| Date::parse_odoo(d).ok_or_else(|| Error::validation("Invalid installment date.")))
+        .collect::<Result<Vec<_>>>()?;
+    let parse = |s: &str| {
+        Decimal::from_str_exact(s).map_err(|_| Error::validation("Supply exact decimal amounts."))
+    };
+    let amounts = amounts
+        .iter()
+        .map(|s| parse(s))
+        .collect::<Result<Vec<_>>>()?;
+    let book = parse(&original_book_value)?;
+    if amounts.iter().any(|v| *v <= Decimal::ZERO) || dates.windows(2).any(|w| w[0] > w[1]) {
+        return Err(Error::validation(
+            "Installments must be positive and their dates chronological.",
+        ));
+    }
+    let shared_date = dates
+        .windows(2)
+        .enumerate()
+        .filter(|(_, w)| w[0] == w[1])
+        .map(|(i, _)| i + 1)
+        .next_back();
+    if shared_date
+        .is_some_and(|last| last >= posted_count as usize || cumulative_amounts.len() != count)
+    {
+        return Err(Error::validation(
+            "Same-day entries must all be posted, with the complete original cumulative schedule.",
+        ));
+    }
+    if !cumulative_amounts.is_empty() {
+        if cumulative_amounts.len() != count {
+            return Err(Error::validation(
+                "Supply one original cumulative value per installment.",
+            ));
+        }
+        let mut running = Decimal::ZERO;
+        for (amount, expected) in amounts.iter().zip(&cumulative_amounts) {
+            running += *amount;
+            if running != parse(expected)? {
+                return Err(Error::validation(
+                    "The supplied cumulative values disagree with the original installment order.",
+                ));
+            }
+        }
+    }
+    let mut evidence = Vec::with_capacity(count);
+    for i in 0..count {
+        evidence.push(json!({"installment":installment_refs[i],"entry":move_refs[i],"date":dates[i].to_string(),"amount":amounts[i].normalize().to_string()}));
+    }
+    let mut source = json!({"asset":asset_ref,"posted_count":posted_count,"book":book.normalize().to_string(),"installments":evidence,"acquisitions":acquisition_refs});
+    if !cumulative_amounts.is_empty() {
+        source["cumulative"] = json!(
+            cumulative_amounts
+                .iter()
+                .map(|s| parse(s).map(|v| v.normalize().to_string()))
+                .collect::<Result<Vec<_>>>()?
+        );
+    }
+    tx.flush().await?;
+    tx.savepoint(async |tx| {
+        adopt(
+            tx,
+            asset,
+            &asset_ref,
+            &installment_refs,
+            &move_refs,
+            &dates,
+            &amounts,
+            posted_count,
+            book,
+            &source,
+            &acquisition_refs,
+        )
+        .await
+    })
+    .await
+}
 async fn adopt(
     tx: &mut Transaction,
     asset: &Records,

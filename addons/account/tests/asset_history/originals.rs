@@ -357,3 +357,109 @@ async fn adopts_issued_installments_reuses_original_draft_and_books_only_unissue
     );
     stale.rollback().await.unwrap();
 }
+
+#[tokio::test]
+async fn same_day_posted_entries_require_their_original_cumulative_order() {
+    let h = harness().await;
+    let mut tx = h.begin().await.unwrap();
+    seed_security_groups(&mut tx).await;
+    let cur = ensure_currency(&mut tx, "USD", "$").await;
+    let co = make_company(&mut tx, "Workshop", cur).await;
+    let env = co_env(&tx, co);
+    let journal = make_journal(&mut tx, co, "Assets", "DEP").await;
+    let fixed = make_account(&mut tx, co, "Fixed assets", "1500", "asset_fixed").await;
+    let accum = make_account(&mut tx, co, "Accumulated", "1509", "asset_non_current").await;
+    let expense = make_account(&mut tx, co, "Depreciation", "6100", "expense_depreciation").await;
+    let a = env
+        .records("account.asset")
+        .unwrap()
+        .create(
+            &mut tx,
+            vec![
+                RawVals::new()
+                    .set_cell("name", Cell::Str("Cutter".into()))
+                    .set_cell("company_id", Cell::Id(co))
+                    .set_cell("journal_id", Cell::Id(journal))
+                    .set_cell("account_asset_id", Cell::Id(fixed))
+                    .set_cell("account_depreciation_id", Cell::Id(accum))
+                    .set_cell("account_depreciation_expense_id", Cell::Id(expense))
+                    .set_cell("original_value", Cell::Decimal(dec("120")))
+                    .set_cell("acquisition_date", Cell::Date(d(2024, 1, 1))),
+            ],
+        )
+        .await
+        .unwrap();
+    reference(&mut tx, "cutter", "account.asset", a.int().unwrap()).await;
+    // The smaller journal ID is the second issued installment.
+    for (name, value) in [("second", "80"), ("first", "40")] {
+        let doc = original(
+            &mut tx,
+            &env,
+            journal,
+            expense,
+            accum,
+            d(2024, 3, 31),
+            dec(value),
+        )
+        .await;
+        doc.call::<(), ()>(&mut tx, "action_post", ())
+            .await
+            .unwrap();
+        reference(&mut tx, name, "account.move", doc.int().unwrap()).await;
+    }
+    let method = "action_adopt_depreciation_board_with_cumulative";
+    let args = |posted_count: i64, book: &str, cumulative: &[&str]| {
+        (
+            "asset_test.cutter".to_owned(),
+            ["asset_test.r1", "asset_test.r2"]
+                .map(str::to_owned)
+                .to_vec(),
+            ["asset_test.first", "asset_test.second"]
+                .map(str::to_owned)
+                .to_vec(),
+            vec!["2024-03-31".to_owned(); 2],
+            ["40", "80"].map(str::to_owned).to_vec(),
+            posted_count,
+            book.to_owned(),
+            Vec::<String>::new(),
+            cumulative.iter().map(|s| s.to_string()).collect::<Vec<_>>(),
+        )
+    };
+    for envelope in [
+        args(2, "0", &[]),
+        args(2, "0", &["80", "120"]),
+        args(1, "80", &["40", "120"]),
+    ] {
+        assert!(a.call::<_, ()>(&mut tx, method, envelope).await.is_err());
+    }
+    assert!(
+        a.related(&mut tx, "depreciation_line_ids")
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    a.call::<_, ()>(&mut tx, method, args(2, "0", &["40", "120"]))
+        .await
+        .unwrap();
+    a.call::<_, ()>(&mut tx, method, args(2, "0", &["40", "120"]))
+        .await
+        .unwrap();
+    assert_eq!(
+        a.cell(&mut tx, "value_residual").await.unwrap(),
+        Cell::Decimal(Decimal::ZERO)
+    );
+    let rows=tx.query("SELECT l.amount,l.depreciated_value,l.remaining_value FROM account_asset_depreciation_line l WHERE l.asset_id=$1 ORDER BY l.sequence",&[&a.int().unwrap()]).await.unwrap();
+    assert_eq!(
+        rows.iter()
+            .map(|x| (
+                x.get::<_, Decimal>(0),
+                x.get::<_, Decimal>(1),
+                x.get::<_, Decimal>(2)
+            ))
+            .collect::<Vec<_>>(),
+        [
+            (dec("40"), dec("40"), dec("80")),
+            (dec("80"), dec("120"), dec("0"))
+        ]
+    );
+}
