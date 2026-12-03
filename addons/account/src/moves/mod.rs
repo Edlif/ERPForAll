@@ -217,6 +217,9 @@ pub struct AccountMove {
         help = "With payment terms, the date of the last instalment. Without terms, the date set by hand, else the invoice date."
     )]
     pub invoice_date_due: Option<Date>,
+    /// Issued dates and original control-item identities of an imported posted document.
+    #[field(json, readonly = true, copy = false, string = "Original Installments")]
+    pub issued_installments: Option<erp_sdk::serde_json::Value>,
     /// Terms that split the amount due into instalments; a new invoice takes the partner's.
     #[field(
         many2one,
@@ -456,6 +459,7 @@ impl AccountMove {
                 "state",
                 PAYMENT_LINK,
                 "issued_bank_instructions",
+                "issued_installments",
                 "reversal_control_account_id",
             ],
         )?;
@@ -467,6 +471,7 @@ impl AccountMove {
             refuse_payment_link(vals)?;
             refuse_service_owned_links(vals)?;
             vals.insert("issued_bank_instructions".into(), Cell::Null);
+            vals.insert("issued_installments".into(), Cell::Null);
             // given with the record, so no default (context or stored) can stand in for Post
             if !vals.contains("state") {
                 vals.insert("state".into(), Cell::Str("draft".into()));
@@ -657,6 +662,11 @@ fn refuse_service_owned_links(vals: &RawVals) -> Result<()> {
     if vals.contains("reversal_control_account_id") {
         return Err(Error::user(
             "Only the reversal action can set the original settlement account.",
+        ));
+    }
+    if vals.contains("issued_installments") {
+        return Err(Error::user(
+            "Only posting with verified original installments can set the issued schedule.",
         ));
     }
     if vals.contains("issued_bank_instructions") {

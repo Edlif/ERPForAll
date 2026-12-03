@@ -716,17 +716,16 @@ pub async fn reset_moves(tx: &mut Transaction, moves: &Records) -> Result<()> {
             .collect();
         if !posted.is_empty() {
             let (): () = moves.browse(posted.iter().copied())?.call(tx, "_check_subledger_change", (false,)).await?;
-            let disallowed: i64 = tx
-                .query(
-                    "SELECT count(*)::int8 FROM account_move m \
-                     JOIN res_company c ON c.id = m.company_id \
-                     WHERE m.id = ANY($1::int8[]) AND COALESCE(c.allow_posted_reset, false) IS FALSE",
-                    &[&posted],
-                )
-                .await?[0]
-                .try_get(0)
-                .map_err(db)?;
-            if disallowed > 0 {
+            let policy = tx.query(
+                "SELECT bool_or(m.issued_installments IS NOT NULL),
+                        bool_or(COALESCE(c.allow_posted_reset,false) IS FALSE)
+                   FROM account_move m JOIN res_company c ON c.id=m.company_id WHERE m.id=ANY($1)",
+                &[&posted],
+            ).await?;
+            if policy[0].try_get::<_, bool>(0).map_err(db)? {
+                return Err(Error::user("An issued original installment schedule is permanent. Reverse the posted document to correct it."));
+            }
+            if policy[0].try_get::<_, bool>(1).map_err(db)? {
                 return Err(posted_refusal(tx, &posted, "reset to draft").await?);
             }
             let closed = read_closed(tx, &posted).await?;

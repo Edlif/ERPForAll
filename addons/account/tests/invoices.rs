@@ -2247,3 +2247,6 @@ async fn live_onchange_computes_draft_invoice_line_and_header_totals_before_save
 
 #[path = "invoices/receipts.rs"]
 mod receipts;
+
+#[path = "invoices/issued_installments.rs"]
+mod issued_installments;

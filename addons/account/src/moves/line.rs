@@ -1018,6 +1018,14 @@ impl AccountMoveLine {
             super::post::hold_draft_entries(tx, &env, &move_ids, Operation::Write, &what, scope)
                 .await?;
         }
+        if closed.is_empty()
+            && vals.contains("date_maturity")
+            && !tx.query("SELECT 1 FROM account_move_line l JOIN account_move m ON m.id=l.move_id
+                 WHERE l.id=ANY($1) AND l.display_type='payment_term' AND m.issued_installments IS NOT NULL LIMIT 1",
+                    &[&this.ids()]).await?.is_empty()
+        {
+            return Err(Error::user("The original issued installment dates are immutable."));
+        }
         refuse_matched_items(tx, &this.ids(), &vals).await?;
         let amounts = ["balance", "amount_currency", "currency_id"]
             .iter()

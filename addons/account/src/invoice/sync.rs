@@ -875,6 +875,19 @@ async fn sync_terms(
             .map_err(|e| Error::db(format!("An entry amount could not be read: {e}")))?;
         sums.insert(id, (parse(balance)?, parse(amount)?));
     }
+    // An ordinary posting keeps its existing ledger aggregate and performs no archive read.
+    // A context hint alone never qualifies a move: only the manager action can persist its receipt.
+    let issued = match env.context().get(super::issued_schedule::LOOKUP_CONTEXT) {
+        Some(Value::Int(candidate)) if move_ids.contains(&candidate) => tx
+            .query(
+                "SELECT id FROM account_move WHERE id=$1 AND issued_installments IS NOT NULL",
+                &[&candidate],
+            )
+            .await?
+            .first()
+            .map(|row| row.get::<_, i64>(0)),
+        _ => None,
+    };
     let term_accounts: Vec<i64> = lines
         .iter()
         .filter(|l| l.kind.as_ref() == "payment_term")
@@ -968,6 +981,32 @@ async fn sync_terms(
         let terms = terms_by_move
             .get(&invoice.id)
             .map_or(&[][..], Vec::as_slice);
+        if issued == Some(invoice.id) {
+            // The archival posting action already proved every qualified item identity. Keep
+            // its independent dates and signed amounts, including several due on the same day.
+            let base = terms
+                .iter()
+                .try_fold(Decimal::ZERO, |s, l| total(s, l.balance))?;
+            let foreign = terms
+                .iter()
+                .try_fold(Decimal::ZERO, |s, l| total(s, l.amount_currency))?;
+            if terms.is_empty()
+                || base != -balance
+                || foreign != -amount
+                || (base.is_zero() && foreign.is_zero())
+            {
+                return Err(Error::validation(
+                    "Original installments must balance the computed commercial items and taxes in both currencies.",
+                ));
+            }
+            let due = invoice.due.ok_or_else(|| {
+                Error::validation(
+                    "An archived installment schedule needs its issued document due date.",
+                )
+            })?;
+            term_dues.insert(invoice.id, due);
+            continue;
+        }
         if balance.is_zero() && amount.is_zero() {
             deletes.extend(terms.iter().map(|l| l.id));
             continue;
