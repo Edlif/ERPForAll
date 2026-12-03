@@ -72,7 +72,14 @@ export function fitColumns(columns: readonly { width: number; min: number; max?:
       open = open.filter(i => columns[i]!.max === undefined || widths[i]! < columns[i]!.max!);
     }
   }
-  return widths.map(width => Math.round(width));
+  // Round column edges so fractional shares still add up to the fitted width. Even
+  // one extra pixel can make WebKit toggle its scrollbars and refit on every frame.
+  let edge = 0;
+  return widths.map(width => {
+    const start = Math.round(edge);
+    edge += width;
+    return Math.round(edge) - start;
+  });
 }
 /** Frames to wait for an off-screen list to be mounted before giving up on content sizing (about 2 s at 60 Hz). */
 const AUTO_LAYOUT_FRAMES = 120;

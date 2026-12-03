@@ -158,6 +158,16 @@ test("fitting keeps each column within its bounds, shares spare room to open col
  // A measured width outside the bounds is clamped first; an unknown room leaves the clamped widths.
  expect(fitColumns([{width:20,min:80},{width:900,min:56,max:100}],0)).toEqual([80,100]);
 });
+test.each([391, 392, 393, 395, 501, 502])("fractional column fits use exactly %i pixels without introducing a scrollbar", room => {
+  const flexible = { width: 100, min: 80 };
+  const fixed = { width: 96, min: 96, max: 96 };
+  const widths = fitColumns([flexible, fixed, flexible, flexible], room);
+  expect(widths.reduce((sum, width) => sum + width, 0)).toBe(room);
+  expect(widths[1]).toBe(96);
+  const shared = [widths[0]!, widths[2]!, widths[3]!];
+  expect(Math.max(...shared) - Math.min(...shared)).toBeLessThanOrEqual(1);
+});
+
 test("column kinds pick the width rule: numbers stay at their content width, the name column stays readable, the spare room goes to a flexible column",async()=>{
  const draw=async(container:number)=>{
   const widths=new Map<string,number>(),host=document.createElement("div");
