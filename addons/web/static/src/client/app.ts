@@ -1,4 +1,5 @@
 /*! SPDX-License-Identifier: MIT OR Apache-2.0 */
+import { showExpiredSession } from "./status-page.js";
 import { readRelationChoice } from "./relation-picker.js";
 import { calendarProjections } from "./calendar-projection.js";
 import { setClientLanguage, t } from "./translate.js";
@@ -1271,14 +1272,7 @@ export class HumanApp {
     this.expired = true;
     try { this.dispose(); }
     finally {
-      const main = el("main");
-      main.append(el("h1", "Session expired"), el("p", "Your session has expired. Sign in again."));
-      if (lostEdits) {
-        const lost = el("p", "Unsaved changes on this page were lost. Sign in, then enter them again.");
-        lost.setAttribute("role", "alert"); main.append(lost);
-      }
-      const link = el("a", "Sign in"); link.href = signIn; main.append(link);
-      this.host.replaceChildren(main);
+      showExpiredSession(this.host, signIn, lostEdits);
     }
   }
 

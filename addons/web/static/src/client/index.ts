@@ -10,7 +10,8 @@ import "./technical-sessions.js";
 import "./identity-provider.js";
 import "./mail-queue.js";
 import "./translation-catalog.js";
-import { el, errorMessage } from "./dom.js";
+import { showBootFailure } from "./status-page.js";
+import { errorMessage } from "./dom.js";
 import { guardSubmit, setSubmitBusy, togglePasswordReveal, updateCapsLockHint } from "./login.js";
 import { object, text } from "./metadata.js";
 import type { LoginPage as Login } from "../generated/human-ui.js";
@@ -72,10 +73,7 @@ export async function boot(documentRoot: Document = document): Promise<void> {
   initWorkspaceWallpaper(documentRoot.documentElement);
   configureClientTemplates(templates);
   const host = prepareClientMount(documentRoot);
-  const fail = (error: unknown): void => {
-    const main = el("main"), alert = el("p", errorMessage(error), "error");
-    alert.setAttribute("role", "alert"); main.append(el("h1", "Unable to load the application"), alert); host.replaceChildren(main);
-  };
+  const fail = (error: unknown): void => showBootFailure(host, errorMessage(error));
   try {
     const login = documentRoot.getElementById("erp-login"), bootstrap = documentRoot.getElementById("erp-bootstrap");
     if (login && bootstrap || !login && !bootstrap) throw new Error("Invalid application page data.");

@@ -2795,14 +2795,16 @@ fn class_headers(mut result: Response, csp: &str, class: PageClass) -> HttpResul
 // The error page's only styling, an inline `<style>` element allowed by the hash of these exact
 // bytes (`ERROR_CSP`), never `'unsafe-inline'`. The page has no `style=` attributes. A separate
 // stylesheet is not used: `busy()` answers before the brand route while a node drains.
-const ERROR_STYLE: &str = r#":root{font-family:system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;color:#28343c;background:#f5f6f8;color-scheme:light}*{box-sizing:border-box}body{margin:0}header{padding:12px 24px;background:#fff;border-bottom:1px solid #dce0e4}header img{display:block;height:28px;width:auto}main{min-height:calc(100dvh - 60px);display:grid;place-items:center;padding:24px}.card{width:100%;max-width:520px;background:white;border:1px solid #dce1e5;border-radius:12px;padding:40px;box-shadow:0 3px 14px #23303b0a}.code{color:#714b67;font-size:14px;font-weight:650;letter-spacing:.08em;margin:0 0 16px}h1{font-size:28px;line-height:1.25;margin:0 0 14px}p{line-height:1.6;color:#596570;margin:0 0 28px}nav{display:flex;gap:12px;flex-wrap:wrap}a{display:inline-flex;align-items:center;justify-content:center;min-height:44px;border:1px solid #cbd2d8;border-radius:6px;padding:10px 18px;color:#34424b;font-weight:600;text-decoration:none}.primary{background:#007e84;border-color:#007e84;color:white}a:hover{filter:brightness(.94)}a:focus-visible{outline:3px solid #218c99;outline-offset:3px}@media(max-width:480px){main{padding:16px}.card{padding:28px 24px}h1{font-size:25px}nav a{flex:1}}.ref{margin:24px 0 0;font-size:13px;line-height:1.5}.ref code{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;user-select:all}"#;
+const ERROR_STYLE: &str = include_str!("web/recovery.css");
 
 // Fixed template owned by this transport; no request or diagnostic text is interpolated. The
 // reference is a fresh server-generated UUID (`ErrorReference`), never request input. The product
 // name comes from the published brand manifest, validated at publication and HTML-escaped here.
 const ERROR_PAGE: &str = r#"<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>{{TITLE}} · {{PRODUCT}}</title>
-<style>{{STYLE}}</style></head><body><header><img src="/erp/brand/logo.svg" alt="{{PRODUCT}}" width="105" height="28"></header><main><section class="card" aria-labelledby="error-title"><p class="code">ERROR {{STATUS}}</p><h1 id="error-title">{{TITLE}}</h1><p>{{MESSAGE}}</p><nav aria-label="Recovery options"><a class="primary" href="/erp/login">Sign in again</a><a href="/erp">Go to home</a></nav><p class="ref">Reference: <code>{{REFERENCE}}</code></p></section></main></body></html>
+<style>{{STYLE}}</style></head><body><main><section class="card" aria-labelledby="error-title">
+<header><picture><source media="(prefers-color-scheme: dark)" srcset="/erp/brand/logo-dark.svg"><img src="/erp/brand/logo.svg" alt="{{PRODUCT}}" width="105" height="28"></picture></header>
+<p class="code">ERROR {{STATUS}}</p><h1 id="error-title">{{TITLE}}</h1><p>{{MESSAGE}}</p><nav aria-label="Recovery options"><a class="primary" href="/erp/login">Sign in again</a><a href="/erp">Go to home</a></nav><p class="ref">Reference: <code>{{REFERENCE}}</code></p></section></main></body></html>
 "#;
 
 /// The error page policy (threat model §13 `error` class, moved toward it): the style is allowed
@@ -3935,6 +3937,10 @@ mod tests {
         );
         let body = to_bytes(page.into_body(), 16_384).await.unwrap();
         let html = std::str::from_utf8(&body).unwrap();
+        assert!(html.contains(r#"<main><section class="card" aria-labelledby="error-title">"#));
+        assert!(html.contains(
+            r#"<source media="(prefers-color-scheme: dark)" srcset="/erp/brand/logo-dark.svg">"#
+        ));
         assert!(html.contains("Temporarily unavailable"));
         assert!(!html.contains("private diagnostic"));
         assert!(!html.contains("<script>"));
@@ -4188,7 +4194,8 @@ mod tests {
         assert!(brand_image(&Method::GET, "/erp/brand/other.svg").is_none());
         assert!(compiled_brand("other.svg").is_none());
         // The error page shows the logo from the same origin, the only image its CSP allows.
-        assert!(ERROR_PAGE.contains(r#"<header><img src="/erp/brand/logo.svg""#));
+        assert!(ERROR_PAGE.contains(r#"<img src="/erp/brand/logo.svg""#));
+        assert!(ERROR_PAGE.contains(r#"srcset="/erp/brand/logo-dark.svg""#));
         // The login stylesheet has a route but no compiled default: without a brand addon it is not found.
         assert_eq!(
             brand_image(&Method::GET, "/erp/brand/login.css"),

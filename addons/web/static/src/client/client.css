@@ -721,6 +721,28 @@ td button.link { border: 0; background: transparent; color: var(--accent); paddi
 .sort-button:hover { color: var(--accent); }
 
 /* Login: one calm column; the logo stands on the page, the card holds only the form. */
+/* Also used when the application could not mount its shell. */
+.status-page {
+  display: grid; place-items: center; min-height: 100dvh;
+  padding: clamp(16px, 4vw, 48px);
+}
+.status-card {
+  width: min(100%, 28rem); min-width: 0; padding: clamp(24px, 4vw, 40px);
+  border: 1px solid var(--line); border-radius: var(--radius-panel);
+  background: var(--surface); color: var(--text); box-shadow: var(--shadow-card);
+  overflow-wrap: anywhere;
+}
+.status-brand { margin-bottom: 28px; }
+.status-brand img { width: auto; max-width: 100%; height: 28px; }
+.status-card h1 { margin: 0; font-size: clamp(1.5rem, 3vw, 1.875rem); line-height: 1.2; letter-spacing: -.025em; }
+.status-description, .status-warning { margin: 12px 0 0; line-height: 1.55; }
+.status-description { color: var(--muted); }
+.status-warning { padding-inline-start: 12px; border-inline-start: 3px solid var(--warning); }
+.status-card .status-action {
+  display: inline-flex; align-items: center; justify-content: center;
+  min-height: 44px; margin-top: 24px; padding-inline: 20px; text-decoration: none;
+}
+@media (max-width: 480px) { .status-card .status-action { width: 100%; } }
 .login-screen { min-height: 100dvh; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 28px; padding: 32px 16px; background: var(--login-bg); color: var(--login-fg); }
 :where(.login-brand) .login-logo { display: block; height: 44px; width: auto; }
 .login-card { width: 100%; max-width: 400px; padding: 32px; background: var(--login-card); border: 1px solid var(--login-line); border-radius: 12px; box-shadow: var(--shadow-sm); }

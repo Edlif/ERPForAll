@@ -8,6 +8,7 @@
  * only the listed actions, each through the ordinary `erp_load_web_client_action` call, which the server authorizes
  * again; a screen asking to open anything else is refused.
  */
+import { showExpiredSession } from "./status-page.js";
 import { actionResult } from "./actions.js";
 import { decodeEditorLocale, type EditorLocale } from "./datetime-values.js";
 import { choose, el, errorMessage } from "./dom.js";
@@ -277,17 +278,7 @@ export class PortalApp {
     this.expired = true;
     try { this.dispose(); }
     finally {
-      const main = el("main");
-      main.append(el("h1", t("Session expired")), el("p", t("Your session has expired. Sign in again.")));
-      if (lostEdits) {
-        const lost = el("p", t("Unsaved changes on this page were lost. Sign in, then enter them again."));
-        lost.setAttribute("role", "alert");
-        main.append(lost);
-      }
-      const link = el("a", t("Sign in"));
-      link.href = signIn;
-      main.append(link);
-      this.host.replaceChildren(main);
+      showExpiredSession(this.host, signIn, lostEdits);
     }
   }
 
