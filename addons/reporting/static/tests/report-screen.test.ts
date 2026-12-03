@@ -44,6 +44,16 @@ test("the first opening asks for options, then lines, and shows the table", asyn
   expect(r.env.host.querySelector(".report-name-head")?.textContent).toBe("Contacts by Country");
 });
 
+test("report reads and company choices follow the shell selection", async () => {
+  const options = wireOptions({ companies: [2] });
+  current = rig(standard({ erp_report_options: () => optionsAnswer(options), erp_report_lines: () => linesAnswer([top()], options) }));
+  screen = new ReportScreen({ ...current.env, activeCompanyIds: [2] });
+  await settle();
+  expect(current.calls.map(call => call.args["context"])).toEqual(Array(2).fill({ allowed_company_ids: [2], lang: "en_US", tz: "UTC" }));
+  expect(current.env.host.querySelector(".report-company")?.textContent).toBe("Beta");
+  expect(current.env.host.querySelector('[data-filter="companies"]')).toBeNull();
+});
+
 test("a click on a line's name unfolds it and a second one folds it", async () => {
   const r = mount(standard());
   await settle();

@@ -95,7 +95,67 @@ impl Comparison {
             ],
         }
     }
+
+    fn evidence_items(self) -> [&'static str; 3] {
+        [
+            "source",
+            "ledger",
+            match self {
+                Self::Inventory => "allowances",
+                Self::Clearing => "corrections",
+            },
+        ]
+    }
+
+    fn evidence_item(self, target: &DrillTarget) -> Option<&'static str> {
+        let [source, ledger, adjustment] = self.evidence_items();
+        match target {
+            DrillTarget::Cell(0) => Some(source),
+            DrillTarget::Cell(1) => Some(ledger),
+            DrillTarget::Cell(3) => Some(adjustment),
+            DrillTarget::Item(name) => self
+                .evidence_items()
+                .into_iter()
+                .find(|item| name.as_str() == *item),
+            _ => None,
+        }
+    }
+
+    fn drill_action(
+        self,
+        company: i64,
+        date: Date,
+        key: i64,
+        target: &DrillTarget,
+    ) -> Result<Json> {
+        let [first, second] = self.sources(company, date);
+        let mut source = match self.evidence_item(target) {
+            Some("source") => first,
+            Some("ledger") => second,
+            Some("corrections") => aging::corrections(company, date),
+            Some("allowances") => allowances(company, date),
+            _ => {
+                return Err(Error::validation(
+                    "Choose a reconciliation column with source records.",
+                ));
+            }
+        };
+        let typed_key = match self {
+            Self::Inventory => json!(key),
+            Self::Clearing => json!(key.to_string()),
+        };
+        source.push(json!([source.key, "=", typed_key]))?;
+        Ok(json!({
+            "type": "ir.actions.act_window",
+            "name": "Reconciliation source records",
+            "target": "current",
+            "res_model": source.model,
+            "views": [[false, "list"], [false, "form"]],
+            "domain": source.domain,
+        }))
+    }
 }
+
 struct Source {
     model: &'static str,
     key: &'static str,
@@ -374,22 +434,23 @@ impl ReportProvider for Comparison {
                 if let Some(ref open) = ageing {
                     cells.extend(open.cells(key, opts.period.to, scale, currency)?);
                 } else {
-                    cells.push(
-                        ReportCell::monetary(Some(reserve), scale, Some(currency))
-                            .with_drillable(true),
-                    );
+                    cells.push(ReportCell::monetary(Some(reserve), scale, Some(currency)));
                 }
                 let mut line = Line::new(
                     root.child(Segment::group(self.key(), self.target(), &key.to_string())),
                     label,
                     LineKind::Group,
-                    cells,
+                    cells
+                        .into_iter()
+                        .enumerate()
+                        .map(|(index, cell)| {
+                            cell.with_drillable(
+                                self.evidence_item(&DrillTarget::Cell(index)).is_some(),
+                            )
+                        })
+                        .collect(),
                 );
-                line.caret = if ageing.is_some() {
-                    vec!["source", "ledger", "corrections"]
-                } else {
-                    vec!["source", "ledger", "allowances"]
-                };
+                line.caret = self.evidence_items().to_vec();
                 out.push(line);
             }
             Ok(Expansion::new(out))
@@ -437,35 +498,110 @@ impl ReportProvider for Comparison {
             {
                 return Err(Error::validation("This line belongs to another report."));
             }
-            let [first, second] = self.sources(co, opts.period.to);
-            let mut source = match target {
-                DrillTarget::Item(v) if v == "source" => first,
-                DrillTarget::Cell(0) => first,
-                DrillTarget::Item(v) if v == "ledger" => second,
-                DrillTarget::Cell(1) => second,
-                DrillTarget::Cell(3) if *self == Comparison::Clearing => {
-                    aging::corrections(co, opts.period.to)
-                }
-                DrillTarget::Item(v) if v == "corrections" && *self == Comparison::Clearing => {
-                    aging::corrections(co, opts.period.to)
-                }
-                DrillTarget::Cell(3) if *self == Comparison::Inventory => {
-                    allowances(co, opts.period.to)
-                }
-                DrillTarget::Item(v) if v == "allowances" && *self == Comparison::Inventory => {
-                    allowances(co, opts.period.to)
-                }
-                _ => return Err(Error::validation("Use the source or ledger column.")),
-            };
-            let typed_key = if *self == Comparison::Clearing {
-                json!(key.to_string())
-            } else {
-                json!(key)
-            };
-            source.push(json!([source.key, "=", typed_key]))?;
-            Ok(
-                json!({"type":"ir.actions.act_window","name":"Reconciliation source records","res_model":source.model,"views":[[false,"list"],[false,"form"]],"domain":source.domain}),
-            )
+            self.drill_action(co, opts.period.to, key, target)
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn report_cell_and_caret_drills_open_scoped_list_and_form_windows() {
+        let date = Date::from_days(20);
+        let purchase_line = i64::MAX - 1;
+        for (report, target, model, group) in [
+            (
+                Comparison::Inventory,
+                0,
+                "stock.cost.distribution",
+                json!(["asset_account_id", "=", 101]),
+            ),
+            (
+                Comparison::Inventory,
+                1,
+                "account.move.line",
+                json!(["account_id", "=", 101]),
+            ),
+            (
+                Comparison::Inventory,
+                3,
+                "stock.cost.allowance",
+                json!(["allowance_account_id", "=", 101]),
+            ),
+            (
+                Comparison::Clearing,
+                0,
+                "stock.cost.distribution",
+                json!(["purchase_line_id", "=", purchase_line.to_string()]),
+            ),
+            (
+                Comparison::Clearing,
+                1,
+                "stock.cost.bill.clearing",
+                json!(["purchase_line_id", "=", purchase_line.to_string()]),
+            ),
+            (
+                Comparison::Clearing,
+                3,
+                "stock.cost.bill.variance",
+                json!(["purchase_line_id", "=", purchase_line.to_string()]),
+            ),
+        ] {
+            let key = if report == Comparison::Inventory {
+                101
+            } else {
+                purchase_line
+            };
+            let target = DrillTarget::Cell(target);
+            let action = report.drill_action(4, date, key, &target).unwrap();
+            assert_eq!(action["type"], "ir.actions.act_window");
+            assert_eq!(action["target"], "current");
+            assert_eq!(action["res_model"], model);
+            assert_eq!(action["views"], json!([[false, "list"], [false, "form"]]));
+            let domain = action["domain"].as_array().unwrap();
+            assert!(domain.contains(&json!(["company_id", "=", 4])));
+            assert_eq!(domain.last(), Some(&group));
+            let item = DrillTarget::Item(report.evidence_item(&target).unwrap().to_owned());
+            assert_eq!(report.drill_action(4, date, key, &item).unwrap(), action);
+        }
+    }
+
+    #[test]
+    fn derived_reconciliation_cells_have_no_evidence_target() {
+        for (report, derived) in [
+            (Comparison::Inventory, &[2][..]),
+            (Comparison::Clearing, &[2, 4, 5][..]),
+        ] {
+            for &index in derived {
+                let target = DrillTarget::Cell(index);
+                assert_eq!(report.evidence_item(&target), None);
+                assert!(
+                    report
+                        .drill_action(4, Date::from_days(20), 101, &target)
+                        .is_err()
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn allowance_and_price_difference_evidence_has_read_only_list_and_form() {
+        let xml = include_str!("../views/reconciliation.xml");
+        for (id, model) in [
+            ("view_cost_allowance", "stock.cost.allowance"),
+            ("view_cost_bill_variance", "stock.cost.bill.variance"),
+        ] {
+            for kind in ["list", "form"] {
+                let marker = format!(r#"<record id="{id}_{kind}" model="ir.ui.view">"#);
+                let (_, entry) = xml.split_once(&marker).expect("evidence view");
+                let (entry, _) = entry.split_once("</record>").unwrap();
+                assert!(entry.contains(&format!(r#"<field name="model">{model}</field>"#)));
+                assert!(entry.contains(&format!("<{kind} ")));
+                assert!(entry.contains(r#"create="false" edit="false" delete="false""#));
+                assert!(entry.contains(r#"<field name="amount"/>"#));
+            }
+        }
     }
 }

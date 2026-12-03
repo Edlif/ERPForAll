@@ -103,6 +103,34 @@ fn forms_exist_and_quant_list_is_read_only() {
     assert!(quant.contains(r#"context="{'group_by': 'location_id'}""#));
 }
 
+#[test]
+fn stock_locations_open_a_read_only_removal_strategy_detail() {
+    let xml = read("views/stock_location_views.xml");
+    let (_, detail) = xml
+        .split_once(r#"<record id="view_product_removal_form" model="ir.ui.view">"#)
+        .expect("removal strategy detail view");
+    let (detail, _) = detail.split_once("</record>").unwrap();
+    assert!(detail.contains(r#"<field name="model">product.removal</field>"#));
+    assert!(detail.contains(
+        r#"<form string="Removal Strategy" create="false" edit="false" delete="false">"#
+    ));
+    for field in ["name", "method"] {
+        assert!(detail.contains(&format!(r#"<field name="{field}"/>"#)));
+    }
+
+    let (_, location) = xml
+        .split_once(r#"<record id="view_stock_location_form" model="ir.ui.view">"#)
+        .expect("stock location form");
+    let (location, _) = location.split_once("</record>").unwrap();
+    let relation = location
+        .lines()
+        .find(|line| line.contains(r#"<field name="removal_strategy_id""#))
+        .expect("removal strategy relation");
+    assert!(relation.contains(r#"groups="stock.group_adv_location""#));
+    assert!(relation.contains(r#"feature_group="stock.group_adv_location""#));
+    assert!(!relation.contains("no_open"));
+}
+
 /// Each master action has a menu. Parent menus and actions load before their consumers.
 #[test]
 fn master_menus_point_at_every_action_and_load_last() {

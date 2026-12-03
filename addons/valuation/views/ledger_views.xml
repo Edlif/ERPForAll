@@ -100,7 +100,7 @@
             <page name="source" string="Source evidence">
               <group>
                 <group string="Original records">
-                  <field name="move_id" string="Stock move" invisible="not move_id" options="{'no_open': True}"/>
+                  <field name="move_id" string="Stock move" invisible="not move_id"/>
                   <field name="move_line_id" string="Stock move line" invisible="not move_line_id"/>
                   <field name="adjustment_id" string="Approved adjustment" invisible="not adjustment_id"/>
                   <field name="lot_id" string="Lot or serial" invisible="not lot_id"/>

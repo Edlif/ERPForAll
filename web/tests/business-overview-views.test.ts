@@ -41,8 +41,15 @@ test("Cost Distributions opens the evidence list first and preserves the stock a
   ]);
   const form = record(file, "distribution_form");
   expect(form.querySelector('header button[name="action_open_stock_move"]')?.getAttribute("invisible")).toBe("not move_id");
-  expect(form.querySelector('page[name="source"] field[name="move_id"]')?.getAttribute("options")).toBe("{'no_open': True}");
+  expect(form.querySelector('page[name="source"] field[name="move_id"]')?.getAttribute("options")).toBeNull();
   expect(form.querySelector('page[name="journal"] field[name="account_move_id"]')).not.toBeNull();
+});
+
+test("a landed valuation adjustment opens its source cost line", () => {
+  const file = "stock_landed_costs/views/stock_landed_costs_views.xml";
+  const field = record(file, "view_stock_valuation_adjustment_line_form").querySelector('field[name="cost_line_id"]');
+  expect(field?.getAttribute("readonly")).toBe("1");
+  expect(field?.getAttribute("options")).toBeNull();
 });
 
 test("valuation charts use the signed book value and allow opening their contributing records", () => {

@@ -173,6 +173,7 @@ test("a record opened in the page from a client action keeps a link back to that
     allowed_company_ids: [1, 2], active_company_ids: [1, 2] });
   await app.start();
   expect(mounts).toBe(1);
+  expect(screen!.activeCompanyIds).toEqual([1, 2]);
   await expect(screen!.open({ type: "ir.actions.act_window" }, { sourceCompanyId: 2 })).rejects.toThrow("original company");
   await screen!.open({ type: "ir.actions.act_window" }, { sourceCompanyId: 1 });
   expect(contexts.length).toBeGreaterThanOrEqual(3);

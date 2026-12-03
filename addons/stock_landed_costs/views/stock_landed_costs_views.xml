@@ -76,7 +76,7 @@
         <sheet>
           <group>
             <group>
-              <field name="cost_line_id" readonly="1" options="{'no_open': True}"/>
+              <field name="cost_line_id" readonly="1"/>
               <field name="product_id" readonly="1"/>
               <field name="quantity" readonly="1"/>
               <field name="weight" readonly="1"/>
@@ -121,12 +121,12 @@
           <button name="compute_landed_cost" type="object" string="Compute" invisible="state != 'draft'"/>
           <button name="button_validate" type="object" string="Validate" data-hotkey="v" class="oe_highlight" invisible="state != 'draft'"/>
           <button name="button_cancel" type="object" string="Cancel" data-hotkey="x" invisible="state != 'draft'"/>
-          <field name="has_cost_requests" invisible="1"/>
           <button name="action_view_cost_requests" string="Cost Requests" groups="account.group_account_user,account.group_account_manager" type="object" invisible="not has_cost_requests"/>
           <button name="action_withdraw_costs" string="Withdraw Cost Requests" type="object" invisible="state != 'awaiting_cost'"/>
           <field name="state" widget="statusbar" statusbar_visible="draft,awaiting_cost,done"/>
         </header>
         <sheet>
+          <field name="has_cost_requests" invisible="1"/>
           <widget name="web_ribbon" title="Posted" bg_color="bg-success" invisible="state != 'done'"/>
           <widget name="web_ribbon" title="Cancelled" bg_color="bg-danger" invisible="state != 'cancel'"/>
           <div class="oe_title">

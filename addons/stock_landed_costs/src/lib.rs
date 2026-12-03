@@ -1239,9 +1239,7 @@ impl StockLandedCost {
         records.check_access(tx, Operation::Read).await?;
         let requests = records.env().records("stock.cost.adjustment")?;
         requests.check_access(tx, Operation::Read).await?;
-        Ok(Value::Json(Arc::new(
-            erp_sdk::serde_json::json!({"type":"ir.actions.act_window","name":"Inventory Cost Requests","res_model":"stock.cost.adjustment","views":[[false,"list"],[false,"form"]],"domain":[["landed_document_id","=",records.ids()[0]]]}),
-        )))
+        Ok(cost_requests_action(records.ids()[0]))
     }
     /// Withdraw all unposted inventory cost requests so the source can be corrected.
     #[method]
@@ -1302,10 +1300,79 @@ impl StockLandedCost {
     }
 }
 
+fn cost_requests_action(landed_cost_id: i64) -> Value {
+    Value::Json(Arc::new(erp_sdk::serde_json::json!({
+        "type": "ir.actions.act_window",
+        "name": "Inventory Cost Requests",
+        "res_model": "stock.cost.adjustment",
+        "target": "current",
+        "views": [[false, "list"], [false, "form"]],
+        "domain": [["landed_document_id", "=", landed_cost_id]],
+    })))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use std::str::FromStr;
+
+    #[test]
+    fn cost_requests_button_has_its_hidden_field_outside_the_header() {
+        use erp_sdk::views::{ViewCatalogue, ViewDescriptor};
+
+        let views = ViewCatalogue::new(vec![ViewDescriptor::new(
+            1,
+            "stock.landed.cost.views",
+            "stock.landed.cost",
+            include_str!("../views/stock_landed_costs_views.xml"),
+        )])
+        .unwrap();
+        let source = views.combine(1).unwrap();
+        let form = source
+            .arch()
+            .root()
+            .children()
+            .find(|record| record.attr("id") == Some("view_stock_landed_cost_form"))
+            .and_then(|record| {
+                record
+                    .children()
+                    .find(|field| field.attr("name") == Some("arch"))
+            })
+            .and_then(|arch| arch.children().find(|node| node.tag() == "form"))
+            .expect("landed cost form");
+        let header = form.children().find(|node| node.tag() == "header").unwrap();
+        assert!(header.children().all(|node| {
+            node.tag() == "button"
+                || node.tag() == "field" && node.attr("widget") == Some("statusbar")
+        }));
+        assert!(header.children().any(|node| {
+            node.attr("name") == Some("action_view_cost_requests")
+                && node.attr("invisible") == Some("not has_cost_requests")
+        }));
+        let sheet = form.children().find(|node| node.tag() == "sheet").unwrap();
+        assert!(sheet.children().any(|node| {
+            node.tag() == "field"
+                && node.attr("name") == Some("has_cost_requests")
+                && node.attr("invisible") == Some("1")
+        }));
+    }
+
+    #[test]
+    fn cost_requests_opens_a_current_window_scoped_to_the_landed_cost() {
+        let Value::Json(action) = cost_requests_action(42) else {
+            panic!("expected a window action");
+        };
+        assert_eq!(action["target"], "current");
+        assert_eq!(action["res_model"], "stock.cost.adjustment");
+        assert_eq!(
+            action["views"],
+            erp_sdk::serde_json::json!([[false, "list"], [false, "form"]])
+        );
+        assert_eq!(
+            action["domain"],
+            erp_sdk::serde_json::json!([["landed_document_id", "=", 42]])
+        );
+    }
 
     fn dec(s: &str) -> Decimal {
         Decimal::from_str(s).expect("valid decimal literal")

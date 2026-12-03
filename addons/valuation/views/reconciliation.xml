@@ -1,6 +1,86 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- SPDX-License-Identifier: MIT OR Apache-2.0 -->
 <erp>
+  <record id="view_cost_allowance_list" model="ir.ui.view">
+    <field name="name">stock.cost.allowance.list</field>
+    <field name="model">stock.cost.allowance</field>
+    <field name="arch" type="xml">
+      <list string="Inventory NRV Allowances" create="false" edit="false" delete="false">
+        <field name="date"/>
+        <field name="product_id"/>
+        <field name="cost_site_id"/>
+        <field name="allowance_account_id"/>
+        <field name="quantity"/>
+        <field name="amount"/>
+        <field name="account_move_id"/>
+      </list>
+    </field>
+  </record>
+  <record id="view_cost_allowance_form" model="ir.ui.view">
+    <field name="name">stock.cost.allowance.form</field>
+    <field name="model">stock.cost.allowance</field>
+    <field name="arch" type="xml">
+      <form string="Inventory NRV Allowance" record_mode="record" create="false" edit="false" delete="false">
+        <sheet>
+          <group>
+            <group>
+              <field name="date"/>
+              <field name="company_id"/>
+              <field name="book_id"/>
+              <field name="product_id"/>
+              <field name="cost_site_id"/>
+              <field name="quantity"/>
+              <field name="amount"/>
+            </group>
+            <group>
+              <field name="allowance_account_id"/>
+              <field name="counterpart_account_id"/>
+              <field name="account_move_id"/>
+              <field name="adjustment_id"/>
+              <field name="distribution_id"/>
+              <field name="original_distribution_id"/>
+            </group>
+          </group>
+        </sheet>
+      </form>
+    </field>
+  </record>
+  <record id="view_cost_bill_variance_list" model="ir.ui.view">
+    <field name="name">stock.cost.bill.variance.list</field>
+    <field name="model">stock.cost.bill.variance</field>
+    <field name="arch" type="xml">
+      <list string="Approved Price Differences" create="false" edit="false" delete="false">
+        <field name="purchase_line_id"/>
+        <field name="adjustment_id"/>
+        <field name="receipt_id"/>
+        <field name="bill_clearing_id"/>
+        <field name="amount"/>
+      </list>
+    </field>
+  </record>
+  <record id="view_cost_bill_variance_form" model="ir.ui.view">
+    <field name="name">stock.cost.bill.variance.form</field>
+    <field name="model">stock.cost.bill.variance</field>
+    <field name="arch" type="xml">
+      <form string="Purchase Price Difference" record_mode="record" create="false" edit="false" delete="false">
+        <sheet>
+          <group>
+            <group>
+              <field name="company_id"/>
+              <field name="purchase_line_id"/>
+              <field name="account_id"/>
+              <field name="amount"/>
+            </group>
+            <group>
+              <field name="adjustment_id"/>
+              <field name="receipt_id"/>
+              <field name="bill_clearing_id"/>
+            </group>
+          </group>
+        </sheet>
+      </form>
+    </field>
+  </record>
   <record id="report_inventory_gl" model="reporting.report">
     <field name="name">Inventory to General Ledger</field>
     <field name="provider">valuation.inventory_gl</field>

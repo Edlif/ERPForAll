@@ -150,11 +150,11 @@ function comparisonChip(ctx: FilterContext): Chip {
   });
 }
 
-function companiesChip(ctx: FilterContext): Chip {
+function companiesChip(ctx: FilterContext, companies: ClientActionEnvironment["companies"]): Chip {
   const { env, options } = ctx;
   const chosen = new Set(Array.isArray(options["companies"]) ? options["companies"] as unknown[] : []);
   return chip("companies", `Companies (${chosen.size})`, "building", (panel, close) => {
-    const boxes = env.companies.map(company => ({ company, row: checkbox("company", company.name, chosen.has(company.id)) }));
+    const boxes = companies.map(company => ({ company, row: checkbox("company", company.name, chosen.has(company.id)) }));
     const submit = actionButton("Apply", () => {
       const ids = boxes.filter(({ row }) => row.querySelector("input")?.checked).map(({ company }) => company.id);
       if (!ids.length) { env.notice("Select at least one company."); return; }
@@ -214,7 +214,8 @@ export function buildFilters(ctx: FilterContext): { node: HTMLElement; dispose()
   const node = document.createElement("div"); node.className = "report-filters"; node.setAttribute("role", "toolbar"); node.setAttribute("aria-label", "Report filters");
   const chips: Chip[] = ctx.filters.currentOnly ? [] : [dateChip(ctx)];
   if (ctx.filters.comparison) chips.push(comparisonChip(ctx));
-  if (ctx.filters.multiCompany && ctx.env.companies.length > 1) chips.push(companiesChip(ctx));
+  const companies = ctx.env.companies.filter(company => !ctx.env.activeCompanyIds || ctx.env.activeCompanyIds.includes(company.id));
+  if (ctx.filters.multiCompany && companies.length > 1) chips.push(companiesChip(ctx, companies));
   const provider = ctx.filters.partnerLedger || ctx.filters.generalLedger ? obj(ctx.options["provider"], "the report provider options") : {};
   if (ctx.filters.unfoldAll || ctx.filters.hideZero !== "never" || ctx.filters.partnerLedger || (ctx.filters.generalLedger && "fiscal_opening" in provider)) {
     chips.push(optionsChip(ctx, provider));

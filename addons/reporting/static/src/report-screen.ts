@@ -53,12 +53,16 @@ export class ReportScreen implements ClientActionHandle {
   /** Currency ids already asked for, so a refused read is reported once and not repeated on every render. */
   private readonly askedCurrencies = new Set<number>();
   private readonly report: number;
+  private readonly rpcContext: { context?: Record<string, unknown> };
   private readonly lang: string;
 
   constructor(private readonly env: ClientActionEnvironment) {
     const id = env.action.params["report"];
     if (typeof id !== "number" || !Number.isInteger(id) || id < 1) throw new Error("This report action does not name its report.");
     this.report = id; this.lang = env.editorLocale.lang;
+    this.rpcContext = env.activeCompanyIds ? { context: {
+      allowed_company_ids: env.activeCompanyIds, lang: env.editorLocale.lang, tz: env.editorLocale.tz
+    } } : {};
     this.root.setAttribute("aria-label", env.action.name);
     this.status.setAttribute("role", "status");
     this.menu.hidden = true;
@@ -76,7 +80,7 @@ export class ReportScreen implements ClientActionHandle {
   }
 
   // ---- calls ----
-  private call(method: string, args: Record<string, unknown>): Promise<unknown> { return this.env.rpc.call(MODEL, method, args); }
+  private call(method: string, args: Record<string, unknown>): Promise<unknown> { return this.env.rpc.call(MODEL, method, { ...args, ...this.rpcContext }); }
   private async open(previous: Options | false): Promise<void> {
     const gen = ++this.generation;
     const resolved = data.decodeOptions(await this.call("erp_report_options", { report: this.report, previous }));
@@ -142,7 +146,7 @@ export class ReportScreen implements ClientActionHandle {
     const ids = data.missingCurrencies(lines, this.currencies).filter(id => !this.askedCurrencies.has(id));
     if (!ids.length) return;
     for (const id of ids) this.askedCurrencies.add(id);
-    void this.env.rpc.call("res.currency", "web_read", { ids, specification: { symbol: {}, position: {} } }).then(raw => {
+    void this.env.rpc.call("res.currency", "web_read", { ids, specification: { symbol: {}, position: {} }, ...this.rpcContext }).then(raw => {
       if (this.disposed) return;
       for (const [id, currency] of data.decodeCurrencies(raw)) this.currencies.set(id, currency);
       this.renderTable();

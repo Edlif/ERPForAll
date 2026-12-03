@@ -138,6 +138,8 @@ export interface ClientActionEnvironment extends Partial<ShellNavigation> {
   mountDiscuss?: (host: HTMLElement) => () => void;
   /** Active interactive identity for first-party, session-bound client actions. */
   readonly userId?: number; readonly currentCompanyId?: number; readonly csrfToken?: string;
+  /** Company selection from the shell, with the current company first. */
+  readonly activeCompanyIds?: readonly number[];
   action: ClientActionDescriptor;
   /** What `captureState` returned when the user left this action, or `null` on a first opening. */
   restored: unknown;

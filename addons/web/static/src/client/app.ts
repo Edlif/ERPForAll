@@ -5569,7 +5569,7 @@ export class HumanApp {
       host: staging, panel: mounted.panel, controls: mounted.actions, rpc: this.rpc, companies: this.companies, run: this.run,
       notice: this.notice, messages: this.messages, editorLocale: this.editorLocale,
       // ORM company context and the assistant dock both use the first selected company.
-      userId: this.userId, currentCompanyId: this.activeCompanyIds[0]!,
+      userId: this.userId, currentCompanyId: this.activeCompanyIds[0]!, activeCompanyIds: [...this.activeCompanyIds],
       csrfToken: text(object(this.headerBootstrap["csrf"])["logout"], "session token"),
       action: { id: result.id, name: result.name, tag: result.tag, params: result.params },
       restored: this.clientStates.get(key) ?? null,
