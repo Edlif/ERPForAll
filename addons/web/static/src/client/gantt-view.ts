@@ -550,8 +550,15 @@ export function mountGantt(o: Options) {
         : t("No scheduled records match this selection.");
       if (page.lanes.length) draw(page);
       else {
-        const empty = el("div", undefined, "gantt-empty");
-        empty.append(el("p", t("No scheduled records match this selection.")));
+        const empty = el("div", undefined, "view-empty-card gantt-empty");
+        const glyph = el("div", undefined, "view-empty-icon");
+        glyph.setAttribute("aria-hidden", "true");
+        glyph.append(icon("calendar-days"));
+        empty.append(
+          glyph,
+          el("h2", t("No scheduled records"), "view-empty-title"),
+          el("p", t("No scheduled records match this selection."), "view-empty-body"),
+        );
         area.replaceChildren(empty);
       }
       pager.hidden = state.offset === 0 && !page.more;
@@ -560,10 +567,24 @@ export function mountGantt(o: Options) {
       o.changed?.({ ...state });
     } catch (err) {
       if (controller.signal.aborted || disposed) return;
+      const errText = errorMessage(err);
       status.classList.add("is-error");
-      status.textContent = errorMessage(err);
-      const retryBox = el("div", undefined, "gantt-empty");
-      retryBox.append(button(t("Retry"), safelyReload, "erp-button"));
+      status.textContent = errText;
+      const retryBox = el("div", undefined, "view-empty-card gantt-empty");
+      retryBox.dataset["state"] = "unavailable";
+      const glyph = el("div", undefined, "view-empty-icon");
+      glyph.setAttribute("aria-hidden", "true");
+      glyph.append(icon("calendar-days"));
+      const actions = el("div", undefined, "view-empty-actions");
+      const retryBtn = button(t("Retry"), safelyReload, "erp-button erp-button-primary view-empty-cta");
+      retryBtn.prepend(icon("refresh-cw"));
+      actions.append(retryBtn);
+      retryBox.append(
+        glyph,
+        el("h2", t("Unable to load timeline"), "view-empty-title"),
+        el("p", errText, "view-empty-body"),
+        actions,
+      );
       area.replaceChildren(retryBox);
     } finally {
       if (!controller.signal.aborted) area.removeAttribute("aria-busy");

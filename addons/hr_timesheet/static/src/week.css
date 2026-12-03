@@ -510,6 +510,15 @@
   :root:not([data-office-theme]) .ts-editor {
     background: var(--surface);
   }
+  :root[data-wallpaper]:not([data-office-theme]) .ts-week-summary > div,
+  :root[data-wallpaper]:not([data-office-theme]) .ts-entries-card,
+  :root[data-wallpaper]:not([data-office-theme]) .ts-editor {
+    background: var(--wallpaper-sheet-bg);
+    -webkit-backdrop-filter: blur(22px) saturate(180%);
+    backdrop-filter: blur(22px) saturate(180%);
+    border-color: var(--glass-hairline);
+    box-shadow: var(--shadow-card), var(--glass-rim);
+  }
 }
 @media screen and (max-width: 50rem) {
   :root:not([data-office-theme]) :is(.ts-day button, .ts-editor button, .ts-segmented > .erp-button, .ts-entries-header .erp-button, .ts-entries .ts-buttons .erp-button) {

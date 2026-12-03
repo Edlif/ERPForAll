@@ -4251,7 +4251,15 @@ export class HumanApp {
       if (!records.length) {
         tree = undefined;
         const empty = noContentHelp();
-        empty.replaceChildren(el("h2", t("No records yet")), el("p", t("Create a record to build the organization chart.")));
+        empty.classList.add("view-empty-card");
+        const glyph = el("div", undefined, "view-empty-icon");
+        glyph.setAttribute("aria-hidden", "true");
+        glyph.append(icon("network"));
+        empty.replaceChildren(
+          glyph,
+          el("h2", t("No records yet"), "view-empty-title"),
+          el("p", t("Create a record to build the organization chart."), "view-empty-body"),
+        );
         body.replaceChildren(empty);
         return;
       }
@@ -5427,23 +5435,32 @@ export class HumanApp {
 
       if (!shown) {
         const empty = noContentHelp();
+        empty.classList.add("list-empty-state");
         empty.replaceChildren();
+        const glyph = el("div", undefined, "view-empty-icon");
+        glyph.setAttribute("aria-hidden", "true");
         if (searchModel.getFacets().length > 0) {
+          glyph.append(icon("search"));
           empty.append(
-            el("h2", t("No matching records")),
-            el("p", t("Try another search or clear the filter."))
+            glyph,
+            el("h2", t("No matching records"), "view-empty-title"),
+            el("p", t("Try another search or clear the filter."), "view-empty-body")
           );
         } else if (actionHelp) {
-          const helpDiv = el("div", undefined, "action-help-text");
+          glyph.append(icon("inbox"));
+          const helpDiv = el("div", undefined, "action-help-text view-empty-body");
           helpDiv.textContent = htmlFieldText(actionHelp);
           empty.append(
-            el("h2", t("No {name} records yet", { name: actionTitle })),
+            glyph,
+            el("h2", t("No {name} records yet", { name: actionTitle }), "view-empty-title"),
             helpDiv
           );
         } else {
+          glyph.append(icon("inbox"));
           empty.append(
-            el("h2", t("No {name} records yet", { name: actionTitle })),
-            el("p", canCreate ? t("Create your first {name} record with New.", { name: actionTitle }) : t("There is nothing to show here yet."))
+            glyph,
+            el("h2", t("No {name} records yet", { name: actionTitle }), "view-empty-title"),
+            el("p", canCreate ? t("Create your first {name} record with New.", { name: actionTitle }) : t("There is nothing to show here yet."), "view-empty-body")
           );
         }
         results.append(empty);

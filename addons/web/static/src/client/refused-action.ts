@@ -1,6 +1,7 @@
 /*! SPDX-License-Identifier: MIT OR Apache-2.0 */
 // The page the shell shows in its content area when the server refuses the window action a route names.
 import { button, el } from "./dom.js";
+import { icon } from "./icons.js";
 import { Registry } from "./registry.js";
 import { ClientError, type RpcClient } from "./transport.js";
 import type { Route } from "./route.js";
@@ -66,9 +67,16 @@ export function mountRefusedActionPage(options: {
       options.report(error);
     }
   }
-  const element = el("section", undefined, "refused-action");
+  const element = el("section", undefined, "refused-action view-empty-card");
+  element.dataset["state"] = "setup";
   element.setAttribute("role", "alert");
-  element.append(el("p", REFUSED_ACTION_TEXT, "refused-action-text"),
-    button("Go to home", () => { if (!disposed) options.goHome(); }, "primary refused-action-home"));
+  const glyph = el("div", undefined, "view-empty-icon");
+  glyph.setAttribute("aria-hidden", "true");
+  glyph.append(icon("lock"));
+  element.append(
+    glyph,
+    el("p", REFUSED_ACTION_TEXT, "refused-action-text view-empty-title"),
+    button("Go to home", () => { if (!disposed) options.goHome(); }, "primary refused-action-home view-empty-cta"),
+  );
   return { element, dispose: () => { disposed = true; } };
 }

@@ -170,12 +170,61 @@
   }
 }
 
+.leave-panel[data-state="setup"],
+.leave-panel[data-state="empty"],
+.leave-panel[data-state="error"] {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  max-width: 520px;
+  min-height: 230px;
+  margin: clamp(20px, 6vh, 52px) auto;
+  padding: 36px 28px;
+  text-align: center;
+}
+.leave-panel[data-state="setup"] > p,
+.leave-panel[data-state="empty"] > p,
+.leave-panel[data-state="error"] > p {
+  max-width: 40ch;
+  font-size: 14px;
+  font-weight: 400;
+  line-height: 1.55;
+  color: var(--muted, #48565f);
+}
+.leave-panel[data-state="setup"] .leave-state-icon {
+  background: rgb(217 119 6 / 11%); /* ui-lint: allow raw-colour (setup guidance tint) */
+  border-color: rgb(217 119 6 / 24%); /* ui-lint: allow raw-colour (setup guidance border) */
+  color: #b45309; /* ui-lint: allow raw-colour (setup guidance amber icon) */
+}
+.leave-panel[data-state="error"] .leave-state-icon {
+  background: rgb(220 38 38 / 10%); /* ui-lint: allow raw-colour (error state tint) */
+  border-color: rgb(220 38 38 / 24%); /* ui-lint: allow raw-colour (error state border) */
+  color: var(--danger, #dc2626);
+}
+.leave-retry {
+  margin-top: 8px;
+}
+.leave-retry[hidden],
+.leave-state-icon[hidden],
+.leave-state-title[hidden] {
+  display: none;
+}
+
 /* Apple Liquid Glass alignment for default theme */
 @media screen {
   :root:not([data-office-theme]) .leave-panel {
     border-color: var(--line);
-    border-radius: var(--radius-panel);
+    border-radius: 20px;
     box-shadow: var(--shadow-card);
+  }
+  :root[data-wallpaper]:not([data-office-theme]) .leave-panel {
+    background: var(--wallpaper-sheet-bg);
+    -webkit-backdrop-filter: blur(26px) saturate(185%);
+    backdrop-filter: blur(26px) saturate(185%);
+    border-color: var(--glass-hairline);
+    box-shadow: var(--shadow-card), var(--glass-rim);
   }
   :root:not([data-office-theme]) .leave-balances > div {
     background: var(--glass-bg-subtle);

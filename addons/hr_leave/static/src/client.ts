@@ -43,6 +43,11 @@ export async function dashboard(env: ClientActionEnvironment) {
   const actions = el("div", undefined, "leave-actions");
   actions.append(request);
   bar.append(heading, actions);
+  const stateIcon = el("div", undefined, "view-empty-icon leave-state-icon");
+  stateIcon.setAttribute("aria-hidden", "true");
+  stateIcon.hidden = true;
+  const stateTitle = el("h2", "", "view-empty-title leave-state-title");
+  stateTitle.hidden = true;
   const status = el("p", t("Loading balances…"));
   status.setAttribute("role", "status");
   const balances = el("dl", undefined, "leave-balances");
@@ -51,13 +56,15 @@ export async function dashboard(env: ClientActionEnvironment) {
     () => env.run(() => open("hr_leave.my_requests")),
     "erp-button",
   );
-  const retry = button(t("Retry"), () => env.run(load), "erp-button");
+  const retry = button(t("Retry"), () => env.run(load), "erp-button erp-button-primary view-empty-cta leave-retry");
+  retry.prepend(icon("refresh-cw"));
   retry.hidden = true;
   request.disabled = true;
   records.prepend(icon("calendar"));
   actions.append(records);
   const section = el("section", undefined, "leave-panel");
-  section.append(status, balances, retry);
+  section.dataset.state = "loading";
+  section.append(stateIcon, stateTitle, status, balances, retry);
   const activity = el("div");
   page.append(bar, section, activity);
   env.host.append(page);
@@ -80,6 +87,11 @@ export async function dashboard(env: ClientActionEnvironment) {
       balances.replaceChildren();
       activity.replaceChildren();
       if (data.employee_id === null) {
+        section.dataset.state = "setup";
+        stateIcon.replaceChildren(icon("user-cog"));
+        stateIcon.hidden = false;
+        stateTitle.textContent = t("Employee profile required");
+        stateTitle.hidden = false;
         status.textContent = t(
           "Ask HR to link your account to an active employee in this company.",
         );
@@ -118,9 +130,19 @@ export async function dashboard(env: ClientActionEnvironment) {
         );
         balances.append(line);
       }
-      status.textContent = data.balances.length
-        ? t("Available balances")
-        : t("HR has not configured leave types for this company.");
+      if (data.balances.length) {
+        section.dataset.state = "ready";
+        stateIcon.hidden = true;
+        stateTitle.hidden = true;
+        status.textContent = t("Available balances");
+      } else {
+        section.dataset.state = "empty";
+        stateIcon.replaceChildren(icon("calendar-days"));
+        stateIcon.hidden = false;
+        stateTitle.textContent = t("No leave balances yet");
+        stateTitle.hidden = false;
+        status.textContent = t("HR has not configured leave types for this company.");
+      }
       request.disabled = data.balances.length === 0;
       if (typeof data.employee_id !== "number" || typeof data.date !== "string")
         throw new Error(t("Invalid leave balance response."));
@@ -135,6 +157,11 @@ export async function dashboard(env: ClientActionEnvironment) {
       if (!abort.signal.aborted) activity.replaceChildren(summary);
     } catch (error) {
       if (!abort.signal.aborted) {
+        section.dataset.state = "error";
+        stateIcon.replaceChildren(icon("calendar-days"));
+        stateIcon.hidden = false;
+        stateTitle.textContent = t("Unable to load leave balances");
+        stateTitle.hidden = false;
         status.textContent = errorMessage(error);
         retry.hidden = false;
       }

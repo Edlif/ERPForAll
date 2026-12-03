@@ -81,7 +81,17 @@
 .report-more { padding: 0; margin-inline-start: calc(24px + var(--level, 0) * 20px); background: transparent; border: 0; color: var(--accent); font-size: 13px; font-weight: 500; }
 .report-more:hover:not(:disabled) { text-decoration: underline; }
 .report-more:disabled { opacity: .55; }
-.report-empty { margin: 0; padding: 32px 16px; text-align: center; color: var(--muted); }
+.report-empty { margin: 0; padding: 0; text-align: center; color: var(--muted); }
+.report-sheet .report-empty-card,
+:root:not([data-office-theme]) .report-sheet .report-empty-card,
+:root[data-wallpaper]:not([data-office-theme]) .report-sheet .report-empty-card {
+  margin: 12px auto;
+  background: transparent;
+  border: 0;
+  box-shadow: none;
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
 .report-skeleton { display: flex; flex-direction: column; gap: 12px; padding: 16px; }
 .report-skeleton-row { height: 16px; background: var(--surface-subtle); border-radius: var(--radius-control); }
 @media (prefers-reduced-motion: reduce) { .report-scroll { transition: none; } }

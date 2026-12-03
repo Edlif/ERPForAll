@@ -105,6 +105,30 @@ export async function weekly(env: ClientActionEnvironment): Promise<ClientAction
     dirty = false;
     return result;
   }
+  function renderUnavailable(message: string) {
+    notices.hidden = true;
+    notices.textContent = "";
+    const needsProfile = /\bemployee\b/i.test(message);
+    const card = el("div", undefined, "view-empty-card ts-empty-card");
+    card.dataset["state"] = needsProfile ? "setup" : "unavailable";
+    const glyph = el("div", undefined, "view-empty-icon");
+    glyph.setAttribute("aria-hidden", "true");
+    glyph.append(icon(needsProfile ? "user-cog" : "clock"));
+    const title = el(
+      "h2",
+      needsProfile ? t("Employee profile required") : t("Unable to load timesheet"),
+      "view-empty-title",
+    );
+    const detail = el("p", message, "view-empty-body ts-empty-message");
+    detail.setAttribute("role", "alert");
+    const actions = el("div", undefined, "view-empty-actions");
+    const retryBtn = action(t("Retry"), () => load(""), "primary");
+    retryBtn.classList.add("view-empty-cta");
+    retryBtn.prepend(icon("refresh-cw"));
+    actions.append(retryBtn);
+    card.append(glyph, title, detail, actions);
+    body.replaceChildren(card);
+  }
   async function run(task: () => Promise<void>) {
     if (busy || disposed) return;
     busy = true;
@@ -115,8 +139,13 @@ export async function weekly(env: ClientActionEnvironment): Promise<ClientAction
       await task();
     } catch (err) {
       if (!disposed) {
-        notices.textContent = errorMessage(err);
-        notices.hidden = false;
+        const msg = errorMessage(err);
+        if (!week["start"]) {
+          renderUnavailable(msg);
+        } else {
+          notices.textContent = msg;
+          notices.hidden = false;
+        }
       }
     } finally {
       busy = false;
@@ -545,7 +574,9 @@ export async function weekly(env: ClientActionEnvironment): Promise<ClientAction
   }
   body.textContent = t("Loading timesheet…");
   await run(() => load(""));
-  if (!week["start"]) body.replaceChildren(action(t("Retry"), () => load("")));
+  if (!week["start"] && !body.querySelector(".ts-empty-card")) {
+    renderUnavailable(t("Unable to load timesheet"));
+  }
   return {
     dispose() {
       disposed = true;

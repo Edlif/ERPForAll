@@ -244,14 +244,43 @@ export class ReportScreen implements ClientActionHandle {
     this.scroller.replaceChildren();
     const s = this.shown;
     if (!s) {
-      if (this.failure) return;
+      if (this.failure) {
+        const card = make("div", "view-empty-card report-empty-card");
+        card.dataset["state"] = "unavailable";
+        const glyph = make("div", "view-empty-icon");
+        glyph.setAttribute("aria-hidden", "true");
+        glyph.append(icon("file-text"));
+        const title = make("h2", "view-empty-title", "Report unavailable");
+        const detail = make("p", "view-empty-body", this.failure.message);
+        const actions = make("div", "view-empty-actions");
+        const retry = make("button", "erp-button erp-button-primary view-empty-cta", "Retry");
+        retry.type = "button";
+        retry.prepend(icon("refresh-cw"));
+        retry.addEventListener("click", this.failure.retry);
+        actions.append(retry);
+        card.append(glyph, title, detail, actions);
+        this.scroller.append(card);
+        return;
+      }
       const skeleton = make("div", "report-skeleton"); skeleton.setAttribute("aria-hidden", "true");
       for (let i = 0; i < 6; i++) skeleton.append(make("div", "report-skeleton-row"));
       this.scroller.append(skeleton); return;
     }
     this.scroller.dataset["dim"] = String(this.phase === "refreshing");
     const visible = data.visibleLines(s.lines, s.options, s.filters.serverSearch);
-    if (!visible.length) { this.scroller.append(make("p", "report-empty", "No data for these filters")); return; }
+    if (!visible.length) {
+      const card = make("div", "view-empty-card report-empty-card");
+      const glyph = make("div", "view-empty-icon");
+      glyph.setAttribute("aria-hidden", "true");
+      glyph.append(icon("file-text"));
+      card.append(
+        glyph,
+        make("h2", "view-empty-title", "No report data"),
+        make("p", "report-empty view-empty-body", "No data for these filters"),
+      );
+      this.scroller.append(card);
+      return;
+    }
     this.syncCurrencies(s.lines);
     const cols = data.columns(s.options), groups = data.periods(s.options);
     this.root.dataset["singleColumn"] = String(cols.length === 1);
