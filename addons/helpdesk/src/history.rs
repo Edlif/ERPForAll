@@ -150,13 +150,18 @@ impl Original {
         let mut seen = BTreeSet::new();
         for event in &self.events {
             let at = timestamp(&event.at)?;
-            if !(opened..=resolved).contains(&at)
-                || event.key.trim().is_empty()
+            if at < opened || (at > resolved && !matches!(event.kind.as_str(), "team" | "assignee"))
+            {
+                return Err(Error::validation(
+                    "Original events must follow opening. Only a team or assignee observation may follow final resolution.",
+                ));
+            }
+            if event.key.trim().is_empty()
                 || event.kind.trim().is_empty()
                 || !seen.insert(&event.key)
             {
                 return Err(Error::validation(
-                    "Each original event needs a unique identity, a kind and a time within the case.",
+                    "Each original event needs a unique identity and a kind.",
                 ));
             }
         }

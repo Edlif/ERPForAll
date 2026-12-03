@@ -413,7 +413,9 @@ fn a_manager_restores_closed_evidence_without_live_service_effects() {
             "user_id":agent,"opened_at":"2021-06-01 10:00:00","first_response_at":"2021-06-01 10:15:00",
             "response_due_at":"2021-06-01 12:00:00","resolved_at":"2021-06-04 18:00:00",
             "events":[{"key":"e1","kind":"first resolution","at":"2021-06-02 17:30:00","actor_id":agent},
-            {"key":"e2","kind":"reopened","at":"2021-06-03 08:00:00","actor_id":customer}]});
+            {"key":"e2","kind":"reopened","at":"2021-06-03 08:00:00","actor_id":customer},
+            {"key":"e3","kind":"team","at":"2021-06-06 12:00:00","author_partner_id":contact,"previous":"Field","value":"Office"},
+            {"key":"e4","kind":"assignee","at":"2021-06-10 08:30:00","actor_id":agent,"previous":"Prior assignee"}]});
         let arg = |src: &Json| ("original", Value::Str(src.to_string().into()));
         let mut tx = start(&orm, agent).await;
         assert_eq!(
@@ -448,6 +450,20 @@ fn a_manager_restores_closed_evidence_without_live_service_effects() {
                 .await
                 .is_err()
         );
+        for (kind, at) in [
+            ("stage", "2021-06-06 12:00:00"),
+            ("closed", "2021-06-06 12:00:00"),
+            ("assignee", "2021-05-31 12:00:00"),
+        ] {
+            let mut wrong = source.clone();
+            wrong["events"][2]["kind"] = kind.into();
+            wrong["events"][2]["at"] = at.into();
+            assert!(
+                call(&mut tx, "restore_closed_history", &[arg(&wrong)])
+                    .await
+                    .is_err()
+            );
+        }
         let ticket = call(&mut tx, "restore_closed_history", &[arg(&source)])
             .await
             .unwrap()
