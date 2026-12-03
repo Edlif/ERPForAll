@@ -1,54 +1,96 @@
 /*! SPDX-License-Identifier: MIT OR Apache-2.0 */
-import { button, el } from "./dom.js";
+import { el } from "./dom.js";
 import { icon, menuIcon } from "./icons.js";
+import type { MenuDestination } from "./menu-search.js";
 
-export interface MenuSearchEntry { id: number; label: string; action: number; menu: number; icon: string | null }
+interface SearchOptions {
+  find(query: string): readonly MenuDestination[];
+  href(entry: MenuDestination): string;
+  choose(entry: MenuDestination): void;
+}
 let nextSearch = 0;
-/** A search of already-authorized menus, never a substitute for a record-search service. */
-export function headerMenuSearch(env: { entries(): readonly MenuSearchEntry[]; choose(entry: MenuSearchEntry): void }): { node: HTMLElement; ready(): void; dispose(): void } {
-  const node = el("div", undefined, "office-header-search"), input = el("input"), results = el("div", undefined, "office-menu-results");
-  input.type = "search"; input.maxLength = 160; input.placeholder = "Search apps and menus…"; input.disabled = true;
+
+/** Shared inline and popover combobox. Native links retain middle-click and modified-click behavior. */
+export function menuSearchResults(input: HTMLInputElement, options: SearchOptions, inline = false) {
+  const results = el("div", undefined, inline ? "home-menu-results" : "office-menu-results");
+  results.id = `menu-search-results-${++nextSearch}`; results.setAttribute("role", "listbox"); results.hidden = true;
+  input.type = "search"; input.maxLength = 160; input.placeholder = "Search apps and menus…";
   input.setAttribute("aria-label", "Search apps and menus"); input.setAttribute("role", "combobox");
   input.setAttribute("aria-autocomplete", "list"); input.setAttribute("aria-expanded", "false");
-  results.id = `header-menu-results-${++nextSearch}`; results.setAttribute("role", "listbox"); results.hidden = true;
-  input.setAttribute("aria-controls", results.id); node.append(icon("search"), input, results);
-  let shown: readonly MenuSearchEntry[] = [], active = -1, disposed = false;
-  const close = (): void => { results.hidden = true; input.setAttribute("aria-expanded", "false"); input.removeAttribute("aria-activedescendant"); active = -1; };
-  const select = (entry: MenuSearchEntry): void => { input.value = ""; input.focus(); close(); env.choose(entry); };
-  const highlight = (): void => {
-    [...results.querySelectorAll<HTMLElement>('[role="option"]')].forEach((option, index) => option.setAttribute("aria-selected", String(index === active)));
+  input.setAttribute("aria-controls", results.id);
+  let shown: readonly MenuDestination[] = [], active = -1;
+  const close = (): void => {
+    results.hidden = true; input.setAttribute("aria-expanded", "false"); input.removeAttribute("aria-activedescendant"); active = -1;
+  };
+  const select = (entry: MenuDestination): void => {
+    if (!inline) { input.value = ""; input.focus(); close(); }
+    options.choose(entry);
+  };
+  function highlight(index: number, scroll: boolean): void {
+    results.children[active]?.setAttribute("aria-selected", "false");
+    active = index;
     const option = results.children[active];
-    if (option instanceof HTMLElement) { input.setAttribute("aria-activedescendant", option.id); option.scrollIntoView?.({ block: "nearest" }); }
-    else input.removeAttribute("aria-activedescendant");
-  };
-  const render = (): void => {
-    if (input.disabled) return;
-    const query = input.value.trim().normalize("NFKC").toLowerCase();
-    shown = env.entries().filter(entry => entry.label.normalize("NFKC").toLowerCase().includes(query)).slice(0, 20);
-    active = -1; results.replaceChildren();
+    if (option instanceof HTMLElement) {
+      input.setAttribute("aria-activedescendant", option.id); option.setAttribute("aria-selected", "true");
+      if (scroll) option.scrollIntoView?.({ block: "nearest" });
+    } else input.removeAttribute("aria-activedescendant");
+  }
+  const render = (): number => {
+    if (input.disabled || inline && !input.value.trim()) { close(); return 0; }
+    shown = options.find(input.value);
+    active = -1;
+    const fragment = document.createDocumentFragment();
     for (const [index, entry] of shown.entries()) {
-      const option = button(entry.label, () => select(entry), "office-menu-option");
-      option.prepend(menuIcon(entry.icon));
-      option.id = `${results.id}-${index}`; option.setAttribute("role", "option"); option.setAttribute("aria-selected", "false"); option.tabIndex = -1;
-      results.append(option);
+      const option = el("a", entry.path, inline ? "home-menu-result" : "office-menu-option");
+      option.href = options.href(entry);
+      option.id = `${results.id}-${index}`; option.tabIndex = -1; option.dataset["menuId"] = String(entry.id);
+      option.setAttribute("role", "option"); option.setAttribute("aria-selected", "false");
+      if (!inline || entry.id === entry.root) option.prepend(menuIcon(entry.icon));
+      option.addEventListener("click", event => {
+        if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+        event.preventDefault(); select(entry);
+      });
+      fragment.append(option);
     }
-    if (!shown.length) results.append(el("p", "No matching apps or menus.", "office-menu-empty"));
-    results.hidden = false; input.setAttribute("aria-expanded", "true"); input.removeAttribute("aria-activedescendant");
+    if (!shown.length) fragment.append(el("p", "No matching apps or menus.", inline ? "home-menu-empty" : "office-menu-empty"));
+    results.replaceChildren(fragment); results.hidden = false; input.setAttribute("aria-expanded", "true");
+    highlight(inline && shown.length ? 0 : -1, false);
+    results.scrollTop = 0;
+    return shown.length;
   };
-  input.addEventListener("input", render); input.addEventListener("focus", render);
-  input.addEventListener("blur", event => { if (!(event.relatedTarget instanceof Node) || !node.contains(event.relatedTarget)) close(); });
   input.addEventListener("keydown", event => {
-    if (input.disabled) return;
-    if (event.key === "Escape") { event.preventDefault(); event.stopPropagation(); close(); return; }
+    if (input.disabled || event.isComposing) return;
+    if (event.key === "Escape" && !inline) { event.preventDefault(); event.stopPropagation(); close(); return; }
     if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+      if (inline && results.hidden) return;
       event.preventDefault(); if (results.hidden) render();
-      if (shown.length) { active = active < 0 ? (event.key === "ArrowDown" ? 0 : shown.length - 1) : (active + (event.key === "ArrowDown" ? 1 : -1) + shown.length) % shown.length; highlight(); }
+      if (shown.length) {
+        const next = active < 0 ? (event.key === "ArrowDown" ? 0 : shown.length - 1)
+          : (active + (event.key === "ArrowDown" ? 1 : -1) + shown.length) % shown.length;
+        highlight(next, true);
+      }
     } else if (event.key === "Enter" && !results.hidden) {
       const entry = shown[active] ?? (shown.length === 1 ? shown[0] : undefined);
-      if (entry) { event.preventDefault(); select(entry); }
-    } else if (event.key === "Tab") close();
+      if (entry) {
+        event.preventDefault();
+        if (event.metaKey || event.ctrlKey) window.open(options.href(entry), "_blank", "noopener,noreferrer");
+        else select(entry);
+      }
+    } else if (event.key === "Tab" && !inline) close();
   });
+  return { results, render, close };
+}
+
+export function headerMenuSearch(options: SearchOptions): { node: HTMLElement; ready(): void; dispose(): void } {
+  const node = el("div", undefined, "office-header-search"), input = el("input");
+  const { results, render, close } = menuSearchResults(input, options);
+  input.disabled = true; node.append(icon("search"), input, results);
+  input.addEventListener("input", render); input.addEventListener("focus", render);
+  input.addEventListener("blur", event => { if (!(event.relatedTarget instanceof Node) || !node.contains(event.relatedTarget)) close(); });
   const outside = (event: Event): void => { if (event.target instanceof Node && !node.contains(event.target)) close(); };
   document.addEventListener("pointerdown", outside);
-  return { node, ready(): void { if (!disposed) input.disabled = false; }, dispose(): void { disposed = true; input.disabled = true; document.removeEventListener("pointerdown", outside); close(); results.replaceChildren(); } };
+  let disposed = false;
+  return { node, ready(): void { if (!disposed) input.disabled = false; }, dispose(): void {
+    disposed = true; input.disabled = true; document.removeEventListener("pointerdown", outside); close(); results.replaceChildren();
+  } };
 }

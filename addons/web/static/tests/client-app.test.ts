@@ -2077,7 +2077,9 @@ test("root /erp navigation reuses buildHomeContent with app search input and til
       roots: [10, 11],
       nodes: [
         { module: null, id: 10, parent_id: null, label: "Notes", action_id: 20, children: [], icon: null },
-        { module: null, id: 11, parent_id: null, label: "Settings", action_id: 21, children: [], icon: null }
+        { module: null, id: 11, parent_id: null, label: "Settings", action_id: null, children: [12], icon: null },
+        { module: null, id: 12, parent_id: 11, label: "Technical", action_id: null, children: [13], icon: null },
+        { module: null, id: 13, parent_id: 12, label: "Notes", action_id: 20, children: [], icon: null }
       ]
     } : (path.endsWith("erp_load_web_action") || path.endsWith("erp_load_web_action_views")) ? actionMetadata(path, {
       wire_major: 1,
@@ -2113,15 +2115,28 @@ test("root /erp navigation reuses buildHomeContent with app search input and til
   expect(document.activeElement).toBe(searchInput);
   expect(root.querySelectorAll('.app-tile[data-menu-id="10"]')).toHaveLength(1);
 
-  // Search filters tiles in /erp content
-  searchInput.value = "Settings";
-  searchInput.dispatchEvent(new Event("input"));
-  expect(settingsTile.style.display).toBe("");
-  expect(notesTile.style.display).toBe("none");
+  const grid = content.querySelector<HTMLElement>(".home-grid")!;
+  const results = content.querySelector<HTMLElement>(".home-menu-results")!;
+  const search = (query: string) => { searchInput.value = query; searchInput.dispatchEvent(new Event("input")); };
+  search("/set");
+  expect(grid.hidden).toBe(true);
+  expect([...results.querySelectorAll('[role="option"]')].map(option => option.textContent)).toEqual([
+    "Settings", "Settings / Technical", "Settings / Technical / Notes"
+  ]);
+  search("technical notes");
+  const destination = results.querySelector<HTMLAnchorElement>('[role="option"]')!;
+  expect(destination.textContent).toBe("Settings / Technical / Notes");
+  expect(new URL(destination.href).searchParams.get("menu")).toBe("13");
+  expect(searchInput.getAttribute("aria-activedescendant")).toBe(destination.id);
+  search("no match");
+  expect(results.textContent).toBe("No matching apps or menus.");
+  expect(searchInput.hasAttribute("aria-activedescendant")).toBe(false);
 
   // Clicking an app tile navigates to the app
   searchInput.value = "";
   searchInput.dispatchEvent(new Event("input"));
+  expect(grid.hidden).toBe(false);
+  expect(results.hidden).toBe(true);
   notesTile.click();
   await vi.waitFor(() => expect(entryUrl().pathname).toBe("/erp/action-20"));
 });

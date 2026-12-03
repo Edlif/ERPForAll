@@ -11008,3 +11008,28 @@ select.styled-select::picker-icon { display: none; }
     border-radius: 20px;
   }
 }
+
+.home-menu-container .home-grid[hidden],
+.home-menu-results[hidden] { display: none; }
+.home-menu-results {
+  max-height: min(56vh, 32rem);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 8px 16px 16px;
+}
+.home-menu-result {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 36px;
+  padding: 5px 12px;
+  border-radius: var(--radius-control);
+  color: var(--text);
+  text-decoration: none;
+  overflow-wrap: anywhere;
+}
+.home-menu-result > :is(svg, img) { width: 20px; height: 20px; flex: none; }
+.home-menu-result:is(:hover, [aria-selected="true"]) {
+  color: var(--selected-text);
+  background: var(--hover);
+}

@@ -24,7 +24,8 @@ import { ErrorDialog } from "./error-dialog.js";
 import { ClientErrorReporter, type ReportKind } from "./client-report.js";
 import { MobileDrawer } from "./mobile-drawer.js";
 import { documentScroller, lockDocumentScroll } from "./scroll-lock.js";
-import { headerMenuSearch } from "./header-search.js";
+import { headerMenuSearch, menuSearchResults } from "./header-search.js";
+import { indexMenus, searchMenus, type MenuDestination } from "./menu-search.js";
 import { columnChoices } from "./column-choices.js";
 import { resizeColumns } from "./columns.js";
 import { createListTabs, decodeSelectionCounts } from "./list-tabs.js";
@@ -274,6 +275,7 @@ export class HumanApp {
   private readonly userId: number;
   private readonly companyId: number;
   private menus = new Map<number, Menu>();
+  private menuDestinations: MenuDestination[] = [];
   private navigationRequest = 0;
   private readonly metadata = new MetadataCache();
   private readonly panelRecovery = new PanelRecoverySafety();
@@ -679,12 +681,12 @@ export class HumanApp {
     // The authorized menus are a built-in provider, so "Con" finds Contacts; an empty query lists the first ones.
     providers.push({
       provide: ({ searchValue }) => {
-        const query = searchValue.trim().normalize("NFKC").toLowerCase();
-        return [...this.menus.values()].flatMap(menu => {
-          const target = this.defaultActionForMenu(menu.id);
-          if (!target || !menu.label.normalize("NFKC").toLowerCase().includes(query)) return [];
-          return [{ id: `menu-${menu.id}`, name: menu.label, icon: menu.icon, category: "Menus", action: () => this.navigate({ action: String(target.action), menu: String(target.menu) }) }];
-        }).slice(0, 50);
+        const hits = searchValue.trim() ? searchMenus(this.menuDestinations, searchValue) : this.menuDestinations.slice(0, 50);
+        return hits.map(entry => {
+          const route = this.menuDestinationRoute(entry);
+          return { id: `menu-${entry.id}`, name: entry.path, icon: entry.icon, category: "Menus",
+            href: routeUrl(route), action: () => this.navigate(route) };
+        });
       }
     });
     if (this.debug) {
@@ -771,11 +773,9 @@ export class HumanApp {
     if (office) {
       this.renderSidebarToggle();
       const search = headerMenuSearch({
-        entries: () => [...this.menus.values()].flatMap(menu => {
-          const target = this.defaultActionForMenu(menu.id);
-          return target ? [{ id: menu.id, label: menu.label, icon: menu.icon, ...target }] : [];
-        }),
-        choose: entry => this.run(() => this.navigate({ action: String(entry.action), menu: String(entry.menu) }))
+        find: query => query.trim() ? searchMenus(this.menuDestinations, query) : this.menuDestinations.slice(0, 20),
+        href: entry => routeUrl(this.menuDestinationRoute(entry)),
+        choose: entry => this.run(() => this.navigate(this.menuDestinationRoute(entry)))
       });
       this.headerMenuSearchReady = search.ready;
       this.header.append(search.node); this.disposeHeader.push(search.dispose);
@@ -1421,6 +1421,7 @@ export class HumanApp {
     for (const id of serverRoots) walk(id, 0);
     if (visited.size !== menus.size) throw new ClientError("server", "Unreachable menu nodes.");
     this.menus = menus;
+    this.menuDestinations = indexMenus(displayRoots, menus);
     this.rootMenuIds = displayRoots;
     // Settings identity ties follow server order, independent of a personal home-menu reorder.
     this.settingsRootMenuIds = serverRoots;
@@ -1927,6 +1928,10 @@ export class HumanApp {
     }
   }
 
+  private menuDestinationRoute(entry: MenuDestination): Route {
+    return { action: String(entry.action), menu: String(entry.menu), cids: this.activeCompanyIds.map(String) };
+  }
+
   private buildHomeContent(isOverlay = false): HTMLElement {
     const homeContent = el("div", undefined, "home-menu-container");
     const header = el("div", undefined, "home-menu-header");
@@ -1935,9 +1940,6 @@ export class HumanApp {
     searchIconWrap.append(icon("search"));
 
     const searchInput = el("input", undefined, "home-menu-search");
-    searchInput.type = "search";
-    searchInput.placeholder = "Search applications…";
-    searchInput.setAttribute("aria-label", "Search apps");
 
     const countBadge = el("span", undefined, "home-menu-count");
     countBadge.setAttribute("aria-live", "polite");
@@ -1971,23 +1973,35 @@ export class HumanApp {
     categoriesBar.setAttribute("aria-label", "Application categories");
 
     const grid = el("div", undefined, "home-grid");
-    const emptyState = el("p", "No matching applications.", "home-menu-empty hidden");
-
     let activeCategory = "all";
+    const search = menuSearchResults(searchInput, {
+      find: query => {
+        const roots = activeCategory === "all" ? undefined : new Set(this.rootMenuIds.filter(id =>
+          this.appCategoryFor(this.menus.get(id)!.module).key === activeCategory));
+        return searchMenus(this.menuDestinations, query, roots);
+      },
+      href: entry => routeUrl(this.menuDestinationRoute(entry)),
+      choose: entry => this.run(async () => {
+        this.closeHomeMenu();
+        await this.navigate(this.menuDestinationRoute(entry));
+      }),
+    }, true);
 
     const applyFilters = (): void => {
-      const term = searchInput.value.toLowerCase().trim();
+      const searching = !!searchInput.value.trim();
+      grid.hidden = searching;
+      const matches = search.render();
+      if (searching) {
+        countBadge.textContent = matches === 1 ? "1 result" : `${matches} results`;
+        return;
+      }
       let visibleCount = 0;
       for (const tile of grid.querySelectorAll<HTMLElement>(".app-tile")) {
-        const textContent = tile.textContent?.toLowerCase() || "";
-        const categoryMatches = activeCategory === "all" || tile.dataset["category"] === activeCategory;
-        const termMatches = !term || textContent.includes(term);
-        const visible = categoryMatches && termMatches;
+        const visible = activeCategory === "all" || tile.dataset["category"] === activeCategory;
         tile.style.display = visible ? "" : "none";
         if (visible) visibleCount++;
       }
       countBadge.textContent = visibleCount === 1 ? "1 app" : `${visibleCount} apps`;
-      emptyState.classList.toggle("hidden", visibleCount > 0 || grid.childElementCount === 0);
     };
 
     const renderCategories = (): void => {
@@ -2139,7 +2153,7 @@ export class HumanApp {
 
     searchInput.addEventListener("input", applyFilters);
 
-    homeContent.append(header, backdropPanel, categoriesBar, grid, emptyState);
+    homeContent.append(header, backdropPanel, categoriesBar, grid, search.results);
     return homeContent;
   }
 
