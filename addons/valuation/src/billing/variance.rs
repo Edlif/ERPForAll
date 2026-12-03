@@ -3,11 +3,11 @@
 //! A difference caused solely by missing goods or an outstanding invoice stays open in GRNI.
 use super::{BillClearing, db};
 use crate::ledger;
+use erp_addon_account::smart_buttons::{domain_window, leaf};
 use erp_sdk::{
     Operation,
     money::{ExactRatio, Increment, RoundingMode},
     prelude::*,
-    serde_json::json,
 };
 
 erp_sdk::model_ref!(Evidence = "stock.cost.ledger.row");
@@ -309,13 +309,41 @@ fn action(ids: Vec<i64>) -> Value {
     named_action(ids, "Purchase price difference review")
 }
 fn named_action(ids: Vec<i64>, name: &str) -> Value {
-    Value::Json(Arc::new(
-        json!({"type":"ir.actions.act_window","name":name,"res_model":"stock.cost.adjustment","views":[[false,"list"],[false,"form"]],"domain":[["id","in",ids]]}),
-    ))
+    domain_window(
+        name,
+        "stock.cost.adjustment",
+        vec![],
+        vec![leaf(
+            "id",
+            "in",
+            Value::list(ids.into_iter().map(Value::Int)),
+        )],
+    )
 }
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn difference_review_opens_only_the_selected_adjustments() {
+        let result = action(vec![3, 8]);
+        let Value::Map(result) = result else {
+            panic!("expected a window action")
+        };
+        assert_eq!(result.get("target"), Some(&Value::str("current")));
+        assert_eq!(
+            result.get("res_model"),
+            Some(&Value::str("stock.cost.adjustment"))
+        );
+        assert_eq!(
+            result.get("domain"),
+            Some(&Value::list([leaf(
+                "id",
+                "in",
+                Value::list([Value::Int(3), Value::Int(8)])
+            )]))
+        );
+    }
     #[test]
     fn a_new_receipt_or_credit_invalidates_approval_of_a_previous_review() {
         assert!(require_current(4, 4).is_ok());

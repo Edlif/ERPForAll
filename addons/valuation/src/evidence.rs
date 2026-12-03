@@ -2,6 +2,7 @@
 //! Navigate back to immutable stock evidence from the posted journal or vendor bill.
 mod movements;
 
+use erp_addon_account::smart_buttons::{domain_window, leaf};
 use erp_sdk::{Operation, prelude::*, serde_json::json};
 use std::collections::BTreeMap;
 erp_sdk::model_ref!(Voucher = "account.move");
@@ -72,10 +73,16 @@ async fn open(
             "Accounting access is required for financial stock evidence.",
         ));
     }
-    let id = record.int()?;
-    Ok(Value::Json(Arc::new(
-        json!({"type":"ir.actions.act_window","name":title,"res_model":model,"views":[[false,"list"],[false,"form"]],"domain":[[key,"=",id]]}),
-    )))
+    Ok(evidence_list(title, model, key, record.int()?))
+}
+
+fn evidence_list(title: &str, model: &str, key: &str, voucher: i64) -> Value {
+    domain_window(
+        title,
+        model,
+        vec![],
+        vec![leaf(key, "=", Value::Int(voucher))],
+    )
 }
 #[methods(Voucher, addon = "valuation")]
 impl StockEvidence {
@@ -161,5 +168,39 @@ impl StockEvidence {
             "Inventory NRV allowance",
         )
         .await
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn receipt_matching_opens_the_current_list_filtered_to_the_bill() {
+        let action = evidence_list(
+            "Inventory bill clearing",
+            "stock.cost.bill.clearing",
+            "bill_id",
+            47,
+        );
+        let Value::Map(action) = action else {
+            panic!("expected a window action")
+        };
+        assert_eq!(action.get("target"), Some(&Value::str("current")));
+        assert_eq!(
+            action.get("res_model"),
+            Some(&Value::str("stock.cost.bill.clearing"))
+        );
+        assert_eq!(
+            action.get("domain"),
+            Some(&Value::list([leaf("bill_id", "=", Value::Int(47))]))
+        );
+        assert_eq!(
+            action.get("views"),
+            Some(&Value::list([
+                Value::list([Value::False, Value::str("list")]),
+                Value::list([Value::False, Value::str("form")]),
+            ]))
+        );
     }
 }

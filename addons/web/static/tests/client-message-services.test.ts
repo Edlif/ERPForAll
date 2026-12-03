@@ -1,6 +1,7 @@
 /*! SPDX-License-Identifier: MIT OR Apache-2.0 */
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 import { MessageServices } from '../src/client/messages.js';
+import { ErrorDialog } from '../src/client/error-dialog.js';
 import { ClientError } from '../src/client/transport.js';
 let messages:MessageServices|undefined;
 const showDescriptor=Object.getOwnPropertyDescriptor(HTMLDialogElement.prototype,'showModal');
@@ -39,6 +40,27 @@ test('notifications follow active modal and teardown prevents late resurrection'
  expect(parent.dialog.querySelector('.client-notification')?.textContent).toContain('Inside');
  parent.close();expect(root.querySelector('.client-notifications')).not.toBeNull();service.dispose();
  expect(document.querySelector('.client-notifications')).toBeNull();expect(()=>service.notice('Late')).toThrowError(expect.objectContaining({kind:'validation'}));
+});
+
+test.each([false, true])('error leaves form notices on the main window (over another dialog: %s)', nested => {
+ const {root, service} = setup();
+ const parent = nested ? service.dialogs.open({title:'Edit', body:'Record'}) : undefined;
+ service.notice('Before the error', {sticky:true});
+ const error = new ErrorDialog(service.dialogs);
+ error.show(new ClientError('validation','Check the field',422,{
+   endpoint:'/test', status:422, name:'erp.exceptions.ValidationError'
+ }));
+ service.notice('While reading the error', {sticky:true});
+ const modal = service.dialogs.active()!;
+ expect(modal.querySelector('.client-notifications')).toBeNull();
+ expect(root.querySelectorAll('.client-notification')).toHaveLength(2);
+ const close = modal.querySelector<HTMLButtonElement>('[data-error-close]')!;
+ expect(document.activeElement).toBe(close);
+ close.click();
+ expect(service.dialogs.active()).toBe(parent?.dialog);
+ expect(service.notifications.node.parentElement).toBe(parent?.dialog ?? root);
+ parent?.close();
+ expect(root.querySelectorAll('.client-notification')).toHaveLength(2);
 });
 
 test('throwing overlay cleanup cannot leave other protected message scopes alive',()=>{

@@ -33,7 +33,11 @@ export class MessageServices {
     this.popovers = new PopoverService(host, scopedReport);
     this.tooltips = new TooltipService(this.popovers, scopedReport);
     this.dialogs = new DialogService(scopedReport, dialog => {
-      if (!this.dead) (dialog ?? host).append(this.notifications.node);
+      if (this.dead) return;
+      // Keep form notices on the page while an error is being read. In a working
+      // dialog (e.g. export) its feedback and actions still belong to that dialog.
+      const owner = dialog && !dialog.classList.contains("client-error-dialog") ? dialog : host;
+      if (this.notifications.node.parentElement !== owner) owner.append(this.notifications.node);
     });
   }
   notice(message: string, options: NotificationOptions = {}): void {
