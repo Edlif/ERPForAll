@@ -79,7 +79,9 @@ impl WebApp {
             origin: self.config.origin(),
             printer: self.report.as_deref().filter(|p| p.mcp_enabled()),
         };
-        let mut result = request.dispatch(body).await;
+        let mut result = request
+            .dispatch(body, self.config.startup_limits().rpc_body_bytes())
+            .await;
         let response = match &mut result {
             Ok(res) | Err(res) => res,
         };
@@ -106,10 +108,8 @@ struct McpRequest<'a> {
 }
 
 impl McpRequest<'_> {
-    async fn dispatch(self, body: Body) -> HttpResult<Response> {
-        let bytes = to_bytes(body, 1024 * 1024)
-            .await
-            .map_err(|_| response(StatusCode::PAYLOAD_TOO_LARGE, "Request too large"))?;
+    async fn dispatch(self, body: Body, byte_limit: u64) -> HttpResult<Response> {
+        let bytes = read_rpc_body(body, byte_limit).await?;
         let message: Message = match serde_json::from_slice(&bytes) {
             Ok(message) => message,
             Err(error) if error.is_syntax() || error.is_eof() => {

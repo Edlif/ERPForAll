@@ -6,7 +6,7 @@
 use crate::{boundary, config::ServerConfig, redirect::RedirectPolicy, routes};
 use axum::{
     Router,
-    body::{Body, to_bytes},
+    body::{Body, Bytes, to_bytes},
     http::{HeaderMap, HeaderValue, Method, Request, StatusCode, header},
     response::{IntoResponse, Response},
 };
@@ -1303,12 +1303,7 @@ impl WebApp {
             // A Transaction retains its pooled connection after rollback for reuse. RPC or
             // lifecycle execution must be able to acquire that slot after this preflight.
             drop(request_tx);
-            let bytes = to_bytes(body, 1024 * 1024).await.map_err(|_| {
-                response(
-                    StatusCode::PAYLOAD_TOO_LARGE,
-                    "JSON body exceeds 1048576 bytes",
-                )
-            })?;
+            let bytes = read_rpc_body(body, self.config.startup_limits().rpc_body_bytes()).await?;
             if uninstall_preview {
                 #[derive(serde::Deserialize)]
                 #[serde(deny_unknown_fields)]
@@ -3170,6 +3165,16 @@ fn response(status: StatusCode, text: impl Into<String>) -> Response {
 fn bad(text: impl Into<String>) -> Response {
     response(StatusCode::BAD_REQUEST, text)
 }
+async fn read_rpc_body(body: Body, byte_limit: u64) -> HttpResult<Bytes> {
+    let limit = usize::try_from(byte_limit).map_err(|_| internal())?;
+    to_bytes(body, limit).await.map_err(|_| {
+        response(
+            StatusCode::PAYLOAD_TOO_LARGE,
+            format!("JSON body exceeds {limit} bytes (limits.rpc_body_bytes)"),
+        )
+    })
+}
+
 fn internal() -> Response {
     response(StatusCode::INTERNAL_SERVER_ERROR, "Internal server error")
 }
@@ -3536,6 +3541,23 @@ mod tests {
                 .await
                 .unwrap_err();
             assert_eq!(refusal.status(), StatusCode::UNSUPPORTED_MEDIA_TYPE);
+        }
+    }
+
+    #[tokio::test]
+    #[allow(clippy::unwrap_used, reason = "test assertions")]
+    async fn rpc_body_reader_obeys_both_sides_of_the_configured_boundary() {
+        for limit in [64 * 1024_usize, 2 * 1024 * 1024] {
+            let body = Body::from(vec![b' '; limit]);
+            assert_eq!(
+                read_rpc_body(body, limit as u64).await.unwrap().len(),
+                limit
+            );
+            let body = Body::from(vec![b' '; limit + 1]);
+            let response = read_rpc_body(body, limit as u64).await.unwrap_err();
+            assert_eq!(response.status(), StatusCode::PAYLOAD_TOO_LARGE);
+            let detail = to_bytes(response.into_body(), 1024).await.unwrap();
+            assert!(String::from_utf8_lossy(&detail).contains(&format!("{limit} bytes")));
         }
     }
 
