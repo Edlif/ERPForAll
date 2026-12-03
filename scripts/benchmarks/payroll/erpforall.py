@@ -92,15 +92,15 @@ for i in range(fixture.REPEATS):
             "date_from": fixture.START, "date_to": fixture.END, "structure_id": structure}])
     run = int(run)
     count = statements()
-    start = time.perf_counter()
-    rpc("hr.payslip.run", "action_compute", {"ids": [run]})
-    seconds = time.perf_counter() - start
+    with fixture.timed_sample(db, application_pid=os.environ.get("PAYROLL_BENCH_APP_PID")) as timing:
+        rpc("hr.payslip.run", "action_compute", {"ids": [run]})
+    seconds = timing["seconds"]
     queries = statements() - count
     lines = query(f"""SELECT s.employee_id,l.code,l.amount FROM hr_payslip_line l
                       JOIN hr_payslip s ON s.id=l.slip_id WHERE s.run_id={run}""")
     nets = query(f"SELECT employee_id,net_amount FROM hr_payslip WHERE run_id={run}")
     digest = fixture.verify(((indices[int(emp)], code, n) for emp, code, n in lines),
                             {indices[int(emp)]: n for emp, n in nets})
-    samples.append({"seconds": seconds, "sql_statements": queries, "digest": digest})
+    samples.append({**timing, "sql_statements": queries, "digest": digest})
     print(f"Sample {i+1}: {seconds:.3f}s, {queries} statements, {digest[:12]}", flush=True)
 fixture.report("ERPForAll hr_payroll", samples)

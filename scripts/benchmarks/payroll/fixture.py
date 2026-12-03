@@ -1,10 +1,15 @@
 """Shared deterministic monthly payroll and result checks for both benchmark drivers."""
+import contextlib
 import hashlib
 import json
 import math
 import os
 import re
 import statistics
+import subprocess
+import sys
+import time
+from pathlib import Path
 from decimal import Decimal
 
 COUNT = int(os.environ.get("PAYROLL_BENCH_COUNT", "1000"))
@@ -72,3 +77,43 @@ def report(system, samples):
         with open(out, "w", encoding="utf-8") as stream:
             json.dump(output, stream, indent=2)
             stream.write("\n")
+
+@contextlib.contextmanager
+def timed_sample(database, *, application_pid):
+    """Wall time through commit; optional macOS hardware counters and PostgreSQL WAL."""
+    sample = {}
+    postmaster = os.environ.get("PAYROLL_BENCH_POSTMASTER_PID")
+    if not postmaster:
+        start = time.perf_counter()
+        yield sample
+        sample["seconds"] = time.perf_counter() - start
+        return
+
+    if not application_pid:
+        raise ValueError("Supply the ERP server PID for hardware measurement")
+
+    def storage():
+        # Snapshots are outside the sampled interval; PGHOST and PGPORT select the isolated cluster.
+        query = """SELECT pg_wal_lsn_diff(pg_current_wal_insert_lsn(), '0/0')::bigint,
+                          pg_total_relation_size('hr_payslip') + pg_total_relation_size('hr_payslip_line')"""
+        out = subprocess.check_output(["psql", "-X", "-At", "-F", ",", "-v", "ON_ERROR_STOP=1",
+                                       "-d", database, "-c", query], text=True)
+        return tuple(map(int, out.strip().split(",")))
+
+    before = storage()
+    command = [sys.executable, str(Path(__file__).with_name("hardware.py")), str(application_pid), postmaster]
+    with subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True) as process:
+        if process.stdout.readline().strip() != "ready":
+            raise RuntimeError("The hardware sampler did not start")
+        start = time.perf_counter()
+        try:
+            yield sample
+        finally:
+            sample["seconds"] = time.perf_counter() - start
+            output, _ = process.communicate("\n", timeout=20)
+        if process.returncode:
+            raise RuntimeError("The hardware sampler failed")
+    hardware = json.loads(output)
+    after = storage()
+    hardware.update(wal_bytes=after[0] - before[0], slip_table_growth_bytes=after[1] - before[1])
+    sample["hardware"] = hardware

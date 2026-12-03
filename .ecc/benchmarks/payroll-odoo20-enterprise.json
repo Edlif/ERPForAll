@@ -1,0 +1,402 @@
+{
+  "date": "2026-12-03",
+  "workload": "1000 synthetic employees, 30 salary rules, January 2025. Every persisted line amount and every employee net verified after each commit.",
+  "hardware": "Apple M3 Pro, 12 logical CPUs, macOS arm64",
+  "postgresql": "18.1, same local cluster with two freshly initialized payroll databases, pg_stat_statements enabled.",
+  "measurement": "Five sequential runs per engine, Odoo first. Wall time through commit; nearest-rank p95. SQL deltas are database-wide and may include background statements. Fixtures, run headers and output checks are outside the timer.",
+  "erpforall_revision": "3c1ee03843354cebd45bab08d415a0e88654fa0b",
+  "odoo_community_revision": "ac68ed735a1613fd67d4f8ed30a2032cdac5714d",
+  "odoo_enterprise_revision": "8cf33a8c0d80de23054b50325c2b6eabf17e56d2",
+  "erpforall_entry": "Release binary, authenticated loopback JSON-2 hr.payslip.run.action_compute, all five payroll addons installed.",
+  "odoo_entry": "Odoo 20.0 Enterprise, Python 3.12.10 in Odoo shell, hr.payslip.run.action_open_payslips on a draft batch populated with the fixture employee versions.",
+  "erpforall": {
+    "engine": "ERPForAll hr_payroll",
+    "employees": 1000,
+    "rules_per_employee": 30,
+    "samples": [
+      {
+        "seconds": 1.160415249876678,
+        "sql_statements": 82,
+        "digest": "164d4ed89a880822c96ee4deeaffc13830d0e9c22a05df39b4aa95b59acb545b"
+      },
+      {
+        "seconds": 1.0826117089018226,
+        "sql_statements": 83,
+        "digest": "164d4ed89a880822c96ee4deeaffc13830d0e9c22a05df39b4aa95b59acb545b"
+      },
+      {
+        "seconds": 1.1777727920562029,
+        "sql_statements": 81,
+        "digest": "164d4ed89a880822c96ee4deeaffc13830d0e9c22a05df39b4aa95b59acb545b"
+      },
+      {
+        "seconds": 1.0310827498324215,
+        "sql_statements": 135,
+        "digest": "164d4ed89a880822c96ee4deeaffc13830d0e9c22a05df39b4aa95b59acb545b"
+      },
+      {
+        "seconds": 1.1876977081410587,
+        "sql_statements": 70,
+        "digest": "164d4ed89a880822c96ee4deeaffc13830d0e9c22a05df39b4aa95b59acb545b"
+      }
+    ],
+    "median_seconds": 1.160415249876678,
+    "p95_seconds": 1.1876977081410587,
+    "median_sql_statements": 82
+  },
+  "odoo_enterprise": {
+    "engine": "Odoo 20 Enterprise hr_payroll",
+    "employees": 1000,
+    "rules_per_employee": 30,
+    "samples": [
+      {
+        "seconds": 8.496720916125923,
+        "sql_statements": 713,
+        "cursor_statements": 711,
+        "digest": "164d4ed89a880822c96ee4deeaffc13830d0e9c22a05df39b4aa95b59acb545b"
+      },
+      {
+        "seconds": 8.5472082500346,
+        "sql_statements": 700,
+        "cursor_statements": 698,
+        "digest": "164d4ed89a880822c96ee4deeaffc13830d0e9c22a05df39b4aa95b59acb545b"
+      },
+      {
+        "seconds": 8.507039249874651,
+        "sql_statements": 700,
+        "cursor_statements": 698,
+        "digest": "164d4ed89a880822c96ee4deeaffc13830d0e9c22a05df39b4aa95b59acb545b"
+      },
+      {
+        "seconds": 8.517888792324811,
+        "sql_statements": 700,
+        "cursor_statements": 698,
+        "digest": "164d4ed89a880822c96ee4deeaffc13830d0e9c22a05df39b4aa95b59acb545b"
+      },
+      {
+        "seconds": 8.474336459301412,
+        "sql_statements": 700,
+        "cursor_statements": 698,
+        "digest": "164d4ed89a880822c96ee4deeaffc13830d0e9c22a05df39b4aa95b59acb545b"
+      }
+    ],
+    "median_seconds": 8.507039249874651,
+    "p95_seconds": 8.5472082500346,
+    "median_sql_statements": 700
+  },
+  "median_speedup": 7.331030207314777,
+  "hardware_measurement": {
+    "host_ram_gib": 18,
+    "host_logical_cpus": 12,
+    "scope": "Each 1,000-employee batch from calculation to commit. Five batches on each engine in fresh fixture databases. The same private PostgreSQL 18.1 instance was restarted before each engine. The other application was stopped. macOS file caches were not purged.",
+    "sampling": "A separate macOS process uses proc_pid_rusage v2 and the Mach timebase. It observes the running application process, the postmaster and its current children at about 25 ms intervals and at both boundaries. CPU is user + system time summed over all threads. Average cores are total CPU seconds divided by the instrumented elapsed time.",
+    "memory": "Kernel physical footprint bytes. The combined peak is the maximum across synchronized observations. Per-engine summary values are medians of per-batch peaks; separately aggregated components need not sum to the combined median.",
+    "storage": "Disk reads and writes are process-attributed kernel counters during the sampled interval. Checkpoints, filesystem caching and deferred write-back affect those counters. WAL is the pre/post difference in pg_current_wal_insert_lsn. Relation growth includes indexes and TOAST for hr_payslip and hr_payslip_line. All values below labelled MiB use 2^20 bytes.",
+    "instrumentation": "Separate from uninstrumented latency and SQL results. SQL includes two outside-timer storage snapshot queries during instrumented runs.",
+    "erpforall": {
+      "median": {
+        "cpu_seconds": 1.5863638749999995,
+        "app_cpu_seconds": 0.8503446666666666,
+        "postgres_cpu_seconds": 0.7385504166666664,
+        "average_logical_cores": 1.2671771552128577,
+        "app_peak_mib": 106.1257553100586,
+        "postgres_peak_mib": 291.27196502685547,
+        "combined_peak_mib": 413.33524322509766,
+        "wal_mib": 23.98865509033203,
+        "relation_growth_mib": 13.5390625,
+        "disk_read_mib": 10.02734375,
+        "disk_write_mib": 41.875
+      },
+      "max_combined_peak_mib": 443.7882995605469,
+      "instrumented": {
+        "engine": "ERPForAll hr_payroll",
+        "employees": 1000,
+        "rules_per_employee": 30,
+        "samples": [
+          {
+            "seconds": 1.2079385831020772,
+            "hardware": {
+              "app": {
+                "cpu_seconds": 0.9129220416666668,
+                "peak_footprint_bytes": 196969264,
+                "disk_read_bytes": 0,
+                "disk_written_bytes": 0,
+                "starting_footprint_bytes": 167396096
+              },
+              "postgres": {
+                "cpu_seconds": 0.7410471250000003,
+                "peak_footprint_bytes": 272046512,
+                "disk_read_bytes": 9625600,
+                "disk_written_bytes": 43106304,
+                "starting_footprint_bytes": 243374464
+              },
+              "peak_combined_footprint_bytes": 465345760,
+              "observations": 44,
+              "wal_bytes": 25320432,
+              "slip_table_growth_bytes": 14393344
+            },
+            "sql_statements": -162,
+            "digest": "164d4ed89a880822c96ee4deeaffc13830d0e9c22a05df39b4aa95b59acb545b"
+          },
+          {
+            "seconds": 1.2518880004063249,
+            "hardware": {
+              "app": {
+                "cpu_seconds": 0.8507360416666662,
+                "peak_footprint_bytes": 110887680,
+                "disk_read_bytes": 0,
+                "disk_written_bytes": 0,
+                "starting_footprint_bytes": 93684480
+              },
+              "postgres": {
+                "cpu_seconds": 0.7356278333333334,
+                "peak_footprint_bytes": 287594976,
+                "disk_read_bytes": 13950976,
+                "disk_written_bytes": 46809088,
+                "starting_footprint_bytes": 272112048
+              },
+              "peak_combined_footprint_bytes": 398482656,
+              "observations": 45,
+              "wal_bytes": 25159296,
+              "slip_table_growth_bytes": 14270464
+            },
+            "sql_statements": 84,
+            "digest": "164d4ed89a880822c96ee4deeaffc13830d0e9c22a05df39b4aa95b59acb545b"
+          },
+          {
+            "seconds": 1.1610479168593884,
+            "hardware": {
+              "app": {
+                "cpu_seconds": 0.8436594583333336,
+                "peak_footprint_bytes": 111248152,
+                "disk_read_bytes": 0,
+                "disk_written_bytes": 0,
+                "starting_footprint_bytes": 111035136
+              },
+              "postgres": {
+                "cpu_seconds": 0.7385504166666664,
+                "peak_footprint_bytes": 305420792,
+                "disk_read_bytes": 7573504,
+                "disk_written_bytes": 41115648,
+                "starting_footprint_bytes": 287594976
+              },
+              "peak_combined_footprint_bytes": 416505080,
+              "observations": 42,
+              "wal_bytes": 25153928,
+              "slip_table_growth_bytes": 14196736
+            },
+            "sql_statements": 98,
+            "digest": "164d4ed89a880822c96ee4deeaffc13830d0e9c22a05df39b4aa95b59acb545b"
+          },
+          {
+            "seconds": 1.2480250829830766,
+            "hardware": {
+              "app": {
+                "cpu_seconds": 0.8503446666666666,
+                "peak_footprint_bytes": 111280920,
+                "disk_read_bytes": 0,
+                "disk_written_bytes": 0,
+                "starting_footprint_bytes": 111084288
+              },
+              "postgres": {
+                "cpu_seconds": 0.7307729166666668,
+                "peak_footprint_bytes": 322296360,
+                "disk_read_bytes": 14323712,
+                "disk_written_bytes": 55410688,
+                "starting_footprint_bytes": 305420792
+              },
+              "peak_combined_footprint_bytes": 433413416,
+              "observations": 44,
+              "wal_bytes": 25126144,
+              "slip_table_growth_bytes": 14147584
+            },
+            "sql_statements": 118,
+            "digest": "164d4ed89a880822c96ee4deeaffc13830d0e9c22a05df39b4aa95b59acb545b"
+          },
+          {
+            "seconds": 1.2559045418165624,
+            "hardware": {
+              "app": {
+                "cpu_seconds": 0.8492674583333334,
+                "peak_footprint_bytes": 111297304,
+                "disk_read_bytes": 0,
+                "disk_written_bytes": 0,
+                "starting_footprint_bytes": 111117056
+              },
+              "postgres": {
+                "cpu_seconds": 0.7419453749999999,
+                "peak_footprint_bytes": 337074752,
+                "disk_read_bytes": 10514432,
+                "disk_written_bytes": 43909120,
+                "starting_footprint_bytes": 322312744
+              },
+              "peak_combined_footprint_bytes": 448191808,
+              "observations": 45,
+              "wal_bytes": 25118136,
+              "slip_table_growth_bytes": 13926400
+            },
+            "sql_statements": 84,
+            "digest": "164d4ed89a880822c96ee4deeaffc13830d0e9c22a05df39b4aa95b59acb545b"
+          }
+        ],
+        "median_seconds": 1.2480250829830766,
+        "p95_seconds": 1.2559045418165624
+      }
+    },
+    "odoo_enterprise": {
+      "median": {
+        "cpu_seconds": 8.546877416666666,
+        "app_cpu_seconds": 6.5482024999999995,
+        "postgres_cpu_seconds": 1.9477325000000005,
+        "average_logical_cores": 0.9882083007300212,
+        "app_peak_mib": 292.6725845336914,
+        "postgres_peak_mib": 183.5036163330078,
+        "combined_peak_mib": 454.06710052490234,
+        "wal_mib": 42.73759460449219,
+        "relation_growth_mib": 13.515625,
+        "disk_read_mib": 8.7890625,
+        "disk_write_mib": 49.12109375
+      },
+      "max_combined_peak_mib": 498.8796691894531,
+      "instrumented": {
+        "engine": "Odoo 20 Enterprise hr_payroll",
+        "employees": 1000,
+        "rules_per_employee": 30,
+        "samples": [
+          {
+            "seconds": 8.5720751658082,
+            "hardware": {
+              "app": {
+                "cpu_seconds": 6.523263333333336,
+                "peak_footprint_bytes": 297140920,
+                "disk_read_bytes": 622592,
+                "disk_written_bytes": 0,
+                "starting_footprint_bytes": 164053616
+              },
+              "postgres": {
+                "cpu_seconds": 1.9477325000000005,
+                "peak_footprint_bytes": 128028152,
+                "disk_read_bytes": 8593408,
+                "disk_written_bytes": 46743552,
+                "starting_footprint_bytes": 103058864
+              },
+              "peak_combined_footprint_bytes": 415289520,
+              "observations": 300,
+              "wal_bytes": 44048832,
+              "slip_table_growth_bytes": 14172160
+            },
+            "sql_statements": 715,
+            "cursor_statements": 711,
+            "digest": "164d4ed89a880822c96ee4deeaffc13830d0e9c22a05df39b4aa95b59acb545b"
+          },
+          {
+            "seconds": 9.131650083232671,
+            "hardware": {
+              "app": {
+                "cpu_seconds": 6.838085583333328,
+                "peak_footprint_bytes": 308789968,
+                "disk_read_bytes": 16384,
+                "disk_written_bytes": 0,
+                "starting_footprint_bytes": 234521296
+              },
+              "postgres": {
+                "cpu_seconds": 1.9675279166666664,
+                "peak_footprint_bytes": 146918928,
+                "disk_read_bytes": 8171520,
+                "disk_written_bytes": 51953664,
+                "starting_footprint_bytes": 124947936
+              },
+              "peak_combined_footprint_bytes": 449564872,
+              "observations": 319,
+              "wal_bytes": 44813616,
+              "slip_table_growth_bytes": 14614528
+            },
+            "sql_statements": 702,
+            "cursor_statements": 698,
+            "digest": "164d4ed89a880822c96ee4deeaffc13830d0e9c22a05df39b4aa95b59acb545b"
+          },
+          {
+            "seconds": 8.496263249777257,
+            "hardware": {
+              "app": {
+                "cpu_seconds": 6.5482024999999995,
+                "peak_footprint_bytes": 307806952,
+                "disk_read_bytes": 0,
+                "disk_written_bytes": 0,
+                "starting_footprint_bytes": 257835752
+              },
+              "postgres": {
+                "cpu_seconds": 2.400071666666665,
+                "peak_footprint_bytes": 239079432,
+                "disk_read_bytes": 54669312,
+                "disk_written_bytes": 90476544,
+                "starting_footprint_bytes": 147000848
+              },
+              "peak_combined_footprint_bytes": 476123864,
+              "observations": 295,
+              "wal_bytes": 82976608,
+              "slip_table_growth_bytes": 5939200
+            },
+            "sql_statements": 702,
+            "cursor_statements": 698,
+            "digest": "164d4ed89a880822c96ee4deeaffc13830d0e9c22a05df39b4aa95b59acb545b"
+          },
+          {
+            "seconds": 8.363922209013253,
+            "hardware": {
+              "app": {
+                "cpu_seconds": 6.510312124999994,
+                "peak_footprint_bytes": 306889448,
+                "disk_read_bytes": 0,
+                "disk_written_bytes": 0,
+                "starting_footprint_bytes": 265159400
+              },
+              "postgres": {
+                "cpu_seconds": 1.8033316249999998,
+                "peak_footprint_bytes": 192417488,
+                "disk_read_bytes": 8753152,
+                "disk_written_bytes": 46481408,
+                "starting_footprint_bytes": 172101232
+              },
+              "peak_combined_footprint_bytes": 489836912,
+              "observations": 289,
+              "wal_bytes": 44794136,
+              "slip_table_growth_bytes": 14016512
+            },
+            "sql_statements": 702,
+            "cursor_statements": 698,
+            "digest": "164d4ed89a880822c96ee4deeaffc13830d0e9c22a05df39b4aa95b59acb545b"
+          },
+          {
+            "seconds": 8.839040957856923,
+            "hardware": {
+              "app": {
+                "cpu_seconds": 6.62067025,
+                "peak_footprint_bytes": 304104168,
+                "disk_read_bytes": 0,
+                "disk_written_bytes": 0,
+                "starting_footprint_bytes": 277906152
+              },
+              "postgres": {
+                "cpu_seconds": 1.9262071666666667,
+                "peak_footprint_bytes": 228429880,
+                "disk_read_bytes": 11841536,
+                "disk_written_bytes": 51507200,
+                "starting_footprint_bytes": 192499408
+              },
+              "peak_combined_footprint_bytes": 523113248,
+              "observations": 309,
+              "wal_bytes": 46016968,
+              "slip_table_growth_bytes": 14254080
+            },
+            "sql_statements": 702,
+            "cursor_statements": 698,
+            "digest": "164d4ed89a880822c96ee4deeaffc13830d0e9c22a05df39b4aa95b59acb545b"
+          }
+        ],
+        "median_seconds": 8.5720751658082,
+        "p95_seconds": 9.131650083232671
+      }
+    }
+  }
+}
