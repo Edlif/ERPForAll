@@ -23,6 +23,9 @@ use crate::support::{
 const STAGE_SCOPE_DOMAIN: &str =
     "['|', ('project_id', '=', False), ('project_id', 'access', 'read')]";
 
+const PROJECT_SCOPE_DOMAIN: &str =
+    "['|',('project_id.privacy_visibility','=','company'),('project_id','access','read')]";
+
 fn manifest_version() -> &'static str {
     include_str!("../../../../addons/project/manifest.toml")
         .lines()
@@ -139,6 +142,12 @@ fn project_installs_template_stages_access_and_menus() {
                     ""
                 ),
                 row(
+                    "access_project_milestone_scope",
+                    "-",
+                    "crud",
+                    PROJECT_SCOPE_DOMAIN
+                ),
+                row(
                     "access_project_milestone_user",
                     "project.group_project_user",
                     "cru",
@@ -205,6 +214,12 @@ fn project_installs_template_stages_access_and_menus() {
                     ""
                 ),
                 row(
+                    "access_project_update_scope",
+                    "-",
+                    "crud",
+                    PROJECT_SCOPE_DOMAIN
+                ),
+                row(
                     "access_project_update_user",
                     "project.group_project_user",
                     "cru",
@@ -224,7 +239,10 @@ fn project_installs_template_stages_access_and_menus() {
             .map(|row| (row.get(0), row.get(1)))
             .unwrap();
         assert_eq!(sequence, 55, "root menu sequence (D10)");
-        assert_eq!(icon.as_deref(), Some("lucide:folder-kanban"));
+        assert_eq!(
+            icon.as_deref(),
+            Some("base,static/description/icons/project.svg")
+        );
         let children: Vec<String> = client
             .query(
                 "SELECT coalesce(x.name, '-')::text FROM ir_ui_menu m \

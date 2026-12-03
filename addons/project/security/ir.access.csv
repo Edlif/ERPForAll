@@ -12,3 +12,5 @@ access_project_milestone_user,Milestones for project users,project.model_project
 access_project_milestone_manager,Milestones for project managers,project.model_project_milestone,project.group_project_manager,crud,
 access_project_update_user,Updates for project users,project.model_project_update,project.group_project_user,cru,
 access_project_update_manager,Updates for project managers,project.model_project_update,project.group_project_manager,crud,
+access_project_milestone_scope,Milestones of restricted projects,project.model_project_milestone,,crud,"['|',('project_id.privacy_visibility','=','company'),('project_id','access','read')]"
+access_project_update_scope,Updates of restricted projects,project.model_project_update,,crud,"['|',('project_id.privacy_visibility','=','company'),('project_id','access','read')]"

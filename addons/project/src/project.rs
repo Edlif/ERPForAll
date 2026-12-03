@@ -27,6 +27,17 @@ pub struct ProjectProject {
     /// Archived projects leave the default lists and boards.
     #[field(boolean, default = true, string = "Active")]
     pub active: bool,
+    /// Project managers configure whether an internal user must follow this project to see it.
+    #[field(
+        selection,
+        selection = [("company", "Company"), ("followers", "Invited followers")],
+        default = "company",
+        required,
+        groups = "project.group_project_manager",
+        tracking = true,
+        string = "Visibility"
+    )]
+    pub privacy_visibility: Option<Arc<str>>,
     /// Display order.
     #[field(integer, default = 10, string = "Sequence")]
     pub sequence: i32,

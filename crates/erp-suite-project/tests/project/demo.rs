@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 //! Installing `project` with demo data: no data notice, each demo project has its own copy of the
 //! template stages, the demo tasks sit in stages of their own project and are spread over several
-//! of them, and a project user opens every window action of the addon, reads the task counts of
-//! the demo projects and gets the task list of a project from its stat button. Every demo task of
+//! of them, and project users open window actions permitted by their roles, read the task counts of
+//! the demo projects and get the task list of a project from its stat button. Every demo task of
 //! a project is on that project's board.
 
 use std::collections::BTreeMap;
@@ -12,7 +12,7 @@ use erp_fields::{Cell, Value};
 use erp_modules::InitOptions;
 use erp_orm::rpc::{Exposure, RpcArgs};
 use erp_orm::{Command, Context, RawVals, SUPERUSER_ID, UserId};
-use erp_sdk::{Domain, ValueMap};
+use erp_sdk::{Domain, ErrorKind, ValueMap};
 use erp_testkit::TestDb;
 
 use crate::support::{
@@ -238,6 +238,7 @@ fn project_demo_data_loads_cleanly_with_stages_per_project() {
         let group_system = xid(&client, "base", "group_system").await;
         let group_user = xid(&client, "base", "group_user").await;
         let group_project_user = xid(&client, "project", "group_project_user").await;
+        let group_project_manager = xid(&client, "project", "group_project_manager").await;
         let mut setup = outcome.orm.begin(SUPERUSER_ID).await.unwrap();
         let created = setup
             .env()
@@ -252,12 +253,18 @@ fn project_demo_data_loads_cleanly_with_stages_per_project() {
                         company,
                         &[group_user, group_project_user],
                     ),
+                    user(
+                        "project-demo-manager",
+                        company,
+                        &[group_user, group_project_manager],
+                    ),
                 ],
             )
             .await
             .unwrap()
             .ids();
         let project_user = created[1];
+        let project_manager = created[2];
         // one open demo task is the project user's, for the "my open tasks" count
         let wireframes = xid(&client, "project", "task_demo_wireframes").await;
         records(&setup, "project.task", wireframes)
@@ -279,7 +286,7 @@ fn project_demo_data_loads_cleanly_with_stages_per_project() {
             .await
             .unwrap();
 
-        // Every window action of the addon opens for the project user.
+        // Company settings windows are explicitly limited to project managers.
         let actions: Vec<(String, i64)> = client
             .query(
                 "SELECT name::text, res_id::int8 FROM ir_model_data \
@@ -305,8 +312,9 @@ fn project_demo_data_loads_cleanly_with_stages_per_project() {
             );
         }
         let act_window = tx.env().records("ir.actions.act_window").unwrap();
+        let mut settings = Vec::new();
         for (xmlid, id) in &actions {
-            let _: Value = act_window
+            let result: erp_sdk::Result<Value> = act_window
                 .browse([*id])
                 .unwrap()
                 .call(
@@ -318,8 +326,21 @@ fn project_demo_data_loads_cleanly_with_stages_per_project() {
                         Option::<bool>::None,
                     ),
                 )
-                .await
-                .unwrap_or_else(|e| panic!("window action project.{xmlid} failed to open: {e}"));
+                .await;
+            if matches!(
+                xmlid.as_str(),
+                "settings_company_projects" | "settings_company_milestones"
+            ) {
+                assert_eq!(
+                    result.expect_err("manager settings must be private").kind(),
+                    ErrorKind::Access
+                );
+                settings.push((xmlid, *id));
+            } else {
+                result.unwrap_or_else(|e| {
+                    panic!("window action project.{xmlid} failed to open: {e}")
+                });
+            }
         }
 
         // The task counts as the project user: every task, and the tasks not done or cancelled.
@@ -395,6 +416,26 @@ fn project_demo_data_loads_cleanly_with_stages_per_project() {
 
         tx.rollback().await.unwrap();
         drop(tx);
+        assert_eq!(settings.len(), 2);
+        let mut manager = orm
+            .begin_with(
+                UserId::new(project_manager).unwrap(),
+                Context::new().with_company_id(company),
+            )
+            .await
+            .unwrap();
+        for (xmlid, id) in settings {
+            let _: Value = records(&manager, "ir.actions.act_window", id)
+                .call(
+                    &mut manager,
+                    "erp_load_web_action_views",
+                    (1u64, Option::<ValueMap>::None, Option::<bool>::None),
+                )
+                .await
+                .unwrap_or_else(|e| panic!("project manager could not open project.{xmlid}: {e}"));
+        }
+        manager.rollback().await.unwrap();
+        drop(manager);
         drop(orm);
 
         drop(outcome);

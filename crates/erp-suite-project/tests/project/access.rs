@@ -137,6 +137,179 @@ async fn stage_ids(client: &tokio_postgres::Client, project: Option<i64>) -> Vec
 }
 
 #[test]
+fn follower_projects_follow_the_current_partner_without_opening_other_threads() {
+    run(|| async {
+        let (db, installed) = cloned_installed().await;
+        let client = db.client().await.unwrap();
+        let seed = seed(&client, &installed).await;
+        let mut setup = installed.begin(SUPERUSER_ID).await.unwrap();
+        let project = seed.own_project;
+        let task = seed.own_task;
+        let member = create(&mut setup, "res.partner", named("Invited worker")).await;
+        let foreign = create(&mut setup, "res.partner", named("Other employer's worker")).await;
+        for (uid, partner) in [(seed.project_user, member), (seed.foreign_user, foreign)] {
+            records(&setup, "res.users", uid)
+                .write(
+                    &mut setup,
+                    RawVals::new().set_cell("partner_id", Cell::Id(partner)),
+                )
+                .await
+                .unwrap();
+        }
+        records(&setup, "project.project", project)
+            .write(
+                &mut setup,
+                RawVals::new().set_cell("privacy_visibility", Cell::Str("followers".into())),
+            )
+            .await
+            .unwrap();
+        let milestone = create(
+            &mut setup,
+            "project.milestone",
+            named("Private milestone").set_cell("project_id", Cell::Id(project)),
+        )
+        .await;
+        let update = create(
+            &mut setup,
+            "project.update",
+            named("Private update").set_cell("project_id", Cell::Id(project)),
+        )
+        .await;
+        let follower = |model: &str, record, partner| {
+            RawVals::new()
+                .set_cell("res_model", Cell::Str(model.into()))
+                .set_cell("res_id", Cell::Id(record))
+                .set_cell("partner_id", Cell::Id(partner))
+        };
+        // A different thread can have the very same numeric id.
+        create(
+            &mut setup,
+            "mail.followers",
+            follower("res.partner", project, member),
+        )
+        .await;
+        create(
+            &mut setup,
+            "mail.followers",
+            follower("project.project", project, foreign),
+        )
+        .await;
+        setup.commit().await.unwrap();
+        drop(setup);
+        let stages = stage_ids(&client, Some(project)).await;
+        drop(client);
+        assert!(!stages.is_empty());
+        let children = [
+            ("project.project", project),
+            ("project.task", task),
+            ("project.task.type", stages[0]),
+            ("project.milestone", milestone),
+            ("project.update", update),
+        ];
+        let orm = policy_orm(&db, &installed).await;
+        for (uid, allowed) in [
+            (seed.project_user, false),
+            (seed.foreign_user, false),
+            (seed.manager, true),
+        ] {
+            let mut tx = begin(&orm, uid).await;
+            for (model, id) in children {
+                assert_eq!(
+                    search(&mut tx, model, &[id]).await.contains(&id),
+                    allowed,
+                    "{model}"
+                );
+                let read = records(&tx, model, id).read(&mut tx, &["name"]).await;
+                if allowed {
+                    read.unwrap();
+                } else {
+                    refused(read, model);
+                }
+            }
+        }
+        let mut setup = installed.begin(SUPERUSER_ID).await.unwrap();
+        let tf = create(
+            &mut setup,
+            "mail.followers",
+            follower("project.task", task, member),
+        )
+        .await;
+        setup.commit().await.unwrap();
+        drop(setup);
+        let mut tx = begin(&orm, seed.project_user).await;
+        assert_eq!(search(&mut tx, "project.task", &[task]).await, [task]);
+        assert!(
+            search(&mut tx, "project.project", &[project])
+                .await
+                .is_empty()
+        );
+        tx.rollback().await.unwrap();
+        drop(tx);
+        let mut setup = installed.begin(SUPERUSER_ID).await.unwrap();
+        records(&setup, "mail.followers", tf)
+            .unlink(&mut setup)
+            .await
+            .unwrap();
+        records(&setup, "project.task", task)
+            .write(
+                &mut setup,
+                RawVals::new().set_commands("user_ids", [Command::link(real(seed.project_user))]),
+            )
+            .await
+            .unwrap();
+        setup.commit().await.unwrap();
+        drop(setup);
+        let mut tx = begin(&orm, seed.project_user).await;
+        assert_eq!(search(&mut tx, "project.task", &[task]).await, [task]);
+        assert!(
+            search(&mut tx, "project.project", &[project])
+                .await
+                .is_empty()
+        );
+        tx.rollback().await.unwrap();
+        drop(tx);
+        let mut setup = installed.begin(SUPERUSER_ID).await.unwrap();
+        let pf = create(
+            &mut setup,
+            "mail.followers",
+            follower("project.project", project, member),
+        )
+        .await;
+        setup.commit().await.unwrap();
+        drop(setup);
+        let mut tx = begin(&orm, seed.project_user).await;
+        for (model, id) in children {
+            assert_eq!(search(&mut tx, model, &[id]).await, [id], "{model}");
+        }
+        refused(
+            records(&tx, "project.project", project)
+                .write(
+                    &mut tx,
+                    RawVals::new().set_cell("privacy_visibility", Cell::Str("company".into())),
+                )
+                .await,
+            "changing project visibility",
+        );
+        tx.rollback().await.unwrap();
+        drop(tx);
+        let mut setup = installed.begin(SUPERUSER_ID).await.unwrap();
+        records(&setup, "mail.followers", pf)
+            .unlink(&mut setup)
+            .await
+            .unwrap();
+        setup.commit().await.unwrap();
+        drop(setup);
+        let mut tx = begin(&orm, seed.project_user).await;
+        assert!(
+            search(&mut tx, "project.milestone", &[milestone])
+                .await
+                .is_empty()
+        );
+        assert_eq!(search(&mut tx, "project.task", &[task]).await, [task]);
+    });
+}
+
+#[test]
 fn a_project_user_works_on_tasks_and_a_manager_configures_projects() {
     run(|| async {
         let (db, installed) = cloned_installed().await;

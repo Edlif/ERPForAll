@@ -45,7 +45,7 @@ the old company; two concurrent subtask changes never close a cycle the same way
 their rows only after the user was authorized, so two such transactions in flight together may \
 deadlock rather than fail at once; the retry is the same.
 """
-version = "1.2.1"
+version = "1.3.0"
 license = "MIT OR Apache-2.0"
 author = "ERPForAll"
 category = "Services/Project"

@@ -2,9 +2,9 @@
 #![allow(clippy::expect_used, clippy::panic, reason = "integration assertions")]
 use erp_modules::{AddonIndex, InitOptions, ModuleName, ModuleSystem};
 use erp_orm::{Context, GenerationAttachment, Orm, SUPERUSER_ID, UserId};
-use erp_sdk::ValueMap;
 use erp_sdk::prelude::*;
 use erp_sdk::serde_json::Value as Json;
+use erp_sdk::{ErrorKind, ValueMap};
 use erp_testkit::TestDb;
 use std::path::Path;
 
@@ -99,6 +99,31 @@ async fn check_installed_views(db: &TestDb, installed: &Orm) {
         .expect("administrator")
         .int()
         .expect("user id");
+    let project_group = xml_id(&mut setup, "project", "group_project_user").await;
+    let document_group = xml_id(&mut setup, "documents", "group_documents_user").await;
+    let groups =
+        [project_group, document_group].map(|g| Command::link(RecId::from_real(g).expect("group")));
+    let partner = create_row(
+        &mut setup,
+        "res.partner",
+        RawVals::new().set_cell("name", Cell::Str("Project collaborator".into())),
+    )
+    .await;
+    let reader = create_row(
+        &mut setup,
+        "res.users",
+        RawVals::new()
+            .set_cell("name", Cell::Str("Project collaborator".into()))
+            .set_cell("login", Cell::Str("project-document-collaborator".into()))
+            .set_cell("partner_id", Cell::Id(partner))
+            .set_cell("company_id", Cell::Id(company))
+            .set_commands(
+                "company_ids",
+                [Command::link(RecId::from_real(company).expect("company"))],
+            )
+            .set_commands("group_ids", groups),
+    )
+    .await;
     setup.commit().await.expect("publish membership");
     drop(setup);
 
@@ -126,6 +151,120 @@ async fn check_installed_views(db: &TestDb, installed: &Orm) {
         .expect("request");
     check_web_views(&mut request).await;
     request.rollback().await.expect("finish request");
+    drop(request);
+    check_restricted_project_documents(installed, &runtime, company, reader).await;
+}
+
+async fn create_row(tx: &mut Transaction, model: &str, values: RawVals) -> i64 {
+    tx.env()
+        .records(model)
+        .expect("model")
+        .create(tx, vec![values])
+        .await
+        .unwrap_or_else(|e| panic!("create {model}: {e}"))
+        .int()
+        .expect("id")
+}
+
+async fn check_restricted_project_documents(
+    installed: &Orm,
+    runtime: &Orm,
+    company: i64,
+    reader: i64,
+) {
+    let mut setup = installed.begin(SUPERUSER_ID).await.expect("setup");
+    let named = |label: &str| RawVals::new().set_cell("name", Cell::Str(label.into()));
+    let project = create_row(
+        &mut setup,
+        "project.project",
+        named("Restricted")
+            .set_cell("company_id", Cell::Id(company))
+            .set_cell("privacy_visibility", Cell::Str("followers".into())),
+    )
+    .await;
+    let task = create_row(
+        &mut setup,
+        "project.task",
+        named("Assigned task").set_cell("project_id", Cell::Id(project)),
+    )
+    .await;
+    let folder = create_row(
+        &mut setup,
+        "documents.folder",
+        named("Shared work").set_cell("company_id", Cell::Id(company)),
+    )
+    .await;
+    let mut files = Vec::new();
+    for (field, id) in [("source_project_id", project), ("source_task_id", task)] {
+        files.push(
+            create_row(
+                &mut setup,
+                "documents.document",
+                named("Work document")
+                    .set_cell("folder_id", Cell::Id(folder))
+                    .set_cell(field, Cell::Id(id)),
+            )
+            .await,
+        );
+    }
+    let partner: i64 = setup
+        .query("SELECT partner_id FROM res_users WHERE id=$1", &[&reader])
+        .await
+        .expect("user partner")[0]
+        .get(0);
+    setup.commit().await.expect("publish");
+    drop(setup);
+    let member = UserId::new(reader).expect("reader");
+    // Both documents are in a shared folder. Following a task opens that document only.
+    for (pass, readable) in [vec![], vec![files[1]], files.clone()]
+        .into_iter()
+        .enumerate()
+    {
+        if let Some((model, id)) = match pass {
+            1 => Some(("project.task", task)),
+            2 => Some(("project.project", project)),
+            _ => None,
+        } {
+            let mut setup = installed.begin(SUPERUSER_ID).await.expect("add recipient");
+            create_row(
+                &mut setup,
+                "mail.followers",
+                RawVals::new()
+                    .set_cell("res_model", Cell::Str(model.into()))
+                    .set_cell("res_id", Cell::Id(id))
+                    .set_cell("partner_id", Cell::Id(partner)),
+            )
+            .await;
+            setup.commit().await.expect("publish follow");
+        }
+        let mut tx = runtime.begin(member).await.expect("reader request");
+        let docs = tx.env().records("documents.document").expect("documents");
+        let mut found = docs
+            .search(
+                &mut tx,
+                &Domain::field("id").expect("id").in_(files.clone()),
+            )
+            .await
+            .expect("search")
+            .ids();
+        found.sort_unstable();
+        assert_eq!(found, readable);
+        for &file in &files {
+            let result = docs
+                .browse([file])
+                .expect("document")
+                .read(&mut tx, &["name"])
+                .await;
+            if readable.contains(&file) {
+                result.expect("read");
+            } else {
+                assert_eq!(
+                    result.expect_err("private document").kind(),
+                    ErrorKind::Access
+                );
+            }
+        }
+    }
 }
 
 async fn check_web_views(tx: &mut Transaction) {

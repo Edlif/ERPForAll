@@ -102,6 +102,7 @@
               <field name="user_id" widget="many2one_avatar"/>
               <field name="last_update_status" widget="badge" options="{'tone_success': ['on_track', 'done'], 'tone_warning': ['at_risk'], 'tone_danger': ['off_track'], 'tone_muted': ['on_hold', 'to_define']}" readonly="1"/>
               <field name="last_update_progress" readonly="1"/>
+              <field name="privacy_visibility" groups="project.group_project_manager"/>
               <field name="tag_ids" widget="many2many_tags"/>
               <field name="company_id"/>
             </group>

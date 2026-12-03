@@ -17,6 +17,7 @@ pub mod stage;
 pub mod tags;
 pub mod task;
 pub mod update;
+mod visibility;
 
 pub use milestone::ProjectMilestone;
 pub use project::ProjectProject;
