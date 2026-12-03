@@ -2,7 +2,7 @@
 <!-- SPDX-License-Identifier: MIT OR Apache-2.0 -->
 <erp>
   <data noupdate="1">
-    <record id="product_landed_cost_freight" model="product.template">
+    <record id="product_landed_cost_freight" model="product.template" context="{'allowed_company_ids': [ref('base.main_company')]}">
       <field name="name">Inbound Freight &amp; Customs</field>
       <field name="type">service</field>
       <field name="landed_cost_ok" eval="True"/>

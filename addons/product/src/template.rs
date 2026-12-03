@@ -8,7 +8,7 @@ use erp_sdk::prelude::*;
 use erp_sdk::{Operation, ValueMap};
 
 /// Barcode, internal reference and cost a new single-variant template hands to its variant.
-type Mirrored = (Option<Arc<str>>, Option<Arc<str>>, Decimal);
+type Mirrored = (Option<Arc<str>>, Option<Arc<str>>, Option<Decimal>);
 
 /// `product.template`: Abstract catalog entity defining common product properties.
 ///
@@ -365,8 +365,8 @@ impl ProductTemplate {
                     _ => None,
                 };
                 let price = match vals.get("standard_price") {
-                    Some(Cell::Decimal(d)) => *d,
-                    _ => Decimal::ZERO,
+                    Some(Cell::Decimal(d)) => Some(*d),
+                    _ => None,
                 };
                 mirrored.push((text("barcode"), text("default_code"), price));
             }
@@ -399,7 +399,7 @@ impl ProductTemplate {
                         if let Some(dc) = default_code {
                             prod_vals = prod_vals.set_cell("default_code", Cell::Str(dc));
                         }
-                        if standard_price > Decimal::ZERO {
+                        if let Some(standard_price) = standard_price {
                             prod_vals =
                                 prod_vals.set_cell("standard_price", Cell::Decimal(standard_price));
                         }
@@ -589,33 +589,47 @@ impl ProductTemplate {
     }
 
     /// Synchronize standard_price from variant to template.
-    #[compute(depends = ["product_variant_ids"])]
+    #[compute(depends = ["product_variant_ids", "product_variant_ids.standard_price"], depends_context = ["company"])]
     async fn _compute_standard_price(
         this: &RecordSet<ProductTemplate>,
         tx: &mut Transaction,
         out: &mut Assign<'_, ProductTemplate>,
     ) -> Result<()> {
-        let prod_model = this.env().records("product.product")?;
-        for (index, tmpl_id) in this.as_records().rec_ids().iter().enumerate() {
-            let domain = Domain::condition("product_tmpl_id", Operator::In, row_of(tmpl_id))?;
-            let variants = prod_model.search(tx, &domain).await?;
-            if let Some(first_id) = variants.rec_ids().first() {
-                // through Hook N6: a valuation addon may supply the cost of the variant
-                let first = RecordSet::<crate::ProductProduct>::try_from(
-                    prod_model.browse(vec![first_id.get()])?,
-                )?;
-                let price = first
-                    ._get_standard_price(tx)
-                    .await?
-                    .into_iter()
-                    .next()
-                    .ok_or_else(|| {
-                        Error::programming("_get_standard_price returned no value for a variant")
-                    })?;
-                out.set(index, ProductTemplate::STANDARD_PRICE, price)?;
-            } else {
-                out.set(index, ProductTemplate::STANDARD_PRICE, Decimal::ZERO)?;
-            }
+        let products = this.env().records("product.product")?;
+        let variants = products
+            .search(
+                tx,
+                &Domain::condition("product_tmpl_id", Operator::In, this.ids())?,
+            )
+            .await?;
+        let mut first_by_template = std::collections::BTreeMap::new();
+        for (variant, parent) in variants
+            .ids()
+            .into_iter()
+            .zip(variants.cells(tx, "product_tmpl_id").await?)
+        {
+            let Cell::Id(template) = parent else {
+                return Err(Error::invariant("A product variant needs a template."));
+            };
+            first_by_template.entry(template).or_insert(variant);
+        }
+        let first = RecordSet::<crate::ProductProduct>::try_from(
+            products.browse(first_by_template.values().copied())?,
+        )?;
+        let costs = first._get_standard_price(tx).await?;
+        if costs.len() != first.len() {
+            return Err(Error::invariant(
+                "The cost provider must return one value per product.",
+            ));
+        }
+        let by_variant: std::collections::BTreeMap<_, _> =
+            first.ids().into_iter().zip(costs).collect();
+        for (index, template) in this.ids().into_iter().enumerate() {
+            let cost = first_by_template
+                .get(&template)
+                .map(|id| by_variant[id])
+                .unwrap_or(Decimal::ZERO);
+            out.set(index, ProductTemplate::STANDARD_PRICE, cost)?;
         }
         Ok(())
     }
@@ -642,7 +656,7 @@ impl ProductTemplate {
     }
 
     /// Compute currency_id from company currency.
-    #[compute(depends = ["company_id"])]
+    #[compute(depends = ["company_id"], depends_context = ["company"])]
     async fn _compute_currency_id(
         this: &RecordSet<ProductTemplate>,
         tx: &mut Transaction,
@@ -655,7 +669,7 @@ impl ProductTemplate {
     }
 
     /// Compute cost_currency_id: the same company currency, assigned to its own field.
-    #[compute(depends = ["company_id"])]
+    #[compute(depends = ["company_id"], depends_context = ["company"])]
     async fn _compute_cost_currency_id(
         this: &RecordSet<ProductTemplate>,
         tx: &mut Transaction,

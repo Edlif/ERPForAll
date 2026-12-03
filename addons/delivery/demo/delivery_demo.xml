@@ -2,14 +2,14 @@
 <!-- SPDX-License-Identifier: MIT OR Apache-2.0 -->
 <erp>
   <data noupdate="1">
-    <record id="product_delivery_standard" model="product.template">
+    <record id="product_delivery_standard" model="product.template" context="{'allowed_company_ids': [ref('base.main_company')]}">
       <field name="name">Standard Delivery Charges</field>
       <field name="type">service</field>
       <field name="list_price">15</field>
       <field name="standard_price">10</field>
     </record>
 
-    <record id="product_delivery_express" model="product.template">
+    <record id="product_delivery_express" model="product.template" context="{'allowed_company_ids': [ref('base.main_company')]}">
       <field name="name">Express Courier Charges</field>
       <field name="type">service</field>
       <field name="list_price">35</field>

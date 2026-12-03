@@ -12,8 +12,12 @@ async fn an_existing_valuation_source_requires_the_primary_two_sided_writer() {
     let h = common::harness().await;
     let mut tx = h.begin().await.unwrap();
     common::seed(&mut tx).await;
-    tx.batch("UPDATE res_company SET cost_method='standard' WHERE id=101;
-              UPDATE product_product SET standard_price=CASE id WHEN 101 THEN 8 ELSE 16 END WHERE id IN (101,102);").await.unwrap();
+    tx.batch(
+        "UPDATE product_category SET property_cost_method = jsonb_build_object('101','standard'::text) WHERE id = 101;
+         UPDATE product_template SET categ_id = 101 WHERE id IN (101,102);
+         UPDATE product_product SET standard_price = jsonb_build_object('101', (CASE id WHEN 101 THEN 8 ELSE 16 END)::text)
+         WHERE id IN (101,102);",
+    ).await.unwrap();
     let env = tx.env().with_company(101).unwrap();
     let model = env.records("stock.bundle.order").unwrap();
     let draft = tx

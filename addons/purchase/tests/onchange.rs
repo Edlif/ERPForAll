@@ -202,8 +202,8 @@ async fn live_onchange_computes_purchase_line_and_order_totals_before_save() {
     let product: i64 = tx
         .query(
             "INSERT INTO product_product (product_tmpl_id, active, standard_price, lst_price) \
-             VALUES ($1, true, 50, 50) RETURNING id::int8",
-            &[&tmpl],
+             VALUES ($1, true, jsonb_build_object($2::int8::text, '50'::text), 50) RETURNING id::int8",
+            &[&tmpl, &company],
         )
         .await
         .unwrap()[0]

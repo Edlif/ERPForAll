@@ -166,7 +166,7 @@
     <field name="supplier_taxes_id" eval="[Command.clear()]"/>
     <field name="is_storable" eval="True"/>
   </record>
-  <record id="demo_bundle_coffee" model="product.product">
+  <record id="demo_bundle_coffee" model="product.product" context="{'allowed_company_ids': [ref('membership.demo_operator')]}">
     <field name="product_tmpl_id" ref="demo_bundle_coffee_tmpl"/>
     <field name="default_code">HMP-KOPI</field>
     <field name="barcode">8990000000167</field>
@@ -183,7 +183,7 @@
     <field name="supplier_taxes_id" eval="[Command.clear()]"/>
     <field name="is_storable" eval="True"/>
   </record>
-  <record id="demo_bundle_cup" model="product.product">
+  <record id="demo_bundle_cup" model="product.product" context="{'allowed_company_ids': [ref('membership.demo_operator')]}">
     <field name="product_tmpl_id" ref="demo_bundle_cup_tmpl"/>
     <field name="default_code">HMP-CANGKIR</field>
     <field name="barcode">8990000000174</field>
@@ -200,7 +200,7 @@
     <field name="supplier_taxes_id" eval="[Command.clear()]"/>
     <field name="is_storable" eval="True"/>
   </record>
-  <record id="demo_bundle_keyboard" model="product.product">
+  <record id="demo_bundle_keyboard" model="product.product" context="{'allowed_company_ids': [ref('membership.demo_operator')]}">
     <field name="product_tmpl_id" ref="demo_bundle_keyboard_tmpl"/>
     <field name="default_code">KB-JKT</field>
     <field name="barcode">8990000000112</field>
@@ -217,7 +217,7 @@
     <field name="supplier_taxes_id" eval="[Command.clear()]"/>
     <field name="is_storable" eval="True"/>
   </record>
-  <record id="demo_bundle_mouse" model="product.product">
+  <record id="demo_bundle_mouse" model="product.product" context="{'allowed_company_ids': [ref('membership.demo_operator')]}">
     <field name="product_tmpl_id" ref="demo_bundle_mouse_tmpl"/>
     <field name="default_code">MS-JKT</field>
     <field name="barcode">8990000000129</field>
@@ -234,7 +234,7 @@
     <field name="supplier_taxes_id" eval="[Command.clear()]"/>
     <field name="is_storable" eval="True"/>
   </record>
-  <record id="demo_bundle_mouse_pro" model="product.product">
+  <record id="demo_bundle_mouse_pro" model="product.product" context="{'allowed_company_ids': [ref('membership.demo_operator')]}">
     <field name="product_tmpl_id" ref="demo_bundle_mouse_pro_tmpl"/>
     <field name="default_code">MS-JKT-PRO</field>
     <field name="barcode">8990000000136</field>
@@ -251,7 +251,7 @@
     <field name="supplier_taxes_id" eval="[Command.clear()]"/>
     <field name="bundle_returns">component</field>
   </record>
-  <record id="demo_bundle_office" model="product.product">
+  <record id="demo_bundle_office" model="product.product" context="{'allowed_company_ids': [ref('membership.demo_operator')]}">
     <field name="product_tmpl_id" ref="demo_bundle_office_tmpl"/>
     <field name="default_code">PAKET-KTR</field>
     <field name="barcode">8990000000143</field>
@@ -269,7 +269,7 @@
     <field name="is_storable" eval="True"/>
     <field name="is_prepacked_bundle" eval="True"/>
   </record>
-  <record id="demo_bundle_hamper" model="product.product">
+  <record id="demo_bundle_hamper" model="product.product" context="{'allowed_company_ids': [ref('membership.demo_operator')]}">
     <field name="product_tmpl_id" ref="demo_bundle_hamper_tmpl"/>
     <field name="default_code">HAMPER-JKT</field>
     <field name="barcode">8990000000150</field>

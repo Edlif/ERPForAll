@@ -72,11 +72,15 @@ pub struct ProductProduct {
     )]
     pub lst_price: Decimal,
 
-    /// Inventory valuation standard cost. Read it through
-    /// [`ProductProductMethods::_get_standard_price`] so a valuation addon can supply it. Not
-    /// company-dependent yet: the ORM stores company-dependent columns as jsonb and cannot write
-    /// a numeric value into one (stays open, see the review record).
-    #[field(float, digits = "Product Price", string = "Cost")]
+    /// Exact unit cost in the active company's currency, including for a shared variant.
+    /// On upgrade, shared variants keep their prior nominal cost in every existing company.
+    /// A new company uses its own default. Valuation providers can override the cost hook.
+    #[field(
+        float,
+        company_dependent = true,
+        digits = "Product Price",
+        string = "Cost"
+    )]
     pub standard_price: Decimal,
 
     /// Packaging rows (unit and barcode) of this variant.
@@ -212,8 +216,7 @@ impl ProductProduct {
     /// Unit cost of every variant of the set, in the company of the environment (Hook N6, the
     /// cost valuation boundary).
     ///
-    /// The default reads the stored `standard_price` (not yet company-dependent,
-    /// open). An addon that values
+    /// The default reads the current company's stored `standard_price`. An addon that values
     /// stock per row (for example `stock_account`) overrides this method with `#[method(override)]`
     /// and answers from its own state without writing the product row on every receipt; the
     /// override calls `sup` for the rows it does not value. Every cost read of this addon goes

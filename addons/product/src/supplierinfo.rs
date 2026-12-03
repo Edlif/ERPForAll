@@ -283,6 +283,10 @@ impl ProductSupplierinfo {
         for id in this.rec_ids() {
             let row =
                 RecordSet::<ProductSupplierinfo>::try_from(this.as_records().browse_ids([*id]))?;
+            let row = match opt_id(row.cell(tx, "company_id").await?, "company_id")? {
+                Some(company) => row.with_env(row.env().with_company(company)?),
+                None => row,
+            };
             let product = linked_product(&row, tx).await?;
             let price = match product {
                 Some(product) if product.model_name() == "product.product" => {

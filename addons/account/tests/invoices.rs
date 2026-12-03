@@ -1908,8 +1908,8 @@ async fn live_onchange_computes_draft_invoice_line_and_header_totals_before_save
     let prod: i64 = tx
         .query(
             "INSERT INTO product_product (product_tmpl_id, active, standard_price, lst_price) \
-             VALUES ($1, true, 50, 100) RETURNING id::int8",
-            &[&tmpl],
+             VALUES ($1, true, jsonb_build_object($2::int8::text, '50'::text), 100) RETURNING id::int8",
+            &[&tmpl, &b.company],
         )
         .await
         .unwrap()[0]

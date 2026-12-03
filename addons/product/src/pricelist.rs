@@ -560,7 +560,9 @@ impl ProductPricelist {
             let base_price: Decimal = match rule_base.as_str() {
                 // the cost goes through Hook N6, so a valuation addon supplies it per row
                 "standard_price" => {
-                    let variant = RecordSet::<crate::ProductProduct>::try_from(prod.clone())?;
+                    let variant = RecordSet::<crate::ProductProduct>::try_from(
+                        prod.with_env(env.with_company(company_id)?),
+                    )?;
                     let cost = variant
                         ._get_standard_price(tx)
                         .await?

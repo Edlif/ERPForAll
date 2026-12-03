@@ -22,7 +22,7 @@
       <field name="company_id" ref="base.main_company" />
       <field name="capacity">1</field>
     </record>
-    <record id="item_rack" model="product.template">
+    <record id="item_rack" model="product.template" context="{'allowed_company_ids': [ref('base.main_company')]}">
       <field name="name">Display rack</field>
       <field name="type">consu</field>
       <field name="is_storable" eval="True" />
@@ -31,7 +31,7 @@
       <field name="default_code">MFG-RACK</field>
       <field name="standard_price">65</field>
     </record>
-    <record id="item_frame" model="product.template">
+    <record id="item_frame" model="product.template" context="{'allowed_company_ids': [ref('base.main_company')]}">
       <field name="name">Rack frame</field>
       <field name="type">consu</field>
       <field name="is_storable" eval="True" />
@@ -40,7 +40,7 @@
       <field name="default_code">MFG-FRAME</field>
       <field name="standard_price">45</field>
     </record>
-    <record id="item_kit" model="product.template">
+    <record id="item_kit" model="product.template" context="{'allowed_company_ids': [ref('base.main_company')]}">
       <field name="name">Fastener kit</field>
       <field name="type">consu</field>
       <field name="is_storable" eval="True" />
@@ -49,7 +49,7 @@
       <field name="default_code">MFG-KIT</field>
       <field name="standard_price">5</field>
     </record>
-    <record id="item_blend" model="product.template">
+    <record id="item_blend" model="product.template" context="{'allowed_company_ids': [ref('base.main_company')]}">
       <field name="name">Cocoa drink mix</field>
       <field name="type">consu</field>
       <field name="is_storable" eval="True" />
@@ -61,7 +61,7 @@
       <field name="use_expiration_date" eval="True" />
       <field name="expiration_time">180</field>
     </record>
-    <record id="item_cocoa" model="product.template">
+    <record id="item_cocoa" model="product.template" context="{'allowed_company_ids': [ref('base.main_company')]}">
       <field name="name">Cocoa powder</field>
       <field name="type">consu</field>
       <field name="is_storable" eval="True" />
@@ -73,7 +73,7 @@
       <field name="use_expiration_date" eval="True" />
       <field name="expiration_time">365</field>
     </record>
-    <record id="item_sugar" model="product.template">
+    <record id="item_sugar" model="product.template" context="{'allowed_company_ids': [ref('base.main_company')]}">
       <field name="name">Cane sugar</field>
       <field name="type">consu</field>
       <field name="is_storable" eval="True" />
@@ -85,7 +85,7 @@
       <field name="use_expiration_date" eval="True" />
       <field name="expiration_time">365</field>
     </record>
-    <record id="item_paint" model="product.template">
+    <record id="item_paint" model="product.template" context="{'allowed_company_ids': [ref('base.main_company')]}">
       <field name="name">Water-based sample paint</field>
       <field name="type">consu</field>
       <field name="is_storable" eval="True" />
@@ -95,7 +95,7 @@
       <field name="standard_price">9</field>
       <field name="tracking">lot</field>
     </record>
-    <record id="item_base" model="product.template">
+    <record id="item_base" model="product.template" context="{'allowed_company_ids': [ref('base.main_company')]}">
       <field name="name">Unpigmented paint base</field>
       <field name="type">consu</field>
       <field name="is_storable" eval="True" />
@@ -105,7 +105,7 @@
       <field name="standard_price">4</field>
       <field name="tracking">lot</field>
     </record>
-    <record id="item_color" model="product.template">
+    <record id="item_color" model="product.template" context="{'allowed_company_ids': [ref('base.main_company')]}">
       <field name="name">Water-based colorant</field>
       <field name="type">consu</field>
       <field name="is_storable" eval="True" />
@@ -115,7 +115,7 @@
       <field name="standard_price">15</field>
       <field name="tracking">lot</field>
     </record>
-    <record id="item_sample" model="product.template">
+    <record id="item_sample" model="product.template" context="{'allowed_company_ids': [ref('base.main_company')]}">
       <field name="name">Color reference sample</field>
       <field name="type">consu</field>
       <field name="is_storable" eval="True" />
