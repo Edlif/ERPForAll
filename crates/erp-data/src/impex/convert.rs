@@ -218,6 +218,7 @@ pub(crate) struct Settings {
     pub(crate) update_many2many: bool,
     /// The environment's timezone, for datetimes.
     pub(crate) tz: String,
+    pub(super) choices: super::selection::Choices,
 }
 
 impl Settings {
@@ -578,15 +579,9 @@ impl Converter<'_> {
             | FieldType::Reference { .. } => {
                 scalar(Value::str(text.ok_or_else(not_text)?), Vec::new())
             }
-            FieldType::Selection { values, .. } => {
+            FieldType::Selection { .. } => {
                 let value = text.ok_or_else(not_text)?;
-                let items = values.as_ref().ok_or_else(|| {
-                    Error::programming(format!(
-                        "importing into '{}' of '{}' needs its selection method, which the \
-                         import does not call until M3",
-                        field.name, spec.name
-                    ))
-                })?;
+                let items = self.settings.choices.get(spec.name, field)?;
                 let wanted = lower(value);
                 match items
                     .iter()
@@ -1109,6 +1104,7 @@ mod native_fields_tests {
             import_file: true,
             update_many2many: false,
             tz: "Asia/Jakarta".into(),
+            choices: Default::default(),
         };
         let converter = Converter {
             registry: &registry,

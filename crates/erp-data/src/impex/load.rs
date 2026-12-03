@@ -99,7 +99,7 @@ pub async fn load_rows<'a, R: RowSource<'a>>(
     rows: R,
 ) -> Result<LoadResult> {
     let env = records.env().clone();
-    let options = Options::from_env(&env)?;
+    let mut options = Options::from_env(&env)?;
     let registry = Arc::clone(env.registry());
     let spec = records.spec();
     let path_strings: Vec<Vec<String>> = fields
@@ -107,8 +107,8 @@ pub async fn load_rows<'a, R: RowSource<'a>>(
         .map(|f| checked_path(f))
         .collect::<Result<_>>()?;
     let paths: Vec<Path> = path_strings
-        .into_iter()
-        .map(|p| p.into_iter().map(|s| Key::Field(s.into())).collect())
+        .iter()
+        .map(|p| p.iter().map(|s| Key::field_name(s.as_str())).collect())
         .collect();
     extract::validate(&registry, spec, &paths)?;
     if rows.len() > MAX_ROWS {
@@ -132,6 +132,8 @@ pub async fn load_rows<'a, R: RowSource<'a>>(
             nextrow: 0,
         });
     }
+    options.settings.choices =
+        super::selection::Choices::for_paths(records, tx, &path_strings).await?;
     let creatable = creatable_models(&registry, spec, &paths);
 
     let mut loader = Loader {
@@ -308,6 +310,7 @@ impl Options {
                 import_file: context_flag(env, "import_file")?,
                 update_many2many: context_flag(env, "update_many2many")?,
                 tz: env.tz().to_owned(),
+                choices: Default::default(),
             },
             mode,
             noupdate: context_flag(env, "noupdate")?,

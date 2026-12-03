@@ -19,6 +19,7 @@ mod message;
 mod path;
 pub(crate) mod row;
 mod rpc;
+mod selection;
 
 pub use catalog::{
     ExchangeField, export_fields, import_fields, template_columns, validate_import_columns,

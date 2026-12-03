@@ -2359,3 +2359,39 @@ async fn concurrent_bindings_of_one_xid_do_not_violate_uniqueness() {
     drop(b);
     h.cleanup().await.unwrap();
 }
+
+#[tokio::test]
+async fn method_backed_selection_round_trips_labels_and_rejects_unknown_input() {
+    let h = Harness::builder([
+        &base_users::ADDON,
+        &erp_test_models::test_orm::ADDON,
+        &erp_data::model_data::ADDON,
+    ])
+    .with_static_decls(crate::currency_fixture::decls())
+    .with_decls([erp_data::ir_model_data_decl()])
+    .build()
+    .await
+    .unwrap();
+    let mut tx = h.begin().await.unwrap();
+    let model = model(&tx, "test_orm.mixed");
+    let cols = ["selection_str"];
+    let imported = model
+        .load(&mut tx, &cols, &rows(&[&["Option 1"], &["option_1"]]))
+        .await
+        .unwrap();
+    assert!(imported.messages.is_empty(), "{:?}", imported.messages);
+    let result = model
+        .browse(imported.ids.unwrap())
+        .unwrap()
+        .export_data(&mut tx, &cols, &SuperuserOnly)
+        .await
+        .unwrap();
+    assert_eq!(result.datas, vec![vec![Value::str("Option 1")]; 2]);
+    let rejected = model
+        .load(&mut tx, &cols, &rows(&[&["unknown"]]))
+        .await
+        .unwrap();
+    assert!(rejected.ids.is_none());
+    assert_eq!(rejected.messages.len(), 1);
+    assert_eq!(rejected.messages[0].kind, MessageType::Error);
+}

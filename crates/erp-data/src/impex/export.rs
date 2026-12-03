@@ -95,6 +95,11 @@ pub async fn export_data(
     let exporter = Exporter {
         import_compat,
         tz: env.tz().to_owned(),
+        choices: if records.is_empty() {
+            Default::default()
+        } else {
+            super::selection::Choices::for_paths(records, tx, &paths).await?
+        },
     };
     let blocks = exporter.rows(tx, records, &paths).await?;
     let mut lines: Vec<Vec<XCell>> = blocks.into_iter().flatten().collect();
@@ -191,6 +196,7 @@ type Line = Vec<XCell>;
 type Block = Vec<Line>;
 
 struct Exporter {
+    choices: super::selection::Choices,
     import_compat: bool,
     tz: String,
 }
@@ -386,7 +392,7 @@ impl Exporter {
         })
     }
 
-    fn scalar(&self, model: &str, field: &FieldSpec, cell: &Cell) -> Result<Value> {
+    fn scalar(&self, model: &'static str, field: &FieldSpec, cell: &Cell) -> Result<Value> {
         let blank = || Value::str("");
         Ok(match (&field.ty, cell) {
             // NULL booleans and numbers read as False/0, exported as such
@@ -406,14 +412,8 @@ impl Exporter {
                 })?)
             }
             (FieldType::Float { .. } | FieldType::Monetary { .. }, Cell::Null) => Value::Float(0.0),
-            (FieldType::Selection { values, .. }, Cell::Str(key)) => {
-                let items = values.as_ref().ok_or_else(|| {
-                    Error::programming(format!(
-                        "exporting '{}' of '{model}' needs its selection method, which the \
-                         export does not call until M3",
-                        field.name
-                    ))
-                })?;
+            (FieldType::Selection { .. }, Cell::Str(key)) => {
+                let items = self.choices.get(model, field)?;
                 match items.iter().find(|(k, _)| **k == **key) {
                     Some((_, label)) => Value::str(label),
                     // a stored key no longer in the selection exports as itself
@@ -661,6 +661,7 @@ mod native_fields_tests {
         let exporter = Exporter {
             import_compat: true,
             tz: "Asia/Jakarta".into(),
+            choices: Default::default(),
         };
         let instant = TimestampTz::parse("2024-03-01T01:00:00.123456+07:00").unwrap();
         for (name, cell, text) in [
