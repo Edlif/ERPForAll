@@ -467,7 +467,16 @@ impl ProjectProject {
             "task_ids",
             "project.task",
         )?;
-        if crate::settings::auto_copy_default_stages(tx).await? {
+        let skip_templates = match env.context().get("project_skip_default_stages") {
+            Some(Value::Bool(true)) => true,
+            None | Some(Value::False | Value::Bool(false)) => false,
+            Some(_) => {
+                return Err(Error::validation(
+                    "project_skip_default_stages must be a boolean.",
+                ));
+            }
+        };
+        if !skip_templates && crate::settings::auto_copy_default_stages(tx).await? {
             give_template_stages(env, tx, &mut vals_list).await?;
         }
         check_first_task_ids(env, tx, &vals_list).await?;

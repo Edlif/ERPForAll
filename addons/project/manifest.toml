@@ -44,8 +44,10 @@ transactions fail with a serialization failure or a deadlock, both retried, so t
 the old company; two concurrent subtask changes never close a cycle the same way. The checks lock \
 their rows only after the user was authorized, so two such transactions in flight together may \
 deadlock rather than fail at once; the retry is the same.
+
+Project imports can start with an empty board by passing the boolean request context option `project_skip_default_stages`.
 """
-version = "1.3.0"
+version = "1.4.0"
 license = "MIT OR Apache-2.0"
 author = "ERPForAll"
 category = "Services/Project"

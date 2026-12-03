@@ -317,6 +317,54 @@ fn project_installs_template_stages_access_and_menus() {
     });
 }
 
+#[test]
+fn a_request_can_create_empty_project_boards_without_changing_other_creates() {
+    run(|| async {
+        let (_db, installed) = cloned_installed().await;
+        let mut tx = installed.begin(SUPERUSER_ID).await.unwrap();
+        let projects = tx.env().records("project.project").unwrap();
+        let key = "project_skip_default_stages";
+        let batch = projects
+            .with_context([(key, Value::Bool(true))])
+            .create(
+                &mut tx,
+                vec![named("Empty board A"), named("Empty board B")],
+            )
+            .await
+            .unwrap();
+        for id in batch.ids() {
+            assert!(ids(&cell(&mut tx, "project.project", id, "type_ids").await).is_empty());
+        }
+        let imported = rpc_on(
+            &mut tx,
+            projects.with_context([(key, Value::Bool(true))]),
+            "load",
+            load_args(&["name"], &[&["Imported empty board"]]),
+        )
+        .await
+        .unwrap();
+        assert!(
+            ids(&cell(&mut tx, "project.project", loaded_id(&imported), "type_ids").await)
+                .is_empty()
+        );
+        let invalid_set = projects.with_context([(key, Value::str("yes"))]);
+        let invalid = tx
+            .savepoint(async |tx| invalid_set.create(tx, vec![named("Invalid board")]).await)
+            .await
+            .unwrap_err();
+        assert!(invalid.to_string().contains("must be a boolean"));
+        let ordinary = projects
+            .create(&mut tx, vec![named("Ordinary board")])
+            .await
+            .unwrap();
+        assert_eq!(
+            ids(&cell(&mut tx, "project.project", ordinary.ids()[0], "type_ids").await).len(),
+            4
+        );
+        tx.rollback().await.unwrap();
+    });
+}
+
 /// A project created or imported together with its first task: the task starts in the first
 /// stage of the project's own copy of the template stages, as a task created afterwards does.
 #[test]
