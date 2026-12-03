@@ -2,7 +2,7 @@
 use super::{Receipt, Report};
 use erp_sdk::prelude::*;
 use erp_sdk::serde_json::{self, Value as Json};
-use erp_sdk::{Context, Operation, ValueMap};
+use erp_sdk::{Context, Operation, ValueMap, attachments};
 use std::collections::{BTreeMap, BTreeSet};
 
 const IMPORT: &str = "__expense_history_restore";
@@ -540,13 +540,14 @@ impl Receipt {
             .try_get(0)
             .map_err(|_| invalid("receipt digest"))?;
         if row.cell(tx, "size").await? != Cell::Int(size)
-            || row.cell(tx, "sha256").await? != Cell::Str(hash.into())
+            || !matches!(row.cell(tx, "sha256").await?, Cell::Str(expected) if expected.as_ref() == hash)
         {
             return Err(Error::validation(
                 "Receipt contents differ from the original size or SHA-256.",
             ));
         }
-        if row.cell(tx, "content_verified").await? == Cell::Bool(true) {
+        let verified = row.cell(tx, "content_verified").await? == Cell::Bool(true);
+        if verified && (size != 0 || !row.related(tx, "attachment_id").await?.is_empty()) {
             return Ok(());
         }
         vals.insert("content_verified".into(), Cell::Bool(true));
@@ -556,8 +557,28 @@ impl Receipt {
             .related(tx, "company_id")
             .await?
             .int()?;
-        row.with_env(privileged(this.env(), company)?)
-            .write(tx, vals)
-            .await
+        let system = privileged(this.env(), company)?;
+        if size != 0 {
+            return row.with_env(system).write(tx, vals).await;
+        }
+        // A binary field normalizes an empty buffer to NULL. A private attachment
+        // retains a downloadable zero-byte original and distinguishes it from a
+        // description with no verified file. Earlier versions set only the flag.
+        let Cell::Str(name) = row.cell(tx, "name").await? else {
+            return Err(invalid("receipt filename"));
+        };
+        let id = row.int()?;
+        tx.savepoint(async move |tx| {
+            let original =
+                attachments::store(tx, "hr.expense.history.receipt", id, &name, Vec::new()).await?;
+            if original.size != 0 || original.sha256 != hash {
+                return Err(Error::invariant(
+                    "Empty receipt storage returned a different file.",
+                ));
+            }
+            vals.insert("attachment_id".into(), Cell::Id(original.id));
+            row.with_env(system).write(tx, vals).await
+        })
+        .await
     }
 }

@@ -91,9 +91,15 @@ fn a_staged_receipt_survives_rollback_and_streams_only_to_its_owner() {
             Arc::new(MemoryStore::new()),
             AttachmentLimits::default(),
         ));
-        let orm = policy
-            .rebuild(registry.clone())
-            .generation_attachment(GenerationAttachment::new(registry, runtime))
+        let builder = || {
+            policy
+                .rebuild(registry.clone())
+                .generation_attachment(GenerationAttachment::new(registry.clone(), runtime.clone()))
+        };
+        let upload_orm = builder().build().unwrap();
+        let uploader = Arc::new(Uploader::new(&upload_orm));
+        let orm = builder()
+            .generation_attachment(GenerationAttachment::new(registry.clone(), uploader))
             .build()
             .unwrap();
         let begin = |uid| {
@@ -208,7 +214,90 @@ fn a_staged_receipt_survives_rollback_and_streams_only_to_its_owner() {
             .unwrap();
         assert_eq!(content, bytes);
         drop(tx);
+        let mut tx = begin(operator).await.unwrap();
+        let mut empty = original.clone();
+        empty["source_key"] = "empty-files".into();
+        let empty_sha = erp_sdk::blob::to_hex(&erp_sdk::blob::digests(&[]).0);
+        empty["receipts"] = json!([
+            {"key":"fresh","name":"fresh.txt","mimetype":"text/plain","size":0,"sha256":empty_sha},
+            {"key":"legacy","name":"legacy.txt","mimetype":"text/plain","size":0,"sha256":empty_sha}
+        ]);
+        let parent = restore(&mut tx, &empty).await.unwrap();
+        let receipts = tx.query("SELECT id::bigint,source_key FROM hr_expense_history_receipt WHERE report_id=$1 ORDER BY source_key", &[&parent]).await.unwrap();
+        assert_eq!(receipts.len(), 2);
+        let mut empty_files = Vec::new();
+        for receipt in receipts {
+            let id: i64 = receipt.get(0);
+            let key: String = receipt.get(1);
+            if key == "legacy" {
+                // Model the former accepted receipt with normalized NULL binary storage.
+                tx.execute(
+                    "UPDATE hr_expense_history_receipt SET content_verified=true WHERE id=$1",
+                    &[&id],
+                )
+                .await
+                .unwrap();
+            }
+            let row = tx
+                .env()
+                .records("hr.expense.history.receipt")
+                .unwrap()
+                .browse([id])
+                .unwrap();
+            assert!(
+                row.call::<_, Value>(&mut tx, "action_download", ())
+                    .await
+                    .is_err()
+            );
+            assert!(
+                row.call::<_, ()>(&mut tx, "restore_content", ("eA==".to_owned(),))
+                    .await
+                    .is_err()
+            );
+            row.call::<_, ()>(&mut tx, "restore_content", (String::new(),))
+                .await
+                .unwrap();
+            let file = row
+                .related(&mut tx, "attachment_id")
+                .await
+                .unwrap()
+                .int()
+                .unwrap();
+            row.call::<_, ()>(&mut tx, "restore_content", (String::new(),))
+                .await
+                .unwrap();
+            let count=tx.query("SELECT count(*) FROM ir_attachment WHERE res_model='hr.expense.history.receipt' AND res_id=$1",&[&id]).await.unwrap()[0].get::<_,i64>(0);
+            assert_eq!(count, 1);
+            assert_eq!(
+                row.related(&mut tx, "attachment_id")
+                    .await
+                    .unwrap()
+                    .int()
+                    .unwrap(),
+                file
+            );
+            empty_files.push(file);
+        }
+        tx.commit().await.unwrap();
+        drop(tx);
+        let mut tx = begin(owner).await.unwrap();
+        for file in &empty_files {
+            let handle = erp_addon_base::attachments::open(&mut tx, *file)
+                .await
+                .unwrap();
+            assert_eq!(handle.size(), 0);
+            assert_eq!(erp_sdk::blob::to_hex(handle.sha256()), empty_sha);
+            assert!(handle.read_to_vec(0).await.unwrap().is_empty());
+        }
+        drop(tx);
         let mut tx = begin(outsider).await.unwrap();
+        for file in empty_files {
+            assert!(
+                erp_addon_base::attachments::open(&mut tx, file)
+                    .await
+                    .is_err()
+            );
+        }
         assert!(
             erp_addon_base::attachments::open(&mut tx, file)
                 .await
