@@ -11,6 +11,7 @@ const MANAGED: &[&str] = &[
     "original_source",
     "original_key",
     "original_history",
+    "original_work_statement",
     "reference",
     "organization_id",
     "state",

@@ -70,3 +70,18 @@ test("a dated original streams from its authorized native content route", async 
   expect(call.mock.calls.some(([, method]) => method === "portal_file")).toBe(false);
   screen.dispose();
 });
+
+test("a customer reads published service quantities in their original order", async () => {
+  const facts = {unit: "Hours", total: "1.5", display_total: "01:30", rows: [
+    {date: "2025-06-12", worker: "Technician", description: "Final check", display_quantity: "00:00"},
+    {date: "2025-06-11", worker: "Technician", description: "<b>Visit</b>", display_quantity: "01:30"},
+  ]};
+  const {env} = mount("helpdesk.my_tickets", 19, {...detail, work_statement: facts});
+  const screen = await tickets(env);
+  const table = env.host.querySelector("table")!;
+  expect(table.caption?.textContent).toBe("Published service statement");
+  expect([...table.tBodies[0]!.rows].map(r => r.cells[3]!.textContent)).toEqual(["00:00", "01:30"]);
+  expect(table.tFoot?.textContent).toContain("01:30");
+  expect(table.querySelector("b")).toBeNull();
+  screen.dispose();
+});

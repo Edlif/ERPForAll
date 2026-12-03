@@ -142,6 +142,14 @@ pub struct Ticket {
         groups = "helpdesk.group_helpdesk_manager"
     )]
     pub original_history: Option<erp_sdk::serde_json::Value>,
+    #[field(
+        json,
+        readonly,
+        copy = false,
+        groups = "helpdesk.group_helpdesk_manager",
+        string = "Original customer work statement"
+    )]
+    pub original_work_statement: Option<erp_sdk::serde_json::Value>,
 
     #[field(
         boolean,

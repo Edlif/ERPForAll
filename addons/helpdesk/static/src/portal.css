@@ -29,3 +29,9 @@
   .helpdesk-list button { grid-template-columns: 1fr auto; }
   .helpdesk-list button strong { grid-column: 1 / -1; order: 3; }
 }
+
+.helpdesk-work { overflow-x: auto; }
+.helpdesk-work table { border-collapse: collapse; width: 100%; }
+.helpdesk-work caption { font-size: 1.1rem; font-weight: 600; text-align: start; }
+.helpdesk-work :is(td,th) { padding: .5rem; text-align: start; border-bottom: 1px solid var(--border-color, #c9d2d8); }
+.helpdesk-work :is(td,th):last-child { text-align: end; font-variant-numeric: tabular-nums; }

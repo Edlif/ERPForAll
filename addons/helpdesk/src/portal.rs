@@ -4,6 +4,7 @@
 mod correspondence;
 mod models;
 mod original_files;
+mod work_statement;
 
 use crate::{Ticket, workflow};
 use erp_sdk::prelude::*;
@@ -262,6 +263,7 @@ async fn detail(
     tx.flush_model(ticket.model_id()).await?;
     let rows = tx.query("SELECT jsonb_build_object('id',t.id,'reference',t.reference,'name',t.name,
         'state',t.state,'description',t.description,'rating',COALESCE(t.rating,0),'next_action',t.next_action,
+        'work_statement',t.original_work_statement->'public',
         'reporter_linked',t.partner_id IS NOT NULL,
         'has_portal_contacts',t.portal_named_only AND EXISTS(SELECT FROM helpdesk_portal_ticket_grant g WHERE g.ticket_id=t.id),
         'owner',COALESCE(p.name,team.name),'next_update_at',to_char(t.next_update_at,'YYYY-MM-DD HH24:MI:SS'),

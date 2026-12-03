@@ -226,6 +226,34 @@ async function screen(env: ClientActionEnvironment, agent: boolean): Promise<Cli
     }
     section.append(ol); return section;
   }
+  function serviceStatement(data: Data): HTMLElement {
+    const section = el("section", undefined, "helpdesk-card helpdesk-work");
+    const table = el("table");
+    table.append(el("caption", t("Published service statement")));
+    const head = table.createTHead().insertRow();
+    for (const title of [t("Date"), t("Performed by"), t("Description"), string(data["unit"])]) {
+      const cell = el("th", title);
+      cell.scope = "col";
+      head.append(cell);
+    }
+    const body = table.createTBody();
+    for (const original of list(data["rows"])) {
+      const tr = body.insertRow();
+      for (const field of ["date", "worker", "description", "display_quantity"]) {
+        tr.insertCell().textContent = string(original[field]);
+      }
+    }
+    if (data["display_total"] !== null) {
+      const total = table.createTFoot().insertRow();
+      const label = el("th", t("Total"));
+      label.colSpan = 3;
+      label.scope = "row";
+      total.append(label);
+      total.insertCell().textContent = string(data["display_total"]);
+    }
+    section.append(table);
+    return section;
+  }
   function renderDetail(item: Data) {
     if (disposed) return;
     reset(); loaded = item; selected = id(item["id"]);
@@ -249,6 +277,7 @@ async function screen(env: ClientActionEnvironment, agent: boolean): Promise<Cli
     page.append(facts);
     if (item["next_action"] && !resolved) page.append(el("p", string(item["next_action"]), "helpdesk-next-action"));
     if (item["description"]) { const summary = el("section", undefined, "helpdesk-card"); summary.append(el("h3", t("Original request")), el("p", string(item["description"]))); page.append(summary); }
+    if (item["work_statement"]) page.append(serviceStatement(row(item["work_statement"])));
     const progress = list(item["milestones"]); if (progress.length) page.append(timeline(t("After-sales progress"), progress));
     const history = list(item["events"]); if (history.length) page.append(timeline(t("Ticket updates"), history));
     if (Number(item["before_event"]) > 0) page.append(action(t("Load earlier updates"), () => leaveDraft(async () => {
