@@ -10,6 +10,9 @@ use std::str::FromStr;
 
 mod acceptance;
 mod invoiced_sale;
+mod open_delivery;
+mod originals;
+mod verified_sale;
 
 erp_sdk::addon!(
     name = "trade_history_migration",
@@ -35,6 +38,9 @@ pub struct TradeHistoryReceipt {
     /// Evidence digest for restored acceptance metadata, if supplied independently.
     #[field(char)]
     pub acceptance_digest: Option<Arc<str>>,
+    /// Original open transfer evidence, sealed after reconciling its sales-line reservations.
+    #[field(char)]
+    pub delivery_digest: Option<Arc<str>>,
     /// Target commercial document model.
     #[field(char, required = true)]
     pub order_model: Option<Arc<str>>,
@@ -113,6 +119,20 @@ impl TradeHistoryReceipt {
         let receipts = this.as_records();
         let data = evidence_map(tx, receipts, evidence).await?;
         tx.savepoint(async |tx| acceptance::restore(tx, receipts, &data).await)
+            .await
+    }
+
+    /// Relate a verified original open shipment to its receipted and fully billed sale.
+    #[method]
+    #[rpc(effect = write, model)]
+    async fn restore_open_delivery(
+        this: &RecordSet<TradeHistoryReceipt>,
+        tx: &mut Transaction,
+        evidence: Value,
+    ) -> Result<i64> {
+        let receipts = this.as_records();
+        let data = evidence_map(tx, receipts, evidence).await?;
+        tx.savepoint(async |tx| open_delivery::restore(tx, receipts, &data).await)
             .await
     }
 

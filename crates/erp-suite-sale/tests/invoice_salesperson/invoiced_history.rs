@@ -57,6 +57,14 @@ fn billed_stock_order_adopts_original_items_atomically_and_replays_after_posting
                 )
             })
         };
+        let warehouse: i64 = tx
+            .query(
+                "SELECT id FROM stock_warehouse WHERE company_id=$1 ORDER BY id LIMIT 1",
+                &[&f.company],
+            )
+            .await
+            .unwrap()[0]
+            .get(0);
         let order_id = create(
             &mut tx,
             f.company,
@@ -64,6 +72,7 @@ fn billed_stock_order_adopts_original_items_atomically_and_replays_after_posting
             RawVals::new()
                 .set_cell("partner_id", Cell::Id(f.customer))
                 .set_cell("name", text("Original Sale"))
+                .set_cell("warehouse_id", Cell::Id(warehouse))
                 .set_cell("date_order", Cell::DateTime(stamp))
                 .set_commands("order_line", commercial_lines(true)),
         )
@@ -259,6 +268,7 @@ fn billed_stock_order_adopts_original_items_atomically_and_replays_after_posting
             ),
             (1, 0, 2, 1)
         );
+        let shipping = check_open_delivery(&mut tx, &env, &order, &original, receipt, date).await;
         tx.commit().await.unwrap();
         let mut locked = orm.begin(SUPERUSER_ID).await.unwrap();
         env_of(&locked, f.company)
@@ -282,6 +292,18 @@ fn billed_stock_order_adopts_original_items_atomically_and_replays_after_posting
             .await
             .expect_err("competing writer must retry");
         assert_eq!(err.kind(), ErrorKind::Lock);
+        assert_eq!(
+            method
+                .call::<_, i64>(
+                    &mut competitor,
+                    "restore_open_delivery",
+                    call(shipping.clone())
+                )
+                .await
+                .unwrap_err()
+                .kind(),
+            ErrorKind::Lock
+        );
         locked.rollback().await.unwrap();
         assert_eq!(
             method
@@ -289,6 +311,17 @@ fn billed_stock_order_adopts_original_items_atomically_and_replays_after_posting
                     &mut competitor,
                     "restore_invoiced_sale",
                     call(original.clone())
+                )
+                .await
+                .unwrap(),
+            receipt
+        );
+        assert_eq!(
+            method
+                .call::<_, i64>(
+                    &mut competitor,
+                    "restore_open_delivery",
+                    call(shipping.clone())
                 )
                 .await
                 .unwrap(),
@@ -304,5 +337,172 @@ fn billed_stock_order_adopts_original_items_atomically_and_replays_after_posting
             .await
             .expect_err("account clerk admitted archival orders");
         assert_eq!(error.kind(), ErrorKind::Access);
+        let forbidden = env_of(&clerk, f.company)
+            .records("trade.history.receipt")
+            .unwrap()
+            .call::<_, i64>(&mut clerk, "restore_open_delivery", call(shipping))
+            .await
+            .unwrap_err();
+        assert_eq!(forbidden.kind(), ErrorKind::Access);
     });
+}
+
+async fn check_open_delivery(
+    tx: &mut Transaction,
+    env: &Env,
+    order: &Records,
+    original: &erp_sdk::ValueMap,
+    receipt: i64,
+    date: &str,
+) -> erp_sdk::ValueMap {
+    let company = env.company_id().unwrap().unwrap();
+    let routes=tx.query("SELECT out_type_id, lot_stock_id FROM stock_warehouse WHERE company_id=$1 ORDER BY id LIMIT 1",&[&company]).await.unwrap();
+    let source: i64 = routes[0].get(1);
+    let dest = xmlid(tx, "stock", "stock_location_customers").await;
+    let stamp = Cell::DateTime(erp_fields::DateTime::parse_odoo(date).unwrap());
+    let mut ids = order.related(tx, "order_line").await.unwrap().ids();
+    ids.sort_unstable();
+    let lines = env.records("sale.order.line").unwrap().browse(ids).unwrap();
+    let products = lines.cells(tx, "product_id").await.unwrap();
+    let units = lines.cells(tx, "product_uom_id").await.unwrap();
+    let move_values = products
+        .into_iter()
+        .zip(units)
+        .map(|(product, unit)| {
+            Command::create(
+                RawVals::new()
+                    .set_cell("company_id", Cell::Id(company))
+                    .set_cell("product_id", product)
+                    .set_cell("uom_id", unit)
+                    .set_cell("location_id", Cell::Id(source))
+                    .set_cell("location_dest_id", Cell::Id(dest))
+                    .set_cell("product_uom_qty", Cell::Decimal(Decimal::TWO))
+                    .set_cell("date", stamp.clone()),
+            )
+        })
+        .collect::<Vec<_>>();
+    let partner = order.cell(tx, "partner_shipping_id").await.unwrap();
+    let picking_id = create(
+        tx,
+        company,
+        "stock.picking",
+        RawVals::new()
+            .set_cell("company_id", Cell::Id(company))
+            .set_cell("partner_id", partner)
+            .set_cell("name", text("Original Transfer"))
+            .set_cell("origin", text("Original Sale"))
+            .set_cell("picking_type_id", Cell::Id(routes[0].get(0)))
+            .set_cell("location_id", Cell::Id(source))
+            .set_cell("location_dest_id", Cell::Id(dest))
+            .set_cell("scheduled_date", stamp)
+            .set_commands("move_ids", move_values),
+    )
+    .await;
+    let picking = env
+        .records("stock.picking")
+        .unwrap()
+        .browse([picking_id])
+        .unwrap();
+    picking
+        .call::<(), ()>(tx, "action_assign", ())
+        .await
+        .unwrap();
+    let mut moves = picking.related(tx, "move_ids").await.unwrap().ids();
+    moves.sort_unstable();
+    for (model, alias, id) in [
+        ("stock.picking", "original_transfer", picking_id),
+        ("stock.move", "open_move1", moves[0]),
+        ("stock.move", "open_move2", moves[1]),
+    ] {
+        tx.execute("INSERT INTO ir_model_data(module,name,model,res_id,noupdate) VALUES('__import__',$1,$2,$3,true)",&[&alias,&model,&id]).await.unwrap();
+    }
+    let pair = |n, qty| {
+        object([
+            (
+                "move_external_id",
+                Value::str(format!("__import__.open_move{n}")),
+            ),
+            ("reserved_quantity", Value::str(qty)),
+        ])
+    };
+    let mut ev = original.clone();
+    ev.insert("receipt_id".into(), Value::Int(receipt));
+    ev.insert("source_digest".into(), original["digest"].clone());
+    ev.insert("delivery_digest".into(), Value::str("5".repeat(64)));
+    ev.insert(
+        "transfer_external_id".into(),
+        Value::str("__import__.original_transfer"),
+    );
+    ev.insert("transfer_number".into(), Value::str("Original Transfer"));
+    ev.insert("scheduled_date".into(), Value::str(date));
+    ev.insert(
+        "pairs".into(),
+        object([
+            ("__import__.s1", pair(1, "2")),
+            ("__import__.s2", pair(2, "2")),
+        ]),
+    );
+    let mut wrong = ev.clone();
+    wrong.insert(
+        "pairs".into(),
+        object([
+            ("__import__.s1", pair(1, "2")),
+            ("__import__.s2", pair(2, "1.5")),
+        ]),
+    );
+    let import = env.records("trade.history.receipt").unwrap();
+    let submit = |ev| (Value::Map(std::sync::Arc::new(ev)),);
+    let before = stock_outputs(tx).await;
+    let cursors = sequence_cursors(tx).await;
+    assert!(
+        import
+            .call::<_, i64>(tx, "restore_open_delivery", submit(wrong))
+            .await
+            .is_err()
+    );
+    assert_eq!(
+        order.cell(tx, "delivery_count").await.unwrap(),
+        Cell::Int(0)
+    );
+    for _ in 0..2 {
+        assert_eq!(
+            import
+                .call::<_, i64>(tx, "restore_open_delivery", submit(ev.clone()))
+                .await
+                .unwrap(),
+            receipt
+        );
+    }
+    let mut changed = ev.clone();
+    changed.insert("delivery_digest".into(), Value::str("a".repeat(64)));
+    assert!(
+        import
+            .call::<_, i64>(tx, "restore_open_delivery", submit(changed))
+            .await
+            .is_err()
+    );
+    assert_eq!(
+        order.cell(tx, "direct_delivery_id").await.unwrap(),
+        Cell::Id(picking_id)
+    );
+    assert_eq!(
+        order.cell(tx, "delivery_count").await.unwrap(),
+        Cell::Int(1)
+    );
+    assert_eq!(
+        picking.cell(tx, "sale_order_id").await.unwrap(),
+        Cell::Id(order.ensure_one().unwrap().int().unwrap())
+    );
+    assert_eq!(
+        lines.cells(tx, "qty_delivered").await.unwrap(),
+        [Cell::Decimal(Decimal::ZERO), Cell::Decimal(Decimal::ZERO)]
+    );
+    assert_eq!(stock_outputs(tx).await, before);
+    assert_eq!(sequence_cursors(tx).await, cursors);
+    ev
+}
+
+async fn stock_outputs(tx: &mut Transaction) -> [i64; 6] {
+    let rows=tx.query("SELECT (SELECT count(*) FROM stock_picking),(SELECT count(*) FROM stock_move),(SELECT count(*) FROM stock_move_line),(SELECT count(*) FROM stock_quant),(SELECT count(*) FROM stk_value_source),(SELECT count(*) FROM account_move)",&[]).await.unwrap();
+    std::array::from_fn(|i| rows[0].get(i))
 }

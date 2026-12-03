@@ -1,30 +1,16 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 //! Fully billed orders with open physical fulfillment keep their source invoice and its items.
 
+use super::originals::{OriginalIds, alias, exact_ids};
 use super::{integer, text};
 use erp_sdk::prelude::*;
 use erp_sdk::{Operation, Value, ValueMap};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::str::FromStr;
 
 fn decimal(data: &ValueMap, field: &str) -> Result<Decimal> {
     Decimal::from_str(text(data, field)?)
         .map_err(|_| Error::validation(format!("Expected an exact decimal for {field}.")))
-}
-
-fn alias(value: &str) -> Result<&str> {
-    value
-        .strip_prefix("__import__.")
-        .filter(|v| {
-            !v.is_empty()
-                && v.len() <= 240
-                && v.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
-        })
-        .ok_or_else(|| {
-            Error::validation(
-                "Every staged sale and invoice item requires its own import identity.",
-            )
-        })
 }
 
 struct Pair {
@@ -68,52 +54,19 @@ async fn bindings(tx: &mut Transaction, data: &ValueMap) -> Result<Bindings> {
         names.extend([sale.to_owned(), account.to_owned()]);
         raw.push((sale, account, qty));
     }
-    let mut found = BTreeMap::new();
-    let identities = tx
-        .query(
-            "SELECT name, model, res_id::bigint FROM ir_model_data
-         WHERE module='__import__' AND name=ANY($1) FOR SHARE",
-            &[&names],
-        )
-        .await?;
-    for row in identities {
-        let name: String = row.get(0);
-        let model: String = row.get(1);
-        let id: i64 = row.get(2);
-        found.insert((name, model), id);
-    }
-    let resolve = |name: &str, model: &str| {
-        found
-            .get(&(name.to_owned(), model.to_owned()))
-            .copied()
-            .ok_or_else(|| {
-                Error::validation(
-                    "The import identity does not match the expected commercial model.",
-                )
-            })
-    };
+    let ids = OriginalIds::load(tx, &names).await?;
     let mut resolved = Vec::with_capacity(raw.len());
     for (sale, item, qty) in raw {
         resolved.push(Pair {
-            line: resolve(sale, "sale.order.line")?,
-            item: resolve(item, "account.move.line")?,
+            line: ids.get("sale.order.line", sale)?,
+            item: ids.get("account.move.line", item)?,
             qty,
         });
     }
     Ok(Bindings {
-        invoice: resolve(invoice, "account.move")?,
+        invoice: ids.get("account.move", invoice)?,
         pairs: resolved,
     })
-}
-
-fn exact_ids(records: &Records, requested: impl Iterator<Item = i64>) -> Result<()> {
-    let ids: BTreeSet<_> = requested.collect();
-    if ids.len() != records.len() || records.ids().into_iter().collect::<BTreeSet<_>>() != ids {
-        return Err(Error::validation(
-            "The original mapping must cover every staged sales line and invoice item exactly once.",
-        ));
-    }
-    Ok(())
 }
 
 async fn check_quantities(
