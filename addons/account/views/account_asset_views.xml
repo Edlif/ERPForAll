@@ -392,6 +392,7 @@
               <field name="analytic_account_id"/>
               <field name="analytic_distribution" widget="analytic_distribution"/>
               <field name="source_cip_id" readonly="1" invisible="not source_cip_id"/>
+              <field name="acquisition_line_ids" readonly="1" invisible="not acquisition_line_ids"/>
               <field name="acquisition_date" readonly="state != 'draft'"/>
               <field name="original_value" readonly="state != 'draft'" invisible="asset_type == 'cip'"/>
               <field name="salvage_value" readonly="state != 'draft'" invisible="asset_type == 'cip'"/>

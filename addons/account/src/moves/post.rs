@@ -94,11 +94,11 @@ impl AccountMove {
     /// Let source subledgers protect posted vouchers that must be reversed at source.
     #[method]
     pub async fn _check_subledger_change(
-        _this: &RecordSet<AccountMove>,
-        _tx: &mut Transaction,
+        this: &RecordSet<AccountMove>,
+        tx: &mut Transaction,
         _reverse: bool,
     ) -> Result<()> {
-        Ok(())
+        crate::asset::history::protect_original_moves(tx, &this.ids()).await
     }
 
     /// Returns cancelled entries (or, when allowed by company policy, unlocked un-reconciled
@@ -289,6 +289,7 @@ struct Header {
     move_type: String,
     payment: bool,
     allow_posted_reset: bool,
+    historical_depreciation: bool,
 }
 
 impl Header {
@@ -505,6 +506,19 @@ pub async fn post_moves(tx: &mut Transaction, moves: &Records) -> Result<()> {
             crate::budget::avc::apply_move_avc(tx, moves.env(), &pairs, budgeting).await?;
 
         set_state(tx, &pairs, "posted").await?;
+        let originals: Vec<i64> = headers
+            .iter()
+            .filter(|h| h.historical_depreciation)
+            .map(|h| h.id)
+            .collect();
+        if !originals.is_empty() {
+            if !assets {
+                return Err(Error::user(
+                    "Enable Fixed Assets before posting original depreciation entries.",
+                ));
+            }
+            crate::asset::history::record_posted(tx, moves.env(), &originals).await?;
+        }
         // the history of the entries (a no-op without a tracking addon such as the mail bridge)
         tx.track_external(
             moves,
@@ -972,7 +986,8 @@ async fn read_closed(tx: &mut Transaction, move_ids: &[i64]) -> Result<Vec<Close
                     OR EXISTS (SELECT 1 FROM account_move_line_account_tax_rel r \
                                WHERE r.account_move_line_id = l.id))) \
              FROM account_move m JOIN account_journal j ON j.id = m.journal_id \
-             WHERE m.id = ANY($1::int8[]) AND m.state <> 'draft' ORDER BY m.id",
+             WHERE m.id = ANY($1::int8[]) AND (m.state <> 'draft' OR EXISTS (SELECT 1 FROM account_asset_depreciation_line dl \
+                     WHERE dl.move_id=m.id AND dl.history_ref IS NOT NULL)) ORDER BY m.id",
             &[&move_ids],
         )
         .await?;
@@ -1007,7 +1022,7 @@ async fn consequences(
         .query(
             &format!(
                 "SELECT m.id::int8, {MATCHED_ITEMS}, COALESCE(p.name, p.id::text), \
-                        EXISTS (SELECT 1 FROM account_asset_depreciation_line dl WHERE dl.move_id = m.id AND dl.state = 'posted'), \
+                        EXISTS (SELECT 1 FROM account_asset_depreciation_line dl WHERE dl.move_id = m.id AND (dl.state = 'posted' OR dl.history_ref IS NOT NULL)), \
                         EXISTS (SELECT 1 FROM account_asset_settlement s WHERE s.move_id = m.id AND s.state = 'posted'), \
                         EXISTS (SELECT 1 FROM account_asset a WHERE a.disposal_move_id = m.id), \
                         EXISTS (SELECT 1 FROM account_bank_statement_line bsl WHERE bsl.move_id = m.id), \
@@ -1115,6 +1130,11 @@ async fn closed_refusal(
     let Some(first) = entries.first() else {
         return Ok(());
     };
+    if entries.iter().any(|entry| entry.state == "draft") {
+        return Err(Error::user(
+            "The original depreciation journal belongs to an issued schedule and cannot be edited.",
+        ));
+    }
     refuse_locked(tx, &entries, what, scope, new_date).await?;
     let mut reasons = consequences(tx, &[first.id])
         .await?
@@ -1617,7 +1637,8 @@ async fn read_headers(tx: &mut Transaction, ids: &[i64]) -> Result<Vec<Header>> 
              EXISTS (SELECT 1 FROM account_move p WHERE p.journal_id = m.journal_id \
                      AND p.state = 'posted'), \
              cur.active, cur.name::text, m.ref::text, m.move_type::text, \
-             m.origin_payment_id IS NOT NULL, COALESCE(co.allow_posted_reset, false) \
+             m.origin_payment_id IS NOT NULL, COALESCE(co.allow_posted_reset, false), \
+             EXISTS (SELECT 1 FROM account_asset_depreciation_line dl WHERE dl.move_id=m.id AND dl.history_ref IS NOT NULL) \
              FROM account_move m \
              JOIN res_company co ON co.id = m.company_id \
              JOIN account_journal j ON j.id = m.journal_id \
@@ -1657,6 +1678,7 @@ async fn read_headers(tx: &mut Transaction, ids: &[i64]) -> Result<Vec<Header>> 
             move_type: row.try_get(16).map_err(db)?,
             payment: row.try_get(17).map_err(db)?,
             allow_posted_reset: row.try_get(18).map_err(db)?,
+            historical_depreciation: row.try_get(19).map_err(db)?,
         });
     }
     Ok(headers)

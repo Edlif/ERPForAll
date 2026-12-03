@@ -3,6 +3,7 @@
 //! Periodic Depreciation Runs, and Asset Disposal.
 
 pub mod cip;
+pub(crate) mod history;
 pub mod settlement;
 
 use erp_sdk::Operation;
@@ -505,6 +506,29 @@ pub struct AccountAsset {
         string = "Disposal Entry"
     )]
     pub disposal_move_id: Option<RecId>,
+    /// Capital acquisition items associated with a historical asset. A shared item
+    /// can document multiple purchased units without assigning its value twice.
+    #[field(
+        many2many,
+        comodel = "account.move.line",
+        relation = "account_asset_acquisition_item",
+        column1 = "asset_id",
+        column2 = "line_id",
+        check_company = true,
+        readonly = true,
+        copy = false,
+        ondelete = "restrict",
+        string = "Original Acquisition Items"
+    )]
+    pub acquisition_line_ids: Vec<RecId>,
+    /// Issued schedule and its original external identities, recorded by the adoption action.
+    #[field(
+        json,
+        readonly = true,
+        copy = false,
+        string = "Original Depreciation Board"
+    )]
+    pub history_board: Option<erp_sdk::serde_json::Value>,
     /// Computed depreciation board lines.
     #[field(
         one2many,
@@ -719,12 +743,68 @@ impl AccountAsset {
     }
 
     #[method(override)]
+    async fn create(
+        this: &RecordSet<AccountAsset>,
+        tx: &mut Transaction,
+        mut vals_list: Vec<RawVals>,
+        sup: Super,
+    ) -> Result<Records> {
+        crate::moves::refuse_context_defaults(
+            this.env(),
+            &["history_board", "acquisition_line_ids"],
+        )?;
+        for vals in &mut vals_list {
+            if vals.contains("history_board")
+                || vals.contains("acquisition_line_ids")
+                || vals.commands("acquisition_line_ids").is_some()
+            {
+                return Err(Error::user(
+                    "Only the adoption action records an original depreciation board.",
+                ));
+            }
+            vals.insert("history_board".into(), Cell::Null);
+        }
+        sup.call(tx, this.as_records(), (vals_list,)).await
+    }
+
+    #[method(override)]
     async fn write(
         this: &RecordSet<AccountAsset>,
         tx: &mut Transaction,
         vals: RawVals,
         sup: Super,
     ) -> Result<()> {
+        if vals.contains("history_board")
+            || vals.contains("acquisition_line_ids")
+            || vals.commands("acquisition_line_ids").is_some()
+        {
+            return Err(Error::user("The original depreciation board is permanent."));
+        }
+        if [
+            "depreciation_line_ids",
+            "company_id",
+            "currency_id",
+            "original_value",
+            "salvage_value",
+            "acquisition_date",
+            "account_depreciation_id",
+            "account_depreciation_expense_id",
+            "account_asset_id",
+            "journal_id",
+            "asset_type",
+            "category_id",
+            "method",
+            "method_number",
+            "method_period",
+            "method_progress_factor",
+            "prorata_temporis",
+            "state",
+        ]
+        .iter()
+        .any(|f| vals.contains(f))
+        {
+            history::protect_assets(tx, &this.ids()).await?;
+        }
         if !this.as_records().is_empty() && !this.env().su() {
             if vals.contains("state")
                 || vals.contains("disposal_date")
@@ -757,6 +837,7 @@ impl AccountAsset {
         tx: &mut Transaction,
         sup: Super,
     ) -> Result<()> {
+        history::protect_assets(tx, &this.ids()).await?;
         if !this.as_records().is_empty() && !this.env().su() {
             for state in this.mapped(tx, AccountAsset::STATE).await? {
                 if state.as_deref() != Some("draft") {
@@ -914,6 +995,7 @@ impl AccountAsset {
             .await?;
         tx.flush().await?;
         let aid = asset.as_records().ids()[0];
+        history::protect_assets(tx, &[aid]).await?;
         let a_rows = tx
             .query(
                 "SELECT COALESCE(asset_type, 'normal')::text, COALESCE(state, 'draft')::text, \
@@ -1140,6 +1222,7 @@ impl AccountAsset {
             .await?;
         tx.flush().await?;
         let aid = asset.as_records().ids()[0];
+        history::require_no_scheduled_original(tx, aid).await?;
         let a_rows = tx
             .query(
                 "SELECT name::text, company_id::int8, currency_id::int8, journal_id::int8, \
@@ -1312,6 +1395,7 @@ impl AccountAsset {
             .await?;
         tx.flush().await?;
         let aid = asset.as_records().ids()[0];
+        history::require_no_scheduled_original(tx, aid).await?;
         let rows = tx
             .query(
                 "SELECT COALESCE(state, 'draft')::text, COALESCE(asset_type, 'normal')::text \
@@ -1403,7 +1487,7 @@ async fn post_asset_depreciation(
 
     let next_rows = if let Some(target_lid) = specific_line_id {
         tx.query(
-            "SELECT id::int8, sequence, depreciation_date, COALESCE(amount, 0) \
+            "SELECT id::int8, sequence, depreciation_date, COALESCE(amount, 0), move_id::bigint \
              FROM account_asset_depreciation_line \
              WHERE id = $1 AND asset_id = $2 AND state = 'draft' FOR UPDATE",
             &[&target_lid, &aid],
@@ -1411,7 +1495,7 @@ async fn post_asset_depreciation(
         .await?
     } else {
         tx.query(
-            "SELECT id::int8, sequence, depreciation_date, COALESCE(amount, 0) \
+            "SELECT id::int8, sequence, depreciation_date, COALESCE(amount, 0), move_id::bigint \
              FROM account_asset_depreciation_line \
              WHERE asset_id = $1 AND state = 'draft' \
              ORDER BY sequence, id LIMIT 1 FOR UPDATE",
@@ -1428,6 +1512,11 @@ async fn post_asset_depreciation(
     let seq: i32 = nrow.try_get(1).map_err(db)?;
     let dep_date: Date = nrow.try_get(2).map_err(db)?;
     let amount: Decimal = nrow.try_get(3).map_err(db)?;
+    if let Some(original) = nrow.try_get::<_, Option<i64>>(4).map_err(db)? {
+        // The original draft carries this installment's own ledger items and dimensions.
+        let entry = asset.env().records("account.move")?.browse([original])?;
+        return Box::pin(entry.call::<_, ()>(tx, "action_post", ())).await;
+    }
 
     let env = crate::moves::post::strip_default_context(asset.env());
     let label = format!("Depreciation {seq}: {name}");
@@ -1522,6 +1611,10 @@ async fn post_asset_depreciation(
         ("_asset_state", "(asset_id, state)"),
         ("_draft_date", "(depreciation_date) WHERE state = 'draft'"),
     ],
+    unique_indexes = [
+        ("_historical_ref", "(history_ref) WHERE history_ref IS NOT NULL", "Each original depreciation installment can be adopted only once."),
+        ("_historical_move", "(move_id) WHERE history_ref IS NOT NULL AND move_id IS NOT NULL", "An original depreciation entry belongs to one installment."),
+    ],
 )]
 pub struct AccountAssetDepreciationLine {
     /// Parent asset.
@@ -1551,6 +1644,9 @@ pub struct AccountAssetDepreciationLine {
         string = "Currency"
     )]
     pub currency_id: Option<RecId>,
+    /// Original installment identifier for an adopted board.
+    #[field(char, readonly = true, copy = false, string = "Original Installment")]
+    pub history_ref: Option<Arc<str>>,
     /// Installment number.
     #[field(integer, default = 1, string = "Period")]
     pub sequence: i32,

@@ -1013,6 +1013,9 @@ impl AccountMoveLine {
             check_storno_enabled(tx, &move_ids).await?;
         }
         let closed = super::post::closed_fields(&vals, &super::post::POSTED_LINE_WRITABLE);
+        if closed.is_empty() && (vals.contains("name") || vals.contains("date_maturity")) {
+            crate::asset::history::protect_original_moves(tx, &move_ids).await?;
+        }
         if !closed.is_empty() {
             let what = format!("change {} on the items of", closed.join(", "));
             let scope = super::post::line_lock_scope(&closed);

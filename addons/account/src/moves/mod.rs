@@ -522,6 +522,9 @@ impl AccountMove {
         let redated = vals.contains("date");
         // on the final values: the invoice date above may have added the accounting date
         let closed = post::closed_fields(&vals, &post::POSTED_MOVE_WRITABLE);
+        if closed.is_empty() && vals.contains("ref") {
+            crate::asset::history::protect_original_moves(tx, &this.ids()).await?;
+        }
         if !closed.is_empty() {
             let what = format!("change {} of", closed.join(", "));
             // the date, the number and the items are what a lock date protects on an entry

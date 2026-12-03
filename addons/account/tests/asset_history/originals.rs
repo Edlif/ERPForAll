@@ -1,0 +1,348 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+use super::*;
+
+async fn reference(tx: &mut Transaction, name: &str, model: &str, id: i64) {
+    tx.execute("INSERT INTO ir_model_data(module,name,model,res_id,noupdate) VALUES('asset_test',$1,$2,$3,true)",&[&name,&model,&id]).await.unwrap();
+}
+async fn original(
+    tx: &mut Transaction,
+    env: &Env,
+    journal: i64,
+    expense: i64,
+    accumulated: i64,
+    day: Date,
+    value: Decimal,
+) -> Records {
+    let mut v = RawVals::new()
+        .set_cell("move_type", Cell::Str("entry".into()))
+        .set_cell("journal_id", Cell::Id(journal))
+        .set_cell("date", Cell::Date(day));
+    v.insert_commands(
+        "line_ids".into(),
+        vec![
+            Command::Create(
+                RawVals::new()
+                    .set_cell("name", Cell::Str("Period charge".into()))
+                    .set_cell("account_id", Cell::Id(expense))
+                    .set_cell("debit", Cell::Decimal(value)),
+            ),
+            Command::Create(
+                RawVals::new()
+                    .set_cell("name", Cell::Str("Accumulated".into()))
+                    .set_cell("account_id", Cell::Id(accumulated))
+                    .set_cell("credit", Cell::Decimal(value)),
+            ),
+        ],
+    );
+    env.records("account.move")
+        .unwrap()
+        .create(tx, vec![v])
+        .await
+        .unwrap()
+}
+
+#[tokio::test]
+async fn adopts_issued_installments_reuses_original_draft_and_books_only_unissued_future() {
+    let h = harness().await;
+    let mut tx = h.begin().await.unwrap();
+    seed_security_groups(&mut tx).await;
+    let cur = ensure_currency(&mut tx, "USD", "$").await;
+    let co = make_company(&mut tx, "Equipment", cur).await;
+    let env = co_env(&tx, co);
+    let journal = make_journal(&mut tx, co, "Depreciation", "DEP").await;
+    let acc = make_account(&mut tx, co, "Equipment", "1550", "asset_fixed").await;
+    let accum = make_account(&mut tx, co, "Accumulated", "1559", "asset_non_current").await;
+    let exp = make_account(&mut tx, co, "Depreciation", "6810", "expense_depreciation").await;
+    let asset_vals = RawVals::new()
+        .set_cell("name", Cell::Str("Press".into()))
+        .set_cell("company_id", Cell::Id(co))
+        .set_cell("journal_id", Cell::Id(journal))
+        .set_cell("account_asset_id", Cell::Id(acc))
+        .set_cell("account_depreciation_id", Cell::Id(accum))
+        .set_cell("account_depreciation_expense_id", Cell::Id(exp))
+        .set_cell("acquisition_date", Cell::Date(d(2024, 1, 1)))
+        .set_cell("original_value", Cell::Decimal(dec("320")))
+        .set_cell("salvage_value", Cell::Decimal(dec("20")));
+    let assets = env.records("account.asset").unwrap();
+    let asset = assets
+        .create(&mut tx, vec![asset_vals.clone()])
+        .await
+        .unwrap();
+    let rival = assets
+        .create(&mut tx, vec![asset_vals.clone()])
+        .await
+        .unwrap();
+    let only = assets
+        .create(
+            &mut tx,
+            vec![
+                asset_vals
+                    .set_cell("original_value", Cell::Decimal(dec("50")))
+                    .set_cell("salvage_value", Cell::Decimal(Decimal::ZERO)),
+            ],
+        )
+        .await
+        .unwrap();
+    reference(&mut tx, "only", "account.asset", only.int().unwrap()).await;
+    reference(&mut tx, "press", "account.asset", asset.int().unwrap()).await;
+    reference(&mut tx, "rival", "account.asset", rival.int().unwrap()).await;
+    let first = original(
+        &mut tx,
+        &env,
+        journal,
+        exp,
+        accum,
+        d(2024, 1, 31),
+        dec("50"),
+    )
+    .await;
+    let reserved = original(
+        &mut tx,
+        &env,
+        journal,
+        exp,
+        accum,
+        d(2024, 3, 1),
+        dec("125"),
+    )
+    .await;
+    first
+        .call::<(), ()>(&mut tx, "action_post", ())
+        .await
+        .unwrap();
+    reference(&mut tx, "jan", "account.move", first.int().unwrap()).await;
+    reference(&mut tx, "mar", "account.move", reserved.int().unwrap()).await;
+    let acquisition = original(
+        &mut tx,
+        &env,
+        journal,
+        acc,
+        accum,
+        d(2024, 1, 1),
+        dec("320"),
+    )
+    .await;
+    acquisition
+        .call::<(), ()>(&mut tx, "action_post", ())
+        .await
+        .unwrap();
+    let purchase_item: i64 = tx
+        .query(
+            "SELECT id::bigint FROM account_move_line WHERE move_id=$1 AND account_id=$2",
+            &[&acquisition.int().unwrap(), &acc],
+        )
+        .await
+        .unwrap()[0]
+        .get(0);
+    reference(&mut tx, "fixed_item", "account.move.line", purchase_item).await;
+    tx.commit().await.unwrap();
+    let mut stale = h.begin().await.unwrap();
+    // A second importer has already observed the same posted, unclaimed entry.
+    stale
+        .query("SELECT count(*) FROM account_asset_depreciation_line", &[])
+        .await
+        .unwrap();
+    let mut tx = h.begin().await.unwrap();
+    let args = |asset: &str, tag: &str, book: &str| {
+        (
+            format!("asset_test.{asset}"),
+            ["a", "b", "c"]
+                .map(|s| format!("asset_test.{tag}{s}"))
+                .to_vec(),
+            vec![
+                "asset_test.jan".to_string(),
+                "asset_test.mar".to_string(),
+                String::new(),
+            ],
+            ["2024-01-31", "2024-03-01", "2024-04-30"]
+                .map(String::from)
+                .to_vec(),
+            ["50", "125", "125"].map(String::from).to_vec(),
+            1i64,
+            book.to_owned(),
+            vec!["asset_test.fixed_item".to_owned()],
+        )
+    };
+    let method = "action_adopt_depreciation_board";
+    let low = asset.with_env(env.with_user(90211).sudo(false));
+    assert!(
+        low.call::<_, ()>(&mut tx, method, args("press", "z", "270"))
+            .await
+            .is_err()
+    );
+    let foreign_currency = ensure_currency(&mut tx, "EUR", "EUR").await;
+    let peer = make_company(&mut tx, "Other equipment", foreign_currency).await;
+    let reserved_id = reserved.int().unwrap();
+    for (column, wrong, right) in [
+        ("currency_id", foreign_currency, cur),
+        ("company_id", peer, co),
+    ] {
+        let sql = format!("UPDATE account_move SET {column}=$1 WHERE id=$2");
+        tx.execute(&sql, &[&wrong, &reserved_id]).await.unwrap();
+        assert!(
+            asset
+                .call::<_, ()>(&mut tx, method, args("press", "z", "270"))
+                .await
+                .is_err()
+        );
+        tx.execute(&sql, &[&right, &reserved_id]).await.unwrap();
+    }
+    assert!(
+        asset
+            .call::<_, ()>(&mut tx, method, args("press", "z", "320"))
+            .await
+            .is_err()
+    );
+    assert!(
+        asset
+            .related(&mut tx, "depreciation_line_ids")
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    asset
+        .call::<_, ()>(&mut tx, method, args("press", "z", "270"))
+        .await
+        .unwrap();
+    asset
+        .call::<_, ()>(&mut tx, method, args("press", "z", "270"))
+        .await
+        .unwrap();
+    assert!(
+        first
+            .call::<_, erp_sdk::Value>(&mut tx, "action_reverse", ())
+            .await
+            .is_err()
+    );
+    tx.execute(
+        "UPDATE ir_model_data SET res_id=$1 WHERE module='asset_test' AND name='jan'",
+        &[&reserved_id],
+    )
+    .await
+    .unwrap();
+    assert!(
+        asset
+            .call::<_, ()>(&mut tx, method, args("press", "z", "270"))
+            .await
+            .is_err()
+    );
+    tx.execute(
+        "UPDATE ir_model_data SET res_id=$1 WHERE module='asset_test' AND name='jan'",
+        &[&first.int().unwrap()],
+    )
+    .await
+    .unwrap();
+    assert!(
+        rival
+            .call::<_, ()>(&mut tx, method, args("rival", "q", "270"))
+            .await
+            .is_err()
+    );
+    assert!(
+        asset
+            .call::<(), ()>(&mut tx, "action_compute_depreciation_board", ())
+            .await
+            .is_err()
+    );
+    assert!(
+        reserved
+            .call::<(), ()>(&mut tx, "button_cancel", ())
+            .await
+            .is_err()
+    );
+    assert!(
+        reserved
+            .write(
+                &mut tx,
+                RawVals::new().set_cell("date", Cell::Date(d(2024, 3, 3)))
+            )
+            .await
+            .is_err()
+    );
+    assert_eq!(
+        asset.cell(&mut tx, "value_residual").await.unwrap(),
+        Cell::Decimal(dec("270"))
+    );
+    let lines = asset
+        .related(&mut tx, "depreciation_line_ids")
+        .await
+        .unwrap();
+    assert_eq!(lines.ids().len(), 3);
+    assert!(lines.unlink(&mut tx).await.is_err());
+    let before: i64 = tx
+        .query("SELECT count(*) FROM account_move", &[])
+        .await
+        .unwrap()[0]
+        .get(0);
+    asset
+        .call::<(), ()>(&mut tx, "action_post_next_depreciation", ())
+        .await
+        .unwrap();
+    assert_eq!(
+        reserved.cell(&mut tx, "state").await.unwrap(),
+        Cell::Str("posted".into())
+    );
+    assert_eq!(
+        asset.cell(&mut tx, "value_residual").await.unwrap(),
+        Cell::Decimal(dec("145"))
+    );
+    assert_eq!(
+        before,
+        tx.query("SELECT count(*) FROM account_move", &[])
+            .await
+            .unwrap()[0]
+            .get::<_, i64>(0)
+    );
+    asset
+        .call::<(), ()>(&mut tx, "action_post_next_depreciation", ())
+        .await
+        .unwrap();
+    assert_eq!(
+        asset.cell(&mut tx, "value_residual").await.unwrap(),
+        Cell::Decimal(dec("20"))
+    );
+    assert_eq!(
+        asset.cell(&mut tx, "state").await.unwrap(),
+        Cell::Str("close".into())
+    );
+    assert_eq!(
+        before + 1,
+        tx.query("SELECT count(*) FROM account_move", &[])
+            .await
+            .unwrap()[0]
+            .get::<_, i64>(0)
+    );
+    asset
+        .call::<_, ()>(&mut tx, method, args("press", "z", "270"))
+        .await
+        .unwrap();
+    assert!(
+        asset
+            .call::<(), ()>(&mut tx, "action_post_next_depreciation", ())
+            .await
+            .is_err()
+    );
+    tx.commit().await.unwrap();
+    let claim = only
+        .call::<_, ()>(
+            &mut stale,
+            method,
+            (
+                "asset_test.only".to_owned(),
+                vec!["asset_test.other_row".to_owned()],
+                vec!["asset_test.jan".to_owned()],
+                vec!["2024-01-31".to_owned()],
+                vec!["50".to_owned()],
+                1i64,
+                "0".to_owned(),
+                Vec::<String>::new(),
+            ),
+        )
+        .await
+        .unwrap_err();
+    assert!(
+        matches!(claim.sqlstate(), Some("23505" | "40001")),
+        "{claim}"
+    );
+    stale.rollback().await.unwrap();
+}
