@@ -10330,6 +10330,32 @@ select.styled-select::picker-icon { display: none; }
   }
 }
 
+/* Additional view actions need the full row, even when touch-sized view buttons take most of the title row. */
+@container (max-width: 768px) {
+  .control-panel-list:has([data-control-actions] > button ~ button) {
+    grid-template-columns: minmax(0, 1fr) fit-content(50%);
+  }
+  .control-panel-list:has([data-control-actions] > button ~ button) .breadcrumbs {
+    grid-column: 1; grid-row: 1; min-width: 0;
+  }
+  .control-panel-list:has([data-control-actions] > button ~ button) .breadcrumb-current {
+    white-space: normal; overflow-wrap: anywhere;
+  }
+  .control-panel-list:has([data-control-actions] > button ~ button) [data-control-tools] {
+    grid-column: 2; grid-row: 1; min-width: 0; justify-self: end; justify-content: flex-end;
+  }
+  .control-panel-list:has([data-control-actions] > button ~ button) .view-switcher {
+    max-width: 100%; height: auto; flex-wrap: wrap;
+  }
+  .control-panel-list:has([data-control-actions] > button ~ button) [data-control-actions] {
+    grid-column: 1 / -1; grid-row: 2; min-width: 0; flex-wrap: wrap;
+  }
+  .control-panel-list:has([data-control-actions] > button ~ button) [data-control-search] {
+    grid-column: 1 / -1; grid-row: 3; min-width: 0; max-width: none;
+  }
+  .control-panel-list:has([data-control-actions] > button ~ button) .list-state-tabs { grid-row: 4; }
+}
+
 /* Form Control Panel (<= 600px parent .control-panel-host container):
    Query the parent container (not record-controls, which lives on .control-panel-form itself)
    so .control-panel-form switches cleanly to 2 columns and + New never collides with < / view-switcher. */
