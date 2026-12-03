@@ -6,9 +6,10 @@
 use std::collections::BTreeMap;
 use std::str::FromStr;
 
-use erp_addon_barcodes_gs1_nomenclature::{parse_gs1_elements, split_combined_barcode};
+use erp_addon_barcodes_gs1_nomenclature::{WeightUnit, parse_gs1_elements, split_combined_barcode};
 use erp_addon_base::ir_config_setting::read_values;
 use erp_addon_stock::StockPicking;
+use erp_sdk::money::{ExactRatio, Increment, RoundingMode};
 use erp_sdk::sequence::draw_by_code;
 use erp_sdk::views::wire::SettingsScope;
 use erp_sdk::{CompanyId, Operation, ValueMap, prelude::*};
@@ -44,8 +45,10 @@ pub struct DecodedScan {
     pub package_reference: Option<String>,
     /// Optional lot or serial number parsed from GS1 AI 10/21 or combined barcode token.
     pub lot_name: Option<String>,
-    /// Scanned quantity (defaults to `1` when not encoded in GS1 AI 30).
+    /// Quantity in the encoded unit, or product units if no measure was encoded.
     pub quantity: Decimal,
+    /// Physical unit explicitly supplied by the label.
+    pub unit: Option<WeightUnit>,
 }
 
 /// Parse a raw scanned string using GS1-128 decoding first, falling back to combined separator
@@ -55,35 +58,61 @@ pub fn decode_scan_input(raw: &str, separator: &str) -> Result<DecodedScan> {
     if trimmed.is_empty() {
         return Err(Error::user("Scan or enter a barcode first."));
     }
-    if trimmed.contains('(') || trimmed.starts_with("]C1") || trimmed.starts_with("]d2") {
+    // Some scanners omit the AIM prefix and all fields on a GTIN + weight label are fixed.
+    let raw_weight = matches!(trimmed.get(..2), Some("01" | "02"))
+        && trimmed
+            .get(2..16)
+            .is_some_and(|gtin| gtin.bytes().all(|b| b.is_ascii_digit()))
+        && matches!(trimmed.get(16..19), Some("310" | "320"));
+    if raw_weight
+        || trimmed.contains(['(', '\x1d'])
+        || ["]C1", "]d2", "]Q3", "]e0"]
+            .iter()
+            .any(|prefix| trimmed.starts_with(prefix))
+    {
         let elements = parse_gs1_elements(trimmed)?;
         let mut product_key = None;
+        let mut multiple_products = false;
         let mut package_reference = None;
         let mut lot_name = None;
-        let mut quantity = Decimal::ONE;
+        let mut quantity = None;
+        let mut unit = None;
         for el in elements {
             match el.kind.as_str() {
-                "product" => product_key = Some(el.value),
+                "product" => multiple_products |= product_key.replace(el.value).is_some(),
                 "package" => package_reference = Some(el.value),
                 "lot" | "serial" => lot_name = Some(el.value),
                 "quantity" => {
+                    if quantity.is_some() {
+                        return Err(Error::validation(
+                            "Scan a label with a single stock quantity.",
+                        ));
+                    }
                     let parsed = Decimal::from_str(&el.value).map_err(|_| {
                         Error::validation(format!("Invalid GS1 quantity '{}'.", el.value))
                     })?;
                     if parsed <= Decimal::ZERO {
                         return Err(Error::validation("Scanned quantity must be positive."));
                     }
-                    quantity = parsed;
+                    quantity = Some(parsed);
+                    unit = el.unit;
                 }
                 _ => {}
             }
+        }
+        if unit.is_some() && (multiple_products || product_key.as_deref().is_none_or(str::is_empty))
+        {
+            return Err(Error::validation(
+                "A net-weight label must identify a single product.",
+            ));
         }
         if product_key.is_some() || package_reference.is_some() {
             return Ok(DecodedScan {
                 product_key: product_key.unwrap_or_default(),
                 package_reference,
                 lot_name,
-                quantity,
+                quantity: quantity.unwrap_or(Decimal::ONE),
+                unit,
             });
         }
     }
@@ -97,6 +126,7 @@ pub fn decode_scan_input(raw: &str, separator: &str) -> Result<DecodedScan> {
             package_reference: Some(reference.trim().to_owned()),
             lot_name: None,
             quantity: Decimal::ONE,
+            unit: None,
         });
     }
     let parts = split_combined_barcode(trimmed, separator)?;
@@ -121,7 +151,51 @@ pub fn decode_scan_input(raw: &str, separator: &str) -> Result<DecodedScan> {
         product_key,
         lot_name,
         quantity,
+        unit: None,
     })
+}
+
+/// Convert an encoded mass at the same precision and rounding used for stock move lines.
+async fn inventory_quantity(
+    env: &Env,
+    tx: &mut Transaction,
+    scan: &DecodedScan,
+    target: i64,
+) -> Result<Decimal> {
+    let Some(unit) = scan.unit else {
+        return Ok(scan.quantity);
+    };
+    let xmlid = match unit {
+        WeightUnit::Kilogram => "uom.product_uom_kgm",
+        WeightUnit::Pound => "uom.product_uom_lb",
+    };
+    let source = erp_sdk::script::env_ref(
+        tx,
+        env,
+        &erp_sdk::script::XmlId::parse(xmlid).map_err(db_err)?,
+        true,
+    )
+    .await?
+    .ok_or_else(|| Error::missing(format!("Missing net-weight unit {xmlid}.")))?;
+    if source.model_name() != "uom.uom" {
+        return Err(Error::validation(format!(
+            "{xmlid} must identify a unit of measure."
+        )));
+    }
+    let exact: ExactRatio = source
+        .call(tx, "_compute_quantity", (scan.quantity, target))
+        .await?;
+    let digits = erp_addon_base::decimal_precision::precision_get(env, tx, "Product Unit").await?;
+    let quantity = exact.quantize(
+        &Increment::from_places(digits)?,
+        RoundingMode::HalfAwayFromZero,
+    )?;
+    if quantity <= Decimal::ZERO {
+        return Err(Error::validation(
+            "Net weight rounds to zero at the product unit precision.",
+        ));
+    }
+    Ok(quantity)
 }
 
 async fn global_barcode_separator(tx: &mut Transaction) -> Result<String> {
@@ -522,7 +596,7 @@ async fn process_scan(records: Records, tx: &mut Transaction, session_id: i64) -
     };
     let sep = global_barcode_separator(tx).await?;
     let decoded = decode_scan_input(raw_key, &sep)?;
-    if decoded.lot_name.is_none() && decoded.package_reference.is_none() {
+    if decoded.lot_name.is_none() && decoded.package_reference.is_none() && decoded.unit.is_none() {
         let loc_rows=tx.query("SELECT id FROM stock_location WHERE barcode=$1 AND active AND (company_id IS NULL OR company_id=$2) LIMIT 2",&[&decoded.product_key,&company_id]).await?;
         if loc_rows.len() > 1 {
             return Err(Error::user(
@@ -586,9 +660,9 @@ async fn process_scan(records: Records, tx: &mut Transaction, session_id: i64) -
                 )),
             };
         }
-        if bin_side.is_some() {
-            return Err(Error::user("No active bin matches the scanned reference."));
-        }
+    }
+    if bin_side.is_some() {
+        return Err(Error::user("No active bin matches the scanned reference."));
     }
     let package = if let Some(reference) = decoded.package_reference.as_deref() {
         Some(
@@ -637,6 +711,7 @@ async fn process_scan(records: Records, tx: &mut Transaction, session_id: i64) -
     }
     let Some(prow) = prod_rows.first() else {
         if decoded.lot_name.is_none()
+            && decoded.unit.is_none()
             && package.is_none()
             && let Some(id) = scope::package_for_ref(tx, &decoded.product_key).await?
         {
@@ -651,9 +726,10 @@ async fn process_scan(records: Records, tx: &mut Transaction, session_id: i64) -
     let product_id: i64 = prow.try_get(0).map_err(db_err)?;
     let uom_id: i64 = prow.try_get(1).map_err(db_err)?;
     let tracking: String = prow.try_get(2).map_err(db_err)?;
-    validate_tracking(&tracking, decoded.lot_name.as_deref(), decoded.quantity)?;
     let prod_rec = env.records("product.product")?.browse(vec![product_id])?;
     prod_rec.check_access(tx, Operation::Read).await?;
+    let quantity = inventory_quantity(&env, tx, &decoded, uom_id).await?;
+    validate_tracking(&tracking, decoded.lot_name.as_deref(), quantity)?;
     let product_label = match prod_rec.cell(tx, "display_name").await? {
         Cell::Str(s) if !s.trim().is_empty() => s.to_string(),
         _ => decoded.product_key.clone(),
@@ -679,7 +755,8 @@ async fn process_scan(records: Records, tx: &mut Transaction, session_id: i64) -
                     source: source_bin,
                     destination: destination_bin,
                     scope: count_scope,
-                    input: &decoded,
+                    quantity,
+                    lot_name: decoded.lot_name.as_deref(),
                 },
             )
             .await?;
@@ -695,7 +772,7 @@ async fn process_scan(records: Records, tx: &mut Transaction, session_id: i64) -
                 .await?;
             if tracking=="serial" && !tx.query("SELECT 1 FROM stock_barcode_scan_line WHERE session_id=$1 AND product_id=$2 AND lot_name=$3 LIMIT 1",
                 &[&session_id,&product_id,&decoded.lot_name]).await?.is_empty() {return Err(Error::user("This serial has already been counted in the current session."));}
-            format!("Counted +{} of {}.", decoded.quantity, product_label)
+            format!("Counted +{quantity} of {product_label}.")
         }
         other => {
             return Err(Error::validation(format!(
@@ -716,7 +793,7 @@ async fn process_scan(records: Records, tx: &mut Transaction, session_id: i64) -
     }
     count_scope.add_to(&mut scan_vals);
     scan_vals.insert("exact_scope".into(), Cell::Bool(count_scope.exact));
-    scan_vals.insert("quantity".into(), Cell::Decimal(decoded.quantity));
+    scan_vals.insert("quantity".into(), Cell::Decimal(quantity));
     scan_vals.insert("note".into(), Cell::Str(note.as_str().into()));
     record_scan(&env, tx, scan_vals).await?;
 
@@ -953,6 +1030,11 @@ impl StockBarcodeSession {
     ) -> Result<(String, Option<String>, Decimal)> {
         let separator = global_barcode_separator(tx).await?;
         let scan = decode_scan_input(&raw, &separator)?;
+        if scan.unit.is_some() {
+            return Err(Error::validation(
+                "This scanner requires a quantity in product units. Use a stock scan session for net-weight labels.",
+            ));
+        }
         Ok((scan.product_key, scan.lot_name, scan.quantity))
     }
 
@@ -1435,5 +1517,29 @@ mod tests {
         assert_eq!(plain.product_key, "MS-001");
         assert_eq!(plain.lot_name, None);
         assert_eq!(plain.quantity, Decimal::ONE);
+    }
+
+    #[test]
+    fn weight_scans_require_one_product_and_one_positive_quantity() {
+        let label = "(01)09506000134352(3203)002500";
+        let decoded = decode_scan_input(label, ",").unwrap();
+        assert_eq!(decoded.quantity, Decimal::new(2500, 3));
+        assert_eq!(decoded.unit, Some(WeightUnit::Pound));
+        for raw in [
+            "01095060001343523203002500",
+            "]C101095060001343523203002500",
+        ] {
+            assert_eq!(decode_scan_input(raw, ",").unwrap(), decoded);
+        }
+        for raw in [
+            "(3203)000010",
+            "(00)123456789012345678(3200)000010",
+            "(01)09506000134352(3103)000000",
+        ] {
+            assert!(decode_scan_input(raw, ",").is_err(), "{raw}");
+        }
+        for suffix in ["(30)1", "(3100)000001", "(02)09506000134369"] {
+            assert!(decode_scan_input(&format!("{label}{suffix}"), ",").is_err());
+        }
     }
 }

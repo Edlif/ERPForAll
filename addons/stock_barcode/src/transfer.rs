@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 use erp_sdk::{Operation, prelude::*};
 
-use crate::{DecodedScan, count::CountScope, db_err, scope::require_read};
+use crate::{count::CountScope, db_err, scope::require_read};
 
 /// Picking is locked before the session on every operation touching both documents.
 pub(super) async fn lock_for_session(tx: &mut Transaction, session: i64) -> Result<()> {
@@ -58,7 +58,8 @@ pub(super) struct Scan<'a> {
     pub source: Option<i64>,
     pub destination: Option<i64>,
     pub scope: CountScope,
-    pub input: &'a DecodedScan,
+    pub quantity: Decimal,
+    pub lot_name: Option<&'a str>,
 }
 
 fn scanned_quantity(
@@ -116,7 +117,7 @@ pub(super) async fn stage(
     }
     let source = scan.source.unwrap_or(src);
     let destination = scan.destination.unwrap_or(dst);
-    let lot_name = scan.input.lot_name.as_deref();
+    let lot_name = scan.lot_name;
     let lot_id:Option<i64>=match lot_name {
         Some(name)=>tx.query("SELECT id FROM stock_lot WHERE product_id=$1 AND name=$2 AND (company_id=$3 OR company_id IS NULL)
                   ORDER BY company_id NULLS LAST, id LIMIT 1", &[&scan.product,&name,&scan.company]).await?.first().map(|r|r.try_get(0)).transpose().map_err(db_err)?,
@@ -145,7 +146,7 @@ pub(super) async fn stage(
                  scopes.n, bool_or(m.picked) OVER (), m.product_qty - COALESCE(p.scanned,0)
             FROM matches m CROSS JOIN scopes LEFT JOIN progress p ON m.move_id=p.move_id
             ORDER BY (m.product_qty - COALESCE(p.scanned,0) >= $9) DESC,m.move_id,m.picked DESC,m.id LIMIT 2",
-        &[&scan.picking,&scan.product,&lot_id,&lot_name,&scan.source,&scan.scope.package,&scan.scope.owner,&scan.scope.exact,&scan.input.quantity],
+        &[&scan.picking,&scan.product,&lot_id,&lot_name,&scan.source,&scan.scope.package,&scan.scope.owner,&scan.scope.exact,&scan.quantity],
     ).await?;
     if let Some(line) = lines.first() {
         if line.try_get::<_, i64>(7).map_err(db_err)? > 1 {
@@ -159,7 +160,7 @@ pub(super) async fn stage(
             ));
         }
         let room: Decimal = line.try_get(9).map_err(db_err)?;
-        if room < scan.input.quantity {
+        if room < scan.quantity {
             return Err(Error::user(
                 "The scanned quantity exceeds the remaining demand on this move. Split the scan or adjust its demand in detailed operations.",
             ));
@@ -173,7 +174,7 @@ pub(super) async fn stage(
         let prev = line.try_get(4).map_err(db_err)?;
         let picked = line.try_get(5).map_err(db_err)?;
         move_id = line.try_get(6).map_err(db_err)?;
-        let next = scanned_quantity(prev, picked, scan.input.quantity, scan.tracking == "serial")?;
+        let next = scanned_quantity(prev, picked, scan.quantity, scan.tracking == "serial")?;
         let rec = line_model.browse([id])?;
         let mut values = RawVals::new()
             .set_cell("quantity", Cell::Decimal(next))
@@ -201,11 +202,11 @@ pub(super) async fn stage(
             "SELECT m.id,m.product_qty - COALESCE(sum(l.quantity_product_uom),0) AS room FROM stock_move m LEFT JOIN stock_move_line l ON l.move_id=m.id AND l.active AND l.membership='open' AND l.picked
              WHERE m.picking_id=$1 AND m.product_id=$2 AND m.state NOT IN ('done','cancel') GROUP BY m.id
              ORDER BY (m.product_qty - COALESCE(sum(l.quantity_product_uom),0) >= $3) DESC,m.id LIMIT 1",
-            &[&scan.picking,&scan.product,&scan.input.quantity],
+            &[&scan.picking,&scan.product,&scan.quantity],
         ).await?;
         move_id = if let Some(mv) = moves.first() {
             let room: Decimal = mv.try_get(1).map_err(db_err)?;
-            if room < scan.input.quantity {
+            if room < scan.quantity {
                 return Err(Error::user(
                     "The scanned quantity exceeds remaining demand. Split the scan or adjust the demand before continuing.",
                 ));
@@ -219,7 +220,7 @@ pub(super) async fn stage(
                         RawVals::new()
                             .set_cell("picking_id", Cell::Id(scan.picking))
                             .set_cell("product_id", Cell::Id(scan.product))
-                            .set_cell("product_uom_qty", Cell::Decimal(scan.input.quantity))
+                            .set_cell("product_uom_qty", Cell::Decimal(scan.quantity))
                             .set_cell("uom_id", Cell::Id(scan.unit))
                             .set_cell("location_id", Cell::Id(source))
                             .set_cell("location_dest_id", Cell::Id(destination)),
@@ -232,7 +233,7 @@ pub(super) async fn stage(
             .set_cell("move_id", Cell::Id(move_id))
             .set_cell("uom_id", Cell::Id(scan.unit))
             .set_cell("location_id", Cell::Id(source))
-            .set_cell("quantity", Cell::Decimal(scan.input.quantity))
+            .set_cell("quantity", Cell::Decimal(scan.quantity))
             .set_cell("picked", Cell::Bool(true));
         if let Some(loc) = scan.destination {
             values.insert("location_dest_id".into(), Cell::Id(loc));

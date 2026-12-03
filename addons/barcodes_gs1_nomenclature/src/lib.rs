@@ -55,12 +55,45 @@ pub struct Gs1BarcodeRule {
 /// One decoded GS1-128 element (Application Identifier + parsed value).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Gs1Element {
-    /// Two-digit Application Identifier (for example `01`, `10`, `17`, `21`, `30`).
+    /// Application Identifier (for example `01`, `10`, `30`, `3103`).
     pub ai: String,
     /// Business kind (`product`, `lot`, `serial`, `package`, `quantity`, `expiration_date`, `use_date`).
     pub kind: String,
     /// Parsed value string (ISO `YYYY-MM-DD` for date AIs, plain string/decimal otherwise).
     pub value: String,
+    /// Encoded unit for a measured quantity. Piece counts have no encoded unit.
+    pub unit: Option<WeightUnit>,
+}
+
+/// Units of net weight supported on variable-measure trade items.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WeightUnit {
+    Kilogram,
+    Pound,
+}
+
+impl WeightUnit {
+    /// GS1 unit symbol.
+    pub fn symbol(self) -> &'static str {
+        match self {
+            Self::Kilogram => "kg",
+            Self::Pound => "lb",
+        }
+    }
+}
+
+// GS1 AIs 3100–3105 and 3200–3205 have a fixed six-digit payload.
+// The fourth AI digit places the decimal point.
+fn weight_ai(ai: &str) -> Option<(WeightUnit, u32)> {
+    let [b'3', family, b'0', places @ b'0'..=b'5'] = *ai.as_bytes() else {
+        return None;
+    };
+    let unit = match family {
+        b'1' => WeightUnit::Kilogram,
+        b'2' => WeightUnit::Pound,
+        _ => return None,
+    };
+    Some((unit, u32::from(places - b'0')))
 }
 
 /// Format a 6-digit GS1 date (`YYMMDD`) into an ISO date (`20YY-MM-DD`).
@@ -141,6 +174,22 @@ pub fn parse_gs1_elements(input: &str) -> Result<Vec<Gs1Element>> {
 }
 
 fn classify_ai(ai: &str, raw_value: &str) -> Result<Gs1Element> {
+    if let Some((unit, places)) = weight_ai(ai) {
+        if raw_value.len() != 6 || !raw_value.bytes().all(|b| b.is_ascii_digit()) {
+            return Err(Error::validation(format!(
+                "GS1 AI ({ai}) requires six digits of net weight."
+            )));
+        }
+        let digits: i64 = raw_value
+            .parse()
+            .map_err(|_| Error::validation("Invalid net weight."))?;
+        return Ok(Gs1Element {
+            ai: ai.to_owned(),
+            kind: "quantity".to_owned(),
+            value: Decimal::new(digits, places).to_string(),
+            unit: Some(unit),
+        });
+    }
     let (kind, value) = match ai {
         "00" => ("package", raw_value.to_owned()),
         "01" | "02" => ("product", raw_value.to_owned()),
@@ -166,6 +215,7 @@ fn classify_ai(ai: &str, raw_value: &str) -> Result<Gs1Element> {
         ai: ai.to_owned(),
         kind: kind.to_owned(),
         value,
+        unit: None,
     })
 }
 
@@ -209,13 +259,19 @@ fn parse_raw_gs1(body: &str) -> Result<Vec<Gs1Element>> {
         if rest.len() < 2 {
             return Err(Error::validation("Truncated GS1 Application Identifier."));
         }
-        let ai = &rest[..2];
-        let after_ai = &rest[2..];
-        // Fixed-length 2-digit AIs per GS1 spec.
+        let ai_len = if rest.starts_with("31") || rest.starts_with("32") {
+            4
+        } else {
+            2
+        };
+        let (ai, after_ai) = rest
+            .split_at_checked(ai_len)
+            .ok_or_else(|| Error::validation("Truncated GS1 Application Identifier."))?;
         let fixed_len = match ai {
             "00" => Some(18),
             "01" | "02" => Some(14),
             "11" | "13" | "15" | "17" => Some(6),
+            _ if weight_ai(ai).is_some() => Some(6),
             _ => None,
         };
         let (val, next) = if let Some(len) = fixed_len {
@@ -275,7 +331,7 @@ pub fn split_combined_barcode(input: &str, separator: &str) -> Result<Vec<String
 
 #[methods(BarcodeNomenclature, addon = "barcodes_gs1_nomenclature")]
 impl Gs1BarcodeNomenclature {
-    /// Parse a GS1-128 barcode string into JSON elements `{ "ai", "kind", "value" }`.
+    /// Parse GS1 into JSON elements with AI, kind, value and an optional net-weight unit.
     #[method]
     #[rpc(effect = read)]
     pub async fn parse_gs1_barcode(
@@ -288,11 +344,15 @@ impl Gs1BarcodeNomenclature {
         let out: Vec<serde_json::Value> = elements
             .into_iter()
             .map(|el| {
-                serde_json::json!({
+                let mut value = serde_json::json!({
                     "ai": el.ai,
                     "kind": el.kind,
                     "value": el.value,
-                })
+                });
+                if let Some(unit) = el.unit {
+                    value["unit"] = unit.symbol().into();
+                }
+                value
             })
             .collect();
         serde_json::to_string(&out)
@@ -375,5 +435,34 @@ mod tests {
     fn splits_combined_barcodes_with_configured_separator() {
         let parts = split_combined_barcode("PROD-01, LOT-01, 5", ",").expect("split");
         assert_eq!(parts, vec!["PROD-01", "LOT-01", "5"]);
+    }
+
+    #[test]
+    fn net_weight_uses_the_ai_decimal_place_and_keeps_the_unit() {
+        for (prefix, unit) in [("310", "kg"), ("320", "lb")] {
+            for (places, value) in ["2500", "250.0", "25.00", "2.500", "0.2500", "0.02500"]
+                .iter()
+                .enumerate()
+            {
+                let ai = format!("{prefix}{places}");
+                let hri = format!("(01)09506000134352({ai})002500(10)B");
+                let scanner = format!("]C10109506000134352{ai}00250010B");
+                let elements = parse_gs1_elements(&hri).unwrap();
+                assert_eq!(elements, parse_gs1_elements(&scanner).unwrap());
+                assert_eq!(elements[1].value, *value);
+                assert_eq!(elements[1].unit.unwrap().symbol(), unit);
+                assert_eq!(elements[2].value, "B");
+            }
+        }
+        for code in [
+            "(3103)02500",
+            "(3103)0000000",
+            "(3201)00.500",
+            "(3106)002500",
+            "]C13206002500",
+            "]C1310",
+        ] {
+            assert!(parse_gs1_elements(code).is_err(), "{code}");
+        }
     }
 }

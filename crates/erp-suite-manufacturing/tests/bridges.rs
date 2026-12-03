@@ -642,3 +642,157 @@ fn inventory_manager_can_record_a_quality_release_only_through_its_action() {
         );
     });
 }
+
+async fn scan_stock(
+    tx: &mut Transaction,
+    session: &Records,
+    label: &str,
+) -> erp_sdk::prelude::Result<()> {
+    session
+        .write(
+            tx,
+            RawVals::new().set_cell("barcode_input", Cell::Str(label.into())),
+        )
+        .await?;
+    session.call(tx, "action_process_barcode", ()).await
+}
+
+#[test]
+fn weight_labels_use_product_units_for_receipts_and_physical_counts() {
+    common::run(|| async {
+        let (_db, orm) = installed(&["stock_barcode"], false).await;
+        let mut tx = orm.begin(SUPERUSER_ID).await.unwrap();
+        let company = xid(&mut tx, "base", "main_company").await;
+        let gram = xid(&mut tx, "uom", "product_uom_gram").await;
+        let supplier = xid(&mut tx, "stock", "stock_location_suppliers").await;
+        let warehouse = tx.query("SELECT lot_stock_id, in_type_id FROM stock_warehouse WHERE company_id=$1 ORDER BY id LIMIT 1", &[&company]).await.unwrap();
+        let bin: i64 = warehouse[0].get(0);
+        let receipt_type: i64 = warehouse[0].get(1);
+        let gtin = "09506000134352";
+        let item = create(
+            &mut tx,
+            "product.product",
+            RawVals::new()
+                .set_cell("name", Cell::Str("Steel powder".into()))
+                .set_cell("barcode", Cell::Str(gtin.into()))
+                .set_cell("type", Cell::Str("consu".into()))
+                .set_cell("is_storable", Cell::Bool(true))
+                .set_cell("uom_id", Cell::Id(gram)),
+        )
+        .await
+        .int()
+        .unwrap();
+        let counted_gtin = "09506000134369";
+        product(&mut tx, "Steel washer", counted_gtin).await;
+        let count = create(
+            &mut tx,
+            "stock.barcode.session",
+            RawVals::new()
+                .set_cell("mode", Cell::Str("inventory".into()))
+                .set_cell("company_id", Cell::Id(company))
+                .set_cell("location_id", Cell::Id(bin)),
+        )
+        .await;
+        let picking = create(
+            &mut tx,
+            "stock.picking",
+            RawVals::new()
+                .set_cell("company_id", Cell::Id(company))
+                .set_cell("picking_type_id", Cell::Id(receipt_type))
+                .set_cell("location_id", Cell::Id(supplier))
+                .set_cell("location_dest_id", Cell::Id(bin)),
+        )
+        .await;
+        let transfer = create(
+            &mut tx,
+            "stock.barcode.session",
+            RawVals::new()
+                .set_cell("mode", Cell::Str("transfer".into()))
+                .set_cell("company_id", Cell::Id(company))
+                .set_cell("picking_id", Cell::Id(picking.int().unwrap())),
+        )
+        .await;
+
+        let hri = format!("(01){gtin}(3103)002500");
+        let scanner = format!("]C101{gtin}3103002500");
+        let parser = tx.env().records("barcode.nomenclature").unwrap();
+        for label in [&hri, &scanner] {
+            let response: String = parser
+                .call(&mut tx, "parse_gs1_barcode", (label.clone(),))
+                .await
+                .unwrap();
+            let values: erp_sdk::serde_json::Value =
+                erp_sdk::serde_json::from_str(&response).unwrap();
+            assert_eq!(
+                values[1],
+                erp_sdk::serde_json::json!({"ai":"3103","kind":"quantity","value":"2.500","unit":"kg"})
+            );
+        }
+        let invalid = [
+            format!("(01){counted_gtin}(3103)002500"),
+            format!("{hri}(30)3"),
+            format!("(01){gtin}(3107)002500"),
+        ];
+        for session in [&count, &transfer] {
+            for label in &invalid {
+                assert!(
+                    scan_stock(&mut tx, session, label).await.is_err(),
+                    "{label}"
+                );
+            }
+        }
+        let row = tx.query("SELECT (SELECT count(*) FROM stock_barcode_scan_line), (SELECT count(*) FROM stock_move WHERE picking_id=$1)", &[&picking.int().unwrap()]).await.unwrap();
+        assert_eq!((row[0].get::<_, i64>(0), row[0].get::<_, i64>(1)), (0, 0));
+
+        let grams = Decimal::from(2500);
+        create(
+            &mut tx,
+            "stock.move",
+            RawVals::new()
+                .set_cell("picking_id", Cell::Id(picking.int().unwrap()))
+                .set_cell("product_id", Cell::Id(item))
+                .set_cell("product_uom_qty", Cell::Decimal(grams))
+                .set_cell("uom_id", Cell::Id(gram))
+                .set_cell("location_id", Cell::Id(supplier))
+                .set_cell("location_dest_id", Cell::Id(bin)),
+        )
+        .await;
+        scan_stock(&mut tx, &count, &hri).await.unwrap();
+        scan_stock(&mut tx, &transfer, &scanner).await.unwrap();
+        let lines = tx.query("SELECT session_id,quantity FROM stock_barcode_scan_line WHERE product_id=$1 ORDER BY session_id", &[&item]).await.unwrap();
+        assert_eq!(lines.len(), 2);
+        for (line, expected) in lines
+            .iter()
+            .zip([count.int().unwrap(), transfer.int().unwrap()])
+        {
+            assert_eq!(
+                (line.get::<_, i64>(0), line.get::<_, Decimal>(1)),
+                (expected, grams)
+            );
+        }
+        let moves = tx.query("SELECT uom_id,quantity_product_uom FROM stock_move_line WHERE picking_id=$1 AND product_id=$2 AND picked", &[&picking.int().unwrap(), &item]).await.unwrap();
+        assert_eq!(moves.len(), 1);
+        assert_eq!(
+            (moves[0].get::<_, i64>(0), moves[0].get::<_, Decimal>(1)),
+            (gram, grams)
+        );
+        scan_stock(&mut tx, &count, &format!("(01){gtin}(3203)001000"))
+            .await
+            .unwrap();
+        count
+            .call::<(), Value>(&mut tx, "action_validate_session", ())
+            .await
+            .unwrap();
+        let balance = tx
+            .query(
+                "SELECT sum(quantity) FROM stock_quant WHERE location_id=$1 AND product_id=$2",
+                &[&bin, &item],
+            )
+            .await
+            .unwrap();
+        assert_eq!(
+            balance[0].get::<_, Decimal>(0),
+            grams + Decimal::new(45359, 2)
+        );
+    });
+}
