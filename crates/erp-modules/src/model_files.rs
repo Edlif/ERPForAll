@@ -12,7 +12,8 @@
 //! `toml` parser's recursion limit.
 //!
 //! Typed table objects name fields, never SQL (design §9): `[[model.exclude]]` declares an
-//! exclusion constraint over a period of two fields, `[[model.key]]` with `without_overlaps` a key
+//! exclusion constraint over a period of two fields. `[[model.key]]` declares a business key;
+//! adding `without_overlaps` instead creates a temporal key
 //! on a `date_range`/`datetime_range` field:
 //!
 //! ```toml
@@ -34,7 +35,7 @@ use std::path::{Path, PathBuf};
 use erp_fields::{Digits, IndexKind, OnDelete, RangeBounds};
 use erp_registry::{
     AddonDescriptor, CompanyAccessDef, CompanyBranch, CompanyMatch, DefaultValue, EmptyCompany,
-    ExclusionDef, FieldDef, IndexDef, IndexMethod, KindDef, M2mTable, MAX_FIELDS_PER_MODEL,
+    ExclusionDef, FieldDef, IndexDef, IndexMethod, KeyDef, KindDef, M2mTable, MAX_FIELDS_PER_MODEL,
     MAX_INDEXES_PER_MODEL, MAX_PARENTS, MAX_TABLE_OBJECTS_PER_MODEL, ModelDef, ModelKind,
     TemporalKeyDef, intern_addon_with_policy,
 };
@@ -445,7 +446,7 @@ struct RawModel {
     /// `[[model.exclude]]`.
     #[serde(default)]
     exclude: Vec<toml::Spanned<RawExclude>>,
-    /// `[[model.key]]`; only `without_overlaps` keys until.
+    /// Business keys and temporal keys declared by `[[model.key]]`.
     #[serde(default)]
     key: Vec<toml::Spanned<RawKey>>,
     // refused with a reason: SQL objects are declared by native addons only; read so
@@ -521,6 +522,7 @@ struct RawKey {
     #[serde(default)]
     fields: Vec<String>,
     without_overlaps: Option<String>,
+    nulls_distinct: Option<bool>,
     message: String,
 }
 
@@ -719,18 +721,26 @@ fn typed_objects(
         let at = Some(lines.line_of(spanned.span().start));
         let raw = spanned.into_inner();
         once(&raw.name, at)?;
-        let Some(range) = raw.without_overlaps else {
-            return Err((
-                at,
-                format!(
-                    "key '{}': business keys in model files arrive with a later release; this \
-                     build declares keys with `without_overlaps = \"<range field>\"` only",
-                    clip(&raw.name)
-                ),
-            ));
-        };
-        def.temporal_keys
-            .push(TemporalKeyDef::new(raw.name, range, raw.message).fields(raw.fields));
+        match raw.without_overlaps {
+            Some(range) => {
+                if raw.nulls_distinct.is_some() {
+                    return Err((
+                        at,
+                        format!(
+                            "key '{}': nulls_distinct applies only to ordinary business keys",
+                            clip(&raw.name)
+                        ),
+                    ));
+                }
+                def.temporal_keys
+                    .push(TemporalKeyDef::new(raw.name, range, raw.message).fields(raw.fields));
+            }
+            None => def.keys.push(
+                KeyDef::new(raw.name, raw.message)
+                    .fields(raw.fields)
+                    .nulls_distinct(raw.nulls_distinct.unwrap_or(false)),
+            ),
+        }
     }
     Ok(())
 }

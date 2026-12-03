@@ -107,6 +107,12 @@ files. `addons/sample_library` is a worked example, with `manifest.toml` keys su
 addons, views and view patches (XPath), menus and actions, access rules and record rules, data and demo data, and
 client-side code for the web client.
 
+Declare a business key in a model file with `[[model.key]]`, a `name` and the ordered list of
+`fields`. For example, an importer can use `fields = ["company_id", "external_reference"]` and set
+`message` to the validation error shown for a duplicate. By default, two missing values compare equal
+for uniqueness. Set `nulls_distinct = true` to permit repeated nulls in an ordinary key. A temporal
+key uses `without_overlaps` to name its period field.
+
 To add a native addon to this repository, put the crate under `addons/`, list it in the root `Cargo.toml`
 (`[workspace] members` and `[workspace.dependencies]`, like the existing `addons/*` entries) and rebuild `erp`.
 `scripts/check-layers.py` checks that the addon only depends on allowed crates.

@@ -1118,6 +1118,30 @@ name = \"_no_double_booking\"\nequal = [\"resource_id\"]\n\
 period = { from = \"start\", to = \"stop\", bounds = \"[)\" }\n\
 filter = \"[('state', '!=', 'cancel')]\"\nmessage = \"Booked.\"\n";
 
+#[test]
+fn ordinary_business_keys_use_the_native_registry_definition() {
+    let content = r#"
+[[model]]
+name = "my.rate"
+[[model.field]]
+name = "code"
+type = "char"
+[[model.key]]
+name = "_code"
+fields = ["code"]
+message = "This rate already exists."
+"#;
+    for (option, distinct) in [("", false), ("nulls_distinct = true", true)] {
+        let parsed = parse_model_file(&my_addon(), FILE, &format!("{content}{option}")).unwrap();
+        let key = &parsed[0].keys[0];
+        assert_eq!(key.name, "_code");
+        assert_eq!(key.fields, ["code"]);
+        assert_eq!(key.message, "This rate already exists.");
+        assert_eq!(key.nulls_distinct, distinct);
+        assert!(parsed[0].temporal_keys.is_empty());
+    }
+}
+
 /// `WITHOUT OVERLAPS` keys parse into their definitions; refused files name the file and line)
 #[test]
 fn spec_ormx_021_typed_objects_parse_strictly() {
@@ -1185,11 +1209,9 @@ fn spec_ormx_021_typed_objects_parse_strictly() {
         ),
         (
             &"[[model]]\nname = \"my.rate\"\n\n[[model.key]]\nname = \"_code\"\nfields = \
-             [\"code\"]\nmessage = \"Unique.\"\n"
+             [\"code\"]\nwithout_overlaps = \"validity\"\nnulls_distinct = true\nmessage = \"Unique.\"\n"
                 .to_owned(),
-            "Model file 'models/test.toml:4': key '_code': business keys in model files arrive \
-             with a later release; this build declares keys with `without_overlaps = \"<range \
-             field>\"` only",
+            "Model file 'models/test.toml:4': key '_code': nulls_distinct applies only to ordinary business keys",
         ),
         (
             &"[[model]]\nname = \"my.rate\"\n\n[[model.field]]\nname = \"validity\"\n\

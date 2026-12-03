@@ -57,6 +57,62 @@ async fn names(orm: &erp_orm::Orm, table: &str) -> Vec<String> {
 }
 
 #[tokio::test]
+async fn a_model_file_business_key_enforces_source_identity_on_create() {
+    use erp_sdk::prelude::{Cell, RawVals};
+
+    let addons = Addons::new();
+    addons.add("m", "name = 'Receipts'\n").file(
+        "m",
+        "models/receipt.toml",
+        r#"
+[[model]]
+name = "m.receipt"
+[[model.field]]
+name = "name"
+type = "char"
+required = true
+[[model.key]]
+name = "_source"
+fields = ["name"]
+message = "This receipt has already been imported."
+"#,
+    );
+    let database = TestDb::create().await.unwrap();
+    let system = builder(&database, &addons).build().unwrap();
+    let init = system.initialize(InitOptions::new()).await.unwrap();
+    let installed = system
+        .button_immediate_install(&su(&init.orm), &[n("m")])
+        .await
+        .unwrap();
+    let mut tx = installed.orm.begin(SUPERUSER_ID).await.unwrap();
+    let receipts = tx.env().records("m.receipt").unwrap();
+    let sample = RawVals::new().set_cell("name", Cell::Str("source/1".into()));
+    receipts
+        .create(&mut tx, vec![sample.clone()])
+        .await
+        .unwrap();
+    let failure = tx
+        .savepoint(async |tx| receipts.create(tx, vec![sample]).await)
+        .await
+        .unwrap_err();
+    assert!(
+        failure
+            .to_string()
+            .contains("This receipt has already been imported."),
+        "{failure}"
+    );
+    assert_eq!(
+        receipts
+            .search(&mut tx, &erp_sdk::Domain::constant(true))
+            .await
+            .unwrap()
+            .len(),
+        1
+    );
+    tx.rollback().await.unwrap();
+}
+
+#[tokio::test]
 async fn spec_data_002_record_creates_the_row_the_xid_and_env_ref_finds_it() {
     let addons = Addons::new();
     addons
