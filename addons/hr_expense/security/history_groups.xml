@@ -1,0 +1,18 @@
+<erp noupdate="1">
+  <record id="privilege_expense_history" model="res.groups.privilege">
+    <field name="name">Expense History</field>
+  </record>
+  <record id="group_history_auditor" model="res.groups">
+    <field name="name">Expense History Auditor</field><field name="privilege_id" ref="privilege_expense_history"/>
+    <field name="implied_ids" eval="[Command.link(ref('base.group_user'))]"/>
+  </record>
+  <record id="group_history_team_reader" model="res.groups">
+    <field name="name">Expense History Team Reviewer</field><field name="privilege_id" ref="privilege_expense_history"/>
+    <field name="implied_ids" eval="[Command.link(ref('base.group_user'))]"/>
+  </record>
+  <record id="group_history_importer" model="res.groups">
+    <field name="name">Expense History Importer</field>
+    <field name="privilege_id" ref="privilege_expense_history"/>
+    <field name="implied_ids" eval="[Command.link(ref('base.group_user'))]"/>
+  </record>
+</erp>

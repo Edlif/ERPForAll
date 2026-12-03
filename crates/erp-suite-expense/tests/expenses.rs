@@ -142,6 +142,25 @@ fn million_advance_eight_hundred_thousand_claim_and_cash_return_clear_the_ledger
         let alice = external(&mut tx, "hr", "hr_demo_emp_nadia").await;
         // HR can link an existing user to an employee. Use an existing demo login with a posted-contact identity.
         let admin = ensure_admin(&mut tx, company).await;
+        // The claim below allocates production costs to an analytic cost center.
+        let internal = external(&mut tx, "base", "group_user").await;
+        let controlling = external(&mut tx, "account", "group_cost_center_controlling").await;
+        tx.env()
+            .records("res.groups")
+            .unwrap()
+            .browse([internal])
+            .unwrap()
+            .write(
+                &mut tx,
+                RawVals::new().set_commands(
+                    "implied_ids",
+                    [erp_orm::Command::link(
+                        erp_fields::RecId::from_real(controlling).unwrap(),
+                    )],
+                ),
+            )
+            .await
+            .unwrap();
         let actor: i64 = tx
             .query(
                 "SELECT id FROM res_users WHERE partner_id IS NOT NULL AND company_id=$1 LIMIT 1",
@@ -670,7 +689,18 @@ async fn posted_allocation_totals(tx: &mut Transaction) -> (Decimal, i64) {
 async fn verify_spend_report(tx: &mut Transaction, company: i64) {
     let report = external(tx, "hr_expense", "spend_report").await;
     let env = tx.env().with_company(company).unwrap();
-    let input = serde_json::json!({"report":report,"companies":[company],"date":{"preset":"custom","from":"2026-11-01","to":"2026-11-30"}});
+    // The original is dated and its reversal uses the current posting date.
+    // Include both periods when reconciling the net company expense.
+    let periods = tx
+        .query(
+            "SELECT to_char(min(date),'YYYY-MM-DD'),to_char(max(date),'YYYY-MM-DD')
+         FROM hr_expense_posting WHERE company_id=$1",
+            &[&company],
+        )
+        .await
+        .unwrap();
+    let (from, to): (String, String) = (periods[0].get(0), periods[0].get(1));
+    let input = serde_json::json!({"report":report,"companies":[company],"date":{"preset":"custom","from":from,"to":to}});
     let opts = erp_addon_reporting::runtime::report_options(&env, tx, report, &input)
         .await
         .unwrap();
@@ -1160,3 +1190,6 @@ async fn verify_separate_roles(
 mod dimensional_performance;
 #[path = "expenses/ledger_dimension_bench.rs"]
 mod ledger_dimension_bench;
+
+#[path = "expenses/historical.rs"]
+mod historical;

@@ -17,6 +17,7 @@ erp_sdk::addon!(
 mod accounting;
 mod analysis;
 mod approvals;
+mod history;
 mod models;
 mod move_guard;
 mod workflow;
