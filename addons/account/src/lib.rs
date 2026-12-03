@@ -41,6 +41,7 @@ pub mod locking;
 pub mod mapping;
 pub mod moves;
 pub mod numbering;
+mod partner_control;
 pub mod partner_rank;
 pub mod payment;
 pub mod payterm;

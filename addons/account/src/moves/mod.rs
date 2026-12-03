@@ -55,6 +55,16 @@ pub struct AccountMove {
     /// Reference of the entry.
     #[field(char, copy = false, string = "Reference")]
     pub r#ref: Option<Arc<str>>,
+    /// Receivable/payable taken from the posted original when creating a credit note.
+    #[field(
+        many2one,
+        comodel = "account.account",
+        readonly = true,
+        copy = false,
+        check_company = true,
+        string = "Original Settlement Account"
+    )]
+    pub reversal_control_account_id: Option<RecId>,
     /// Accounting date; today when none is given.
     #[field(date, required = true, string = "Date")]
     pub date: Option<Date>,
@@ -439,14 +449,22 @@ impl AccountMove {
     ) -> Result<Records> {
         let env = this.env().clone();
         let skip = skip_balance_check(&env)?;
-        refuse_context_defaults(&env, &["state", PAYMENT_LINK, "issued_bank_instructions"])?;
+        refuse_context_defaults(
+            &env,
+            &[
+                "state",
+                PAYMENT_LINK,
+                "issued_bank_instructions",
+                "reversal_control_account_id",
+            ],
+        )?;
         refuse_sync_owned_defaults(&env)?;
         let mut bank_defaults = crate::invoice::bank::DefaultBanks::new();
         for vals in &mut vals_list {
             refuse_state(vals, "state")?;
             refuse_sync_owned(vals)?;
             refuse_payment_link(vals)?;
-            refuse_issued_instructions(vals)?;
+            refuse_service_owned_links(vals)?;
             vals.insert("issued_bank_instructions".into(), Cell::Null);
             // given with the record, so no default (context or stored) can stand in for Post
             if !vals.contains("state") {
@@ -485,7 +503,7 @@ impl AccountMove {
     ) -> Result<()> {
         refuse_state(&vals, "state")?;
         refuse_payment_link(&vals)?;
-        refuse_issued_instructions(&vals)?;
+        refuse_service_owned_links(&vals)?;
         let skip = skip_balance_check(this.env())?;
         if vals.contains("journal_id") && !vals.contains("name") {
             vals.insert("name".into(), Cell::Null);
@@ -634,7 +652,12 @@ fn refuse_sync_owned_defaults(env: &Env) -> Result<()> {
     }
 }
 
-fn refuse_issued_instructions(vals: &RawVals) -> Result<()> {
+fn refuse_service_owned_links(vals: &RawVals) -> Result<()> {
+    if vals.contains("reversal_control_account_id") {
+        return Err(Error::user(
+            "Only the reversal action can set the original settlement account.",
+        ));
+    }
     if vals.contains("issued_bank_instructions") {
         return Err(Error::user(
             "The bank instructions of an issued invoice are set only when it is posted.",

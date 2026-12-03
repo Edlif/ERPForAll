@@ -20,7 +20,7 @@ mod settings;
 mod sync;
 
 pub(crate) use header::{clear_salesperson_on_type_change, fill_create_salesperson};
-pub(crate) use sync::fallback_account as partner_account;
+pub(crate) use sync::{company_with_parents, fallback_account as partner_account};
 pub use sync::{sync_lines, sync_lines_redated};
 
 use erp_sdk::Command;

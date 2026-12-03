@@ -38,6 +38,7 @@ fn the_due_date_follows_the_invoice_date_until_set_later() {
         term: None,
         journal: 1,
         partner: None,
+        reversal_account: None,
         invoice_date: Some(day("2026-11-16")),
         due: None,
         date: Some(day("2026-11-10")),

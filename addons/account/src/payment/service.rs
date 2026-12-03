@@ -466,7 +466,23 @@ async fn entry_vals(tx: &mut Transaction, env: &Env, d: &Draft) -> Result<(RawVa
             } else {
                 "liability_payable"
             };
-            crate::invoice::partner_account(tx, env, d.company, wanted).await?
+            let override_account = if let Some(partner) = d.partner {
+                crate::partner_control::load(
+                    tx,
+                    &env.with_company(d.company)?,
+                    &[partner].into_iter().collect(),
+                    wanted,
+                )
+                .await?
+                .get(&partner)
+                .copied()
+            } else {
+                None
+            };
+            match override_account {
+                Some(account) => account,
+                None => crate::invoice::partner_account(tx, env, d.company, wanted).await?,
+            }
         }
     };
     let name = match d.memo.as_deref().filter(|m| !m.is_empty()) {

@@ -1466,6 +1466,25 @@ pub async fn reverse_move_with_options(
             )
             .await?;
 
+        if crate::invoice::is_invoice(rev_type) {
+            let mut control = None;
+            for row in &line_rows {
+                if row.try_get::<_, &str>(4).map_err(db)? == "payment_term" {
+                    let account = row.try_get::<_, i64>(1).map_err(db)?;
+                    if control.replace(account).is_some_and(|previous| previous != account) {
+                        return Err(Error::validation("The original has multiple settlement accounts; a reversal requires a single account."));
+                    }
+                }
+            }
+            if let Some(account) = control {
+                let expected = if crate::invoice::is_sale(rev_type) { "asset_receivable" } else { "liability_payable" };
+                let kind = env.records("account.account")?.browse([account])?.cell(tx, "account_type").await?;
+                if !matches!(kind, Cell::Str(ref kind) if kind.as_ref() == expected) {
+                    return Err(Error::validation("The original settlement account has an incompatible account type."));
+                }
+                created.write_base(tx, RawVals::new().set_cell("reversal_control_account_id", Cell::Id(account))).await?;
+            }
+        }
         let unchecked_lines = super::unchecked(&env.records("account.move.line")?);
         let mut new_lines = Vec::new();
         let mut src_line_ids: Vec<i64> = Vec::new();

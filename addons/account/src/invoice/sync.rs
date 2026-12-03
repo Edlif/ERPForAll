@@ -129,6 +129,7 @@ struct Invoice {
     term: Option<i64>,
     journal: i64,
     partner: Option<i64>,
+    reversal_account: Option<i64>,
     invoice_date: Option<Date>,
     due: Option<Date>,
     date: Option<Date>,
@@ -210,6 +211,7 @@ async fn load_invoices(tx: &mut Transaction, env: &Env, move_ids: &[i64]) -> Res
     let partners = moves.cells(tx, "partner_id").await?;
     let invoice_dates = moves.cells(tx, "invoice_date").await?;
     let dues = moves.cells(tx, "invoice_date_due").await?;
+    let reversal_accounts = moves.cells(tx, "reversal_control_account_id").await?;
     let dates = moves.cells(tx, "date").await?;
     let untaxed = moves.cells(tx, "amount_untaxed").await?;
     let taxes = moves.cells(tx, "amount_tax").await?;
@@ -238,6 +240,10 @@ async fn load_invoices(tx: &mut Transaction, env: &Env, move_ids: &[i64]) -> Res
             journal: id_cell(Some(nth(&journals, i, "journal_id")?), "journal_id")?
                 .ok_or_else(|| missing("journal"))?,
             partner: id_cell(Some(nth(&partners, i, "partner_id")?), "partner_id")?,
+            reversal_account: id_cell(
+                Some(nth(&reversal_accounts, i, "reversal control account")?),
+                "reversal_control_account_id",
+            )?,
             invoice_date: date(nth(&invoice_dates, i, "invoice_date")?, "invoice_date")?,
             due: date(nth(&dues, i, "invoice_date_due")?, "invoice_date_due")?,
             date: date(nth(&dates, i, "date")?, "date")?,
@@ -871,6 +877,11 @@ async fn sync_terms(
         .iter()
         .filter(|l| l.kind.as_ref() == "payment_term")
         .filter_map(|l| l.account)
+        .chain(
+            totals
+                .iter()
+                .filter_map(|(invoice, _, _)| invoice.reversal_account),
+        )
         .collect::<BTreeSet<_>>()
         .into_iter()
         .collect();
@@ -897,15 +908,64 @@ async fn sync_terms(
         payterm::percent_digits(tx, env).await?
     };
     let mut term_dues: BTreeMap<i64, Date> = BTreeMap::new();
+    let mut terms_by_move: BTreeMap<i64, Vec<&Line>> = BTreeMap::new();
+    for line in lines
+        .iter()
+        .filter(|line| line.kind.as_ref() == "payment_term")
+    {
+        terms_by_move.entry(line.move_id).or_default().push(line);
+    }
+    let mut pending: BTreeMap<(i64, &str), BTreeSet<i64>> = BTreeMap::new();
+    let mut selected = BTreeMap::new();
+    for (invoice, _, _) in totals {
+        if sums
+            .get(&invoice.id)
+            .is_none_or(|(balance, amount)| balance.is_zero() && amount.is_zero())
+        {
+            continue;
+        }
+        let wanted = if is_sale(&invoice.move_type) {
+            "asset_receivable"
+        } else {
+            "liability_payable"
+        };
+        if let Some(account) = invoice.reversal_account
+            && types.get(&account).and_then(Option::as_deref) != Some(wanted)
+        {
+            return Err(Error::validation(
+                "The reversal must retain the original kind of settlement account.",
+            ));
+        }
+        let existing = terms_by_move
+            .get(&invoice.id)
+            .and_then(|terms| terms.first())
+            .filter(|term| term.partner == invoice.partner)
+            .and_then(|term| term.account)
+            .filter(|account| types.get(account).and_then(Option::as_deref) == Some(wanted));
+        if let Some(account) = invoice.reversal_account.or(existing) {
+            selected.insert(invoice.id, account);
+        } else if let Some(partner) = invoice.partner {
+            pending
+                .entry((invoice.company, wanted))
+                .or_default()
+                .insert(partner);
+        }
+    }
+    let mut partner_accounts = BTreeMap::new();
+    for ((company, wanted), partners) in pending {
+        let by_partner =
+            crate::partner_control::load(tx, &env.with_company(company)?, &partners, wanted)
+                .await?;
+        partner_accounts.insert((company, wanted), by_partner);
+    }
     let mut fallback: BTreeMap<(i64, &'static str), i64> = BTreeMap::new();
     let mut creates = Vec::new();
     let mut deletes = Vec::new();
     for (invoice, _, _) in totals {
         let (balance, amount) = sums.get(&invoice.id).copied().unwrap_or_default();
-        let terms: Vec<&Line> = lines
-            .iter()
-            .filter(|l| l.move_id == invoice.id && l.kind.as_ref() == "payment_term")
-            .collect();
+        let terms = terms_by_move
+            .get(&invoice.id)
+            .map_or(&[][..], Vec::as_slice);
         if balance.is_zero() && amount.is_zero() {
             deletes.extend(terms.iter().map(|l| l.id));
             continue;
@@ -915,10 +975,12 @@ async fn sync_terms(
         } else {
             "liability_payable"
         };
-        let current = terms
-            .first()
-            .and_then(|l| l.account)
-            .filter(|a| types.get(a).cloned().flatten().as_deref() == Some(wanted));
+        let current = selected.get(&invoice.id).copied().or_else(|| {
+            partner_accounts
+                .get(&(invoice.company, wanted))?
+                .get(&invoice.partner?)
+                .copied()
+        });
         let account = match current {
             Some(account) => account,
             None => match fallback.get(&(invoice.company, wanted)) {
@@ -1104,7 +1166,7 @@ pub(crate) async fn fallback_account(
 
 /// `company` and its parent companies, from its `parent_path` (`1/4/9/` for company 9 under 4
 /// under 1); a company without a path has no parent.
-fn company_with_parents(company: i64, path: Option<&str>) -> Result<Vec<i64>> {
+pub(crate) fn company_with_parents(company: i64, path: Option<&str>) -> Result<Vec<i64>> {
     let Some(path) = path.filter(|p| !p.is_empty()) else {
         return Ok(vec![company]);
     };

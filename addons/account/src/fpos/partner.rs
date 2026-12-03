@@ -33,6 +33,8 @@ impl FiscalPartner {
         // the payment-term defaults of `payterm/partner.rs` follow the commercial partner too
         fields.push("property_payment_term_id".into());
         fields.push("property_supplier_payment_term_id".into());
+        fields.push("property_account_receivable_id".into());
+        fields.push("property_account_payable_id".into());
         Ok(fields)
     }
 }
