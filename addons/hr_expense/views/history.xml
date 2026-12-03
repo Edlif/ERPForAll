@@ -28,7 +28,9 @@
     <field name="name">historical.expense.receipt.form</field><field name="model">hr.expense.history.receipt</field>
     <field name="arch" type="xml"><form string="Original receipt" create="0" edit="0" delete="0"><sheet><group>
       <field name="name"/><field name="mimetype"/><field name="size"/><field name="sha256"/>
-      <field name="content_verified"/><field name="content" filename="name"/>
+      <field name="content_verified"/><field name="attachment_id" invisible="1"/>
+      <field name="content" filename="name" invisible="attachment_id"/>
+      <button name="action_download" type="object" string="Download original receipt" invisible="not attachment_id"/>
     </group></sheet></form></field>
   </record>
   <record id="action_history" model="ir.actions.act_window"><field name="name">Original expense reports</field>

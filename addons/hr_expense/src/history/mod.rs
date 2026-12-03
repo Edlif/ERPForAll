@@ -3,6 +3,7 @@
 use erp_sdk::prelude::*;
 mod ledger;
 mod restore;
+mod stream;
 
 #[model(name="hr.expense.history", description="Historical expense report", order="date desc,id desc",
     company_access=direct(field="company_id",branch="exact",empty="deny"),
@@ -139,7 +140,7 @@ pub struct Item {
 }
 
 #[model(name="hr.expense.history.receipt",description="Historical expense receipt",company_access=parent(edge="report_id"),
-    constraints=[("_source","UNIQUE(report_id,source_key)","This report already contains the original receipt.")])]
+    constraints=[("_source","UNIQUE(report_id,source_key)","This report already contains the original receipt."), ("_file", "UNIQUE(attachment_id)", "This file is already bound to an original receipt.")])]
 pub struct Receipt {
     #[field(
         many2one,
@@ -163,6 +164,22 @@ pub struct Receipt {
     pub size: i32,
     #[field(boolean, default = false, readonly, string = "Original file verified")]
     pub content_verified: bool,
+    #[field(
+        many2one,
+        comodel = "ir.attachment",
+        string = "Original file",
+        ondelete = "restrict",
+        readonly,
+        copy = false
+    )]
+    pub attachment_id: Option<RecId>,
+    #[field(
+        char,
+        readonly,
+        copy = false,
+        groups = "hr_expense.group_history_importer"
+    )]
+    pub upload_identity: Option<Arc<str>>,
     #[field(binary)]
     pub content: Option<Blob>,
 }

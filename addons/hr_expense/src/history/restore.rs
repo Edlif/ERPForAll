@@ -9,7 +9,7 @@ const IMPORT: &str = "__expense_history_restore";
 pub(super) fn trusted(env: &Env) -> bool {
     env.su() && env.context().get(IMPORT) == Some(Value::Bool(true))
 }
-fn privileged(env: &Env, company: i64) -> Result<Env> {
+pub(super) fn privileged(env: &Env, company: i64) -> Result<Env> {
     Ok(env
         .with_context_replaced(Context::new())
         .sudo(true)

@@ -299,3 +299,6 @@ fn completed_expense_evidence_binds_existing_books_and_keeps_the_receipt_private
         assert!(f.cell(&mut tx, "content").await.is_err());
     })
 }
+
+#[path = "historical/streamed.rs"]
+mod streamed;
