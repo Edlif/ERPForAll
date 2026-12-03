@@ -268,6 +268,12 @@ async fn adopt_locked(
             "product_uom_id",
             "display_type",
             "quantity",
+            "discount",
+            "price_unit",
+            "balance",
+            "amount_currency",
+            "account_id",
+            "tax_ids",
         ],
     )
     .await?;
@@ -280,6 +286,7 @@ async fn adopt_locked(
             "product_id",
             "uom_id",
             "qty_to_invoice",
+            "display_type",
         ],
     )
     .await?;
@@ -308,13 +315,33 @@ async fn adopt_locked(
            OR currency_id IS DISTINCT FROM $4) LIMIT 1",&[&orders.ids(),&company,&vendor,&currency]).await?.is_empty(){
             return Err(Error::validation("The original purchase order must be confirmed with the same company, vendor and currency."));
         }
-    let rows = tx
-        .query(
-            "SELECT id,product_id,product_uom_id,quantity,company_id FROM account_move_line
-            WHERE move_id=$1 AND display_type='product' ORDER BY id",
-            &[&mid],
-        )
-        .await?;
+    // Only an explicitly paired section or note is provenance. Other document layout can
+    // remain independent, as on bills adopted before purchase orders supported text lines.
+    let (items_with_source, source_ids): (Vec<_>, Vec<_>) = items
+        .iter()
+        .zip(&purchase)
+        .filter_map(|(item, origin)| sources.get(origin).map(|id| (item_ids[item], *id)))
+        .unzip();
+    let rows = tx.query(
+        "SELECT b.id,b.product_id,b.product_uom_id,b.quantity,b.company_id,b.display_type <> 'product'
+         FROM account_move_line b
+         LEFT JOIN unnest($2::bigint[], $3::bigint[]) AS binding(item,origin) ON binding.item=b.id
+         LEFT JOIN purchase_order_line p ON p.id=binding.origin
+         WHERE b.move_id=$1 AND (b.display_type='product' OR (
+           b.company_id=p.company_id AND b.display_type IN ('line_note','line_section')
+           AND b.display_type=p.display_type AND b.product_id IS NULL
+           AND b.product_uom_id IS NULL AND b.account_id IS NULL AND b.quantity=0
+           AND COALESCE(b.price_unit,0)=0 AND COALESCE(b.discount,0)=0
+           AND COALESCE(b.balance,0)=0 AND COALESCE(b.amount_currency,0)=0
+           AND NOT EXISTS (SELECT 1 FROM account_move_line_account_tax_rel t WHERE t.account_move_line_id=b.id)))
+         ORDER BY b.id",
+        &[&mid,&items_with_source,&source_ids],
+    ).await?;
+    let layout_ids: BTreeSet<i64> = rows
+        .iter()
+        .filter(|r| r.get::<_, bool>(5))
+        .map(|r| r.get(0))
+        .collect();
     let observed: BTreeMap<i64, (Option<i64>, Option<i64>, Decimal, i64)> = rows
         .into_iter()
         .map(|r| (r.get(0), (r.get(1), r.get(2), r.get(3), r.get(4))))
@@ -350,16 +377,18 @@ async fn adopt_locked(
             ));
         }
         if let Some(line) = sid {
-            if product.is_none()
-                || uom.is_none()
-                || dims.get(&line) != Some(&(product, uom, company))
-                || q <= Decimal::ZERO
+            if !layout_ids.contains(&iid)
+                && (product.is_none()
+                    || uom.is_none()
+                    || dims.get(&line) != Some(&(product, uom, company))
+                    || q <= Decimal::ZERO)
             {
                 return Err(Error::validation(
                     "The original purchase and bill items must share company, product, unit and a positive quantity.",
                 ));
             }
-            if prior.is_none()
+            if !layout_ids.contains(&iid)
+                && prior.is_none()
                 && !matches!(available.get(&line),Some(Cell::Decimal(left)) if *left>=q)
             {
                 return Err(Error::validation(

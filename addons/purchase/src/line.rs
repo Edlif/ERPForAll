@@ -605,7 +605,10 @@ impl PurchaseOrderLine {
             return sup.call(tx, &lines, (vals,)).await;
         }
         refuse_consequences(tx, &lines, &vals).await?;
-        if !vals.contains("product_id") && !vals.contains("uom_id") {
+        if !vals.contains("product_id")
+            && !vals.contains("uom_id")
+            && !vals.contains("display_type")
+        {
             return write_lines(tx, &lines, vals, sup).await;
         }
         tx.savepoint(async move |tx| {

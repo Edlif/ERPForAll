@@ -163,11 +163,21 @@ impl DirectBillItem {
         vals: RawVals,
         sup: Super,
     ) -> Result<()> {
-        preserve_source(tx, this.as_records(), vals, sup,
-            &["move_id","product_id","product_uom_id","display_type"],
+        let items = this.as_records();
+        let identity = ["move_id", "product_id", "product_uom_id", "display_type"];
+        let commercial = ["quantity", "price_unit", "discount", "tax_ids"];
+        if !identity.iter().any(|f| vals.contains(f)) &&
+            (!commercial.iter().any(|f| vals.contains(f)) ||
+             !items.cells(tx,"display_type").await?.iter().any(|c| matches!(c, Cell::Str(role) if matches!(role.as_ref(), "line_section" | "line_note")))) {
+            return sup.call(tx, items, (vals,)).await;
+        }
+        preserve_source(tx, items, vals, sup,
+            &["move_id","product_id","product_uom_id","display_type","quantity","price_unit","discount","tax_ids"],
             "SELECT 1 FROM purchase_direct_bill_line s
              JOIN account_move_line l ON l.id=s.bill_line_id JOIN purchase_order_line p ON p.id=s.purchase_line_id
-             WHERE l.id=ANY($1) AND (l.move_id IS DISTINCT FROM s.bill_id OR l.display_type IS DISTINCT FROM 'product'
+             WHERE l.id=ANY($1) AND (l.move_id IS DISTINCT FROM s.bill_id OR l.display_type IS DISTINCT FROM COALESCE(p.display_type,'product')
+             OR (p.display_type IS NOT NULL AND (l.quantity<>0 OR l.price_unit<>0 OR l.discount<>0
+               OR EXISTS (SELECT 1 FROM account_move_line_account_tax_rel t WHERE t.account_move_line_id=l.id)))
              OR l.product_id IS DISTINCT FROM p.product_id OR l.product_uom_id IS DISTINCT FROM p.uom_id) LIMIT 1").await
     }
 }
@@ -180,14 +190,15 @@ pub(crate) async fn check_purchase_items(tx: &mut Transaction, lines: &Records) 
             "SELECT 1 FROM purchase_direct_bill_line s
          JOIN account_move_line b ON b.id=s.bill_line_id
          JOIN purchase_order_line p ON p.id=s.purchase_line_id
-         WHERE p.id=ANY($1) AND (p.product_id IS DISTINCT FROM b.product_id
+         WHERE p.id=ANY($1) AND (b.display_type IS DISTINCT FROM COALESCE(p.display_type,'product')
+             OR p.product_id IS DISTINCT FROM b.product_id
              OR p.uom_id IS DISTINCT FROM b.product_uom_id) LIMIT 1",
             &[&lines.ids()],
         )
         .await?;
     if !changed.is_empty() {
         return Err(Error::validation(
-            "A purchase order item linked to a vendor bill must keep its billed product and unit.",
+            "A purchase order item linked to a vendor bill must keep its billed role, product and unit.",
         ));
     }
     Ok(())

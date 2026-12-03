@@ -312,6 +312,127 @@ fn draft_origin_and_issued_post_commit_or_roll_back_together() {
 }
 
 #[test]
+fn restores_original_section_link_without_a_purchase_quantity_or_a_new_posting() {
+    run(async {
+        let f = setup().await;
+        let mut tx = f.installed.begin(SUPERUSER_ID).await.unwrap();
+        let (product, product_ref) = origin(&mut tx, &f).await;
+        let env = env_of(&tx, f.company);
+        let pol = env
+            .records("purchase.order.line")
+            .unwrap()
+            .browse([product])
+            .unwrap();
+        let order = pol.related(&mut tx, "order_id").await.unwrap();
+        let layout = env
+            .records("purchase.order.line")
+            .unwrap()
+            .create(
+                &mut tx,
+                vec![
+                    RawVals::new()
+                        .set_cell("order_id", Cell::Id(order.ids()[0]))
+                        .set_cell("display_type", text("line_section"))
+                        .set_cell("name", text("Installation work")),
+                ],
+            )
+            .await
+            .unwrap();
+        let source = external(&mut tx, "purchase.order.line", layout.ids()[0]).await;
+        let mut issued = bill(&mut tx, &f).await;
+        let mid = issued.doc.ids()[0];
+        let note = env
+            .records("account.move.line")
+            .unwrap()
+            .create(
+                &mut tx,
+                vec![
+                    RawVals::new()
+                        .set_cell("move_id", Cell::Id(mid))
+                        .set_cell("display_type", text("line_section"))
+                        .set_cell("name", text("On-site professional services"))
+                        .set_cell("quantity", Cell::Decimal(Decimal::ZERO)),
+                ],
+            )
+            .await
+            .unwrap();
+        issued
+            .items
+            .push(external(&mut tx, "account.move.line", note.ids()[0]).await);
+        issued.qty.push("0".into());
+        issued
+            .doc
+            .call::<(), ()>(&mut tx, "action_post", ())
+            .await
+            .unwrap();
+        let before = ledger(&mut tx, mid).await;
+        let args = (
+            issued.bill,
+            issued.items,
+            vec![product_ref, String::new(), String::new(), source],
+            issued.qty,
+        );
+        let call = "action_adopt_issued_purchase_items";
+        let mut wrong = args.clone();
+        wrong.3[3] = "1".into();
+        assert!(
+            issued
+                .doc
+                .call::<_, ()>(&mut tx, call, wrong)
+                .await
+                .is_err()
+        );
+        let kind = |role: &str| RawVals::new().set_cell("display_type", text(role));
+        layout.write(&mut tx, kind("line_note")).await.unwrap();
+        assert!(
+            issued
+                .doc
+                .call::<_, ()>(&mut tx, call, args.clone())
+                .await
+                .is_err()
+        );
+        layout.write(&mut tx, kind("line_section")).await.unwrap();
+        for _ in 0..2 {
+            issued
+                .doc
+                .call::<_, ()>(&mut tx, call, args.clone())
+                .await
+                .unwrap();
+        }
+        assert_eq!(ledger(&mut tx, mid).await, before);
+        let link=tx.query("SELECT purchase_line_id,bill_line_id FROM purchase_direct_bill_line WHERE bill_id=$1 AND purchase_line_id=$2",&[&mid,&layout.ids()[0]]).await.unwrap();
+        assert_eq!(link.len(), 1);
+        assert_eq!(link[0].get::<_, i64>(1), note.ids()[0]);
+        assert_eq!(
+            layout.cell(&mut tx, "qty_invoiced").await.unwrap(),
+            Cell::Decimal(Decimal::ZERO)
+        );
+        assert_eq!(
+            pol.cell(&mut tx, "qty_invoiced").await.unwrap(),
+            Cell::Decimal(Decimal::TWO)
+        );
+        assert_eq!(
+            layout.cell(&mut tx, "name").await.unwrap(),
+            text("Installation work")
+        );
+        assert_eq!(
+            note.cell(&mut tx, "name").await.unwrap(),
+            text("On-site professional services")
+        );
+        assert!(
+            layout
+                .write(
+                    &mut tx,
+                    RawVals::new().set_cell("display_type", text("line_note"))
+                )
+                .await
+                .is_err()
+        );
+        tx.rollback().await.unwrap();
+    });
+}
+
+#[test]
 fn concurrent_bills_cannot_both_consume_the_same_original_order_quantity() {
     run(async {
         let f = setup().await;
