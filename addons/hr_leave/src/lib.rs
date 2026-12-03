@@ -7,6 +7,7 @@ erp_sdk::addon!(
 
 mod approvals;
 mod entitlement;
+mod history;
 mod holiday;
 mod models;
 mod request;

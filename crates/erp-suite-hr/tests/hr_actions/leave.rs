@@ -2,7 +2,7 @@
 use super::*;
 
 /// Use the same metadata method and model/view pairs as the web client.
-async fn ui_views(tx: &mut Transaction, model: &str, kinds: &[&str]) {
+pub(super) async fn ui_views(tx: &mut Transaction, model: &str, kinds: &[&str]) {
     let requested: Vec<_> = kinds
         .iter()
         .map(|k| Value::list([Value::False, Value::str(*k)]))

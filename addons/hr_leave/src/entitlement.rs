@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 use crate::schedule::{days, db, minutes};
 use erp_sdk::prelude::*;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Clone, Copy)]
 struct Grant {
     first: Date,
-    last: Date,
+    last: Option<Date>,
     minutes: i64,
     monthly: bool,
     carry: i64,
@@ -21,7 +21,7 @@ fn balance(grants: &[Grant], charges: &[(Date, i64)], at: Date) -> Result<i64> {
             continue;
         }
         let mut date = g.first;
-        while date <= at && date <= g.last {
+        while date <= at && g.last.is_none_or(|last| date <= last) {
             events.entry(date).or_default().push(index);
             if !g.monthly {
                 break;
@@ -38,7 +38,7 @@ fn balance(grants: &[Grant], charges: &[(Date, i64)], at: Date) -> Result<i64> {
     }
     let mut lots = vec![0i64; grants.len()];
     let mut order = (0..grants.len()).collect::<Vec<_>>();
-    order.sort_by_key(|&i| (grants[i].last, grants[i].first, i));
+    order.sort_by_key(|&i| (grants[i].last.is_none(), grants[i].last, grants[i].first, i));
     for (date, vesting) in events {
         for i in vesting {
             let grant = &grants[i];
@@ -52,7 +52,7 @@ fn balance(grants: &[Grant], charges: &[(Date, i64)], at: Date) -> Result<i64> {
             if due == 0 {
                 break;
             }
-            if date > grants[i].last {
+            if grants[i].last.is_some_and(|last| date > last) {
                 continue;
             }
             let used = due.min(lots[i]);
@@ -68,7 +68,7 @@ fn balance(grants: &[Grant], charges: &[(Date, i64)], at: Date) -> Result<i64> {
     Ok(lots
         .into_iter()
         .zip(grants)
-        .filter(|(_, g)| g.last >= at)
+        .filter(|(_, g)| g.last.is_none_or(|last| last >= at))
         .map(|(n, _)| n)
         .sum())
 }
@@ -101,20 +101,30 @@ pub(crate) async fn projected(
     }
     let rows = tx
         .query(
-            "SELECT s.day, sum(extract(epoch FROM s.end_at-s.start_at)/60)::bigint
+            "SELECT s.day, sum(extract(epoch FROM s.end_at-s.start_at)/60)::bigint, false
            FROM hr_leave_slot s
            JOIN hr_leave_request r ON r.id=s.request_id
            JOIN hr_employee e ON e.id=r.employee_id
           WHERE r.employee_id=$1 AND r.company_id=$2 AND r.type_id=$3 AND r.state='approved'
             AND NOT EXISTS (SELECT FROM hr_leave_holiday h WHERE h.company_id=$2 AND h.day=s.day
                             AND (h.location_id IS NULL OR h.location_id=e.work_location_id))
-          GROUP BY s.day",
+          GROUP BY s.day
+          UNION ALL
+         SELECT d.day,sum(d.minutes)::bigint,true FROM hr_leave_history_debit d
+           JOIN hr_leave_history_request r ON r.id=d.request_id
+          WHERE r.employee_id=$1 AND r.company_id=$2 AND r.type_id=$3 AND r.activation_id IS NOT NULL
+          GROUP BY d.day",
             &[&employee, &company, &kind],
         )
         .await?;
     let mut charges = new.to_vec();
+    let mut historical_days = BTreeSet::new();
     for r in rows {
-        charges.push((r.try_get(0).map_err(db)?, r.try_get(1).map_err(db)?));
+        let day = r.try_get(0).map_err(db)?;
+        if r.try_get::<_, bool>(2).map_err(db)? {
+            historical_days.insert(day);
+        }
+        charges.push((day, r.try_get(1).map_err(db)?));
     }
     let horizon = if new.is_empty() {
         at
@@ -129,9 +139,10 @@ pub(crate) async fn projected(
     {
         for day in days(tx, employee, company, first, horizon, 0, 1440, true).await? {
             if day.debit == Some(kind)
+                && !historical_days.contains(&day.date)
                 && grants
                     .iter()
-                    .any(|g| g.first <= day.date && day.date <= g.last)
+                    .any(|g| g.first <= day.date && g.last.is_none_or(|last| day.date <= last))
             {
                 charges.push((day.date, minutes(&day.work)));
             }
@@ -154,7 +165,7 @@ mod tests {
     fn monthly_entitlement_carries_only_unused_minutes_up_to_limit() {
         let a = Grant {
             first: date("2026-11-01"),
-            last: date("2027-04-30"),
+            last: Some(date("2027-04-30")),
             minutes: 480,
             monthly: true,
             carry: 240,
@@ -167,14 +178,14 @@ mod tests {
         let first = date("2026-01-01");
         let a = Grant {
             first,
-            last: date("2026-05-31"),
+            last: Some(date("2026-05-31")),
             minutes: 300,
             monthly: false,
             carry: 0,
         };
         let b = Grant {
             first,
-            last: date("2026-12-31"),
+            last: Some(date("2026-12-31")),
             minutes: 480,
             monthly: false,
             carry: 0,

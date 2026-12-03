@@ -14,6 +14,10 @@ pub struct LeaveType {
         string = "Company"
     )]
     pub company_id: Option<RecId>,
+    #[field(boolean, default = true)]
+    pub active: bool,
+    #[field(boolean, string = "HR handles first approval")]
+    pub hr_first: bool,
     #[field(boolean, default = true, string = "Requires allocation")]
     pub needs_balance: bool,
     #[field(boolean, string = "Additional HR approval")]
@@ -112,7 +116,7 @@ pub struct Import {
     pub preview: Option<Arc<str>>,
 }
 
-#[model(name = "hr.leave.allocation", description = "Leave Allocation", company_access = direct(field = "company_id", branch = "exact", empty = "deny"), check_company_auto=true, constraints=[("_limits","CHECK(minutes > 0 AND carry_minutes >= 0 AND start_on <= end_on AND end_on - start_on <= 3660 AND (frequency <> 'monthly' OR extract(day from start_on) = 1))","Specify positive minutes and a validity period of up to ten years. Monthly accruals start on the first of the month.")])]
+#[model(name = "hr.leave.allocation", description = "Leave Allocation", company_access = direct(field = "company_id", branch = "exact", empty = "deny"), check_company_auto=true, constraints=[("_limits","CHECK(minutes > 0 AND carry_minutes >= 0 AND (end_on IS NULL OR (start_on <= end_on AND end_on - start_on <= 3660)) AND (frequency <> 'monthly' OR extract(day from start_on) = 1))","Specify positive minutes and a validity period of up to ten years. Monthly accruals start on the first of the month.")])]
 pub struct Allocation {
     #[field(char, required)]
     pub name: Option<Arc<str>>,
@@ -147,7 +151,7 @@ pub struct Allocation {
     pub type_id: Option<RecId>,
     #[field(date, required)]
     pub start_on: Option<Date>,
-    #[field(date, required)]
+    #[field(date, string = "Valid through")]
     pub end_on: Option<Date>,
     #[field(selection, selection = [("once","One-time allocation"),("monthly","Monthly accrual")], required, default = "once")]
     pub frequency: Option<Arc<str>>,
@@ -242,6 +246,8 @@ pub struct Request {
     pub first_approver_id: Option<RecId>,
     #[field(boolean, readonly, copy = false, string = "Additional HR approval")]
     pub additional_hr: bool,
+    #[field(boolean, readonly, copy = false, string = "First approval by HR")]
+    pub hr_first: bool,
 }
 
 #[model(name = "hr.leave.slot", description = "Approved Working Interval", company_access = parent(edge = "request_id"), rec_name = "request_id", indexes=[("_day_request","(day,request_id)")],constraints=[("_ordered","CHECK(end_at > start_at)","A leave interval must end after it starts.")])]

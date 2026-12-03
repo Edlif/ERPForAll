@@ -11,10 +11,11 @@ enum RouteChange {
 
 async fn route(tx: &mut Transaction, source: &Records, change: RouteChange) -> Result<()> {
     let id = source.ensure_one()?.int()?;
+    tx.flush_model(source.model_id()).await?;
     let row = tx
         .query(
             "SELECT r.company_id::bigint, e.user_id::bigint, m.user_id::bigint,
-                r.create_uid::bigint, r.additional_hr, r.state, r.first_approver_id::bigint
+                r.create_uid::bigint, r.additional_hr, r.state, r.first_approver_id::bigint, COALESCE(r.hr_first,false)
            FROM hr_leave_request r JOIN hr_employee e ON e.id=r.employee_id
            LEFT JOIN hr_employee m ON m.id=e.parent_id AND m.company_id=r.company_id
           WHERE r.id=$1",
@@ -31,7 +32,8 @@ async fn route(tx: &mut Transaction, source: &Records, change: RouteChange) -> R
     let second: Option<bool> = row.try_get(4).map_err(db)?;
     let state: String = row.try_get(5).map_err(db)?;
     let first_signed: Option<i64> = row.try_get(6).map_err(db)?;
-    let mut stages = vec![match manager {
+    let hr_first: bool = row.try_get(7).map_err(db)?;
+    let mut stages = vec![match manager.filter(|_| !hr_first) {
         Some(user) => Stage::user("Line manager", user),
         None => Stage::group("HR review", "hr.group_hr_user"),
     }];

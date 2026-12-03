@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="utf-8"?>
+<erp>
+  <record id="history_list" model="ir.ui.view"><field name="name">hr.leave.history.request.list</field><field name="model">hr.leave.history.request</field><field name="arch" type="xml">
+    <list string="Historical leave" create="0" edit="0" delete="0"><field name="source_key"/><field name="employee_id"/><field name="type_id"/><field name="start_on"/><field name="end_on"/><field name="minutes"/><field name="state"/><field name="company_id"/></list>
+  </field></record>
+  <record id="history_form" model="ir.ui.view"><field name="name">hr.leave.history.request.form</field><field name="model">hr.leave.history.request</field><field name="arch" type="xml">
+    <form string="Historical leave" create="0" edit="0" delete="0"><sheet><group><field name="employee_id"/><field name="company_id"/><field name="type_id"/><field name="start_on"/><field name="end_on"/><field name="minutes"/><field name="state"/><field name="activation_id"/></group>
+      <notebook><page string="Original decisions"><field name="decision_ids" readonly="1"/></page><page string="Consumed entitlement"><field name="debit_ids" readonly="1"/></page>
+      <page string="Source"><group><field name="source"/><field name="source_key"/><field name="source_state"/></group><field name="evidence"/></page></notebook>
+    </sheet></form>
+  </field></record>
+  <record id="history_decisions" model="ir.ui.view"><field name="name">hr.leave.history.decision.list</field><field name="model">hr.leave.history.decision</field><field name="arch" type="xml">
+    <list create="0" edit="0" delete="0"><field name="decided_at"/><field name="source_key"/><field name="from_state"/><field name="to_state"/><field name="source_actor"/><field name="actor_id"/></list>
+  </field></record>
+  <record id="history_debits" model="ir.ui.view"><field name="name">hr.leave.history.debit.list</field><field name="model">hr.leave.history.debit</field><field name="arch" type="xml">
+    <list create="0" edit="0" delete="0"><field name="day"/><field name="minutes"/><field name="evidence"/></list>
+  </field></record>
+  <record id="history_grants" model="ir.ui.view"><field name="name">hr.leave.history.grant.list</field><field name="model">hr.leave.history.grant</field><field name="arch" type="xml">
+    <list create="0" edit="0" delete="0"><field name="source"/><field name="source_key"/><field name="allocation_id"/><field name="evidence"/></list>
+  </field></record>
+  <record id="entitlement_list" model="ir.ui.view"><field name="name">hr.leave.history.activation.list</field><field name="model">hr.leave.history.activation</field><field name="arch" type="xml">
+    <list create="0" edit="0" delete="0"><field name="as_of"/><field name="employee_id"/><field name="type_id"/><field name="remaining_minutes"/><field name="source_key"/><field name="company_id"/></list>
+  </field></record>
+  <record id="entitlement_form" model="ir.ui.view"><field name="name">hr.leave.history.activation.form</field><field name="model">hr.leave.history.activation</field><field name="arch" type="xml">
+    <form string="Leave entitlement reconciliation" create="0" edit="0" delete="0"><sheet><group><field name="company_id"/><field name="employee_id"/><field name="type_id"/><field name="as_of"/><field name="remaining_minutes"/><field name="source"/><field name="source_key"/></group><field name="evidence"/>
+      <notebook><page string="Original grants"><field name="grant_ids" readonly="1"/></page><page string="Requests charged"><field name="request_ids" readonly="1"/></page></notebook></sheet></form>
+  </field></record>
+  <record id="history_action" model="ir.actions.act_window"><field name="name">Historical leave</field><field name="res_model">hr.leave.history.request</field><field name="view_mode">list,form</field></record>
+  <record id="entitlement_action" model="ir.actions.act_window"><field name="name">Entitlement reconciliations</field><field name="res_model">hr.leave.history.activation</field><field name="view_mode">list,form</field></record>
+  <menuitem id="menu_history" name="Historical leave" parent="menu_root" action="history_action" sequence="80" groups="hr.group_hr_user"/>
+  <menuitem id="menu_entitlement_history" name="Entitlement reconciliations" parent="menu_root" action="entitlement_action" sequence="81" groups="hr.group_hr_user"/>
+</erp>

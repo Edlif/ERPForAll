@@ -167,9 +167,14 @@ fn owned(rec: &Records, company: i64) -> Result<Records> {
             .with_context([("hr_leave_managed", Value::Bool(true))]),
     ))
 }
-fn can_decide(state: &str, who: &Actor) -> bool {
+fn can_decide(state: &str, who: &Actor, hr_first: bool) -> bool {
     !who.owns
-        && ((state == "submitted" && (who.manages || (who.hr && !who.has_manager)))
+        && ((state == "submitted"
+            && (if hr_first {
+                who.hr
+            } else {
+                who.manages || (who.hr && !who.has_manager)
+            }))
             || (state == "hr" && who.hr))
 }
 async fn apply(tx: &mut Transaction, rec: &Records, command: &str, reason: &str) -> Result<Value> {
@@ -193,14 +198,28 @@ async fn apply(tx: &mut Transaction, rec: &Records, command: &str, reason: &str)
     let next = match command {
         "preview" if state == "draft" && (who.owns || who.hr) => "draft",
         "submit" if state == "draft" && (who.owns || who.hr) => "submitted",
-        "approve" if can_decide(&state, &who) => {
+        "approve"
+            if can_decide(
+                &state,
+                &who,
+                rec.cell(tx, "hr_first").await? == Cell::Bool(true),
+            ) =>
+        {
             if state == "submitted" && rec.cell(tx, "additional_hr").await? == Cell::Bool(true) {
                 "hr"
             } else {
                 "approved"
             }
         }
-        "decline" if can_decide(&state, &who) => "declined",
+        "decline"
+            if can_decide(
+                &state,
+                &who,
+                rec.cell(tx, "hr_first").await? == Cell::Bool(true),
+            ) =>
+        {
+            "declined"
+        }
         "cancel"
             if (who.owns || who.hr)
                 && matches!(state.as_str(), "draft" | "submitted" | "hr" | "approved") =>
@@ -247,7 +266,10 @@ async fn apply(tx: &mut Transaction, rec: &Records, command: &str, reason: &str)
         }
     }
     if command == "submit" {
-        vals = vals.set_cell("has_approval", Cell::Bool(true));
+        vals = vals.set_cell("has_approval", Cell::Bool(true)).set_cell(
+            "hr_first",
+            Cell::Bool(kind.cell(tx, "hr_first").await? == Cell::Bool(true)),
+        );
         vals = vals.set_cell(
             "additional_hr",
             Cell::Bool(kind.cell(tx, "needs_hr").await? == Cell::Bool(true)),
@@ -303,7 +325,11 @@ impl Request {
                 cancel = (who.owns || who.hr)
                     && matches!(state.as_str(), "draft" | "submitted" | "hr" | "approved");
                 review = eligible.contains(&rec.rec_ids()[0].get())
-                    && can_decide(&state, &who)
+                    && can_decide(
+                        &state,
+                        &who,
+                        rec.cell(tx, "hr_first").await? == Cell::Bool(true),
+                    )
                     && !(state == "hr"
                         && rec.cell(tx, "first_approver_id").await? == Cell::Id(this.env().uid()));
             }
@@ -360,6 +386,7 @@ impl Request {
             vals.insert("minutes".into(), Cell::Int(0));
             vals.insert("first_approver_id".into(), Cell::Null);
             vals.insert("additional_hr".into(), Cell::Bool(false));
+            vals.insert("hr_first".into(), Cell::Bool(false));
             vals.insert("has_approval".into(), Cell::Bool(false));
             vals.insert("audit".into(), Cell::Null);
             vals.insert("summary".into(), Cell::Null);
@@ -387,6 +414,7 @@ impl Request {
             "audit",
             "first_approver_id",
             "additional_hr",
+            "hr_first",
             "has_approval",
             "company_id",
             "employee_id",

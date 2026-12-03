@@ -26,3 +26,18 @@ date,kind,name
 Choose the date range, type, and unit. Full-day requests can span several dates. Half-day requests use half the scheduled working time, and hourly requests count only the intersection with working intervals. Select **Preview duration and balance** to see the minutes and excluded dates. **Submit request** checks the schedule and entitlement again. A manager opens **Leave → Approvals** or the **To review** queue in the Approvals app. Both open the same review. Use **Open document** to inspect the request, then approve or decline it with a reason. For a type with an additional HR review, the request stays pending until a different HR officer approves the second stage. The employee can use **Approval history** on the request to see the stages, reviewers and recorded decisions. Cancellation retains the history and releases the approved working intervals.
 
 With Calendar installed, approved working intervals appear as **Unavailable** and holidays keep their names. The calendar feed omits the private reason and supporting document. With Timesheets installed, the week uses the same scheduled minutes, holidays, and approved absence when calculating remaining capacity.
+
+## Restore original decisions and entitlements
+
+An HR manager can import original requests through `hr.leave.history.request.restore_original` or send a batch through `restore_originals`. The first method accepts a JSON string named `evidence`. The batch method accepts a list of these strings named `receipts`. Leave → Historical leave displays the original status, documented decisions, reviewers and UTC decision times. Preserve the source actor reference when a reviewer has no current user. Supply an empty decision list when the source records a status without documenting its transition.
+
+A request has a stable `source` and `source_key`, documentary `evidence`, and a `scope` containing `company_id`, `employee_id` and `type_id`. Provide its original civil date range (`start_on`, `end_on`), `source_state`, original `minutes`, and normalized `state` from `draft`, `pending`, `approved`, `declined` or `cancelled`. Each item in `decisions` records its own source key, `from_state`, `to_state`, `decided_at`, `source_actor` and optional native `actor_id`. Replaying identical evidence returns the receipt ID. Changed evidence under the same identity raises an error.
+
+Call `hr.leave.history.activation.reconcile_original(evidence)` to put original entitlement into use. The reconciliation has the same scope and source identity, a signed `as_of` date and `remaining_minutes`, and the original entitlement evidence. Include the following groups:
+
+- `grants` contains approved, one-time allocations. Each has its source key, name, evidence, start date, optional end date, and positive minutes. Use `allocation_id` to adopt a matching existing native grant. An open-ended entitlement has a null end date.
+- `requests` identifies approved historical request IDs with `days` containing original civil dates, minutes and documentary evidence. Daily totals must match the originating approved duration.
+
+The grants and debits take effect together when the native balance matches the source. A mismatch rolls back the entire reconciliation. Repeated submissions retain the original balance decision and receipt IDs. The native balance consumes the earliest-expiring grant first. Use `balance_at(company_id, employee_id, type_id, as_of)` on the same model for a subsequent read. Source restoration creates no live approval task or calendar interval.
+
+For live requests, a leave type can send its first approval directly to HR, including when the employee has a line manager. **Additional HR approval** requires a different reviewer at the second stage.
