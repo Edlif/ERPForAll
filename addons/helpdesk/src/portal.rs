@@ -3,6 +3,7 @@
 //! Every portal read, write and download resolves the current contact, mandate and company.
 mod correspondence;
 mod models;
+mod original_files;
 
 use crate::{Ticket, workflow};
 use erp_sdk::prelude::*;
@@ -226,9 +227,9 @@ fn actions() -> Result<Vec<ClientActionDecl>> {
 erp_sdk::client_action_declarations!(actions);
 
 async fn events(tx: &mut Transaction, id: i64, before: i64) -> Result<(Vec<Json>, i64)> {
-    let rows = tx.query("SELECT jsonb_build_object('id',u.id,'kind',u.kind,'body',u.body,'reference',u.reference,'author',u.public_author,
+    let rows = tx.query("SELECT jsonb_build_object('id',u.id,'kind',u.kind,'body',COALESCE(u.body,''),'reference',u.reference,'author',u.public_author,
         'at',to_char(u.occurred_at,'YYYY-MM-DD HH24:MI:SS'), 'files',
-        (SELECT COALESCE(jsonb_agg(jsonb_build_object('id',f.id,'name',f.filename) ORDER BY f.id),'[]'::jsonb) FROM helpdesk_public_file f WHERE f.update_id=u.id))
+        (SELECT COALESCE(jsonb_agg(jsonb_strip_nulls(jsonb_build_object('id',f.id,'name',f.filename,'attachment_id',f.attachment_id)) ORDER BY f.id),'[]'::jsonb) FROM helpdesk_public_file f WHERE f.update_id=u.id))
         FROM helpdesk_update u
         WHERE u.ticket_id=$1 AND ($2::bigint=0 OR (u.occurred_at,u.id)<(SELECT c.occurred_at,c.id FROM helpdesk_update c WHERE c.id=$2 AND c.ticket_id=$1)) ORDER BY u.occurred_at DESC,u.id DESC LIMIT 51",&[&id,&before]).await?;
     let mut items = rows
@@ -610,7 +611,7 @@ impl Ticket {
     ) -> Result<Value> {
         let _ticket = readable_ticket(tx, this.env(), ticket_id).await?;
         let rows=tx.query("SELECT f.content FROM helpdesk_public_file f JOIN helpdesk_update u ON f.update_id=u.id
-            WHERE u.ticket_id=$1 AND f.id=$2",&[&ticket_id,&file_id]).await?;
+            WHERE u.ticket_id=$1 AND f.id=$2 AND f.attachment_id IS NULL",&[&ticket_id,&file_id]).await?;
         let bytes: Vec<u8> = rows
             .first()
             .ok_or_else(denied)?

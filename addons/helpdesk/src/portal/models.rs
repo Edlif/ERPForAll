@@ -130,7 +130,7 @@ pub struct PublicUpdate {
         ("customer", "Customer"), ("agent", "Support"), ("status", "Status"), ("correspondence","Original correspondence"),
         ("promise", "Update commitment"), ("milestone", "After-sales progress")])]
     pub kind: Option<Arc<str>>,
-    #[field(text, required)]
+    #[field(text)]
     pub body: Option<Arc<str>>,
     #[field(char)]
     pub reference: Option<Arc<str>>,
@@ -157,12 +157,27 @@ pub struct PublicUpdate {
 }
 
 #[model(name = "helpdesk.public.file", description = "Public Reply Attachment", rec_name = "filename",
-    company_access = parent(edge = "update_id"))]
+    company_access = parent(edge = "update_id"),
+    constraints=[("_original","UNIQUE(update_id,source_key)","This original file is already restored."),
+                 ("_attachment","UNIQUE(attachment_id)","This original is already bound."),
+                 ("_storage","CHECK ((content IS NOT NULL AND attachment_id IS NULL AND source_key IS NULL) OR (content IS NULL AND attachment_id IS NOT NULL AND source_key IS NOT NULL))","Choose an uploaded original or a reply attachment.")])]
 pub struct PublicFile {
     #[field(many2one, comodel = "helpdesk.update", required, ondelete = "cascade")]
     pub update_id: Option<RecId>,
     #[field(char, required)]
     pub filename: Option<Arc<str>>,
-    #[field(binary, required, groups = ".")]
+    #[field(binary, groups = ".")]
     pub content: Option<Blob>,
+    #[field(
+        many2one,
+        comodel = "ir.attachment",
+        ondelete = "restrict",
+        readonly,
+        copy = false
+    )]
+    pub attachment_id: Option<RecId>,
+    #[field(char, readonly, copy = false)]
+    pub source_key: Option<Arc<str>>,
+    #[field(char, readonly, copy = false)]
+    pub original_mimetype: Option<Arc<str>>,
 }

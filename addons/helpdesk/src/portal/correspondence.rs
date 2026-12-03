@@ -6,10 +6,10 @@ use erp_sdk::prelude::*;
 use erp_sdk::{Operation, serde_json};
 use std::collections::{BTreeMap, BTreeSet};
 
-const RESTORING: &str = "__helpdesk_public_history_restore";
+pub(super) const RESTORING: &str = "__helpdesk_public_history_restore";
 
 #[derive(PartialEq)]
-struct Message {
+pub(super) struct Message {
     source_key: String,
     author: String,
     author_partner_id: Option<i64>,
@@ -18,7 +18,7 @@ struct Message {
 }
 
 impl Message {
-    fn parse(value: serde_json::Value) -> Result<Self> {
+    pub(super) fn parse(value: serde_json::Value) -> Result<Self> {
         let mut fields = OriginalFields::open(value)?;
         let result = Self {
             source_key: fields.take("source_key")?,
@@ -31,10 +31,12 @@ impl Message {
         Ok(result)
     }
 
-    fn values(&self, ticket: i64) -> Result<RawVals> {
+    fn values(&self, ticket: i64, with_files: bool) -> Result<RawVals> {
         bounded(&self.source_key, 255, "an original public message ID")?;
         bounded(&self.author, 512, "an original public author")?;
-        bounded(&self.body, 512 * 1024, "original public text")?;
+        if !with_files || !self.body.is_empty() {
+            bounded(&self.body, 512 * 1024, "original public text")?;
+        }
         let time = DateTime::parse_odoo(&self.occurred_at)
             .filter(|v| v.to_string() == self.occurred_at)
             .ok_or_else(|| {
@@ -67,22 +69,6 @@ impl Ticket {
         tx: &mut Transaction,
         original: String,
     ) -> Result<Vec<i64>> {
-        let ticket = this.as_records();
-        let id = ticket.ensure_one()?.int()?;
-        if !tx
-            .has_group(this.env(), "helpdesk.group_helpdesk_manager")
-            .await?
-        {
-            return Err(Error::access(
-                "Only a Helpdesk manager may restore original public messages.",
-            ));
-        }
-        ticket.check_access(tx, Operation::Write).await?;
-        if ticket.cell(tx, "original_source").await?.is_null() {
-            return Err(Error::validation(
-                "Restore the original ticket before importing its correspondence.",
-            ));
-        }
         if original.len() > 4 * 1024 * 1024 {
             return Err(Error::validation(
                 "Send at most 4 MiB of original public text per call.",
@@ -99,82 +85,112 @@ impl Ticket {
             .into_iter()
             .map(Message::parse)
             .collect::<Result<Vec<_>>>()?;
-        let mut seen = BTreeSet::new();
-        let mut vals = Vec::with_capacity(messages.len());
-        for msg in &messages {
-            if !seen.insert(&msg.source_key) {
-                return Err(Error::validation(
-                    "Each original public message ID must be unique in the batch.",
-                ));
-            }
-            vals.push(msg.values(id)?);
+        restore_messages(this.as_records(), tx, messages, false).await
+    }
+}
+
+pub(super) async fn restore_messages(
+    ticket: &Records,
+    tx: &mut Transaction,
+    messages: Vec<Message>,
+    with_files: bool,
+) -> Result<Vec<i64>> {
+    let id = ticket.ensure_one()?.int()?;
+    if !tx
+        .has_group(ticket.env(), "helpdesk.group_helpdesk_manager")
+        .await?
+    {
+        return Err(Error::access(
+            "Only a Helpdesk manager may restore original public messages.",
+        ));
+    }
+    ticket.check_access(tx, Operation::Write).await?;
+    if ticket.cell(tx, "original_source").await?.is_null() {
+        return Err(Error::validation(
+            "Restore the original ticket before importing its correspondence.",
+        ));
+    }
+    let mut seen = BTreeSet::new();
+    let mut vals = Vec::with_capacity(messages.len());
+    for msg in &messages {
+        if !seen.insert(&msg.source_key) {
+            return Err(Error::validation(
+                "Each original public message ID must be unique in the batch.",
+            ));
         }
-        ticket.lock_for_update(tx, true).await?;
-        let keys: Vec<&str> = messages.iter().map(|v| v.source_key.as_str()).collect();
-        let company = ticket.related(tx, "company_id").await?.int()?;
-        let authors: BTreeSet<i64> = messages
-            .iter()
-            .filter_map(|m| m.author_partner_id)
-            .collect();
-        if !authors.is_empty() {
-            let authors: Vec<i64> = authors.into_iter().collect();
-            this.env()
-                .records("res.partner")?
-                .browse(authors.iter().copied())?
-                .check_access(tx, Operation::Read)
-                .await?;
-            let count:i64=tx.query("SELECT count(*) FROM res_partner WHERE id=ANY($1::bigint[]) AND (company_id IS NULL OR company_id=$2)",&[&authors,&company]).await?[0].get(0);
-            if count != authors.len() as i64 {
-                return Err(Error::validation(
-                    "Choose original authors available in the ticket company.",
-                ));
-            }
+        vals.push(msg.values(id, with_files)?);
+    }
+    ticket.lock_for_update(tx, true).await?;
+    let keys: Vec<&str> = messages.iter().map(|v| v.source_key.as_str()).collect();
+    let company = ticket.related(tx, "company_id").await?.int()?;
+    let authors: BTreeSet<i64> = messages
+        .iter()
+        .filter_map(|m| m.author_partner_id)
+        .collect();
+    if !authors.is_empty() {
+        let authors: Vec<i64> = authors.into_iter().collect();
+        ticket
+            .env()
+            .records("res.partner")?
+            .browse(authors.iter().copied())?
+            .check_access(tx, Operation::Read)
+            .await?;
+        let count:i64=tx.query("SELECT count(*) FROM res_partner WHERE id=ANY($1::bigint[]) AND (company_id IS NULL OR company_id=$2)",&[&authors,&company]).await?[0].get(0);
+        if count != authors.len() as i64 {
+            return Err(Error::validation(
+                "Choose original authors available in the ticket company.",
+            ));
         }
-        let mut stored = BTreeMap::new();
-        let rows = tx
+    }
+    let mut stored = BTreeMap::new();
+    let rows = tx
             .query(
                 "SELECT id::bigint,source_key,public_author,original_author_id::bigint,
-                    to_char(occurred_at,'YYYY-MM-DD HH24:MI:SS'),body
+                    to_char(occurred_at,'YYYY-MM-DD HH24:MI:SS'),coalesce(body,''),
+                    EXISTS(SELECT FROM helpdesk_public_file f WHERE f.update_id=helpdesk_update.id AND f.attachment_id IS NOT NULL)
                FROM helpdesk_update WHERE ticket_id=$1 AND source_key=ANY($2::text[])",
                 &[&id, &keys],
             )
             .await?;
-        for row in rows {
-            let msg = Message {
-                source_key: row.get(1),
-                author: row.get(2),
-                author_partner_id: row.get(3),
-                occurred_at: row.get(4),
-                body: row.get(5),
-            };
-            stored.insert(msg.source_key.clone(), (row.get::<_, i64>(0), msg));
+    for row in rows {
+        if row.get::<_, bool>(6) != with_files {
+            return Err(Error::validation(
+                "This original message has different file evidence.",
+            ));
         }
-        let mut ids = vec![0; messages.len()];
-        let mut new = Vec::new();
-        let mut positions = Vec::new();
-        for (i, (msg, values)) in messages.iter().zip(vals).enumerate() {
-            if let Some((existing, previous)) = stored.get(&msg.source_key) {
-                if previous != msg {
-                    return Err(Error::validation(
-                        "The original public message ID is already bound to different evidence.",
-                    ));
-                }
-                ids[i] = *existing;
-            } else {
-                positions.push(i);
-                new.push(values);
-            }
-        }
-        if !new.is_empty() {
-            let env =
-                public_env(this.env(), company)?.with_context([(RESTORING, Value::Bool(true))]);
-            let records = env.records("helpdesk.update")?.create(tx, new).await?;
-            for (i, message) in positions.into_iter().zip(records.ids()) {
-                ids[i] = message;
-            }
-        }
-        Ok(ids)
+        let msg = Message {
+            source_key: row.get(1),
+            author: row.get(2),
+            author_partner_id: row.get(3),
+            occurred_at: row.get(4),
+            body: row.get(5),
+        };
+        stored.insert(msg.source_key.clone(), (row.get::<_, i64>(0), msg));
     }
+    let mut ids = vec![0; messages.len()];
+    let mut new = Vec::new();
+    let mut positions = Vec::new();
+    for (i, (msg, values)) in messages.iter().zip(vals).enumerate() {
+        if let Some((existing, previous)) = stored.get(&msg.source_key) {
+            if previous != msg {
+                return Err(Error::validation(
+                    "The original public message ID is already bound to different evidence.",
+                ));
+            }
+            ids[i] = *existing;
+        } else {
+            positions.push(i);
+            new.push(values);
+        }
+    }
+    if !new.is_empty() {
+        let env = public_env(ticket.env(), company)?.with_context([(RESTORING, Value::Bool(true))]);
+        let records = env.records("helpdesk.update")?.create(tx, new).await?;
+        for (i, message) in positions.into_iter().zip(records.ids()) {
+            ids[i] = message;
+        }
+    }
+    Ok(ids)
 }
 
 #[methods(PublicUpdate, addon = "helpdesk")]

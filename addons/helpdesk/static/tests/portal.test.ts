@@ -57,3 +57,16 @@ test("the original public author and plain text survive in the signed ticket tim
   expect([...env.host.querySelectorAll("strong")].some(node => node.textContent === "Received")).toBe(false);
   screen.dispose();
 });
+
+test("a dated original streams from its authorized native content route", async () => {
+  const { env, call } = mount("helpdesk.my_tickets", 19, {
+    ...detail, events: [{ id: 48, kind: "correspondence", author: "Support", at: "2021-01-01 09:00:00",
+      body: "", files: [{ id: 123, name: "Original delivery receipt.pdf", attachment_id: 75 }] }],
+  });
+  const screen = await tickets(env);
+  const link = env.host.querySelector("a[download]");
+  expect(link?.textContent).toBe("Original delivery receipt.pdf");
+  expect(link?.getAttribute("href")).toBe("/erp/content/75?download=true");
+  expect(call.mock.calls.some(([, method]) => method === "portal_file")).toBe(false);
+  screen.dispose();
+});

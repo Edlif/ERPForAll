@@ -5,6 +5,8 @@
 mod common;
 #[path = "portal/correspondence.rs"]
 mod correspondence;
+#[path = "portal/original_files.rs"]
+mod original_files;
 use erp_fields::{Cell, ErrorKind, RecId, Value, ValueMap};
 use erp_orm::{
     BeginOptions, Command, Operation, OperationIdentity, Orm, RawVals, SUPERUSER_ID, Transaction,
@@ -503,6 +505,7 @@ fn a_manager_restores_closed_evidence_without_live_service_effects() {
         tx.commit().await.unwrap();
         drop(tx);
         correspondence::check(&orm, ticket, manager, agent, customer, outsider, contact).await;
+        original_files::check(&orm, ticket, manager, customer, outsider, company).await;
         let mut tx = start(&orm, manager).await;
         let row = tx
             .env()

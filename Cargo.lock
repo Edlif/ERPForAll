@@ -3244,6 +3244,7 @@ dependencies = [
  "erp-fields",
  "erp-modules",
  "erp-orm",
+ "erp-sdk",
  "erp-security",
  "erp-testkit",
  "serde_json",

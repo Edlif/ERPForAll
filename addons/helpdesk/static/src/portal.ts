@@ -211,7 +211,17 @@ async function screen(env: ClientActionEnvironment, agent: boolean): Promise<Cli
       if (author || at) li.append(el("small", [author, at ? fmt.format(at) : ""].filter(Boolean).join(" · ")));
       li.append(el("p", string(entry["body"])));
       if (entry["reference"]) li.append(el("strong", string(entry["reference"]), "helpdesk-ref"));
-      for (const file of list(entry["files"] ?? [])) li.append(action(string(file["name"]), () => download(file)));
+      for (const file of list(entry["files"] ?? [])) {
+        const name = string(file["name"]);
+        if (file["attachment_id"] !== undefined) {
+          const link = el("a", name);
+          link.href = `/erp/content/${id(file["attachment_id"])}?download=true`;
+          link.download = "";
+          li.append(link);
+        } else {
+          li.append(action(name, () => download(file)));
+        }
+      }
       ol.append(li);
     }
     section.append(ol); return section;

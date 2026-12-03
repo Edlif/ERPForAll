@@ -29,6 +29,7 @@ erp-addon-web.workspace = true
 erp-addon-web-gantt.workspace = true
 erp-modules.workspace = true
 erp-orm.workspace = true
+erp-sdk.workspace = true
 erp-fields.workspace = true
 erp-security = { workspace = true, features = ["test-support"] }
 erp-testkit.workspace = true
