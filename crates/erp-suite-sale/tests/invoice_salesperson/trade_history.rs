@@ -1,0 +1,264 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+use super::*;
+
+#[test]
+fn restoring_service_orders_keeps_original_dates_and_creates_no_downstream_documents() {
+    run(async {
+        let f = setup().await;
+        let system = build_system(f.db.pool().clone(), true);
+        let modules =
+            ["stock", "trade_history_migration"].map(|name| ModuleName::new(name).unwrap());
+        let installation = system
+            .button_immediate_install(&system.system_env(Context::new()), &modules)
+            .await
+            .unwrap();
+        assert!(installation.post_commit.is_clean());
+        let orm = installation.orm;
+        let mut tx = orm.begin(SUPERUSER_ID).await.unwrap();
+        let env = env_of(&tx, f.company);
+        let import = env.records("trade.history.receipt").unwrap();
+        let date = "2020-04-06 12:20:30";
+        let stamp = erp_fields::DateTime::parse_odoo(date).unwrap();
+        for (model, state, partner, qty) in [
+            ("sale.order", "done", f.customer, "product_uom_qty"),
+            ("purchase.order", "purchase", f.vendor, "product_qty"),
+            ("purchase.order", "draft", f.vendor, "product_qty"),
+            ("purchase.order", "cancel", f.vendor, "product_qty"),
+        ] {
+            let ids = create(
+                &mut tx,
+                f.company,
+                model,
+                RawVals::new()
+                    .set_cell("partner_id", Cell::Id(partner))
+                    .set_cell("company_id", Cell::Id(f.company))
+                    .set_cell("date_order", Cell::DateTime(stamp))
+                    .set_commands(
+                        "order_line",
+                        [Command::create(
+                            RawVals::new()
+                                .set_cell("product_id", Cell::Id(f.service))
+                                .set_cell("name", text("Service"))
+                                .set_cell(qty, Cell::Decimal(Decimal::ONE))
+                                .set_cell("price_unit", Cell::Decimal(Decimal::TEN)),
+                        )],
+                    ),
+            )
+            .await;
+            let order = env.records(model).unwrap().browse([ids]).unwrap();
+            if state == "cancel" {
+                order
+                    .call::<_, ()>(&mut tx, "button_cancel", ())
+                    .await
+                    .unwrap();
+            }
+            let key = format!("archived_{}_{}", model.replace('.', "_"), state);
+            let namespace = if state == "cancel" {
+                "__export__"
+            } else {
+                "__import__"
+            };
+            tx.execute("INSERT INTO ir_model_data(module,name,model,res_id,noupdate) VALUES($1,$2,$3,$4,true)",
+                &[&namespace,&key,&model,&ids]).await.unwrap();
+            let Cell::Str(number) = order.cell(&mut tx, "name").await.unwrap() else {
+                panic!("missing order number")
+            };
+            let Cell::Id(currency) = order.cell(&mut tx, "currency_id").await.unwrap() else {
+                panic!("missing currency")
+            };
+            let mut data = erp_sdk::ValueMap::from([
+                ("model".into(), Value::str(model)),
+                ("state".into(), Value::str(state)),
+                ("order_id".into(), Value::Int(ids)),
+                ("company_id".into(), Value::Int(f.company)),
+                ("number".into(), Value::Str(number)),
+                ("partner_id".into(), Value::Int(partner)),
+                ("currency_id".into(), Value::Int(currency)),
+                ("order_date".into(), Value::str(date)),
+                ("approval_date".into(), Value::str("2020-04-07 18:00:00")),
+                ("line_count".into(), Value::Int(1)),
+                ("amount_total".into(), Value::str("10")),
+                ("digest".into(), Value::str("a".repeat(64))),
+                ("source_has_stock_moves".into(), Value::Bool(true)),
+                (
+                    "external_id".into(),
+                    Value::str(format!("{namespace}.{key}")),
+                ),
+            ]);
+            assert!(
+                import
+                    .call::<_, i64>(
+                        &mut tx,
+                        "restore_service_order",
+                        (Value::Map(std::sync::Arc::new(data.clone())),)
+                    )
+                    .await
+                    .is_err()
+            );
+            assert_eq!(
+                order.cell(&mut tx, "state").await.unwrap(),
+                text(if state == "cancel" { "cancel" } else { "draft" })
+            );
+            data.insert("source_has_stock_moves".into(), Value::Bool(false));
+            let mut bad_identity = data.clone();
+            bad_identity.insert("external_id".into(), Value::str("__import__.unbound"));
+            assert!(
+                import
+                    .call::<_, i64>(
+                        &mut tx,
+                        "restore_service_order",
+                        (Value::Map(std::sync::Arc::new(bad_identity)),)
+                    )
+                    .await
+                    .is_err()
+            );
+            let mut bad_amount = data.clone();
+            bad_amount.insert("amount_total".into(), Value::str("3000"));
+            assert!(
+                import
+                    .call::<_, i64>(
+                        &mut tx,
+                        "restore_service_order",
+                        (Value::Map(std::sync::Arc::new(bad_amount)),)
+                    )
+                    .await
+                    .is_err()
+            );
+            let order_lines = order.related(&mut tx, "order_line").await.unwrap();
+            let line_id = order_lines.ids()[0];
+            if model == "purchase.order" {
+                // A pre-existing receipt on an omitted line must not become part of the import.
+                order_lines
+                    .write_base(
+                        &mut tx,
+                        RawVals::new().set_cell("qty_received", Cell::Decimal(Decimal::ONE)),
+                    )
+                    .await
+                    .unwrap();
+                let unexpected = import
+                    .call::<_, i64>(
+                        &mut tx,
+                        "restore_service_order",
+                        (Value::Map(std::sync::Arc::new(data.clone())),),
+                    )
+                    .await
+                    .expect_err("unknown receipt was preserved as original");
+                assert!(unexpected.to_string().contains("preexisting receipt"));
+                order_lines
+                    .write_base(
+                        &mut tx,
+                        RawVals::new().set_cell("qty_received", Cell::Decimal(Decimal::ZERO)),
+                    )
+                    .await
+                    .unwrap();
+                let make_map = |id: i64, qty: &str| {
+                    Value::Map(std::sync::Arc::new(erp_sdk::ValueMap::from([(
+                        id.to_string(),
+                        Value::str(qty),
+                    )])))
+                };
+                let mut bad_line = data.clone();
+                bad_line.insert("manual_receipts".into(), make_map(line_id + 300, "0.75"));
+                assert!(
+                    import
+                        .call::<_, i64>(
+                            &mut tx,
+                            "restore_service_order",
+                            (Value::Map(std::sync::Arc::new(bad_line)),)
+                        )
+                        .await
+                        .is_err()
+                );
+                assert_eq!(
+                    order.cell(&mut tx, "state").await.unwrap(),
+                    text(if state == "cancel" { "cancel" } else { "draft" })
+                );
+                data.insert("manual_receipts".into(), make_map(line_id, "0.75"));
+            }
+            let evidence = Value::Map(std::sync::Arc::new(data.clone()));
+            let receipt = import
+                .call::<_, i64>(&mut tx, "restore_service_order", (evidence.clone(),))
+                .await
+                .unwrap();
+            assert_eq!(
+                import
+                    .call::<_, i64>(&mut tx, "restore_service_order", (evidence,))
+                    .await
+                    .unwrap(),
+                receipt
+            );
+            assert_eq!(
+                order.cell(&mut tx, "date_order").await.unwrap(),
+                Cell::DateTime(stamp)
+            );
+            assert_eq!(
+                order.cell(&mut tx, "locked").await.unwrap(),
+                Cell::Bool(model == "sale.order")
+            );
+            if model == "purchase.order" {
+                assert_eq!(
+                    order_lines.cell(&mut tx, "qty_received").await.unwrap(),
+                    Cell::Decimal(Decimal::new(75, 2))
+                );
+                let mut changed_quantity = data.clone();
+                changed_quantity.insert(
+                    "manual_receipts".into(),
+                    Value::Map(std::sync::Arc::new(erp_sdk::ValueMap::from([(
+                        line_id.to_string(),
+                        Value::str("2"),
+                    )]))),
+                );
+                assert!(
+                    import
+                        .call::<_, i64>(
+                            &mut tx,
+                            "restore_service_order",
+                            (Value::Map(std::sync::Arc::new(changed_quantity)),)
+                        )
+                        .await
+                        .is_err()
+                );
+                assert_eq!(
+                    order.cell(&mut tx, "date_approve").await.unwrap(),
+                    Cell::DateTime(
+                        erp_fields::DateTime::parse_odoo("2020-04-07 18:00:00").unwrap()
+                    )
+                );
+            }
+            data.insert("digest".into(), Value::str("b".repeat(64)));
+            assert!(
+                import
+                    .call::<_, i64>(
+                        &mut tx,
+                        "restore_service_order",
+                        (Value::Map(std::sync::Arc::new(data)),)
+                    )
+                    .await
+                    .is_err()
+            );
+        }
+        for table in ["stock_picking", "account_move"] {
+            let count: i64 = tx
+                .query(&format!("SELECT count(*) FROM {table}"), &[])
+                .await
+                .unwrap()[0]
+                .get(0);
+            assert_eq!(count, 0);
+        }
+        let clerk_id = UserId::new(f.clerk).unwrap();
+        let secured = policy_orm(&f.db, &orm).await;
+        let mut denied = secured.begin(clerk_id).await.unwrap();
+        let model = env_of(&denied, f.company)
+            .records("trade.history.receipt")
+            .unwrap();
+        let error = model
+            .call::<_, i64>(&mut denied, "restore_service_order", (Value::Bool(false),))
+            .await
+            .unwrap_err();
+        assert_eq!(error.kind(), ErrorKind::Access);
+        denied.rollback().await.unwrap();
+        tx.rollback().await.unwrap();
+        drop((denied, tx));
+        f.db.cleanup().await.unwrap();
+    });
+}

@@ -13,6 +13,7 @@ members = [
     "addons/approvals",
     "addons/crm",
     "addons/sale_crm",
+    "addons/trade_history_migration",
     "addons/web_gantt",
     "addons/web_map",
     "addons/theme_office_blue",
@@ -164,6 +165,7 @@ erp-addon-membership = { path = "addons/membership" }
 erp-addon-point_of_sale = { path = "addons/point_of_sale" }
 erp-addon-pos_restaurant = { path = "addons/pos_restaurant" }
 erp-addon-sale_crm = { path = "addons/sale_crm" }
+erp-addon-trade_history_migration = { path = "addons/trade_history_migration" }
 erp-addon-web-grid = { path = "addons/web_grid" }
 erp-addon-mrp = { path = "addons/mrp" }
 erp-addon-mrp-planning = { path = "addons/mrp_planning" }

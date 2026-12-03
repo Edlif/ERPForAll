@@ -1,0 +1,375 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+//! Restore already-confirmed service orders during a cutover without executing today's
+//! commercial workflow. The source ledger, invoices, timesheets and stock each retain
+//! their own import and reconciliation controls.
+
+use erp_sdk::prelude::*;
+use erp_sdk::{Operation, Value, ValueMap};
+use std::collections::BTreeMap;
+use std::str::FromStr;
+
+erp_sdk::addon!(
+    name = "trade_history_migration",
+    depends = ["base", "sale", "purchase"]
+);
+
+/// Immutable evidence that a particular source document's state was restored.
+#[model(
+    name = "trade.history.receipt", description = "Historical Order Import Receipt",
+    company_access = direct(field = "company_id", branch = "exact", empty = "deny"),
+    constraints = [
+        ("_source_uniq", "UNIQUE(company_id, order_model, name)", "A source order can be restored once."),
+        ("_target_uniq", "UNIQUE(order_model, order_record_id)", "A target order can have one source receipt.")
+    ]
+)]
+pub struct TradeHistoryReceipt {
+    /// Stable, qualified external identity of the source header.
+    #[field(char, required = true)]
+    pub name: Option<Arc<str>>,
+    /// SHA-256 of the export header, its lines and downstream references.
+    #[field(char, required = true)]
+    pub source_digest: Option<Arc<str>>,
+    /// Target commercial document model.
+    #[field(char, required = true)]
+    pub order_model: Option<Arc<str>>,
+    /// Target commercial document. Its model and company are checked on import.
+    #[field(many2one_reference, model_field = "order_model", required = true)]
+    pub order_record_id: i64,
+    /// State in the source system, including the former locked-and-done state.
+    #[field(char, required = true)]
+    pub source_state: Option<Arc<str>>,
+    /// Number of purchase lines with a source-proven manual service receipt.
+    #[field(integer, required = true, default = 0)]
+    pub manual_received_count: i32,
+    /// Owning legal entity.
+    #[field(many2one, comodel = "res.company", required = true, index = true)]
+    pub company_id: Option<RecId>,
+}
+
+fn text<'a>(data: &'a ValueMap, key: &str) -> Result<&'a str> {
+    match data.get(key) {
+        Some(Value::Str(value)) if !value.is_empty() => Ok(value.as_ref()),
+        _ => Err(Error::validation(format!(
+            "Historical order requires {key}."
+        ))),
+    }
+}
+
+fn integer(data: &ValueMap, key: &str) -> Result<i64> {
+    match data.get(key) {
+        Some(Value::Int(value)) if *value >= 0 => Ok(*value),
+        _ => Err(Error::validation(format!(
+            "Historical order requires a nonnegative {key}."
+        ))),
+    }
+}
+
+fn timestamp(data: &ValueMap, key: &str) -> Result<DateTime> {
+    DateTime::parse_odoo(text(data, key)?)
+        .filter(|stamp| *stamp <= DateTime::now())
+        .ok_or_else(|| {
+            Error::validation(format!(
+                "Historical {key} must be a past UTC date and time."
+            ))
+        })
+}
+
+#[methods(TradeHistoryReceipt)]
+impl TradeHistoryReceipt {
+    /// Admit one independently staged service order and store its state and original date.
+    /// Only the migration role and a system administrator together can restore a state.
+    #[method]
+    #[rpc(effect = write, model)]
+    async fn restore_service_order(
+        this: &RecordSet<TradeHistoryReceipt>,
+        tx: &mut Transaction,
+        evidence: Value,
+    ) -> Result<i64> {
+        let env = this.env();
+        if !env.su()
+            && (!tx.has_group(env, "base.group_system").await?
+                || !tx
+                    .has_group(env, "trade_history_migration.group_trade_history_import")
+                    .await?)
+        {
+            return Err(Error::access(
+                "Historical order import requires a migration administrator.",
+            ));
+        }
+        let Value::Map(data) = evidence else {
+            return Err(Error::validation(
+                "Historical order evidence must be an object.",
+            ));
+        };
+        tx.savepoint(async |tx| restore(tx, this.as_records(), &data).await)
+            .await
+    }
+}
+
+/// Validate the native line identities and manual receipt method before restoring quantities.
+async fn manual_receipts(
+    tx: &mut Transaction,
+    lines: &Records,
+    data: &ValueMap,
+    model: &str,
+) -> Result<BTreeMap<i64, Decimal>> {
+    let Some(value) = data.get("manual_receipts") else {
+        return Ok(BTreeMap::new());
+    };
+    let Value::Map(values) = value else {
+        return Err(Error::validation(
+            "Manual receipts must map purchase line IDs to decimal quantities.",
+        ));
+    };
+    if model != "purchase.order" || values.len() > lines.len() {
+        return Err(Error::validation(
+            "Manual receipts must belong to this service purchase order.",
+        ));
+    }
+    let methods = lines.cells(tx, "qty_received_method").await?;
+    let eligible: std::collections::BTreeSet<i64> = lines
+        .ids()
+        .into_iter()
+        .zip(methods)
+        .filter_map(|(id, method)| (method == Cell::Str("manual".into())).then_some(id))
+        .collect();
+    let mut result = BTreeMap::new();
+    for (key, value) in values.iter() {
+        let id = key
+            .parse::<i64>()
+            .ok()
+            .filter(|id| id.to_string() == key.as_str() && eligible.contains(id))
+            .ok_or_else(|| {
+                Error::validation("The manual receipt is not a service line of this order.")
+            })?;
+        let Value::Str(text) = value else {
+            return Err(Error::validation(
+                "A manual receipt quantity must be an exact decimal string.",
+            ));
+        };
+        let qty = Decimal::from_str(text)
+            .ok()
+            .filter(|qty| *qty > Decimal::ZERO)
+            .ok_or_else(|| Error::validation("A manual receipt quantity must be positive."))?;
+        result.insert(id, qty);
+    }
+    Ok(result)
+}
+
+async fn restore(tx: &mut Transaction, receipts: &Records, data: &ValueMap) -> Result<i64> {
+    let model = text(data, "model")?;
+    let source_state = text(data, "state")?;
+    let native_state = match (model, source_state) {
+        ("sale.order", "sale" | "done") => "sale",
+        ("purchase.order", "purchase" | "done") => "purchase",
+        ("purchase.order", "draft" | "cancel") => source_state,
+        _ => {
+            return Err(Error::validation(
+                "Unsupported historical order model or state.",
+            ));
+        }
+    };
+    if !matches!(data.get("source_has_stock_moves"), Some(Value::Bool(false))) {
+        return Err(Error::validation(
+            "Orders with stock history require physical replay.",
+        ));
+    }
+    let key = text(data, "external_id")?;
+    let digest = text(data, "digest")?;
+    let open_purchase = model == "purchase.order" && matches!(source_state, "draft" | "cancel");
+    let (namespace, alias) = key
+        .split_once('.')
+        .filter(|(ns, name)| {
+            !name.is_empty() && (*ns == "__import__" || (open_purchase && *ns == "__export__"))
+        })
+        .ok_or_else(|| {
+            Error::validation("This historical order requires an eligible external ID.")
+        })?;
+    if key.len() > 240
+        || !key
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'.')
+        || digest.len() != 64
+        || !digest.bytes().all(|b| b.is_ascii_hexdigit())
+    {
+        return Err(Error::validation(
+            "Invalid source identity or evidence SHA-256.",
+        ));
+    }
+    let order_date = timestamp(data, "order_date")?;
+    let approved = if model == "purchase.order" {
+        Some(timestamp(data, "approval_date")?)
+    } else {
+        None
+    };
+    let company = integer(data, "company_id")?;
+    let id = integer(data, "order_id")?;
+    let env = receipts.env();
+    if env.company_id()? != Some(company) {
+        return Err(Error::access(
+            "Select the historical order's company before restoring it.",
+        ));
+    }
+    let binding = tx
+        .query(
+            "SELECT 1 FROM ir_model_data WHERE module=$1 AND name=$2 AND model=$3 AND res_id=$4",
+            &[&namespace, &alias, &model, &id],
+        )
+        .await?;
+    if binding.len() != 1 {
+        return Err(Error::validation(
+            "The source external ID does not resolve to this staged order.",
+        ));
+    }
+    let order = env.records(model)?.browse([id])?;
+    order.check_access(tx, Operation::Write).await?;
+    order.lock_for_update(tx, true).await?;
+    let total = Decimal::from_str(text(data, "amount_total")?)
+        .map_err(|_| Error::validation("Historical order total must be a decimal."))?;
+    for (field, expected) in [
+        ("company_id", Cell::Id(company)),
+        ("name", Cell::Str(text(data, "number")?.into())),
+        ("partner_id", Cell::Id(integer(data, "partner_id")?)),
+        ("currency_id", Cell::Id(integer(data, "currency_id")?)),
+        ("amount_total", Cell::Decimal(total)),
+        ("date_order", Cell::DateTime(order_date)),
+    ] {
+        if order.cell(tx, field).await? != expected {
+            return Err(Error::validation(format!(
+                "Order differs from historical evidence on {field}."
+            )));
+        }
+    }
+    let lines = order.related(tx, "order_line").await?;
+    if i64::try_from(lines.len()).ok() != Some(integer(data, "line_count")?) {
+        return Err(Error::validation(
+            "Order lines differ from historical evidence.",
+        ));
+    }
+    let products = lines.related(tx, "product_id").await?;
+    if products
+        .cells(tx, "type")
+        .await?
+        .iter()
+        .any(|v| !matches!(v, Cell::Str(kind) if kind.as_ref() == "service"))
+    {
+        return Err(Error::validation(
+            "Physical or consumable order lines require stock replay.",
+        ));
+    }
+    if model == "purchase.order" {
+        lines.check_access(tx, Operation::Write).await?;
+        lines.lock_for_update(tx, true).await?;
+    }
+    let manual = manual_receipts(tx, &lines, data, model).await?;
+    let count =
+        i32::try_from(manual.len()).map_err(|_| Error::validation("Too many manual receipts."))?;
+    let locked = source_state == "done";
+    let completed = order.cell(tx, "state").await? == Cell::Str(native_state.into())
+        && order.cell(tx, "locked").await? == Cell::Bool(locked);
+    let receipt = env
+        .sudo(true)
+        .records("trade.history.receipt")?
+        .search(
+            tx,
+            &(Domain::field("company_id")?.eq(company)
+                & Domain::field("order_model")?.eq(model)
+                & Domain::field("name")?.eq(key)),
+        )
+        .await?;
+    if !receipt.is_empty() {
+        if !completed
+            || receipt.cell(tx, "order_record_id").await? != Cell::Id(id)
+            || receipt.cell(tx, "source_digest").await? != Cell::Str(digest.into())
+            || receipt.cell(tx, "manual_received_count").await? != Cell::Int(count)
+            || receipt.cell(tx, "source_state").await? != Cell::Str(source_state.into())
+            || (approved.is_some()
+                && order.cell(tx, "date_approve").await?
+                    != approved.map_or(Cell::Null, Cell::DateTime))
+        {
+            return Err(Error::validation(
+                "A previously restored order or its evidence changed.",
+            ));
+        }
+        if model == "purchase.order" {
+            let quantities = lines.cells(tx, "qty_received").await?;
+            for (id, quantity) in lines.ids().into_iter().zip(quantities) {
+                let expected = manual.get(&id).copied().unwrap_or(Decimal::ZERO);
+                if quantity != Cell::Decimal(expected) {
+                    return Err(Error::validation(
+                        "Previously restored service receipts differ from this evidence.",
+                    ));
+                }
+            }
+        }
+        return receipt.ensure_one()?.int();
+    }
+    let expected_staging_state = if model == "purchase.order" && source_state == "cancel" {
+        "cancel"
+    } else {
+        "draft"
+    };
+    if order.cell(tx, "state").await? != Cell::Str(expected_staging_state.into())
+        || order.cell(tx, "locked").await? == Cell::Bool(true)
+    {
+        return Err(Error::validation(
+            "The staged order must be unlocked and in its expected original or draft state.",
+        ));
+    }
+    for field in ["picking_ids", "invoice_ids"] {
+        if order.spec().field(field).is_some() && !order.related(tx, field).await?.is_empty() {
+            return Err(Error::validation(
+                "This draft already has downstream documents.",
+            ));
+        }
+    }
+    if model == "purchase.order"
+        && lines
+            .cells(tx, "qty_received")
+            .await?
+            .iter()
+            .any(|qty| *qty != Cell::Decimal(Decimal::ZERO))
+    {
+        return Err(Error::validation(
+            "A staged service line has an unexpected preexisting receipt.",
+        ));
+    }
+    let mut lines_by_quantity = BTreeMap::<Decimal, Vec<i64>>::new();
+    for (id, quantity) in manual {
+        lines_by_quantity.entry(quantity).or_default().push(id);
+    }
+    for (quantity, ids) in lines_by_quantity {
+        lines
+            .browse(ids)?
+            .write_base(
+                tx,
+                RawVals::new().set_cell("qty_received", Cell::Decimal(quantity)),
+            )
+            .await?;
+    }
+    let mut vals = RawVals::new()
+        .set_cell("state", Cell::Str(native_state.into()))
+        .set_cell("locked", Cell::Bool(locked));
+    if let Some(date) = approved {
+        vals.insert("date_approve".into(), Cell::DateTime(date));
+    }
+    order.write_base(tx, vals).await?;
+    let receipt = env
+        .sudo(true)
+        .records("trade.history.receipt")?
+        .create(
+            tx,
+            vec![
+                RawVals::new()
+                    .set_cell("name", Cell::Str(key.into()))
+                    .set_cell("source_digest", Cell::Str(digest.into()))
+                    .set_cell("source_state", Cell::Str(source_state.into()))
+                    .set_cell("manual_received_count", Cell::Int(count))
+                    .set_cell("order_model", Cell::Str(model.into()))
+                    .set_cell("order_record_id", Cell::Id(id))
+                    .set_cell("company_id", Cell::Id(company)),
+            ],
+        )
+        .await?;
+    receipt.ensure_one()?.int()
+}

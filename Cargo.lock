@@ -2419,6 +2419,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "erp-addon-trade_history_migration"
+version = "0.1.0"
+dependencies = [
+ "erp-sdk",
+]
+
+[[package]]
 name = "erp-addon-uom"
 version = "0.1.0"
 dependencies = [
@@ -2601,6 +2608,7 @@ dependencies = [
  "erp-addon-stock_landed_costs",
  "erp-addon-stock_sms",
  "erp-addon-theme-office-blue",
+ "erp-addon-trade_history_migration",
  "erp-addon-uom",
  "erp-addon-valuation",
  "erp-addon-web",
@@ -3429,6 +3437,7 @@ dependencies = [
  "erp-addon-stock",
  "erp-addon-stock-mail",
  "erp-addon-stock_account",
+ "erp-addon-trade_history_migration",
  "erp-addon-uom",
  "erp-addon-valuation",
  "erp-addon-web",

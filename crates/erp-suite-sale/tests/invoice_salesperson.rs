@@ -17,6 +17,10 @@ use erp_sdk::Value;
 use erp_testkit::{TemplateDb, TestDb};
 
 fn system_for_pool(pool: erp_testkit::deadpool_postgres::Pool) -> ModuleSystem {
+    build_system(pool, false)
+}
+
+fn build_system(pool: erp_testkit::deadpool_postgres::Pool, history: bool) -> ModuleSystem {
     let mut index = AddonIndex::new(true);
     index.add_dev_path(
         Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -37,7 +41,20 @@ fn system_for_pool(pool: erp_testkit::deadpool_postgres::Pool) -> ModuleSystem {
             (name, snapshot.digest().to_owned())
         })
         .collect();
+    let history_addons = [
+        &erp_addon_barcodes::ADDON,
+        &erp_addon_barcodes_gs1_nomenclature::ADDON,
+        &erp_addon_stock::ADDON,
+        &erp_addon_stock_mail::ADDON,
+        &erp_addon_trade_history_migration::ADDON,
+    ];
     ModuleSystem::builder(pool, index)
+        .code(history_addons.into_iter().filter(|_| history))
+        .require_sql_objects(
+            [&erp_addon_stock::schema_guards::MANIFEST]
+                .into_iter()
+                .filter(|_| history),
+        )
         .native_artifact_identities(identities)
         .view_types(erp_addon_web::view_type_contributions())
         .require_core_tables(erp_security::auth::core_tables())
@@ -839,3 +856,6 @@ fn retyping_a_posted_invoice_names_only_the_written_fields() {
         f.db.cleanup().await.unwrap();
     });
 }
+
+#[path = "invoice_salesperson/trade_history.rs"]
+mod trade_history;

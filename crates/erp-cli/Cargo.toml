@@ -23,6 +23,7 @@ erp-addon-membership.workspace = true
 erp-addon-point_of_sale.workspace = true
 erp-addon-pos_restaurant.workspace = true
 erp-addon-sale_crm.workspace = true
+erp-addon-trade_history_migration.workspace = true
 erp-addon-mail = { workspace = true }
 erp-addon-product = { workspace = true }
 erp-addon-product-mail = { workspace = true }

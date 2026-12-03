@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: MIT OR Apache-2.0 -->
+<erp noupdate="1">
+  <record id="group_trade_history_import" model="res.groups">
+    <field name="name">Import historical commercial orders</field>
+  </record>
+</erp>

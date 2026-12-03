@@ -16,6 +16,7 @@ pub const LINKED: &[&str] = &[
     "approvals",
     "crm",
     "sale_crm",
+    "trade_history_migration",
     "web_gantt",
     "web_map",
     "acceptance_notes",
