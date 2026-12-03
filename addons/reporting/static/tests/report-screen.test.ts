@@ -114,8 +114,9 @@ test("an empty answer says so and a failed one shows the server's message with R
   let fail = true;
   const r = mount(standard({ erp_report_lines: () => { if (fail) throw new Error("Access denied to res.partner."); return linesAnswer([]); } }));
   await settle();
-  expect(r.env.host.querySelector(".report-error")?.textContent).toBe("Access denied to res.partner.");
-  expect(r.env.host.querySelector(".report-error")?.getAttribute("role")).toBe("alert");
+  expect(r.env.host.querySelectorAll("[role=alert]")).toHaveLength(1);
+  expect(r.env.host.querySelector("[role=alert]")?.textContent).toBe("Access denied to res.partner.");
+  expect([...r.env.host.querySelectorAll("button")].filter(b => b.textContent === "Retry")).toHaveLength(1);
   fail = false;
   click([...r.env.host.querySelectorAll("button")].find(b => b.textContent === "Retry"));
   await settle();
@@ -126,7 +127,7 @@ test("Refresh retries a first load that failed", async () => {
   let fail = true;
   const r = mount(standard({ erp_report_lines: () => { if (fail) throw new Error("The server is busy."); return linesAnswer([top()]); } }));
   await settle();
-  expect(r.env.host.querySelector(".report-error")?.textContent).toBe("The server is busy.");
+  expect(r.env.host.querySelector("[role=alert]")?.textContent).toBe("The server is busy.");
   fail = false;
   click(r.env.host.querySelector("[data-action=refresh]"));
   await settle();

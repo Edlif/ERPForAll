@@ -229,6 +229,7 @@ export class ReportScreen implements ClientActionHandle {
   private renderStatus(): void {
     this.status.replaceChildren(); this.root.dataset["phase"] = this.failure ? "error" : this.phase;
     if (this.failure) {
+      if (!this.shown) return;
       const retry = make("button", "erp-button report-button", "Retry"); retry.type = "button"; retry.addEventListener("click", this.failure.retry);
       const text = make("span", "report-error", this.failure.message); text.setAttribute("role", "alert");
       this.status.append(text, retry); return;
@@ -256,6 +257,7 @@ export class ReportScreen implements ClientActionHandle {
         glyph.append(icon("file-text"));
         const title = make("h2", "view-empty-title", "Report unavailable");
         const detail = make("p", "view-empty-body", this.failure.message);
+        detail.setAttribute("role", "alert");
         const actions = make("div", "view-empty-actions");
         const retry = make("button", "erp-button erp-button-primary view-empty-cta", "Retry");
         retry.type = "button";

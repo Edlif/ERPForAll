@@ -442,6 +442,24 @@ fn aged_receivable_pages_items_and_honors_record_rules() {
 async fn pages_and_rules() {
     let f = setup().await;
     let mut tx = f.orm.begin(SUPERUSER_ID).await.unwrap();
+    // Current aging has no historical candidate filter. Both the partner total and
+    // the two detail pages must remain complete above that unrelated limit.
+    use erp_addon_base::ir_config_setting::{read_values, write_values};
+    use erp_sdk::views::wire::SettingsScope;
+    let env = tx.env();
+    let key = erp_addon_reporting::settings::MAX_FILTER_SOURCE_ROWS.to_owned();
+    let rev = read_values(&env, &mut tx, SettingsScope::Global {}, vec![key.clone()])
+        .await
+        .unwrap();
+    write_values(
+        &env,
+        &mut tx,
+        SettingsScope::Global {},
+        rev.revision,
+        vec![(key, Value::Int(5))],
+    )
+    .await
+    .unwrap();
     let pager = partner(&mut tx, "Pager").await;
     let many: Vec<(Option<i64>, &str, Date)> =
         (0..12).map(|i| (Some(pager), "1.5", ago(&f, i))).collect();

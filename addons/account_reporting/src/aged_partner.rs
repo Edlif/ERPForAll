@@ -16,11 +16,10 @@ use erp_addon_reporting::{
     },
     options::Options,
     provider::{ProviderSpec, ReportCx, ReportProvider},
-    settings::MAX_FILTER_SOURCE_ROWS,
 };
 use erp_sdk::prelude::*;
 use erp_sdk::serde_json::{Value as Json, json};
-use erp_sdk::{BoxFuture, Load, SearchOptions};
+use erp_sdk::{BoxFuture, Load, SearchOptions, StreamOptions};
 
 /// The bucket column labels, oldest last, then the total.
 const BUCKETS: [&str; 7] = [
@@ -30,9 +29,8 @@ const TOTAL: usize = 6;
 const INTERVAL: &str = "interval_days";
 const DEFAULT_INTERVAL: i64 = 30;
 const MAX_INTERVAL: i64 = 365;
-const ITEM_FIELDS: [&str; 7] = [
+const ITEM_FIELDS: [&str; 6] = [
     "id",
-    "partner_id",
     "move_name",
     "name",
     "date",
@@ -298,7 +296,6 @@ impl Aged {
 /// One open item as the report shows it.
 struct Item {
     id: i64,
-    partner: i64,
     label: String,
     due: Date,
     amount: Decimal,
@@ -358,7 +355,6 @@ impl Scope<'_> {
                 let residual = dec_of(&row, "amount_residual", &what)?;
                 Ok(Item {
                     id,
-                    partner: opt_id_of(&row, "partner_id", &what)?.unwrap_or(0),
                     label,
                     due: opt_date_of(&row, "date_maturity", &what)?.unwrap_or(date),
                     amount: if self.negate { -residual } else { residual },
@@ -445,28 +441,33 @@ fn locate(report: &ReportDef, id: &LineId) -> Result<Located> {
 
 async fn top_lines(scope: &Scope<'_>, cx: &mut ReportCx<'_>) -> Result<Expansion> {
     let name = &scope.report.name;
-    let limit = cx.bounds().max_filter_source_rows;
     let env = cx.env().clone();
-    let found = env
+    // Keep one balance array per partner. The ORM cursor computes current residuals in
+    // batches under the caller's rules and evicts its journal-item cache between windows.
+    let mut cursor = env
         .records("account.move.line")?
-        .search_with(
+        .stream(
             cx.tx(),
             &scope.base,
-            &SearchOptions::new().order("id").limit(limit as u64 + 1),
+            &["partner_id", "date_maturity", "date", "amount_residual"],
+            &StreamOptions::new().order("id").load(Load::Raw),
         )
         .await?;
-    if found.ids().len() > limit {
-        return Err(invalid(format!(
-            "{name} has more than {limit} open journal items (setting {MAX_FILTER_SOURCE_ROWS}). \
-             Ask your administrator to review the limit."
-        )));
-    }
     let mut by_partner: BTreeMap<i64, [Decimal; 7]> = BTreeMap::new();
-    for item in scope.items(cx, &found).await? {
-        let amounts = scope.amounts(&item);
-        let sums = by_partner.entry(item.partner).or_default();
-        for (sum, amount) in sums.iter_mut().zip(amounts) {
-            *sum += amount;
+    while let Some(rows) = cursor.next(cx.tx()).await? {
+        for row in rows.iter().map(Value::Row) {
+            let partner = opt_id_of(&row, "partner_id", name)?.unwrap_or(0);
+            let due = match opt_date_of(&row, "date_maturity", name)? {
+                Some(date) => date,
+                None => opt_date_of(&row, "date", name)?.ok_or_else(|| {
+                    Error::internal(format!("Reading {name}: missing journal date."))
+                })?,
+            };
+            let residual = dec_of(&row, "amount_residual", name)?;
+            let amount = if scope.negate { -residual } else { residual };
+            let sums = by_partner.entry(partner).or_default();
+            sums[bucket(due, scope.as_of, scope.width)] += amount;
+            sums[TOTAL] += amount;
         }
     }
     let real: Vec<i64> = by_partner.keys().copied().filter(|p| *p > 0).collect();
