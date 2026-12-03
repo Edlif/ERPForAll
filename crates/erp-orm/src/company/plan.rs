@@ -10,6 +10,8 @@ use rustc_hash::FxHashSet;
 pub(super) enum LinkKind {
     /// A many2one column of the model's table.
     Many2one,
+    /// A non-caching Many2one projected from ir.default for each company record.
+    CompanyDefault,
     /// A many2many stored in a relation table with no field domain: its rows are read directly
     /// when the cache lacks the value.
     Many2many,

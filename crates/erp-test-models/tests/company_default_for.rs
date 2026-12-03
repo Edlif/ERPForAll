@@ -250,6 +250,65 @@ async fn a_float_write_changes_one_company() {
 }
 
 #[tokio::test]
+async fn a_checked_many2one_mirror_uses_each_company_and_its_current_default() {
+    let h = harness().await;
+    let mut tx = h.begin().await.unwrap();
+    let a = company(&mut tx, "Orchid").await;
+    let b = company(&mut tx, "Pine").await;
+    let shared = partner(&mut tx, "Shared counterparty").await;
+    let tenant = in_company(&tx.env(), a)
+        .records("res.partner")
+        .unwrap()
+        .create(
+            &mut tx,
+            vec![
+                RawVals::new()
+                    .set_cell("name", Cell::Str("Company counterparty".into()))
+                    .set_cell("company_id", Cell::Id(a)),
+            ],
+        )
+        .await
+        .unwrap()
+        .ids()[0];
+    let both = tx
+        .env()
+        .records("res.company")
+        .unwrap()
+        .browse([a, b])
+        .unwrap();
+    let set = |id| RawVals::new().set_cell("default_partner_id", Cell::Id(id));
+    both.write(&mut tx, set(shared)).await.unwrap();
+    assert_eq!(
+        both.cells(&mut tx, "default_partner_id").await.unwrap(),
+        vec![Cell::Id(shared); 2]
+    );
+    let first = co(&tx.env(), a);
+    first.write(&mut tx, set(tenant)).await.unwrap();
+    // A cached projection would still contain the shared value when the second row is checked.
+    let denied = tx
+        .savepoint(async |tx| both.write(tx, set(tenant)).await)
+        .await
+        .unwrap_err();
+    assert_eq!(denied.kind(), ErrorKind::UserError, "{denied}");
+    assert!(denied.message().contains("default_partner_id"), "{denied}");
+    assert_eq!(
+        both.cells(&mut tx, "default_partner_id").await.unwrap(),
+        vec![Cell::Id(tenant), Cell::Id(shared)]
+    );
+    both.write(
+        &mut tx,
+        RawVals::new().set_cell("default_partner_id", Cell::Null),
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        both.cells(&mut tx, "default_partner_id").await.unwrap(),
+        vec![Cell::Null; 2]
+    );
+    finish(tx, h).await;
+}
+
+#[tokio::test]
 async fn a_many2one_default_is_set_and_cleared() {
     let h = harness().await;
     let mut tx = h.begin().await.unwrap();

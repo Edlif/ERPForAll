@@ -77,7 +77,7 @@ struct Plan {
 /// Values read by the statement that are not (or must not be) cached.
 #[derive(Default)]
 struct Local {
-    /// Relation rows by (model, many2many field) and owner.
+    /// Read or projected target ids by (model, relation field) and owner.
     links: FxHashMap<Key, FxHashMap<i64, Vec<i64>>>,
     /// `company_ids` of target records by (comodel, id).
     many: FxHashMap<(ModelId, i64), Vec<i64>>,
@@ -255,10 +255,11 @@ impl Transaction {
         for (m, f) in settle {
             self.settle(&su_env, m, f).await?;
         }
-        // x2many fields and columns the direct read cannot serve come through the x2many cache
-        self.company_prefetch_other(&su, &plan, &ids).await?;
-
+        // Prepare relations whose values do not live in an ordinary column.
         let mut local = Local::default();
+        self.company_prefetch_other(&su, &plan, &ids, &mut local)
+            .await?;
+
         for field in plan.fields.iter().filter(|field| field.company_dependent) {
             if current.is_none()
                 && records.rec_ids().iter().all(|id| {
@@ -381,6 +382,9 @@ impl Transaction {
                 }
             };
             let kind = match &f.ty {
+                FieldType::Many2one { .. } if f.company_default_for.is_some() => {
+                    LinkKind::CompanyDefault
+                }
                 FieldType::Many2one { .. } if f.has_column() => LinkKind::Many2one,
                 FieldType::Many2many {
                     relation: Some(_), ..
@@ -420,21 +424,31 @@ impl Transaction {
         }))
     }
 
-    /// Make the values the direct read cannot serve available through the x2many/field cache.
+    /// Read projections into the check-local map and prefetch other non-column fields.
     async fn company_prefetch_other(
         &mut self,
         su: &Records,
         plan: &Plan,
         ids: &[RecId],
+        local: &mut Local,
     ) -> Result<()> {
         let registry = Arc::clone(su.env().registry());
         let spec = registry.model_by_id(plan.model);
         let mut scalar: Vec<&str> = Vec::new();
         for pf in &plan.fields {
+            let fs = spec.field_by_id(pf.field);
+            if pf.kind == LinkKind::CompanyDefault {
+                let rows = su.browse_ids(ids.iter().copied());
+                let values = self.company_default_cells(&rows, fs).await?;
+                let links = local.links.entry((plan.model, pf.field)).or_default();
+                for (id, value) in ids.iter().zip(values) {
+                    links.insert(id.get(), id_values(&value));
+                }
+                continue;
+            }
             if pf.kind != LinkKind::Other {
                 continue;
             }
-            let fs = spec.field_by_id(pf.field);
             if ids
                 .iter()
                 .all(|i| self.cache.contains(plan.model, pf.field, *i))
@@ -481,7 +495,7 @@ impl Transaction {
         pf: &PlanField,
         id: RecId,
     ) -> Option<Vec<i64>> {
-        if pf.company_dependent {
+        if pf.company_dependent || pf.kind == LinkKind::CompanyDefault {
             return local
                 .links
                 .get(&(plan.model, pf.field))?
@@ -697,6 +711,12 @@ impl Transaction {
                 match self.targets_of(plan, local, pf, *id) {
                     Some(t) => wanted.extend(t),
                     None => match pf.kind {
+                        LinkKind::CompanyDefault => {
+                            return Err(Error::programming(format!(
+                                "missing company-default projection for {}.{}",
+                                spec.name, fs.name
+                            )));
+                        }
                         _ if pf.company_dependent => {
                             // the links of every checked record were read into the map above
                             return Err(Error::programming(format!(

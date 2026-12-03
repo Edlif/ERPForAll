@@ -37,7 +37,11 @@ pub struct CompanyDefaultFor {
 }
 
 /// The company settings that mirror the defaults of [`CompanyDefaultFor`].
-#[extend(ResCompany, addon = "test_company_default_for")]
+#[extend(
+    ResCompany,
+    addon = "test_company_default_for",
+    check_company_auto = true
+)]
 pub struct CompanyDefaults {
     #[field(
         float,
@@ -48,6 +52,7 @@ pub struct CompanyDefaults {
     #[field(
         many2one,
         comodel = "res.partner",
+        check_company = true,
         company_default_for = "test_orm.company_default_for.partner_id"
     )]
     pub default_partner_id: Option<RecId>,
