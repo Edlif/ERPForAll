@@ -92,7 +92,7 @@
     <field name="name">crm.team.kanban.sale</field>
     <field name="model">crm.team</field>
     <field name="arch" type="xml">
-      <kanban string="Sales Teams" can_open="1">
+      <kanban string="Sales Teams" can_open="0">
         <templates>
           <t t-name="card">
             <main>

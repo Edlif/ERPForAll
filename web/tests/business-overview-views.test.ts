@@ -111,6 +111,14 @@ test("Employees lands on the workforce dashboard and keeps legacy window actions
   }
 });
 
+test("Sales Overview leaves its team card passive and delegates navigation to the dashboard controls", () => {
+  const file = "sale/views/sale_analysis_views.xml";
+  const viewId = record(file, "action_sale_teams_dashboard").querySelector('[name="view_id"]')!.getAttribute("ref")!;
+  const board = record(file, viewId).querySelector("kanban")!;
+  expect(board.getAttribute("can_open")).toBe("0");
+  expect(board.querySelector('field[name="sale_dashboard_card"][widget="dashboard_card"]')).not.toBeNull();
+});
+
 test("Sales and Purchase worklists use visible search defaults that leave every state accessible when cleared", () => {
   const sale = "sale/views/sale_order_views.xml";
   const purchase = "purchase/views/purchase_views.xml";
