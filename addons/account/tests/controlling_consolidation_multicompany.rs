@@ -19,6 +19,27 @@ use erp_addon_account::budget::avc::{
 use erp_sdk::{Command, Context, Decimal, ErrorKind, prelude::*};
 use erp_testkit::Harness;
 
+erp_sdk::addon!(name = "test_account_controls", depends = ["account"]);
+
+/// Feature checks resolve group identities through the ORM as well as PostgreSQL.
+#[model(
+    name = "ir.model.data",
+    description = "External ID",
+    addon = "test_account_controls"
+)]
+pub struct ControlTestIdentity {
+    #[field(char, required = true)]
+    pub module: Option<Arc<str>>,
+    #[field(char, required = true)]
+    pub name: Option<Arc<str>>,
+    #[field(char, required = true)]
+    pub model: Option<Arc<str>>,
+    #[field(many2one_reference, model_field = "model")]
+    pub res_id: i64,
+    #[field(boolean, default = false)]
+    pub noupdate: bool,
+}
+
 async fn harness() -> Harness {
     Harness::builder([
         &erp_addon_base::ADDON,
@@ -27,18 +48,9 @@ async fn harness() -> Harness {
         &erp_addon_product::ADDON,
         &erp_addon_analytic::ADDON,
         &erp_addon_account::ADDON,
+        &ADDON,
     ])
     .require_sql_objects([&erp_addon_account::reconcile::history_guard::MANIFEST])
-    .before_schema(
-        "CREATE TABLE IF NOT EXISTS ir_model_data (\
-         id bigserial PRIMARY KEY, \
-         module text NOT NULL, \
-         name text NOT NULL, \
-         model text NOT NULL, \
-         res_id int8 NOT NULL, \
-         noupdate boolean NOT NULL DEFAULT false\
-         )",
-    )
     .schema_sync_options(erp_testkit::SchemaSyncOptions::inline().lifecycle(true))
     .build()
     .await
@@ -2485,6 +2497,8 @@ async fn budget_actuals_filter_by_category_live_refresh_and_bank_statement_autop
 
 #[path = "controlling_consolidation_multicompany/dimensions.rs"]
 mod dimensions;
+#[path = "controlling_consolidation_multicompany/pooled.rs"]
+mod pooled;
 
 #[tokio::test]
 async fn budget_intersections_encumber_and_consume_each_distribution_slice_once() {
@@ -2496,6 +2510,8 @@ async fn budget_intersections_encumber_and_consume_each_distribution_slice_once(
     let env = co_env(&tx, company);
     let journal = make_journal(&mut tx, company, "General", "GEN").await;
     let expense = make_account(&mut tx, company, "Cost", "6500", "expense").await;
+    let other_cost = make_account(&mut tx, company, "Materials", "6501", "expense").await;
+    let group = pooled::group(&mut tx, company, &[expense, other_cost]).await;
     let cash = make_account(&mut tx, company, "Cash", "1100", "asset_cash").await;
     let departments = make_plan(&mut tx, "Cost center").await;
     let projects = make_plan(&mut tx, "Projects").await;
@@ -2594,7 +2610,7 @@ async fn budget_intersections_encumber_and_consume_each_distribution_slice_once(
         let mut vals = RawVals::new()
             .set_cell("name", Cell::Str(name.into()))
             .set_cell("budget_id", Cell::Id(budget.ids()[0]))
-            .set_cell("account_id", Cell::Id(expense))
+            .set_cell("account_group_id", Cell::Id(group.ids()[0]))
             .set_cell("date_from", Cell::Date(date))
             .set_cell("date_to", Cell::Date(d(2026, 12, 31)))
             .set_cell("original_amount", Cell::Decimal(Decimal::from(cap)));

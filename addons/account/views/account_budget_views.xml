@@ -2,6 +2,25 @@
 <!-- SPDX-License-Identifier: MIT OR Apache-2.0 -->
 <!-- Advanced Budgeting, AVC Profiles, Budget Amendments Workbench & Purchase Commitments -->
 <erp>
+  <record id="view_budget_account_group_list" model="ir.ui.view">
+    <field name="name">account.budget.account.group.list</field>
+    <field name="model">account.budget.account.group</field>
+    <field name="arch" type="xml"><list><field name="name"/><field name="company_id"/></list></field>
+  </record>
+  <record id="view_budget_account_group_form" model="ir.ui.view">
+    <field name="name">account.budget.account.group.form</field>
+    <field name="model">account.budget.account.group</field>
+    <field name="arch" type="xml">
+      <form string="Budget Account Group"><sheet><group>
+        <field name="name"/><field name="company_id"/><field name="account_ids" widget="many2many_tags"/>
+      </group></sheet></form>
+    </field>
+  </record>
+  <record id="action_budget_account_group" model="ir.actions.act_window">
+    <field name="name">Budget Account Groups</field>
+    <field name="res_model">account.budget.account.group</field><field name="view_mode">list,form</field>
+  </record>
+
   <!-- AVC Control Profiles -->
   <record id="view_account_budget_profile_list" model="ir.ui.view">
     <field name="name">account.budget.profile.list</field>
@@ -61,6 +80,7 @@
       <list>
         <field name="name"/>
         <field name="account_id"/>
+        <field name="account_group_id"/>
         <field name="analytic_account_id"/>
         <field name="asset_id"/>
         <field name="date_from"/>
@@ -88,7 +108,8 @@
           <group>
             <group string="Budget Scope">
               <field name="name"/>
-              <field name="account_id"/>
+              <field name="account_id" readonly="account_group_id"/>
+              <field name="account_group_id" readonly="account_id"/>
               <field name="analytic_account_id"/>
               <field name="dimension_account_ids" widget="many2many_tags"/>
               <field name="asset_id"/>
@@ -374,6 +395,7 @@
   <menuitem id="menu_account_budget" name="Budgets" parent="menu_finance_entries" action="action_account_budget" groups="account.group_account_readonly" sequence="45"/>
   <menuitem id="menu_account_budget_amendment" name="Budget Amendments" parent="menu_finance_entries" action="action_account_budget_amendment" groups="account.group_account_readonly" sequence="46"/>
   <menuitem id="menu_account_budget_commitment" name="Budget Commitments" parent="menu_finance_entries" action="action_account_budget_commitment" groups="account.group_account_readonly" sequence="47"/>
+  <menuitem id="menu_budget_account_group" name="Budget Account Groups" parent="menu_finance_configuration" action="action_budget_account_group" groups="account.group_account_manager" sequence="82"/>
   <menuitem id="menu_account_budget_profile" name="Budget Control Profiles" parent="menu_finance_configuration" action="action_account_budget_profile" groups="account.group_account_manager" sequence="81"/>
   <record id="menu_account_budget" model="ir.ui.menu"><field name="web_icon">lucide:trending-up</field></record>
   <record id="menu_account_budget_amendment" model="ir.ui.menu"><field name="web_icon">lucide:notebook-pen</field></record>

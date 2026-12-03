@@ -752,6 +752,7 @@ impl AccountAccount {
             )));
         }
         crate::journal::check_journal_companies(tx, this.env(), &ids).await?;
+        crate::budget::account_group::check_companies(tx, &[], &ids).await?;
         crate::company::validation::check_accounts(tx, &ids).await
     }
 

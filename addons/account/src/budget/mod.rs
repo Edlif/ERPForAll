@@ -3,6 +3,7 @@
 //! `account.budget.line`) with Real-Time Availability Control (AVC), Purchase Commitments,
 //! Budget Release, and Budgeting Workbench Amendments.
 
+pub(crate) mod account_group;
 pub mod amendment;
 pub mod avc;
 
@@ -358,6 +359,27 @@ pub struct AccountBudget {
 
 #[methods(AccountBudget, addon = "account")]
 impl AccountBudget {
+    #[constrains("company_id")]
+    async fn _check_budget_group_company(
+        this: &RecordSet<AccountBudget>,
+        tx: &mut Transaction,
+    ) -> Result<()> {
+        tx.flush_model(this.as_records().model_id()).await?;
+        let mismatch = tx
+            .query(
+                "SELECT 1 FROM account_budget b JOIN account_budget_line l ON l.budget_id = b.id
+             JOIN account_budget_account_group g ON g.id = l.account_group_id
+             WHERE b.id = ANY($1) AND b.company_id <> g.company_id LIMIT 1",
+                &[&this.ids()],
+            )
+            .await?;
+        if !mismatch.is_empty() {
+            return Err(Error::validation(
+                "The budget and all its G/L account groups must belong to the same company.",
+            ));
+        }
+        Ok(())
+    }
     #[method(override)]
     async fn default_get(
         this: &RecordSet<AccountBudget>,
@@ -770,7 +792,9 @@ pub async fn refresh_budget_lines(tx: &mut Transaction, line_ids: &[i64]) -> Res
     let rows = tx
         .query(
             "SELECT l.id::int8, l.company_id::int8, COALESCE(b.budget_type, 'opex')::text, \
-                    l.account_id::int8, l.analytic_account_id::int8, l.asset_id::int8, \
+                    CASE WHEN l.account_id IS NOT NULL THEN ARRAY[l.account_id::bigint] \
+                         WHEN l.account_group_id IS NOT NULL THEN ARRAY(SELECT gm.account_id::bigint FROM account_budget_group_member gm WHERE gm.group_id=l.account_group_id) END, \
+                    l.analytic_account_id::int8, l.asset_id::int8, \
                     l.date_from, l.date_to, COALESCE(l.planned_amount, 0), \
                     COALESCE(l.released_amount, 0), \
                     COALESCE(p.warning_threshold_pct, 80), \
@@ -791,7 +815,7 @@ pub async fn refresh_budget_lines(tx: &mut Transaction, line_ids: &[i64]) -> Res
         let lid: i64 = row.try_get(0).map_err(db)?;
         let company_id: i64 = row.try_get(1).map_err(db)?;
         let budget_type: String = row.try_get(2).map_err(db)?;
-        let account_id: Option<i64> = row.try_get(3).map_err(db)?;
+        let accounts: Option<Vec<i64>> = row.try_get(3).map_err(db)?;
         let analytic_id: Option<i64> = row.try_get(4).map_err(db)?;
         let asset_id: Option<i64> = row.try_get(5).map_err(db)?;
         let d_from: Date = row.try_get(6).map_err(db)?;
@@ -832,7 +856,7 @@ pub async fn refresh_budget_lines(tx: &mut Transaction, line_ids: &[i64]) -> Res
                     &d_to,
                     &dimensions,
                     &budget_type,
-                    &account_id,
+                    &accounts,
                     &asset_id,
                 ],
             )
@@ -845,8 +869,8 @@ pub async fn refresh_budget_lines(tx: &mut Transaction, line_ids: &[i64]) -> Res
                 .query(
                     "SELECT COALESCE(SUM(balance), 0) FROM account_move_line \
                      WHERE asset_id = $1 AND company_id = $2 \
-                       AND parent_state = 'posted' AND date >= $3 AND date <= $4 AND ($5::bigint IS NULL OR account_id=$5)",
-                    &[&aid, &company_id, &d_from, &d_to,&account_id],
+                       AND parent_state = 'posted' AND date >= $3 AND date <= $4 AND ($5::bigint[] IS NULL OR account_id=ANY($5))",
+                    &[&aid, &company_id, &d_from, &d_to,&accounts],
                 )
                 .await?;
             p_rows
@@ -854,14 +878,16 @@ pub async fn refresh_budget_lines(tx: &mut Transaction, line_ids: &[i64]) -> Res
                 .ok_or_else(|| Error::invariant("Asset practical aggregate returned no row."))?
                 .try_get(0)
                 .map_err(db)?
-        } else if let Some(acc) = account_id {
+        } else if let Some(accounts) = accounts {
             let sign_expr = if is_revenue { "-balance" } else { "balance" };
             let sql = format!(
                 "SELECT COALESCE(SUM({sign_expr}), 0) FROM account_move_line \
-                 WHERE account_id = $1 AND company_id = $2 \
+                 WHERE account_id = ANY($1::bigint[]) AND company_id = $2 \
                    AND parent_state = 'posted' AND date >= $3 AND date <= $4"
             );
-            let p_rows = tx.query(&sql, &[&acc, &company_id, &d_from, &d_to]).await?;
+            let p_rows = tx
+                .query(&sql, &[&accounts, &company_id, &d_from, &d_to])
+                .await?;
             p_rows
                 .first()
                 .ok_or_else(|| Error::invariant("Account practical aggregate returned no row."))?
@@ -1014,6 +1040,7 @@ async fn set_budget_state(
     order = "date_from, id",
     check_company_auto = true,
     company_access = direct(field = "company_id", branch = "exact", empty = "deny"),
+    constraints = [("_gl_scope", "CHECK (account_id IS NULL OR account_group_id IS NULL)", "Choose a single G/L account or a budget account group.")],
     indexes = [
         ("_company_period", "(company_id, date_from, date_to)"),
     ],
@@ -1058,6 +1085,16 @@ pub struct AccountBudgetLine {
         string = "Account"
     )]
     pub account_id: Option<RecId>,
+    /// Pool over the selected G/L accounts, with one shared allocation.
+    #[field(
+        many2one,
+        comodel = "account.budget.account.group",
+        check_company = true,
+        ondelete = "restrict",
+        index = "btree_not_null",
+        string = "Budget Account Group"
+    )]
+    pub account_group_id: Option<RecId>,
     /// Cost Center (or Cost Center Group parent) tracked.
     #[field(
         many2one,
@@ -1197,6 +1234,22 @@ pub struct AccountBudgetLine {
 
 #[methods(AccountBudgetLine, addon = "account")]
 impl AccountBudgetLine {
+    #[constrains("account_group_id", "budget_id")]
+    async fn _bind_account_group(
+        this: &RecordSet<AccountBudgetLine>,
+        tx: &mut Transaction,
+    ) -> Result<()> {
+        if this
+            .mapped(tx, AccountBudgetLine::ACCOUNT_GROUP_ID)
+            .await?
+            .iter()
+            .all(Option::is_none)
+        {
+            return Ok(());
+        }
+        tx.flush_model(this.as_records().model_id()).await?;
+        account_group::bind(tx, &this.ids()).await
+    }
     #[constrains("company_id", "analytic_account_id", "dimension_account_ids")]
     async fn _check_dimension_filters(
         this: &RecordSet<AccountBudgetLine>,

@@ -4,7 +4,7 @@ FROM account_analytic_line f
 LEFT JOIN account_move_line ml ON ml.id=f.move_line_id AND ml.company_id=f.company_id
 LEFT JOIN account_account a ON a.id=COALESCE(ml.account_id,f.general_account_id)
 WHERE f.active AND f.company_id=$1 AND f.date BETWEEN $2 AND $3
-  AND ($6::bigint IS NULL OR ml.account_id=$6)
+  AND ($6::bigint[] IS NULL OR COALESCE(ml.account_id,f.general_account_id)=ANY($6))
   AND ($7::bigint IS NULL OR ml.asset_id=$7)
   AND (f.move_line_id IS NULL OR ml.parent_state='posted')
   AND ($6 IS NOT NULL OR $7 IS NOT NULL

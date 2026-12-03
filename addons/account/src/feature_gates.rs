@@ -44,6 +44,8 @@ erp_sdk::feature_gates!(&[
         &[
             "account.action_account_budget_profile",
             "account.menu_account_budget_profile",
+            "account.action_budget_account_group",
+            "account.menu_budget_account_group",
             "account.action_account_budget",
             "account.action_account_budget_amendment",
             "account.action_account_budget_reservation",

@@ -399,7 +399,7 @@ impl AccountBudgetAmendment {
                     "SELECT original_amount, revision_amount, planned_amount, \
                             released_amount, committed_amount, practical_amount, \
                             name::text, account_id::int8, analytic_account_id::int8, \
-                            asset_id::int8, budget_id::int8, COALESCE(reserved_amount,0) \
+                            asset_id::int8, budget_id::int8, COALESCE(reserved_amount,0), account_group_id::bigint \
                      FROM account_budget_line WHERE id = $1",
                     &[&bl_id],
                 )
@@ -604,6 +604,9 @@ impl AccountBudgetAmendment {
                     );
                     if let Some(a) = bl_acc {
                         new_bl.insert("account_id".into(), Cell::Id(a));
+                    }
+                    if let Some(group) = bl.try_get::<_, Option<i64>>(12).map_err(db)? {
+                        new_bl.insert("account_group_id".into(), Cell::Id(group));
                     }
                     if let Some(cc) = bl_cc {
                         new_bl.insert("analytic_account_id".into(), Cell::Id(cc));

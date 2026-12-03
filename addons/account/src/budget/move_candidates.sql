@@ -19,7 +19,9 @@ SELECT DISTINCT bl.id FROM items i
 JOIN account_budget_line bl ON bl.company_id=i.company_id AND i.date BETWEEN bl.date_from AND bl.date_to
 JOIN account_budget b ON b.id=bl.budget_id AND b.state='validate'
 WHERE (bl.asset_id IS NULL OR bl.asset_id=i.asset_id) AND (bl.account_id IS NULL OR bl.account_id=i.account_id)
-  AND (bl.asset_id IS NOT NULL OR bl.account_id IS NOT NULL OR bl.analytic_account_id IS NOT NULL
+  AND (bl.account_group_id IS NULL OR EXISTS (SELECT 1 FROM account_budget_group_member gm
+       WHERE gm.group_id=bl.account_group_id AND gm.account_id=i.account_id))
+  AND (bl.asset_id IS NOT NULL OR bl.account_id IS NOT NULL OR bl.account_group_id IS NOT NULL OR bl.analytic_account_id IS NOT NULL
       OR EXISTS (SELECT 1 FROM account_budget_line_dimension d WHERE d.budget_line_id=bl.id))
   AND (bl.analytic_account_id IS NULL OR EXISTS (SELECT 1 FROM ancestors a WHERE a.item_id=i.id AND a.id=bl.analytic_account_id))
   AND NOT EXISTS (SELECT 1 FROM account_budget_line_dimension d WHERE d.budget_line_id=bl.id

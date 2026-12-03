@@ -29,8 +29,10 @@ CROSS JOIN LATERAL (
 ) matched
 WHERE b.company_id=$1 AND (b.state='validate' OR l.id=ANY($6::int8[]))
   AND COALESCE(b.budget_type,'opex') IN ('opex','capex') AND $2 BETWEEN l.date_from AND l.date_to
-  AND (l.account_id IS NOT NULL OR l.asset_id IS NOT NULL OR l.analytic_account_id IS NOT NULL
+  AND (l.account_id IS NOT NULL OR l.account_group_id IS NOT NULL OR l.asset_id IS NOT NULL OR l.analytic_account_id IS NOT NULL
        OR EXISTS (SELECT 1 FROM account_budget_line_dimension d WHERE d.budget_line_id=l.id))
-  AND (l.account_id IS NULL OR l.account_id=$3) AND (l.asset_id IS NULL OR l.asset_id=$5)
+  AND (l.account_id IS NULL OR l.account_id=$3)
+  AND (l.account_group_id IS NULL OR EXISTS (SELECT 1 FROM account_budget_group_member gm
+       WHERE gm.group_id=l.account_group_id AND gm.account_id=$3)) AND (l.asset_id IS NULL OR l.asset_id=$5)
   AND cardinality(matched.slices)>0
 ORDER BY l.id FOR UPDATE OF l

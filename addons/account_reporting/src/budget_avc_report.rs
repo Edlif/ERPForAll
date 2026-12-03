@@ -103,17 +103,17 @@ fn actual_source(
     kind: &str,
     asset: Option<i64>,
     dimensions: &[i64],
-    account: Option<i64>,
+    accounts: Option<&[i64]>,
 ) -> Result<(&'static str, Domain)> {
     if dimensions.is_empty() {
         let mut domain = Domain::field("parent_state")?.eq("posted");
         if let Some(id) = asset {
             domain = domain & Domain::field("asset_id")?.eq(id);
         }
-        if let Some(id) = account {
-            domain = domain & Domain::field("account_id")?.eq(id);
+        if let Some(ids) = accounts {
+            domain = domain & Domain::field("account_id")?.in_(ids.to_vec());
         }
-        if asset.is_none() && account.is_none() {
+        if asset.is_none() && accounts.is_none() {
             domain = Domain::FALSE;
         }
         return Ok(("account.move.line", domain));
@@ -130,10 +130,14 @@ fn actual_source(
     if let Some(id) = asset {
         dimensions_domain = dimensions_domain & Domain::field("move_line_id.asset_id")?.eq(id);
     }
-    if let Some(id) = account {
-        dimensions_domain = dimensions_domain & Domain::field("move_line_id.account_id")?.eq(id);
+    if let Some(ids) = accounts {
+        let linked = Domain::field("move_line_id.account_id")?.in_(ids.to_vec());
+        let general = (Domain::field("move_line_id")?.eq(false)
+            | Domain::field("move_line_id.account_id")?.eq(false))
+            & Domain::field("general_account_id")?.in_(ids.to_vec());
+        dimensions_domain = dimensions_domain & (linked | general);
     }
-    if asset.is_some() || account.is_some() {
+    if asset.is_some() || accounts.is_some() {
         return Ok(("account.analytic.line", dimensions_domain));
     }
     let groups = match kind {
@@ -738,6 +742,7 @@ impl ReportProvider for BudgetAvcReport {
                             &[
                                 "budget_id",
                                 "account_id",
+                                "account_group_id",
                                 "analytic_account_id",
                                 "asset_id",
                                 "date_from",
@@ -795,11 +800,24 @@ impl ReportProvider for BudgetAvcReport {
                                 .await?
                                 .ids();
                             dimensions.extend(relation(&row, "analytic_account_id")?);
+                            let accounts = if let Some(group) = relation(&row, "account_group_id")?
+                            {
+                                Some(
+                                    cx.env()
+                                        .records("account.budget.account.group")?
+                                        .browse([group])?
+                                        .related(cx.tx(), "account_ids")
+                                        .await?
+                                        .ids(),
+                                )
+                            } else {
+                                relation(&row, "account_id")?.map(|id| vec![id])
+                            };
                             let (model, dim) = actual_source(
                                 &text_field(&budget, "budget_type")?,
                                 relation(&row, "asset_id")?,
                                 &dimensions,
-                                relation(&row, "account_id")?,
+                                accounts.as_deref(),
                             )?;
                             let domain = dim
                                 & Domain::field("company_id")?.eq(company)
@@ -885,15 +903,15 @@ mod budget_avc_tests {
 
     #[test]
     fn actuals_drill_prefers_asset_then_gl_and_limits_cost_centers_to_subtree() -> Result<()> {
-        let (model, domain) = actual_source("capex", Some(3), &[], Some(7))?;
+        let (model, domain) = actual_source("capex", Some(3), &[], Some(&[7, 9]))?;
         assert_eq!(model, "account.move.line");
         assert_eq!(
             domain,
             Domain::field("parent_state")?.eq("posted")
                 & Domain::field("asset_id")?.eq(3)
-                & Domain::field("account_id")?.eq(7)
+                & Domain::field("account_id")?.in_(vec![7, 9])
         );
-        let (model, domain) = actual_source("revenue", None, &[5, 8], Some(7))?;
+        let (model, domain) = actual_source("revenue", None, &[5, 8], Some(&[7, 9]))?;
         assert_eq!(model, "account.analytic.line");
         let mut expected = Domain::field("active")?.eq(true)
             & (Domain::field("move_line_id")?.eq(false)
@@ -905,7 +923,11 @@ mod budget_avc_tests {
         }
         assert_eq!(
             domain,
-            expected & Domain::field("move_line_id.account_id")?.eq(7)
+            expected
+                & (Domain::field("move_line_id.account_id")?.in_(vec![7, 9])
+                    | ((Domain::field("move_line_id")?.eq(false)
+                        | Domain::field("move_line_id.account_id")?.eq(false))
+                        & Domain::field("general_account_id")?.in_(vec![7, 9])))
         );
         assert_eq!(actual_source("opex", None, &[], None)?.1, Domain::FALSE);
         Ok(())
