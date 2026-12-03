@@ -240,7 +240,7 @@ fn incoming_mail_is_scoped_deduplicated_and_threaded_to_its_recipient() {
         let mut tx = orm
             .begin_opts(
                 BeginOptions::new(UserId::new(admin).unwrap())
-                    .context(ctx)
+                    .context(ctx.clone())
                     .operation_identity(OperationIdentity::generate().unwrap()),
             )
             .await
@@ -268,6 +268,58 @@ fn incoming_mail_is_scoped_deduplicated_and_threaded_to_its_recipient() {
             "SELECT FROM helpdesk_incoming WHERE id=$1 AND disposition='reviewed' AND ticket_id=$2",
             &[&pending, &ticket_id],
         ).await.unwrap().len(), 1);
+        let ticket = tx
+            .env()
+            .records("helpdesk.ticket")
+            .unwrap()
+            .browse([ticket_id])
+            .unwrap();
+        assert!(
+            tx.savepoint(async |tx| ticket.action_archive(tx).await)
+                .await
+                .is_err()
+        );
+        ticket
+            .call::<_, ()>(&mut tx, "action_resolve", ())
+            .await
+            .unwrap();
+        ticket.action_archive(&mut tx).await.unwrap();
+        tx.commit().await.unwrap();
+        drop(tx);
+        let mut tx = orm
+            .begin_opts(
+                BeginOptions::new(UserId::new(agent).unwrap())
+                    .context(ctx)
+                    .operation_identity(OperationIdentity::generate().unwrap()),
+            )
+            .await
+            .unwrap();
+        let ticket = tx
+            .env()
+            .records("helpdesk.ticket")
+            .unwrap()
+            .browse([ticket_id])
+            .unwrap();
+        mail["sender_verified"] = true.into();
+        mail["message_id"] = "archived-case-reply@example.org".into();
+        mail["delivery_key"] = "4/10".into();
+        let mailbox = tx
+            .env()
+            .records("helpdesk.mailbox")
+            .unwrap()
+            .browse([mailbox_id])
+            .unwrap();
+        mailbox
+            .call::<_, ()>(&mut tx, "receive_v1", (mail.to_string(),))
+            .await
+            .unwrap();
+        let receipt = tx.query("SELECT disposition::text,ticket_id::bigint FROM helpdesk_incoming WHERE delivery_key='4/10'",&[]).await.unwrap();
+        assert_eq!(receipt[0].get::<_, String>(0), "review");
+        assert!(receipt[0].get::<_, Option<i64>>(1).is_none());
+        assert_eq!(
+            ticket.cell(&mut tx, "state").await.unwrap(),
+            Cell::Str("resolved".into())
+        );
         tx.commit().await.unwrap();
     });
 }

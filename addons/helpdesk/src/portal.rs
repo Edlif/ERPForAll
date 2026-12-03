@@ -264,7 +264,7 @@ async fn detail(
     let rows = tx.query("SELECT jsonb_build_object('id',t.id,'reference',t.reference,'name',t.name,
         'state',t.state,'description',t.description,'rating',COALESCE(t.rating,0),'next_action',t.next_action,
         'work_statement',t.original_work_statement->'public',
-        'reporter_linked',t.partner_id IS NOT NULL,
+        'active',t.active,'reporter_linked',t.partner_id IS NOT NULL,
         'has_portal_contacts',t.portal_named_only AND EXISTS(SELECT FROM helpdesk_portal_ticket_grant g WHERE g.ticket_id=t.id),
         'owner',COALESCE(p.name,team.name),'next_update_at',to_char(t.next_update_at,'YYYY-MM-DD HH24:MI:SS'),
         'actor',CASE t.state WHEN 'waiting' THEN 'customer' WHEN 'resolved' THEN 'done' ELSE 'support' END)
@@ -291,7 +291,8 @@ async fn detail(
     record["events"] = Json::Array(items);
     record["before_event"] = json!(before);
     record["can_reply"] = json!(
-        permissions.reply
+        record["active"] == true
+            && permissions.reply
             && (!agent
                 || record["reporter_linked"] == true
                 || record["has_portal_contacts"] == true)

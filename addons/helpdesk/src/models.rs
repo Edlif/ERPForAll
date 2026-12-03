@@ -116,8 +116,10 @@ pub struct Tag {
 }
 
 /// Helpdesk Ticket.
-#[model(name = "helpdesk.ticket", description = "Helpdesk Ticket", inherit = [MailThread,MailActivityMixin], order = "priority desc, next_update_at, id", indexes = [("_routing_load", "(team_id, user_id) WHERE state <> 'resolved'")], constraints = [("_ref_unique", "unique(company_id, reference)", "The ticket reference must be unique for this company."), ("_original_key", "unique(company_id, original_source, original_key)", "This original ticket was already restored.")], company_access = direct(field = "company_id", branch = "exact", empty = "deny"))]
+#[model(name = "helpdesk.ticket", description = "Helpdesk Ticket", inherit = [MailThread,MailActivityMixin], order = "priority desc, next_update_at, id", indexes = [("_routing_load", "(team_id, user_id) WHERE state <> 'resolved'")], constraints = [("_ref_unique", "unique(company_id, reference)", "The ticket reference must be unique for this company."), ("_original_key", "unique(company_id, original_source, original_key)", "This original ticket was already restored."), ("_archive_resolved", "CHECK(active OR state = 'resolved')", "Resolve the ticket before archiving it, and unarchive it before reopening.")], company_access = direct(field = "company_id", branch = "exact", empty = "deny"))]
 pub struct Ticket {
+    #[field(boolean, string = "Active", required = true, default = true)]
+    pub active: bool,
     #[field(
         char,
         string = "Source system",

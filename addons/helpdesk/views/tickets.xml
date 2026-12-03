@@ -16,6 +16,7 @@
         <separator/>
         <filter name="answered" string="First response sent" domain="[('first_response_at','!=',False)]"/>
         <filter name="resolved" string="Resolved" domain="[('state','=','resolved')]"/>
+        <filter name="inactive" string="Archived" domain="[('active','=',False)]"/>
         <filter name="rated" string="Rated" domain="[('rating','&gt;',0)]"/>
         <group>
           <filter name="by_team" string="Team" context="{'group_by':'team_id'}"/>
@@ -60,13 +61,15 @@
       <form string="Support ticket">
         <header>
           <button name="action_take" type="object" string="Take ticket" invisible="user_id or state == 'resolved'"/>
-          <button name="action_staff" type="object" string="Assign agent"/>
+          <button name="action_staff" type="object" string="Assign agent" invisible="not active"/>
           <button name="action_public_conversation" type="object" string="Reply to customer"/>
           <button name="action_resolve" type="object" string="Resolve" invisible="state == 'resolved'"/>
-          <button name="action_reopen" type="object" string="Reopen" invisible="state != 'resolved'"/>
+          <button name="action_reopen" type="object" string="Reopen" invisible="not active or state != 'resolved'"/>
         </header>
         <sheet>
           <field name="company_id" invisible="1" readonly="1"/>
+          <field name="active" invisible="1"/>
+          <widget name="web_ribbon" title="Archived" bg_color="bg-danger" invisible="active"/>
           <field name="organization_id" invisible="1" readonly="1"/>
           <div class="oe_title"><field name="reference" readonly="1"/><h1><field name="name" placeholder="Ticket subject"/></h1></div>
           <group>

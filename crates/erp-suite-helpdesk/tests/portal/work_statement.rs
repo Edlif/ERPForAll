@@ -54,6 +54,15 @@ pub(super) async fn check(
     .await;
     setup.commit().await.unwrap();
     drop(setup);
+    archived::check(
+        orm,
+        header,
+        manager,
+        foreign_manager,
+        customer,
+        [outsider, foreign],
+    )
+    .await;
     let mut tx = start(orm, manager).await;
     let tid: i64 = tx
         .env()

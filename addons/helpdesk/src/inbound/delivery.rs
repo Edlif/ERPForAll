@@ -147,7 +147,7 @@ pub(super) async fn receive(
         let rows = tx
             .query(
                 "SELECT t.id::bigint FROM helpdesk_ticket t JOIN res_partner p ON p.id=t.partner_id
-             WHERE t.company_id=$1 AND t.team_id=$2 AND NOT COALESCE(t.portal_named_only,false) AND lower(p.email)=lower($4::text)
+             WHERE t.company_id=$1 AND t.team_id=$2 AND t.active AND NOT COALESCE(t.portal_named_only,false) AND lower(p.email)=lower($4::text)
              AND EXISTS (SELECT FROM mail_outgoing m WHERE m.source_model='helpdesk.ticket'
                  AND m.source_id=t.id AND m.company_id=$1 AND m.state='accepted'
                  AND m.smtp_message_id=ANY($3::text[]) AND lower(m.recipient)=lower($4::text))

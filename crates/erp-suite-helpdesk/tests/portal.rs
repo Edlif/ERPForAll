@@ -2,6 +2,8 @@
 //! The installed portal and its JSON-2 methods under real customer and agent policies.
 #![allow(clippy::unwrap_used, reason = "disposable database fixtures")]
 
+#[path = "portal/archived.rs"]
+mod archived;
 mod common;
 #[path = "portal/correspondence.rs"]
 mod correspondence;

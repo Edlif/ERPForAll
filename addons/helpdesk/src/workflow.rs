@@ -467,6 +467,9 @@ pub(crate) async fn promise(
 }
 pub(crate) async fn rate(tx: &mut Transaction, ticket: &Records, stars: i32) -> Result<()> {
     ticket_lock(tx, ticket).await?;
+    if ticket.cell(tx, "active").await? != Cell::Bool(true) {
+        return Err(Error::validation("Unarchive the ticket before rating it."));
+    }
     if !(1..=5).contains(&stars) || string(tx, ticket, "state").await?.as_ref() != "resolved" {
         return Err(Error::validation(
             "Rate a resolved ticket from one to five stars.",
@@ -711,6 +714,11 @@ impl Ticket {
     pub async fn action_reopen(this: &RecordSet<Ticket>, tx: &mut Transaction) -> Result<()> {
         let ticket = this.as_records();
         ticket_lock(tx, ticket).await?;
+        if ticket.cell(tx, "active").await? != Cell::Bool(true) {
+            return Err(Error::validation(
+                "Unarchive the ticket before reopening it.",
+            ));
+        }
         if string(tx, ticket, "state").await?.as_ref() != "resolved" {
             return Err(Error::validation("Only a resolved ticket may be reopened."));
         }

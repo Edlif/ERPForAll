@@ -1,13 +1,14 @@
 -- Start each access path from its indexed contact or organization. In particular, a contact
 -- invited to one old case need not scan every newer ticket in its company to find that case.
 WITH tickets AS NOT MATERIALIZED (
-    SELECT id, reference, name, state, partner_id, organization_id, portal_named_only
+    SELECT id, reference, name, state, partner_id, organization_id, portal_named_only, active
     FROM helpdesk_ticket
     WHERE company_id=$1::bigint
       AND ($3::bigint=0 OR id<$3)
       AND ($4::bigint=0 OR id=$4)
+      AND ($4<>0 OR active)
 ), visible AS (
-    (SELECT t.id,t.reference,t.name,t.state,true AS can_reply,true AS can_reopen,true AS can_rate
+    (SELECT t.id,t.reference,t.name,t.state,t.active AS can_reply,t.active AS can_reopen,t.active AS can_rate
      FROM tickets t
      WHERE NOT COALESCE(t.portal_named_only,false) AND t.partner_id=$2::bigint
      ORDER BY t.id DESC LIMIT 51)
@@ -19,7 +20,7 @@ WITH tickets AS NOT MATERIALIZED (
      WHERE p.id=$2 AND NOT COALESCE(t.portal_named_only,false) AND t.partner_id IS DISTINCT FROM p.id
      ORDER BY t.id DESC LIMIT 51)
     UNION ALL
-    (SELECT t.id,t.reference,t.name,t.state,COALESCE(n.can_reply,false),COALESCE(n.can_reopen,false),COALESCE(n.can_rate,false)
+    (SELECT t.id,t.reference,t.name,t.state,(t.active AND n.can_reply IS TRUE),(t.active AND n.can_reopen IS TRUE),(t.active AND n.can_rate IS TRUE)
      FROM res_partner p
      JOIN helpdesk_portal_ticket_grant n ON n.contact_id=p.id
      JOIN tickets t ON t.id=n.ticket_id AND t.portal_named_only
