@@ -6,6 +6,7 @@ erp_sdk::addon!(
 );
 mod actions;
 mod entry;
+mod history;
 mod models;
 mod valuation;
 mod week;

@@ -977,3 +977,163 @@ async fn bill_expense(tx: &mut Transaction, id: i64, order: i64, product: i64) -
         .int()
         .unwrap()
 }
+
+#[test]
+fn historical_time_preserves_signed_hours_without_revaluing_or_billing() {
+    support::run(|| async {
+        let (db, installed) = support::installed(&["sale_timesheet"], false).await;
+        let mut tx = installed.begin(SUPERUSER_ID).await.unwrap();
+        let company = xid(&mut tx, "base", "main_company").await;
+        support::ensure_admin(&mut tx, company).await;
+        let staff_group = xid(&mut tx, "base", "group_user").await;
+        let reader = user(&mut tx, company, "history-worker", &[staff_group]).await;
+        let manager = xid(&mut tx, "hr", "group_hr_manager").await;
+        let importer = user(&mut tx, company, "time-importer", &[manager]).await;
+        let project = create(
+            &mut tx,
+            "project.project",
+            RawVals::new()
+                .set_cell("name", Cell::Str("Separate project audience".into()))
+                .set_cell("company_id", Cell::Id(company)),
+        )
+        .await
+        .int()
+        .unwrap();
+        let currency = tx
+            .env()
+            .records("res.company")
+            .unwrap()
+            .browse([company])
+            .unwrap()
+            .cell(&mut tx, "currency_id")
+            .await
+            .unwrap();
+        let other = create(
+            &mut tx,
+            "res.company",
+            RawVals::new()
+                .set_cell("name", Cell::Str("Separate time employer".into()))
+                .set_cell("currency_id", currency),
+        )
+        .await;
+        let foreign_employee = create(
+            &mut tx,
+            "hr.employee",
+            RawVals::new()
+                .set_cell("name", Cell::Str("Another employer's worker".into()))
+                .set_cell("company_id", Cell::Id(other.int().unwrap())),
+        )
+        .await
+        .int()
+        .unwrap();
+        tx.commit().await.unwrap();
+        drop(tx);
+        let orm = support::policy_orm(&db, &installed).await;
+        let ctx = Context::new().with_company_id(company);
+        let mut tx = orm
+            .begin_with(erp_orm::UserId::new(importer).unwrap(), ctx.clone())
+            .await
+            .unwrap();
+        let history = tx.env().records("hr.timesheet.history").unwrap();
+        let row = |source_key: &'static str, hours: Decimal| {
+            RawVals::new()
+                .set_cell("company_id", Cell::Id(company))
+                .set_cell("name", Cell::Str("Original activity".into()))
+                .set_cell("source_system", Cell::Str("fixture".into()))
+                .set_cell("source_key", Cell::Str(source_key.into()))
+                .set_cell("source_employee", Cell::Str("E1".into()))
+                .set_cell(
+                    "work_date",
+                    Cell::Date(erp_fields::Date::from_ymd(2022, 2, 1).unwrap()),
+                )
+                .set_cell("hours", Cell::Decimal(hours))
+                .set_cell("review_status", Cell::Str("approved".into()))
+                .set_cell("billing_status", Cell::Str("invoiced".into()))
+                .set_cell("evidence", Cell::Str("{\"reviewer\":\"A1\"}".into()))
+        };
+        let entries = history
+            .create(
+                &mut tx,
+                vec![
+                    row("work", Decimal::new(75125, 4)),
+                    row("correction", Decimal::new(-25, 2))
+                        .set_cell("source_correction", Cell::Str("work".into())),
+                    row("note", Decimal::ZERO),
+                ],
+            )
+            .await
+            .unwrap();
+        let original = history.browse([entries.ids()[0]]).unwrap();
+        assert!(
+            tx.savepoint(async |tx| history
+                .create(
+                    tx,
+                    vec![
+                        row("unreadable-project", Decimal::ONE)
+                            .set_cell("project_id", Cell::Id(project))
+                    ]
+                )
+                .await)
+                .await
+                .is_err()
+        );
+        assert_eq!(
+            original.cell(&mut tx, "hours").await.unwrap(),
+            Cell::Decimal(Decimal::new(75125, 4))
+        );
+        assert!(
+            tx.savepoint(async |tx| history
+                .create(
+                    tx,
+                    vec![
+                        row("wrong-employer", Decimal::ONE)
+                            .set_cell("employee_id", Cell::Id(foreign_employee))
+                    ]
+                )
+                .await)
+                .await
+                .is_err()
+        );
+        let correction = history.browse([entries.ids()[1]]).unwrap();
+        assert_eq!(
+            correction.cell(&mut tx, "hours").await.unwrap(),
+            Cell::Decimal(Decimal::new(-25, 2))
+        );
+        assert!(
+            tx.savepoint(async |tx| history.create(tx, vec![row("work", Decimal::ONE)]).await)
+                .await
+                .is_err()
+        );
+        assert!(
+            tx.savepoint(async |tx| correction
+                .write(
+                    tx,
+                    RawVals::new().set_cell("hours", Cell::Decimal(Decimal::ZERO))
+                )
+                .await)
+                .await
+                .is_err()
+        );
+        assert!(
+            tx.savepoint(async |tx| correction.unlink(tx).await)
+                .await
+                .is_err()
+        );
+        let emitted: i64 = tx.query("SELECT (SELECT count(*) FROM hr_timesheet_entry) + (SELECT count(*) FROM hr_timesheet_cost_share) + (SELECT count(*) FROM sale_timesheet_release)",&[]).await.unwrap()[0].get(0);
+        assert_eq!(emitted, 0);
+        let id = correction.int().unwrap();
+        tx.commit().await.unwrap();
+        drop(tx);
+        let mut ordinary = orm
+            .begin_with(erp_orm::UserId::new(reader).unwrap(), ctx)
+            .await
+            .unwrap();
+        let restricted = ordinary
+            .env()
+            .records("hr.timesheet.history")
+            .unwrap()
+            .browse([id])
+            .unwrap();
+        assert!(restricted.cell(&mut ordinary, "evidence").await.is_err());
+    });
+}

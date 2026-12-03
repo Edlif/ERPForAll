@@ -1,11 +1,11 @@
 name = "Timesheets"
 summary = "Weekly project time, approvals and labour costs"
 category = "Services/Timesheets"
-version = "1.1.1"
+version = "1.2.0"
 required_migrations = ["migrations/1.1/post-backfill_approved_costs.sql"]
 license = "MIT OR Apache-2.0"
 author = "ERPForAll"
 application = true
 icon = "lucide:timer"
 depends = ["base","web","hr","project","analytic"]
-data = ["security/groups.xml","security/ir.access.csv","views/timesheets.xml"]
+data = ["security/groups.xml","security/ir.access.csv","views/timesheets.xml","views/history.xml"]

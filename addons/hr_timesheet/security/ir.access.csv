@@ -7,3 +7,6 @@ entry_team,Direct reports time,model_hr_timesheet_entry,base.group_user,r,"[('em
 entry_cost,Analyst time,model_hr_timesheet_entry,hr_timesheet.group_cost,r,
 review_history,Visible week decisions,model_hr_timesheet_review,base.group_user,r,"[('week_id','access','read')]"
 approved_cost_shares,Approved labour cost allocations,model_hr_timesheet_cost_share,hr_timesheet.group_cost,r,
+history_import,Import historical employee time,model_hr_timesheet_history,hr.group_hr_manager,cru,
+history_project_scope,History of accessible projects,model_hr_timesheet_history,,crud,"['|',('project_id','=',False),('project_id','access','read')]"
+history_task_scope,History of accessible tasks,model_hr_timesheet_history,,crud,"['|',('task_id','=',False),('task_id','access','read')]"

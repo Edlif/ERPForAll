@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="utf-8"?>
+<erp>
+  <record id="history_list" model="ir.ui.view">
+    <field name="name">hr.timesheet.history.list</field>
+    <field name="model">hr.timesheet.history</field>
+    <field name="arch" type="xml"><list create="0" edit="0" delete="0">
+      <field name="work_date"/><field name="employee_id"/><field name="project_id"/><field name="task_id"/>
+      <field name="name"/><field name="hours"/><field name="review_status"/><field name="billing_status"/>
+    </list></field>
+  </record>
+  <record id="history_form" model="ir.ui.view">
+    <field name="name">hr.timesheet.history.form</field><field name="model">hr.timesheet.history</field>
+    <field name="arch" type="xml"><form create="0" edit="0" delete="0"><sheet>
+      <group><field name="name"/><field name="work_date"/><field name="hours"/><field name="company_id"/>
+        <field name="employee_id"/><field name="project_id"/><field name="task_id"/>
+        <field name="review_status"/><field name="billing_status"/></group>
+      <group string="Original record"><field name="source_system"/><field name="source_key"/><field name="source_employee"/>
+        <field name="source_invoice"/><field name="source_correction"/><field name="source_amount"/>
+        <field name="currency_id"/><field name="evidence"/></group>
+    </sheet></form></field>
+  </record>
+  <record id="history_action" model="ir.actions.act_window">
+    <field name="name">Historical Time Entries</field><field name="res_model">hr.timesheet.history</field>
+    <field name="view_mode">list,form</field>
+  </record>
+  <menuitem id="history_menu" name="Historical Time Entries" parent="root" action="history_action"
+    sequence="41" groups="hr.group_hr_manager"/>
+</erp>
