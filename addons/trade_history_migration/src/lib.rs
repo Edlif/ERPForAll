@@ -8,6 +8,8 @@ use erp_sdk::{Operation, Value, ValueMap};
 use std::collections::BTreeMap;
 use std::str::FromStr;
 
+mod invoiced_sale;
+
 erp_sdk::addon!(
     name = "trade_history_migration",
     depends = ["base", "sale", "purchase"]
@@ -38,6 +40,14 @@ pub struct TradeHistoryReceipt {
     /// State in the source system, including the former locked-and-done state.
     #[field(char, required = true)]
     pub source_state: Option<Arc<str>>,
+    /// Original invoice fully attributed to this historical sale.
+    #[field(
+        many2one,
+        comodel = "account.move",
+        ondelete = "restrict",
+        groups = "account.group_account_readonly"
+    )]
+    pub invoice_id: Option<RecId>,
     /// Number of purchase lines with a source-proven manual service receipt.
     #[field(integer, required = true, default = 0)]
     pub manual_received_count: i32,
@@ -85,25 +95,51 @@ impl TradeHistoryReceipt {
         tx: &mut Transaction,
         evidence: Value,
     ) -> Result<i64> {
-        let env = this.env();
-        if !env.su()
-            && (!tx.has_group(env, "base.group_system").await?
-                || !tx
-                    .has_group(env, "trade_history_migration.group_trade_history_import")
-                    .await?)
-        {
-            return Err(Error::access(
-                "Historical order import requires a migration administrator.",
-            ));
-        }
-        let Value::Map(data) = evidence else {
-            return Err(Error::validation(
-                "Historical order evidence must be an object.",
-            ));
-        };
-        tx.savepoint(async |tx| restore(tx, this.as_records(), &data).await)
-            .await
+        admit(tx, this.as_records(), evidence, Route::Service).await
     }
+
+    /// Attribute the original invoice on a fully billed, stock-delivered historical sale.
+    #[method]
+    #[rpc(effect = write, model)]
+    async fn restore_invoiced_sale(
+        this: &RecordSet<TradeHistoryReceipt>,
+        tx: &mut Transaction,
+        evidence: Value,
+    ) -> Result<i64> {
+        admit(tx, this.as_records(), evidence, Route::InvoicedSale).await
+    }
+}
+
+#[derive(Copy, Clone, PartialEq, Eq)]
+enum Route {
+    Service,
+    InvoicedSale,
+}
+
+async fn admit(
+    tx: &mut Transaction,
+    receipts: &Records,
+    evidence: Value,
+    route: Route,
+) -> Result<i64> {
+    let env = receipts.env();
+    if !env.su()
+        && (!tx.has_group(env, "base.group_system").await?
+            || !tx
+                .has_group(env, "trade_history_migration.group_trade_history_import")
+                .await?)
+    {
+        return Err(Error::access(
+            "Historical order import requires a migration administrator.",
+        ));
+    }
+    let Value::Map(data) = evidence else {
+        return Err(Error::validation(
+            "Historical order evidence must be an object.",
+        ));
+    };
+    tx.savepoint(async |tx| restore(tx, receipts, &data, route).await)
+        .await
 }
 
 /// Validate the native line identities and manual receipt method before restoring quantities.
@@ -156,7 +192,12 @@ async fn manual_receipts(
     Ok(result)
 }
 
-async fn restore(tx: &mut Transaction, receipts: &Records, data: &ValueMap) -> Result<i64> {
+async fn restore(
+    tx: &mut Transaction,
+    receipts: &Records,
+    data: &ValueMap,
+    route: Route,
+) -> Result<i64> {
     let model = text(data, "model")?;
     let source_state = text(data, "state")?;
     let native_state = match (model, source_state) {
@@ -169,7 +210,18 @@ async fn restore(tx: &mut Transaction, receipts: &Records, data: &ValueMap) -> R
             ));
         }
     };
-    if !matches!(data.get("source_has_stock_moves"), Some(Value::Bool(false))) {
+    if route == Route::InvoicedSale
+        && (model != "sale.order"
+            || source_state != "done"
+            || !matches!(data.get("source_has_stock_moves"), Some(Value::Bool(true))))
+    {
+        return Err(Error::validation(
+            "Invoice adoption requires a completed historical sale with stock movements.",
+        ));
+    }
+    if route == Route::Service
+        && !matches!(data.get("source_has_stock_moves"), Some(Value::Bool(false)))
+    {
         return Err(Error::validation(
             "Orders with stock history require physical replay.",
         ));
@@ -223,7 +275,7 @@ async fn restore(tx: &mut Transaction, receipts: &Records, data: &ValueMap) -> R
     }
     let order = env.records(model)?.browse([id])?;
     order.check_access(tx, Operation::Write).await?;
-    order.lock_for_update(tx, true).await?;
+    order.lock_for_update(tx, route == Route::Service).await?;
     let total = Decimal::from_str(text(data, "amount_total")?)
         .map_err(|_| Error::validation("Historical order total must be a decimal."))?;
     for (field, expected) in [
@@ -245,6 +297,9 @@ async fn restore(tx: &mut Transaction, receipts: &Records, data: &ValueMap) -> R
         return Err(Error::validation(
             "Order lines differ from historical evidence.",
         ));
+    }
+    if route == Route::InvoicedSale {
+        return invoiced_sale::adopt(tx, &order, &lines, data).await;
     }
     let products = lines.related(tx, "product_id").await?;
     if products
@@ -279,6 +334,7 @@ async fn restore(tx: &mut Transaction, receipts: &Records, data: &ValueMap) -> R
         .await?;
     if !receipt.is_empty() {
         if !completed
+            || receipt.cell(tx, "invoice_id").await? != Cell::Null
             || receipt.cell(tx, "order_record_id").await? != Cell::Id(id)
             || receipt.cell(tx, "source_digest").await? != Cell::Str(digest.into())
             || receipt.cell(tx, "manual_received_count").await? != Cell::Int(count)

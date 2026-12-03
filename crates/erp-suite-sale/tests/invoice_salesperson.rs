@@ -48,11 +48,21 @@ fn build_system(pool: erp_testkit::deadpool_postgres::Pool, history: bool) -> Mo
         &erp_addon_stock::ADDON,
         &erp_addon_stock_mail::ADDON,
         &erp_addon_trade_history_migration::ADDON,
+        &erp_addon_stock_account::ADDON,
+        &erp_addon_sale_stock::ADDON,
     ];
     ModuleSystem::builder(pool, index)
         .code(history_addons.into_iter().filter(|_| history))
         .require_sql_objects(
-            [&erp_addon_stock::schema_guards::MANIFEST]
+            [
+                &erp_addon_stock::schema_guards::MANIFEST,
+                &erp_addon_stock_account::history_guards::MANIFEST,
+            ]
+            .into_iter()
+            .filter(|_| history),
+        )
+        .require_sql_uninstall_guards(
+            [&erp_addon_stock_account::uninstall_guard::MANIFEST]
                 .into_iter()
                 .filter(|_| history),
         )
@@ -866,3 +876,6 @@ mod issued_post;
 
 #[path = "invoice_salesperson/layout_provenance.rs"]
 mod layout_provenance;
+
+#[path = "invoice_salesperson/invoiced_history.rs"]
+mod invoiced_history;
