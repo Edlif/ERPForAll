@@ -10,6 +10,8 @@
 
 mod attachment_support;
 mod company_rows_support;
+#[path = "base_attachment_access/portal.rs"]
+mod portal;
 
 use std::sync::Arc;
 
@@ -38,6 +40,10 @@ struct World {
     bob: i64,
     eve: i64,
     admin: i64,
+    company: i64,
+    other_company: i64,
+    portal: i64,
+    other_portal: i64,
     visible: i64,
     visible2: i64,
     secret: i64,
@@ -89,11 +95,15 @@ fn pool(h: &Harness, size: usize) -> erp_testkit::deadpool_postgres::Pool {
 async fn world() -> World {
     let store = Arc::new(MemoryStore::new());
     let rt = Arc::new(AttachmentRuntime::single("main", store as _, limits()));
-    let h = Harness::builder([&erp_addon_base::ADDON, &erp_data::model_data::ADDON])
-        .with_decls([erp_data::ir_model_data_decl()])
-        .build()
-        .await
-        .unwrap();
+    let h = Harness::builder([
+        &erp_addon_base::ADDON,
+        &erp_data::model_data::ADDON,
+        &portal::ADDON,
+    ])
+    .with_decls([erp_data::ir_model_data_decl()])
+    .build()
+    .await
+    .unwrap();
     let (client, connection) = h.db().config().connect(NoTls).await.unwrap();
     tokio::spawn(async move {
         let _ = connection.await;
@@ -174,6 +184,38 @@ async fn world() -> World {
     let alice = fixture_user(&client, "alice", &[internal], Internal, company).await;
     let bob = fixture_user(&client, "bob", &[internal], Internal, company).await;
     let eve = fixture_user(&client, "eve", &[], Internal, company).await;
+    let portal_group = group(&client, "Portal", "base.group_portal").await;
+    let portal = fixture_user(
+        &client,
+        "customer",
+        &[portal_group],
+        company_rows_support::UserKind::External,
+        company,
+    )
+    .await;
+    let other_company = one(
+        &client,
+        "INSERT INTO res_company (tz, name, currency_id, active)
+         SELECT tz, 'Other fixture company', currency_id, true FROM res_company
+         WHERE id = $1 RETURNING id::bigint",
+        &[&company],
+    )
+    .await;
+    client
+        .execute(
+            "INSERT INTO res_company_users_rel (user_id, cid) VALUES ($1, $2)",
+            &[&portal, &other_company],
+        )
+        .await
+        .unwrap();
+    let other_portal = fixture_user(
+        &client,
+        "other-customer",
+        &[portal_group],
+        company_rows_support::UserKind::External,
+        other_company,
+    )
+    .await;
     let source = PolicySource::build(Arc::clone(h.registry()), pool(&h, 2))
         .await
         .unwrap();
@@ -203,6 +245,10 @@ async fn world() -> World {
         h,
         orm,
         alice,
+        company,
+        other_company,
+        portal,
+        other_portal,
         bob,
         eve,
         admin,

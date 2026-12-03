@@ -2,6 +2,13 @@
 //! Store or read a file with the parent record's access policy and the current transaction.
 use crate::{BoxFuture, Error, Result, Transaction};
 
+/// Optional private method on the parent of an attachment. Its signature is
+/// `(this: &RecordSet<Parent>, tx: &mut Transaction, attachment_id: i64) -> Result<bool>`.
+/// Return true only for an exact public-facing original and a current business grant for
+/// the signed-in portal customer. The content route never delegates field-bound files,
+/// URL attachments, bearer sharing or writes to this hook. It runs on every request.
+pub const PORTAL_ATTACHMENT_READ: &str = "_can_read_portal_attachment";
+
 /// Content identity and detected media type after a successful write.
 #[derive(Debug, Clone)]
 pub struct StoredFile {

@@ -2,23 +2,21 @@
 //! The checked read behind the authenticated content route `GET|HEAD /erp/content/<id>`
 //! ("Download").
 //!
-//! [`lookup_content`] is the only entry: it takes the caller's transaction, refuses callers that
-//! are not internal users (portal reads need a link principal, a later slice), runs
-//! the existing parent-derived read check of [`super::access`] **before** it reads any content
-//! column or touches a store, and answers [`ContentLookup::NotFound`] alike for a missing id, a refused
-//! read, a URL attachment and an attachment without stored content, so the answer tells nothing
-//! about records the caller cannot read. What it returns ([`RouteContent`]) owns no transaction:
-//! the route ends the transaction before any byte is read, so a slow download never holds a
-//! database connection. [`RouteContent::open`] takes this node's stream admission and opens the
-//! bytes; the stream it returns holds that admission until it is dropped.
+//! Internal users pass the usual parent record and field checks. For signed-in portal users,
+//! an installed parent model may authorize an individual stored attachment for the current
+//! customer. Each request checks the grant before opening the store. Missing and unreadable
+//! records both resolve to [`ContentLookup::NotFound`].
+//!
+//! [`RouteContent`] owns no transaction. The route releases its database connection before
+//! streaming bytes, and each stream holds a bounded admission permit until it is dropped.
 
 use std::pin::Pin;
 use std::sync::Arc;
 use std::task::{Context, Poll};
 
-use erp_sdk::Operation;
 use erp_sdk::blob::{AttachmentRuntime, BlobError, BlobReader, ByteRange, StreamPermit};
 use erp_sdk::prelude::*;
+use erp_sdk::{ErrorKind, Operation, PrincipalKind, attachments::PORTAL_ATTACHMENT_READ};
 use tokio::io::{AsyncRead, ReadBuf};
 
 use super::access;
@@ -53,6 +51,7 @@ pub struct RouteContent {
     name: String,
     handle: BlobHandle,
     runtime: Arc<AttachmentRuntime>,
+    portal: bool,
 }
 
 impl std::fmt::Debug for RouteContent {
@@ -90,6 +89,11 @@ impl RouteContent {
         attachment_disposition: &str,
         allow_presign: bool,
     ) -> std::result::Result<Option<erp_sdk::blob::DownloadHandoff>, ContentOpenError> {
+        if self.portal {
+            // Keep renewed requests behind the business grant, including on object stores
+            // configured to hand internal users a reusable presigned download URL.
+            return Ok(None);
+        }
         self.handle
             .download_handoff(media_type, attachment_disposition, allow_presign)
             .await
@@ -205,7 +209,7 @@ pub async fn lookup_content(tx: &mut Transaction, id: i64) -> Result<ContentLook
     }
 }
 
-/// Resolve a stored blob or URL after the same parent and field authorization.
+/// Resolve a stored blob or URL using the read policy for the current principal.
 /// # Errors
 /// Propagates the database and storage failures of [`lookup_content`].
 pub async fn lookup_route(tx: &mut Transaction, id: i64) -> Result<ContentLookup> {
@@ -213,16 +217,27 @@ pub async fn lookup_route(tx: &mut Transaction, id: i64) -> Result<ContentLookup
         return Ok(ContentLookup::NotFound);
     }
     let env = tx.env();
-    // principal or an addon's portal grant, neither of which this route serves yet
-    if !env.su() && !tx.has_group(&env, "base.group_user").await? {
-        return Ok(ContentLookup::NotFound);
+    let portal = !env.su() && !tx.has_group(&env, "base.group_user").await?;
+    if portal {
+        let principal = env.principal();
+        if principal.kind() != PrincipalKind::User
+            || principal.actor().is_some()
+            || principal.scope().is_some()
+            || !tx.has_group(&env, "base.group_portal").await?
+        {
+            return Ok(ContentLookup::NotFound);
+        }
     }
     let targets = access::load_targets(tx, &[id]).await?;
-    if targets.len() != 1 {
+    let [target] = targets.as_slice() else {
         return Ok(ContentLookup::NotFound);
-    }
-    let verdict = access::allowed(tx, &env, &targets, Operation::Read).await?;
-    if verdict != [true] {
+    };
+    let readable = if portal {
+        portal_attachment_allowed(tx, &env, target, id).await?
+    } else {
+        access::allowed(tx, &env, &targets, Operation::Read).await? == [true]
+    };
+    if !readable {
         return Ok(ContentLookup::NotFound);
     }
     let rows = tx
@@ -243,6 +258,9 @@ pub async fn lookup_route(tx: &mut Transaction, id: i64) -> Result<ContentLookup
     let mimetype: Option<String> = row.try_get(3).map_err(|e| read(&e))?;
     let checksum: Option<String> = row.try_get(4).map_err(|e| read(&e))?;
     if kind.as_deref() == Some("url") {
+        if portal {
+            return Ok(ContentLookup::NotFound);
+        }
         let url: Option<String> = row.try_get(5).map_err(|e| read(&e))?;
         return Ok(url.map_or(ContentLookup::NotFound, ContentLookup::Url));
     }
@@ -262,5 +280,40 @@ pub async fn lookup_route(tx: &mut Transaction, id: i64) -> Result<ContentLookup
         name: name.unwrap_or_default(),
         handle,
         runtime: runtime(&env)?,
+        portal,
     }))
+}
+
+/// A business addon explicitly opts one parent model into signed customer downloads.
+/// A private record method receives the calling principal and the exact attachment ID.
+async fn portal_attachment_allowed(
+    tx: &mut Transaction,
+    env: &Env,
+    target: &access::Target,
+    file: i64,
+) -> Result<bool> {
+    let Some((model, parent)) = target.parent() else {
+        return Ok(false);
+    };
+    if target.res_field.is_some() || access::DENIED_PARENT_MODELS.contains(&model) {
+        return Ok(false);
+    }
+    let Some(spec) = tx.registry().model(model) else {
+        return Ok(false);
+    };
+    if !tx.has_method(spec.id, PORTAL_ATTACHMENT_READ) {
+        return Ok(false);
+    }
+    let row = env.records(model)?.browse([parent])?;
+    match row.call(tx, PORTAL_ATTACHMENT_READ, (file,)).await {
+        Err(e)
+            if matches!(
+                e.kind(),
+                ErrorKind::Access | ErrorKind::AccessDenied | ErrorKind::Missing
+            ) =>
+        {
+            Ok(false)
+        }
+        result => result,
+    }
 }
