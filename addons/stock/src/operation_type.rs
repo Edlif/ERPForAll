@@ -260,7 +260,7 @@ async fn create_sequence(
         } else {
             ("no_gap", "lock_timeout")
         };
-        // The caller's right to create the type was checked by `authorize`; the type's own
+        // The caller's right to configure the type was checked by `authorize`; its own
         // numbering is then created by the application with exactly these values.
         let sequence = env
             .sudo(true)
@@ -583,6 +583,64 @@ async fn operation_policies(
     }
     Ok(defaults)
 }
+/// Serialize edits of each operation type before deciding whether to provision its numbering.
+/// The locked row supplies the current link even when an earlier ORM read cached an empty value.
+async fn set_prefix(tx: &mut Transaction, types: &Records, prefix: &Arc<str>) -> Result<()> {
+    let field = types
+        .spec()
+        .field("sequence_id")
+        .ok_or_else(|| Error::invariant("Missing operation sequence field."))?;
+    tx.flush_fields(types.model_id(), &[field.id]).await?;
+    let owners = tx.query(
+        "SELECT id::int8, sequence_id::int8 FROM stock_picking_type WHERE id = ANY($1::int8[]) ORDER BY id FOR UPDATE",
+        &[&types.ids()],
+    ).await?;
+    for owner in owners {
+        let id: i64 = owner
+            .try_get(0)
+            .map_err(|e| Error::db("Invalid operation type ID.").with_source(e))?;
+        let sequence_id: Option<i64> = owner
+            .try_get(1)
+            .map_err(|e| Error::db("Invalid operation sequence ID.").with_source(e))?;
+        let record = types.browse([id])?;
+        let env = record.env();
+        let company = record.cell(tx, "company_id").await?;
+        let warehouse = record.cell(tx, "warehouse_id").await?;
+        let mut current = RawVals::new()
+            .set_cell("company_id", company.clone())
+            .set_cell("warehouse_id", warehouse);
+        if let Some(sid) = sequence_id {
+            let sequence = env.records("ir.sequence")?.browse([sid])?;
+            if !env.su()
+                && (!matches!(sequence.cell(tx, "code").await?, Cell::Null)
+                    || sequence.cell(tx, "company_id").await? != company)
+            {
+                return Err(Error::access(FOREIGN_NUMBERING));
+            }
+            let name = sequence_name(env, tx, &current, prefix).await?;
+            env.sudo(true)
+                .records("ir.sequence")?
+                .browse([sid])?
+                .write(
+                    tx,
+                    RawVals::new()
+                        .set_cell("name", Cell::Str(name.into()))
+                        .set_cell("prefix", Cell::Str(prefix.clone())),
+                )
+                .await?;
+        } else {
+            current.insert("sequence_code".into(), Cell::Str(prefix.clone()));
+            let sid = create_sequence(env, tx, &mut current)
+                .await?
+                .ok_or_else(|| Error::invariant("Missing new operation sequence."))?;
+            record
+                .write_base(tx, RawVals::new().set_cell("sequence_id", Cell::Id(sid)))
+                .await?;
+        }
+    }
+    Ok(())
+}
+
 pub(crate) async fn write(
     records: &Records,
     tx: &mut Transaction,
@@ -594,58 +652,71 @@ pub(crate) async fn write(
     }
     let records = records.clone();
     tx.savepoint(async move |tx| {
-        authorize(&records,tx,&vals,Operation::Write).await?;
-        if vals.contains("company_id"){crate::warehouse::check_company_write(&records,tx,&vals).await?;}
-        let policy_fields=["reservation_method","reservation_days_before","reservation_days_before_priority"];
-        let old_methods=if vals.contains("reservation_method") {
-            records.cells(tx,"reservation_method").await?
-        } else {Vec::new()};
+        authorize(&records, tx, &vals, Operation::Write).await?;
+        if vals.contains("company_id") {
+            crate::warehouse::check_company_write(&records, tx, &vals).await?;
+        }
+        let policy_fields = [
+            "reservation_method",
+            "reservation_days_before",
+            "reservation_days_before_priority",
+        ];
+        let old_methods = if vals.contains("reservation_method") {
+            records.cells(tx, "reservation_method").await?
+        } else {
+            Vec::new()
+        };
         // An unrelated edit must not demand read access to reservation configuration.
-        if policy_fields.iter().any(|field|vals.contains(field)) {
+        if policy_fields.iter().any(|field| vals.contains(field)) {
             for record in records.iter() {
-                let mut merged=vals.clone();
+                let mut merged = vals.clone();
                 for field in policy_fields {
-                    if !merged.contains(field){merged.insert(field.into(),record.cell(tx,field).await?);}
+                    if !merged.contains(field) {
+                        merged.insert(field.into(), record.cell(tx, field).await?);
+                    }
                 }
                 crate::operation_type_reservation::validate(&merged)?;
             }
         }
         // A prefix edit accompanied by a cleared sequence retains each row's current link,
         // as the sequence-edit contract specifies; no cross-row link is substituted.
-        if vals.contains("sequence_code") && matches!(vals.get("sequence_id"),Some(Cell::Null)) {vals.remove("sequence_id");}
+        if vals.contains("sequence_code") && matches!(vals.get("sequence_id"), Some(Cell::Null)) {
+            vals.remove("sequence_id");
+        }
         // The prefix lives on the linked sequence, which the caller has no right to write
         // directly: it is written below by the application after the type's own check.
-        let prefix_edit=vals.remove("sequence_code");
-        if prefix_edit.as_ref().is_some_and(|prefix| !matches!(prefix,Cell::Str(p) if !p.is_empty())) {
-            return Err(Error::validation("The sequence prefix of an operation type cannot be emptied; enter a new prefix."));
+        let prefix_edit = vals.remove("sequence_code");
+        if prefix_edit
+            .as_ref()
+            .is_some_and(|prefix| !matches!(prefix,Cell::Str(p) if !p.is_empty()))
+        {
+            return Err(Error::validation(
+                "The sequence prefix of an operation type cannot be emptied; enter a new prefix.",
+            ));
         }
-        let relinked:Vec<i64>=match vals.get("sequence_id") {
+        let relinked: Vec<i64> = match vals.get("sequence_id") {
             Some(Cell::Id(new)) => {
-                let new=Cell::Id(*new);
-                records.cells(tx,"sequence_id").await?.into_iter().zip(records.ids()).filter(|(old,_)|*old!=new).map(|(_,id)|id).collect()
+                let new = Cell::Id(*new);
+                records
+                    .cells(tx, "sequence_id")
+                    .await?
+                    .into_iter()
+                    .zip(records.ids())
+                    .filter(|(old, _)| *old != new)
+                    .map(|(_, id)| id)
+                    .collect()
             }
             _ => Vec::new(),
         };
-        sup.call(tx,&records,(vals.clone(),)).await?;
-        admit_links(records.env(),tx,&relinked,&[]).await?;
-        for record in records.iter() {
-            if let Some(Cell::Str(prefix))=prefix_edit.as_ref() {
-                let Cell::Id(sid)=record.cell(tx,"sequence_id").await? else {return Err(Error::user("Set a reference sequence before editing an operation type sequence prefix."));};
-                // A link made before this check existed: only a sequence without a lookup code, of
-                // the type's company, is written for the caller.
-                if !records.env().su() {
-                    let sequence=records.env().records("ir.sequence")?.browse([sid])?;
-                    let coded=!matches!(sequence.cell(tx,"code").await?,Cell::Null);
-                    if coded || sequence.cell(tx,"company_id").await?!=record.cell(tx,"company_id").await? {return Err(Error::access(FOREIGN_NUMBERING));}
-                }
-                let current=RawVals::new().set_cell("warehouse_id",record.cell(tx,"warehouse_id").await?);
-                let name=sequence_name(records.env(),tx,&current,prefix).await?;
-                records.env().sudo(true).records("ir.sequence")?.browse([sid])?.write(tx,RawVals::new().set_cell("name",Cell::Str(name.into())).set_cell("prefix",Cell::Str(prefix.clone()))).await?;
-            }
+        sup.call(tx, &records, (vals.clone(),)).await?;
+        admit_links(records.env(), tx, &relinked, &[]).await?;
+        if let Some(Cell::Str(prefix)) = prefix_edit.as_ref() {
+            set_prefix(tx, &records, prefix).await?;
         }
-        for (record,old) in records.iter().zip(old_methods) {
-            crate::operation_type_reservation::transition(&record,tx,&old).await?;
+        for (record, old) in records.iter().zip(old_methods) {
+            crate::operation_type_reservation::transition(&record, tx, &old).await?;
         }
         Ok(())
-    }).await
+    })
+    .await
 }

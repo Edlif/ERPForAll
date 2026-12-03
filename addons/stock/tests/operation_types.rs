@@ -1044,6 +1044,13 @@ async fn denied_field_precedes_side_effects_and_dependent_write_failure_rolls_ba
         error.message(),
         "Writing stock.picking.type.sequence_code is not allowed."
     );
+    assert_eq!(
+        row(&tx, "stock.picking.type", f.picking_type)
+            .cell(&mut tx, "sequence_id")
+            .await
+            .unwrap(),
+        Cell::Null
+    );
     let mid = create_move(&mut tx, move_values(&f, "confirmed", "0", f.picking_type)).await;
     let error = update(
         &mut tx,
@@ -1555,19 +1562,67 @@ async fn sequence_copy_overrides_and_warehouse_free_configuration_are_explicit()
             .unwrap(),
         text("RETAIN/")
     );
-    let no_sequence = row(&tx, "stock.picking.type", f.picking_type);
-    let error = update(
+    let empty = row(&tx, "stock.picking.type", f.picking_type).with_user(7);
+    update(
         &mut tx,
-        &no_sequence,
-        RawVals::new().set_cell("sequence_code", text("NO-LINK/")),
+        &empty,
+        RawVals::new().set_cell("sequence_code", text("NEW/")),
     )
     .await
-    .unwrap_err();
-    assert_eq!(error.kind(), ErrorKind::UserError);
+    .unwrap();
+    let Cell::Id(new_sequence) = empty.cell(&mut tx, "sequence_id").await.unwrap() else {
+        panic!("Saving a prefix must provision the operation type's numbering");
+    };
+    let seq = row(&tx, "ir.sequence", new_sequence);
     assert_eq!(
-        error.message(),
-        "Set a reference sequence before editing an operation type sequence prefix."
+        seq.cell(&mut tx, "company_id").await.unwrap(),
+        Cell::Id(f.company)
     );
+    assert_eq!(
+        seq.cell(&mut tx, "implementation").await.unwrap(),
+        text("no_gap")
+    );
+    assert_eq!(
+        seq.cell(&mut tx, "number_next").await.unwrap(),
+        Cell::Int(1)
+    );
+    let transfer = tx
+        .env()
+        .with_user(7)
+        .with_company(f.company)
+        .unwrap()
+        .records("stock.picking")
+        .unwrap()
+        .create(
+            &mut tx,
+            vec![RawVals::new().set_cell("picking_type_id", Cell::Id(f.picking_type))],
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        transfer.cell(&mut tx, "name").await.unwrap(),
+        text("NEW/00001")
+    );
+    update(
+        &mut tx,
+        &empty,
+        RawVals::new().set_cell("sequence_code", text("NEW/")),
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        empty.cell(&mut tx, "sequence_id").await.unwrap(),
+        Cell::Id(new_sequence)
+    );
+    let issued_next: i32 = tx
+        .query(
+            "SELECT number_next FROM ir_sequence WHERE id=$1",
+            &[&new_sequence],
+        )
+        .await
+        .unwrap()[0]
+        .get(0);
+    assert_eq!(issued_next, 2);
     let other_type = row(&tx, "stock.picking.type", f.other_picking_type);
     let error = update(
         &mut tx,
@@ -2066,5 +2121,124 @@ async fn stock_late_counter_and_drill_use_each_companys_business_day() {
     }
     tx.rollback().await.unwrap();
     drop(tx);
+    f.h.cleanup().await.unwrap();
+}
+
+#[tokio::test]
+async fn concurrent_first_prefix_edits_keep_one_company_sequence() {
+    let f = fixture().await;
+    let barrier = tokio::sync::Barrier::new(2);
+    async fn edit(f: &Fixture, barrier: &tokio::sync::Barrier) -> Result<()> {
+        let first = std::sync::atomic::AtomicBool::new(true);
+        f.h.orm()
+            .run(
+                erp_sdk::UserId::new(1)?,
+                erp_sdk::Context::new(),
+                async |tx| {
+                    let kind = tx
+                        .env()
+                        .records("stock.picking.type")?
+                        .browse([f.picking_type])?;
+                    let previous = kind.cell(tx, "sequence_id").await?;
+                    if first.swap(false, std::sync::atomic::Ordering::SeqCst) {
+                        assert_eq!(previous, Cell::Null);
+                        barrier.wait().await;
+                    }
+                    kind.write(tx, RawVals::new().set_cell("sequence_code", text("RACE/")))
+                        .await
+                },
+            )
+            .await
+    }
+    let (a, b) = tokio::join!(edit(&f, &barrier), edit(&f, &barrier));
+    a.unwrap();
+    b.unwrap();
+    let mut tx = f.h.begin().await.unwrap();
+    let kind = row(&tx, "stock.picking.type", f.picking_type);
+    let Cell::Id(sid) = kind.cell(&mut tx, "sequence_id").await.unwrap() else {
+        panic!("Missing sequence")
+    };
+    let matching = tx
+        .query(
+            "SELECT id::int8, number_next FROM ir_sequence WHERE company_id=$1 AND prefix='RACE/'",
+            &[&f.company],
+        )
+        .await
+        .unwrap();
+    assert_eq!(matching.len(), 1);
+    assert_eq!(matching[0].get::<_, i64>(0), sid);
+    assert_eq!(matching[0].get::<_, i32>(1), 1);
+    tx.rollback().await.unwrap();
+    f.h.cleanup().await.unwrap();
+}
+
+#[tokio::test]
+async fn setting_prefixes_in_a_batch_does_not_adopt_another_applications_numbering() {
+    let f = fixture().await;
+    let mut tx = f.h.begin().await.unwrap();
+    let foreign = create(
+        &mut tx,
+        "ir.sequence",
+        RawVals::new()
+            .set_cell("name", text("Documents"))
+            .set_cell("code", text("other.document"))
+            .set_cell("prefix", text("DOC/"))
+            .set_cell("company_id", Cell::Id(f.company))
+            .set_cell("implementation", text("no_gap")),
+    )
+    .await;
+    let second = create_picking_type(
+        &mut tx,
+        f.company,
+        "Secondary",
+        f.location,
+        f.other_location,
+    )
+    .await;
+    row(&tx, "stock.picking.type", second)
+        .write(
+            &mut tx,
+            RawVals::new().set_cell("sequence_id", Cell::Id(foreign)),
+        )
+        .await
+        .unwrap();
+    let both = tx
+        .env()
+        .with_user(7)
+        .records("stock.picking.type")
+        .unwrap()
+        .browse([f.picking_type, second])
+        .unwrap();
+    let err = update(
+        &mut tx,
+        &both,
+        RawVals::new().set_cell("sequence_code", text("STOCK/")),
+    )
+    .await
+    .unwrap_err();
+    assert_eq!(err.kind(), ErrorKind::Access, "{err}");
+    assert_eq!(
+        row(&tx, "stock.picking.type", f.picking_type)
+            .cell(&mut tx, "sequence_id")
+            .await
+            .unwrap(),
+        Cell::Null
+    );
+    assert_eq!(
+        row(&tx, "ir.sequence", foreign)
+            .cell(&mut tx, "prefix")
+            .await
+            .unwrap(),
+        text("DOC/")
+    );
+    let rows = tx
+        .query(
+            "SELECT count(*) FROM ir_sequence WHERE prefix='STOCK/'",
+            &[],
+        )
+        .await
+        .unwrap();
+    assert_eq!(rows[0].get::<_, i64>(0), 0);
+    tx.rollback().await.unwrap();
     f.h.cleanup().await.unwrap();
 }
