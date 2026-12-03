@@ -157,6 +157,7 @@ async fn check(case: Case<'_>) {
     )
     .await;
     let mut final_operation = None;
+    let mut workcenter = None;
     if case.phases {
         let center = create(
             &mut tx,
@@ -166,6 +167,15 @@ async fn check(case: Case<'_>) {
                 .set_cell("company_id", Cell::Id(company)),
         )
         .await;
+        assert!(
+            center
+                .related(&mut tx, "workorder_ids")
+                .await
+                .unwrap()
+                .is_empty()
+        );
+        let before = center.cell(&mut tx, "dashboard_card").await.unwrap();
+        workcenter = Some((center.clone(), before));
         for (sequence, name) in [(10, "Blend"), (20, "Separate and pack")] {
             final_operation = Some(
                 create(
@@ -187,6 +197,7 @@ async fn check(case: Case<'_>) {
     if let Some(co) = secondary {
         components.push((co, "co_product", 1));
     }
+    let material_count = components.len();
     for (prod, role, n) in components {
         create(
             &mut tx,
@@ -233,10 +244,33 @@ async fn check(case: Case<'_>) {
             .set_cell("quantity", Cell::Decimal(2.into())),
     )
     .await;
+    for field in ["material_ids", "workorder_ids", "event_ids"] {
+        assert!(order.related(&mut tx, field).await.unwrap().is_empty());
+    }
     order
         .call::<(), ()>(&mut tx, "action_release", ())
         .await
         .unwrap();
+    assert_eq!(
+        order.related(&mut tx, "material_ids").await.unwrap().len(),
+        material_count
+    );
+    let released_work = order.related(&mut tx, "workorder_ids").await.unwrap();
+    assert_eq!(released_work.len(), if case.phases { 2 } else { 0 });
+    if let Some((center, before)) = workcenter {
+        assert_eq!(
+            center
+                .related(&mut tx, "workorder_ids")
+                .await
+                .unwrap()
+                .ids(),
+            released_work.ids()
+        );
+        assert_ne!(
+            center.cell(&mut tx, "dashboard_card").await.unwrap(),
+            before
+        );
+    }
     let oid = order.int().unwrap();
     let work = tx
         .query(
@@ -253,6 +287,12 @@ async fn check(case: Case<'_>) {
             .unwrap()
             .browse([row.get::<_, i64>(0)])
             .unwrap();
+        assert!(
+            op.related(&mut tx, "confirmation_ids")
+                .await
+                .unwrap()
+                .is_empty()
+        );
         op.call::<_, ()>(
             &mut tx,
             "record_operation",
@@ -260,6 +300,10 @@ async fn check(case: Case<'_>) {
         )
         .await
         .unwrap();
+        assert_eq!(
+            op.related(&mut tx, "confirmation_ids").await.unwrap().len(),
+            1
+        );
         op.call::<_, ()>(
             &mut tx,
             "record_operation",
@@ -347,6 +391,14 @@ async fn check(case: Case<'_>) {
         .call(&mut tx, "record_event", first.clone())
         .await
         .unwrap();
+    assert!(
+        order
+            .related(&mut tx, "event_ids")
+            .await
+            .unwrap()
+            .ids()
+            .contains(&event)
+    );
     assert_eq!(
         order
             .call::<_, i64>(&mut tx, "record_event", first)
@@ -370,10 +422,25 @@ async fn check(case: Case<'_>) {
                 .set_cell("reason", Cell::Str("Damaged in handling".into())),
         )
         .await;
+        for field in ["picking_id", "move_id"] {
+            assert!(damaged.related(&mut tx, field).await.unwrap().is_empty());
+        }
         damaged
             .call::<(), ()>(&mut tx, "action_post", ())
             .await
             .unwrap();
+
+        let picking = damaged.related(&mut tx, "picking_id").await.unwrap();
+        let movement = damaged.related(&mut tx, "move_id").await.unwrap();
+        assert_eq!(
+            movement
+                .related(&mut tx, "picking_id")
+                .await
+                .unwrap()
+                .int()
+                .unwrap(),
+            picking.int().unwrap()
+        );
 
         let original_input: i64 = tx
             .query(

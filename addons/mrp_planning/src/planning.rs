@@ -700,9 +700,8 @@ impl MrpSupplyProposal {
         let production = (model == "mrp.production").then_some(document);
         let purchase = (model == "purchase.order").then_some(document);
         tx.execute(LINK_SUPPLY,&[&id,&production,&purchase,&env.uid()]).await?;
-        this.as_records()
-            .modified_external(tx, &["state", "production_id", "purchase_id"])
-            .await?;
+        tx.invalidate_records(this.as_records(), Some(&["production_id", "purchase_id"])).await?;
+        this.as_records().modified_external(tx, &["state"]).await?;
         Ok(open_form("Approved Supply", model, document))
         }).await
     }

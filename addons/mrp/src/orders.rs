@@ -276,9 +276,9 @@ impl Production {
             ));
         }
         let uid = this.env().uid();
-        tx.execute("INSERT INTO mrp_workorder (name,company_id,production_id,operation_id,workcenter_id,sequence,instructions,duration_minutes,state,actual_minutes,create_uid,write_uid,create_date,write_date)
+        let centers = tx.query("WITH created AS (INSERT INTO mrp_workorder (name,company_id,production_id,operation_id,workcenter_id,sequence,instructions,duration_minutes,state,actual_minutes,create_uid,write_uid,create_date,write_date)
            SELECT o.name||' · '||op.name,o.company_id,o.id,op.id,op.workcenter_id,op.sequence,op.instructions,op.duration_minutes,'ready',0,$2,$2,now(),now()
-             FROM mrp_production o JOIN mrp_routing_operation op ON op.bom_id=o.bom_id WHERE o.id=$1 ORDER BY op.sequence",&[&id,&uid]).await?;
+             FROM mrp_production o JOIN mrp_routing_operation op ON op.bom_id=o.bom_id WHERE o.id=$1 ORDER BY op.sequence RETURNING workcenter_id) SELECT DISTINCT workcenter_id FROM created",&[&id,&uid]).await?;
         tx.execute("WITH steps AS (SELECT id, lag(id) OVER (ORDER BY sequence,id) AS previous FROM mrp_workorder WHERE production_id=$1)
             UPDATE mrp_workorder w SET predecessor_id=s.previous FROM steps s WHERE s.id=w.id AND s.previous IS NOT NULL",&[&id]).await?;
         tx.execute(RELEASE_MATERIALS, &[&id, &uid]).await?;
@@ -287,8 +287,14 @@ impl Production {
             &[&id, &uid],
         )
         .await?;
-        r.modified_external(tx, &["state", "material_ids", "workorder_ids"])
-            .await?;
+        // Set-based creation changes inverse lists on the order and its work centers.
+        tx.invalidate_records(r, Some(&["material_ids", "workorder_ids"])).await?;
+        let center_ids = centers.iter().map(|row| row.try_get::<_,i64>(0).map_err(db)).collect::<Result<Vec<_>>>()?;
+        if !center_ids.is_empty() {
+            let centers = this.env().records("mrp.workcenter")?.browse(center_ids)?;
+            tx.invalidate_records(&centers, Some(&["workorder_ids","dashboard_card"])).await?;
+        }
+        r.modified_external(tx, &["state"]).await?;
         r.call::<(), ()>(tx, "_mrp_after_release", ()).await
         }).await
     }

@@ -256,8 +256,7 @@ async fn backflush(
             &[&consumption.int()?, &event],
         )
         .await?;
-        consumption
-            .modified_external(tx, &["trigger_event_id"])
+        tx.invalidate_records(&consumption, Some(&["trigger_event_id"]))
             .await?;
         consumption.call::<(), ()>(tx, "action_post", ()).await?;
     }
@@ -323,8 +322,7 @@ async fn stock(event: &Records, tx: &mut Transaction, m: &Movement) -> Result<()
         &[&event.int()?, &pid, &mid],
     )
     .await?;
-    event
-        .modified_external(tx, &["picking_id", "move_id"])
+    tx.invalidate_records(event, Some(&["picking_id", "move_id"]))
         .await?;
     env.records("stock.move.line")?
         .create(
@@ -532,10 +530,7 @@ async fn post(event: &Records, tx: &mut Transaction) -> Result<()> {
     )
     .await?;
     order
-        .modified_external(
-            tx,
-            &["state", "produced_qty", "short_close_reason", "event_ids"],
-        )
+        .modified_external(tx, &["state", "produced_qty", "short_close_reason"])
         .await?;
     event
         .env()

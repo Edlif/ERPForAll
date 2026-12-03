@@ -53,7 +53,8 @@ async fn change(
     }
     tx.execute("INSERT INTO mrp_operation_confirmation(workorder_id,event_key,action,changed,create_uid,write_uid,create_date,write_date)
         VALUES($1,$2,$3,$5,$4,$4,now(),now())",&[&id,&key,&action,&r.env().uid(),&(state!=next)]).await?;
-    r.modified_external(tx, &["confirmation_ids"]).await?;
+    tx.invalidate_records(r, Some(&["confirmation_ids"]))
+        .await?;
     if state == next {
         return Ok(());
     }

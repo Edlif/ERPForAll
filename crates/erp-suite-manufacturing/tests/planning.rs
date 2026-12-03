@@ -121,7 +121,14 @@ fn forecasts_become_one_traceable_purchase_and_are_covered_on_the_next_run() {
             .unwrap()
             .browse([proposals[0].get::<_, i64>(0)])
             .unwrap();
+        assert!(pr.related(&mut tx, "purchase_id").await.unwrap().is_empty());
         let accepted = action(&pr, &mut tx, "action_approve").await;
+        let purchase = pr
+            .related(&mut tx, "purchase_id")
+            .await
+            .unwrap()
+            .int()
+            .unwrap();
         assert_eq!(action(&pr, &mut tx, "action_approve").await, accepted);
         action(&plan, &mut tx, "action_plan").await;
         let results = tx
@@ -133,7 +140,7 @@ fn forecasts_become_one_traceable_purchase_and_are_covered_on_the_next_run() {
             .unwrap();
         assert_eq!(results.len(), 1);
         assert_eq!(results[0].get::<_, &str>(0), "approved");
-        assert!(results[0].get::<_, Option<i64>>(1).is_some());
+        assert_eq!(results[0].get::<_, Option<i64>>(1), Some(purchase));
     });
 }
 
