@@ -1460,7 +1460,7 @@ pub async fn reverse_move_with_options(
                         COALESCE(ARRAY(SELECT r.account_tax_id::int8 FROM account_move_line_account_tax_rel r \
                                        WHERE r.account_move_line_id = l.id ORDER BY r.account_tax_id), '{}'), \
                         l.analytic_account_id::int8, l.trading_partner_company_id::int8, \
-                        CASE WHEN a.asset_type = 'cip' AND a.state IN ('draft', 'cip') THEN l.asset_id::int8 ELSE NULL END, l.analytic_distribution, l.bill_dimension_allocation \
+                        CASE WHEN a.asset_type = 'cip' AND a.state IN ('draft', 'cip') THEN l.asset_id::int8 ELSE NULL END, l.analytic_distribution, l.bill_dimension_allocation, l.sequence \
                  FROM account_move_line l \
                  LEFT JOIN account_asset a ON a.id = l.asset_id \
                  WHERE l.move_id = $1 ORDER BY l.sequence, l.id",
@@ -1493,7 +1493,7 @@ pub async fn reverse_move_with_options(
         for lrow in line_rows {
             let src_line_id: i64 = lrow.try_get(0).map_err(db)?;
             let display_type: String = lrow.try_get(4).map_err(db)?;
-            if rev_type != "entry" && display_type != "product" {
+            if rev_type != "entry" && display_type != "product" && !TEXT_LINE_TYPES.contains(&display_type.as_str()) {
                 continue;
             }
             let account_id: Option<i64> = lrow.try_get(1).map_err(db)?;
@@ -1535,6 +1535,7 @@ pub async fn reverse_move_with_options(
                 lvals.insert("name".into(), Cell::Str(lbl.into()));
             }
             lvals.insert("display_type".into(), Cell::Str(display_type.into()));
+            lvals.insert("sequence".into(), Cell::Int(lrow.try_get(19).map_err(db)?));
             lvals.insert("currency_id".into(), Cell::Id(l_cur));
             if rev_type == "entry" {
                 lvals.insert("balance".into(), Cell::Decimal(-balance));

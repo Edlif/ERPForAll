@@ -70,7 +70,7 @@ struct SalesInvoiceItem {
 #[extend(AccountMove, addon = "sale")]
 struct SalesInvoiceHeader {}
 
-const INCOMPATIBLE: &str = "A sales invoice line must match the confirmed order's billing partner, company, currency, product and unit on a customer invoice or credit note.";
+const INCOMPATIBLE: &str = "A sales invoice line must match the confirmed order's billing partner, company and currency. Product items require the same product and unit. Sections and notes require the same layout type.";
 
 fn decode(err: impl std::error::Error + Send + Sync + 'static) -> Error {
     Error::db("Reading the sales invoice association failed.").with_source(err)
@@ -728,13 +728,17 @@ async fn check_links(tx: &mut Transaction, ids: Vec<i64>, owner: &'static str) -
         WHERE {owner} = ANY($1) AND (m.move_type NOT IN ('out_invoice','out_refund')
         OR m.partner_id IS DISTINCT FROM o.partner_invoice_id
         OR m.company_id IS DISTINCT FROM o.company_id OR m.currency_id IS DISTINCT FROM o.currency_id
-        OR s.display_type IS NOT NULL OR l.display_type IS DISTINCT FROM 'product'
-        OR (NOT COALESCE(s.is_downpayment, false) AND s.product_id IS NULL)
-        OR (CASE WHEN s.bundle_snapshot->>'mode'='pick' THEN part IS NULL OR link.bundle_quantity IS DISTINCT FROM l.quantity OR link.bundle_price IS DISTINCT FROM l.price_unit OR COALESCE(l.discount,0)<>0
+        OR CASE WHEN s.display_type IS NOT NULL THEN
+                s.display_type NOT IN ('line_section','line_subsection','line_note')
+                OR l.display_type IS DISTINCT FROM s.display_type OR link.bundle_slot IS NOT NULL
+            ELSE l.display_type IS DISTINCT FROM 'product'
+                OR (NOT COALESCE(s.is_downpayment, false) AND s.product_id IS NULL)
+                OR CASE WHEN s.bundle_snapshot->>'mode'='pick' THEN part IS NULL OR link.bundle_quantity IS DISTINCT FROM l.quantity OR link.bundle_price IS DISTINCT FROM l.price_unit OR COALESCE(l.discount,0)<>0
                     OR (part->>'product')::bigint IS DISTINCT FROM l.product_id OR (part->>'unit')::bigint IS DISTINCT FROM l.product_uom_id
                     OR ARRAY(SELECT (v #>> '{{}}')::bigint FROM jsonb_array_elements(part->'taxes') v ORDER BY 1)
                     IS DISTINCT FROM ARRAY(SELECT r.account_tax_id::bigint FROM account_move_line_account_tax_rel r WHERE r.account_move_line_id=l.id ORDER BY 1)
-                 ELSE link.bundle_slot IS NOT NULL OR s.product_id IS DISTINCT FROM l.product_id OR s.product_uom_id IS DISTINCT FROM l.product_uom_id END)) LIMIT 1");
+                    ELSE link.bundle_slot IS NOT NULL OR s.product_id IS DISTINCT FROM l.product_id OR s.product_uom_id IS DISTINCT FROM l.product_uom_id END
+            END) LIMIT 1");
     if !tx.query(&query, &[&ids]).await?.is_empty() {
         return Err(Error::validation(INCOMPATIBLE));
     }
