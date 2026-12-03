@@ -89,7 +89,9 @@ impl AccountMove {
                 return Ok(());
             };
             let adopting = doc.with_context([(LOOKUP_CONTEXT, Value::Int(mid))]);
-            Box::pin(crate::moves::post_moves(tx, &adopting)).await?;
+            // Invoke the whole addon method chain. Confirmed purchase and sales orders
+            // own posting checks which are outside Accounting's base implementation.
+            Box::pin(adopting.call::<_, ()>(tx, "action_post", ())).await?;
             if ledger_digest(tx, mid).await? != original {
                 return Err(Error::validation(
                     "Normal posting would replace or change an original journal item.",

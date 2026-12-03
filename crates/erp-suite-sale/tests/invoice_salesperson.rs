@@ -859,3 +859,6 @@ fn retyping_a_posted_invoice_names_only_the_written_fields() {
 
 #[path = "invoice_salesperson/trade_history.rs"]
 mod trade_history;
+
+#[path = "invoice_salesperson/issued_post.rs"]
+mod issued_post;
