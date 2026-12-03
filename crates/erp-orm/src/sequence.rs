@@ -571,6 +571,41 @@ enum LockTarget {
     DateRange(i64),
 }
 
+/// Advance one transactional counter and notify the ORM of the exact changed row and field.
+async fn advance_gapless(
+    tx: &mut Transaction,
+    env: &Env,
+    record: &SequenceRecordData,
+    target: LockTarget,
+    mode: SequenceWaitMode,
+) -> Result<i32> {
+    let (model, id, sql) = match target {
+        LockTarget::Sequence => (
+            "ir.sequence",
+            record.seq_id,
+            "UPDATE ir_sequence SET number_next=$1 WHERE id=$2",
+        ),
+        LockTarget::DateRange(id) => (
+            "ir.sequence.date_range",
+            id,
+            "UPDATE ir_sequence_date_range SET number_next=$1 WHERE id=$2",
+        ),
+    };
+    let counter = env.records(model)?.browse([id])?;
+    let field = counter
+        .spec()
+        .field("number_next")
+        .ok_or_else(|| Error::programming(format!("{model} needs a stored number_next field.")))?;
+    tx.flush_fields(counter.model_id(), &[field.id]).await?;
+    let current = lock_number_next(tx, target, mode, record).await?;
+    let next = current
+        .checked_add(record.number_increment)
+        .ok_or_else(|| Error::validation("Sequence number overflow"))?;
+    tx.execute(sql, &[&next, &id]).await?;
+    counter.modified_external(tx, &["number_next"]).await?;
+    Ok(current)
+}
+
 /// Lock the counter row of a gapless draw in `mode` and read `number_next` (/036,
 ///
 /// `LockTimeout`: `FOR UPDATE`, bounded by the transaction's `lock_timeout`. The transaction
@@ -794,22 +829,14 @@ where
                 Error::validation(format!("Sequence number overflow: {n} exceeds i32 bounds"))
             })?
         } else {
-            let current = lock_number_next(
+            advance_gapless(
                 tx,
+                env,
+                &record,
                 LockTarget::DateRange(r_id),
                 effective_wait_mode,
-                &record,
             )
-            .await?;
-            let next = current
-                .checked_add(record.number_increment)
-                .ok_or_else(|| Error::validation("Sequence number overflow"))?;
-            tx.execute(
-                "UPDATE ir_sequence_date_range SET number_next = $1 WHERE id = $2",
-                &[&next, &r_id],
-            )
-            .await?;
-            current
+            .await?
         };
         (drawn, r_date_from)
     } else {
@@ -829,17 +856,7 @@ where
                 Error::validation(format!("Sequence number overflow: {n} exceeds i32 bounds"))
             })?
         } else {
-            let current =
-                lock_number_next(tx, LockTarget::Sequence, effective_wait_mode, &record).await?;
-            let next = current
-                .checked_add(record.number_increment)
-                .ok_or_else(|| Error::validation("Sequence number overflow"))?;
-            tx.execute(
-                "UPDATE ir_sequence SET number_next = $1 WHERE id = $2",
-                &[&next, &record.seq_id],
-            )
-            .await?;
-            current
+            advance_gapless(tx, env, &record, LockTarget::Sequence, effective_wait_mode).await?
         };
         (drawn, target_date)
     };

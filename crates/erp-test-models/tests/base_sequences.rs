@@ -2412,3 +2412,126 @@ async fn a_role_without_schema_rights_is_refused_a_standard_sequence_by_name() {
         .unwrap();
     h.cleanup().await.unwrap();
 }
+
+#[tokio::test]
+async fn cached_gapless_counters_follow_native_draw_and_savepoint_rollback() {
+    let h = seq_harness().await;
+    let mut tx = h.begin().await.unwrap();
+    let normal = create_seq(
+        &mut tx,
+        "Plain sequence",
+        "counter.plain",
+        "no_gap",
+        None,
+        None,
+        0,
+        1,
+        10,
+        None,
+        false,
+    )
+    .await;
+    let scoped = create_seq(
+        &mut tx,
+        "Dated sequence",
+        "counter.dated",
+        "no_gap",
+        None,
+        None,
+        0,
+        5,
+        20,
+        None,
+        true,
+    )
+    .await;
+    let env = tx.env();
+    let parent = env
+        .records("ir.sequence")
+        .unwrap()
+        .browse([scoped])
+        .unwrap();
+    let plain = env
+        .records("ir.sequence")
+        .unwrap()
+        .browse([normal])
+        .unwrap();
+    let day = Date::from_ymd(2026, 4, 1).unwrap();
+    assert_eq!(
+        sequence::draw_by_id(&mut tx, &env, scoped, Some(day))
+            .await
+            .unwrap(),
+        "20"
+    );
+    let range_id = tx
+        .query(
+            "SELECT id::int8 FROM ir_sequence_date_range WHERE sequence_id=$1",
+            &[&scoped],
+        )
+        .await
+        .unwrap()[0]
+        .get::<_, i64>(0);
+    let range = env
+        .records("ir.sequence.date_range")
+        .unwrap()
+        .browse([range_id])
+        .unwrap();
+    for (record, expected) in [(&plain, 10), (&range, 25), (&parent, 20)] {
+        assert_eq!(
+            record.cell(&mut tx, "number_next").await.unwrap(),
+            erp_fields::Cell::Int(expected)
+        );
+    }
+    assert_eq!(
+        sequence::draw_by_id(&mut tx, &env, normal, None)
+            .await
+            .unwrap(),
+        "10"
+    );
+    assert_eq!(
+        plain.cell(&mut tx, "number_next").await.unwrap(),
+        erp_fields::Cell::Int(11)
+    );
+    assert!(tx.is_cached(&range, "number_next").unwrap());
+    assert_eq!(
+        sequence::draw_by_id(&mut tx, &env, scoped, Some(day))
+            .await
+            .unwrap(),
+        "25"
+    );
+    assert_eq!(
+        range.cell(&mut tx, "number_next").await.unwrap(),
+        erp_fields::Cell::Int(30)
+    );
+    assert!(tx.is_cached(&plain, "number_next").unwrap());
+    assert_eq!(
+        parent.cell(&mut tx, "number_next").await.unwrap(),
+        erp_fields::Cell::Int(20)
+    );
+    let aborted: erp_fields::Result<()> = tx
+        .savepoint(async |tx| {
+            sequence::draw_by_id(tx, &env, normal, None).await?;
+            sequence::draw_by_id(tx, &env, scoped, Some(day)).await?;
+            assert_eq!(
+                plain.cell(tx, "number_next").await?,
+                erp_fields::Cell::Int(12)
+            );
+            assert_eq!(
+                range.cell(tx, "number_next").await?,
+                erp_fields::Cell::Int(35)
+            );
+            Err(Error::user("Stop the synthetic savepoint"))
+        })
+        .await;
+    assert!(aborted.is_err());
+    assert_eq!(
+        plain.cell(&mut tx, "number_next").await.unwrap(),
+        erp_fields::Cell::Int(11)
+    );
+    assert_eq!(
+        range.cell(&mut tx, "number_next").await.unwrap(),
+        erp_fields::Cell::Int(30)
+    );
+    tx.rollback().await.unwrap();
+    h.cleanup().await.unwrap();
+}
