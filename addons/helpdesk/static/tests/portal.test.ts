@@ -38,7 +38,7 @@ test("a supported active-record link checks the ticket without visiting its dire
   const previous = window.location.href;
   try {
     window.history.replaceState(null, "", "/erp/action-5?active_id=47&cids=2");
-    const {env, call} = mount("helpdesk.my_tickets");
+    const {env, call} = mount("helpdesk.my_tickets", undefined, {...detail,id:47});
     const screen = await tickets(env);
     expect(call).toHaveBeenCalledWith("helpdesk.ticket", "portal_detail", expect.objectContaining({ticket_id: 47}), expect.anything());
     expect(call.mock.calls.some(([,method]) => method === "portal_index")).toBe(false);
@@ -52,6 +52,25 @@ test("a supported active-record link checks the ticket without visiting its dire
   } finally {
     window.history.replaceState(null, "", previous);
   }
+});
+
+test("returning to the ticket list and selecting a case preserve its reload address", async () => {
+  const previous = window.location.href;
+  try {
+    window.history.replaceState({tab: 1}, "", "/erp/action-5?active_id=19&cids=2");
+    const {env} = mount("helpdesk.my_tickets");
+    const screen = await tickets(env);
+    const back = [...env.host.querySelectorAll("button")].find(button => button.textContent === "Back to tickets");
+    back!.click();
+    await vi.waitFor(() => expect(env.host.textContent).toContain("My support tickets"));
+    expect(window.location.search).toBe("?cids=2");
+    const ticket = [...env.host.querySelectorAll("button")].find(button => button.textContent?.includes("HD-19"));
+    ticket!.click();
+    await vi.waitFor(() => expect(new URL(window.location.href).searchParams.get("active_id")).toBe("19"));
+    expect(new URL(window.location.href).searchParams.get("cids")).toBe("2");
+    expect(window.history.state).toEqual({tab: 1});
+    screen.dispose();
+  } finally { window.history.replaceState(null, "", previous); }
 });
 
 test("a directly invited customer sees only the resolution action granted for this ticket", async () => {

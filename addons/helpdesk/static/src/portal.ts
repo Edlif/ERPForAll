@@ -146,10 +146,21 @@ async function screen(env: ClientActionEnvironment, agent: boolean): Promise<Cli
     block.append(field(t("Support team"), team), field(t("Subject"), title), field(t("Description"), body), send);
     page.append(block, action(t("Back to tickets"), () => leaveDraft(() => listPage(0))));
   }
+  function addressTicket(ticket: number | null) {
+    const address = new URL(window.location.href);
+    if (agent || address.pathname !== `/erp/action-${env.action.id}`) return;
+    const current = address.searchParams.get("active_id");
+    const next = ticket === null ? null : String(ticket);
+    if (current === next) return;
+    if (next === null) address.searchParams.delete("active_id");
+    else address.searchParams.set("active_id", next);
+    window.history.replaceState(window.history.state, "", address);
+  }
+
   async function listPage(cursor: number) {
     const response = row(await read("portal_index", { before_id: cursor }));
     if (disposed) return;
-    selected = 0; loaded = null; teams = list(response["teams"]);
+    selected = 0; addressTicket(null); loaded = null; teams = list(response["teams"]);
     const batch = list(response["tickets"]); items = cursor ? [...items, ...batch] : batch;
     ticketPage = Number(response["before_id"]); reset(); heading("", t("My support tickets"));
     if (teams.length) page.append(button(t("New ticket"), createForm, "erp-button primary"));
@@ -256,7 +267,7 @@ async function screen(env: ClientActionEnvironment, agent: boolean): Promise<Cli
   }
   function renderDetail(item: Data) {
     if (disposed) return;
-    reset(); loaded = item; selected = id(item["id"]);
+    reset(); loaded = item; selected = id(item["id"]); addressTicket(selected);
     if (!agent) page.append(action(t("Back to tickets"), () => leaveDraft(() => listPage(0))));
     heading(string(item["reference"]), string(item["name"]));
     if (agent && typeof item["portal_path"] === "string") {
