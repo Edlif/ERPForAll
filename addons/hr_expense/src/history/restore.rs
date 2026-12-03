@@ -84,6 +84,52 @@ struct Evidence {
     items: Vec<(String, RawVals)>,
     receipts: Vec<(Option<String>, RawVals)>,
 }
+/// Personal access to a source-only claimant is explicit. The employee path retains
+/// the ordinary membership check and the report's existing self/team rules.
+async fn claimant(tx: &mut Transaction, original: &Json, company: i64) -> Result<RawVals> {
+    let source = &original["claimant"];
+    if let Some(employee) = optional_id(original, "employee_id")? {
+        if !source.is_null() {
+            return Err(Error::validation("Choose exactly one historical claimant."));
+        }
+        if tx
+            .query(
+                "SELECT 1 FROM hr_employee WHERE id=$1 AND company_id=$2",
+                &[&employee, &company],
+            )
+            .await?
+            .is_empty()
+        {
+            return Err(Error::validation(
+                "The claimant does not belong to the original company.",
+            ));
+        }
+        return Ok(RawVals::new().set_cell("employee_id", Cell::Id(employee)));
+    }
+    keys(source, &["key", "name", "user_id"])?;
+    let mut values = RawVals::new()
+        .set_cell("claimant_key", Cell::Str(text(source, "key")?.into()))
+        .set_cell("claimant_name", Cell::Str(text(source, "name")?.into()));
+    if let Some(user) = optional_id(source, "user_id")? {
+        // A parked account has no effective access. If it becomes a portal or otherwise
+        // loses its internal role, the record rules still require an internal principal.
+        if tx
+            .query(
+                "SELECT 1 FROM res_users u JOIN res_company_users_rel m ON m.user_id=u.id
+                    WHERE u.id=$1 AND m.cid=$2 AND (NOT u.active OR NOT u.share)",
+                &[&user, &company],
+            )
+            .await?
+            .is_empty()
+        {
+            return Err(Error::validation(
+                "Choose an internal or inactive claimant account in the original company.",
+            ));
+        }
+        values.insert("claimant_user_id".into(), Cell::Id(user));
+    }
+    Ok(values)
+}
 async fn evidence(tx: &mut Transaction, env: &Env, v: &Json, company: i64) -> Result<Evidence> {
     keys(
         v,
@@ -93,6 +139,7 @@ async fn evidence(tx: &mut Transaction, env: &Env, v: &Json, company: i64) -> Re
             "name",
             "company_id",
             "employee_id",
+            "claimant",
             "company_currency_id",
             "date",
             "paid_by",
@@ -111,22 +158,8 @@ async fn evidence(tx: &mut Transaction, env: &Env, v: &Json, company: i64) -> Re
     if !v["metadata"].is_null() && !v["metadata"].is_object() {
         return Err(invalid("metadata"));
     }
-    let employee = number(v, "employee_id")?;
     let curr = number(v, "company_currency_id")?;
-    // The importer's company entitlement authorizes this existence check without
-    // requiring access to the employee's private HR profile.
-    if tx
-        .query(
-            "SELECT 1 FROM hr_employee WHERE id=$1 AND company_id=$2",
-            &[&employee, &company],
-        )
-        .await?
-        .is_empty()
-    {
-        return Err(Error::validation(
-            "The claimant does not belong to the original company.",
-        ));
-    }
+    let claimant = claimant(tx, v, company).await?;
     let legal = related(tx, env, "res.company", company).await?;
     if legal.cell(tx, "currency_id").await? != Cell::Id(curr) {
         return Err(Error::validation(
@@ -173,12 +206,11 @@ async fn evidence(tx: &mut Transaction, env: &Env, v: &Json, company: i64) -> Re
         }
     }
     let ledger = super::ledger::Ledger::read(tx, env, company, v).await?;
-    let mut report = RawVals::new()
+    let mut report = claimant
         .set_cell("source_system", Cell::Str(text(v, "source_system")?.into()))
         .set_cell("source_key", Cell::Str(text(v, "source_key")?.into()))
         .set_cell("name", Cell::Str(text(v, "name")?.into()))
         .set_cell("company_id", Cell::Id(company))
-        .set_cell("employee_id", Cell::Id(employee))
         .set_cell("company_currency_id", Cell::Id(curr))
         .set_cell("date", Cell::Date(date(v, "date")?))
         .set_cell("state", Cell::Str(state.into()))
@@ -406,6 +438,40 @@ async fn evidence(tx: &mut Transaction, env: &Env, v: &Json, company: i64) -> Re
 
 #[methods(Report, addon = "hr_expense")]
 impl Report {
+    /// Withdraw the personal grant while keeping the original document and its named claimant.
+    #[method]
+    #[rpc(effect=write)]
+    async fn revoke_claimant_access(this: &RecordSet<Report>, tx: &mut Transaction) -> Result<()> {
+        if !tx
+            .has_group(this.env(), "hr_expense.group_history_importer")
+            .await?
+        {
+            return Err(Error::access(
+                "Only an expense history importer can revoke original claimant access.",
+            ));
+        }
+        let report = this.as_records().ensure_one()?;
+        report.check_access(tx, Operation::Read).await?;
+        if report.cell(tx, "claimant_key").await? == Cell::Null {
+            return Err(Error::validation(
+                "Only a source claimant has a separate personal grant.",
+            ));
+        }
+        let Cell::Id(company) = report.cell(tx, "company_id").await? else {
+            return Err(invalid("company_id"));
+        };
+        let writable = privileged(this.env(), company)?
+            .records("hr.expense.history")?
+            .browse(report.ids().iter().copied())?;
+        writable.lock_for_update(tx, true).await?;
+        if writable.cell(tx, "claimant_user_id").await? != Cell::Null {
+            writable
+                .write(tx, RawVals::new().set_cell("claimant_user_id", Cell::Null))
+                .await?;
+        }
+        Ok(())
+    }
+
     #[method]
     #[rpc(effect=write,model)]
     async fn restore_original(

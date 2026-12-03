@@ -1,13 +1,13 @@
 id,name,model_id/id,group_id/id,operation,domain
-history_self,My historical claims,model_hr_expense_history,base.group_user,r,"[('employee_id.user_id','=',user.id)]"
+history_self,My historical claims,model_hr_expense_history,base.group_user,r,"['|',('employee_id.user_id','=',user.id),('claimant_user_id','=',user.id)]"
 history_team,Historical team claims,model_hr_expense_history,group_history_team_reader,r,"[('employee_id.parent_id.user_id','=',user.id)]"
 history_finance,Company historical claims,model_hr_expense_history,group_history_auditor,r,
 history_import,Restore source claims,model_hr_expense_history,group_history_importer,cr,
-history_item_self,My historical expense items,model_hr_expense_history_item,base.group_user,r,"[('report_id.employee_id.user_id','=',user.id)]"
+history_item_self,My historical expense items,model_hr_expense_history_item,base.group_user,r,"['|',('report_id.employee_id.user_id','=',user.id),('report_id.claimant_user_id','=',user.id)]"
 history_item_team,Team historical expense items,model_hr_expense_history_item,group_history_team_reader,r,"[('report_id.employee_id.parent_id.user_id','=',user.id)]"
 history_item_account,Company historical expense items,model_hr_expense_history_item,group_history_auditor,r,
 history_item_import,Verify imported expense items,model_hr_expense_history_item,group_history_importer,r,
-history_receipt_self,My historical receipts,model_hr_expense_history_receipt,base.group_user,r,"[('report_id.employee_id.user_id','=',user.id)]"
+history_receipt_self,My historical receipts,model_hr_expense_history_receipt,base.group_user,r,"['|',('report_id.employee_id.user_id','=',user.id),('report_id.claimant_user_id','=',user.id)]"
 history_receipt_team,Team historical receipts,model_hr_expense_history_receipt,group_history_team_reader,r,"[('report_id.employee_id.parent_id.user_id','=',user.id)]"
 history_receipt_account,Company historical receipts,model_hr_expense_history_receipt,group_history_auditor,r,
 history_receipt_import,Verify original receipt contents,model_hr_expense_history_receipt,group_history_importer,ru,

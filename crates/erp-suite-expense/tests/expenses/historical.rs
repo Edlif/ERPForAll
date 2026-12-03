@@ -319,5 +319,29 @@ fn completed_expense_evidence_binds_existing_books_and_keeps_the_receipt_private
     })
 }
 
+async fn person(tx: &mut Transaction, name: &str, group: i64, company: i64) -> i64 {
+    create(
+        tx,
+        "res.users",
+        RawVals::new()
+            .set_cell("name", Cell::Str(name.into()))
+            .set_cell("login", Cell::Str(name.into()))
+            .set_cell("company_id", Cell::Id(company))
+            .set_commands(
+                "company_ids",
+                [Command::link(RecId::from_real(company).unwrap())],
+            )
+            .set_commands(
+                "group_ids",
+                [Command::link(RecId::from_real(group).unwrap())],
+            ),
+    )
+    .await
+    .int()
+    .unwrap()
+}
+#[path = "historical/claimant.rs"]
+mod claimant;
+
 #[path = "historical/streamed.rs"]
 mod streamed;

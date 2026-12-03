@@ -5,27 +5,6 @@ use erp_orm::{GenerationAttachment, UserId};
 use erp_sdk::blob::{AttachmentLimits, AttachmentRuntime, MemoryStore};
 use std::sync::Arc;
 
-async fn person(tx: &mut Transaction, name: &str, group: i64, company: i64) -> i64 {
-    create(
-        tx,
-        "res.users",
-        RawVals::new()
-            .set_cell("name", Cell::Str(name.into()))
-            .set_cell("login", Cell::Str(name.into()))
-            .set_cell("company_id", Cell::Id(company))
-            .set_commands(
-                "company_ids",
-                [Command::link(RecId::from_real(company).unwrap())],
-            )
-            .set_commands(
-                "group_ids",
-                [Command::link(RecId::from_real(group).unwrap())],
-            ),
-    )
-    .await
-    .int()
-    .unwrap()
-}
 async fn stage(orm: &Orm, uid: i64, company: i64, bytes: &[u8]) -> String {
     let env = orm.env(
         UserId::new(uid).unwrap(),

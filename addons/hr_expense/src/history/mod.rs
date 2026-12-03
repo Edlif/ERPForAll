@@ -8,7 +8,8 @@ mod stream;
 
 #[model(name="hr.expense.history", description="Historical expense report", order="date desc,id desc",
     company_access=direct(field="company_id",branch="exact",empty="deny"),
-    constraints=[("_source","UNIQUE(company_id,source_system,source_key)","This historical expense report already exists."),("_move","UNIQUE(move_id)","This posted entry is already bound to a historical report.")])]
+    constraints=[("_source","UNIQUE(company_id,source_system,source_key)","This historical expense report already exists."),("_move","UNIQUE(move_id)","This posted entry is already bound to a historical report."),
+    ("_claimant","CHECK ((employee_id IS NOT NULL AND claimant_key IS NULL AND claimant_name IS NULL AND claimant_user_id IS NULL) OR (employee_id IS NULL AND NULLIF(BTRIM(claimant_key),'') IS NOT NULL AND NULLIF(BTRIM(claimant_name),'') IS NOT NULL))","Choose the original claimant or a company employee.")])]
 pub struct Report {
     #[field(char, required)]
     pub name: Option<Arc<str>>,
@@ -20,14 +21,29 @@ pub struct Report {
         ondelete = "restrict"
     )]
     pub company_id: Option<RecId>,
+    #[field(many2one, comodel = "hr.employee", index, ondelete = "restrict")]
+    pub employee_id: Option<RecId>,
+    #[field(
+        char,
+        readonly,
+        copy = false,
+        string = "Original claimant ID",
+        groups = "hr_expense.group_history_auditor,hr_expense.group_history_importer"
+    )]
+    pub claimant_key: Option<Arc<str>>,
+    #[field(char, readonly, copy = false, string = "Original claimant")]
+    pub claimant_name: Option<Arc<str>>,
     #[field(
         many2one,
-        comodel = "hr.employee",
-        required,
+        comodel = "res.users",
+        ondelete = "restrict",
         index,
-        ondelete = "restrict"
+        readonly,
+        copy = false,
+        string = "Original claimant reader",
+        groups = "hr_expense.group_history_auditor,hr_expense.group_history_importer"
     )]
-    pub employee_id: Option<RecId>,
+    pub claimant_user_id: Option<RecId>,
     #[field(date, required)]
     pub date: Option<Date>,
     #[field(char, required)]
