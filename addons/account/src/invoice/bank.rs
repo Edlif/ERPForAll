@@ -447,55 +447,60 @@ impl AccountMove {
         this: &RecordSet<AccountMove>,
         tx: &mut Transaction,
     ) -> Result<()> {
-        let ids = this.ids();
-        if ids.is_empty() {
-            return Ok(());
-        }
-        // only an entry with a bank account can break the rule
-        let banks = this.as_records().cells(tx, "partner_bank_id").await?;
-        if banks
-            .iter()
-            .all(|bank| matches!(bank, Cell::Null | Cell::Bool(false)))
-        {
-            return Ok(());
-        }
-        tx.flush().await?;
-        let rows = tx
-            .query(
-                &format!(
-                    "SELECT problem FROM (SELECT m.id, {RECIPIENT_PROBLEM} AS problem \
-                     FROM {RECIPIENT_JOINS} WHERE m.id = ANY($1::int8[])) t \
-                     WHERE problem IS NOT NULL ORDER BY id LIMIT 1"
-                ),
-                &[&ids],
-            )
-            .await?;
-        let Some(row) = rows.first() else {
-            return Ok(());
-        };
-        let problem: String = row.try_get(0).map_err(decode)?;
-        let message = match problem.as_str() {
-            "entry" => {
-                "Only invoices, bills and credit notes have a recipient bank account; journal \
-                 entries do not."
-            }
-            "inbound" => {
-                "The recipient bank account of a customer invoice or vendor credit note must be \
-                 one of the company's own bank accounts."
-            }
-            "no_partner" => "Choose the vendor or customer before the recipient bank account.",
-            "outbound" => {
-                "The recipient bank account of a vendor bill or customer credit note must be a \
-                 bank account of its vendor or customer."
-            }
-            other => {
-                return Err(Error::invariant(format!(
-                    "unknown recipient bank problem {other}"
-                )));
-            }
-        };
-        Err(Error::validation(message).with_fields(["partner_bank_id"]))
+        validate_recipient(tx, this.as_records()).await
     }
+}
+
+/// Reapply the statutory recipient rule to a staged document before adopting its ledger parties.
+pub(super) async fn validate_recipient(tx: &mut Transaction, moves: &Records) -> Result<()> {
+    let ids = moves.ids();
+    if ids.is_empty() {
+        return Ok(());
+    }
+    // only an entry with a bank account can break the rule
+    let banks = moves.cells(tx, "partner_bank_id").await?;
+    if banks
+        .iter()
+        .all(|bank| matches!(bank, Cell::Null | Cell::Bool(false)))
+    {
+        return Ok(());
+    }
+    tx.flush().await?;
+    let rows = tx
+        .query(
+            &format!(
+                "SELECT problem FROM (SELECT m.id, {RECIPIENT_PROBLEM} AS problem \
+                 FROM {RECIPIENT_JOINS} WHERE m.id = ANY($1::int8[])) t \
+                 WHERE problem IS NOT NULL ORDER BY id LIMIT 1"
+            ),
+            &[&ids],
+        )
+        .await?;
+    let Some(row) = rows.first() else {
+        return Ok(());
+    };
+    let problem: String = row.try_get(0).map_err(decode)?;
+    let message = match problem.as_str() {
+        "entry" => {
+            "Only invoices, bills and credit notes have a recipient bank account; journal \
+             entries do not."
+        }
+        "inbound" => {
+            "The recipient bank account of a customer invoice or vendor credit note must be \
+             one of the company's own bank accounts."
+        }
+        "no_partner" => "Choose the vendor or customer before the recipient bank account.",
+        "outbound" => {
+            "The recipient bank account of a vendor bill or customer credit note must be a \
+             bank account of its vendor or customer."
+        }
+        other => {
+            return Err(Error::invariant(format!(
+                "unknown recipient bank problem {other}"
+            )));
+        }
+    };
+    Err(Error::validation(message).with_fields(["partner_bank_id"]))
 }
 
 /// The onchange of the recipient bank account of a draft invoice: a bank account that does not

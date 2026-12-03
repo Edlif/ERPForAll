@@ -576,6 +576,14 @@ async fn sync(tx: &mut Transaction, env: &Env, move_ids: &[i64], redated: bool) 
     if invoices.is_empty() {
         return Ok(());
     }
+    // An ordinary posting keeps its existing ledger aggregate and performs no archive read.
+    // A context hint alone never qualifies a move: only the manager action can persist its receipt.
+    let issued = match env.context().get(super::issued_schedule::LOOKUP_CONTEXT) {
+        Some(Value::Int(candidate)) if move_ids.contains(&candidate) => {
+            Box::pin(super::issued_schedule::for_sync(tx, candidate)).await?
+        }
+        _ => None,
+    };
     let reconverted = if redated {
         foreign_invoices(tx, env, &invoices).await?
     } else {
@@ -606,6 +614,10 @@ async fn sync(tx: &mut Transaction, env: &Env, move_ids: &[i64], redated: bool) 
     let mut deletes = Vec::new();
     let mut totals = Vec::with_capacity(invoices.len());
     for invoice in &invoices {
+        let ledger_partner = issued
+            .filter(|(id, _)| *id == invoice.id)
+            .and_then(|(_, parent)| parent)
+            .or(invoice.partner);
         let sign = direction_sign(&invoice.move_type);
         let refund = is_refund(&invoice.move_type);
         let reconvert = reconverted.contains(&invoice.id);
@@ -690,10 +702,10 @@ async fn sync(tx: &mut Transaction, env: &Env, move_ids: &[i64], redated: bool) 
             if line.price_total != effective_price_total {
                 update.insert("price_total".into(), Cell::Decimal(effective_price_total));
             }
-            if line.partner != invoice.partner {
+            if line.partner != ledger_partner {
                 update.insert(
                     "partner_id".into(),
-                    invoice.partner.map_or(Cell::Null, Cell::Id),
+                    ledger_partner.map_or(Cell::Null, Cell::Id),
                 );
             }
             if !update.is_empty() {
@@ -722,10 +734,10 @@ async fn sync(tx: &mut Transaction, env: &Env, move_ids: &[i64], redated: bool) 
                     kept.insert(line.id);
                     let mut update = RawVals::new();
                     amounts_in(&mut update, line, invoice, amount_currency, reconvert);
-                    if line.partner != invoice.partner {
+                    if line.partner != ledger_partner {
                         update.insert(
                             "partner_id".into(),
-                            invoice.partner.map_or(Cell::Null, Cell::Id),
+                            ledger_partner.map_or(Cell::Null, Cell::Id),
                         );
                     }
                     if !update.is_empty() {
@@ -739,7 +751,7 @@ async fn sync(tx: &mut Transaction, env: &Env, move_ids: &[i64], redated: bool) 
                         .set_cell("name", Cell::Str(label.clone()))
                         .set_cell("account_id", Cell::Id(*account))
                         .set_cell("tax_repartition_line_id", Cell::Id(*rep))
-                        .set_cell("partner_id", invoice.partner.map_or(Cell::Null, Cell::Id))
+                        .set_cell("partner_id", ledger_partner.map_or(Cell::Null, Cell::Id))
                         .set_cell("amount_currency", Cell::Decimal(amount_currency)),
                 ),
             }
@@ -757,7 +769,16 @@ async fn sync(tx: &mut Transaction, env: &Env, move_ids: &[i64], redated: bool) 
     if !creates.is_empty() {
         items.create(tx, std::mem::take(&mut creates)).await?;
     }
-    let term_dues = sync_terms(tx, env, &items, &lines, &totals, &increments).await?;
+    let term_dues = sync_terms(
+        tx,
+        env,
+        &items,
+        &lines,
+        &totals,
+        &increments,
+        issued.map(|(id, _)| id),
+    )
+    .await?;
     // the header totals, written past the entry's write override (they trigger no sync); a
     // header whose stored values already match is not written
     let moves = env.records("account.move")?;
@@ -847,6 +868,7 @@ async fn sync_terms(
     lines: &[Line],
     totals: &[(&Invoice, Decimal, Decimal)],
     increments: &BTreeMap<i64, Increment>,
+    issued: Option<i64>,
 ) -> Result<BTreeMap<i64, Date>> {
     tx.flush().await?;
     let move_ids: Vec<i64> = totals.iter().map(|(i, _, _)| i.id).collect();
@@ -875,19 +897,6 @@ async fn sync_terms(
             .map_err(|e| Error::db(format!("An entry amount could not be read: {e}")))?;
         sums.insert(id, (parse(balance)?, parse(amount)?));
     }
-    // An ordinary posting keeps its existing ledger aggregate and performs no archive read.
-    // A context hint alone never qualifies a move: only the manager action can persist its receipt.
-    let issued = match env.context().get(super::issued_schedule::LOOKUP_CONTEXT) {
-        Some(Value::Int(candidate)) if move_ids.contains(&candidate) => tx
-            .query(
-                "SELECT id FROM account_move WHERE id=$1 AND issued_installments IS NOT NULL",
-                &[&candidate],
-            )
-            .await?
-            .first()
-            .map(|row| row.get::<_, i64>(0)),
-        _ => None,
-    };
     let term_accounts: Vec<i64> = lines
         .iter()
         .filter(|l| l.kind.as_ref() == "payment_term")
@@ -933,6 +942,9 @@ async fn sync_terms(
     let mut pending: BTreeMap<(i64, &str), BTreeSet<i64>> = BTreeMap::new();
     let mut selected = BTreeMap::new();
     for (invoice, _, _) in totals {
+        if issued == Some(invoice.id) {
+            continue;
+        }
         if sums
             .get(&invoice.id)
             .is_none_or(|(balance, amount)| balance.is_zero() && amount.is_zero())

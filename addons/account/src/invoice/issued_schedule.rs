@@ -12,6 +12,8 @@ use erp_sdk::serde_json::{Value as Json, json};
 
 use crate::moves::AccountMove;
 
+mod commercial_parent;
+
 pub(super) const LOOKUP_CONTEXT: &str = "lookup_issued_installments";
 
 #[methods(AccountMove, addon = "account")]
@@ -31,76 +33,152 @@ impl AccountMove {
         balances: Vec<String>,
         amounts_currency: Vec<String>,
     ) -> Result<()> {
-        let env = this.env();
-        if !env.su() && !tx.has_group(env, "account.group_account_manager").await? {
-            return Err(Error::access(
-                "Only Accounting Managers can post an original installment schedule.",
-            ));
-        }
-        this.as_records().check_access(tx, Operation::Write).await?;
-        let count = line_refs.len();
-        if this.ids().len() != 1
-            || !(1..=200).contains(&count)
-            || maturities.len() != count
-            || balances.len() != count
-            || amounts_currency.len() != count
-        {
-            return Err(Error::validation(
-                "Supply one commercial document and 1 to 200 complete installments.",
-            ));
-        }
-        let date = |v: &str| {
-            Date::parse_odoo(v)
-                .filter(|d| d.to_string() == v)
-                .ok_or_else(|| Error::validation("Supply a valid ISO date for each issued date."))
-        };
-        let amount = |v: &str| {
-            Decimal::from_str_exact(v).map_err(|_| {
-                Error::validation("Supply an exact decimal string for each installment amount.")
-            })
-        };
-        let issued_due = date(&issued_due)?;
-        let mut schedule = BTreeMap::new();
-        for (((alias, due), balance), foreign) in line_refs
-            .into_iter()
-            .zip(maturities)
-            .zip(balances)
-            .zip(amounts_currency)
-        {
-            if alias.len() > 512
-                || !alias
-                    .split_once('.')
-                    .is_some_and(|(m, n)| !m.is_empty() && !n.is_empty())
-                || schedule
-                    .insert(alias, (date(&due)?, amount(&balance)?, amount(&foreign)?))
-                    .is_some()
-            {
-                return Err(Error::validation(
-                    "Each original installment needs a distinct qualified external ID.",
-                ));
-            }
-        }
-        tx.flush().await?;
-        tx.savepoint(async |tx| {
-            let doc = this.as_records();
-            let Some((mid, original)) =
-                Box::pin(prepare(tx, doc, &document_ref, issued_due, &schedule)).await?
-            else {
-                return Ok(());
-            };
-            let adopting = doc.with_context([(LOOKUP_CONTEXT, Value::Int(mid))]);
-            // Invoke the whole addon method chain. Confirmed purchase and sales orders
-            // own posting checks which are outside Accounting's base implementation.
-            Box::pin(adopting.call::<_, ()>(tx, "action_post", ())).await?;
-            if ledger_digest(tx, mid).await? != original {
-                return Err(Error::validation(
-                    "Normal posting would replace or change an original journal item.",
-                ));
-            }
-            Ok(())
-        })
+        Box::pin(post_original(
+            this,
+            tx,
+            document_ref,
+            issued_due,
+            line_refs,
+            maturities,
+            balances,
+            amounts_currency,
+            None,
+        ))
         .await
     }
+
+    /// Post an issued document retaining its billing address and its identified
+    /// commercial parent's ledger items. Every financial item needs its original ID.
+    #[method]
+    #[rpc(effect = write)]
+    pub async fn action_post_with_issued_commercial_parent(
+        this: &RecordSet<AccountMove>,
+        tx: &mut Transaction,
+        document_ref: String,
+        issued_due: String,
+        line_refs: Vec<String>,
+        maturities: Vec<String>,
+        balances: Vec<String>,
+        amounts_currency: Vec<String>,
+        commercial_parent_ref: String,
+        financial_line_refs: Vec<String>,
+    ) -> Result<()> {
+        Box::pin(post_original(
+            this,
+            tx,
+            document_ref,
+            issued_due,
+            line_refs,
+            maturities,
+            balances,
+            amounts_currency,
+            Some((commercial_parent_ref, financial_line_refs)),
+        ))
+        .await
+    }
+}
+
+async fn post_original(
+    this: &RecordSet<AccountMove>,
+    tx: &mut Transaction,
+    document_ref: String,
+    issued_due: String,
+    line_refs: Vec<String>,
+    maturities: Vec<String>,
+    balances: Vec<String>,
+    amounts_currency: Vec<String>,
+    commercial_parent: Option<(String, Vec<String>)>,
+) -> Result<()> {
+    let env = this.env();
+    if !env.su() && !tx.has_group(env, "account.group_account_manager").await? {
+        return Err(Error::access(
+            "Only Accounting Managers can post an original installment schedule.",
+        ));
+    }
+    this.as_records().check_access(tx, Operation::Write).await?;
+    let count = line_refs.len();
+    if this.ids().len() != 1
+        || !(1..=200).contains(&count)
+        || maturities.len() != count
+        || balances.len() != count
+        || amounts_currency.len() != count
+    {
+        return Err(Error::validation(
+            "Supply one commercial document and 1 to 200 complete installments.",
+        ));
+    }
+    let date = |v: &str| {
+        Date::parse_odoo(v)
+            .filter(|d| d.to_string() == v)
+            .ok_or_else(|| Error::validation("Supply a valid ISO date for each issued date."))
+    };
+    let amount = |v: &str| {
+        Decimal::from_str_exact(v).map_err(|_| {
+            Error::validation("Supply an exact decimal string for each installment amount.")
+        })
+    };
+    let issued_due = date(&issued_due)?;
+    let mut schedule = BTreeMap::new();
+    for (((alias, due), balance), foreign) in line_refs
+        .into_iter()
+        .zip(maturities)
+        .zip(balances)
+        .zip(amounts_currency)
+    {
+        if alias.len() > 512
+            || !alias
+                .split_once('.')
+                .is_some_and(|(m, n)| !m.is_empty() && !n.is_empty())
+            || schedule
+                .insert(alias, (date(&due)?, amount(&balance)?, amount(&foreign)?))
+                .is_some()
+        {
+            return Err(Error::validation(
+                "Each original installment needs a distinct qualified external ID.",
+            ));
+        }
+    }
+    tx.flush().await?;
+    tx.savepoint(async |tx| {
+        let doc = this.as_records();
+        let Some((mid, original)) = Box::pin(prepare(
+            tx,
+            doc,
+            &document_ref,
+            issued_due,
+            &schedule,
+            commercial_parent.as_ref(),
+        ))
+        .await?
+        else {
+            return Ok(());
+        };
+        let adopting = doc.with_context([(LOOKUP_CONTEXT, Value::Int(mid))]);
+        // Invoke the whole addon method chain. Confirmed purchase and sales orders
+        // own posting checks which are outside Accounting's base implementation.
+        Box::pin(adopting.call::<_, ()>(tx, "action_post", ())).await?;
+        if commercial_parent.is_some() {
+            Box::pin(commercial_parent::check_posted_header(tx, mid)).await?;
+        }
+        if ledger_digest(tx, mid).await? != original {
+            return Err(Error::validation(
+                "Normal posting would replace or change an original journal item.",
+            ));
+        }
+        Ok(())
+    })
+    .await
+}
+
+pub(super) async fn for_sync(tx: &mut Transaction, mid: i64) -> Result<Option<(i64, Option<i64>)>> {
+    let rows = tx
+        .query(
+            "SELECT id,(issued_installments#>>'{source,commercial_parent,id}')::bigint
+                        FROM account_move WHERE id=$1 AND issued_installments IS NOT NULL",
+            &[&mid],
+        )
+        .await?;
+    Ok(rows.first().map(|row| (row.get(0), row.get(1))))
 }
 
 /// A native post may regenerate dynamic items. Fail the owning transaction if it
@@ -117,6 +195,7 @@ async fn prepare(
     reference: &str,
     issued_due: Date,
     schedule: &BTreeMap<String, (Date, Decimal, Decimal)>,
+    commercial_parent: Option<&(String, Vec<String>)>,
 ) -> Result<Option<(i64, String)>> {
     let refs = [reference.to_owned()];
     let (_, mids) =
@@ -124,7 +203,8 @@ async fn prepare(
     let mid = mids[0];
     let header=tx.query("SELECT state,move_type,company_id::bigint,currency_id::bigint,partner_id::bigint,
                 invoice_date_due::text,issued_installments,
-                (SELECT count(*) FROM account_move_line l WHERE l.move_id=m.id AND l.display_type='payment_term')
+                (SELECT count(*) FROM account_move_line l WHERE l.move_id=m.id AND l.display_type='payment_term'),
+                partner_bank_id::bigint
                 FROM account_move m WHERE m.id=$1", &[&mid]).await?;
     let h = header
         .first()
@@ -142,6 +222,29 @@ async fn prepare(
             "The issued schedule must cover every existing installment on a commercial document.",
         ));
     }
+    if old.is_none() && state != "draft" {
+        return Err(Error::user(
+            "Only a staged draft can first adopt an issued schedule.",
+        ));
+    }
+    let mut ledger_partner = partner;
+    let mut parent_evidence = None;
+    if let Some((reference, items)) = commercial_parent {
+        Box::pin(super::bank::validate_recipient(tx, doc)).await?;
+        let (id, evidence) = Box::pin(commercial_parent::verify(
+            tx,
+            doc,
+            mid,
+            company,
+            partner,
+            reference,
+            items,
+            state == "draft" && old.is_none(),
+        ))
+        .await?;
+        ledger_partner = id;
+        parent_evidence = Some(evidence);
+    }
     let aliases: Vec<_> = schedule.keys().cloned().collect();
     let rows=tx.query(
         "SELECT e.alias, l.id::bigint, l.date_maturity::text, l.balance::text, l.amount_currency::text,
@@ -153,7 +256,7 @@ async fn prepare(
            JOIN account_account a ON a.id=l.account_id
           WHERE l.move_id=$2 AND l.display_type='payment_term' AND l.company_id=$3
             AND l.currency_id=$4 AND l.partner_id=$5 AND l.balance IS NOT NULL AND l.amount_currency IS NOT NULL
-          ORDER BY l.id FOR UPDATE OF l FOR SHARE OF x", &[&aliases,&mid,&company,&currency,&partner]).await?;
+          ORDER BY l.id FOR UPDATE OF l FOR SHARE OF x", &[&aliases,&mid,&company,&currency,&ledger_partner]).await?;
     if rows.len() != schedule.len() {
         return Err(Error::validation(
             "An installment identity, party, currency or legal company differs from the issued document.",
@@ -212,7 +315,11 @@ async fn prepare(
     }
     let lines = doc.env().records("account.move.line")?.browse(ids)?;
     lines.check_access(tx, Operation::Write).await?;
-    let issued = json!({"document_ref":reference,"issued_due":issued_due.to_string(),"company_id":company,"currency_id":currency,"partner_id":partner,"account_id":accounts.first(),"installments":evidence});
+    let mut issued = json!({"document_ref":reference,"issued_due":issued_due.to_string(),"company_id":company,"currency_id":currency,"partner_id":partner,"account_id":accounts.first(),"installments":evidence});
+    if let Some(evidence) = parent_evidence {
+        issued["commercial_parent"] = evidence;
+        issued["beneficiary_id"] = json!(h.get::<_, Option<i64>>(8));
+    }
     if let Some(old) = old {
         if state == "posted"
             && old.get("source") == Some(&issued)
@@ -225,11 +332,6 @@ async fn prepare(
         }
         return Err(Error::validation(
             "The issued schedule or its original document has changed.",
-        ));
-    }
-    if state != "draft" {
-        return Err(Error::user(
-            "Only a staged draft can first adopt an issued schedule.",
         ));
     }
     // These are party-checked draft control rows, locked above. Change every maturity

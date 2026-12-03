@@ -2263,3 +2263,6 @@ mod issued_installments;
 
 #[path = "invoices/product_accounts.rs"]
 mod product_accounts;
+
+#[path = "invoices/issued_commercial_parent.rs"]
+mod issued_commercial_parent;
