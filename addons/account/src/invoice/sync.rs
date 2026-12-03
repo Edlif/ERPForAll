@@ -587,8 +587,10 @@ async fn sync(tx: &mut Transaction, env: &Env, move_ids: &[i64], redated: bool) 
     let foreign_bills: Vec<_> = invoices
         .iter()
         .filter(|i| {
-            matches!(i.move_type.as_ref(), "in_invoice" | "in_refund")
-                && i.currency != i.company_currency
+            matches!(
+                i.move_type.as_ref(),
+                "in_invoice" | "in_refund" | "in_receipt"
+            ) && i.currency != i.company_currency
         })
         .map(|i| i.id)
         .collect();

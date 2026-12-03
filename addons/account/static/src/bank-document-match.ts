@@ -58,7 +58,7 @@ export function candidateDomain(
     [
       "move_type",
       "in",
-      outflow ? ["in_invoice", "out_refund"] : ["out_invoice", "in_refund"],
+      outflow ? ["in_invoice", "out_refund", "in_receipt"] : ["out_invoice", "in_refund", "out_receipt"],
     ],
   ];
   // The reconciliation service admits exchange against company currency. Two unrelated foreign currencies cannot settle.

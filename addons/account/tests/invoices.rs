@@ -2244,3 +2244,6 @@ async fn live_onchange_computes_draft_invoice_line_and_header_totals_before_save
     tx.rollback().await.unwrap();
     h.cleanup().await.unwrap();
 }
+
+#[path = "invoices/receipts.rs"]
+mod receipts;

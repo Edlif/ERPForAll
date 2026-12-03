@@ -25,7 +25,7 @@ use erp_sdk::{Command, Operation, ValueMap};
 use crate::moves::AccountMove;
 use crate::reconcile::reconcile_lines;
 
-const INVOICE_TYPES: [&str; 4] = ["out_invoice", "out_refund", "in_invoice", "in_refund"];
+use crate::invoice::INVOICE_TYPES;
 
 /// The temporary input of one registration; rows expire after an hour. A row is its creator's
 /// only (the access row's creator predicate) and of its documents' company.
@@ -50,7 +50,7 @@ pub struct AccountPaymentRegister {
         domain = [
             ("state", "=", "posted"),
             ("payment_state", "in", ["not_paid", "partial"]),
-            ("move_type", "in", ["out_invoice", "out_refund", "in_invoice", "in_refund"]),
+            ("move_type", "in", ["out_invoice", "out_refund", "in_invoice", "in_refund", "out_receipt", "in_receipt"]),
         ],
         required = true,
         string = "Documents"

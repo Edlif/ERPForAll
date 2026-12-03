@@ -188,7 +188,7 @@ impl AccountMoveReversal {
             Cell::Str(ref s)
                 if matches!(
                     s.as_ref(),
-                    "out_invoice" | "out_refund" | "in_invoice" | "in_refund"
+                    "out_invoice" | "out_refund" | "in_invoice" | "in_refund" | "out_receipt" | "in_receipt"
                 )
         );
         let mut action_json = json!({

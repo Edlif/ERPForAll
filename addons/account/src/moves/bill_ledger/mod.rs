@@ -102,7 +102,7 @@ pub(crate) async fn prepare(tx: &mut Transaction, ids: &[i64]) -> Result<Vec<All
     }
     let rows=tx.query(&format!("SELECT l.id,l.company_id,l.bill_dimension_allocation,l.analytic_distribution,l.analytic_account_id,
         coalesce(l.amount_currency,0),coalesce(l.balance,0),doc.rounding,home.rounding,coalesce(l.quantity,0),
-        coalesce(c.native_bill_dimensions,false) AND m.move_type IN ('in_invoice','in_refund') AND l.display_type='product' AND COALESCE(a.internal_group,'')='expense'
+        coalesce(c.native_bill_dimensions,false) AND m.move_type IN ('in_invoice','in_refund','in_receipt') AND l.display_type='product' AND COALESCE(a.internal_group,'')='expense'
         FROM account_move_line l JOIN account_move m ON m.id=l.move_id JOIN res_company c ON c.id=l.company_id
         JOIN account_account a ON a.id=l.account_id JOIN res_currency doc ON doc.id=l.currency_id JOIN res_currency home ON home.id=c.currency_id
         WHERE l.move_id=ANY($1::int8[]) AND (l.bill_dimension_allocation IS NOT NULL OR
@@ -197,7 +197,7 @@ pub(crate) async fn validate_inputs(
         FROM unnest($1::int8[],$2::date[]) b(id,date) JOIN account_move m ON m.id=b.id
         JOIN account_move_line outer_l ON outer_l.move_id=m.id JOIN account_account a ON a.id=outer_l.account_id
         JOIN res_company c ON c.id=outer_l.company_id
-        WHERE m.move_type IN ('in_invoice','in_refund') AND outer_l.display_type='product' AND COALESCE(a.internal_group,'')='expense'
+        WHERE m.move_type IN ('in_invoice','in_refund','in_receipt') AND outer_l.display_type='product' AND COALESCE(a.internal_group,'')='expense'
         AND c.native_bill_dimensions AND (outer_l.bill_dimension_allocation IS NOT NULL OR outer_l.analytic_distribution IS NOT NULL OR outer_l.analytic_account_id IS NOT NULL)
         AND outer_l.id NOT IN ({LEGACY_REVERSALS})
         AND NOT EXISTS (SELECT 1 FROM account_move_line l {POSTED_ORIGINAL}

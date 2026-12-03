@@ -128,7 +128,7 @@ impl AccountMove {
             Cell::Str(ref s)
                 if matches!(
                     s.as_ref(),
-                    "out_invoice" | "out_refund" | "in_invoice" | "in_refund"
+                    "out_invoice" | "out_refund" | "in_invoice" | "in_refund" | "out_receipt" | "in_receipt"
                 )
         );
         let mut view_id = Value::False;
@@ -451,7 +451,10 @@ pub async fn post_moves(tx: &mut Transaction, moves: &Records) -> Result<()> {
             .collect();
         let mut vendor_dates = BTreeMap::<Date, Vec<i64>>::new();
         for (header, date) in headers.iter().zip(&dates) {
-            if matches!(header.move_type.as_str(), "in_invoice" | "in_refund") {
+            if matches!(
+                header.move_type.as_str(),
+                "in_invoice" | "in_refund" | "in_receipt"
+            ) {
                 vendor_dates.entry(*date).or_default().push(header.id);
             }
         }
@@ -1395,9 +1398,9 @@ pub async fn reverse_move_with_options(
 
         let journal_id = override_journal.unwrap_or(orig_journal_id);
         let rev_type = match orig_type.as_str() {
-            "out_invoice" => "out_refund",
+            "out_invoice" | "out_receipt" => "out_refund",
             "out_refund" => "out_invoice",
-            "in_invoice" => "in_refund",
+            "in_invoice" | "in_receipt" => "in_refund",
             "in_refund" => "in_invoice",
             _ => "entry",
         };
@@ -1419,7 +1422,7 @@ pub async fn reverse_move_with_options(
         mvals.insert("date".into(), Cell::Date(rev_date));
         if matches!(
             rev_type,
-            "out_refund" | "in_refund" | "out_invoice" | "in_invoice"
+            "out_refund" | "in_refund" | "out_invoice" | "in_invoice" | "out_receipt" | "in_receipt"
         ) {
             mvals.insert("invoice_date".into(), Cell::Date(rev_date));
         }
@@ -1683,11 +1686,11 @@ async fn line_facts(tx: &mut Transaction, ids: &[i64]) -> Result<BTreeMap<i64, L
                           WHERE r.account_move_line_id = l.id)), false), \
              COALESCE(bool_or(a.account_type = 'off_balance') \
                       AND bool_or(a.account_type <> 'off_balance'), false), \
-             COALESCE(bool_or(l.bill_dimension_allocation IS NOT NULL OR (m.move_type IN ('in_invoice','in_refund') AND \
+             COALESCE(bool_or(l.bill_dimension_allocation IS NOT NULL OR (m.move_type IN ('in_invoice','in_refund','in_receipt') AND \
                  (l.analytic_reversal_line_id IS NOT NULL OR (co.native_bill_dimensions AND a.internal_group='expense')))), false), \
              COALESCE(bool_or(original.id IS NULL AND l.bill_source_line_id IS NULL AND \
                   (l.analytic_account_id IS NOT NULL OR coalesce(l.analytic_distribution,'{{}}'::jsonb) <> '{{}}'::jsonb) AND \
-                  NOT (coalesce(co.native_bill_dimensions,false) AND m.move_type IN ('in_invoice','in_refund') AND \
+                  NOT (coalesce(co.native_bill_dimensions,false) AND m.move_type IN ('in_invoice','in_refund','in_receipt') AND \
                        l.display_type='product' AND coalesce(a.internal_group,'')='expense')),false), \
              COALESCE(bool_or(l.asset_id IS NOT NULL),false), \
              COALESCE(bool_or(l.trading_partner_company_id IS NOT NULL AND \

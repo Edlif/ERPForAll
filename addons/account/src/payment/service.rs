@@ -807,7 +807,7 @@ async fn matched_documents(tx: &mut Transaction, ids: &[i64]) -> Result<BTreeMap
                   THEN pr.credit_move_id ELSE pr.debit_move_id END \
              JOIN account_move inv ON inv.id = cl.move_id \
              WHERE p.id = ANY($1::int8[]) \
-               AND inv.move_type IN ('out_invoice', 'out_refund', 'in_invoice', 'in_refund')",
+               AND inv.move_type IN ('out_invoice', 'out_refund', 'in_invoice', 'in_refund', 'out_receipt', 'in_receipt')",
             &[&ids],
         )
         .await?;

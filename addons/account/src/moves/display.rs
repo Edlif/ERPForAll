@@ -56,6 +56,8 @@ pub(crate) fn draft_label(kind: Option<&str>) -> Result<&'static str> {
         Some("out_invoice") => "Draft Invoice",
         Some("out_refund") => "Draft Credit Note",
         Some("in_invoice") => "Draft Bill",
+        Some("out_receipt") => "Draft Sales Receipt",
+        Some("in_receipt") => "Draft Purchase Receipt",
         Some("in_refund") => "Draft Vendor Credit Note",
         other => {
             return Err(Error::programming(format!(

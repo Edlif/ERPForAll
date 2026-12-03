@@ -321,7 +321,7 @@ impl AccountFollowupReport {
                      JOIN account_move_line l ON l.move_id = m.id \
                      LEFT JOIN account_open_item o ON o.line_id = l.id \
                      WHERE m.partner_id = $1 AND m.company_id = $2 \
-                       AND m.state = 'posted' AND m.move_type IN ('out_invoice', 'out_refund') \
+                       AND m.state = 'posted' AND m.move_type IN ('out_invoice', 'out_refund', 'out_receipt') \
                        AND m.payment_state IN ('not_paid', 'partial') \
                        AND l.display_type = 'payment_term' AND l.full_reconcile_id IS NULL \
                      GROUP BY m.id, m.name, m.invoice_date_due, m.invoice_date, m.date, m.move_type \
@@ -516,7 +516,7 @@ impl AccountFollowupReport {
                 ["company_id", "=", company_id],
                 ["partner_id", "=", partner_id],
                 ["state", "=", "posted"],
-                ["move_type", "=", "out_invoice"],
+                ["move_type", "in", ["out_invoice", "out_receipt"]],
                 ["payment_state", "in", ["not_paid", "partial"]],
                 ["invoice_date_due", "<", today.to_string()],
             ],

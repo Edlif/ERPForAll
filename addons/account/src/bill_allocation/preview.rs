@@ -56,7 +56,7 @@ async fn project(tx: &mut Transaction, bill: &Records, id: i64) -> Result<Value>
             "SELECT h.name, COALESCE(NULLIF(m.ref,''),NULLIF(m.name,'/'),'')
              FROM account_move m JOIN res_company c ON c.id=m.company_id
              JOIN res_currency h ON h.id=c.currency_id
-             WHERE m.id=$1 AND m.state='draft' AND m.move_type IN ('in_invoice','in_refund')
+             WHERE m.id=$1 AND m.state='draft' AND m.move_type IN ('in_invoice','in_refund','in_receipt')
              AND c.native_bill_dimensions",
             &[&id],
         )

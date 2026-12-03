@@ -18,7 +18,7 @@ const MAX_ITEMS: usize = 2_000;
 /// The most matches one interactive reconciliation may reach.
 const MAX_MATCHES: usize = 4_000;
 
-const INVOICE_TYPES: [&str; 4] = ["out_invoice", "out_refund", "in_invoice", "in_refund"];
+use crate::invoice::INVOICE_TYPES;
 
 fn db(error: impl std::fmt::Display) -> Error {
     Error::db(format!(

@@ -35,8 +35,8 @@ pub(crate) enum Side {
 /// The side of a move type; `None` for entries that are not invoices.
 pub(crate) fn side(move_type: &str) -> Option<Side> {
     match move_type {
-        "out_invoice" | "in_refund" => Some(Side::Inbound),
-        "in_invoice" | "out_refund" => Some(Side::Outbound),
+        "out_invoice" | "in_refund" | "out_receipt" => Some(Side::Inbound),
+        "in_invoice" | "out_refund" | "in_receipt" => Some(Side::Outbound),
         _ => None,
     }
 }
@@ -349,9 +349,9 @@ pub(crate) async fn write_bank_changes(
 /// Owners are compared by commercial entity. Reads `account_move m`, `res_partner_bank b`, its
 /// owner `bp`, the entry's partner `mp` and the company's partner `cp` of [`RECIPIENT_JOINS`].
 const RECIPIENT_PROBLEM: &str = "CASE \
-     WHEN m.move_type NOT IN ('out_invoice', 'out_refund', 'in_invoice', 'in_refund') \
+     WHEN m.move_type NOT IN ('out_invoice', 'out_refund', 'in_invoice', 'in_refund', 'out_receipt', 'in_receipt') \
          THEN 'entry' \
-     WHEN m.move_type IN ('out_invoice', 'in_refund') THEN \
+     WHEN m.move_type IN ('out_invoice', 'in_refund', 'out_receipt') THEN \
          CASE WHEN COALESCE(cp.commercial_partner_id, cp.id) \
                    IS DISTINCT FROM COALESCE(bp.commercial_partner_id, bp.id) \
               THEN 'inbound' END \
@@ -379,8 +379,10 @@ impl AccountMove {
     fn _compute_draft_recipient_bank(batch: &mut Batch<'_, AccountMove>) -> Result<()> {
         for i in batch.indices() {
             let bank = if batch.get(i, AccountMove::STATE)?.as_deref() == Some("draft")
-                && batch.get(i, AccountMove::MOVE_TYPE)?.as_deref() == Some("out_invoice")
-            {
+                && matches!(
+                    batch.get(i, AccountMove::MOVE_TYPE)?.as_deref(),
+                    Some("out_invoice" | "out_receipt")
+                ) {
                 batch.get(i, AccountMove::PARTNER_BANK_ID)?
             } else {
                 None

@@ -80,8 +80,7 @@ pub struct AccountMove {
         string = "Status"
     )]
     pub state: Option<Arc<str>>,
-    /// The kind of entry: a plain journal entry, or a customer or vendor invoice or credit note
-    /// (receipts come with a later invoicing slice).
+    /// Plain journal entry or a sales or purchase invoice, credit note or receipt.
     #[field(
         selection,
         selection = [
@@ -90,6 +89,8 @@ pub struct AccountMove {
             ("out_refund", "Customer Credit Note"),
             ("in_invoice", "Vendor Bill"),
             ("in_refund", "Vendor Credit Note"),
+            ("out_receipt", "Sales Receipt"),
+            ("in_receipt", "Purchase Receipt"),
         ],
         required = true,
         default = "entry",

@@ -104,8 +104,12 @@ pub(crate) fn payment_state(move_type: &str, settled: bool, matches: &Settlement
         }
         let only = |kinds: &[&str]| types.iter().all(|t| kinds.contains(&t.as_str()));
         let reversed = match move_type {
-            "out_invoice" => types.contains("out_refund") && only(&["out_refund", "entry"]),
-            "in_invoice" => types.contains("in_refund") && only(&["in_refund", "entry"]),
+            "out_invoice" | "out_receipt" => {
+                types.contains("out_refund") && only(&["out_refund", "entry"])
+            }
+            "in_invoice" | "in_receipt" => {
+                types.contains("in_refund") && only(&["in_refund", "entry"])
+            }
             "out_refund" | "in_refund" => only(&["entry"]),
             _ => false,
         };

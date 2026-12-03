@@ -834,7 +834,7 @@ pub struct AccountBankStatementLine {
         domain = [
             ("state", "=", "posted"),
             ("payment_state", "in", ["not_paid", "partial"]),
-            ("move_type", "in", ["out_invoice", "out_refund", "in_invoice", "in_refund"]),
+            ("move_type", "in", ["out_invoice", "out_refund", "in_invoice", "in_refund", "out_receipt", "in_receipt"]),
         ],
         string = "Match Invoice/Bill"
     )]

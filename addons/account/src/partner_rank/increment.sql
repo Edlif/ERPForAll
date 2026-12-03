@@ -1,14 +1,14 @@
 -- SPDX-License-Identifier: MIT OR Apache-2.0
 WITH counts AS (
     SELECT t.partner_id, m.company_id::text AS company,
-           count(*) FILTER (WHERE m.move_type IN ('out_invoice','out_refund'))::int4 AS customers,
-           count(*) FILTER (WHERE m.move_type IN ('in_invoice','in_refund'))::int4 AS vendors
+           count(*) FILTER (WHERE m.move_type IN ('out_invoice','out_refund','out_receipt'))::int4 AS customers,
+           count(*) FILTER (WHERE m.move_type IN ('in_invoice','in_refund','in_receipt'))::int4 AS vendors
     FROM account_move m
     JOIN res_partner p ON p.id = m.partner_id
     CROSS JOIN LATERAL (VALUES (p.id), (NULLIF(p.commercial_partner_id, p.id))) t(partner_id)
     WHERE m.id = ANY($1::int8[])
       AND t.partner_id IS NOT NULL
-      AND m.move_type IN ('out_invoice','out_refund','in_invoice','in_refund')
+      AND m.move_type IN ('out_invoice','out_refund','in_invoice','in_refund','out_receipt','in_receipt')
     GROUP BY t.partner_id, m.company_id
 ), deltas AS (
     SELECT c.partner_id,

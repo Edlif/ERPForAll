@@ -123,7 +123,7 @@ impl InventoryBill {
                 "SELECT DISTINCT m.company_id FROM account_move m
             JOIN account_move_line l ON l.move_id=m.id JOIN product_product p ON p.id=l.product_id
             JOIN product_template t ON t.id=p.product_tmpl_id
-            WHERE m.id=ANY($1) AND m.move_type IN ('in_invoice','in_refund') AND m.state='draft'
+            WHERE m.id=ANY($1) AND m.move_type IN ('in_invoice','in_refund','in_receipt') AND m.state='draft'
             AND t.is_storable AND l.display_type='product' ORDER BY m.company_id",
                 &[&bills.ids()],
             )
@@ -144,7 +144,7 @@ impl InventoryBill {
         // A stock item expensed on an unlinked bill would leave a second acquisition cost.
         let unresolved=tx.query(&format!("SELECT l.id FROM account_move_line l JOIN account_move m ON m.id=l.move_id
             JOIN product_product v ON v.id=l.product_id JOIN product_template t ON t.id=v.product_tmpl_id
-            WHERE m.id=ANY($1) AND m.state='draft' AND m.move_type IN ('in_invoice','in_refund') AND t.is_storable
+            WHERE m.id=ANY($1) AND m.state='draft' AND m.move_type IN ('in_invoice','in_refund','in_receipt') AND t.is_storable
             AND l.display_type='product' AND l.analytic_reversal_line_id IS NULL {unlinked} AND EXISTS
             (SELECT 1 FROM stock_posting_book b WHERE b.company_id=m.company_id AND b.purpose='primary' AND b.published
              AND $2::date <@ daterange(b.effective_from,b.effective_to,'[]')) LIMIT 1"),&[&bills.ids(),&date]).await?;
@@ -179,7 +179,7 @@ impl InventoryBill {
              JOIN purchase_order_line p ON p.id=s.purchase_line_id AND p.product_id=l.product_id AND p.company_id=m.company_id
              JOIN product_product v ON v.id=l.product_id JOIN product_template t ON t.id=v.product_tmpl_id
              LEFT JOIN stock_cost_bill_clearing original ON original.bill_line_id=l.analytic_reversal_line_id AND original.company_id=m.company_id
-             WHERE m.id=ANY($1) AND m.state='draft' AND m.move_type IN ('in_invoice','in_refund')
+             WHERE m.id=ANY($1) AND m.state='draft' AND m.move_type IN ('in_invoice','in_refund','in_receipt')
              AND l.display_type='product' AND t.is_storable ORDER BY m.company_id,p.id,l.id", &[&bills.ids()]).await?;
         let mut changes = BTreeMap::<i64, Vec<i64>>::new();
         for row in rows {

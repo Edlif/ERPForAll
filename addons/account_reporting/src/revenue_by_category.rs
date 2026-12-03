@@ -78,7 +78,8 @@ fn invoice_domain(company: i64, from: Option<Date>, through: Option<Date>) -> Re
     let mut domain = Domain::field("company_id")?.eq(company)
         & Domain::field("state")?.eq("posted")
         & (Domain::field("move_type")?.eq("out_invoice")
-            | Domain::field("move_type")?.eq("out_refund"));
+            | Domain::field("move_type")?.eq("out_refund")
+            | Domain::field("move_type")?.eq("out_receipt"));
     let bill = Domain::field("invoice_date")?;
     let posting = Domain::field("date")?;
     if let Some(lo) = from {

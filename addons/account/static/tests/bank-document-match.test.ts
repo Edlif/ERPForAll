@@ -73,7 +73,7 @@ describe("bank statement document matching", () => {
     expect(inbound).toContainEqual([
       "move_type",
       "in",
-      ["out_invoice", "in_refund"],
+      ["out_invoice", "in_refund", "out_receipt"],
     ]);
     expect(
       inbound.some((v) => Array.isArray(v) && v[0] === "currency_id"),
@@ -82,7 +82,7 @@ describe("bank statement document matching", () => {
     expect(outbound).toContainEqual([
       "move_type",
       "in",
-      ["in_invoice", "out_refund"],
+      ["in_invoice", "out_refund", "in_receipt"],
     ]);
     expect(outbound).toContainEqual(["currency_id", "in", [2, 7]]);
     expect(outbound).toContainEqual(["partner_id.name", "ilike", "INV"]);

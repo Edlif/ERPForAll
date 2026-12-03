@@ -29,7 +29,14 @@ use erp_sdk::prelude::*;
 use crate::moves::id_cell;
 
 /// The move types this module treats as invoices.
-pub const INVOICE_TYPES: [&str; 4] = ["out_invoice", "out_refund", "in_invoice", "in_refund"];
+pub const INVOICE_TYPES: [&str; 6] = [
+    "out_invoice",
+    "out_refund",
+    "in_invoice",
+    "in_refund",
+    "out_receipt",
+    "in_receipt",
+];
 
 /// Fields whose change on a draft invoice rebuilds its tax, receivable/payable and total values.
 const SYNC_FIELDS: [&str; 9] = [
@@ -49,9 +56,9 @@ pub fn is_invoice(move_type: &str) -> bool {
     INVOICE_TYPES.contains(&move_type)
 }
 
-/// True for customer documents (invoice, credit note).
+/// True for customer invoices, credit notes and sales receipts.
 pub fn is_sale(move_type: &str) -> bool {
-    matches!(move_type, "out_invoice" | "out_refund")
+    matches!(move_type, "out_invoice" | "out_refund" | "out_receipt")
 }
 
 /// True for credit notes.
@@ -63,7 +70,7 @@ pub fn is_refund(move_type: &str) -> bool {
 /// A product line's amount in currency is its subtotal times this sign, so a
 /// customer invoice credits its income and debits its receivable.
 pub fn direction_sign(move_type: &str) -> Decimal {
-    if matches!(move_type, "out_invoice" | "in_refund") {
+    if matches!(move_type, "out_invoice" | "in_refund" | "out_receipt") {
         -Decimal::ONE
     } else {
         Decimal::ONE

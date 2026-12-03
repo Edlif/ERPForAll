@@ -38,10 +38,10 @@ const PAYMENT_INVOICES: &str = "SELECT DISTINCT p.id::int8, inv.id::int8 FROM ac
     JOIN account_partial_reconcile pr ON pr.debit_move_id = pl.id OR pr.credit_move_id = pl.id \
     JOIN account_move_line il ON il.id = CASE WHEN pr.debit_move_id = pl.id THEN pr.credit_move_id ELSE pr.debit_move_id END \
     JOIN account_move inv ON inv.id = il.move_id \
-    WHERE p.id = ANY($1) AND inv.move_type IN ('out_invoice', 'out_refund', 'in_invoice', 'in_refund')";
+    WHERE p.id = ANY($1) AND inv.move_type IN ('out_invoice', 'out_refund', 'in_invoice', 'in_refund', 'out_receipt', 'in_receipt')";
 
 /// The move types the partner's Invoices & Bills button counts.
-const INVOICE_TYPES: [&str; 4] = ["out_invoice", "out_refund", "in_invoice", "in_refund"];
+use crate::invoice::INVOICE_TYPES;
 
 fn decode(error: impl std::error::Error + Send + Sync + 'static) -> Error {
     Error::db("Reading linked accounting documents failed.").with_source(error)

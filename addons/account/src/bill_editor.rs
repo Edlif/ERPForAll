@@ -32,7 +32,7 @@ impl AccountMoveLine {
                         parent.cell(tx, "native_bill_dimensions").await?,
                         Cell::Bool(true)
                     )
-                    && matches!(parent.cell(tx, "move_type").await?, Cell::Str(v) if matches!(v.as_ref(), "in_invoice" | "in_refund"))
+                    && matches!(parent.cell(tx, "move_type").await?, Cell::Str(v) if matches!(v.as_ref(), "in_invoice" | "in_refund" | "in_receipt"))
                     && matches!(records.cell(tx, "display_type").await?, Cell::Str(v) if v.as_ref() == "product")
                     && matches!(account.cell(tx, "internal_group").await?, Cell::Str(v) if v.as_ref() == "expense");
             out.set(index, Self::BILL_DIMENSION_ELIGIBLE, eligible)?;
@@ -79,7 +79,7 @@ fn declarations() -> Result<Vec<ClientActionDecl>> {
                 let bill = env.records("account.move")?.browse([id])?;
                 bill.check_access(tx, erp_sdk::Operation::Read).await?;
                 if !matches!(bill.cell(tx, "state").await?, Cell::Str(state) if state.as_ref() == "draft")
-                    || !matches!(bill.cell(tx, "move_type").await?, Cell::Str(kind) if matches!(kind.as_ref(), "in_invoice" | "in_refund"))
+                    || !matches!(bill.cell(tx, "move_type").await?, Cell::Str(kind) if matches!(kind.as_ref(), "in_invoice" | "in_refund" | "in_receipt"))
                     || !matches!(
                         bill.cell(tx, "native_bill_dimensions").await?,
                         Cell::Bool(true)

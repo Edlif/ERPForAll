@@ -63,7 +63,7 @@ pub struct AccountAnalyticDistributionProduct {
 const HAS_COST_AMOUNT: &str = "(l.balance<>0 OR (l.amount_currency<>0 AND l.display_type='product'
     AND a.internal_group='expense' AND EXISTS (
         SELECT 1 FROM account_move bill JOIN res_company co ON co.id=bill.company_id
-        WHERE bill.id=l.move_id AND co.native_bill_dimensions AND bill.move_type IN ('in_invoice','in_refund')
+        WHERE bill.id=l.move_id AND co.native_bill_dimensions AND bill.move_type IN ('in_invoice','in_refund','in_receipt')
     )))";
 
 /// Applies default cost center assignment rules (`account.analytic.distribution.model`) to
@@ -131,7 +131,7 @@ pub async fn apply_default_cost_centers(tx: &mut Transaction, move_ids: &[i64]) 
 /// exact opposite journal item reverses the immutable original facts.
 pub(crate) const EXACT_REVERSAL_JOIN:&str="LEFT JOIN account_move_line original ON original.id=l.analytic_reversal_line_id AND original.parent_state='posted'
     AND original.account_id=l.account_id AND original.company_id=l.company_id AND original.balance=-l.balance
-    AND (m.move_type NOT IN ('in_invoice','in_refund') OR
+    AND (m.move_type NOT IN ('in_invoice','in_refund','in_receipt') OR
         (original.currency_id=l.currency_id AND original.amount_currency=-l.amount_currency AND
          (original.product_id,original.product_uom_id,COALESCE(original.quantity,0))
            IS NOT DISTINCT FROM (l.product_id,l.product_uom_id,COALESCE(l.quantity,0))))

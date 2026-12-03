@@ -146,6 +146,64 @@
     </record>
     <record id="inv_an_in_ref_tax_booked" model="reporting.report.expression"><field name="line_id" ref="inv_an_in_ref_tax"/><field name="label">booked</field><field name="model">account.move.line</field><field name="field">balance</field><field name="date_field">date</field><field name="domain">[["parent_state","=","posted"],["move_id.move_type","=","in_refund"],["display_type","=","tax"]]</field></record>
     <record id="inv_an_in_ref_tax_tax" model="reporting.report.expression"><field name="line_id" ref="inv_an_in_ref_tax"/><field name="label">tax</field><field name="engine">formula</field><field name="formula">0 - booked</field></record>
+    <record id="inv_an_out_receipt" model="reporting.report.line">
+      <field name="report_id" ref="report_invoice_analysis"/>
+      <field name="sequence">50</field>
+      <field name="name">Sales Receipts</field>
+      <field name="code">OUT_RECEIPT</field>
+    </record>
+    <record id="inv_an_out_receipt_u" model="reporting.report.expression"><field name="line_id" ref="inv_an_out_receipt"/><field name="label">untaxed</field><field name="engine">formula</field><field name="formula">OUT_RECEIPT_BASE.untaxed</field></record>
+    <record id="inv_an_out_receipt_t" model="reporting.report.expression"><field name="line_id" ref="inv_an_out_receipt"/><field name="label">tax</field><field name="engine">formula</field><field name="formula">OUT_RECEIPT_TAX.tax</field></record>
+    <record id="inv_an_out_receipt_tot" model="reporting.report.expression"><field name="line_id" ref="inv_an_out_receipt"/><field name="label">total</field><field name="engine">formula</field><field name="formula">untaxed + tax</field></record>
+    <record id="inv_an_out_receipt_base" model="reporting.report.line">
+      <field name="report_id" ref="report_invoice_analysis"/>
+      <field name="parent_id" ref="inv_an_out_receipt"/>
+      <field name="sequence">51</field>
+      <field name="name">Untaxed Amount</field>
+      <field name="code">OUT_RECEIPT_BASE</field>
+      <field name="groupby">partner_id,journal_id</field>
+    </record>
+    <record id="inv_an_out_receipt_base_booked" model="reporting.report.expression"><field name="line_id" ref="inv_an_out_receipt_base"/><field name="label">booked</field><field name="model">account.move.line</field><field name="field">balance</field><field name="date_field">date</field><field name="domain">[["parent_state","=","posted"],["move_id.move_type","=","out_receipt"],["display_type","=","product"]]</field></record>
+    <record id="inv_an_out_receipt_base_untaxed" model="reporting.report.expression"><field name="line_id" ref="inv_an_out_receipt_base"/><field name="label">untaxed</field><field name="engine">formula</field><field name="formula">0 - booked</field></record>
+    <record id="inv_an_out_receipt_tax" model="reporting.report.line">
+      <field name="report_id" ref="report_invoice_analysis"/>
+      <field name="parent_id" ref="inv_an_out_receipt"/>
+      <field name="sequence">52</field>
+      <field name="name">Taxes</field>
+      <field name="code">OUT_RECEIPT_TAX</field>
+      <field name="groupby">partner_id,journal_id</field>
+    </record>
+    <record id="inv_an_out_receipt_tax_booked" model="reporting.report.expression"><field name="line_id" ref="inv_an_out_receipt_tax"/><field name="label">booked</field><field name="model">account.move.line</field><field name="field">balance</field><field name="date_field">date</field><field name="domain">[["parent_state","=","posted"],["move_id.move_type","=","out_receipt"],["display_type","=","tax"]]</field></record>
+    <record id="inv_an_out_receipt_tax_tax" model="reporting.report.expression"><field name="line_id" ref="inv_an_out_receipt_tax"/><field name="label">tax</field><field name="engine">formula</field><field name="formula">0 - booked</field></record>
+
+    <record id="inv_an_in_receipt" model="reporting.report.line">
+      <field name="report_id" ref="report_invoice_analysis"/>
+      <field name="sequence">60</field>
+      <field name="name">Purchase Receipts</field>
+      <field name="code">IN_RECEIPT</field>
+    </record>
+    <record id="inv_an_in_receipt_u" model="reporting.report.expression"><field name="line_id" ref="inv_an_in_receipt"/><field name="label">untaxed</field><field name="engine">formula</field><field name="formula">IN_RECEIPT_BASE.untaxed</field></record>
+    <record id="inv_an_in_receipt_t" model="reporting.report.expression"><field name="line_id" ref="inv_an_in_receipt"/><field name="label">tax</field><field name="engine">formula</field><field name="formula">IN_RECEIPT_TAX.tax</field></record>
+    <record id="inv_an_in_receipt_tot" model="reporting.report.expression"><field name="line_id" ref="inv_an_in_receipt"/><field name="label">total</field><field name="engine">formula</field><field name="formula">untaxed + tax</field></record>
+    <record id="inv_an_in_receipt_base" model="reporting.report.line">
+      <field name="report_id" ref="report_invoice_analysis"/>
+      <field name="parent_id" ref="inv_an_in_receipt"/>
+      <field name="sequence">61</field>
+      <field name="name">Untaxed Amount</field>
+      <field name="code">IN_RECEIPT_BASE</field>
+      <field name="groupby">partner_id,journal_id</field>
+    </record>
+    <record id="inv_an_in_receipt_base_untaxed" model="reporting.report.expression"><field name="line_id" ref="inv_an_in_receipt_base"/><field name="label">untaxed</field><field name="model">account.move.line</field><field name="field">balance</field><field name="date_field">date</field><field name="domain">[["parent_state","=","posted"],["move_id.move_type","=","in_receipt"],["display_type","=","product"]]</field></record>
+    <record id="inv_an_in_receipt_tax" model="reporting.report.line">
+      <field name="report_id" ref="report_invoice_analysis"/>
+      <field name="parent_id" ref="inv_an_in_receipt"/>
+      <field name="sequence">62</field>
+      <field name="name">Taxes</field>
+      <field name="code">IN_RECEIPT_TAX</field>
+      <field name="groupby">partner_id,journal_id</field>
+    </record>
+    <record id="inv_an_in_receipt_tax_tax" model="reporting.report.expression"><field name="line_id" ref="inv_an_in_receipt_tax"/><field name="label">tax</field><field name="model">account.move.line</field><field name="field">balance</field><field name="date_field">date</field><field name="domain">[["parent_state","=","posted"],["move_id.move_type","=","in_receipt"],["display_type","=","tax"]]</field></record>
+
   </data>
   <record id="action_invoice_analysis" model="ir.actions.client">
     <field name="name">Invoice Analysis</field>
@@ -185,7 +243,7 @@
     <field name="res_model">account.move</field>
     <field name="view_mode">pivot,graph,list,form</field>
     <field name="search_view_id" ref="account.view_invoice_search"/>
-    <field name="domain">[('move_type', 'in', ['out_invoice', 'out_refund', 'in_invoice', 'in_refund']), ('state', '=', 'posted')]</field>
+    <field name="domain">[('move_type', 'in', ['out_invoice', 'out_refund', 'in_invoice', 'in_refund', 'out_receipt', 'in_receipt']), ('state', '=', 'posted')]</field>
     <field name="context">{'default_move_type': 'out_invoice'}</field>
   </record>
   <record id="action_invoice_pivot_graph_view_pivot" model="ir.actions.act_window.view">

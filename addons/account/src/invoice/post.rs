@@ -213,7 +213,7 @@ async fn validate_invoices(
         if let Some(bank) = id_cell(Some(nth(&banks, i, "partner_bank_id")?), "partner_bank_id")? {
             if !eligible.contains(id) {
                 problems.push(format!("{what} {id}: the recipient bank account is archived or unavailable for this document; choose an active account before confirming."));
-            } else if kind.as_ref() == "out_invoice" {
+            } else if matches!(kind.as_ref(), "out_invoice" | "out_receipt") {
                 let instructions = match bank_instructions.entry(bank) {
                     std::collections::btree_map::Entry::Occupied(entry) => entry.into_mut(),
                     std::collections::btree_map::Entry::Vacant(entry) => {
