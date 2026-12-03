@@ -14,9 +14,10 @@ function record(file: string, id: string): Element {
   return node;
 }
 
-test("stock moves and journal entries expose their linked documents only to Accounting", () => {
+test("transfers, stock moves and journal entries expose their linked documents only to Accounting", () => {
   const file = "valuation/views/ledger_views.xml";
   for (const [view, parent, action, field, label] of [
+    ["stock_transfer_valuation_journals", "stock.view_picking_form", "action_open_valuation_journals", "valuation_journal_count", "Jurnal Valuasi"],
     ["stock_move_valuation_journals", "stock.view_stock_move_form", "action_open_valuation_journals", "valuation_journal_count", "Jurnal Valuasi"],
     ["inventory_journal_sources", "account.view_move_form", "action_open_valued_stock_moves", "valued_stock_move_count", "Mutasi Stok"],
   ] as const) {

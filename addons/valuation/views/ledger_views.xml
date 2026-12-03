@@ -216,6 +216,16 @@
   <record id="action_periodic_worksheet" model="ir.actions.act_window"><field name="name">Periodic Inventory Worksheet</field><field name="res_model">stock.periodic.worksheet</field><field name="view_mode">form</field><field name="target">new</field></record>
   <menuitem id="menu_periodic_worksheet" name="Periodic Inventory Worksheet" parent="menu_stock_ledger" action="action_periodic_worksheet" groups="account.group_account_readonly" sequence="70"/>
   <record id="menu_periodic_worksheet" model="ir.ui.menu"><field name="web_icon">lucide:calculator</field></record>
+  <record id="stock_transfer_valuation_journals" model="ir.ui.view">
+    <field name="name">stock.picking.form.valuation.journals</field>
+    <field name="model">stock.picking</field>
+    <field name="inherit_id" ref="stock.view_picking_form"/>
+    <field name="arch" type="xml">
+      <xpath expr="//div[@name='button_box']" position="inside">
+        <button type="object" name="action_open_valuation_journals" class="oe_stat_button" icon="lucide:book-open" groups="account.group_account_readonly" invisible="valuation_journal_count == 0"><field name="valuation_journal_count" widget="statinfo" string="Jurnal Valuasi"/></button>
+      </xpath>
+    </field>
+  </record>
   <record id="stock_move_valuation_journals" model="ir.ui.view">
     <field name="name">Stock move valuation journals</field><field name="model">stock.move</field>
     <field name="inherit_id" ref="stock.view_stock_move_form"/><field name="arch" type="xml">
