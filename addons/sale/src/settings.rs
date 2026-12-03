@@ -7,7 +7,9 @@ use erp_addon_base::feature_gate::disabled_features;
 use erp_addon_base::ir_config_setting::read_values;
 use erp_sdk::prelude::*;
 use erp_sdk::serde_json;
-use erp_sdk::settings::{Feature, ScopeKind, SettingDecl, SettingsScope};
+use erp_sdk::settings::{
+    Feature, PanelItemDecl, PanelItemValue, ScopeKind, SettingDecl, SettingsScope,
+};
 
 /// "Lock confirmed sales": a confirmed order is locked at once.
 pub const LOCK_CONFIRMED: &str = "sale.lock_confirmed_sales";
@@ -31,12 +33,18 @@ pub const DISPLAY_MARGINS: &str = "sale.display_margins";
 erp_sdk::feature_gates!(&[
     (
         Feature::Setting(USE_QUOTATION_TEMPLATES),
-        &["sale.action_sale_order_template"]
+        &[
+            "sale.action_sale_order_template",
+            "sale.settings_company_templates"
+        ]
     ),
     // The catalog action also serves POS. Only the Sales menu follows this setting.
     (
         Feature::Setting(GROUP_PRICELIST),
-        &["sale.menu_product_pricelist_main"]
+        &[
+            "sale.menu_product_pricelist_main",
+            "sale.settings_company_pricelists"
+        ]
     ),
     (
         Feature::Setting(DISPLAY_MARGINS),
@@ -132,6 +140,56 @@ fn settings() -> Result<Vec<SettingDecl>> {
     ])
 }
 erp_sdk::setting_declarations!(settings);
+
+fn panel_items() -> Result<Vec<PanelItemDecl>> {
+    [
+        (
+            "sale.setup_company_teams",
+            "Sales teams",
+            "sale.settings_company_teams",
+            "Sales teams",
+            10,
+        ),
+        (
+            "sale.setup_company_templates",
+            "Quotation templates",
+            "sale.settings_company_templates",
+            "Quotations",
+            20,
+        ),
+        (
+            "sale.setup_company_pricelists",
+            "Pricelists",
+            "sale.settings_company_pricelists",
+            "Pricing",
+            30,
+        ),
+    ]
+    .into_iter()
+    .map(|(key, label, target, block, order)| {
+        PanelItemDecl::action_link(key, label, target, false)?
+            .block(block)?
+            .sequence(order)
+            .scope(ScopeKind::Company)
+            .access(&["sales_team.group_sale_manager"])
+    })
+    .collect()
+}
+
+// The Settings service resolves the declared list actions without a record resolver.
+fn resolve_setup<'a>(
+    _: &'a Env,
+    _: &'a mut Transaction,
+    _: &'a SettingsScope,
+    key: &'a str,
+) -> erp_sdk::BoxFuture<'a, Result<PanelItemValue>> {
+    Box::pin(async move {
+        Err(Error::programming(format!(
+            "Sales has no dynamic setup value for {key}."
+        )))
+    })
+}
+erp_sdk::settings_panel_items!(panel_items, resolve_setup);
 
 pub(crate) async fn read_bool(tx: &mut Transaction, key: &str) -> Result<bool> {
     let requested = BTreeSet::from([Feature::Setting(key)]);
@@ -305,4 +363,22 @@ mod tests {
             assert!(targets.contains(&(Feature::Setting(DISPLAY_MARGINS), col)));
         }
     }
+}
+
+#[test]
+fn company_setup_links_belong_to_the_company_scope() -> Result<()> {
+    let links = panel_items()?;
+    for key in [
+        "sale.setup_company_teams",
+        "sale.setup_company_templates",
+        "sale.setup_company_pricelists",
+    ] {
+        let item = links.iter().find(|item| item.key() == key).ok_or_else(|| {
+            Error::programming(format!("Missing company configuration link {key}"))
+        })?;
+        assert!(item.shows_in(ScopeKind::Company));
+        assert!(!item.shows_in(ScopeKind::Global));
+        assert_eq!(item.read_groups(), &["sales_team.group_sale_manager"]);
+    }
+    Ok(())
 }

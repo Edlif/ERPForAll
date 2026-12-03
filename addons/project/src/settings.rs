@@ -40,7 +40,7 @@ fn settings() -> Result<Vec<SettingDecl>> {
 erp_sdk::setting_declarations!(settings);
 
 fn panel_items() -> Result<Vec<PanelItemDecl>> {
-    [
+    let mut items = [
         (
             "Projects & Stages",
             "project.setup_default_stages",
@@ -82,7 +82,30 @@ fn panel_items() -> Result<Vec<PanelItemDecl>> {
             .scope(ScopeKind::Global)
             .access(&[group])
     })
-    .collect()
+    .collect::<Result<Vec<_>>>()?;
+    for (key, label, target, block) in [
+        (
+            "project.setup_company_projects",
+            "Projects",
+            "project.settings_company_projects",
+            "Projects & Stages",
+        ),
+        (
+            "project.setup_company_milestones",
+            "Milestones",
+            "project.settings_company_milestones",
+            "Tasks",
+        ),
+    ] {
+        items.push(
+            PanelItemDecl::action_link(key, label, target, false)?
+                .block(block)?
+                .sequence(10)
+                .scope(ScopeKind::Company)
+                .access(&["project.group_project_manager"])?,
+        );
+    }
+    Ok(items)
 }
 
 fn resolve_setup<'a>(
@@ -138,4 +161,21 @@ pub(crate) async fn default_deadline_days(tx: &mut Transaction) -> Result<i32> {
             "project setting '{DEFAULT_DEADLINE_DAYS}' ({raw}) is out of i32 range"
         ))
     })
+}
+
+#[test]
+fn company_setup_links_belong_to_the_company_scope() -> Result<()> {
+    let links = panel_items()?;
+    for key in [
+        "project.setup_company_projects",
+        "project.setup_company_milestones",
+    ] {
+        let item = links.iter().find(|item| item.key() == key).ok_or_else(|| {
+            Error::programming(format!("Missing company configuration link {key}"))
+        })?;
+        assert!(item.shows_in(ScopeKind::Company));
+        assert!(!item.shows_in(ScopeKind::Global));
+        assert_eq!(item.read_groups(), &["project.group_project_manager"]);
+    }
+    Ok(())
 }

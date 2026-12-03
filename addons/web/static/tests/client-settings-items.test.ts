@@ -190,6 +190,25 @@ test("shared-only addon settings read just the shared values when entered from a
   expect(calls.filter(c => c.method === "erp_read_values").map(c => c.args["scope"])).toEqual([{kind: "global"}]);
 });
 
+test("an explicitly selected company scope explains a shared app and switches only on request", async () => {
+  const { host, calls, jobs } = await mount([], [setting], "notes", 1, true);
+  host.querySelector<HTMLButtonElement>('[data-scope="1"]')!.click();
+  await Promise.all(jobs);
+  const tab = host.querySelector<HTMLButtonElement>('[data-app="notes"]')!;
+  tab.click();
+  expect(host.querySelector('[data-scope="1"]')?.getAttribute("aria-checked")).toBe("true");
+  const boundary = host.querySelector<HTMLElement>('[data-app-section="notes"] .settings-scope-empty')!;
+  expect(boundary.querySelector("h3")?.textContent).toBe("Shared across companies");
+  expect(host.querySelector(".settings-empty")).toBeNull();
+  const open = boundary.querySelector("button")!;
+  expect(open.textContent).toBe("Open global settings");
+  open.click();
+  await Promise.all(jobs);
+  expect(host.querySelector('[data-scope="global"]')?.getAttribute("aria-checked")).toBe("true");
+  expect(host.querySelector('[data-setting-key="notes.enabled"]')).not.toBeNull();
+  expect(calls.some(call => call.method === "erp_write_values")).toBe(false);
+});
+
 function stubDialogs(): void {
   Object.defineProperty(HTMLDialogElement.prototype, "showModal", {
     configurable: true,

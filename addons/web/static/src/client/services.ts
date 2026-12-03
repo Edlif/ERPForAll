@@ -8,8 +8,17 @@ import type { SettingsItem } from "../generated/human-ui.js";
 import { registerServiceController } from "./registry.js";
 import { ACTIVE_THEME_SETTING_KEY, fetchThemeCatalog, type ThemeCatalog } from "./theme.js";
 import { renderThemeManager } from "./theme-manager.js";
-import { t } from "./translate.js";
+import { registerTranslations, t } from "./translate.js";
 import { ClientError, RpcClient } from "./transport.js";
+
+registerTranslations("id", {
+  "Shared across companies": "Berlaku untuk semua perusahaan",
+  "Managed per company": "Diatur per perusahaan",
+  "Changes to these settings apply to every company.": "Perubahan pengaturan ini berlaku untuk semua perusahaan.",
+  "Open these settings for {company}.": "Buka pengaturan ini untuk {company}.",
+  "Open global settings": "Buka pengaturan global",
+  "Open company settings": "Buka pengaturan perusahaan",
+});
 
 export interface ServiceController { busy(): boolean; dirty(): boolean; save(): Promise<void>; discard(): void; /** Release listeners and ignore late rendering; safe to call repeatedly. */ dispose?(): void }
 
@@ -842,9 +851,25 @@ export async function settingsView(
         });
       }
 
-      if (!appDecls.length && alternate) {
-        const open = button(alternate.label, () => switchScope(alternate.value, appKey), "settings-link");
-        section.append(el("p", "These settings are available in the other scope.", "settings-empty"), open);
+      if (!appDecls.length && alternate && appsByScope.get(alternate.value)?.has(appKey)) {
+        const global = alternate.value === "global";
+        const heading = global ? t("Shared across companies") : t("Managed per company");
+        const help = global
+          ? t("Changes to these settings apply to every company.")
+          : t("Open these settings for {company}.", { company: currentCompany!.name });
+        tab.title = heading;
+        const scopeIcon = icon(global ? "globe" : "building");
+        scopeIcon.classList.add("settings-tab-scope");
+        tab.append(scopeIcon);
+        const empty = el("div", undefined, "settings-scope-empty");
+        const marker = el("span", undefined, "settings-scope-marker");
+        marker.append(icon(global ? "globe" : "building"));
+        const copy = el("div");
+        copy.append(el("h3", heading), el("p", help));
+        const open = button(global ? t("Open global settings") : t("Open company settings"),
+          () => switchScope(alternate.value, appKey), "erp-button");
+        empty.append(marker, copy, open);
+        section.append(empty);
       }
       content.append(section);
       sidebarList.append(tab);
@@ -860,12 +885,15 @@ export async function settingsView(
       appGroups.set(appKey, groupInfo);
 
       tab.addEventListener("click", () => {
-        if (!appDecls.length && alternate) { switchScope(alternate.value, appKey); return; }
+        if (selectedApp !== appKey && !appDecls.length && alternate) {
+          switchScope(alternate.value, appKey);
+          return;
+        }
         selectApp(appKey); content.scrollTop = 0;
       });
     }
 
-    if (!declarations.length && !items.length) {
+    if (!grouped.size) {
       content.append(el("p", "No settings are available for this scope.", "settings-empty"));
     }
     if (!panelHost) {

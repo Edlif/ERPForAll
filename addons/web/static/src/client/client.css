@@ -1139,6 +1139,21 @@ td button.link { border: 0; background: transparent; color: var(--accent); paddi
 .settings-toggle input { margin: 0; min-height: 0; width: 16px; height: 16px; }
 .setting-block:has(.settings-toggle) { cursor: default; }
 .settings-no-results, .settings-empty, .settings-loading { margin: 0; padding: 32px 28px; color: var(--muted); }
+.settings-app-tab .settings-tab-scope { width: 14px; height: 14px; flex: none; margin-inline-start: auto; color: var(--muted); }
+.settings-scope-empty {
+  display: grid; grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center; gap: 12px; padding: 18px 28px 24px; border-top: 1px solid var(--line);
+}
+.settings-scope-marker {
+  display: grid; place-items: center; width: 36px; height: 36px;
+  border-radius: var(--radius-control); background: var(--selected); color: var(--selected-text);
+}
+.settings-scope-empty h3 { margin: 0; color: var(--text); font-size: 14px; font-weight: 600; }
+.settings-scope-empty p { margin: 4px 0 0; color: var(--muted); font-size: 13px; }
+@media (max-width: 700px) {
+  .settings-scope-empty { grid-template-columns: auto minmax(0, 1fr); padding: 16px; }
+  .settings-scope-empty button { grid-column: 2; justify-self: start; }
+}
 .settings-no-results { text-align: center; }
 mark.highlight { background: var(--highlight); color: inherit; padding: 0 2px; border-radius: 2px; font-weight: 600; }
 
