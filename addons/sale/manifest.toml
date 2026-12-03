@@ -3,8 +3,11 @@ summary = "Quotations and sales orders"
 category = "Sales/Sales"
 author = "ERPForAll"
 license = "MIT OR Apache-2.0"
-version = "1.16.2"
-required_migrations = ["migrations/1.13/post-backfill-line-order-date.sql"]
+version = "1.17.1"
+required_migrations = [
+    "migrations/1.13/post-backfill-line-order-date.sql",
+    "migrations/1.17.1/post-reconcile_invoiced_quantities.sql",
+]
 depends = ["base", "web", "reporting", "sales_team", "product", "mail", "account"]
 exact_only = true
 # Groups first, then the order sequence, the screens and menus, the access rows last (B5).

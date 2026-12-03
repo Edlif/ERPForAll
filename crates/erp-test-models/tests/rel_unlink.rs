@@ -452,6 +452,58 @@ async fn batch_create_keeps_each_cached_filtered_inverse_consistent() {
     }
 }
 
+/// A cached relation and an unread relation both notify their stored count on direct child insert.
+#[tokio::test]
+async fn batch_child_create_recomputes_stored_counts_for_unread_owners() {
+    let h = support::rel_orm().await;
+    let mut tx = h.begin().await.unwrap();
+    let ids = create(
+        &mut tx,
+        "test_rel.counter",
+        &[
+            &[("name", Value::str("warm"))],
+            &[("name", Value::str("cold"))],
+            &[("name", Value::str("untouched"))],
+        ],
+    )
+    .await
+    .ids();
+    tx.commit().await.unwrap();
+
+    let mut tx = h.begin().await.unwrap();
+    tx.env()
+        .records("test_rel.counter")
+        .unwrap()
+        .browse([ids[0]])
+        .unwrap()
+        .related(&mut tx, "item_ids")
+        .await
+        .unwrap();
+    let input = [ids[1], ids[0], ids[1]]
+        .map(|id| RawVals::new().set_cell("counter_id", erp_sdk::Cell::Id(id)));
+    tx.env()
+        .records("test_rel.counter_item")
+        .unwrap()
+        .create(&mut tx, input.into())
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+
+    let mut tx = h.begin().await.unwrap();
+    let counts = tx
+        .env()
+        .records("test_rel.counter")
+        .unwrap()
+        .browse(ids)
+        .unwrap()
+        .values(&mut tx, "item_count")
+        .await
+        .unwrap();
+    assert_eq!(counts, [Value::Int(1), Value::Int(2), Value::Int(0)]);
+    drop(tx);
+    h.cleanup().await.unwrap();
+}
+
 /// Reproduce with --ignored --nocapture and the same fixture on the baseline and candidate.
 #[tokio::test]
 #[ignore = "PostgreSQL bulk-create performance measurement"]

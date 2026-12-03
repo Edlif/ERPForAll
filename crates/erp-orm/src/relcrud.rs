@@ -270,6 +270,13 @@ pub(crate) async fn cache_created_relations(tx: &mut Transaction, created: &Reco
     for field in m2o_fields {
         let inverse_fields = tx.shared.relations.inverses(model, field.id);
         let capture = tx.o2m_capture_relevant(model, field.id);
+        let dependent_inverses: Vec<_> = inverse_fields
+            .iter()
+            .copied()
+            .filter(|inverse| tx.shared.graph.has_dependents(*inverse))
+            .collect();
+        let mut cold_owners = Vec::new();
+        let mut seen_cold = FxHashSet::default();
         let mut positions = FxHashMap::<RecId, usize>::default();
         let mut by_target: Vec<(RecId, Vec<RecId>)> = Vec::new();
         for &child in created.rec_ids() {
@@ -281,14 +288,17 @@ pub(crate) async fn cache_created_relations(tx: &mut Transaction, created: &Reco
             else {
                 continue;
             };
-            // Inserted children have no old owner to remove. A real owner with no cached inverse
-            // needs no patch unless a captured relation change must still be emitted.
+            // Inserted children have no old owner. An uncached inverse needs no patch,
+            // but its stored dependents still need a notification after the batch.
             if !capture
                 && !owner.is_new()
                 && !inverse_fields
                     .iter()
                     .any(|&(owner_model, inverse)| tx.cache.contains(owner_model, inverse, owner))
             {
+                if !dependent_inverses.is_empty() && seen_cold.insert(owner) {
+                    cold_owners.push(owner);
+                }
                 continue;
             }
             let position = *positions.entry(owner).or_insert_with(|| {
@@ -297,6 +307,12 @@ pub(crate) async fn cache_created_relations(tx: &mut Transaction, created: &Reco
                 index
             });
             by_target[position].1.push(child);
+        }
+        if !cold_owners.is_empty() {
+            for (owner_model, inverse) in dependent_inverses {
+                tx.modified(owner_model, vec![(inverse, cold_owners.clone())])
+                    .await?;
+            }
         }
         // Hashing determines membership only. Notifications and each owner's children stay
         // in input order, including for domain-filtered inverses and captured changes.

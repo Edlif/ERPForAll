@@ -9,6 +9,67 @@ mod support;
 use erp_fields::{Cell, Decimal, RecId, Value};
 use erp_orm::{Command, Context, RawVals, Records, SUPERUSER_ID, Transaction};
 
+async fn assert_nothing_to_invoice(tx: &mut Transaction, order: &Records) {
+    let error = order
+        .call::<_, Value>(tx, "action_create_draft_invoice", ())
+        .await
+        .unwrap_err();
+    assert!(
+        error.to_string().contains("no remaining quantities"),
+        "{error}"
+    );
+}
+
+/// Restore an old zero-billed balance twice, using the registered Sales upgrade.
+async fn test_invoice_balance_upgrade(orm: &erp_orm::Orm, entry_id: i64) {
+    let mut repair = orm.begin(SUPERUSER_ID).await.unwrap();
+    let hours_line = repair
+        .query(
+            "SELECT sale_line_id::bigint FROM sale_timesheet_release WHERE entry_id=$1",
+            &[&entry_id],
+        )
+        .await
+        .unwrap()[0]
+        .get::<_, i64>(0);
+    repair
+        .execute(
+            "UPDATE sale_order_line SET qty_invoiced=0, qty_to_invoice=2 WHERE id=$1",
+            &[&hours_line],
+        )
+        .await
+        .unwrap();
+    let migration = erp_modules::MIGRATIONS
+        .iter()
+        .find(|step| {
+            step.addon() == "sale"
+                && step.version() == "1.17.1"
+                && step.name() == "reconcile_invoiced_quantities"
+        })
+        .unwrap();
+    let previous = erp_modules::migrations::parse_migration_folder_version("1.16.2").unwrap();
+    let hours_sale = repair
+        .env()
+        .records("sale.order.line")
+        .unwrap()
+        .browse([hours_line])
+        .unwrap();
+    for _ in 0..2 {
+        (migration.run())(&mut repair, &previous).await.unwrap();
+        assert_eq!(
+            hours_sale.cell(&mut repair, "qty_invoiced").await.unwrap(),
+            Cell::Decimal(Decimal::from(2))
+        );
+        assert_eq!(
+            hours_sale
+                .cell(&mut repair, "qty_to_invoice")
+                .await
+                .unwrap(),
+            Cell::Decimal(Decimal::ZERO)
+        );
+    }
+    repair.commit().await.unwrap();
+}
+
 async fn xid(tx: &mut Transaction, module: &str, name: &str) -> i64 {
     tx.query(
         "SELECT res_id::bigint FROM ir_model_data WHERE module=$1 AND name=$2",
@@ -94,6 +155,23 @@ fn ticket_hours_are_reviewed_privately_valued_and_invoiced_once() {
         let mut tx = installed.begin(SUPERUSER_ID).await.unwrap();
         let c = xid(&mut tx, "base", "main_company").await;
         support::ensure_admin(&mut tx, c).await;
+        // Releasing the cost allocation uses the accounting controlling feature.
+        let internal = xid(&mut tx, "base", "group_user").await;
+        let controlling = xid(&mut tx, "account", "group_cost_center_controlling").await;
+        tx.env()
+            .records("res.groups")
+            .unwrap()
+            .browse([internal])
+            .unwrap()
+            .write(
+                &mut tx,
+                RawVals::new().set_commands(
+                    "implied_ids",
+                    [Command::link(RecId::from_real(controlling).unwrap())],
+                ),
+            )
+            .await
+            .unwrap();
         let project_group = xid(&mut tx, "project", "group_project_user").await;
         let agent_group = xid(&mut tx, "helpdesk", "group_helpdesk_agent").await;
         let seller = xid(&mut tx, "sales_team", "group_sale_manager").await;
@@ -537,12 +615,7 @@ fn ticket_hours_are_reviewed_privately_valued_and_invoiced_once() {
             .call::<_, Value>(&mut tx, "action_create_draft_invoice", ())
             .await
             .unwrap();
-        assert!(
-            order
-                .call::<_, Value>(&mut tx, "action_create_draft_invoice", ())
-                .await
-                .is_err()
-        );
+        assert_nothing_to_invoice(&mut tx, &order).await;
         let items=tx.query("SELECT i.quantity,i.price_unit FROM sale_timesheet_release r JOIN sale_invoice_item x ON x.sale_line_id=r.sale_line_id JOIN account_move_line i ON i.id=x.invoice_item_id WHERE r.entry_id=$1",&[&id]).await.unwrap();
         assert_eq!(items.len(), 1);
         let invoice_lines=tx.query("SELECT v.move_id::bigint,v.quantity,v.price_unit,v.analytic_distribution FROM account_move_line v JOIN sale_invoice_item it ON it.invoice_item_id=v.id WHERE it.sale_line_id=$1 OR it.sale_line_id IN (SELECT sale_line_id FROM sale_timesheet_release WHERE entry_id=$2) ORDER BY v.price_unit",&[&expense_line,&id]).await.unwrap();
@@ -581,8 +654,56 @@ fn ticket_hours_are_reviewed_privately_valued_and_invoiced_once() {
                 .int()
                 .unwrap()
         );
+        let initial_draft = invoice_lines[0].get::<_, i64>(0);
         tx.commit().await.unwrap();
         drop(tx);
+
+        // A fresh transaction must see the first invoice. Cancelling its draft reopens
+        // exactly the two released hours and the one expense for a replacement invoice.
+        let mut tx = orm
+            .begin_with(
+                erp_orm::UserId::new(lead_id).unwrap(),
+                Context::new().with_company_id(c),
+            )
+            .await
+            .unwrap();
+        let order = tx
+            .env()
+            .records("sale.order")
+            .unwrap()
+            .browse([oid])
+            .unwrap();
+        assert_nothing_to_invoice(&mut tx, &order).await;
+        tx.env()
+            .records("account.move")
+            .unwrap()
+            .browse([initial_draft])
+            .unwrap()
+            .call::<_, ()>(&mut tx, "button_cancel", ())
+            .await
+            .unwrap();
+        order
+            .call::<_, Value>(&mut tx, "action_create_draft_invoice", ())
+            .await
+            .unwrap();
+        assert_nothing_to_invoice(&mut tx, &order).await;
+        let reopened = tx.query(
+            "SELECT l.sale_line_id, i.quantity, m.id FROM sale_invoice_item l
+             JOIN account_move_line i ON i.id=l.invoice_item_id JOIN account_move m ON m.id=i.move_id
+             JOIN sale_order_line s ON s.id=l.sale_line_id
+             WHERE s.order_id=$1 AND m.state='draft' ORDER BY i.price_unit",
+            &[&oid],
+        ).await.unwrap();
+        assert_eq!(reopened.len(), 2);
+        assert_eq!(reopened[0].get::<_, i64>(0), expense_line);
+        assert_eq!(reopened[0].get::<_, Decimal>(1), Decimal::ONE);
+        assert_eq!(reopened[1].get::<_, Decimal>(1), Decimal::from(2));
+        let replacement = reopened[0].get::<_, i64>(2);
+        assert_ne!(replacement, initial_draft);
+        assert_eq!(reopened[1].get::<_, i64>(2), replacement);
+        tx.commit().await.unwrap();
+        drop(tx);
+        test_invoice_balance_upgrade(&orm, id).await;
         let mut tx = orm
             .begin(erp_orm::UserId::new(user_id).unwrap())
             .await
@@ -728,6 +849,7 @@ fn ticket_hours_are_reviewed_privately_valued_and_invoiced_once() {
             credit[0].get::<_, erp_sdk::serde_json::Value>(5),
             distribution
         );
+        assert_nothing_to_invoice(&mut tx, &order).await;
         assert_eq!(credit[0].get::<_, String>(0), "out_refund");
         assert_eq!(credit[0].get::<_, Decimal>(1), Decimal::new(5, 1));
         assert_eq!(credit[0].get::<_, Decimal>(2), Decimal::from(90));

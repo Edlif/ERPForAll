@@ -784,3 +784,59 @@ pub(crate) async fn quantities(
     }
     Ok(result)
 }
+
+/// Rebuild stored balances from their original invoice items, including signed credits and
+/// packages. Normal dependency propagation refreshes the remaining quantity and order status.
+#[erp_sdk::migration(addon = "sale", version = "1.17.1", stage = post)]
+async fn reconcile_invoiced_quantities(
+    tx: &mut Transaction,
+    _from: &erp_sdk::migrations::SemverVersion,
+) -> Result<()> {
+    tx.flush().await?;
+    let lines = tx.env().records("sale.order.line")?;
+    let mut after = 0_i64;
+    loop {
+        let rows = tx
+            .query(
+                "SELECT s.id FROM sale_order_line s WHERE s.id > $1
+             AND (COALESCE(s.qty_invoiced,0) <> 0 OR EXISTS (
+               SELECT 1 FROM sale_invoice_item k WHERE k.sale_line_id=s.id))
+             ORDER BY s.id LIMIT 512",
+                &[&after],
+            )
+            .await?;
+        let ids: Vec<i64> = rows
+            .iter()
+            .map(|row| row.try_get(0).map_err(decode))
+            .collect::<Result<_>>()?;
+        let Some(last) = ids.last() else { break };
+        after = *last;
+        let batch = RecordSet::<SaleOrderLine>::try_from(lines.browse(ids.iter().copied())?)?;
+        let actual = quantities(&batch, tx).await?;
+        let billed: Vec<Decimal> = batch
+            .rec_ids()
+            .iter()
+            .map(|id| actual.get(id).copied().unwrap_or_default())
+            .collect();
+        let changed = tx
+            .query(
+                "UPDATE sale_order_line s SET qty_invoiced=v.qty
+             FROM unnest($1::bigint[], $2::numeric[]) AS v(id,qty)
+             WHERE s.id=v.id AND s.qty_invoiced IS DISTINCT FROM v.qty RETURNING s.id",
+                &[&ids, &billed],
+            )
+            .await?;
+        let repaired: Vec<i64> = changed
+            .iter()
+            .map(|row| row.try_get(0).map_err(decode))
+            .collect::<Result<_>>()?;
+        if !repaired.is_empty() {
+            lines
+                .browse(repaired)?
+                .modified_external(tx, &["qty_invoiced"])
+                .await?;
+            tx.flush().await?;
+        }
+    }
+    Ok(())
+}
