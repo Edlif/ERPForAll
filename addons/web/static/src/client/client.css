@@ -14,7 +14,7 @@
   --hover: #e8e8ed; /* ui-lint: allow raw-colour (iOS 26 soft hover fill) */
   --text: #1c1c1e; /* ui-lint: allow raw-colour (iOS 26 primary ink: 16.5:1 on surface) */
   --muted: #636366; /* ui-lint: allow raw-colour (iOS 26 secondary ink: 5.9:1 on surface) */
-  --label: #3a3a3c; /* ui-lint: allow raw-colour (iOS 26 field label: 11.4:1 on surface) */
+  --label: #3d4d59; /* ui-lint: allow raw-colour (token definition: a field label, 8.4:1 on the sheet) */
   --line: #e5e5ea; /* ui-lint: allow raw-colour (iOS 26 whisper-soft separator) */
   --input-line: #8e8e93; /* ui-lint: allow raw-colour (token definition: >=3.3:1 on surface) */
   --field-rule: #86868b; /* ui-lint: allow raw-colour (token definition: >=3.5:1 on sheet) */
