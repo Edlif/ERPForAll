@@ -4,7 +4,7 @@
 
 use std::collections::BTreeSet;
 
-use erp_addon_base::ImageMixin;
+use erp_addon_base::{ImageMixin, ResPartner};
 use erp_addon_mail::{MailActivityMixin, MailThread};
 use erp_sdk::prelude::*;
 use erp_sdk::{Operation, ValueMap};
@@ -93,6 +93,16 @@ pub struct HrEmployee {
     /// Archived employees are hidden from active searches.
     #[field(boolean, default = true, tracking = true, string = "Active")]
     pub active: bool,
+    /// Business contact maintained by HR independently of the employee's login and office address.
+    #[field(
+        many2one,
+        comodel = "res.partner",
+        ondelete = "set null",
+        check_company,
+        groups = "hr.group_hr_user",
+        string = "Work Contact"
+    )]
+    pub work_contact_id: Option<RecId>,
     /// Work email address.
     #[field(char, tracking = true, string = "Work Email")]
     pub work_email: Option<Arc<str>>,
@@ -723,6 +733,24 @@ impl HrEmployee {
                 (None, None) => None,
             };
             out.set(index, HrEmployee::CONTRACT_PERIOD_LABEL, label)?;
+        }
+        Ok(())
+    }
+
+    #[constrains("work_contact_id")]
+    async fn _check_work_contact(this: &RecordSet<HrEmployee>, tx: &mut Transaction) -> Result<()> {
+        let ids = this.mapped(tx, HrEmployee::WORK_CONTACT_ID).await?;
+        let contacts = this
+            .env()
+            .model::<ResPartner>()?
+            .browse(ids.into_iter().flatten().map(RecId::get))?;
+        if contacts
+            .mapped(tx, ResPartner::TYPE)
+            .await?
+            .iter()
+            .any(|kind| kind.as_deref() != Some("contact"))
+        {
+            return Err(Error::validation("Work Contact must be a contact record."));
         }
         Ok(())
     }

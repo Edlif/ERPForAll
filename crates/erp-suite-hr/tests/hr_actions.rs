@@ -796,6 +796,7 @@ fn officer_fields_and_default_time_zone() {
         let rec = records(&tx, "hr.employee", person);
         rec.read(&mut tx, &["name"]).await.unwrap();
         for field in [
+            "work_contact_id",
             "additional_note",
             "contract_date_start",
             "contract_date_end",
@@ -842,3 +843,93 @@ mod leave;
 
 #[path = "hr_actions/leave_history.rs"]
 mod leave_history;
+
+#[test]
+fn employee_work_contact_preserves_login_and_company_boundaries() {
+    run(|| async {
+        let (db, orm) = cloned_installed().await;
+        let primary = xid(&db, "base", "main_company").await;
+        let mut tx = orm.begin(SUPERUSER_ID).await.unwrap();
+        let currency = cell(&mut tx, "res.company", primary, "currency_id").await;
+        let other = create(
+            &mut tx,
+            "res.company",
+            named("Second office").set_cell("currency_id", currency),
+        )
+        .await;
+        let shared = create(&mut tx, "res.partner", named("Employee contact")).await;
+        let local = create(
+            &mut tx,
+            "res.partner",
+            named("Local contact").set_cell("company_id", Cell::Id(primary)),
+        )
+        .await;
+        let foreign = create(
+            &mut tx,
+            "res.partner",
+            named("Other contact").set_cell("company_id", Cell::Id(other)),
+        )
+        .await;
+        let delivery = create(
+            &mut tx,
+            "res.partner",
+            named("Shipping office").set_cell("type", Cell::Str("delivery".into())),
+        )
+        .await;
+        let id = create(
+            &mut tx,
+            "hr.employee",
+            employee("Directory entry", primary, None)
+                .set_cell("work_contact_id", Cell::Id(shared)),
+        )
+        .await;
+        let person = records(&tx, "hr.employee", id);
+        assert_eq!(
+            person.cell(&mut tx, "work_contact_id").await.unwrap(),
+            Cell::Id(shared)
+        );
+        for field in ["user_id", "address_id"] {
+            assert_eq!(person.cell(&mut tx, field).await.unwrap(), Cell::Null);
+        }
+        person
+            .write(
+                &mut tx,
+                RawVals::new().set_cell("work_contact_id", Cell::Id(local)),
+            )
+            .await
+            .unwrap();
+        for (invalid, kind) in [
+            (foreign, ErrorKind::UserError),
+            (delivery, ErrorKind::Validation),
+        ] {
+            let failure = tx
+                .savepoint(async |tx| {
+                    person
+                        .write(
+                            tx,
+                            RawVals::new().set_cell("work_contact_id", Cell::Id(invalid)),
+                        )
+                        .await
+                })
+                .await
+                .unwrap_err();
+            assert_eq!(failure.kind(), kind);
+            assert_eq!(
+                person.cell(&mut tx, "work_contact_id").await.unwrap(),
+                Cell::Id(local)
+            );
+        }
+        person
+            .write(
+                &mut tx,
+                RawVals::new().set_cell("work_contact_id", Cell::Null),
+            )
+            .await
+            .unwrap();
+        assert_eq!(
+            person.cell(&mut tx, "work_contact_id").await.unwrap(),
+            Cell::Null
+        );
+        tx.rollback().await.unwrap();
+    });
+}
