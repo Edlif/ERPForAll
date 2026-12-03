@@ -2,6 +2,8 @@
 //! Bank Statements (`account.bank.statement`) and Bank Reconciliation
 //! (`account.bank.statement.line`).
 
+mod adoption;
+
 use std::str::FromStr;
 
 use erp_addon_base::money::{CURRENCY_ROUNDING_MODE, RateBook, RoundingTable};
@@ -756,7 +758,12 @@ impl AccountBankStatement {
     description = "Bank Statement Line",
     order = "date desc, id desc",
     check_company_auto = true,
-    company_access = direct(field = "company_id", branch = "exact", empty = "deny")
+    company_access = direct(field = "company_id", branch = "exact", empty = "deny"),
+    unique_indexes = [(
+        "_adopted_move",
+        "(move_id) WHERE history_adoption IS NOT NULL",
+        "A historical journal entry already belongs to another bank statement line."
+    )]
 )]
 pub struct AccountBankStatementLine {
     /// Parent bank statement (optional for standalone bank feed transactions).
@@ -841,16 +848,20 @@ pub struct AccountBankStatementLine {
         string = "Counterpart Account"
     )]
     pub counterpart_account_id: Option<RecId>,
-    /// Posted journal entry created when this line was reconciled.
+    /// Posted entry created by reconciliation or adopted from historical source evidence.
     #[field(
         many2one,
         comodel = "account.move",
         readonly = true,
         copy = false,
         ondelete = "set null",
+        index = "btree_not_null",
         string = "Journal Entry"
     )]
     pub move_id: Option<RecId>,
+    /// Immutable source references and the operator who adopted an existing posted entry.
+    #[field(json, readonly = true, copy = false, string = "Historical Adoption")]
+    pub history_adoption: Option<erp_sdk::serde_json::Value>,
     /// True once reconciled into a posted journal entry.
     #[field(
         boolean,
@@ -943,7 +954,11 @@ impl AccountBankStatementLine {
         let mut stmt_ids = Vec::new();
         let mut today_cache: Option<Date> = None;
         for vals in &mut vals_list {
-            if !this.env().su() && (vals.contains("is_reconciled") || vals.contains("move_id")) {
+            if !this.env().su()
+                && (vals.contains("is_reconciled")
+                    || vals.contains("move_id")
+                    || vals.contains("history_adoption"))
+            {
                 return Err(Error::validation(
                     "Bank statement line reconciliation state is managed by the Reconcile action.",
                 ));
@@ -998,7 +1013,10 @@ impl AccountBankStatementLine {
         sup: Super,
     ) -> Result<()> {
         if !this.env().su() {
-            if vals.contains("is_reconciled") || vals.contains("move_id") {
+            if vals.contains("is_reconciled")
+                || vals.contains("move_id")
+                || vals.contains("history_adoption")
+            {
                 return Err(Error::validation(
                     "Bank statement line reconciliation state is managed by the Reconcile action.",
                 ));

@@ -3098,6 +3098,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "erp-suite-account"
+version = "0.1.0"
+dependencies = [
+ "erp-addon-account",
+ "erp-addon-analytic",
+ "erp-addon-base",
+ "erp-addon-product",
+ "erp-addon-uom",
+ "erp-addon-web",
+ "erp-data",
+ "erp-sdk",
+ "erp-testkit",
+ "tokio",
+]
+
+[[package]]
 name = "erp-suite-calendar"
 version = "0.1.0"
 dependencies = [
