@@ -1035,7 +1035,9 @@ async fn consequences(
                                 JOIN account_cost_allocation_run run \
                                   ON run.cycle_id = r.cycle_id AND run.state = 'posted' \
                                  AND al.date >= run.date_from AND al.date <= run.date_to \
-                                WHERE ml.move_id = m.id) \
+                                WHERE ml.move_id = m.id), \
+                        EXISTS (SELECT 1 FROM account_move_line l \
+                                JOIN account_asset_acquisition_item acq ON acq.line_id=l.id WHERE l.move_id=m.id) \
                  FROM account_move m LEFT JOIN account_payment p ON p.id = m.origin_payment_id \
                  WHERE m.id = ANY($1::int8[]) \
                  ORDER BY m.id"
@@ -1054,6 +1056,7 @@ async fn consequences(
         let has_bank_stmt: bool = row.try_get(6).map_err(db)?;
         let has_settled_cip: bool = row.try_get(7).map_err(db)?;
         let has_allocation: bool = row.try_get(8).map_err(db)?;
+        let has_acquisition: bool = row.try_get(9).map_err(db)?;
         let mut reasons = Vec::new();
         if matched {
             reasons.push(
@@ -1083,6 +1086,9 @@ async fn consequences(
                 "its CIP cost lines have already been settled (reverse the settlement first)"
                     .to_owned(),
             );
+        }
+        if has_acquisition {
+            reasons.push("its posted acquisition items document a fixed asset".to_owned());
         }
         if has_allocation {
             reasons.push(

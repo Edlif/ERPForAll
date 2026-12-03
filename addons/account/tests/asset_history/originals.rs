@@ -208,6 +208,17 @@ async fn adopts_issued_installments_reuses_original_draft_and_books_only_unissue
         .call::<_, ()>(&mut tx, method, args("press", "z", "270"))
         .await
         .unwrap();
+    tx.execute(
+        "UPDATE res_company SET allow_posted_reset=true WHERE id=$1",
+        &[&co],
+    )
+    .await
+    .unwrap();
+    let protected = acquisition
+        .call::<(), ()>(&mut tx, "button_draft", ())
+        .await
+        .unwrap_err();
+    assert!(protected.message().contains("acquisition"), "{protected}");
     assert!(
         first
             .call::<_, erp_sdk::Value>(&mut tx, "action_reverse", ())
