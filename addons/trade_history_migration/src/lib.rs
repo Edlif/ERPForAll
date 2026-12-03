@@ -8,6 +8,7 @@ use erp_sdk::{Operation, Value, ValueMap};
 use std::collections::BTreeMap;
 use std::str::FromStr;
 
+mod acceptance;
 mod invoiced_sale;
 
 erp_sdk::addon!(
@@ -31,6 +32,9 @@ pub struct TradeHistoryReceipt {
     /// SHA-256 of the export header, its lines and downstream references.
     #[field(char, required = true)]
     pub source_digest: Option<Arc<str>>,
+    /// Evidence digest for restored acceptance metadata, if supplied independently.
+    #[field(char)]
+    pub acceptance_digest: Option<Arc<str>>,
     /// Target commercial document model.
     #[field(char, required = true)]
     pub order_model: Option<Arc<str>>,
@@ -98,6 +102,20 @@ impl TradeHistoryReceipt {
         admit(tx, this.as_records(), evidence, Route::Service).await
     }
 
+    /// Preserve the original customer acceptance on an already receipted sale.
+    #[method]
+    #[rpc(effect = write, model)]
+    async fn restore_sale_acceptance(
+        this: &RecordSet<TradeHistoryReceipt>,
+        tx: &mut Transaction,
+        evidence: Value,
+    ) -> Result<i64> {
+        let receipts = this.as_records();
+        let data = evidence_map(tx, receipts, evidence).await?;
+        tx.savepoint(async |tx| acceptance::restore(tx, receipts, &data).await)
+            .await
+    }
+
     /// Attribute the original invoice on a fully billed, stock-delivered historical sale.
     #[method]
     #[rpc(effect = write, model)]
@@ -122,6 +140,16 @@ async fn admit(
     evidence: Value,
     route: Route,
 ) -> Result<i64> {
+    let data = evidence_map(tx, receipts, evidence).await?;
+    tx.savepoint(async |tx| restore(tx, receipts, &data, route).await)
+        .await
+}
+
+async fn evidence_map(
+    tx: &mut Transaction,
+    receipts: &Records,
+    evidence: Value,
+) -> Result<Arc<ValueMap>> {
     let env = receipts.env();
     if !env.su()
         && (!tx.has_group(env, "base.group_system").await?
@@ -138,8 +166,7 @@ async fn admit(
             "Historical order evidence must be an object.",
         ));
     };
-    tx.savepoint(async |tx| restore(tx, receipts, &data, route).await)
-        .await
+    Ok(data)
 }
 
 /// Validate the native line identities and manual receipt method before restoring quantities.

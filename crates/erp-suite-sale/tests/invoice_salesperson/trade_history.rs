@@ -187,6 +187,9 @@ fn restoring_service_orders_keeps_original_dates_and_creates_no_downstream_docum
                     .unwrap(),
                 receipt
             );
+            if model == "sale.order" {
+                check_acceptance(&mut tx, &import, &order, &data, receipt).await;
+            }
             assert_eq!(
                 order.cell(&mut tx, "date_order").await.unwrap(),
                 Cell::DateTime(stamp)
@@ -256,9 +259,97 @@ fn restoring_service_orders_keeps_original_dates_and_creates_no_downstream_docum
             .await
             .unwrap_err();
         assert_eq!(error.kind(), ErrorKind::Access);
+        assert_eq!(
+            model
+                .call::<_, i64>(
+                    &mut denied,
+                    "restore_sale_acceptance",
+                    (Value::Bool(false),)
+                )
+                .await
+                .unwrap_err()
+                .kind(),
+            ErrorKind::Access
+        );
         denied.rollback().await.unwrap();
         tx.rollback().await.unwrap();
         drop((denied, tx));
         f.db.cleanup().await.unwrap();
     });
+}
+
+async fn check_acceptance(
+    tx: &mut Transaction,
+    import: &Records,
+    order: &Records,
+    original: &erp_sdk::ValueMap,
+    receipt: i64,
+) {
+    let mut evidence = original.clone();
+    evidence.insert("receipt_id".into(), Value::Int(receipt));
+    evidence.insert("source_digest".into(), original["digest"].clone());
+    evidence.insert("acceptance_digest".into(), Value::str("c".repeat(64)));
+    evidence.insert("signed_by".into(), Value::str("Synthetic Customer"));
+    evidence.insert("signed_on".into(), Value::str("2020-04-02 15:11:30"));
+    let submit = |map| (Value::Map(std::sync::Arc::new(map)),);
+    for (key, value) in [
+        ("company_id", Value::Int(999999)),
+        ("number", Value::str("Wrong order")),
+        ("signed_on", Value::str("2999-01-01 00:00:00")),
+        ("signed_by", Value::str(" ")),
+        ("acceptance_digest", Value::str("unsealed")),
+        ("source_digest", Value::str("d".repeat(64))),
+    ] {
+        let mut bad = evidence.clone();
+        bad.insert(key.into(), value);
+        assert!(
+            import
+                .call::<_, i64>(tx, "restore_sale_acceptance", submit(bad))
+                .await
+                .is_err()
+        );
+        assert_eq!(order.cell(tx, "signed_on").await.unwrap(), Cell::Null);
+    }
+    let before = acceptance_outputs(tx).await;
+    for _ in 0..2 {
+        assert_eq!(
+            import
+                .call::<_, i64>(tx, "restore_sale_acceptance", submit(evidence.clone()))
+                .await
+                .unwrap(),
+            receipt
+        );
+    }
+    for (field, value) in [
+        ("signed_by", Value::str("Replacement")),
+        ("acceptance_digest", Value::str("e".repeat(64))),
+    ] {
+        let mut bad = evidence.clone();
+        bad.insert(field.into(), value);
+        assert!(
+            import
+                .call::<_, i64>(tx, "restore_sale_acceptance", submit(bad))
+                .await
+                .is_err()
+        );
+    }
+    assert_eq!(
+        order.cell(tx, "signed_on").await.unwrap(),
+        Cell::DateTime(erp_fields::DateTime::parse_odoo("2020-04-02 15:11:30").unwrap())
+    );
+    assert_eq!(
+        order.cell(tx, "signed_by").await.unwrap(),
+        text("Synthetic Customer")
+    );
+    assert_eq!(acceptance_outputs(tx).await, before);
+}
+
+async fn acceptance_outputs(tx: &mut Transaction) -> [i64; 4] {
+    let rows = tx.query("SELECT (SELECT count(*) FROM mail_message), (SELECT count(*) FROM mail_outgoing), (SELECT count(*) FROM account_move), (SELECT count(*) FROM stock_picking)", &[]).await.unwrap();
+    [
+        rows[0].get(0),
+        rows[0].get(1),
+        rows[0].get(2),
+        rows[0].get(3),
+    ]
 }
