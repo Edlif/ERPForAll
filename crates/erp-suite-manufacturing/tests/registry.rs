@@ -160,6 +160,8 @@ fn layouts(
                         "stock.view_stock_placement_preview_form"
                             | "stock.view_stock_putaway_rule_form"
                             | "stock.view_stock_move_form"
+                            | "stock.view_stock_move_line_serial_list"
+                            | "stock.view_stock_move_line_serial_form"
                             | "stock.view_stock_lot_form"
                             | "stock.view_stock_package_form"
                     );

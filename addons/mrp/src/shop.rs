@@ -78,8 +78,11 @@ async fn change(
     if action == "finish" {
         r.call::<(), ()>(tx, "_mrp_before_finish", ()).await?;
     }
-    tx.execute("UPDATE mrp_workorder SET state=$2,actual_minutes=actual_minutes+
-        CASE WHEN started_at IS NOT NULL THEN greatest(0,extract(epoch FROM ((now() AT TIME ZONE 'UTC')-started_at))/60) ELSE 0 END,
+    // PostgreSQL timestamps resolve microseconds. Eight decimal places of a minute retain each
+    // microsecond (one step is 0.6 µs). Accumulate integral microseconds so pause/resume cannot
+    // compound rounding, then persist minutes that the record decimal transport can represent.
+    tx.execute("UPDATE mrp_workorder SET state=$2,actual_minutes=CASE WHEN started_at IS NULL THEN actual_minutes ELSE
+        round((round(actual_minutes * 60000000) + greatest(0, extract(epoch FROM ((now() AT TIME ZONE 'UTC') - started_at)) * 1000000)) / 60000000, 8) END,
         started_at=CASE WHEN $2::varchar='running' THEN now() AT TIME ZONE 'UTC' ELSE NULL END,write_uid=$3,write_date=now() WHERE id=$1",&[&id,&next,&r.env().uid()]).await?;
     if order_state == "released" {
         tx.execute(

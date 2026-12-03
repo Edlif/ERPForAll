@@ -533,6 +533,67 @@ async fn a_transfer_reads_the_lines_of_its_moves() {
 }
 
 #[tokio::test]
+async fn linked_and_standalone_moves_have_distinct_labels_without_a_reference() {
+    let policy = DomainPolicy::builder(Otherwise::Allow)
+        .deny("stock.picking", erp_sdk::Operation::Read)
+        .build()
+        .unwrap();
+    let f = fixture_with(Some(policy)).await;
+    let mut tx = f.h.begin().await.unwrap();
+    let picking = f.picking(&mut tx, f.receipt_type, f.vendor, f.l).await;
+    let linked = f
+        .move_in(&mut tx, Some(picking), f.p, f.vendor, f.l, "1")
+        .await;
+    let standalone = f.move_in(&mut tx, None, f.p, f.vendor, f.l, "1").await;
+    f.env(&tx)
+        .records("stock.move")
+        .unwrap()
+        .browse([linked])
+        .unwrap()
+        .write(
+            &mut tx,
+            RawVals::new().set_cell("origin", text("MO transaction 6")),
+        )
+        .await
+        .unwrap();
+    let moves = f
+        .env(&tx)
+        .records("stock.move")
+        .unwrap()
+        .browse([linked, standalone])
+        .unwrap();
+    assert_eq!(
+        moves.cells(&mut tx, "display_name").await.unwrap(),
+        vec![
+            text(&format!("MO transaction 6 · Move #{linked}")),
+            text(&format!("Move #{standalone}"))
+        ]
+    );
+    tx.execute("INSERT INTO res_users (id,name,login,active,company_id) VALUES (7,'Reader','reader',true,$1)",&[&f.company]).await.unwrap();
+    tx.execute(
+        "INSERT INTO res_company_users_rel (user_id,cid) VALUES (7,$1)",
+        &[&f.company],
+    )
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+    let mut tx = f.h.begin_as(7).await.unwrap();
+    let move_without_transfer_access = f
+        .env(&tx)
+        .records("stock.move")
+        .unwrap()
+        .browse([linked])
+        .unwrap();
+    assert_eq!(
+        move_without_transfer_access
+            .cell(&mut tx, "display_name")
+            .await
+            .unwrap(),
+        text(&format!("MO transaction 6 · Move #{linked}"))
+    );
+}
+
+#[tokio::test]
 async fn move_quantity_is_the_sum_of_its_lines_in_the_move_unit() {
     let f = fixture().await;
     let mut tx = f.h.begin().await.unwrap();

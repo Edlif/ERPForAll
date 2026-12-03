@@ -11,6 +11,10 @@ use erp_addon_stock::{QuantChange, QuantKey, apply_quant_changes};
 use erp_fields::{Cell, Date, Decimal};
 use erp_orm::{RawVals, Records, SUPERUSER_ID, Transaction, UserId};
 
+// now() is constant in this test transaction. Make each running interval exactly 1.000001 s.
+async fn advance_work_timer(tx: &mut Transaction, work: &Records) {
+    tx.execute("UPDATE mrp_workorder SET started_at=(now() AT TIME ZONE 'UTC') - interval '1.000001 second' WHERE id=$1", &[&work.int().unwrap()]).await.unwrap();
+}
 async fn create(tx: &mut Transaction, model: &str, vals: RawVals) -> Records {
     tx.env()
         .records(model)
@@ -312,6 +316,7 @@ async fn check(case: Case<'_>) {
             op.related(&mut tx, "confirmation_ids").await.unwrap().len(),
             1
         );
+        advance_work_timer(&mut tx, &op).await;
         op.call::<_, ()>(
             &mut tx,
             "record_operation",
@@ -331,6 +336,10 @@ async fn check(case: Case<'_>) {
             Cell::Str("paused".into())
         );
         assert_eq!(op.cell(&mut tx, "started_at").await.unwrap(), Cell::Null);
+        assert_eq!(
+            op.cell(&mut tx, "actual_minutes").await.unwrap(),
+            Cell::Decimal("0.01666668".parse().unwrap())
+        );
         op.call::<_, ()>(
             &mut tx,
             "record_operation",
@@ -339,9 +348,33 @@ async fn check(case: Case<'_>) {
         .await
         .unwrap();
         if last_work.is_none() {
+            advance_work_timer(&mut tx, &op).await;
             op.call::<(), ()>(&mut tx, "action_finish", ())
                 .await
                 .unwrap();
+            assert_eq!(
+                op.cell(&mut tx, "actual_minutes").await.unwrap(),
+                Cell::Decimal("0.03333337".parse().unwrap())
+            );
+            // Upgrade an old timer divided by 60 without a scale, using the shipped backfill.
+            tx.execute(
+                "UPDATE mrp_workorder SET actual_minutes=2.000002::numeric/60 WHERE id=$1",
+                &[&op.int().unwrap()],
+            )
+            .await
+            .unwrap();
+            let migration = include_str!(
+                "../../../addons/mrp/migrations/1.0.4/post-workorder-minute-precision.sql"
+            );
+            assert_eq!(tx.execute(migration, &[]).await.unwrap(), 1);
+            assert_eq!(tx.execute(migration, &[]).await.unwrap(), 0);
+            tx.invalidate_records(&op, Some(&["actual_minutes"]))
+                .await
+                .unwrap();
+            assert_eq!(
+                op.cell(&mut tx, "actual_minutes").await.unwrap(),
+                Cell::Decimal("0.03333337".parse().unwrap())
+            );
         }
         last_work = Some(op);
     }

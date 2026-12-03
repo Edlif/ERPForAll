@@ -188,3 +188,19 @@ fn physical_traceability_and_placement_use_standard_forms() {
         assert!(storage.contains(control), "{control}");
     }
 }
+
+#[test]
+fn serial_movement_drilldown_has_native_readonly_views() {
+    let xml = read("views/stock_picking_views.xml");
+    for view in ["list", "form"] {
+        let marker = format!(r#"<record id="view_stock_move_line_serial_{view}" "#);
+        let (_, tail) = xml.split_once(&marker).expect("serial movement view");
+        let (record, _) = tail.split_once("</record>").unwrap();
+        assert!(record.contains(r#"<field name="model">stock.move.line.serial</field>"#));
+        assert!(record.contains(&format!("<{view} ")));
+        assert!(record.contains(r#"create="false" edit="false" delete="false""#));
+        for field in ["lot_id", "move_id", "line_id"] {
+            assert!(record.contains(&format!(r#"<field name="{field}""#)));
+        }
+    }
+}

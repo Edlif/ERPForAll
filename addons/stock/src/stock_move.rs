@@ -35,6 +35,7 @@ fn now(_ctx: &DefaultContext) -> Value {
     description = "Stock Move",
     order = "sequence, id",
     rec_name = "reference",
+    rec_names_search = ["reference", "origin"],
     company_access = direct(field = "company_id", branch = "exact", empty = "deny"),
     constraints = [
         // the bound `decimal.precision` enforces on every digits setting
@@ -481,9 +482,12 @@ pub struct StockMove {
         string = "Set when the move was added to the transfer after it was confirmed"
     )]
     pub additional: bool,
-    /// Reference; its compute is's.
+    /// Optional movement reference supplied by a source workflow.
     #[field(char, readonly = true, copy = false, string = "Reference")]
     pub reference: Option<Arc<str>>,
+    /// A move without its own reference is still identifiable in links and relation pickers.
+    #[field(char, compute = "_compute_move_label", readonly = true)]
+    pub display_name: Option<Arc<str>>,
     /// Whether the current operation can create serial numbers at receipt.
     #[field(boolean, compute = "_compute_can_generate_serials", readonly = true)]
     pub can_generate_serials: bool,
@@ -530,4 +534,53 @@ pub struct StockMove {
         string = "Move Lines"
     )]
     pub move_line_ids: Vec<RecId>,
+}
+
+fn move_label(reference: Option<&str>, origin: Option<&str>, id: Option<i64>) -> String {
+    if let Some(reference) = reference.filter(|s| !s.trim().is_empty()) {
+        return reference.to_owned();
+    }
+    match (id, origin.filter(|s| !s.trim().is_empty())) {
+        (Some(id), Some(origin)) => format!("{origin} · Move #{id}"),
+        (Some(id), None) => format!("Move #{id}"),
+        (None, Some(origin)) => origin.to_owned(),
+        (None, None) => "Stock move".to_owned(),
+    }
+}
+
+#[methods(StockMove, addon = "stock")]
+impl StockMove {
+    // Accounting can read a valued move without access to its transfer.
+    #[compute(depends = ["reference", "origin"])]
+    fn _compute_move_label(batch: &mut Batch<'_, StockMove>) -> Result<()> {
+        for i in batch.indices() {
+            let reference = batch.get(i, StockMove::REFERENCE)?;
+            let origin = batch.get(i, StockMove::ORIGIN)?;
+            let id = batch.ids()[i];
+            let label = move_label(
+                reference.as_deref(),
+                origin.as_deref(),
+                id.as_real().or(id.origin()).map(|id| id.get()),
+            );
+            batch.set(i, StockMove::DISPLAY_NAME, label)?;
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::move_label;
+
+    #[test]
+    fn explicit_move_references_survive_and_missing_ones_identify_the_source_document() {
+        assert_eq!(move_label(Some("M/1"), Some("TX/6"), Some(105)), "M/1");
+        assert_eq!(
+            move_label(Some(" "), Some("MO transaction 6"), Some(105)),
+            "MO transaction 6 · Move #105"
+        );
+        assert_eq!(move_label(None, None, Some(105)), "Move #105");
+        assert_eq!(move_label(None, Some("TX/6"), None), "TX/6");
+        assert_eq!(move_label(None, None, None), "Stock move");
+    }
 }

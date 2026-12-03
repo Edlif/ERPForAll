@@ -213,6 +213,45 @@
       </form>
     </field>
   </record>
+  <record id="view_stock_move_line_serial_list" model="ir.ui.view">
+    <field name="name">stock.move.line.serial.list</field>
+    <field name="model">stock.move.line.serial</field>
+    <field name="arch" type="xml">
+      <list string="Serial Movements" create="false" edit="false" delete="false">
+        <field name="lot_id"/>
+        <field name="lot_name"/>
+        <field name="move_id"/>
+        <field name="line_id"/>
+        <field name="active"/>
+      </list>
+    </field>
+  </record>
+  <record id="view_stock_move_line_serial_form" model="ir.ui.view">
+    <field name="name">stock.move.line.serial.form</field>
+    <field name="model">stock.move.line.serial</field>
+    <field name="arch" type="xml">
+      <form string="Serial Movement" create="false" edit="false" delete="false">
+        <sheet>
+          <group>
+            <group string="Movement">
+              <field name="lot_id" invisible="not lot_id"/>
+              <field name="lot_name" invisible="not lot_name"/>
+              <field name="move_id"/>
+              <field name="line_id"/>
+              <field name="active"/>
+            </group>
+            <group string="Serial-specific details">
+              <field name="location_id" string="Source location override"/>
+              <field name="location_dest_id" string="Destination location override"/>
+              <field name="package_id" string="Source package override" groups="stock.group_tracking_lot" feature_group="stock.group_tracking_lot"/>
+              <field name="result_package_id" string="Destination package override" groups="stock.group_tracking_lot" feature_group="stock.group_tracking_lot"/>
+              <field name="owner_id" string="Owner override"/>
+            </group>
+          </group>
+        </sheet>
+      </form>
+    </field>
+  </record>
   <!-- Late is not offered yet: view domains have no clock (erp-expr), so "before today" cannot be
        written here. The overview card's Late link carries today's date from the server instead. -->
   <record id="view_picking_search" model="ir.ui.view">

@@ -374,7 +374,7 @@ pub struct Workorder {
     #[field(
         float,
         string = "Actual minutes",
-        digits = 0,
+        digits = (16, 8),
         required = true,
         default = 0
     )]

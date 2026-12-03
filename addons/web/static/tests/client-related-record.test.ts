@@ -1,7 +1,8 @@
 /*! SPDX-License-Identifier: MIT OR Apache-2.0 */
 import { entryUrl } from "./support/entry-url.js";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import { configureClientTemplates, registerClientAction, type ClientActionEnvironment } from "../src/client/registry.js";
+import { configureClientTemplates, registerClientAction, registerSystrayItem, systrayItems, type ClientActionEnvironment } from "../src/client/registry.js";
+import type { SystrayEnvironment } from "../src/client/systray.js";
 import { HumanApp } from "../src/client/app.js";
 
 // A record opened from a form: one server call resolves its action, and the new form goes on top of the old one.
@@ -67,6 +68,7 @@ let app: HumanApp | undefined;
 let extraMenus: boolean;
 /** Whether the notes list's read fails on the server. */
 let failSearch: boolean;
+let denyRelatedRecord: boolean;
 /** Whether the note's lines may be edited in their dialog. */
 let editableLines: boolean;
 /** A note whose read fails on the server, and one that no longer exists (its read finds no row). */
@@ -89,7 +91,7 @@ const showModal = Object.getOwnPropertyDescriptor(HTMLDialogElement.prototype, "
 const closeDialog = Object.getOwnPropertyDescriptor(HTMLDialogElement.prototype, "close");
 
 beforeEach(() => {
-  extraMenus = false; failSearch = false; editableLines = false; failRead = undefined; gone = undefined; saved = new Map(); writes = []; board = undefined;
+  extraMenus = false; failSearch = false; denyRelatedRecord = false; editableLines = false; failRead = undefined; gone = undefined; saved = new Map(); writes = []; board = undefined;
   Object.defineProperty(HTMLDialogElement.prototype, "showModal", { configurable: true, value(this: HTMLDialogElement) { this.open = true; } });
   Object.defineProperty(HTMLDialogElement.prototype, "close", { configurable: true, value(this: HTMLDialogElement) { this.open = false; } });
   configureClientTemplates([{
@@ -147,9 +149,15 @@ async function start(resolve: (model: string) => unknown = model => model === "r
     else if (call === "test.note/action_view_companies") value = { type: "ir.actions.act_window", name: "Note companies", res_model: "res.company", views: [[null, "list"], [null, "form"]], domain: [["id", "=", 9]] };
     else if (call.endsWith("erp_normalize_action_result")) {
       // The server's admission of a window result, reduced to what these cases send.
-      const result = body["result"] as { name: string; res_model: string; views: [number | null, string][]; domain?: unknown[]; res_id?: number };
+      const result = body["result"] as { name: string; res_model: string; views: [number | null, string][]; domain?: unknown[]; res_id?: number; target?: string };
+      if (denyRelatedRecord && result.res_id !== undefined) return new Response(JSON.stringify({
+        name: "erp.exceptions.AccessError", message: "The record does not exist or you may not read it."
+      }), { status: 403, headers: { "Content-Type": "application/json" } });
       const one = result.res_id === undefined ? {} : { res_id: result.res_id, domain: [["id", "=", result.res_id]] };
-      value = { wire_major: 1, result: { kind: "current_window", name: result.name, model: result.res_model, views: result.views.map(([id, type]) => ({ id, type })), domain: result.domain ?? [], context: {}, ...one } };
+      const common = { name: result.name, model: result.res_model, views: result.views.map(([id, type]) => ({ id, type })), context: {} };
+      value = { wire_major: 1, result: result.target === "new"
+        ? { ...common, kind: "window", res_id: result.res_id }
+        : { ...common, kind: "current_window", domain: result.domain ?? [], ...one } };
     }
     else if (call === "test.note/web_search_read" && failSearch) return new Response(JSON.stringify({ name: "erp.exceptions.ServerError", message: "The notes could not be read." }), { status: 500, headers: { "Content-Type": "application/json" } });
     else if (call === "test.note/web_search_read") value = { length: 2, records: [{ id: 5, name: "Source record" }, { id: 6, name: "Parent record" }] };
@@ -230,10 +238,36 @@ test("a match that holds for one record only is resolved again for the next open
   expect(metadata(calls)).toEqual(["ir.actions.act_window/erp_resolve_record_action"]);
 });
 
-test("no accessible action keeps the source form and reports which model could not be opened", async () => {
+test("a related record without a menu opens its default form and keeps the way back", async () => {
+  const { root, calls } = await start(() => null);
+  calls.length = 0;
+  open(root, "Company: Company record");
+  await opened(root, "Company record");
+  expect(calls).toContain("res.users/erp_normalize_action_result");
+  expect(calls).toContain("res.company/get_views");
+  expect(trail(root)).toEqual(["Notes", "Source record", "Company record"]);
+  root.querySelector<HTMLButtonElement>(".breadcrumb-previous .breadcrumb-back")!.click();
+  await opened(root, "Source record");
+});
+
+test("a systray record without a menu opens its default form from the app grid", async () => {
+  let systray: SystrayEnvironment | undefined;
+  const key = "test.menuless_related";
+  registerSystrayItem(key, { render(env) { systray = env; return { node: document.createElement("span"), dispose() {} }; } });
+  try {
+    await start(() => null);
+    await app!["navigate"]({});
+    await systray!.openRecord!("res.company", 9);
+    expect(document.querySelector<HTMLInputElement>('dialog input[name="name"]')?.value).toBe("Company record");
+    expect(entryUrl().pathname).toBe("/erp");
+  } finally { systrayItems.remove(key); }
+});
+
+test("a related record refused by the server keeps the source form", async () => {
+  denyRelatedRecord = true;
   const { root } = await start(() => null);
   open(root, "Company: Company record");
-  await vi.waitFor(() => expect(document.querySelector("dialog.client-error-dialog")?.textContent).toContain("No accessible form action is available for res.company."));
+  await vi.waitFor(() => expect(document.querySelector("dialog.client-error-dialog")?.textContent).toContain("The record does not exist or you may not read it."));
   expect(entryUrl().pathname).toBe("/erp/action-20");
   expect(root.querySelector<HTMLInputElement>('input[name="name"]')?.value).toBe("Source record");
 });

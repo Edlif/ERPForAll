@@ -5461,7 +5461,7 @@ export class HumanApp {
             recordCreation: {
               companyId: this.activeCompanyIds[0]!,
               upload: (file, signal) => this.rpc.postAttachmentUpload(file, text(object(this.headerBootstrap["csrf"])["logout"], "session token"), signal),
-              open: result => this.openFromClientAction(result, generation, actionTitle),
+              open: result => this.openPageAction(result, generation, actionTitle),
             },
           } : {}),
         });
@@ -5556,7 +5556,7 @@ export class HumanApp {
       csrfToken: text(object(this.headerBootstrap["csrf"])["logout"], "session token"),
       action: { id: result.id, name: result.name, tag: result.tag, params: result.params },
       restored: this.clientStates.get(key) ?? null,
-      open: (input, options) => this.openFromClientAction(input, generation, result.name, options?.sourceCompanyId),
+      open: (input, options) => this.openPageAction(input, generation, result.name, options?.sourceCompanyId),
       openWizard: async xmlId => {
         if (!this.live(generation) || this.wizard) return false;
         const action = object(await this.rpc.call("ir.actions.act_window", "erp_load_web_action_ref", { xml_id: xmlId, context: this.context }));
@@ -5614,8 +5614,8 @@ export class HumanApp {
     return { ...this.context, allowed_company_ids: [sourceCompanyId] };
   }
 
-  /** `open(result)` of a client action screen: a related list or another client action, through the normal navigation. */
-  private async openFromClientAction(input: unknown, generation: number, originLabel: string, sourceCompanyId?: number): Promise<void> {
+  /** Open a server-admitted result from the current page, preserving its company and way back. */
+  private async openPageAction(input: unknown, generation: number, originLabel: string, sourceCompanyId?: number): Promise<void> {
     if (generation !== this.generation || this.expired) throw new ClientError("validation", "This screen is no longer the open action. Open it again.");
     const context = this.clientSourceContext(sourceCompanyId);
     const normalized = actionResult(await this.rpc.call("res.users", "erp_normalize_action_result", { wire_major: 1, result: input, context }));
@@ -5656,7 +5656,14 @@ export class HumanApp {
     const target = await this.relatedTarget(model, id);
     // A later user navigation cancels this read-only resolution.
     if (generation !== this.generation || this.expired) return;
-    if (!target) throw new ClientError("unsupported", `No accessible form action is available for ${model}.`);
+    if (!target) {
+      // Child records often have a form but no menu. Use the same caller-checked record action
+      // as a drilldown; the app launcher has no action to stack on, so open a dialog there.
+      const originLabel = this.breadcrumbs.current?.title ?? this.clientMounted?.name ?? "Back";
+      await this.openPageAction({ type: "ir.actions.act_window", name: "Related record", res_model: model,
+        res_id: id, target: this.current.action ? "current" : "new", views: [[null, "form"]] }, generation, originLabel);
+      return;
+    }
     await this.navigate({ action: String(target.action), menu: String(target.menu), model, id: String(id), view_type: "form" },
       false, false, undefined, { stack: true });
   }
