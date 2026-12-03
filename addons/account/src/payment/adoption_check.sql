@@ -14,7 +14,7 @@ SELECT p.id::bigint AS payment_id, m.id::bigint AS move_id, terms.clearing, adj.
             CASE WHEN p.partner_type='customer' THEN 'asset_receivable' ELSE 'liability_payable' END
         AND ((e.adj='' AND x.items=2) OR
              (e.adj<>'' AND x.items=3 AND adj.move_id=m.id AND adj.account_id NOT IN (terms.clearing,p.destination_account_id)
-              AND adj_amount.account_type IN ('expense','expense_depreciation','expense_direct_cost','income','income_other')
+              AND adj_amount.account_type IN ('expense','expense_other','expense_depreciation','expense_direct_cost','income','income_other')
               AND adj.amount_currency<>0 AND NOT COALESCE(adj_amount.reconcile,false)))
         AND x.amounts_balance AND x.currencies_match AND x.partners_match AND x.valid_items
         AND x.clearing_lines = 1 AND x.control_lines = 1

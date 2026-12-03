@@ -64,7 +64,7 @@ async fn adopt_original_payment_keeps_the_settled_ledger_and_one_owner() {
         &mut tx,
         &env,
         "account.account",
-        account("Processing Fees", "610", "expense", false),
+        account("Processing Fees", "610", "expense_other", false),
     )
     .await;
     let journal = create(
