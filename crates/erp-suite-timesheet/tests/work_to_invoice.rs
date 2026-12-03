@@ -5,6 +5,8 @@
     clippy::panic,
     reason = "disposable installed database fixtures"
 )]
+#[path = "work_to_invoice/history_delivery.rs"]
+mod history_delivery;
 mod support;
 use erp_fields::{Cell, Decimal, RecId, Value};
 use erp_orm::{Command, Context, RawVals, Records, SUPERUSER_ID, Transaction};

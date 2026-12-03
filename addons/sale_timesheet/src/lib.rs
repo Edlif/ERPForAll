@@ -4,6 +4,7 @@ erp_sdk::addon!(
     name = "sale_timesheet",
     depends = ["base", "hr_timesheet", "sale"]
 );
+mod history_delivery;
 use erp_sdk::{Command, Context, Operation, SearchOptions, prelude::*, serde_json::json};
 
 erp_sdk::model_ref!(Entry = "hr.timesheet.entry");
@@ -345,18 +346,26 @@ impl ReleasedLine {
             "product_uom_id",
             "product_uom_qty",
             "qty_delivered",
+            "qty_delivered_method",
             "price_unit",
             "discount",
             "tax_ids",
             "analytic_distribution",
             "analytic_account_id",
             "timesheet_release_ids",
+            "historical_delivery_ids",
         ]
         .iter()
         .any(|f| vals.contains(f) || vals.iter_commands().any(|(name, _)| name == *f))
         {
             this.as_records().check_access(tx, Operation::Write).await?;
             this.as_records().lock_for_update(tx, true).await?;
+            if !tx.query(
+                "SELECT 1 FROM sale_timesheet_history_delivery WHERE sale_line_id=ANY($1::bigint[]) LIMIT 1",
+                &[&this.ids()],
+            ).await?.is_empty() {
+                return Err(Error::validation("The original line of a historical timesheet delivery is immutable."));
+            }
             if !tx.query("SELECT 1 FROM sale_timesheet_release WHERE sale_line_id=ANY($1::bigint[]) LIMIT 1",&[&this.ids()]).await?.is_empty(){return Err(Error::user("Use a linked timesheet correction to change released hours."));}
         }
         sup.call(tx, this.as_records(), (vals,)).await

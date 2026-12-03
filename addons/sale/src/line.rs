@@ -832,6 +832,27 @@ impl SaleOrderLine {
         tx: &mut Transaction,
         out: &mut Assign<'_, SaleOrderLine>,
     ) -> Result<()> {
+        let methods: BTreeMap<RecId, String> = this
+            .as_records()
+            .call(tx, "_prepare_qty_delivered_methods", ())
+            .await?;
+        for (index, line) in this.as_records().rec_ids().iter().enumerate() {
+            let method = methods.get(line).map_or("manual", String::as_str);
+            out.set(
+                index,
+                SaleOrderLine::QTY_DELIVERED_METHOD,
+                Some(Arc::<str>::from(method)),
+            )?;
+        }
+        Ok(())
+    }
+
+    /// Return the delivery sources backed by a native fulfillment relationship in this batch.
+    #[method]
+    async fn _prepare_qty_delivered_methods(
+        this: &RecordSet<SaleOrderLine>,
+        tx: &mut Transaction,
+    ) -> Result<BTreeMap<RecId, String>> {
         let products = this.mapped(tx, SaleOrderLine::PRODUCT_ID).await?;
         let facts = product_facts(tx, this.env(), products.iter().flatten().copied()).await?;
         let goods: Vec<RecId> = this
@@ -846,23 +867,14 @@ impl SaleOrderLine {
             })
             .map(|(line, _)| *line)
             .collect();
-        let methods: BTreeMap<RecId, String> = if goods.is_empty() {
-            BTreeMap::new()
+        if goods.is_empty() {
+            Ok(BTreeMap::new())
         } else {
             this.as_records()
                 .browse_ids(goods)
                 .call(tx, "_get_consu_qty_delivered_method", ())
-                .await?
-        };
-        for (index, line) in this.as_records().rec_ids().iter().enumerate() {
-            let method = methods.get(line).map_or("manual", String::as_str);
-            out.set(
-                index,
-                SaleOrderLine::QTY_DELIVERED_METHOD,
-                Some(Arc::<str>::from(method)),
-            )?;
+                .await
         }
-        Ok(())
     }
 
     /// The delivered quantity of the lines whose method is not manual, from
