@@ -4,20 +4,20 @@
   --app-bar-height: 48px;
   font: 14px/1.45 -apple-system, BlinkMacSystemFont, "SF Pro Text", ui-sans-serif, system-ui, "Segoe UI", sans-serif;
   font-synthesis: none; color-scheme: light;
-  --canvas: #f3f6f9; /* ui-lint: allow raw-colour (token definition) */
+  --canvas: #f2f2f7; /* ui-lint: allow raw-colour (iOS 26 grouped light canvas) */
   --canvas-ambient:
-    radial-gradient(60% 45% at 12% 0%, rgb(0 156 150 / 6%), transparent 70%),
-    radial-gradient(50% 40% at 92% 4%, rgb(112 79 105 / 4%), transparent 68%),
+    radial-gradient(60% 45% at 12% 0%, rgb(10 115 119 / 5%), transparent 70%),
+    radial-gradient(50% 40% at 92% 4%, rgb(56 189 248 / 4%), transparent 68%),
     var(--canvas); /* ui-lint: allow gradient (subtle ambient backdrop for Apple Glass depth) */
   --surface: #ffffff;
-  --surface-subtle: #eef3f7; /* ui-lint: allow raw-colour (token definition) */
-  --hover: #e4ecf2; /* ui-lint: allow raw-colour (token definition) */
-  --text: #18242b; /* ui-lint: allow raw-colour (token definition: 15.8:1 on surface) */
-  --muted: #526573; /* ui-lint: allow raw-colour (token definition: 6.0:1 on surface) */
-  --label: #3d4d59; /* ui-lint: allow raw-colour (token definition: a field label, 8.4:1 on the sheet) */
-  --line: #d8e2ea; /* ui-lint: allow raw-colour (token definition) */
-  --input-line: #8496a4; /* ui-lint: allow raw-colour (token definition: >=3:1 on surface) */
-  --field-rule: #7e919f; /* ui-lint: allow raw-colour (token definition: >=3.2:1 on sheet) */
+  --surface-subtle: #f2f2f7; /* ui-lint: allow raw-colour (iOS 26 secondary fill) */
+  --hover: #e8e8ed; /* ui-lint: allow raw-colour (iOS 26 soft hover fill) */
+  --text: #1c1c1e; /* ui-lint: allow raw-colour (iOS 26 primary ink: 16.5:1 on surface) */
+  --muted: #636366; /* ui-lint: allow raw-colour (iOS 26 secondary ink: 5.9:1 on surface) */
+  --label: #3a3a3c; /* ui-lint: allow raw-colour (iOS 26 field label: 11.4:1 on surface) */
+  --line: #e5e5ea; /* ui-lint: allow raw-colour (iOS 26 whisper-soft separator) */
+  --input-line: #8e8e93; /* ui-lint: allow raw-colour (token definition: >=3.3:1 on surface) */
+  --field-rule: #86868b; /* ui-lint: allow raw-colour (token definition: >=3.5:1 on sheet) */
   --accent: #0a7377; /* ui-lint: allow raw-colour (token definition: Brand Teal, 5.6:1 with white) */
   --accent-hover: #085e62; /* ui-lint: allow raw-colour (token definition: 7.5:1 with white) */
   --on-accent: #ffffff;
@@ -46,23 +46,23 @@
   --highlight-text: #47340f;
   --toggle-thumb: #ffffff;
   --launcher-fg: #ffffff;
-  --glass-bg: rgb(255 255 255 / 90%); /* ui-lint: allow raw-colour (Apple Glass chrome surface) */
-  --glass-bg-elevated: rgb(255 255 255 / 88%); /* ui-lint: allow raw-colour (Apple Glass overlay surface) */
-  --glass-bg-subtle: rgb(245 248 251 / 92%); /* ui-lint: allow raw-colour (Apple Glass secondary surface) */
-  --glass-border: rgb(255 255 255 / 70%); /* ui-lint: allow raw-colour (Apple Glass specular rim) */
-  --glass-hairline: rgb(15 35 50 / 8%); /* ui-lint: allow raw-colour (Apple Glass hairline divider) */
-  --glass-specular: inset 1px 1px 0 rgb(255 255 255 / 90%), inset 0 10px 22px -16px rgb(255 255 255 / 55%); /* ui-lint: allow raw-colour (Apple Liquid Glass upper-left studio sheen) */
-  --glass-rim: inset 1px 1px 0 rgb(255 255 255 / 94%), inset -1px -1px 0 rgb(255 255 255 / 32%), inset 0 0 0 1px rgb(255 255 255 / 42%); /* ui-lint: allow raw-colour (Apple Liquid Glass directional beveled rim) */
-  --glass-button-specular: inset 1px 1px 0 rgb(255 255 255 / 34%), inset 0 -1px 0 rgb(0 0 0 / 12%); /* ui-lint: allow raw-colour (primary Liquid Glass bevel) */
-  --shadow-thumb: 0 1px 3px rgb(15 35 50 / 22%), 0 0 0 0.5px rgb(15 35 50 / 8%); /* ui-lint: allow raw-colour (iOS toggle thumb elevation) */
-  --glass-blur: blur(22px) saturate(185%);
-  --glass-blur-heavy: blur(28px) saturate(195%);
-  --backdrop: rgb(15 28 38 / 32%); /* ui-lint: allow raw-colour (token definition) */
+  --glass-bg: rgb(255 255 255 / 78%); /* ui-lint: allow raw-colour (iOS 26 soft frosted bar) */
+  --glass-bg-elevated: rgb(255 255 255 / 84%); /* ui-lint: allow raw-colour (iOS 26 soft frosted overlay) */
+  --glass-bg-subtle: rgb(247 247 250 / 82%); /* ui-lint: allow raw-colour (iOS 26 soft secondary glass) */
+  --glass-border: rgb(255 255 255 / 78%); /* ui-lint: allow raw-colour (iOS 26 delicate specular edge) */
+  --glass-hairline: rgb(0 0 0 / 6%); /* ui-lint: allow raw-colour (iOS 26 whisper-soft hairline) */
+  --glass-specular: inset 0 1px 0 rgb(255 255 255 / 88%); /* ui-lint: allow raw-colour (iOS 26 soft top sheen) */
+  --glass-rim: inset 0 1px 0 rgb(255 255 255 / 92%), inset 0 0 0 0.5px rgb(255 255 255 / 55%); /* ui-lint: allow raw-colour (iOS 26 delicate glass rim) */
+  --glass-button-specular: inset 0 1px 0 rgb(255 255 255 / 26%), inset 0 -1px 0 rgb(0 0 0 / 8%); /* ui-lint: allow raw-colour (primary glass sheen) */
+  --shadow-thumb: 0 2px 5px rgb(0 0 0 / 16%), 0 0 0 0.5px rgb(0 0 0 / 6%); /* ui-lint: allow raw-colour (iOS 26 toggle thumb elevation) */
+  --glass-blur: blur(24px) saturate(180%);
+  --glass-blur-heavy: blur(32px) saturate(190%);
+  --backdrop: rgb(0 0 0 / 28%); /* ui-lint: allow raw-colour (token definition) */
   --shadow-field-focus: inset 0 -2px 0 var(--accent);
-  --shadow-sm: 0 1px 2px rgb(15 35 50 / 5%), 0 3px 8px -2px rgb(15 35 50 / 5%); /* ui-lint: allow raw-colour (token definition) */
-  --shadow-card: 0 1px 2px rgb(15 35 50 / 6%), 0 10px 28px -8px rgb(15 35 50 / 10%); /* ui-lint: allow raw-colour (Apple AO contact + ambient elevation) */
-  --shadow-menu: 0 4px 12px rgb(15 35 50 / 7%), 0 14px 36px rgb(15 35 50 / 12%), var(--glass-specular); /* ui-lint: allow raw-colour (token definition) */
-  --shadow-dialog: 0 10px 28px rgb(12 28 40 / 12%), 0 24px 64px rgb(12 28 40 / 20%), var(--glass-specular); /* ui-lint: allow raw-colour (token definition) */
+  --shadow-sm: 0 1px 2px rgb(0 0 0 / 3%), 0 2px 6px rgb(0 0 0 / 3%); /* ui-lint: allow raw-colour (iOS 26 soft contact shadow) */
+  --shadow-card: 0 1px 3px rgb(0 0 0 / 4%), 0 8px 24px -6px rgb(0 0 0 / 6%); /* ui-lint: allow raw-colour (iOS 26 soft diffused elevation) */
+  --shadow-menu: 0 4px 12px rgb(0 0 0 / 6%), 0 16px 38px -6px rgb(0 0 0 / 10%), var(--glass-specular); /* ui-lint: allow raw-colour (iOS 26 soft floating menu) */
+  --shadow-dialog: 0 10px 28px rgb(0 0 0 / 10%), 0 24px 60px -8px rgb(0 0 0 / 16%), var(--glass-specular); /* ui-lint: allow raw-colour (iOS 26 soft dialog elevation) */
   --radius-overlay: 10px; --overlay-padding: 6px; --overlay-dialog-padding: 20px;
   --radius-control: 8px; --radius-panel: 12px; --radius-pill: 999px;
   --motion-fast: 120ms; --motion-normal: 180ms;
@@ -78,121 +78,121 @@
 }
 :root[data-theme="dark"] {
   color-scheme: dark;
-  --canvas: #0e151b; /* ui-lint: allow raw-colour (token definition) */
+  --canvas: #000000; /* ui-lint: allow raw-colour (iOS 26 true OLED dark canvas) */
   --canvas-ambient:
-    radial-gradient(60% 45% at 12% 0%, rgb(46 196 188 / 9%), transparent 70%),
-    radial-gradient(50% 40% at 92% 4%, rgb(211 188 203 / 6%), transparent 68%),
-    var(--canvas); /* ui-lint: allow gradient (subtle ambient backdrop for Apple Glass depth) */
-  --surface: #172129; /* ui-lint: allow raw-colour (token definition) */
-  --surface-subtle: #1e2b35; /* ui-lint: allow raw-colour (token definition) */
-  --hover: #263643; /* ui-lint: allow raw-colour (token definition) */
-  --text: #e8eff4; /* ui-lint: allow raw-colour (token definition: 14.0:1 on surface) */
-  --muted: #9db0bd; /* ui-lint: allow raw-colour (token definition: 7.2:1 on surface) */
-  --label: #c6d3dc; /* ui-lint: allow raw-colour (token definition: 10.6:1 on surface) */
-  --line: #2f414f; /* ui-lint: allow raw-colour (token definition) */
-  --input-line: #7890a0; /* ui-lint: allow raw-colour (token definition) */
-  --field-rule: #7890a0; /* ui-lint: allow raw-colour (token definition) */
+    radial-gradient(60% 45% at 12% 0%, rgb(48 176 199 / 7%), transparent 70%),
+    radial-gradient(50% 40% at 92% 4%, rgb(94 92 230 / 5%), transparent 68%),
+    var(--canvas); /* ui-lint: allow gradient (subtle dark ambient backdrop for iOS 26 glass) */
+  --surface: #1c1c1e; /* ui-lint: allow raw-colour (iOS 26 elevated dark grouped surface) */
+  --surface-subtle: #252528; /* ui-lint: allow raw-colour (iOS 26 secondary dark fill) */
+  --hover: #2c2c30; /* ui-lint: allow raw-colour (iOS 26 dark hover fill) */
+  --text: #f5f5f7; /* ui-lint: allow raw-colour (iOS 26 dark primary ink: 16.2:1 on surface) */
+  --muted: #98989f; /* ui-lint: allow raw-colour (iOS 26 dark secondary ink: 5.9:1 on surface) */
+  --label: #d1d1d6; /* ui-lint: allow raw-colour (iOS 26 dark label: 11.4:1 on surface) */
+  --line: #2c2c2e; /* ui-lint: allow raw-colour (iOS 26 whisper-soft dark divider) */
+  --input-line: #636366; /* ui-lint: allow raw-colour (iOS 26 dark input rule) */
+  --field-rule: #787880; /* ui-lint: allow raw-colour (iOS 26 dark field rule >=3.8:1) */
   --accent: #4fd1c9; /* ui-lint: allow raw-colour (token definition: 8.7:1 on surface) */
   --accent-hover: #73dfd8; /* ui-lint: allow raw-colour (token definition) */
   --on-accent: #082426; /* ui-lint: allow raw-colour (token definition) */
-  --selected: #153a3e; /* ui-lint: allow raw-colour (token definition) */
-  --selected-hover: #1c4a4f; /* ui-lint: allow raw-colour (token definition) */
+  --selected: #163739; /* ui-lint: allow raw-colour (token definition) */
+  --selected-hover: #1d474a; /* ui-lint: allow raw-colour (token definition) */
   --selected-text: #8ee6df; /* ui-lint: allow raw-colour (token definition) */
-  --selected-line: #3c8380; /* ui-lint: allow raw-colour (token definition) */
-  --focus: #7dc0ff; /* ui-lint: allow raw-colour (token definition) */
-  --focus-wash: #7dc0ff33; /* ui-lint: allow raw-colour (token definition) */
+  --selected-line: #347a77; /* ui-lint: allow raw-colour (token definition) */
+  --focus: #64b5ff; /* ui-lint: allow raw-colour (token definition) */
+  --focus-wash: #64b5ff33; /* ui-lint: allow raw-colour (token definition) */
   --info: #aed8f5; /* ui-lint: allow raw-colour (token definition) */
-  --info-bg: #1a3548; /* ui-lint: allow raw-colour (token definition) */
-  --info-line: #5684a3; /* ui-lint: allow raw-colour (token definition) */
+  --info-bg: #1c2c3b; /* ui-lint: allow raw-colour (token definition) */
+  --info-line: #4f7999; /* ui-lint: allow raw-colour (token definition) */
   --danger: #ffb4be; /* ui-lint: allow raw-colour (token definition) */
-  --danger-bg: #3e222b; /* ui-lint: allow raw-colour (token definition) */
+  --danger-bg: #3b2028; /* ui-lint: allow raw-colour (token definition) */
   --danger-line: #a76574;
   --warning: #f5d48e; /* ui-lint: allow raw-colour (token definition) */
-  --warning-bg: #3a2f1c; /* ui-lint: allow raw-colour (token definition) */
+  --warning-bg: #362c1a; /* ui-lint: allow raw-colour (token definition) */
   --warning-line: #9d844d;
   --success: #9fddba; /* ui-lint: allow raw-colour (token definition) */
-  --success-bg: #1e3a2c; /* ui-lint: allow raw-colour (token definition) */
+  --success-bg: #1c3627; /* ui-lint: allow raw-colour (token definition) */
   --success-line: #5a906f; /* ui-lint: allow raw-colour (token definition) */
-  --group-bg: #322a44; /* ui-lint: allow raw-colour (token definition) */
+  --group-bg: #2d263d; /* ui-lint: allow raw-colour (token definition) */
   --group-text: #d3c4ee;
   --group-line: #85709f;
   --highlight: #75551b;
   --highlight-text: #fff0c4;
-  --toggle-thumb: #f4fafb;
-  --glass-bg: rgb(20 30 38 / 90%); /* ui-lint: allow raw-colour (Apple Glass chrome surface) */
-  --glass-bg-elevated: rgb(25 36 46 / 88%); /* ui-lint: allow raw-colour (Apple Glass overlay surface) */
-  --glass-bg-subtle: rgb(16 25 32 / 92%); /* ui-lint: allow raw-colour (Apple Glass secondary surface) */
-  --glass-border: rgb(255 255 255 / 12%); /* ui-lint: allow raw-colour (Apple Glass specular rim) */
-  --glass-hairline: rgb(255 255 255 / 9%); /* ui-lint: allow raw-colour (Apple Glass hairline divider) */
-  --glass-specular: inset 0 1px 0 rgb(255 255 255 / 11%); /* ui-lint: allow raw-colour (Apple Glass top reflection) */
-  --glass-rim: inset 0 1px 0 rgb(255 255 255 / 15%), inset 0 0 0 1px rgb(255 255 255 / 6%); /* ui-lint: allow raw-colour (Apple Liquid Glass specular rim) */
-  --glass-button-specular: inset 0 1px 0 rgb(255 255 255 / 26%); /* ui-lint: allow raw-colour (primary tactile highlight) */
-  --shadow-thumb: 0 1px 3px rgb(0 0 0 / 45%), 0 0 0 0.5px rgb(255 255 255 / 14%); /* ui-lint: allow raw-colour (iOS toggle thumb elevation) */
-  --backdrop: rgb(4 10 16 / 62%); /* ui-lint: allow raw-colour (token definition) */
-  --shadow-sm: 0 1px 3px rgb(0 0 0 / 22%); /* ui-lint: allow raw-colour (token definition) */
-  --shadow-card: 0 2px 6px rgb(0 0 0 / 24%), 0 10px 28px rgb(0 0 0 / 24%); /* ui-lint: allow raw-colour (token definition) */
-  --shadow-menu: 0 6px 16px rgb(0 0 0 / 32%), 0 18px 42px rgb(0 0 0 / 40%), var(--glass-specular); /* ui-lint: allow raw-colour (token definition) */
-  --shadow-dialog: 0 12px 32px rgb(0 0 0 / 42%), 0 28px 68px rgb(0 0 0 / 54%), var(--glass-specular); /* ui-lint: allow raw-colour (token definition) */
+  --toggle-thumb: #ffffff;
+  --glass-bg: rgb(28 28 30 / 76%); /* ui-lint: allow raw-colour (iOS 26 soft dark glass bar) */
+  --glass-bg-elevated: rgb(34 34 38 / 82%); /* ui-lint: allow raw-colour (iOS 26 soft dark glass overlay) */
+  --glass-bg-subtle: rgb(22 22 24 / 76%); /* ui-lint: allow raw-colour (iOS 26 soft dark glass secondary) */
+  --glass-border: rgb(255 255 255 / 14%); /* ui-lint: allow raw-colour (iOS 26 dark glass rim) */
+  --glass-hairline: rgb(255 255 255 / 9%); /* ui-lint: allow raw-colour (iOS 26 dark hairline divider) */
+  --glass-specular: inset 0 1px 0 rgb(255 255 255 / 12%); /* ui-lint: allow raw-colour (iOS 26 dark top sheen) */
+  --glass-rim: inset 0 1px 0 rgb(255 255 255 / 16%), inset 0 0 0 0.5px rgb(255 255 255 / 7%); /* ui-lint: allow raw-colour (iOS 26 dark specular edge) */
+  --glass-button-specular: inset 0 1px 0 rgb(255 255 255 / 22%); /* ui-lint: allow raw-colour (dark tactile highlight) */
+  --shadow-thumb: 0 2px 5px rgb(0 0 0 / 45%), 0 0 0 0.5px rgb(255 255 255 / 12%); /* ui-lint: allow raw-colour (iOS 26 dark toggle thumb) */
+  --backdrop: rgb(0 0 0 / 58%); /* ui-lint: allow raw-colour (token definition) */
+  --shadow-sm: 0 1px 3px rgb(0 0 0 / 26%); /* ui-lint: allow raw-colour (token definition) */
+  --shadow-card: 0 2px 10px rgb(0 0 0 / 28%), 0 12px 32px -6px rgb(0 0 0 / 36%); /* ui-lint: allow raw-colour (iOS 26 dark soft elevation) */
+  --shadow-menu: 0 6px 18px rgb(0 0 0 / 36%), 0 20px 44px -4px rgb(0 0 0 / 44%), var(--glass-specular); /* ui-lint: allow raw-colour (token definition) */
+  --shadow-dialog: 0 12px 32px rgb(0 0 0 / 44%), 0 28px 68px -6px rgb(0 0 0 / 56%), var(--glass-specular); /* ui-lint: allow raw-colour (token definition) */
 }
 /* CSS selects the correct palette before the client boots, with no persisted preference. */
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
     color-scheme: dark;
-    --canvas: #0e151b; /* ui-lint: allow raw-colour (token definition) */
+    --canvas: #000000; /* ui-lint: allow raw-colour (iOS 26 true OLED dark canvas) */
     --canvas-ambient:
-      radial-gradient(60% 45% at 12% 0%, rgb(46 196 188 / 9%), transparent 70%),
-      radial-gradient(50% 40% at 92% 4%, rgb(211 188 203 / 6%), transparent 68%),
-      var(--canvas); /* ui-lint: allow gradient (subtle ambient backdrop for Apple Glass depth) */
-    --surface: #172129; /* ui-lint: allow raw-colour (token definition) */
-    --surface-subtle: #1e2b35; /* ui-lint: allow raw-colour (token definition) */
-    --hover: #263643; /* ui-lint: allow raw-colour (token definition) */
-    --text: #e8eff4; /* ui-lint: allow raw-colour (token definition) */
-    --muted: #9db0bd; /* ui-lint: allow raw-colour (token definition) */
-    --label: #c6d3dc; /* ui-lint: allow raw-colour (token definition) */
-    --line: #2f414f; /* ui-lint: allow raw-colour (token definition) */
-    --input-line: #7890a0; /* ui-lint: allow raw-colour (token definition) */
-    --field-rule: #7890a0; /* ui-lint: allow raw-colour (token definition) */
+      radial-gradient(60% 45% at 12% 0%, rgb(48 176 199 / 7%), transparent 70%),
+      radial-gradient(50% 40% at 92% 4%, rgb(94 92 230 / 5%), transparent 68%),
+      var(--canvas); /* ui-lint: allow gradient (subtle dark ambient backdrop for iOS 26 glass) */
+    --surface: #1c1c1e; /* ui-lint: allow raw-colour (iOS 26 elevated dark grouped surface) */
+    --surface-subtle: #252528; /* ui-lint: allow raw-colour (iOS 26 secondary dark fill) */
+    --hover: #2c2c30; /* ui-lint: allow raw-colour (iOS 26 dark hover fill) */
+    --text: #f5f5f7; /* ui-lint: allow raw-colour (token definition) */
+    --muted: #98989f; /* ui-lint: allow raw-colour (token definition) */
+    --label: #d1d1d6; /* ui-lint: allow raw-colour (token definition) */
+    --line: #2c2c2e; /* ui-lint: allow raw-colour (token definition) */
+    --input-line: #636366; /* ui-lint: allow raw-colour (token definition) */
+    --field-rule: #787880; /* ui-lint: allow raw-colour (token definition) */
     --accent: #4fd1c9; /* ui-lint: allow raw-colour (token definition) */
     --accent-hover: #73dfd8; /* ui-lint: allow raw-colour (token definition) */
     --on-accent: #082426; /* ui-lint: allow raw-colour (token definition) */
-    --selected: #153a3e; /* ui-lint: allow raw-colour (token definition) */
-    --selected-hover: #1c4a4f; /* ui-lint: allow raw-colour (token definition) */
+    --selected: #163739; /* ui-lint: allow raw-colour (token definition) */
+    --selected-hover: #1d474a; /* ui-lint: allow raw-colour (token definition) */
     --selected-text: #8ee6df; /* ui-lint: allow raw-colour (token definition) */
-    --selected-line: #3c8380; /* ui-lint: allow raw-colour (token definition) */
-    --focus: #7dc0ff; /* ui-lint: allow raw-colour (token definition) */
-    --focus-wash: #7dc0ff33; /* ui-lint: allow raw-colour (token definition) */
+    --selected-line: #347a77; /* ui-lint: allow raw-colour (token definition) */
+    --focus: #64b5ff; /* ui-lint: allow raw-colour (token definition) */
+    --focus-wash: #64b5ff33; /* ui-lint: allow raw-colour (token definition) */
     --info: #aed8f5; /* ui-lint: allow raw-colour (token definition) */
-    --info-bg: #1a3548; /* ui-lint: allow raw-colour (token definition) */
-    --info-line: #5684a3; /* ui-lint: allow raw-colour (token definition) */
+    --info-bg: #1c2c3b; /* ui-lint: allow raw-colour (token definition) */
+    --info-line: #4f7999; /* ui-lint: allow raw-colour (token definition) */
     --danger: #ffb4be; /* ui-lint: allow raw-colour (token definition) */
-    --danger-bg: #3e222b; /* ui-lint: allow raw-colour (token definition) */
+    --danger-bg: #3b2028; /* ui-lint: allow raw-colour (token definition) */
     --danger-line: #a76574;
     --warning: #f5d48e; /* ui-lint: allow raw-colour (token definition) */
-    --warning-bg: #3a2f1c; /* ui-lint: allow raw-colour (token definition) */
+    --warning-bg: #362c1a; /* ui-lint: allow raw-colour (token definition) */
     --warning-line: #9d844d;
     --success: #9fddba; /* ui-lint: allow raw-colour (token definition) */
-    --success-bg: #1e3a2c; /* ui-lint: allow raw-colour (token definition) */
+    --success-bg: #1c3627; /* ui-lint: allow raw-colour (token definition) */
     --success-line: #5a906f; /* ui-lint: allow raw-colour (token definition) */
-    --group-bg: #322a44; /* ui-lint: allow raw-colour (token definition) */
+    --group-bg: #2d263d; /* ui-lint: allow raw-colour (token definition) */
     --group-text: #d3c4ee;
     --group-line: #85709f;
     --highlight: #75551b;
     --highlight-text: #fff0c4;
-    --toggle-thumb: #f4fafb;
-    --glass-bg: rgb(20 30 38 / 90%); /* ui-lint: allow raw-colour (Apple Glass chrome surface) */
-    --glass-bg-elevated: rgb(25 36 46 / 88%); /* ui-lint: allow raw-colour (Apple Glass overlay surface) */
-    --glass-bg-subtle: rgb(16 25 32 / 92%); /* ui-lint: allow raw-colour (Apple Glass secondary surface) */
-    --glass-border: rgb(255 255 255 / 12%); /* ui-lint: allow raw-colour (Apple Glass specular rim) */
-    --glass-hairline: rgb(255 255 255 / 9%); /* ui-lint: allow raw-colour (Apple Glass hairline divider) */
-    --glass-specular: inset 0 1px 0 rgb(255 255 255 / 11%); /* ui-lint: allow raw-colour (Apple Glass top reflection) */
-    --glass-rim: inset 0 1px 0 rgb(255 255 255 / 15%), inset 0 0 0 1px rgb(255 255 255 / 6%); /* ui-lint: allow raw-colour (Apple Liquid Glass specular rim) */
-    --glass-button-specular: inset 0 1px 0 rgb(255 255 255 / 26%); /* ui-lint: allow raw-colour (primary tactile highlight) */
-    --shadow-thumb: 0 1px 3px rgb(0 0 0 / 45%), 0 0 0 0.5px rgb(255 255 255 / 14%); /* ui-lint: allow raw-colour (iOS toggle thumb elevation) */
-    --backdrop: rgb(4 10 16 / 62%); /* ui-lint: allow raw-colour (token definition) */
-    --shadow-sm: 0 1px 3px rgb(0 0 0 / 22%); /* ui-lint: allow raw-colour (token definition) */
-    --shadow-card: 0 2px 6px rgb(0 0 0 / 24%), 0 10px 28px rgb(0 0 0 / 24%); /* ui-lint: allow raw-colour (token definition) */
-    --shadow-menu: 0 6px 16px rgb(0 0 0 / 32%), 0 18px 42px rgb(0 0 0 / 40%), var(--glass-specular); /* ui-lint: allow raw-colour (token definition) */
-    --shadow-dialog: 0 12px 32px rgb(0 0 0 / 42%), 0 28px 68px rgb(0 0 0 / 54%), var(--glass-specular); /* ui-lint: allow raw-colour (token definition) */
+    --toggle-thumb: #ffffff;
+    --glass-bg: rgb(28 28 30 / 76%); /* ui-lint: allow raw-colour (iOS 26 soft dark glass bar) */
+    --glass-bg-elevated: rgb(34 34 38 / 82%); /* ui-lint: allow raw-colour (iOS 26 soft dark glass overlay) */
+    --glass-bg-subtle: rgb(22 22 24 / 76%); /* ui-lint: allow raw-colour (iOS 26 soft dark glass secondary) */
+    --glass-border: rgb(255 255 255 / 14%); /* ui-lint: allow raw-colour (iOS 26 dark glass rim) */
+    --glass-hairline: rgb(255 255 255 / 9%); /* ui-lint: allow raw-colour (iOS 26 dark hairline divider) */
+    --glass-specular: inset 0 1px 0 rgb(255 255 255 / 12%); /* ui-lint: allow raw-colour (iOS 26 dark top sheen) */
+    --glass-rim: inset 0 1px 0 rgb(255 255 255 / 16%), inset 0 0 0 0.5px rgb(255 255 255 / 7%); /* ui-lint: allow raw-colour (iOS 26 dark specular edge) */
+    --glass-button-specular: inset 0 1px 0 rgb(255 255 255 / 22%); /* ui-lint: allow raw-colour (dark tactile highlight) */
+    --shadow-thumb: 0 2px 5px rgb(0 0 0 / 45%), 0 0 0 0.5px rgb(255 255 255 / 12%); /* ui-lint: allow raw-colour (iOS 26 dark toggle thumb) */
+    --backdrop: rgb(0 0 0 / 58%); /* ui-lint: allow raw-colour (token definition) */
+    --shadow-sm: 0 1px 3px rgb(0 0 0 / 26%); /* ui-lint: allow raw-colour (token definition) */
+    --shadow-card: 0 2px 10px rgb(0 0 0 / 28%), 0 12px 32px -6px rgb(0 0 0 / 36%); /* ui-lint: allow raw-colour (iOS 26 dark soft elevation) */
+    --shadow-menu: 0 6px 18px rgb(0 0 0 / 36%), 0 20px 44px -4px rgb(0 0 0 / 44%), var(--glass-specular); /* ui-lint: allow raw-colour (token definition) */
+    --shadow-dialog: 0 12px 32px rgb(0 0 0 / 44%), 0 28px 68px -6px rgb(0 0 0 / 56%), var(--glass-specular); /* ui-lint: allow raw-colour (token definition) */
   }
 }
 @media (prefers-color-scheme: dark) {
@@ -9376,22 +9376,22 @@ select.styled-select::picker-icon { display: none; }
     box-shadow: 0 4px 12px rgb(15 35 50 / 14%), 0 1px 3px rgb(15 35 50 / 8%); /* ui-lint: allow raw-colour (squircle icon elevation) */
     transition: transform 180ms cubic-bezier(0.22, 1, 0.36, 1), box-shadow 180ms ease-out, filter 180ms ease-out;
   }
-  /* Continuous-squircle Apple Liquid Glass SVG icons: crisp flat-plane optical glass with subtle springboard contact shadow */
+  /* Continuous-squircle Apple iOS 26 crisp icons: lightweight springboard contact shadow */
   :root:not([data-office-theme]) .home-grid .app-icon:has(> .erp-icon-image) {
     background: transparent;
     border: 0;
     border-radius: 0;
     box-shadow: none;
     overflow: visible;
-    filter: drop-shadow(0 3px 8px rgb(15 32 48 / 11%)) drop-shadow(0 1px 2px rgb(15 32 48 / 7%));
+    filter: drop-shadow(0 2px 6px rgb(0 0 0 / 10%)) drop-shadow(0 1px 2px rgb(0 0 0 / 6%));
   }
   :root:not([data-office-theme]) .home-grid .app-tile:is(:hover, .is-focused, [aria-selected="true"]) .app-icon {
     transform: scale(1.06);
-    box-shadow: 0 8px 22px rgb(15 35 50 / 20%), 0 2px 5px rgb(15 35 50 / 10%); /* ui-lint: allow raw-colour (squircle hover lift) */
+    box-shadow: 0 8px 22px rgb(0 0 0 / 16%), 0 2px 5px rgb(0 0 0 / 8%); /* ui-lint: allow raw-colour (squircle hover lift) */
   }
   :root:not([data-office-theme]) .home-grid .app-tile:is(:hover, .is-focused, [aria-selected="true"]) .app-icon:has(> .erp-icon-image) {
     box-shadow: none;
-    filter: drop-shadow(0 7px 16px rgb(15 32 48 / 17%)) drop-shadow(0 2px 4px rgb(15 32 48 / 10%));
+    filter: drop-shadow(0 6px 14px rgb(0 0 0 / 16%)) drop-shadow(0 2px 4px rgb(0 0 0 / 8%));
   }
   :root:not([data-office-theme]) .app-bar .app-brand-icon:has(> .erp-icon-image) {
     background: transparent;
@@ -9614,11 +9614,11 @@ select.styled-select::picker-icon { display: none; }
     --wallpaper-sheet-bg: rgb(255 255 255 / 88%); /* ui-lint: allow raw-colour (vivid pearl sheet over dark wallpaper) */
   }
   :root[data-theme="dark"][data-wallpaper]:not([data-office-theme]) {
-    --glass-bg: rgb(18 28 36 / 74%); /* ui-lint: allow raw-colour (dark glass bar over wallpaper) */
-    --glass-bg-elevated: rgb(22 33 42 / 78%); /* ui-lint: allow raw-colour (dark glass panel over wallpaper) */
-    --glass-bg-subtle: rgb(15 24 32 / 68%); /* ui-lint: allow raw-colour (dark glass track over wallpaper) */
-    --wallpaper-drawer-bg: rgb(20 30 39 / 72%); /* ui-lint: allow raw-colour (dark drawer frost) */
-    --wallpaper-sheet-bg: rgb(20 30 39 / 88%); /* ui-lint: allow raw-colour (dark sheet frost) */
+    --glass-bg: rgb(28 28 30 / 72%); /* ui-lint: allow raw-colour (iOS 26 dark glass bar over wallpaper) */
+    --glass-bg-elevated: rgb(34 34 38 / 78%); /* ui-lint: allow raw-colour (iOS 26 dark glass panel over wallpaper) */
+    --glass-bg-subtle: rgb(22 22 24 / 70%); /* ui-lint: allow raw-colour (iOS 26 dark glass track over wallpaper) */
+    --wallpaper-drawer-bg: rgb(28 28 30 / 72%); /* ui-lint: allow raw-colour (iOS 26 dark drawer frost) */
+    --wallpaper-sheet-bg: rgb(28 28 30 / 86%); /* ui-lint: allow raw-colour (iOS 26 dark sheet frost) */
   }
 
   /* Let wallpaper refract cleanly through Default theme Liquid Glass chrome & EVERY view container */
@@ -10820,8 +10820,119 @@ select.styled-select::picker-icon { display: none; }
     letter-spacing: 0.01em;
   }
   :root[data-theme="dark"]:not([data-office-theme]) main.login-screen .login-footer {
-    background: rgb(18 30 40 / 62%); /* ui-lint: allow raw-colour (dark glass database badge) */
-    border-color: rgb(255 255 255 / 12%); /* ui-lint: allow raw-colour (dark glass database badge rim) */
+    background: rgb(28 28 30 / 72%); /* ui-lint: allow raw-colour (iOS 26 dark glass database badge) */
+    border-color: rgb(255 255 255 / 12%); /* ui-lint: allow raw-colour (iOS 26 dark glass database badge rim) */
+  }
+
+  /* ==========================================================================
+     iOS 26 Balanced Liquid Glass — Soft Diffused Glass, Capsule Pills & OLED Dark
+     ========================================================================== */
+
+  /* Soft capsule floating search & segmented view switcher (matches iOS 26 Light & Dark) */
+  :root:not([data-office-theme]) :is(.search-form, .erp-search-view) {
+    border-radius: 9999px;
+    background: rgb(255 255 255 / 74%); /* ui-lint: allow raw-colour (iOS 26 capsule search glass) */
+    -webkit-backdrop-filter: blur(22px) saturate(180%);
+    backdrop-filter: blur(22px) saturate(180%);
+    border: 1px solid rgb(0 0 0 / 6%); /* ui-lint: allow raw-colour (iOS 26 soft capsule border) */
+    box-shadow: 0 2px 10px rgb(0 0 0 / 4%), inset 0 1px 0 rgb(255 255 255 / 92%); /* ui-lint: allow raw-colour (iOS 26 capsule sheen) */
+  }
+  :root[data-theme="dark"]:not([data-office-theme]) :is(.search-form, .erp-search-view) {
+    background: rgb(38 38 42 / 74%); /* ui-lint: allow raw-colour (iOS 26 dark capsule search glass) */
+    border-color: rgb(255 255 255 / 11%); /* ui-lint: allow raw-colour (iOS 26 dark capsule border) */
+    box-shadow: 0 2px 12px rgb(0 0 0 / 28%), inset 0 1px 0 rgb(255 255 255 / 14%); /* ui-lint: allow raw-colour (iOS 26 dark capsule sheen) */
+  }
+  :root:not([data-office-theme]) .view-switcher {
+    border-radius: 9999px;
+    padding: 3px;
+    gap: 2px;
+    background: rgb(255 255 255 / 64%); /* ui-lint: allow raw-colour (iOS 26 capsule switcher glass) */
+    -webkit-backdrop-filter: blur(20px) saturate(180%);
+    backdrop-filter: blur(20px) saturate(180%);
+    border: 1px solid rgb(0 0 0 / 6%); /* ui-lint: allow raw-colour (iOS 26 soft switcher hairline) */
+    box-shadow: 0 2px 8px rgb(0 0 0 / 4%), inset 0 1px 0 rgb(255 255 255 / 90%); /* ui-lint: allow raw-colour (iOS 26 switcher sheen) */
+  }
+  :root[data-theme="dark"]:not([data-office-theme]) .view-switcher {
+    background: rgb(38 38 42 / 72%); /* ui-lint: allow raw-colour (iOS 26 dark capsule switcher glass) */
+    border-color: rgb(255 255 255 / 11%); /* ui-lint: allow raw-colour (iOS 26 dark switcher hairline) */
+    box-shadow: 0 2px 10px rgb(0 0 0 / 28%), inset 0 1px 0 rgb(255 255 255 / 14%); /* ui-lint: allow raw-colour (iOS 26 dark switcher sheen) */
+  }
+  :root:not([data-office-theme]) .view-switcher .view-btn {
+    border-radius: 9999px;
+  }
+  :root:not([data-office-theme]) .view-switcher .view-btn.active {
+    background: #ffffff; /* ui-lint: allow raw-colour (iOS 26 crisp white active segment) */
+    border-color: transparent;
+    box-shadow: 0 1px 4px rgb(0 0 0 / 8%), 0 0 0 0.5px rgb(0 0 0 / 4%); /* ui-lint: allow raw-colour (iOS 26 active pill lift) */
+  }
+  :root[data-theme="dark"]:not([data-office-theme]) .view-switcher .view-btn.active {
+    background: #3a3a3c; /* ui-lint: allow raw-colour (iOS 26 dark active segment) */
+    color: #ffffff; /* ui-lint: allow raw-colour (iOS 26 dark active label) */
+    border-color: transparent;
+    box-shadow: 0 1px 4px rgb(0 0 0 / 32%), inset 0 1px 0 rgb(255 255 255 / 14%); /* ui-lint: allow raw-colour (iOS 26 dark active pill lift) */
+  }
+
+  /* Generous iOS 26 grouped rounding & soft diffused elevation on primary content cards */
+  :root:not([data-office-theme]) .list-results,
+  :root:not([data-office-theme]) .record-form-viewport > .content-sheet,
+  :root:not([data-office-theme]) .settings-container {
+    border-radius: 20px;
+    border-color: var(--glass-hairline);
+    box-shadow: var(--shadow-card), var(--glass-rim);
+  }
+  :root:not([data-office-theme]) .home-menu-container {
+    border-radius: 26px;
+    border-color: rgb(255 255 255 / 68%); /* ui-lint: allow raw-colour (iOS 26 soft drawer edge) */
+    box-shadow: 0 16px 48px -12px rgb(0 0 0 / 12%), 0 2px 8px rgb(0 0 0 / 4%), var(--glass-rim); /* ui-lint: allow raw-colour (iOS 26 soft drawer depth) */
+  }
+  :root[data-theme="dark"]:not([data-office-theme]) .home-menu-container {
+    border-color: rgb(255 255 255 / 11%); /* ui-lint: allow raw-colour (iOS 26 dark drawer edge) */
+    box-shadow: 0 20px 56px -12px rgb(0 0 0 / 56%), var(--glass-rim); /* ui-lint: allow raw-colour (iOS 26 dark drawer depth) */
+  }
+  :root:not([data-office-theme]) .dashboard-strip > * {
+    border-radius: 18px;
+    border-color: var(--glass-hairline);
+    box-shadow: var(--shadow-sm), var(--glass-specular);
+  }
+  :root[data-theme="dark"]:not([data-office-theme]) .dashboard-strip > * {
+    background: var(--surface);
+    border-color: rgb(255 255 255 / 8%); /* ui-lint: allow raw-colour (iOS 26 dark KPI hairline) */
+  }
+  :root:not([data-office-theme]) .home-category-pill {
+    border-radius: 9999px;
+    border-color: var(--glass-hairline);
+  }
+  :root[data-theme="dark"]:not([data-office-theme]) .home-category-pill:not([aria-pressed="true"]) {
+    background: rgb(44 44 46 / 75%); /* ui-lint: allow raw-colour (iOS 26 dark category pill) */
+    color: #d1d1d6; /* ui-lint: allow raw-colour (iOS 26 dark category text) */
+    border-color: rgb(255 255 255 / 8%); /* ui-lint: allow raw-colour (iOS 26 dark category rim) */
+  }
+
+  /* iOS 26 Settings toggle switch parity (soft neutral off-track, clean white thumb) */
+  :root:not([data-office-theme]) input[type=checkbox].boolean-toggle:not(:checked):not(:disabled) {
+    background: rgb(120 120 128 / 22%); /* ui-lint: allow raw-colour (iOS 26 light toggle off track) */
+    border-color: transparent;
+  }
+  :root[data-theme="dark"]:not([data-office-theme]) input[type=checkbox].boolean-toggle:not(:checked):not(:disabled) {
+    background: rgb(120 120 128 / 36%); /* ui-lint: allow raw-colour (iOS 26 dark toggle off track) */
+    border-color: transparent;
+  }
+
+  /* iOS 26 Dark Mode Login neutral OLED depth */
+  :root[data-theme="dark"]:not([data-office-theme]) main.login-screen {
+    background:
+      radial-gradient(56% 48% at 18% 20%, rgb(48 176 199 / 16%) 0%, rgb(48 176 199 / 0%) 66%),
+      radial-gradient(52% 46% at 84% 24%, rgb(94 92 230 / 14%) 0%, rgb(94 92 230 / 0%) 68%),
+      radial-gradient(56% 52% at 72% 86%, rgb(13 148 136 / 16%) 0%, rgb(13 148 136 / 0%) 70%),
+      linear-gradient(160deg, #000000 0%, #0a0a0c 52%, #050608 100%); /* ui-lint: allow gradient (iOS 26 OLED dark login ambient mesh) */
+  }
+  :root[data-theme="dark"]:not([data-office-theme]) main.login-screen > .login-card {
+    background: rgb(28 28 30 / 78%); /* ui-lint: allow raw-colour (iOS 26 dark frosted login card) */
+    border-color: rgb(255 255 255 / 12%); /* ui-lint: allow raw-colour (iOS 26 dark login rim) */
+  }
+  :root[data-theme="dark"]:not([data-office-theme]) main.login-screen .login-card input:not([type=hidden]) {
+    background: rgb(44 44 46 / 68%); /* ui-lint: allow raw-colour (iOS 26 dark login input fill) */
+    border-color: rgb(255 255 255 / 11%); /* ui-lint: allow raw-colour (iOS 26 dark login input rim) */
   }
 }
 
