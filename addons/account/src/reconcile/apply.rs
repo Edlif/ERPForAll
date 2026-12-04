@@ -842,6 +842,7 @@ pub async fn unreconcile_partials(tx: &mut Transaction, partials: &Records) -> R
         rebuild(tx, &lines).await?;
         let graph = closure(tx, &lines).await?;
         settle(tx, &graph, false).await?;
+        crate::bank::adoption::reopen_suspense(tx, &lines).await?;
         refresh_moves_of(tx, &lines).await?;
         invalidate(tx).await
     })

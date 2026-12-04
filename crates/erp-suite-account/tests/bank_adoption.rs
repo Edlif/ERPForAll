@@ -268,3 +268,284 @@ async fn imported_split_entry_is_adopted_once_with_exact_owner_and_amount() {
     drop(earlier);
     h.cleanup().await.unwrap();
 }
+
+#[tokio::test]
+async fn issued_liquidity_keeps_its_party_and_open_suspense_uses_the_existing_ledger() {
+    let (h, mut tx, env, currency, _) = history_fixture::ledger().await;
+    let mut accounts = Vec::new();
+    for (code, kind) in [
+        ("101", "asset_cash"),
+        ("120", "asset_current"),
+        ("410", "income"),
+    ] {
+        accounts.push(
+            create(
+                &mut tx,
+                &env,
+                "account.account",
+                RawVals::new()
+                    .set_cell("name", Cell::Str(code.into()))
+                    .set_cell("code", Cell::Str(code.into()))
+                    .set_cell("account_type", Cell::Str(kind.into()))
+                    .set_cell("reconcile", Cell::Bool(code == "120")),
+            )
+            .await,
+        );
+    }
+    let bank = accounts[0];
+    let suspense = accounts[1];
+    let income = accounts[2];
+    let journal = create(
+        &mut tx,
+        &env,
+        "account.journal",
+        RawVals::new()
+            .set_cell("name", Cell::Str("History".into()))
+            .set_cell("code", Cell::Str("HIS".into()))
+            .set_cell("type", Cell::Str("bank".into()))
+            .set_cell("default_account_id", Cell::Id(bank))
+            .set_cell("suspense_account_id", Cell::Id(suspense)),
+    )
+    .await;
+    let mut people = Vec::new();
+    for name in ["Beneficiary", "Journal contact"] {
+        people.push(
+            create(
+                &mut tx,
+                &env,
+                "res.partner",
+                RawVals::new().set_cell("name", Cell::Str(name.into())),
+            )
+            .await,
+        );
+    }
+    let party = people[0];
+    let header = people[1];
+    let leg = |account, amount: &str| {
+        Command::create(
+            RawVals::new()
+                .set_cell("account_id", Cell::Id(account))
+                .set_cell("name", Cell::Str("Issued leg".into()))
+                .set_cell("balance", Cell::Decimal(dec(amount)))
+                .set_cell("amount_currency", Cell::Decimal(dec(amount)))
+                .set_cell("currency_id", Cell::Id(currency))
+                .set_cell("partner_id", Cell::Id(party)),
+        )
+    };
+    let entry = |dr, cr| {
+        RawVals::new()
+            .set_cell("move_type", Cell::Str("entry".into()))
+            .set_cell("journal_id", Cell::Id(journal))
+            .set_cell("date", Cell::Date(d(2020, 2, 2)))
+            .set_cell("partner_id", Cell::Id(header))
+            .set_commands("line_ids", vec![leg(dr, "30"), leg(cr, "-30")])
+    };
+    let moves = env
+        .records("account.move")
+        .unwrap()
+        .create(
+            &mut tx,
+            vec![
+                entry(bank, income),
+                entry(bank, suspense),
+                entry(suspense, income),
+            ],
+        )
+        .await
+        .unwrap();
+    moves
+        .call::<_, ()>(&mut tx, "action_post", ())
+        .await
+        .unwrap();
+    let mids = moves.ids();
+    external(&mut tx, "account.move", "booked", mids[0]).await;
+    external(&mut tx, "account.move", "pending", mids[1]).await;
+    let mut legs = Vec::new();
+    for (mid, acct, alias) in [
+        (mids[0], bank, "cash1"),
+        (mids[1], bank, "cash2"),
+        (mids[1], suspense, "holding"),
+        (mids[2], suspense, "resolution"),
+    ] {
+        let id=tx.query("SELECT id::int8 FROM account_move_line WHERE move_id=$1 AND account_id=$2 AND partner_id=$3",&[&mid,&acct,&party]).await.unwrap()[0].get(0);
+        external(&mut tx, "account.move.line", alias, id).await;
+        legs.push(id);
+    }
+    let line = RawVals::new()
+        .set_cell("journal_id", Cell::Id(journal))
+        .set_cell("date", Cell::Date(d(2020, 2, 2)))
+        .set_cell("amount", Cell::Decimal(dec("30")))
+        .set_cell("payment_ref", Cell::Str("Imported receipt".into()))
+        .set_cell("partner_id", Cell::Id(party));
+    let model = env.records("account.bank.statement.line").unwrap();
+    let lines = model
+        .create(&mut tx, vec![line.clone(), line])
+        .await
+        .unwrap();
+    let ids = lines.ids();
+    external(&mut tx, "account.bank.statement.line", "row1", ids[0]).await;
+    external(&mut tx, "account.bank.statement.line", "row2", ids[1]).await;
+    let first = model.browse([ids[0]]).unwrap();
+    let second = model.browse([ids[1]]).unwrap();
+    assert!(
+        adopt(&mut tx, &first, &["row1"], &["booked"])
+            .await
+            .is_err(),
+        "header-only evidence still requires the header party"
+    );
+    let action = "action_adopt_issued_bank_items";
+    let strings = |names: &[&str]| {
+        names
+            .iter()
+            .map(|s| {
+                if s.is_empty() {
+                    String::new()
+                } else {
+                    format!("historic.{s}")
+                }
+            })
+            .collect::<Vec<_>>()
+    };
+    let args = |liquidity: &[&str], sus: &[&str]| {
+        (
+            strings(&["row1", "row2"]),
+            strings(&["booked", "pending"]),
+            strings(liquidity),
+            strings(sus),
+        )
+    };
+    assert!(
+        lines
+            .call::<_, ()>(&mut tx, action, args(&["cash2", "cash1"], &["", "holding"]))
+            .await
+            .is_err()
+    );
+    assert!(
+        lines
+            .call::<_, ()>(
+                &mut tx,
+                action,
+                args(&["cash1", "cash2"], &["", "resolution"])
+            )
+            .await
+            .is_err()
+    );
+    let denied = env
+        .with_user(90211)
+        .sudo(false)
+        .records("account.bank.statement.line")
+        .unwrap()
+        .browse(ids.clone())
+        .unwrap();
+    assert_eq!(
+        denied
+            .call::<_, ()>(&mut tx, action, args(&["cash1", "cash2"], &["", "holding"]))
+            .await
+            .unwrap_err()
+            .kind(),
+        ErrorKind::Access
+    );
+    let matches = args(&["cash1", "cash2"], &["", "holding"]);
+    lines
+        .call::<_, ()>(&mut tx, action, matches.clone())
+        .await
+        .unwrap();
+    lines
+        .call::<_, ()>(&mut tx, action, matches.clone())
+        .await
+        .unwrap();
+    assert_eq!(
+        first.cell(&mut tx, "is_reconciled").await.unwrap(),
+        Cell::Bool(true)
+    );
+    assert_eq!(
+        second.cell(&mut tx, "is_reconciled").await.unwrap(),
+        Cell::Bool(false)
+    );
+    assert_eq!(
+        second.cell(&mut tx, "move_id").await.unwrap(),
+        Cell::Id(mids[1])
+    );
+    assert!(
+        second
+            .call::<_, ()>(&mut tx, "action_reconcile_line", ())
+            .await
+            .is_err(),
+        "original suspense is still outstanding"
+    );
+    let original = second.cell(&mut tx, "history_adoption").await.unwrap();
+    env.records("account.move.line")
+        .unwrap()
+        .browse([legs[2], legs[3]])
+        .unwrap()
+        .call::<_, ()>(&mut tx, "reconcile", ())
+        .await
+        .unwrap();
+    second
+        .call::<_, ()>(&mut tx, "action_reconcile_line", ())
+        .await
+        .unwrap();
+    assert_eq!(
+        second.cell(&mut tx, "is_reconciled").await.unwrap(),
+        Cell::Bool(true)
+    );
+    assert_eq!(
+        second.cell(&mut tx, "history_adoption").await.unwrap(),
+        original
+    );
+    lines.call::<_, ()>(&mut tx, action, matches).await.unwrap();
+    assert_eq!(
+        first.cell(&mut tx, "partner_id").await.unwrap(),
+        Cell::Id(party)
+    );
+    assert_eq!(
+        env.records("account.move")
+            .unwrap()
+            .browse([mids[0]])
+            .unwrap()
+            .cell(&mut tx, "partner_id")
+            .await
+            .unwrap(),
+        Cell::Id(header)
+    );
+    assert_eq!(
+        tx.query("SELECT count(*) FROM account_move", &[])
+            .await
+            .unwrap()[0]
+            .get::<_, i64>(0),
+        3
+    );
+    assert_eq!(
+        tx.query("SELECT count(*) FROM account_move_line", &[])
+            .await
+            .unwrap()[0]
+            .get::<_, i64>(0),
+        6
+    );
+    let partial: i64 = tx
+        .query(
+            "SELECT id FROM account_partial_reconcile WHERE debit_move_id=$1 AND credit_move_id=$2",
+            &[&legs[3], &legs[2]],
+        )
+        .await
+        .unwrap()[0]
+        .get(0);
+    env.records("account.partial.reconcile")
+        .unwrap()
+        .browse([partial])
+        .unwrap()
+        .unlink(&mut tx)
+        .await
+        .unwrap();
+    assert_eq!(
+        second.cell(&mut tx, "is_reconciled").await.unwrap(),
+        Cell::Bool(false)
+    );
+    assert_eq!(
+        second.cell(&mut tx, "move_id").await.unwrap(),
+        Cell::Id(mids[1])
+    );
+    tx.rollback().await.unwrap();
+    drop(tx);
+    h.cleanup().await.unwrap();
+}

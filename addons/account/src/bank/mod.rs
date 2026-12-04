@@ -2,7 +2,7 @@
 //! Bank Statements (`account.bank.statement`) and Bank Reconciliation
 //! (`account.bank.statement.line`).
 
-mod adoption;
+pub(crate) mod adoption;
 
 use std::str::FromStr;
 
@@ -1029,14 +1029,14 @@ impl AccountBankStatementLine {
                         "SELECT l.id::int8 FROM account_bank_statement_line l \
                          LEFT JOIN account_bank_statement s ON s.id = l.statement_id \
                          WHERE l.id = ANY($1::int8[]) \
-                           AND (COALESCE(l.is_reconciled, false) = true OR COALESCE(s.state, 'open') = 'posted') \
+                           AND (COALESCE(l.is_reconciled, false) = true OR l.history_adoption IS NOT NULL OR COALESCE(s.state, 'open') = 'posted') \
                          LIMIT 1",
                         &[&ids],
                     )
                     .await?;
                 if !blocked.is_empty() {
                     return Err(Error::user(
-                        "Cannot modify a reconciled bank transaction or a line on a posted statement.",
+                        "Cannot modify an adopted or reconciled bank transaction, or a line on a posted statement.",
                     ));
                 }
             }
@@ -1059,14 +1059,14 @@ impl AccountBankStatementLine {
                         "SELECT l.id::int8 FROM account_bank_statement_line l \
                          LEFT JOIN account_bank_statement s ON s.id = l.statement_id \
                          WHERE l.id = ANY($1::int8[]) \
-                           AND (COALESCE(l.is_reconciled, false) = true OR COALESCE(s.state, 'open') = 'posted') \
+                           AND (COALESCE(l.is_reconciled, false) = true OR l.history_adoption IS NOT NULL OR COALESCE(s.state, 'open') = 'posted') \
                          LIMIT 1",
                         &[&ids],
                     )
                     .await?;
                 if !blocked.is_empty() {
                     return Err(Error::user(
-                        "Cannot delete a reconciled bank transaction or a line on a posted statement.",
+                        "Cannot delete an adopted or reconciled bank transaction, or a line on a posted statement.",
                     ));
                 }
             }
@@ -1090,13 +1090,18 @@ impl AccountBankStatementLine {
         let base_env = strip_default_context(line.env());
 
         tx.savepoint(async |tx| {
+            // Reconciliation locks journal headers before their bank rows. Unmatching takes
+            // these same locks when a previously acknowledged suspense item becomes open again.
+            tx.execute("SELECT m.id FROM account_move m JOIN account_bank_statement_line l ON l.move_id=m.id
+                        WHERE l.id=$1 AND l.history_adoption ? 'suspense_item' FOR UPDATE OF m", &[&lid]).await?;
             let rows = tx
                 .query(
                     "SELECT l.statement_id::int8, l.journal_id::int8, j.company_id::int8, \
                             j.default_account_id::int8, COALESCE(j.currency_id, c.currency_id)::int8, \
                             c.currency_id::int8, l.date, l.payment_ref::text, l.partner_id::int8, \
                             COALESCE(l.amount, 0), l.matched_move_id::int8, \
-                            l.counterpart_account_id::int8, COALESCE(l.is_reconciled, false) \
+                            l.counterpart_account_id::int8, COALESCE(l.is_reconciled, false), l.move_id::int8,
+                            (l.history_adoption->>'suspense_item')::int8 \
                      FROM account_bank_statement_line l \
                      JOIN account_journal j ON j.id = l.journal_id \
                      JOIN res_company c ON c.id = j.company_id \
@@ -1125,6 +1130,11 @@ impl AccountBankStatementLine {
                 return Err(Error::user(
                     "This bank statement line is already reconciled.",
                 ));
+            }
+            if let Some(move_id) = row.try_get::<_, Option<i64>>(13).map_err(db)? {
+                let suspense = row.try_get::<_,Option<i64>>(14).map_err(db)?.ok_or_else(||Error::validation("This bank line already owns a journal entry. Review the existing entry."))?;
+                adoption::acknowledge_cleared_suspense(tx, line.as_records(), move_id, suspense).await?;
+                return refresh_after_reconciliation(tx, line.env(), statement_id).await;
             }
             if amount.is_zero() {
                 return Err(Error::user(
@@ -1312,9 +1322,21 @@ impl AccountBankStatementLine {
                 ]),
             )
             .await?;
-            if let Some(sid) = statement_id {
-                refresh_statement_totals(tx, sid).await?;
-                let srows = tx
+            refresh_after_reconciliation(tx, &env, statement_id).await
+        })
+        .await
+    }
+}
+
+async fn refresh_after_reconciliation(
+    tx: &mut Transaction,
+    env: &Env,
+    statement_id: Option<i64>,
+) -> Result<()> {
+    let uid = env.uid();
+    if let Some(sid) = statement_id {
+        refresh_statement_totals(tx, sid).await?;
+        let srows = tx
                     .query(
                         "SELECT s.state::text, COALESCE(s.is_complete, false), \
                                 COALESCE(s.unreconciled_count, 0), \
@@ -1323,32 +1345,29 @@ impl AccountBankStatementLine {
                         &[&sid],
                     )
                     .await?;
-                if let Some(srow) = srows.first() {
-                    let sstate: String = srow.try_get(0).map_err(db)?;
-                    let complete: bool = srow.try_get(1).map_err(db)?;
-                    let unrec: i32 = srow.try_get(2).map_err(db)?;
-                    let line_count: i64 = srow.try_get(3).map_err(db)?;
-                    if sstate == "open" && complete && unrec == 0 && line_count > 0 {
-                        tx.execute(
-                            "UPDATE account_bank_statement SET state = 'posted', \
+        if let Some(srow) = srows.first() {
+            let sstate: String = srow.try_get(0).map_err(db)?;
+            let complete: bool = srow.try_get(1).map_err(db)?;
+            let unrec: i32 = srow.try_get(2).map_err(db)?;
+            let line_count: i64 = srow.try_get(3).map_err(db)?;
+            if sstate == "open" && complete && unrec == 0 && line_count > 0 {
+                tx.execute(
+                    "UPDATE account_bank_statement SET state = 'posted', \
                              write_uid = $2, write_date = now() AT TIME ZONE 'UTC' \
                              WHERE id = $1 AND state = 'open'",
-                            &[&sid, &uid],
-                        )
-                        .await?;
-                    }
-                }
-                let st_rec = env.records("account.bank.statement")?.browse([sid])?;
-                tx.invalidate_records(
-                    &st_rec,
-                    Some(&["state", "is_complete", "unreconciled_count", "balance_end"]),
+                    &[&sid, &uid],
                 )
                 .await?;
             }
-            Ok(())
-        })
-        .await
+        }
+        let st_rec = env.records("account.bank.statement")?.browse([sid])?;
+        tx.invalidate_records(
+            &st_rec,
+            Some(&["state", "is_complete", "unreconciled_count", "balance_end"]),
+        )
+        .await?;
     }
+    Ok(())
 }
 
 async fn refresh_statement_totals(tx: &mut Transaction, statement_id: i64) -> Result<()> {
