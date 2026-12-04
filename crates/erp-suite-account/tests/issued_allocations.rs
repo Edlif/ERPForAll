@@ -242,3 +242,146 @@ async fn exact_original_amount_survives_repeat_rollback_and_subsequent_unmatch()
     drop(tx);
     h.cleanup().await.unwrap();
 }
+
+#[tokio::test]
+async fn a_foreign_match_can_be_removed_only_with_both_company_currency_facts() {
+    let (h, mut tx, env, company_currency, _) = history_fixture::ledger().await;
+    let account = create(
+        &mut tx,
+        &env,
+        "account.account",
+        RawVals::new()
+            .set_cell("name", Cell::Str("Control".into()))
+            .set_cell("code", Cell::Str("211".into()))
+            .set_cell("account_type", Cell::Str("asset_current".into()))
+            .set_cell("reconcile", Cell::Bool(true)),
+    )
+    .await;
+    let foreign = create(
+        &mut tx,
+        &env,
+        "res.currency",
+        RawVals::new()
+            .set_cell("name", Cell::Str("EUR".into()))
+            .set_cell("symbol", Cell::Str("€".into()))
+            .set_cell("rounding", Cell::Decimal(dec("0.01"))),
+    )
+    .await;
+    let journal = create(
+        &mut tx,
+        &env,
+        "account.journal",
+        RawVals::new()
+            .set_cell("name", Cell::Str("FX".into()))
+            .set_cell("code", Cell::Str("FX".into()))
+            .set_cell("type", Cell::Str("general".into())),
+    )
+    .await;
+    let contra = create(
+        &mut tx,
+        &env,
+        "account.account",
+        RawVals::new()
+            .set_cell("name", Cell::Str("Expense".into()))
+            .set_cell("code", Cell::Str("610".into()))
+            .set_cell("account_type", Cell::Str("expense".into())),
+    )
+    .await;
+    let leg = |account, balance, fx, currency| {
+        Command::create(
+            RawVals::new()
+                .set_cell("name", Cell::Str("Settlement item".into()))
+                .set_cell("account_id", Cell::Id(account))
+                .set_cell("balance", Cell::Decimal(balance))
+                .set_cell("amount_currency", Cell::Decimal(fx))
+                .set_cell("currency_id", Cell::Id(currency)),
+        )
+    };
+    let mut endpoints = Vec::new();
+    for (currency, booked, amount) in [(foreign, "100", "80"), (company_currency, "-100", "-100")] {
+        let balance = dec(booked);
+        let entry = env
+            .records("account.move")
+            .unwrap()
+            .create(
+                &mut tx,
+                vec![
+                    RawVals::new()
+                        .set_cell("journal_id", Cell::Id(journal))
+                        .set_cell("date", Cell::Date(d(2020, 2, 1)))
+                        .set_commands(
+                            "line_ids",
+                            vec![
+                                leg(account, balance, dec(amount), currency),
+                                leg(contra, -balance, -balance, company_currency),
+                            ],
+                        ),
+                ],
+            )
+            .await
+            .unwrap();
+        entry
+            .call::<_, ()>(&mut tx, "action_post", ())
+            .await
+            .unwrap();
+        let line = tx
+            .query(
+                "SELECT id FROM account_move_line WHERE move_id=$1 AND account_id=$2",
+                &[&entry.ids()[0], &account],
+            )
+            .await
+            .unwrap()[0]
+            .get::<_, i64>(0);
+        endpoints.push(line);
+    }
+    let lines = env
+        .records("account.move.line")
+        .unwrap()
+        .browse(endpoints.clone())
+        .unwrap();
+    lines.call::<_, ()>(&mut tx, "reconcile", ()).await.unwrap();
+    let partial: i64 = tx
+        .query(
+            "SELECT id FROM account_partial_reconcile WHERE debit_move_id=$1",
+            &[&endpoints[0]],
+        )
+        .await
+        .unwrap()[0]
+        .get(0);
+    let denied = tx
+        .savepoint(async |tx| {
+            tx.execute(
+                "DELETE FROM account_partial_reconcile WHERE id=$1",
+                &[&partial],
+            )
+            .await
+        })
+        .await
+        .unwrap_err();
+    assert!(denied.message().contains("dated company-currency facts"));
+    env.records("account.partial.reconcile")
+        .unwrap()
+        .browse([partial])
+        .unwrap()
+        .unlink(&mut tx)
+        .await
+        .unwrap();
+    let facts = tx
+        .query(
+            "SELECT line_id,currency_id,matched_delta,matched_on FROM account_reconcile_removal
+         WHERE original_partial_id=$1 ORDER BY line_id",
+            &[&partial],
+        )
+        .await
+        .unwrap();
+    assert_eq!(facts.len(), 2);
+    for ((fact, id), expected) in facts.iter().zip(endpoints).zip(["-100", "100"]) {
+        assert_eq!(fact.get::<_, i64>(0), id);
+        assert_eq!(fact.get::<_, i64>(1), company_currency);
+        assert_eq!(fact.get::<_, Decimal>(2), dec(expected));
+        assert_eq!(fact.get::<_, Date>(3), d(2020, 2, 1));
+    }
+    tx.rollback().await.unwrap();
+    drop(tx);
+    h.cleanup().await.unwrap();
+}

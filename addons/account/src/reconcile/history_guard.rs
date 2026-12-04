@@ -159,8 +159,12 @@ BEGIN
         SELECT FROM old_rows p CROSS JOIN LATERAL (VALUES
             (p.debit_move_id,p.debit_currency_id,-p.amount),
             (p.credit_move_id,p.credit_currency_id,p.amount)) side(line_id,currency_id,delta)
-        WHERE NOT EXISTS (SELECT FROM account_reconcile_removal h
-            WHERE h.original_partial_id=p.id AND h.line_id=side.line_id AND h.currency_id=side.currency_id
+        WHERE NOT EXISTS (
+            SELECT FROM account_reconcile_removal h
+            JOIN account_move_line l ON l.id=h.line_id AND l.company_id=h.company_id
+            JOIN res_company c ON c.id=l.company_id
+            WHERE h.original_partial_id=p.id AND h.line_id=side.line_id
+              AND l.currency_id=side.currency_id AND h.currency_id=c.currency_id
               AND h.matched_delta=side.delta AND h.matched_on=p.max_date)
     ) THEN
         RAISE EXCEPTION 'Historical match capture required.' USING ERRCODE='ERP66', CONSTRAINT='account_capture_required';
