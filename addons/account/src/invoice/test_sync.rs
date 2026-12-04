@@ -30,6 +30,7 @@ fn a_split_tax_adds_up_to_the_rounded_whole() {
 fn the_due_date_follows_the_invoice_date_until_set_later() {
     let day = |d: &str| Date::parse_odoo(d).unwrap();
     let mut invoice = Invoice {
+        issued_tax: None,
         id: 1,
         move_type: "out_invoice".into(),
         company: 1,
