@@ -23,6 +23,8 @@ use erp_testkit::{TemplateDb, TestDb};
 mod product_eligibility;
 #[path = "final_state_forms/purchase_budget_billing.rs"]
 mod purchase_budget_billing;
+#[path = "final_state_forms/purchase_receipt.rs"]
+mod purchase_receipt;
 #[path = "final_state_forms/purchase_request.rs"]
 mod purchase_request;
 
