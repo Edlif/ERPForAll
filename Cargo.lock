@@ -3119,6 +3119,7 @@ dependencies = [
  "erp-data",
  "erp-sdk",
  "erp-testkit",
+ "erp-views",
  "tokio",
 ]
 

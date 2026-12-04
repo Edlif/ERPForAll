@@ -14,10 +14,11 @@ erp-addon-analytic.workspace = true
 erp-addon-base.workspace = true
 erp-addon-product.workspace = true
 erp-addon-uom.workspace = true
-erp-addon-web.workspace = true
+erp-addon-web = { workspace = true, features = ["test-support"] }
 erp-data.workspace = true
 erp-sdk.workspace = true
 erp-testkit.workspace = true
+erp-views.workspace = true
 tokio = { workspace = true, features = ["macros", "rt"] }
 
 [lints]
