@@ -220,6 +220,9 @@ pub struct AccountMove {
     /// Issued dates and original control-item identities of an imported posted document.
     #[field(json, readonly = true, copy = false, string = "Original Installments")]
     pub issued_installments: Option<erp_sdk::serde_json::Value>,
+    /// Verified original tax items and their issued posting accounts.
+    #[field(json, readonly = true, copy = false, string = "Original Tax Items")]
+    pub issued_tax_items: Option<erp_sdk::serde_json::Value>,
     /// Terms that split the amount due into instalments; a new invoice takes the partner's.
     #[field(
         many2one,
@@ -460,6 +463,7 @@ impl AccountMove {
                 PAYMENT_LINK,
                 "issued_bank_instructions",
                 "issued_installments",
+                "issued_tax_items",
                 "reversal_control_account_id",
             ],
         )?;
@@ -472,6 +476,7 @@ impl AccountMove {
             refuse_service_owned_links(vals)?;
             vals.insert("issued_bank_instructions".into(), Cell::Null);
             vals.insert("issued_installments".into(), Cell::Null);
+            vals.insert("issued_tax_items".into(), Cell::Null);
             // given with the record, so no default (context or stored) can stand in for Post
             if !vals.contains("state") {
                 vals.insert("state".into(), Cell::Str("draft".into()));
@@ -619,6 +624,17 @@ impl AccountMove {
         )
         .await?;
         post::refuse_consequences(tx, &this.ids(), "delete").await?;
+        if this
+            .as_records()
+            .cells(tx, "issued_tax_items")
+            .await?
+            .iter()
+            .any(|v| matches!(v, Cell::Json(_)))
+        {
+            return Err(Error::user(
+                "An issued document with verified original tax items cannot be deleted.",
+            ));
+        }
         sup.call(tx, &unchecked(this.as_records()), ()).await
     }
 }
@@ -665,6 +681,11 @@ fn refuse_service_owned_links(vals: &RawVals) -> Result<()> {
     if vals.contains("reversal_control_account_id") {
         return Err(Error::user(
             "Only the reversal action can set the original settlement account.",
+        ));
+    }
+    if vals.contains("issued_tax_items") {
+        return Err(Error::user(
+            "Only adoption of verified original tax items can set their accounts.",
         ));
     }
     if vals.contains("issued_installments") {

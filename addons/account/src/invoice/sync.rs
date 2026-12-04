@@ -133,6 +133,7 @@ struct Invoice {
     invoice_date: Option<Date>,
     due: Option<Date>,
     date: Option<Date>,
+    issued_tax: Option<Arc<erp_sdk::serde_json::Value>>,
     stored: Totals,
 }
 
@@ -235,6 +236,7 @@ async fn load_invoices(tx: &mut Transaction, env: &Env, move_ids: &[i64]) -> Res
     let dates = moves.cells(tx, "date").await?;
     let untaxed = moves.cells(tx, "amount_untaxed").await?;
     let taxes = moves.cells(tx, "amount_tax").await?;
+    let issued_tax = moves.cells(tx, "issued_tax_items").await?;
     let totals = moves.cells(tx, "amount_total").await?;
     let residuals = moves.cells(tx, "amount_residual").await?;
     let payment_states = moves.cells(tx, "payment_state").await?;
@@ -267,6 +269,11 @@ async fn load_invoices(tx: &mut Transaction, env: &Env, move_ids: &[i64]) -> Res
             invoice_date: date(nth(&invoice_dates, i, "invoice_date")?, "invoice_date")?,
             due: date(nth(&dues, i, "invoice_date_due")?, "invoice_date_due")?,
             date: date(nth(&dates, i, "date")?, "date")?,
+            issued_tax: match nth(&issued_tax, i, "issued_tax_items")? {
+                Cell::Json(value) => Some(value.clone()),
+                Cell::Null => None,
+                _ => return Err(Error::invariant("Invalid issued tax evidence.")),
+            },
             stored: Totals {
                 untaxed: stored_amount(nth(&untaxed, i, "amount_untaxed")?, "amount_untaxed")?,
                 tax: stored_amount(nth(&taxes, i, "amount_tax")?, "amount_tax")?,
@@ -568,7 +575,7 @@ pub(super) fn distribute<'a>(
 /// A user error naming what to configure when a journal, account or tax is missing or not yet
 /// supported; the errors of the line writes.
 pub async fn sync_lines(tx: &mut Transaction, env: &Env, move_ids: &[i64]) -> Result<()> {
-    sync(tx, env, move_ids, false).await
+    Box::pin(sync(tx, env, move_ids, SyncMode::Ordinary)).await
 }
 
 /// [`sync_lines`] for draft invoices whose accounting date changed: the product and tax lines of
@@ -581,7 +588,7 @@ pub async fn sync_lines(tx: &mut Transaction, env: &Env, move_ids: &[i64]) -> Re
 ///
 /// As [`sync_lines`]; a currency without a rate at the new date is refused by the line write.
 pub async fn sync_lines_redated(tx: &mut Transaction, env: &Env, move_ids: &[i64]) -> Result<()> {
-    sync(tx, env, move_ids, true).await
+    Box::pin(sync(tx, env, move_ids, SyncMode::Redated)).await
 }
 
 /// The invoices whose currency is not their company's.
@@ -614,7 +621,23 @@ async fn foreign_invoices(
     Ok(foreign)
 }
 
-async fn sync(tx: &mut Transaction, env: &Env, move_ids: &[i64], redated: bool) -> Result<()> {
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum SyncMode {
+    Ordinary,
+    Redated,
+    ValidateIssuedTax,
+}
+
+/// Validate on the normal tax calculation without changing any original item or header.
+pub(super) async fn verify_issued_tax(tx: &mut Transaction, env: &Env, mid: i64) -> Result<()> {
+    sync(tx, env, &[mid], SyncMode::ValidateIssuedTax).await
+}
+
+type TaxGroups<'a> = BTreeMap<InvoiceTaxKey, (Decimal, Arc<str>, Option<&'a Line>)>;
+
+mod historical_tax;
+
+async fn sync(tx: &mut Transaction, env: &Env, move_ids: &[i64], mode: SyncMode) -> Result<()> {
     let invoices = load_invoices(tx, env, move_ids).await?;
     if invoices.is_empty() {
         return Ok(());
@@ -627,7 +650,7 @@ async fn sync(tx: &mut Transaction, env: &Env, move_ids: &[i64], redated: bool) 
         }
         _ => None,
     };
-    let reconverted = if redated {
+    let reconverted = if mode == SyncMode::Redated {
         foreign_invoices(tx, env, &invoices).await?
     } else {
         BTreeSet::new()
@@ -652,6 +675,13 @@ async fn sync(tx: &mut Transaction, env: &Env, move_ids: &[i64], redated: bool) 
         .flat_map(|l| l.taxes.iter().copied())
         .collect();
     let (taxes, repartitions, analytic_taxes) = load_taxes(tx, env, &tax_ids).await?;
+    // The issued tax checks share the already loaded tax definitions across the batch.
+    let issued_repartitions: BTreeMap<_, _> =
+        if invoices.iter().any(|invoice| invoice.issued_tax.is_some()) {
+            repartitions.iter().map(|r| (r.id, r.tax)).collect()
+        } else {
+            BTreeMap::new()
+        };
     let items = unchecked(&env.records("account.move.line")?);
     let mut creates = Vec::new();
     let mut deletes = Vec::new();
@@ -669,8 +699,7 @@ async fn sync(tx: &mut Transaction, env: &Env, move_ids: &[i64], redated: bool) 
             .ok_or_else(|| Error::invariant("an invoice currency has no loaded rounding"))?;
         let own: Vec<&Line> = lines.iter().filter(|l| l.move_id == invoice.id).collect();
         let mut untaxed = Decimal::ZERO;
-        let mut by_key: BTreeMap<InvoiceTaxKey, (Decimal, Arc<str>, Option<&Line>)> =
-            BTreeMap::new();
+        let mut by_key = TaxGroups::new();
         let mut existing_taxes = BTreeMap::new();
         for line in own.iter().copied().filter(|l| l.kind.as_ref() == "tax") {
             if let (Some(rep), Some(account)) = (line.repartition, line.account) {
@@ -736,6 +765,9 @@ async fn sync(tx: &mut Transaction, env: &Env, move_ids: &[i64], redated: bool) 
                     slot.0 = total(slot.0, part)?;
                 }
             }
+            if mode == SyncMode::ValidateIssuedTax {
+                continue;
+            }
             let effective_price_total = total(result.total_excluded, effective_line_tax)?;
             let mut update = RawVals::new();
             let amount_currency = sign * result.total_excluded;
@@ -783,6 +815,18 @@ async fn sync(tx: &mut Transaction, env: &Env, move_ids: &[i64], redated: bool) 
                 items.browse([line.id])?.write(tx, update).await?;
             }
         }
+        if let Some(proof) = invoice.issued_tax.as_deref() {
+            historical_tax::verify_original_keys(
+                invoice,
+                proof,
+                &own,
+                &issued_repartitions,
+                &mut by_key,
+            )?;
+        }
+        if mode == SyncMode::ValidateIssuedTax {
+            continue;
+        }
         // Repartition, account and effective analytic allocation identify generated tax items.
         let mut tax_total = Decimal::ZERO;
         let mut kept = BTreeSet::new();
@@ -798,7 +842,9 @@ async fn sync(tx: &mut Transaction, env: &Env, move_ids: &[i64], redated: bool) 
                 Some(line) => {
                     kept.insert(line.id);
                     let mut update = RawVals::new();
-                    amounts_in(&mut update, line, invoice, amount_currency, reconvert);
+                    if invoice.issued_tax.is_none() {
+                        amounts_in(&mut update, line, invoice, amount_currency, reconvert);
+                    }
                     if line.partner != ledger_partner {
                         update.insert(
                             "partner_id".into(),
@@ -839,6 +885,9 @@ async fn sync(tx: &mut Transaction, env: &Env, move_ids: &[i64], redated: bool) 
                 .map(|l| l.id),
         );
         totals.push((invoice, untaxed, tax_total));
+    }
+    if mode == SyncMode::ValidateIssuedTax {
+        return Ok(());
     }
     if !deletes.is_empty() {
         items.browse(deletes.drain(..))?.unlink(tx).await?;

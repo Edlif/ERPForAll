@@ -1030,6 +1030,28 @@ impl AccountMoveLine {
         {
             return Err(Error::user("The original issued installment dates are immutable."));
         }
+        if [
+            "display_type",
+            "account_id",
+            "currency_id",
+            "balance",
+            "amount_currency",
+            "debit",
+            "credit",
+            "tax_repartition_line_id",
+            "analytic_account_id",
+            "analytic_distribution",
+        ]
+        .iter()
+        .any(|f| vals.contains(f))
+        {
+            Box::pin(crate::invoice::issued_tax::protect_items(
+                tx,
+                this.as_records(),
+                &move_ids,
+            ))
+            .await?;
+        }
         refuse_matched_items(tx, &this.ids(), &vals).await?;
         let amounts = ["balance", "amount_currency", "currency_id"]
             .iter()
@@ -1197,6 +1219,12 @@ impl AccountMoveLine {
             "delete the items of",
             LockScope::Tax,
         )
+        .await?;
+        Box::pin(crate::invoice::issued_tax::protect_items(
+            tx,
+            this.as_records(),
+            &move_ids,
+        ))
         .await?;
         sup.call(tx, this.as_records(), ()).await?;
         if !skip {

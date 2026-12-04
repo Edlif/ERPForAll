@@ -2260,6 +2260,8 @@ mod receipts;
 
 #[path = "invoices/issued_installments.rs"]
 mod issued_installments;
+#[path = "invoices/issued_tax.rs"]
+mod issued_tax;
 
 #[path = "invoices/product_accounts.rs"]
 mod product_accounts;
