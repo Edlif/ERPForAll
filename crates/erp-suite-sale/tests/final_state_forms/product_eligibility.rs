@@ -5,7 +5,7 @@ use erp_sdk::expr::{EvalContext, ExprValue, eval_ast, wire::ValidatedAst};
 use erp_sdk::prelude::*;
 
 #[test]
-fn order_line_pickers_use_the_catalog_eligibility_for_their_operation() {
+fn order_line_pickers_use_the_eligibility_for_their_operation() {
     run(async {
         let (_db, orm, reader) = installed().await;
         let mut tx = orm.begin(reader).await.unwrap();
@@ -28,25 +28,32 @@ fn order_line_pickers_use_the_catalog_eligibility_for_their_operation() {
             let views = description["views"].as_array().unwrap();
             assert_eq!(views.len(), 2);
             for view in views {
-                let product = view["nodes"]
-                    .as_array()
-                    .unwrap()
-                    .iter()
-                    .find(|node| {
-                        node["field"]["name"] == "product_id" && node["field"]["model"] == model
-                    })
-                    .expect("each line editor has a product picker");
-                let bytes = serde_json::to_vec(&product["options"]["domain"]).unwrap();
-                let ast =
-                    ValidatedAst::from_json(&bytes).expect("the picker has a compiled domain");
-                assert_eq!(
-                    eval_ast(ast.as_expr(), &EvalContext::standard()).unwrap(),
-                    ExprValue::list(vec![ExprValue::tuple(vec![
-                        flag.into(),
-                        "=".into(),
-                        true.into()
-                    ])])
-                );
+                let assert_picker = |field: &str, criterion: &str, value: ExprValue| {
+                    let picker = view["nodes"]
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .find(|node| {
+                            node["field"]["name"] == field && node["field"]["model"] == model
+                        })
+                        .unwrap_or_else(|| panic!("missing picker {model}.{field}"));
+                    let bytes = serde_json::to_vec(&picker["options"]["domain"]).unwrap();
+                    let ast =
+                        ValidatedAst::from_json(&bytes).expect("the picker has a compiled domain");
+                    assert_eq!(
+                        eval_ast(ast.as_expr(), &EvalContext::standard()).unwrap(),
+                        ExprValue::list(vec![ExprValue::tuple(vec![
+                            criterion.into(),
+                            "=".into(),
+                            value
+                        ])]),
+                        "{model}.{field} must offer only eligible records"
+                    );
+                };
+                assert_picker("product_id", flag, true.into());
+                if model == "purchase.order.line" {
+                    assert_picker("tax_ids", "type_tax_use", "purchase".into());
+                }
             }
         }
     });

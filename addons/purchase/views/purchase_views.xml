@@ -20,7 +20,7 @@
         <field name="date_planned" invisible="1"/>
         <field name="price_unit"/>
         <field name="discount" string="Disc. %"/>
-        <field name="tax_ids" widget="many2many_tags"/>
+        <field name="tax_ids" widget="many2many_tags" domain="[('type_tax_use', '=', 'purchase')]"/>
         <field name="currency_id" invisible="1"/>
         <field name="price_subtotal"/>
         <field name="qty_received" invisible="1"/>
@@ -61,7 +61,7 @@
               <field name="price_unit" invisible="display_type"/>
               <field name="technical_price_unit" invisible="1"/>
               <field name="discount" invisible="display_type"/>
-              <field name="tax_ids" invisible="display_type" widget="many2many_tags"/>
+              <field name="tax_ids" invisible="display_type" widget="many2many_tags" domain="[('type_tax_use', '=', 'purchase')]"/>
               <field name="currency_id" invisible="1" readonly="1"/>
               <field name="price_subtotal" invisible="display_type" readonly="1"/>
               <field name="price_tax" invisible="display_type" readonly="1"/>
