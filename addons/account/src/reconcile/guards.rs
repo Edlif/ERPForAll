@@ -6,6 +6,7 @@
 use erp_sdk::Operation;
 use erp_sdk::prelude::*;
 
+use super::apply::original::OriginalAllocation;
 use super::{AccountFullReconcile, AccountOpenItem, AccountPartialReconcile};
 
 /// Asks the caller's `ops` rights first (a caller without them gets the access refusal), then
@@ -77,6 +78,19 @@ macro_rules! service_owned {
 service_owned!(partial, AccountPartialReconcile);
 service_owned!(full, AccountFullReconcile);
 service_owned!(open_item, AccountOpenItem);
+service_owned!(origin, OriginalAllocation);
+
+#[methods(OriginalAllocation, addon = "account")]
+impl OriginalAllocation {
+    #[method(override, sealed)]
+    async fn unlink(
+        this: &RecordSet<OriginalAllocation>,
+        tx: &mut Transaction,
+        _sup: Super,
+    ) -> Result<()> {
+        service_only(this.as_records(), tx, &[Operation::Unlink]).await
+    }
+}
 
 #[methods(AccountOpenItem, addon = "account")]
 impl AccountOpenItem {

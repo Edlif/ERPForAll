@@ -4,6 +4,8 @@
 //! matches and settlements by id), set-based statements, and the invoice status written in the same
 //! unit by one function ([`refresh_moves`], "Payment and invoice state").
 
+pub(super) mod original;
+
 use std::collections::{BTreeMap, BTreeSet};
 
 use erp_sdk::Operation;
