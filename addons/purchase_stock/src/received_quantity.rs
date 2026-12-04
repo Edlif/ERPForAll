@@ -124,6 +124,43 @@ impl ReceiptQuantity {
         Ok(())
     }
 
+    /// Approval creates the complete receipt chain once. Adding goods later would leave them
+    /// without demand, even when the order originally had only services and no receipt.
+    #[method(override)]
+    async fn create(
+        this: &RecordSet<PurchaseOrderLine>,
+        tx: &mut Transaction,
+        vals_list: Vec<RawVals>,
+        sup: Super,
+    ) -> Result<Records> {
+        tx.savepoint(async |tx| {
+            // Purchase locks the parents, checks approval limits and synchronizes commitments.
+            // Inspect the resulting lines (including defaults), rolling back the entire batch.
+            let lines: Records = sup.call(tx, this.as_records(), (vals_list,)).await?;
+            tx.flush().await?;
+            if !tx
+                .query(
+                    "SELECT 1 FROM purchase_order_line l
+                     JOIN purchase_order o ON o.id=l.order_id
+                     LEFT JOIN product_product p ON p.id=l.product_id
+                     LEFT JOIN product_template t ON t.id=p.product_tmpl_id
+                     WHERE l.id=ANY($1) AND o.state='purchase' AND l.display_type IS NULL
+                       AND t.type IS DISTINCT FROM 'service' LIMIT 1",
+                    &[&lines.ids()],
+                )
+                .await?
+                .is_empty()
+            {
+                return Err(Error::user(
+                    "Only services, sections and notes can be added to a confirmed purchase order. \
+                     Create a new request for quotation for additional goods and confirm it to generate a receipt.",
+                ));
+            }
+            Ok(lines)
+        })
+        .await
+    }
+
     #[method(override)]
     async fn write(
         this: &RecordSet<PurchaseOrderLine>,
