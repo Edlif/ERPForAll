@@ -58,7 +58,7 @@
               <field name="amount" readonly="state != 'draft'"/>
               <field name="currency_id" readonly="state != 'draft'"/>
               <field name="date" readonly="state != 'draft'"/>
-              <field name="memo" readonly="history_adoption"/>
+              <field name="memo" readonly="original_payment_evidence"/>
               <field name="check_number" readonly="state != 'draft'"/>
               <field name="check_amount_in_words" readonly="1"/>
             </group>
@@ -71,7 +71,7 @@
               <field name="batch_payment_id" readonly="state not in ('draft', 'paid')"/>
               <field name="company_id" readonly="1"/>
               <field name="move_id" readonly="1" invisible="not move_id"/>
-              <field name="history_adoption" string="Original payment evidence" readonly="1" invisible="not history_adoption"/>
+              <field name="original_payment_evidence" string="Original payment evidence" readonly="1" invisible="not original_payment_evidence"/>
               <field name="outstanding_account_id" readonly="1" invisible="not move_id"/>
               <field name="destination_account_id" readonly="state != 'draft'"/>
               <field name="is_reconciled" readonly="1" invisible="state == 'draft'"/>

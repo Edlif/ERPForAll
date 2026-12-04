@@ -351,7 +351,7 @@ fn guarded() -> Vec<Guarded> {
             model: "account.payment",
             view: None,
             status: "state",
-            names: vec![("move_id", no()), ("history_adoption", no())],
+            names: vec![("move_id", no()), ("original_payment_evidence", no())],
             states: vec![
                 ("paid", Rule::Deny(payment_fixed())),
                 ("reconciled", Rule::Deny(payment_final_fixed())),
@@ -472,6 +472,25 @@ fn final_state_forms_show_read_only_exactly_what_the_server_refuses() {
                 }
             }
         }
+        let mut payment = guarded()
+            .into_iter()
+            .find(|g| g.model == "account.payment")
+            .unwrap();
+        assert_eq!(
+            form_readonly(&mut tx, &payment, "paid").await.get("memo"),
+            Some(&false)
+        );
+        payment.names = vec![
+            ("move_id", ExprValue::Bool(true)),
+            (
+                "original_payment_evidence",
+                ExprValue::str("original receipt"),
+            ),
+        ];
+        assert_eq!(
+            form_readonly(&mut tx, &payment, "paid").await.get("memo"),
+            Some(&true)
+        );
         // The server half for the orders, whose allow-list is empty: a cancelled order refuses a
         // write of each field its draft form lets the reader edit.
         let partner = tx

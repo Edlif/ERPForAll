@@ -176,6 +176,7 @@ async fn adopt_selected(
             "state",
             "outstanding_account_id",
             "history_adoption",
+            "original_payment_evidence",
             "write_uid",
             "write_date",
         ]),

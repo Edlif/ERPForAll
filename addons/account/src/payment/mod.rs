@@ -330,6 +330,13 @@ pub struct AccountPayment {
     /// Original payment and entry identities, issued payment number, importing user and date.
     #[field(json, readonly = true, copy = false, string = "Historical Adoption")]
     pub history_adoption: Option<erp_sdk::serde_json::Value>,
+    /// Readable evidence on an adopted payment, empty for an ordinary payment.
+    #[field(
+        text,
+        compute = "_compute_original_payment_evidence",
+        string = "Original payment evidence"
+    )]
+    pub original_payment_evidence: Option<Arc<str>>,
     /// A bank, cash or credit-card journal.
     #[field(
         many2one,
@@ -613,6 +620,27 @@ impl AccountPayment {
                 .filter(|n| !n.is_empty())
                 .unwrap_or_else(|| Arc::from("Draft Payment"));
             out.set(i, AccountPayment::DISPLAY_NAME, Some(shown))?;
+        }
+        Ok(())
+    }
+
+    #[compute(depends = ["history_adoption"])]
+    async fn _compute_original_payment_evidence(
+        this: &RecordSet<AccountPayment>,
+        tx: &mut Transaction,
+        out: &mut Assign<'_, AccountPayment>,
+    ) -> Result<()> {
+        let evidence = this.mapped(tx, AccountPayment::HISTORY_ADOPTION).await?;
+        for (index, value) in evidence.into_iter().enumerate() {
+            let text = value
+                .map(|value| erp_sdk::serde_json::to_string_pretty(&value))
+                .transpose()
+                .map_err(|err| Error::invariant(err.to_string()))?;
+            out.set(
+                index,
+                AccountPayment::ORIGINAL_PAYMENT_EVIDENCE,
+                text.map(Arc::from),
+            )?;
         }
         Ok(())
     }

@@ -324,8 +324,23 @@ async fn adopt_original_payment_keeps_the_settled_ledger_and_one_owner() {
     )
     .await
     .unwrap();
+    assert_eq!(
+        first
+            .cell(&mut tx, "original_payment_evidence")
+            .await
+            .unwrap(),
+        Cell::Null
+    );
     adopt(&mut tx, &first, &success).await.unwrap();
     let audit = first.cell(&mut tx, "history_adoption").await.unwrap();
+    let evidence = first
+        .cell(&mut tx, "original_payment_evidence")
+        .await
+        .unwrap();
+    assert!(
+        matches!((&audit, evidence), (Cell::Json(original), Cell::Str(text))
+        if erp_sdk::serde_json::from_str::<erp_sdk::serde_json::Value>(&text).unwrap() == **original)
+    );
     adopt(&mut tx, &first, &success).await.unwrap();
     assert_eq!(
         first.cell(&mut tx, "history_adoption").await.unwrap(),
