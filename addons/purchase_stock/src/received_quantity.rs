@@ -101,6 +101,17 @@ pub(crate) async fn refresh(tx: &mut Transaction, lines: &Records) -> Result<()>
 
 #[methods(PurchaseOrderLine, addon = "purchase_stock")]
 impl ReceiptQuantity {
+    /// Refresh only the received amounts of verified, already-completed import links.
+    #[method]
+    async fn _refresh_linked_receipt_quantities(
+        this: &RecordSet<PurchaseOrderLine>,
+        tx: &mut Transaction,
+    ) -> Result<()> {
+        let lines = this.as_records();
+        lines.check_access(tx, erp_sdk::Operation::Write).await?;
+        refresh(tx, lines).await
+    }
+
     #[compute(depends = ["product_qty", "qty_received", "qty_received_method"])]
     async fn _compute_awaiting_receipt(
         this: &RecordSet<PurchaseOrderLine>,

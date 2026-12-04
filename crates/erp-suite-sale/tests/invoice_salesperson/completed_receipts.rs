@@ -14,6 +14,23 @@ async fn stage(
     name: &str,
     when: &str,
 ) -> (i64, ValueMap) {
+    stage_for_order(tx, env, f, product, name, when, None).await
+}
+
+pub(super) async fn stage_for_order(
+    tx: &mut Transaction,
+    env: &Env,
+    f: &Fixture,
+    product: i64,
+    name: &str,
+    when: &str,
+    purchase_number: Option<&str>,
+) -> (i64, ValueMap) {
+    let mut picking = RawVals::new();
+    if let Some(number) = purchase_number {
+        picking.insert("origin".into(), text(number));
+        picking.insert("partner_id".into(), Cell::Id(f.vendor));
+    }
     let route=&tx.query("SELECT in_type_id,lot_stock_id FROM stock_warehouse WHERE company_id=$1 ORDER BY id LIMIT 1",&[&f.company]).await.unwrap()[0];
     let operation: i64 = route.get(0);
     let dest: i64 = route.get(1);
@@ -36,7 +53,7 @@ async fn stage(
         tx,
         f.company,
         "stock.picking",
-        RawVals::new()
+        picking
             .set_cell("name", text(name))
             .set_cell("priority", text("1"))
             .set_cell("company_id", Cell::Id(f.company))

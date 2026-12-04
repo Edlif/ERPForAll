@@ -13,6 +13,7 @@ mod completed_receipt;
 mod invoiced_sale;
 mod open_delivery;
 mod originals;
+mod received_purchase;
 mod verified_sale;
 
 erp_sdk::addon!(
@@ -151,6 +152,17 @@ impl TradeHistoryReceipt {
             .await
     }
 
+    /// Bind an independently completed original inbound transfer to a staged purchase order.
+    #[method]
+    #[rpc(effect = write, model)]
+    async fn restore_received_purchase(
+        this: &RecordSet<TradeHistoryReceipt>,
+        tx: &mut Transaction,
+        evidence: Value,
+    ) -> Result<i64> {
+        admit(tx, this.as_records(), evidence, Route::ReceivedPurchase).await
+    }
+
     /// Attribute the original invoice on a fully billed, stock-delivered historical sale.
     #[method]
     #[rpc(effect = write, model)]
@@ -166,6 +178,7 @@ impl TradeHistoryReceipt {
 #[derive(Copy, Clone, PartialEq, Eq)]
 enum Route {
     Service,
+    ReceivedPurchase,
     InvoicedSale,
 }
 
@@ -281,6 +294,15 @@ async fn restore(
             "Invoice adoption requires a completed historical sale with stock movements.",
         ));
     }
+    if route == Route::ReceivedPurchase
+        && (model != "purchase.order"
+            || !matches!(source_state, "purchase" | "done")
+            || !matches!(data.get("source_has_stock_moves"), Some(Value::Bool(true))))
+    {
+        return Err(Error::validation(
+            "Supply the original approved purchase order with its completed receipt.",
+        ));
+    }
     if route == Route::Service
         && !matches!(data.get("source_has_stock_moves"), Some(Value::Bool(false)))
     {
@@ -362,6 +384,9 @@ async fn restore(
     }
     if route == Route::InvoicedSale {
         return invoiced_sale::adopt(tx, &order, &lines, data).await;
+    }
+    if route == Route::ReceivedPurchase {
+        return received_purchase::adopt(tx, &order, &lines, data).await;
     }
     let products = lines.related(tx, "product_id").await?;
     if products

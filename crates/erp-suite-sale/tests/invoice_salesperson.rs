@@ -50,6 +50,7 @@ fn build_system(pool: erp_testkit::deadpool_postgres::Pool, history: bool) -> Mo
         &erp_addon_trade_history_migration::ADDON,
         &erp_addon_stock_account::ADDON,
         &erp_addon_sale_stock::ADDON,
+        &erp_addon_purchase_stock::ADDON,
     ];
     ModuleSystem::builder(pool, index)
         .code(history_addons.into_iter().filter(|_| history))
@@ -882,3 +883,5 @@ mod invoiced_history;
 
 #[path = "invoice_salesperson/completed_receipts.rs"]
 mod completed_receipts;
+#[path = "invoice_salesperson/received_purchase.rs"]
+mod received_purchase;
