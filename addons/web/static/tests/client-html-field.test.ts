@@ -35,6 +35,7 @@ async function fixture(
   onchange?: () => Promise<Record<string, unknown>>,
   saved?: (vals: Record<string, unknown>) => Record<string, unknown>[] | Promise<Record<string, unknown>[]>,
   initialValue: unknown = "<p>Initial description</p>",
+  siblings: Field[] = [],
 ) {
   const f = htmlField(extra);
   const calls: { method: string; args: Record<string, unknown> }[] = [];
@@ -59,7 +60,7 @@ async function fixture(
     () => {},
   );
 
-  const fields = [f];
+  const fields = [f, ...siblings];
   const state = new RecordState(rpc, "test.record", fields, {});
   await state.load(1);
   calls.length = 0;
@@ -158,6 +159,40 @@ test("HTML field save without blur commits draft before write, and discard drops
   expect(f.state.dirty).toBe(false);
   const resetEditable = f.form.querySelector<HTMLElement>(".html-editor-content")!;
   expect(resetEditable.innerHTML).toBe("<p>Edited content</p>");
+});
+
+test("legacy formatted HTML keeps readable tables and the exact stored value when a sibling is saved", async () => {
+  const original = '<h1 class="report">Status</h1><table style="color:blue"><tr><th>Week</th><td><span>Five</span></td></tr></table>';
+  const title: Field = { ...htmlField(), kind: "char", name: "title", label: "Title" };
+  const f = await fixture({required: true}, undefined, undefined, original, [title]);
+  const preview = f.form.querySelector(".html-field-preview")!;
+  expect(preview.querySelector("h1")?.textContent).toBe("Status");
+  expect(preview.querySelector("th")?.textContent).toBe("Week");
+  expect(preview.querySelector("td")?.textContent).toBe("Five");
+  expect(preview.querySelector("[style], [class], [contenteditable], span")).toBeNull();
+  expect(f.form.querySelector(".html-field-preview-note")?.textContent).toContain("read-only");
+  expect(f.editable).toBeNull();
+  f.surface.render();
+  expect(f.form.querySelector(".html-field-preview")).toBe(preview);
+  expect(f.state.dirty).toBe(false);
+  f.state.change("title", "Reviewed");
+  await f.state.save();
+  expect(f.calls.find(call => call.method === "web_save")?.args["vals"]).toEqual({ title: "Reviewed" });
+  expect(f.state.values["description"]).toBe(original);
+  expect(f.stage).not.toHaveBeenCalled();
+});
+
+test("server replacements switch between a read-only document and an editable value without staging", async () => {
+  const f = await fixture();
+  f.state.change("description", "<p><span>Archived</span></p>");
+  f.surface.render();
+  expect(f.form.querySelector(".html-field-preview")?.textContent).toBe("Archived");
+  expect(f.form.querySelector("[contenteditable=true]")).toBeNull();
+  f.state.discard();
+  f.surface.render();
+  expect(f.form.querySelector("[contenteditable=true]")?.textContent).toBe("Initial description");
+  expect(f.form.querySelector(".html-field-preview")).toBeNull();
+  expect(f.stage).not.toHaveBeenCalled();
 });
 
 /// (partial: required HTML field validation)

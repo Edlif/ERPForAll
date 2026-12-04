@@ -2025,6 +2025,10 @@ dialog .client-notifications { position: fixed; inset-block-end: max(16px, env(s
 .html-slash-title { font-weight:600; }
 .html-slash-description { font-size:12px; color:var(--muted); }
 .html-slash-option[aria-selected="true"] .html-slash-description { color:inherit; }
+.html-field-preview { max-width:100%; overflow:auto; overflow-wrap:anywhere; }
+.html-field-preview table { border-collapse:collapse; }
+.html-field-preview th, .html-field-preview td { padding:4px 8px; border:1px solid var(--line); }
+.html-field-preview-note { font-size:13px; color:var(--muted); }
 .html-editor-content { position:relative; min-height:96px; max-width:100%; box-sizing:border-box; padding:6px 9px; border-bottom:1px solid var(--line); overflow-wrap:anywhere; white-space:pre-wrap; }
 .html-editor-content[contenteditable="true"]:hover { border-bottom-color:var(--accent); }
 .html-editor-content:focus { outline:none; border-bottom:2px solid var(--accent); padding-bottom:5px; }

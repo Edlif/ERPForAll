@@ -43,7 +43,9 @@ export function markHtmlEditorPlaceholder(node: Node): void { placeholders.add(n
 /** Internal owner capability for live editing attributes removed from exported content. */
 export function markHtmlEditorTransient(node: Node): void { transient.add(node); }
 
-type Mode = "initial" | "paste" | "export";
+const tableTags = new Set(["table", "caption", "thead", "tbody", "tfoot", "tr", "th", "td"]);
+
+type Mode = "initial" | "paste" | "export" | "preview";
 function unsupported(mode: Mode): never {
   throw new ClientError("unsupported", mode === "export" ? "HTML editor export contains unsupported markup." : "HTML editor initial content contains unsupported markup.");
 }
@@ -56,6 +58,7 @@ function escaped(text: string): string { return text.replaceAll("&", "&amp;").re
 /** Reconstruct a fresh safe clone; no parsed node can become live editor content. */
 function reconstruct(document: Document, source: Node, limits: HtmlEditorLimits, mode: Mode): { fragment: DocumentFragment; simplified: boolean } {
   const fragment = document.createDocumentFragment();
+  const strict = mode === "initial" || mode === "export";
   const stack: { node: ChildNode; parent: Node; depth: number }[] = [];
   if (source.firstChild !== null) stack.push({ node: source.firstChild, parent: fragment, depth: 1 });
   let count = 0;
@@ -80,14 +83,15 @@ function reconstruct(document: Document, source: Node, limits: HtmlEditorLimits,
       continue;
     }
     if (node.nodeType !== 1) {
-      if (mode !== "paste") unsupported(mode);
+      if (strict) unsupported(mode);
       simplified = true;
       continue;
     }
     const element = node as Element;
     const name = element.localName;
-    if (element.namespaceURI !== "http://www.w3.org/1999/xhtml" || !vocabulary.has(name)) {
-      if (mode !== "paste") unsupported(mode);
+    const known = vocabulary.has(name) || (mode === "preview" && tableTags.has(name));
+    if (element.namespaceURI !== "http://www.w3.org/1999/xhtml" || !known) {
+      if (strict) unsupported(mode);
       simplified = true;
       // Active/foreign subtrees disappear; ordinary unknown wrappers lose formatting only.
       if (element.namespaceURI === "http://www.w3.org/1999/xhtml" && !active.has(name) && node.firstChild !== null) {
@@ -97,7 +101,7 @@ function reconstruct(document: Document, source: Node, limits: HtmlEditorLimits,
     }
     for (const attribute of element.attributes) {
       if (mode === "export" && transient.has(node) && transientAttributes.has(attribute.name) && attribute.namespaceURI === null) continue;
-      if (mode !== "paste") unsupported(mode);
+      if (strict) unsupported(mode);
       simplified = true;
     }
     if (name === "br" && node.firstChild !== null) unsupported(mode);
@@ -182,6 +186,13 @@ export function admitHtml(document: Document, source: unknown, limits: HtmlEdito
   if (html === "") result.fragment.replaceChildren();
   if (mode === "initial") assertStableHtml(document, html, checked);
   return { ...result, html };
+}
+
+/** Present stored document structure without exposing any source nodes or attributes to the page. */
+export function previewHtml(document: Document, source: string, limits: HtmlEditorLimits): DocumentFragment {
+  const checked = htmlEditorLimits(limits);
+  if (source.length > checked.inputBytes || encoder.encode(source).length > checked.inputBytes) over("inputBytes");
+  return reconstruct(document, parseInert(document, source), checked, "preview").fragment;
 }
 
 /** Export a validated fresh clone without mutating live DOM or assigning rendering trust. */

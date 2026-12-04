@@ -1,7 +1,7 @@
 /*! SPDX-License-Identifier: MIT OR Apache-2.0 */
 import { el } from "./dom.js";
-import { createHtmlEditor } from "./html-editor.js";
-import { admitHtml, htmlEditorLimits } from "./html-editor-document.js";
+import { createHtmlEditor, type HtmlEditorHandle } from "./html-editor.js";
+import { admitHtml, htmlEditorLimits, previewHtml } from "./html-editor-document.js";
 import type { MessageServices } from "./messages.js";
 import type { Field } from "./metadata.js";
 import type { WidgetEnvironment, WidgetHandle } from "./registry.js";
@@ -29,72 +29,95 @@ export function renderHtmlField(env: WidgetEnvironment): WidgetHandle {
   if (typeof env.report !== "function") throw new ClientError("unsupported", "The html widget requires an error reporter from its host.");
   const messages: Pick<MessageServices, "popovers" | "dialogs"> = env.messages;
 
-  const editor = createHtmlEditor({
-    environment: {
-      messages,
-      report: env.report,
-      ...(env.signal ? { signal: env.signal } : {}),
-    },
-    label: field.label,
-    value: initial,
-    readonly: field.readonly,
-    required: field.required,
-    change: (html: string) => {
-      if (dead) return;
-      draft.stage(html === "" ? false : html);
-      if (validating) {
-        const invalid = field.required && !field.readonly && html === "";
-        editor.setInvalid(invalid ? `${field.label} is required.` : "");
+  const node = el("div", undefined, "field-label html-field");
+  const limits = htmlEditorLimits();
+  let editor: HtmlEditorHandle | undefined;
+  let preview: HTMLElement | undefined;
+  let presented: string | undefined;
+  let disabled = false;
+
+  function makeEditor(value: string): HtmlEditorHandle {
+    return createHtmlEditor({
+      environment: { messages, report: env.report, ...(env.signal ? { signal: env.signal } : {}) },
+      label: field.label, value, readonly: field.readonly, required: field.required, disabled,
+      change: html => {
+        if (dead) return;
+        presented = html;
+        draft.stage(html === "" ? false : html);
+        if (validating) editor?.setInvalid(field.required && !field.readonly && html === "" ? `${field.label} is required.` : "");
+      },
+    });
+  }
+
+  function update(text: string): void {
+    if (presented !== text) {
+      try {
+        if (editor) editor.setValue(text);
+        else {
+          editor = makeEditor(text);
+          node.replaceChildren(editor.node);
+          preview = undefined;
+        }
+      } catch (error) {
+        if (!(error instanceof ClientError) || error.kind !== "unsupported") throw error;
+        const fragment = previewHtml(document, text, limits);
+        editor?.dispose();
+        editor = undefined;
+        preview = el("section", undefined, "html-field-preview");
+        preview.setAttribute("aria-label", field.label);
+        preview.tabIndex = disabled ? -1 : 0;
+        preview.append(fragment);
+        const note = el("p", "This formatting is available in read-only view.", "html-field-preview-note");
+        node.replaceChildren(preview, note);
       }
-    },
-  });
+      presented = text;
+    }
+    editor?.setReadonly(field.readonly);
+    editor?.setRequired(field.required);
+    node.classList.toggle("field-readonly", field.readonly || !!preview);
+  }
+  update(initial);
 
   const onFocusOut = (event: FocusEvent): void => {
-    if (dead) return;
-    if (event.relatedTarget instanceof Node && editor.node.contains(event.relatedTarget)) {
-      return;
-    }
+    if (dead || !editor || (event.relatedTarget instanceof Node && node.contains(event.relatedTarget))) return;
     draft.commit();
   };
-  editor.node.addEventListener("focusout", onFocusOut);
-
-  editor.node.classList.add("field-label", "html-field");
-  if (field.readonly) editor.node.classList.add("field-readonly");
-
-  const dispose = (): void => {
-    if (dead) return;
-    dead = true;
-    editor.node.removeEventListener("focusout", onFocusOut);
-    editor.dispose();
-  };
+  node.addEventListener("focusout", onFocusOut);
 
   return {
-    node: editor.node,
-    dispose,
+    node,
+    dispose: () => {
+      if (dead) return;
+      dead = true;
+      node.removeEventListener("focusout", onFocusOut);
+      editor?.dispose();
+    },
     draft: {
       admit: value => {
         const text = source(value, field);
-        admitHtml(document, text, htmlEditorLimits(), "initial");
+        if (text === presented) return;
+        try {
+          admitHtml(document, text, limits, "initial");
+        } catch (error) {
+          if (!(error instanceof ClientError) || error.kind !== "unsupported") throw error;
+          previewHtml(document, text, limits);
+        }
       },
-      flush: () => {
-        editor.exportHtml();
-      },
-      update: (value, next) => {
-        field = next;
-        editor.setValue(source(value, field));
-        editor.setReadonly(field.readonly);
-        editor.setRequired(field.required);
-        editor.node.classList.toggle("field-readonly", field.readonly);
-      },
+      flush: () => { editor?.exportHtml(); },
+      update: (value, next) => { field = next; update(source(value, field)); },
       validate: () => {
         validating = true;
-        const html = editor.exportHtml();
-        const invalid = field.required && !field.readonly && html === "";
+        if (!editor) return true;
+        const invalid = field.required && !field.readonly && editor.exportHtml() === "";
         editor.setInvalid(invalid ? `${field.label} is required.` : "");
         return !invalid;
       },
-      focus: () => editor.focus(),
-      setDisabled: disabled => editor.setDisabled(disabled),
+      focus: () => { if (editor) editor.focus(); else preview?.focus(); },
+      setDisabled: value => {
+        disabled = value;
+        editor?.setDisabled(value);
+        if (preview) preview.tabIndex = value ? -1 : 0;
+      },
     },
   };
 }

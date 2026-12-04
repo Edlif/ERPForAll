@@ -1,6 +1,6 @@
 /*! SPDX-License-Identifier: MIT OR Apache-2.0 */
 import { expect, test, vi } from "vitest";
-import { admitHtml, exportHtml, htmlEditorLimits, plainHtml, markHtmlEditorPlaceholder, markHtmlEditorTransient } from "../src/client/html-editor-document.js";
+import { admitHtml, exportHtml, previewHtml, htmlEditorLimits, plainHtml, markHtmlEditorPlaceholder, markHtmlEditorTransient } from "../src/client/html-editor-document.js";
 import { ClientError } from "../src/client/transport.js";
 
 function refuses(action: () => unknown, kind: string, message: string): void {
@@ -28,6 +28,18 @@ test("initial content refuses unsupported tags, attributes, comments and nonstri
   for (const source of [null, 3, {}, { html: "ok" }])
     refuses(() => admitHtml(document, source, limits, "initial"), "validation", "HTML editor value must be a string.");
 });
+test("read-only preview preserves static table semantics with the editor's resource limits", () => {
+  const input = '<table class="formatted"><caption>Summary</caption><tr><th scope="col">Name</th><td><a href="/detail">Item</a></td></tr></table>';
+  const preview = previewHtml(document, input, limits);
+  expect(preview.querySelector("caption")?.textContent).toBe("Summary");
+  expect(preview.querySelectorAll("th,td")).toHaveLength(2);
+  expect(preview.querySelector("td")?.textContent).toBe("Item");
+  expect(preview.querySelector("a,[scope],[class]")).toBeNull();
+  expect(admitHtml(document, input, limits, "paste").fragment.querySelector("table")).toBeNull();
+  refuses(() => previewHtml(document, input, htmlEditorLimits({nodes: 2})), "validation", "HTML editor document exceeds nodes limit.");
+  refuses(() => previewHtml(document, input, htmlEditorLimits({inputBytes: 2})), "validation", "HTML editor input exceeds inputBytes limit.");
+});
+
 /// (partial: paste admission strips active trees and reports simplification)
 test("paste drops active trees, unwraps ordinary unsupported formatting and strips attributes", () => {
   const value = admitHtml(document, "<p class=x onclick=x>safe<a href='https://example.test'>link</a><script>bad</script><style>bad</style><iframe>bad</iframe><svg><text>bad</text></svg><math><mi>bad</mi></math><img src=x><x-thing>word</x-thing><!--bad--></p>", limits, "paste");
