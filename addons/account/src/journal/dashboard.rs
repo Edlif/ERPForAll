@@ -3,7 +3,7 @@
 //! for all requested journals in a fixed number of grouped reads under the reader's own access
 //! rights (record rules and company scope apply inside each statement). A stat is always shown, at
 //! zero when it counts nothing, and opens the list it counts. Amounts are company currency:
-//! journal-item balances on receivable and payable accounts for sales and purchases, the default
+//! remaining installments on posted sales and purchase documents, draft balances, and the default
 //! account's posted balance for bank, cash and credit card journals.
 //!
 //! The months of the sales and purchase chart and the days of the balance chart are declared
@@ -17,6 +17,8 @@ use erp_sdk::prelude::*;
 use erp_sdk::serde_json::{self, Value as Json, json};
 use erp_sdk::settings::{ScopeKind, SettingDecl};
 use erp_sdk::views::wire::SettingsScope;
+
+mod installments;
 
 use super::AccountJournal;
 use crate::fiscal::calendar::add_months;
@@ -438,12 +440,6 @@ async fn figures(
                 Domain::field("parent_state")?.eq("posted"),
             ]))
         };
-        let posted_open = || -> Result<Domain> {
-            Ok(Domain::and([
-                posted()?,
-                Domain::field("full_reconcile_id")?.eq(false),
-            ]))
-        };
         let draft_groups = grouped(
             tx,
             env,
@@ -463,46 +459,10 @@ async fn figures(
                 },
             );
         }
-        let posted_groups = grouped(
-            tx,
-            env,
-            "account.move.line",
-            posted_open()?,
-            &["journal_id"],
-            &["balance:sum", "move_id:count_distinct"],
-        )
-        .await?;
-        for r in 0..posted_groups.len() {
-            let journal = group_id(&posted_groups.column(0)[r], "journal")?;
-            f.open.insert(
-                (journal, "posted".to_owned()),
-                Sum {
-                    amount: group_decimal(&posted_groups.column(1)[r])?,
-                    count: group_int(&posted_groups.column(2)[r])?,
-                },
-            );
+        for (id, sum) in installments::totals(tx, env, journals, None).await? {
+            f.open.insert((id, "posted".to_owned()), sum);
         }
-        let groups = grouped(
-            tx,
-            env,
-            "account.move.line",
-            Domain::and([
-                posted_open()?,
-                Domain::field("date_maturity")?.lt(today.to_string()),
-            ]),
-            &["journal_id"],
-            &["balance:sum", "move_id:count_distinct"],
-        )
-        .await?;
-        for r in 0..groups.len() {
-            f.late.insert(
-                group_id(&groups.column(0)[r], "journal")?,
-                Sum {
-                    amount: group_decimal(&groups.column(1)[r])?,
-                    count: group_int(&groups.column(2)[r])?,
-                },
-            );
-        }
+        f.late = installments::totals(tx, env, journals, Some(today)).await?;
         // The invoiced side only, as the reference charts invoices and bills without refunds:
         // debits on a sales journal's receivables, credits on a purchase journal's payables.
         let months = chart_months(today, settings.graph_months)?;
@@ -737,17 +697,6 @@ fn card(journal: &Journal, f: &Figures, today: Date, settings: DashboardSettings
                 amount: sum.amount * sign,
             };
             let late = f.late.get(&id).copied().unwrap_or_default();
-            let unpaid_domain = |late: bool| {
-                let mut domain = vec![
-                    json!(["journal_id", "=", id]),
-                    json!(["state", "=", "posted"]),
-                    json!(["payment_state", "in", ["not_paid", "partial"]]),
-                ];
-                if late {
-                    domain.push(json!(["invoice_date_due", "<", today.to_string()]));
-                }
-                Json::Array(domain)
-            };
             let drafts = Sum {
                 count: draft_entries,
                 amount: open("draft").amount * sign,
@@ -766,7 +715,7 @@ fn card(journal: &Journal, f: &Figures, today: Date, settings: DashboardSettings
                     unpaid_label,
                     signed(open("posted")),
                     true,
-                    journal.entries(unpaid_domain(false)),
+                    journal.entries(installments::drill(journal, None)?),
                     "warning",
                 ),
                 stat(
@@ -774,7 +723,7 @@ fn card(journal: &Journal, f: &Figures, today: Date, settings: DashboardSettings
                     labels::LATE,
                     signed(late),
                     true,
-                    journal.entries(unpaid_domain(true)),
+                    journal.entries(installments::drill(journal, Some(today))?),
                     "danger",
                 ),
             ];

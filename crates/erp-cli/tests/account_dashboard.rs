@@ -655,3 +655,6 @@ async fn dashboard_view_action_and_menu_load_body() {
     tx.rollback().await.unwrap();
     db.cleanup().await.unwrap();
 }
+
+#[path = "account_dashboard/residuals.rs"]
+mod residuals;

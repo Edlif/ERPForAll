@@ -415,6 +415,14 @@ pub struct AccountMoveLine {
         string = "Residual Amount in Currency"
     )]
     pub amount_residual_currency: Decimal,
+    /// Residual projection of this item while its matching component is open (at most one).
+    #[field(
+        one2many,
+        comodel = "account.open.item",
+        inverse_name = "line_id",
+        readonly = true
+    )]
+    pub open_item_ids: Vec<RecId>,
     /// Both residuals are zero.
     #[field(boolean, compute = "_compute_amount_residual", string = "Reconciled")]
     pub reconciled: bool,

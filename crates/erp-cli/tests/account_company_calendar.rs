@@ -268,6 +268,13 @@ async fn posting_body() {
     db.cleanup().await.unwrap();
 }
 
+fn late_terms_use_day(stat: &serde_json::Value, date: Date) -> bool {
+    let expected = serde_json::json!(["date_maturity", "<", date.to_string()]);
+    stat["domain"].as_array().unwrap().iter().any(|leaf| {
+        leaf[0] == "line_ids" && leaf[1] == "any" && leaf[2].as_array().unwrap().contains(&expected)
+    })
+}
+
 #[test]
 fn dashboard_uses_company_calendar() {
     big_stack(dashboard_body);
@@ -306,16 +313,7 @@ async fn dashboard_body() {
         .iter()
         .find(|s| s["label"] == "Late")
         .unwrap();
-    assert!(
-        late["domain"]
-            .as_array()
-            .unwrap()
-            .contains(&serde_json::json!([
-                "invoice_date_due",
-                "<",
-                expected.to_string()
-            ]))
-    );
+    assert!(late_terms_use_day(late, expected));
     tx.rollback().await.unwrap();
     drop(tx);
     drop(orm);
@@ -516,16 +514,7 @@ async fn ancestor_body() {
         .find(|s| s["label"] == "Late")
         .unwrap();
     let expected = day(&mut tx, "Pacific/Pago_Pago").await;
-    assert!(
-        late["domain"]
-            .as_array()
-            .unwrap()
-            .contains(&serde_json::json!([
-                "invoice_date_due",
-                "<",
-                expected.to_string()
-            ]))
-    );
+    assert!(late_terms_use_day(late, expected));
     env.sudo(true)
         .records("res.company")
         .unwrap()
@@ -549,16 +538,7 @@ async fn ancestor_body() {
         .unwrap();
     let east_day = day(&mut tx, "Pacific/Kiritimati").await;
     assert!(east_day > expected);
-    assert!(
-        late["domain"]
-            .as_array()
-            .unwrap()
-            .contains(&serde_json::json!([
-                "invoice_date_due",
-                "<",
-                east_day.to_string()
-            ]))
-    );
+    assert!(late_terms_use_day(late, east_day));
     tx.rollback().await.unwrap();
     drop(tx);
     drop(secured);

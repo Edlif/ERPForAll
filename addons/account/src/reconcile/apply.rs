@@ -1038,6 +1038,7 @@ async fn invalidate(tx: &mut Transaction) -> Result<()> {
             "full_reconcile_id",
             "matched_debit_ids",
             "matched_credit_ids",
+            "open_item_ids",
             "amount_residual",
             "amount_residual_currency",
             "reconciled",
@@ -1050,6 +1051,8 @@ async fn invalidate(tx: &mut Transaction) -> Result<()> {
         Some(&["amount_residual", "payment_state", "reset_blocked"]),
     )
     .await?;
+    tx.invalidate_model("account.journal", Some(&["dashboard_card"]))
+        .await?;
     for model in [
         "account.partial.reconcile",
         "account.full.reconcile",
