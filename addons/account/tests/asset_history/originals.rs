@@ -610,3 +610,159 @@ async fn opening_balance_preserves_issued_cumulative_book_value_and_disposal_wit
     assert_eq!(balances[&accum], dec("900"));
     assert_eq!(balances[&loss], dec("100"));
 }
+
+#[tokio::test]
+async fn manual_issued_installment_fences_the_automatic_run_on_only_its_own_asset() {
+    let h = harness().await;
+    let mut tx = h.begin().await.unwrap();
+    seed_security_groups(&mut tx).await;
+    let usd = ensure_currency(&mut tx, "USD", "$").await;
+    let co = make_company(&mut tx, "Manual posting", usd).await;
+    let env = co_env(&tx, co);
+    let journal = make_journal(&mut tx, co, "Asset register", "R01").await;
+    let fixed = make_account(&mut tx, co, "Equipment", "1560", "asset_fixed").await;
+    let accum = make_account(&mut tx, co, "Accumulated", "1569", "asset_non_current").await;
+    let exp = make_account(
+        &mut tx,
+        co,
+        "Depreciation expense",
+        "6820",
+        "expense_depreciation",
+    )
+    .await;
+    let vals = RawVals::new()
+        .set_cell("name", Cell::Str("Machine".into()))
+        .set_cell("company_id", Cell::Id(co))
+        .set_cell("journal_id", Cell::Id(journal))
+        .set_cell("account_asset_id", Cell::Id(fixed))
+        .set_cell("account_depreciation_id", Cell::Id(accum))
+        .set_cell("account_depreciation_expense_id", Cell::Id(exp))
+        .set_cell("original_value", Cell::Decimal(dec("30")))
+        .set_cell("acquisition_date", Cell::Date(d(2025, 1, 1)));
+    let assets = env.records("account.asset").unwrap();
+    let a = assets.create(&mut tx, vec![vals.clone()]).await.unwrap();
+    let b = assets
+        .create(
+            &mut tx,
+            vec![vals.set_cell("original_value", Cell::Decimal(dec("10")))],
+        )
+        .await
+        .unwrap();
+    reference(&mut tx, "machine", "account.asset", a.int().unwrap()).await;
+    reference(&mut tx, "tool", "account.asset", b.int().unwrap()).await;
+    let mut references = Vec::new();
+    let mut original_moves = Vec::new();
+    for (ref_name, day) in [("first", 1), ("manual", 2), ("last", 3), ("other", 3)] {
+        let m = original(
+            &mut tx,
+            &env,
+            journal,
+            exp,
+            accum,
+            d(2025, 1, day),
+            dec("10"),
+        )
+        .await;
+        reference(&mut tx, ref_name, "account.move", m.int().unwrap()).await;
+        original_moves.push(m);
+        references.push(format!("asset_test.{ref_name}"));
+    }
+    let rows = ["asset_test.a", "asset_test.b", "asset_test.c"]
+        .map(String::from)
+        .to_vec();
+    let args = |manual: &[&str]| {
+        (
+            "asset_test.machine".to_owned(),
+            rows.clone(),
+            references[..3].to_vec(),
+            ["2025-01-01", "2025-01-02", "2025-01-03"]
+                .map(String::from)
+                .to_vec(),
+            vec!["10".to_owned(); 3],
+            0_i64,
+            "30".to_owned(),
+            Vec::<String>::new(),
+            manual.iter().map(|p| p.to_string()).collect::<Vec<_>>(),
+        )
+    };
+    let adopt = "action_adopt_depreciation_board_with_manual_periods";
+    for manual in [
+        vec!["asset_test.unknown"],
+        vec!["asset_test.b", "asset_test.b"],
+    ] {
+        assert!(
+            a.call::<_, ()>(&mut tx, adopt, args(&manual))
+                .await
+                .is_err()
+        );
+    }
+    a.call::<_, ()>(&mut tx, adopt, args(&["asset_test.b"]))
+        .await
+        .unwrap();
+    a.call::<_, ()>(&mut tx, adopt, args(&["asset_test.b"]))
+        .await
+        .unwrap();
+    assert!(a.call::<_, ()>(&mut tx, adopt, args(&[])).await.is_err());
+    b.call::<_, ()>(
+        &mut tx,
+        "action_adopt_depreciation_board",
+        (
+            "asset_test.tool".to_owned(),
+            vec!["asset_test.d".to_owned()],
+            references[3..].to_vec(),
+            vec!["2025-01-03".to_owned()],
+            vec!["10".to_owned()],
+            0_i64,
+            "10".to_owned(),
+            Vec::<String>::new(),
+        ),
+    )
+    .await
+    .unwrap();
+    let run = env.records("account.asset.depreciation.run").unwrap();
+    let rv = RawVals::new()
+        .set_cell("name", Cell::Str("Period close".into()))
+        .set_cell("company_id", Cell::Id(co))
+        .set_cell("cutoff_date", Cell::Date(d(2025, 1, 31)));
+    let batch = run.create(&mut tx, vec![rv.clone()]).await.unwrap();
+    batch
+        .call::<(), ()>(&mut tx, "action_post_due_depreciations", ())
+        .await
+        .unwrap();
+    assert_eq!(
+        batch.cell(&mut tx, "entries_posted").await.unwrap(),
+        Cell::Int(2)
+    );
+    for (m, expected) in original_moves
+        .iter()
+        .zip(["posted", "draft", "draft", "posted"])
+    {
+        assert_eq!(
+            m.cell(&mut tx, "state").await.unwrap(),
+            Cell::Str(expected.into())
+        );
+    }
+    a.call::<(), ()>(&mut tx, "action_post_next_depreciation", ())
+        .await
+        .unwrap();
+    let batch = run.create(&mut tx, vec![rv]).await.unwrap();
+    batch
+        .call::<(), ()>(&mut tx, "action_post_due_depreciations", ())
+        .await
+        .unwrap();
+    assert_eq!(
+        batch.cell(&mut tx, "entries_posted").await.unwrap(),
+        Cell::Int(1)
+    );
+    assert_eq!(
+        a.cell(&mut tx, "value_residual").await.unwrap(),
+        Cell::Decimal(Decimal::ZERO)
+    );
+    assert_eq!(
+        tx.query("select count(*) from account_move", &[])
+            .await
+            .unwrap()[0]
+            .get::<_, i64>(0),
+        4
+    );
+}

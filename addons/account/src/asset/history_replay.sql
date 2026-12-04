@@ -4,6 +4,7 @@ SELECT
         WITH ORDINALITY e(ref,entry,day,amount,seq)
      JOIN account_asset_depreciation_line l ON l.asset_id=$1 AND l.history_ref=e.ref
         AND l.depreciation_date=e.day AND l.amount=e.amount AND l.sequence=e.seq
+        AND COALESCE(l.manual_posting,false)=(e.ref=ANY($8::text[]))
         AND (e.seq>$6::bigint OR l.state='posted')
      LEFT JOIN ir_model_data x ON x.module=split_part(e.entry,'.',1)
         AND x.name=substr(e.entry,strpos(e.entry,'.')+1) AND x.model='account.move'

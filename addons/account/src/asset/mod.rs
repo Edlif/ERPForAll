@@ -1629,6 +1629,7 @@ async fn post_asset_depreciation(
     indexes = [
         ("_asset_state", "(asset_id, state)"),
         ("_draft_date", "(depreciation_date) WHERE state = 'draft'"),
+        ("_manual_draft", "(asset_id, sequence) WHERE state = 'draft' AND manual_posting"),
     ],
     unique_indexes = [
         ("_historical_ref", "(history_ref) WHERE history_ref IS NOT NULL", "Each original depreciation installment can be adopted only once."),
@@ -1666,6 +1667,9 @@ pub struct AccountAssetDepreciationLine {
     /// Original installment identifier for an adopted board.
     #[field(char, readonly = true, copy = false, string = "Original Installment")]
     pub history_ref: Option<Arc<str>>,
+    /// This issued installment requires explicit posting before later periods are due.
+    #[field(boolean, readonly = true, copy = false, string = "Manual Posting")]
+    pub manual_posting: bool,
     /// Installment number.
     #[field(integer, default = 1, string = "Period")]
     pub sequence: i32,
@@ -1882,6 +1886,9 @@ impl AccountAssetDepreciationRun {
                  WHERE a.company_id = $1 AND a.state = 'open' \
                    AND COALESCE(a.asset_type, 'normal') = 'normal' \
                    AND l.state = 'draft' AND l.depreciation_date <= $2 \
+                   AND NOT EXISTS (SELECT 1 FROM account_asset_depreciation_line hold \
+                                   WHERE hold.asset_id=l.asset_id AND hold.state='draft' \
+                                     AND hold.manual_posting AND hold.sequence<=l.sequence) \
                  ORDER BY l.asset_id, l.depreciation_date, l.sequence, l.id \
                  LIMIT $3",
                 &[&company_id, &cutoff, &(MAX_LINES_PER_RUN + 1)],

@@ -50,6 +50,41 @@ impl AccountAsset {
             acquisition_refs,
             Vec::new(),
             None,
+            Vec::new(),
+        )
+        .await
+    }
+
+    /// Preserve the explicit posting requirement of original scheduled periods.
+    #[method]
+    #[rpc(effect = write)]
+    pub async fn action_adopt_depreciation_board_with_manual_periods(
+        this: &RecordSet<AccountAsset>,
+        tx: &mut Transaction,
+        asset_ref: String,
+        installment_refs: Vec<String>,
+        move_refs: Vec<String>,
+        dates: Vec<String>,
+        amounts: Vec<String>,
+        posted_count: i64,
+        original_book_value: String,
+        #[arg(default = Vec::<String>::new())] acquisition_refs: Vec<String>,
+        manual_installment_refs: Vec<String>,
+    ) -> Result<()> {
+        restore_board(
+            this,
+            tx,
+            asset_ref,
+            installment_refs,
+            move_refs,
+            dates,
+            amounts,
+            posted_count,
+            original_book_value,
+            acquisition_refs,
+            Vec::new(),
+            None,
+            manual_installment_refs,
         )
         .await
     }
@@ -84,6 +119,7 @@ impl AccountAsset {
             acquisition_refs,
             cumulative_amounts,
             None,
+            Vec::new(),
         )
         .await
     }
@@ -118,6 +154,7 @@ impl AccountAsset {
             acquisition_refs,
             Vec::new(),
             Some(opening_depreciation),
+            Vec::new(),
         )
         .await
     }
@@ -136,6 +173,7 @@ async fn restore_board(
     acquisition_refs: Vec<String>,
     cumulative_amounts: Vec<String>,
     opening_amount: Option<String>,
+    mut manual_installment_refs: Vec<String>,
 ) -> Result<()> {
     crate::require_feature(tx, crate::ASSET_CIP_GROUP).await?;
     let asset = this.ensure_one()?.as_records();
@@ -167,6 +205,19 @@ async fn restore_board(
     {
         return Err(Error::validation(
             "Supply a complete board of at most 600 uniquely identified installments.",
+        ));
+    }
+    manual_installment_refs.sort();
+    let future: BTreeSet<_> = installment_refs[posted_count as usize..].iter().collect();
+    if manual_installment_refs
+        .iter()
+        .any(|reference| !future.contains(reference))
+        || manual_installment_refs
+            .windows(2)
+            .any(|pair| pair[0] == pair[1])
+    {
+        return Err(Error::validation(
+            "Manual posting requires distinct original, unposted installment IDs.",
         ));
     }
     let mut unique = BTreeSet::new();
@@ -237,6 +288,9 @@ async fn restore_board(
         evidence.push(json!({"installment":installment_refs[i],"entry":move_refs[i],"date":dates[i].to_string(),"amount":amounts[i].normalize().to_string()}));
     }
     let mut source = json!({"asset":asset_ref,"posted_count":posted_count,"book":book.normalize().to_string(),"installments":evidence,"acquisitions":acquisition_refs});
+    if !manual_installment_refs.is_empty() {
+        source["manual_installments"] = json!(manual_installment_refs);
+    }
     if let Some(opening) = opening {
         source["opening_depreciation"] = json!(opening.normalize().to_string());
     }
@@ -263,6 +317,7 @@ async fn restore_board(
             &source,
             &acquisition_refs,
             opening.unwrap_or_default(),
+            &manual_installment_refs,
         )
         .await
     })
@@ -281,6 +336,7 @@ async fn adopt(
     source: &Json,
     acquisition_refs: &[String],
     opening: Decimal,
+    manual_installment_refs: &[String],
 ) -> Result<()> {
     let env = asset.env();
     let count = installment_refs.len();
@@ -308,6 +364,7 @@ async fn adopt(
                     &amounts,
                     &posted_count,
                     &acquisition_refs,
+                    &manual_installment_refs,
                 ],
             )
             .await?[0]
@@ -444,10 +501,10 @@ async fn adopt(
     )
     .await?;
     let uid = env.uid();
-    tx.execute("INSERT INTO account_asset_depreciation_line(asset_id,company_id,currency_id,sequence,depreciation_date,amount,depreciated_value,remaining_value,move_id,state,history_ref,create_uid,write_uid,create_date,write_date)
-                SELECT a.id,a.company_id,a.currency_id,e.ord,e.day,e.amt,SUM(e.amt) OVER w,$7::numeric-SUM(e.amt) OVER w,e.mid,CASE WHEN e.ord<=$6::bigint THEN 'posted' ELSE 'draft' END,e.alias,$8,$8,now() AT TIME ZONE 'UTC',now() AT TIME ZONE 'UTC'
+    tx.execute("INSERT INTO account_asset_depreciation_line(asset_id,company_id,currency_id,sequence,depreciation_date,amount,depreciated_value,remaining_value,move_id,state,history_ref,manual_posting,create_uid,write_uid,create_date,write_date)
+                SELECT a.id,a.company_id,a.currency_id,e.ord,e.day,e.amt,SUM(e.amt) OVER w,$7::numeric-SUM(e.amt) OVER w,e.mid,CASE WHEN e.ord<=$6::bigint THEN 'posted' ELSE 'draft' END,e.alias,e.alias=ANY($9::text[]),$8,$8,now() AT TIME ZONE 'UTC',now() AT TIME ZONE 'UTC'
                 FROM account_asset a CROSS JOIN unnest($2::text[],$3::date[],$4::numeric[],$5::bigint[]) WITH ORDINALITY e(alias,day,amt,mid,ord)
-                WHERE a.id=$1 WINDOW w AS (ORDER BY e.ord)",&[&aid,&installment_refs,&dates,&amounts,&mapped,&posted_count,&total,&uid]).await?;
+                WHERE a.id=$1 WINDOW w AS (ORDER BY e.ord)",&[&aid,&installment_refs,&dates,&amounts,&mapped,&posted_count,&total,&uid,&manual_installment_refs]).await?;
     let audit = json!({"source":source,"user_id":uid,"at":DateTime::now().to_string()});
     tx.execute("UPDATE account_asset SET history_board=$2,state='open',write_uid=$3,opening_depreciation=$4,write_date=now() AT TIME ZONE 'UTC' WHERE id=$1",&[&aid,&audit,&uid,&opening]).await?;
     tx.invalidate_records(asset, None).await?;
@@ -485,7 +542,10 @@ impl AccountAssetDepreciationLine {
         mut vals_list: Vec<RawVals>,
         sup: Super,
     ) -> Result<Records> {
-        crate::moves::refuse_context_defaults(this.env(), &["history_ref", "move_id", "state"])?;
+        crate::moves::refuse_context_defaults(
+            this.env(),
+            &["history_ref", "move_id", "state", "manual_posting"],
+        )?;
         for v in &mut vals_list {
             if matches!(v.get("move_id"), Some(Cell::Id(_)))
                 || matches!(v.get("state"), Some(Cell::Str(state)) if state.as_ref()!="draft")
@@ -496,12 +556,13 @@ impl AccountAssetDepreciationLine {
             }
             v.insert("move_id".into(), Cell::Null);
             v.insert("state".into(), Cell::Str("draft".into()));
-            if v.contains("history_ref") {
+            if v.contains("history_ref") || v.contains("manual_posting") {
                 return Err(Error::user(
-                    "Only adoption assigns an original installment ID.",
+                    "Only adoption assigns an original installment ID or manual posting requirement.",
                 ));
             }
             v.insert("history_ref".into(), Cell::Null);
+            v.insert("manual_posting".into(), Cell::Bool(false));
         }
         tx.savepoint(async |tx| {
             let created: Records = sup.call(tx, this.as_records(), (vals_list,)).await?;
@@ -518,7 +579,11 @@ impl AccountAssetDepreciationLine {
         vals: RawVals,
         sup: Super,
     ) -> Result<()> {
-        if vals.contains("history_ref") || vals.contains("move_id") || vals.contains("state") {
+        if vals.contains("history_ref")
+            || vals.contains("move_id")
+            || vals.contains("state")
+            || vals.contains("manual_posting")
+        {
             return Err(Error::user("Original installment IDs are immutable."));
         }
         if let Some(Cell::Id(id)) = vals.get("asset_id") {
