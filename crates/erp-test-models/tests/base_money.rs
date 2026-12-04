@@ -662,6 +662,85 @@ async fn monetary_amounts_round_to_each_currency_increment() {
 // the rate table
 // ---------------------------------------------------------------------------------------------
 
+/// Inline and dialog edits send create commands on the existing currency, omitting its inverse.
+#[tokio::test]
+async fn parent_rate_commands_supply_the_required_currency_after_reload() {
+    let h = harness().await;
+    let mut tx = h.begin().await.unwrap();
+    let usd = currency(&mut tx, "USD", "0.01").await;
+    let eur = currency(&mut tx, "EUR", "0.01").await;
+    let root = company(&mut tx, "Rates Company", usd, None).await;
+    let child_values = |on: &str, price: &str| {
+        erp_orm::ValueMap::from([
+            ("name".into(), Value::str(on)),
+            ("rate".into(), Value::str(price)),
+            ("company_id".into(), Value::Int(root.get())),
+        ])
+    };
+    let values = [("2025-05-03", "0.950125"), ("2025-05-04", "0.972345")];
+    let parent = |env: Env| {
+        env.records("res.currency")
+            .unwrap()
+            .browse([eur.get()])
+            .unwrap()
+    };
+    let commands = values.map(|(on, price)| {
+        Value::list([
+            Value::Int(0),
+            Value::Int(0),
+            Value::Map(child_values(on, price).into()),
+        ])
+    });
+    let record = parent(tx.env());
+    let payload = erp_orm::ValueMap::from([("rate_ids".into(), Value::list(commands))]);
+    record
+        .write(&mut tx, record.vals_from_values(&payload).unwrap())
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+    drop(tx);
+
+    let mut tx = h.begin().await.unwrap();
+    let children = parent(tx.env()).related(&mut tx, "rate_ids").await.unwrap();
+    assert_eq!(children.len(), values.len());
+    for (field, id) in [("currency_id", eur), ("company_id", root)] {
+        assert_eq!(
+            children.cells(&mut tx, field).await.unwrap(),
+            vec![Cell::Id(id.get()); values.len()]
+        );
+    }
+    let dates = children.cells(&mut tx, "name").await.unwrap();
+    let prices = children.cells(&mut tx, "rate").await.unwrap();
+    let observed: Vec<_> = dates.into_iter().zip(prices).collect();
+    for (on, price) in values {
+        assert!(observed.contains(&(Cell::Date(day(on)), Cell::Decimal(dec(price)))));
+    }
+    let rates = tx.env().records("res.currency.rate").unwrap();
+    let error = tx
+        .savepoint(async |tx| {
+            let standalone = rates.vals_from_values(&child_values("2025-05-05", "0.96"))?;
+            rates.create(tx, vec![standalone]).await?;
+            tx.flush().await
+        })
+        .await
+        .unwrap_err();
+    assert_eq!(error.kind(), ErrorKind::Validation, "{error}");
+    assert!(
+        error.message().to_lowercase().contains("currency"),
+        "{error}"
+    );
+    assert_eq!(
+        rates
+            .search_count(&mut tx, &Domain::TRUE, None)
+            .await
+            .unwrap(),
+        2
+    );
+    tx.rollback().await.unwrap();
+    drop(tx);
+    h.cleanup().await.unwrap();
+}
+
 /// rates included, and a strictly positive rate)
 #[tokio::test]
 async fn rate_table_constraints() {
