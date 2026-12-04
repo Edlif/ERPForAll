@@ -1037,9 +1037,16 @@ impl AccountMoveLine {
         // Parent move writes and the invoice synchronizer both use unchecked lines. Only a
         // standalone edit owns the rebuild, once for all affected draft invoices.
         let sync_invoice = !skip
-            && (["quantity", "price_unit", "discount", "tax_ids"]
-                .iter()
-                .any(|field| vals.contains(field))
+            && ([
+                "quantity",
+                "price_unit",
+                "discount",
+                "tax_ids",
+                "analytic_account_id",
+                "analytic_distribution",
+            ]
+            .iter()
+            .any(|field| vals.contains(field))
                 || vals.commands("tax_ids").is_some());
         if !amounts {
             sup.call(tx, this.as_records(), (vals,)).await?;

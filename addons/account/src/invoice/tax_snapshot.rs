@@ -31,7 +31,7 @@ impl AccountTax {
         this.as_records()
             .check_access(tx, erp_sdk::Operation::Read)
             .await?;
-        let (defs, reps) = load_taxes(
+        let (defs, reps, _) = load_taxes(
             tx,
             this.env(),
             &this.as_records().ids().into_iter().collect(),

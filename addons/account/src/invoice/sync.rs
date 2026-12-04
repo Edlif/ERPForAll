@@ -158,12 +158,32 @@ struct Line {
     discount: Decimal,
     taxes: Vec<i64>,
     repartition: Option<i64>,
+    analytic: Option<i64>,
+    distribution: Option<Arc<erp_sdk::serde_json::Value>>,
     currency: Option<i64>,
     amount_currency: Decimal,
     balance: Decimal,
     subtotal: Decimal,
     price_total: Decimal,
     maturity: Option<Date>,
+}
+
+type Allocation = Vec<(Vec<i64>, Decimal)>;
+type InvoiceTaxKey = (i64, i64, Allocation);
+
+impl Line {
+    fn allocation(&self) -> Result<Allocation> {
+        if self.analytic.is_none() && self.distribution.is_none() {
+            return Ok(Vec::new());
+        }
+        Ok(erp_addon_analytic::dimensions::parse_distribution(
+            self.distribution.as_deref(),
+            self.analytic,
+        )?
+        .into_iter()
+        .map(|share| (share.accounts, share.percentage))
+        .collect())
+    }
 }
 
 /// One tax repartition line of kind `tax`.
@@ -331,6 +351,8 @@ async fn load_lines(tx: &mut Transaction, env: &Env, invoices: &[Invoice]) -> Re
         "discount",
         "tax_ids",
         "tax_repartition_line_id",
+        "analytic_account_id",
+        "analytic_distribution",
         "currency_id",
         "amount_currency",
         "balance",
@@ -366,6 +388,16 @@ async fn load_lines(tx: &mut Transaction, env: &Env, invoices: &[Invoice]) -> Re
                 cell("tax_repartition_line_id", i)?,
                 "tax_repartition_line_id",
             )?,
+            analytic: id(cell("analytic_account_id", i)?, "analytic_account_id")?,
+            distribution: match cell("analytic_distribution", i)? {
+                Cell::Null => None,
+                Cell::Json(value) => Some(value.clone()),
+                _ => {
+                    return Err(Error::invariant(
+                        "Invalid journal item analytic distribution.",
+                    ));
+                }
+            },
             currency: id(cell("currency_id", i)?, "currency_id")?,
             amount_currency: amount(cell("amount_currency", i)?, "amount_currency")?,
             balance: amount(cell("balance", i)?, "balance")?,
@@ -379,13 +411,19 @@ async fn load_lines(tx: &mut Transaction, env: &Env, invoices: &[Invoice]) -> Re
 
 /// The taxes of `tax_ids` as the computation needs them, with their labels, and their `tax`
 /// repartition lines. Groups of taxes are refused until child-tax expansion is implemented.
+type TaxSetup = (
+    BTreeMap<i64, (TaxDef, Arc<str>)>,
+    Vec<Repartition>,
+    BTreeSet<i64>,
+);
+
 pub(super) async fn load_taxes(
     tx: &mut Transaction,
     env: &Env,
     tax_ids: &BTreeSet<i64>,
-) -> Result<(BTreeMap<i64, (TaxDef, Arc<str>)>, Vec<Repartition>)> {
+) -> Result<TaxSetup> {
     if tax_ids.is_empty() {
-        return Ok((BTreeMap::new(), Vec::new()));
+        return Ok((BTreeMap::new(), Vec::new(), BTreeSet::new()));
     }
     let taxes = env
         .records("account.tax")?
@@ -399,6 +437,7 @@ pub(super) async fn load_taxes(
         "include_base_amount",
         "is_base_affected",
         "tax_label",
+        "analytic",
     ] {
         columns.insert(field, taxes.cells(tx, field).await?);
     }
@@ -409,6 +448,7 @@ pub(super) async fn load_taxes(
             .ok_or_else(|| Error::invariant(format!("tax column {field} is short")))
     };
     let mut defs = BTreeMap::new();
+    let mut analytic_taxes = BTreeSet::new();
     for (i, tax_id) in taxes.ids().into_iter().enumerate() {
         let label = text(cell("tax_label", i)?, "tax_label")?
             .ok_or_else(|| Error::invariant(format!("tax {tax_id} has no label")))?;
@@ -431,6 +471,9 @@ pub(super) async fn load_taxes(
             include_base_amount: flag(cell("include_base_amount", i)?, "include_base_amount")?,
             is_base_affected: flag(cell("is_base_affected", i)?, "is_base_affected")?,
         };
+        if flag(cell("analytic", i)?, "analytic")? {
+            analytic_taxes.insert(tax_id);
+        }
         defs.insert(tax_id, (def, label));
     }
     let found = env
@@ -476,7 +519,7 @@ pub(super) async fn load_taxes(
         });
     }
     repartitions.sort_by_key(|r| (r.tax, r.sequence, r.id));
-    Ok((defs, repartitions))
+    Ok((defs, repartitions, analytic_taxes))
 }
 
 /// Splits a tax amount over the tax's repartition lines of the document kind by their factor; the
@@ -608,7 +651,7 @@ async fn sync(tx: &mut Transaction, env: &Env, move_ids: &[i64], redated: bool) 
         .filter(|l| l.kind.as_ref() == "product")
         .flat_map(|l| l.taxes.iter().copied())
         .collect();
-    let (taxes, repartitions) = load_taxes(tx, env, &tax_ids).await?;
+    let (taxes, repartitions, analytic_taxes) = load_taxes(tx, env, &tax_ids).await?;
     let items = unchecked(&env.records("account.move.line")?);
     let mut creates = Vec::new();
     let mut deletes = Vec::new();
@@ -626,7 +669,16 @@ async fn sync(tx: &mut Transaction, env: &Env, move_ids: &[i64], redated: bool) 
             .ok_or_else(|| Error::invariant("an invoice currency has no loaded rounding"))?;
         let own: Vec<&Line> = lines.iter().filter(|l| l.move_id == invoice.id).collect();
         let mut untaxed = Decimal::ZERO;
-        let mut by_key: BTreeMap<(i64, i64), (Decimal, Arc<str>)> = BTreeMap::new();
+        let mut by_key: BTreeMap<InvoiceTaxKey, (Decimal, Arc<str>, Option<&Line>)> =
+            BTreeMap::new();
+        let mut existing_taxes = BTreeMap::new();
+        for line in own.iter().copied().filter(|l| l.kind.as_ref() == "tax") {
+            if let (Some(rep), Some(account)) = (line.repartition, line.account) {
+                existing_taxes
+                    .entry((rep, account, line.allocation()?))
+                    .or_insert(line);
+            }
+        }
         for line in own.iter().filter(|l| l.kind.as_ref() == "product") {
             let defs = line
                 .taxes
@@ -649,6 +701,11 @@ async fn sync(tx: &mut Transaction, env: &Env, move_ids: &[i64], redated: bool) 
             let base_account = line.account.ok_or_else(|| {
                 Error::invariant(format!("invoice line {} has no account", line.id))
             })?;
+            let allocation = if line.taxes.iter().any(|tax| analytic_taxes.contains(tax)) {
+                line.allocation()?
+            } else {
+                Vec::new()
+            };
             let mut effective_line_tax = Decimal::ZERO;
             for tax in &result.taxes {
                 let label = taxes
@@ -662,8 +719,20 @@ async fn sync(tx: &mut Transaction, env: &Env, move_ids: &[i64], redated: bool) 
                     .filter(|r| r.tax == tax.tax_id && r.refund == refund);
                 for (rep, part) in distribute(tax.amount, own_reps, increment)? {
                     effective_line_tax = total(effective_line_tax, part)?;
-                    let key = (rep.id, rep.account.unwrap_or(base_account));
-                    let slot = by_key.entry(key).or_insert((Decimal::ZERO, label.clone()));
+                    let source = (!allocation.is_empty() && analytic_taxes.contains(&tax.tax_id))
+                        .then_some(*line);
+                    let key = (
+                        rep.id,
+                        rep.account.unwrap_or(base_account),
+                        if source.is_some() {
+                            allocation.clone()
+                        } else {
+                            Vec::new()
+                        },
+                    );
+                    let slot = by_key
+                        .entry(key)
+                        .or_insert_with(|| (Decimal::ZERO, label.clone(), source));
                     slot.0 = total(slot.0, part)?;
                 }
             }
@@ -714,21 +783,17 @@ async fn sync(tx: &mut Transaction, env: &Env, move_ids: &[i64], redated: bool) 
                 items.browse([line.id])?.write(tx, update).await?;
             }
         }
-        // tax lines: one per (repartition line, account); zero amounts make no line
+        // Repartition, account and effective analytic allocation identify generated tax items.
         let mut tax_total = Decimal::ZERO;
         let mut kept = BTreeSet::new();
-        for ((rep, account), (amount, label)) in &by_key {
+        for (key, (amount, label, dimension_source)) in &by_key {
+            let (rep, account, _) = key;
             if amount.is_zero() {
                 continue;
             }
             tax_total = total(tax_total, *amount)?;
             let amount_currency = sign * *amount;
-            let existing = own.iter().find(|l| {
-                l.kind.as_ref() == "tax"
-                    && l.repartition == Some(*rep)
-                    && l.account == Some(*account)
-                    && !kept.contains(&l.id)
-            });
+            let existing = existing_taxes.remove(key);
             match existing {
                 Some(line) => {
                     kept.insert(line.id);
@@ -746,6 +811,18 @@ async fn sync(tx: &mut Transaction, env: &Env, move_ids: &[i64], redated: bool) 
                 }
                 None => creates.push(
                     RawVals::new()
+                        .set_cell(
+                            "analytic_account_id",
+                            dimension_source
+                                .and_then(|l| l.analytic)
+                                .map_or(Cell::Null, Cell::Id),
+                        )
+                        .set_cell(
+                            "analytic_distribution",
+                            dimension_source
+                                .and_then(|l| l.distribution.clone())
+                                .map_or(Cell::Null, Cell::Json),
+                        )
                         .set_cell("move_id", Cell::Id(invoice.id))
                         .set_cell("display_type", Cell::Str("tax".into()))
                         .set_cell("name", Cell::Str(label.clone()))

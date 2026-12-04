@@ -204,7 +204,7 @@ async fn preview_line_amounts(
     let company_env = line.env().with_company(company)?;
     let tax_ids = ids_of(&line.cell(tx, "tax_ids").await?);
     let tax_set: BTreeSet<i64> = tax_ids.iter().copied().collect();
-    let (defs, repartitions) = load_taxes(tx, &company_env, &tax_set).await?;
+    let (defs, repartitions, _) = load_taxes(tx, &company_env, &tax_set).await?;
     let table = RoundingTable::load(&company_env, tx, &[rec(currency)?]).await?;
     let increment = table.get(rec(currency)?)?.increment();
     let taxes: Vec<TaxDef> = tax_ids
@@ -458,7 +458,7 @@ async fn recompute_move_totals(
             tax_ids.extend(ids_of(&line.cell(tx, "tax_ids").await?));
         }
     }
-    let (taxes, repartitions) = load_taxes(tx, &company_env, &tax_ids).await?;
+    let (taxes, repartitions, _) = load_taxes(tx, &company_env, &tax_ids).await?;
     let table = RoundingTable::load(&company_env, tx, &[rec(head.currency)?]).await?;
     let increment = table.get(rec(head.currency)?)?.increment();
     let refund = is_refund(move_type);
