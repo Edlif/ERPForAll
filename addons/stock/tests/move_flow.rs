@@ -3608,8 +3608,20 @@ async fn returns_only_accept_lots_received_on_the_original_transfer() {
         .write(&mut tx, RawVals::new().set_cell("tracking", text("lot")))
         .await
         .unwrap();
+    let prior_lot = create(
+        &mut tx,
+        "stock.lot",
+        RawVals::new()
+            .set_cell("company_id", Cell::Id(f.company))
+            .set_cell("product_id", Cell::Id(f.p))
+            .set_cell("name", text("OTHER-LOT")),
+    )
+    .await;
+    tx.commit().await.unwrap();
     let mut receipts = Vec::new();
     for name in ["ORIGINAL-LOT", "OTHER-LOT"] {
+        let mut tx = f.h.begin().await.unwrap();
+        let env = f.env(&tx);
         let receipt = f.picking(&mut tx, f.receipt_type, f.vendor, f.l).await;
         let stock_move = f
             .move_in(&mut tx, Some(receipt), f.p, f.vendor, f.l, "1")
@@ -3621,17 +3633,29 @@ async fn returns_only_accept_lots_received_on_the_original_transfer() {
             )
             .await
             .unwrap();
-        f.call(&mut tx, receipt, "button_validate").await.unwrap();
-        let lot = env
+        let detail = env
             .records("stock.move.line")
             .unwrap()
             .browse(lines)
-            .unwrap()
-            .cell(&mut tx, "lot_id")
-            .await
             .unwrap();
-        receipts.push((receipt, stock_move, lot));
+        assert_eq!(detail.cell(&mut tx, "lot_id").await.unwrap(), Cell::Null);
+        f.call(&mut tx, receipt, "button_validate").await.unwrap();
+        let lot = detail.related(&mut tx, "lot_id").await.unwrap();
+        assert_eq!(
+            lot.len(),
+            1,
+            "resolved lot missing on its original receipt line"
+        );
+        assert_eq!(lot.cell(&mut tx, "name").await.unwrap(), text(name));
+        let lot_id = lot.ids()[0];
+        if name == "OTHER-LOT" {
+            assert_eq!(lot_id, prior_lot);
+        }
+        receipts.push((receipt, stock_move, lot_id));
+        tx.commit().await.unwrap();
     }
+    let mut tx = f.h.begin().await.unwrap();
+    let env = f.env(&tx);
     let returned = f.picking(&mut tx, f.delivery_type, f.l, f.vendor).await;
     env.records("stock.picking")
         .unwrap()
@@ -3661,17 +3685,40 @@ async fn returns_only_accept_lots_received_on_the_original_transfer() {
         )
         .await
         .unwrap();
-    f.add_lines(
-        &mut tx,
-        vec![line(movement.ids()[0], "1").set_cell("lot_id", receipts[1].2.clone())],
-    )
-    .await
-    .unwrap();
+    let return_lines = f
+        .add_lines(
+            &mut tx,
+            vec![line(movement.ids()[0], "1").set_cell("lot_id", Cell::Id(receipts[1].2))],
+        )
+        .await
+        .unwrap();
     let error = f
         .call(&mut tx, returned, "button_validate")
         .await
         .unwrap_err();
     assert!(error.message().contains("original transfer"), "{error}");
+    env.records("stock.move.line")
+        .unwrap()
+        .browse(return_lines)
+        .unwrap()
+        .write(
+            &mut tx,
+            RawVals::new().set_cell("lot_id", Cell::Id(receipts[0].2)),
+        )
+        .await
+        .unwrap();
+    f.call(&mut tx, returned, "button_validate").await.unwrap();
+    assert_eq!(picking_state(&mut tx, returned).await, "done");
+    for (lot, expected) in [
+        (receipts[0].2, Decimal::ZERO),
+        (receipts[1].2, Decimal::ONE),
+    ] {
+        let stock: Decimal = tx.query(
+            "SELECT COALESCE(sum(quantity), 0) FROM stock_quant WHERE product_id=$1 AND location_id=$2 AND lot_id=$3",
+            &[&f.p, &f.l, &lot],
+        ).await.unwrap()[0].get(0);
+        assert_eq!(stock, expected);
+    }
     tx.rollback().await.unwrap();
 }
 

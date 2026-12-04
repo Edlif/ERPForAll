@@ -819,6 +819,7 @@ async fn resolve_and_check_lots(
         )
         .await?;
     let lot_model = records.env().records("stock.lot")?;
+    let mut lines_by_lot = BTreeMap::<i64, Vec<i64>>::new();
     let mut seen_serials = BTreeSet::<(i64, i64, i64)>::new();
     for row in rows {
         let line_id: i64 = row.try_get(0).map_err(decode)?;
@@ -867,11 +868,7 @@ async fn resolve_and_check_lots(
                     .next()
                     .ok_or_else(|| Error::invariant("Created stock.lot returned no id."))?
             };
-            tx.execute(
-                "UPDATE stock_move_line SET lot_id = $1 WHERE id = $2",
-                &[&resolved, &line_id],
-            )
-            .await?;
+            lines_by_lot.entry(resolved).or_default().push(line_id);
             lot_id = Some(resolved);
         }
 
@@ -933,7 +930,25 @@ async fn resolve_and_check_lots(
             }
         }
     }
-    Ok(())
+    if lines_by_lot.is_empty() {
+        return Ok(());
+    }
+    // Validation already owns the move locks and captured reservations under their old keys.
+    // Write each relation through the ORM, then let validation post the single stock change.
+    let lines = records.env().records("stock.move.line")?;
+    let previous = std::mem::replace(&mut tx.extension::<DeferSettle>().active, true);
+    let result = async {
+        for (lot, ids) in lines_by_lot {
+            lines
+                .browse(ids)?
+                .write(tx, RawVals::new().set_cell("lot_id", Cell::Id(lot)))
+                .await?;
+        }
+        Ok(())
+    }
+    .await;
+    tx.extension::<DeferSettle>().active = previous;
+    result
 }
 
 #[methods(StockPicking, addon = "stock")]
