@@ -1005,7 +1005,7 @@ async fn sync_terms(
             if terms.is_empty()
                 || base != -balance
                 || foreign != -amount
-                || (base.is_zero() && foreign.is_zero())
+                || (base.is_zero() && foreign.is_zero() && terms.len() != 1)
             {
                 return Err(Error::validation(
                     "Original installments must balance the computed commercial items and taxes in both currencies.",

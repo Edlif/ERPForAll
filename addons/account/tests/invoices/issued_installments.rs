@@ -251,3 +251,77 @@ async fn exercise_issued_schedule() {
     drop(tx);
     h.cleanup().await.unwrap();
 }
+
+#[tokio::test]
+async fn issued_net_zero_keeps_its_single_identified_zero_term() {
+    Box::pin(check_net_zero()).await;
+}
+
+async fn check_net_zero() {
+    let h = harness().await;
+    let mut tx = h.begin().await.unwrap();
+    posting_groups::seed(&mut tx, false).await;
+    let b = books(&mut tx, "Zero-net issued invoice").await;
+    let model = moves(&tx, b.company);
+    let doc = model
+        .create(
+            &mut tx,
+            vec![invoice(
+                "out_invoice",
+                b.customer,
+                vec![
+                    product_line("3", "10", "0", &[]),
+                    product_line("-1", "30", "0", &[]),
+                ],
+            )],
+        )
+        .await
+        .unwrap();
+    let mid = doc.int().unwrap();
+    // Ordinary new invoices have no outstanding amount and no settlement item.
+    let initial = doc.related(&mut tx, "line_ids").await.unwrap().ids();
+    assert_eq!(initial.len(), 2);
+    let make_term = "INSERT INTO account_move_line(move_id,account_id,partner_id,company_id,currency_id,date,date_maturity,display_type,balance,amount_currency) SELECT m.id,$2,m.partner_id,m.company_id,m.currency_id,m.date,m.date,'payment_term',0,0 FROM account_move m WHERE m.id=$1 RETURNING id::bigint";
+    let first = tx.query(make_term, &[&mid, &b.receivable]).await.unwrap()[0].get::<_, i64>(0);
+    let second = tx.query(make_term, &[&mid, &b.receivable]).await.unwrap()[0].get::<_, i64>(0);
+    tx.execute("INSERT INTO ir_model_data(module,name,model,res_id) VALUES ('archive','zero','account.move',$1),('archive','zero_a','account.move.line',$2),('archive','zero_b','account.move.line',$3)",&[&mid,&first,&second]).await.unwrap();
+    let method = "action_post_with_issued_installments";
+    let args = |refs: &[&str]| {
+        (
+            "archive.zero".to_owned(),
+            "2026-11-30".to_owned(),
+            refs.iter().map(|s| s.to_string()).collect::<Vec<_>>(),
+            vec!["2026-11-30".to_owned(); refs.len()],
+            vec!["0".to_owned(); refs.len()],
+            vec!["0".to_owned(); refs.len()],
+        )
+    };
+    assert!(
+        doc.call::<_, ()>(&mut tx, method, args(&["archive.zero_a", "archive.zero_b"]))
+            .await
+            .is_err()
+    );
+    tx.execute("DELETE FROM account_move_line WHERE id=$1", &[&second])
+        .await
+        .unwrap();
+    doc.call::<_, ()>(&mut tx, method, args(&["archive.zero_a"]))
+        .await
+        .unwrap();
+    doc.call::<_, ()>(&mut tx, method, args(&["archive.zero_a"]))
+        .await
+        .unwrap();
+    let facts=tx.query("select id::bigint,price_subtotal,balance,display_type from account_move_line where move_id=$1 order by id",&[&mid]).await.unwrap();
+    assert_eq!(facts.len(), 3);
+    assert_eq!(
+        facts.iter().map(|r| r.get::<_, i64>(0)).collect::<Vec<_>>(),
+        [initial[0], initial[1], first]
+    );
+    assert_eq!(facts[0].get::<_, Decimal>(1), d("30"));
+    assert_eq!(facts[1].get::<_, Decimal>(1), d("-30"));
+    assert_eq!(facts[2].get::<_, Decimal>(2), Decimal::ZERO);
+    assert_eq!(
+        doc.cell(&mut tx, "amount_total").await.unwrap(),
+        Cell::Decimal(Decimal::ZERO)
+    );
+    assert_eq!(doc.cell(&mut tx, "state").await.unwrap(), text("posted"));
+}

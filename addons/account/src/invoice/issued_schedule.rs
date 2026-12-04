@@ -293,7 +293,7 @@ async fn prepare(
             || row.get::<_, String>(6) != expected_type
             || amount(3)? != base
             || amount(4)? != foreign
-            || (base.is_zero() && foreign.is_zero())
+            || (base.is_zero() && foreign.is_zero() && schedule.len() != 1)
             || (!base.is_zero() && base.is_sign_negative() != negative)
             || (!foreign.is_zero() && foreign.is_sign_negative() != negative)
         {
