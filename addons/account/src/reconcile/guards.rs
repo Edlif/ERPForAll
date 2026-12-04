@@ -6,6 +6,7 @@
 use erp_sdk::Operation;
 use erp_sdk::prelude::*;
 
+use super::apply::issued_full::OriginalFull;
 use super::apply::original::OriginalAllocation;
 use super::{AccountFullReconcile, AccountOpenItem, AccountPartialReconcile};
 
@@ -79,6 +80,19 @@ service_owned!(partial, AccountPartialReconcile);
 service_owned!(full, AccountFullReconcile);
 service_owned!(open_item, AccountOpenItem);
 service_owned!(origin, OriginalAllocation);
+service_owned!(full_origin, OriginalFull);
+
+#[methods(OriginalFull, addon = "account")]
+impl OriginalFull {
+    #[method(override, sealed)]
+    async fn unlink(
+        this: &RecordSet<OriginalFull>,
+        tx: &mut Transaction,
+        _sup: Super,
+    ) -> Result<()> {
+        service_only(this.as_records(), tx, &[Operation::Unlink]).await
+    }
+}
 
 #[methods(OriginalAllocation, addon = "account")]
 impl OriginalAllocation {

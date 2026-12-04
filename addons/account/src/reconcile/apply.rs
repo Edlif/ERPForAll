@@ -4,6 +4,7 @@
 //! matches and settlements by id), set-based statements, and the invoice status written in the same
 //! unit by one function ([`refresh_moves`], "Payment and invoice state").
 
+pub(super) mod issued_full;
 pub(super) mod original;
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -603,7 +604,18 @@ async fn insert_matches(
         rem_cur.insert(p.credit, (c_rcur - c_amt_cur).max(Decimal::ZERO));
         credit_curs.push(c_amt_cur);
     }
-    let endpoints = sorted(debits.iter().chain(&credits).copied().collect());
+    insert_exact_matches(tx, &debits, &credits, &amounts, &debit_curs, &credit_curs).await
+}
+
+async fn insert_exact_matches(
+    tx: &mut Transaction,
+    debits: &[i64],
+    credits: &[i64],
+    amounts: &[Decimal],
+    debit_curs: &[Decimal],
+    credit_curs: &[Decimal],
+) -> Result<Vec<i64>> {
+    let endpoints = sorted(debits.iter().chain(credits).copied().collect());
     let uid = tx.env().uid();
     tx.execute(
         "INSERT INTO account_partial_reconcile (debit_move_id, credit_move_id, company_id, \

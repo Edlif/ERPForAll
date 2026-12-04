@@ -23,6 +23,14 @@ pub(in crate::reconcile) struct OriginalAllocation {
     company_id: Option<RecId>,
     #[field(bigint, required = true, readonly = true)]
     original_partial_id: erp_sdk::BigInt,
+    /// Present only when the source explicitly issued a full settlement for this allocation.
+    #[field(
+        many2one,
+        comodel = "account.reconcile.full.origin",
+        ondelete = "restrict",
+        readonly = true
+    )]
+    issued_full_id: Option<RecId>,
     #[field(char, required = true, readonly = true)]
     source_digest: Option<Arc<str>>,
 }
@@ -36,7 +44,7 @@ struct Issued<'a> {
     date: Date,
 }
 
-fn string<'a>(map: &'a ValueMap, key: &str) -> Result<&'a str> {
+pub(super) fn string<'a>(map: &'a ValueMap, key: &str) -> Result<&'a str> {
     match map.get(key) {
         Some(Value::Str(s)) if !s.is_empty() => Ok(s),
         _ => Err(Error::validation(format!(
@@ -45,7 +53,7 @@ fn string<'a>(map: &'a ValueMap, key: &str) -> Result<&'a str> {
     }
 }
 
-fn alias<'a>(map: &'a ValueMap, key: &str) -> Result<&'a str> {
+pub(super) fn alias<'a>(map: &'a ValueMap, key: &str) -> Result<&'a str> {
     let s = string(map, key)?;
     if s.len() <= 512
         && s.split_once('.')
@@ -59,9 +67,19 @@ fn alias<'a>(map: &'a ValueMap, key: &str) -> Result<&'a str> {
     }
 }
 
-fn amount(map: &ValueMap, field: &str) -> Result<Decimal> {
+pub(super) fn amount(map: &ValueMap, field: &str) -> Result<Decimal> {
     Decimal::from_str(string(map, field)?)
         .map_err(|_| Error::validation("Original amounts require exact decimal strings."))
+}
+
+pub(super) fn digest(map: &ValueMap) -> Result<&str> {
+    let s = string(map, "source_digest")?;
+    if s.len() != 64 || !s.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return Err(Error::validation(
+            "Supply the SHA-256 of the issued evidence.",
+        ));
+    }
+    Ok(s)
 }
 
 impl<'a> Issued<'a> {
@@ -83,12 +101,7 @@ impl<'a> Issued<'a> {
                 "An original open domestic allocation requires equal positive amounts and an explicitly absent full settlement.",
             ));
         }
-        let digest = string(map, "source_digest")?;
-        if digest.len() != 64 || !digest.bytes().all(|v| v.is_ascii_hexdigit()) {
-            return Err(Error::validation(
-                "Supply the SHA-256 of the original allocation evidence.",
-            ));
-        }
+        let digest = digest(map)?;
         Ok(Self {
             reference: alias(map, "reference")?,
             debit: alias(map, "debit_ref")?,
@@ -139,17 +152,10 @@ impl AccountPartialReconcile {
     }
 }
 
-async fn restore(tx: &mut Transaction, records: &Records, rows: &[Issued<'_>]) -> Result<Vec<i64>> {
-    let env = records.env();
-    let company = env
-        .company_id()?
-        .ok_or_else(|| Error::access("Select the company of the original allocations."))?;
-    let aliases: Vec<_> = rows
-        .iter()
-        .flat_map(|r| [r.debit.to_string(), r.credit.to_string()])
-        .collect::<BTreeSet<_>>()
-        .into_iter()
-        .collect();
+pub(super) async fn resolve_items(
+    tx: &mut Transaction,
+    aliases: &[String],
+) -> Result<BTreeMap<String, i64>> {
     let xml = tx
         .query(
             "SELECT e.ref, x.res_id::int8 FROM unnest($1::text[]) e(ref)
@@ -165,6 +171,21 @@ async fn restore(tx: &mut Transaction, records: &Records, rows: &[Issued<'_>]) -
             "Original debit and credit aliases must resolve to distinct journal items.",
         ));
     }
+    Ok(ids)
+}
+
+async fn restore(tx: &mut Transaction, records: &Records, rows: &[Issued<'_>]) -> Result<Vec<i64>> {
+    let env = records.env();
+    let company = env
+        .company_id()?
+        .ok_or_else(|| Error::access("Select the company of the original allocations."))?;
+    let aliases: Vec<_> = rows
+        .iter()
+        .flat_map(|r| [r.debit.to_string(), r.credit.to_string()])
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .collect();
+    let ids = resolve_items(tx, &aliases).await?;
     let selected = sorted(ids.values().copied().collect());
     let lines = env
         .records("account.move.line")?
@@ -192,7 +213,7 @@ async fn restore(tx: &mut Transaction, records: &Records, rows: &[Issued<'_>]) -
     let stored = tx.query(
         "SELECT o.name, o.company_id, o.source_digest, o.original_partial_id::int8,
                 p.debit_move_id::int8, p.credit_move_id::int8, p.amount, p.debit_amount_currency,
-                p.credit_amount_currency, p.max_date
+                p.credit_amount_currency, p.max_date, o.issued_full_id
          FROM account_reconcile_origin o LEFT JOIN account_partial_reconcile p ON p.id=o.original_partial_id
          WHERE o.name=ANY($1::text[])",
         &[&refs],
@@ -217,7 +238,8 @@ async fn restore(tx: &mut Transaction, records: &Records, rows: &[Issued<'_>]) -
             ));
         }
         if let Some(r) = prior.get(row.reference) {
-            if r.get::<_, i64>(1) != company
+            if r.get::<_, Option<i64>>(10).is_some()
+                || r.get::<_, i64>(1) != company
                 || r.get::<_, String>(2) != row.digest
                 || r.get::<_, Option<i64>>(4) != Some(d)
                 || r.get::<_, Option<i64>>(5) != Some(c)
