@@ -7,6 +7,8 @@ mod archived;
 mod common;
 #[path = "portal/correspondence.rs"]
 mod correspondence;
+#[path = "portal/open_history.rs"]
+mod open_history;
 #[path = "portal/original_files.rs"]
 mod original_files;
 #[path = "portal/work_statement.rs"]

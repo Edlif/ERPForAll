@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
-//! Restore a completed service case without running the current team's routing or SLA clock.
+//! Restore dated service cases without restarting routing or the SLA clock.
+mod open_clock;
 use crate::Ticket;
 use erp_sdk::prelude::*;
 use erp_sdk::serde_json::{self, Value as Json};
 use erp_sdk::{Context, Operation, serde::Deserialize};
+use open_clock::OpenClock;
 use std::collections::BTreeSet;
 
 const RESTORING: &str = "__helpdesk_original_restore";
@@ -29,7 +31,8 @@ struct Original {
     active: Option<bool>,
     portal_named_only: Option<bool>,
     opened_at: String,
-    resolved_at: String,
+    resolved_at: Option<String>,
+    service_clock: Option<OpenClock>,
     first_response_at: Option<String>,
     response_due_at: Option<String>,
     resolution_due_at: Option<String>,
@@ -103,6 +106,10 @@ impl Original {
             portal_named_only: f.take("portal_named_only")?,
             opened_at: f.take("opened_at")?,
             resolved_at: f.take("resolved_at")?,
+            service_clock: f
+                .take::<Option<Json>>("service_clock")?
+                .map(OpenClock::parse)
+                .transpose()?,
             first_response_at: f.take("first_response_at")?,
             response_due_at: f.take("response_due_at")?,
             resolution_due_at: f.take("resolution_due_at")?,
@@ -124,7 +131,12 @@ fn timestamp(raw: &str) -> Result<DateTime> {
 }
 
 impl Original {
-    fn values(&self, evidence: Json) -> Result<RawVals> {
+    fn values(&self, evidence: Json, open: bool, observed: DateTime) -> Result<RawVals> {
+        if open != self.service_clock.is_some() || open == self.resolved_at.is_some() {
+            return Err(Error::validation(
+                "A completed case requires a resolution time. An open case requires its original service clock and no final resolution.",
+            ));
+        }
         if [
             &self.source,
             &self.key,
@@ -141,8 +153,8 @@ impl Original {
             ));
         }
         let opened = timestamp(&self.opened_at)?;
-        let resolved = timestamp(&self.resolved_at)?;
-        if resolved < opened {
+        let resolved = self.resolved_at.as_deref().map(timestamp).transpose()?;
+        if resolved.is_some_and(|at| at < opened) {
             return Err(Error::validation(
                 "Resolution predates the original opening.",
             ));
@@ -150,7 +162,10 @@ impl Original {
         let mut seen = BTreeSet::new();
         for event in &self.events {
             let at = timestamp(&event.at)?;
-            if at < opened || (at > resolved && !matches!(event.kind.as_str(), "team" | "assignee"))
+            if at < opened
+                || (open && at > observed)
+                || (resolved.is_some_and(|t| at > t)
+                    && !matches!(event.kind.as_str(), "team" | "assignee"))
             {
                 return Err(Error::validation(
                     "Original events must follow opening. Only a team or assignee observation may follow final resolution.",
@@ -174,10 +189,23 @@ impl Original {
             .set_cell("company_id", Cell::Id(self.company_id))
             .set_cell("team_id", Cell::Id(self.team_id))
             .set_cell("stage_id", Cell::Id(self.stage_id))
-            .set_cell("state", Cell::Str("resolved".into()))
+            .set_cell(
+                "state",
+                Cell::Str(
+                    self.service_clock
+                        .as_ref()
+                        .map_or("resolved", |clock| clock.state.as_str())
+                        .into(),
+                ),
+            )
             .set_cell("priority", Cell::Str(self.priority.as_str().into()))
-            .set_cell("opened_at", Cell::DateTime(opened))
-            .set_cell("resolved_at", Cell::DateTime(resolved));
+            .set_cell("opened_at", Cell::DateTime(opened));
+        if let Some(at) = resolved {
+            vals.insert("resolved_at".into(), Cell::DateTime(at));
+        }
+        if let Some(clock) = &self.service_clock {
+            clock.apply(self, &mut vals, observed)?;
+        }
         if let Some(active) = self.active {
             vals.insert("active".into(), Cell::Bool(active));
         }
@@ -203,7 +231,8 @@ impl Original {
         ] {
             if let Some(s) = s {
                 let at = timestamp(s)?;
-                if at < opened || (field == "first_response_at" && at > resolved) {
+                if at < opened || (field == "first_response_at" && resolved.is_some_and(|t| at > t))
+                {
                     return Err(Error::validation(
                         "Original response and deadlines must follow the opening; first response must occur before resolution.",
                     ));
@@ -242,124 +271,177 @@ impl Ticket {
         tx: &mut Transaction,
         original: String,
     ) -> Result<i64> {
-        let env = this.env();
-        if !tx.has_group(env, "helpdesk.group_helpdesk_manager").await? {
-            return Err(Error::access(
-                "Only a Helpdesk manager may restore completed ticket history.",
-            ));
-        }
-        this.as_records()
-            .check_access(tx, Operation::Create)
-            .await?;
-        let evidence: Json = serde_json::from_str(&original)
-            .map_err(|_| Error::validation("Invalid original ticket JSON."))?;
-        let data = Original::parse(evidence.clone())?;
-        let vals = data.values(evidence.clone())?;
-        if !tx
-            .companies(env)
-            .await?
-            .iter()
-            .any(|c| c.get() == data.company_id)
+        restore(this, tx, original, false).await
+    }
+
+    /// Adopt the explicitly mapped live stage and current SLA cycle of a case still in service.
+    #[method]
+    #[rpc(effect=write,model)]
+    async fn restore_open_history(
+        this: &RecordSet<Ticket>,
+        tx: &mut Transaction,
+        original: String,
+    ) -> Result<i64> {
+        restore(this, tx, original, true).await
+    }
+}
+
+async fn restore(
+    this: &RecordSet<Ticket>,
+    tx: &mut Transaction,
+    original: String,
+    open: bool,
+) -> Result<i64> {
+    let env = this.env();
+    if !tx.has_group(env, "helpdesk.group_helpdesk_manager").await? {
+        return Err(Error::access(
+            "Only a Helpdesk manager may restore original ticket history.",
+        ));
+    }
+    this.as_records()
+        .check_access(tx, Operation::Create)
+        .await?;
+    let evidence: Json = serde_json::from_str(&original)
+        .map_err(|_| Error::validation("Invalid original ticket JSON."))?;
+    let data = Original::parse(evidence.clone())?;
+    let vals = data.values(
+        evidence.clone(),
+        open,
+        tx.now().unwrap_or_else(DateTime::now),
+    )?;
+    if !tx
+        .companies(env)
+        .await?
+        .iter()
+        .any(|c| c.get() == data.company_id)
+    {
+        return Err(Error::access("Select the original ticket company."));
+    }
+    let scope = env.with_company(data.company_id)?;
+    let ticket = scope.records("helpdesk.ticket")?;
+    let key = Domain::field("company_id")?.eq(data.company_id)
+        & Domain::field("original_source")?.eq(data.source.as_str())
+        & Domain::field("original_key")?.eq(data.key.as_str());
+    let found = ticket
+        .search_with(tx, &key, &SearchOptions::new().active_test(false).limit(1))
+        .await?;
+    if !found.is_empty() {
+        if matches!(found.cell(tx,"original_history").await?,Cell::Json(ref previous) if previous.as_ref()==&evidence)
         {
-            return Err(Error::access("Select the original ticket company."));
+            return found.ensure_one()?.int();
         }
-        let scope = env.with_company(data.company_id)?;
-        let ticket = scope.records("helpdesk.ticket")?;
-        let key = Domain::field("company_id")?.eq(data.company_id)
-            & Domain::field("original_source")?.eq(data.source.as_str())
-            & Domain::field("original_key")?.eq(data.key.as_str());
-        let found = ticket
-            .search_with(tx, &key, &SearchOptions::new().active_test(false).limit(1))
-            .await?;
-        if !found.is_empty() {
-            if matches!(found.cell(tx,"original_history").await?,Cell::Json(ref previous) if previous.as_ref()==&evidence)
-            {
-                return found.ensure_one()?.int();
-            }
+        return Err(Error::validation(
+            "This original ticket identity has different evidence.",
+        ));
+    }
+    let team = related(tx, &scope, "helpdesk.team", data.team_id).await?;
+    if team.cell(tx, "company_id").await? != Cell::Id(data.company_id) {
+        return Err(Error::validation(
+            "The support team belongs to a different company.",
+        ));
+    }
+    let stage = related(tx, &scope, "helpdesk.stage", data.stage_id).await?;
+    let state = data
+        .service_clock
+        .as_ref()
+        .map_or("resolved", |s| s.state.as_str());
+    if stage.cell(tx, "state").await? != Cell::Str(state.into()) {
+        return Err(Error::validation(
+            "Map the source stage to a Helpdesk stage with its original service status.",
+        ));
+    }
+    if let Some(clock) = &data.service_clock {
+        let sla_team = related(tx, &scope, "helpdesk.team", clock.sla_team_id).await?;
+        if team.cell(tx, "active").await? != Cell::Bool(true)
+            || sla_team.cell(tx, "company_id").await? != Cell::Id(data.company_id)
+        {
             return Err(Error::validation(
-                "This original ticket identity has different evidence.",
+                "Choose an active routing team and a service calendar team in the ticket company.",
             ));
         }
-        let team = related(tx, &scope, "helpdesk.team", data.team_id).await?;
-        if team.cell(tx, "company_id").await? != Cell::Id(data.company_id) {
+        if clock.state == "waiting"
+            && (sla_team.cell(tx, "pause_waiting").await? == Cell::Bool(true))
+                != clock.paused_at.is_some()
+        {
             return Err(Error::validation(
-                "The support team belongs to a different company.",
+                "Map a waiting case to a service calendar with the same pause behavior as its original clock.",
             ));
         }
-        let stage = related(tx, &scope, "helpdesk.stage", data.stage_id).await?;
-        if stage.cell(tx, "state").await? != Cell::Str("resolved".into()) {
+        if let Some(owner) = data.user_id
+            && !crate::policy::eligible(tx, &team).await?.contains(&owner)
+        {
             return Err(Error::validation(
-                "Map the closed source stage to a resolved Helpdesk stage.",
+                "Map the open assignment to an eligible agent.",
             ));
         }
-        if let Some(id) = data.partner_id {
-            let reporter = related(tx, &scope, "res.partner", id).await?;
-            let organization = reporter.cell(tx, "commercial_partner_id").await?;
-            let expected = data.organization_id.map_or(Cell::Null, Cell::Id);
-            if expected != organization {
-                return Err(Error::validation(
-                    "The original reporter and organization do not match.",
-                ));
-            }
-            if let Some(id) = data.organization_id {
-                related(tx, &scope, "res.partner", id).await?;
-            }
-        } else if data.organization_id.is_some() {
+    }
+    if let Some(id) = data.partner_id {
+        let reporter = related(tx, &scope, "res.partner", id).await?;
+        let organization = reporter.cell(tx, "commercial_partner_id").await?;
+        let expected = data.organization_id.map_or(Cell::Null, Cell::Id);
+        if expected != organization {
             return Err(Error::validation(
-                "An original organization needs a verified reporter.",
+                "The original reporter and organization do not match.",
             ));
         }
-        let actors: BTreeSet<_> = data
-            .events
-            .iter()
-            .filter_map(|e| e.actor_id)
-            .chain(data.user_id)
-            .collect();
-        if !actors.is_empty() {
-            // Agents can reference people who served their own company without browsing the
-            // private login directory. An inactive account can still be the historical actor.
-            let ids: Vec<i64> = actors.into_iter().collect();
-            let rows = tx.query(
+        if let Some(id) = data.organization_id {
+            related(tx, &scope, "res.partner", id).await?;
+        }
+    } else if data.organization_id.is_some() {
+        return Err(Error::validation(
+            "An original organization needs a verified reporter.",
+        ));
+    }
+    let actors: BTreeSet<_> = data
+        .events
+        .iter()
+        .filter_map(|e| e.actor_id)
+        .chain(data.user_id)
+        .collect();
+    if !actors.is_empty() {
+        // Agents can reference people who served their own company without browsing the
+        // private login directory. An inactive account can still be the historical actor.
+        let ids: Vec<i64> = actors.into_iter().collect();
+        let rows = tx.query(
                 "SELECT count(*) FROM res_company_users_rel WHERE cid=$1 AND user_id=ANY($2::bigint[])",
                 &[&data.company_id, &ids],
             ).await?;
-            let members: i64 = rows[0]
-                .try_get(0)
-                .map_err(|_| Error::invariant("Invalid historical actor count."))?;
-            if usize::try_from(members).ok() != Some(ids.len()) {
-                return Err(Error::validation(
-                    "An original actor is not linked to the ticket company.",
-                ));
-            }
+        let members: i64 = rows[0]
+            .try_get(0)
+            .map_err(|_| Error::invariant("Invalid historical actor count."))?;
+        if usize::try_from(members).ok() != Some(ids.len()) {
+            return Err(Error::validation(
+                "An original actor is not linked to the ticket company.",
+            ));
         }
-        let authors: BTreeSet<_> = data
-            .events
-            .iter()
-            .filter_map(|event| event.author_partner_id)
-            .collect();
-        if !authors.is_empty() {
-            let partners = scope
-                .records("res.partner")?
-                .browse(authors.iter().copied())?;
-            partners.check_access(tx, Operation::Read).await?;
-            if partners.exists(tx).await?.len() != authors.len() {
-                return Err(Error::validation(
-                    "An original event author has not been mapped.",
-                ));
-            }
-        }
-        let trusted = scope
-            .with_context_replaced(Context::new())
-            .sudo(true)
-            .with_company(data.company_id)?
-            .with_context([
-                (RESTORING, Value::Bool(true)),
-                ("tracking_disable", Value::Bool(true)),
-            ]);
-        let restored = trusted
-            .records("helpdesk.ticket")?
-            .create(tx, vec![vals])
-            .await?;
-        restored.ensure_one()?.int()
     }
+    let authors: BTreeSet<_> = data
+        .events
+        .iter()
+        .filter_map(|event| event.author_partner_id)
+        .collect();
+    if !authors.is_empty() {
+        let partners = scope
+            .records("res.partner")?
+            .browse(authors.iter().copied())?;
+        partners.check_access(tx, Operation::Read).await?;
+        if partners.exists(tx).await?.len() != authors.len() {
+            return Err(Error::validation(
+                "An original event author has not been mapped.",
+            ));
+        }
+    }
+    let trusted = scope
+        .with_context_replaced(Context::new())
+        .sudo(true)
+        .with_company(data.company_id)?
+        .with_context([
+            (RESTORING, Value::Bool(true)),
+            ("tracking_disable", Value::Bool(true)),
+        ]);
+    let restored = trusted
+        .records("helpdesk.ticket")?
+        .create(tx, vec![vals])
+        .await?;
+    restored.ensure_one()?.int()
 }

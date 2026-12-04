@@ -56,6 +56,31 @@ updates in the authenticated portal. The mail connector sends incoming threaded 
 cases to the review queue. When restoring a completed case, set `portal_named_only` in its original
 envelope to restrict access from the moment the ticket is created. Add verified contacts afterwards.
 
+### Continue service on an original open ticket
+
+Helpdesk managers can call `helpdesk.ticket.restore_open_history` with the original JSON envelope.
+Use `restore_closed_history` for cases whose final resolution is known. Both methods accept the
+original reference, identity, opening time, company, team, mapped stage and dated observations.
+Repeat the same original identity and evidence to retrieve the existing ticket, even after its
+current service state changes.
+
+For an open case, include its original `response_due_at` and `resolution_due_at` and a
+`service_clock` object with the following fields.
+
+| Field | Original value to supply |
+| --- | --- |
+| `state` | `new`, `open` or `waiting`, matching the mapped stage |
+| `sla_team_id` | Team whose service calendar applies to the continuing cycle |
+| `cycle_started_at`, `response_started_at` | Beginning of the current resolution cycle and first response clock |
+| `paused_seconds`, `paused_at` | Completed pause seconds and the start of any ongoing pause |
+| `first_response_minutes` | Original working minutes if the header records `first_response_at` |
+| `next_update_at`, `risk_at`, `next_action` | Any recorded customer commitment, warning time or promised action |
+
+Supply timestamps in UTC as `YYYY-MM-DD HH:MM:SS`. A waiting case requires a calendar with
+matching pause behavior. A current assignee must be eligible for the routing team. A case can
+remain unassigned. The next actual reply or transition continues the recorded cycle under the
+mapped service calendar. Importing the case keeps customer mail and service events quiet.
+
 ### Restore a customer conversation
 
 After restoring the original ticket, a Helpdesk manager can call `restore_public_text` on it
