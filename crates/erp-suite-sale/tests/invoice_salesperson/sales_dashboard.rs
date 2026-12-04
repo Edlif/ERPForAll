@@ -138,3 +138,97 @@ fn sales_dashboard_nets_actual_posted_amounts_and_uses_identical_month_bounds_fo
         f.db.cleanup().await.unwrap();
     });
 }
+
+#[test]
+fn sales_dashboard_keeps_selected_companies_and_personal_rules_in_the_drilldown() {
+    run(async {
+        let f = setup().await;
+        let mut setup = f.installed.begin(SUPERUSER_ID).await.unwrap();
+        let env = env_of(&setup, f.company);
+        let currency = env
+            .records("res.company")
+            .unwrap()
+            .browse([f.company])
+            .unwrap()
+            .cell(&mut setup, "currency_id")
+            .await
+            .unwrap();
+        let other = create(
+            &mut setup,
+            f.company,
+            "res.company",
+            RawVals::new()
+                .set_cell("name", text("Second sales company"))
+                .set_cell("currency_id", currency),
+        )
+        .await;
+        env.records("res.users")
+            .unwrap()
+            .browse([f.seller])
+            .unwrap()
+            .write(
+                &mut setup,
+                RawVals::new()
+                    .set_commands("company_ids", [Command::set([id(f.company), id(other)])]),
+            )
+            .await
+            .unwrap();
+        let team = create(
+            &mut setup,
+            f.company,
+            "crm.team",
+            RawVals::new()
+                .set_cell("name", text("Shared dashboard team"))
+                .set_cell("company_id", Cell::Null),
+        )
+        .await;
+        let first = confirmed_sale(&mut setup, f.company, f.customer, f.seller, f.desk).await;
+        let second = confirmed_sale(&mut setup, other, f.customer, f.seller, f.desk).await;
+        let hidden = confirmed_sale(&mut setup, f.company, f.customer, f.clerk, f.desk).await;
+        setup.flush().await.unwrap();
+        let orders = vec![first.ids()[0], second.ids()[0], hidden.ids()[0]];
+        setup
+            .execute(
+                "UPDATE sale_order SET team_id=$1 WHERE id=ANY($2)",
+                &[&team, &orders],
+            )
+            .await
+            .unwrap();
+        setup.commit().await.unwrap();
+        let orm = policy_orm(&f.db, &f.installed).await;
+        let mut tx = orm.begin(UserId::new(f.seller).unwrap()).await.unwrap();
+        for (companies, expected) in [
+            (vec![f.company], vec![orders[0]]),
+            (vec![other], vec![orders[1]]),
+            (vec![f.company, other], vec![orders[0], orders[1]]),
+        ] {
+            let env = tx.env().with_context([(
+                "allowed_company_ids",
+                Value::list(companies.into_iter().map(Value::Int)),
+            )]);
+            let team = env.records("crm.team").unwrap().browse([team]).unwrap();
+            let card = card(&mut tx, &team, "sale_dashboard_all_periods_card").await;
+            for index in [1, 2] {
+                let stat = &card["stats"][index];
+                assert_eq!(stat["count"], expected.len());
+                assert_eq!(
+                    amount(&stat["amount"]),
+                    Decimal::from(200 * expected.len() as u32)
+                );
+                let domain = erp_sdk::Domain::from_json(&stat["domain"]).unwrap();
+                let mut actual = env
+                    .records("sale.order")
+                    .unwrap()
+                    .search(&mut tx, &domain)
+                    .await
+                    .unwrap()
+                    .ids();
+                actual.sort_unstable();
+                assert_eq!(actual, expected);
+            }
+        }
+        tx.rollback().await.unwrap();
+        drop(tx);
+        f.db.cleanup().await.unwrap();
+    });
+}
