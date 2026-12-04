@@ -3387,7 +3387,7 @@ dialog, .client-block-feedback { box-shadow: var(--shadow-dialog); }
 .record-form:not(.settings-form) .field-label > span { color: var(--label); font-weight: 500; }
 @media (min-width: 641px) {
   .record-form:not(.settings-form) .form-group-grid:not(:has(> .form-group)) { grid-template-columns: repeat(var(--form-columns, 1), fit-content(var(--form-label-cap)) minmax(0, 1fr)); column-gap: 12px; }
-  .record-form:not(.settings-form) .form-group-grid:not(:has(> .form-group)) > .field-label:not(:has(textarea), .html-editor, .code-field, .form-title-field, .form-title-heading *) { grid-column: span 2; grid-template-columns: subgrid; column-gap: 12px; }
+  .record-form:not(.settings-form) .form-group-grid:not(:has(> .form-group)) > .field-label:not(:has(textarea), .html-field, .code-field, .form-title-field, .form-title-heading *) { grid-column: span 2; grid-template-columns: subgrid; column-gap: 12px; }
   /*
     A widget that keeps a wrapper around its row (async preference widgets until choices arrive, the monetary field for its
    currency) owns the same label/value tracks.
@@ -3622,7 +3622,7 @@ button.statusbar-step.is-passed:hover, button.statusbar-step:not(.is-current):ho
 /* The record menu keeps its 24px target; the negative block margin keeps it from making the name's row taller. */
 @media (min-width: 769px) { .control-panel-form:has(> .form-record-smart) .form-record-menus { margin-block: -3px; } }
 /* The HTML editor is one block across its group or tab: toolbar, content, status. It never takes the label and value columns. */
-.record-form:not(.settings-form) .html-editor.field-label { display: block; grid-column: 1 / -1; }
+.record-form:not(.settings-form) .html-field.field-label { display: block; grid-column: 1 / -1; }
 
 
 /*
