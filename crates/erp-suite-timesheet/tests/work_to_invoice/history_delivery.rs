@@ -17,7 +17,14 @@ fn sales_and_hr_manager_can_open_order_line_delivery_history() {
         support::ensure_admin(&mut setup, company).await;
         let sales = xid(&mut setup, "sales_team", "group_sale_salesman").await;
         let hr = xid(&mut setup, "hr", "group_hr_manager").await;
-        let manager = user(&mut setup, company, "delivery-manager", &[sales, hr]).await;
+        let project = xid(&mut setup, "project", "group_project_user").await;
+        let manager = user(
+            &mut setup,
+            company,
+            "delivery-manager",
+            &[sales, hr, project],
+        )
+        .await;
         setup.commit().await.unwrap();
 
         let orm = support::policy_orm(&db, &installed).await;
@@ -33,6 +40,16 @@ fn sales_and_hr_manager_can_open_order_line_delivery_history() {
             "historical_delivery_ids",
         )
         .await;
+        for kind in ["list", "form"] {
+            form(
+                &mut tx,
+                "sale.timesheet.history.delivery",
+                Value::False,
+                kind,
+                "quantity",
+            )
+            .await;
+        }
         tx.rollback().await.unwrap();
         db.cleanup().await.unwrap();
     });
