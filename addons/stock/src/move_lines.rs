@@ -27,7 +27,7 @@
 //! corrections of done lines. The done transition ([`crate::done`]) reuses
 //! [`reservation_changes`] and [`sync_moves`].
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use erp_addon_uom::stock::product_quantity_sql;
 use erp_sdk::Operation;
@@ -265,6 +265,42 @@ pub(crate) async fn apply_reserved(
 #[derive(Default)]
 pub(crate) struct DeferSettle {
     pub(crate) active: bool,
+    applying_putaway: bool,
+}
+
+/// The completion already holds the locks and captured reservations under the original keys.
+/// Publish its verified relation writes through the normal ORM before posting stock once.
+pub(crate) async fn write_completion_field(
+    picking: &Records,
+    tx: &mut Transaction,
+    field: &'static str,
+    grouped: BTreeMap<i64, Vec<i64>>,
+) -> Result<()> {
+    if grouped.is_empty() {
+        return Ok(());
+    }
+    let lines = picking.env().records("stock.move.line")?;
+    let previous = std::mem::replace(
+        tx.extension::<DeferSettle>(),
+        DeferSettle {
+            active: true,
+            applying_putaway: field == "location_dest_id",
+        },
+    );
+    let result: Result<()> = async {
+        for (value, ids) in grouped {
+            lines
+                .browse(ids)?
+                .write(tx, RawVals::new().set_cell(field, Cell::Id(value)))
+                .await?;
+        }
+        Ok(())
+    }
+    .await;
+    *tx.extension::<DeferSettle>() = previous;
+    result?;
+    // The quant engine reads these dimensions in SQL immediately after completion placement.
+    tx.flush().await
 }
 
 /// The statement that sets each move of `$1` to the sum of its active lines converted to the move's
@@ -508,7 +544,7 @@ pub(crate) async fn write_lines(
     records.check_access(tx, Operation::Write).await?;
     let staging = tx.extension::<crate::package_transfer::StagingPackage>().0;
     crate::package_transfer::check_marker_input(staging, vals.contains("whole_package_id"), None)?;
-    if vals.contains("location_dest_id") {
+    if vals.contains("location_dest_id") && !tx.extension::<DeferSettle>().applying_putaway {
         vals.insert("auto_putaway".into(), Cell::Bool(false));
     }
     validate_lot_vals(&vals)?;

@@ -634,28 +634,21 @@ async fn validate(records: &Records, tx: &mut Transaction) -> Result<Vec<i64>> {
 
     // Propagate transfer consignment owner to lines that have no explicit owner set.
     if !done_lines.is_empty() {
-        let updated_owners = tx
+        let mut lines_by_owner = BTreeMap::<i64, Vec<i64>>::new();
+        for row in tx
             .query(
-                "UPDATE stock_move_line l SET owner_id = p.owner_id \
-                 FROM stock_picking p \
-                 WHERE l.id = ANY($1) AND l.picking_id = p.id \
-                   AND l.owner_id IS NULL AND p.owner_id IS NOT NULL \
-                 RETURNING l.id::int8",
+                "SELECT l.id::bigint, p.owner_id::bigint FROM stock_move_line l
+             JOIN stock_picking p ON l.picking_id=p.id
+             WHERE l.id=ANY($1) AND l.owner_id IS NULL AND p.owner_id IS NOT NULL",
                 &[&done_lines],
             )
-            .await?;
-        if !updated_owners.is_empty() {
-            let owner_line_ids: Vec<i64> = updated_owners
-                .iter()
-                .map(|r| r.try_get::<_, i64>(0).map_err(decode))
-                .collect::<Result<_>>()?;
-            records
-                .env()
-                .records("stock.move.line")?
-                .browse(owner_line_ids)?
-                .modified_external(tx, &["owner_id"])
-                .await?;
+            .await?
+        {
+            let line = row.try_get(0).map_err(decode)?;
+            let owner = row.try_get(1).map_err(decode)?;
+            lines_by_owner.entry(owner).or_default().push(line);
         }
+        crate::move_lines::write_completion_field(records, tx, "owner_id", lines_by_owner).await?;
     }
     crate::putaway::complete(records, tx, &done_lines).await?;
     resolve_and_check_lots(records, tx, &done_lines).await?;
@@ -930,25 +923,7 @@ async fn resolve_and_check_lots(
             }
         }
     }
-    if lines_by_lot.is_empty() {
-        return Ok(());
-    }
-    // Validation already owns the move locks and captured reservations under their old keys.
-    // Write each relation through the ORM, then let validation post the single stock change.
-    let lines = records.env().records("stock.move.line")?;
-    let previous = std::mem::replace(&mut tx.extension::<DeferSettle>().active, true);
-    let result = async {
-        for (lot, ids) in lines_by_lot {
-            lines
-                .browse(ids)?
-                .write(tx, RawVals::new().set_cell("lot_id", Cell::Id(lot)))
-                .await?;
-        }
-        Ok(())
-    }
-    .await;
-    tx.extension::<DeferSettle>().active = previous;
-    result
+    crate::move_lines::write_completion_field(records, tx, "lot_id", lines_by_lot).await
 }
 
 #[methods(StockPicking, addon = "stock")]

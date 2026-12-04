@@ -10,6 +10,9 @@
     reason = "tests"
 )]
 
+#[path = "move_flow/completion_relations.rs"]
+mod completion_relations;
+
 use erp_addon_stock::{QuantChange, QuantKey, StockPicking, apply_quant_changes};
 use erp_sdk::ErrorKind;
 use erp_sdk::prelude::*;

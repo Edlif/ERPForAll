@@ -472,6 +472,7 @@ pub(super) async fn complete(records: &Records, tx: &mut Transaction, lines: &[i
     )
     .await?;
     let mut planned = Planned::new();
+    let mut lines_by_destination = BTreeMap::<i64, Vec<i64>>::new();
     for r in rows {
         let id: i64 = r.try_get(0).map_err(db_err)?;
         let company = r.try_get(1).map_err(db_err)?;
@@ -505,20 +506,11 @@ pub(super) async fn complete(records: &Records, tx: &mut Transaction, lines: &[i
                 .browse([chosen])?
                 .check_access(tx, erp_sdk::Operation::Read)
                 .await?;
-            tx.execute(
-                "UPDATE stock_move_line SET location_dest_id=$2 WHERE id=$1",
-                &[&id, &chosen],
-            )
-            .await?;
-            records
-                .env()
-                .records("stock.move.line")?
-                .browse([id])?
-                .modified_external(tx, &["location_dest_id"])
-                .await?;
+            lines_by_destination.entry(chosen).or_default().push(id);
         }
     }
-    Ok(())
+    crate::move_lines::write_completion_field(records, tx, "location_dest_id", lines_by_destination)
+        .await
 }
 #[cfg(test)]
 mod tests {
