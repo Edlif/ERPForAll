@@ -1,6 +1,6 @@
 ## What and why
 
-<!-- One topic per pull request. -->
+<!-- Link the issue or originating discussion and identify the acceptance checks this change satisfies. -->
 
 ## Checklist
 

@@ -55,6 +55,26 @@ the full suite on their own hosts before `stable` moves to a `main` revision; a 
 Run the tests of the packages you change yourself (`scripts/check.sh -p <crate> --tests`) and say in the pull request
 what you ran.
 
+## Issues and Discussions
+
+Use Discussions for questions and proposals. When a discussion produces a reproducible defect or an agreed change,
+link it to a single issue in both directions. Reuse an existing issue if it already covers the outcome.
+
+During triage, the maintainer records the user impact, priority and reason, affected area, and a concrete acceptance
+check on the issue. Record where the capability belongs and why. Shared platform primitives and invariants belong
+in core. Cross-industry business capabilities belong in reusable addons. Workflows particular to one industry
+belong in an industry addon. Apply the existing status label that describes the next step, such as
+`status: needs reproduction`, `status: blocked`, or `status: ready`. A blocked issue links its dependency.
+
+Link the implementation pull request to the issue and record the review there. When a maintainer integrates
+directly, link the exact commit and record which review was performed. Close an issue once the acceptance checks
+pass on the integrated revision. For partial delivery, link the commit and leave the outstanding checks in the
+issue. In the closing update, include the tested revision, commands and results, and any disposable development
+artifacts retired or deliberately retained. Keep branch protections in place throughout delivery.
+
+For recurring checks, post an update when an issue needs action or the check itself fails. Successful routine
+checks can remain in their run logs.
+
 ## Pull requests
 
 - This project is built with AI agents alongside people. Contributions made by agents follow the same rules as any other; the person who submits the change adds the DCO sign-off.
