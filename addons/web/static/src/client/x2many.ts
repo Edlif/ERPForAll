@@ -665,9 +665,9 @@ async function runLineOnchange(
   return { values: applied.values, changedKeys: applied.keys, warning };
 }
 
-function missingLineField(subview: Subview, values: Line): Field | undefined {
+function missingLineField(subview: Subview, inverse: string | null, values: Line): Field | undefined {
   return linePolicy(subview, values).find(field => {
-    if (!field.required || field.readonly || field.invisible || field.kind === "boolean") return false;
+    if (field.name === inverse || !field.required || field.readonly || field.invisible || field.kind === "boolean") return false;
     const value = values[field.name];
     return value === undefined || value === null || value === false || value === "" || Array.isArray(value) && value.length === 0;
   });
@@ -849,7 +849,7 @@ async function openLine(environment: WidgetEnvironment, items: readonly Line[], 
         throw new ClientError("validation", "Correct the invalid line fields before saving.");
       }
     }
-    const absent = missingLineField(subview, values);
+    const absent = missingLineField(subview, field.relationField, values);
     if (absent) { body.reportValidity(); throw new ClientError("validation", `${absent.label} is required.`); }
     if (!body.reportValidity()) throw new ClientError("validation", "Correct the invalid line fields before saving.");
     committed = true;

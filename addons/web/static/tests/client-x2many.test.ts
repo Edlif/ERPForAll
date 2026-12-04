@@ -23,7 +23,7 @@ const field = (name: string, kind: Field["kind"], extra: Partial<Field> = {}): F
   ({ name, kind, label: name, required: false, readonly: false, relation: null, relationField: null, selection: null, ...extra });
 const title = field("title", "char", { label: "Title", required: true });
 const year = field("publication_year", "integer", { label: "Year" });
-const author = field("author_id", "many2one", { label: "Author", relation: "library.author" });
+const author = field("author_id", "many2one", { label: "Author", required: true, relation: "library.author" });
 const formView: View = {
   type: "form", mode: "record", fields: [title, year, author],
   nodes: [{ kind: "root", children: [{ kind: "sheet", children: [
@@ -105,6 +105,17 @@ test("one2many lines become create, update and delete commands against the store
     [2, 3, 0]
   ]);
   expect(lineCommands(books(), stored, stored)).toEqual([]);
+});
+
+test("embedded lines leave the required inverse to the parent on create and update", () => {
+  const old = [{ id: 4, title: "Stored", author_id: {id: 7} }];
+  const draft = [
+    { title: "New", author_id: false },
+    { ...old[0], title: "Edited", author_id: {id: 99}, __changed: ["title", "author_id"] }
+  ];
+  expect(lineCommands(books(), draft, old)).toEqual([
+    [0, 0, {title: "New"}], [1, 4, {title: "Edited"}]
+  ]);
 });
 
 test("a one2many reads its lines with the fields of its embedded list and line form", () => {
