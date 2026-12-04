@@ -369,6 +369,7 @@ impl BundleOrder {
                 ));
             }
             vals.remove("stock_value");
+            vals.insert("currency_id".into(), Cell::Null);
             vals.insert("state".into(), Cell::Str("draft".into()));
             vals.insert("picking_id".into(), Cell::Null);
             vals.insert("disassembled_qty".into(), Cell::Int(0));
@@ -382,12 +383,12 @@ impl BundleOrder {
         let orders: Records = sup.call(tx, this.as_records(), (rows,)).await?;
         tx.flush().await?;
         tx.execute(
-            "UPDATE stock_bundle_order SET name='KIT/'||id::text,stock_value=0,currency_id=NULL WHERE id=ANY($1)",
+            "UPDATE stock_bundle_order SET name='KIT/'||id::text,stock_value=0 WHERE id=ANY($1)",
             &[&orders.ids()],
         )
         .await?;
         orders
-            .modified_external(tx, &["name", "currency_id", "stock_value"])
+            .modified_external(tx, &["name", "stock_value"])
             .await?;
         Ok(orders)
     }
@@ -415,9 +416,8 @@ impl BundleOrder {
                 "UPDATE stock_bundle_order SET write_date=now() AT TIME ZONE 'UTC',write_uid=$2 WHERE id=ANY($1)",
                 &[&orders.ids(),&orders.env().uid()],
             ).await?;
-            orders
-                .modified_external(tx, &["write_date", "write_uid"])
-                .await?;
+            tx.invalidate_records(orders, Some(&["write_uid"])).await?;
+            orders.modified_external(tx, &["write_date"]).await?;
         }
         Ok(())
     }
@@ -711,8 +711,9 @@ async fn reverse_moves(
     };
     let transfer: i64 = r.try_get(0).map_err(db)?;
     let source_qty: i32 = r.try_get(1).map_err(db)?;
+    tx.invalidate_records(source, Some(&["write_uid"])).await?;
     source
-        .modified_external(tx, &["disassembled_qty", "write_uid", "write_date"])
+        .modified_external(tx, &["disassembled_qty", "write_date"])
         .await?;
     let source_picking = o.env().records("stock.picking")?.browse([transfer])?;
     source_picking.check_access(tx, Operation::Read).await?;
@@ -903,11 +904,12 @@ async fn post(order: &Records, tx: &mut Transaction) -> Result<()> {
     .await?;
     // Link the draft in this savepoint so valuation admission recognizes both legs before it
     // takes stock locks. A refusal rolls the transfer and this link back together.
-    tx.execute(
-        "UPDATE stock_bundle_order SET picking_id=$2 WHERE id=$1",
-        &[&o.int()?, &picking.int()?],
+    o.write_base(
+        tx,
+        RawVals::new().set_cell("picking_id", Cell::Id(picking.int()?)),
     )
     .await?;
+    tx.flush().await?;
     let mut rows = Vec::with_capacity(movements.len());
     for item in &movements {
         let p = env.records("product.product")?.browse([item.product])?;
@@ -996,25 +998,23 @@ async fn post(order: &Records, tx: &mut Transaction) -> Result<()> {
     let transferred_value: Decimal = o
         .call(tx, "_posted_bundle_value", (transferred_value,))
         .await?;
-    tx.execute(
-        "UPDATE stock_bundle_order SET state='done',write_uid=$2,currency_id=$3,stock_value=$4,location_id=$5,
-         write_date=(now() AT TIME ZONE 'UTC') WHERE id=$1",
-        &[&o.int()?, &env.uid(), &currency, &transferred_value, &stock_location],
+    // ORM relation writes notify both ends of a changed edge. The value itself is
+    // manager-readable but is maintained by posting for every authorized stock operator.
+    o.write_base(
+        tx,
+        RawVals::new()
+            .set_cell("state", Cell::Str("done".into()))
+            .set_cell("currency_id", Cell::Id(currency))
+            .set_cell("location_id", Cell::Id(stock_location)),
     )
     .await?;
-    o.modified_external(
-        tx,
-        &[
-            "state",
-            "picking_id",
-            "location_id",
-            "currency_id",
-            "stock_value",
-            "write_uid",
-            "write_date",
-        ],
+    tx.flush().await?;
+    tx.execute(
+        "UPDATE stock_bundle_order SET stock_value=$2 WHERE id=$1",
+        &[&o.int()?, &transferred_value],
     )
-    .await
+    .await?;
+    o.modified_external(tx, &["stock_value"]).await
 }
 
 #[cfg(test)]

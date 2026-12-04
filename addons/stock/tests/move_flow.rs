@@ -4070,6 +4070,18 @@ async fn bundle_assembly_replays_and_reverses_original_component_movements() {
         .await
         .unwrap();
 
+    let currency = env
+        .records("res.company")
+        .unwrap()
+        .browse([f.company])
+        .unwrap()
+        .cell(&mut tx, "currency_id")
+        .await
+        .unwrap();
+    assert_eq!(
+        assembly.cell(&mut tx, "currency_id").await.unwrap(),
+        Cell::Null
+    );
     assert!(
         assembly
             .call::<_, ()>(&mut tx, "action_post", ())
@@ -4094,6 +4106,14 @@ async fn bundle_assembly_replays_and_reverses_original_component_movements() {
         .call::<_, ()>(&mut tx, "action_post", ())
         .await
         .unwrap();
+    assert_eq!(
+        assembly.cell(&mut tx, "currency_id").await.unwrap(),
+        currency
+    );
+    assert_eq!(
+        assembly.cell(&mut tx, "location_id").await.unwrap(),
+        Cell::Id(site)
+    );
     assert_eq!(
         assembly.cell(&mut tx, "stock_value").await.unwrap(),
         Cell::Decimal(dec("50"))
@@ -4191,6 +4211,7 @@ async fn bundle_assembly_replays_and_reverses_original_component_movements() {
             .call::<_, ()>(&mut tx, "action_post", ())
             .await
             .unwrap();
+        assert_eq!(order.cell(&mut tx, "currency_id").await.unwrap(), currency);
         assert_eq!(
             order.cell(&mut tx, "stock_value").await.unwrap(),
             Cell::Decimal(dec("25"))
