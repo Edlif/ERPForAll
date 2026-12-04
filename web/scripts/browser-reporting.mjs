@@ -315,13 +315,14 @@ try {
     }
     await page.locator("tr.report-line").filter({ hasText: "Spain" }).locator("[data-drill]").first().click();
     await page.getByText("Source partner in Spain", { exact: true }).waitFor();
+    assert.equal(await page.locator(".breadcrumb-origin").textContent(), "Contacts by Country");
     await page.goBack();
     await page.locator(".report-table").waitFor();
     assert.deepEqual(await rowNames(page), ["Contacts", "Spain"]);
     assert.equal(await page.getByRole("searchbox", { name: "Search lines" }).inputValue(), "spa");
     await page.goForward();
     await page.getByText("Source partner in Spain", { exact: true }).waitFor();
-    await page.locator(".breadcrumb-origin").click();
+    await page.getByRole("button", { name: "Contacts by Country", exact: true }).and(page.locator(".breadcrumb-origin")).click();
     await page.locator(".report-table").waitFor();
     assert.deepEqual(await rowNames(page), ["Contacts", "Spain"]);
     checks.push({ width, drill_browser_back_forward_breadcrumb: "PASS" });

@@ -4656,7 +4656,8 @@ export class HumanApp {
       const title = el("h1", actionTitle, "breadcrumb-current");
       title.setAttribute("aria-current", "page");
       breadcrumbs.replaceChildren(title);
-      if (returning || stacked) {
+      // A client-action drill can return with only the list in its trail. Its origin is kept on the method action.
+      if ((returning || stacked) && this.breadcrumbs.previous) {
         // Refreshing a refused breadcrumb must leave the adjacent list menu and selection controls mounted.
         const trail = el("div", undefined, "list-crumb-trail");
         breadcrumbs.replaceChildren(trail);
