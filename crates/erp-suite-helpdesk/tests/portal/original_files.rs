@@ -45,7 +45,8 @@ pub(super) async fn check(
         ))
         .build()
         .unwrap();
-    let bytes = b"Original customer receipt.";
+    // Exceed the interactive customer reply attachment limit with an original streamed file.
+    let bytes = vec![b'x'; 512 * 1024 + 1];
     let env = orm.env(
         UserId::new(manager).unwrap(),
         Context::new().with_company_id(company),
@@ -53,7 +54,7 @@ pub(super) async fn check(
     let token = uploader
         .stage(
             &env,
-            &mut std::io::Cursor::new(bytes),
+            &mut std::io::Cursor::new(&bytes),
             StageRequest::named("original.txt"),
         )
         .await
@@ -140,4 +141,58 @@ pub(super) async fn check(
         lookup_route(&mut tx, ids[0]).await.unwrap(),
         ContentLookup::NotFound
     ));
+    drop(tx);
+    let mut tx = start(&orm, manager).await;
+    let ticket_row = tx
+        .env()
+        .records("helpdesk.ticket")
+        .unwrap()
+        .browse([ticket])
+        .unwrap();
+    let organization = ticket_row.cell(&mut tx, "organization_id").await.unwrap();
+    let contact: i64 = tx
+        .query(
+            "SELECT partner_id::bigint FROM res_users WHERE id=$1",
+            &[&outsider],
+        )
+        .await
+        .unwrap()[0]
+        .get(0);
+    let grant = create(
+        &mut tx,
+        "helpdesk.portal.grant",
+        RawVals::new()
+            .set_cell("company_id", Cell::Id(company))
+            .set_cell("contact_id", Cell::Id(contact))
+            .set_cell("organization_id", organization),
+    )
+    .await;
+    tx.commit().await.unwrap();
+    let mut tx = start(&orm, outsider).await;
+    assert!(
+        matches!(lookup_route(&mut tx, ids[0]).await.unwrap(), ContentLookup::Found(f) if f.size() == bytes.len() as u64)
+    );
+    drop(tx);
+    let mut tx = start(&orm, manager).await;
+    tx.env()
+        .records("helpdesk.portal.grant")
+        .unwrap()
+        .browse([grant])
+        .unwrap()
+        .unlink(&mut tx)
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+    let mut tx = start(&orm, outsider).await;
+    assert!(matches!(
+        lookup_route(&mut tx, ids[0]).await.unwrap(),
+        ContentLookup::NotFound
+    ));
+    assert_eq!(
+        call(&mut tx, "portal_detail", &[("ticket_id", ticket.into())])
+            .await
+            .unwrap_err()
+            .kind(),
+        ErrorKind::Access
+    );
 }

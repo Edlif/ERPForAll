@@ -56,6 +56,20 @@ updates in the authenticated portal. The mail connector sends incoming threaded 
 cases to the review queue. When restoring a completed case, set `portal_named_only` in its original
 envelope to restrict access from the moment the ticket is created. Add verified contacts afterwards.
 
+### Restore a customer conversation
+
+After restoring the original ticket, a Helpdesk manager can call `restore_public_text` on it
+with the previously public message IDs, authors, original UTC times and visible text. Supply only
+content visible to the ticket audience. A visible reply to an internal note can stand alone.
+`literal_links` identifies the UTF-16 ranges of full HTTPS addresses the author explicitly linked.
+
+Use `restore_public_file_message` for a message with original attachments. Stage each nonempty
+file using the authenticated attachment upload API, then pass its upload ID, original file ID,
+filename, content type, byte length and SHA-256 digest. On an identical replay a fresh upload ID
+is optional. The portal serves the file through the authenticated content route, checking access
+to that ticket on each download. Historic messages keep their original dates and do not send mail
+or run the ticket's reply workflow.
+
 ## Receiving email
 
 Configure the company's SMTP relay and job runner as described in [deployment](deployment.md#company-smtp-relays).
