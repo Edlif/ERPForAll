@@ -9,10 +9,11 @@ pub(super) async fn verify(
     mid: i64,
     company: i64,
     address: i64,
-    reference: &str,
-    item_refs: &[String],
+    party: &IssuedParty,
     draft: bool,
 ) -> Result<(i64, Json)> {
+    let reference = &party.reference;
+    let item_refs = &party.items;
     let qualified = |s: &str| {
         s.len() <= 512
             && s.split_once('.')
@@ -26,15 +27,41 @@ pub(super) async fn verify(
             "Provide qualified external identities for the commercial parent and every financial item.",
         ));
     }
-    let parents = tx.query(
+    let parent = if let Some((billing_ref, digest)) = &party.archive {
+        if !qualified(billing_ref)
+            || digest.len() != 64
+            || !digest
+                .bytes()
+                .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+        {
+            return Err(Error::validation(
+                "Supply the original billing identity and its lowercase SHA-256 evidence digest.",
+            ));
+        }
+        let resolved=tx.query("SELECT p.id::int8 FROM ir_model_data x
+          JOIN res_partner p ON p.id=x.res_id JOIN res_partner a ON a.id=$2
+          JOIN ir_model_data b ON b.model='res.partner' AND b.res_id=a.id
+            AND b.module=split_part($4,'.',1) AND b.name=substr($4,strpos($4,'.')+1)
+          WHERE x.model='res.partner' AND x.module=split_part($1,'.',1) AND x.name=substr($1,strpos($1,'.')+1)
+            AND p.id<>a.id AND (p.company_id IS NULL OR p.company_id=$3) AND (a.company_id IS NULL OR a.company_id=$3)
+          FOR SHARE OF a,p,x,b",&[reference,&address,&company,billing_ref]).await?;
+        if resolved.len() != 1 {
+            return Err(Error::validation(
+                "The original billing and ledger party identities must be distinct and available in this legal company.",
+            ));
+        }
+        resolved[0].get::<_, i64>(0)
+    } else {
+        let parents = tx.query(
         "SELECT p.id::int8 FROM ir_model_data x JOIN res_partner p ON p.id=x.res_id
          JOIN res_partner a ON a.parent_id=p.id AND a.commercial_partner_id=p.id
          WHERE x.model='res.partner' AND x.module=split_part($1,'.',1) AND x.name=substr($1,strpos($1,'.')+1)
            AND a.id=$2 AND p.id<>a.id AND p.commercial_partner_id=p.id
            AND (p.company_id IS NULL OR p.company_id=$3) AND (a.company_id IS NULL OR a.company_id=$3)
          FOR SHARE OF a,p,x", &[&reference,&address,&company]).await?;
-    let parent = parents.first().ok_or_else(|| Error::validation(
-        "The original party must be the billing contact's direct commercial parent in this legal company."))?.get::<_,i64>(0);
+        parents.first().ok_or_else(|| Error::validation(
+        "The original party must be the billing contact's direct commercial parent in this legal company."))?.get::<_,i64>(0)
+    };
     doc.env()
         .records("res.partner")?
         .browse([address, parent])?
@@ -93,10 +120,12 @@ pub(super) async fn verify(
         tx.invalidate_records(&lines, Some(&["partner_id", "write_uid", "write_date"]))
             .await?;
     }
-    Ok((
-        parent,
-        json!({"ref":reference,"id":parent,"items":identified}),
-    ))
+    let mut evidence = json!({"ref":reference,"id":parent,"items":identified});
+    if let Some((address, digest)) = &party.archive {
+        evidence["billing_ref"] = json!(address);
+        evidence["source_sha256"] = json!(digest);
+    }
+    Ok((parent, evidence))
 }
 
 pub(super) async fn check_posted_header(tx: &mut Transaction, mid: i64) -> Result<()> {

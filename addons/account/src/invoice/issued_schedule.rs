@@ -14,6 +14,12 @@ use crate::moves::AccountMove;
 
 mod commercial_parent;
 
+struct IssuedParty {
+    reference: String,
+    items: Vec<String>,
+    archive: Option<(String, String)>,
+}
+
 pub(super) const LOOKUP_CONTEXT: &str = "lookup_issued_installments";
 
 #[methods(AccountMove, addon = "account")]
@@ -72,7 +78,46 @@ impl AccountMove {
             maturities,
             balances,
             amounts_currency,
-            Some((commercial_parent_ref, financial_line_refs)),
+            Some(IssuedParty {
+                reference: commercial_parent_ref,
+                items: financial_line_refs,
+                archive: None,
+            }),
+        ))
+        .await
+    }
+    /// Restore the independently identified ledger counterparty on all original financial
+    /// items. Retain both contact identities and the digest of the archived source.
+    #[method]
+    #[rpc(effect = write)]
+    pub async fn action_post_with_issued_ledger_party(
+        this: &RecordSet<AccountMove>,
+        tx: &mut Transaction,
+        document_ref: String,
+        issued_due: String,
+        line_refs: Vec<String>,
+        maturities: Vec<String>,
+        balances: Vec<String>,
+        amounts_currency: Vec<String>,
+        ledger_party_ref: String,
+        financial_line_refs: Vec<String>,
+        billing_contact_ref: String,
+        source_sha256: String,
+    ) -> Result<()> {
+        Box::pin(post_original(
+            this,
+            tx,
+            document_ref,
+            issued_due,
+            line_refs,
+            maturities,
+            balances,
+            amounts_currency,
+            Some(IssuedParty {
+                reference: ledger_party_ref,
+                items: financial_line_refs,
+                archive: Some((billing_contact_ref, source_sha256)),
+            }),
         ))
         .await
     }
@@ -87,7 +132,7 @@ async fn post_original(
     maturities: Vec<String>,
     balances: Vec<String>,
     amounts_currency: Vec<String>,
-    commercial_parent: Option<(String, Vec<String>)>,
+    commercial_parent: Option<IssuedParty>,
 ) -> Result<()> {
     let env = this.env();
     if !env.su() && !tx.has_group(env, "account.group_account_manager").await? {
@@ -173,7 +218,8 @@ async fn post_original(
 pub(super) async fn for_sync(tx: &mut Transaction, mid: i64) -> Result<Option<(i64, Option<i64>)>> {
     let rows = tx
         .query(
-            "SELECT id,(issued_installments#>>'{source,commercial_parent,id}')::bigint
+            "SELECT id,COALESCE(issued_installments#>>'{source,ledger_party,id}',
+                                    issued_installments#>>'{source,commercial_parent,id}')::bigint
                         FROM account_move WHERE id=$1 AND issued_installments IS NOT NULL",
             &[&mid],
         )
@@ -195,7 +241,7 @@ async fn prepare(
     reference: &str,
     issued_due: Date,
     schedule: &BTreeMap<String, (Date, Decimal, Decimal)>,
-    commercial_parent: Option<&(String, Vec<String>)>,
+    commercial_parent: Option<&IssuedParty>,
 ) -> Result<Option<(i64, String)>> {
     let refs = [reference.to_owned()];
     let (_, mids) =
@@ -229,7 +275,7 @@ async fn prepare(
     }
     let mut ledger_partner = partner;
     let mut parent_evidence = None;
-    if let Some((reference, items)) = commercial_parent {
+    if let Some(party) = commercial_parent {
         Box::pin(super::bank::validate_recipient(tx, doc)).await?;
         let (id, evidence) = Box::pin(commercial_parent::verify(
             tx,
@@ -237,13 +283,19 @@ async fn prepare(
             mid,
             company,
             partner,
-            reference,
-            items,
+            party,
             state == "draft" && old.is_none(),
         ))
         .await?;
         ledger_partner = id;
-        parent_evidence = Some(evidence);
+        parent_evidence = Some((
+            if party.archive.is_some() {
+                "ledger_party"
+            } else {
+                "commercial_parent"
+            },
+            evidence,
+        ));
     }
     let aliases: Vec<_> = schedule.keys().cloned().collect();
     let rows=tx.query(
@@ -316,8 +368,8 @@ async fn prepare(
     let lines = doc.env().records("account.move.line")?.browse(ids)?;
     lines.check_access(tx, Operation::Write).await?;
     let mut issued = json!({"document_ref":reference,"issued_due":issued_due.to_string(),"company_id":company,"currency_id":currency,"partner_id":partner,"account_id":accounts.first(),"installments":evidence});
-    if let Some(evidence) = parent_evidence {
-        issued["commercial_parent"] = evidence;
+    if let Some((key, evidence)) = parent_evidence {
+        issued[key] = evidence;
         issued["beneficiary_id"] = json!(h.get::<_, Option<i64>>(8));
     }
     if let Some(old) = old {

@@ -274,6 +274,148 @@ async fn exercise() {
         ordinary.cell(&mut tx, "issued_installments").await.unwrap(),
         Cell::Null
     ));
+    // A different, explicitly identified historical ledger party must retain the
+    // original billing and banking identities even when no current parent link exists.
+    let independent = model.create(&mut tx, vec![vals()]).await.unwrap();
+    let independent_id = independent.int().unwrap();
+    for (name, model, id) in [
+        ("independent", "account.move", independent_id),
+        ("bill_to", "res.partner", address),
+    ] {
+        tx.execute(
+            "INSERT INTO ir_model_data(module,name,model,res_id) VALUES ('archive',$1,$2,$3)",
+            &[&name, &model, &id],
+        )
+        .await
+        .unwrap();
+    }
+    let mut all = Vec::new();
+    let mut term = String::new();
+    for row in tx
+        .query(
+            "SELECT id::int8,display_type FROM account_move_line WHERE move_id=$1 ORDER BY id",
+            &[&independent_id],
+        )
+        .await
+        .unwrap()
+    {
+        let id = row.get::<_, i64>(0);
+        let label = format!("independent_item_{id}");
+        tx.execute("INSERT INTO ir_model_data(module,name,model,res_id) VALUES ('archive',$1,'account.move.line',$2)", &[&label,&id]).await.unwrap();
+        let alias = format!("archive.{label}");
+        if row.get::<_, String>(1) == "payment_term" {
+            term = alias.clone();
+        }
+        all.push(alias);
+    }
+    let original = || {
+        (
+            "archive.independent".to_owned(),
+            maturity.clone(),
+            vec![term.clone()],
+            vec![maturity.clone()],
+            vec![base.clone()],
+            vec![foreign.clone()],
+            "archive.stranger".to_owned(),
+            all.clone(),
+            "archive.bill_to".to_owned(),
+            "ab".repeat(32),
+        )
+    };
+    let issued = "action_post_with_issued_ledger_party";
+    let mut partial = original();
+    partial.7.pop();
+    assert!(
+        independent
+            .call::<_, ()>(&mut tx, issued, partial)
+            .await
+            .is_err()
+    );
+    let mut wrong_address = original();
+    wrong_address.8 = "archive.parent".into();
+    assert!(
+        independent
+            .call::<_, ()>(&mut tx, issued, wrong_address)
+            .await
+            .is_err()
+    );
+    let mut wrong_digest = original();
+    wrong_digest.9 = "invalid".to_owned();
+    assert!(
+        independent
+            .call::<_, ()>(&mut tx, issued, wrong_digest)
+            .await
+            .is_err()
+    );
+    let limited = env
+        .with_user(70512)
+        .sudo(false)
+        .records("account.move")
+        .unwrap()
+        .browse([independent_id])
+        .unwrap();
+    assert_eq!(
+        limited
+            .call::<_, ()>(&mut tx, issued, original())
+            .await
+            .unwrap_err()
+            .kind(),
+        erp_sdk::ErrorKind::Access
+    );
+    tx.execute(
+        "UPDATE res_partner SET company_id=$1 WHERE id=$2",
+        &[&other, &wrong],
+    )
+    .await
+    .unwrap();
+    assert!(
+        independent
+            .call::<_, ()>(&mut tx, issued, original())
+            .await
+            .is_err()
+    );
+    tx.execute(
+        "UPDATE res_partner SET company_id=NULL WHERE id=$1",
+        &[&wrong],
+    )
+    .await
+    .unwrap();
+    let prior: String = tx.query(snapshot, &[&independent_id]).await.unwrap()[0].get(0);
+    independent
+        .call::<_, ()>(&mut tx, issued, original())
+        .await
+        .unwrap();
+    independent
+        .call::<_, ()>(&mut tx, issued, original())
+        .await
+        .unwrap();
+    let mut modified = original();
+    modified.9 = "cd".repeat(32);
+    assert!(
+        independent
+            .call::<_, ()>(&mut tx, issued, modified)
+            .await
+            .is_err()
+    );
+    assert_eq!(
+        tx.query(snapshot, &[&independent_id]).await.unwrap()[0].get::<_, String>(0),
+        prior
+    );
+    assert_eq!(
+        independent.cell(&mut tx, "partner_id").await.unwrap(),
+        Cell::Id(address)
+    );
+    assert_eq!(
+        independent.cell(&mut tx, "partner_bank_id").await.unwrap(),
+        Cell::Id(bank)
+    );
+    let result=tx.query("SELECT m.state,m.issued_installments#>>'{source,ledger_party,source_sha256}',
+        bool_and(l.partner_id=$2),count(*) FROM account_move m JOIN account_move_line l ON l.move_id=m.id
+        WHERE m.id=$1 GROUP BY m.id",&[&independent_id,&wrong]).await.unwrap();
+    assert_eq!(result[0].get::<_, String>(0), "posted");
+    assert_eq!(result[0].get::<_, String>(1), "ab".repeat(32));
+    assert!(result[0].get::<_, bool>(2));
+    assert_eq!(result[0].get::<_, i64>(3), 3);
     tx.rollback().await.unwrap();
     drop(tx);
     h.cleanup().await.unwrap();
