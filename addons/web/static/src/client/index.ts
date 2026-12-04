@@ -86,7 +86,7 @@ export async function boot(documentRoot: Document = document): Promise<void> {
       if (!redirect.startsWith("/") || redirect.startsWith("//")) throw new Error("Invalid sign-in redirect.");
       const target = new URL(redirect, window.location.origin);
       if (target.origin !== window.location.origin) throw new Error("Invalid sign-in redirect origin.");
-      const page: Login = { csrf: text(data["csrf"], "CSRF token"), database: text(data["database"], "database"), redirect, error: data["error"] === null ? null : text(data["error"], "login error") };
+      const page: Login = { csrf: text(data["csrf"], "CSRF token"), redirect, error: data["error"] === null ? null : text(data["error"], "login error") };
       const externalLabel = data["external_label"], canLink = data["can_link_external"];
       if (externalLabel !== undefined) page.external_label = text(externalLabel, "external sign-in provider");
       if (canLink !== undefined) {
