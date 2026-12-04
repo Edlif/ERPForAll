@@ -2400,6 +2400,10 @@ try {
   await call("Page.navigate", { url: searchedUrl });
   await wait('document.querySelector(".search-facet-chip") !== null && document.querySelector(".empty-state")?.textContent.includes("No matching records")');
   assert.deepEqual(searchDomains.at(-1), [["name", "ilike", "Fixture"]]);
+  // A filtered toolbar establishes a containing block for its fixed-position descendants.
+  // The dropdown must also escape its clipping and remain pointer-accessible after resize.
+  await evaluate('document.querySelector(".search-form").style.backdropFilter = "blur(2px)"');
+  await evaluate('document.querySelector(".search-form").style.overflow = "clip"');
   await evaluate('document.querySelector(".search-menu-toggle").click()');
   await wait('document.querySelector(".erp-search-menu-panel")?.style.display !== "none"');
   await shot("fixture-search-menu-desktop", 1440, 900);
@@ -2413,17 +2417,25 @@ try {
   const searchSections = await evaluate('[...document.querySelector(".erp-search-menu-sections").children].map(e=>{const r=e.getBoundingClientRect();return {x:r.x,y:r.y,width:r.width};})');
   assert.equal(searchSections.length, 3, "the search menu shows Filters, Group By, and Favorites, the sections that do something");
   assert.equal(await evaluate('/M[0-9]\\.[A-Z]|not available until/.test(document.querySelector(".erp-search-menu-panel").textContent)'), false, "no internal task id reaches the filter panel");
-  for (const width of [800, 900]) {
+  const reachableSearchMenu = `(() => {
+    const menu = document.querySelector(".erp-search-menu-panel"), r = menu.getBoundingClientRect();
+    const corners = [[r.left + 8, r.top + 8], [r.right - 8, r.top + 8],
+      [r.left + 8, r.bottom - 8], [r.right - 8, r.bottom - 8]];
+    return r.left >= 0 && r.right <= innerWidth && r.top >= 0 && r.bottom <= innerHeight &&
+      corners.every(([x, y]) => menu.contains(document.elementFromPoint(x, y)));
+  })()`;
+  for (const width of [1440, 800, 900]) {
     await shot(`fixture-search-menu-${width}`, width, 900);
-    await wait('(()=>{const r=document.querySelector(".erp-search-menu-panel").getBoundingClientRect();return r.left>=0 && r.right<=innerWidth;})()');
-    const bounds = await evaluate('(()=>{const r=document.querySelector(".erp-search-menu-panel").getBoundingClientRect();return {left:r.left,right:r.right,width:innerWidth};})()');
-    assert.ok(bounds.left >= 0 && bounds.right <= bounds.width, `search menu must fit ${width}px viewport: ${JSON.stringify(bounds)}`);
+    await wait(reachableSearchMenu);
   }
   await shot("fixture-search-menu-mobile", 375, 812);
+  await wait(reachableSearchMenu);
   assert.ok(await evaluate('document.documentElement.scrollWidth <= innerWidth'), "mobile search menu must stay within viewport");
   await shot("fixture-search-menu-desktop", 1440, 900);
   await evaluate('document.querySelector(".search-menu-toggle").click()');
   await wait('document.querySelector(".erp-search-menu-panel")?.style.display === "none"');
+  await evaluate('document.querySelector(".search-form").style.removeProperty("backdrop-filter")');
+  await evaluate('document.querySelector(".search-form").style.removeProperty("overflow")');
   await evaluate('document.querySelector(".search-clear-btn")?.click()');
   await wait('document.querySelectorAll("table tbody tr").length === 1');
   assert.deepEqual(searchDomains.at(-1), []);

@@ -41,6 +41,30 @@ test("the filter panel renders only sections that do something", () => {
   bar.dispose();
 });
 
+test("the filter menu opens above a low anchor, refits on resize and returns keyboard focus", () => {
+  const bar = createSearchBar(model(), () => {});
+  document.body.append(bar.element);
+  const panel = bar.element.querySelector<HTMLElement>(".erp-search-menu-panel")!;
+  const trigger = bar.element.querySelector<HTMLButtonElement>(".search-menu-toggle")!;
+  const form = panel.parentElement!;
+  const anchor = vi.spyOn(form, "getBoundingClientRect")
+    .mockReturnValue(new DOMRect(10, window.innerHeight - 70, 300, 40));
+  vi.spyOn(panel, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 0, 260, 200));
+  trigger.click();
+  expect(panel.getAttribute("popover")).toBe("manual");
+  expect(panel.style.left).toBe("50px");
+  expect(panel.style.top).toBe(`${window.innerHeight - 276}px`);
+  anchor.mockReturnValue(new DOMRect(4, 80, 180, 32));
+  window.dispatchEvent(new Event("resize"));
+  expect(panel.style.left).toBe("16px");
+  expect(panel.style.top).toBe("118px");
+  expect(panel.style.getPropertyValue("--search-menu-space")).toBe(`${window.innerHeight - 134}px`);
+  panel.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+  expect(trigger.getAttribute("aria-expanded")).toBe("false");
+  expect(document.activeElement).toBe(trigger);
+  bar.dispose();
+});
+
 test("a panel with nothing to offer has no toggle", () => {
   const bar = createSearchBar(new SearchModel({ model: "t.empty", fields: new Map() }), () => {});
   expect(bar.element.querySelector<HTMLButtonElement>(".search-menu-toggle")!.hidden).toBe(true);

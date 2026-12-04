@@ -16,6 +16,7 @@ export function createSearchMenuPanel(model: SearchModel, onUpdate: () => void, 
 } {
   const panel = document.createElement("div");
   panel.className = "erp-search-menu-panel";
+  panel.setAttribute("popover", "manual");
   panel.setAttribute("role", "dialog");
   panel.setAttribute("aria-label", "Search filters");
   panel.tabIndex = -1;
@@ -441,15 +442,22 @@ export function createSearchMenuPanel(model: SearchModel, onUpdate: () => void, 
   const fitViewport = (): void => {
     const anchor = panel.parentElement?.getBoundingClientRect();
     if (!anchor) return;
-    // Fix to viewport coordinates: an absolute child's translated position drifts when
-    // adjacent toolbar tools move its anchor without changing the anchor's size.
+    // The top layer escapes the toolbar's backdrop filter and clipping while preserving
+    // form ownership and keyboard navigation. Clear the popover's default centred inset.
     panel.style.position = "fixed";
-    panel.style.transform = "";
-    panel.style.right = "auto";
-    const width = panel.getBoundingClientRect().width;
+    panel.style.inset = "auto";
+    panel.style.margin = "0";
+    panel.style.removeProperty("--search-menu-space");
+    const { width, height } = panel.getBoundingClientRect();
     const left = Math.max(16, Math.min(anchor.right - width, window.innerWidth - width - 16));
+    const below = window.innerHeight - anchor.bottom - 6 - 16;
+    const above = anchor.top - 6 - 16;
+    const upwards = height > below && above > below;
+    const allowance = Math.max(0, upwards ? above : below);
+    const top = upwards ? anchor.top - 6 - Math.min(height, allowance) : anchor.bottom + 6;
+    panel.style.setProperty("--search-menu-space", `${allowance}px`);
     panel.style.left = `${left}px`;
-    panel.style.top = `${Math.max(16, anchor.bottom + 6)}px`;
+    panel.style.top = `${Math.max(16, top)}px`;
   };
 
   // A toolbar can reflow after viewport resize (fonts, facets and adjacent tools).
@@ -464,11 +472,12 @@ export function createSearchMenuPanel(model: SearchModel, onUpdate: () => void, 
     loadFavorites();
     render();
     panel.style.display = "block";
+    if (panel.isConnected) panel.showPopover?.();
     trigger?.setAttribute("aria-expanded", "true");
     try { hotkeys = createHotkeyBoundary(panel, { report: reportHotkeyError, onEscape: () => { close(); trigger?.focus(); } }); }
     catch (error) { close(); throw error; }
-    panel.focus();
     fitViewport();
+    panel.focus({ preventScroll: true });
     window.addEventListener("resize", fitViewport);
     window.addEventListener("scroll", fitViewport, true);
     if (panel.parentElement) anchorResize?.observe(panel.parentElement);
@@ -479,6 +488,7 @@ export function createSearchMenuPanel(model: SearchModel, onUpdate: () => void, 
   // A chip removed (or the search cleared) while the menu is open must uncheck its item.
   const unsubscribe = model.subscribe(() => { if (isOpen()) render(); });
   const close = (): void => {
+    if (panel.isConnected) panel.hidePopover?.();
     panel.style.display = "none";
     trigger?.setAttribute("aria-expanded", "false");
     window.removeEventListener("resize", fitViewport);

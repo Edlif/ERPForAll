@@ -506,7 +506,7 @@ button.company-menu-button > [data-icon="building"] { display: none; }
 .erp-autocomplete-badge { font-size: 10px; text-transform: uppercase; border: 1px solid var(--line); border-radius: var(--radius-control); padding: 1px 4px; }
 
 /* Search Menu Panel (Filters, Group By, Favorites) */
-.erp-search-menu-panel { position: absolute; top: calc(100% + 6px); right: 0; background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius-panel); box-shadow: var(--shadow-sm); z-index: 105; padding: 16px; width: min(340px, calc(100vw - 40px)); max-height: min(620px, 70vh); overflow: auto; }
+.erp-search-menu-panel { position: absolute; top: calc(100% + 6px); right: 0; background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius-panel); box-shadow: var(--shadow-sm); z-index: 105; padding: 16px; width: min(340px, calc(100vw - 40px)); max-height: min(620px, 70vh, var(--search-menu-space, 100vh)); overflow: auto; }
 .erp-search-menu-sections { display: grid; grid-template-columns: minmax(0, 1fr); gap: 20px; }
 .erp-search-menu-sections > * { min-width: 0; overflow-wrap: anywhere; }
 .erp-search-menu-sections > * + * { border-left: 1px solid var(--line); padding-left: 20px; }
