@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 use super::*;
 
-async fn reference(tx: &mut Transaction, name: &str, model: &str, id: i64) {
+pub(super) async fn reference(tx: &mut Transaction, name: &str, model: &str, id: i64) {
     tx.execute("INSERT INTO ir_model_data(module,name,model,res_id,noupdate) VALUES('asset_test',$1,$2,$3,true)",&[&name,&model,&id]).await.unwrap();
 }
-async fn original(
+pub(super) async fn original(
     tx: &mut Transaction,
     env: &Env,
     journal: i64,

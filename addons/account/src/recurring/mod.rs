@@ -2,6 +2,8 @@
 //! Recurring & Deferred Entries (`account.recurring.entry`) for automated periodic postings,
 //! deferred revenue recognition, and prepaid expense amortization.
 
+pub(crate) mod history;
+
 use erp_addon_base::money::{CURRENCY_ROUNDING_MODE, RoundingTable};
 use erp_sdk::Operation;
 use erp_sdk::money::Increment;
@@ -170,6 +172,35 @@ pub struct AccountRecurringEntry {
         string = "Last Journal Entry"
     )]
     pub last_move_id: Option<RecId>,
+    /// Complete original schedule, retained for replay and comparison after later postings.
+    #[field(
+        json,
+        readonly = true,
+        copy = false,
+        string = "Issued Schedule Evidence"
+    )]
+    pub issued_schedule: Option<erp_sdk::serde_json::Value>,
+    #[field(
+        one2many,
+        comodel = "account.recurring.period",
+        inverse_name = "entry_id",
+        readonly = true,
+        copy = false,
+        string = "Issued Periods"
+    )]
+    pub issued_period_ids: Vec<RecId>,
+    /// The original nominal plan and signed opening basis are retained on the evidence.
+    #[field(
+        many2many,
+        comodel = "account.move.line",
+        relation = "account_recurring_origin_rel",
+        column1 = "entry_id",
+        column2 = "line_id",
+        readonly = true,
+        copy = false,
+        string = "Original Items"
+    )]
+    pub issued_origin_ids: Vec<RecId>,
     /// Schedule status.
     #[field(
         selection,
@@ -177,6 +208,7 @@ pub struct AccountRecurringEntry {
             ("draft", "Draft"),
             ("running", "Running"),
             ("done", "Completed"),
+            ("disabled", "Disabled"),
         ],
         required = true,
         readonly = true,
@@ -233,6 +265,7 @@ impl AccountRecurringEntry {
     ) -> Result<Records> {
         let mut today_cache: Option<Date> = None;
         for vals in &mut vals_list {
+            history::protect_fields(vals)?;
             if !this.env().su()
                 && let Some(Cell::Str(st)) = vals.get("state")
                 && st.as_ref() != "draft"
@@ -263,6 +296,8 @@ impl AccountRecurringEntry {
         vals: RawVals,
         sup: Super,
     ) -> Result<()> {
+        history::protect_fields(&vals)?;
+        history::protect_schedules(tx, &this.ids()).await?;
         if !this.env().su() {
             if vals.contains("state") || vals.contains("posted_periods") {
                 return Err(Error::validation(
@@ -295,6 +330,7 @@ impl AccountRecurringEntry {
         tx: &mut Transaction,
         sup: Super,
     ) -> Result<()> {
+        history::protect_schedules(tx, &this.ids()).await?;
         if !this.env().su() {
             let ids: Vec<i64> = this.as_records().ids().to_vec();
             if !ids.is_empty() {
@@ -387,7 +423,7 @@ impl AccountRecurringEntry {
                         COALESCE(total_amount, 0), COALESCE(period_months, 0), \
                         COALESCE(next_date, start_date), COALESCE(name, 'Recurring Entry')::text, \
                         company_id::int8, currency_id::int8, journal_id::int8, \
-                        debit_account_id::int8, credit_account_id::int8, partner_id::int8 \
+                        debit_account_id::int8, credit_account_id::int8, partner_id::int8, issued_schedule IS NOT NULL \
                  FROM account_recurring_entry WHERE id = $1 FOR UPDATE",
                 &[&rid],
             )
@@ -400,6 +436,9 @@ impl AccountRecurringEntry {
             return Err(Error::user(
                 "Start the schedule before posting periodic entries.",
             ));
+        }
+        if row.try_get::<_, bool>(13).map_err(db)? {
+            return history::post_reserved(tx, rec.as_records(), rid).await;
         }
         let posted: i32 = row.try_get(1).map_err(db)?;
         let total_periods: i32 = row.try_get(2).map_err(db)?;
@@ -524,6 +563,7 @@ impl AccountRecurringEntry {
         rec.as_records().check_access(tx, Operation::Write).await?;
         tx.flush().await?;
         let rid = rec.as_records().ids()[0];
+        history::protect_schedules(tx, &[rid]).await?;
         let rows = tx
             .query(
                 "SELECT state::text, COALESCE(posted_periods, 0) \

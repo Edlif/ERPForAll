@@ -29,7 +29,7 @@
           <button name="action_start" type="object" string="Start Schedule" class="btn-primary" invisible="state != 'draft'"/>
           <button name="action_post_next_entry" type="object" string="Post Next Period" class="btn-primary" invisible="state != 'running'"/>
           <button name="action_reset_draft" type="object" string="Reset to Draft" invisible="state != 'running'"/>
-          <field name="state" widget="statusbar" statusbar_visible="draft,running,done"/>
+          <field name="state" widget="statusbar" statusbar_visible="draft,running,done,disabled"/>
         </header>
         <sheet>
           <div class="oe_title"><h1><field name="name" placeholder="e.g. Prepaid Rent Amortization" readonly="state != 'draft'"/></h1></div>
@@ -53,6 +53,10 @@
               <field name="company_id" readonly="1"/>
             </group>
           </group>
+          <field name="issued_period_ids" readonly="1" invisible="not issued_period_ids">
+            <list><field name="sequence"/><field name="date"/><field name="amount"/><field name="move_id"/><field name="original_posted"/></list>
+          </field>
+          <field name="issued_origin_ids" readonly="1" invisible="not issued_origin_ids"/>
         </sheet>
       </form>
     </field>

@@ -290,6 +290,7 @@ struct Header {
     payment: bool,
     allow_posted_reset: bool,
     historical_depreciation: bool,
+    issued_recognition: bool,
 }
 
 impl Header {
@@ -506,6 +507,14 @@ pub async fn post_moves(tx: &mut Transaction, moves: &Records) -> Result<()> {
             crate::budget::avc::apply_move_avc(tx, moves.env(), &pairs, budgeting).await?;
 
         set_state(tx, &pairs, "posted").await?;
+        let recognition: Vec<i64> = headers
+            .iter()
+            .filter(|h| h.issued_recognition)
+            .map(|h| h.id)
+            .collect();
+        if !recognition.is_empty() {
+            crate::recurring::history::record_posted(tx, moves.env(), &recognition).await?;
+        }
         let originals: Vec<i64> = headers
             .iter()
             .filter(|h| h.historical_depreciation)
@@ -987,7 +996,7 @@ async fn read_closed(tx: &mut Transaction, move_ids: &[i64]) -> Result<Vec<Close
                                WHERE r.account_move_line_id = l.id))) \
              FROM account_move m JOIN account_journal j ON j.id = m.journal_id \
              WHERE m.id = ANY($1::int8[]) AND (m.state <> 'draft' OR EXISTS (SELECT 1 FROM account_asset_depreciation_line dl \
-                     WHERE dl.move_id=m.id AND dl.history_ref IS NOT NULL)) ORDER BY m.id",
+                     WHERE dl.move_id=m.id AND dl.history_ref IS NOT NULL) OR EXISTS (SELECT 1 FROM account_recurring_period rp WHERE rp.move_id=m.id)) ORDER BY m.id",
             &[&move_ids],
         )
         .await?;
@@ -1037,7 +1046,8 @@ async fn consequences(
                                  AND al.date >= run.date_from AND al.date <= run.date_to \
                                 WHERE ml.move_id = m.id), \
                         EXISTS (SELECT 1 FROM account_move_line l \
-                                JOIN account_asset_acquisition_item acq ON acq.line_id=l.id WHERE l.move_id=m.id) \
+                                JOIN account_asset_acquisition_item acq ON acq.line_id=l.id WHERE l.move_id=m.id), \
+                        EXISTS (SELECT 1 FROM account_recurring_period rp WHERE rp.move_id=m.id) OR EXISTS (SELECT 1 FROM account_recurring_origin_rel o JOIN account_move_line l ON l.id=o.line_id WHERE l.move_id=m.id) \
                  FROM account_move m LEFT JOIN account_payment p ON p.id = m.origin_payment_id \
                  WHERE m.id = ANY($1::int8[]) \
                  ORDER BY m.id"
@@ -1057,7 +1067,11 @@ async fn consequences(
         let has_settled_cip: bool = row.try_get(7).map_err(db)?;
         let has_allocation: bool = row.try_get(8).map_err(db)?;
         let has_acquisition: bool = row.try_get(9).map_err(db)?;
+        let has_recognition: bool = row.try_get(10).map_err(db)?;
         let mut reasons = Vec::new();
+        if has_recognition {
+            reasons.push("it belongs to an issued recognition schedule".to_owned());
+        }
         if matched {
             reasons.push(
                 "an item of it is matched with other items (unmatch it with Unreconcile first)"
@@ -1138,7 +1152,7 @@ async fn closed_refusal(
     };
     if entries.iter().any(|entry| entry.state == "draft") {
         return Err(Error::user(
-            "The original depreciation journal belongs to an issued schedule and cannot be edited.",
+            "The original journal belongs to an issued schedule and cannot be edited.",
         ));
     }
     refuse_locked(tx, &entries, what, scope, new_date).await?;
@@ -1644,7 +1658,8 @@ async fn read_headers(tx: &mut Transaction, ids: &[i64]) -> Result<Vec<Header>> 
                      AND p.state = 'posted'), \
              cur.active, cur.name::text, m.ref::text, m.move_type::text, \
              m.origin_payment_id IS NOT NULL, COALESCE(co.allow_posted_reset, false), \
-             EXISTS (SELECT 1 FROM account_asset_depreciation_line dl WHERE dl.move_id=m.id AND dl.history_ref IS NOT NULL) \
+             EXISTS (SELECT 1 FROM account_asset_depreciation_line dl WHERE dl.move_id=m.id AND dl.history_ref IS NOT NULL), \
+             EXISTS (SELECT 1 FROM account_recurring_period rp WHERE rp.move_id=m.id) \
              FROM account_move m \
              JOIN res_company co ON co.id = m.company_id \
              JOIN account_journal j ON j.id = m.journal_id \
@@ -1685,6 +1700,7 @@ async fn read_headers(tx: &mut Transaction, ids: &[i64]) -> Result<Vec<Header>> 
             payment: row.try_get(17).map_err(db)?,
             allow_posted_reset: row.try_get(18).map_err(db)?,
             historical_depreciation: row.try_get(19).map_err(db)?,
+            issued_recognition: row.try_get(20).map_err(db)?,
         });
     }
     Ok(headers)

@@ -2776,3 +2776,6 @@ async fn budget_intersections_encumber_and_consume_each_distribution_slice_once(
 
 #[path = "asset_history/originals.rs"]
 mod asset_history;
+
+#[path = "controlling_consolidation_multicompany/issued_recognition.rs"]
+mod issued_recognition;
