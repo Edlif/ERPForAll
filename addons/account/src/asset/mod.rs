@@ -409,7 +409,16 @@ pub struct AccountAsset {
         string = "Not Depreciable Value"
     )]
     pub salvage_value: Decimal,
-    /// Remaining book value (original value minus posted depreciation; for CIP, unsettled balance).
+    /// Booked depreciation brought forward before the first retained issued installment.
+    #[field(
+        monetary,
+        currency_field = "currency_id",
+        readonly = true,
+        copy = false,
+        string = "Opening Accumulated Depreciation"
+    )]
+    pub opening_depreciation: Decimal,
+    /// Remaining book value after opening and posted depreciation; for CIP, unsettled balance.
     #[field(
         monetary,
         currency_field = "currency_id",
@@ -751,10 +760,15 @@ impl AccountAsset {
     ) -> Result<Records> {
         crate::moves::refuse_context_defaults(
             this.env(),
-            &["history_board", "acquisition_line_ids"],
+            &[
+                "history_board",
+                "acquisition_line_ids",
+                "opening_depreciation",
+            ],
         )?;
         for vals in &mut vals_list {
             if vals.contains("history_board")
+                || vals.contains("opening_depreciation")
                 || vals.contains("acquisition_line_ids")
                 || vals.commands("acquisition_line_ids").is_some()
             {
@@ -763,6 +777,7 @@ impl AccountAsset {
                 ));
             }
             vals.insert("history_board".into(), Cell::Null);
+            vals.insert("opening_depreciation".into(), Cell::Decimal(Decimal::ZERO));
         }
         sup.call(tx, this.as_records(), (vals_list,)).await
     }
@@ -775,6 +790,7 @@ impl AccountAsset {
         sup: Super,
     ) -> Result<()> {
         if vals.contains("history_board")
+            || vals.contains("opening_depreciation")
             || vals.contains("acquisition_line_ids")
             || vals.commands("acquisition_line_ids").is_some()
         {
@@ -853,6 +869,7 @@ impl AccountAsset {
     #[compute(depends = [
         "asset_type",
         "original_value",
+        "opening_depreciation",
         "state",
         "depreciation_line_ids",
         "depreciation_line_ids.amount",
@@ -867,6 +884,7 @@ impl AccountAsset {
         out: &mut Assign<'_, AccountAsset>,
     ) -> Result<()> {
         let originals = this.mapped(tx, AccountAsset::ORIGINAL_VALUE).await?;
+        let openings = this.mapped(tx, AccountAsset::OPENING_DEPRECIATION).await?;
         let types = this.mapped(tx, AccountAsset::ASSET_TYPE).await?;
         let states = this.mapped(tx, AccountAsset::STATE).await?;
         let rec_ids = this.as_records().rec_ids();
@@ -931,7 +949,7 @@ impl AccountAsset {
             out.set(
                 i,
                 AccountAsset::VALUE_RESIDUAL,
-                (orig - posted).max(Decimal::ZERO),
+                (orig - openings[i] - posted).max(Decimal::ZERO),
             )?;
         }
         Ok(())
@@ -1229,7 +1247,7 @@ impl AccountAsset {
                         account_asset_id::int8, account_depreciation_id::int8, \
                         account_disposal_gain_loss_id::int8, analytic_account_id::int8, \
                         original_value, COALESCE(asset_type, 'normal')::text, \
-                        COALESCE(state, 'draft')::text \
+                        COALESCE(state, 'draft')::text, COALESCE(opening_depreciation,0) \
                  FROM account_asset WHERE id = $1 FOR UPDATE",
                 &[&aid],
             )
@@ -1272,7 +1290,8 @@ impl AccountAsset {
                 &[&aid],
             )
             .await?;
-        let accum_dep: Decimal = dep_agg[0].try_get(0).map_err(db)?;
+        let accum_dep = arow.try_get::<_, Decimal>(11).map_err(db)?
+            + dep_agg[0].try_get::<_, Decimal>(0).map_err(db)?;
         let last_posted_date: Option<Date> = dep_agg[0].try_get(1).map_err(db)?;
         if accum_dep > original {
             return Err(Error::invariant(format!(

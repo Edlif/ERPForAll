@@ -49,6 +49,7 @@ impl AccountAsset {
             original_book_value,
             acquisition_refs,
             Vec::new(),
+            None,
         )
         .await
     }
@@ -82,6 +83,41 @@ impl AccountAsset {
             original_book_value,
             acquisition_refs,
             cumulative_amounts,
+            None,
+        )
+        .await
+    }
+    /// Restore the retained issued periods of an asset that already had booked
+    /// depreciation at the opening of its source register. The opening is a
+    /// subledger amount, not a new accounting entry.
+    #[method]
+    #[rpc(effect = write)]
+    pub async fn action_adopt_depreciation_board_with_opening(
+        this: &RecordSet<AccountAsset>,
+        tx: &mut Transaction,
+        asset_ref: String,
+        installment_refs: Vec<String>,
+        move_refs: Vec<String>,
+        dates: Vec<String>,
+        amounts: Vec<String>,
+        posted_count: i64,
+        original_book_value: String,
+        opening_depreciation: String,
+        #[arg(default = Vec::<String>::new())] acquisition_refs: Vec<String>,
+    ) -> Result<()> {
+        restore_board(
+            this,
+            tx,
+            asset_ref,
+            installment_refs,
+            move_refs,
+            dates,
+            amounts,
+            posted_count,
+            original_book_value,
+            acquisition_refs,
+            Vec::new(),
+            Some(opening_depreciation),
         )
         .await
     }
@@ -99,6 +135,7 @@ async fn restore_board(
     original_book_value: String,
     acquisition_refs: Vec<String>,
     cumulative_amounts: Vec<String>,
+    opening_amount: Option<String>,
 ) -> Result<()> {
     crate::require_feature(tx, crate::ASSET_CIP_GROUP).await?;
     let asset = this.ensure_one()?.as_records();
@@ -155,6 +192,12 @@ async fn restore_board(
         .map(|s| parse(s))
         .collect::<Result<Vec<_>>>()?;
     let book = parse(&original_book_value)?;
+    let opening = opening_amount.as_deref().map(parse).transpose()?;
+    if opening.is_some_and(|value| value <= Decimal::ZERO) {
+        return Err(Error::validation(
+            "The issued opening depreciation amount must be positive.",
+        ));
+    }
     if amounts.iter().any(|v| *v <= Decimal::ZERO) || dates.windows(2).any(|w| w[0] > w[1]) {
         return Err(Error::validation(
             "Installments must be positive and their dates chronological.",
@@ -194,6 +237,9 @@ async fn restore_board(
         evidence.push(json!({"installment":installment_refs[i],"entry":move_refs[i],"date":dates[i].to_string(),"amount":amounts[i].normalize().to_string()}));
     }
     let mut source = json!({"asset":asset_ref,"posted_count":posted_count,"book":book.normalize().to_string(),"installments":evidence,"acquisitions":acquisition_refs});
+    if let Some(opening) = opening {
+        source["opening_depreciation"] = json!(opening.normalize().to_string());
+    }
     if !cumulative_amounts.is_empty() {
         source["cumulative"] = json!(
             cumulative_amounts
@@ -216,6 +262,7 @@ async fn restore_board(
             book,
             &source,
             &acquisition_refs,
+            opening.unwrap_or_default(),
         )
         .await
     })
@@ -233,13 +280,14 @@ async fn adopt(
     book: Decimal,
     source: &Json,
     acquisition_refs: &[String],
+    opening: Decimal,
 ) -> Result<()> {
     let env = asset.env();
     let count = installment_refs.len();
     let aid = asset.int()?;
     let header=tx.query("SELECT a.state,a.asset_type,a.original_value,a.salvage_value,a.history_board,
                 a.acquisition_date,a.currency_id::bigint,a.account_depreciation_id IS NOT NULL AND a.account_depreciation_expense_id IS NOT NULL
-                AND a.account_depreciation_id<>a.account_depreciation_expense_id AS has_accounts
+                AND a.account_depreciation_id<>a.account_depreciation_expense_id AS has_accounts, COALESCE(a.opening_depreciation,0)
                 FROM account_asset a JOIN ir_model_data x ON x.model='account.asset' AND x.res_id=a.id
                 WHERE a.id=$1 AND x.module=split_part($2,'.',1) AND x.name=substr($2,strpos($2,'.')+1) FOR UPDATE OF a FOR SHARE OF x",
                 &[&aid,&asset_ref]).await?;
@@ -265,7 +313,10 @@ async fn adopt(
             .await?[0]
             .try_get::<_, bool>(0)
             .map_err(db)?;
-        return if audit.get("source") == Some(source) && same {
+        return if audit.get("source") == Some(source)
+            && h.try_get::<_, Decimal>(8).map_err(db)? == opening
+            && same
+        {
             Ok(())
         } else {
             Err(Error::validation(
@@ -288,12 +339,13 @@ async fn adopt(
         || !h.get::<_, bool>(7)
         || dates[0] < start
         || salvage < Decimal::ZERO
-        || total != original - salvage
-        || book != original - prior
+        || opening.round_dp(scale) != opening
+        || total != original - salvage - opening
+        || book != original - opening - prior
         || amounts.iter().any(|v| v.round_dp(scale) != *v)
     {
         return Err(Error::validation(
-            "The original board needs a draft fixed asset, valid dates and accounts, exact cost less salvage, and its original carrying amount. Opening depreciation outside the board is unsupported.",
+            "The original board needs a draft fixed asset, valid dates and accounts, retained installments equal to cost less salvage and opening depreciation, and its original carrying amount.",
         ));
     }
     if !tx
@@ -397,7 +449,7 @@ async fn adopt(
                 FROM account_asset a CROSS JOIN unnest($2::text[],$3::date[],$4::numeric[],$5::bigint[]) WITH ORDINALITY e(alias,day,amt,mid,ord)
                 WHERE a.id=$1 WINDOW w AS (ORDER BY e.ord)",&[&aid,&installment_refs,&dates,&amounts,&mapped,&posted_count,&total,&uid]).await?;
     let audit = json!({"source":source,"user_id":uid,"at":DateTime::now().to_string()});
-    tx.execute("UPDATE account_asset SET history_board=$2,state='open',write_uid=$3,write_date=now() AT TIME ZONE 'UTC' WHERE id=$1",&[&aid,&audit,&uid]).await?;
+    tx.execute("UPDATE account_asset SET history_board=$2,state='open',write_uid=$3,opening_depreciation=$4,write_date=now() AT TIME ZONE 'UTC' WHERE id=$1",&[&aid,&audit,&uid,&opening]).await?;
     tx.invalidate_records(asset, None).await?;
     tx.invalidate_model("account.asset.depreciation.line", None)
         .await

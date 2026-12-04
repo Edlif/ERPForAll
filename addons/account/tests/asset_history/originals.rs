@@ -463,3 +463,150 @@ async fn same_day_posted_entries_require_their_original_cumulative_order() {
         ]
     );
 }
+
+#[tokio::test]
+async fn opening_balance_preserves_issued_cumulative_book_value_and_disposal_without_an_opening_move()
+ {
+    let h = harness().await;
+    let mut tx = h.begin().await.unwrap();
+    seed_security_groups(&mut tx).await;
+    let usd = ensure_currency(&mut tx, "USD", "$").await;
+    let co = make_company(&mut tx, "Register opening", usd).await;
+    let env = co_env(&tx, co);
+    let journal = make_journal(&mut tx, co, "Equipment journal", "EQU").await;
+    let fixed = make_account(&mut tx, co, "Equipment", "1560", "asset_fixed").await;
+    let accum = make_account(&mut tx, co, "Accumulated", "1569", "asset_non_current").await;
+    let exp = make_account(&mut tx, co, "Expense", "6820", "expense_depreciation").await;
+    let loss = make_account(&mut tx, co, "Disposals", "6801", "expense").await;
+    let vals = RawVals::new()
+        .set_cell("name", Cell::Str("Lathe".into()))
+        .set_cell("company_id", Cell::Id(co))
+        .set_cell("journal_id", Cell::Id(journal))
+        .set_cell("account_asset_id", Cell::Id(fixed))
+        .set_cell("account_depreciation_id", Cell::Id(accum))
+        .set_cell("account_depreciation_expense_id", Cell::Id(exp))
+        .set_cell("account_disposal_gain_loss_id", Cell::Id(loss))
+        .set_cell("original_value", Cell::Decimal(dec("1000")))
+        .set_cell("salvage_value", Cell::Decimal(dec("100")))
+        .set_cell("acquisition_date", Cell::Date(d(2020, 1, 1)));
+    let assets = env.records("account.asset").unwrap();
+    let a = assets.create(&mut tx, vec![vals.clone()]).await.unwrap();
+    let id = a.int().unwrap();
+    reference(&mut tx, "lathe", "account.asset", id).await;
+    for (name, day, value) in [
+        ("nov", d(2021, 11, 30), "300"),
+        ("dec", d(2021, 12, 31), "400"),
+    ] {
+        let entry = original(&mut tx, &env, journal, exp, accum, day, dec(value)).await;
+        entry
+            .call::<(), ()>(&mut tx, "action_post", ())
+            .await
+            .unwrap();
+        reference(&mut tx, name, "account.move", entry.int().unwrap()).await;
+    }
+    let args = |opening: &str, book: &str| {
+        (
+            "asset_test.lathe".to_owned(),
+            vec![
+                "asset_test.charge1".to_owned(),
+                "asset_test.charge2".to_owned(),
+            ],
+            vec!["asset_test.nov".to_owned(), "asset_test.dec".to_owned()],
+            vec!["2021-11-30".to_owned(), "2021-12-31".to_owned()],
+            vec!["300".to_owned(), "400".to_owned()],
+            2_i64,
+            book.to_owned(),
+            opening.to_owned(),
+            Vec::<String>::new(),
+        )
+    };
+    let method = "action_adopt_depreciation_board_with_opening";
+    for (opening, book) in [
+        ("-1", "301"),
+        ("0", "300"),
+        ("200", "300"),
+        ("200.001", "99.999"),
+    ] {
+        assert!(
+            a.call::<_, ()>(&mut tx, method, args(opening, book))
+                .await
+                .is_err()
+        );
+    }
+    let moves = tx
+        .query("SELECT count(*) FROM account_move", &[])
+        .await
+        .unwrap()[0]
+        .get::<_, i64>(0);
+    a.call::<_, ()>(&mut tx, method, args("200", "100"))
+        .await
+        .unwrap();
+    a.call::<_, ()>(&mut tx, method, args("200.00", "100"))
+        .await
+        .unwrap();
+    assert!(
+        a.call::<_, ()>(&mut tx, method, args("201", "99"))
+            .await
+            .is_err()
+    );
+    assert_eq!(
+        moves,
+        tx.query("SELECT count(*) FROM account_move", &[])
+            .await
+            .unwrap()[0]
+            .get::<_, i64>(0)
+    );
+    assert_eq!(
+        a.cell(&mut tx, "value_residual").await.unwrap(),
+        Cell::Decimal(dec("100"))
+    );
+    assert_eq!(
+        a.cell(&mut tx, "opening_depreciation").await.unwrap(),
+        Cell::Decimal(dec("200"))
+    );
+    assert!(
+        a.write(
+            &mut tx,
+            RawVals::new().set_cell("opening_depreciation", Cell::Decimal(dec("5")))
+        )
+        .await
+        .is_err()
+    );
+    assert!(
+        assets
+            .create(
+                &mut tx,
+                vec![vals.set_cell("opening_depreciation", Cell::Decimal(dec("5")))]
+            )
+            .await
+            .is_err()
+    );
+    let rows=tx.query("SELECT depreciated_value,remaining_value FROM account_asset_depreciation_line WHERE asset_id=$1 ORDER BY sequence",&[&id]).await.unwrap();
+    assert_eq!(
+        rows.iter()
+            .map(|v| (v.get::<_, Decimal>(0), v.get::<_, Decimal>(1)))
+            .collect::<Vec<_>>(),
+        [(dec("300"), dec("400")), (dec("700"), dec("0"))]
+    );
+    a.call::<(), ()>(&mut tx, "action_dispose_asset", ())
+        .await
+        .unwrap();
+    let mid = a
+        .related(&mut tx, "disposal_move_id")
+        .await
+        .unwrap()
+        .int()
+        .unwrap();
+    let money = tx
+        .query(
+            "SELECT account_id::bigint,balance FROM account_move_line WHERE move_id=$1",
+            &[&mid],
+        )
+        .await
+        .unwrap();
+    let balances: std::collections::BTreeMap<i64, Decimal> =
+        money.iter().map(|row| (row.get(0), row.get(1))).collect();
+    assert_eq!(balances[&fixed], dec("-1000"));
+    assert_eq!(balances[&accum], dec("900"));
+    assert_eq!(balances[&loss], dec("100"));
+}
