@@ -147,10 +147,40 @@ pub(super) async fn refuse_ended(tx: &mut Transaction, ids: &[i64], what: &str) 
     Ok(())
 }
 
+/// Changing membership must publish a parent tuple version. A concurrent sender at
+/// repeatable read will then retry instead of overlooking the new or removed member.
+pub(super) async fn require_draft_batches(
+    tx: &mut Transaction,
+    env: &Env,
+    mut ids: Vec<i64>,
+) -> Result<()> {
+    if ids.is_empty() {
+        return Ok(());
+    }
+    ids.sort_unstable();
+    ids.dedup();
+    let batches = env
+        .records("account.batch.payment")?
+        .browse(ids.iter().copied())?;
+    batches.check_access(tx, Operation::Write).await?;
+    batches.lock_for_update(tx, false).await?;
+    let updated = tx.execute(
+        "UPDATE account_batch_payment SET write_date=write_date WHERE id=ANY($1) AND state='draft'",
+        &[&ids],
+    ).await?;
+    if updated != ids.len() as u64 {
+        return Err(Error::user(
+            "Payments can only be added to or removed from a draft batch.",
+        ));
+    }
+    Ok(())
+}
+
 /// Refuses changing `batch_payment_id` on reconciled, cancelled or rejected payments, and refuses
 /// attaching to or detaching from a batch payment that has already been sent or reconciled.
 pub(super) async fn refuse_batch_change(
     tx: &mut Transaction,
+    env: &Env,
     ids: &[i64],
     new_batch: Option<&Cell>,
 ) -> Result<()> {
@@ -158,7 +188,7 @@ pub(super) async fn refuse_batch_change(
     let rows = tx
         .query(
             "SELECT COALESCE(p.name, 'Draft Payment'), p.state::text, \
-                    b.name::text, b.state::text \
+                    b.name::text, b.state::text, b.id::int8 \
              FROM account_payment p \
              LEFT JOIN account_batch_payment b ON b.id = p.batch_payment_id \
              WHERE p.id = ANY($1::int8[]) \
@@ -166,6 +196,7 @@ pub(super) async fn refuse_batch_change(
             &[&ids],
         )
         .await?;
+    let mut batch_ids = Vec::new();
     for row in &rows {
         let name: String = row.try_get(0).map_err(db)?;
         let state: String = row.try_get(1).map_err(db)?;
@@ -179,6 +210,9 @@ pub(super) async fn refuse_batch_change(
                 "Payment {name} is {label}: batch_payment_id cannot be changed."
             )));
         }
+        if let Some(id) = row.try_get::<_, Option<i64>>(4).map_err(db)? {
+            batch_ids.push(id);
+        }
         let existing_batch_name: Option<String> = row.try_get(2).map_err(db)?;
         let existing_batch_state: Option<String> = row.try_get(3).map_err(db)?;
         if matches!(existing_batch_state.as_deref(), Some("sent" | "reconciled")) {
@@ -189,23 +223,9 @@ pub(super) async fn refuse_batch_change(
         }
     }
     if let Some(Cell::Id(target_id)) = new_batch {
-        let target = tx
-            .query(
-                "SELECT name::text, state::text FROM account_batch_payment WHERE id = $1",
-                &[target_id],
-            )
-            .await?;
-        if let Some(row) = target.first() {
-            let bname: String = row.try_get(0).map_err(db)?;
-            let bstate: String = row.try_get(1).map_err(db)?;
-            if matches!(bstate.as_str(), "sent" | "reconciled") {
-                return Err(Error::user(format!(
-                    "Batch payment {bname} is {bstate}: payments can only be added to a draft batch."
-                )));
-            }
-        }
+        batch_ids.push(*target_id);
     }
-    Ok(())
+    require_draft_batches(tx, env, batch_ids).await
 }
 
 /// The memo of the posted payments of `ids` becomes their entries' reference (the entry write

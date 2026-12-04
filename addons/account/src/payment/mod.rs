@@ -731,6 +731,19 @@ impl AccountPayment {
     ) -> Result<Records> {
         let env = this.env().clone();
         refuse_defaults(&env)?;
+        let default_batch = match env.context().get("default_batch_payment_id") {
+            Some(Value::Int(id)) => Some(id),
+            _ => None,
+        };
+        let batches = vals_list
+            .iter()
+            .filter_map(|v| match v.get("batch_payment_id") {
+                Some(Cell::Id(id)) => Some(*id),
+                None => default_batch,
+                _ => None,
+            })
+            .collect();
+        service::require_draft_batches(tx, &env, batches).await?;
         for vals in &mut vals_list {
             refuse_owned(vals, true)?;
             service::fill_defaults(tx, &env, vals).await?;
@@ -768,7 +781,8 @@ impl AccountPayment {
             service::refuse_ended(tx, &this.ids(), &entry.join(", ")).await?;
         }
         if batch {
-            service::refuse_batch_change(tx, &this.ids(), vals.get("batch_payment_id")).await?;
+            service::refuse_batch_change(tx, this.env(), &this.ids(), vals.get("batch_payment_id"))
+                .await?;
         }
         sup.call(tx, this.as_records(), (vals,)).await?;
         if memo {

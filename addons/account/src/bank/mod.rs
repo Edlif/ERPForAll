@@ -3,6 +3,7 @@
 //! (`account.bank.statement.line`).
 
 pub(crate) mod adoption;
+mod batch;
 
 use std::str::FromStr;
 
@@ -557,8 +558,7 @@ impl AccountBankStatement {
         .await
     }
 
-    /// Reconciles every open line in this statement that already has a matched invoice or
-    /// counterpart account set.
+    /// Reconciles each open transaction using its selected document, payment batch or counterpart.
     #[method]
     #[rpc(effect = write)]
     pub async fn action_reconcile_all(
@@ -763,6 +763,9 @@ impl AccountBankStatement {
         "_adopted_move",
         "(move_id) WHERE history_adoption IS NOT NULL",
         "A historical journal entry already belongs to another bank statement line."
+    ), (
+        "_matched_batch", "(matched_batch_id) WHERE matched_batch_id IS NOT NULL AND move_id IS NOT NULL",
+        "A sent payment batch already belongs to a posted deposit."
     )]
 )]
 pub struct AccountBankStatementLine {
@@ -839,6 +842,10 @@ pub struct AccountBankStatementLine {
         string = "Match Invoice/Bill"
     )]
     pub matched_move_id: Option<RecId>,
+    /// Sent inbound group whose original outstanding items make up this deposit.
+    #[field(many2one, comodel="account.batch.payment", ondelete="restrict", check_company=true,
+        copy=false, string="Match Payment Batch", domain=[("state","=","sent"),("batch_type","=","inbound")])]
+    pub matched_batch_id: Option<RecId>,
     /// Counterpart account (e.g. Bank Charges, Revenue, Suspense) when not matching an invoice.
     #[field(
         many2one,
@@ -1029,7 +1036,7 @@ impl AccountBankStatementLine {
                         "SELECT l.id::int8 FROM account_bank_statement_line l \
                          LEFT JOIN account_bank_statement s ON s.id = l.statement_id \
                          WHERE l.id = ANY($1::int8[]) \
-                           AND (COALESCE(l.is_reconciled, false) = true OR l.history_adoption IS NOT NULL OR COALESCE(s.state, 'open') = 'posted') \
+                           AND (COALESCE(l.is_reconciled, false) = true OR l.history_adoption IS NOT NULL OR (l.matched_batch_id IS NOT NULL AND l.move_id IS NOT NULL) OR COALESCE(s.state, 'open') = 'posted') \
                          LIMIT 1",
                         &[&ids],
                     )
@@ -1059,7 +1066,7 @@ impl AccountBankStatementLine {
                         "SELECT l.id::int8 FROM account_bank_statement_line l \
                          LEFT JOIN account_bank_statement s ON s.id = l.statement_id \
                          WHERE l.id = ANY($1::int8[]) \
-                           AND (COALESCE(l.is_reconciled, false) = true OR l.history_adoption IS NOT NULL OR COALESCE(s.state, 'open') = 'posted') \
+                           AND (COALESCE(l.is_reconciled, false) = true OR l.history_adoption IS NOT NULL OR (l.matched_batch_id IS NOT NULL AND l.move_id IS NOT NULL) OR COALESCE(s.state, 'open') = 'posted') \
                          LIMIT 1",
                         &[&ids],
                     )
@@ -1093,7 +1100,7 @@ impl AccountBankStatementLine {
             // Reconciliation locks journal headers before their bank rows. Unmatching takes
             // these same locks when a previously acknowledged suspense item becomes open again.
             tx.execute("SELECT m.id FROM account_move m JOIN account_bank_statement_line l ON l.move_id=m.id
-                        WHERE l.id=$1 AND l.history_adoption ? 'suspense_item' FOR UPDATE OF m", &[&lid]).await?;
+                        WHERE l.id=$1 AND (l.history_adoption ? 'suspense_item' OR l.matched_batch_id IS NOT NULL) FOR UPDATE OF m", &[&lid]).await?;
             let rows = tx
                 .query(
                     "SELECT l.statement_id::int8, l.journal_id::int8, j.company_id::int8, \
@@ -1101,7 +1108,7 @@ impl AccountBankStatementLine {
                             c.currency_id::int8, l.date, l.payment_ref::text, l.partner_id::int8, \
                             COALESCE(l.amount, 0), l.matched_move_id::int8, \
                             l.counterpart_account_id::int8, COALESCE(l.is_reconciled, false), l.move_id::int8,
-                            (l.history_adoption->>'suspense_item')::int8 \
+                            (l.history_adoption->>'suspense_item')::int8, l.matched_batch_id::int8 \
                      FROM account_bank_statement_line l \
                      JOIN account_journal j ON j.id = l.journal_id \
                      JOIN res_company c ON c.id = j.company_id \
@@ -1126,12 +1133,17 @@ impl AccountBankStatementLine {
             let counterpart_account_opt: Option<i64> = row.try_get(11).map_err(db)?;
             let is_reconciled: bool = row.try_get(12).map_err(db)?;
 
+            let batch_id: Option<i64> = row.try_get(15).map_err(db)?;
             if is_reconciled {
                 return Err(Error::user(
                     "This bank statement line is already reconciled.",
                 ));
             }
             if let Some(move_id) = row.try_get::<_, Option<i64>>(13).map_err(db)? {
+                if let Some(batch) = batch_id {
+                    batch::rematch(tx, line.as_records(), batch, move_id).await?;
+                    return refresh_after_reconciliation(tx, line.env(), statement_id).await;
+                }
                 let suspense = row.try_get::<_,Option<i64>>(14).map_err(db)?.ok_or_else(||Error::validation("This bank line already owns a journal entry. Review the existing entry."))?;
                 adoption::acknowledge_cleared_suspense(tx, line.as_records(), move_id, suspense).await?;
                 return refresh_after_reconciliation(tx, line.env(), statement_id).await;
@@ -1174,7 +1186,17 @@ impl AccountBankStatementLine {
             let (bank_cur, counterpart_cur) = compute_statement_entry_balances(amount);
 
             let mut target_open_line_ids: Vec<i64> = Vec::new();
-            let counterpart_account = if let Some(mid) = matched_move_id {
+            let batch = if let Some(id) = batch_id {
+                if matched_move_id.is_some() || counterpart_account_opt.is_some() {
+                    return Err(Error::validation("Select only the payment batch for a combined deposit."));
+                }
+                Some(batch::prepare(tx, line.as_records(), id, amount, company_amount, bank_account).await?)
+            } else {
+                None
+            };
+            let counterpart_account = if let Some(ref payments) = batch {
+                payments.common_account()
+            } else if let Some(mid) = matched_move_id {
                 env.records("account.move")?
                     .browse([mid])?
                     .check_access(tx, Operation::Read)
@@ -1239,12 +1261,12 @@ impl AccountBankStatementLine {
                         "The bank statement line sign does not oppose the matched invoice/bill balance (check inflow vs outflow).",
                     ));
                 }
-                first_acc
+                Some(first_acc)
             } else if let Some(acc) = counterpart_account_opt {
-                acc
+                Some(acc)
             } else {
                 return Err(Error::user(
-                    "Choose either a 'Match Invoice/Bill' or a 'Counterpart Account' before reconciling.",
+                    "Choose an invoice/bill, a sent payment batch or a counterpart account before reconciling.",
                 ));
             };
 
@@ -1274,26 +1296,37 @@ impl AccountBankStatementLine {
                 bank_line.insert("partner_id".into(), Cell::Id(pid));
             }
 
-            let mut cp_line = RawVals::new();
-            cp_line.insert("move_id".into(), Cell::Id(move_id));
-            cp_line.insert("account_id".into(), Cell::Id(counterpart_account));
-            cp_line.insert("name".into(), Cell::Str(label.as_str().into()));
-            cp_line.insert("currency_id".into(), Cell::Id(currency_id));
-            cp_line.insert("balance".into(), Cell::Decimal(counterpart_bal));
-            cp_line.insert("amount_currency".into(), Cell::Decimal(counterpart_cur));
-            if let Some(pid) = partner_id {
-                cp_line.insert("partner_id".into(), Cell::Id(pid));
+            let mut items = vec![bank_line];
+            let offsets = if let Some(ref payments) = batch {
+                payments.offsets()
+            } else {
+                let account = counterpart_account.ok_or_else(|| Error::invariant("Missing bank counterpart."))?;
+                vec![(account, partner_id, counterpart_bal, counterpart_cur)]
+            };
+            for (account, partner, balance, foreign) in offsets {
+                let mut entry = RawVals::new()
+                    .set_cell("move_id", Cell::Id(move_id))
+                    .set_cell("account_id", Cell::Id(account))
+                    .set_cell("name", Cell::Str(label.as_str().into()))
+                    .set_cell("currency_id", Cell::Id(currency_id))
+                    .set_cell("balance", Cell::Decimal(balance))
+                    .set_cell("amount_currency", Cell::Decimal(foreign));
+                if let Some(partner) = partner {
+                    entry.insert("partner_id".into(), Cell::Id(partner));
+                }
+                items.push(entry);
             }
-
             let unchecked_lines = crate::moves::unchecked(&env.records("account.move.line")?);
-            let created_lines = unchecked_lines.create(tx, vec![bank_line, cp_line]).await?;
-            let cp_line_id = created_lines.ids()[1];
+            let entries = unchecked_lines.create(tx, items).await?;
+            let item_ids = entries.ids();
 
             let move_rec = env.records("account.move")?.browse([move_id])?;
             post_moves(tx, &move_rec).await?;
 
-            if !target_open_line_ids.is_empty() {
-                target_open_line_ids.push(cp_line_id);
+            if let Some(payments) = batch {
+                payments.settle(tx, line.as_records(), &item_ids[1..]).await?;
+            } else if !target_open_line_ids.is_empty() {
+                target_open_line_ids.push(item_ids[1]);
                 target_open_line_ids.sort_unstable();
                 target_open_line_ids.dedup();
                 let to_rec = env

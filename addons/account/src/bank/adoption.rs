@@ -290,6 +290,7 @@ pub(super) async fn acknowledge_cleared_suspense(
 
 /// Reopening an original suspense item makes its bank transaction outstanding again.
 pub(crate) async fn reopen_suspense(tx: &mut Transaction, lines: &[i64]) -> Result<()> {
+    super::batch::reopen(tx, lines).await?;
     let rows = tx
         .query(
             "SELECT b.id::int8, b.statement_id::int8, coalesce(s.state,'open')='posted'

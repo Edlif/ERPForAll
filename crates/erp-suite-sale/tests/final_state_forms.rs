@@ -555,3 +555,50 @@ fn final_state_forms_show_read_only_exactly_what_the_server_refuses() {
         db.cleanup().await.unwrap();
     });
 }
+
+#[test]
+fn bank_reconciliation_offers_sent_inbound_batches_from_the_transaction_journal() {
+    use erp_fields::{Value, ValueMap};
+    use erp_sdk::expr::{EvalContext, eval_ast, wire::ValidatedAst};
+
+    run(async {
+        let (_db, orm, reader) = installed().await;
+        let mut tx = orm.begin(reader).await.unwrap();
+        let id: i64 = tx.query(
+            "SELECT res_id FROM ir_model_data WHERE module='account' AND name='view_bank_statement_line_reconcile_form' AND model='ir.ui.view'",
+            &[],
+        ).await.unwrap()[0].get(0);
+        let model = "account.bank.statement.line";
+        let form = vec![Value::list([Value::Int(id), Value::str("form")])];
+        let Value::Json(payload) = tx
+            .env()
+            .records(model)
+            .unwrap()
+            .call(&mut tx, "get_views", (form, 1_u64, None::<ValueMap>))
+            .await
+            .unwrap()
+        else {
+            panic!("Expected a compiled bank form");
+        };
+        let batch = payload["views"][0]["nodes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|node| {
+                node["field"]["model"] == model && node["field"]["name"] == "matched_batch_id"
+            })
+            .expect("A deposit must offer the payment batch selector");
+        let bytes = serde_json::to_vec(&batch["options"]["domain"]).unwrap();
+        let domain = ValidatedAst::from_json(&bytes).unwrap();
+        let journal = ExprValue::Int(91);
+        let context = EvalContext::standard().with_var("journal_id", journal.clone());
+        assert_eq!(
+            eval_ast(domain.as_expr(), &context).unwrap(),
+            ExprValue::list(vec![
+                ExprValue::tuple(vec!["state".into(), "=".into(), "sent".into()]),
+                ExprValue::tuple(vec!["batch_type".into(), "=".into(), "inbound".into()]),
+                ExprValue::tuple(vec!["journal_id".into(), "=".into(), journal]),
+            ])
+        );
+    });
+}

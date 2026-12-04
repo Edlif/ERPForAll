@@ -112,6 +112,19 @@ pub struct AccountBatchPayment {
     pub memo: Option<Arc<str>>,
 }
 
+async fn refuse_bank_deposit(tx: &mut Transaction, batch: i64) -> Result<()> {
+    let posted = tx.query(
+        "SELECT 1 FROM account_bank_statement_line WHERE matched_batch_id=$1 AND move_id IS NOT NULL LIMIT 1",
+        &[&batch],
+    ).await?;
+    if !posted.is_empty() {
+        return Err(Error::user(
+            "Use the original bank deposit to reconcile this batch.",
+        ));
+    }
+    Ok(())
+}
+
 fn db(err: impl std::fmt::Display) -> Error {
     Error::db(format!("Batch payment query failed: {err}"))
 }
@@ -450,6 +463,7 @@ impl AccountBatchPayment {
             if brow.try_get::<_, String>(0).map_err(db)? != "sent" {
                 return Err(Error::user("Only sent batch payments can be reconciled."));
             }
+            refuse_bank_deposit(tx, bid).await?;
             let rows = tx
                 .query(
                     "SELECT id::int8, state::text FROM account_payment \
@@ -517,6 +531,7 @@ impl AccountBatchPayment {
                     "Only sent batch payments can be reset to draft.",
                 ));
             }
+            refuse_bank_deposit(tx, bid).await?;
             tx.execute(
                 "UPDATE account_batch_payment SET state = 'draft', write_uid = $2, \
                  write_date = now() AT TIME ZONE 'UTC' WHERE id = $1 AND state = 'sent'",
