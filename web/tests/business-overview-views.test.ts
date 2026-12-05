@@ -26,6 +26,7 @@ test("the ticket form edits named portal contacts through the grant model's view
     expect(field.getAttribute("context")).toContain(`'${kind}_view_ref':'helpdesk.${id}'`);
     const view = record(file, id);
     expect(view.querySelector('field[name="model"]')?.textContent).toBe("helpdesk.portal.ticket.grant");
+    expect(view.querySelector(kind)?.hasAttribute("editable")).toBe(false);
     expect(Array.from(view.querySelectorAll(`${kind} field`), node => node.getAttribute("name"))).toEqual([
       "contact_id", "listed", "can_reply", "can_reopen", "can_rate",
     ]);

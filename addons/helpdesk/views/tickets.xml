@@ -57,7 +57,7 @@
   </record>
   <record id="view_ticket_contact_list" model="ir.ui.view">
     <field name="name">helpdesk.portal.ticket.grant.list</field><field name="model">helpdesk.portal.ticket.grant</field>
-    <field name="arch" type="xml"><list editable="bottom">
+    <field name="arch" type="xml"><list>
       <field name="contact_id"/><field name="listed"/><field name="can_reply"/><field name="can_reopen"/><field name="can_rate"/>
     </list></field>
   </record>
