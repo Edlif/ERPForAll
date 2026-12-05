@@ -37,7 +37,7 @@ sale_management switches it on.
   <record id="menu_sale_quotations" model="ir.ui.menu"><field name="web_icon">lucide:file-text</field></record>
   <record id="menu_sale_order" model="ir.ui.menu"><field name="web_icon">lucide:clipboard-list</field></record>
   <record id="menu_sale_dashboard_month" model="ir.ui.menu"><field name="web_icon">lucide:calendar</field></record>
-  <record id="menu_sale_dashboard_all" model="ir.ui.menu"><field name="web_icon">lucide:history</field></record>
+  <record id="menu_sale_dashboard_all" model="ir.ui.menu"><field name="web_icon">lucide:calendar-days</field></record>
   <record id="menu_sale_teams_dashboard" model="ir.ui.menu"><field name="action" eval="None"/><field name="web_icon">lucide:panels-top-left</field></record>
   <record id="res_partner_menu" model="ir.ui.menu"><field name="web_icon">lucide:contact</field></record>
   <record id="product_menu_catalog" model="ir.ui.menu"><field name="web_icon">lucide:package</field></record>
