@@ -14,6 +14,24 @@ function record(file: string, id: string): Element {
   return node;
 }
 
+test("the ticket form edits named portal contacts through the grant model's views", () => {
+  const file = "helpdesk/views/tickets.xml";
+  const page = record(file, "view_ticket_form").querySelector('page[name="portal_contacts"]')!;
+  expect(page.getAttribute("groups")).toBe("helpdesk.group_helpdesk_manager");
+  const field = page.querySelector('field[name="portal_contact_ids"]')!;
+  expect(field.children).toHaveLength(0);
+  expect(field.getAttribute("invisible")).toBe("not portal_named_only");
+  for (const kind of ["list", "form"]) {
+    const id = `view_ticket_contact_${kind}`;
+    expect(field.getAttribute("context")).toContain(`'${kind}_view_ref':'helpdesk.${id}'`);
+    const view = record(file, id);
+    expect(view.querySelector('field[name="model"]')?.textContent).toBe("helpdesk.portal.ticket.grant");
+    expect(Array.from(view.querySelectorAll(`${kind} field`), node => node.getAttribute("name"))).toEqual([
+      "contact_id", "listed", "can_reply", "can_reopen", "can_rate",
+    ]);
+  }
+});
+
 test("transfers, stock moves and journal entries expose their linked documents only to Accounting", () => {
   const file = "valuation/views/ledger_views.xml";
   for (const [view, parent, action, field, label] of [
