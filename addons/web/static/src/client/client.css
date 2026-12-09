@@ -3529,6 +3529,8 @@ button.statusbar-step.is-passed:hover, button.statusbar-step:not(.is-current):ho
 .form-tabs-bar > .form-tabs { flex: 1 1 auto; min-width: 0; border-bottom: 0; }
 .form-tab-more-wrap { flex: 0 0 auto; display: flex; }
 .form-tab-overflow-menu .form-tab-overflow-item { justify-content: flex-start; text-align: start; }
+/* Menu items are display:flex, which would override the hidden attribute: a tab that fits in the row stays out of More. */
+.form-overflow-menu > [hidden] { display: none; }
 
 /* Choice controls share the menu engine and base control geometry across appearances. */
 .choice-dropdown { min-width: 0; }
