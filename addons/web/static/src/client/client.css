@@ -11037,3 +11037,18 @@ select.styled-select::picker-icon { display: none; }
   color: var(--selected-text);
   background: var(--hover);
 }
+
+/* Tag capsules and badges centre their label. A capsule without a remove button has the same padding on both sides
+   (the narrow end padding is room for the remove button). The label is centred on its cap height: centring the line
+   box leaves the text low with fonts whose ascent and descent differ, such as SF Pro. In a list cell the capsules keep
+   their width and only the last one shortens with an ellipsis, instead of every capsule clipping its name. */
+.many2many-tags .relation-chip:not(:has(> .relation-chip-remove)) { padding-inline: 8px; }
+.list-wrap .list-table .many2many-tags .relation-chip { flex: 0 0 auto; min-height: 22px; }
+.list-wrap .list-table .many2many-tags .relation-chip:last-child { flex: 0 1 auto; min-width: 0; }
+.list-wrap .list-table .many2many-tags .relation-chip-name { min-width: 0; overflow-x: clip; text-overflow: ellipsis; white-space: nowrap; }
+@supports (text-box: trim-both cap alphabetic) {
+  /* The trimmed box is only cap high: a long name clips sideways (for its ellipsis) but not its descenders. */
+  .many2many-tags .relation-chip > :is(.relation-chip-name, .link-button) { text-box: trim-both cap alphabetic; overflow-x: clip; overflow-y: visible; }
+  /* Same outer height as before (line box of 1.3em plus 2px padding on each side), whatever the font's cap height. */
+  .field-badge { display: inline-block; padding-block: calc((1.3em + 4px - 1cap) / 2); text-box: trim-both cap alphabetic; }
+}
