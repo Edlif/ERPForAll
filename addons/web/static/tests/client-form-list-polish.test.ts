@@ -245,3 +245,9 @@ test("multiple native actions wrap below the title and switcher in a narrow cont
   expect(inCompactPanel(" [data-control-actions]")).toMatch(/grid-column: 1 \/ -1; grid-row: 2;.*flex-wrap: wrap;/);
   expect(inCompactPanel(" [data-control-search]")).toMatch(/grid-column: 1 \/ -1; grid-row: 3;/);
 });
+
+test("field help inside an inline-edited sub-list cell is visually hidden instead of overflowing the row", () => {
+  const body = normal(last(".x2many-row-editing td.x2many-cell-editing .field-help"));
+  expect(body).toContain("position: absolute");
+  expect(body).toContain("clip-path: inset(50%)");
+});
