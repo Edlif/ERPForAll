@@ -11,11 +11,15 @@ use erp_sdk::script::{
 use erp_sdk::{Env, Records};
 use host::Call;
 use std::sync::{Arc, OnceLock};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 use tokio::sync::{Semaphore, mpsc};
 use value::Budget;
 
 static PERMITS: OnceLock<std::result::Result<Arc<Semaphore>, String>> = OnceLock::new();
+
+/// How long a run waits for a free worker before it is refused: the run time limit of one script, so a run
+/// queued behind a full pool gets a worker unless every worker is still busy after a whole script's time.
+const WORKER_WAIT: Duration = ScriptLimits::MAX_TIME;
 const MAX_CALLS: usize = 1024;
 
 struct Request {
@@ -72,7 +76,7 @@ pub(super) async fn evaluate(
             "Cannot determine script worker capacity: {message}"
         ))
     })?;
-    let permit = acquire_worker(permits)?;
+    let permit = acquire_worker(permits, WORKER_WAIT).await?;
     let cancellation = ScriptCancellation::default();
     let _cancel = CancelOnDrop(cancellation.clone());
     let deadline = Instant::now()
@@ -206,10 +210,15 @@ pub(super) fn checked_values(
     host::safe_vals(records, values)
 }
 
-fn acquire_worker(pool: &Arc<Semaphore>) -> Result<tokio::sync::OwnedSemaphorePermit> {
-    Arc::clone(pool)
-        .try_acquire_owned()
-        .map_err(|_| ServerActionError::ScriptBusy.into())
+/// A worker permit, waiting at most `wait` for one to come free (first come, first served); refused as busy after.
+async fn acquire_worker(
+    pool: &Arc<Semaphore>,
+    wait: Duration,
+) -> Result<tokio::sync::OwnedSemaphorePermit> {
+    match tokio::time::timeout(wait, Arc::clone(pool).acquire_owned()).await {
+        Ok(Ok(permit)) => Ok(permit),
+        Ok(Err(_)) | Err(_) => Err(ServerActionError::ScriptBusy.into()),
+    }
 }
 
 fn spawn_vm(
@@ -244,7 +253,7 @@ mod tests {
     #[tokio::test]
     async fn vm_holds_permit_until_cancelled_worker_exits() {
         let pool = Arc::new(Semaphore::new(1));
-        let permit = acquire_worker(&pool).unwrap();
+        let permit = acquire_worker(&pool, Duration::ZERO).await.unwrap();
         let token = ScriptCancellation::default();
         let (started, wait) = tokio::sync::oneshot::channel();
         let started = std::sync::Mutex::new(Some(started));
@@ -278,7 +287,9 @@ mod tests {
         );
         wait.await.unwrap();
         token.cancel();
-        let busy = acquire_worker(&pool).unwrap_err();
+        let busy = acquire_worker(&pool, Duration::from_millis(50))
+            .await
+            .unwrap_err();
         assert_eq!(busy.kind(), erp_sdk::ErrorKind::ResourceExhausted);
         assert_eq!(
             busy.message(),
@@ -291,5 +302,34 @@ mod tests {
         release.send(()).unwrap();
         assert!(matches!(worker.await.unwrap(), Err(ScriptError::Cancelled)));
         assert!(pool.try_acquire_owned().is_ok());
+    }
+
+    #[tokio::test]
+    async fn a_run_waits_for_a_worker_that_comes_free_in_time() {
+        let pool = Arc::new(Semaphore::new(1));
+        let held = acquire_worker(&pool, Duration::ZERO).await.unwrap();
+        let waiting = tokio::spawn({
+            let pool = Arc::clone(&pool);
+            async move { acquire_worker(&pool, Duration::from_secs(2)).await }
+        });
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        assert!(!waiting.is_finished(), "the second run waits while the worker is busy");
+        drop(held);
+        let permit = waiting.await.unwrap().unwrap();
+        assert_eq!(pool.available_permits(), 0);
+        drop(permit);
+        assert_eq!(pool.available_permits(), 1);
+    }
+
+    #[tokio::test]
+    async fn the_wait_for_a_worker_is_one_script_run_time() {
+        assert_eq!(WORKER_WAIT, ScriptLimits::MAX_TIME);
+        let pool = Arc::new(Semaphore::new(0));
+        let started = Instant::now();
+        let busy = acquire_worker(&pool, Duration::from_millis(80))
+            .await
+            .unwrap_err();
+        assert!(started.elapsed() >= Duration::from_millis(80));
+        assert_eq!(busy.kind(), erp_sdk::ErrorKind::ResourceExhausted);
     }
 }
