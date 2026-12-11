@@ -38,7 +38,7 @@ export interface ChatterOptions {
   readonly model: string;
   /** The record id, or undefined if unsaved. */
   readonly recordId?: number;
-  readonly threadSocket?: { company: number; csrf: string; retry: readonly [number, number] };
+  readonly threadSocket?: { company: number; companies?: readonly number[]; csrf: string; retry: readonly [number, number] };
   /** The RPC client to fetch store topics and post messages. */
   readonly rpc: RpcClient;
   readonly context?: Record<string, unknown>;
