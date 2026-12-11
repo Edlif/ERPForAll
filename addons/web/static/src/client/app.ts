@@ -349,12 +349,18 @@ export class HumanApp {
   private messagingStore?: MessagingStore;
   private discuss?: ReturnType<typeof renderDiscuss>;
 
+  /** The thread socket policy for the companies the page reads with: the active one first, then the other selected. */
+  private threadPolicy(reconnect: { company: number; csrf: string; retry: readonly [number, number] }):
+    { company: number; companies: readonly number[]; csrf: string; retry: readonly [number, number] } {
+    return { ...reconnect, company: this.activeCompanyIds[0]!, companies: [...this.activeCompanyIds] };
+  }
+
   private getDiscuss(): ReturnType<typeof renderDiscuss> {
     if (!this.discuss) {
       this.discuss = renderDiscuss({
         rpc: this.rpc, store: this.getMessagingStore(), uid: this.userId, userName: this.userName,
         context: this.context,
-        ...(this.threadReconnect ? { policy: { ...this.threadReconnect, company: this.activeCompanyIds[0]! } } : {}),
+        ...(this.threadReconnect ? { policy: this.threadPolicy(this.threadReconnect) } : {}),
         openWorkspace: () => this.run(async () => {
           const menu = [...this.menus.values()].find(item => item.parentId === null && item.module === "mail" && item.kind === "client" && item.action !== null);
           if (!menu?.action) throw new ClientError("permission", "The Discuss workspace is unavailable for this user.");
@@ -6621,7 +6627,7 @@ export class HumanApp {
       composeEmail: () => runFormAction(() => clickButton({ kind: "button", name: "action_open_external_email", label: "Email", variant: "secondary", confirm: null, invisible: null })),
       numericLocale: this.numericLocale, signal: this.lifetime.signal, form, state, view, headerHost, smartHost, asideHost, chatterHost, rpc: this.rpc, context: context,
       canEdit, recordEvents: true,
-      ...(this.threadReconnect && { threadSocket: this.threadReconnect }),
+      ...(this.threadReconnect && { threadSocket: this.threadPolicy(this.threadReconnect) }),
       messagingStore: this.getMessagingStore(), uid: this.userId, userName: this.userName,
       run: this.run, report: error => this.reportError(error), messages: this.messages, editorLocale: this.editorLocale,
       notify: message => this.messages.notifications.add(message, { level: "warning" }),
