@@ -95,6 +95,9 @@ export interface WidgetEnvironment extends FieldWidgetProps {
   context: Record<string, unknown>;
   run: (job: () => Promise<void>) => void;
   report: (error: unknown) => void;
+  /** A change that is on its way but has not reached `change` yet (a one2many line's own onchange): the owner holds
+   * Save and the other form actions until it settles, so they never run without it. */
+  hold?: (work: Promise<void>) => void;
 }
 /** Optional retained draft lifecycle. No engine implementation objects escape. */
 export interface DraftWidgetLifecycle {
