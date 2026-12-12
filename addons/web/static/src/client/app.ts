@@ -6045,6 +6045,16 @@ export class HumanApp {
     let scalarChange: Promise<void> | undefined;
     let queuedAction: (() => Promise<void>) | undefined;
     let createButton: HTMLButtonElement | undefined;
+    /** Runs the action queued behind a change, when the form it was queued on is still the one shown. */
+    const runQueued = (generation: number): void => {
+      if (queuedAction && generation === this.generation && !this.lifetime.signal.aborted && !this.expired) {
+        const next = queuedAction;
+        queuedAction = undefined;
+        this.run(next);
+      } else {
+        queuedAction = undefined;
+      }
+    };
     const runFormAction = (job: () => Promise<void>): void => {
       if (this.lifetime.signal.aborted || binding !== this.generation || this.expired) return;
       if (scalarChange) {
@@ -6625,6 +6635,18 @@ export class HumanApp {
       messagingStore: this.getMessagingStore(), uid: this.userId, userName: this.userName,
       run: this.run, report: error => this.reportError(error), messages: this.messages, editorLocale: this.editorLocale,
       notify: message => this.messages.notifications.add(message, { level: "warning" }),
+      // A one2many line's onchange runs before its line reaches the form: a Save clicked meanwhile is queued until
+      // the line change it leads to has landed (that change runs the queued action), or until it settles without one.
+      hold: work => {
+        const before = scalarChange;
+        const held: Promise<void> = (async () => { try { await before; } catch {} try { await work; } catch {} })();
+        scalarChange = held;
+        void held.then(() => {
+          if (scalarChange !== held) return;
+          scalarChange = undefined;
+          runQueued(binding);
+        });
+      },
       // A link clicked while a field's change is still on its way (a line dialog commits its line, then opens the link)
       // opens once that change has landed, so leaving the form asks about it; a change that failed reports itself and opens nothing.
       openRecord: async (model, id) => {
@@ -6658,13 +6680,10 @@ export class HumanApp {
         scalarChange = work;
         return work.finally(() => {
           if (scalarChange === work) scalarChange = undefined;
-          if (changeOk && queuedAction && changeGeneration === this.generation && !this.lifetime.signal.aborted && !this.expired) {
-            const next = queuedAction;
-            queuedAction = undefined;
-            this.run(next);
-          } else {
-            queuedAction = undefined;
-          }
+          // a change still on its way (a held line onchange) runs the queued action when it lands
+          if (changeOk && scalarChange !== undefined) return;
+          if (changeOk) runQueued(changeGeneration);
+          else queuedAction = undefined;
         });
       }),
       stage: (name, value) => {
@@ -6704,13 +6723,10 @@ export class HumanApp {
         scalarChange = work;
         return work.finally(() => {
           if (scalarChange === work) scalarChange = undefined;
-          if (changeOk && queuedAction && changeGeneration === this.generation && !this.lifetime.signal.aborted && !this.expired) {
-            const next = queuedAction;
-            queuedAction = undefined;
-            this.run(next);
-          } else {
-            queuedAction = undefined;
-          }
+          // a change still on its way (a held line onchange) runs the queued action when it lands
+          if (changeOk && scalarChange !== undefined) return;
+          if (changeOk) runQueued(changeGeneration);
+          else queuedAction = undefined;
         });
       })
     });

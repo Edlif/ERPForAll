@@ -77,6 +77,8 @@ let failRead: number | undefined, gone: number | undefined;
 let saved: Map<number, Record<string, unknown>>;
 /** The `vals` of each `web_save` of a note, in order. */
 let writes: Record<string, unknown>[];
+/** Set, a line's onchange answers only once it resolves. */
+let lineOnchange: Promise<void> | undefined;
 /** The client screen "Board" as it was mounted. */
 let board: ClientActionEnvironment | undefined;
 registerClientAction("demo.related_board", { create: async environment => {
@@ -91,7 +93,7 @@ const showModal = Object.getOwnPropertyDescriptor(HTMLDialogElement.prototype, "
 const closeDialog = Object.getOwnPropertyDescriptor(HTMLDialogElement.prototype, "close");
 
 beforeEach(() => {
-  extraMenus = false; failSearch = false; denyRelatedRecord = false; editableLines = false; failRead = undefined; gone = undefined; saved = new Map(); writes = []; board = undefined;
+  extraMenus = false; failSearch = false; denyRelatedRecord = false; editableLines = false; lineOnchange = undefined; failRead = undefined; gone = undefined; saved = new Map(); writes = []; board = undefined;
   Object.defineProperty(HTMLDialogElement.prototype, "showModal", { configurable: true, value(this: HTMLDialogElement) { this.open = true; } });
   Object.defineProperty(HTMLDialogElement.prototype, "close", { configurable: true, value(this: HTMLDialogElement) { this.open = false; } });
   configureClientTemplates([{
@@ -162,6 +164,7 @@ async function start(resolve: (model: string) => unknown = model => model === "r
     else if (call === "test.note/web_search_read" && failSearch) return new Response(JSON.stringify({ name: "erp.exceptions.ServerError", message: "The notes could not be read." }), { status: 500, headers: { "Content-Type": "application/json" } });
     else if (call === "test.note/web_search_read") value = { length: 2, records: [{ id: 5, name: "Source record" }, { id: 6, name: "Parent record" }] };
     else if (call === "test.note/default_get") value = { name: false, company_id: { id: 9, display_name: "Company record" }, parent_id: false, line_ids: [] };
+    else if (call === "test.note.line/onchange" && lineOnchange) { await lineOnchange; value = { value: {} }; }
     else if (call === "test.note/onchange" || call === "test.note.line/onchange") value = { value: {} };
     else if (call === "test.note/web_save") {
       const vals = body["vals"] as Record<string, unknown>, id = (body["ids"] as number[])[0] ?? 7;
@@ -481,6 +484,31 @@ test("a line changed in its dialog is saved with the form before a record opened
   await opened(root, "Company record");
   expect(JSON.stringify(writes)).toContain("Changed line");
   expect(trail(root)).toEqual(["Notes", "Source record", "Company record"]);
+});
+
+test("Save clicked while an inline line's onchange is on its way saves the line as typed", async () => {
+  editableLines = true;
+  let answerLine!: () => void;
+  lineOnchange = new Promise<void>(resolve => { answerLine = resolve; });
+  const { root, calls } = await start();
+  root.querySelector<HTMLTableCellElement>('tbody tr td[data-column="name"]')!.click();
+  const input = await vi.waitFor(() => {
+    const found = root.querySelector<HTMLInputElement>('tbody tr.x2many-row-editing td[data-column="name"] input');
+    expect(found).not.toBeNull();
+    return found!;
+  });
+  input.value = "Typed line";
+  input.dispatchEvent(new Event("change", { bubbles: true }));
+  await vi.waitFor(() => expect(calls).toContain("test.note.line/onchange"));
+  button(root, "Save")!.click();
+  // the save waits for the line: nothing is written while its onchange is on its way
+  await new Promise(resolve => setTimeout(resolve, 50));
+  expect(writes).toEqual([]);
+  answerLine();
+  await vi.waitFor(() => expect(writes).toHaveLength(1));
+  expect(JSON.stringify(writes[0])).toContain("Typed line");
+  await vi.waitFor(() => expect(root.textContent).toContain("Record saved."));
+  expect(root.textContent).not.toContain("Wait for the current operation to finish.");
 });
 
 test("a navigation that fails after the list drew its trail leaves the trail of the page that stays", async () => {
