@@ -557,6 +557,40 @@ fn final_state_forms_show_read_only_exactly_what_the_server_refuses() {
 }
 
 #[test]
+fn bank_statement_lines_are_served_as_a_list() {
+    use erp_fields::{Value, ValueMap};
+
+    run(async {
+        let (_db, orm, reader) = installed().await;
+        let mut tx = orm.begin(reader).await.unwrap();
+        let id: i64 = tx.query(
+            "SELECT res_id FROM ir_model_data WHERE module='account' AND name='view_bank_statement_line_list' AND model='ir.ui.view'",
+            &[],
+        ).await.unwrap()[0].get(0);
+        let list = vec![Value::list([Value::Int(id), Value::str("list")])];
+        // The lines table of a Bank Statement form asks for this list; a refused attribute fails the whole form.
+        let served = tx
+            .env()
+            .records("account.bank.statement.line")
+            .unwrap()
+            .call(&mut tx, "get_views", (list, 1_u64, None::<ValueMap>))
+            .await;
+        let payload = match served {
+            Ok(Value::Json(payload)) => payload,
+            other => panic!("the statement line list must be served: {other:?}"),
+        };
+        assert!(
+            payload["views"][0]["nodes"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|node| node["field"]["name"] == "matched_batch_id"),
+            "the list offers the payment batch column"
+        );
+    });
+}
+
+#[test]
 fn bank_reconciliation_offers_sent_inbound_batches_from_the_transaction_journal() {
     use erp_fields::{Value, ValueMap};
     use erp_sdk::expr::{EvalContext, eval_ast, wire::ValidatedAst};
