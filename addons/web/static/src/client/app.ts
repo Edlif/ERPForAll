@@ -1649,7 +1649,7 @@ export class HumanApp {
    *  shortcut: an action that answers a page, a dialog or a report is refused after it ran; send it through
    *  `consumeAction` once a script needs to open one from the Actions button. */
   private async runBound(action: BoundAction, model: string, ids: readonly number[], context: Record<string, unknown>, refresh: () => Promise<void>): Promise<void> {
-    const value = await runBoundAction(this.rpc, action, model, ids);
+    const value = await runBoundAction(this.rpc, action, model, ids, this.context);
     const result = value === false || value === null || value === undefined ? undefined
       : actionResult(await this.rpc.call(model, "erp_normalize_action_result", { wire_major: 1, result: value, context }));
     // the records may have changed whatever the action answered
