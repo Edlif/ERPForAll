@@ -88,6 +88,8 @@ export class RecordForm {
     userName?: string;
     composeEmail?: () => void;
     run(job: () => Promise<void>): void; report(error: unknown): void;
+    /** Handed to the field widgets (`hold` of the widget environment). */
+    hold?(work: Promise<void>): void;
     openRecord(model: string, id: number): Promise<void>;
     /** The page's cached view loader, handed to the field widgets (a relation dialog, the lines of a one2many). */
     views?: ViewLoader;
@@ -343,6 +345,7 @@ export class RecordForm {
         columnScope: this.env.uid === undefined ? undefined : JSON.stringify([this.env.uid, "form", state.model, this.env.view.id]),
         field: { ...node.field, widget: node.widget, label: node.label }, value: state.values[node.field.name], values: state.values, model: state.model, changed: state.isChanged(node.field.name), fields: state.currentFields, changeValues: this.env.changeValues ? changes => this.env.changeValues!(changes, this.focus()) : undefined, numericLocale: this.env.numericLocale, currencies: this.currencies, viewContext: "form",
         rpc: this.env.rpc, context: this.env.context, ...(this.env.messages ? { messages: this.env.messages } : {}), editorLocale: this.env.editorLocale, signal: this.env.signal, run: this.env.run, report: this.env.report,
+        ...(this.env.hold ? { hold: (work: Promise<void>) => this.env.hold!(work) } : {}),
         openRecord: this.env.openRecord, ...(this.env.views ? { views: this.env.views } : {}),
         ...(this.env.navigation ? { navigate: this.env.navigation.navigate, openAction: this.env.navigation.openAction } : {}),
         draft: {

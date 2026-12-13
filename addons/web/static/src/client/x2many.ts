@@ -340,6 +340,8 @@ export function one2manyField(environment: WidgetEnvironment): WidgetHandle {
           void tracked.catch(() => {});
           bridge.pendingOnchange = tracked;
         }
+        // The parent change comes only once this onchange answers: a Save clicked meanwhile waits for it.
+        environment.hold?.(work);
         void work.catch(error => { if (!environment.signal?.aborted) environment.report?.(error); });
       };
 
