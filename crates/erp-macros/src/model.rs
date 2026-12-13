@@ -312,6 +312,7 @@ fn parse_field(name: &str, attr: &syn::Attribute) -> syn::Result<FieldOut> {
             | "inverse"
             | "related"
             | "groups"
+            | "vault"
             | "search_method"
             | "collation"
             | "company_default_for") => {
@@ -333,6 +334,7 @@ fn parse_field(name: &str, attr: &syn::Attribute) -> syn::Result<FieldOut> {
             | "input_adapted"
             | "secret"
             | "encrypted"
+            | "encrypted_if_keyed"
             | "blind_index"
             | "bypass_search_access"
             | "delegate"

@@ -83,6 +83,7 @@ fn system(db: &TestDb) -> ModuleSystem {
             &erp_addon_reporting::ADDON,
             &erp_addon_sales_team::ADDON,
             &erp_addon_sale::ADDON,
+            &erp_addon_utm::ADDON,
             &erp_addon_crm::ADDON,
             &erp_addon_sale_crm::ADDON,
         ])
@@ -148,7 +149,9 @@ async fn install_and_read(demo: bool, queries: &[&str]) -> Vec<Vec<String>> {
         installed.data_notices
     );
     if demo {
-        let mut setup = installed.orm.begin(SUPERUSER_ID).await.unwrap();
+        let mut setup = erp_testkit::begin_audited_fixture(&installed.orm, SUPERUSER_ID)
+            .await
+            .unwrap();
         let xid = |row: &erp_orm::Row| -> i64 { row.get(0) };
         let company = xid(
             &setup

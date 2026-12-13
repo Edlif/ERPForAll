@@ -63,3 +63,86 @@ fn codes_and_labels() {
     assert!(is_code("STOCK_1") && !is_code("stock") && !is_code("1A") && !is_code(""));
     assert!(is_label("on_hand") && !is_label("OnHand") && !is_label("1a"));
 }
+
+#[test]
+fn requested_sections_reuse_the_evaluated_tree_and_preserve_visibility() {
+    let mut fixed = line("FIXED", Some(0), vec![2], &[]);
+    fixed.foldable = Foldable::Always;
+    let mut never = line("NEVER", Some(0), vec![4], &[]);
+    never.foldable = Foldable::Never;
+    let def = ReportDef {
+        id: 7,
+        name: "Sections".to_owned(),
+        provider: DEFINITION.to_owned(),
+        date_mode: DateMode::Single,
+        date_default: Preset::Today,
+        current_only: false,
+        comparison: false,
+        multi_company: false,
+        unfold_all: true,
+        hide_zero: HideZero::Never,
+        search_bar: false,
+        totals_below: false,
+        load_more_limit: 10,
+        columns: vec![],
+        order: vec![],
+        lines: vec![
+            line("TOP", None, vec![1, 3, 5], &[]),
+            fixed,
+            line("LEAF", Some(1), vec![], &[]),
+            never,
+            line("INSIDE", Some(3), vec![], &[]),
+            line("OPTIONAL", Some(0), vec![], &[]),
+            line("NEXT", None, vec![7], &[]),
+            line("LAST", Some(6), vec![], &[]),
+        ],
+    };
+    let values = [(0..8)
+        .filter(|x| *x != 5)
+        .map(|x| (x, Values::new()))
+        .collect()];
+    let root = LineId::root(7);
+    let render = |requested: &dyn Fn(&LineId) -> bool| {
+        let mut rows = Vec::new();
+        definition_lines(&def, &root, None, &values, (0, None), requested, &mut rows);
+        rows
+    };
+    assert_eq!(render(&|_| false).len(), 2);
+    let rows = render(&|id| id == &root.child(Segment::line("TOP")));
+    assert_eq!(
+        rows.iter().map(|r| r.name.as_str()).collect::<Vec<_>>(),
+        ["TOP", "FIXED", "LEAF", "NEVER", "NEXT"]
+    );
+    assert!(rows[0].unfolded && rows[0].unfoldable);
+    assert!(rows[1].unfolded && !rows[1].unfoldable);
+    assert!(!rows[3].unfolded && !rows[3].unfoldable);
+    assert!(!rows[4].unfolded && rows[4].unfoldable);
+    assert_eq!(render(&|_| true).last().unwrap().name, "LAST");
+}
+
+#[test]
+fn grouped_values_preserve_offsets_nulls_and_typed_comparison_keys() {
+    let groups = Groups::from_rows(
+        vec!["bucket".to_owned()],
+        vec!["qty:sum".to_owned(), "__count".to_owned()],
+        vec![
+            vec![GroupValue::Null, GroupValue::Int(5), GroupValue::Int(2)],
+            vec![GroupValue::Int(0), GroupValue::Null, GroupValue::Int(1)],
+            vec![GroupValue::Int(8), GroupValue::Int(-3), GroupValue::Int(6)],
+        ],
+    )
+    .unwrap();
+    let group = GroupField {
+        name: "bucket".to_owned(),
+        comodel: None,
+        integer: true,
+    };
+    let labels = ["qty", "count"];
+    let indexed = rows_by_key(&groups, &labels, &group).unwrap();
+    assert_eq!(indexed[&Key::Int(None)]["qty"], Some(Decimal::from(5)));
+    assert_eq!(indexed[&Key::Int(Some(0))]["qty"], Some(Decimal::ZERO));
+    let last = group_values(&groups, &labels, 2).unwrap();
+    assert_eq!(last, indexed[&Key::Int(Some(8))]);
+    assert_eq!(last["qty"], Some(Decimal::from(-3)));
+    assert_eq!(last["count"], Some(Decimal::from(6)));
+}

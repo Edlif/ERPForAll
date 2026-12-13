@@ -1,10 +1,12 @@
 /*! SPDX-License-Identifier: MIT OR Apache-2.0 */
 import { entryUrl } from "./support/entry-url.js";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import { registerFieldWidget, registerDebugItemProvider, configureClientTemplates, registerCommandCategory, commandCategories, registerCommandProvider, commandProviders, resolveFieldWidget } from "../src/client/registry.js";
+import { registerClientAction, registerFieldWidget, registerDebugItemProvider, configureClientTemplates, registerCommandCategory, commandCategories, registerCommandProvider, commandProviders, resolveFieldWidget } from "../src/client/registry.js";
 import { RecordForm } from "../src/client/record-form.js";
 import { HumanApp } from "../src/client/app.js";
-import { describeViews } from "../src/client/metadata.js";
+import { describeViews, type Field } from "../src/client/metadata.js";
+import { columnChoices } from "../src/client/column-choices.js";
+import { PopoverService } from "../src/client/popover.js";
 import { ClientError } from "../src/client/transport.js";
 import * as panelRecovery from "../src/client/panel-recovery.js";
 import { getActiveCommandPalette } from "../src/client/command-palette.js";
@@ -728,7 +730,7 @@ test("systray user menu displays company and CSRF-protected logout", async () =>
   expect(header.querySelector(".company-menu-name")?.textContent).not.toBe("");
   const rowLabels = [...dropdown.querySelectorAll(".user-menu-row")].map(row => row.textContent ?? "");
   expect(rowLabels[0]).toContain("Shortcuts");
-  expect(rowLabels.slice(1)).toEqual(["My preferences", "Sign out"]);
+  expect(rowLabels.slice(1)).toEqual(["My preferences", "Activate developer mode", "Sign out"]);
 
   const logoutForm = dropdown.querySelector<HTMLFormElement>("form")!;
   expect(logoutForm.action).toContain("/erp/session/logout");
@@ -898,15 +900,16 @@ test.each(["plain", "grouped"])("a %s list keeps invisible cells empty and opens
   ] };
   const views = { ...description, fields: { "test.note": { ...fields,
     amount: { ...fields.name, type: "integer", label: "Amount" }, visibility: { ...fields.name, label: "Visibility" },
+    source: { ...fields.name, label: "Source" },
   } }, views: description.views.map(view => view.type !== "list" ? view : {
-    ...view, nodes: [{ kind: "list", children: [1, 2] },
+    ...view, nodes: [{ kind: "list", children: [1, 2, 3] },
       { ...view.nodes[1], field: { model: "test.note", name: "amount" }, widget: "integer", label: "Amount", modifiers: { readonly: null, required: null, invisible } },
-      view.nodes[1]],
+      view.nodes[1], { ...view.nodes[1], field: { model: "test.note", name: "source" }, label: "Source", default_hidden: true }],
   }) };
   const action = { wire_major: 1, id: 20, name: "Notes", model: "test.note", target: "current",
     views: [{ id: 2, type: "list" }, { id: 1, type: "form" }], domain: null, context: null };
-  const records = [{ id: 5, name: "Private note", amount: 999, visibility: "private" },
-    { id: 6, name: "Public note", amount: 42, visibility: "public" }];
+  const records = [{ id: 5, name: "Private note", source: "Website", amount: 999, visibility: "private" },
+    { id: 6, name: "Public note", source: "Website", amount: 42, visibility: "public" }];
   const render = vi.spyOn(resolveFieldWidget("integer", "list"), "render");
   const calls: { path: string; body: Record<string, unknown> }[] = [];
   vi.stubGlobal("fetch", vi.fn(async (path: string, init: RequestInit) => {
@@ -938,7 +941,8 @@ test.each(["plain", "grouped"])("a %s list keeps invisible cells empty and opens
 
   root.querySelector<HTMLButtonElement>('[aria-label="Choose columns"]')!.click();
   const options = document.querySelector(".column-choices")!;
-  expect(options.textContent).toBe("Name");
+  expect(options.textContent).toBe("NameSource");
+  expect(options.querySelectorAll("input")[1]!.checked).toBe(false);
   const option = options.querySelector("input")!;
   option.click();
   expect(row(5).querySelector("[data-record-open]")?.getAttribute("aria-label")).toBe("Open record 5");
@@ -946,6 +950,36 @@ test.each(["plain", "grouped"])("a %s list keeps invisible cells empty and opens
   option.click();
   row(5).querySelector<HTMLButtonElement>("[data-record-open]")!.click();
   await vi.waitFor(() => expect(entryUrl().search).toContain("id=5"));
+});
+
+test("optional columns use their view defaults and retain scoped choices across visits", () => {
+  const field = (name: string, extra: Partial<Field> = {}): Field => ({
+    name, kind: "char", label: name, readonly: false, required: false,
+    selection: null, relation: null, relationField: null, ...extra,
+  });
+  const fields = [field("source", { defaultHidden: true }), field("name"), field("region"), field("secret", { invisible: true })];
+  const scope = "optional-columns-test";
+  const key = `erpforall.columns.${scope}`;
+  const report = vi.fn();
+  const popovers = new PopoverService(document.body, report);
+  const makeChoices = () => columnChoices(fields, scope, popovers, () => {}, report);
+  const names = () => makeChoices().visible().map(value => value.name);
+  const cell = document.createElement("th"); document.body.append(cell);
+  try {
+    expect(names()).toEqual(["name", "region"]);
+    localStorage.setItem(key, JSON.stringify(["region", "name", "secret"]));
+    expect(names()).toEqual(["name"]);
+    const choices = makeChoices(); choices.attach(cell);
+    cell.querySelector("button")!.click();
+    const labels = Array.from(document.querySelectorAll(".column-choices label"));
+    expect(labels.map(label => label.textContent)).toEqual(["source", "region"]);
+    labels[0]!.querySelector("input")!.click();
+    choices.dispose();
+    expect(names()).toEqual(["source", "name"]);
+    expect(report).not.toHaveBeenCalled();
+  } finally {
+    popovers.dispose(); cell.remove(); localStorage.removeItem(key);
+  }
 });
 
 test("one Actions menu beside the list title offers wrapping, selection actions and permitted file operations", async () => {
@@ -2106,6 +2140,14 @@ test("root /erp navigation reuses buildHomeContent with app search input and til
 
   const notesTile = content.querySelector<HTMLElement>('.app-tile[data-menu-id="10"]')!;
   const settingsTile = content.querySelector<HTMLElement>('.app-tile[data-menu-id="11"]')!;
+  settingsTile.focus();
+  settingsTile.dispatchEvent(new KeyboardEvent("keydown", { key: "s", ctrlKey: true, bubbles: true, cancelable: true }));
+  expect(searchInput.value).toBe("");
+  settingsTile.dispatchEvent(new KeyboardEvent("keydown", { key: "S", shiftKey: true, bubbles: true, cancelable: true }));
+  expect(document.activeElement).toBe(searchInput);
+  expect(searchInput.value).toBe("S");
+  expect(content.querySelector(".menu-result-label")?.textContent).toBe("Settings");
+  expect(content.querySelector('[aria-label="Settings / Technical / Notes"] .menu-result-context')?.textContent).toBe("Settings / Technical");
   expect(notesTile).not.toBeNull();
   expect(settingsTile).not.toBeNull();
 
@@ -2120,12 +2162,13 @@ test("root /erp navigation reuses buildHomeContent with app search input and til
   const search = (query: string) => { searchInput.value = query; searchInput.dispatchEvent(new Event("input")); };
   search("/set");
   expect(grid.hidden).toBe(true);
-  expect([...results.querySelectorAll('[role="option"]')].map(option => option.textContent)).toEqual([
+  expect([...results.querySelectorAll('[role="option"]')].map(option => option.getAttribute("aria-label"))).toEqual([
     "Settings", "Settings / Technical", "Settings / Technical / Notes"
   ]);
   search("technical notes");
   const destination = results.querySelector<HTMLAnchorElement>('[role="option"]')!;
-  expect(destination.textContent).toBe("Settings / Technical / Notes");
+  expect(destination.querySelector(".menu-result-label")?.textContent).toBe("Notes");
+  expect(destination.querySelector(".menu-result-context")?.textContent).toBe("Settings / Technical");
   expect(new URL(destination.href).searchParams.get("menu")).toBe("13");
   expect(searchInput.getAttribute("aria-activedescendant")).toBe(destination.id);
   search("no match");
@@ -2602,6 +2645,26 @@ test("mobile drawer exposes modal focus, toggle state and backdrop dismissal wit
   document.body.style.overflow = "";
 });
 
+test("typing in the open mobile drawer finds a nested menu and starts clean when reopened", async () => {
+  const root = await mobileNavigationFixture();
+  const drawer = root.querySelector<HTMLElement>(".mobile-drawer")!;
+  const input = drawer.querySelector<HTMLInputElement>(".drawer-menu-search")!;
+  const close = drawer.querySelector<HTMLButtonElement>(".drawer-close-btn")!;
+  close.dispatchEvent(new KeyboardEvent("keydown", { key: "a", bubbles: true, cancelable: true }));
+  expect(input.value).toBe("a");
+  expect(document.activeElement).toBe(input);
+  const option = drawer.querySelector('[role="option"]')!;
+  expect(option.getAttribute("aria-label")).toBe("Notes / Archive");
+  expect(input.getAttribute("aria-activedescendant")).toBe(option.id);
+  input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }));
+  expect(drawer.classList.contains("hidden")).toBe(true);
+  await vi.waitFor(() => expect(entryUrl().searchParams.get("menu")).toBe("11"));
+  root.querySelector<HTMLButtonElement>("[data-burger-menu]")!.click();
+  const reopened = root.querySelector<HTMLElement>(".mobile-drawer")!;
+  expect(reopened.querySelector<HTMLInputElement>(".drawer-menu-search")!.value).toBe("");
+  expect(reopened.querySelector<HTMLElement>(".mobile-drawer-content")!.hidden).toBe(false);
+});
+
 test("mobile drawer left swipe tracks drag, closes, and suppresses accidental menu activation", async () => {
   const root = await mobileNavigationFixture();
   const drawer = root.querySelector<HTMLElement>(".mobile-drawer")!;
@@ -2868,6 +2931,30 @@ test("resting on a menu entry loads its metadata in the background, so the click
     expect(count(calls, "web_search_read")).toBe(1);
   } finally {
     vi.useRealTimers();
+  }
+});
+
+test("data saver skips speculative menu requests and still loads the selected action", async () => {
+  const original = Object.getOwnPropertyDescriptor(navigator, "connection");
+  Object.defineProperty(navigator, "connection", { configurable: true, value: { saveData: true } });
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  try {
+    history.replaceState(null, "", "/erp");
+    const calls = metadataServer();
+    const root = host();
+    app = new HumanApp(root, bootstrap);
+    await app.start();
+    const tile = root.querySelector<HTMLElement>('.app-tile[data-menu-id="10"]')!;
+    tile.dispatchEvent(new Event("pointerover", { bubbles: true }));
+    await vi.advanceTimersByTimeAsync(200);
+    expect(count(calls, "erp_load_web_action_views")).toBe(0);
+    tile.click();
+    await vi.waitFor(() => expect(root.querySelector("tbody tr")).not.toBeNull());
+    expect(count(calls, "erp_load_web_action_views")).toBe(1);
+  } finally {
+    vi.useRealTimers();
+    if (original) Object.defineProperty(navigator, "connection", original);
+    else Reflect.deleteProperty(navigator, "connection");
   }
 });
 
@@ -3634,6 +3721,33 @@ test("a window action domain may name uid", async () => {
   expect(domains[0]).toEqual([["owner_id", "=", 2]]);
 });
 
+test("developer mode inspects the actual loaded form even without addon providers", async () => {
+  history.replaceState(null, "", "/erp/action-20/7?debug=1");
+  vi.stubGlobal("fetch", vi.fn(async (path: string) => new Response(JSON.stringify(
+    path.endsWith("erp_load_web_menus") ? {
+      wire_major: 1, registry_version: "r1", roots: [10],
+      nodes: [{ module: null, id: 10, parent_id: null, label: "Notes", action_id: 20, children: [], icon: null }]
+    } : (path.endsWith("erp_load_web_action") || path.endsWith("erp_load_web_action_views")) ? actionMetadata(path, {
+      wire_major: 1, id: 20, name: "Notes", model: "test.note", target: "current",
+      views: [{ id: 2, type: "list" }, { id: 1, type: "form" }], domain: null, context: null
+    }, description) : path.endsWith("get_views") ? description
+      : path.endsWith("web_read") ? [{ id: 7, name: "Private fixture value" }] : []
+  ), { headers: { "Content-Type": "application/json" } })));
+  const root = host(); app = new HumanApp(root, bootstrap); await app.start();
+  const toggle = root.querySelector<HTMLButtonElement>(".debug-menu-button")!;
+  expect(toggle.closest<HTMLElement>(".debug-menu-container")?.hidden).toBe(false);
+  toggle.click();
+  const panel = () => root.querySelector<HTMLElement>(".debug-technical-inspector pre");
+  await vi.waitFor(() => expect(panel()).not.toBeNull());
+  const context = JSON.parse(panel()!.textContent!);
+  expect(context).toMatchObject({
+    model: "test.note", actionId: 20, viewId: 1, viewType: "form", recordId: 7, registryVersion: "r1",
+    fields: [{ name: "name", type: "char", required: true, readonly: false, relation: null }]
+  });
+  expect(panel()!.textContent).not.toContain("Private fixture value");
+  expect(panel()!.textContent).not.toContain("test-token-not-secret");
+});
+
 /// Second review pass: the developer menu appears with ?debug=1 and re-opening it disposes the earlier render.
 test("the debug menu button shows with debug=1 and a reopen disposes the previous render", async () => {
   history.replaceState(null, "", "/erp?debug=1");
@@ -4194,8 +4308,16 @@ test("a list-only action has no open cell, no New button and no row navigation",
   expect(root.querySelector(".notification-danger, .client-notification[data-level=danger]")).toBeNull();
 });
 
-test("a menu wizard stays above the list until its button opens the result record", async () => {
-  history.replaceState(null, "", "/erp/action-20?menu=11");
+// From the home page no action is under the dialog: its result then opens from the dialog's own menu action.
+test.each([
+  ["a list", "/erp/action-20?menu=11", "record"],
+  ["the home page", "/erp", "record"],
+  ["the home page", "/erp", "screen"],
+] as const)("a menu wizard stays above %s (%s) until its button opens the result %s", async (_page, address, opens) => {
+  const home = address === "/erp";
+  let screen: unknown;
+  if (opens === "screen") registerClientAction("test.lead_report", { create: async env => { screen = env.action; return { dispose() {} }; } });
+  history.replaceState(null, "", address);
   const wizardDescription = {
     ...description,
     model: "test.wizard",
@@ -4231,7 +4353,9 @@ test("a menu wizard stays above the list until its button opens the result recor
             : actionMetadata(path, { wire_major: 1, id: 20, name: "Leads", model: "test.note", target: "current", views: [{ id: 2, type: "list" }, { id: 1, type: "form" }], domain: null, context: null }, description))
       : path.endsWith("get_views") ? (path.includes("test.wizard/") ? wizardDescription : description)
       : path.endsWith("erp_normalize_action_result") && body["result"] === "submitted"
-        ? { wire_major: 1, result: { kind: "current_window", name: "Submitted lead", model: "test.note", res_id: 51, views: [{ id: 1, type: "form" }], domain: [["id", "=", 51]], context: {} } }
+        ? { wire_major: 1, result: opens === "screen"
+            ? { kind: "client", id: 40, name: "Lead report", tag: "test.lead_report", params: { lead: 51 } }
+            : { kind: "current_window", name: "Submitted lead", model: "test.note", res_id: 51, views: [{ id: 1, type: "form" }], domain: [["id", "=", 51]], context: {} } }
       : path.endsWith("erp_normalize_action_result")
         ? { wire_major: 1, result: { kind: "window", name: "Submit Lead", model: "test.wizard", res_id: null, views: [{ id: 1, type: "form" }], context: {} } }
       : path.endsWith("default_get") ? { name: "New lead" }
@@ -4246,23 +4370,29 @@ test("a menu wizard stays above the list until its button opens the result recor
   const root = host();
   app = new HumanApp(root, bootstrap);
   await app.start();
-  await vi.waitFor(() => expect(root.querySelector("table[aria-label=Records] tbody tr")).not.toBeNull());
-  const submitItem = [...root.querySelectorAll<HTMLElement>("button, a")].find(node => node.textContent?.trim() === "Submit Lead");
-  expect(submitItem).toBeDefined();
-  submitItem!.click();
+  if (!home) await vi.waitFor(() => expect(root.querySelector("table[aria-label=Records] tbody tr")).not.toBeNull());
+  const submitItem = await vi.waitFor(() => {
+    const item = [...root.querySelectorAll<HTMLElement>("button, a")].find(node => node.textContent?.trim() === "Submit Lead");
+    expect(item).toBeDefined();
+    return item!;
+  });
+  submitItem.click();
   const submit = await vi.waitFor(() => {
     const button = document.querySelector<HTMLButtonElement>('.wizard-dialog [data-focus-key="button:submit"]');
     expect(button).not.toBeNull();
     return button!;
   });
   expect(document.querySelector(".wizard-dialog")?.textContent).toContain("Submit Lead");
-  expect(entryUrl().pathname).toBe("/erp/action-20");
-  expect(root.querySelector("table[aria-label=Records] tbody tr")?.textContent).toContain("Existing Lead");
+  expect(entryUrl().pathname).toBe(home ? "/erp" : "/erp/action-20");
+  if (!home) expect(root.querySelector("table[aria-label=Records] tbody tr")?.textContent).toContain("Existing Lead");
   expect(root.querySelector(".notification-danger, .client-notification[data-level=danger]")).toBeNull();
   submit.click();
-  await vi.waitFor(() => expect(root.querySelector<HTMLInputElement>('input[name="name"]')?.value).toBe("Submitted lead"));
+  if (opens === "screen") await vi.waitFor(() => expect(screen).toMatchObject({ tag: "test.lead_report", params: { lead: 51 } }));
+  else await vi.waitFor(() => expect(root.querySelector<HTMLInputElement>('input[name="name"]')?.value).toBe("Submitted lead"));
   expect(document.querySelector(".wizard-dialog")).toBeNull();
+  expect(entryUrl().pathname).toBe(home ? "/erp/action-25" : "/erp/action-20");
   expect(entryUrl().searchParams.get("method_action")).not.toBeNull();
+  expect(root.querySelector(".notification-danger, .client-notification[data-level=danger]")).toBeNull();
 });
 
 test("Control+C on Mac opens New from the list and dirty form shortcuts are anchored to their buttons", async () => {
@@ -4318,4 +4448,65 @@ test("New waits for the focused field change and lets the user cancel leaving th
   expect(entryUrl().search).toContain("id=5");
   expect(root.querySelector<HTMLInputElement>('input[name="name"]')?.value).toBe("Keep this edit");
   expect(log.saved).toEqual([]);
+});
+
+test("Edit layout opens the authorized editor for the active stored view without sending a record", async () => {
+  const base = pagedFetch(5, { unlink: [], offsets: [] });
+  const sources: unknown[] = [];
+  registerClientAction("view_editor.studio", { create: async env => {
+    sources.push(env.sourceView);
+    return { dispose() {} };
+  } });
+  const fetch = vi.fn(async (path: string, init: RequestInit) => {
+    if (path.endsWith("erp_load_web_menus")) return Response.json({
+      wire_major: 1, registry_version: "r1", roots: [10, 11], nodes: [
+        { module: null, id: 10, parent_id: null, label: "Notes", action_id: 20, action_kind: "window", children: [], icon: null },
+        { module: "view_editor", id: 11, parent_id: null, label: "Editor", action_id: 30, action_kind: "client", children: [], icon: null }
+      ]
+    });
+    if (path.endsWith("erp_load_web_client_action")) {
+      const body = JSON.parse(String(init.body));
+      expect(body.ids).toEqual([30]);
+      return Response.json({ wire_major: 1, result: { kind: "client", id: 30, name: "Editor", tag: "view_editor.studio", params: {} } });
+    }
+    if (path.endsWith("/onchange")) return Response.json({ value: {} });
+    return base(path, init);
+  });
+  vi.stubGlobal("fetch", fetch);
+  for (const [type, id] of [["list", 2], ["form", 1]] as const) {
+    history.replaceState(null, "", "/erp/action-20" + (type === "list" ? "" : "?id=5&view_type=form"));
+    const root = host();
+    app = new HumanApp(root, bootstrap);
+    await app.start();
+    root.querySelector<HTMLButtonElement>(type === "list" ? ".list-data-toggle-btn" : ".record-menu-btn")!.click();
+    const edit = root.querySelector<HTMLButtonElement>(".edit-layout-btn")!;
+    expect(edit.textContent).toBe("Edit layout");
+    if (type === "form") {
+      const input = root.querySelector<HTMLInputElement>('input[name="name"]')!;
+      input.value = "Pending";
+      input.dispatchEvent(new Event("change"));
+      await vi.waitFor(() => expect(input.disabled).toBe(false));
+      edit.click();
+      await vi.waitFor(() => expect(document.querySelector("dialog")?.textContent).toContain("Unsaved changes"));
+      [...document.querySelectorAll("dialog button")].find(b => b.textContent === "Cancel")!.dispatchEvent(new MouseEvent("click"));
+      await vi.waitFor(() => expect(document.querySelector("dialog")).toBeNull());
+      expect(root.querySelector<HTMLInputElement>('input[name="name"]')!.value).toBe("Pending");
+      expect(sources).toHaveLength(1);
+      root.querySelector<HTMLButtonElement>(".record-menu-btn")!.click();
+    }
+    edit.click();
+    if (type === "form") {
+      await vi.waitFor(() => expect(document.querySelector("dialog")).not.toBeNull());
+      [...document.querySelectorAll("dialog button")].find(b => b.textContent === "Discard")!.dispatchEvent(new MouseEvent("click"));
+    }
+    await vi.waitFor(() => expect(sources.at(-1)).toEqual({ model: "test.note", type, id }));
+    app.dispose();
+    root.remove();
+  }
+  expect(fetch.mock.calls.some(([path]) => path.endsWith("web_save"))).toBe(false);
+  vi.stubGlobal("fetch", base);
+  history.replaceState(null, "", "/erp/action-20");
+  app = new HumanApp(host(), bootstrap);
+  await app.start();
+  expect(document.querySelector(".edit-layout-btn")).toBeNull();
 });

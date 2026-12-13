@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- SPDX-License-Identifier: MIT OR Apache-2.0 -->
-<!-- Recurring & Deferred Entries: Accounting > Accounting > Recurring & Deferred -->
+<!-- Recurring & Deferred Entries: Accounting > Accounting > Recurring & Deferred, and Deferral Analysis -->
 <erp>
   <record id="view_account_recurring_entry_list" model="ir.ui.view">
     <field name="name">account.recurring.entry.list</field>
@@ -26,7 +26,8 @@
     <field name="arch" type="xml">
       <list create="0" edit="0" delete="0">
         <field name="sequence"/><field name="date"/><field name="amount"/>
-        <field name="move_id"/><field name="original_posted"/>
+        <field name="state" widget="badge" options="{'tone_info': ['planned'], 'tone_success': ['posted']}"/>
+        <field name="move_id"/>
       </list>
     </field>
   </record>
@@ -34,10 +35,11 @@
     <field name="name">account.recurring.period.form</field>
     <field name="model">account.recurring.period</field>
     <field name="arch" type="xml">
-      <form string="Issued Period" create="0" edit="0" delete="0">
+      <form string="Recognition Period" create="0" edit="0" delete="0">
         <sheet><group>
           <field name="entry_id" readonly="1"/><field name="sequence" readonly="1"/>
           <field name="date" readonly="1"/><field name="amount" readonly="1"/>
+          <field name="state" readonly="1"/>
           <field name="move_id" readonly="1"/><field name="original_posted" readonly="1"/>
         </group></sheet>
       </form>
@@ -67,31 +69,219 @@
             </group>
             <group>
               <field name="start_date" readonly="state != 'draft'"/>
-              <field name="period_months" readonly="state != 'draft'"/>
-              <field name="total_periods" readonly="state != 'draft'"/>
+              <field name="allocation_method" readonly="state != 'draft'"/>
+              <field name="end_date" readonly="state != 'draft'" invisible="allocation_method != 'daily'" required="allocation_method == 'daily'"/>
+              <field name="period_months" readonly="state != 'draft'" invisible="allocation_method == 'daily'"/>
+              <!-- the daily method counts the periods itself when the schedule starts -->
+              <field name="total_periods" readonly="state != 'draft' or allocation_method == 'daily'" invisible="allocation_method == 'daily' and state == 'draft'"/>
               <field name="total_amount" readonly="state != 'draft'"/>
               <field name="posted_periods" readonly="1"/>
               <field name="next_date" readonly="1"/>
               <field name="last_move_id" readonly="1" invisible="not last_move_id"/>
+              <field name="origin_move_id" readonly="1" invisible="not origin_move_id"/>
+              <field name="origin_line_id" readonly="1" invisible="not origin_line_id"/>
+              <field name="deferral_move_id" readonly="1" invisible="not deferral_move_id"/>
               <field name="currency_id" readonly="1"/>
               <field name="company_id" readonly="1"/>
             </group>
           </group>
-          <field name="issued_period_ids" readonly="1" invisible="not issued_period_ids"
-                 context="{'list_view_ref': 'account.view_issued_recognition_period_list', 'form_view_ref': 'account.view_issued_recognition_period_form'}"/>
-          <field name="issued_origin_ids" readonly="1" invisible="not issued_origin_ids"/>
+          <notebook>
+            <page string="Periods" name="periods">
+              <field name="issued_period_ids" readonly="1"
+                     context="{'list_view_ref': 'account.view_issued_recognition_period_list', 'form_view_ref': 'account.view_issued_recognition_period_form'}"/>
+            </page>
+            <page string="Original Items" name="origins" invisible="not issued_origin_ids">
+              <field name="issued_origin_ids" readonly="1"/>
+            </page>
+          </notebook>
         </sheet>
       </form>
     </field>
   </record>
 
-  <record id="action_account_recurring_entry" model="ir.actions.act_window">
-    <field name="name">Recurring &amp; Deferred</field>
-    <field name="res_model">account.recurring.entry</field>
-    <field name="view_mode">list,form</field>
-    <field name="view_id" ref="view_account_recurring_entry_list"/>
+  <record id="view_account_recurring_entry_search" model="ir.ui.view">
+    <field name="name">account.recurring.entry.search</field>
+    <field name="model">account.recurring.entry</field>
+    <field name="arch" type="xml">
+      <search string="Recurring &amp; Deferred">
+        <field name="name"/>
+        <field name="partner_id"/>
+        <filter name="filter_deferred_revenue" string="Deferred Revenue" domain="[('entry_kind', '=', 'deferred_revenue')]"/>
+        <filter name="filter_deferred_expense" string="Deferred Expense" domain="[('entry_kind', '=', 'deferred_expense')]"/>
+        <filter name="filter_recurring" string="Recurring Entries" domain="[('entry_kind', '=', 'recurring')]"/>
+        <separator/>
+        <filter name="filter_draft" string="Draft" domain="[('state', '=', 'draft')]"/>
+        <filter name="filter_running" string="Running" domain="[('state', '=', 'running')]"/>
+        <filter name="filter_done" string="Completed" domain="[('state', '=', 'done')]"/>
+        <group>
+          <filter name="groupby_kind" string="Schedule Type" context="{'group_by': 'entry_kind'}"/>
+          <filter name="groupby_state" string="Status" context="{'group_by': 'state'}"/>
+          <filter name="groupby_next_date" string="Next Posting Date" context="{'group_by': 'next_date:month'}"/>
+        </group>
+      </search>
+    </field>
   </record>
 
-  <menuitem id="menu_account_recurring_entry" name="Recurring &amp; Deferred" parent="menu_finance_entries" action="action_account_recurring_entry" sequence="55"/>
+  <record id="account_recurring_entry_pivot" model="ir.ui.view">
+    <field name="name">account.recurring.entry.pivot</field>
+    <field name="model">account.recurring.entry</field>
+    <field name="arch" type="xml">
+      <pivot string="Recurring Entries" display_quantity="1">
+        <field name="entry_kind" type="row"/>
+        <field name="state" type="col"/>
+      </pivot>
+    </field>
+  </record>
+  <record id="account_recurring_entry_graph" model="ir.ui.view">
+    <field name="name">account.recurring.entry.graph</field>
+    <field name="model">account.recurring.entry</field>
+    <field name="arch" type="xml">
+      <graph string="Recurring Entries" type="bar">
+        <field name="start_date" interval="month"/>
+        <field name="state"/>
+      </graph>
+    </field>
+  </record>
+  <record id="action_account_recurring_entry" model="ir.actions.act_window">
+    <field name="group_ids" eval="[Command.link(ref('account.group_account_readonly'))]"/>
+    <field name="name">Recurring &amp; Deferred</field>
+    <field name="res_model">account.recurring.entry</field>
+    <field name="view_mode">list,form,pivot,graph</field>
+    <field name="view_id" ref="view_account_recurring_entry_list"/>
+    <field name="search_view_id" ref="view_account_recurring_entry_search"/>
+  </record>
+
+  <menuitem id="menu_account_recurring_entry" name="Recurring &amp; Deferred" parent="menu_finance_entries" action="action_account_recurring_entry" groups="account.group_account_readonly" sequence="55"/>
   <record id="menu_account_recurring_entry" model="ir.ui.menu"><field name="web_icon">lucide:refresh-cw</field></record>
+
+  <!-- Deferral Analysis: the planned and posted periods of the deferral schedules -->
+  <record id="view_account_deferral_run_list" model="ir.ui.view">
+    <field name="name">account.deferral.run.list</field>
+    <field name="model">account.deferral.run</field>
+    <field name="arch" type="xml">
+      <list>
+        <field name="name"/><field name="company_id"/><field name="cutoff_date"/>
+        <field name="posted_count"/><field name="failed_count"/><field name="state" widget="badge"/>
+      </list>
+    </field>
+  </record>
+  <record id="view_account_deferral_run_form" model="ir.ui.view">
+    <field name="name">account.deferral.run.form</field>
+    <field name="model">account.deferral.run</field>
+    <field name="arch" type="xml">
+      <form string="Deferral Run">
+        <header>
+          <button name="action_post_due" type="object" string="Post Due Periods" class="btn-primary" groups="account.group_account_user" invisible="state != 'draft'"/>
+          <field name="state" widget="statusbar" statusbar_visible="draft,done"/>
+        </header>
+        <sheet>
+          <div class="oe_title"><h1><field name="name" readonly="state != 'draft'"/></h1></div>
+          <group>
+            <field name="company_id" readonly="state != 'draft'"/>
+            <field name="cutoff_date" readonly="state != 'draft'"/>
+            <field name="due_count" readonly="1" invisible="state != 'draft'"/>
+            <field name="posted_count" readonly="1" invisible="state == 'draft'"/>
+            <field name="failed_count" readonly="1" invisible="state == 'draft'"/>
+            <field name="failure_details" readonly="1" invisible="state == 'draft'"/>
+          </group>
+        </sheet>
+      </form>
+    </field>
+  </record>
+  <record id="action_account_deferral_run" model="ir.actions.act_window">
+    <field name="group_ids" eval="[Command.link(ref('account.group_account_readonly'))]"/>
+    <field name="name">Deferral Runs</field><field name="res_model">account.deferral.run</field>
+    <field name="view_mode">list,form</field><field name="view_id" ref="view_account_deferral_run_list"/>
+  </record>
+  <menuitem id="menu_account_deferral_run" name="Deferral Runs" parent="menu_finance_entries" action="action_account_deferral_run" groups="account.group_account_readonly" sequence="56"/>
+  <record id="menu_account_deferral_run" model="ir.ui.menu"><field name="web_icon">lucide:calendar-days</field></record>
+
+  <record id="view_recurring_period_analysis_pivot" model="ir.ui.view">
+    <field name="name">account.recurring.period.analysis.pivot</field>
+    <field name="model">account.recurring.period</field>
+    <field name="arch" type="xml">
+      <pivot string="Deferral Analysis">
+        <field name="entry_kind" type="row"/>
+        <field name="date" type="col" interval="month"/>
+        <field name="amount" type="measure"/>
+      </pivot>
+    </field>
+  </record>
+  <record id="view_recurring_period_analysis_graph" model="ir.ui.view">
+    <field name="name">account.recurring.period.analysis.graph</field>
+    <field name="model">account.recurring.period</field>
+    <field name="arch" type="xml">
+      <graph string="Deferral Analysis" type="bar">
+        <field name="date" interval="month"/>
+        <field name="amount" type="measure"/>
+      </graph>
+    </field>
+  </record>
+  <record id="view_recurring_period_analysis_list" model="ir.ui.view">
+    <field name="name">account.recurring.period.analysis.list</field>
+    <field name="model">account.recurring.period</field>
+    <field name="priority" eval="30"/>
+    <field name="arch" type="xml">
+      <list string="Deferral Analysis" create="0" edit="0" delete="0">
+        <field name="entry_id"/>
+        <field name="entry_kind"/>
+        <field name="date"/>
+        <field name="amount"/>
+        <field name="state" widget="badge" options="{'tone_info': ['planned'], 'tone_success': ['posted']}"/>
+        <field name="move_id"/>
+        <field name="currency_id" invisible="1"/>
+      </list>
+    </field>
+  </record>
+  <record id="view_recurring_period_analysis_search" model="ir.ui.view">
+    <field name="name">account.recurring.period.analysis.search</field>
+    <field name="model">account.recurring.period</field>
+    <field name="arch" type="xml">
+      <search string="Deferral Analysis">
+        <field name="entry_id"/>
+        <filter name="filter_planned" string="Planned" domain="[('state', '=', 'planned')]"/>
+        <filter name="filter_posted" string="Posted" domain="[('state', '=', 'posted')]"/>
+        <separator/>
+        <filter name="filter_deferred_revenue" string="Deferred Revenue" domain="[('entry_kind', '=', 'deferred_revenue')]"/>
+        <filter name="filter_deferred_expense" string="Deferred Expense" domain="[('entry_kind', '=', 'deferred_expense')]"/>
+        <group>
+          <filter name="groupby_entry" string="Schedule" context="{'group_by': 'entry_id'}"/>
+          <filter name="groupby_kind" string="Schedule Type" context="{'group_by': 'entry_kind'}"/>
+          <filter name="groupby_state" string="Status" context="{'group_by': 'state'}"/>
+          <filter name="groupby_date" string="Period" context="{'group_by': 'date:month'}"/>
+        </group>
+      </search>
+    </field>
+  </record>
+
+  <record id="action_account_deferral_analysis" model="ir.actions.act_window">
+    <field name="group_ids" eval="[Command.link(ref('account.group_account_readonly'))]"/>
+    <field name="name">Deferral Analysis</field>
+    <field name="res_model">account.recurring.period</field>
+    <field name="view_mode">pivot,graph,list</field>
+    <field name="view_id" ref="view_recurring_period_analysis_pivot"/>
+    <field name="search_view_id" ref="view_recurring_period_analysis_search"/>
+    <field name="domain">[('entry_kind', 'in', ['deferred_revenue', 'deferred_expense'])]</field>
+  </record>
+  <record id="action_account_deferral_analysis_pivot" model="ir.actions.act_window.view">
+    <field name="act_window_id" ref="action_account_deferral_analysis"/>
+    <field name="view_id" ref="view_recurring_period_analysis_pivot"/>
+    <field name="view_mode">pivot</field>
+    <field name="sequence" eval="10"/>
+  </record>
+  <record id="action_account_deferral_analysis_graph" model="ir.actions.act_window.view">
+    <field name="act_window_id" ref="action_account_deferral_analysis"/>
+    <field name="view_id" ref="view_recurring_period_analysis_graph"/>
+    <field name="view_mode">graph</field>
+    <field name="sequence" eval="20"/>
+  </record>
+  <record id="action_account_deferral_analysis_list" model="ir.actions.act_window.view">
+    <field name="act_window_id" ref="action_account_deferral_analysis"/>
+    <field name="view_id" ref="view_recurring_period_analysis_list"/>
+    <field name="view_mode">list</field>
+    <field name="sequence" eval="30"/>
+  </record>
+
+  <menuitem id="menu_account_deferral_analysis" name="Deferral Analysis" parent="menu_finance_entries" action="action_account_deferral_analysis" groups="account.group_account_readonly" sequence="57"/>
+  <record id="menu_account_deferral_analysis" model="ir.ui.menu"><field name="web_icon">lucide:chart-column</field></record>
 </erp>

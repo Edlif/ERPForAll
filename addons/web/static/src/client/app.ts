@@ -4,6 +4,7 @@ import { showExpiredSession } from "./status-page.js";
 import { readRelationChoice } from "./relation-picker.js";
 import { calendarProjections } from "./calendar-projection.js";
 import { setClientLanguage, t } from "./translate.js";
+import { openVaultDialog } from "./vault.js";
 import { clearProtectedTabState } from "./session-boundary.js";
 import { PanelCompatibilityError, PanelRecoverySafety, attemptPanelRecovery } from "./panel-recovery.js";
 import { loginReturnUrl } from "./login-return.js";
@@ -12,6 +13,7 @@ import { BIN_SIZE_CONTEXT, forgetBinaryContent } from "./binary-content.js";
 import { actionHotkeyModifier, createHotkeyController, type HotkeyBinding } from "@erpforall/elang";
 import { reportHotkeyError } from "../../../../../web/src/runtime/hotkeys.js";
 import { dropAbsentDashboardFilters, mountDashboard } from "./dashboard.js";
+import { dashboardKey } from "./dashboard-layout.js";
 import { admitRequestContext } from "./dashboard-card.js";
 import { SearchModel, createSearchBar, readSearchArch, applySearchDefaults, splitSearchDefaults, namesViewFilter, namesFavorite, favoriteStore, SEARCH_DEFAULT_PREFIX, type SearchArch, type FavoriteItem } from "./search/index.js";
 import { readMenuModule, readSettingsTarget } from "./settings-items.js";
@@ -25,7 +27,7 @@ import { ErrorDialog } from "./error-dialog.js";
 import { ClientErrorReporter, type ReportKind } from "./client-report.js";
 import { MobileDrawer } from "./mobile-drawer.js";
 import { documentScroller, lockDocumentScroll } from "./scroll-lock.js";
-import { headerMenuSearch, menuSearchResults } from "./header-search.js";
+import { headerMenuSearch, menuSearchResults, typeIntoMenuSearch } from "./header-search.js";
 import { indexMenus, searchMenus, type MenuDestination } from "./menu-search.js";
 import { columnChoices } from "./column-choices.js";
 import { resizeColumns } from "./columns.js";
@@ -74,8 +76,9 @@ import { RecordState, specification } from "./record.js";
 import { addressUrl, parseRoute, routeUrl, rpcId, RELATED_PAGE, type Route, isAddressSizeRefusal } from "./route.js";
 import "./services.js";
 import { type ServiceController } from "./services.js";
-import { clientActionRedirects, clientActions, listHeaderExtensions, serviceControllers, type ClientActionHandle, type ListHeaderHandle } from "./registry.js";
+import { clientActionRedirects, clientActions, listHeaderExtensions, serviceControllers, type ClientActionEnvironment, type ClientActionHandle, type ListHeaderHandle } from "./registry.js";
 import { mountControlPanel } from "./control-panel.js";
+import { printLayouts } from "./print-layouts.js";
 import { loadPrintReports, printDropdown, printRecords, type PrintableReport } from "./report-print.js";
 import { boundActionsDropdown, loadBoundActions, runBoundAction, type BoundAction } from "./bound-actions.js";
 import { listDataMenu, MAX_EXPORT_RECORDS } from "./list-data-menu.js";
@@ -101,9 +104,11 @@ import { NavigationStore } from "./navigation-store.js";
 import { commandProviders, commandCategories, commandSetups, systrayItems, userMenuItems, debugSections, debugItemProviders } from "./registry.js";
 import { openCommandPalette } from "./command-palette.js";
 import type { ActivityWindowAction } from "./activity-menu.js";
+import { bindScreenActions, screenActions } from "./screen-actions.js";
 import { renderSystray, type SystrayEnvironment } from "./systray.js";
 import { composeUserMenuItems, renderUserMenuItems, type UserMenuEnvironment } from "./user-menu.js";
-import { renderDebugMenu, createDebugCommandProvider, type DebugEnvironment } from "./debug-menu.js";
+import { renderDebugMenu, createDebugCommandProvider, type DebugEnvironment, type DebugItemProvider } from "./debug-menu.js";
+import { describeTechnicalScreen, technicalInspectorItems, type TechnicalScreen } from "./technical-inspector.js";
 import { createChoiceDropdown } from "./choice-dropdown.js";
 import { attachMenuDropdown } from "./menu-dropdown.js";
 import { navOverflowCount } from "./navbar-overflow.js";
@@ -176,6 +181,9 @@ function decorateViewButton(target: HTMLButtonElement, kind: SwitchableView): vo
   const label = el("span", kind === "list" ? "List" : kind === "pivot" ? "Pivot" : kind === "calendar" ? "Calendar" : kind === "gantt" ? "Gantt" : kind === "graph" ? "Graph" : kind === "kanban" ? "Kanban" : kind === "hierarchy" ? "Hierarchy" : kind === "activity" ? "Activity" : kind === "grid" ? "Period Grid" : kind === "map" ? "Map" : "Form", "view-button-label");
   target.replaceChildren(icon(kind === "list" ? "list" : kind === "pivot" ? "layout-grid" : kind === "calendar" ? "calendar-days" : kind === "gantt" ? "chart-bar" : kind === "graph" ? "chart-column" : kind === "kanban" ? "kanban" : kind === "hierarchy" ? "network" : kind === "activity" ? "clock" : kind === "grid" ? "layout-grid" : kind === "map" ? "map" : "panels-top-left"), label);
   target.title = `${label.textContent} view`;
+  if (kind !== "form" && !target.classList.contains("active")) {
+    bindScreenActions(target, [{ id: `view_${kind}`, label: target.title, run: () => target.click() }]);
+  }
 }
 
 interface Menu {
@@ -192,6 +200,7 @@ interface Menu {
 
 const MAX_CLIENT_STATE_BYTES = 16384;
 type ClientResult = Extract<ActionResult, { kind: "client" }>;
+type SourceView = ClientActionEnvironment["sourceView"];
 type MountedClient = { key: string; name: string; handle: ClientActionHandle };
 
 /** The `[id, type]` view requests of a window action, in action order. */
@@ -289,6 +298,9 @@ export class HumanApp {
   private officeSidebarHidden?: boolean;
   private headerMenuSearchReady: (() => void) | undefined;
   private current: Route = {};
+  private technicalScreen: TechnicalScreen | undefined;
+  private screenModel: string | undefined;
+  private listSelection: (() => number[]) | undefined;
   /**
    * The systray's copy of the shell context, published to every systray item once. It is a
    * separate object so the open-record keys (`active_model`/`active_id`/`active_ids`) can be
@@ -326,6 +338,8 @@ export class HumanApp {
   private service: ServiceController | undefined;
   /** Client action results kept for their route (`client:<n>`), bounded; and the state each client action left. */
   private readonly clientResults = new Map<string, ClientResult>();
+  /** The menu action of a dialog opened over a page without an action (the home page): what its result opens from. */
+  private readonly dialogAnchors = new WeakMap<WizardDialog, Route>();
   private readonly clientStates = new Map<string, unknown>();
   private readonly clientResultPage = newRequestId();
   private clientCounter = 0;
@@ -463,6 +477,7 @@ export class HumanApp {
     this.lifetime.signal.addEventListener("abort", () => appBarObserver?.disconnect(), { once: true });
     this.loading = requestLoading(host);
     this.rpc = new RpcClient(window.fetch.bind(window), () => this.expire(), () => this.loading.begin(), model => {
+      if (model === printLayouts()?.source) this.printReports.clear();
       if (invalidatesMetadata(model)) { this.metadata.clear(); this.methodActions.clear(); }
       if (model === "res.company" && !this.lifetime.signal.aborted) this.run(() => this.refreshFeatureNavigation());
       if (model === "approval.request.view") document.dispatchEvent(new Event("erp:activities-changed"));
@@ -582,6 +597,19 @@ export class HumanApp {
       }
       return list;
     } });
+    const launcherTyping = (event: KeyboardEvent): void => {
+      if (this.expired || this.mobileDrawer?.isOpen || this.userDropdownOpen ||
+          (this.current.action && !this.homeMenuOpen) || event.key.length > 2) return;
+      const panel = this.homeMenuOpen ? this.navigation.querySelector(".home-menu-overlay:not(.hidden) .home-menu-container")
+        : this.content.querySelector(".home-menu-container");
+      if (!panel || !(event.target instanceof Element)) return;
+      if (!(panel.contains(event.target) || event.target === this.content || event.target === document.body) ||
+          event.target.closest('.home-menu-backdrop-panel, [role="dialog"], dialog')) return;
+      const search = this.homeSearchInput(panel);
+      if (search) typeIntoMenuSearch(event, search);
+    };
+    document.addEventListener("keydown", launcherTyping);
+    this.disposeListeners.push(() => document.removeEventListener("keydown", launcherTyping));
     const scriptError = (event: ErrorEvent): void => {
       if (event.error instanceof Error) this.reportError(event.error, "error");
     };
@@ -677,6 +705,17 @@ export class HumanApp {
     if (menu) { menu.classList.remove("open"); menu.parentElement?.querySelector<HTMLElement>(".nav-dropdown-toggle")?.focus(); }
   }
 
+  private debugProviders(): DebugItemProvider[] {
+    // Snapshot the displayed view, not an uncommitted navigation or URL-provided model.
+    const screen = this.technicalScreen;
+    const recordId = this.record?.id;
+    return [() => technicalInspectorItems(screen, recordId, async value => {
+      if (!navigator.clipboard?.writeText) throw new ClientError("unsupported", "Clipboard access is unavailable. Select the technical context in the inspector instead.");
+      await navigator.clipboard.writeText(value);
+      this.notice("Technical context copied.");
+    }), ...[...debugItemProviders.entries()].map(([, provider]) => provider)];
+  }
+
   public openCommandPalette(options?: { namespace?: string; initialSearch?: string }): void {
     const providers = [...commandProviders.entries()].map(([, p]) => p);
     // The authorized menus are a built-in provider, so "Con" finds Contacts; an empty query lists the first ones.
@@ -702,7 +741,7 @@ export class HumanApp {
         loadPath: url => this.loadPath(url)
       };
       providers.push(createDebugCommandProvider(
-        [...debugItemProviders.entries()].map(([, p]) => p),
+        this.debugProviders(),
         debugSections,
         debugEnv
       ));
@@ -792,12 +831,23 @@ export class HumanApp {
     // A handle that arrives after this header was replaced is disposed, not added to the newer header's disposers.
     const headerStops = this.disposeHeader;
     const systrayNavigation = this.shellWideNavigation(() => this.disposeHeader === headerStops);
+    const screenActive = () => this.disposeHeader === headerStops && !this.expired && !this.busy && !this.actionPending
+      && !this.uncertainMethod && !this.messages.block.blocked && this.shownGeneration === this.generation;
     const systrayEnv: SystrayEnvironment = {
       userId: this.userId,
       csrfToken: text(object(bootstrap["csrf"])["logout"], "session token"),
       rpc: this.rpc,
       context: this.context,
       assistantContext: this.systrayContext,
+      screenModel: () => this.screenModel,
+      screenSelection: () => this.listSelection?.() ?? [],
+      screenActions: () => screenActions(this.content, screenActive),
+      findMenus: query => !query.trim() ? [] : searchMenus(this.menuDestinations, query).slice(0, 6).map(entry => ({
+        label: entry.path,
+        open: () => {
+          if (screenActive() && this.menuDestinations.includes(entry)) this.run(() => this.navigate(this.menuDestinationRoute(entry)));
+        },
+      })),
       openRecord: async (model, id) => { if (this.disposeHeader === headerStops) await this.openRelatedRecord(model, id); },
       run: job => this.run(job),
       report: err => this.reportError(err),
@@ -814,9 +864,8 @@ export class HumanApp {
     }).catch(error => this.reportError(error));
 
     if (this.debug) {
-      // No registered debug item provider: nothing to list, so no trigger (an empty dropdown is a sliver).
+      // Debug mode always offers the built-in inspector, even before addons register providers.
       const debugMenuContainer = el("div", undefined, "debug-menu-container");
-      debugMenuContainer.hidden = debugItemProviders.entries().length === 0;
       const debugDropdown = el("div", undefined, "debug-menu-dropdown");
       let debugHandle: { dispose(): void } | undefined;
       this.disposeHeader.push(() => debugHandle?.dispose());
@@ -846,7 +895,7 @@ export class HumanApp {
           debugHandle = undefined;
           renderDebugMenu(
             debugDropdown,
-            [...debugItemProviders.entries()].map(([, p]) => p),
+            this.debugProviders(),
             debugSections,
             debugEnv,
             () => { dropdownHelper.close(false); }
@@ -1195,7 +1244,42 @@ export class HumanApp {
       this.openCommandPalette();
     });
     const divider = (): HTMLElement => { const rule = el("div", undefined, "user-menu-divider"); rule.setAttribute("role", "separator"); return rule; };
-    userDropdown.append(userInfo, divider(), shortcutsBtn, preferencesBtn, ...(this.approvalsMenu() ? [approvalBtn] : []), customUserMenuContainer, divider(), logoutForm);
+    const developerToggle = el("button", this.debug ? "Deactivate developer mode" : "Activate developer mode", "user-menu-row");
+    developerToggle.type = "button";
+    developerToggle.prepend(icon("wrench"));
+    developerToggle.addEventListener("click", () => {
+      this.userDropdownOpen = false;
+      userDropdown.classList.remove("open");
+      const route = { ...this.current };
+      if (this.debug) delete route.debug;
+      else route.debug = "1";
+      // The server reads debug at page load. Use the existing leave guard before reloading.
+      this.run(() => this.loadPath(routeUrl(route)));
+    });
+    const vaultButtons: HTMLButtonElement[] = [];
+    const vaults = bootstrap["vaults"];
+    if (Array.isArray(vaults)) {
+      for (const item of vaults) {
+        if (!Array.isArray(item) || typeof item[0] !== "string" || typeof item[1] !== "boolean" || typeof item[2] !== "boolean") continue;
+        const [name, steward, active] = item as [string, boolean, boolean];
+        const domain = name.slice(name.indexOf(".") + 1).replaceAll("_", " ");
+        const label = domain.charAt(0).toUpperCase() + domain.slice(1) + " vault";
+        const entry = el("button", label, "user-menu-row");
+        entry.type = "button";
+        entry.onclick = () => {
+          this.userDropdownOpen = false;
+          userDropdown.classList.remove("open");
+          this.run(async () => {
+            if (await this.canLeave()) openVaultDialog(this.messages.dialogs, name, label, steward, active, token.value, () => {
+              clearProtectedTabState();
+              window.location.reload();
+            });
+          });
+        };
+        vaultButtons.push(entry);
+      }
+    }
+    userDropdown.append(userInfo, divider(), shortcutsBtn, preferencesBtn, ...vaultButtons, ...(this.approvalsMenu() ? [approvalBtn] : []), customUserMenuContainer, developerToggle, divider(), logoutForm);
     for (const row of userDropdown.querySelectorAll<HTMLElement>(".user-menu-row")) row.setAttribute("role", "menuitem");
     userDropdown.setAttribute("role", "menu");
     userDropdown.addEventListener("keydown", (e: KeyboardEvent) => {
@@ -1251,7 +1335,7 @@ export class HumanApp {
     for (const stop of [...this.disposeWidgets, ...this.disposeListeners, ...this.disposeHeader]) release(stop);
     for (const stop of this.disposeNavMenus) release(stop);
     this.disposeWidgets = []; this.disposeListeners = []; this.disposeHeader = []; this.disposeNavMenus = [];
-    this.record = undefined; this.service = undefined; this.clientMounted = undefined; this.pendingClient = undefined; this.clientResults.clear(); this.clientStates.clear(); this.pendingInvocation = undefined; this.methodActions.clear();
+    this.record = undefined; this.technicalScreen = undefined; this.service = undefined; this.clientMounted = undefined; this.pendingClient = undefined; this.clientResults.clear(); this.clientStates.clear(); this.pendingInvocation = undefined; this.methodActions.clear();
     release(() => this.messages.dispose());
     if (errors.length) throw new AggregateError(errors, "Application scope cleanup failed.");
   }
@@ -1629,7 +1713,15 @@ export class HumanApp {
   private reportsOf(model: string): Promise<PrintableReport[]> {
     const known = this.printReports.get(model);
     if (known) return known;
-    const loading = loadPrintReports(this.rpc, model, { background: true });
+    const builtin = loadPrintReports(this.rpc, model, { background: true });
+    const provider = printLayouts();
+    const loading: Promise<PrintableReport[]> = provider
+      ? Promise.all([builtin, provider.reports(this.rpc, this.currentCompanyId, model).catch(error => {
+        this.reportError(error);
+        if (this.printReports.get(model) === loading) this.printReports.delete(model);
+        return [];
+      })]).then(([standard, custom]) => standard.concat(custom))
+      : builtin;
     this.printReports.set(model, loading);
     loading.catch(() => { if (this.printReports.get(model) === loading) this.printReports.delete(model); });
     return loading;
@@ -1750,6 +1842,8 @@ export class HumanApp {
 
   /** Load what a menu entry's navigation would load first, so the click waits only for its data. */
   private async prefetchMenu(menuId: number): Promise<void> {
+    const connection = (navigator as Navigator & { connection?: { saveData?: boolean; effectiveType?: string } }).connection;
+    if (!navigator.onLine || connection?.saveData || connection?.effectiveType === "slow-2g" || connection?.effectiveType === "2g") return;
     const target = this.defaultActionForMenu(menuId);
     if (!target || this.expired || this.menus.get(target.menu)?.kind === "client") return;
     const action = await this.windowAction(target.action, { background: true });
@@ -1809,11 +1903,16 @@ export class HumanApp {
     return undefined;
   }
 
+  private homeSearchInput(panel: Element): HTMLInputElement | null {
+    const home = panel.querySelector<HTMLInputElement>(".home-menu-search");
+    // Office Blue uses the header combobox when the home page's inline field is hidden.
+    return home && home.offsetParent === null && !this.homeMenuOpen
+      ? this.header.querySelector<HTMLInputElement>(".office-header-search input") ?? home : home;
+  }
+
   private toggleHomeMenu(): void {
     if (!this.current.action) {
-      // Office Blue hides the home screen's search box where its header search is shown; focus the one on screen.
-      const home = this.content.querySelector<HTMLInputElement>(".home-menu-search");
-      (home && home.offsetParent !== null ? home : this.header.querySelector<HTMLInputElement>(".office-header-search input") ?? home)?.focus();
+      this.homeSearchInput(this.content)?.focus();
       return;
     }
     this.homeMenuOpen = !this.homeMenuOpen;
@@ -2512,7 +2611,21 @@ export class HumanApp {
         drawerApps.append(item);
       }
       drawerContent.append(drawerApps);
-      mobileDrawer.append(drawerContent);
+      const drawerInput = el("input", undefined, "drawer-menu-search");
+      const drawerSearch = menuSearchResults(drawerInput, {
+        find: query => searchMenus(this.menuDestinations, query),
+        href: entry => routeUrl(this.menuDestinationRoute(entry)),
+        choose: entry => {
+          this.closeMobileDrawer();
+          this.run(() => this.navigate(this.menuDestinationRoute(entry)));
+        },
+      }, true);
+      drawerInput.addEventListener("input", () => {
+        drawerContent.hidden = !!drawerInput.value.trim();
+        drawerSearch.render();
+      });
+      mobileDrawer.addEventListener("keydown", event => typeIntoMenuSearch(event, drawerInput));
+      mobileDrawer.append(drawerInput, drawerSearch.results, drawerContent);
 
       this.navigation.append(burgerBtn, appSwitcher, sections, homeOverlay, backdrop, mobileDrawer, this.buildOfficeNavigation(route));
       // The row is fitted now, again once the web font has its real widths, and on every resize.
@@ -2629,7 +2742,7 @@ export class HumanApp {
     }
   }
 
-  private async navigate(route: Route, initial = false, fromHistory = false, invocation?: { caller: RecordState; generation: number }, options?: { autosave?: boolean; target?: "current" | "main" | "new"; showRefusedPage?: boolean; stack?: boolean }): Promise<void> {
+  private async navigate(route: Route, initial = false, fromHistory = false, invocation?: { caller: RecordState; generation: number }, options?: { autosave?: boolean; target?: "current" | "main" | "new"; showRefusedPage?: boolean; stack?: boolean; sourceView?: SourceView }): Promise<void> {
     if(this.debug)route={...route,debug:"1"};
     // The page's companies stay in the address: a route that names none (a menu, a breadcrumb, addon code) keeps
     // them, so a reload or a copied link opens the same companies. A history entry is restored as it was recorded.
@@ -2705,6 +2818,9 @@ export class HumanApp {
       }
       const staging = el("div");
       let nextRecord: RecordState | undefined;
+      let nextTechnicalScreen: TechnicalScreen | undefined;
+      let nextModel: string | undefined;
+      let nextSelection: (() => number[]) | undefined;
       let nextService: ServiceController | undefined;
       let nextDispose: (() => void) | undefined;
       let nextSettle: (() => void) | undefined;
@@ -2718,7 +2834,7 @@ export class HumanApp {
       } else if (persistedClient || !persistedWindow && this.isClientRoute(route)) {
         this.homeMenuOpen = false;
         this.pendingClient = undefined;
-        const mountedClient = await this.mountClientAction(route, staging, generation, stagedDisposers, persistedClient);
+        const mountedClient = await this.mountClientAction(route, staging, generation, stagedDisposers, persistedClient, options?.sourceView);
         panelDispose = mountedClient.panelDispose;
         nextService = mountedClient.service;
         nextDispose = mountedClient.dispose;
@@ -2762,6 +2878,8 @@ export class HumanApp {
         const viewType = route.view_type ?? defaultViewType(views, route.id, kanban?.fields, Boolean(kanban && kanbanRoot(kanban).defaultGroupBy));
         const view = description.views.get(viewType);
         if (!view) throw new ClientError("unsupported", "The requested view is unavailable.");
+        nextModel = model;
+        if (this.debug) nextTechnicalScreen = describeTechnicalScreen(model, entry ? null : actionId, view, this.registry);
 
         if (route.kanban_scope !== undefined && view.type !== "kanban") {
           const board = description.views.get("kanban");
@@ -2837,6 +2955,7 @@ export class HumanApp {
           if (canCreate) controls.append(actionButton("New", () => this.run(() => this.navigate({ ...route, id: undefined, view_type: "form" })), "primary"));
           const list = await this.listView(staging, panel, actionTitle, description, view, route, generation, actionHelp, views as [number | null, string][], {baseDomain: actionDomain, context, hasForm, canCreate, searchDefaults});
           nextDispose = list.dispose;
+          nextSelection = list.selection;
           nextSettle = list.settle;
           nextRestore = list.restore;
           stagedDisposers.push(nextDispose);
@@ -2901,6 +3020,9 @@ export class HumanApp {
       stagedDisposers.length = 0;
 
       this.record = nextRecord;
+      this.technicalScreen = nextTechnicalScreen;
+      this.screenModel = nextModel;
+      this.listSelection = nextSelection;
       this.service = nextService;
       if (this.listResume && (!nextRecord || this.listResume.url !== routeUrl(listRouteOf(route)))) this.listResume = undefined;
       this.current = route;
@@ -2913,6 +3035,7 @@ export class HumanApp {
       this.renderNavigation(route);
 
       this.content.replaceChildren(...staging.childNodes);
+      document.dispatchEvent(new Event("erp:screen-changed"));
       nextSettle?.();
       this.currentUrl = routeUrl(route);
       if (fromHistory && route !== requestedRoute) {
@@ -2955,7 +3078,7 @@ export class HumanApp {
     }
     if (pendingDialog && !this.expired && this.generation === previousGeneration) {
       const origin = { ...this.current };
-      await this.openWindowDialog(
+      const dialog = await this.openWindowDialog(
         pendingDialog,
         undefined,
         previousGeneration,
@@ -2968,6 +3091,7 @@ export class HumanApp {
         undefined,
         this.context,
       );
+      if (dialog && !origin.action && route.action) this.dialogAnchors.set(dialog, { action: route.action, ...(route.menu ? { menu: route.menu } : {}) });
     }
   }
 
@@ -2989,11 +3113,16 @@ export class HumanApp {
     for (const dispose of this.disposeWidgets) dispose();
     this.disposeWidgets = [() => page.dispose()];
     this.record = undefined;
+    this.technicalScreen = undefined;
     this.service = undefined;
     this.breadcrumbs.clear();
     this.current = home;
     this.renderNavigation(home);
     this.content.replaceChildren(page.element);
+    this.screenModel = undefined;
+    this.listSelection = undefined;
+    this.syncSystrayRecord();
+    document.dispatchEvent(new Event("erp:screen-changed"));
     this.currentUrl = routeUrl(home);
     if (initial || fromHistory) this.writeHistory("replace", this.historyIndex, this.currentUrl);
     else this.writeHistory("push", ++this.historyIndex, this.currentUrl);
@@ -4077,7 +4206,10 @@ export class HumanApp {
         body.replaceChildren(noRecords());
         return;
       }
-      cards = renderKanbanCards({ layout, records: page.records, open, renderField });
+      const layoutKey = view.fields.some(field => field.widget === "dashboard_card") && route.method_action === undefined
+        ? dashboardKey(this.userId, this.currentCompanyId, this.activeCompanyIds, route.action, view.id)
+        : undefined;
+      cards = renderKanbanCards({ layout, records: page.records, open, renderField, layoutKey });
       body.replaceChildren(cards.node);
     };
     if (sectionsPanel) {
@@ -4615,7 +4747,7 @@ export class HumanApp {
     return restored;
   }
 
-  private async listView(staging: HTMLElement, panel: HTMLElement, actionTitle: string, description: Description, view: View, route: Route, generation: number, actionHelp?: string, availableViews?: [number | null, string][], scope?: {baseDomain: unknown[]; context: Record<string, unknown>; hasForm: boolean; canCreate: boolean; searchDefaults?: ReadonlyMap<string, unknown>}): Promise<{ dispose: () => void; settle: () => void; restore: () => void }> {
+  private async listView(staging: HTMLElement, panel: HTMLElement, actionTitle: string, description: Description, view: View, route: Route, generation: number, actionHelp?: string, availableViews?: [number | null, string][], scope?: {baseDomain: unknown[]; context: Record<string, unknown>; hasForm: boolean; canCreate: boolean; searchDefaults?: ReadonlyMap<string, unknown>}): Promise<{ dispose: () => void; settle: () => void; restore: () => void; selection: () => number[] }> {
     const context = scope?.context ?? this.context, baseDomain = scope?.baseDomain ?? [], hasForm = scope?.hasForm ?? true, canCreate = scope?.canCreate ?? hasForm;
     const cellNavigation = this.pageNavigation(generation, route, () => actionTitle);
     const fieldStops: (() => void)[] = [];
@@ -4727,6 +4859,7 @@ export class HumanApp {
     if (strip && (dashboardAction === undefined || view.id === undefined)) throw new ClientError("unsupported", "Dashboard requires a saved window action and list view.");
     const dashboard = strip ? mountDashboard({
       config: strip,
+      layoutKey: dashboardKey(this.userId, this.currentCompanyId, this.activeCompanyIds, route.action, view.id),
       read: (domain, period) => this.rpc.call(description.model, "erp_read_dashboard", {
         action_id: dashboardAction, view_id: view.id, revision: strip.revision,
         period, domain_scope: domain, context,
@@ -4908,7 +5041,9 @@ export class HumanApp {
     }), error => this.reportError(error), () => this.boundOf(description.model));
     selectionBox.append(selectionCount, print.node, bound.node);
 
+    const editLayout = this.layoutEditor(view, description.model);
     const dataMenu = listDataMenu({
+      ...(editLayout ? { editLayout: () => this.run(editLayout) } : {}),
       rpc: this.rpc, model: description.model, context, dialogs: this.messages.dialogs,
       canImport: canCreate && view.canEdit !== false && !isFalsy(context["edit"]),
       ...(canDelete ? { deleteSelected: removeSelection } : {}),
@@ -5068,7 +5203,9 @@ export class HumanApp {
     const markListUnavailable = (): void => {
       count.textContent = "Results unavailable";
       previous.disabled = true; next.disabled = true; pageNumbers.replaceChildren();
-      selectedIds.clear(); dataMenu.updateSelection(); selectionBox.style.display = "none"; selectionCount.textContent = "0 selected";
+      selectedIds.clear(); dataMenu.updateSelection();
+      if (this.shownGeneration === generation) document.dispatchEvent(new Event("erp:selection-changed"));
+      selectionBox.style.display = "none"; selectionCount.textContent = "0 selected";
       if (results.isConnected) this.listContext = undefined;
       const message = el("p", "Unable to load these records. Adjust the search or reload the page.", "list-load-error");
       message.setAttribute("role", "alert"); results.replaceChildren(message);
@@ -5113,7 +5250,10 @@ export class HumanApp {
         if (mine !== request || generation !== this.generation || this.expired) return;
       }
       // A new page, search, sort or reload shows other rows; a selection must never outlive what is on screen.
-      selectedIds.clear();
+      if (selectedIds.size) {
+        selectedIds.clear();
+        if (this.shownGeneration === generation) document.dispatchEvent(new Event("erp:selection-changed"));
+      }
       const readGroups = () => grouping ? decodeGroups(response, grouping, pageSize, { spec: groupName!, aggregates: activeAggregates() }) : undefined;
       let groups: ReturnType<typeof decodeGroups> | undefined, length: number;
       try {
@@ -5173,6 +5313,7 @@ export class HumanApp {
       const updateSelectionUI = (): void => {
         dataMenu.updateSelection();
         selectionCount.textContent = `${selectedIds.size} selected`;
+        if (this.shownGeneration === generation) document.dispatchEvent(new Event("erp:selection-changed"));
         selectionBox.style.display = selectedIds.size > 0 ? "inline-flex" : "none";
         headerCheckbox.checked = rows.length > 0 && selectedIds.size === rows.length;
         headerCheckbox.indeterminate = selectedIds.size > 0 && selectedIds.size < rows.length;
@@ -5507,6 +5648,7 @@ export class HumanApp {
         if (this.rememberList === remember) this.rememberList = undefined;
         choices.dispose(); for (const stop of fieldStops.splice(0)) stop(); disposeHeaders(); listSidebar?.dispose(); groupedModel?.dispose(); disposeActionMenu(); disposeQuickFilters(); disposePageSize(); searchBar.dispose(); dashboard?.dispose();
       },
+      selection: () => Array.from(selectedIds),
       settle: () => { this.rememberList = remember; settleColumns?.(); },
       restore: () => {
         if (!resume) return;
@@ -5532,6 +5674,18 @@ export class HumanApp {
     this.clientResults.set(key, result);
     if (this.clientResults.size > 64) { const oldest = this.clientResults.keys().next().value; if (oldest !== undefined) this.clientResults.delete(oldest); }
     return key;
+  }
+
+  /** Resolve only the current user's installed editor menu. The standard navigation path
+   * checks unsaved edits and loads the authorized client action before handing off the view. */
+  private layoutEditor(view: View, model: string): (() => Promise<void>) | undefined {
+    const { id, type } = view;
+    if (!id || (type !== "list" && type !== "form") || !clientActions.has("view_editor.studio")) return;
+    const menu = [...this.menus.values()].find(item => item.module === "view_editor" &&
+      item.parentId === null && item.kind === "client" && item.action !== null);
+    if (!menu) return;
+    const route = { action: String(menu.action), menu: String(menu.id) };
+    return () => this.navigate(route, false, false, undefined, { sourceView: { id, type, model } });
   }
 
   private approvalsMenu(): Menu | undefined {
@@ -5563,11 +5717,12 @@ export class HumanApp {
   }
 
   /** Mount the registered screen of a client action into `staging`: an unregistered tag mounts nothing. */
-  private async mountClientAction(route: Route, staging: HTMLElement, generation: number, stagedDisposers: (() => void)[], persisted?: ClientResult): Promise<{ panelDispose: () => void; service: ServiceController; handle: ClientActionHandle; dispose: () => void }> {
+  private async mountClientAction(route: Route, staging: HTMLElement, generation: number, stagedDisposers: (() => void)[], persisted?: ClientResult, sourceView?: SourceView): Promise<{ panelDispose: () => void; service: ServiceController; handle: ClientActionHandle; dispose: () => void }> {
     const kept = route.method_action ? this.clientResults.get(route.method_action) : undefined;
     if (route.method_action && !kept) throw new ClientError("validation", "This client action has expired. Open its originating menu again.");
     const result = kept ?? persisted ?? await this.loadClientAction(rpcId(route.action!));
     if (!clientActions.has(result.tag)) throw new ClientError("unsupported", `Client action '${result.tag}' is declared by the server but not registered by this page. Reload the page.`);
+    if (sourceView && result.tag !== "view_editor.studio") throw new ClientError("validation", "The View Editor action has changed. Reload this page.");
     const factory = clientActions.get(result.tag);
     const key = route.method_action ?? `${result.tag}:${result.id}`;
     const mounted = await mountControlPanel(staging, { title: result.name, model: "" }, error => this.reportError(error));
@@ -5582,6 +5737,7 @@ export class HumanApp {
       userId: this.userId, currentCompanyId: this.activeCompanyIds[0]!, activeCompanyIds: [...this.activeCompanyIds],
       csrfToken: text(object(this.headerBootstrap["csrf"])["logout"], "session token"),
       action: { id: result.id, name: result.name, tag: result.tag, params: result.params },
+      ...(sourceView ? { sourceView } : {}),
       restored: this.clientStates.get(key) ?? null,
       open: (input, options) => this.openPageAction(input, generation, result.name, options?.sourceCompanyId),
       openWizard: async xmlId => {
@@ -5817,8 +5973,14 @@ export class HumanApp {
     return button(entry.originLabel, () => this.run(() => this.navigate({ ...entry.origin })), "link breadcrumb-origin");
   }
 
+  /** The page a result opens from: the current page, or the dialog's own menu action when the page under the dialog has none. */
+  private resultOrigin(anchor?: Route): Route {
+    return this.current.action === undefined && anchor ? { ...this.current, ...anchor } : { ...this.current };
+  }
+
   private async consumeAction(result: ActionResult, caller: RecordState, binding: Binding, refresh: () => Promise<void>, source?: WizardDialog, callerContext = this.context, resubmit?: Resubmission): Promise<void> {
     if (!this.live(binding)) return;
+    const anchor = source && this.dialogAnchors.get(source);
     if (result.kind === "notification") {
       if (source && !result.then_close) source.notify(result);
       else this.messages.notifications.add(result.message, { ...(result.title ? { title: result.title } : {}), level: result.level });
@@ -5855,7 +6017,7 @@ export class HumanApp {
       if (!source && (!invocation || invocation.caller !== caller || invocation.generation !== binding)) throw new ClientError("validation", "The action's source is no longer available for navigation.");
       const context = { ...callerContext, active_model: caller.model, active_id: caller.id,
         active_ids: caller.id === undefined ? [] : [caller.id], ...result.context };
-      const origin = { ...this.current };
+      const origin = this.resultOrigin(anchor);
       // The way back names the page the result opens from: its record, or its own crumb (a dialog the user menu opened
       // has no caller on the page, and its own record is not that page).
       const page = this.record, name = page?.values["display_name"] ?? page?.values["name"];
@@ -5877,12 +6039,17 @@ export class HumanApp {
       return;
     }
     if (result.kind === "client") {
-      if (source) throw new ClientError("unsupported", "A dialog cannot open a client action yet.");
-      const invocation = this.pendingInvocation;
-      if (!invocation || invocation.caller !== caller || invocation.generation !== binding) throw new ClientError("validation", "The action's source is no longer available for navigation.");
-      const origin = { ...this.current }, key = this.keepClientResult(result);
+      // As for a current-window result: the screen replaces the page under the dialog, which closes first.
+      if (source) {
+        if (!await source.canLeave(true) || this.wizard !== source || !this.live(binding)) return;
+        this.wizard = undefined;
+        source.dispose(true);
+      }
+      const invocation = source ? undefined : this.pendingInvocation;
+      if (!source && (!invocation || invocation.caller !== caller || invocation.generation !== binding)) throw new ClientError("validation", "The action's source is no longer available for navigation.");
+      const origin = this.resultOrigin(anchor), key = this.keepClientResult(result);
       try { await this.navigate({ action: origin.action, menu: origin.menu, cids: origin.cids, method_action: key }, false, false, invocation); }
-      catch (error) { this.clientResults.delete(key); await refresh(); throw error; }
+      catch (error) { this.clientResults.delete(key); if (!source || this.live(binding)) await refresh(); throw error; }
       return;
     }
     // Only the identity confirmation carries the operation it answers.
@@ -5950,7 +6117,13 @@ export class HumanApp {
     await state.load(result.res_id ?? undefined);
     if (!this.live(binding) || this.wizard !== previous) return;
     let scope: WizardDialog;
-    scope = new WizardDialog({ actorName: this.userName, profileTitle, numericLocale: this.numericLocale, name: result.name, state, view, rpc: this.rpc, context,debug:this.debug,uid:this.userId,
+    const editLayout = this.layoutEditor(view, state.model);
+    scope = new WizardDialog({
+      ...(editLayout && !profileTitle ? { editLayout: () => this.run(async () => {
+        if (scope.dirty && await this.choose("Edit wizard layout?", "Close this wizard and discard unsaved entries?", ["Discard", "Cancel"]) !== "Discard") return;
+        if (this.wizard === scope && this.live(binding)) await editLayout();
+      }) } : {}),
+      actorName: this.userName, profileTitle, numericLocale: this.numericLocale, name: result.name, state, view, rpc: this.rpc, context,debug:this.debug,uid:this.userId,
       action:(id,effective)=>this.declaredButtonAction(id,state,view.fields,effective,binding,refresh,scope),
       url:href=>runUrlButton(href,{baseUrl:location.href,navigate:async route=>{if(!await scope.canLeave(true))return;await scope.close();await this.navigate(route);},openExternal:(url,target,features)=>{window.open(url,target,features);}}),
       openRecord: async (model, id) => { if (this.live(binding)) await this.openRelatedRecord(model, id); }, views: this.viewLoader,
@@ -5975,6 +6148,8 @@ export class HumanApp {
         if (this.live(binding)) await refresh();
       }
     });
+    const anchor = source && this.dialogAnchors.get(source);
+    if (anchor) this.dialogAnchors.set(scope, anchor);
     previous?.dispose();
     this.wizard = scope;
     scope.mount();
@@ -6375,6 +6550,7 @@ export class HumanApp {
       this.current = { ...route, id: String(state.id), view_type: "form" };
       this.currentUrl = routeUrl(this.current);
       this.syncSystrayRecord();
+      document.dispatchEvent(new Event("erp:selection-changed"));
       // The trail first: the record's crumb holds the name its address shows.
       updateBreadcrumbs();
       // A step through the browser's history has already moved the browser to its entry: this one keeps its address.
@@ -6580,7 +6756,13 @@ export class HumanApp {
     // The model's own bound actions would follow here, after a divider; this client loads none for the form route yet.
     // Reload (it also checks the outcome of an interrupted save) closes the menu.
     const menuDivider = el("div", undefined, "dropdown-divider"); menuDivider.setAttribute("role", "separator");
-    actionMenu.append(menuDivider, reloadBtn);
+    actionMenu.append(menuDivider);
+    const editLayout = this.layoutEditor(view, state.model);
+    if (editLayout) actionMenu.append(actionButton("Edit layout", () => {
+      actionMenu.classList.remove("open");
+      runFormAction(editLayout);
+    }, "dropdown-item edit-layout-btn"));
+    actionMenu.append(reloadBtn);
     actionDropdown.append(actionToggle, actionMenu);
     // A menu may only own menu items and separators (the dropdown component sets role="menu" on the panel).
     for (const item of actionMenu.querySelectorAll<HTMLElement>("button")) item.setAttribute("role", "menuitem");
@@ -6717,6 +6899,11 @@ export class HumanApp {
     try {
       if (readFirst && state.id !== undefined) surface.setReadMode(true);
       render();
+      bindScreenActions(form, [{
+        id: "check_form", label: "Check form fields",
+        enabled: () => surface?.mode !== "read" && (canEdit || !state.id) && !scalarChange && !state.writeUncertain,
+        run: () => { if (surface!.valid()) this.notice("No local field errors found. The form has not been saved."); },
+      }]);
       formHotkeys = createHotkeyController(document.body, {
         blocked: () => this.keyboardPending !== undefined || this.busy || this.actionPending || this.uncertainMethod || state.writeUncertain || this.messages.block.blocked,
         report: error => this.hotkeyError(error),

@@ -1,7 +1,7 @@
 /*! SPDX-License-Identifier: MIT OR Apache-2.0 */
 // The dynamic report screen (design REPORTING.CORE §12): options and filter bar, the line tree with unfold,
 // load more, sort, caret menu and drill-down, exports, and the state kept across the breadcrumb.
-import { icon } from "@erpforall/client";
+import { bindScreenActions, icon } from "@erpforall/client";
 import type { ClientActionEnvironment, ClientActionHandle } from "@erpforall/client";
 import * as data from "./report-data.js";
 import type { Cell, Line, Options } from "./report-data.js";
@@ -13,7 +13,7 @@ const MODEL = "reporting.report";
 const KEPT = ["companies", "date", "comparison", "unfold_all", "unfolded", "loaded_pages", "hide_zero", "search", "order", "provider"] as const;
 
 /** What a line's menu calls each action the server offers; a name this client does not know is shown as sent. */
-const CARET_LABELS: Readonly<Record<string, string>> = { open: "Open", journal_items: "Journal items", partner: "Open partner", entry: "View journal entry" };
+const CARET_LABELS: Readonly<Record<string, string>> = { open: "Open", journal_items: "Journal items", partner: "Open partner", entry: "View journal entry", schedule: "Open schedule", entries: "View journal entries" };
 
 function canDrill(cell: Cell): boolean {
   // Unless the server says otherwise, only a number has records behind it: a date or a text names a line, it does not sum one.
@@ -81,12 +81,16 @@ export class ReportScreen implements ClientActionHandle {
 
   // ---- calls ----
   private call(method: string, args: Record<string, unknown>): Promise<unknown> { return this.env.rpc.call(MODEL, method, { ...args, ...this.rpcContext }); }
+  private readLines(options: Options, filters: data.Filters, page?: { line_id: string; offset: number }): Promise<unknown> {
+    const wire = filters.indexedCells ? { ...options, indexed_cells: true } : options;
+    return this.call(page ? "erp_report_expand" : "erp_report_lines", { options: wire, ...page });
+  }
   private async open(previous: Options | false): Promise<void> {
     const gen = ++this.generation;
     const resolved = data.decodeOptions(await this.call("erp_report_options", { report: this.report, previous }));
     if (gen !== this.generation || this.disposed) return;
     this.initialOptions = resolved;
-    const loaded = data.decodeLines(await this.call("erp_report_lines", { options: this.requestOptions(resolved.options, resolved.filters.currentOnly) }));
+    const loaded = data.decodeLines(await this.readLines(this.requestOptions(resolved.options, resolved.filters.currentOnly), resolved.filters));
     if (gen !== this.generation || this.disposed) return;
     this.commit({ name: resolved.name, filters: resolved.filters, ...loaded });
   }
@@ -128,7 +132,7 @@ export class ReportScreen implements ClientActionHandle {
         if (gen !== this.generation || this.disposed) return;
         requested = this.requestOptions(resolved.options, resolved.filters.currentOnly);
       }
-      const raw = await this.call("erp_report_lines", { options: requested });
+      const raw = await this.readLines(requested, (resolved ?? base).filters);
       if (gen !== this.generation || this.disposed) return;
       this.commit({ ...base, ...resolved, ...data.decodeLines(raw) });
     };
@@ -205,6 +209,7 @@ export class ReportScreen implements ClientActionHandle {
   // ---- rendering ----
   private render(): void {
     this.scope.replaceChildren();
+    delete this.root.dataset["reportPeriod"];
     if (this.shown) {
       const selected = this.shown.options["companies"];
       const names = this.env.companies.filter(company => Array.isArray(selected) && selected.includes(company.id)).map(company => company.name);
@@ -212,12 +217,32 @@ export class ReportScreen implements ClientActionHandle {
       const periods = data.periods(this.shown.options);
       const period = periods[data.mainGroup(this.shown.options)];
       if (period) {
+        if (Array.isArray(selected) && selected.length === 1 && selected[0] === this.env.activeCompanyIds?.[0]) {
+          this.root.dataset["reportPeriod"] = [period.from, period.to].filter(Boolean).join("/");
+        }
         const end = data.formatDate(period.to, this.lang);
         const range = period.from ? data.formatDate(period.from, this.lang) + " – " + end : end;
         this.scope.append(make("span", "report-scope-period", range));
       }
     }
     this.renderBar(); this.renderStatus(); this.renderTable(); this.syncControls();
+    const shown = this.shown;
+    const enabled = () => !this.disposed && this.phase === "ready" && !this.failure && !this.busy.size && !this.exports?.busy();
+    const expanded = shown?.options["unfold_all"] === true;
+    const hideZero = shown?.options["hide_zero"] === true;
+    bindScreenActions(this.root, [
+      ...(shown?.filters.unfoldAll ? [{
+        id: expanded ? "report_fold" as const : "report_unfold" as const,
+        label: expanded ? "Fold all lines" : "Unfold all lines", enabled,
+        run: () => this.patch({ unfold_all: !expanded, unfolded: [] }),
+      }] : []),
+      ...(shown && shown.filters.hideZero !== "never" ? [{
+        id: hideZero ? "report_show_zero" as const : "report_hide_zero" as const,
+        label: hideZero ? "Show lines at zero" : "Hide lines at zero", enabled,
+        run: () => this.patch({ hide_zero: !hideZero }),
+      }] : []),
+    ]);
+    if (this.root.isConnected) document.dispatchEvent(new Event("erp:screen-changed"));
   }
   private renderBar(): void {
     this.filtersBar?.dispose(); this.filtersBar = undefined; this.bar.replaceChildren();
@@ -318,12 +343,24 @@ export class ReportScreen implements ClientActionHandle {
       names.append(th);
     }
     head.append(names); table.append(head);
-    const body = make("tbody");
     const active = visible.some(l => l.id === this.activeId) ? this.activeId : visible[0]?.id;
     this.activeId = active;
-    const frag = document.createDocumentFragment();
-    for (const line of visible) frag.append(this.row(line, cols, main, line.id === active));
-    body.append(frag); table.append(body); this.scroller.append(table);
+    // Keep every cell searchable, printable and keyboard reachable. On long
+    // statements Chrome can skip layout of offscreen row groups as a unit.
+    const banded = visible.length > 400 && cols.length === 1 && cols[0]?.kind === "monetary";
+    const size = banded ? 80 : visible.length;
+    table.classList.toggle("report-banded", banded);
+    for (let at = 0; at < visible.length; at += size) {
+      const body = make("tbody");
+      const end = Math.min(at + size, visible.length);
+      if (banded) body.style.setProperty("--report-band-height", (end - at) * 33 + "px");
+      for (let i = at; i < end; i++) {
+        const line = visible[i]!;
+        body.append(this.row(line, cols, main, line.id === active));
+      }
+      table.append(body);
+    }
+    this.scroller.append(table);
     if (focused) [...this.scroller.querySelectorAll<HTMLElement>("tr[data-id]")].find(r => r.dataset["id"] === focused)?.focus();
   }
   private row(line: Line, columns: readonly data.Column[], mainGroup: number, tab: boolean): HTMLTableRowElement {
@@ -337,17 +374,19 @@ export class ReportScreen implements ClientActionHandle {
     }
     if (line.unfoldable) tr.setAttribute("aria-expanded", String(line.unfolded));
     const name = make("th", "report-name"); name.scope = "row"; name.setAttribute("role", "rowheader");
-    const toggle = make("button", "report-toggle"); toggle.type = "button"; toggle.tabIndex = -1; toggle.dataset["action"] = "toggle";
+    const inner = make("div", "report-name-inner");
     if (line.unfoldable) {
+      const toggle = make("button", "report-toggle"); toggle.type = "button"; toggle.tabIndex = -1; toggle.dataset["action"] = "toggle";
       toggle.append(icon(line.unfolded ? "chevron-down" : "chevron-right"));
       toggle.setAttribute("aria-label", `${line.unfolded ? "Fold" : "Unfold"} ${line.name}`);
       if (this.busy.has(line.id)) { toggle.disabled = true; tr.setAttribute("aria-busy", "true"); }
-    } else toggle.hidden = true;
-    const inner = make("div", "report-name-inner"); inner.append(toggle, make("span", "report-label", line.name));
+      inner.append(toggle);
+    }
+    inner.append(make("span", "report-label", line.name));
     const hasCellAction = line.cells.some((cell, index) => columns[index]?.group === mainGroup && canDrill(cell));
     if (line.kind !== "total" && (line.caret.length > 0 || hasCellAction)) {
       const caret = make("button", "report-caret"); caret.type = "button"; caret.tabIndex = -1; caret.dataset["action"] = "caret";
-      caret.append(icon("menu")); caret.setAttribute("aria-label", `Actions of ${line.name}`); inner.append(caret);
+      caret.setAttribute("aria-label", `Actions of ${line.name}`); inner.append(caret);
     }
     name.append(inner); tr.append(name);
     line.cells.forEach((cell, index) => {
@@ -382,23 +421,49 @@ export class ReportScreen implements ClientActionHandle {
   private onKey(event: KeyboardEvent): void {
     const tr = (event.target as Element).closest<HTMLElement>("tr[data-id]");
     if (!tr || event.target !== tr || event.altKey && event.key !== "ArrowDown" || event.ctrlKey || event.metaKey) return;
-    const id = tr.dataset["id"] ?? "", line = this.line(id);
-    if (!line) return;
-    const rows = [...this.scroller.querySelectorAll<HTMLElement>("tr[data-id]")], at = rows.indexOf(tr);
-    const go = (row: HTMLElement | undefined): void => { if (!row) return; this.activeId = row.dataset["id"]; for (const r of rows) r.tabIndex = r === row ? 0 : -1; row.focus(); };
+    const id = tr.dataset["id"] ?? "";
+    // Cross row-group boundaries without entering the header or menu.
+    const table = tr.closest("table");
+    if (!table) return;
+    const adjacent = (row: Element, forward: boolean) => forward
+      ? row.nextElementSibling ?? row.parentElement?.nextElementSibling?.firstElementChild
+      : row.previousElementSibling ?? row.parentElement?.previousElementSibling?.lastElementChild;
+    const go = (row: Element | null | undefined): void => {
+      if (!(row instanceof HTMLElement) || row === tr || !row.hasAttribute("data-id")) return;
+      const previous = tr.tabIndex === 0 ? tr : table.querySelector<HTMLElement>('tr[tabindex="0"]');
+      if (previous) previous.tabIndex = -1;
+      this.activeId = row.dataset["id"];
+      row.tabIndex = 0;
+      row.focus();
+    };
     const handled = ((): boolean => {
       switch (event.key) {
-        case "ArrowDown": if (event.altKey) { this.openCaret(id, tr.querySelector<HTMLElement>(".report-caret")); return true; } go(rows[at + 1]); return true;
-        case "ArrowUp": go(rows[at - 1]); return true;
-        case "Home": go(rows[0]); return true;
-        case "End": go(rows[rows.length - 1]); return true;
-        case "ArrowRight": if (line.unfoldable && !line.unfolded) this.toggle(id); else if (line.unfolded) go(rows[at + 1]); return true;
-        case "ArrowLeft": if (line.unfolded) this.toggle(id); else go(rows.find(r => r.dataset["id"] === line.parent)); return true;
-        case "Enter":
+        case "ArrowDown": if (event.altKey) { this.openCaret(id, tr.querySelector<HTMLElement>(".report-caret")); return true; } go(adjacent(tr, true)); return true;
+        case "ArrowUp": go(adjacent(tr, false)); return true;
+        case "Home": go(table.tBodies[0]?.firstElementChild); return true;
+        case "End": go(table.tBodies[table.tBodies.length - 1]?.lastElementChild); return true;
+        case "ArrowRight":
+          if (tr.getAttribute("aria-expanded") === "false") this.toggle(id);
+          else if (tr.hasAttribute("aria-expanded")) go(adjacent(tr, true));
+          return true;
+        case "ArrowLeft": {
+          if (tr.getAttribute("aria-expanded") === "true") { this.toggle(id); return true; }
+          const parent = this.line(id)?.parent;
+          if (parent) {
+            let row = adjacent(tr, false);
+            while (row && row.getAttribute("data-id") !== parent) row = adjacent(row, false);
+            go(row);
+          }
+          return true;
+        }
+        case "Enter": {
+          const line = this.line(id);
+          if (!line) return false;
           if (line.kind === "more") this.loadMore(id);
           else if (line.caret[0]) this.drill(id, { item: line.caret[0] });
           else if (line.unfoldable) this.toggle(id);
           return true;
+        }
         case "ContextMenu": this.openCaret(id, tr.querySelector<HTMLElement>(".report-caret")); return true;
         case "F10": if (!event.shiftKey) return false; this.openCaret(id, tr.querySelector<HTMLElement>(".report-caret")); return true;
         default: return false;
@@ -424,7 +489,8 @@ export class ReportScreen implements ClientActionHandle {
       }
       this.shown = { ...s, lines: folded.lines, options }; this.renderTable(); return;
     }
-    if (data.loadedPages(s.options)) {
+    // A subtotal needs the whole tree. Fetch it directly instead of reading the children twice.
+    if (s.filters.totalsBelow || data.loadedPages(s.options)) {
       this.reload({ ...s.options, unfolded: [...new Set([...data.unfolded(s.options), id])] });
       return;
     }
@@ -432,13 +498,12 @@ export class ReportScreen implements ClientActionHandle {
     this.env.run(async () => {
       this.busy.add(id); this.renderTable();
       try {
-        const children = data.decodeExpand(await this.call("erp_report_expand", { options: this.requestOptions(s.options), line_id: id, offset: 0 }));
+        const children = data.decodeExpand(await this.readLines(this.requestOptions(s.options), s.filters, { line_id: id, offset: 0 }));
         if (gen !== this.generation || this.disposed || !this.shown) return;
         this.busy.delete(id);
         const next = data.unfold(this.shown.lines, data.unfolded(this.shown.options), id, children);
         this.shown = { ...this.shown, lines: next.lines, options: { ...this.shown.options, unfolded: next.unfolded } };
-        // A total row follows the children of an unfolded line (`totals_below`): the server adds it, so reload the tree.
-        if (this.shown.filters.totalsBelow) this.reload(this.shown.options); else this.renderTable();
+        this.renderTable();
       } catch (error) {
         if (gen === this.generation && !this.disposed) { this.busy.delete(id); this.renderTable(); }
         throw error;
@@ -459,7 +524,7 @@ export class ReportScreen implements ClientActionHandle {
     this.env.run(async () => {
       this.busy.add(id); this.renderTable();
       try {
-        const page = data.decodeExpand(await this.call("erp_report_expand", { options: this.requestOptions(s.options), line_id: parent, offset }));
+        const page = data.decodeExpand(await this.readLines(this.requestOptions(s.options), s.filters, { line_id: parent, offset }));
         if (gen !== this.generation || this.disposed || !this.shown) return;
         this.busy.delete(id);
         if (this.line(id) !== line) return; // folded or replaced while the page was in flight

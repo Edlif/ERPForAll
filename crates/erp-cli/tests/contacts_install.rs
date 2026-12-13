@@ -17,10 +17,12 @@ use erp_modules::{
     AddonIndex, ModuleName,
     system::{InitOptions, ModuleSystem},
 };
-use erp_orm::rpc::{Exposure, RpcArgs};
+#[path = "support/installed_views.rs"]
+mod installed_views;
 use erp_orm::{Command, Orm, RawVals, SUPERUSER_ID};
 use erp_security::{resolver::Resolver, source::PolicySource};
 use erp_testkit::TestDb;
+use installed_views::get_views;
 
 fn repo_addons() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -81,7 +83,9 @@ fn big_stack(body: impl std::future::Future<Output = ()> + Send + 'static) {
 }
 
 async fn seed_internal_reader(orm: &Orm) -> i64 {
-    let mut setup_tx = orm.begin(SUPERUSER_ID).await.unwrap();
+    let mut setup_tx = erp_testkit::begin_audited_fixture(orm, SUPERUSER_ID)
+        .await
+        .unwrap();
     let admin_group_rows = setup_tx
             .query(
                 "SELECT res_id FROM ir_model_data WHERE module = 'base' AND name = 'group_system' AND model = 'res.groups'",
@@ -201,40 +205,6 @@ async fn strings(orm: &Orm, sql: &str) -> Vec<String> {
     rows.iter().map(|row| row.get::<_, String>(0)).collect()
 }
 
-async fn get_views(orm: &Orm, model: &str, types: &[&str]) -> serde_json::Value {
-    let mut tx = orm.begin(SUPERUSER_ID).await.unwrap();
-    let records = tx.env().records(model).unwrap();
-    let Exposure::Exposed(method) = tx
-        .exposure()
-        .get(records.model_id(), "get_views")
-        .unwrap()
-        .clone()
-    else {
-        panic!("get_views is exposed on {model}")
-    };
-    let views = types
-        .iter()
-        .map(|t| Value::List(vec![Value::False, Value::str(*t)].into()))
-        .collect::<Vec<_>>();
-    let args = erp_fields::ValueMap::from_iter([
-        ("views".into(), Value::List(views.into())),
-        ("wire_major".into(), Value::Int(1)),
-        (
-            "options".into(),
-            Value::Map(Arc::new(erp_fields::ValueMap::from_iter([(
-                "mobile".into(),
-                Value::Bool(false),
-            )]))),
-        ),
-    ]);
-    let value = method
-        .call(&mut tx, records, RpcArgs::new(args))
-        .await
-        .unwrap_or_else(|e| panic!("{model} get_views: {e:?}"));
-    tx.rollback().await.unwrap();
-    erp_fields::convert::value_to_json(&value).unwrap()
-}
-
 fn field_names(view: &serde_json::Value) -> Vec<String> {
     view["nodes"]
         .as_array()
@@ -332,7 +302,7 @@ fn contacts_menu_resolves_to_a_list_and_form_action() {
                  JOIN ir_ui_menu_group_rel r ON r.menu_id = m.id \
                  JOIN ir_model_data dg ON dg.model = 'res.groups' AND dg.res_id = r.gid \
                  WHERE dm.module = 'contacts' AND dm.name = 'menu_contacts_root' \
-                   AND m.parent_id IS NULL AND m.web_icon = 'lucide:contact'"
+                   AND m.parent_id IS NULL AND m.web_icon = 'base,static/description/icons/contacts.svg'"
             )
             .await,
             ["res.partner|list,form|contacts.contacts_overview_action|group_user"]
@@ -424,18 +394,20 @@ fn partner_views_validate_and_serve_the_documented_fields() {
                 "form lacks {field}: {form:?}"
             );
         }
-        // parent_id carries invisible="is_company" modifier in form view
+        // An organization may itself have a parent. Classification is explicit and editable.
         let parent_id_node = views[2]["nodes"]
             .as_array()
             .unwrap()
             .iter()
             .find(|n| n["field"]["name"] == "parent_id")
             .expect("form view has parent_id field");
-        assert_eq!(parent_id_node["modifiers"]["invisible"]["schema"], 1);
         assert_eq!(
-            parent_id_node["modifiers"]["invisible"]["nodes"][0]["name"],
-            "is_company"
+            parent_id_node["modifiers"].get("invisible"),
+            Some(&serde_json::Value::Null)
         );
+        let company = &served["fields"]["res.partner"]["is_company"];
+        assert_eq!(company["type"], "boolean");
+        assert_eq!(company["readonly"], false);
 
         let search = field_names(&views[3]);
         for field in [
@@ -611,6 +583,119 @@ fn internal_user_reads_tags_and_industries_and_is_refused_on_partner_create() {
             err.message()
         );
         user_tx.rollback().await.unwrap();
+    });
+}
+
+#[test]
+fn private_archived_party_preserves_its_fk_and_stays_out_of_contact_search() {
+    big_stack(async {
+        let (db, orm) = with_contacts(false).await;
+        let custodian = seed_internal_reader(&orm).await;
+        let mut setup = erp_testkit::begin_audited_fixture(&orm, SUPERUSER_ID)
+            .await
+            .unwrap();
+        let row = setup.query(
+            "SELECT (SELECT res_id FROM ir_model_data WHERE module='base' AND name='group_private_party_custodian'), (SELECT id FROM res_users WHERE login='test_admin')",
+            &[],
+        ).await.unwrap();
+        let group: i64 = row[0].get(0);
+        let admin: i64 = row[0].get(1);
+        setup
+            .env()
+            .records("res.users")
+            .unwrap()
+            .browse([custodian])
+            .unwrap()
+            .write(
+                &mut setup,
+                RawVals::new().set_commands(
+                    "group_ids",
+                    [Command::Link(RecId::from_real(group).unwrap())],
+                ),
+            )
+            .await
+            .unwrap();
+        setup.commit().await.unwrap();
+        let live = reader_orm(&db, &orm).await;
+        let mut tx = live
+            .begin(erp_orm::UserId::new(custodian).unwrap())
+            .await
+            .unwrap();
+        let env = tx.env().clone();
+        let partners = env.records("res.partner").unwrap();
+        let values = RawVals::new()
+            .set_cell("name", Cell::Str("Private archived party".into()))
+            .set_cell("type", Cell::Str("archived_private".into()))
+            .set_cell("active", Cell::Bool(false))
+            .set_cell("company_id", Cell::Id(env.company_id().unwrap().unwrap()));
+        let created = partners
+            .create(&mut tx, vec![values.clone()])
+            .await
+            .unwrap();
+        let id = created.ids()[0];
+        assert_eq!(
+            created.cell(&mut tx, "type").await.unwrap(),
+            Cell::Str("archived_private".into())
+        );
+        tx.commit().await.unwrap();
+
+        let mut tx = live
+            .begin(erp_orm::UserId::new(admin).unwrap())
+            .await
+            .unwrap();
+        let partners = tx
+            .env()
+            .records("res.partner")
+            .unwrap()
+            .with_context([("active_test", Value::Bool(false))]);
+        assert!(
+            partners
+                .search(
+                    &mut tx,
+                    &erp_sdk::Domain::condition("id", erp_sdk::Operator::Eq, id).unwrap()
+                )
+                .await
+                .unwrap()
+                .is_empty()
+        );
+        let record = partners.browse([id]).unwrap();
+        assert_eq!(
+            record.read(&mut tx, &["name"]).await.unwrap_err().kind(),
+            erp_fields::ErrorKind::Access
+        );
+        assert_eq!(
+            partners
+                .create(&mut tx, vec![values.clone()])
+                .await
+                .unwrap_err()
+                .kind(),
+            erp_fields::ErrorKind::Access
+        );
+        tx.rollback().await.unwrap();
+
+        let mut tx = live
+            .begin(erp_orm::UserId::new(custodian).unwrap())
+            .await
+            .unwrap();
+        let partners = tx.env().records("res.partner").unwrap();
+        assert!(
+            partners
+                .create(
+                    &mut tx,
+                    vec![values.set_cell("email", Cell::Str("sample@example.test".into()))]
+                )
+                .await
+                .is_err()
+        );
+        assert!(
+            partners
+                .browse([id])
+                .unwrap()
+                .write(&mut tx, RawVals::new().set_cell("active", Cell::Bool(true)))
+                .await
+                .is_err()
+        );
+        tx.rollback().await.unwrap();
     });
 }
 
@@ -824,6 +909,17 @@ fn stored_coordinate_map_installs_in_contacts_and_serves_checked_fields() {
         let map = get_views(&orm, "res.partner", &["map", "form"]).await;
         let root = &map["views"][0]["nodes"][0];
         assert_eq!(root["kind"], "map");
+        assert_eq!(root["located"]["name"], "map_located");
+        assert_eq!(
+            map["fields"]["res.partner"]["map_located"]["type"],
+            "boolean"
+        );
+        assert_eq!(
+            strings(&orm, "SELECT v.view_mode FROM ir_act_window_view v
+                JOIN ir_model_data d ON d.model = 'ir.actions.act_window' AND d.res_id = v.act_window_id
+                WHERE d.module = 'contacts' AND d.name = 'action_contacts' ORDER BY v.sequence").await,
+            ["list", "kanban", "form", "map"]
+        );
         for (attr, field) in [("latitude", "map_latitude"), ("longitude", "map_longitude")] {
             assert_eq!(root[attr]["name"], field);
             assert_eq!(map["fields"]["res.partner"][field]["type"], "float");

@@ -33,6 +33,9 @@ use tokio::{
     sync::{Mutex, RwLock, Semaphore},
 };
 
+mod mailing;
+mod pwa;
+pub use mailing::{MailingEvent, MailingPortal};
 mod file_portal;
 pub use file_portal::{DocumentPortal, FilePortal, PortalOperation, PortalReply};
 mod thread_socket;
@@ -293,6 +296,7 @@ mod reporting_export;
 mod session_api_key;
 mod session_secret;
 mod upload;
+mod vault;
 pub use assistant::{ConversationTurn, HistoryEntry, HistoryRole, WebAssistant};
 pub use content::{
     ContentHandoff, ContentHandoffRequest, ContentLookup, ContentOpenFailure, ContentOpener,
@@ -441,6 +445,7 @@ fn unrestricted_document_key(scope: Option<&erp_orm::Scope>) -> bool {
 
 /// One database's browser application. Authentication remains owned by `Auth`.
 pub struct WebApp {
+    access_audit: Option<erp_orm::audit::AuditReaderConnection>,
     assets: crate::assets::AssetBundle,
     asset_store: Arc<crate::assets::AssetStore>,
     expected_asset_runtime: Option<String>,
@@ -449,6 +454,7 @@ pub struct WebApp {
     services: RwLock<Services>,
     lifecycle: Option<Arc<dyn WebLifecycle>>,
     document_portal: Option<Arc<dyn DocumentPortal>>,
+    mailing_portal: Option<Arc<dyn MailingPortal>>,
     attachment_content: Option<Arc<dyn WebAttachmentContent>>,
     attachment_upload: Option<Arc<dyn WebAttachmentUpload>>,
     downloads: content::Downloads,
@@ -501,6 +507,7 @@ impl WebApp {
         }
         let assets = crate::assets::AssetBundle::load(config.assets_manifest(), &store)?;
         Ok(Self {
+            access_audit: None,
             assets,
             asset_store: store,
             expected_asset_runtime: None,
@@ -520,6 +527,7 @@ impl WebApp {
             }),
             lifecycle: None,
             document_portal: None,
+            mailing_portal: None,
             attachment_content: None,
             attachment_upload: None,
             attachment_policy: None,
@@ -539,6 +547,15 @@ impl WebApp {
             shutdown_at: std::sync::OnceLock::new(),
         })
     }
+    /// Supply this tenant's admitted isolated reader for access-change events.
+    pub fn with_access_audit(
+        mut self,
+        reader: Option<erp_orm::audit::AuditReaderConnection>,
+    ) -> Self {
+        self.access_audit = reader;
+        self
+    }
+
     /// Supply the native RPC service. The service must use this application's same ORM lineage.
     pub fn with_rpc(mut self, rpc: Arc<erp_rpc::RpcService>) -> Self {
         self.services.get_mut().rpc = Some(rpc);
@@ -765,7 +782,7 @@ impl WebApp {
         // leaves with the attachment class (threat model §13).
         let path = canonical_path(request.uri().path());
         let content_route = path.starts_with(content::CONTENT_PREFIX);
-        let secret_route = session_secret::target(&path).is_some();
+        let secret_route = path == vault::PATH || session_secret::target(&path).is_some();
         let mut response = Box::pin(self.handle_identified(peer, request)).await;
         if content_route {
             content::apply_attachment_class(&mut response);
@@ -839,7 +856,7 @@ impl WebApp {
         }
         let navigation = !matches!(
             classified_path.as_ref(),
-            routes::THREAD_SOCKET
+            vault::PATH | routes::THREAD_SOCKET
                 | routes::PROVIDER_MODELS
                 | routes::ASSISTANT_STATUS
                 | routes::ASSISTANT_TURN
@@ -1044,6 +1061,9 @@ impl WebApp {
         let incoming_path = parts.uri.path();
         let canonical = canonical_path(incoming_path);
         let path = canonical.as_ref();
+        if let Some(rest) = incoming_path.strip_prefix(routes::MAILING_PREFIX) {
+            return self.mailing(rest, &parts, &auth).await;
+        }
         for (root, portal) in [
             ("/erp/sign", FilePortal::Sign),
             ("/erp/shared-file", FilePortal::Share),
@@ -1184,6 +1204,9 @@ impl WebApp {
                 .assistant(&parts, body, &auth, path, services.rpc.as_ref())
                 .await;
         }
+        if path == vault::PATH {
+            return self.vault(&parts, body, &auth).await;
+        }
         if let Some(action) = impex::Action::from_path(path) {
             return self.data_exchange(&parts, body, &auth, action).await;
         }
@@ -1277,6 +1300,20 @@ impl WebApp {
             };
             let principal = request_tx.env().principal().clone();
             request_tx.rollback().await.map_err(auth_error)?;
+            if let Some(scope) = principal.scope().filter(|s| s.intake().is_some()) {
+                let route = erp_rpc::Route::parse_json2(path).map_err(|_| {
+                    response(
+                        StatusCode::FORBIDDEN,
+                        "Form integration requires a create route.",
+                    )
+                })?;
+                if route.method() != "create" || !scope.models().allows(route.model()) {
+                    return Err(response(
+                        StatusCode::FORBIDDEN,
+                        "This route is outside the form integration.",
+                    ));
+                }
+            }
             if bearer.is_some() {
                 // Once per request, after the key verified: the key's own budget, so one busy
                 // device does not spend the address bucket of its neighbours.
@@ -1460,14 +1497,34 @@ impl WebApp {
                     secret_result,
                 }),
             };
-            let mut call = erp_rpc::RpcCall::json2(
-                path,
-                bytes.to_vec(),
-                erp_rpc::Caller::Principal(principal),
-            )
-            .credential(credential)
-            // the address the proxy gate resolved above: a forwarded one only from a trusted proxy
-            .client_address(client);
+            let intake = principal.scope().and_then(erp_orm::Scope::intake);
+            let backend_origin = one(headers, "x-erp-intake-origin")?;
+            if let Some(site) = backend_origin
+                && (bearer.is_none()
+                    || headers.contains_key(header::ORIGIN)
+                    || headers.contains_key(header::COOKIE)
+                    || headers.keys().any(|h| h.as_str().starts_with("sec-fetch-"))
+                    || intake.and_then(|p| p.definition().origin.as_deref()) != Some(site))
+            {
+                return Err(response(
+                    StatusCode::FORBIDDEN,
+                    "Invalid form backend origin.",
+                ));
+            }
+            let browser_origin = if intake.is_some() {
+                one(headers, "origin")?
+            } else {
+                None
+            };
+            let mut call =
+                erp_rpc::RpcCall::json2(path, bytes, erp_rpc::Caller::Principal(principal))
+                    .credential(credential)
+                    .origin(browser_origin)
+                    // the address the proxy gate resolved above: a forwarded one only from a trusted proxy
+                    .client_address(client);
+            if let Some(site) = backend_origin {
+                call = call.backend_intake_origin(site);
+            }
             if let Some(id) = parts.extensions.get::<erp_rpc::CorrelationId>() {
                 call = call.correlation(id.clone());
             }
@@ -1511,6 +1568,27 @@ impl WebApp {
             *result.body_mut() = Body::from(reply.into_body());
             return Ok(result);
         }
+        if parts.method == Method::GET && path == routes::APP_MANIFEST {
+            let admission = self.current_asset_admission().await?;
+            let assets = match admission.as_ref() {
+                Some(AssetAdmission::Published(assets)) => Some(assets.as_ref()),
+                _ => None,
+            };
+            let name = assets
+                .and_then(crate::assets::PublishedAssets::product_name)
+                .unwrap_or(page_brand::DEFAULT_PRODUCT_NAME);
+            return pwa::manifest(
+                name,
+                assets.is_some_and(|a| a.brand_image("icon.svg").is_some()),
+                parts.uri.query(),
+            )
+            .ok_or_else(|| bad("Invalid application manifest"));
+        }
+        if parts.method == Method::GET
+            && let Some(resource) = pwa::static_resource(path)
+        {
+            return Ok(resource);
+        }
         if let Some(image) = brand_image(&parts.method, path) {
             return self.brand(image, headers).await;
         }
@@ -1525,6 +1603,45 @@ impl WebApp {
             }
             (&Method::POST, routes::EXTERNAL_REVOKE) => {
                 self.external_revoke(headers, body, &auth).await
+            }
+            (&Method::GET, routes::ACCESS_AUDIT) => {
+                let secret = self.session(headers)?.ok_or_else(|| {
+                    response(
+                        StatusCode::UNAUTHORIZED,
+                        "Sign in to view the access audit.",
+                    )
+                })?;
+                let mut begun = auth
+                    .begin_session(&secret, CredentialOptions::new())
+                    .await
+                    .map_err(auth_error)?;
+                let fields = form(parts.uri.query().unwrap_or(""), &["day", "before"])?;
+                let day = fields.get("day").map(String::as_str);
+                let before = fields
+                    .get("before")
+                    .map(|value| {
+                        let (entry, ord) = value
+                            .split_once('.')
+                            .ok_or_else(|| bad("Invalid audit cursor."))?;
+                        Ok::<_, Response>((
+                            entry.parse().map_err(|_| bad("Invalid audit cursor."))?,
+                            ord.parse().map_err(|_| bad("Invalid audit cursor."))?,
+                        ))
+                    })
+                    .transpose()?;
+                let reader = self.access_audit.as_ref().ok_or_else(|| {
+                    response(StatusCode::SERVICE_UNAVAILABLE, "Audit reader unavailable.")
+                })?;
+                let page = reader
+                    .access_changes(&mut begun.tx, day, before)
+                    .await
+                    .map_err(auth_error)?;
+                begun.tx.rollback().await.map_err(auth_error)?;
+                let mut reply = json_response(StatusCode::OK, &page)?;
+                reply
+                    .headers_mut()
+                    .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+                Ok(reply)
             }
             (&Method::GET, routes::EXTERNAL_PROVIDER) => {
                 self.external_provider_status(headers, &auth).await
@@ -1580,8 +1697,12 @@ impl WebApp {
                             .await
                             .map_err(auth_error)?;
                         // One destination policy for every sign-in (`portal_shell::sign_in_destination`).
-                        let destination =
-                            portal_shell::sign_in_destination(&mut begun.tx, &destination).await?;
+                        let destination = portal_shell::sign_in_destination(
+                            &self.config,
+                            &mut begun.tx,
+                            &destination,
+                        )
+                        .await?;
                         begun.tx.rollback().await.map_err(auth_error)?;
                         let mut result = redirect(&destination)?;
                         let value = format!(
@@ -2283,7 +2404,7 @@ impl WebApp {
         .map_err(|_| internal())?;
         let html = std::str::from_utf8(&body)
             .map_err(|_| internal())?
-            .replacen("</head>", &format!("{}</head>", shell.import_map_html()), 1);
+            .replacen("<!--erp-import-map-->", shell.import_map_html(), 1);
         *result.body_mut() = Body::from(html);
         class_headers(result, shell.csp(), class)
     }
@@ -2346,13 +2467,36 @@ impl WebApp {
         let thread_reconnect = (self.thread_feed.is_some()
             && env.registry().model("mail.thread").is_some())
         .then(|| [limits.ws_retry_initial_ms(), limits.ws_retry_max_ms()]);
-        let document = serde_json::json!({"thread_reconnect_ms":thread_reconnect,"wire_major":1,"registry_version":env.registry().generation().to_string(),
+        let registry = std::sync::Arc::clone(tx.registry());
+        let mut vaults = Vec::new();
+        for vault in registry.vaults() {
+            let steward = tx
+                .has_group(&env, vault.steward_group)
+                .await
+                .map_err(auth_error)?;
+            if steward
+                || tx
+                    .has_group(&env, vault.member_group)
+                    .await
+                    .map_err(auth_error)?
+            {
+                vaults.push((
+                    vault.name,
+                    steward,
+                    tx.policy().vault_epoch(vault.name).is_some(),
+                ));
+            }
+        }
+        let mut document = serde_json::json!({"thread_reconnect_ms":thread_reconnect,"wire_major":1,"registry_version":env.registry().generation().to_string(),
             "attachment_limits":attachment_limits,"rpc_body_bytes":self.config.startup_limits().rpc_body_bytes(),
             "asset_version":self.assets.version(),"identity":{"uid":env.uid(),"name":name,"internal":true},
             "companies":companies,"current_company_id":current,"allowed_company_ids":ids,"active_company_ids":active,
             "locale":locale,
             "csrf":{"logout":signer.csrf(prefs,now()?).map_err(|_| internal())?},
             "renderers":[{"key":"web.list","schema_major":1},{"key":"web.form","schema_major":1}]});
+        if !vaults.is_empty() {
+            document["vaults"] = serde_json::json!(vaults);
+        }
         serde_json::from_value(document).map_err(|_| internal())
     }
     /// The bootstrap of a portal user's shell ([`portal_shell`]): identity, locale, company ids and the portal
@@ -2732,10 +2876,10 @@ fn client_page_html(brand: &PageBrand, class: PageClass, page: ClientPage<'_>) -
     let head = brand.head(None);
     let theme = match class {
         PageClass::Login => brand.login_stylesheet_link(),
-        PageClass::Shell => String::new(),
+        PageClass::Shell => format!(r#"<link rel="manifest" href="{}">"#, routes::APP_MANIFEST),
     };
     format!(
-        "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">{head}<link rel=\"icon\" type=\"image/svg+xml\" href=\"/erp/brand/icon.svg\"><link rel=\"stylesheet\" href=\"/erp/assets/{css}\">{theme}</head><body><main id=\"erp-root\"></main><script type=\"application/json\" id=\"{id}\">{json}</script><script type=\"module\" src=\"/erp/assets/{js}\"></script></body></html>"
+        "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">{head}<!--erp-import-map--><link rel=\"icon\" type=\"image/svg+xml\" href=\"/erp/brand/icon.svg\"><link rel=\"stylesheet\" href=\"/erp/assets/{css}\"><link rel=\"modulepreload\" href=\"/erp/assets/{js}\">{theme}</head><body><main id=\"erp-root\"></main><script type=\"application/json\" id=\"{id}\">{json}</script><script type=\"module\" src=\"/erp/assets/{js}\"></script></body></html>"
     )
 }
 
@@ -2745,7 +2889,7 @@ fn login_success_html(brand: &PageBrand, client_css: &str) -> String {
     let head = brand.head(Some("Login successful"));
     let theme = brand.login_stylesheet_link();
     format!(
-        "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">{head}<link rel=\"icon\" type=\"image/svg+xml\" href=\"/erp/brand/icon.svg\"><link rel=\"stylesheet\" href=\"/erp/assets/{client_css}\">{theme}</head><body><main class=\"login-screen\"><section class=\"login-card\"><h1>Login successful.</h1></section></main></body></html>"
+        "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">{head}<!--erp-import-map--><link rel=\"icon\" type=\"image/svg+xml\" href=\"/erp/brand/icon.svg\"><link rel=\"stylesheet\" href=\"/erp/assets/{client_css}\">{theme}</head><body><main class=\"login-screen\"><section class=\"login-card\"><h1>Login successful.</h1></section></main></body></html>"
     )
 }
 
@@ -3504,11 +3648,11 @@ fn json_response(status: StatusCode, value: &impl serde::Serialize) -> HttpResul
     Ok(result)
 }
 fn rpc_response(reply: erp_rpc::RpcResponse) -> Response {
-    let mut result = Response::new(Body::from(reply.body().to_vec()));
-    match StatusCode::from_u16(reply.status()) {
-        Ok(status) => *result.status_mut() = status,
-        Err(_) => return internal(),
-    }
+    let Ok(status) = StatusCode::from_u16(reply.status()) else {
+        return internal();
+    };
+    let mut result = Response::new(Body::from(reply.into_body()));
+    *result.status_mut() = status;
     result.headers_mut().insert(
         header::CONTENT_TYPE,
         HeaderValue::from_static("application/json"),
@@ -4289,6 +4433,19 @@ mod tests {
                 js: "c.js",
             },
         )
+    }
+
+    #[test]
+    fn shell_declares_its_install_target_and_preloads_its_module_after_the_import_map() {
+        let html = client_page(&page_brand(None), PageClass::Shell);
+        let position = |text: &str| html.find(text).unwrap();
+        assert!(position("<!--erp-import-map-->") < position(r#"rel="modulepreload""#));
+        assert!(
+            position(r#"rel="modulepreload" href="/erp/assets/c.js""#)
+                < position(r#"type="module" src="/erp/assets/c.js""#)
+        );
+        assert!(html.contains(r#"rel="manifest" href="/erp/manifest.webmanifest""#));
+        assert!(!client_page(&page_brand(None), PageClass::Login).contains(r#"rel="manifest""#));
     }
 
     /// Without a brand addon the pages keep the built-in name and link no brand stylesheet.

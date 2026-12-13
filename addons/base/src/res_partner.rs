@@ -4,6 +4,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use erp_sdk::access::{AccessCtx, AccessSuper, Operation, PrincipalParam};
 use erp_sdk::prelude::*;
 use erp_sdk::{Context, FieldType, ValueMap};
 
@@ -13,6 +14,28 @@ use crate::partner_hierarchy::{acquire_hierarchy_fence, validate_partner_hierarc
 // Native create/write derive this hint from their actual inputs and overwrite caller context.
 // Create results are rebound to the caller's original environment before returning.
 const HIERARCHY_FENCE_CONTEXT_KEY: &str = "__base_partner_hierarchy_fence";
+const ARCHIVED_PARTY: &str = "archived_private";
+const ARCHIVE_GROUP: &str = "base.group_private_party_custodian";
+
+fn archive_type(value: Option<&Cell>) -> bool {
+    matches!(value, Some(Cell::Str(s)) if s.as_ref() == ARCHIVED_PARTY)
+}
+
+// Original identities stay with the source custodian. This record supplies a stable,
+// company-specific FK for already issued documents and never carries contact details.
+fn archive_input(vals: &RawVals, env: &Env) -> Result<()> {
+    if env.context().has_default_keys()
+        || vals.len() != 4
+        || !matches!(vals.get("name"), Some(Cell::Str(s)) if s.as_ref() == "Private archived party")
+        || vals.get("active") != Some(&Cell::Bool(false))
+        || !matches!(vals.get("company_id"), Some(Cell::Id(id)) if Some(*id) == env.company_id()?)
+    {
+        return Err(Error::validation(
+            "Create a private archived party with only its type, the name 'Private archived party', active=false and the current company.",
+        ));
+    }
+    Ok(())
+}
 
 fn carries_child_commands(values: &RawVals) -> bool {
     // This selects serialization only. The ordinary CRUD path validates field/value shapes
@@ -477,11 +500,10 @@ async fn check_category_depth(tx: &mut Transaction, parents: &[i64], moved: &[i6
     inherit = [ImageMixin],
     order = "complete_name, id desc",
     rec_names_search = ["complete_name", "email", "ref", "vat"],
-    constraints = [(
-        "_name_required_for_contact",
-        "CHECK(type != 'contact' OR name IS NOT NULL)",
-        "Contacts require a name"
-    )]
+    constraints = [
+        ("_name_required_for_contact", "CHECK(type != 'contact' OR name IS NOT NULL)", "Contacts require a name"),
+        ("_private_archive_data", "CHECK(type IS DISTINCT FROM 'archived_private' OR (name IS NOT DISTINCT FROM 'Private archived party' AND active IS FALSE AND company_id IS NOT NULL AND parent_id IS NULL AND ref IS NULL AND vat IS NULL AND email IS NULL AND phone IS NULL AND street IS NULL AND street2 IS NULL AND city IS NULL AND zip IS NULL AND website IS NULL AND user_id IS NULL))", "A private archived party must remain anonymous, inactive and company-bound.")
+    ]
 )]
 pub struct ResPartner {
     /// Contact name. Required for `contact` type only.
@@ -559,7 +581,8 @@ pub struct ResPartner {
             ("contact", "Contact"),
             ("invoice", "Invoice"),
             ("delivery", "Delivery"),
-            ("other", "Other")
+            ("other", "Other"),
+            ("archived_private", "Private archived party")
         ],
         default = "contact"
     )]
@@ -594,13 +617,8 @@ pub struct ResPartner {
     /// Contact phone.
     #[field(char)]
     pub phone: Option<Arc<str>>,
-    /// True if commercial partner and has VAT.
-    #[field(
-        boolean,
-        compute = "_compute_is_company",
-        store = true,
-        readonly = true
-    )]
+    /// Declared organization or individual, independent of tax registration.
+    #[field(boolean, default = false, string = "Organization")]
     pub is_company: bool,
     /// Industry classification.
     #[field(many2one, comodel = "res.partner.industry")]
@@ -812,6 +830,20 @@ async fn complete_names(
 
 #[methods(ResPartner, addon = "base")]
 impl ResPartner {
+    #[access_domain]
+    fn _access_domain(ctx: &AccessCtx, op: Operation, sup: AccessSuper) -> Result<Domain> {
+        let base = sup.call(ctx, op)?;
+        let ordinary = Domain::condition("type", Operator::Ne, ARCHIVED_PARTY)?;
+        if matches!(op, Operation::Create | Operation::Read) && ctx.has_group(ARCHIVE_GROUP)? {
+            let company = Domain::condition(
+                "company_id",
+                Operator::In,
+                ctx.param(PrincipalParam::CompanyIds),
+            )?;
+            return Ok(base & (ordinary | company));
+        }
+        Ok(base & ordinary)
+    }
     /// Return installed languages' (code, name) pairs sorted by name.
     #[selection]
     async fn _lang_get(
@@ -946,17 +978,6 @@ impl ResPartner {
                 None => Some(batch.ids()[i]),
             };
             batch.set(i, ResPartner::COMMERCIAL_PARTNER_ID, comm_id)?;
-        }
-        Ok(())
-    }
-
-    #[compute(depends = ["has_vat", "commercial_partner_id"])]
-    fn _compute_is_company(batch: &mut Batch<'_, ResPartner>) -> Result<()> {
-        for i in batch.indices() {
-            let has_vat = batch.get(i, ResPartner::HAS_VAT)?;
-            let comm = batch.get(i, ResPartner::COMMERCIAL_PARTNER_ID)?;
-            let is_self = comm == Some(batch.ids()[i]);
-            batch.set(i, ResPartner::IS_COMPANY, is_self && has_vat)?;
         }
         Ok(())
     }
@@ -1479,6 +1500,24 @@ impl ResPartner {
             ));
         }
         let ctx = this.env().context();
+        if matches!(ctx.get("default_type"), Some(Value::Str(kind)) if kind.as_ref() == ARCHIVED_PARTY)
+        {
+            return Err(Error::validation(
+                "Supply the private archived party type explicitly.",
+            ));
+        }
+        if vals_list.iter().any(|vals| archive_type(vals.get("type"))) {
+            if !tx.has_group(this.env(), ARCHIVE_GROUP).await? {
+                return Err(Error::access(
+                    "Private archived parties require a designated custodian.",
+                ));
+            }
+            for vals in &vals_list {
+                if archive_type(vals.get("type")) {
+                    archive_input(vals, this.env())?;
+                }
+            }
+        }
         let has_child_commands = vals_list.iter().any(carries_child_commands)
             || ctx
                 .get("default_child_ids")
@@ -1540,6 +1579,11 @@ impl ResPartner {
         mut vals: RawVals,
         sup: Super,
     ) -> Result<()> {
+        if archive_type(vals.get("type")) {
+            return Err(Error::validation(
+                "An existing contact cannot be converted to a private archived party.",
+            ));
+        }
         // the user-type flag is the escape of the company restriction: only the
         // server's compute and the group recompute set it, never a caller
         if vals.contains("partner_share") && !this.env().is_superuser() {
@@ -1551,6 +1595,9 @@ impl ResPartner {
             return Err(Error::programming(
                 "'res.partner.partner_share' is set by the server and cannot be written",
             ));
+        }
+        if vals.contains("email") {
+            crate::res_users_auth::check_recovery_addresses(this.as_records(), tx).await?;
         }
         // Normalise website if updated
         if let Some(cell) = vals.get("website") {

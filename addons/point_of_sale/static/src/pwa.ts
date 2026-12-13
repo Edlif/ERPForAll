@@ -37,13 +37,17 @@ function syncStandaloneDom(): void {
 
 export function createPosStandaloneController(options: {
   readonly appName: string;
+  readonly surface?: "pos" | "restaurant";
   readonly shortName: string;
   readonly onChange?: () => void;
 }): PosStandaloneController {
   const ownerId = Symbol(options.shortName);
   let standalone = false;
+  let disposed = false;
+  let ownsFullscreen = false;
+  let requesting = false;
+  let screenLock: WakeLockSentinel | null = null;
   let deferredInstall: BeforeInstallPromptEvent | null = null;
-  let manifestUrl: string | null = null;
   let manifestLink: HTMLLinkElement | null = null;
   const injectedMetas: HTMLMetaElement[] = [];
 
@@ -52,34 +56,19 @@ export function createPosStandaloneController(options: {
   if (canUseDom) {
     // Inject PWA manifest + mobile standalone metadata while POS is active
     try {
-      const startUrl = typeof location !== "undefined" && location.href ? location.href : "/erp";
-      const manifest = {
-        name: options.appName,
-        short_name: options.shortName,
-        start_url: startUrl,
-        scope: "/erp",
-        display: "standalone",
-        background_color: "#0f172a",
-        theme_color: "#0f172a",
-        icons: [
-          {
-            src: "/erp/brand/icon.svg",
-            sizes: "any",
-            type: "image/svg+xml",
-            purpose: "any",
-          },
-        ],
-      };
-      if (typeof URL !== "undefined" && typeof URL.createObjectURL === "function") {
-        manifestUrl = URL.createObjectURL(
-          new Blob([JSON.stringify(manifest)], { type: "application/manifest+json" }),
-        );
-        manifestLink = document.createElement("link");
-        manifestLink.rel = "manifest";
-        manifestLink.href = manifestUrl;
-        manifestLink.dataset["posPwa"] = "true";
-        document.head.append(manifestLink);
-      }
+      // Keep the terminal's install identity separate from the workspace. Only the
+      // action address is a launch target; current record, company and query stay in this tab.
+      const action = window.location.pathname.split("/")[2] ?? "";
+      const start = window.location.pathname.startsWith("/erp/") && /^(?:[a-z0-9]+-)+[0-9]+$/.test(action)
+        ? "/erp/" + action : "/erp";
+      const query = new URLSearchParams({ surface: options.surface ?? "pos", start });
+      manifestLink = document.createElement("link");
+      manifestLink.rel = "manifest";
+      manifestLink.href = "/erp/manifest.webmanifest?" + query.toString();
+      manifestLink.title = options.appName;
+      manifestLink.dataset["posPwa"] = "true";
+      // Browsers use the first manifest. Removing it on dispose restores the shell's manifest.
+      document.head.prepend(manifestLink);
 
       const addMeta = (name: string, content: string) => {
         const meta = document.createElement("meta");
@@ -104,18 +93,46 @@ export function createPosStandaloneController(options: {
     options.onChange?.();
   };
 
+  // Keep a dedicated till awake while foregrounded. Browser and battery policies take priority.
+  const needsScreen = () => canUseDom && !disposed && standalone && document.visibilityState === "visible"
+    && (!!document.fullscreenElement || !!window.matchMedia?.("(display-mode: standalone)").matches);
+  const releaseScreen = () => {
+    const lock = screenLock;
+    screenLock = null;
+    if (lock) void lock.release().catch(() => {});
+  };
+  const syncScreen = () => {
+    if (!needsScreen()) { releaseScreen(); return; }
+    if (requesting || screenLock || !navigator.wakeLock) return;
+    requesting = true;
+    void navigator.wakeLock.request("screen").then(lock => {
+      screenLock = lock;
+      lock.addEventListener("release", () => { if (screenLock === lock) screenLock = null; }, { once: true });
+      if (!needsScreen()) releaseScreen();
+    }).catch(() => {}).finally(() => { requesting = false; });
+  };
+  const onInstalled = () => {
+    deferredInstall = null;
+    options.onChange?.();
+  };
   const onFullscreenChange = () => {
+    if (!document.fullscreenElement) ownsFullscreen = false;
+    syncScreen();
     options.onChange?.();
   };
 
   if (canUseDom) {
     window.addEventListener("beforeinstallprompt", onBeforeInstall);
+    window.addEventListener("appinstalled", onInstalled);
+    document.addEventListener("visibilitychange", syncScreen);
     document.addEventListener("fullscreenchange", onFullscreenChange);
   }
 
   return {
     setStandalone(active: boolean): void {
+      if (disposed || active === standalone) return;
       standalone = active;
+      syncScreen();
       if (canUseDom) {
         if (active) activeStandaloneOwners.add(ownerId);
         else activeStandaloneOwners.delete(ownerId);
@@ -138,7 +155,10 @@ export function createPosStandaloneController(options: {
         if (document.fullscreenElement) {
           await document.exitFullscreen?.();
         } else {
-          await document.documentElement.requestFullscreen?.();
+          if (document.documentElement.requestFullscreen) {
+            await document.documentElement.requestFullscreen({ navigationUI: "hide" });
+            ownsFullscreen = document.fullscreenElement === document.documentElement;
+          }
         }
       } catch {
         // Browser may deny fullscreen outside user gesture or in headless mode
@@ -151,37 +171,38 @@ export function createPosStandaloneController(options: {
     },
 
     async promptInstall(): Promise<boolean> {
-      if (!deferredInstall) return false;
+      const prompt = deferredInstall;
+      if (!prompt || disposed) return false;
+      deferredInstall = null;
       try {
-        await deferredInstall.prompt();
-        const choice = await deferredInstall.userChoice;
-        deferredInstall = null;
-        options.onChange?.();
-        return choice.outcome === "accepted";
+        await prompt.prompt();
+        return (await prompt.userChoice).outcome === "accepted";
       } catch {
         return false;
+      } finally {
+        if (!disposed) options.onChange?.();
       }
     },
 
     dispose(): void {
+      disposed = true;
+      releaseScreen();
       if (canUseDom) {
         activeStandaloneOwners.delete(ownerId);
         syncStandaloneDom();
         window.removeEventListener("beforeinstallprompt", onBeforeInstall);
         document.removeEventListener("fullscreenchange", onFullscreenChange);
-        if (activeStandaloneOwners.size === 0 && document.fullscreenElement) {
+        window.removeEventListener("appinstalled", onInstalled);
+        document.removeEventListener("visibilitychange", syncScreen);
+        if (ownsFullscreen && activeStandaloneOwners.size === 0 && document.fullscreenElement === document.documentElement) {
           void document.exitFullscreen?.().catch(() => {});
         }
         manifestLink?.remove();
         for (const meta of injectedMetas) meta.remove();
-        if (manifestUrl && typeof URL !== "undefined" && typeof URL.createObjectURL === "function") {
-          URL.revokeObjectURL(manifestUrl);
-        }
       }
       standalone = false;
       deferredInstall = null;
       manifestLink = null;
-      manifestUrl = null;
     },
   };
 }

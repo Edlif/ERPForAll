@@ -93,7 +93,7 @@ SELECT (SELECT count(*) FROM ir_access a WHERE a.active OR a.generated IS TRUE):
                       FROM ir_capability c), 0)
         + COALESCE((SELECT sum(octet_length(d.module) + octet_length(d.name)) FROM ir_model_data d
                      WHERE d.model IN ('res.groups', 'ir.access')), 0)
-       )::int8";
+       )::int8, to_regclass('ir_access_protection') IS NOT NULL, to_regclass('ir_vault') IS NOT NULL";
 
 /// Statement 2: groups, their XML ids (all of them, oldest first) and the groups they imply.
 pub(crate) const GROUPS_SQL: &str = "\
@@ -129,7 +129,9 @@ SELECT p.id::int8, p.name, p.sequence FROM res_groups_privilege p ORDER BY p.id"
 
 /// Statement 5: capability mappings, the groups of custom fields and the administrators' field
 /// group overrides (the mode in the third column), in three typed branches.
-pub(crate) const CAPABILITIES_SQL: &str = "\
+macro_rules! mapping_rows {
+    () => {
+        "\
 SELECT 'capability'::text, c.name::text, c.groups::text, NULL::text, NULL::int8[]
   FROM ir_capability c
 UNION ALL
@@ -143,7 +145,28 @@ UNION ALL
 SELECT 'override'::text, f.model::text, o.mode::text, f.name::text,
        ARRAY(SELECT r.group_id::int8 FROM ir_field_access_group_rel r
               WHERE r.access_id = o.id ORDER BY 1)
-  FROM ir_field_access o JOIN ir_model_fields f ON f.id = o.field_id";
+  FROM ir_field_access o JOIN ir_model_fields f ON f.id = o.field_id"
+    };
+}
+const LEGACY_MAPPINGS_SQL: &str = mapping_rows!();
+macro_rules! protection_rows {
+    () => {
+        "\nUNION ALL
+SELECT 'protection'::text, NULL::text, NULL::text, NULL::text, NULL::int8[]
+  FROM ir_access_protection WHERE id = 1 AND enabled"
+    };
+}
+macro_rules! vault_rows {
+    () => {
+        "\nUNION ALL
+SELECT 'vault'::text, name::text, NULL::text, NULL::text, ARRAY[epoch::int8]
+  FROM ir_vault WHERE active"
+    };
+}
+const PROTECTION_MAPPINGS_SQL: &str = concat!(mapping_rows!(), protection_rows!());
+const VAULT_MAPPINGS_SQL: &str = concat!(mapping_rows!(), vault_rows!());
+pub(crate) const CAPABILITIES_SQL: &str =
+    concat!(mapping_rows!(), protection_rows!(), vault_rows!());
 
 /// The statements of one load, in the order they run.
 pub const STATEMENTS: [&str; 5] = [
@@ -214,14 +237,24 @@ pub fn check_registry(registry: &Registry) -> Result<()> {
 /// (`Programming`) for rows that are inconsistent; `Programming` for a stored XML id that is not
 /// `module.name`.
 pub async fn load_rows<S: RowSource>(source: &mut S) -> Result<PolicyRows> {
-    check_size(&source.rows(SIZE_SQL).await?)?;
+    let size = source.rows(SIZE_SQL).await?;
+    check_size(&size)?;
+    let has_protection: bool = get(&size[0], 7, "policy size")?;
+    let has_vault: bool = get(&size[0], 8, "policy size")?;
     let groups = source.rows(GROUPS_SQL).await?;
     let rules = source.rows(RULES_SQL).await?;
     let privileges = source.rows(PRIVILEGES_SQL).await?;
-    let mappings = source.rows(CAPABILITIES_SQL).await?;
+    let mappings = source
+        .rows(match (has_protection, has_vault) {
+            (true, true) => CAPABILITIES_SQL,
+            (true, false) => PROTECTION_MAPPINGS_SQL,
+            (false, true) => VAULT_MAPPINGS_SQL,
+            (false, false) => LEGACY_MAPPINGS_SQL,
+        })
+        .await?;
 
     let generation = generation(&rules)?;
-    let mut builder = PolicyRows::builder(generation);
+    let mut builder = PolicyRows::builder(generation).has_vault_catalog(has_vault);
     for row in &groups {
         let (group, implied) = group_row(row)?;
         builder = builder.group(group).implications(implied);
@@ -242,6 +275,15 @@ pub async fn load_rows<S: RowSource>(source: &mut S) -> Result<PolicyRows> {
     for row in &mappings {
         builder = match get::<String>(row, 0, "ir_capability")?.as_str() {
             "capability" => builder.capability(capability_row(row)?),
+            "protection" => builder.protection_enabled(true),
+            "vault" => {
+                let name = get(row, 1, "ir_vault.name")?;
+                let epochs: Vec<i64> = get(row, 4, "ir_vault.epoch")?;
+                let [epoch] = epochs.as_slice() else {
+                    return Err(Error::programming("invalid active vault epoch"));
+                };
+                builder.vault_epoch(name, *epoch)?
+            }
             "field" => builder.field_group(field_groups_row(row)?),
             "override" => builder.field_group(field_override_row(row)?),
             // `CAPABILITIES_SQL` produces exactly the three kinds above

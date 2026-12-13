@@ -109,6 +109,9 @@ pub enum Commands {
     /// Inspect and repair the access policy of a database (as the System principal)
     Access(AccessCommand),
 
+    /// Inspect vault enrollment metadata
+    Vault(VaultCommand),
+
     /// Database operations run by an operator (`erp db build-object`)
     Db(DbCommand),
 
@@ -467,12 +470,34 @@ pub struct AccessCommand {
     pub action: AccessAction,
 }
 
+/// Vault status command for the host operator.
+#[derive(Args, Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct VaultCommand {
+    /// Operation to perform.
+    #[command(subcommand)]
+    pub action: VaultAction,
+}
+
+/// Host-visible vault metadata. Custody operations use the member's browser session.
+#[derive(Subcommand, Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum VaultAction {
+    /// Show activation, epoch and counts of members, open sessions and pending invitations.
+    Status(AccessArgs),
+}
+
 /// Access actions (`report`, `disable-rule`).
 #[derive(Subcommand, Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum AccessAction {
     /// Print what the access policy of the database holds
     Report(AccessArgs),
+
+    /// Enable protection after checking the installed groups and their stewards
+    Protect(AccessArgs),
+    /// Disable host-operated access protection and record the change
+    Unprotect(AccessArgs),
 
     /// Disable (active = false) the access rule with this external id: the recovery path for a
     /// rule that cannot be compiled
@@ -1268,6 +1293,18 @@ pub enum AttachmentAction {
     Claim(AttachmentClaimArgs),
     /// Read a durable recovery operation's phase.
     Status(AttachmentStatusArgs),
+    /// Record the physical identity of a restored or cloned database; every store then needs a claim.
+    Rebase(AttachmentRebaseArgs),
+}
+/// The database of a protected configuration; the recorded identity is one row, not per store.
+#[derive(Args, Debug, Clone, PartialEq, Eq)]
+pub struct AttachmentRebaseArgs {
+    /// Protected server configuration.
+    #[arg(long)]
+    pub config: PathBuf,
+    /// Confirm that this database is a copy that must own its attachment stores from now on.
+    #[arg(long, required = true)]
+    pub force: bool,
 }
 /// Protected configuration and an explicit configured store key.
 #[derive(Args, Debug, Clone, PartialEq, Eq)]

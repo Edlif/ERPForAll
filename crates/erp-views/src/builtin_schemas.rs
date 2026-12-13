@@ -214,6 +214,7 @@ static FIELD_NODE: SchemaNode = SchemaNode::Object(&[
     SchemaProperty::required("label", &LABEL),
     SchemaProperty::required("force_save", &BOOL),
     SchemaProperty::optional("width", &COLUMN_WIDTH),
+    SchemaProperty::optional("default_hidden", &BOOL),
 ]);
 static LIST_NODE: SchemaNode = SchemaNode::Object(&[
     SchemaProperty::required("children", &CHILDREN),
@@ -721,6 +722,7 @@ pub fn grid_schema() -> ViewResult<ViewSchema> {
 static MAP_NODE: SchemaNode = SchemaNode::Object(&[
     SchemaProperty::required("latitude", &FIELD_REF),
     SchemaProperty::required("longitude", &FIELD_REF),
+    SchemaProperty::optional("located", &FIELD_REF),
 ]);
 static MAP_UNION: SchemaNode = SchemaNode::TaggedUnion {
     discriminator: "kind",

@@ -69,7 +69,27 @@
     <field name="payroll_parameter_ids" groups="hr_payroll.group_payroll_user" context="{'default_company_id':company_id,'list_view_ref':'hr_payroll.contract_parameter_list','form_view_ref':'hr_payroll.contract_parameter_form'}"/></xpath></field></record>
   <record id="employee_payroll_form" model="ir.ui.view"><field name="name">hr.employee.payroll</field><field name="model">hr.employee</field><field name="inherit_id" ref="hr.hr_employee_view_form"/><field name="arch" type="xml"><xpath expr="//header" position="inside"><button type="object" name="action_open_payslips" string="Open payslips" groups="hr_payroll.group_payroll_user"/></xpath><xpath expr="//notebook" position="inside"><page string="Payslips" groups="hr_payroll.group_payroll_user"><field name="payslip_ids" readonly="1" context="{'list_view_ref':'hr_payroll.payslip_ids_sublist'}"/></page></xpath></field></record>
   <record id="action_runs" model="ir.actions.act_window"><field name="name">Payroll batches</field><field name="res_model">hr.payslip.run</field><field name="view_mode">list,form</field></record>
-  <record id="action_payslips" model="ir.actions.act_window"><field name="name">Payslips</field><field name="res_model">hr.payslip</field><field name="view_mode">list,form</field></record>
+  <record id="hr_payslip_pivot" model="ir.ui.view">
+    <field name="name">hr.payslip.pivot</field>
+    <field name="model">hr.payslip</field>
+    <field name="arch" type="xml">
+      <pivot string="Payslip Processing" display_quantity="1">
+        <field name="pay_kind" type="row"/>
+        <field name="state" type="col"/>
+      </pivot>
+    </field>
+  </record>
+  <record id="hr_payslip_graph" model="ir.ui.view">
+    <field name="name">hr.payslip.graph</field>
+    <field name="model">hr.payslip</field>
+    <field name="arch" type="xml">
+      <graph string="Payslip Processing" type="bar">
+        <field name="date_from" interval="month"/>
+        <field name="state"/>
+      </graph>
+    </field>
+  </record>
+  <record id="action_payslips" model="ir.actions.act_window"><field name="name">Payslips</field><field name="res_model">hr.payslip</field><field name="view_mode">list,form,pivot,graph</field></record>
   <record id="action_structures" model="ir.actions.act_window"><field name="name">Salary structures</field><field name="res_model">hr.payroll.structure</field><field name="view_mode">list,form</field></record>
   <record id="action_rules" model="ir.actions.act_window"><field name="name">Salary rules</field><field name="res_model">hr.salary.rule</field><field name="view_mode">list,form</field></record>
   <menuitem id="menu_payroll" name="Payroll" parent="hr.hr_menu_root" sequence="45" groups="hr_payroll.group_payroll_user"/>
@@ -101,6 +121,7 @@ return { type = "ir.actions.client", tag = "display_notification", params = {
   <record id="category_form" model="ir.ui.view"><field name="name">hr.salary.rule.category.form</field><field name="model">hr.salary.rule.category</field><field name="arch" type="xml"><form><group><field name="code"/><field name="name"/><field name="company_id"/></group></form></field></record>
   <record id="action_categories" model="ir.actions.act_window"><field name="name">Salary rule categories</field><field name="res_model">hr.salary.rule.category</field><field name="view_mode">list,form</field></record>
   <menuitem id="menu_categories" name="Salary rule categories" action="action_categories" parent="menu_payroll" sequence="90"/>
+  <record id="menu_categories" model="ir.ui.menu"><field name="web_icon">lucide:tags</field></record>
   <record id="action_queue_compute" model="ir.actions.server"><field name="name">Compute draft payroll batches</field><field name="model_id" ref="model_hr_payslip_run"/><field name="binding_model_id" ref="model_hr_payslip_run"/><field name="group_ids" eval="[Command.link(ref('group_payroll_user'))]"/><field name="state">code</field><field name="code"><![CDATA[for _, batch in ipairs(records) do
     env.create("hr.payroll.compute.request", {run_id = batch.id})
 end
@@ -111,6 +132,7 @@ return {type="ir.actions.client",tag="display_notification",params={title="Payro
     <field name="domain">[('employee_id.user_id','=',uid),('state','=','approved')]</field>
   </record>
   <menuitem id="menu_my_payslips" name="My Payslips" parent="hr.hr_menu_root" action="action_my_payslips" groups="base.group_user" sequence="24"/>
+  <record id="menu_my_payslips" model="ir.ui.menu"><field name="web_icon">lucide:receipt</field></record>
   <record id="slip_ids_sublist" model="ir.ui.view"><field name="name">hr.payslip.slip_ids.list</field><field name="model">hr.payslip</field><field name="priority">32</field><field name="arch" type="xml"><list><field name="name"/><field name="employee_id"/><field name="date_from"/><field name="date_to"/><field name="net_amount"/><field name="state"/></list></field></record>
   <record id="input_ids_sublist" model="ir.ui.view"><field name="name">hr.payslip.input.input_ids.list</field><field name="model">hr.payslip.input</field><field name="priority">32</field><field name="arch" type="xml"><list><field name="company_id" invisible="1"/><field name="employee_id"/><field name="contract_id"/><field name="code"/><field name="amount"/></list></field></record>
   <record id="line_ids_sublist" model="ir.ui.view"><field name="name">hr.payslip.line.line_ids.list</field><field name="model">hr.payslip.line</field><field name="priority">32</field><field name="arch" type="xml"><list><field name="sequence"/><field name="code"/><field name="name"/><field name="amount"/><field name="affects_net"/></list></field></record>

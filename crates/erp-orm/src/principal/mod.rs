@@ -19,7 +19,9 @@ mod capability;
 mod elevation;
 mod error;
 mod ids;
+mod intake;
 mod scope;
+pub use intake::{IntakeAccess, IntakeDefinition};
 pub(crate) mod switch;
 
 use std::num::NonZeroU64;
@@ -425,7 +427,7 @@ pub struct Principal {
     actor: Option<Actor>,
     resolution: Arc<Resolution>,
     companies: CompanyContext,
-    scope: Option<Scope>,
+    scope: Option<Arc<Scope>>,
     grants: GrantBinding,
     elevation: Elevation,
     debug: bool,
@@ -647,6 +649,21 @@ impl Principal {
                 put("scope.read_only", if scope.read_only() { "1" } else { "0" });
                 put("scope.models", &scope.models().encode());
                 put("scope.methods", &scope.methods().encode());
+                if let Some(intake) = scope.intake() {
+                    let config = intake.definition();
+                    for (model, fields) in &config.fields {
+                        put("intake.model", model);
+                        for field in fields {
+                            put("intake.field", field);
+                        }
+                    }
+                    if let Some(origin) = &config.origin {
+                        put("intake.origin", origin);
+                    }
+                    if let Some(rate) = config.per_minute {
+                        put("intake.per_minute", &rate.to_string());
+                    }
+                }
             }
         }
         let companies: Vec<String> = self
@@ -749,7 +766,7 @@ impl Principal {
 
     /// The API-key scope (`None`: unscoped).
     pub fn scope(&self) -> Option<&Scope> {
-        self.scope.as_ref()
+        self.scope.as_deref()
     }
 
     /// The grant binding.
@@ -913,7 +930,7 @@ impl PrincipalBuilder {
             actor,
             resolution: Arc::new(resolution),
             companies,
-            scope: self.scope,
+            scope: self.scope.map(Arc::new),
             grants: GrantBinding::None,
             elevation: Elevation::None,
             debug: self.debug,

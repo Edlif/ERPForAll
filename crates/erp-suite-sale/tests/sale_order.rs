@@ -42,6 +42,9 @@ mod report_frame;
 #[path = "sale_order/reports.rs"]
 mod reports;
 
+#[path = "sale_order/portal.rs"]
+mod portal;
+
 #[path = "sale_order/screens.rs"]
 mod screens;
 
@@ -114,7 +117,6 @@ fn system_for_pool(pool: erp_testkit::deadpool_postgres::Pool, stock: bool) -> M
             ])
             .require_sql_uninstall_guards([
                 &erp_addon_account::reconcile::history_guard::UNINSTALL,
-                &erp_addon_stock_account::uninstall_guard::MANIFEST,
                 &erp_addon_valuation::lifecycle::MANIFEST,
             ])
     } else {
@@ -136,6 +138,7 @@ fn system_for_pool(pool: erp_testkit::deadpool_postgres::Pool, stock: bool) -> M
                 &erp_addon_reporting::ADDON,
                 &erp_addon_sales_team::ADDON,
                 &erp_addon_sale::ADDON,
+                &erp_addon_utm::ADDON,
                 &erp_addon_crm::ADDON,
                 &erp_addon_sale_crm::ADDON,
             ])
@@ -245,6 +248,10 @@ async fn policy_orm(db: &TestDb, installed: &Orm) -> Orm {
             .env(SUPERUSER_ID, Context::new())
             .generation_attachment::<erp_views::PublishedViewTypes>()
             .unwrap(),
+    ))
+    .generation_attachment(erp_orm::GenerationAttachment::new(
+        std::sync::Arc::clone(installed.registry()),
+        std::sync::Arc::new(erp_sdk::PublicOrigin("https://erp.example.test".into())),
     ))
     .require_core_tables(erp_security::auth::core_tables())
     .require_core_tables(erp_addon_base::partner_hierarchy::core_tables())
@@ -759,7 +766,9 @@ fn cancel_reset_lock_and_unlock() {
 fn only_a_sales_administrator_locks_and_unlocks() {
     run(async {
         let (db, orm) = cloned_sale().await;
-        let mut tx = orm.begin(SUPERUSER_ID).await.unwrap();
+        let mut tx = erp_testkit::begin_audited_fixture(&orm, SUPERUSER_ID)
+            .await
+            .unwrap();
         let world = world(&mut tx).await;
         admin(&mut tx).await;
         let salesman = user(&mut tx, "sam", "group_sale_salesman_all_leads").await;
@@ -961,7 +970,9 @@ fn addresses_come_from_the_customers_contacts() {
 fn salesperson_and_team_follow_the_customer_and_the_salesperson() {
     run(async {
         let (_db, orm) = cloned_sale().await;
-        let mut tx = orm.begin(SUPERUSER_ID).await.unwrap();
+        let mut tx = erp_testkit::begin_audited_fixture(&orm, SUPERUSER_ID)
+            .await
+            .unwrap();
         let mut world = world(&mut tx).await;
         admin(&mut tx).await;
         let ana = user(&mut tx, "ana", "group_sale_salesman").await;
@@ -1180,7 +1191,9 @@ fn the_base_upgrade_adds_the_partner_salesperson_column() {
 fn sale_order_form_offers_inline_line_entry_like_purchase_orders() {
     run(async {
         let (db, orm) = cloned_sale().await;
-        let mut setup = orm.begin(SUPERUSER_ID).await.unwrap();
+        let mut setup = erp_testkit::begin_audited_fixture(&orm, SUPERUSER_ID)
+            .await
+            .unwrap();
         admin(&mut setup).await;
         let salesman = user(&mut setup, "inline-salesman", "group_sale_salesman").await;
         setup.commit().await.unwrap();
@@ -1232,7 +1245,9 @@ fn leaf(field: &str, op: &str, value: Value) -> Value {
 fn the_partner_and_product_buttons_count_readable_confirmed_orders() {
     run(async {
         let (db, orm) = cloned_sale().await;
-        let mut tx = orm.begin(SUPERUSER_ID).await.unwrap();
+        let mut tx = erp_testkit::begin_audited_fixture(&orm, SUPERUSER_ID)
+            .await
+            .unwrap();
         let world = world(&mut tx).await;
         admin(&mut tx).await;
         let other = user(&mut tx, "sales-count-other", "group_sale_salesman").await;

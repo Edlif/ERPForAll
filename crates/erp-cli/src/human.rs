@@ -146,7 +146,13 @@ pub(crate) async fn initialize_async(args: &InitArgs) -> Result<String> {
         )
         .await?;
     let activation_registry = node.registry_for_publication(&mut activation_guard).await?;
-    let mut tx = loaded.orm.begin(SUPERUSER_ID).await?;
+    let mut tx = loaded
+        .orm
+        .begin_opts(
+            erp_orm::BeginOptions::new(SUPERUSER_ID)
+                .operation_identity(erp_orm::OperationIdentity::generate()?),
+        )
+        .await?;
     // This must be the first operation on this connection: System resolution sends no query,
     // and this bootstrap ORM has no Signal. LOCK is a utility statement, so a waiter takes its
     // RR snapshot only at the count below. The lock stays with the effect transaction even if
@@ -166,6 +172,9 @@ pub(crate) async fn initialize_async(args: &InitArgs) -> Result<String> {
             "Database already has active users; initial administrator creation refuses to replace existing credentials",
         ));
     }
+    // Provision the owner's audit sink before the user hooks record the first membership.
+    // The partition DDL, administrator, audit record and runtime grants commit together.
+    tx.install_audit_schema().await?;
     let rows = tx.query("SELECT res_id FROM ir_model_data WHERE module='base' AND name='main_company' AND model='res.company'", &[]).await?;
     let company: i64 = rows
         .first()
@@ -190,7 +199,7 @@ pub(crate) async fn initialize_async(args: &InitArgs) -> Result<String> {
         )
         .await?;
     let users = tx.env().records("res.users")?;
-    users
+    let administrator = users
         .create(
             &mut tx,
             vec![
@@ -217,6 +226,14 @@ pub(crate) async fn initialize_async(args: &InitArgs) -> Result<String> {
             ],
         )
         .await?;
+    tx.audit_origin(erp_orm::audit::AuditOrigin::Cli)?;
+    tx.audit_call(erp_orm::audit::AuditCall::new(
+        Some("res.users".into()),
+        "db.init".into(),
+        erp_orm::rpc::Effect::Write,
+        erp_orm::audit::TargetIds::from_ids(&[administrator.int()?])?,
+        None,
+    )?)?;
     grant_runtime_with_registry(&mut tx, &config, &activation_registry).await?;
     tx.commit().await?;
     activation_guard.rollback().await?;
@@ -229,13 +246,44 @@ pub(crate) async fn initialize_async(args: &InitArgs) -> Result<String> {
     ))
 }
 
+// The custody header survives key rotation, membership and session rows are upserted,
+// and rotation envelopes and job tickets are inserted, consumed and deleted.
+const VAULT_HEADER: &str = "ir_vault";
+const VAULT_MUTABLE_ROWS: &[&str] = &[
+    "erp_vault_member",
+    "erp_vault_invite",
+    "erp_vault_session",
+    "erp_vault_attempt",
+];
+const VAULT_TRANSIENT_ROWS: &[&str] = &[
+    "erp_vault_rotation",
+    "erp_vault_rotation_invite",
+    "erp_vault_job_ticket",
+];
+
 // Evaluate on the runtime connection, shared with startup publication admission. The UI asset
 // tables are SELECT-only: any table- or column-level write right counts as a defect.
 const MISSING_RUNTIME_GRANTS_SQL: &str = "
-WITH RECURSIVE restricted(oid) AS (SELECT c.oid FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname='public' AND c.relname=ANY($1::text[]) UNION SELECT i.inhrelid FROM pg_catalog.pg_inherits i JOIN restricted r ON r.oid=i.inhparent)
+WITH RECURSIVE restricted(oid) AS (SELECT c.oid FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname='public' AND c.relname=ANY($1::text[]) UNION SELECT i.inhrelid FROM pg_catalog.pg_inherits i JOIN restricted r ON r.oid=i.inhparent),
+vault_tables(name, may_update, may_delete) AS (
+    SELECT $3::text, true, false
+    UNION ALL SELECT unnest($4::text[]), true, true
+    UNION ALL SELECT unnest($5::text[]), false, true
+)
 SELECT NOT has_schema_privilege('public','USAGE') OR EXISTS (
     SELECT 1 FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
+    LEFT JOIN vault_tables v ON v.name=c.relname
     WHERE n.nspname='public' AND CASE
+        WHEN c.relkind IN ('r','p') AND v.name IS NOT NULL
+        THEN NOT has_table_privilege(c.oid,'SELECT') OR NOT has_table_privilege(c.oid,'INSERT')
+            OR has_table_privilege(c.oid,'UPDATE') <> v.may_update
+            OR (NOT v.may_update AND has_any_column_privilege(c.oid,'UPDATE'))
+            OR has_table_privilege(c.oid,'DELETE') <> v.may_delete
+            OR has_table_privilege(c.oid,'TRUNCATE,REFERENCES,TRIGGER,MAINTAIN')
+            OR has_any_column_privilege(c.oid,'REFERENCES')
+        WHEN c.relkind='S' AND c.relname='erp_vault_change'
+        THEN NOT has_sequence_privilege(c.oid,'SELECT') OR NOT has_sequence_privilege(c.oid,'UPDATE')
+            OR has_sequence_privilege(c.oid,'USAGE')
         WHEN c.relkind='S' AND c.relname=ANY($2::text[]) THEN has_sequence_privilege(c.oid,'USAGE,SELECT,UPDATE')
         WHEN c.relkind='r' AND c.relname='erp_record_protection.owner'
         THEN NOT has_table_privilege(c.oid,'SELECT')
@@ -732,7 +780,13 @@ pub(crate) async fn publish_grants_async(args: &ServerArgs) -> Result<String> {
     let missing: bool = client
         .query_one(
             MISSING_RUNTIME_GRANTS_SQL,
-            &[&restricted_tables, &sequences],
+            &[
+                &restricted_tables,
+                &sequences,
+                &VAULT_HEADER,
+                &VAULT_MUTABLE_ROWS,
+                &VAULT_TRANSIENT_ROWS,
+            ],
         )
         .await
         .map_err(|_| failed("Runtime grants committed but runtime verification query failed"))?
@@ -865,6 +919,27 @@ async fn grant_runtime_with_registry(
     tx.reconcile_sql_object_grants(registry, &options).await?;
     crate::sql_object_publication::grant_ordinary(tx, role, registry).await?;
     tx.batch(&format!("REVOKE ALL ON erp_module_install_audit FROM {role_sql}; REVOKE ALL ON SEQUENCE erp_module_install_audit_id_seq FROM {role_sql}")).await?;
+    // Custody columns and job envelopes never appear in model metadata. Narrow the ordinary
+    // role's blanket grants to the statements used by the browser ceremony and the worker.
+    let qualify = |tables: &[&str]| {
+        tables
+            .iter()
+            .map(|name| format!("public.{name}"))
+            .collect::<Vec<_>>()
+            .join(", ")
+    };
+    let mutable = qualify(VAULT_MUTABLE_ROWS);
+    let transient = qualify(VAULT_TRANSIENT_ROWS);
+    // SELECT reads the watermark and UPDATE permits setval (as well as nextval).
+    tx.batch(&format!(
+        "REVOKE ALL ON public.{VAULT_HEADER}, {mutable}, {transient} FROM {role_sql};
+         GRANT SELECT, INSERT, UPDATE ON public.{VAULT_HEADER} TO {role_sql};
+         GRANT SELECT, INSERT, UPDATE, DELETE ON {mutable} TO {role_sql};
+         GRANT SELECT, INSERT, DELETE ON {transient} TO {role_sql};
+         REVOKE ALL ON SEQUENCE public.erp_vault_change FROM {role_sql};
+         GRANT SELECT, UPDATE ON SEQUENCE public.erp_vault_change TO {role_sql}"
+    ))
+    .await?;
     // Assistant sessions (5): the event log is append-only (SELECT, INSERT, no
     // UPDATE or DELETE) and the session row has no DELETE; the blanket grant above gave both
     // tables full CRUD, so narrow them when the addon is installed. A half-present schema is a
@@ -1253,6 +1328,8 @@ fn server_orm_builder(
         .require_job_kinds(erp_addon_mail::job_kinds())
         .require_job_kinds(erp_addon_hr_payroll::job_kinds())
         .require_job_kinds(erp_addon_membership::job_kinds())
+        .require_job_kinds(erp_addon_mass_mailing::job_kinds())
+        .require_job_kinds(erp_addon_account_deferral_scheduler::job_kinds())
         .require_job_kinds(erp_addon_documents::job_kinds())
         .require_job_kinds(erp_addon_sign::job_kinds())
         .require_job_kinds(crate::smtp::probe::job_kinds())
@@ -1508,6 +1585,12 @@ async fn runtime_auth(
     let orm = builder
         .generation_attachment(erp_orm::GenerationAttachment::new(
             Arc::clone(registry),
+            Arc::new(erp_addon_mass_mailing::tracking::MailingOrigin(
+                configuration.config.origin().to_owned(),
+            )),
+        ))
+        .generation_attachment(erp_orm::GenerationAttachment::new(
+            Arc::clone(registry),
             Arc::new(erp_addon_base::attachments::Uploader::new(&upload_orm)),
         ))
         .generation_attachment(erp_orm::GenerationAttachment::new(
@@ -1596,7 +1679,7 @@ pub(crate) fn serve(args: &ServerArgs) -> Result<()> {
                 node,
                 system,
                 runtime_pool,
-                audit_reader,
+                audit_reader: audit_reader.clone(),
                 policy_pool: pool_with_size(config.runtime_connection(), 2)?,
                 job_policy_pool: pool_with_size(
                     config.runtime_connection(),
@@ -1633,8 +1716,10 @@ pub(crate) fn serve(args: &ServerArgs) -> Result<()> {
                 .with_thread_feed(Arc::new(NativeThreadFeed))
                 .with_assets(crate::ui_assets::RUNTIME_ABI, assets)
                 .map_err(|error| failed(error.to_string()))?
+                .with_access_audit(audit_reader)
                 .with_asset_authority(lifecycle.clone())
                 .with_lifecycle(lifecycle)
+                .with_mailing_portal(Arc::new(crate::mailing_portal::CampaignLinks))
                 .with_document_portal(Arc::new(crate::document_portal::BusinessFiles))
                 .with_attachment_content(Arc::new(crate::attachment_content::BaseAttachmentContent))
                 .with_attachment_upload(Arc::new(crate::attachment_content::BaseAttachmentContent))
@@ -1864,7 +1949,13 @@ impl NativeLifecycle {
         let missing_grants: bool = client
             .query_one(
                 MISSING_RUNTIME_GRANTS_SQL,
-                &[&restricted_tables, &sequences],
+                &[
+                    &restricted_tables,
+                    &sequences,
+                    &VAULT_HEADER,
+                    &VAULT_MUTABLE_ROWS,
+                    &VAULT_TRANSIENT_ROWS,
+                ],
             )
             .await
             .map_err(|error| {

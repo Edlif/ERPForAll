@@ -19,6 +19,9 @@ const OPS: [(Operation, char); 4] = [
 // An independent behavioral oracle: employee / operator / manager, including inherited grants.
 const STOCK_MATRIX: &[(&str, [&str; 3])] = &[
     ("product.removal", ["r", "r", "r"]),
+    ("stock.bundle.availability", ["", "crud", "crud"]),
+    ("stock.bundle.order", ["", "crud", "crud"]),
+    ("stock.bundle.recipe", ["", "", ""]),
     ("stock.inventory.adjustment.new", ["", "", "crud"]),
     ("stock.location", ["r", "r", "crud"]),
     ("stock.location.policy", ["r", "r", "crud"]),
@@ -163,7 +166,9 @@ pub(super) async fn roles(orm: &Orm) -> Vec<i64> {
     ] {
         groups.push(xid(orm, module, name).await);
     }
-    let mut tx = orm.begin(SUPERUSER_ID).await.unwrap();
+    let mut tx = erp_testkit::begin_audited_fixture(orm, SUPERUSER_ID)
+        .await
+        .unwrap();
     let mut users = Vec::new();
     for (i, group) in groups.into_iter().enumerate() {
         let id = user(&mut tx, &format!("stock-security-{i}"), company, group).await;
@@ -310,6 +315,21 @@ fn stock_security_installed_role_matrix_and_model_coverage() {
     });
 }
 
+// Enable the optional topology features before exercising their record-level guards.
+async fn enable_topology(orm: &Orm) {
+    let mut tx = orm.begin(SUPERUSER_ID).await.unwrap();
+    let env = tx.env();
+    for group in [
+        "stock.group_stock_multi_locations",
+        "stock.group_stock_adv_location",
+    ] {
+        erp_addon_base::ir_config_setting::toggle_group(&env, &mut tx, group, true)
+            .await
+            .unwrap();
+    }
+    tx.commit().await.unwrap();
+}
+
 async fn set_batch_enabled(orm: &Orm, enabled: bool) {
     let mut tx = orm.begin(SUPERUSER_ID).await.unwrap();
     let env = tx.env();
@@ -350,7 +370,9 @@ fn stock_batch_flow_and_group_run_under_the_compiled_policy() {
         let group_id = |id: i64| RecId::from_real(id).unwrap();
 
         // setup as the system: a receipt type, two ready receipts and a user with the batch group
-        let mut setup = installed.begin(SUPERUSER_ID).await.unwrap();
+        let mut setup = erp_testkit::begin_audited_fixture(&installed, SUPERUSER_ID)
+            .await
+            .unwrap();
         let template = create(
             &mut setup,
             "product.template",
@@ -840,6 +862,7 @@ fn stock_security_generated_company_rules_scope_real_records() {
     run(async {
         let db = TestDb::builder().pool_size(8).create().await.unwrap();
         let installed = install(&db).await;
+        enable_topology(&installed).await;
         let users = roles(&installed).await;
         let a = xid(&installed, "base", "main_company").await;
         let mut setup = installed.begin(SUPERUSER_ID).await.unwrap();
@@ -998,10 +1021,13 @@ fn stock_security_route_changes_never_skip_records_of_hidden_companies() {
     run(async {
         let db = TestDb::builder().pool_size(8).create().await.unwrap();
         let installed = install(&db).await;
+        enable_topology(&installed).await;
         let users = roles(&installed).await;
         let a = xid(&installed, "base", "main_company").await;
         let manager = xid(&installed, "stock", "group_stock_manager").await;
-        let mut setup = installed.begin(SUPERUSER_ID).await.unwrap();
+        let mut setup = erp_testkit::begin_audited_fixture(&installed, SUPERUSER_ID)
+            .await
+            .unwrap();
         let companies = setup
             .env()
             .with_company(a)
@@ -1908,6 +1934,7 @@ fn stock_security_operation_type_numbering_is_set_up_for_the_manager() {
     run(async {
         let db = TestDb::builder().pool_size(8).create().await.unwrap();
         let installed = install(&db).await;
+        enable_topology(&installed).await;
         let users = roles(&installed).await;
         let a = xid(&installed, "base", "main_company").await;
         let mut setup = installed.begin(SUPERUSER_ID).await.unwrap();
@@ -2738,6 +2765,7 @@ fn stock_security_derived_assignments_refuse_context_defaults() {
     run(async {
         let db = TestDb::builder().pool_size(8).create().await.unwrap();
         let installed = install(&db).await;
+        enable_topology(&installed).await;
         let users = roles(&installed).await;
         let company = xid(&installed, "base", "main_company").await;
         let mut setup = installed.begin(SUPERUSER_ID).await.unwrap();

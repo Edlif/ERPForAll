@@ -10,6 +10,8 @@
     reason = "integration fixtures"
 )]
 
+#[path = "support/payroll_vault.rs"]
+mod payroll_vault;
 #[path = "support/payroll_views.rs"]
 mod payroll_views;
 
@@ -72,6 +74,19 @@ async fn check() {
             (name, identity.digest().to_owned())
         })
         .collect();
+    // This file is two test programs: `payroll` runs on a node without field keys (the amounts
+    // are clear columns), `payroll_sealed` includes it and runs on a node with them.
+    let sealed = env!("CARGO_CRATE_NAME") == "payroll_sealed";
+    if sealed {
+        // a fixed test key, never a deployment's
+        erp_orm::field_encryption::install(
+            erp_orm::field_encryption::FieldKeys::parse(
+                "t1 BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc=\n",
+            )
+            .unwrap(),
+        )
+        .unwrap();
+    }
     let system = ModuleSystem::builder(db.pool().clone(), index)
         .native_artifact_identities(identities)
         .view_types(erp_addon_web::view_type_contributions())
@@ -114,10 +129,69 @@ async fn check() {
         .await
         .unwrap()
         .get(0);
+    for (table, column, clear_type, seal) in [
+        ("hr_payslip_line", "amount", "numeric", true),
+        ("hr_employee", "wage", "numeric", true),
+        ("hr_employee_version", "wage", "numeric", true),
+        ("hr_employee", "bank_account_number", "varchar", true),
+        ("hr_employee", "bank_name", "varchar", false),
+    ] {
+        let stored: String = client
+            .query_one(
+                "SELECT udt_name::text FROM information_schema.columns
+             WHERE table_schema = 'public' AND table_name::text = $1 AND column_name::text = $2",
+                &[&table, &column],
+            )
+            .await
+            .unwrap()
+            .get(0);
+        assert_eq!(
+            stored,
+            if sealed && seal { "bytea" } else { clear_type },
+            "{table}.{column}"
+        );
+    }
     let mut tx = orm
         .begin_with(SUPERUSER_ID, Context::new().with_company_id(company))
         .await
         .unwrap();
+    let graph = erp_addon_base::group_graph::Graph::load(&mut tx)
+        .await
+        .unwrap();
+    let groups = erp_addon_base::group_graph::required_groups(
+        &mut tx,
+        &[
+            "hr.group_hr_compensation",
+            "base.group_system",
+            "base.group_user_regular",
+            "base.default_user_group",
+            "hr.group_hr_user",
+            "hr.group_hr_manager",
+            "hr_payroll.group_payroll_user",
+            "hr_payroll_account.group_payroll_finance",
+        ],
+    )
+    .await
+    .unwrap();
+    let [
+        Some(compensation),
+        Some(admin),
+        Some(regular),
+        Some(defaults),
+        Some(hr_user),
+        Some(hr_manager),
+        Some(payroll),
+        Some(finance),
+    ] = groups.as_slice()
+    else {
+        panic!("installed compensation groups are missing");
+    };
+    for id in [admin, regular, defaults, hr_user, hr_manager] {
+        assert!(!graph.up([*id]).contains(compensation));
+    }
+    for id in [payroll, finance] {
+        assert!(graph.up([*id]).contains(compensation));
+    }
 
     let structure = create(&mut tx, "hr.payroll.structure", named("Monthly", company)).await;
     let rule = create(
@@ -318,6 +392,9 @@ async fn check() {
     verify_rule_versions(&mut tx, company, &structure, &rule, &employee).await;
     verify_nonbank_approval(&mut tx, company, &structure, &employee).await;
     tx.commit().await.unwrap();
+    if sealed {
+        payroll_vault::check(&db, &orm, company).await;
+    }
 }
 
 async fn verify_nonbank_approval(

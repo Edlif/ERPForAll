@@ -2208,7 +2208,9 @@ async fn entry_guards_access_body() {
     tx.commit().await.unwrap();
     periods(&orm, main).await;
     periods(&orm, second).await;
-    let mut tx = orm.begin(SUPERUSER_ID).await.unwrap();
+    let mut tx = erp_testkit::begin_audited_fixture(&orm, SUPERUSER_ID)
+        .await
+        .unwrap();
     let own = ledger(&mut tx, main).await;
     let foreign = ledger(&mut tx, second).await;
     let posted = moves(&tx, second)
@@ -2415,8 +2417,8 @@ async fn draft_totals_body() {
         cell(&draft, &mut tx, "payment_state").await,
         text("not_paid")
     );
-    // an item written directly does not run the line sync: posting runs it, so the posted
-    // invoice carries the figures of the lines it has
+    // Direct line writes recompute the invoice figures before posting. Posting
+    // preserves these figures rather than accepting caller-supplied totals.
     let second = model
         .create(&mut tx, vec![invoice(&s, d(2024, 2, 12))])
         .await
@@ -2429,7 +2431,7 @@ async fn draft_totals_body() {
     )
     .await
     .unwrap();
-    assert_eq!(cell(&second, &mut tx, "amount_total").await, num("115"));
+    assert_eq!(cell(&second, &mut tx, "amount_total").await, num("230"));
     try_call(&second, &mut tx, "action_post").await.unwrap();
     assert_eq!(cell(&second, &mut tx, "state").await, text("posted"));
     assert_eq!(cell(&second, &mut tx, "amount_untaxed").await, num("200"));

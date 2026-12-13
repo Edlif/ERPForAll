@@ -172,6 +172,21 @@ impl SnapshotRef {
 /// - The engine never asks for a `Full` (superuser) binding: it allows those itself, after the
 ///   `read_only` scope check.
 pub trait AccessPolicy: Send + Sync + 'static {
+    /// Whether this snapshot was built with the vault catalog installed.
+    fn has_vault_catalog(&self) -> bool {
+        false
+    }
+
+    /// The active epoch of this vault in this database's policy snapshot.
+    fn vault_epoch(&self, _name: &str) -> Option<i64> {
+        None
+    }
+
+    /// Whether host-operated access protection is active for this database.
+    fn protection_enabled(&self) -> bool {
+        false
+    }
+
     /// The generations this snapshot was built for.
     fn generation(&self) -> PolicyGeneration;
 
@@ -413,6 +428,13 @@ pub trait AccessPolicy: Send + Sync + 'static {
 }
 
 impl<P: AccessPolicy + ?Sized> AccessPolicy for Arc<P> {
+    fn has_vault_catalog(&self) -> bool {
+        (**self).has_vault_catalog()
+    }
+    fn vault_epoch(&self, name: &str) -> Option<i64> {
+        (**self).vault_epoch(name)
+    }
+
     fn generation(&self) -> PolicyGeneration {
         (**self).generation()
     }

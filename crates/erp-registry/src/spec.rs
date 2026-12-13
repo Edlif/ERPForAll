@@ -394,6 +394,12 @@ pub struct FieldSpec {
     /// (`erp_orm::field_encryption`); conditions, ordering and grouping on it are refused. A
     /// related field whose path ends at an encrypted field is encrypted too.
     pub encrypted: bool,
+    /// `encrypted_if_keyed`: the declaration leaves encryption to the deployment, so `encrypted`
+    /// is true only in a registry composed for a node with field keys
+    /// (`RegistryBuilder::field_keys`). A related field whose path ends at such a field has it too.
+    pub encrypted_if_keyed: bool,
+    /// The vault that seals this field on databases where it has been activated.
+    pub vault: Option<&'static str>,
     /// `blind_index`: an encrypted field whose column has a companion column
     /// ([`FieldSpec::blind_index_column`]) holding an HMAC-SHA256 of the value, which equality
     /// conditions and typed keys use. A related field whose path ends at such a
@@ -621,6 +627,8 @@ pub struct ModelSpec {
     pub table_objects: Vec<TableObject>,
     /// Fields loaded together on a cache miss (stored columns with `prefetch=True`).
     pub prefetch_fields: Vec<FieldId>,
+    /// Vaults used by the fields of this model, in stable order.
+    pub field_vaults: Vec<&'static str>,
     /// `_inherits`: `(parent model, delegate many2one)` in declaration order.
     pub inherits: Vec<(ModelId, FieldId)>,
     /// `_check_company_auto` after defaults and opt-outs.
@@ -851,6 +859,8 @@ impl ModelSpec {
 /// The composed metadata of one database: immutable, shared by `Arc`.
 #[derive(Debug)]
 pub struct Registry {
+    pub(crate) vaults: std::collections::BTreeMap<&'static str, &'static crate::VaultDecl>,
+    pub(crate) governance: crate::governance::Governance,
     pub(crate) generation: u64,
     pub(crate) addons: Vec<&'static AddonDescriptor>,
     pub(crate) models: Vec<ModelSpec>,
@@ -861,6 +871,21 @@ pub struct Registry {
 }
 
 impl Registry {
+    /// The installed declaration of a vault, if any.
+    pub fn vault(&self, name: &str) -> Option<&crate::VaultDecl> {
+        self.vaults.get(name).copied()
+    }
+
+    /// Installed vaults in stable order.
+    pub fn vaults(&self) -> impl Iterator<Item = &crate::VaultDecl> {
+        self.vaults.values().copied()
+    }
+
+    /// Access protection declarations of the installed addons.
+    pub fn governance(&self) -> &crate::governance::Governance {
+        &self.governance
+    }
+
     /// Cached statement texts per model on this registry generation (PERF.SQL-TEXT).
     pub fn statement_cache(&self) -> &crate::statement_cache::StatementCache {
         &self.statement_cache

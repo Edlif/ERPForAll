@@ -8,14 +8,15 @@ ERPForAll is in early development and has no stable release yet. Treat every dep
 keep backups, and rehearse each upgrade on a copy of the database. Each command below was checked against the `erp`
 source and `erp --help`; the places where a step was **run** on a test machine or **not run** are marked.
 
+For a local evaluation, choose [Guided setup](install.md#guided-setup-and-database-manager), the [Linux bundle](install.md#linux-binary) or the [published Docker image](docker-image.md). Keep the setup manager on loopback. It manages only its own Docker workspaces. Use the [server backup procedure](#backups-and-rollback) for a shared deployment.
+
 ## Build a release
 
 ```sh
 cargo build --release -p erp-cli --bin erp -p erp-ui-compiler-cli --bin erp-ui-compile
 eval "$(scripts/web-toolchain.sh env)"
 pnpm --dir web install --frozen-lockfile
-ERP_UI_COMPILER="$PWD/target/release/erp-ui-compile" node web/scripts/build-human-ui.mjs \
-  --addons web,approvals,ai_base,analytic,account,reporting,stock_account,hr,crm,helpdesk,theme_office_blue
+ERP_UI_COMPILER="$PWD/target/release/erp-ui-compile" node web/scripts/build-human-ui.mjs --addons all
 rsync -a --exclude node_modules --exclude target addons/ /srv/erp/addons/
 install -m 0755 target/release/erp /usr/local/bin/erp
 mkdir -p /srv/erp/assets && cp -r web/dist/human-ui/. /srv/erp/assets/
@@ -33,7 +34,7 @@ role, and a `NOLOGIN` maintenance role. Notes for a real deployment:
 
 - Use long random passwords and keep each URL in its own file (mode 600, outside any repository).
 - The three login roles must connect to the same database at the same host and port.
-- PostgreSQL 18, session pooling only. Set `max_connections` high enough for the pools of every server process.
+- PostgreSQL 18 or later, session pooling only. New managed installations default to 18. A move to 19 requires a planned database upgrade and recovery rehearsal. Set `max_connections` high enough for the pools of every server process.
 - Ordinary module operations and `erp db ...` commands use the owner role through `DATABASE_URL`; the running server
   uses the request and node roles and, for lifecycle work, the owner connection named in `server.toml`.
 
@@ -57,7 +58,7 @@ role, and a `NOLOGIN` maintenance role. Notes for a real deployment:
 | `assets_manifest` | yes | Path of the client `manifest.json`. |
 | `shutdown_deadline_secs` | no | Time running requests get to finish on shutdown; 5 to 3600, default 45. |
 | `http_header_deadline_secs`, `http_keep_alive_idle_secs`, `http_max_connection_age_secs` | no | HTTP/1 connection limits; defaults 5, 30 and 120. |
-| `field_key_file` | when addons declare encrypted fields | File with the keys of encrypted fields (see [Encrypted fields](#encrypted-fields)). |
+| `field_key_file` | when addons declare `encrypted` fields | File with the keys of encrypted fields. A field declared `encrypted_if_keyed` is encrypted only when it is set (see [Encrypted fields](#encrypted-fields)). |
 | `[startup_limits]` | no | Optional tables of memory and size limits; invalid or inconsistent values stop the start with an error. Defaults apply when absent. |
 
 Secret files must be regular files with mode 600, not symbolic links. In `direct` mode `bind` must be a loopback
@@ -219,6 +220,8 @@ After upgrading the server and client assets, upgrade the installed `ai_base` ad
 using the module upgrade procedure below. In **Settings → Technical → AI**,
 configure the provider, company route and budget before sending the first question.
 
+Choosing **AI Assistant** during setup installs `ai_base`. Configure the provider credential on the server separately. Verify the route using a synthetic question in the intended company. A local `/` search does not contact a provider, so it cannot verify the route. For a screen suggestion, follow the [Map and Period Grid walkthrough](workspace.md#work-with-the-assistant) and check the result after the user activates the button.
+
 In **AI Providers**, enter the name, protocol and endpoint registered on the server. Choose the permitted model IDs from **Allowed models** and save. The server requests the provider's model list with its configured credential. **AI Routes** and **Assistant Budgets** offer the selected provider's available, permitted models in a dropdown. **Refresh models** reloads the list after the provider changes. The existing selection remains visible if the provider is temporarily unavailable.
 
 For a consolidated sales report, ask for confirmed sales across all accessible companies and specify a period. The Sales addon totals the signed-in user's readable orders per company and order currency. The user's time zone sets the calendar boundaries. The active company's route and budget pay for the chat.
@@ -325,12 +328,66 @@ the delegating user. A
 reviewed approval still executes under the original requester's authority. The receipt links
 to the execution operation, and the decision is a separate call by the eligible reviewer.
 
+The **Auditor** group grants `audit.read`. A signed-in auditor can open
+`/erp/access/audit?day=YYYY-MM-DD` to review committed membership changes, policy-row
+edits and protection switches for one UTC day. Each entry includes the subject, actor and
+affected IDs or switch state. Use the returned `before` cursor with the same day for the
+next page. The route uses the dedicated audit reader connection configured above.
+
+
+## Create-only form connections
+
+A form backend can request a finite-lived RPC key at `POST /erp/session/api-key` using
+the same `db`, `login`, `password`, and `device_name` parameters as a device connection.
+Set `audience` to `rpc` and include an `intake_access` object. For example:
+
+```json
+{
+  "fields": {"hr.applicant": ["name", "job_id", "email", "phone"]},
+  "origin": "https://forms.erpforall.example.id",
+  "per_minute": 30
+}
+```
+
+The subject needs create permission in the intended company. Registration validates the
+installed fields. The connection accepts named scalar fields, including many2one IDs, on
+`POST /erp/json/2/<model>/create`. Submit one object or an array of up to 256 objects
+in `vals_list`. Each supplied field must appear in that model’s list. The ERP supplies
+ordinary model defaults. Caller-provided context and relational commands are refused.
+
+Keep the bearer on the form backend. If the key specifies an `origin`, the backend sends
+that exact configured value in one `X-ERP-Intake-Origin` header on each JSON-2 request,
+including retries. Use the website origin from server configuration. Omit `Origin`, cookies
+and all `Sec-Fetch-*` headers on this connection. Requests using the standard browser
+`Origin` header must match the ERP origin and any configured key origin. Signed callbacks
+omit the intake origin option. With `per_minute`, every application node shares a database counter of
+successfully created records per UTC minute. Quota exhaustion returns HTTP 429. A
+successful idempotency replay consumes no additional quota. The audit entry for each
+successful create includes a `form/record.created` event per record with the API key ID,
+technical model, and created ID. Revoking the connection prevents further authenticated requests.
+
 ## Encrypted fields
 
-A `char` or `text` field declared `encrypted = true` (`#[field(char, encrypted = true)]`) is stored encrypted: its
-column is `bytea` and holds an envelope sealed with XChaCha20-Poly1305 (RustCrypto `chacha20poly1305`) with a new
-random nonce on every write, bound to its model and field. The application reads and writes the clear value; the
-database, its dumps and replicas, and any role that reads the table see only the envelope.
+A `char`, `text`, `integer`, `float`, `monetary` or `date` field declared `encrypted = true`
+(`#[field(char, encrypted = true)]`) is stored encrypted: its column is `bytea` and holds an envelope sealed with
+XChaCha20-Poly1305 (RustCrypto `chacha20poly1305`) with a new random nonce on every write, bound to its model and
+field. The application reads and writes the clear value; the database, its dumps and replicas, and any role that reads
+the table see only the envelope.
+
+A number or a date is sealed in a fixed width (4 bytes for an integer or a date, 8 for a float, 13 for a decimal), so
+every envelope of such a field has the same length whatever the value: 58 bytes plus the key id for a decimal. The
+length of an encrypted text still follows the length of the text.
+
+An encrypted field is read from the database only when it is asked for: reading the other fields of a record
+neither fetches nor opens it (declare `prefetch = true` on a field that is nearly always read with its record).
+Opening or sealing one value costs under a microsecond; [the measured costs](benchmarks/field-encryption.md)
+list what that adds to a list, a payroll batch and the table size. On x86-64 that figure needs the build to select
+the portable Poly1305 code: the image and `scripts/install.sh` do, and a release built by hand does with one more
+argument to `cargo build`. Without it the result is the same and a value costs one to two microseconds.
+
+```sh
+--config "target.'cfg(target_arch=\"x86_64\")'.rustflags=['--cfg','poly1305_backend=\"soft\"']"
+```
 
 The keys come from `field_key_file`, never from the database. The file is mode 600, one key per line, the key that
 encrypts new values first:
@@ -352,6 +409,13 @@ of a database needs the same file: the node settings check refuses a node whose 
   hold the same keys.
 - **Missing key:** when the linked addons declare an encrypted field and no key file is given, every command that
   builds the ORM (the server, `erp db init`, `erp module upgrade`, …) stops with an error naming the field.
+- **Optional encryption:** a field declared `encrypted_if_keyed = true` leaves the choice to the deployment. A node
+  without a key file keeps it as an ordinary clear column, with sorting, totals and indexes of the database. A node
+  with a key file treats it as an encrypted field: new databases get the sealed column, and an existing one gets it
+  when the addon that declares the field is upgraded (**Existing data** below). Until then the server does not load
+  that database and names the first column that is still clear. A database whose column is sealed is refused by a
+  node without the key file. All nodes of one database therefore have the key file, or none has. The shipped
+  payroll addons declare their amounts this way (see [Payroll](payroll.md#encrypting-stored-amounts)).
 - **Lost key:** values sealed with it cannot be read again. Back the key file up separately from the database dumps;
   a dump without its key file is unreadable for these fields, which is the point.
 - **Rotation:** put a new key on the first line and keep the old ones below it. New and changed values are sealed
@@ -362,7 +426,9 @@ of a database needs the same file: the node settings check refuses a node whose 
   column and encrypts every existing value in the same transaction (in batches of 1,000 rows; on a large table this
   lengthens the upgrade). Declaring an encrypted field plain again is refused: decrypting a column is not built yet.
 - **Searching:** conditions, sorting, grouping and aggregates on an encrypted field are refused with an error naming
-  the field (the database cannot compare encrypted values), except equality on a blind-indexed field (below).
+  the field (the database cannot compare encrypted values), except equality on a blind-indexed field (below). The
+  web client offers no sorting, grouping or column total on such a field. A sum over encrypted numbers is computed by
+  the application, from the values it reads.
   Keys, indexes and exclusion constraints on such a field are refused when the registry is built (a typed key on a
   blind-indexed field excepted); an addon's SQL must not read the column directly.
 - **Audit:** the call digest of the audit trail replaces an encrypted field's value with `{"$redacted":"encrypted"}`;
@@ -370,8 +436,10 @@ of a database needs the same file: the node settings check refuses a node whose 
 
 ### Blind indexes
 
-A field declared `blind_index = true` as well (`#[field(char, encrypted = true, blind_index = true)]`) can be
-searched for equal values and made unique, while the database still holds no clear value:
+A `char` or `text` field declared `blind_index = true` as well
+(`#[field(char, encrypted = true, blind_index = true)]`) can be searched for equal values and made unique, while the
+database still holds no clear value. A number or a date takes too few values for this: whoever holds the key could
+find them by trying, so `blind_index` is refused on them.
 
 ```rust
 #[field(char, encrypted = true, blind_index = true)]
@@ -408,6 +476,29 @@ static OBJECTS: &[TableObjectDecl] = &[TableObjectDecl {
 - **What it reveals:** which rows hold equal values, which is what a unique key or an equality search needs. A
   short or guessable value (a small number range) can be found by whoever holds the key file and the database;
   without the key file the hashes give nothing back.
+
+### Who can read what
+
+The following boundaries apply to clear or node-key-encrypted payroll fields with an honest application server. Access protection can be enabled separately for each database. [Payroll setup and recovery](payroll.md#protect-payroll-access)
+
+| Who has access | What they can read or change |
+|---|---|
+| Application user | Model, company, record and field permissions determine access to payroll in the application. |
+| Application administrator | With protection off, the administrator can grant payroll roles, alter access policy or change accounts. With protection on, governed role changes require a steward and governed access rules require System. A previously assigned payroll role retains its permissions. |
+| Operator of the identity provider | Control of single sign-on can give access as the payroll member. Use an independent second factor or a separate sign-in method for protected accounts. |
+| PostgreSQL, replica or backup reader | Clear values are visible. With a separately held node key, encrypted amounts stay sealed. Counts, lengths, dates and other clear metadata remain visible. |
+| PostgreSQL writer | Direct database writes can change memberships and policy. Governance relies on restricting database write access to trusted operators and the server. |
+| Host root or binary installer | The host controls the binary, the System command, node keys and process memory. |
+| Administrator aided by an authorized steward | The steward can grant access within their remit. Typed audit entries identify the acting principal and affected accounts. |
+
+Review locally configurable views, reports, mail templates, attachments and identity providers as separate disclosure paths. Keep the node key and database backups with separate custodians.
+
+### Member-held payroll vault
+
+Founding an optional payroll vault moves the declared fields from node-key envelopes to member-held vault-key envelopes. A dump contains passphrase-wrapped member copies and cookie-bound session copies. Compute tickets temporarily wrap the current vault key with the node key. Pending rotation tickets wrap the old and new keys. Someone holding both a dump containing either ticket and the matching node key can open its captured keys offline, even after expiry or deletion from the live database. For the ordinary member copies, someone with a dump and the node key could try passphrase guesses offline. Keep the node key apart from backups and limit access to dumps taken during payroll jobs. The browser holds a session cookie; the application opens the vault key inside the server process. Direct SQL writers can corrupt data, replace records or replay outstanding work. Root and software installers control the process and can capture keys or passphrases when a member uses the service. Gross journals, downloaded files, attachments and clear row metadata have separate access boundaries.
+
+A restore needs the database (including vault metadata and enrolled members' wrapped copies), the deployment's matching node key and an enrolled member's passphrase or the current recovery code. Restore in isolation, sign in with a new session, unlock the vault and read a known synthetic payroll value before promoting the restore. Store the recovery code separately from the database and node key. [Founding and recovery procedure](payroll.md#payroll-vault)
+
 ### Request throttling (`[auth]`)
 
 Three per-process token buckets screen requests before the database is asked; a value outside its bounds stops
@@ -471,28 +562,23 @@ The `erp` user needs read access to `/srv/erp` and must be the owner of the mode
 
 ### Docker
 
-An example Dockerfile and command (written for this guide; **not built or run**). The image only needs the binary,
-the addons and the assets; PostgreSQL runs outside:
+Use the [published Linux amd64 image](docker-image.md#pin-the-image-and-postgresql-version) or build the [repository Dockerfile](../Dockerfile) from tracked source. Keep the server, native addons and web assets at the same revision. For a shared deployment, record the immutable digest and preserve the previous release for rollback.
 
-```dockerfile
-FROM debian:stable-slim
-RUN useradd --system --home /srv/erp erp
-COPY erp /usr/local/bin/erp
-COPY addons /srv/erp/addons
-COPY assets /srv/erp/assets
-USER erp
-ENTRYPOINT ["erp", "server", "--config", "/run/erp/server.toml"]
-```
+The image runs as `erp` and reads `/etc/erp/server.toml` by default. Mount the private configuration read-only with permissions that allow the container user to read it. Persist the attachment store and PostgreSQL data separately. The image ships addons at `/srv/erp/addons` and the asset manifest at `/srv/erp/assets/manifest.json`.
 
-```sh
-docker run -d --name erp --restart on-failure \
-  -v /srv/erp/private:/run/erp:ro -p 127.0.0.1:8069:8069 erp:local
-```
+The [local installer](docker-image.md#state-credentials-and-restart) keeps the ERP listener on loopback inside the container and shares its network namespace with a TCP relay. For a separate reverse proxy using a non-loopback listener, set `proxy_mode = 'authenticated'` and restrict `trusted_proxies` to the actual proxy addresses. Review [HTTPS configuration](#https-behind-a-reverse-proxy) before enabling access. Set `[startup_limits]` explicitly when the container memory limit is lower than host RAM.
 
-The `erp` binary must be built for the image's libc (for example in a matching builder image). Inside a container
-`bind` has to be a non-loopback address, which requires `proxy_mode = 'authenticated'` and `trusted_proxies` naming
-the address the container sees the proxy as; the container's memory limit is not read by the server, whose startup
-memory check looks at the host's RAM, so set the limits in `[startup_limits]` explicitly if the container is small.
+## Installing the workspace in a browser
+
+Open the workspace over HTTPS, sign in, and use the browser’s install or Add to Home Screen command.
+The icon opens `/erp`. Installing from an active POS or Restaurant terminal opens that terminal’s action
+and keeps its own app identity. The workspace requires a network connection for records and sign-in.
+A disconnected workspace navigation offers a retry. The service worker stores no session pages, RPC
+responses or attachments. Release assets use the browser’s private HTTP cache under their versioned URLs.
+
+Proxy `/erp/service-worker.js` and `/erp/manifest.webmanifest` to the ERP server. Preserve
+`Service-Worker-Allowed: /erp` on the worker and its cache revalidation headers so the browser can pick
+up a deployment. Open tabs finish with their current worker before a new version takes over.
 
 ## HTTPS behind a reverse proxy
 
@@ -580,8 +666,8 @@ database. Rehearse it on a copy first:
    The same option applies to native module installation and removal. It selects the owner
    connection, addon directories, field encryption keys and SQL object roles. The database
    in the configuration must match `-d`. Provision each declared role before running the
-   operation. For Stock Valuation Admission, use a dedicated NOLOGIN function owner and
-   grant membership with SET and INHERIT only to the schema owner.
+   operation. For an addon whose SQL objects run under a definer role, use a dedicated NOLOGIN
+   function owner and grant membership with SET and INHERIT only to the schema owner.
 
    Name the modules to upgrade (installed modules that depend on them are upgraded too); `--dry-run` shows the plan
    without changing anything. A non-zero exit code means the operation was refused or failed; the message names the
@@ -598,21 +684,46 @@ If the schema of an existing deployment needs the login helper step after an upg
 
 ## Backups and rollback
 
-Back up the database with a `pg_dump` of **version 18** (a client from an older PostgreSQL refuses to dump a 18
-server):
+For a workspace created in the setup wizard, see [local backups and restore as new](install.md#local-backup-duplication-and-removal). The following procedure covers a separately managed server.
+
+Use `pg_dump` and `pg_restore` from the server's PostgreSQL major version. For a PostgreSQL 19 server, select the version 19 tools before running these commands. Coordinate the database snapshot with a backup of any separate attachment stores. Keep those stores, the server configuration and protected secrets available for the same recovery point.
 
 ```sh
 pg_dump -h db.example.com -U erp_owner -Fc erp -f erp-$(date +%F).dump
 pg_restore --list erp-$(date +%F).dump | head      # check that the archive is readable
 ```
 
-Both commands were run (with the `pg_dump` shipped in the PostgreSQL 18 container). The dump holds users, settings and
-the stored client assets. Also keep copies of `server.toml` and the secret files, stored separately and protected.
+The example was run with the tools shipped in the PostgreSQL 18 container. Listing the archive checks its table of contents. Rehearse a restore on an isolated host and verify that a sample attachment opens before relying on the backup.
 
 To roll back an upgrade: stop the server, restore the pre-upgrade dump into a new database (`createdb`, then
 `pg_restore -d <new database> <file>`; this restore was **not run** for this guide), put the previous binary, addons
 and assets back, point `server.toml` at the restored database, and start. Rolling a database back loses everything
 written after the backup.
+
+A database restored or cloned into a new database (`pg_restore`, `erp db restore`, `createdb --template`) still
+records the attachment ownership identity of the database it came from. Until that is corrected, attachment
+maintenance refuses with `Attachment ownership database identity changed`, staged uploads are never released and
+uploads end at the `staging_max_bytes` limit. On the copy that must own its attachment stores from now on, with the
+database it came from stopped or the copy on its own store, inspect the target first. For a test copy, run `erp db neutralize` before `rebase`. Confirm the database identity, store and namespace in the inspection result before claiming ownership.
+
+```sh
+erp audit maintain --config /etc/erp/server.toml             # only when the audit store is not ready
+erp attachments rebase --config /etc/erp/server.toml --force
+erp attachments inspect --config /etc/erp/server.toml --store main
+```
+
+For a restored primary, set `CLAIM_TOKEN` to the confirmation token printed by that inspection in the current shell. Repeat the inspection if ownership changes. Keep the value out of shell history.
+
+```sh
+erp attachments claim --config /etc/erp/server.toml --store main --force \
+  --reason restore-primary --confirm "${CLAIM_TOKEN:?Inspect the restored store first}"
+unset CLAIM_TOKEN
+```
+
+`rebase` only records the new identity; nothing is admitted until each store is claimed. Restart the server after the
+last claim (a node with `attachment_maintenance_run_in_app = true` schedules the owner heartbeat at start); cleanup is
+admitted again about eleven minutes after its first successful heartbeat. After `rebase`, neutralization refuses the database because it no longer identifies as a copy. The integration tests cover these steps with
+the in-memory store; they were **not run** against a restored production database for this guide.
 
 ## Hardening checklist
 

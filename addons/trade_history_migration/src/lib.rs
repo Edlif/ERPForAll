@@ -10,10 +10,12 @@ use std::str::FromStr;
 
 mod acceptance;
 mod completed_receipt;
+mod customer_amendment;
 mod invoiced_sale;
 mod open_delivery;
 mod originals;
 mod received_purchase;
+mod service_progress;
 mod verified_sale;
 
 erp_sdk::addon!(
@@ -43,6 +45,19 @@ pub struct TradeHistoryReceipt {
     /// Original open transfer evidence, sealed after reconciling its sales-line reservations.
     #[field(char)]
     pub delivery_digest: Option<Arc<str>>,
+    /// Evidence of one source-recorded change of customer before fulfilling or billing this sale.
+    #[field(char)]
+    pub customer_amendment_digest: Option<Arc<str>>,
+    #[field(many2one, comodel = "res.partner", ondelete = "restrict")]
+    pub previous_customer_id: Option<RecId>,
+    #[field(many2one, comodel = "res.partner", ondelete = "restrict")]
+    pub amended_customer_id: Option<RecId>,
+    #[field(datetime)]
+    pub customer_amended_at: Option<DateTime>,
+    #[field(datetime)]
+    pub previous_sale_date: Option<DateTime>,
+    #[field(datetime)]
+    pub amended_sale_date: Option<DateTime>,
     /// Target commercial document model.
     #[field(char, required = true)]
     pub order_model: Option<Arc<str>>,
@@ -63,6 +78,15 @@ pub struct TradeHistoryReceipt {
     /// Number of purchase lines with a source-proven manual service receipt.
     #[field(integer, required = true, default = 0)]
     pub manual_received_count: i32,
+    /// Subsequent source-issued advances in manual purchase receipts.
+    #[field(
+        one2many,
+        comodel = "trade.service.receipt.change",
+        inverse_name = "receipt_id",
+        readonly = true,
+        copy = false
+    )]
+    pub service_change_ids: Vec<RecId>,
     /// Owning legal entity.
     #[field(many2one, comodel = "res.company", required = true, index = true)]
     pub company_id: Option<RecId>,
@@ -108,6 +132,34 @@ impl TradeHistoryReceipt {
         evidence: Value,
     ) -> Result<i64> {
         admit(tx, this.as_records(), evidence, Route::Service).await
+    }
+
+    /// Apply a later, source-identified manual service receipt on a restored purchase line.
+    #[method]
+    #[rpc(effect = write, model)]
+    async fn advance_service_receipt(
+        this: &RecordSet<TradeHistoryReceipt>,
+        tx: &mut Transaction,
+        evidence: Value,
+    ) -> Result<i64> {
+        let receipts = this.as_records();
+        let data = evidence_map(tx, receipts, evidence).await?;
+        tx.savepoint(async |tx| service_progress::advance(tx, receipts, &data).await)
+            .await
+    }
+
+    /// Restore the witnessed change of the sole customer on an unused historical service sale.
+    #[method]
+    #[rpc(effect = write, model)]
+    async fn restore_sale_customer_change(
+        this: &RecordSet<TradeHistoryReceipt>,
+        tx: &mut Transaction,
+        evidence: Value,
+    ) -> Result<i64> {
+        let receipts = this.as_records();
+        let data = evidence_map(tx, receipts, evidence).await?;
+        tx.savepoint(async |tx| customer_amendment::restore(tx, receipts, &data).await)
+            .await
     }
 
     /// Preserve the original customer acceptance on an already receipted sale.
@@ -313,10 +365,14 @@ async fn restore(
     let key = text(data, "external_id")?;
     let digest = text(data, "digest")?;
     let open_purchase = model == "purchase.order" && matches!(source_state, "draft" | "cancel");
+    let exported_service_sale =
+        route == Route::Service && model == "sale.order" && source_state == "done";
     let (namespace, alias) = key
         .split_once('.')
         .filter(|(ns, name)| {
-            !name.is_empty() && (*ns == "__import__" || (open_purchase && *ns == "__export__"))
+            !name.is_empty()
+                && (*ns == "__import__"
+                    || ((open_purchase || exported_service_sale) && *ns == "__export__"))
         })
         .ok_or_else(|| {
             Error::validation("This historical order requires an eligible external ID.")
@@ -371,6 +427,22 @@ async fn restore(
         ("date_order", Cell::DateTime(order_date)),
     ] {
         if order.cell(tx, field).await? != expected {
+            if matches!(field, "partner_id" | "date_order")
+                && route == Route::Service
+                && model == "sale.order"
+                && customer_amendment::matches_original(
+                    tx,
+                    id,
+                    company,
+                    key,
+                    digest,
+                    integer(data, "partner_id")?,
+                    order_date,
+                )
+                .await?
+            {
+                continue;
+            }
             return Err(Error::validation(format!(
                 "Order differs from historical evidence on {field}."
             )));
@@ -435,9 +507,27 @@ async fn restore(
             ));
         }
         if model == "purchase.order" {
+            let mut expected_quantities = manual;
+            let advances = tx.query(
+                "SELECT line_id::bigint, previous_quantity, received_quantity FROM trade_service_receipt_change WHERE receipt_id=$1 ORDER BY id",
+                &[&receipt.ensure_one()?.int()?],
+            ).await?;
+            for change in advances {
+                let line: i64 = change.get(0);
+                let expected = expected_quantities.entry(line).or_default();
+                if *expected != change.get::<_, Decimal>(1) {
+                    return Err(Error::validation(
+                        "The original manual receipt differs from its later evidence.",
+                    ));
+                }
+                *expected = change.get(2);
+            }
             let quantities = lines.cells(tx, "qty_received").await?;
             for (id, quantity) in lines.ids().into_iter().zip(quantities) {
-                let expected = manual.get(&id).copied().unwrap_or(Decimal::ZERO);
+                let expected = expected_quantities
+                    .get(&id)
+                    .copied()
+                    .unwrap_or(Decimal::ZERO);
                 if quantity != Cell::Decimal(expected) {
                     return Err(Error::validation(
                         "Previously restored service receipts differ from this evidence.",

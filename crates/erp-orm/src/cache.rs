@@ -25,7 +25,7 @@ use rustc_hash::FxHashMap;
 use crate::bitset::BitSet;
 
 #[derive(Debug, Clone)]
-enum Data {
+pub(crate) enum Data {
     Bool(BitSet),
     Int(Vec<i32>),
     Id(Vec<i64>),
@@ -489,6 +489,28 @@ impl ModelCache {
         self.slot_of.get(&id).copied()
     }
 
+    /// Record ids need not be consecutive. The cache slots must be, in caller order.
+    pub(crate) fn contiguous_slots(&self, ids: &[RecId]) -> Option<std::ops::Range<u32>> {
+        if ids.len() < 2 {
+            return None;
+        }
+        let start = self.slot_of(*ids.first()?)?;
+        let end = start.checked_add(u32::try_from(ids.len()).ok()?)?;
+        (self.ids.get(start as usize..end as usize)? == ids).then_some(start..end)
+    }
+
+    /// A typed run is safe to consume only when every slot is present. An explicit
+    /// NULL bit needs the field-specific scalar conversion (including False and zero).
+    pub(crate) fn dense_data(
+        &self,
+        field: FieldId,
+        range: std::ops::Range<usize>,
+    ) -> Option<&Data> {
+        let column = self.column(field)?;
+        (column.present.uniform(range.clone(), true) && column.null.uniform(range, false))
+            .then_some(&column.data)
+    }
+
     /// The cached value of `field` at `slot` (from [`ModelCache::slot_of`]), or `None` when not
     /// cached: the per-record hash lookup of [`ModelCache::get`] is done once per record by the
     /// caller, not once per field.
@@ -884,6 +906,7 @@ pub(crate) enum CutRefused {
 /// touched inside the layer are copied.
 #[derive(Debug, Default)]
 pub(crate) struct Cache {
+    pub(crate) vaults: crate::field_encryption::VaultRing,
     models: Vec<ModelCache>,
     /// Open snapshot layers, innermost last.
     layers: Vec<SnapshotLayer>,
@@ -972,6 +995,15 @@ impl Cache {
             }
         }
         self.model_mut(writer.model)
+    }
+
+    /// Disjoint access for an incoming row: decoded fields use this transaction's current keys.
+    pub(crate) fn write_with_vaults(
+        &mut self,
+        writer: ModelWriter,
+    ) -> (&mut ModelCache, &crate::field_encryption::VaultRing) {
+        self.write(writer);
+        (&mut self.models[writer.model.index()], &self.vaults)
     }
 
     /// Save model `i` in every open layer that has not saved it yet (copy on first write).

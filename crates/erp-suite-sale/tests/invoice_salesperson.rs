@@ -62,11 +62,6 @@ fn build_system(pool: erp_testkit::deadpool_postgres::Pool, history: bool) -> Mo
             .into_iter()
             .filter(|_| history),
         )
-        .require_sql_uninstall_guards(
-            [&erp_addon_stock_account::uninstall_guard::MANIFEST]
-                .into_iter()
-                .filter(|_| history),
-        )
         .native_artifact_identities(identities)
         .view_types(erp_addon_web::view_type_contributions())
         .require_core_tables(erp_security::auth::core_tables())
@@ -334,7 +329,9 @@ struct Fixture {
 
 async fn setup() -> Fixture {
     let (db, installed) = installed().await;
-    let mut tx = installed.begin(SUPERUSER_ID).await.unwrap();
+    let mut tx = erp_testkit::begin_audited_fixture(&installed, SUPERUSER_ID)
+        .await
+        .unwrap();
     let company = xmlid(&mut tx, "base", "main_company").await;
     // the base rule refuses a change of users while the database has no administrator
     let system = xmlid(&mut tx, "base", "group_system").await;
@@ -888,3 +885,6 @@ mod received_purchase;
 
 #[path = "invoice_salesperson/sales_dashboard.rs"]
 mod sales_dashboard;
+
+#[path = "invoice_salesperson/service_period.rs"]
+mod service_period;

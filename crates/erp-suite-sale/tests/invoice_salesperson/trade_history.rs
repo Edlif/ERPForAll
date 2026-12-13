@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 use super::*;
 
+include!("trade_customer_amendment.rs");
+
 #[test]
 fn restoring_service_orders_keeps_original_dates_and_creates_no_downstream_documents() {
     run(async {
@@ -19,11 +21,42 @@ fn restoring_service_orders_keeps_original_dates_and_creates_no_downstream_docum
         let import = env.records("trade.history.receipt").unwrap();
         let date = "2020-04-06 12:20:30";
         let stamp = erp_fields::DateTime::parse_odoo(date).unwrap();
-        for (model, state, partner, qty) in [
-            ("sale.order", "done", f.customer, "product_uom_qty"),
-            ("purchase.order", "purchase", f.vendor, "product_qty"),
-            ("purchase.order", "draft", f.vendor, "product_qty"),
-            ("purchase.order", "cancel", f.vendor, "product_qty"),
+        for (model, state, partner, qty, namespace) in [
+            (
+                "sale.order",
+                "done",
+                f.customer,
+                "product_uom_qty",
+                "__import__",
+            ),
+            (
+                "sale.order",
+                "done",
+                f.customer,
+                "product_uom_qty",
+                "__export__",
+            ),
+            (
+                "purchase.order",
+                "purchase",
+                f.vendor,
+                "product_qty",
+                "__import__",
+            ),
+            (
+                "purchase.order",
+                "draft",
+                f.vendor,
+                "product_qty",
+                "__import__",
+            ),
+            (
+                "purchase.order",
+                "cancel",
+                f.vendor,
+                "product_qty",
+                "__export__",
+            ),
         ] {
             let ids = create(
                 &mut tx,
@@ -53,11 +86,6 @@ fn restoring_service_orders_keeps_original_dates_and_creates_no_downstream_docum
                     .unwrap();
             }
             let key = format!("archived_{}_{}", model.replace('.', "_"), state);
-            let namespace = if state == "cancel" {
-                "__export__"
-            } else {
-                "__import__"
-            };
             tx.execute("INSERT INTO ir_model_data(module,name,model,res_id,noupdate) VALUES($1,$2,$3,$4,true)",
                 &[&namespace,&key,&model,&ids]).await.unwrap();
             let Cell::Str(number) = order.cell(&mut tx, "name").await.unwrap() else {
@@ -187,12 +215,19 @@ fn restoring_service_orders_keeps_original_dates_and_creates_no_downstream_docum
                     .unwrap(),
                 receipt
             );
+            if model == "sale.order" && namespace == "__import__" {
+                check_customer_amendment(&mut tx, &import, &order, &data, receipt, f.vendor).await;
+            }
             if model == "sale.order" {
                 check_acceptance(&mut tx, &import, &order, &data, receipt).await;
             }
             assert_eq!(
                 order.cell(&mut tx, "date_order").await.unwrap(),
-                Cell::DateTime(stamp)
+                Cell::DateTime(if model == "sale.order" && namespace == "__import__" {
+                    erp_fields::DateTime::parse_odoo("2020-04-07 10:00:00").unwrap()
+                } else {
+                    stamp
+                })
             );
             assert_eq!(
                 order.cell(&mut tx, "locked").await.unwrap(),
@@ -203,6 +238,78 @@ fn restoring_service_orders_keeps_original_dates_and_creates_no_downstream_docum
                     order_lines.cell(&mut tx, "qty_received").await.unwrap(),
                     Cell::Decimal(Decimal::new(75, 2))
                 );
+                if state == "purchase" {
+                    tx.execute("INSERT INTO ir_model_data(module,name,model,res_id,noupdate) VALUES('__export__','original_service_line','purchase.order.line',$1,true)", &[&line_id]).await.unwrap();
+                    let mut update = erp_sdk::ValueMap::from([
+                        ("company_id".into(), Value::Int(f.company)),
+                        ("receipt_id".into(), Value::Int(receipt)),
+                        ("order_ref".into(), Value::str(format!("{namespace}.{key}"))),
+                        (
+                            "line_ref".into(),
+                            Value::str("__export__.original_service_line"),
+                        ),
+                        ("previous_digest".into(), Value::str("a".repeat(64))),
+                        ("source_digest".into(), Value::str("b".repeat(64))),
+                        (
+                            "source_updated_at".into(),
+                            Value::str("2020-05-01 00:00:00"),
+                        ),
+                        ("previous_quantity".into(), Value::str("0.5")),
+                        ("received_quantity".into(), Value::str("1")),
+                    ]);
+                    let packet =
+                        |m: &erp_sdk::ValueMap| (Value::Map(std::sync::Arc::new(m.clone())),);
+                    assert!(
+                        import
+                            .call::<_, i64>(&mut tx, "advance_service_receipt", packet(&update))
+                            .await
+                            .is_err()
+                    );
+                    assert_eq!(
+                        order_lines.cell(&mut tx, "qty_received").await.unwrap(),
+                        Cell::Decimal(Decimal::new(75, 2))
+                    );
+                    update.insert("previous_quantity".into(), Value::str("0.75"));
+                    let changed = import
+                        .call::<_, i64>(&mut tx, "advance_service_receipt", packet(&update))
+                        .await
+                        .unwrap();
+                    assert_eq!(
+                        import
+                            .call::<_, i64>(&mut tx, "advance_service_receipt", packet(&update))
+                            .await
+                            .unwrap(),
+                        changed
+                    );
+                    assert_eq!(
+                        import
+                            .call::<_, i64>(&mut tx, "restore_service_order", packet(&data))
+                            .await
+                            .unwrap(),
+                        receipt
+                    );
+                    assert_eq!(
+                        order_lines.cell(&mut tx, "qty_received").await.unwrap(),
+                        Cell::Decimal(Decimal::ONE)
+                    );
+                    update.insert("previous_quantity".into(), Value::str("0.7"));
+                    assert!(
+                        import
+                            .call::<_, i64>(&mut tx, "advance_service_receipt", packet(&update))
+                            .await
+                            .is_err()
+                    );
+                    assert_eq!(
+                        import
+                            .browse([receipt])
+                            .unwrap()
+                            .related(&mut tx, "service_change_ids")
+                            .await
+                            .unwrap()
+                            .len(),
+                        1
+                    );
+                }
                 let mut changed_quantity = data.clone();
                 changed_quantity.insert(
                     "manual_receipts".into(),
@@ -264,6 +371,18 @@ fn restoring_service_orders_keeps_original_dates_and_creates_no_downstream_docum
                 .call::<_, i64>(
                     &mut denied,
                     "restore_sale_acceptance",
+                    (Value::Bool(false),)
+                )
+                .await
+                .unwrap_err()
+                .kind(),
+            ErrorKind::Access
+        );
+        assert_eq!(
+            model
+                .call::<_, i64>(
+                    &mut denied,
+                    "advance_service_receipt",
                     (Value::Bool(false),)
                 )
                 .await
