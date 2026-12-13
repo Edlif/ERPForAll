@@ -82,7 +82,7 @@ export class RecordForm {
     recordEvents?: boolean;
     form: HTMLFormElement; state: RecordState; view: View; rpc: RpcClient; context: Record<string, unknown>;
     messagingStore?: MessagingStore;
-    threadSocket?: { company: number; csrf: string; retry: readonly [number, number] };
+    threadSocket?: { company: number; companies?: readonly number[]; csrf: string; retry: readonly [number, number] };
     /** Signed-in user id (chatter followers). */
     uid?: number;
     userName?: string;
