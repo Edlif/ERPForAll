@@ -299,7 +299,7 @@ test("many2many tags add from the suggestions, quick-create a typed name and rem
   input.value = "sci"; input.dispatchEvent(new Event("input"));
   await Promise.all(jobs);
   // The tag already linked is not offered again; the typed text can be created.
-  await vi.waitFor(() => expect([...document.querySelectorAll("[role=option]:not([aria-disabled=true])")].map(n => n.textContent)).toEqual(["Science Fiction", 'Create "sci"']));
+  await vi.waitFor(() => expect([...document.querySelectorAll("[role=option]:not([aria-disabled=true])")].map(n => n.textContent)).toEqual(["Science Fiction", "Search more…", 'Create "sci"']));
   document.querySelector<HTMLElement>("[role=option]:not([aria-disabled=true])")!.click();
   expect(changed).toHaveBeenLastCalledWith([{ id: 3, display_name: "Fantasy" }, { id: 5, display_name: "Science Fiction" }]);
 
@@ -317,6 +317,27 @@ test("many2many tags add from the suggestions, quick-create a typed name and rem
   control.dispose();
 });
 
+
+test("many2many tags offer Search more…, which opens the picker without the chosen records and adds the pick", async () => {
+  const calls: { path: string; body: Record<string, unknown> }[] = [];
+  const rpc = rpcWith(() => [{ id: 5, display_name: "Science Fiction" }, { id: 7, display_name: "Space Opera" }], calls);
+  const genres = field("genre_ids", "many2many", { label: "Genres", relation: "library.genre" });
+  const changed = vi.fn();
+  const control = createFieldControl({ field: genres, value: [{ id: 3, display_name: "Fantasy" }], rpc, context: {}, change: changed, run, editor: relationEnvironment() });
+  document.body.append(control.node);
+  const input = control.node.querySelector<HTMLInputElement>("input.many2many-input")!;
+  input.value = "s"; input.dispatchEvent(new Event("input"));
+  await Promise.all(jobs);
+  const more = () => [...document.querySelectorAll<HTMLElement>("[role=option]")].find(option => option.textContent === "Search more…");
+  await vi.waitFor(() => expect(more()).toBeDefined());
+  more()!.click();
+  await vi.waitFor(() => expect(document.querySelector("dialog [data-record-id='7']")).not.toBeNull());
+  const search = calls.filter(call => call.path.endsWith("/web_name_search")).at(-1)!;
+  expect(search.body["domain"]).toEqual([["id", "not in", [3]]]);
+  document.querySelector<HTMLButtonElement>("dialog [data-record-id='7']")!.click();
+  await vi.waitFor(() => expect(changed).toHaveBeenLastCalledWith([{ id: 3, display_name: "Fantasy" }, expect.objectContaining({ id: 7, display_name: "Space Opera" })]));
+  control.dispose();
+});
 
 test("disposing a record scope removes a line modal without flushing staged edits", async () => {
   const abort = new AbortController();
