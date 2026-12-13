@@ -393,6 +393,9 @@ export function one2manyField(environment: WidgetEnvironment): WidgetHandle {
             if (column.kind === "text" && primary instanceof HTMLTextAreaElement) primary.rows = 1;
           }
           cell.classList.add("x2many-cell-editing");
+          // The field help stays the control's accessible description but is hidden in the row (it would overflow
+          // the cell); sighted users get it as the cell's tooltip.
+          if (inlineField.options?.help) cell.title = inlineField.options.help;
           if (numeric) cell.classList.add("x2many-inline-number");
           cell.append(control.node);
           cellStops.push(control.dispose);

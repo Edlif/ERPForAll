@@ -760,6 +760,31 @@ test("inline entry loads line defaults, adds an inline row with relation search 
   dispose(); messages.dispose();
 });
 
+test("an inline row keeps field help as the control's description and the cell tooltip, not as text in the row", async () => {
+  const help = "Blocks are placed left to right, top to bottom in this order.";
+  const helped = { ...title, options: { help } };
+  const owner = books();
+  owner.relationField = null;
+  const form: View = { ...formView, fields: [helped, year, author], nodes: [{ kind: "root", children: [{ kind: "sheet", children: [
+    { kind: "field", field: helped, label: "Title", widget: "char" },
+    { kind: "field", field: year, label: "Year", widget: "integer" },
+    { kind: "field", field: author, label: "Author", widget: "many2one" }
+  ] }] }] };
+  owner.subview = { ...subview, list: [helped, year], form, fields: new Map([[helped.name, helped], [year.name, year], [author.name, author]]) };
+  const rpc = rpcWith(path => path.includes("default_get") ? { title: "", publication_year: 2026 } : { value: {} });
+  const messages = new MessageServices(document.body, error => { throw error; });
+  const { node, dispose } = fieldWidgets.get("one2many").render({ field: owner, value: [], rpc, change: vi.fn(), run, context: {}, messages, report: error => { throw error; } });
+  document.body.append(node);
+  node.querySelector<HTMLButtonElement>(".x2many-add")!.click();
+  await Promise.all(jobs);
+  const cell = node.querySelector<HTMLTableCellElement>("tbody tr.x2many-row-editing td.x2many-cell-editing")!;
+  const detail = cell.querySelector<HTMLElement>(".field-help")!;
+  expect(detail.textContent).toBe(help);
+  expect(cell.querySelector("input")!.getAttribute("aria-describedby")).toBe(detail.id);
+  expect(cell.title).toBe(help);
+  dispose(); messages.dispose();
+});
+
 test("line dialog runs live onchange with virtual parent values before Save & Close", async () => {
   const calls: { path: string; body: Record<string, unknown> }[] = [];
   const product = field("product_id", "many2one", { label: "Product", relation: "product.product" });
