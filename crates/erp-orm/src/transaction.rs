@@ -1456,7 +1456,10 @@ impl Orm {
         // made only by `CredentialOptions::new` (credential, primary, REPEATABLE READ): the type
         // carries what the runtime checks used to (type design T4)
         let options = options.0;
-        let statement = check.statement()?;
+        let mut statement = check.statement()?;
+        if matches!(options.intent, TxIntent::Read { .. }) && check.checks_browser_vault_grants() {
+            statement.mark_vault_fence()?;
+        }
         let (tx, _) = self.open_unresolved(options).await?;
         tx.begin_credential_flight(&statement, check).await
     }
@@ -1563,6 +1566,9 @@ impl Orm {
             ));
         }
         self.shared.refresh_statements(&conn);
+        let policy = self.shared.policy.current();
+        let mut cache = Cache::default();
+        cache.vaults.policy = Some(Arc::clone(&policy));
         let tx = Transaction {
             search_state: crate::search_method::SearchState::default(),
             env: Env::new(Arc::clone(&self.shared.registry), principal, context)
@@ -1570,7 +1576,7 @@ impl Orm {
                 .with_operation_identity(operation_identity)
                 .with_request(request)
                 .with_generation_attachments(Arc::clone(&self.shared.generation_attachments)),
-            policy: self.shared.policy.current(),
+            policy,
             access: crate::access::AccessState::default(),
             refresh: crate::access::RefreshState::default(),
             private_texts: Mutex::new(FxHashMap::default()),
@@ -1602,7 +1608,7 @@ impl Orm {
             shared: Arc::clone(&self.shared),
             conn: Some(conn),
             state: State::Idle,
-            cache: Cache::default(),
+            cache,
             row_ranges: raw_row::RowRanges::default(),
             queries: 0,
             mutations: 0,
@@ -2383,6 +2389,16 @@ const SESSION_STATE_FUNCTIONS: [&str; 15] = [
 /// in another session, outside the read-only transaction.
 const DBLINK: &str = "dblink";
 
+/// The primary's fixed vault epoch and credential statements may take their
+/// transaction-scoped shared fence. Raw SQL always uses the ordinary guard.
+#[derive(Clone, Copy)]
+enum QuerySource {
+    Public,
+    Generated,
+    VaultEpoch,
+    VaultSession(usize),
+}
+
 /// The first [`SESSION_STATE_FUNCTIONS`] name `sql` calls (in the list's order, lowercase), else
 /// the first `dblink…` name as written, judged on the words outside comments and string literals.
 ///
@@ -2391,6 +2407,10 @@ const DBLINK: &str = "dblink";
 /// function this does not see. Every name starts with `p`, `s` or `d` and is at least six bytes
 /// long, so most words are passed over on their first byte and length.
 fn session_state_function(sql: &str) -> Option<&str> {
+    session_state_except_fence(sql, None)
+}
+
+fn session_state_except_fence(sql: &str, fence_end: Option<usize>) -> Option<&str> {
     // which of the functions the statement names (bit i: SESSION_STATE_FUNCTIONS[i])
     let mut named = 0u32;
     let mut dblink = None;
@@ -2411,6 +2431,9 @@ fn session_state_function(sql: &str) -> Option<&str> {
             && bytes.get(DBLINK.len()).is_none_or(|b| *b == b'_')
         {
             dblink = Some(w);
+            continue;
+        }
+        if Some(word.end) == fence_end && w == "pg_try_advisory_xact_lock_shared" && !word.quoted {
             continue;
         }
         for (i, f) in SESSION_STATE_FUNCTIONS.iter().enumerate() {
@@ -3710,6 +3733,13 @@ impl Transaction {
     }
 
     pub(crate) fn replace_principal_in_context(&mut self, principal: Principal, context: Context) {
+        let old = self.env.principal();
+        if old.subject() != principal.subject()
+            || old.actor() != principal.actor()
+            || old.kind() != principal.kind()
+        {
+            self.cache.vaults.forget();
+        }
         let identity = self.env.operation_identity().cloned().map(Arc::new);
         let request = self.env.request().cloned().map(Arc::new);
         self.env = Env::new(Arc::clone(&self.shared.registry), principal, context)
@@ -3723,6 +3753,7 @@ impl Transaction {
     /// resolutions read since may rest on undone writes, so the next engine call rebuilds and
     /// re-resolves (one extra rebuild, never a stale decision; design note §3.4).
     fn policy_after_rollback(&mut self) {
+        self.cache.vaults.forget();
         if !self.policy.snapshot().is_shared() {
             self.refresh.policy_dirty = true;
         }
@@ -3987,6 +4018,15 @@ impl Transaction {
     /// Inside a [`HookScope`] a statement whose first keyword is transaction control is refused
     /// first, whatever the intent; `call` is the public entry point named in that refusal.
     fn require_writable_sql(&mut self, call: &'static str, sql: &str) -> Result<()> {
+        self.check_sql_effect(call, sql, QuerySource::Public)
+    }
+
+    fn check_sql_effect(
+        &mut self,
+        call: &'static str,
+        sql: &str,
+        source: QuerySource,
+    ) -> Result<()> {
         self.refuse_report_sql()?;
         self.refuse_pure_effect()?;
         if self.in_generated_input() && self.require_select_only(sql).is_err() {
@@ -4018,7 +4058,16 @@ impl Transaction {
                 ))
             });
         }
-        match session_state_function(sql) {
+        let fence_end = match source {
+            QuerySource::VaultSession(end) if self.route == crate::Route::Primary => Some(end),
+            _ => None,
+        };
+        match session_state_except_fence(sql, fence_end) {
+            Some("pg_try_advisory_xact_lock_shared")
+                if matches!(source, QuerySource::VaultEpoch) =>
+            {
+                Ok(())
+            }
             Some(function) => Err(Error::programming(format!(
                 "'{entry}' is declared effect = read but called {function}(), which a read-only \
                  transaction allows but whose effect outlives the call; declare effect = write \
@@ -4396,6 +4445,15 @@ impl Transaction {
         self.notices.clear();
     }
 
+    /// Consult the active physical connection, including after a reroute. Peers that omit
+    /// the startup parameter use the baseline SQL. No version probe runs on the query path.
+    pub(crate) fn supports_conflict_select(&self) -> bool {
+        self.conn
+            .as_ref()
+            .and_then(|conn| conn.server_major())
+            .is_some_and(|major| major >= 19)
+    }
+
     /// The transaction timestamp, once a statement returned it.
     pub fn now(&self) -> Option<DateTime> {
         self.now
@@ -4757,7 +4815,7 @@ impl Transaction {
         sql: &str,
         params: &[&(dyn ToSql + Sync)],
     ) -> impl std::future::Future<Output = Result<Vec<Row>>> {
-        self.query_allowed("Transaction::query", sql, params, true)
+        self.query_allowed("Transaction::query", sql, params, QuerySource::Public)
     }
 
     /// Generated ORM DELETE RETURNING whose caller applies followed-delete invalidation.
@@ -4766,7 +4824,31 @@ impl Transaction {
         sql: &str,
         params: &[&(dyn ToSql + Sync)],
     ) -> impl std::future::Future<Output = Result<Vec<Row>>> {
-        self.query_allowed("ORM statement", sql, params, false)
+        self.query_allowed("ORM statement", sql, params, QuerySource::Generated)
+    }
+
+    /// Check a declared vault's database epoch under its shared transaction lock.
+    /// Read-intent callers cannot substitute an SQL statement or an advisory-lock key.
+    pub(crate) async fn query_vault_epoch(
+        &mut self,
+        name: &str,
+        catalog: bool,
+    ) -> Result<Vec<Row>> {
+        if self.registry().vault(name).is_none() {
+            return Err(Error::programming("unknown vault for epoch verification"));
+        }
+        macro_rules! epoch_query {
+            ($epoch:literal) => { concat!("SELECT CASE WHEN pg_try_advisory_xact_lock_shared(hashtextextended('erpforall.vault:' || $1::text,0))
+                THEN COALESCE(pg_visible_in_snapshot(pg_sequence_last_value(to_regclass('public.erp_vault_change'))::text::xid8,pg_current_snapshot()),true)
+                ELSE false END, ",$epoch) };
+        }
+        let sql = if catalog {
+            epoch_query!("(SELECT epoch FROM public.ir_vault WHERE name=$1 AND active)")
+        } else {
+            epoch_query!("NULL::int8")
+        };
+        self.query_allowed("vault epoch", sql, &[&name], QuerySource::VaultEpoch)
+            .await
     }
 
     // Return this future directly: an extra async wrapper deepens every caller's generator.
@@ -4776,10 +4858,10 @@ impl Transaction {
         call: &'static str,
         sql: &str,
         params: &[&(dyn ToSql + Sync)],
-        scan_deletes: bool,
+        source: QuerySource,
     ) -> Result<Vec<Row>> {
-        self.require_writable_sql(call, sql)?;
-        if scan_deletes {
+        self.check_sql_effect(call, sql, source)?;
+        if matches!(source, QuerySource::Public) {
             self.follow_sql_deletes(sql);
         }
         self.ensure_open().await?;
@@ -5427,6 +5509,7 @@ impl Transaction {
         if let Some(poison) = self.poison_error() {
             return Err(refuse_poisoned(poison));
         }
+        self.cache.vaults.forget();
         self.cache.reset();
         self.engine.reset();
         self.engine.ormcache.reset();
@@ -5729,6 +5812,8 @@ impl Transaction {
             .unwrap_or_else(PoisonError::into_inner)
             .clear();
         self.policy = self.shared.policy.current();
+        self.cache.vaults.policy = Some(Arc::clone(&self.policy));
+        self.cache.vaults.forget();
         self.cache.reset();
         self.isolated.clear();
         self.engine.reset();
@@ -6901,6 +6986,42 @@ mod follow_delete_scan_tests {
 #[cfg(test)]
 mod isolation_tests {
     use super::needs_isolation;
+
+    #[test]
+    fn credential_fence_exempts_one_fixed_call_only() {
+        use crate::ResolverStatement;
+        let fence = ResolverStatement::VAULT_SESSION_FENCE;
+        assert!(
+            ResolverStatement::new("SELECT 1", vec![])
+                .mark_vault_fence()
+                .is_err()
+        );
+        for (extra, denied) in [
+            ("true", None),
+            (fence, Some("pg_try_advisory_xact_lock_shared")),
+            (
+                "pg_catalog.pg_try_advisory_xact_lock_shared(1)",
+                Some("pg_try_advisory_xact_lock_shared"),
+            ),
+            (
+                "pg_catalog.pg_try_advisory_lock_shared(1)",
+                Some("pg_try_advisory_lock_shared"),
+            ),
+            (
+                "pg_catalog.pg_advisory_unlock_all()",
+                Some("pg_advisory_unlock_all"),
+            ),
+            ("pg_catalog.pg_cancel_backend(1)", Some("pg_cancel_backend")),
+        ] {
+            let mut statement = ResolverStatement::new(format!("SELECT {fence}, {extra}"), vec![]);
+            assert!(super::session_state_function(statement.sql()).is_some());
+            assert!(statement.mark_vault_fence().is_ok());
+            assert_eq!(
+                super::session_state_except_fence(statement.sql(), statement.vault_fence_end),
+                denied
+            );
+        }
+    }
 
     /// Review H1: only read-only statements skip the isolated scope's savepoint; anything else
     /// (DDL, TRUNCATE, COPY, LOCK, CALL, DO, data-modifying WITH, locking SELECT however it is

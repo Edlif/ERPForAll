@@ -275,10 +275,12 @@ async fn barcode_printer_body() {
     use erp_sdk::views::wire::SettingsScope;
     const KEY: &str = "base.report_barcode_dpi";
     let (db, orm) = install().await;
-    let mut tx = orm
-        .begin_with(SUPERUSER_ID, Context::new().with_company_id(1))
-        .await
-        .unwrap();
+    let mut tx = erp_testkit::begin_audited_fixture_with(
+        &orm,
+        erp_orm::BeginOptions::new(SUPERUSER_ID).context(Context::new().with_company_id(1)),
+    )
+    .await
+    .unwrap();
     let admin = report_access::admin(&mut tx, 1).await;
     let clerk = report_access::user(
         &mut tx,
@@ -503,10 +505,12 @@ async fn body() {
         .await
         .unwrap();
     tx.commit().await.unwrap();
-    let mut tx = orm
-        .begin_with(SUPERUSER_ID, Context::new().with_company_id(company))
-        .await
-        .unwrap();
+    let mut tx = erp_testkit::begin_audited_fixture_with(
+        &orm,
+        erp_orm::BeginOptions::new(SUPERUSER_ID).context(Context::new().with_company_id(company)),
+    )
+    .await
+    .unwrap();
 
     // The three reports are in the Print menu of transfers.
     let listed = erp_addon_base::report_print::printable(&mut tx, "stock.picking")
@@ -1263,6 +1267,31 @@ async fn dynamic_report_body() {
         call(&mut tx, company, transfer, "action_assign").await;
         call(&mut tx, company, transfer, "button_validate").await;
         flour_transfers.push(transfer);
+    }
+    let workload = one(&mut tx, "SELECT res_id::int8 FROM ir_model_data WHERE module='stock' AND name='report_transfer_workload'").await;
+    let mut scheduled = report_options(&env, &mut tx, workload, &Json::Null)
+        .await
+        .unwrap()["options"]
+        .clone();
+    scheduled["unfold_all"] = json!(true);
+    let summary = report_lines(&env, &mut tx, &scheduled).await.unwrap();
+    let entries = summary["lines"].as_array().unwrap();
+    // The two receipts and one delivery are complete. The other receipt is still a draft.
+    for (name, count) in [("Still open", 1), ("Completed", 3), ("Cancelled", 0)] {
+        let row = entries.iter().find(|l| l["name"] == name).unwrap();
+        assert_eq!(row["cells"][0]["value"], count.to_string());
+        let by_operation: u64 = entries
+            .iter()
+            .filter(|l| l["parent"] == row["id"])
+            .map(|l| {
+                l["cells"][0]["value"]
+                    .as_str()
+                    .unwrap()
+                    .parse::<u64>()
+                    .unwrap()
+            })
+            .sum();
+        assert_eq!(by_operation, count);
     }
     let moves = one(&mut tx, "SELECT res_id::int8 FROM ir_model_data WHERE module='stock' AND name='report_moves_analysis'").await;
     let opt = report_options(&env, &mut tx, moves, &Json::Null)

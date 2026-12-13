@@ -686,6 +686,20 @@ test("a current-window result of a dialog's button closes the dialog and opens o
   expect(entryUrl().searchParams.get("method_action")).toBeNull();
 });
 
+/// A wizard that answers with a client action (a report screen opened with the chosen options).
+test("a client-action result of a dialog's button closes the dialog and mounts the screen on the page under it", async () => {
+  let screen: ClientActionEnvironment | undefined;
+  registerClientAction("test.loan_report", { create: async env => { screen = env; return { dispose() {} }; } });
+  const { calls } = await setup({ kind: "client", id: 40, name: "Loan report", tag: "test.loan_report", params: { borrower: "Borrower" } });
+  dialogButton("Confirm loan").click();
+  await vi.waitFor(() => expect(screen).toBeDefined());
+  expect(document.querySelector(".wizard-dialog")).toBeNull();
+  expect(screen!.action).toMatchObject({ tag: "test.loan_report", params: { borrower: "Borrower" } });
+  expect(calls.filter(c => c.path.endsWith("confirm_loan"))).toHaveLength(1);
+  expect(entryUrl().searchParams.get("method_action")).not.toBeNull();
+  expect(presented).toEqual([]);
+});
+
 /// (partial: a fresh page refuses a copied or reloaded identity)
 /// The same holds for the short address the bar shows (`/related`): it names the action only, never a list to open in its place.
 test.each(["whole route", "short address"])("a copied related-list link (%s) in a fresh page fails loudly without opening an unfiltered destination", async kind => {
@@ -1505,4 +1519,28 @@ test.each(["form", "wizard"] as const)("a typed edit hiding the queued %s action
   await vi.waitFor(() => expect(owner.querySelector('button[data-hotkey="q"]')).toBeNull());
   expect(session.calls.filter(call => call.path.endsWith("web_save") || call.path.endsWith("confirm_loan"))).toEqual([]);
   expect(presented).toEqual([]);
+});
+
+test("Edit layout confirms leaving a wizard before opening its stored form without submitting", async () => {
+  const open = vi.fn(async (_env: ClientActionEnvironment) => ({ dispose() {} }));
+  registerClientAction("view_editor.studio", { create: open });
+  const { calls } = await setup(undefined, undefined, path => {
+    if (path.endsWith("erp_load_web_menus")) return json({ wire_major: 1, registry_version: "r1", roots: [10, 11], nodes: [
+      { module: null, id: 10, parent_id: null, label: "Books", action_id: 20, action_kind: "window", children: [], icon: null },
+      { module: "view_editor", id: 11, parent_id: null, label: "Editor", action_id: 30, action_kind: "client", children: [], icon: null }
+    ] });
+    if (path.endsWith("erp_load_web_client_action")) return json({ wire_major: 1, result: {
+      kind: "client", id: 30, name: "Editor", tag: "view_editor.studio", params: {} } });
+    return undefined;
+  });
+  for (const decision of ["Cancel", "Discard"]) {
+    dialogButton("Edit layout").click();
+    await vi.waitFor(() => expect(document.querySelectorAll("dialog")).toHaveLength(2));
+    choice(decision);
+    await vi.waitFor(() => expect(document.querySelectorAll("dialog")).toHaveLength(decision === "Cancel" ? 1 : 0));
+    if (decision === "Cancel") expect(open).not.toHaveBeenCalled();
+  }
+  await vi.waitFor(() => expect(open).toHaveBeenCalledOnce());
+  expect(open.mock.calls[0]![0].sourceView).toEqual({ model: "test.wizard", type: "form", id: 1 });
+  expect(calls.some(c => c.path.includes("test.wizard/web_save") || c.path.endsWith("/confirm_loan"))).toBe(false);
 });

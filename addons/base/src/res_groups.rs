@@ -24,8 +24,8 @@
 //!   records restricted to the group, read from their relation tables (read-only; a restriction
 //!   is changed on the restricted record).
 //!
-//! Not yet here: `category_id` of a privilege (`ir.module.category` arrives with),
-//! translated names, the `all_user_ids` inverse.
+//! The module system adds the privilege category when it loads its application catalog.
+//! Translated names and the `all_user_ids` inverse are not implemented.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
@@ -64,6 +64,45 @@ pub struct ResGroupsPrivilege {
     /// The groups of this privilege.
     #[field(one2many, comodel = "res.groups", inverse_name = "privilege_id")]
     pub group_ids: Vec<RecId>,
+}
+
+#[methods(ResGroupsPrivilege)]
+impl ResGroupsPrivilege {
+    /// Installed privileges default to the parent application of the module that owns their
+    /// data file. The field is optional on standalone registries without the module catalog.
+    #[method(override, sealed)]
+    async fn create(
+        this: &RecordSet<ResGroupsPrivilege>,
+        tx: &mut Transaction,
+        mut vals_list: Vec<RawVals>,
+        sup: Super,
+    ) -> Result<Records> {
+        if let Some(Value::Str(module)) = this.env().context().get("install_module")
+            && tx.registry().model("ir.module.category").is_some()
+            && vals_list.iter().any(|v| !v.contains("category_id"))
+        {
+            let rows = tx.query(
+                "WITH RECURSIVE parents(id, parent_id) AS (
+                     SELECT c.id, c.parent_id FROM ir_module_category c
+                     JOIN ir_module_module m ON m.category_id = c.id WHERE m.name = $1
+                     UNION
+                     SELECT c.id, c.parent_id FROM ir_module_category c JOIN parents p ON c.id = p.parent_id
+                 ) SELECT id FROM parents WHERE parent_id IS NULL",
+                &[&module.as_ref()],
+            ).await?;
+            if let Some(row) = rows.first() {
+                let id: i64 = row
+                    .try_get(0)
+                    .map_err(|e| Error::db(format!("privilege application: {e}")))?;
+                for vals in &mut vals_list {
+                    if !vals.contains("category_id") {
+                        vals.insert("category_id".into(), Cell::Id(id));
+                    }
+                }
+            }
+        }
+        sup.call(tx, this.as_records(), (vals_list,)).await
+    }
 }
 
 /// `res.groups`: an access group; groups imply other groups (`implied_ids`), and a user's
@@ -116,6 +155,7 @@ pub struct ResGroups {
         compute = "_compute_full_name",
         compute_sudo,
         depends_context = ["short_display_name"],
+        search_method = "_search_full_name",
         string = "Group Name"
     )]
     pub full_name: Option<Arc<str>>,
@@ -415,9 +455,11 @@ pub fn full_name_domain(operator: Operator, operand: &DomainValue) -> Result<Dom
             continue;
         }
         let privilege_filter = name.op(operator, wrap(DomainValue::Str(privilege.to_owned())));
+        // a field search method may not return the internal `any!`: the privilege is matched
+        // under the caller's own rights
         let mut domain = Domain::field("privilege_id")
             .map_err(Error::from)?
-            .op(Operator::AnyBypass, DomainValue::Domain(privilege_filter));
+            .op(Operator::Any, DomainValue::Domain(privilege_filter));
         if let Some(group_name) = group_name.filter(|g| !g.is_empty()) {
             domain = domain & name.op(operator, wrap(DomainValue::Str(group_name.to_owned())));
         }
@@ -667,6 +709,15 @@ impl ResGroups {
         Ok(())
     }
 
+    /// A condition on `full_name` is one on the group's name and its privilege's name.
+    #[search_method]
+    fn _search_full_name(
+        req: &FieldSearchRequest<'_>,
+        _cx: &mut FieldSearchContext<'_>,
+    ) -> Result<Domain> {
+        full_name_domain(req.operator(), req.operand())
+    }
+
     /// `Privilege / Group`; the group's name alone with `short_display_name` in the context or
     /// without a privilege.
     #[compute(depends = ["privilege_id.name", "name"])]
@@ -716,6 +767,7 @@ impl ResGroups {
             "base.group_public",
             "base.group_everyone",
             "base.group_no_one",
+            "base.group_auditor",
             "base.group_multi_currency",
             "base.default_user_group",
         ]
@@ -834,6 +886,7 @@ impl ResGroups {
     }
 
     #[method(sealed)]
+    #[data_callable(model)]
     async fn _apply_group_regular(this: &RecordSet<ResGroups>, tx: &mut Transaction) -> Result<()> {
         let (found, _) = lookup_groups(tx, &[GROUP_USER_REGULAR], &[]).await?;
         let Some(regular) = found[0] else {
@@ -961,6 +1014,9 @@ impl ResGroups {
         vals_list: Vec<RawVals>,
         sup: Super,
     ) -> Result<Records> {
+        let membership =
+            crate::governance::Edit::begin(tx, this.env(), crate::governance::Side::Groups, &[])
+                .await?;
         let graph_change = vals_list
             .iter()
             .any(|v| touches(v, "implied_ids") || touches(v, "implied_by_ids"));
@@ -999,6 +1055,7 @@ impl ResGroups {
         if let Some(before) = before {
             recompute_share_if_internal_changed(tx, &before).await?;
         }
+        membership.finish(tx, &created.ids()).await?;
         Ok(created)
     }
 
@@ -1016,6 +1073,28 @@ impl ResGroups {
                 "The name of the group can not start with \"-\"",
             ));
         }
+        let membership = if [
+            "user_ids",
+            "implied_ids",
+            "implied_by_ids",
+            "privilege_id",
+            "sequence",
+        ]
+        .iter()
+        .any(|f| touches(&vals, f))
+        {
+            Some(
+                crate::governance::Edit::begin(
+                    tx,
+                    this.env(),
+                    crate::governance::Side::Groups,
+                    &this.as_records().ids(),
+                )
+                .await?,
+            )
+        } else {
+            None
+        };
         let graph_change = touches(&vals, "implied_ids") || touches(&vals, "implied_by_ids");
         let running = this
             .as_records()
@@ -1052,12 +1131,18 @@ impl ResGroups {
         if let Some(before) = before {
             recompute_share_if_internal_changed(tx, &before).await?;
         }
+        if let Some(edit) = membership {
+            edit.finish(tx, &this.as_records().ids()).await?;
+        }
         Ok(())
     }
 
     #[method(override, sealed)]
     async fn unlink(this: &RecordSet<ResGroups>, tx: &mut Transaction, sup: Super) -> Result<()> {
         let ids = row_ids(this.as_records())?;
+        let membership =
+            crate::governance::Edit::begin(tx, this.env(), crate::governance::Side::Groups, &ids)
+                .await?;
         if let Some(system) = group_by_xmlid(tx, GROUP_SYSTEM).await?
             && ids.contains(&system)
         {
@@ -1084,7 +1169,8 @@ impl ResGroups {
         sup.call(tx, this.as_records(), ()).await?;
         this._apply_group_regular(tx).await?;
         invalidate_closures(tx).await?;
-        recompute_share_if_internal_changed(tx, &before).await
+        recompute_share_if_internal_changed(tx, &before).await?;
+        membership.finish(tx, &ids).await
     }
 }
 

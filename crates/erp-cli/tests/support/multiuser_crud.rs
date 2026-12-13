@@ -274,6 +274,14 @@ pub struct ModelCase {
 impl ModelCase {
     /// The groups a model-level denial of `op` names, in the order of the message.
     fn groups(&self, op: Op) -> &'static [&'static str] {
+        // The archive custodian can create company-scoped archived parties only.
+        // It appears in create denials but grants neither update nor deletion.
+        if self.model == "res.partner" && matches!(op, Op::Create) {
+            return &[
+                "Private Archived Party Custodian",
+                "Settings Administration",
+            ];
+        }
         match self.policy {
             Policy::InternalReadOnly { groups }
             | Policy::CompanyScoped { groups, .. }
@@ -729,6 +737,13 @@ pub const MANIFEST: &[ModelCase] = &[
         PRODUCT_MANAGER,
     ),
     read_only(
+        "product.bundle.slot",
+        "product",
+        "Bundle Component",
+        ATTRIBUTE_BASIS,
+        PRODUCT_MANAGER,
+    ),
+    read_only(
         "product.combo.item",
         "product",
         "Product Combo Item",
@@ -1009,6 +1024,14 @@ pub const MANIFEST: &[ModelCase] = &[
         &[],
     ),
     base(
+        "ir.module.category",
+        "Application",
+        GRANT_BASIS,
+        ADMIN_READS,
+        Rows::Shipped,
+        &[],
+    ),
+    base(
         "ir.module.module",
         "Module",
         MODULE_BASIS,
@@ -1084,11 +1107,11 @@ pub const MANIFEST: &[ModelCase] = &[
     mail("mail.message.subtype"),
     mail("mail.scheduled.message"),
     // models without an access row, and transients
+    service("ir.access.protection", "base"),
     service("ir.capability", "base"),
     service("ir.config.setting.scope", "base"),
     service("ir.config.setting.value", "base"),
     service("ir.cron.trigger", "base"),
-    service("ir.module.category", "base"),
     service("ir.module.module.dependency", "base"),
     service("ir.module.module.exclusion", "base"),
     service("ir.module.post_commit", "base"),
@@ -1666,6 +1689,7 @@ impl Marker {
             "ir.actions.act_window.view"
             | "ir.actions.server"
             | "ir.model.fields.selection"
+            | "ir.module.category"
             | "ir.module.module"
             | "ir.ui.menu" => Marker::Int("sequence"),
             "product.category"
@@ -1690,6 +1714,7 @@ impl Marker {
             "product.uom" => Marker::Char("barcode"),
             "product.pricelist.item" => Marker::Float("min_quantity"),
             "product.combo.item" => Marker::Float("extra_price"),
+            "product.bundle.slot" => Marker::Char("name"),
             "product.template.attribute.value" => Marker::Float("price_extra"),
             "product.template.attribute.line" => Marker::Bool("active"),
             "product.attribute"
@@ -2159,6 +2184,19 @@ impl<'a, 'f> Crud<'a, 'f> {
                 json!({"name": tag, "attribute_id": attribute})
             }
             "product.category" | "product.combo" => json!({"name": tag, "company_id": company}),
+            "product.bundle.slot" => {
+                let template = self.create_id(
+                    "product.template",
+                    json!({"name": parent, "type": "combo", "uom_id": base.uom}),
+                    &[],
+                );
+                json!({
+                    "name": tag,
+                    "product_tmpl_id": template,
+                    "default_product_id": self.make("product.product", tag, Co::Shared),
+                    "quantity": 1,
+                })
+            }
             "product.combo.item" => json!({
                 "combo_id": self.make("product.combo", &parent, Co::Shared),
                 "product_id": self.make("product.product", &parent, Co::Shared),
@@ -2350,6 +2388,7 @@ impl<'a, 'f> Crud<'a, 'f> {
             "ir.model.relation" => json!({
                 "name": "crud_matrix_rel", "model_id": self.model_id("res.partner")
             }),
+            "ir.module.category" => json!({"name": tag}),
             "ir.module.module" => json!({"name": "crud_matrix_module"}),
             // no sequence exists to point at; the access check comes before the reference
             "ir.sequence.date_range" => json!({

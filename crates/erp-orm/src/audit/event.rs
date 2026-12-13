@@ -505,15 +505,69 @@ impl AttachmentProbeRecorded {
     }
 }
 
+/// The recorded attachment-ownership identity of a restored or cloned database was replaced.
+/// Each identity is `(cluster system identifier, database OID, incarnation)`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct AttachmentIdentityRebased {
+    old: (u64, u32, Uuid),
+    new: (u64, u32, Uuid),
+}
+impl AttachmentIdentityRebased {
+    /// Construct the operator event from the replaced and the newly recorded identity.
+    /// # Errors
+    /// `Programming` for a zero identifier or OID, a nil incarnation or a reused incarnation.
+    pub fn new(old: (u64, u32, Uuid), new: (u64, u32, Uuid)) -> Result<Self> {
+        if [old, new]
+            .iter()
+            .any(|(system, oid, incarnation)| *system == 0 || *oid == 0 || incarnation.is_nil())
+            || old.2 == new.2
+        {
+            return Err(erp_fields::Error::programming(
+                "Attachment identity rebase audit requires two positive identities with distinct nonnil incarnations",
+            ));
+        }
+        Ok(Self { old, new })
+    }
+}
+
 /// A typed lifecycle or owner-maintenance event, recorded with
 /// [`Transaction::audit_auth`](crate::Transaction::audit_auth).
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum AuthEvent {
+    /// A form key created a record. The event contains only the technical model and identifiers.
+    IntakeCreated {
+        key: ApiKeyId,
+        model: &'static str,
+        record: i64,
+    },
+    /// A user's group membership changed.
+    MembershipChanged {
+        user: i64,
+        group: i64,
+        granted: bool,
+    },
+    /// An access policy row changed.
+    PolicyRowChanged {
+        field_access: bool,
+        row: i64,
+        change: PolicyRowChange,
+    },
+    /// The host changed the database's protection state.
+    ProtectionSwitched { enabled: bool },
+    /// An authenticated browser changed custody. Only the declared vault, operation and affected user leave the ceremony.
+    VaultChanged {
+        vault: String,
+        operation: VaultOperation,
+        target: Option<i64>,
+    },
     /// A company lock-date policy changed.
     AccountLockDateChanged(AccountLockDateChanged),
     /// An owner-operated attachment peer probe changed state.
     AttachmentProbeRecorded(AttachmentProbeRecorded),
+    /// An operator re-recorded the attachment-ownership identity of a copied database.
+    AttachmentIdentityRebased(AttachmentIdentityRebased),
     /// A key was issued.
     ApiKeyIssued(ApiKeyIssued),
     /// A key was revoked.
@@ -536,10 +590,72 @@ pub enum AuthEvent {
     EmergencyRevocation(EmergencyRevocation),
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
+/// A closed set of vault custody events.
+pub enum VaultOperation {
+    /// Founded vault custody.
+    Founded,
+    /// Opened vault custody.
+    Opened,
+    /// Locked vault custody.
+    Locked,
+    /// Invited vault custody.
+    Invited,
+    /// Redeemed vault custody.
+    Redeemed,
+    /// Revoked vault custody.
+    Revoked,
+    /// Recovered vault custody.
+    Recovered,
+    /// Queued a vault rotation.
+    RotationQueued,
+    /// Rotated vault custody.
+    Rotated,
+    /// Refused vault custody.
+    Refused,
+}
+
+/// Operation on an access or field-access rule.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PolicyRowChange {
+    /// Created rule.
+    Created,
+    /// Changed rule.
+    Updated,
+    /// Deleted rule.
+    Deleted,
+}
 impl AuthEvent {
     /// The event as the JSON object stored in the `events` array: stable keys, integers only.
     pub(crate) fn to_json(&self) -> Value {
         match self {
+            Self::IntakeCreated { key, model, record } => {
+                json!({"type":"form","event":"record.created","key":key.get(),"model":model,"record":record})
+            }
+            Self::VaultChanged {
+                vault,
+                operation,
+                target,
+            } => json!({"type":"vault","event":operation,"vault":vault,"user":target}),
+            Self::MembershipChanged {
+                user,
+                group,
+                granted,
+            } => json!({
+                "type": "access", "event": "membership.changed", "user": user, "group": group, "granted": granted
+            }),
+            Self::ProtectionSwitched { enabled } => {
+                json!({"type": "access", "event": "protection.switched", "enabled": enabled})
+            }
+            Self::PolicyRowChanged {
+                field_access,
+                row,
+                change,
+            } => json!({
+                "type": "access", "event": "policy.changed", "field_access": field_access, "row": row,
+                "operation": match change { PolicyRowChange::Created => "create", PolicyRowChange::Updated => "write", PolicyRowChange::Deleted => "unlink" }
+            }),
             Self::AccountLockDateChanged(e) => json!({
                 "type":"account", "event":"account.lock_date_changed", "company_id":e.company,
                 "field":e.field.as_str(), "old_days":e.old.map(|d|d.days()), "new_days":e.new.map(|d|d.days())
@@ -547,6 +663,14 @@ impl AuthEvent {
             Self::AttachmentProbeRecorded(e) => {
                 json!({"type":"attachment","event":"attachment.peer_probe","store_id":e.store,"session":e.session.to_string(),"outcome":e.outcome.text(),"participants":e.participants})
             }
+            // System identifiers are text: a u64 does not survive every JSON number reader.
+            Self::AttachmentIdentityRebased(e) => json!({
+                "type":"attachment", "event":"attachment.identity_rebased",
+                "old_system_identifier":e.old.0.to_string(), "old_database_oid":e.old.1,
+                "old_incarnation":e.old.2.to_string(),
+                "new_system_identifier":e.new.0.to_string(), "new_database_oid":e.new.1,
+                "new_incarnation":e.new.2.to_string(),
+            }),
             Self::ApiKeyIssued(e) => json!({
                 "type": "auth", "event": "api_key.issued",
                 "key_id": e.key.get(), "owner": e.owner.get(), "created_by": e.created_by.get(),

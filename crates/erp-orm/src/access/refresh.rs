@@ -158,6 +158,7 @@ impl Transaction {
         if self.refresh.policy_dirty {
             let provider = Arc::clone(&self.shared.policy);
             let private = provider.rebuild_private(self).await?;
+            self.cache.vaults.policy = Some(Arc::clone(&private));
             self.policy = private;
         }
         if let Some(resolver) = self.shared.resolver.clone() {
@@ -264,6 +265,14 @@ impl Transaction {
             .collect();
         if subjects.is_empty() || !self.policy.needs_resolved_principals() {
             return Ok(());
+        }
+        if self.policy.protection_enabled() {
+            for switch in env.switches() {
+                if let crate::principal::switch::Switch::Pending { switcher, target } = switch {
+                    subjects.push(*target);
+                    subjects.push(crate::governed_account::original(switcher).subject());
+                }
+            }
         }
         let Some(resolver) = self.shared.resolver.clone() else {
             return Ok(());

@@ -73,7 +73,9 @@ test("dates are written in the user's locale and an unreadable one is left as se
   expect(data.formatDate("not-a-date", "en_US")).toBe("not-a-date");
   const [date, broken] = decoded([wireLine(root, "Item", { cells: [cell("2026-11-05", "date"), cell("soon", "date")] })])[0]!.cells;
   expect(data.formatCell(date!, "en_US")).toBe("11/05/2026");
+  expect(data.formatDate("2026-11-05", "en_US")).toBe("Nov 5, 2026");
   expect(data.formatCell(date!, "de_DE")).toBe("05.11.2026");
+  expect(data.formatCell(date!, "en_US")).toBe("11/05/2026");
   expect(data.formatCell(broken!, "en_US")).toBe("soon");
   expect(data.formatStamp("2026-11-19 10:00:00", "en_US", "Asia/Jakarta")).toContain("5:00");
   expect(data.formatStamp("later", "en_US", "UTC")).toBe("later");
@@ -90,4 +92,18 @@ test("a monetary cell shows the symbol of its currency on the side the currency 
   expect(() => data.decodeCurrencies([{ id: 3, symbol: "$", position: "above" }])).toThrow("unknown symbol position");
   expect(() => decoded([wireLine(root, "Item", { cells: [{ ...cell("1", "integer"), tone: "loud" }] })])).toThrow("unknown tone 'loud'");
   expect(() => decoded([wireLine(root, "Item", { cells: [{ ...cell("1", "integer"), currency: "USD" }] })])).toThrow("a cell currency in an unknown form");
+});
+
+test("indexed cells decode like ordinary cells and reject stale or broken format references", () => {
+  const format = { ...cell(null, "monetary", 2), currency: 42, drillable: false, tone: "danger" };
+  const amount = "12345678901234567.89";
+  const answer = (cells: unknown[]) => ({ ...linesAnswer([wireLine(root, "Sales", { cells })]), cell_formats: [format] });
+  const expected = decoded([wireLine(root, "Sales", { cells: [{ ...format, value: amount }, format] })]);
+  expect(data.decodeLines(answer([0, amount, 0, null])).lines).toEqual(expected);
+  expect(data.decodeExpand(answer([0, amount, 0, null]))).toEqual(expected);
+  expect(() => data.decodeExpand(answer([0]))).toThrow("incomplete indexed cell");
+  expect(() => data.decodeExpand(answer([1, null]))).toThrow("unknown cell format");
+  expect(() => data.decodeExpand(answer([0, 42]))).toThrow("cell value");
+  expect(() => data.decodeExpand({ ...answer([0, null]), cell_formats: [] })).toThrow("unknown cell format");
+  expect(() => data.decodeExpand({ ...answer([0, null]), cell_formats: [cell("1")] })).toThrow("shared cell format");
 });

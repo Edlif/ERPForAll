@@ -2,11 +2,12 @@
 //! A prospect keeps the same record, activities and conversation as it becomes a deal.
 use erp_sdk::prelude::*;
 
+erp_sdk::model_ref!(pub UtmMixin = "utm.mixin");
 erp_sdk::model_ref!(pub MailThread = "mail.thread");
 erp_sdk::model_ref!(pub Activity = "mail.activity" { active: bool, date_deadline: Option<Date> });
 erp_sdk::model_ref!(pub MailActivityMixin = "mail.activity.mixin" { activity_ids: X2many<Activity> });
 
-#[model(name = "crm.lead", description = "Lead / Opportunity", inherit = [MailThread, MailActivityMixin],
+#[model(name = "crm.lead", description = "Lead / Opportunity", inherit = [MailThread, MailActivityMixin, UtmMixin],
     order = "id DESC", company_access = direct(field = "company_id", branch = "exact", empty = "deny"),
     constraints = [("_amount_check", "CHECK(expected_revenue >= 0)", "Expected revenue must be positive or zero."),
                    ("_probability_check", "CHECK(probability >= 0 AND probability <= 100)", "Probability must be between 0 and 100.")])]
@@ -207,10 +208,28 @@ pub struct CrmLead {
         ondelete = "restrict"
     )]
     pub won_team_id: Option<RecId>,
+    /// Additive measure for channel and team conversion reports, including zero-value wins.
+    #[field(
+        integer,
+        compute = "_compute_won_count",
+        store = true,
+        readonly = true,
+        string = "Wins"
+    )]
+    pub won_count: i32,
 }
 
 #[methods(CrmLead, addon = "crm")]
 impl CrmLead {
+    #[compute(depends = ["state"])]
+    fn _compute_won_count(batch: &mut Batch<'_, CrmLead>) -> Result<()> {
+        for i in batch.indices() {
+            let won = batch.get(i, Self::STATE)?.as_deref() == Some("won");
+            batch.set(i, Self::WON_COUNT, i32::from(won))?;
+        }
+        Ok(())
+    }
+
     #[compute(depends = ["expected_revenue","probability","state"])]
     fn _compute_weighted_revenue(batch: &mut Batch<'_, CrmLead>) -> Result<()> {
         for i in batch.indices() {

@@ -43,7 +43,9 @@ async fn statement() {
     tx.commit().await.unwrap();
     drop(tx);
     periods(orm, company).await;
-    let mut tx = orm.begin(SUPERUSER_ID).await.unwrap();
+    let mut tx = erp_testkit::begin_audited_fixture(orm, SUPERUSER_ID)
+        .await
+        .unwrap();
     let b = books(&mut tx, company).await;
     let equity = account(&mut tx, company, "301900", "equity").await;
     posted_entry(&mut tx, &b, b.bank, equity, None, "1000", d(2024, 1, 1)).await;
@@ -104,9 +106,42 @@ async fn statement() {
     {
         let options =
             json!({"report":report,"companies":[company],"date":{"preset":"custom","to":date}});
-        let output = runtime::report_lines(&tx.env(), &mut tx, &options)
+        let mut all = options.clone();
+        all["unfold_all"] = json!(true);
+        tx.capture_statements(true);
+        let output = runtime::report_lines(&tx.env(), &mut tx, &all)
             .await
             .unwrap();
+        // One grouped source read per date scope, independent of the number of parents.
+        let reads = tx
+            .captured()
+            .iter()
+            .filter(|s| {
+                s.contains("account_move_line")
+                    && s.contains("GROUP BY")
+                    && s.to_ascii_lowercase().contains("sum(")
+            })
+            .count();
+        tx.capture_statements(false);
+        assert_eq!(reads, 1, "grouped ledger reads");
+        let expanded = output["lines"].as_array().unwrap();
+        let root = expanded
+            .iter()
+            .filter_map(|r| r["id"].as_str())
+            .find(|id| id.ends_with("|line:RECEIVABLES~~"))
+            .unwrap();
+        let separate = runtime::report_expand(&tx.env(), &mut tx, &all, root, 0)
+            .await
+            .unwrap();
+        let details = separate["lines"].as_array().unwrap();
+        assert!(!details.is_empty());
+        let prefix = format!("{root}|group:");
+        let from_all: Vec<_> = expanded
+            .iter()
+            .filter(|r| r["id"].as_str().unwrap().starts_with(&prefix))
+            .collect();
+        assert_eq!(from_all, details.iter().collect::<Vec<_>>());
+
         let amount = |name: &str| {
             let row = output["lines"]
                 .as_array()

@@ -38,6 +38,7 @@ bench-seams = []
 test-driver-process-batches = ["tokio-postgres/process-response-batches"]
 
 [dependencies]
+url = "2.5.9"
 getrandom = { workspace = true }
 erp-domain = { workspace = true }
 erp-fields = { workspace = true, features = ["pg"] }
@@ -99,6 +100,10 @@ harness = false
 
 [[bench]]
 name = "field_access"
+harness = false
+
+[[bench]]
+name = "field_seal"
 harness = false
 
 [[bench]]

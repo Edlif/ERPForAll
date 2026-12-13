@@ -36,6 +36,8 @@ pub const EXTERNAL_LOGIN: &str = "/erp/login/external";
 pub const EXTERNAL_CALLBACK: &str = "/erp/login/external/callback";
 /// Revoke the signed-in user's external identity and provider-issued sessions.
 pub const EXTERNAL_REVOKE: &str = "/erp/session/external/revoke";
+/// One UTC day of typed group, policy and protection changes.
+pub const ACCESS_AUDIT: &str = "/erp/access/audit";
 /// Settings administrator enables or disables the external provider.
 pub const EXTERNAL_PROVIDER: &str = "/erp/session/external/provider";
 /// Landing page of a signed-in user without web client access.
@@ -58,6 +60,8 @@ pub const MODULE_UNINSTALL: &str = "/erp/module/uninstall";
 pub const MODULE_UNINSTALL_PREVIEW: &str = "/erp/json/2/ir.module.module/erp_preview_uninstall";
 /// Module lifecycle: force demo data.
 pub const MODULE_FORCE_DEMO: &str = "/erp/module/force-demo";
+/// Install metadata for the workspace or the active point-of-sale terminal.
+pub const APP_MANIFEST: &str = "/erp/manifest.webmanifest";
 /// Favicon probed by browsers.
 pub const FAVICON: &str = "/favicon.ico";
 /// Brand icon.
@@ -72,6 +76,8 @@ pub const BRAND_LOGIN_CSS_PATH: &str = "/erp/brand/login.css";
 pub const ASSETS_PREFIX: &str = "/erp/assets/";
 /// Prefix of the JSON-2 RPC surface.
 pub const JSON2_PREFIX: &str = "/erp/json/2/";
+/// Public campaign tracking and opt-out links.
+pub const MAILING_PREFIX: &str = "/erp/mailing/";
 /// Prefix of configured provider callback routes.
 pub const CALLBACK_PREFIX: &str = "/erp/callback/";
 /// Prefix of the authenticated attachment content route (`/erp/content/<id>`).
@@ -121,6 +127,7 @@ pub const ROUTES: &[RouteMatch] = &[
     RouteMatch::Exact("/erp/login/external/callback"),
     RouteMatch::Exact("/erp/session/external/revoke"),
     RouteMatch::Exact("/erp/session/external/provider"),
+    RouteMatch::Exact(ACCESS_AUDIT),
     RouteMatch::Exact("/erp/login_successful"),
     RouteMatch::Exact("/erp/session/logout"),
     RouteMatch::Exact("/erp/session/api-key"),
@@ -144,6 +151,10 @@ pub const ROUTES: &[RouteMatch] = &[
     RouteMatch::Exact("/erp/module/upgrade"),
     RouteMatch::Exact("/erp/module/uninstall"),
     RouteMatch::Exact("/erp/module/force-demo"),
+    RouteMatch::Exact("/erp/manifest.webmanifest"),
+    RouteMatch::Exact("/erp/service-worker.js"),
+    RouteMatch::Exact("/erp/app-icon-192.png"),
+    RouteMatch::Exact("/erp/app-icon-512.png"),
     RouteMatch::Exact("/favicon.ico"),
     RouteMatch::Exact("/erp/brand/icon.svg"),
     RouteMatch::Exact("/erp/brand/logo.svg"),
@@ -152,6 +163,7 @@ pub const ROUTES: &[RouteMatch] = &[
     RouteMatch::Prefix("/erp/assets/"),
     RouteMatch::Prefix("/erp/json/2/"),
     RouteMatch::Prefix("/erp/callback/"),
+    RouteMatch::Prefix("/erp/mailing/"),
     RouteMatch::Prefix("/erp/content/"),
     RouteMatch::Prefix("/erp/report/"),
     RouteMatch::Segment("/static/"),

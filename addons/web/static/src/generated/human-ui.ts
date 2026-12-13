@@ -82,6 +82,10 @@ rpc_body_bytes: number | null,
  */
 thread_reconnect_ms: [number, number] | null,
 /**
+ *Wire member `vaults`.
+ */
+vaults?: Array<[string, boolean, boolean]>,
+/**
  *Wire member `portal_actions`.
  */
 portal_actions?: Array<PortalAction>, };
@@ -1279,7 +1283,11 @@ force_save: boolean,
 /**
  * List column width set by the arch; omitted when it sets none.
  */
-width?: ColumnWidth, } | { "kind": "widget",
+width?: ColumnWidth,
+/**
+ * Initial visibility preference for an optional list column.
+ */
+default_hidden?: boolean, } | { "kind": "widget",
 /**
  * Registered identity.
  */
@@ -1431,7 +1439,7 @@ draggable: boolean,
 /**
  * Optional plural noun for child count pills (e.g. `"people"`).
  */
-label?: string, } | { "kind": "grid", row: FieldRef, period: FieldRef, measure: FieldRef, edit: boolean, scope?: FieldRef, unit?: FieldRef, available?: FieldRef, interval?: string, lines?: Array<FieldRef>, } | { "kind": "gantt", date_start: FieldRef, date_stop: FieldRef, group_by?: FieldRef, label_field?: FieldRef, color?: FieldRef, label?: string, default_scale: GanttScale, expand_groups: boolean, create: boolean, } | { "kind": "map", latitude: FieldRef, longitude: FieldRef, } | { "kind": "activity",
+label?: string, } | { "kind": "grid", row: FieldRef, period: FieldRef, measure: FieldRef, edit: boolean, scope?: FieldRef, unit?: FieldRef, available?: FieldRef, interval?: string, lines?: Array<FieldRef>, } | { "kind": "gantt", date_start: FieldRef, date_stop: FieldRef, group_by?: FieldRef, label_field?: FieldRef, color?: FieldRef, label?: string, default_scale: GanttScale, expand_groups: boolean, create: boolean, } | { "kind": "map", latitude: FieldRef, longitude: FieldRef, located?: FieldRef, } | { "kind": "activity",
 /**
  * Child arena indexes (record summary `field` nodes).
  */

@@ -111,6 +111,18 @@ async fn groups_company_and_explicit_acl_only() {
     assert_eq!(before.len(), group_names.len());
     let identities: Vec<(String, i64)> =
         before.iter().map(|row| (row.get(0), row.get(1))).collect();
+    let auditor = base_xmlid(&client, "res.groups", "group_auditor").await;
+    let regular = base_xmlid(&client, "res.groups", "group_user_regular").await;
+    let inherited_regular =
+        "SELECT EXISTS (SELECT 1 FROM res_groups_implied_rel WHERE gid=$1 AND hid=$2)";
+    assert!(
+        !client
+            .query_one(inherited_regular, &[&auditor, &regular])
+            .await
+            .unwrap()
+            .get::<_, bool>(0),
+        "a freshly installed Auditor must remain a light group"
+    );
     let company = client
         .query_one(
             "SELECT c.id, c.name, r.name FROM res_company c JOIN ir_model_data d ON d.res_id=c.id \
@@ -123,7 +135,7 @@ async fn groups_company_and_explicit_acl_only() {
     let company_id: i64 = company.get(0);
     assert_eq!(company.get::<_, String>(2), "USD");
     let rows = client.query(
-        "SELECT m.model, a.operation, g.name FROM ir_access a JOIN ir_model m ON m.id=a.model_id \
+        "SELECT m.model, a.operation, g.name, a.domain FROM ir_access a JOIN ir_model m ON m.id=a.model_id \
          JOIN ir_model_data g ON g.model='res.groups' AND g.res_id=a.group_id AND g.module='base' \
          ORDER BY m.model, a.operation, g.name", &[]).await.unwrap();
     assert!(!rows.is_empty(), "base must ship real ACL data");
@@ -137,10 +149,32 @@ async fn groups_company_and_explicit_acl_only() {
         .map(|row| row.get(1))
         .collect();
     assert_eq!(settings_operations, vec!["ru".to_owned()]);
+    let archive_grants: Vec<_> = rows
+        .iter()
+        .filter(|row| row.get::<_, &str>(2) == "group_private_party_custodian")
+        .map(|row| {
+            (
+                row.get::<_, &str>(0),
+                row.get::<_, &str>(1),
+                row.get::<_, &str>(3),
+            )
+        })
+        .collect();
+    assert_eq!(
+        archive_grants,
+        [(
+            "res.partner",
+            "cr",
+            "[('type','=','archived_private'),('company_id','in',company_ids)]"
+        )]
+    );
     for row in &rows {
         let model: String = row.get(0);
         let operation: String = row.get(1);
         let group: String = row.get(2);
+        if group == "group_private_party_custodian" {
+            continue;
+        }
         assert!(!["res.users.log", "ir.session", "ir.audit"].contains(&model.as_str()));
         assert!(["group_system", "group_user", "group_erp_manager"].contains(&group.as_str()));
         if group == "group_erp_manager" {
@@ -424,6 +458,14 @@ async fn groups_company_and_explicit_acl_only() {
         .await
         .unwrap();
 
+    // Reproduce the persisted group classification in installations created before base 1.32.
+    client
+        .execute(
+            "INSERT INTO res_groups_implied_rel (gid,hid) VALUES ($1,$2)",
+            &[&auditor, &regular],
+        )
+        .await
+        .unwrap();
     let upgraded = system
         .button_immediate_upgrade(
             &system.system_env(Context::new()),
@@ -432,6 +474,14 @@ async fn groups_company_and_explicit_acl_only() {
         .await
         .unwrap();
     assert!(upgraded.post_commit.failed.is_empty());
+    assert!(
+        !client
+            .query_one(inherited_regular, &[&auditor, &regular])
+            .await
+            .unwrap()
+            .get::<_, bool>(0),
+        "upgrading base must repair the old Auditor classification"
+    );
     let after = client.query(
         "SELECT name, res_id FROM ir_model_data WHERE module = 'base' AND name = ANY($1) ORDER BY name",
         &[&group_names.as_slice()]).await.unwrap();
@@ -1757,7 +1807,9 @@ async fn technical_menu_and_views() {
     )
     .await
     .unwrap();
-    let mut tx = orm.begin(SUPERUSER_ID).await.unwrap();
+    let mut tx = erp_testkit::begin_audited_fixture(&orm, SUPERUSER_ID)
+        .await
+        .unwrap();
     for (login, group) in [
         ("technical-admin", system_group),
         ("technical-user", user_group),

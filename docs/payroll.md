@@ -2,6 +2,46 @@
 
 Open **Employees → Payroll** to configure a salary structure and assign it to employment contracts. A Payroll Officer prepares batches and inputs. A Payroll Manager maintains rules and approves calculated pay. Assign the separate Payroll Accountant role to the people who map accounts, post payroll journals and prepare bank files. Employees can read their own approved slips under **My Payslips**.
 
+A system administrator has no payroll role unless one is assigned on the user. Before version 1.2 every administrator was a Payroll Manager; the upgrade to 1.2 withdraws that. Give the Payroll Manager role to the people who approve pay before or right after that upgrade, or rules and approvals have nobody to act on them. While access protection is off, an administrator can assign payroll roles to any user, including themself.
+
+**Compensation** gives HR staff access to employee bank details and the monthly wage on employees and their contract history. Assign it alongside the employee access their job requires. Payroll Officer includes Compensation. On upgrade to Employees 1.8, users with a direct HR Officer or HR Administrator assignment retain access. Someone who obtained HR administration solely through Settings Administration requires a separate assignment.
+
+## Protect payroll access
+
+Review the installed Compensation, Payroll Officer, Payroll Manager and Payroll Accountant assignments with the host operator. Compensation members steward their group. Payroll Managers steward all three payroll roles. An existing member keeps their role when protection is enabled, including a payroll manager who is also an administrator.
+
+The operator runs `erp access report -d <database>`, reviews the member IDs, administrator overlaps, local access rules and server actions with HR, then runs `erp access protect -d <database>`. Each installed governed group needs an active steward before the command succeeds. The switch is per database and starts off after installation or upgrade. Once enabled, a change to effective membership, including one made through another group's implied roles, requires that group's steward or System and ordinary permission to edit the users or groups involved.
+
+In protected mode the host installs payroll access rules. A field override may narrow access. Administrator-configured scripts and server actions cannot operate on governed models or fields, or change access policy and credentials. A protected account holder, an eligible steward or System can manage its credentials within their ordinary permissions. If every steward is locked out, the host operator runs `erp access unprotect -d <database>`, repairs the assignments with HR, reviews them and protects the database again. The audit trail records the switches. [Deployment trust boundaries](deployment.md#who-can-read-what)
+
+## Encrypting stored amounts
+
+From version 1.2 the payroll addons can store pay figures encrypted (see [Encrypted fields](deployment.md#encrypted-fields)). The deployment decides: a node that has a key file (`field_key_file`) encrypts them, a node without one stores them in clear, as before. The fields are:
+
+- `hr` from Employees 1.8: monthly wages on employees and contracts, and the employee bank account number. The bank name stays in clear storage.
+- `hr_payroll`: the net pay and the calculation source values of a payslip, the amount and the calculation snapshot of a payslip line, payroll input amounts and contract payroll values;
+- `hr_payroll_history`: the amounts of imported payslips, of their lines (total, unit amount, quantity and rate) and of tax basis reviews;
+- `l10n_id_hr_payroll`: the JKN minimum wage and the fixed allowances of a contract, and the tax, KPJ and JKN identification numbers;
+- `l10n_id_hr_payroll_bank`: the account number of an approved payment destination.
+
+**Without a key file** nothing changes: the columns are clear, lists sort and total them, and the journal posting lets the database sum the lines.
+
+**To turn encryption on**, set `field_key_file` (or pass `--field-key-file` to `erp module install` and `erp module upgrade`) and install the payroll addons. On a database that already has them, run `erp module upgrade` for `hr` with the key file: the addons that depend on it are upgraded too, and the upgrade encrypts the existing values in the same transaction (on a database with years of payslips this lengthens it). Until that upgrade has run, a server that has the key file does not load the database; its error names the first column that is still clear. Back the key file up apart from the database: a dump without it cannot be read for these fields.
+
+**There is no way back yet.** A database whose payroll columns are encrypted is refused by a node without the key file, with an error naming the first such column; decrypting a column is not built.
+
+What changes for users once the amounts are encrypted: these columns cannot be sorted, grouped, filtered or totalled in a list, and they are not offered for import, export, the MCP catalog or the assistant. Rule codes, line names, employees, periods and states stay clear, so someone who reads the database still sees who was paid in which period and which pay components a person has, but no amount. Who can read what, and what is not covered, is in [Who can read what](deployment.md#who-can-read-what).
+
+## Payroll vault
+
+For a deployment with a separately backed-up node key, a Payroll Manager who holds Compensation can found the payroll vault. Upgrade the installed payroll addons on the keyed node, review memberships with HR and enable access protection first. In the user menu, choose **Payroll vault → Found the vault and seal existing fields**. Choose a separate passphrase of at least 12 bytes. Founding reseals the payroll fields, including existing values, and opens the vault for that browser session. Record the recovery code offline and keep it with a designated HR custodian. Without either a member who can open the vault or that recovery code, the sealed values cannot be recovered.
+
+A steward with the vault open chooses **Invite a member**, enters the Compensation member's user ID and hands the one-time code to that person privately. The member chooses **Accept an invitation** within 15 minutes and sets their own passphrase. At the next sign-in, choose **Unlock for this session**. Use **Lock this session** before leaving the computer. Enrolling in Compensation enables an invitation; payroll models still require their ordinary permissions. Bank names retain their Compensation field restriction and clear storage.
+
+A steward can issue a new invitation for a forgotten passphrase, revoke a member or rotate the vault key. Revocation removes the member's open sessions and job tickets. Rotation queues a reseal job for the next epoch and displays its ID. Save the new recovery and invitation codes when they are shown. They take effect after the job commits. Keep the submitting session open until then. Afterward the steward unlocks the vault with the new passphrase. Deliver each invitation to its named recipient. A steward using the offline recovery code sets a new passphrase and receives a replacement recovery code. The operator can run `erp vault status -d <database>` to see the state, epoch, counts of members, invitations and open sessions, and the pending rotation job and target epoch. The worker refuses an expired or invalidated request. Signing out, losing steward authority or reaching the session idle limit can prevent the job from completing. Changing admissions, revoking a member or using recovery cancels a pending rotation.
+
+A batch may be computed and posted in the member's open browser session. A queued compute uses the original member's ticket for up to 15 minutes. Retries keep its expiry; requeue a fresh compute from an open session if the original ticket expires. A recurring job or an API key has no vault passphrase ceremony. Employee self-service slips are unavailable while the vault is active. Clear sorting, pivots, exports and encrypted PDFs are outside the vault workflow. Payroll journal balances are posted to ordinary accounting entries under the accounting role's existing access. Bank files and other downloads contain the values explicitly requested by the member and need separate custody.
+
 ## Calculate a batch
 
 Choose a company, the inclusive dates and a batch kind. Regular payroll covers the eligible days of each contract. The wage for a partial month uses covered calendar days divided by the number of calendar days in that month. A structure on the batch limits the contracts selected. An open attendance or overlapping eligible contracts prevents calculation. If a person changes contract during the period, assign their inputs to the relevant contract.

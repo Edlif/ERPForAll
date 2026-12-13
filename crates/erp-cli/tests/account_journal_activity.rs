@@ -193,7 +193,9 @@ async fn fixture() -> Fixture {
     tx.commit().await.unwrap();
     periods(&orm, company).await;
     periods(&orm, other).await;
-    let mut tx = orm.begin(SUPERUSER_ID).await.unwrap();
+    let mut tx = erp_testkit::begin_audited_fixture(&orm, SUPERUSER_ID)
+        .await
+        .unwrap();
     let b = books(&mut tx, company).await;
     let system_group = xml_id(&mut tx, "base", "group_system").await;
     user(&mut tx, "journal.activity.admin", company, &[system_group]).await;
@@ -448,7 +450,9 @@ async fn profit_loss() {
     let company = main_company(&mut tx).await;
     tx.commit().await.unwrap();
     periods(orm, company).await;
-    let mut tx = orm.begin(SUPERUSER_ID).await.unwrap();
+    let mut tx = erp_testkit::begin_audited_fixture(orm, SUPERUSER_ID)
+        .await
+        .unwrap();
     let b = books(&mut tx, company).await;
     let equity = account(&mut tx, b.company, "310015", "equity").await;
     posted_entry(&mut tx, &b, b.bank, equity, None, "1000", d(2024, 1, 10)).await;
@@ -858,11 +862,17 @@ async fn trial_balance() {
         )
         .await
         .unwrap_err();
-    assert_eq!(error.message(), source_error.message());
+    assert_eq!(source_error.kind(), erp_sdk::ErrorKind::Access);
+    assert_eq!(
+        error.message(),
+        "Accounting access is required to view this financial report."
+    );
     drop(tx);
 
     // A source-row restriction can make visible books unbalanced; never bypass it to force totals.
-    let mut tx = f.orm.begin(SUPERUSER_ID).await.unwrap();
+    let mut tx = erp_testkit::begin_audited_fixture(&f.orm, SUPERUSER_ID)
+        .await
+        .unwrap();
     let model = xml_id(&mut tx, "account", "model_account_move_line").await;
     tx.env()
         .records("ir.access")
@@ -1209,6 +1219,39 @@ async fn partner_ledger() {
         assert_eq!(rows[0]["cells"][account]["value"], code.as_str());
         assert_eq!(cell_values(&rows[0])[balance], cell_values(line)[balance]);
     }
+    // Expanding the unknown partner alongside the two named partners adds no
+    // per-partner query chain. Keep the same detail order, openings and running balances.
+    let mut pair = options.clone();
+    pair["unfolded"] = json!([partner_line(p), partner_line(q)]);
+    let mut all = options.clone();
+    all["unfold_all"] = json!(true);
+    let mut counts = Vec::new();
+    for request in [&pair, &all] {
+        tx.invalidate_all().await.unwrap();
+        let before = tx.query_count();
+        let tree = runtime::report_lines(&env, &mut tx, request).await.unwrap();
+        counts.push(tx.query_count() - before);
+        let lines = tree["lines"].as_array().unwrap();
+        for parent in partners {
+            let children: Vec<_> = lines
+                .iter()
+                .filter(|row| row["parent"] == line_id(parent) && row["kind"] != "total")
+                .cloned()
+                .collect();
+            if request == &pair && line_id(parent) == partner_line(0) {
+                assert!(children.is_empty());
+                continue;
+            }
+            let single = runtime::report_expand(&env, &mut tx, &options, line_id(parent), 0)
+                .await
+                .unwrap();
+            assert_eq!(children, *single["lines"].as_array().unwrap());
+        }
+    }
+    assert!(
+        counts[1] <= counts[0] + 1,
+        "queries for two and three partners: {counts:?}"
+    );
     let mut expected = expected;
     expected.sort_unstable();
     assert_eq!(
@@ -1534,8 +1577,7 @@ fn partner_ledger_refuses_dates_before_existing_ledger_capture() {
     });
 }
 
-// The report must propagate the complete source-model refusal, including permitted groups.
-// Compare with an ordinary ORM read under the same principal, not a duplicated policy formatter.
+// Both the report feature gate and the source-model access check must refuse this principal.
 async fn assert_source_denial(tx: &mut Transaction, error: &Error) {
     let direct = tx
         .env()
@@ -1546,7 +1588,10 @@ async fn assert_source_denial(tx: &mut Transaction, error: &Error) {
         .unwrap_err();
     assert_eq!(direct.kind(), erp_sdk::ErrorKind::Access);
     assert_eq!(error.kind(), direct.kind());
-    assert_eq!(error.message(), direct.message());
+    assert_eq!(
+        error.message(),
+        "Accounting access is required to view this financial report."
+    );
 }
 
 async fn drill_values(env: &Env, tx: &mut Transaction, options: &Json, line: &Json) -> Vec<i64> {
@@ -1732,7 +1777,9 @@ fn account_movements_preserve_source_rules_and_company_selection() {
 
 async fn source_rules() {
     let f = fixture().await;
-    let mut setup = f.orm.begin(SUPERUSER_ID).await.unwrap();
+    let mut setup = erp_testkit::begin_audited_fixture(&f.orm, SUPERUSER_ID)
+        .await
+        .unwrap();
     let env = setup.env();
     env.records("res.users")
         .unwrap()

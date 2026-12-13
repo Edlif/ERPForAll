@@ -17,6 +17,9 @@ erp-addon-ai-base.workspace = true
 erp-addon-barcodes = { workspace = true }
 erp-addon-uom = { workspace = true }
 erp-addon-approvals.workspace = true
+erp-addon-link-tracker.workspace = true
+erp-addon-mass-mailing.workspace = true
+erp-addon-utm.workspace = true
 erp-addon-crm.workspace = true
 erp-addon-promotion.workspace = true
 erp-addon-membership.workspace = true
@@ -56,9 +59,14 @@ erp-addon-delivery.workspace = true
 erp-addon-stock_sms.workspace = true
 # message thread and chatter on entries, purchase orders and transfers (bridges, auto-installed with mail)
 erp-addon-account-mail.workspace = true
+# hourly posting of due deferral periods (opt-in, ships its scheduler user)
+erp-addon-account-deferral-scheduler.workspace = true
 erp-addon-purchase-mail.workspace = true
+erp-addon-purchase-payment-status.workspace = true
 erp-addon-purchase-three-way-match.workspace = true
 erp-addon-stock-mail.workspace = true
+erp-addon-stock-card.workspace = true
+erp-addon-stock-card-account.workspace = true
 # sales: the teams and the Sales groups every sales addon builds on
 erp-addon-sales_team.workspace = true
 # sales: quotations and sales orders
@@ -66,6 +74,8 @@ erp-addon-sale.workspace = true
 erp-addon-sale_stock.workspace = true
 erp-addon-stock_delivery.workspace = true
 # dynamic reports: options, line tree and engines of the report screen
+erp-addon-report_designer.workspace = true
+erp-addon-view_editor.workspace = true
 erp-addon-reporting.workspace = true
 erp-addon-account-reporting.workspace = true
 erp-addon-stock_account.workspace = true
@@ -82,6 +92,7 @@ erp-addon-helpdesk-stock.workspace = true
 erp-addon-helpdesk-account.workspace = true
 erp-addon-calendar.workspace = true
 erp-addon-hr-leave.workspace = true
+erp-addon-hr-recruitment.workspace = true
 erp-addon-hr-payroll.workspace = true
 erp-addon-hr-payroll-account.workspace = true
 erp-addon-hr-payroll-history.workspace = true
@@ -90,6 +101,7 @@ erp-addon-l10n-id-hr-payroll-bank.workspace = true
 erp-addon-hr-expense.workspace = true
 erp-addon-documents-expense.workspace = true
 erp-addon-sale-expense.workspace = true
+erp-addon-sale-payment-status.workspace = true
 erp-addon-hr-timesheet.workspace = true
 erp-addon-helpdesk-timesheet.workspace = true
 erp-addon-sale-timesheet.workspace = true

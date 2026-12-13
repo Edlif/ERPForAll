@@ -461,8 +461,10 @@ fn validate_builtin_field_models(model: &str, node: &wire::ViewNode) -> Result<(
         wire::ViewNode::Map {
             latitude,
             longitude,
-        } => [latitude, longitude]
+            located,
+        } => [Some(latitude), Some(longitude), located.as_ref()]
             .into_iter()
+            .flatten()
             .try_for_each(|field| require_builtin_root_field(model, "map", field)),
         wire::ViewNode::Activity {
             avatar_field: Some(field),
@@ -1203,6 +1205,7 @@ mod tests {
                     label: "Name".to_owned(),
                     force_save: false,
                     width: None,
+                    default_hidden: None,
                 },
             ),
             (
@@ -1308,6 +1311,7 @@ mod tests {
                     label: "Count".to_owned(),
                     force_save: false,
                     width: None,
+                    default_hidden: None,
                 },
             ],
         );

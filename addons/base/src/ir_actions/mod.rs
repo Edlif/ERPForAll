@@ -916,6 +916,7 @@ impl IrActionsServer {
         if ids.is_empty() {
             return Ok(created);
         }
+        server_rules::check_protected_bindings(tx, &ids).await?;
         server_rules::check_flagged(tx, &created, &ids).await?;
         server_rules::check_tree(tx, &env, &ids, server_rules::Reach::Ancestors).await?;
         // Raw values omit links introduced by context/model defaults. Check stored parents
@@ -937,6 +938,7 @@ impl IrActionsServer {
     ) -> Result<()> {
         let records = this.as_records();
         let env = records.env().clone();
+        let rebind = vals.contains("model_id") || vals.contains("binding_model_id");
         let ids = row_ids(records)?;
         if ids.is_empty() {
             return sup.call(tx, records, (vals,)).await;
@@ -955,6 +957,9 @@ impl IrActionsServer {
         let flag_or_groups = vals.contains("run_as_superuser") || touches(&vals, "group_ids");
         let links = touches_tree(&vals);
         sup.call(tx, records, (vals,)).await?;
+        if rebind {
+            server_rules::check_protected_bindings(tx, &ids).await?;
+        }
         if flag_or_groups {
             server_rules::check_flagged(tx, records, &ids).await?;
         }
@@ -1014,6 +1019,74 @@ impl IrActionsServer {
     ) -> Result<()> {
         crate::server_action::check_runners(this.as_records().env().registry())?;
         sup.call(tx, this.as_records(), ()).await
+    }
+
+    /// Bind a saved server action to the Actions menu of its own model. No new action is created.
+    /// Administrative configuration still uses ordinary checked ORM writes.
+    #[method]
+    #[rpc(effect = write)]
+    async fn create_action(
+        this: &RecordSet<IrActionsServer>,
+        tx: &mut Transaction,
+    ) -> Result<Value> {
+        let records = this.as_records();
+        if row_ids(records)?.len() != 1 {
+            return Err(Error::validation("Select one saved server action."));
+        }
+        if !records.env().su() && !tx.has_group(records.env(), "base.group_system").await? {
+            return Err(Error::access(
+                "Only administrators can bind server actions.",
+            ));
+        }
+        records.check_access(tx, Operation::Write).await?;
+        let usage = records.cell(tx, "usage").await?;
+        if !matches!(usage, Cell::Str(ref value) if value.as_ref() == "ir_actions_server") {
+            return Err(Error::validation(
+                "Only server actions can be offered in the Actions menu.",
+            ));
+        }
+        let Cell::Id(model_id) = records.cell(tx, "model_id").await? else {
+            return Err(Error::validation("Choose the server action's model first."));
+        };
+        // A binding configured directly for another model is kept: the administrator removes it first.
+        if let Cell::Id(bound) = records.cell(tx, "binding_model_id").await?
+            && bound != model_id
+        {
+            return Err(Error::validation(
+                "This server action is already offered on another model; remove that contextual action first.",
+            ));
+        }
+        records
+            .write(
+                tx,
+                RawVals::new()
+                    .set_cell("binding_model_id", Cell::Id(model_id))
+                    .set_cell("binding_type", Cell::Str(Arc::from("action"))),
+            )
+            .await?;
+        Ok(Value::Bool(true))
+    }
+
+    /// Remove the contextual binding without deleting the action or its children.
+    #[method]
+    #[rpc(effect = write)]
+    async fn unlink_action(
+        this: &RecordSet<IrActionsServer>,
+        tx: &mut Transaction,
+    ) -> Result<Value> {
+        let records = this.as_records();
+        if row_ids(records)?.len() != 1 {
+            return Err(Error::validation("Select one saved server action."));
+        }
+        if !records.env().su() && !tx.has_group(records.env(), "base.group_system").await? {
+            return Err(Error::access(
+                "Only administrators can unbind server actions.",
+            ));
+        }
+        records
+            .write(tx, RawVals::new().set_cell("binding_model_id", Cell::Null))
+            .await?;
+        Ok(Value::Bool(true))
     }
 
     /// The server actions bound to the Actions menu of `res_model` that the caller may see, in

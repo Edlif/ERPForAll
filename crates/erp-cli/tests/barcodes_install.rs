@@ -372,7 +372,9 @@ fn barcode_permissions_and_every_view_served_to_manager() {
             .unlink_hook(erp_data::model_data::UNLINK_HOOK)
             .build()
             .unwrap();
-        let mut tx = orm.begin(SUPERUSER_ID).await.unwrap();
+        let mut tx = erp_testkit::begin_audited_fixture(&orm, SUPERUSER_ID)
+            .await
+            .unwrap();
         let company: i64 = tx
             .query(
                 "SELECT res_id FROM ir_model_data WHERE module='base' AND name='main_company'",
@@ -492,7 +494,7 @@ fn barcode_permissions_and_every_view_served_to_manager() {
                 assert_eq!(error.kind(), erp_fields::ErrorKind::Access);
                 assert_eq!(
                     error.message(),
-                    "Your access rights do not let you access 'Barcode Nomenclature' (barcode.nomenclature) records.\n\nGroups that may do this:\n\t- Access Administration\n\t- Export Records\n\t- Internal User\n\t- Regular User\n\t- Settings Administration\n\nAsk an administrator if you need this access."
+                    "Your access rights do not let you access 'Barcode Nomenclature' (barcode.nomenclature) records.\n\nGroups that may do this:\n\t- Access Administration\n\t- Export Records\n\t- Internal User\n\t- Private Archived Party Custodian\n\t- Regular User\n\t- Settings Administration\n\nAsk an administrator if you need this access."
                 );
             }
             let error = model

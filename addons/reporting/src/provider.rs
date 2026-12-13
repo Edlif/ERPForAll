@@ -74,11 +74,17 @@ pub struct ReportCx<'a> {
     env: Env,
     tx: &'a mut Transaction,
     bounds: Bounds,
+    pub(crate) rollups: std::collections::BTreeMap<usize, crate::definition::rollup::Node>,
 }
 
 impl<'a> ReportCx<'a> {
     pub(crate) fn new(env: Env, tx: &'a mut Transaction, bounds: Bounds) -> Self {
-        Self { env, tx, bounds }
+        Self {
+            env,
+            tx,
+            bounds,
+            rollups: Default::default(),
+        }
     }
     /// The caller's environment.
     pub fn env(&self) -> &Env {
@@ -132,6 +138,19 @@ pub trait ReportProvider: Send + Sync + 'static {
         line: &'a LineId,
         page: ExpandPage,
     ) -> BoxFuture<'a, Result<Expansion>>;
+
+    /// First pages for a set of parents from the current report, in request order.
+    /// Providers may share reads across parents. Returning None uses individual expansions.
+    fn expand_many<'a>(
+        &'a self,
+        _cx: &'a mut ReportCx<'_>,
+        _report: &'a ReportDef,
+        _options: &'a Options,
+        _lines: &'a [LineId],
+        _page: ExpandPage,
+    ) -> BoxFuture<'a, Result<Option<Vec<Expansion>>>> {
+        Box::pin(async { Ok(None) })
+    }
 
     /// The action behind a caret item or a cell, as an action result.
     fn drill<'a>(

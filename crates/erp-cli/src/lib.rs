@@ -32,6 +32,7 @@ mod impex;
 mod live;
 mod mail_delivery;
 mod mail_outgoing;
+mod mailing_portal;
 pub mod module;
 pub mod native_addons;
 pub mod node;
@@ -47,6 +48,7 @@ mod restricted_cards;
 pub mod scaffold;
 mod server_runtime;
 mod smtp;
+mod vault;
 
 pub use args::{
     AccessAction, AccessArgs, AccessCommand, AddonAction, AddonBuildArgs, AddonCommand,
@@ -220,6 +222,12 @@ fn execute(cli: &Cli) -> Result<()> {
         }
         Commands::Access(ref cmd) => {
             println!("{}", access::execute(&cmd.action)?);
+            Ok(())
+        }
+        Commands::Vault(ref cmd) => {
+            match &cmd.action {
+                args::VaultAction::Status(db) => println!("{}", vault::status(db)?),
+            }
             Ok(())
         }
         Commands::Db(ref cmd) => {

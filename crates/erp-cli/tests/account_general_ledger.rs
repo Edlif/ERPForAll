@@ -66,7 +66,9 @@ async fn setup_with_calendar(june_close: bool) -> Fixture {
     } else {
         periods(&orm, company).await;
     }
-    let mut tx = orm.begin(SUPERUSER_ID).await.unwrap();
+    let mut tx = erp_testkit::begin_audited_fixture(&orm, SUPERUSER_ID)
+        .await
+        .unwrap();
     let b = books(&mut tx, company).await;
     let equity = account(&mut tx, company, "900000", "equity").await;
     let admin = xml_id(&mut tx, "base", "group_system").await;
@@ -267,6 +269,25 @@ async fn oracle() {
         .await
         .unwrap();
     let rows = items["lines"].as_array().unwrap();
+    let mut expanded = options.clone();
+    expanded["unfold_all"] = json!(true);
+    let tree = runtime::report_lines(&env, &mut tx, &expanded)
+        .await
+        .unwrap();
+    let all = tree["lines"].as_array().unwrap();
+    assert!(accounts.len() > 1);
+    for account in accounts {
+        let key = line_id(account);
+        let single = runtime::report_expand(&env, &mut tx, &options, key, 0)
+            .await
+            .unwrap();
+        let actual: Vec<_> = all
+            .iter()
+            .filter(|line| line["parent"] == key && line["kind"] != "total")
+            .cloned()
+            .collect();
+        assert_eq!(actual, *single["lines"].as_array().unwrap());
+    }
     // Initial balance (January's 1000), then the two February bank items with their running balance.
     assert_eq!(rows.len(), 3);
     assert_eq!(line_id(&rows[0]), opening_id(report, b.bank));
@@ -1009,7 +1030,9 @@ async fn rights() {
     let other = other_company(&mut tx, f.company).await;
     tx.commit().await.unwrap();
     periods(&f.orm, other).await;
-    let mut tx = f.orm.begin(SUPERUSER_ID).await.unwrap();
+    let mut tx = erp_testkit::begin_audited_fixture(&f.orm, SUPERUSER_ID)
+        .await
+        .unwrap();
     let b2 = books(&mut tx, other).await;
     let foreign = posted_entry(
         &mut tx,
