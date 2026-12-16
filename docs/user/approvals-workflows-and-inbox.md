@@ -45,6 +45,7 @@ For a configurable route, open **Settings → Approval Workflows → New**. Choo
 
 A technical operation on a shared record considers all active companies available to the caller. A denial takes precedence over approval. A single approval route protects the operation even if another company has no policy. Publishing overlapping technical approval routes for different companies is blocked. For different groups per company, publish company-specific document workflows.
 
+<a id="choose-the-final-action"></a>
 ### Choose the final action
 
 The default leaves confirmation or posting to the requester and keeps a declined document in its current state. Purchase orders, quotations and journal entries have two independent options on each document workflow revision.

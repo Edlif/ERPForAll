@@ -8,7 +8,7 @@ kind: "task"
 module: "approvals"
 version: "next"
 lang: "id"
-source_hash: "33ecf262c20bfbdc82ade4a96cb5968db8339e5a17df4f4c3c147de7eb3c5359"
+source_hash: "d854c0bccaab91e2c2aa4447bdfc51195b3b49188d4ff99d2f42601670fa5e40"
 models: []
 rpc: []
 spec_ids: []
@@ -38,11 +38,23 @@ Pengguna internal dapat melihat pengajuan dan keputusan mereka sendiri. Tahap ya
 <a id="configure-workflows"></a>
 ## Pilih cara persetujuan berlaku pada dokumen
 
-Untuk mengatur sendiri alur persetujuan, buka **Settings → Approval Workflows → New**. Pilih perusahaan, **User**, **Write**, model, dan metode. Beri nama alur, pilih mode tinjauan, lalu tambahkan 1 hingga 16 tahap secara berurutan. Beri nama setiap tahap dan tentukan pengguna atau grup peninjaunya. Simpan draf, periksa tahapannya, lalu klik **Publish**.
+Untuk mengatur sendiri alur persetujuan, buka **Settings → Approval Workflows → New**. Pilih perusahaan, **User**, **Write**, model, dan metode. Beri nama alur, pilih mode tinjauan, lalu tambahkan 1 hingga 16 tahap secara berurutan. Beri nama setiap tahap dan tentukan pengguna atau grup peninjaunya. Periksa nama aplikasi atau hak akses yang tercantum sebelum nama grup. Kolom **Approvers** menampilkan pengguna dan grup yang ditetapkan untuk setiap tahap. Simpan draf, periksa tahapannya, lalu klik **Publish**.
 
 - **Persetujuan bawaan** mengikuti aturan modul terkait. Jika hanya memerlukan aturan bawaan, biarkan tinjauan dokumen nonaktif. **Operation policy (keep native review)** mengatur persetujuan terpisah untuk panggilan RPC asal. Kebijakan teknis yang sudah ada tetap berlaku dengan cara ini.
 - **Document workflow** mengikat keputusan pada satu versi dokumen tertentu. Persetujuan dari peninjau yang berwenang dapat memenuhi persyaratan bawaan yang setara. Setelah tinjauan selesai, staf menuntaskan konfirmasi atau posting dari dokumen asal.
 - **Workflow plus mandatory native review** menambahkan tahap persetujuan manajer jika pesanan mewajibkannya. Konfirmasikan bahwa Anda memang menginginkan tinjauan tambahan ini. Siapkan peninjau berbeda untuk setiap persetujuan dan sisakan satu dari 16 tahap untuk persetujuan tambahan.
+
+Untuk operasi teknis pada data bersama, sistem memeriksa kebijakan semua perusahaan aktif yang dapat diakses pengguna. Penolakan mengalahkan persetujuan. Jika satu perusahaan mewajibkan persetujuan dan perusahaan lain tidak memiliki kebijakan, operasi tersebut tetap memerlukan persetujuan. Sistem mencegah penerbitan alur persetujuan teknis yang tumpang tindih antarperusahaan. Jika grup peninjau berbeda untuk setiap perusahaan, terbitkan alur persetujuan dokumen tersendiri untuk tiap perusahaan.
+
+<a id="choose-the-final-action"></a>
+### Pilih tindakan akhir
+
+Secara bawaan, pemohon menyelesaikan konfirmasi atau posting sendiri. Dokumen yang ditolak tetap dalam status semula. Untuk pesanan pembelian, penawaran penjualan, dan entri jurnal, Anda dapat mengaktifkan salah satu atau kedua pilihan berikut pada setiap revisi alur persetujuan dokumen.
+
+- **Execute automatically on final approval** menjalankan konfirmasi atau posting seperti biasa setelah persetujuan terakhir.
+- **Cancel the document on rejection** menjalankan pembatalan dokumen seperti biasa setelah penolakan.
+
+Setelah keputusan tersimpan, *worker* menjalankan tugas `base.approval_action`. Pastikan *worker* umum aktif saat Anda menggunakan pilihan ini. *Worker* yang dibatasi hanya untuk tugas tertentu atas nama pengguna tidak dapat menjalankan tugas sistem ini. Sistem memeriksa kembali hak akses pemohon, perusahaan, alur persetujuan, versi dokumen, dan tanda tangan. Lihat hasilnya di kolom **Automatic action** pada bukti persetujuan. Jika pemeriksaan aturan bisnis gagal, keputusan tetap tercatat dalam riwayat. Pemohon masih dapat menggunakan persetujuan tersebut secara manual selama dokumen dan wewenang tetap sesuai.
 
 <a id="purchase-threshold"></a>
 ### Contoh batas nilai pembelian
@@ -91,8 +103,12 @@ Menonaktifkan alur opsional bertahap tetap hanya memengaruhi pengajuan baru. Dok
 
 1. Ajukan atau konfirmasikan dokumen dari formulir asal. Buka **My requests** untuk melihat tahap dan riwayatnya. Buka **To review** untuk melihat tugas tinjauan Anda atau **Reviewed** untuk melihat keputusan Anda sebelumnya.
 2. Buka dokumen asal dan periksa perusahaan, nilai, serta bukti pendukung. Setujui atau tolak tahap saat ini. Berikan alasan saat mengembalikan dokumen. Muat ulang setelah peninjau lain mengambil keputusan.
-3. Untuk alur dokumen yang dikonfigurasi sendiri, pemohon mengulangi tindakan yang memerlukan persetujuan setelah tahap terakhir disetujui. Untuk operasi teknis, biarkan dialog awal terbuka lalu klik **Check approval**. Alur dengan tahapan tetap langsung menerapkan keputusan pada dokumen asal.
+3. Untuk alur dokumen yang dikonfigurasi sendiri, pemohon mengulangi tindakan yang memerlukan persetujuan setelah tahap terakhir disetujui, kecuali jika pelaksanaan otomatis sudah aktif. Untuk operasi teknis, biarkan dialog awal terbuka lalu klik **Check approval**. Alur dengan tahapan tetap langsung menerapkan keputusan pada dokumen asal.
 4. Tarik pengajuan yang sudah tidak sesuai, perbaiki dokumennya, lalu ajukan kembali. Perubahan nilai, baris dokumen, kelayakan peninjau, atau wewenang persetujuan dapat membatalkan keputusan. Tanda tangan terdahulu tetap tercatat pada siklus pengajuan semula.
+
+Ikon jam **Activities** menampilkan jumlah tahap yang menunggu keputusan Anda. Tahap tersebut hilang dari daftar tugas saat peninjau lain menyetujui atau menolaknya, pemohon menarik pengajuan, atau hak akses Anda berubah. Klik ikon jam untuk melihat penugasan dan keputusan terbaru. Selama aplikasi terbuka, Anda menerima pemberitahuan jika ada perubahan. Klik salah satu entri untuk membuka bukti persetujuannya.
+
+Di Purchase, Sales, dan Accounting, gunakan filter **To Approve** untuk melihat dokumen yang menunggu keputusan Anda. Gunakan **Waiting Approval** untuk melihat semua pengajuan yang masih menunggu persetujuan dan dapat Anda akses. Hapus dahulu filter status lain jika filter tersebut menyembunyikan draf.
 
 Penyesuaian persediaan memerlukan persetujuan Manajer Akuntansi yang berbeda dari penyusun dokumen. Proses *landed cost* selesai setelah seluruh penyesuaian terkait dibukukan. Penyesuaian yang ditolak tetap terblokir sampai penyusun menarik dan mengajukannya kembali. Saat perencanaan ulang mengganti usulan pasokan, sistem membatalkan tinjauan yang masih tertunda atas usulan lama.
 

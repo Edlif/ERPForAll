@@ -49,6 +49,7 @@ Configure daily posting rules under **Accounting → More → Configuration**:
 * **Fiscal Positions**: Map default domestic taxes and accounts to export, tax-exempt, or regional equivalents automatically based on the customer or vendor's fiscal position or country.
 * **Payment Terms**: Configure due-date schedules such as *Immediate Payment*, *15 Days*, *30 Days*, *End of Following Month*, or split installments (for example, 30% upfront and 70% within 30 days).
 
+<a id="review-tax-substitutions"></a>
 ### Review tax substitutions
 
 On a fiscal position, open **Tax Mapping**. Choose a **Tax Source** and a **Tax Destination** from the same company and of the same use, either sales or purchases. Repeat the source on another row to apply a second tax. To remove a tax, leave its destination empty on a single row. Check **Tax Mapping Summary** before using the position. **Available Taxes** controls which taxes can be selected for the position.

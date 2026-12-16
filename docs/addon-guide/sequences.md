@@ -140,6 +140,7 @@ implementation works. Every other database error of these statements passes unch
 `implementation = "no_gap"` and usually `wait_mode = "lock_timeout"`. Installation and upgrades can
 still provision standard sequences.
 
+<a id="configuring-document-numbers"></a>
 ## Configuring document numbers
 
 In Sales, Purchase or Inventory settings for a company, **Document numbering** opens the same
