@@ -114,6 +114,7 @@ erp-addon-sign.workspace = true
 erp-addon-documents-approvals.workspace = true
 erp-addon-sale-approvals.workspace = true
 erp-addon-purchase-approvals.workspace = true
+erp-addon-purchase-hr.workspace = true
 erp-addon-account-approvals.workspace = true
 erp-addon-documents-business.workspace = true
 erp-addon-documents-hr.workspace = true

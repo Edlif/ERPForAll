@@ -59,6 +59,7 @@ pub const LINKED: &[&str] = &[
     "stock_dropshipping",
     "ai_base",
     "hr",
+    "purchase_hr",
     "promotion",
     "membership",
     "point_of_sale",

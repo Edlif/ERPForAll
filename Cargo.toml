@@ -88,6 +88,7 @@ members = [
     "addons/documents_approvals",
     "addons/sale_approvals",
     "addons/purchase_approvals",
+    "addons/purchase_hr",
     "addons/account_approvals",
     "addons/documents_business",
     "addons/documents_hr",
@@ -261,6 +262,7 @@ erp-addon-sign = { path = "addons/sign" }
 erp-addon-documents-approvals = { path = "addons/documents_approvals" }
 erp-addon-sale-approvals = { path = "addons/sale_approvals" }
 erp-addon-purchase-approvals = { path = "addons/purchase_approvals" }
+erp-addon-purchase-hr = { path = "addons/purchase_hr" }
 erp-addon-account-approvals = { path = "addons/account_approvals" }
 erp-addon-documents-business = { path = "addons/documents_business" }
 erp-addon-documents-hr = { path = "addons/documents_hr" }

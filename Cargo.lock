@@ -2080,6 +2080,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "erp-addon-purchase-hr"
+version = "1.1.0"
+dependencies = [
+ "erp-addon-purchase",
+ "erp-sdk",
+]
+
+[[package]]
 name = "erp-addon-purchase-mail"
 version = "1.1.0"
 dependencies = [
@@ -2738,6 +2746,7 @@ dependencies = [
  "erp-addon-promotion",
  "erp-addon-purchase",
  "erp-addon-purchase-approvals",
+ "erp-addon-purchase-hr",
  "erp-addon-purchase-mail",
  "erp-addon-purchase-payment-status",
  "erp-addon-purchase-three-way-match",
@@ -3571,6 +3580,7 @@ dependencies = [
  "erp-addon-product-mail",
  "erp-addon-project",
  "erp-addon-purchase",
+ "erp-addon-purchase-hr",
  "erp-addon-purchase-mail",
  "erp-addon-purchase_stock",
  "erp-addon-reporting",
@@ -3609,11 +3619,13 @@ dependencies = [
  "erp-addon-barcodes_gs1_nomenclature",
  "erp-addon-base",
  "erp-addon-crm",
+ "erp-addon-hr",
  "erp-addon-mail",
  "erp-addon-product",
  "erp-addon-product-mail",
  "erp-addon-purchase",
  "erp-addon-purchase-approvals",
+ "erp-addon-purchase-hr",
  "erp-addon-purchase-mail",
  "erp-addon-purchase-payment-status",
  "erp-addon-purchase_stock",
@@ -3632,6 +3644,7 @@ dependencies = [
  "erp-addon-utm",
  "erp-addon-valuation",
  "erp-addon-web",
+ "erp-addon-web-gantt",
  "erp-data",
  "erp-fields",
  "erp-modules",

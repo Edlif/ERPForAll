@@ -1343,11 +1343,13 @@ async fn reconcile_procurement(
         .query(
             "SELECT l.id::int8, o.name::text, o.company_id::int8, o.currency_id::int8, \
                     o.date_order, l.analytic_account_id::int8, l.asset_id::int8, \
-                    COALESCE(l.price_subtotal, 0), a.account_asset_id::int8, \
+                    COALESCE(l.price_subtotal, 0), COALESCE(a.account_asset_id, b.account_id)::int8, \
                     a.company_id::int8, l.request_line_id::int8, o.id::int8, l.analytic_distribution \
              FROM purchase_order_line l \
              JOIN purchase_order o ON o.id = l.order_id \
              LEFT JOIN account_asset a ON a.id = l.asset_id \
+             LEFT JOIN purchase_request_line s ON s.id=l.request_line_id \
+             LEFT JOIN account_budget_line b ON b.id=s.budget_line_id AND b.company_id=o.company_id \
              WHERE l.order_id = ANY($1::int8[]) AND l.display_type IS NULL \
              ORDER BY l.id",
             &[&order_ids],
@@ -1414,7 +1416,10 @@ async fn reconcile_procurement(
             }
         }
         let cc_amount = if releasing
-            || (cc_id.is_none() && analytic_distribution.is_none() && asset_id.is_none())
+            || (cc_id.is_none()
+                && analytic_distribution.is_none()
+                && asset_id.is_none()
+                && asset_acc.is_none())
             || subtotal <= Decimal::ZERO
         {
             Decimal::ZERO
@@ -1458,7 +1463,25 @@ async fn reconcile_procurement(
     .map(|s| s.reservation)
     .collect::<Vec<_>>();
     erp_addon_account::budget::avc::sync_procurement_exposure(tx, env, &reservations, &requests)
-        .await
+        .await?;
+    if !reservations.is_empty() {
+        tx.flush().await?;
+        let missing = tx.query("SELECT 1 FROM purchase_order_line l
+            JOIN purchase_request_line s ON s.id=l.request_line_id
+            WHERE l.order_id=ANY($1) AND NOT (l.order_id=ANY($2)) AND l.price_subtotal>0
+            AND s.budget_line_id IS NOT NULL AND NOT EXISTS (
+                SELECT 1 FROM account_budget_commitment c
+                WHERE c.source_model='purchase.order.line' AND c.source_id=l.id AND c.company_id=s.company_id
+                AND COALESCE(c.matched_budget_line_id,c.budget_line_id)=s.budget_line_id
+                AND c.state IN ('open','partially_billed','closed'))
+            LIMIT 1", &[&order_ids, &cancelling]).await?;
+        if !missing.is_empty() {
+            return Err(Error::validation(
+                "This order would release the request reservation without committing to its selected budget line. Check the order date and budget controls.",
+            ));
+        }
+    }
+    Ok(())
 }
 
 fn db(error: impl std::fmt::Display) -> Error {

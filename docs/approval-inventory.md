@@ -24,6 +24,7 @@ The addon link opens the reviewed implementation or manifest. **Test** links ide
 [294]: https://github.com/IndoERP/ERPForAll/issues/294
 [295]: https://github.com/IndoERP/ERPForAll/issues/295
 [296]: https://github.com/IndoERP/ERPForAll/issues/296
+[299]: https://github.com/IndoERP/ERPForAll/issues/299
 
 ## Shared services and administration
 
@@ -98,6 +99,8 @@ The addon link opens the reviewed implementation or manifest. **Test** links ide
 | [purchase_stock](../addons/purchase_stock/src/receipt.rs) | Create a receipt on PO approval | Stock hook | Run once through the original order approval hook | Linked | [#295][295] | [Test](../crates/erp-suite-sale/tests/sale_order/purchase_approvals.rs) |
 | [purchase_payment_status](../addons/purchase_payment_status/src/status.rs) | Reflect bill payments and refunds | Computed status | Derive payment status from the bills | Linked | [#296][296] | [Test](../crates/erp-suite-sale/tests/purchase_payment_status_orders.rs) |
 | [purchase_three_way_match](../addons/purchase_three_way_match/src/review.rs) | Compare ordered, received and billed quantities | Match analysis | Expose discrepancies without a separate approval decision | Control | [#296][296] | Source |
+| [purchase](../addons/purchase/src/request_rfq.rs) | Prepare or extend vendor quotations | Approved purchase request | Recheck open demand and document rights before quoting. Confirm through the order workflow | Control | [#299][299] | [Test](../crates/erp-suite-sale/tests/final_state_forms/purchase_request.rs) |
+| [purchase_hr](../addons/purchase_hr/src/lib.rs) | Record requester department | Employee directory | Preserve the submitting company and original department | None | [#299][299] | [Test](../crates/erp-suite-sale/tests/final_state_forms/purchase_request.rs) |
 | [purchase_mail](../addons/purchase_mail/src/lib.rs) | Notify buyers | Chatter | Follow purchase documents | None | [#296][296] | Source |
 | [sale](../addons/sale/src/order_ops.rs) | Confirm a quotation (`sale.order.action_confirm`) | Sales confirmation checks | Review matching quotations before commitments and delivery | Optional | [#293][293] | [Test](../crates/erp-suite-sale/tests/sale_order/portal.rs) |
 | [sale](../addons/sale/src/discount.rs) | Apply discounts | Discount wizard | Evaluate order and line discounts at confirmation | Linked | [#293][293] | [Test](../crates/erp-suite-sale/tests/sale_order/portal.rs) |
