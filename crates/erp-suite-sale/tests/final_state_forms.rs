@@ -656,3 +656,58 @@ fn new_invoices_and_bills_have_no_stock_evidence() {
         }
     });
 }
+
+#[test]
+fn picking_details_precede_demand_and_only_open_transfers_allow_done_quantities() {
+    use erp_sdk::Value;
+    use erp_sdk::expr::{EvalContext, eval_ast, wire::ValidatedAst};
+
+    run(async {
+        let (_db, orm, reader) = installed().await;
+        let mut tx = orm.begin(reader).await.unwrap();
+        let view = erp_addon_web::metadata_test_support::test_get_views(
+            &tx.env(),
+            &mut tx,
+            "stock.picking",
+            vec![Value::list([Value::False, Value::str("form")])],
+            32 * 1024 * 1024,
+        )
+        .await
+        .unwrap();
+        let payload = serde_json::to_value(view).unwrap();
+        let nodes = payload["views"][0]["nodes"].as_array().unwrap();
+        let details = nodes
+            .iter()
+            .position(|n| n["field"]["name"] == "move_line_ids")
+            .unwrap();
+        assert!(details < nodes.iter().position(|n| n["kind"] == "notebook").unwrap());
+        let ast = ValidatedAst::from_json(
+            &serde_json::to_vec(&nodes[details]["modifiers"]["invisible"]).unwrap(),
+        )
+        .unwrap();
+        let picking = guarded()
+            .into_iter()
+            .find(|g| g.model == "stock.picking")
+            .unwrap();
+        for state in [
+            "draft",
+            "confirmed",
+            "waiting",
+            "assigned",
+            "done",
+            "cancel",
+        ] {
+            let ctx = EvalContext::standard().with_var("state", ExprValue::str(state));
+            assert_eq!(
+                eval_ast(ast.as_expr(), &ctx).unwrap().is_truthy(),
+                state == "draft"
+            );
+            let form = form_readonly(&mut tx, &picking, state).await;
+            assert_eq!(
+                form["move_line_ids"],
+                matches!(state, "draft" | "done" | "cancel")
+            );
+            assert_eq!(form["move_ids"], state != "draft");
+        }
+    });
+}
