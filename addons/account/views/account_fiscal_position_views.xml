@@ -6,7 +6,7 @@
     <field name="name">account.fiscal.position.tax.list</field>
     <field name="model">account.fiscal.position.tax</field>
     <field name="arch" type="xml">
-      <list editable="bottom">
+      <list>
         <field name="tax_src_id"/>
         <field name="tax_dest_id" string="Tax Destination (empty to remove)"/>
       </list>

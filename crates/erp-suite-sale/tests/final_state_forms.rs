@@ -715,3 +715,40 @@ fn picking_details_precede_demand_and_only_open_transfers_allow_done_quantities(
         }
     });
 }
+
+#[test]
+fn purchase_request_and_tax_mapping_editors_use_native_line_views() {
+    use erp_sdk::Value;
+    run(async {
+        let (_db, orm, reader) = installed().await;
+        let mut tx = orm.begin(reader).await.unwrap();
+        for (model, kinds) in [
+            ("purchase.request", &["list", "form"][..]),
+            ("purchase.request.line", &["list", "form"]),
+            ("purchase.request.rfq", &["form"]),
+            ("purchase.request.rfq.line", &["list", "form"]),
+            ("account.fiscal.position", &["form"]),
+            ("account.fiscal.position.tax", &["list", "form"]),
+        ] {
+            let views = kinds
+                .iter()
+                .map(|kind| Value::list([Value::False, Value::str(*kind)]))
+                .collect();
+            let metadata = erp_addon_web::metadata_test_support::test_get_views(
+                &tx.env(),
+                &mut tx,
+                model,
+                views,
+                32 * 1024 * 1024,
+            )
+            .await
+            .unwrap_or_else(|error| panic!("{model}: {error}"));
+            let payload = serde_json::to_value(metadata).unwrap();
+            assert_eq!(
+                payload["views"].as_array().unwrap().len(),
+                kinds.len(),
+                "{model}"
+            );
+        }
+    });
+}
