@@ -959,7 +959,8 @@ async fn refill_for_product(
         );
     }
     if !written.contains("tax_ids") {
-        let taxes = vendor_taxes(tx, &company_env, &record, head.company).await?;
+        let taxes =
+            erp_addon_account::fpos::product_taxes(tx, &record, false, Some(head.partner)).await?;
         set = set.set_commands("tax_ids", [Command::Set(taxes)]);
     }
     // the vendor price row and discount of the former product are no longer this line's; a line
@@ -1412,7 +1413,8 @@ async fn fill_line(
         vals.insert("name".into(), Cell::Str(text));
     }
     if vals.commands("tax_ids").is_none() && !vals.contains("tax_ids") {
-        let taxes = vendor_taxes(tx, &company_env, &record, head.company).await?;
+        let taxes =
+            erp_addon_account::fpos::product_taxes(tx, &record, false, Some(head.partner)).await?;
         vals.insert_commands("tax_ids".into(), vec![Command::Set(taxes)]);
     }
     // a price is set by hand unless it equals the price the line was last given: the line form
@@ -1473,40 +1475,6 @@ async fn description(tx: &mut Transaction, product: &Records) -> Result<Option<A
         Cell::Str(text) if !text.trim().is_empty() => Some(text),
         _ => None,
     })
-}
-
-/// The product's vendor taxes that belong to `company` or a parent of it
-/// (fiscal positions come with the order defaults slice).
-async fn vendor_taxes(
-    tx: &mut Transaction,
-    env: &Env,
-    product: &Records,
-    company: i64,
-) -> Result<Vec<RecId>> {
-    let proposed: Vec<i64> = match product.cell(tx, "supplier_taxes_id").await? {
-        Cell::Ids(ids) => ids
-            .iter()
-            .filter_map(|id| id.as_real().map(|id| id.get()))
-            .collect(),
-        _ => Vec::new(),
-    };
-    if proposed.is_empty() {
-        return Ok(Vec::new());
-    }
-    Ok(env
-        .records("account.tax")?
-        .search(
-            tx,
-            &Domain::and([
-                Domain::condition("id", Operator::In, proposed)?,
-                Domain::condition("company_id", Operator::ParentOf, company)?,
-            ]),
-        )
-        .await?
-        .ids()
-        .into_iter()
-        .filter_map(RecId::from_real)
-        .collect())
 }
 
 /// Prices line `id` again from its current product, quantity and unit.
@@ -2086,7 +2054,7 @@ async fn onchange_line_product(tx: &mut Transaction, line: &Records) -> Result<O
     } else if let Cell::Str(text) = record.cell(tx, "display_name").await? {
         assign.insert("name".into(), Cell::Str(text));
     }
-    let taxes = vendor_taxes(tx, &company_env, &record, head.company).await?;
+    let taxes = erp_addon_account::fpos::product_taxes(tx, &record, false, head.partner).await?;
     assign.insert_commands("tax_ids".into(), vec![Command::Set(taxes)]);
     let quantity = amount(&line.cell(tx, "product_qty").await?, "product_qty")?;
     let (price, discount, row, delay) =
