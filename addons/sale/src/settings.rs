@@ -175,6 +175,17 @@ fn panel_items() -> Result<Vec<PanelItemDecl>> {
     })
     .collect::<Result<Vec<_>>>()?;
     items.push(
+        PanelItemDecl::menu_link(
+            "sale.document_numbering",
+            "Document numbering",
+            "base.technical_sequences_menu",
+        )?
+        .block("Quotations & Orders")?
+        .scope(ScopeKind::Company)
+        .sequence(10)
+        .access(&["base.group_system"])?,
+    );
+    items.push(
         PanelItemDecl::module_toggle(
             "sale.module_approvals",
             "Enable approvals",
@@ -379,6 +390,12 @@ mod tests {
 #[test]
 fn company_setup_links_belong_to_the_company_scope() -> Result<()> {
     let links = panel_items()?;
+    let numbering = links
+        .iter()
+        .find(|item| item.key() == "sale.document_numbering")
+        .ok_or_else(|| Error::invariant("Missing Sales numbering link."))?;
+    assert_eq!(numbering.read_groups(), &["base.group_system"]);
+    assert!(numbering.shows_in(ScopeKind::Company));
     let approvals = links
         .iter()
         .find(|item| item.key() == "sale.module_approvals")

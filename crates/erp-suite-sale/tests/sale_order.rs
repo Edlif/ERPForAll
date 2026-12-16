@@ -1420,3 +1420,51 @@ fn the_partner_and_product_buttons_count_readable_confirmed_orders() {
         db.cleanup().await.unwrap();
     });
 }
+
+#[test]
+fn numbering_checks_existing_orders_before_accepting_a_format_change() {
+    run(async {
+        let (_db, orm) = cloned_sale().await;
+        let mut tx = orm.begin(SUPERUSER_ID).await.unwrap();
+        let world = world(&mut tx).await;
+        let issued = order(
+            &mut tx,
+            &world,
+            RawVals::new().set_cell("name", Cell::Str("BR-001".into())),
+        )
+        .await;
+        let sequence = tx
+            .env()
+            .records("ir.sequence")
+            .unwrap()
+            .create(
+                &mut tx,
+                vec![
+                    RawVals::new()
+                        .set_cell("name", Cell::Str("Branch".into()))
+                        .set_cell("company_id", Cell::Id(world.company))
+                        .set_cell("code", Cell::Str("sale.order".into()))
+                        .set_cell("implementation", Cell::Str("no_gap".into()))
+                        .set_cell("prefix", Cell::Str("SO/".into()))
+                        .set_cell("padding", Cell::Int(3)),
+                ],
+            )
+            .await
+            .unwrap();
+        refused(
+            write(
+                &mut tx,
+                &sequence,
+                RawVals::new().set_cell("prefix", Cell::Str("BR-".into())),
+            )
+            .await,
+            ErrorKind::Validation,
+            "already exists",
+        );
+        assert_eq!(text(&mut tx, &sequence, "preview").await, "SO/001");
+        let sale = new_order(&mut tx, &world).await;
+        assert_eq!(text(&mut tx, &sale, "name").await, "SO/001");
+        assert_eq!(text(&mut tx, &issued, "name").await, "BR-001");
+        tx.rollback().await.unwrap();
+    });
+}
