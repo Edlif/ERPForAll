@@ -124,7 +124,18 @@ fn run(body: impl std::future::Future<Output = ()> + Send + 'static) {
 /// with the compiled policy, and an administrator of the four apps who reads the forms (the
 /// compiled forms resolve their groups for a user, never for the system principal).
 async fn installed() -> (TestDb, Orm, erp_sdk::UserId) {
-    let db = TemplateDb::clone_or_init("erp-suite-sale:final-state:v2", |pool| async move {
+    installed_with(
+        "erp-suite-sale:final-state:v2",
+        &["sale_stock", "purchase_stock"],
+    )
+    .await
+}
+
+async fn installed_with(
+    key: &'static str,
+    addons: &'static [&'static str],
+) -> (TestDb, Orm, erp_sdk::UserId) {
+    let db = TemplateDb::clone_or_init(key, move |pool| async move {
         let system = system_for_pool(pool);
         let initialized = Box::pin(system.initialize(InitOptions::new()))
             .await
@@ -132,7 +143,10 @@ async fn installed() -> (TestDb, Orm, erp_sdk::UserId) {
         if !initialized.post_commit.is_clean() {
             return Err(format!("initialize: {:?}", initialized.post_commit));
         }
-        let modules = ["sale_stock", "purchase_stock"].map(|name| ModuleName::new(name).unwrap());
+        let modules: Vec<_> = addons
+            .iter()
+            .map(|&name| ModuleName::new(name).unwrap())
+            .collect();
         let installed =
             Box::pin(system.button_immediate_install(&system.system_env(Context::new()), &modules))
                 .await
@@ -603,5 +617,42 @@ fn bank_reconciliation_offers_sent_inbound_batches_from_the_transaction_journal(
                 ExprValue::tuple(vec!["journal_id".into(), "=".into(), journal]),
             ])
         );
+    });
+}
+
+#[test]
+fn new_invoices_and_bills_have_no_stock_evidence() {
+    use erp_sdk::{Value, ValueMap, web::Spec};
+
+    run(async {
+        let (_db, orm, reader) = installed_with(
+            "erp-suite-sale:valuation-forms:v1",
+            &["sale_stock", "purchase_stock", "valuation"],
+        )
+        .await;
+        let mut tx = orm.begin(reader).await.unwrap();
+        let counts = [
+            "stock_distribution_count",
+            "inventory_matching_count",
+            "stock_allowance_count",
+        ];
+        for kind in ["out_invoice", "in_invoice"] {
+            let moves = tx
+                .env()
+                .with_context([("default_move_type", Value::str(kind))])
+                .records("account.move")
+                .unwrap();
+            let spec = counts
+                .into_iter()
+                .fold(Spec::new().field("invoice_date_due"), Spec::field);
+            let result = moves
+                .onchange(&mut tx, ValueMap::new(), Vec::new(), spec)
+                .await
+                .unwrap();
+            let json = erp_fields::convert::value_to_json(&result).unwrap();
+            for field in counts {
+                assert_eq!(json["value"][field], 0, "{kind}: {field}");
+            }
+        }
     });
 }
