@@ -457,6 +457,8 @@ fn approval_queues_page_only_requests_visible_to_the_current_user() {
             queue(Subject::Admin, "review", 0, 0),
             json!({"total":3,"items":[]})
         );
+        assert_eq!(queue(Subject::Admin, "activity", 0, 0)["total"], 3);
+        assert_eq!(queue(Subject::A, "activity", 0, 0)["total"], 0);
         assert_eq!(queue(Subject::A, "review", 0, 25), empty);
         assert_eq!(queue(Subject::B, "review", 0, 25), empty);
         assert_eq!(queue(Subject::Admin, "mine", 0, 25), empty);
@@ -535,6 +537,9 @@ fn approval_queues_page_only_requests_visible_to_the_current_user() {
             ),
             1
         );
+        let updates = queue(Subject::A, "activity", 0, 0);
+        assert_eq!(updates["updates"][0]["status"], "denied");
+        assert_eq!(updates["updates"][0]["id"], first);
         // A pre-multistage signature lives only in the historical request's decider.
         runtime
             .block_on(native.client.execute(
@@ -562,6 +567,9 @@ fn approval_queues_page_only_requests_visible_to_the_current_user() {
         assert_eq!(reviewed["items"][0]["can_decide"], false);
         assert_eq!(queue(Subject::A, "reviewed", 0, 25), empty);
         assert_eq!(queue(Subject::Admin, "review", 0, 0)["total"], 2);
+        // An undated legacy signature is history, never a new notification.
+        assert_eq!(queue(Subject::A, "activity", 0, 0)["updates"], json!([]));
+        assert_eq!(queue(Subject::Admin, "activity", 0, 0)["total"], 2);
 
         // Advance the stored deadline without waiting a day.
         runtime.block_on(fixture.native.client.execute(

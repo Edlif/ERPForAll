@@ -7,6 +7,7 @@ erp_sdk::addon!(
 );
 
 mod actions;
+mod automation;
 mod configuration;
 mod workflow;
 

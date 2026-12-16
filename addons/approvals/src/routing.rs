@@ -25,7 +25,7 @@ pub enum Outcome {
     Additional(i64),
 }
 
-fn db(e: impl std::fmt::Display) -> Error {
+pub(crate) fn db(e: impl std::fmt::Display) -> Error {
     Error::db(format!("Workflow review: {e}"))
 }
 fn changed() -> Error {
@@ -127,10 +127,49 @@ pub async fn enabled(
     company: i64,
 ) -> Result<bool> {
     Ok(!tx.query("SELECT FROM ir_approval_policy WHERE active AND model=$1 AND method=$2 AND company_id=$3
+        AND EXISTS(SELECT FROM res_company WHERE id=$3 AND active)
         AND review_mode IN ('workflow','additional')
         UNION ALL SELECT FROM ir_approval_request WHERE target_model=$1 AND target_method=$2 AND document_id=ANY($4::bigint[])
         AND document_policy_id IS NOT NULL AND state IN ('pending','approved') LIMIT 1",
         &[&source.model_name(),&method,&company,&source.ids()]).await?.is_empty())
+}
+
+// Report exclusion categories, without disclosing membership or identities.
+async fn no_reviewer(
+    tx: &mut Transaction,
+    step: &Json,
+    stage: usize,
+    requester: i64,
+    company: i64,
+) -> Result<Error> {
+    let rows = tx
+        .query(
+            "WITH RECURSIVE roles(gid) AS (
+            SELECT jsonb_array_elements_text($1::jsonb->'group_ids')::bigint
+            UNION SELECT rel.gid FROM roles g JOIN res_groups_implied_rel rel ON rel.hid=g.gid
+         ), candidates(uid) AS (
+            SELECT jsonb_array_elements_text($1::jsonb->'user_ids')::bigint
+            UNION SELECT m.uid FROM roles g JOIN res_groups_users_rel m USING(gid)
+         ) SELECT DISTINCT CASE WHEN u.id=$2 THEN 'requester' WHEN u.id=$3 THEN 'system account'
+            WHEN NOT u.active THEN 'inactive account' WHEN u.share THEN 'external account'
+            WHEN m.cid IS NULL THEN 'no access to this company' ELSE 'not eligible' END
+         FROM candidates c JOIN res_users u ON u.id=c.uid
+         LEFT JOIN res_company_users_rel m ON m.user_id=c.uid AND m.cid=$4 ORDER BY 1",
+            &[step, &requester, &SUPERUSER_ID.get(), &company],
+        )
+        .await?;
+    let categories = rows
+        .iter()
+        .map(|r| r.try_get::<_, &str>(0).map_err(db))
+        .collect::<Result<Vec<_>>>()?;
+    let reason = if categories.is_empty() {
+        "no users in the configured groups".to_owned()
+    } else {
+        categories.join(", ")
+    };
+    Ok(Error::validation(format!(
+        "No eligible independent reviewer for stage {stage}. Excluded candidates: {reason}."
+    )))
 }
 
 struct Plan {
@@ -182,6 +221,11 @@ impl Plan {
         let direct = actor.kind() == PrincipalKind::User
             && actor.actor().is_none()
             && actor.scope().is_none();
+        if (!direct || source.env().su()) && policy.try_get::<_, bool>(5).map_err(db)? {
+            return Err(Error::access(
+                "Submit this automated workflow as an individual user.",
+            ));
+        }
         let authority = policy
             .try_get::<_, Option<&str>>(4)
             .map_err(db)?
@@ -215,10 +259,7 @@ impl Plan {
             if let Some(reason) = covered.get(&index(i + 1)?) {
                 plan.skipped[(plan.stages.len() + 1).to_string()] = json!(reason);
             } else if users.is_empty() {
-                return Err(Error::validation(format!(
-                    "No eligible independent reviewer for stage {}. Check the group and company.",
-                    i + 1
-                )));
+                return Err(no_reviewer(tx, step, i + 1, user, review.company).await?);
             }
             plan.stages.push(stage);
             plan.candidates.push(users);
@@ -294,25 +335,65 @@ impl Plan {
         Ok(())
     }
 
-    async fn verify(&self, tx: &mut Transaction, id: i64) -> Result<()> {
-        let rows=tx.query("SELECT position,reviewer_id FROM ir_approval_decision WHERE request_id=$1 AND approved ORDER BY position",&[&id]).await?;
+    async fn verify(&self, tx: &mut Transaction, id: i64, denial: Option<i32>) -> Result<()> {
+        let rows=tx.query("SELECT position,reviewer_id,approved FROM ir_approval_decision WHERE request_id=$1 ORDER BY position",&[&id]).await?;
         let mut signatures = rows.iter();
+        let mut declined = false;
         for (i, users) in self.candidates.iter().enumerate() {
             if self.skipped.get((i + 1).to_string()).is_some() {
                 continue;
             }
             let row = signatures.next().ok_or_else(changed)?;
-            if row.try_get::<_, i32>(0).map_err(db)? != index(i + 1)?
+            let position = index(i + 1)?;
+            if row.try_get::<_, i32>(0).map_err(db)? != position
+                || row.try_get::<_, bool>(2).map_err(db)? != (denial != Some(position))
                 || !users.contains(&row.try_get(1).map_err(db)?)
             {
                 return Err(changed());
             }
+            if denial == Some(position) {
+                declined = true;
+                break;
+            }
         }
-        if signatures.next().is_some() {
+        if signatures.next().is_some() || declined != denial.is_some() {
             return Err(changed());
         }
         Ok(())
     }
+}
+
+/// Before cancelling, regenerate the original facts under the source lock and
+/// check all signatures through the negative decision. A rejection is never spent
+/// against a later edit, even when the source still has a draft state.
+///
+/// # Errors
+/// Returns a validation error for a changed receipt, route, authority or document.
+pub async fn verify_denial(
+    tx: &mut Transaction,
+    source: &Records,
+    review: Review<'_>,
+    id: i64,
+) -> Result<()> {
+    let uid = source.env().uid();
+    let rows=tx.query("SELECT p.id,p.review_mode,p.applies_when,p.review_steps,p.requester_authority,true,
+            r.document_stages,r.skipped_steps,r.current_step
+        FROM ir_approval_request r JOIN ir_approval_policy p ON p.id=r.document_policy_id
+        WHERE r.id=$1 AND r.state='denied' AND r.requester_id=$2 AND r.target_model=$3
+           AND r.document_id=$4 AND r.target_method=$5 AND r.document_company_id=$6
+           AND r.payload=encode(sha256(convert_to($7::text,'UTF8')),'hex')
+           AND p.active AND p.auto_cancel AND r.automatic_action='Queued' FOR UPDATE OF r FOR SHARE OF p",
+        &[&id,&uid,&source.model_name(),&source.int()?,&review.method,&review.company,&review.fingerprint]).await?;
+    let row = rows.first().ok_or_else(changed)?;
+    let plan = Plan::resolve(tx, source, &review, row, uid)
+        .await?
+        .ok_or_else(changed)?;
+    if row.try_get::<_, Json>(6).map_err(db)?.as_array() != Some(&plan.stages)
+        || row.try_get::<_, Json>(7).map_err(db)? != plan.skipped
+    {
+        return Err(changed());
+    }
+    plan.verify(tx, id, Some(row.try_get(8).map_err(db)?)).await
 }
 
 pub async fn check(tx: &mut Transaction, source: &Records, review: Review<'_>) -> Result<Outcome> {
@@ -387,8 +468,9 @@ async fn check_locked(
             &[&model, &document, &review.method, &review.fingerprint],
         )
         .await?;
-    let policy=tx.query("SELECT id,review_mode,applies_when,review_steps,requester_authority FROM ir_approval_policy
-        WHERE active AND company_id=$1 AND model=$2 AND method=$3 AND review_mode IN ('workflow','additional') FOR SHARE",
+    let policy=tx.query("SELECT id,review_mode,applies_when,review_steps,requester_authority,coalesce(auto_execute OR auto_cancel,false) FROM ir_approval_policy
+        WHERE active AND company_id=$1 AND EXISTS(SELECT FROM res_company WHERE id=$1 AND active)
+           AND model=$2 AND method=$3 AND review_mode IN ('workflow','additional') FOR SHARE",
         &[&review.company,&model,&review.method]).await?;
     let plan = match policy.first() {
         None => None,
@@ -418,7 +500,7 @@ async fn check_locked(
             return Ok(Outcome::Pending);
         }
         let id = row.try_get(0).map_err(db)?;
-        plan.verify(tx, id).await?;
+        plan.verify(tx, id, None).await?;
         id
     } else {
         let current = (1..=plan.stages.len()).find(|i| plan.skipped.get(i.to_string()).is_none());
@@ -428,6 +510,16 @@ async fn check_locked(
         } else {
             "pending"
         };
+        // A second submission supersedes any queued cancellation even when
+        // the draft is identical. Updating the old receipt fences a concurrent
+        // worker whose repeatable-read snapshot predates this submission.
+        tx.execute(
+            "UPDATE ir_approval_request SET automatic_action='Superseded'
+             WHERE target_model=$1 AND document_id=$2 AND target_method=$3
+               AND state='denied' AND automatic_action='Queued'",
+            &[&model, &document, &review.method],
+        )
+        .await?;
         let created=tx.query("INSERT INTO ir_approval_request(requester_id,document_owner_id,document_submitter_id,document_id,document_company_id,
             document_title,document_stages,payload,target_model,target_method,companies,excluded,current_step,state,document_policy_id,skipped_steps,skipped_at)
             VALUES($1,$1,$1,$2,$3,$4,$5,encode(sha256(convert_to($6::text,'UTF8')),'hex'),$7,$8,jsonb_build_array($3::bigint),
@@ -443,7 +535,8 @@ async fn check_locked(
         .env()
         .operation_identity()
         .map(|op| op.operation().as_str().to_owned());
-    if tx.execute("UPDATE ir_approval_request SET state='executed',operation=coalesce($2,gen_random_uuid()::text) WHERE id=$1 AND state='approved'",&[&id,&operation]).await?!=1{return Err(changed());}
+    if tx.execute("UPDATE ir_approval_request SET state='executed',operation=coalesce($2,gen_random_uuid()::text),
+       automatic_action=CASE WHEN automatic_action IS NOT NULL THEN 'Completed' END WHERE id=$1 AND state='approved'",&[&id,&operation]).await?!=1{return Err(changed());}
     documents::invalidate(tx).await?;
     Ok(if plan.additional {
         Outcome::Additional(id)
@@ -456,7 +549,7 @@ pub async fn withdraw(tx: &mut Transaction, source: &Records) -> Result<()> {
     let id = source.ensure_one()?.int()?;
     source.check_access(tx, Operation::Write).await?;
     source.lock_for_update(tx, true).await?;
-    if tx.execute("UPDATE ir_approval_request SET state='cancelled',cancellation_reason='Withdrawn by requester'
+    if tx.execute("UPDATE ir_approval_request SET state='cancelled',automatic_action=NULL,cancellation_reason='Withdrawn by requester'
         WHERE target_model=$1 AND document_id=$2 AND document_policy_id IS NOT NULL
         AND requester_id=$3 AND state IN ('pending','approved')",&[&source.model_name(),&id,&source.env().principal().subject().get()]).await?!=1{
         return Err(Error::access("Only the requester may withdraw an open document review."));

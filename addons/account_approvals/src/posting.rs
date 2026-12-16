@@ -8,7 +8,7 @@ use erp_addon_approvals::{
 use erp_addon_base::money::convert;
 use erp_sdk::{Operation, ValueMap, prelude::*, serde_json::json};
 
-#[extend(AccountMove, addon = "account_approvals")]
+#[extend(AccountMove, addon = "account_approvals", inherit = [erp_addon_approvals::documents::DocumentMixin])]
 struct PostingReview {
     #[field(
         boolean,
@@ -32,6 +32,21 @@ struct PostingReview {
 
 #[methods(AccountMove, addon = "account_approvals")]
 impl PostingReview {
+    #[method]
+    async fn _verify_declined_document(
+        this: &RecordSet<AccountMove>,
+        tx: &mut Transaction,
+        id: i64,
+    ) -> Result<()> {
+        let source = this.as_records();
+        let company = source.related(tx, "company_id").await?.int()?;
+        let Cell::Date(date) = source.cell(tx, "date").await? else {
+            return Err(Error::validation("A draft accounting date is required."));
+        };
+        review(tx, source, company, date, Some(id)).await?;
+        Ok(())
+    }
+
     #[method(override)]
     async fn write(
         this: &RecordSet<AccountMove>,
@@ -90,7 +105,7 @@ impl PostingReview {
                     "Missing final accounting date for review.",
                 ));
             };
-            if !review(tx, &records.browse([id])?, company, *date).await? {
+            if !review(tx, &records.browse([id])?, company, *date, None).await? {
                 return Ok(false);
             }
         }
@@ -171,7 +186,13 @@ fn currency_id(id: i64) -> Result<RecId> {
 
 /// Hash both the source lines and their calculated journal items. Tax relations are separate
 /// rows, so include them even if switching tax codes leaves the totals unchanged.
-async fn review(tx: &mut Transaction, source: &Records, company: i64, date: Date) -> Result<bool> {
+async fn review(
+    tx: &mut Transaction,
+    source: &Records,
+    company: i64,
+    date: Date,
+    denial: Option<i64>,
+) -> Result<bool> {
     let id = source.int()?;
     source.check_access(tx, Operation::Read).await?;
     let rows = tx
@@ -224,18 +245,18 @@ async fn review(tx: &mut Transaction, source: &Records, company: i64, date: Date
             _ => "Journal Entry",
         }
     );
-    let outcome = routing::check(
-        tx,
-        source,
-        Review {
-            method: "action_post",
-            company,
-            title: &title,
-            facts: &facts,
-            fingerprint: &fingerprint,
-        },
-    )
-    .await?;
+    let review = Review {
+        method: "action_post",
+        company,
+        title: &title,
+        facts: &facts,
+        fingerprint: &fingerprint,
+    };
+    if let Some(id) = denial {
+        routing::verify_denial(tx, source, review, id).await?;
+        return Ok(false);
+    }
+    let outcome = routing::check(tx, source, review).await?;
     Ok(!matches!(outcome, Outcome::Pending))
 }
 

@@ -57,4 +57,50 @@
       </xpath>
     </field>
   </record>
+  <record id="move_approval_search" model="ir.ui.view">
+    <field name="name">account.move.approval.search</field>
+    <field name="model">account.move</field>
+    <field name="inherit_id" ref="account.view_move_search"/>
+    <field name="arch" type="xml">
+      <xpath expr="//search" position="inside">
+        <separator/>
+        <filter name="to_approve" string="To Approve" groups="base.group_user" domain="[('approval_request_ids.to_review', '=', True)]"/>
+        <filter name="waiting_approval" string="Waiting Approval" groups="base.group_user" domain="[('approval_request_ids.state', '=', 'pending')]"/>
+      </xpath>
+    </field>
+  </record>
+  <record id="invoice_approval_search" model="ir.ui.view">
+    <field name="name">account.move.approval.search</field>
+    <field name="model">account.move</field>
+    <field name="inherit_id" ref="account.view_invoice_search"/>
+    <field name="arch" type="xml">
+      <xpath expr="//search" position="inside">
+        <separator/>
+        <filter name="to_approve" string="To Approve" groups="base.group_user" domain="[('approval_request_ids.to_review', '=', True)]"/>
+        <filter name="waiting_approval" string="Waiting Approval" groups="base.group_user" domain="[('approval_request_ids.state', '=', 'pending')]"/>
+      </xpath>
+    </field>
+  </record>
+  <record id="budget_approval_search" model="ir.ui.view">
+    <field name="name">account.budget.approval.search</field>
+    <field name="model">account.budget</field>
+    <field name="arch" type="xml">
+      <search>
+        <separator/>
+        <filter name="to_approve" string="To Approve" groups="base.group_user" domain="[('approval_request_ids.to_review', '=', True)]"/>
+        <filter name="waiting_approval" string="Waiting Approval" groups="base.group_user" domain="[('approval_request_ids.state', '=', 'pending')]"/>
+      </search>
+    </field>
+  </record>
+  <record id="amendment_approval_search" model="ir.ui.view">
+    <field name="name">account.budget.amendment.approval.search</field>
+    <field name="model">account.budget.amendment</field>
+    <field name="arch" type="xml">
+      <search>
+        <separator/>
+        <filter name="to_approve" string="To Approve" groups="base.group_user" domain="[('approval_request_ids.to_review', '=', True)]"/>
+        <filter name="waiting_approval" string="Waiting Approval" groups="base.group_user" domain="[('approval_request_ids.state', '=', 'pending')]"/>
+      </search>
+    </field>
+  </record>
 </erp>

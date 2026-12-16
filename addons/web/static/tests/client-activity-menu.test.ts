@@ -129,7 +129,7 @@ describe("Activity menu client", () => {
     expect(approval().getAttribute("aria-label")).toBe("My approvals, 2 to review");
     expect(trigger(handle.node).getAttribute("aria-label")).toContain("5 unread notifications");
     expect(call).toHaveBeenCalledWith("ir.approval.request", "erp_queue", {
-      scope: "review", offset: 0, limit: 0, context: { lang: "en_US" },
+      scope: "activity", offset: 0, limit: 0, context: { lang: "en_US" },
     }, { background: true });
 
     trigger(handle.node).click();
@@ -152,6 +152,33 @@ describe("Activity menu client", () => {
     expect(open).toHaveBeenCalledOnce();
     handle.dispose();
     expect(unsubscribe).toHaveBeenCalledOnce();
+  });
+
+  test("stage activities open the shared receipt and notify once per change", async () => {
+    let updates: object[] = [];
+    const call = vi.fn(async (model: string) => model === "ir.approval.request"
+      ? { total: updates.length, items: [], updates } : answer([], 0));
+    const add = vi.fn();
+    const openRecord = vi.fn();
+    const handle = renderActivityMenu({
+      ...envFor({ call } as unknown as RpcClient), openRecord, openApprovals: vi.fn(),
+      messages: { notifications: { add } } as unknown as NonNullable<SystrayEnvironment["messages"]>
+    });
+    container.append(handle.node);
+    await handle.refresh();
+    updates = [{ id: 12, step: 2, status: "review" }];
+    await handle.refresh();
+    await handle.refresh();
+    expect(add).toHaveBeenCalledTimes(1);
+    trigger(handle.node).click();
+    await handle.refresh(); // Finish the read started by opening the clock.
+    handle.node.querySelector<HTMLButtonElement>('[data-focus-key="approval-12"]')!.click();
+    expect(openRecord).toHaveBeenCalledWith("approval.request.view", 12);
+    updates = [{ id: 15, step: 1, status: "denied" }];
+    await handle.refresh();
+    expect(handle.node.textContent).not.toContain("Request #12");
+    expect(add).toHaveBeenLastCalledWith("Request #15 · Declined", { level: "warning" });
+    handle.dispose();
   });
 
   test("the review queue works without the mail addon and retries a failed approval count", async () => {

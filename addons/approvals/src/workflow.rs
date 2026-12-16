@@ -27,6 +27,8 @@ const FIELDS: &[&str] = &[
     "model",
     "method",
     "review_mode",
+    "auto_execute",
+    "auto_cancel",
     "applies_when",
     "requester_authority",
     "acknowledge_extra",
@@ -81,6 +83,10 @@ pub struct ApprovalWorkflow {
         ("additional","Workflow plus mandatory native review")
     ])]
     pub review_mode: Option<Arc<str>>,
+    #[field(boolean, string = "Execute automatically on final approval")]
+    pub auto_execute: bool,
+    #[field(boolean, string = "Cancel the document on rejection")]
+    pub auto_cancel: bool,
     #[field(selection,default="independent",string="Requester authority",selection=[
         ("independent","Require independent approval"),("own","Skip own approval steps"),
         ("through","Skip through authorized level")
@@ -438,6 +444,24 @@ impl ApprovalWorkflow {
         sup.call(tx, this.as_records(), ()).await
     }
 
+    #[onchange("review_mode")]
+    async fn _onchange_review_mode(
+        this: &RecordSet<ApprovalWorkflow>,
+        tx: &mut Transaction,
+    ) -> Result<OnchangeResult> {
+        if this
+            .get(tx, ApprovalWorkflow::REVIEW_MODE)
+            .await?
+            .as_deref()
+            == Some("native")
+        {
+            return Ok(OnchangeResult::none()
+                .value("auto_execute", Value::Bool(false))
+                .value("auto_cancel", Value::Bool(false)));
+        }
+        Ok(OnchangeResult::none())
+    }
+
     #[onchange("model_id", "effect")]
     async fn _onchange_workflow_target(
         this: &RecordSet<ApprovalWorkflow>,
@@ -504,6 +528,8 @@ impl ApprovalWorkflow {
         let value = |key: &str| row.get(key).cloned().unwrap_or(Value::False);
         let workflow = Value::Map(Arc::new(ValueMap::from_iter([
             ("review_mode".to_owned(), value("review_mode")),
+            ("auto_execute".to_owned(), value("auto_execute")),
+            ("auto_cancel".to_owned(), value("auto_cancel")),
             (
                 "requester_authority".to_owned(),
                 value("requester_authority"),
@@ -565,6 +591,17 @@ impl ApprovalWorkflow {
         let draft = RawVals::new()
             .set_cell("name", text_cell(text(&source, "name")))
             .set_cell("review_mode", text_cell(text(&source, "review_mode")))
+            .set_cell(
+                "auto_execute",
+                Cell::Bool(matches!(
+                    source.get("auto_execute"),
+                    Some(Value::Bool(true))
+                )),
+            )
+            .set_cell(
+                "auto_cancel",
+                Cell::Bool(matches!(source.get("auto_cancel"), Some(Value::Bool(true)))),
+            )
             .set_cell(
                 "requester_authority",
                 text_cell(text(&source, "requester_authority")),

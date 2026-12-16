@@ -92,7 +92,7 @@ impl RequestSettings {
     }
 }
 
-#[extend(PurchaseRequest, addon = "purchase_approvals")]
+#[extend(PurchaseRequest, addon = "purchase_approvals", inherit = [erp_addon_approvals::documents::DocumentMixin])]
 struct RequestReview {
     #[field(
         boolean,

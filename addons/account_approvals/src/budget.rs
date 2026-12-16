@@ -59,7 +59,7 @@ impl BudgetSettings {
     }
 }
 
-#[extend(AccountBudgetAmendment, addon = "account_approvals")]
+#[extend(AccountBudgetAmendment, addon = "account_approvals", inherit = [erp_addon_approvals::documents::DocumentMixin])]
 struct BudgetReview {
     #[field(
         boolean,
@@ -255,7 +255,7 @@ async fn editable(tx: &mut Transaction, budgets: &Records) -> Result<()> {
     Ok(())
 }
 
-#[extend(AccountBudget, addon = "account_approvals")]
+#[extend(AccountBudget, addon = "account_approvals", inherit = [erp_addon_approvals::documents::DocumentMixin])]
 struct Activation {
     #[field(
         boolean,

@@ -18,6 +18,8 @@ const POLICY_FIELDS: &[&str] = &[
     "review_steps",
     "review_mode",
     "requester_authority",
+    "auto_execute",
+    "auto_cancel",
     "applies_when",
     "approver_user_ids",
     "approver_group_ids",
@@ -183,6 +185,14 @@ async fn sync(tx: &mut Transaction, policies: &Records, creating: bool) -> Resul
                 ),
             )
             .set_cell("applies_when", text_cell(text(&row, "applies_when")))
+            .set_cell(
+                "auto_execute",
+                Cell::Bool(matches!(row.get("auto_execute"), Some(Value::Bool(true)))),
+            )
+            .set_cell(
+                "auto_cancel",
+                Cell::Bool(matches!(row.get("auto_cancel"), Some(Value::Bool(true)))),
+            )
             .set_cell(
                 "acknowledge_extra",
                 Cell::Bool(text(&row, "review_mode").as_deref() == Some("additional")),

@@ -15,7 +15,7 @@ use crate::db;
 
 const CONFIRM: &str = "button_confirm";
 
-#[extend(PurchaseOrder, addon = "purchase_approvals")]
+#[extend(PurchaseOrder, addon = "purchase_approvals", inherit = [erp_addon_approvals::documents::DocumentMixin])]
 struct OrderReview {
     #[field(
         char,
@@ -72,8 +72,8 @@ impl OrderReview {
                     ));
                 }
                 return tx
-                    .savepoint(
-                        async move |tx| match route(tx, this, !wait.is_empty()).await? {
+                    .savepoint(async move |tx| {
+                        match route(tx, this, !wait.is_empty(), None).await? {
                             Outcome::Native => sup.call(tx, orders, (approve, wait)).await,
                             Outcome::Pending => Ok(()),
                             Outcome::Workflow(request) | Outcome::Additional(request) => {
@@ -82,8 +82,8 @@ impl OrderReview {
                                 }
                                 orders.call(tx, "_approve", ()).await
                             }
-                        },
-                    )
+                        }
+                    })
                     .await;
             }
         }
@@ -208,6 +208,20 @@ impl OrderReview {
         routing::withdraw(tx, order).await
     }
 
+    #[method]
+    async fn _verify_declined_document(
+        this: &RecordSet<PurchaseOrder>,
+        tx: &mut Transaction,
+        id: i64,
+    ) -> Result<()> {
+        let allowed: Vec<bool> = this.as_records().call(tx, "_approval_allowed", ()).await?;
+        let [allowed] = allowed.as_slice() else {
+            return Err(Error::invariant("Expected one purchase order."));
+        };
+        route(tx, this, !*allowed, Some(id)).await?;
+        Ok(())
+    }
+
     // Workflow decisions only sign the current stage. Confirmation always goes through
     // the protected buyer action, including stock and commitment hooks.
     #[method]
@@ -269,6 +283,7 @@ async fn route(
     tx: &mut Transaction,
     order: &RecordSet<PurchaseOrder>,
     needs_manager: bool,
+    denial: Option<i64>,
 ) -> Result<Outcome> {
     let source = order.as_records();
     let missing = || Error::invariant("The purchase order is missing its company or currency.");
@@ -325,18 +340,18 @@ async fn route(
     let code: &str = row.try_get(1).map_err(db)?;
     let fingerprint: &str = row.try_get(2).map_err(db)?;
     let title = format!("Purchase order {number} · {total} {code}");
-    routing::check(
-        tx,
-        source,
-        Review {
-            method: CONFIRM,
-            company: company.get(),
-            title: &title,
-            facts: &facts,
-            fingerprint,
-        },
-    )
-    .await
+    let review = Review {
+        method: CONFIRM,
+        company: company.get(),
+        title: &title,
+        facts: &facts,
+        fingerprint,
+    };
+    if let Some(id) = denial {
+        routing::verify_denial(tx, source, review, id).await?;
+        return Ok(Outcome::Pending);
+    }
+    routing::check(tx, source, review).await
 }
 
 async fn require_signature(tx: &mut Transaction, source: &Records, request: i64) -> Result<()> {

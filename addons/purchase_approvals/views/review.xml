@@ -39,4 +39,27 @@
       </xpath>
     </field>
   </record>
+  <record id="order_approval_search" model="ir.ui.view">
+    <field name="name">purchase.order.approval.search</field>
+    <field name="model">purchase.order</field>
+    <field name="inherit_id" ref="purchase.purchase_order_search"/>
+    <field name="arch" type="xml">
+      <xpath expr="//search" position="inside">
+        <separator/>
+        <filter name="to_approve" string="To Approve" groups="base.group_user" domain="[('approval_request_ids.to_review', '=', True)]"/>
+        <filter name="waiting_approval" string="Waiting Approval" groups="base.group_user" domain="[('approval_request_ids.state', '=', 'pending')]"/>
+      </xpath>
+    </field>
+  </record>
+  <record id="request_approval_search" model="ir.ui.view">
+    <field name="name">purchase.request.approval.search</field>
+    <field name="model">purchase.request</field>
+    <field name="arch" type="xml">
+      <search>
+        <separator/>
+        <filter name="to_approve" string="To Approve" groups="base.group_user" domain="[('approval_request_ids.to_review', '=', True)]"/>
+        <filter name="waiting_approval" string="Waiting Approval" groups="base.group_user" domain="[('approval_request_ids.state', '=', 'pending')]"/>
+      </search>
+    </field>
+  </record>
 </erp>

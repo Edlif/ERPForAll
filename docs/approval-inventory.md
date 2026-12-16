@@ -20,6 +20,7 @@ The addon link opens the reviewed implementation or manifest. **Test** links ide
 3. Verify the original route with integration disabled, two companies, authorization on both screens, upgrades with pending work, retries, stale decisions and a single execution. Record the actual checks on the linked issue. Track unfinished work before closing the umbrella.
 4. Run `python3 scripts/check-approval-inventory.py`. It reconciles manifests, evidence paths and conventional approval hooks. Changing a business decision inside a differently named method still requires a human review.
 
+[300]: https://github.com/IndoERP/ERPForAll/issues/300
 [293]: https://github.com/IndoERP/ERPForAll/issues/293
 [294]: https://github.com/IndoERP/ERPForAll/issues/294
 [295]: https://github.com/IndoERP/ERPForAll/issues/295
@@ -30,15 +31,18 @@ The addon link opens the reviewed implementation or manifest. **Test** links ide
 
 | Addon | Business action or scope | Original mechanism | Current route | Status | Issue | Evidence |
 |---|---|---|---|---|---|---|
-| [base](../addons/base/src/ir_approval_policy.rs) | Operation admission | RPC policy and revision | Resolve operation policies separately from document workflows | Shared | [#294][294] | [Test](../crates/erp-cli/tests/approval_policy.rs) |
+| [base](../addons/base/src/ir_approval_policy.rs) | Operation admission | RPC policy and revision | Use the strictest matching policy across active companies and reject overlapping approval routes | Shared | [#300][300] | [Test](../crates/erp-cli/tests/approval_policy.rs) |
 | [base](../addons/base/src/approval_request.rs) | Review, deny, cancel and resume | Operation receipt | Keep identity, stage signatures, exclusions and history | Shared | [#296][296] | [Test](../crates/erp-test-models/tests/approval_document_upgrade.rs) |
 | [base](../addons/base/src/approval_request/surface.rs) | Read and decide from the request form | Scoped requests and queues | Limit actions to the eligible viewer and current step | Shared | [#296][296] | [Test](../crates/erp-cli/tests/approval_http.rs) |
+| [base](../addons/base/src/approval_request/automation.rs) | Dispatch a signed document action | Final decision | Run the guarded action in a job with fresh requester authority and retain the decision on failure | Shared | [#300][300] | [Test](../crates/erp-suite-sale/tests/sale_order/purchase_approvals.rs) |
+| [approvals](../addons/approvals/src/automation.rs) | Confirm, post or cancel after the final decision | Opt-in document workflows | Recheck the active policy, requester, source and signatures before running the ordinary source method | Optional | [#300][300] | [Test](../crates/erp-suite-sale/tests/sale_order/purchase_approvals.rs) |
+| [base](../addons/base/src/approval_request/queue.rs) | Show assignments and outcomes | Activity menu | Use the visible stage and current company scope for the activity count and updates | Shared | [#300][300] | [Test](../crates/erp-cli/tests/approval_http.rs) |
 | [approvals](../addons/approvals/src/request_views.rs) | Approve or decline a document from the inbox | Document actions | Bind each click to the displayed request, stage and digest | Shared | [#296][296] | [Test](../crates/erp-cli/tests/approval_http.rs) |
 | [approvals](../addons/approvals/src/workflow.rs) | Publish a workflow | Operation editor | Company, action, mode and conditions belong to one revision | Shared | [#293][293] | [Test](../crates/erp-cli/tests/approval_configuration.rs) |
 | [approvals](../addons/approvals/src/routing.rs) | Route and resume a document | Separate business and RPC checks | Bind decisions to the current version and eligible reviewers | Shared | [#295][295] | [Test](../crates/erp-suite-sale/tests/sale_order/purchase_approvals.rs) |
 | [approvals](../addons/approvals/src/documents.rs) | Review from a document or My approvals | Document requests | Use one request and one decision sequence per submission | Shared | [#296][296] | [Test](../crates/erp-cli/tests/approval_http.rs) |
 | [approvals](../addons/approvals/src/native.rs) | Connect fixed business roles | Module-specific buttons | Company switches select new submissions for the shared inbox | Shared | [#296][296] | [Test](../crates/erp-suite-account/tests/dividends.rs) |
-| [web](../addons/web/static/src/client/activity-menu.ts) | Open My approvals | Application launcher | Use the activity menu and preserve existing action links | Shared | [#296][296] | [Test](../web/tests/approval.test.ts) |
+| [web](../addons/web/static/src/client/activity-menu.ts) | Open My approvals | Application launcher | Notify reviewers and requesters and open the receipt from the activity menu | Shared | [#300][300] | [Test](../addons/web/static/tests/client-activity-menu.test.ts) |
 | [ai_base](../addons/ai_base/src/capabilities/workflows.rs) | Publish an assistant capability | Administrator review wizard | Require an authorized operator and the current draft version | Control | [#296][296] | Source |
 | [ai_base](../addons/ai_base/src/operation.rs) | Resume an assistant write | User-confirmed tool and RPC policy | Require the originating user's operation receipt where approval applies | Shared | [#296][296] | [Test](../crates/erp-cli/tests/approval_http.rs) |
 | [ai_base](../addons/ai_base/src/implementation/settings.rs) | Apply a suggested setting | Administrator confirmation | Send protected changes through their original operation | Control | [#296][296] | Source |

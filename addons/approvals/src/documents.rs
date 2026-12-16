@@ -7,6 +7,26 @@ use erp_sdk::{
     serde_json::{Value as Json, json},
 };
 
+/// The reverse link uses the model discriminator and the receipt's viewer rule.
+/// Source search filters therefore see only a caller's own approval scope.
+#[model(
+    name = "approval.document.mixin",
+    description = "Document Approval History",
+    kind = "abstract",
+    addon = "approvals"
+)]
+pub struct DocumentMixin {
+    #[field(
+        one2many,
+        comodel = "approval.request.view",
+        inverse_name = "document_id",
+        readonly,
+        copy = false,
+        groups = "base.group_user"
+    )]
+    pub approval_request_ids: Vec<RecId>,
+}
+
 pub struct Stage {
     name: String,
     reviewer: Reviewer,
@@ -490,6 +510,9 @@ pub(crate) async fn decide_request(
              VALUES($1,$2,$3,$4,NULLIF($5,''),clock_timestamp())",
             &[&id, &step, &actor, &approve, &reason],
         ).await?;
+        if revision.is_some() && next_state != "pending" {
+            erp_addon_base::approval_request::automation::schedule(tx, id).await?;
+        }
         invalidate(tx).await
     }).await
 }

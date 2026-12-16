@@ -37,11 +37,22 @@ Internal users can see their own submissions and decisions. A pending stage appe
 <a id="configure-workflows"></a>
 ## Choose how a decision protects the document
 
-For a configurable route, open **Settings → Approval Workflows → New**. Choose the company, **User**, **Write**, the model and the method. Name the workflow, select the review mode and add 1 to 16 ordered steps. Give each step a name and assign users or groups. Save the draft, check the steps, then **Publish**.
+For a configurable route, open **Settings → Approval Workflows → New**. Choose the company, **User**, **Write**, the model and the method. Name the workflow, select the review mode and add 1 to 16 ordered steps. Give each step a name and assign users or groups. Check the application or privilege before the group name. The **Approvers** column shows the configured users and groups for each stage. Save the draft, check the steps, then **Publish**.
 
 - **Native approval** keeps the business module's own rules. Leave document review off to use those rules alone. **Operation policy (keep native review)** protects the original RPC separately. Existing technical policies keep this behavior.
 - **Document workflow** binds the decision to one version of one document. A qualified signature can satisfy the equivalent business requirement. Staff finish a reviewed confirmation or posting from the original document.
 - **Workflow plus mandatory native review** adds the mandatory manager step when the order requires it. Acknowledge the extra review explicitly. Allow a separate reviewer for each signature and reserve one of the 16 steps for the additional control.
+
+A technical operation on a shared record considers all active companies available to the caller. A denial takes precedence over approval. A single approval route protects the operation even if another company has no policy. Publishing overlapping technical approval routes for different companies is blocked. For different groups per company, publish company-specific document workflows.
+
+### Choose the final action
+
+The default leaves confirmation or posting to the requester and keeps a declined document in its current state. Purchase orders, quotations and journal entries have two independent options on each document workflow revision.
+
+- **Execute automatically on final approval** runs the ordinary confirmation or posting action.
+- **Cancel the document on rejection** runs the ordinary cancellation action after a decline.
+
+The job worker runs `base.approval_action` after the decision commits. Keep an ordinary worker enabled when using these options. A worker restricted to named caller jobs cannot dispatch this system job. The job checks the requester's current access, company, workflow, document version and signatures. Check **Automatic action** on the receipt for the result. If a business check fails, the decision remains in history and an approval can still be used manually if the document and authority match.
 
 <a id="purchase-threshold"></a>
 ### Example with a purchase threshold
@@ -90,8 +101,12 @@ Switching off an optional fixed route changes new submissions only. A pending na
 
 1. Submit or confirm on the source. Look under **My requests** for the stage and history. Use **To review** for work assigned to you and **Reviewed** for your past decisions.
 2. Open the source to check its company, amount and evidence. Approve or deny the current stage. Give a reason when returning a document. Refresh after another reviewer acts.
-3. For a configurable document workflow, the requester repeats the protected action after the final signature. For a technical operation, keep the original dialog open and use **Check approval**. Fixed routes apply the decision to the source directly.
+3. For a configurable document workflow, the requester repeats the protected action after the final signature unless automatic execution is enabled. For a technical operation, keep the original dialog open and use **Check approval**. Fixed routes apply the decision to the source directly.
 4. Withdraw a stale submission and submit again after correcting the document. Changed amounts, lines, eligibility or approval authority can invalidate a decision. Old signatures remain attached to their original cycle.
+
+The activity clock counts stages you can decide. A stage drops off when another reviewer signs, the request is withdrawn or your access changes. The clock shows recent assignments and decisions. It notifies you of changes while the application is open. Click an entry to open its receipt.
+
+In Purchase, Sales and Accounting, use **To Approve** for your current assignments and **Waiting Approval** for pending submissions you can see. Clear other status filters first if they exclude drafts.
 
 Inventory adjustments require an Accounting Manager other than the preparer. A landed cost completes after every associated adjustment posts. A declined adjustment stays blocked until the preparer withdraws and resubmits it. Replanning cancels outstanding reviews of replaced supply proposals.
 

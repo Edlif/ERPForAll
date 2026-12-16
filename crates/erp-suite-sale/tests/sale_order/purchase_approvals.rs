@@ -207,6 +207,8 @@ impl Buyers {
                         .set_cell("method", text("button_confirm"))
                         .set_cell("requester_authority", text("own"))
                         .set_cell("review_mode", text(mode))
+                        .set_cell("auto_execute", Cell::Bool(mode == "additional"))
+                        .set_cell("auto_cancel", Cell::Bool(mode == "additional"))
                         .set_cell(
                             "review_steps",
                             Cell::Json(std::sync::Arc::new(json!(stages))),
@@ -259,8 +261,27 @@ impl Buyers {
     async fn sign(&self, orm: &Orm, user: i64, order: i64, inbox: bool) {
         let mut tx = self.start(orm, user).await;
         let po = tx.env().records(ORDERS).unwrap().browse([order]).unwrap();
+        let filter = erp_sdk::Domain::field("approval_request_ids.to_review")
+            .unwrap()
+            .eq(true);
+        assert!(
+            po.search(&mut tx, &filter)
+                .await
+                .unwrap()
+                .ids()
+                .contains(&order)
+        );
+        let receipt = inbox_request(&mut tx, &po).await;
+        let stages = receipt.related(&mut tx, "stage_ids").await.unwrap();
+        assert!(
+            stages
+                .cells(&mut tx, "approvers")
+                .await
+                .unwrap()
+                .iter()
+                .all(|label| matches!(label, Cell::Str(s) if !s.is_empty()))
+        );
         if inbox {
-            let receipt = inbox_request(&mut tx, &po).await;
             receipt
                 .call::<_, ()>(&mut tx, "action_approve", ())
                 .await
@@ -276,6 +297,13 @@ impl Buyers {
                 .await
                 .unwrap();
         }
+        assert!(
+            !po.search(&mut tx, &filter)
+                .await
+                .unwrap()
+                .ids()
+                .contains(&order)
+        );
         tx.commit().await.unwrap();
     }
 
@@ -419,11 +447,158 @@ fn one_submission_and_receipt_for_both_review_surfaces() {
         people.sign(&orm, people.finance, po, false).await;
         people.confirm(&orm, people.buyer, po, "draft").await;
         people.sign(&orm, people.manager, po, true).await;
-        people.confirm(&orm, people.buyer, po, "purchase").await;
+        run_automatic_action(&orm).await;
         people.verify(&orm, po, 2).await;
+        rejected_and_stale_documents(&people, &orm).await;
+        requester_access_and_manual_retry(&people, &orm).await;
         drop(orm);
         db.cleanup().await.unwrap();
     });
+}
+
+pub(super) async fn run_automatic_action(orm: &Orm) {
+    let runner = erp_orm::jobs::JobRunner::builder(
+        orm.clone(),
+        erp_security::jobs::SecurityJobPrincipalResolver,
+    )
+    .exclude_elevated()
+    .build()
+    .unwrap();
+    let jobs = runner.claim(8).await.unwrap();
+    let mut ran = 0;
+    for job in jobs {
+        if job.kind().name == "base.approval_action" {
+            runner.run_claimed(job).await.unwrap();
+            ran += 1;
+        }
+    }
+    assert_eq!(ran, 1);
+}
+
+async fn requester_access_and_manual_retry(people: &Buyers, orm: &Orm) {
+    async fn active(orm: &Orm, uid: i64, value: bool) {
+        let mut tx = erp_testkit::begin_audited_fixture(orm, SUPERUSER_ID)
+            .await
+            .unwrap();
+        tx.env()
+            .records("res.users")
+            .unwrap()
+            .browse([uid])
+            .unwrap()
+            .write(
+                &mut tx,
+                RawVals::new().set_cell("active", Cell::Bool(value)),
+            )
+            .await
+            .unwrap();
+        tx.commit().await.unwrap();
+    }
+    let id = people.new_order(orm, 100_000_000).await;
+    active(orm, people.finance, false).await;
+    let mut tx = people.start(orm, people.buyer).await;
+    let source = tx.env().records(ORDERS).unwrap().browse([id]).unwrap();
+    let refused = source
+        .call::<_, ()>(&mut tx, "button_confirm", ())
+        .await
+        .unwrap_err();
+    assert!(refused.message().contains("inactive account"), "{refused}");
+    tx.rollback().await.unwrap();
+    drop(tx);
+    active(orm, people.finance, true).await;
+    people.confirm(orm, people.buyer, id, "draft").await;
+    people.sign(orm, people.finance, id, true).await;
+    people.sign(orm, people.manager, id, false).await;
+    active(orm, people.buyer, false).await;
+    run_automatic_action(orm).await;
+    let mut tx = people.start(orm, people.manager).await;
+    let source = tx.env().records(ORDERS).unwrap().browse([id]).unwrap();
+    let receipt = inbox_request(&mut tx, &source).await;
+    assert_eq!(source.cell(&mut tx, "state").await.unwrap(), text("draft"));
+    assert_eq!(
+        receipt.cell(&mut tx, "state").await.unwrap(),
+        text("approved")
+    );
+    let status = receipt.cell(&mut tx, "automatic_action").await.unwrap();
+    assert!(
+        matches!(&status, Cell::Str(s) if s.contains("access")),
+        "{status:?}"
+    );
+    tx.rollback().await.unwrap();
+    drop(tx);
+    active(orm, people.buyer, true).await;
+    people.confirm(orm, people.buyer, id, "purchase").await;
+    people.verify(orm, id, 2).await;
+}
+
+async fn rejected_and_stale_documents(people: &Buyers, orm: &Orm) {
+    for (approved, edit, resubmit) in [
+        (false, false, false),
+        (false, true, false),
+        (true, true, false),
+        (false, false, true),
+    ] {
+        let id = people.new_order(orm, 100_000_000).await;
+        people.confirm(orm, people.buyer, id, "draft").await;
+        if approved {
+            people.sign(orm, people.finance, id, true).await;
+            people.sign(orm, people.manager, id, false).await;
+        } else {
+            let mut tx = people.start(orm, people.finance).await;
+            let source = tx.env().records(ORDERS).unwrap().browse([id]).unwrap();
+            let receipt = inbox_request(&mut tx, &source).await;
+            receipt
+                .call::<_, ()>(
+                    &mut tx,
+                    "action_deny_document",
+                    ("Please revise.".to_owned(),),
+                )
+                .await
+                .unwrap();
+            tx.commit().await.unwrap();
+        }
+        if edit {
+            let mut tx = people.start(orm, people.buyer).await;
+            let source = tx.env().records(ORDERS).unwrap().browse([id]).unwrap();
+            source
+                .write(
+                    &mut tx,
+                    RawVals::new().set_cell("partner_ref", text("Edited")),
+                )
+                .await
+                .unwrap();
+            tx.commit().await.unwrap();
+        }
+        if resubmit {
+            people.confirm(orm, people.buyer, id, "draft").await;
+        }
+        run_automatic_action(orm).await;
+        let mut tx = people.start(orm, people.buyer).await;
+        let source = tx.env().records(ORDERS).unwrap().browse([id]).unwrap();
+        let receipt = inbox_request(&mut tx, &source).await;
+        if resubmit {
+            assert_eq!(
+                receipt.cell(&mut tx, "state").await.unwrap(),
+                text("pending")
+            );
+            assert_eq!(source.cell(&mut tx, "state").await.unwrap(), text("draft"));
+            tx.rollback().await.unwrap();
+            continue;
+        }
+        assert_eq!(
+            receipt.cell(&mut tx, "state").await.unwrap(),
+            text(if approved { "approved" } else { "denied" })
+        );
+        let result = receipt.cell(&mut tx, "automatic_action").await.unwrap();
+        assert!(
+            matches!(&result,Cell::Str(message) if if edit {message.starts_with("Failed.")} else {message.as_ref()=="Completed"}),
+            "{result:?}"
+        );
+        assert_eq!(
+            source.cell(&mut tx, "state").await.unwrap(),
+            text(if edit { "draft" } else { "cancel" })
+        );
+        tx.rollback().await.unwrap();
+    }
 }
 
 async fn changed_order_requires_a_new_submission(people: &Buyers, orm: &Orm) {

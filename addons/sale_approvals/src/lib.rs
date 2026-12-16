@@ -55,7 +55,7 @@ fn db(e: impl std::fmt::Display) -> Error {
 
 const CONFIRM: &str = "action_confirm";
 
-#[extend(SaleOrder, addon = "sale_approvals")]
+#[extend(SaleOrder, addon = "sale_approvals", inherit = [erp_addon_approvals::documents::DocumentMixin])]
 struct QuotationReview {
     #[field(
         boolean,
@@ -77,6 +77,17 @@ struct QuotationReview {
 
 #[methods(SaleOrder, addon = "sale_approvals")]
 impl QuotationReview {
+    #[method]
+    async fn _verify_declined_document(
+        this: &RecordSet<SaleOrder>,
+        tx: &mut Transaction,
+        id: i64,
+    ) -> Result<()> {
+        let company = this.as_records().related(tx, "company_id").await?.int()?;
+        ready(tx, this, company, Some(id)).await?;
+        Ok(())
+    }
+
     #[method(override)]
     async fn _confirmation_review_ready(
         this: &RecordSet<SaleOrder>,
@@ -95,7 +106,7 @@ impl QuotationReview {
                         "Confirm quotations with a review workflow individually.",
                     ));
                 }
-                return ready(tx, this, company).await;
+                return ready(tx, this, company, None).await;
             }
         }
         Ok(true)
@@ -220,7 +231,12 @@ async fn ensure_closed(tx: &mut Transaction, orders: &Records, op: Operation) ->
     Ok(())
 }
 
-async fn ready(tx: &mut Transaction, order: &RecordSet<SaleOrder>, company: i64) -> Result<bool> {
+async fn ready(
+    tx: &mut Transaction,
+    order: &RecordSet<SaleOrder>,
+    company: i64,
+    denial: Option<i64>,
+) -> Result<bool> {
     let source = order.as_records();
     tx.flush().await?;
     // Exclude only the signature being taken and audit stamps it updates. Every
@@ -262,6 +278,10 @@ async fn ready(tx: &mut Transaction, order: &RecordSet<SaleOrder>, company: i64)
         facts: &facts,
         fingerprint,
     };
+    if let Some(id) = denial {
+        routing::verify_denial(tx, source, review, id).await?;
+        return Ok(false);
+    }
     let result = if source.env().su() && tx.has_group(source.env(), "base.group_portal").await? {
         let seller = current_seller(tx, source, company).await?;
         routing::finish_quotation_review(tx, source, review, seller).await?

@@ -215,7 +215,16 @@ fn portal_customer_reviews_and_signs_only_their_sent_quotation_once() {
 
 #[test]
 fn sale_approvals_guard_portal_signature_without_creating_a_customer_review() {
-    run(async {
+    quotation_workflow(false);
+}
+
+#[test]
+fn sale_approvals_can_confirm_or_cancel_unmodified_quotations() {
+    quotation_workflow(true);
+}
+
+fn quotation_workflow(automatic: bool) {
+    run(async move {
         let db = TestDb::builder().pool_size(8).create().await.unwrap();
         let system = system_with_stock(&db, true);
         let initialized = Box::pin(system.initialize(InitOptions::new()))
@@ -239,13 +248,13 @@ fn sale_approvals_guard_portal_signature_without_creating_a_customer_review() {
         let reviewer = user(&mut setup, "reviewer", "group_sale_manager").await;
         let service = lines::product(&mut setup, "Consultation", "service", "order").await;
         let mut quotes = Vec::new();
-        for discount in [9, 10] {
+        for discount in if automatic { [11, 10] } else { [9, 10] } {
             let quote = order(
                 &mut setup,
                 &buyer,
                 RawVals::new()
                     .set_cell("user_id", Cell::Id(seller))
-                    .set_cell("require_signature", Cell::Bool(true)),
+                    .set_cell("require_signature", Cell::Bool(!automatic)),
             )
             .await;
             let line = lines::product_line(&mut setup, &quote, service, 1).await;
@@ -296,6 +305,8 @@ fn sale_approvals_guard_portal_signature_without_creating_a_customer_review() {
                         .set_cell("model", field("sale.order"))
                         .set_cell("method", field("action_confirm"))
                         .set_cell("review_mode", field("workflow"))
+                        .set_cell("auto_execute", Cell::Bool(automatic))
+                        .set_cell("auto_cancel", Cell::Bool(automatic))
                         .set_cell("applies_when", field(r#"[["discount",">=",10]]"#))
                         .set_cell(
                             "review_steps",
@@ -309,6 +320,52 @@ fn sale_approvals_guard_portal_signature_without_creating_a_customer_review() {
             .unwrap();
         tx.commit().await.unwrap();
         drop(tx);
+        if automatic {
+            for (approve, id) in [(true, guarded), (false, ordinary)] {
+                let mut tx = start(seller).await;
+                let quote = tx
+                    .env()
+                    .records("sale.order")
+                    .unwrap()
+                    .browse([id])
+                    .unwrap();
+                act(&mut tx, &quote, "action_confirm").await.unwrap();
+                assert_eq!(text(&mut tx, &quote, "state").await, "sent");
+                tx.commit().await.unwrap();
+                drop(tx);
+                let mut tx = start(reviewer).await;
+                let quote = tx
+                    .env()
+                    .records("sale.order")
+                    .unwrap()
+                    .browse([id])
+                    .unwrap();
+                let filter = erp_sdk::Domain::field("approval_request_ids.to_review")
+                    .unwrap()
+                    .eq(true);
+                assert_eq!(quote.search(&mut tx, &filter).await.unwrap().ids(), [id]);
+                erp_addon_approvals::documents::decide(&mut tx, &quote, approve, "Checked")
+                    .await
+                    .unwrap();
+                tx.commit().await.unwrap();
+                drop(tx);
+                super::purchase_approvals::run_automatic_action(&orm).await;
+                let mut tx = start(seller).await;
+                let quote = tx
+                    .env()
+                    .records("sale.order")
+                    .unwrap()
+                    .browse([id])
+                    .unwrap();
+                assert_eq!(
+                    text(&mut tx, &quote, "state").await,
+                    if approve { "sale" } else { "cancel" }
+                );
+                tx.rollback().await.unwrap();
+            }
+            db.cleanup().await.unwrap();
+            return;
+        }
         let accept = async |tx: &mut Transaction, id: i64| {
             let orders = tx.env().records("sale.order").unwrap();
             let Value::Json(detail) = orders

@@ -56,7 +56,7 @@ struct Books {
     currency: i64,
 }
 
-async fn setup(orm: &Orm) -> Books {
+async fn setup(orm: &Orm, automatic: bool) -> Books {
     let mut tx = erp_testkit::begin_audited_fixture(orm, SUPERUSER_ID)
         .await
         .unwrap();
@@ -156,6 +156,8 @@ async fn setup(orm: &Orm) -> Books {
                     .set_cell("method", text("action_post"))
                     .set_cell("outcome", text("approve"))
                     .set_cell("review_mode", text("workflow"))
+                    .set_cell("auto_execute", Cell::Bool(automatic))
+                    .set_cell("auto_cancel", Cell::Bool(automatic))
                     .set_cell("applies_when", text(r#"[["move_type","=","out_refund"]]"#))
                     .set_cell("review_steps", Cell::Json(Arc::new(steps))),
             ],
@@ -268,7 +270,7 @@ fn conditional_review_precedes_posting_and_full_refund_reconciliation() {
 
 async fn run() {
     let (db, installed) = install("account_approvals").await;
-    let b = setup(&installed).await;
+    let b = setup(&installed, false).await;
     let orm = policy_orm(&db, &installed).await;
     let mut tx = begin(&orm, b.accountant).await;
     let moves = tx.env().records("account.move").unwrap();
@@ -458,6 +460,66 @@ async fn run() {
 }
 
 #[test]
+fn credit_notes_can_be_posted_or_cancelled_automatically() {
+    big_stack(automatic_actions);
+}
+
+async fn automatic_actions() {
+    let (db, installed) = install("account_approvals").await;
+    let b = setup(&installed, true).await;
+    let orm = policy_orm(&db, &installed).await;
+    let runner = erp_orm::jobs::JobRunner::builder(
+        orm.clone(),
+        erp_security::jobs::SecurityJobPrincipalResolver,
+    )
+    .exclude_elevated()
+    .build()
+    .unwrap();
+    for approve in [true, false] {
+        let mut tx = begin(&orm, b.accountant).await;
+        let moves = tx.env().records("account.move").unwrap();
+        let draft = moves
+            .create(&mut tx, vec![document(&b, "out_refund", 100)])
+            .await
+            .unwrap();
+        let id = draft.int().unwrap();
+        submit(&mut tx, &draft).await.unwrap();
+        let pending = erp_sdk::Domain::field("approval_request_ids.state")
+            .unwrap()
+            .eq("pending");
+        assert_eq!(moves.search(&mut tx, &pending).await.unwrap().ids(), [id]);
+        tx.commit().await.unwrap();
+        drop(tx);
+        decide(&orm, b.manager, id, approve).await;
+        let job = runner
+            .claim(8)
+            .await
+            .unwrap()
+            .into_iter()
+            .find(|job| job.kind().name == "base.approval_action")
+            .unwrap();
+        runner.run_claimed(job).await.unwrap();
+        let mut tx = begin(&orm, b.accountant).await;
+        let moves = tx.env().records("account.move").unwrap();
+        assert!(moves.search(&mut tx, &pending).await.unwrap().is_empty());
+        assert_eq!(
+            moves
+                .browse([id])
+                .unwrap()
+                .cell(&mut tx, "state")
+                .await
+                .unwrap(),
+            text(if approve { "posted" } else { "cancel" })
+        );
+        assert_eq!(
+            request(&mut tx, id).await.1,
+            if approve { "executed" } else { "denied" }
+        );
+        tx.rollback().await.unwrap();
+    }
+}
+
+#[test]
 fn budget_review_is_company_scoped_and_survives_deactivation() {
     big_stack(budgets);
 }
@@ -491,7 +553,7 @@ async fn set_budget_review(orm: &Orm, company: i64, value: bool) {
 
 async fn budgets() {
     let (db, installed) = install("account_approvals").await;
-    let b = setup(&installed).await;
+    let b = setup(&installed, false).await;
     let mut tx = erp_testkit::begin_audited_fixture(&installed, SUPERUSER_ID)
         .await
         .unwrap();

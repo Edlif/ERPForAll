@@ -224,6 +224,8 @@ fn parse_workflow(value: &Value) -> Result<Workflow> {
             "method",
             "review_steps",
             "review_mode",
+            "auto_execute",
+            "auto_cancel",
             "applies_when",
             "requester_authority",
             "acknowledge_extra",
@@ -323,10 +325,17 @@ fn parse_workflow(value: &Value) -> Result<Workflow> {
         }
         configured.push(stored);
     }
+    let enabled = |key: &str| match body.get(key) {
+        None | Some(Value::False | Value::Bool(false)) => Ok(Cell::Bool(false)),
+        Some(Value::Bool(true)) => Ok(Cell::Bool(true)),
+        _ => Err(Error::validation(format!("Expected a boolean for {key}."))),
+    };
     let text = |value: Option<Arc<str>>| value.map_or(Cell::Null, Cell::Str);
     let values = RawVals::new()
         .set_cell("name", Cell::Str(title))
         .set_cell("review_mode", Cell::Str(mode))
+        .set_cell("auto_execute", enabled("auto_execute")?)
+        .set_cell("auto_cancel", enabled("auto_cancel")?)
         .set_cell("requester_authority", Cell::Str(authority))
         .set_cell(
             "applies_when",

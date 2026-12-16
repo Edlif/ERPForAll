@@ -1,6 +1,7 @@
 //! A reviewed RPC request. The requester retries their bound call after review. Execution,
 //! consuming the approval, and the idempotency receipt commit in that requester's transaction.
 
+pub mod automation;
 mod decision;
 mod queue;
 mod stages;
@@ -103,6 +104,8 @@ pub struct IrApprovalRequest {
     pub document_policy_id: Option<RecId>,
     #[field(text, readonly, groups = ".")]
     pub cancellation_reason: Option<Arc<str>>,
+    #[field(char, readonly, groups = ".")]
+    pub automatic_action: Option<Arc<str>>,
 
     #[field(timestamptz, readonly, groups = ".")]
     pub revision_archived_at: Option<TimestampTz>,
