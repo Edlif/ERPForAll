@@ -2,7 +2,7 @@
 import { icon } from "@erpforall/client";
 import { renderBarChart, renderLineChart } from "../canvas/canvas-chart.js";
 import { renderRichTable } from "../canvas/canvas-table.js";
-import { dashboardMetrics } from "../canvas/dashboard-metrics.js";
+import { dashboardLabel, dashboardMetrics } from "../canvas/dashboard-metrics.js";
 import { display, object } from "../surface-data.js";
 import type { SurfaceHost } from "../surface.js";
 import type { Layout, SurfaceNode } from "./catalog.js";
@@ -23,6 +23,9 @@ export function renderPanel(node: SurfaceNode<"Table" | "Chart" | "Metric">, lay
   const spec = layout.surface.panels[node.panel]!;
   const title = node.title ?? spec.title;
   const data = layout.data()[node.panel]!;
+  const labels: Record<string, unknown> = data["labels"] ? object(data["labels"]) : {};
+  const fieldLabel = (key: string, measure?: unknown) =>
+    dashboardLabel(key, labels[key], measure, key === "id:count" || key === "__count" ? "Count" : undefined);
   const records = (data["records"] as unknown[]).map(object);
   const group = element("section");
   group.className = "ai-surface-panel";
@@ -83,7 +86,7 @@ export function renderPanel(node: SurfaceNode<"Table" | "Chart" | "Metric">, lay
       group.append(bars);
     }
   } else if (node.component === "Metric") {
-    const metrics = dashboardMetrics(data);
+    const metrics = dashboardMetrics(data, fieldLabel);
     if (!metrics) throw new Error("This metric needs an ungrouped result.");
     group.append(metrics);
   } else {
@@ -92,8 +95,8 @@ export function renderPanel(node: SurfaceNode<"Table" | "Chart" | "Metric">, lay
       if (!Object.hasOwn(row, key)) throw new Error("A report column is missing.");
       return Array.isArray(row[key]) ? display(row[key]) : row[key];
     }));
-    const labels: Record<string, unknown> = data["labels"] ? object(data["labels"]) : {};
-    const headers = columns.map(key => ({key, label: typeof labels[key] === "string" ? labels[key] : key}));
+    const measures = Array.isArray(data["measures"]) ? data["measures"] : [];
+    const headers = columns.map(key => ({key, label: fieldLabel(key, measures.find(m => m?.key === key)?.label)}));
     const table = renderRichTable({title, columns: headers, rows, allowExport: false});
     table.querySelector("table")?.setAttribute("aria-label", title);
     group.append(table);

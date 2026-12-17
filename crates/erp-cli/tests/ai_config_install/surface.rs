@@ -75,6 +75,10 @@ fn interactive_dashboard_uses_the_authenticated_read_and_can_be_revised() {
                         .iter()
                         .any(|v| v["function"]["name"] == "compose_ui")
                 );
+                let instructions = first["messages"][0]["content"].to_string();
+                assert!(instructions.contains("Use compose_ui for interactive dashboards"));
+                assert!(instructions.contains("skip render_canvas"));
+                assert!(!instructions.contains("pivot or dashboard, use render_canvas"));
                 if revise {
                     assert!(first["messages"].to_string().contains("previous_layout"));
                 }

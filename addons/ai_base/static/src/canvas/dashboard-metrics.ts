@@ -1,5 +1,14 @@
 /*! SPDX-License-Identifier: MIT OR Apache-2.0 */
-export function dashboardMetrics(data: Record<string, unknown>): HTMLElement | null {
+/** ERP may repeat a query key in the label slot when no display name is available. */
+export function dashboardLabel(key: string, ...labels: unknown[]): string {
+  for (const label of labels) {
+    if (typeof label === "string" && label.trim() && label !== key) return label;
+  }
+  return key.split(":").map(part => part === "id" ? "ID" :
+    part.replaceAll("_", " ").replace(/^./, c => c.toUpperCase())).join(" · ");
+}
+
+export function dashboardMetrics(data: Record<string, unknown>, label = dashboardLabel): HTMLElement | null {
   const { dimensions, records, measures } = data;
   if (!Array.isArray(dimensions) || dimensions.length || !Array.isArray(records) || records.length !== 1
     || !Array.isArray(measures) || !measures.length) return null;
@@ -16,8 +25,7 @@ export function dashboardMetrics(data: Record<string, unknown>): HTMLElement | n
       throw new Error("The ERP result contains an invalid dashboard value.");
     }
     const name = document.createElement("dt"), amount = document.createElement("dd");
-    name.textContent = typeof measure.label === "string" && measure.label !== measure.key ? measure.label
-      : measure.key.split(":").map((part: string) => part === "id" ? "ID" : part.replaceAll("_"," ").replace(/^./,c=>c.toUpperCase())).join(" · ");
+    name.textContent = label(measure.key, measure.label);
     amount.textContent = value === null || value === false ? "—" : String(value);
     const metric = document.createElement("div");
     metric.append(name,amount); metrics.append(metric);

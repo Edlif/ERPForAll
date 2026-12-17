@@ -114,6 +114,23 @@ test("displays server figures exactly, preserves group domains and keeps output 
   root.dispose();
 });
 
+test("tables and metrics use readable query keys only when a display label is unavailable", () => {
+  const aggregates = ["id:count", "amount_total:sum", "amount_total:avg"];
+  const records = [{city:"Contoh", "id:count":2, "amount_total:sum":"2300.0400", "amount_total:avg":"1150.0200"}];
+  const measures = aggregates.map(key => ({key, label:key === "amount_total:avg" ? "Average order" : key}));
+  const panel = {...spec, groupby:["city"], aggregates};
+  const data = {...grouped, dimensions:panel.groupby, records, measures};
+  const root = renderSurface(answer([
+    {id:"root", component:"Column", children:["rows","totals"]},
+    {...table, id:"rows"}, {id:"totals", component:"Metric", panel:1},
+  ], [panel, {...panel, groupby:[]}], [data, {...data, dimensions:[]}]), {company:1});
+  const texts = (selector: string) => [...root.querySelectorAll(selector)].map(el => el.textContent);
+  expect(texts("th > span:first-child")).toEqual(["City","Count","Amount total · Sum","Average order"]);
+  expect(texts("dt")).toEqual(["Count","Amount total · Sum","Average order"]);
+  expect(texts("dd")).toEqual(["2","2300.0400","1150.0200"]);
+  root.dispose();
+});
+
 test("compact comparisons keep full labels, preserve zero and leave signed scales to the chart", () => {
   function bars(value: number) {
     const series = [{label:"Full category name", value}];
