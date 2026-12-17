@@ -7,7 +7,7 @@ import { loadSurfacePanels } from "./surface-data.js";
 import { addonRenderer, createLayout, type SurfaceNode } from "./surface/catalog.js";
 import { filteredDefinition, SurfaceFilter } from "./surface/filters.js";
 import { pages } from "./surface/pages.js";
-import { button, element, renderPanel } from "./surface/panels.js";
+import { button, chartModes, element, renderPanel, type ChartMode } from "./surface/panels.js";
 
 export { registerSurfaceComponent, surfaceComponentKeys } from "./surface/catalog.js";
 
@@ -47,7 +47,7 @@ function prepare(artifact: SurfaceArtifact) {
       if (node.component === "Filter") filters.set(node.id, new SurfaceFilter(node, layout));
       if (node.component === "ActionForm") forms.set(node.id, {});
     }
-    return {layout, filters, forms};
+    return {layout, filters, forms, charts: new Map<string, ChartMode>()};
   } catch (error) {
     layout.dispose();
     throw error;
@@ -132,7 +132,7 @@ export function updateSurface(artifact: SurfaceArtifact, next: SurfaceArtifact):
 }
 
 function mountContents(root: HTMLElement, state: SurfaceState, host: SurfaceHost) {
-  const {layout, filters, forms} = state.current;
+  const {layout, filters, forms, charts} = state.current;
   const sync = new Set<() => void>(), reports = new Set<() => void>();
   const cleanup = new Set<() => void>();
   const {artifact} = state;
@@ -155,7 +155,8 @@ function mountContents(root: HTMLElement, state: SurfaceState, host: SurfaceHost
     const label = t("Save insight");
     const save = button(label, () => {
       // Save only the reusable definition. Leave live answers, form inputs and filter values in memory.
-      const components = [...layout.nodes.values()].map(node => "text" in node ? {...node, text: t("Report note")} : node);
+      const components = [...layout.nodes.values()].map(node =>
+        "text" in node ? {...node, text: t("Report note")} : node.component === "Chart" ? presentation(node) : node);
       host.save!(artifact.title, JSON.stringify({surface: {...layout.surface, components}}));
     });
     save.classList.add("erp-button-primary");
@@ -165,6 +166,13 @@ function mountContents(root: HTMLElement, state: SurfaceState, host: SurfaceHost
     toolbar.append(save);
   }
   if (host.close) toolbar.append(host.close);
+  function presentation(node: SurfaceNode<"Chart">) {
+    const variant = charts.get(node.id);
+    if (!variant) return node;
+    if (variant !== "table") return {...node, variant};
+    const {id, panel, title} = node;
+    return {id, panel, title, component: "Table" as const};
+  }
   function child(id: string): HTMLElement {
     const node = layout.nodes.get(id)!;
     const result = render(node);
@@ -196,23 +204,40 @@ function mountContents(root: HTMLElement, state: SurfaceState, host: SurfaceHost
       }
       case "Addon": case "Metric": case "Chart": case "Table": {
         const body = element("div");
+        const mode = () => node.component === "Chart" &&
+          (charts.get(node.id) ?? node.variant ?? (layout.surface.panels[node.panel]!.visualization === "line" ? "line" : "bar"));
+        let shown = mode();
         const clear = () => {
           const old = body.firstElementChild as (HTMLElement & {dispose?: () => void}) | null;
           old?.dispose?.();
           body.replaceChildren();
         };
         cleanup.add(clear);
-        reports.add(() => {
+        const draw = () => {
           clear();
           if (state.pending || state.error) return;
           try {
-            body.append(node.component === "Addon"
-              ? addonRenderer(node.key)(node.panel === undefined ? undefined : structuredClone(layout.data()[node.panel]))
-              : renderPanel(node, layout, host));
+            const view = node.component === "Chart" ? presentation(node) : node;
+            const panel = view.component === "Addon"
+              ? addonRenderer(view.key)(view.panel === undefined ? undefined : structuredClone(layout.data()[view.panel]))
+              : renderPanel(view, layout, host);
+            if (node.component === "Chart" && shown && panel.querySelector(".canvas-chart, .canvas-table-container")) {
+              const hasTable = layout.surface.components.some(c => c.component === "Table" && c["panel"] === node.panel);
+              chartModes(panel, shown, hasTable, variant => {
+                charts.set(node.id, variant);
+                state.notify("controls");
+                body.querySelector<HTMLButtonElement>('.ai-chart-modes [aria-pressed="true"]')?.focus({preventScroll:true});
+              });
+            }
+            body.append(panel);
           } catch (error) {
             const failure = element("p", error instanceof Error ? error.message : t("Unable to display this component."));
             failure.setAttribute("role", "alert"); body.append(failure);
           }
+        };
+        reports.add(draw);
+        if (node.component === "Chart") sync.add(() => {
+          if (shown !== mode()) { shown = mode(); draw(); }
         });
         return body;
       }

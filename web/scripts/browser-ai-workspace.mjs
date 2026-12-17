@@ -151,7 +151,7 @@ const server = createServer(async (req,res) => {
     } else if (req.url === "/rpc" && value.model === panel.model && value.method === "web_read_group") {
       surfaceReads.push(value);
       const status = value.args.domain.find(term => term[0] === "state")?.[2];
-      const groups = dashboardRows.filter(row => !status || row.state === status)
+      const groups = dashboardRows.filter(row => !status || (Array.isArray(status) ? status.includes(row.state) : row.state === status))
         .map(row => ({...row,__extra_domain:[["state","=",row.state]]}));
       reply = {groups,length:groups.length};
     } else if (req.url === "/rpc" && value.method === "search_sessions") {
@@ -205,13 +205,15 @@ async function checkDashboard(page, input, width) {
   await input.fill(dashboardQuestion);
   await input.press("Enter");
   const dock = page.locator("#ai-assistant-dock .ai-surface");
-  const status = scope => scope.getByRole("combobox", {name:"Order status", exact:true});
+  const status = scope => scope.getByRole("button", {name:/^Order status · /});
   const fits = scope => scope.evaluate(el => el.scrollWidth <= el.clientWidth + 1 &&
     el.getBoundingClientRect().right <= innerWidth + 1 && document.documentElement.scrollWidth <= innerWidth + 1);
   await status(dock).waitFor();
   assert.deepEqual(await dock.locator(".ai-surface-bars dd:visible").allTextContents(), ["3","7"]);
   assert.ok(await fits(dock), "The dock dashboard should fit the viewport");
-  await status(dock).selectOption({label:"sale"});
+  await status(dock).click();
+  await dock.getByRole("checkbox",{name:"sale"}).check();
+  await dock.getByRole("button",{name:"Apply",exact:true}).click();
   await dock.locator(".ai-surface-bars dd").first().waitFor();
   assert.deepEqual(await dock.locator(".ai-surface-bars dd:visible").allTextContents(), ["7"]);
   await dock.getByRole("tab", {name:"Breakdown"}).click();
@@ -227,7 +229,7 @@ async function checkDashboard(page, input, width) {
   if (width < 800) await page.getByRole("button",{name:"Canvas",exact:true}).click();
   const canvas = page.locator(".canvas-studio .ai-surface");
   await canvas.getByRole("table").waitFor();
-  assert.equal(await status(canvas).evaluate(el => el.selectedOptions[0].label), "sale");
+  assert.equal(await status(canvas).textContent(), "sale");
   assert.equal(await canvas.getByRole("tab", {name:"Breakdown"}).getAttribute("aria-selected"), "true");
   assert.ok(await fits(canvas), "The Canvas dashboard should fit the viewport");
   await canvas.getByRole("button",{name:"Save insight"}).click();
@@ -239,16 +241,40 @@ async function checkDashboard(page, input, width) {
   await canvas.getByRole("button",{name:"Reset filters"}).click();
   await canvas.getByRole("cell",{name:"draft"}).waitFor();
   assert.equal(await canvas.locator("tbody tr").count(),2);
-  assert.equal(await status(canvas).inputValue(),"");
+  assert.equal(await status(canvas).textContent(),"All");
   assert.deepEqual(surfaceReads.map(r => r.method), ["erp_surface_queries","web_read_group","erp_surface_queries","web_read_group"]);
   assert.ok(surfaceReads.every(r => JSON.stringify(r.args.context.allowed_company_ids) === "[7]"));
   assert.equal(received.length, before + 1, "Filters and handoff must not invoke the provider again");
   await capture("dashboard");
+  await status(canvas).click();
+  await canvas.getByRole("checkbox",{name:"draft"}).check();
+  await canvas.getByRole("checkbox",{name:"sale"}).check();
+  assert.equal(surfaceReads.length, 4);
+  await canvas.getByRole("button",{name:"Apply",exact:true}).click();
+  await canvas.getByRole("cell",{name:"sale"}).waitFor();
+  assert.deepEqual(surfaceReads.at(-1).args.domain,[...panel.domain,["state","in",["draft","sale"]]]);
+  assert.equal(surfaceReads.length, 6);
+  assert.equal(await status(canvas).textContent(),"draft, sale");
+  await status(canvas).press("Enter");
+  await canvas.getByRole("checkbox",{name:"draft"}).press("Escape");
+  assert.equal(await status(canvas).getAttribute("aria-expanded"),"false");
+  assert.equal(received.length, before + 1);
   await canvas.getByRole("tab", {name:"Chart"}).click();
   assert.equal(await canvas.locator(width < 800 ? ".ai-surface-bars dd:visible" : ".canvas-bar:visible").count(), 2);
   assert.equal(await canvas.getByRole("tab", {name:"Chart"}).getAttribute("aria-selected"), "true");
   assert.ok(await fits(canvas), "The chart and source controls should fit the viewport");
   await capture("chart");
+  await canvas.getByRole("button", {name:"Line chart", exact:true}).press("Enter");
+  const line = canvas.locator(".canvas-line-chart svg");
+  assert.equal(await line.locator(".canvas-line-point").count(), 2);
+  assert.ok(await fits(canvas), "Switching the chart must preserve narrow layouts");
+  await line.press("End");
+  assert.equal(await canvas.locator(".canvas-chart-detail").textContent(), "sale · 7");
+  await line.press("Escape");
+  assert.equal(await canvas.locator(".canvas-chart-detail").textContent(), "");
+  await canvas.getByRole("button", {name:"Bar chart", exact:true}).click();
+  assert.equal(surfaceReads.length, 6);
+  assert.equal(received.length, before + 1);
   interactions = [];
   if (width < 800) await page.getByRole("button",{name:"Chat",exact:true}).click();
   await input.fill(formQuestion);
@@ -443,8 +469,9 @@ try {
     await prompt.press("Enter");
     const localized = page.locator("#ai-assistant-dock .ai-surface");
     await localized.getByRole("button",{name:"Simpan wawasan"}).waitFor();
-    assert.equal(await localized.getByRole("option",{name:"Semua",exact:true}).count(),1);
-    await localized.getByRole("combobox",{name:"Status pesanan"}).selectOption({label:"sale"});
+    await localized.getByRole("button",{name:"Status pesanan · Semua"}).click();
+    await localized.getByRole("checkbox",{name:"sale"}).check();
+    await localized.getByRole("button",{name:"Terapkan",exact:true}).click();
     const stacked = scope => scope.evaluate(el => {
       const plot = el.querySelector(".ai-surface-chart").getBoundingClientRect();
       const table = el.querySelector(".ai-surface-table").getBoundingClientRect();

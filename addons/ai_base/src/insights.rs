@@ -162,7 +162,7 @@ fn parse(raw: &str) -> Result<Definition> {
     Ok(def)
 }
 
-async fn prepare_panel(tx: &mut Transaction, panel: &Panel) -> Result<Json> {
+async fn prepare_panel(tx: &mut Transaction, panel: &Panel, choices: &[&str]) -> Result<Json> {
     let args = json!({"model":panel.model,"domain":panel.domain,"groupby":panel.groupby,
         "aggregates":panel.aggregates,"order":panel.order,"limit":panel.limit});
     let call = ToolCall::new(
@@ -171,7 +171,7 @@ async fn prepare_panel(tx: &mut Transaction, panel: &Panel) -> Result<Json> {
         args,
     )
     .map_err(|e| Error::invariant(e.to_string()))?;
-    let plan = aggregate::prepare_saved(tx, &call).await?;
+    let plan = aggregate::prepare_saved(tx, &call, choices).await?;
     let records = tx.env().records(plan.model())?;
     let mut labels = Map::new();
     for key in plan.columns() {
@@ -194,14 +194,12 @@ async fn prepare_panel(tx: &mut Transaction, panel: &Panel) -> Result<Json> {
     )
 }
 
-// A date control may refer to a field not yet in the query. Check it before
-// presenting the control, even if the viewer hasn't chosen a range.
-async fn check_filters(
-    tx: &mut Transaction,
-    nodes: &Json,
+fn filter_fields<'a>(
+    nodes: &'a Json,
     index: usize,
     panel: &Panel,
-) -> Result<()> {
+) -> Result<(Vec<&'a str>, Vec<&'a str>)> {
+    let mut choices = Vec::new();
     let mut dates = Vec::new();
     for filter in nodes
         .as_array()
@@ -218,7 +216,7 @@ async fn check_filters(
             .as_str()
             .ok_or_else(|| Error::validation("Missing filter field."))?;
         match filter["kind"].as_str() {
-            Some("choice") if panel.groupby.iter().any(|key| key == field) => {}
+            Some("choice") if panel.groupby.iter().any(|key| key == field) => choices.push(field),
             Some("date") => dates.push(field),
             _ => {
                 return Err(Error::validation(
@@ -227,14 +225,20 @@ async fn check_filters(
             }
         }
     }
+    Ok((choices, dates))
+}
+
+// A date control may refer to a field not yet in the query. Check it before
+// presenting the control, even if the viewer hasn't chosen a range.
+async fn check_dates(tx: &mut Transaction, panel: &Panel, dates: &[&str]) -> Result<()> {
     if dates.is_empty() {
         return Ok(());
     }
     let records = tx.env().records(&panel.model)?;
     let visible = records
-        .fields_get(tx, Some(&dates), Some(&["readonly"]))
+        .fields_get(tx, Some(dates), Some(&["readonly"]))
         .await?;
-    for field in dates {
+    for &field in dates {
         let spec = crate::search::available_field(
             records.spec().field(field),
             visible.contains_key(field),
@@ -252,7 +256,7 @@ async fn check_filters(
 }
 
 impl Definition {
-    async fn queries(&self, tx: &mut Transaction) -> Result<Vec<Json>> {
+    async fn queries(&self, tx: &mut Transaction, live_filters: bool) -> Result<Vec<Json>> {
         let (panels, layout) = match self {
             Self::Report(_) => {
                 return Err(Error::validation(
@@ -264,9 +268,19 @@ impl Definition {
         };
         let mut queries = Vec::with_capacity(panels.len());
         for (index, panel) in panels.iter().enumerate() {
-            let mut query = prepare_panel(tx, panel).await?;
-            if let Some(nodes) = layout {
-                check_filters(tx, nodes, index, panel).await?;
+            let (choices, dates) = layout
+                .map(|nodes| filter_fields(nodes, index, panel))
+                .transpose()?
+                .unwrap_or_default();
+            // Only a live refresh can supply selections. Saved layouts never store them.
+            let fields = if live_filters {
+                choices.as_slice()
+            } else {
+                &[]
+            };
+            let mut query = prepare_panel(tx, panel, fields).await?;
+            if layout.is_some() {
+                check_dates(tx, panel, &dates).await?;
                 // Keep the authored order apart from RPC-only tie breakers.
                 query["order"] = json!(panel.order);
             }
@@ -283,7 +297,7 @@ async fn surface_queries(tx: &mut Transaction, raw: &str) -> Result<Vec<Json>> {
             "Expected an assistant surface definition.",
         ));
     }
-    def.queries(tx).await
+    def.queries(tx, true).await
 }
 
 pub(crate) async fn validate_surface(tx: &mut Transaction, definition: &str) -> Result<()> {
@@ -442,7 +456,7 @@ impl Insight {
             match parse(&raw)? {
                 Definition::Report(id) => read_report(this.env(), tx, id).await?,
                 def => {
-                    def.queries(tx).await?;
+                    def.queries(tx, false).await?;
                 }
             }
         }
@@ -512,7 +526,7 @@ impl Insight {
         tx: &mut Transaction,
     ) -> Result<Value> {
         let (name, def) = stored(this, tx).await?;
-        let mut result = json!({"name":name, "panels":def.queries(tx).await?});
+        let mut result = json!({"name":name, "panels":def.queries(tx, false).await?});
         if let Definition::Surface(surface) = def {
             result["surface"] = json!({"version":surface.version, "catalogId":surface.catalog_id, "components":surface.components});
         }

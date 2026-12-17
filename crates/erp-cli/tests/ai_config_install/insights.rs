@@ -97,30 +97,57 @@ fn saved_definitions_follow_group_membership_and_source_rights_on_every_open() {
         };
         assert_eq!(reopened["surface"]["components"], layout);
         assert_eq!(reopened["panels"][0]["args"], live["panels"][0]["args"]);
-        let filtered = json!([["state", "=", "sale"]]);
-        surface["surface"]["panels"][0]["domain"] = filtered.clone();
-        let Value::Json(refresh) = erp_orm::call_method::<(String,), Value>(
-            &mut owner,
-            &model,
-            "erp_surface_queries",
-            (surface.to_string(),),
-        )
-        .await
-        .unwrap() else {
-            panic!("expected a refreshed query");
-        };
-        assert_eq!(refresh["panels"][0]["args"]["domain"], filtered);
-        assert_eq!(
-            refresh["panels"][0]["args"]["context"]["allowed_company_ids"],
-            json!([company])
-        );
+        for filtered in [
+            json!([["state", "=", "sale"]]),
+            json!([["id", ">", 0], ["state", "in", ["draft", "sale"]]]),
+        ] {
+            surface["surface"]["panels"][0]["domain"] = filtered.clone();
+            let Value::Json(refresh) = erp_orm::call_method::<(String,), Value>(
+                &mut owner,
+                &model,
+                "erp_surface_queries",
+                (surface.to_string(),),
+            )
+            .await
+            .unwrap() else {
+                panic!("expected a refreshed query");
+            };
+            assert_eq!(refresh["panels"][0]["args"]["domain"], filtered);
+            assert_eq!(
+                refresh["panels"][0]["args"]["context"]["allowed_company_ids"],
+                json!([company])
+            );
+        }
         owner.commit().await.unwrap();
         drop(owner);
-        for (slot, field) in [(1, "partner_id"), (2, "state")] {
+        // Save the original template, never the reader's comparison.
+        let mut owner = orm.begin(admin).await.unwrap();
+        let saved = owner
+            .env()
+            .records("ai.insight")
+            .unwrap()
+            .browse([id])
+            .unwrap();
+        let error = saved
+            .write(
+                &mut owner,
+                RawVals::new().set_cell("definition", Cell::Str(surface.to_string().into())),
+            )
+            .await
+            .unwrap_err();
+        assert_eq!(error.kind(), ErrorKind::Validation);
+        owner.rollback().await.unwrap();
+        drop(owner);
+        let mut missing_group = surface.clone();
+        missing_group["surface"]["components"][1]["field"] = json!("partner_id");
+        let mut bad_date = surface.clone();
+        bad_date["surface"]["components"][2]["field"] = json!("state");
+        // A grouped field alone does not authorize a list operand.
+        let mut unlinked = surface.clone();
+        unlinked["surface"]["components"] = json!([{"id":"root","component":"Table","panel":0}]);
+        for invalid in [missing_group, bad_date, unlinked] {
             let mut owner = orm.begin(admin).await.unwrap();
             let model = owner.env().records("ai.insight").unwrap();
-            let mut invalid = surface.clone();
-            invalid["surface"]["components"][slot]["field"] = json!(field);
             let error = erp_orm::call_method::<(String,), Value>(
                 &mut owner,
                 &model,

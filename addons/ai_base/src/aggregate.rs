@@ -324,12 +324,16 @@ pub async fn prepare(tx: &mut Transaction, call: &ToolCall) -> Result<AggregateP
     if !crate::ordinary_user(&env) {
         return Err(denied());
     }
-    prepare_authorized(tx, call).await
+    prepare_authorized(tx, call, &[]).await
 }
 
 // MCP may save a definition only for sources its own bearer could aggregate.
 // The returned plan is always checked again under the actual viewer before any read.
-pub(crate) async fn prepare_saved(tx: &mut Transaction, call: &ToolCall) -> Result<AggregatePlan> {
+pub(crate) async fn prepare_saved(
+    tx: &mut Transaction,
+    call: &ToolCall,
+    choice_fields: &[&str],
+) -> Result<AggregatePlan> {
     let env = tx.env();
     if !crate::ordinary_user(&env) {
         let p = env.principal();
@@ -339,7 +343,7 @@ pub(crate) async fn prepare_saved(tx: &mut Transaction, call: &ToolCall) -> Resu
             && !env.is_superuser()
             && p.scope().is_some_and(|s| s.models().allows(model))
         {
-            prepare_authorized(tx, call).await?
+            prepare_authorized(tx, call, choice_fields).await?
         } else {
             return Err(denied());
         };
@@ -352,10 +356,14 @@ pub(crate) async fn prepare_saved(tx: &mut Transaction, call: &ToolCall) -> Resu
         }
         return Ok(plan);
     }
-    prepare_authorized(tx, call).await
+    prepare_authorized(tx, call, choice_fields).await
 }
 
-async fn prepare_authorized(tx: &mut Transaction, call: &ToolCall) -> Result<AggregatePlan> {
+async fn prepare_authorized(
+    tx: &mut Transaction,
+    call: &ToolCall,
+    choice_fields: &[&str],
+) -> Result<AggregatePlan> {
     let env = tx.env();
     let company = env.company()?.ok_or_else(denied)?.get();
     let args = call.arguments().as_object().ok_or_else(invalid)?;
@@ -516,11 +524,16 @@ async fn prepare_authorized(tx: &mut Transaction, call: &ToolCall) -> Result<Agg
         check_fields.insert(clean);
     }
     let operand_limit = crate::catalog::limit(tx, OPERAND).await?;
+    let mut selections = Vec::new();
     for item in raw_domain {
         let triple = item.as_array().ok_or_else(invalid)?;
         let [Json::String(field), Json::String(op), rhs] = triple.as_slice() else {
             return Err(invalid());
         };
+        if op == "in" && choice_fields.contains(&field.as_str()) && groupby.contains(field) {
+            selections.push((field, rhs));
+            continue;
+        }
         if !ident(field) || !matches!(op.as_str(), "=" | "!=" | ">" | "<" | ">=" | "<=" | "ilike") {
             return Err(invalid());
         }
@@ -558,6 +571,16 @@ async fn prepare_authorized(tx: &mut Transaction, call: &ToolCall) -> Result<Agg
             )
         {
             return Err(crate::search::unsupported_field(TOOL, name));
+        }
+    }
+
+    // Each selection is on a group field already checked for read access above.
+    for (name, values) in selections {
+        let field = recs.spec().field(name).ok_or_else(denied)?;
+        if !valid_choices(&field.ty, values, max_rows, operand_limit) {
+            return Err(Error::validation(format!(
+                "Choose up to {max_rows} valid groups for this filter."
+            )));
         }
     }
 
@@ -612,6 +635,34 @@ async fn prepare_authorized(tx: &mut Transaction, call: &ToolCall) -> Result<Agg
         company,
         byte_limit: crate::catalog::limit(tx, BYTES).await?,
     })
+}
+
+// Group values use the ERP wire types, including false for an unset field.
+fn valid_choices(ty: &FieldType, rhs: &Json, max_rows: usize, operand_limit: usize) -> bool {
+    let Some(values) = rhs.as_array() else {
+        return false;
+    };
+    (1..=max_rows).contains(&values.len())
+        && values.iter().all(|v| {
+            if v.as_str().is_some_and(|s| s.len() > operand_limit) {
+                return false;
+            }
+            if matches!(v, Json::Bool(false)) && !matches!(ty, FieldType::Id) {
+                return true;
+            }
+            match ty {
+                FieldType::Char { .. } | FieldType::Selection { .. } => v.is_string(),
+                FieldType::Boolean => v.is_boolean(),
+                FieldType::Id | FieldType::Many2one { .. } => v.as_i64().is_some_and(|id| id > 0),
+                FieldType::Integer => v.as_i64().is_some_and(|n| i32::try_from(n).is_ok()),
+                FieldType::Float { .. } | FieldType::Monetary { .. } => {
+                    v.is_number()
+                        || v.as_str()
+                            .is_some_and(|s| s.parse::<f64>().is_ok_and(f64::is_finite))
+                }
+                _ => false,
+            }
+        })
 }
 
 fn validate_measure(ty: &FieldType, operation: &str) -> Result<()> {
@@ -679,6 +730,32 @@ pub(crate) fn single_currency(groupby: &[String], domain: &[Json], currency: &st
 mod projection_tests {
     use super::*;
     use erp_sdk::ai::ToolCallId;
+    #[test]
+    fn multi_choice_preserves_group_types_and_bounds() {
+        let city = FieldType::Char { size: None };
+        assert!(valid_choices(&city, &json!(["A", "B", false]), 3, 1));
+        assert!(valid_choices(
+            &FieldType::Boolean,
+            &json!([false, true]),
+            2,
+            1
+        ));
+        assert!(valid_choices(&FieldType::Id, &json!([1, 2]), 2, 1));
+        assert!(!valid_choices(&FieldType::Id, &json!([1, "2"]), 2, 1));
+        for invalid in [
+            json!("A"),
+            json!([]),
+            json!(["A", "B", "C"]),
+            json!(["é"]),
+            json!(["A", 1]),
+            json!([null]),
+            json!([["A"]]),
+            json!([{"id":1}]),
+        ] {
+            assert!(!valid_choices(&city, &invalid, 2, 1));
+        }
+    }
+
     #[test]
     fn measures_are_checked_against_supported_source_types() {
         assert!(validate_measure(&FieldType::Integer, "avg").is_ok());

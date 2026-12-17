@@ -19,6 +19,63 @@ export function button(label: string, click: () => void) {
   return control;
 }
 
+export type ChartMode = "bar" | "line" | "table";
+
+/** Switch only the presentation of an existing ERP result, without another query. */
+export function chartModes(panel: HTMLElement, active: ChartMode, hasTable: boolean, choose: (mode: ChartMode) => void) {
+  const heading = panel.querySelector("h4")!;
+  const header = panel.querySelector("header") ?? element("header"), choices = element("div");
+  choices.className = "ai-chart-modes";
+  choices.setAttribute("role", "group");
+  choices.setAttribute("aria-label", heading.textContent!);
+  const add = (mode: ChartMode, label: string, glyph: "chart-column" | "chart-line" | "list") => {
+    const pick = button(label, () => { if (active !== mode) choose(mode); });
+    pick.title = label;
+    pick.setAttribute("aria-label", label);
+    pick.setAttribute("aria-pressed", String(active === mode));
+    pick.replaceChildren(icon(glyph));
+    choices.append(pick);
+  };
+  add("bar", t("Bar chart"), "chart-column");
+  add("line", t("Line chart"), "chart-line");
+  if (!hasTable) add("table", t("View as table"), "list");
+  if (!header.parentElement) {
+    heading.replaceWith(header);
+    header.append(heading);
+  }
+  header.append(choices);
+}
+
+/** Short lists fit below the heading. Keep search available without reserving a row for it. */
+function compactTable(heading: HTMLElement, table: HTMLElement) {
+  const toolbar = table.querySelector<HTMLElement>(".canvas-table-toolbar")!;
+  const input = toolbar.querySelector("input")!;
+  const header = element("header"), label = t("Search this table");
+  const toggle = button(label, () => {
+    toolbar.hidden = !toolbar.hidden;
+    toggle.setAttribute("aria-expanded", String(!toolbar.hidden));
+    if (!toolbar.hidden) { input.focus(); return; }
+    if (input.value) {
+      input.value = "";
+      input.dispatchEvent(new Event("input"));
+    }
+    toggle.focus();
+  });
+  toggle.classList.add("ai-table-find");
+  toggle.setAttribute("aria-label", label);
+  toggle.title = label;
+  toggle.setAttribute("aria-expanded", "false");
+  toggle.replaceChildren(icon("search"));
+  toolbar.hidden = true;
+  input.onkeydown = event => {
+    if (event.key !== "Escape") return;
+    event.preventDefault(); event.stopPropagation();
+    toggle.click();
+  };
+  heading.replaceWith(header);
+  header.append(heading, toolbar.querySelector(".canvas-table-count")!, toggle);
+}
+
 /** Use the ERP query's exact values for metrics and detail. No totals are recomputed in the browser. */
 export function renderPanel(node: SurfaceNode<"Table" | "Chart" | "Metric">, layout: Layout, host: SurfaceHost) {
   const spec = layout.surface.panels[node.panel]!;
@@ -86,11 +143,13 @@ export function renderPanel(node: SurfaceNode<"Table" | "Chart" | "Metric">, lay
     // Short, non-negative comparisons can use the full label and value on narrow surfaces.
     if (chart === renderBarChart && series.length <= 12 && series.every(point => point.value >= 0)) {
       const maximum = Math.max(...series.map(point => point.value)) || 1;
+      const numbers = new Intl.NumberFormat(languageTag(clientLanguage()), {maximumSignificantDigits: 17});
       const bars = element("dl");
       bars.className = "ai-surface-bars";
       for (const {label, value} of series) {
         const item = element("div");
-        const figure = element("dd", value.toLocaleString(languageTag(clientLanguage()), {maximumSignificantDigits: 17}) + (unit ? " " + unit : ""));
+        const figure = element("dd", numbers.format(value) + (unit ? " " + unit : ""));
+        if (value === maximum) item.className = "is-peak";
         item.style.setProperty("--bar-width", 100 * (value / maximum) + "%");
         item.append(element("dt", label), figure);
         bars.append(item);
@@ -100,6 +159,11 @@ export function renderPanel(node: SurfaceNode<"Table" | "Chart" | "Metric">, lay
   } else if (node.component === "Metric") {
     const metrics = dashboardMetrics(data, fieldLabel);
     if (!metrics) throw new Error(t("This metric needs an ungrouped result."));
+    // A standalone count already has a report heading. Keep its type for screen readers.
+    if (spec.aggregates.length === 1 && spec.aggregates[0] === "id:count") {
+      const name = metrics.querySelector("dt");
+      if (name?.textContent === t("Count")) name.classList.add("visually-hidden");
+    }
     group.append(metrics);
   } else {
     const columns = [...spec.groupby, ...spec.aggregates];
@@ -111,6 +175,7 @@ export function renderPanel(node: SurfaceNode<"Table" | "Chart" | "Metric">, lay
     const headers = columns.map(key => ({key, label: fieldLabel(key, measures.find(m => m?.key === key)?.label)}));
     const table = renderRichTable({title, columns: headers, rows, allowExport: false});
     table.querySelector("table")?.setAttribute("aria-label", title);
+    if (rows.length <= 8) compactTable(heading, table);
     group.append(table);
   }
   group.append(source);

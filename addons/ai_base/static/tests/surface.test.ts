@@ -103,7 +103,7 @@ test("displays server figures exactly, preserves group domains and keeps output 
   expect(root.querySelector(".canvas-table-export")).toBeNull();
   expect(root.textContent).toContain("Partial results");
   const report = root.querySelector(".ai-surface-table .ai-surface-panel")!;
-  expect(report.firstElementChild?.textContent).toBe("Orders");
+  expect(report.querySelector("h4")?.textContent).toBe("Orders");
   expect(report.lastElementChild?.className).toBe("ai-surface-source");
   expect(report.querySelector("button.ai-workspace-reference")?.getAttribute("title")).toContain(spec.model);
   const choice = root.querySelector<HTMLSelectElement>(".ai-surface-table select")!;
@@ -116,6 +116,27 @@ test("displays server figures exactly, preserves group domains and keeps output 
   expect(saved).not.toMatch(/ephemeral|Transient note|123456789|USD/);
   expect(JSON.parse(saved).surface.panels[0]).toEqual(spec);
   root.dispose();
+});
+
+test("short tables reveal search on demand and Escape restores all rows", () => {
+  const root = renderSurface(answer([table], [spec], [grouped]), {company:1});
+  const find = root.querySelector<HTMLButtonElement>(".ai-table-find")!;
+  const search = root.querySelector<HTMLInputElement>(".canvas-table-search")!;
+  expect(search.parentElement!.hidden).toBe(true);
+  find.click();
+  expect(search.parentElement!.hidden).toBe(false);
+  search.value = "unmatched";
+  search.dispatchEvent(new Event("input"));
+  expect(root.querySelector("header .canvas-table-count")?.textContent).toBe("0 rows");
+  search.dispatchEvent(new KeyboardEvent("keydown",{key:"Escape"}));
+  expect(find.getAttribute("aria-expanded")).toBe("false");
+  expect(search.value).toBe("");
+  expect(root.querySelector("tbody")?.textContent).toContain("USD");
+  root.dispose();
+  const long = renderSurface(answer([table], [spec], [{...grouped,records:Array(9).fill(row)}]), {company:1});
+  expect(long.querySelector(".ai-table-find")).toBeNull();
+  expect(long.querySelector<HTMLElement>(".canvas-table-toolbar")!.hidden).toBe(false);
+  long.dispose();
 });
 
 test("tables and metrics use readable query keys only when a display label is unavailable", () => {
@@ -133,6 +154,17 @@ test("tables and metrics use readable query keys only when a display label is un
   expect(texts("dt")).toEqual(["Count","Amount total · Sum","Average order"]);
   expect(texts("dd")).toEqual(["2","2300.0400","1150.0200"]);
   root.dispose();
+});
+
+test("only the generic name of a standalone count is visually redundant", () => {
+  const panel = {...spec, groupby:[], aggregates:["id:count"]};
+  for (const label of ["Count","Open orders"]) {
+    const data = {...grouped, dimensions:[], measures:[{key:"id:count",label}], records:[{"id:count":0}]};
+    const root = renderSurface(answer([{id:"root",component:"Metric",panel:0}],[panel],[data]),{company:1});
+    expect(root.querySelector("dt")?.classList.contains("visually-hidden")).toBe(label === "Count");
+    expect(root.querySelector("dd")?.textContent).toBe("0");
+    root.dispose();
+  }
 });
 
 test("compact comparisons keep full labels, preserve zero and leave signed scales to the chart", () => {
@@ -159,6 +191,13 @@ function filtered() {
   ], [spec], [grouped]);
 }
 
+function choose(root: HTMLElement, ...indices: number[]) {
+  root.querySelector<HTMLButtonElement>(".ai-filter-toggle")!.click();
+  const boxes = root.querySelectorAll<HTMLInputElement>(".ai-surface-filter input[type=checkbox]");
+  for (const index of indices) boxes[index]!.click();
+  root.querySelector<HTMLButtonElement>(".ai-filter-apply")!.click();
+}
+
 test("linked mounts run one refresh, preserve base filters and discard late or denied responses", async () => {
   const artifact = filtered();
   const call = vi.fn().mockImplementationOnce(() => new Promise(() => {}))
@@ -169,10 +208,9 @@ test("linked mounts run one refresh, preserve base filters and discard late or d
     .mockRejectedValueOnce(new Error("Access denied"));
   const host = {company:4, rpc:{call}};
   const first = renderSurface(artifact, host), second = renderSurface(artifact, host);
-  const select = first.querySelector<HTMLSelectElement>(".ai-surface-filter select")!;
-  select.selectedIndex = 1; select.dispatchEvent(new Event("change"));
+  choose(first, 0);
   expect(call).toHaveBeenCalledTimes(1);
-  expect(second.querySelector<HTMLSelectElement>(".ai-surface-filter select")!.selectedIndex).toBe(1);
+  expect(second.querySelector(".ai-filter-toggle")!.textContent).toBe("USD");
   const through = second.querySelector<HTMLInputElement>("[aria-label='Period through']")!;
   through.value = "2026-12-31"; through.dispatchEvent(new Event("change"));
   expect(call.mock.calls[0]![3].signal.aborted).toBe(true);
@@ -188,6 +226,79 @@ test("linked mounts run one refresh, preserve base filters and discard late or d
   await vi.waitFor(() => expect(first.querySelector("[role=alert]")?.textContent).toContain("Access denied"));
   expect(second.querySelector("tbody")).toBeNull();
   first.dispose(); second.dispose();
+});
+
+test("draft choices apply once across mounts, retain typed IDs on revision and clear back to the original scope", () => {
+  const next = () => {
+    const artifact = filtered();
+    artifact.data[0] = {...grouped, records:[row, {...row, currency_id:[8,"IDR"]}, row, {...row,currency_id:null}]};
+    return artifact;
+  };
+  const artifact = next(), call = vi.fn().mockImplementation(() => new Promise(() => {}));
+  const save = vi.fn(), host = {company:1, rpc:{call}, save};
+  const first = renderSurface(artifact, host), second = renderSurface(artifact, host);
+  const toggle = (root:HTMLElement) => root.querySelector<HTMLButtonElement>(".ai-filter-toggle")!;
+  expect(toggle(first).getAttribute("aria-controls")).not.toBe(toggle(second).getAttribute("aria-controls"));
+  toggle(first).click();
+  const boxes = first.querySelectorAll<HTMLInputElement>(".ai-filter-options input[type=checkbox]");
+  expect(boxes).toHaveLength(3);
+  boxes[1]!.click();
+  boxes[0]!.click();
+  expect(call).not.toHaveBeenCalled();
+  expect(toggle(second).textContent).toBe("All");
+  first.querySelector<HTMLButtonElement>(".ai-filter-apply")!.click();
+  expect(call).toHaveBeenCalledOnce();
+  expect(toggle(second).textContent).toBe("USD, IDR");
+  updateSurface(artifact, next());
+  expect(toggle(first).textContent).toBe("USD, IDR");
+  expect(call).toHaveBeenCalledTimes(2);
+  const domain = (index:number) => JSON.parse(call.mock.calls[index]![2].definition).surface.panels[0].domain;
+  expect(domain(0)).toEqual([...spec.domain, ["currency_id","in",[2,8]]]);
+  expect(domain(1)).toEqual(domain(0));
+  second.querySelector<HTMLButtonElement>('[aria-label="Save insight"]')!.click();
+  expect(JSON.parse(save.mock.calls[0]![1]).surface.panels[0]).toEqual(spec);
+  choose(second, 2);
+  expect(domain(2)).toEqual([...spec.domain, ["currency_id","in",[2,8,false]]]);
+  expect(toggle(first).title).toBe("USD, IDR, —");
+  updateSurface(artifact, filtered());
+  expect(domain(3)).toEqual([...spec.domain, ["currency_id","=",2]]);
+  toggle(second).click();
+  second.querySelector<HTMLButtonElement>(".ai-filter-clear")!.click();
+  second.querySelector<HTMLButtonElement>(".ai-filter-apply")!.click();
+  expect(domain(4)).toEqual(spec.domain);
+  expect(toggle(first).textContent).toBe("All");
+  first.dispose(); second.dispose();
+});
+
+test("filter search retains hidden checks and Escape discards a draft without closing the dock", () => {
+  const artifact = filtered(), call = vi.fn().mockImplementation(() => new Promise(() => {}));
+  artifact.data[0] = {...grouped,records:Array.from({length:12},(_,i) => ({...row,currency_id:[i+1,"Unit " + i]}))};
+  const root = renderSurface(artifact, {company:1,rpc:{call}});
+  const toggle = root.querySelector<HTMLButtonElement>(".ai-filter-toggle")!;
+  const search = root.querySelector<HTMLInputElement>(".ai-filter-options input[type=search]")!;
+  const boxes = root.querySelectorAll<HTMLInputElement>(".ai-filter-options input[type=checkbox]");
+  toggle.click();
+  expect(search.hidden).toBe(false);
+  boxes[0]!.click();
+  search.value = "unit 9"; search.dispatchEvent(new Event("input"));
+  expect(boxes[0]!.parentElement!.hidden).toBe(true);
+  expect(boxes[9]!.parentElement!.hidden).toBe(false);
+  boxes[9]!.click();
+  root.querySelector<HTMLButtonElement>(".ai-filter-apply")!.click();
+  expect(toggle.textContent).toBe("Unit 0, Unit 9");
+  toggle.click();
+  expect(search.value).toBe("");
+  boxes[1]!.click();
+  const outer = vi.fn();
+  root.addEventListener("keydown", outer);
+  boxes[1]!.dispatchEvent(new KeyboardEvent("keydown",{key:"Escape",bubbles:true}));
+  expect(outer).not.toHaveBeenCalled();
+  expect(toggle.getAttribute("aria-expanded")).toBe("false");
+  toggle.click();
+  expect(boxes[1]!.checked).toBe(false);
+  root.querySelector<HTMLButtonElement>(".ai-filter-apply")!.click();
+  expect(call).toHaveBeenCalledOnce();
+  root.dispose();
 });
 
 test("rejects inverted date ranges and aborts ongoing reads after the last mount is disposed", () => {
@@ -209,13 +320,12 @@ test("a compatible revision re-applies filters once across mounts and cancels ob
   const call = vi.fn().mockImplementation(() => new Promise(() => {}));
   const artifact = filtered(), host = {company:1, rpc:{call}};
   const first = renderSurface(artifact, host), second = renderSurface(artifact, host);
-  const select = first.querySelector<HTMLSelectElement>(".ai-surface-filter select")!;
-  select.selectedIndex = 1; select.dispatchEvent(new Event("change"));
+  choose(first, 0);
   updateSurface(artifact, {...filtered(), title:"New report"});
   expect(call).toHaveBeenCalledTimes(2);
   expect(call.mock.calls[0]![3].signal.aborted).toBe(true);
   expect(JSON.parse(call.mock.calls[1]![2].definition).surface.panels[0].domain).toEqual([...spec.domain, ["currency_id","=",2]]);
-  expect(second.querySelector<HTMLSelectElement>(".ai-surface-filter select")!.selectedIndex).toBe(1);
+  expect(second.querySelector(".ai-filter-toggle")!.textContent).toBe("USD");
   expect(first.querySelector("tbody")).toBeNull();
   first.dispose();
   expect(call.mock.calls[1]![3].signal.aborted).toBe(false);
@@ -261,7 +371,8 @@ test("Indonesian controls translate known headings, preserve ERP labels, exact v
     const texts = (selector:string) => [...root.querySelectorAll(selector)].map(el => el.textContent);
     expect(texts("th > span:first-child")).toEqual(["Kota","Jumlah","Omzet {lokal}"]);
     expect(texts("td")).toEqual(["Count","2.314","12345.67890"]);
-    expect(texts(".ai-surface-filter option")).toEqual(["Semua","Count"]);
+    expect(texts(".ai-filter-toggle, .ai-filter-options label")).toEqual(["Semua","Count"]);
+    expect(texts(".ai-filter-clear, .ai-filter-apply")).toEqual(["Hapus pilihan","Terapkan"]);
     expect(root.querySelector('[aria-label="Atur ulang filter"]')).not.toBeNull();
     expect(root.querySelector(".canvas-table-count")?.textContent).toBe("1 baris");
     expect(root.querySelector(".canvas-table-search")?.getAttribute("placeholder")).toBe("Cari di tabel…");
@@ -289,4 +400,32 @@ test("Indonesian controls translate known headings, preserve ERP labels, exact v
     expect(fallback.querySelector("th")?.textContent).toBe("City");
     fallback.dispose();
   } finally { setClientLanguage("en_US"); }
+});
+
+test("chart display changes follow the answer, preserve exact table values and save only the chosen layout", () => {
+  const chart = {id:"root", component:"Chart", panel:0, variant:"bar"};
+  const artifact = answer([chart], [spec], [grouped]);
+  const save = vi.fn(), call = vi.fn();
+  const chat = renderSurface(artifact, {company:1, rpc:{call}});
+  const canvas = renderSurface(artifact, {company:1, save});
+  const pick = (view: HTMLElement, label: string) =>
+    view.querySelector<HTMLButtonElement>(`.ai-chart-modes button[aria-label="${label}"]`)!;
+  pick(chat,"Line chart").click();
+  expect(pick(canvas,"Line chart").getAttribute("aria-pressed")).toBe("true");
+  expect(canvas.querySelector(".canvas-line-chart")).not.toBeNull();
+  pick(canvas,"View as table").click();
+  expect(chat.querySelector("tbody")?.textContent).toBe("USD" + row["amount_total:sum"]);
+  canvas.querySelector<HTMLButtonElement>(".ai-surface-toolbar .erp-button-primary")!.click();
+  const definition = save.mock.calls[0]![1];
+  expect(JSON.parse(definition).surface.components).toEqual([table]);
+  expect(() => validateSurface({...artifact, definition})).not.toThrow();
+  expect(definition).not.toContain("USD");
+  expect(call).not.toHaveBeenCalled();
+  updateSurface(artifact, answer([
+    {id:"root", component:"Row", children:["plot","detail"]},
+    {...chart,id:"plot"}, {...table,id:"detail"},
+  ],[spec],[grouped]));
+  expect(pick(canvas,"View as table")).toBeNull();
+  expect(pick(chat,"Bar chart").getAttribute("aria-pressed")).toBe("true");
+  chat.dispose(); canvas.dispose();
 });

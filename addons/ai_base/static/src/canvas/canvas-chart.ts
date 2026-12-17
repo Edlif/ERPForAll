@@ -1,4 +1,5 @@
 /*! SPDX-License-Identifier: MIT OR Apache-2.0 */
+import { clientLanguage, languageTag, t } from "@erpforall/client";
 
 export type ChartPoint = {
   label: string;
@@ -47,24 +48,16 @@ function svgEl<K extends keyof SVGElementTagNameMap>(
   return node;
 }
 
-function formatNum(val: number, unit?: string): string {
-  const formatted = new Intl.NumberFormat("id-ID", { maximumFractionDigits: 2 }).format(val);
-  return unit ? `${formatted} ${unit}` : formatted;
-}
-
-/** Compact financial / analytical formatter for Y-axis ticks & dense data labels. */
-function formatCompact(val: number): string {
-  const abs = Math.abs(val);
-  const sign = val < 0 ? "-" : "";
-  if (abs >= 1e12) return `${sign}${trimZero((abs / 1e12).toFixed(1))}T`;
-  if (abs >= 1e9) return `${sign}${trimZero((abs / 1e9).toFixed(1))}B`;
-  if (abs >= 1e6) return `${sign}${trimZero((abs / 1e6).toFixed(1))}M`;
-  if (abs >= 1e4) return `${sign}${trimZero((abs / 1e3).toFixed(1))}K`;
-  return new Intl.NumberFormat("id-ID", { maximumFractionDigits: 2 }).format(val);
-}
-
-function trimZero(raw: string): string {
-  return raw.endsWith(".0") ? raw.slice(0, -2) : raw;
+/** Reserve rounding for axis labels. Detail always uses the full value in the reader's language. */
+function chartNumbers(unit?: string) {
+  const locale = languageTag(clientLanguage());
+  const exact = new Intl.NumberFormat(locale, {maximumSignificantDigits: 17});
+  const compact = new Intl.NumberFormat(locale, {notation: "compact", maximumFractionDigits: 1});
+  const small = new Intl.NumberFormat(locale, {maximumSignificantDigits: 4});
+  return {
+    full: (value: number) => exact.format(value) + (unit ? " " + unit : ""),
+    label: (value: number) => (Math.abs(value) >= 1e4 ? compact : small).format(value),
+  };
 }
 
 function truncateLabel(label: string, maxChars: number): string {
@@ -140,11 +133,11 @@ function computeCartesianGeometry(series: ChartPoint[]): AxisGeometry {
   }
 
   const plotLeft = 64;
-  const plotRightPad = 64;
+  const plotRightPad = series.length === 1 ? plotLeft : 24;
   const plotTop = 26;
-  const angled = series.length > 6 || series.some(p => p.label.length > 14 && series.length > 4);
-  const plotBottomPad = angled ? 76 : 42;
-  const plotHeight = 232;
+  const angled = series.length > 6 || series.some(p => p.label.length > 10 && series.length > 4);
+  const plotBottomPad = (angled ? 82 : 36) + (rawMin < 0 ? 18 : 0);
+  const plotHeight = 212;
 
   const minBandWidth = series.length > 8 ? 64 : 76;
   const svgWidth = Math.max(680, plotLeft + plotRightPad + series.length * minBandWidth);
@@ -191,6 +184,7 @@ function drawCartesianAxes(
   svg: SVGSVGElement,
   geom: AxisGeometry,
   series: ChartPoint[],
+  labelFor: (value: number) => string,
 ): { baseline: number; band: number } {
   const baseline = geom.yAt(0);
   const rightEdge = geom.plotLeft + geom.plotWidth;
@@ -225,13 +219,13 @@ function drawCartesianAxes(
       { x: geom.plotLeft - 10, y: y + 4, "text-anchor": "end" },
       "canvas-axis-tick",
     );
-    label.textContent = formatCompact(tick);
+    label.textContent = labelFor(tick);
     svg.append(label);
   }
 
   // X-axis category labels
   const band = geom.plotWidth / Math.max(series.length, 1);
-  const axisBottom = geom.plotTop + geom.plotHeight;
+  const axisBottom = geom.plotTop + geom.plotHeight + (geom.minVal < 0 ? 18 : 0);
   series.forEach((point, i) => {
     const cx = geom.plotLeft + band * (i + 0.5);
     const cy = axisBottom + (geom.angled ? 14 : 20);
@@ -239,11 +233,72 @@ function drawCartesianAxes(
       ? { x: cx, y: cy, "text-anchor": "end", transform: `rotate(-30 ${cx} ${cy})` }
       : { x: cx, y: cy, "text-anchor": "middle" };
     const textLabel = svgEl("text", attrs, "canvas-axis-label");
-    textLabel.textContent = truncateLabel(point.label, geom.angled ? 18 : 16);
+    textLabel.textContent = truncateLabel(point.label, geom.angled ? 11 : Math.min(24, Math.floor(band / 9)));
     svg.append(textLabel);
   });
 
   return { baseline, band };
+}
+
+/** One tab stop per chart. Every category, including a zero-height bar, has a full-width hit target. */
+function appendPlot(
+  container: HTMLElement, svg: SVGSVGElement, geom: AxisGeometry, series: ChartPoint[], full: (value: number) => string,
+) {
+  const scroll = document.createElement("div");
+  scroll.className = "canvas-chart-scroll";
+  const detail = document.createElement("output");
+  detail.className = "canvas-chart-detail";
+  scroll.append(svg);
+  container.append(scroll, detail);
+
+  const band = geom.plotWidth / series.length;
+  let index = 0;
+  const targets = series.map((_, i) => {
+    const x = geom.plotLeft + band * (i + 0.5);
+    const target = svgEl("path", {d: `M ${x} 0 V ${geom.svgHeight}`, "stroke-width": band}, "canvas-chart-target");
+    target.onpointerenter = () => show(i);
+    target.onclick = () => show(i);
+    svg.append(target);
+    return target;
+  });
+  function hide() {
+    targets[index]!.classList.remove("is-active");
+    detail.textContent = "";
+  }
+  function show(next: number) {
+    targets[index]!.classList.remove("is-active");
+    index = next;
+    const point = series[index]!;
+    targets[index]!.classList.add("is-active");
+    detail.classList.toggle("at-start", index >= series.length / 2);
+    detail.textContent = `${point.label} · ${full(point.value)}`;
+  }
+  svg.setAttribute("tabindex", "0");
+  svg.setAttribute("aria-keyshortcuts", "ArrowLeft ArrowRight Home End Escape");
+  svg.onfocus = () => show(index);
+  svg.onblur = hide;
+  svg.onpointerleave = () => { if (!svg.matches(":focus-visible")) hide(); };
+  svg.onkeydown = event => {
+    if (event.altKey || event.ctrlKey || event.metaKey) return;
+    switch (event.key) {
+      case "Escape":
+        if (detail.textContent) {
+          event.preventDefault();
+          event.stopPropagation();
+          hide();
+        }
+        return;
+      case "ArrowLeft": show(Math.max(index - 1, 0)); break;
+      case "ArrowRight": show(Math.min(index + 1, series.length - 1)); break;
+      case "Home": show(0); break;
+      case "End": show(series.length - 1); break;
+      default: return;
+    }
+    event.preventDefault();
+    if (scroll.scrollWidth > scroll.clientWidth) {
+      targets[index]!.scrollIntoView({block: "nearest", inline: "center"});
+    }
+  };
 }
 
 /**
@@ -256,7 +311,7 @@ export function renderBarChart(spec: ChartSpec): HTMLElement {
   const series = normalizeSeries(spec.series);
   const unit = spec.unit;
   if (!series.length) {
-    container.textContent = "Tidak ada data untuk ditampilkan.";
+    container.textContent = t("No data to display.");
     return container;
   }
 
@@ -270,7 +325,7 @@ export function renderBarChart(spec: ChartSpec): HTMLElement {
       width: "100%",
       preserveAspectRatio: "xMidYMid meet",
       role: "img",
-      "aria-label": spec.title || "Grafik Batang",
+      "aria-label": spec.title || t("Bar"),
     },
     "canvas-chart-svg",
   );
@@ -278,7 +333,9 @@ export function renderBarChart(spec: ChartSpec): HTMLElement {
     svg.style.minWidth = `${geom.svgWidth}px`;
   }
 
-  const { baseline, band } = drawCartesianAxes(svg, geom, series);
+  const numbers = chartNumbers(unit);
+  const { baseline, band } = drawCartesianAxes(svg, geom, series, numbers.label);
+  const peak = series.reduce((maximum, point) => Math.max(maximum, point.value), 0);
   const barWidth = Math.min(44, Math.max(16, band * 0.54));
   const showValueLabels = series.length <= 10;
 
@@ -288,7 +345,7 @@ export function renderBarChart(spec: ChartSpec): HTMLElement {
     const valueY = geom.yAt(point.value);
     const barHeight = Number(Math.abs(valueY - baseline).toFixed(2));
     const y = point.value < 0 ? baseline : valueY;
-    const color = point.color || (point.value < 0 ? "var(--palette-1)" : "var(--accent)");
+    const color = point.color || (point.value < 0 ? "var(--palette-1)" : point.value === peak ? "var(--accent)" : "var(--chart-secondary)");
 
     const rect = svgEl(
       "rect",
@@ -303,9 +360,9 @@ export function renderBarChart(spec: ChartSpec): HTMLElement {
       "canvas-bar",
     );
 
-    const titleEl = svgEl("title");
-    titleEl.textContent = `${point.label}: ${formatNum(point.value, unit)}`;
-    rect.append(titleEl);
+    const title = svgEl("title");
+    title.textContent = `${point.label} · ${numbers.full(point.value)}`;
+    rect.append(title);
     svg.append(rect);
 
     if (showValueLabels) {
@@ -318,15 +375,12 @@ export function renderBarChart(spec: ChartSpec): HTMLElement {
         },
         "canvas-bar-value",
       );
-      textVal.textContent = formatCompact(point.value);
+      textVal.textContent = numbers.label(point.value);
       svg.append(textVal);
     }
   });
 
-  const scrollWrap = document.createElement("div");
-  scrollWrap.className = "canvas-chart-scroll";
-  scrollWrap.append(svg);
-  container.append(scrollWrap);
+  appendPlot(container, svg, geom, series, numbers.full);
   return container;
 }
 
@@ -340,7 +394,7 @@ export function renderLineChart(spec: ChartSpec): HTMLElement {
   const series = normalizeSeries(spec.series);
   const unit = spec.unit;
   if (!series.length) {
-    container.textContent = "Tidak ada data untuk ditampilkan.";
+    container.textContent = t("No data to display.");
     return container;
   }
 
@@ -354,7 +408,7 @@ export function renderLineChart(spec: ChartSpec): HTMLElement {
       width: "100%",
       preserveAspectRatio: "xMidYMid meet",
       role: "img",
-      "aria-label": spec.title || "Grafik Tren",
+      "aria-label": spec.title || t("Line"),
     },
     "canvas-chart-svg",
   );
@@ -372,7 +426,8 @@ export function renderLineChart(spec: ChartSpec): HTMLElement {
   defs.append(linearGrad);
   svg.append(defs);
 
-  const { baseline, band } = drawCartesianAxes(svg, geom, series);
+  const numbers = chartNumbers(unit);
+  const { baseline, band } = drawCartesianAxes(svg, geom, series, numbers.label);
 
   const points = series.map((point, i) => ({
     x: Number((geom.plotLeft + band * (i + 0.5)).toFixed(2)),
@@ -418,9 +473,9 @@ export function renderLineChart(spec: ChartSpec): HTMLElement {
       "canvas-line-point",
     );
 
-    const titleEl = svgEl("title");
-    titleEl.textContent = `${point.label}: ${formatNum(point.value, unit)}`;
-    circle.append(titleEl);
+    const title = svgEl("title");
+    title.textContent = `${point.label} · ${numbers.full(point.value)}`;
+    circle.append(title);
     svg.append(circle);
 
     if (showPointLabels) {
@@ -433,15 +488,12 @@ export function renderLineChart(spec: ChartSpec): HTMLElement {
         },
         "canvas-bar-value",
       );
-      textVal.textContent = formatCompact(point.value);
+      textVal.textContent = numbers.label(point.value);
       svg.append(textVal);
     }
   });
 
-  const scrollWrap = document.createElement("div");
-  scrollWrap.className = "canvas-chart-scroll";
-  scrollWrap.append(svg);
-  container.append(scrollWrap);
+  appendPlot(container, svg, geom, series, numbers.full);
   return container;
 }
 
@@ -455,10 +507,12 @@ export function renderDonutChart(spec: ChartSpec): HTMLElement {
   const series = normalizeSeries(spec.series);
   const unit = spec.unit;
   if (!series.length) {
-    container.textContent = "Tidak ada data untuk ditampilkan.";
+    container.textContent = t("No data to display.");
     return container;
   }
 
+  const numbers = chartNumbers(unit);
+  const percent = new Intl.NumberFormat(languageTag(clientLanguage()), {style: "percent", minimumFractionDigits: 1});
   const total = series.reduce((acc, p) => acc + Math.max(0, p.value), 0);
   const size = 216;
   const radius = 78;
@@ -472,7 +526,7 @@ export function renderDonutChart(spec: ChartSpec): HTMLElement {
       width: size,
       height: size,
       role: "img",
-      "aria-label": spec.title || "Grafik Donat",
+      "aria-label": spec.title || t("Donut"),
     },
     "canvas-donut-svg",
   );
@@ -518,7 +572,7 @@ export function renderDonutChart(spec: ChartSpec): HTMLElement {
     );
 
     const titleEl = svgEl("title");
-    titleEl.textContent = `${point.label}: ${formatNum(val, unit)} (${(fraction * 100).toFixed(1)}%)`;
+    titleEl.textContent = `${point.label}: ${numbers.full(val)} (${percent.format(fraction)})`;
     circle.append(titleEl);
 
     svg.append(circle);
@@ -538,9 +592,9 @@ export function renderDonutChart(spec: ChartSpec): HTMLElement {
     { x: center, y: center + 14, "text-anchor": "middle" },
     "canvas-donut-total-value",
   );
-  totalText.textContent = formatCompact(total);
+  totalText.textContent = numbers.label(total);
   const totalTip = svgEl("title");
-  totalTip.textContent = formatNum(total, unit);
+  totalTip.textContent = numbers.full(total);
   totalText.append(totalTip);
 
   svg.append(centerLabel, totalText);
@@ -560,7 +614,7 @@ export function renderDonutChart(spec: ChartSpec): HTMLElement {
   legend.className = "canvas-donut-legend";
   series.forEach((p, i) => {
     const val = Math.max(0, p.value);
-    const pct = total > 0 ? `${((val / total) * 100).toFixed(1)}%` : "0%";
+    const pct = percent.format(total > 0 ? val / total : 0);
 
     const li = document.createElement("li");
     const dot = document.createElement("span");
@@ -574,7 +628,7 @@ export function renderDonutChart(spec: ChartSpec): HTMLElement {
 
     const valSpan = document.createElement("strong");
     valSpan.className = "canvas-legend-value";
-    valSpan.textContent = formatNum(p.value, unit);
+    valSpan.textContent = numbers.full(p.value);
 
     const pctSpan = document.createElement("span");
     pctSpan.className = "canvas-legend-pct";

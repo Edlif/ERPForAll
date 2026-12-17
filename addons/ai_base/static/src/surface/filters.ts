@@ -3,9 +3,10 @@ import { fieldLabel } from "../surface-i18n.js";
 import { icon, t } from "@erpforall/client";
 import { display, object } from "../surface-data.js";
 import type { Layout, SurfaceNode } from "./catalog.js";
-import { element } from "./panels.js";
+import { button, element } from "./panels.js";
 
-type Selection = {choice?: string; from?: string; through?: string};
+type Selection = {choices?: string[]; from?: string; through?: string};
+let nextFilter = 0;
 
 /** Keep the original options when a narrowed result comes back, including relation IDs. */
 export class SurfaceFilter {
@@ -23,7 +24,7 @@ export class SurfaceFilter {
         if (value !== null && !["string", "boolean", "number"].includes(typeof value)) {
           throw new Error(t("Invalid filter value."));
         }
-        this.choices.set(JSON.stringify(value), {value: value ?? false, label: display(cell)});
+        this.choices.set(JSON.stringify(value), {value: value ?? false, label: display(cell) || "—"});
       }
     }
   }
@@ -34,19 +35,21 @@ export class SurfaceFilter {
     if (old.node.field !== field || old.node.kind !== kind) return false;
     const models = new Set(old.node.panels.map(i => prior.surface.panels[i]!.model));
     if (!panels.every(i => models.has(current.surface.panels[i]!.model))) return false;
-    const {choice, from, through} = old.value;
-    if (choice && !this.choices.has(choice)) return false;
-    this.value = {...old.value};
-    return !!(choice || from || through);
+    const {choices, from, through} = old.value;
+    this.value = {...old.value, choices: choices?.filter(key => this.choices.has(key))};
+    return !!(this.value.choices?.length || from || through);
   }
 
   constraints(): unknown[] {
-    const {choice, from, through} = this.value;
+    const {choices, from, through} = this.value;
     const {field} = this.node;
-    if (choice) {
-      const option = this.choices.get(choice);
-      if (!option) throw new Error(t("Choose one of the available values."));
-      return [[field, "=", option.value]];
+    if (choices?.length) {
+      const values = choices.map(key => {
+        const option = this.choices.get(key);
+        if (!option) throw new Error(t("Invalid filter value."));
+        return option.value;
+      });
+      return [values.length === 1 ? [field, "=", values[0]] : [field, "in", values]];
     }
     if (from && through && through < from) throw new Error(t("The end date is before the start date."));
     const range: unknown[] = [];
@@ -67,27 +70,94 @@ export class SurfaceFilter {
     const legend = element("legend", label);
     legend.prepend(icon(this.node.kind === "choice" ? "sliders-horizontal" : "calendar-days"));
     field.append(legend);
-    const bind = (input: HTMLInputElement | HTMLSelectElement, key: keyof Selection, name: string) => {
+    if (this.node.kind === "choice") {
+      this.choiceControl(field, label, onChange, sync);
+      return field;
+    }
+    const bind = (input: HTMLInputElement, key: "from" | "through", name: string) => {
       input.setAttribute("aria-label", name);
       input.onchange = () => { this.value[key] = input.value; onChange(); };
       sync.add(() => { input.value = this.value[key] ?? ""; });
       field.append(input);
     };
-    if (this.node.kind === "choice") {
-      const select = element("select");
-      const all = element("option", t("All")); all.value = ""; select.append(all);
-      for (const [value, entry] of this.choices) {
-        const option = element("option", entry.label); option.value = value; select.append(option);
-      }
-      bind(select, "choice", label);
-    } else {
-      const from = element("input"), through = element("input");
-      from.type = through.type = "date";
-      bind(from, "from", t("{label} from", {label}));
-      field.append(element("span", t("to")));
-      bind(through, "through", t("{label} through", {label}));
-    }
+    const from = element("input"), through = element("input");
+    from.type = through.type = "date";
+    bind(from, "from", t("{label} from", {label}));
+    field.append(element("span", t("to")));
+    bind(through, "through", t("{label} through", {label}));
     return field;
+  }
+
+  /** Keep a local draft until Apply. Only the committed values travel between chat and Canvas. */
+  private choiceControl(field: HTMLFieldSetElement, label: string, onChange: () => void, sync: Set<() => void>) {
+    const panel = element("div"), list = element("div"), actions = element("div");
+    panel.id = "ai-filter-options-" + ++nextFilter;
+    panel.className = "ai-filter-options";
+    const caption = element("span"), extra = element("span");
+    const toggle = button("", () => expand(!!panel.hidden));
+    toggle.classList.add("ai-filter-toggle");
+    toggle.disabled = !this.choices.size;
+    toggle.setAttribute("aria-controls", panel.id);
+    toggle.append(caption, extra, icon("chevron-down"));
+    const boxes = [...this.choices].map(([key, choice]) => {
+      const item = element("label", choice.label), box = element("input");
+      box.type = "checkbox";
+      item.prepend(box);
+      list.append(item);
+      return {key, box, item};
+    });
+    const search = element("input"), empty = element("span", t("No matching options."));
+    search.type = "search";
+    search.placeholder = t("Search options…");
+    search.setAttribute("aria-label", search.placeholder);
+    search.hidden = boxes.length <= 8;
+    const find = () => {
+      const term = search.value.trim().toLocaleLowerCase();
+      for (const {item} of boxes) item.hidden = !item.textContent!.toLocaleLowerCase().includes(term);
+      empty.hidden = boxes.some(({item}) => !item.hidden);
+    };
+    search.oninput = find;
+    const expand = (open: boolean) => {
+      panel.hidden = !open;
+      toggle.setAttribute("aria-expanded", String(open));
+      if (open) {
+        search.value = ""; find();
+        for (const {key, box} of boxes) box.checked = this.value.choices?.includes(key) ?? false;
+      }
+    };
+    const clear = button(t("Clear selection"), () => {
+      for (const {box} of boxes) box.checked = false;
+      search.value = ""; find();
+    });
+    clear.classList.add("ai-filter-clear");
+    const apply = button(t("Apply"), () => {
+      const choices = boxes.filter(({box}) => box.checked).map(({key}) => key);
+      expand(false); toggle.focus();
+      const old = this.value.choices ?? [];
+      if (old.length === choices.length && choices.every(key => old.includes(key))) return;
+      this.value = {choices};
+      onChange();
+    });
+    apply.classList.add("ai-filter-apply", "erp-button-primary");
+    field.onkeydown = event => {
+      if (event.key !== "Escape" || panel.hidden) return;
+      event.preventDefault(); event.stopPropagation();
+      expand(false); toggle.focus();
+    };
+    actions.append(clear, apply);
+    panel.append(search, list, empty, actions);
+    field.append(toggle, panel);
+    let shown: Selection | undefined;
+    sync.add(() => {
+      if (shown === this.value) return;
+      shown = this.value;
+      expand(false);
+      const labels = (shown.choices ?? []).map(key => this.choices.get(key)!.label);
+      toggle.title = labels.join(", ") || t("All");
+      toggle.setAttribute("aria-label", label + " · " + toggle.title);
+      caption.textContent = labels.slice(0, 2).join(", ") || t("All");
+      extra.textContent = labels.length > 2 ? "+" + (labels.length - 2) : "";
+    });
   }
 }
 

@@ -41,7 +41,7 @@ pub fn spec(keys: &[String]) -> Result<ToolSpec> {
         return Err(Error::validation("Invalid assistant component key."));
     }
     let mut description = String::from(
-        "JSON array of up to 64 flat nodes with unique id and component, root id root, depth <=8. Row/Column/Grid/Card: children (id array). Tabs/Stepper: children and labels. Text/Badge/Alert: text (plain). Divider. Metric/Chart/Table: panel (zero-based index in successful aggregate_records results of this turn, in order, max 8), optional title, Chart variant bar/line. Metric needs ungrouped totals. Filter: field, panels (indices), kind date or choice (grouped field), label. ActionForm: name (exact offered action); no values. Artifact: index of existing render_canvas output (zero-based). No HTML, code, URLs or raw figures.",
+        "JSON array of up to 64 flat nodes with unique id and component, root id root, depth <=8. Row/Column/Grid/Card: children (id array). Tabs/Stepper: children and labels. Text/Badge/Alert: text (plain). Divider. Metric/Chart/Table: panel (zero-based index in successful aggregate_records results of this turn, in order, max 8), optional title, Chart variant bar/line. Metric needs ungrouped totals. Filter: field, panels (indices), kind date or choice, label. One choice filter lets the user select one or more groups. Link it only to panels grouped by that field. ActionForm: name (exact offered action); no values. Artifact: index of existing render_canvas output (zero-based). No HTML, code, URLs or raw figures.",
     );
     if !keys.is_empty() {
         description.push_str(&format!(
