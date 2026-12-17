@@ -125,6 +125,9 @@ impl Catalog {
     pub(crate) fn seal(&mut self) {
         self.sealed = true;
     }
+    pub(crate) fn has_offers(&self) -> bool {
+        !self.offers.is_empty()
+    }
     pub(crate) fn offered(&self, name: &str) -> bool {
         self.offers.contains_key(name)
     }

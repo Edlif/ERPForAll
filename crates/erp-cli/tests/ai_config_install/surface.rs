@@ -12,6 +12,16 @@ fn interactive_dashboard_uses_the_authenticated_read_and_can_be_revised() {
         let db = TestDb::create().await.unwrap();
         let retail = super::retail::install(&db).await;
         let mut tx = retail.installed.begin(SUPERUSER_ID).await.unwrap();
+        // The provider sees an English question. The shell still uses the user's locale.
+        tx.execute("UPDATE res_lang SET active=true WHERE code='id_ID'", &[])
+            .await
+            .unwrap();
+        tx.execute(
+            "UPDATE res_users SET lang='id_ID' WHERE id=$1",
+            &[&retail.users[1].get()],
+        )
+        .await
+        .unwrap();
         let env = tx.env().with_context([(
             "allowed_company_ids",
             erp_sdk::Value::list([erp_sdk::Value::Int(retail.company)]),
@@ -78,10 +88,26 @@ fn interactive_dashboard_uses_the_authenticated_read_and_can_be_revised() {
                 let instructions = first["messages"][0]["content"].to_string();
                 assert!(instructions.contains("Use compose_ui for interactive dashboards"));
                 assert!(instructions.contains("skip render_canvas"));
+                if !revise {
+                    assert!(instructions.contains("a Metric bound to that panel"));
+                }
                 assert!(!instructions.contains("pivot or dashboard, use render_canvas"));
                 if revise {
                     assert!(first["messages"].to_string().contains("previous_layout"));
                 }
+                let prior = if revise {
+                    None
+                } else {
+                    assert!(
+                        !first["tools"]
+                            .as_array()
+                            .unwrap()
+                            .iter()
+                            .any(|v| v["function"]["name"] == "render_canvas")
+                    );
+                    let prose = json!({"role":"assistant","content":"Here is a summary."});
+                    Some(super::history_turn::exchange(&provider, prose, "stop").await)
+                };
                 let layout = json!([{"id":"root","component":"Grid","children":["choice","plot"]},
                     {"id":"choice","component":"Filter","field":"state","panels":[0],"kind":"choice","label":"Status"},
                     {"id":"plot","component":"Chart","variant":if revise {"line"} else {"bar"},"panel":0}]);
@@ -92,12 +118,26 @@ fn interactive_dashboard_uses_the_authenticated_read_and_can_be_revised() {
                 );
                 let received =
                     super::history_turn::exchange(&provider, compose, "tool_calls").await;
-                tool_result(&received, "groups")
+                if let Some(prior) = prior {
+                    let tools = received["tools"].as_array().unwrap();
+                    assert_eq!(tools.len(), 1);
+                    assert_eq!(tools[0]["function"]["name"], "compose_ui");
+                    let correction = received["messages"].as_array().unwrap().last().unwrap();
+                    assert_eq!(correction["role"], "user");
+                    let hint = correction["content"][0]["text"].as_str().unwrap();
+                    assert!(hint.contains(r#""groupby":["state"]"#));
+                    assert!(hint.contains(r#""panel":0"#));
+                    assert!(!hint.contains("TEST-ORDER"));
+                    tool_result(&prior, "groups")
+                } else {
+                    tool_result(&received, "groups")
+                }
             };
             let (source, response) = tokio::join!(answer, browser);
             let response = response.unwrap();
             assert_eq!(response.status, 200, "{}", response.body);
             let result: Value = serde_json::from_str(&response.body).unwrap();
+            assert_eq!(result["text"], "Tampilan interaktif siap digunakan.");
             session = result["session_id"].as_i64();
             assert!(session.is_some());
             let view = &result["ui"]["createSurface"];

@@ -57,6 +57,31 @@ impl Composer {
         }
     }
 
+    pub(super) fn has_reads(&self) -> bool {
+        !self.reads.is_empty()
+    }
+
+    // Hints describe only the indices and grouping keys already returned to the provider.
+    // Never repeat record values, domains or action arguments in a correction.
+    pub(super) fn correction(
+        &self,
+        request: analysis::SurfaceRequest,
+        actions: &Catalog,
+    ) -> Option<String> {
+        match request {
+            analysis::SurfaceRequest::Form if actions.has_offers() => Some(
+                "The requested form is missing. Call compose_ui now with ActionForm for the matching offered action. If the target is ambiguous or unavailable, ask for clarification instead.".into()
+            ),
+            analysis::SurfaceRequest::Dashboard if self.has_reads() => {
+                let panels: Vec<_> = self.reads.iter().enumerate().map(|(panel, (read, _))| {
+                    json!({"panel":panel,"groupby":read.value()["groupby"]})
+                }).collect();
+                Some(format!("The interactive view is missing. Call compose_ui now. Reuse the same panel for the chart and table. A choice Filter can only target panels grouped by its field. Available panels: {}", Json::Array(panels)))
+            }
+            _ => None,
+        }
+    }
+
     pub(super) fn staged(&self) -> bool {
         self.layout.is_some()
     }

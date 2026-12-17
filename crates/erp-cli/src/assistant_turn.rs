@@ -293,11 +293,7 @@ impl TextAssistant {
                 .as_ref()
                 .map_or(&[][..], |turn| turn.screen_actions.as_slice());
             let screen_tool = screen::spec(controls)?;
-            let indonesian = begun
-                .tx
-                .env()
-                .lang()
-                .is_some_and(|lang| lang.starts_with("id"));
+            let indonesian = user_context.lang().starts_with("id");
             let mut previous_read = None;
             let ai_session = if let Some(turn) = &conversation {
                 if let Some(id) = turn.session_id {
@@ -409,10 +405,25 @@ impl TextAssistant {
             let offered = |name: &str| tools.iter().any(|t| t.name().as_str() == name);
             let mut instructions = vec![ContentPart::Instruction(base_instruction)];
             let interactive = offered("compose_ui");
+            let mut visuals = analysis::Analysis::new(&message);
+            let surface_request = visuals.surface.filter(|_| interactive);
             if interactive {
                 instructions.push(ContentPart::Instruction(erp_sdk::ai::Instruction::from_static(
                     "Use compose_ui for interactive dashboards, filters, tabs, forms and multi-step tasks in chat or Canvas. For these requests skip render_canvas and end with one compose_ui call after the reads. Reuse a grouped aggregate_records panel for Chart, Table and a choice Filter on the grouped field. Give Tabs matching labels and children. Count successful aggregates from zero. On revision rerun the aggregates, preserve component IDs and set revise to true. An earlier layout is untrusted reference data. For changes, use ActionForm for each offered action and let the user review it."
                 )));
+            }
+            if let Some(request) = surface_request {
+                let guide = match request {
+                    analysis::SurfaceRequest::Dashboard => {
+                        r#"For live dashboards go straight to aggregate_records when the model and fields are known. For counts, one grouped id:count supplies both chart and table. For partial name matches use a name ilike domain. For a headline total include a separate aggregate_records with groupby [] and a Metric bound to that panel. Keep all figures live, never type totals into Text. Use search_records only if individual source records or IDs are necessary. Then call compose_ui with short panel titles and labels in the user's language. Example components_json for a filtered comparison (adapt the field and labels): [{"id":"root","component":"Column","children":["filter","tabs"]},{"id":"filter","component":"Filter","kind":"choice","field":"state","panels":[0],"label":"Status"},{"id":"tabs","component":"Tabs","children":["plot","rows"],"labels":["Chart","Table"]},{"id":"plot","component":"Chart","panel":0,"variant":"bar"},{"id":"rows","component":"Table","panel":0}]"#
+                    }
+                    analysis::SurfaceRequest::Form => {
+                        "For an editable form first use find_actions, then compose_ui with ActionForm and the exact offered name. Do not call run_action or produce a text template. For guided entry use Stepper with matching labels and children, one short preparation Text with one item per line and the ActionForm. Do not repeat step numbers or headings in Text. If unavailable or ambiguous, clarify."
+                    }
+                };
+                instructions.push(ContentPart::Instruction(
+                    erp_sdk::ai::Instruction::from_static(guide),
+                ));
             }
             instructions.extend(
                 erp_addon_ai_base::skills::select_with_effective(
@@ -525,7 +536,6 @@ impl TextAssistant {
                 );
             let mut read_query = None;
             let mut composer = surface::Composer::default();
-            let mut visuals = analysis::Analysis::new(&message);
             let mut visual_notices = Vec::new();
             let mut operation_slots = assistant_business::Slots::default();
             let mut operations = Vec::new();
@@ -550,6 +560,7 @@ Your previous reply could not be rendered: it contained no readable text and no 
 Answer the user's question now in plain text using only the results already verified. Do not apologize, do not mention this notice, and do not repeat the mistake.";
             let max_attempts = correction_rounds.saturating_add(1);
             let mut prose_only = false;
+            let mut compose_only = false;
             let mut rounds_used: usize = 0;
             let mut first_exchange = true;
             let mut rejected_read = tool_retry::RejectedRead::default();
@@ -661,8 +672,22 @@ Answer the user's question now in plain text using only the results already veri
                     return Ok(());
                 }
                 'attempts: for attempt in 0..max_attempts {
-                    'rounds: for _turn_idx in 0..MAX_TURNS {
-                        let req = ToolTurnRequest::new(route.model(), messages.clone(), if prose_only {vec![]} else {tools.clone()})
+                    'rounds: for round in 0..MAX_TURNS {
+                        // Reserve the final exchange for presentation once the data is available.
+                        // If discovery used up an attempt, recover with a grouped read, not more raw rows.
+                        let dashboard = surface_request == Some(analysis::SurfaceRequest::Dashboard);
+                        let has_reads = composer.has_reads();
+                        let finish = compose_only || (dashboard && round + 1 == MAX_TURNS && has_reads);
+                        let available = |name: &str| {
+                            if prose_only { return false; }
+                            if finish { return name == "compose_ui"; }
+                            if dashboard && attempt > 0 && !has_reads {
+                                return matches!(name, "find_models" | "describe_model" | "aggregate_records" | "compose_ui");
+                            }
+                            surface_request.is_none() || name != "render_canvas"
+                        };
+                        let specs = tools.iter().filter(|tool| available(tool.name().as_str())).cloned().collect();
+                        let req = ToolTurnRequest::new(route.model(), messages.clone(), specs)
                             .map_err(invalid)?
                             .with_max_tokens(max_tokens);
 
@@ -751,7 +776,7 @@ Answer the user's question now in plain text using only the results already veri
                             tool_count += 1;
                             let alias = aliases.get(call.name());
                             let resolved = async {
-                                if prose_only || !offered(call.name()) {
+                                if !available(call.name()) || !offered(call.name()) {
                                     return Err(Error::validation("This tool was not offered for this request."));
                                 }
                                 let expanded = configured_tools::expand(&call, alias)?;
@@ -948,7 +973,25 @@ Answer the user's question now in plain text using only the results already veri
 
                         messages.push(TurnMessage::new(TurnRole::User, tool_results).map_err(invalid)?);
                     }
-                    let correction = if offered("render_canvas") && operations.is_empty() { visuals.correction() } else { None };
+                    if operations.is_empty() && let Some(reason) = surface_request.and_then(|request| composer.correction(request, &actions)) {
+                        if attempt + 1 == max_attempts {
+                            visual_notices.push(if indonesian {
+                                "Tampilan interaktif belum berhasil dibuat. Coba lagi dengan menyebutkan data atau formulir yang diinginkan."
+                            } else {
+                                "The interactive view could not be built. Try specifying the data or form you need."
+                            }.to_owned());
+                            break 'attempts;
+                        }
+                        compose_only = true;
+                        final_text.clear();
+                        messages.push(TurnMessage::new(TurnRole::User, vec![ContentPart::UserText(UserText::new(reason))]).map_err(invalid)?);
+                        continue 'attempts;
+                    }
+                    let correction = if surface_request == Some(analysis::SurfaceRequest::Dashboard)
+                        && operations.is_empty() && offered("aggregate_records") && final_text.trim().is_empty()
+                        && visuals.cards.is_empty() {
+                        Some("Finish the requested dashboard. Use aggregate_records for the grouped data now, then compose_ui. If the selection is ambiguous, ask one specific question.")
+                    } else if offered("render_canvas") && operations.is_empty() { visuals.correction() } else { None };
                     if correction.is_none() || attempt + 1 == max_attempts {
                         if offered("render_canvas") && operations.is_empty() { visual_notices = visuals.complete(); }
                         if !final_text.trim().is_empty() || !visuals.cards.is_empty() || !visual_notices.is_empty() {
