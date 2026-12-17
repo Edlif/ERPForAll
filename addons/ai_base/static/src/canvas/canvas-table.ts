@@ -1,6 +1,7 @@
 /*! SPDX-License-Identifier: MIT OR Apache-2.0 */
 import { csvCell } from "./csv.js";
-import { icon } from "@erpforall/client";
+import { clientLanguage, icon, languageTag, t } from "@erpforall/client";
+import "../surface-i18n.js";
 
 export type ColumnItem =
   | string
@@ -60,7 +61,7 @@ export function renderRichTable(spec: TableSpec): HTMLElement {
             obj["header"] ??
             obj["name"] ??
             obj["key"] ??
-            `Col ${idx + 1}`
+            t("Col {index}", {index:idx + 1})
         );
         return { key, label };
       }
@@ -77,7 +78,7 @@ export function renderRichTable(spec: TableSpec): HTMLElement {
   }
 
   if (!normalizedCols.length) {
-    container.textContent = rawInputRows.length ? "Tidak ada kolom yang didefinisikan." : "Tidak ada data untuk ditampilkan.";
+    container.textContent = rawInputRows.length ? t("No columns defined.") : t("No data to display.");
     return container;
   }
 
@@ -123,18 +124,17 @@ export function renderRichTable(spec: TableSpec): HTMLElement {
 
   const searchBox = document.createElement("input");
   searchBox.type = "search";
-  searchBox.placeholder = "Cari di tabel…";
-  searchBox.setAttribute("aria-label", "Cari di tabel");
+  searchBox.placeholder = t("Search this table…");
+  searchBox.setAttribute("aria-label", t("Search this table"));
   searchBox.className = "canvas-table-search";
 
   const exportBtn = document.createElement("button");
   exportBtn.type = "button";
   exportBtn.className = "erp-button erp-button-secondary canvas-table-export";
-  exportBtn.textContent = "Ekspor CSV";
+  exportBtn.textContent = t("Export CSV");
 
   const countBadge = document.createElement("span");
   countBadge.className = "canvas-table-count";
-  countBadge.textContent = `${displayRows.length} baris`;
 
   toolbar.append(searchBox);
   if (spec.allowExport !== false) toolbar.append(exportBtn);
@@ -187,6 +187,7 @@ export function renderRichTable(spec: TableSpec): HTMLElement {
   });
 
   const tbody = table.createTBody();
+  const numbers = new Intl.NumberFormat(languageTag(clientLanguage()), {maximumSignificantDigits:17});
 
   function updateDisplayRows() {
     let rows = [...rawRows];
@@ -212,7 +213,8 @@ export function renderRichTable(spec: TableSpec): HTMLElement {
       });
     }
     displayRows = rows;
-    countBadge.textContent = `${displayRows.length} baris`;
+    const count = displayRows.length;
+    countBadge.textContent = count === 1 ? t("{count} row", {count}) : t("{count} rows", {count});
   }
 
   function renderRows() {
@@ -238,7 +240,7 @@ export function renderRichTable(spec: TableSpec): HTMLElement {
       const emptyTd = emptyTr.insertCell();
       emptyTd.colSpan = normalizedCols.length;
       emptyTd.className = "canvas-td-empty";
-      emptyTd.textContent = "Tidak ada baris yang sesuai pencarian.";
+      emptyTd.textContent = t("No rows match your search.");
       return;
     }
 
@@ -252,7 +254,7 @@ export function renderRichTable(spec: TableSpec): HTMLElement {
           td.textContent = "—";
           td.classList.add("cell-null");
         } else if (typeof val === "number") {
-          td.textContent = new Intl.NumberFormat("id-ID").format(val);
+          td.textContent = numbers.format(val);
           td.classList.add("cell-numeric");
         } else {
           td.textContent = String(val);
@@ -267,7 +269,7 @@ export function renderRichTable(spec: TableSpec): HTMLElement {
   });
 
   exportBtn.addEventListener("click", () => {
-    const title = spec.title || "tabel-ekspor";
+    const title = spec.title || t("table-export");
     const csvLines = [
       normalizedCols.map(c => csvCell(c.label)).join(","),
       ...displayRows.map(r =>

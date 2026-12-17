@@ -1,4 +1,6 @@
 /*! SPDX-License-Identifier: MIT OR Apache-2.0 */
+import { t } from "@erpforall/client";
+import "../surface-i18n.js";
 import { Catalog, type ComponentApi } from "@a2ui/web_core/catalog";
 import { MessageProcessor, STRICT_VALIDATION } from "@a2ui/web_core/processing";
 import { z } from "zod";
@@ -41,16 +43,16 @@ const extensions = new Map<string, Renderer>();
 /** An installed addon registers a read-only visualization from its own browser entry. */
 export function registerSurfaceComponent(name: string, render: Renderer): void {
   if (!key.safeParse(name).success || !name.includes(".") || typeof render !== "function") {
-    throw new Error("An assistant component needs a qualified addon key and a renderer.");
+    throw new Error(t("An assistant component needs a qualified addon key and a renderer."));
   }
-  if (extensions.has(name)) throw new Error("Duplicate assistant component.");
-  if (extensions.size === 64) throw new Error("The assistant supports at most 64 addon components.");
+  if (extensions.has(name)) throw new Error(t("Duplicate assistant component."));
+  if (extensions.size === 64) throw new Error(t("The assistant supports at most 64 addon components."));
   extensions.set(name, render);
 }
 export function surfaceComponentKeys(): string[] { return [...extensions.keys()].sort(); }
 export function addonRenderer(name: string): Renderer {
   const render = extensions.get(name);
-  if (!render) throw new Error("This assistant component is unavailable. Check the installed addons.");
+  if (!render) throw new Error(t("This assistant component is unavailable. Check the installed addons."));
   return render;
 }
 
@@ -111,7 +113,7 @@ export function createLayout(artifact: SurfaceArtifact) {
       if (data.length !== panels.length || panels.some((spec, i) => {
         const value = data[i];
         return !value || value["source_model"] !== spec.model || !Array.isArray(value["source_domain"]) || !Array.isArray(value["records"]);
-      })) throw new Error("This report is missing its authorized ERP source.");
+      })) throw new Error(t("This report is missing its authorized ERP source."));
     }
     checkData(artifact.data);
     return {
@@ -126,7 +128,7 @@ export function createLayout(artifact: SurfaceArtifact) {
   } catch {
     processor.dispose();
     // Validation details may contain user data or untrusted text. Never echo the wire payload.
-    throw new Error("Invalid or unsupported assistant surface. Check the layout, ERP sources and installed addons.");
+    throw new Error(t("Invalid or unsupported assistant surface. Check the layout, ERP sources and installed addons."));
   }
 }
 export type Layout = ReturnType<typeof createLayout>;

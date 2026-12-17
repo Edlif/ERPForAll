@@ -1,4 +1,6 @@
 /*! SPDX-License-Identifier: MIT OR Apache-2.0 */
+import { t } from "@erpforall/client";
+import "./surface-i18n.js";
 import { object } from "./surface-data.js";
 import { catalogId, version } from "./surface/catalog.js";
 import { updateSurface, validateSurface, type SurfaceArtifact } from "./surface.js";
@@ -19,7 +21,7 @@ export function surfaceAnswer(raw: unknown, request: string, previous?: SurfaceA
   if (message["version"] !== version || create["catalogId"] !== catalogId || create["surfaceId"] !== request ||
       create["sendDataModel"] !== false || typeof title !== "string" || !title.trim() ||
       !Array.isArray(data) || !Array.isArray(artifacts) || artifacts.length > 12) {
-    throw new Error("Invalid assistant surface receipt.");
+    throw new Error(t("Invalid assistant surface receipt."));
   }
   const prefill = Object.fromEntries(Object.entries(object(model["prefill"])).map(([key, val]) => [key, object(val)]));
   const components = create["components"];
@@ -30,7 +32,7 @@ export function surfaceAnswer(raw: unknown, request: string, previous?: SurfaceA
     definition:JSON.stringify({surface:{version,catalogId,components,panels:model["panels"]}}),
     data:data.map(object), artifacts, prefill,
   };
-  if (previous && (!previous.revisable || !revisable)) throw new Error("Cannot replace an interactive workflow.");
+  if (previous && (!previous.revisable || !revisable)) throw new Error(t("Cannot replace an interactive workflow."));
   if (previous) { updateSurface(previous, answer); return previous; }
   validateSurface(answer);
   answers.add(answer);

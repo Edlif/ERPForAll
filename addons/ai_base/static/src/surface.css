@@ -19,20 +19,36 @@
   display: grid; grid-template-columns: minmax(0,1fr); align-content: start; gap: 12px;
 }
 .ai-surface :is(.ai-surface-row, .ai-surface-grid, .ai-surface-column, .ai-surface-card, .ai-surface-panel) > * { min-width: 0; }
-.ai-surface .ai-surface-row { display: flex; flex-wrap: wrap; align-items: start; }
+.ai-surface .ai-surface-row { display: flex; flex-wrap: wrap; align-items: stretch; }
 .ai-surface-row > * { flex: 1 1 11rem; }
+.ai-surface-row > :is(.ai-surface-table, .ai-surface-chart, :has(.ai-surface-table, .ai-surface-chart)) {
+  flex-basis: 20rem;
+}
 .ai-surface .ai-surface-grid { grid-template-columns: repeat(auto-fit, minmax(min(100%, 20rem), 1fr)); }
 .ai-surface-card, .ai-surface-actionform {
   border-radius: var(--radius-panel); border: 1px solid var(--line); background: var(--surface);
   padding: clamp(12px, 2.5cqw, 20px); box-sizing: border-box;
 }
 .ai-surface .ai-surface-panel {
-  gap: 12px; padding: clamp(12px, 2.5cqw, 20px);
+  gap: 14px; padding: 16px;
   background: var(--surface); border: 1px solid var(--line); border-radius: 14px;
 }
-.ai-surface-card > * > .ai-surface-panel { padding: 0; border: 0; }
+/* Give sibling views a shared baseline without stretching the plot or the table. */
+:is(.ai-surface-row, .ai-surface-grid) > :is(.ai-surface-table, .ai-surface-chart) > .ai-surface-panel {
+  min-height: 100%; box-sizing: border-box; align-content: stretch;
+  grid-template-rows: auto 1fr auto; align-items: start;
+}
+.ai-surface .ai-surface-card > * > .ai-surface-panel { padding: 0; border: 0; }
+.ai-surface .ai-surface-card > .ai-surface-metric > .ai-surface-panel { background: transparent; }
+.ai-surface-card > .ai-surface-text:first-child:has(+ :is(.ai-surface-chart, .ai-surface-table) .ai-surface-heading-auto) {
+  font-weight: 650; font-size: 15px; letter-spacing: -.015em;
+}
+.ai-surface-card > .ai-surface-text:first-child + * > .ai-surface-panel > .ai-surface-heading-auto { display: none; }
+.ai-surface-panel > :is(.canvas-chart,.canvas-table-container,.ai-surface-bars) { align-self: center; }
+.ai-surface-panel > .ai-surface-source { align-self: end; }
+.ai-surface-chart .ai-surface-panel { align-items: stretch; }
 .ai-surface-panel > h4 {
-  margin: 0; font-size: clamp(14px, 2.4cqw, 17px); font-weight: 650; letter-spacing: -.02em; text-wrap: balance;
+  margin: 0; font-size: 15px; line-height: 1.4; font-weight: 650; letter-spacing: -.02em; text-wrap: balance;
 }
 .ai-surface-toolbar, .ai-surface-progress, .ai-surface-source, .ai-surface-filter {
   display: flex; align-items: center; flex-wrap: wrap; gap: 6px 10px;
@@ -42,7 +58,7 @@
 }
 .ai-surface-toolbar { justify-content: flex-end; gap: 6px; margin-block: 12px; }
 .canvas-studio .ai-surface-toolbar { margin-block: 0 18px; }
-.canvas-studio .ai-surface-toolbar h3 { font-size: clamp(20px, 3.6cqw, 29px); }
+.canvas-studio .ai-surface-toolbar h3 { font-size: clamp(20px, 3.2cqw, 26px); letter-spacing: -.035em; }
 .ai-surface-toolbar .erp-button, .ai-surface-tablist .erp-button, .ai-surface-source button, .ai-surface-filter legend {
   display: inline-flex; align-items: center; gap: 7px; font-size: 13px; font-weight: 550;
 }
@@ -53,10 +69,19 @@
   padding: 0; justify-content: center; min-width: 36px; border-color: transparent; color: var(--muted); box-shadow: none;
 }
 .ai-surface-toolbar .erp-button:not(.erp-button-primary):hover { color: var(--text); background: var(--hover); }
-.ai-surface-progress { justify-content: space-between; font-size: 13px; }
+.ai-surface-progress {
+  justify-content: space-between; font-size: 13px; color: var(--selected-text);
+  position: relative; background: var(--surface-subtle); padding: 8px 8px 12px; border-radius: 12px;
+}
+.ai-surface-progress::after {
+  content: ""; position: absolute; inset: auto 8px 3px; height: 3px; border-radius: 3px;
+  background: linear-gradient(to right, var(--accent) var(--step-progress), var(--line) var(--step-progress));
+}
+.ai-surface-progress > button:disabled { opacity: .55; }
 .ai-surface-progress > strong { flex: 1 1 6rem; text-align: center; }
 .ai-surface-source, .ai-surface-status { color: var(--muted); font-size: 12px; }
 .ai-surface-source { padding-top: 8px; border-top: 1px solid var(--line); gap: 4px 8px; }
+.ai-surface .ai-surface-source :is(button,select) { min-height: 32px; }
 .ai-surface-source .ai-workspace-reference {
   color: var(--accent); font-size: 12px; margin-inline-start: auto; text-decoration: none;
 }
@@ -66,14 +91,22 @@
 .ai-surface-status { margin: 0 0 12px; }
 .ai-surface [role=alert] { color: var(--danger); }
 .ai-surface-filter {
-  min-inline-size: 0; padding: 8px 12px; margin: 0; border: 0; background: var(--surface-subtle);
-  border-radius: 10px; box-sizing: border-box; font-size: 13px;
+  min-inline-size: 0; padding: 0; margin: 0; border: 0;
+  box-sizing: border-box; font-size: 13px;
 }
-.ai-action-fields > div > span { font-size: 13px; color: var(--label, var(--text)); font-weight: 550; }
+.ai-action-fields > div > span, .ai-action-check { font-size: 13px; color: var(--label, var(--text)); font-weight: 550; }
 .ai-surface-filter legend { float: inline-start; max-width: 100%; padding: 0; color: var(--label, var(--text)); }
 .ai-surface-filter legend svg { color: var(--accent); }
 .ai-surface-filter input { flex: 1 1 8rem; }
-.ai-surface .ai-surface-filter select { flex: 1 1 7rem; max-width: 18rem; margin-inline-start: auto; border-color: var(--line); }
+.ai-surface .ai-surface-filter select { flex: 1 1 7rem; max-width: 16rem; border-color: var(--line); }
+/* When the only controls are a common selector and tabs, keep them on one line in Canvas. */
+@container assistant-surface (min-width: 40rem) {
+  .ai-surface-column:has(> .ai-surface-filter:first-child + .ai-surface-tabs:last-child) {
+    grid-template-columns: minmax(0, 1fr) fit-content(55%); align-items: center;
+    & > .ai-surface-tabs { display: contents; }
+    & > .ai-surface-tabs > [role=tabpanel] { grid-column: 1 / -1; min-width: 0; }
+  }
+}
 .ai-surface-tablist {
   display: flex; overflow-x: auto; gap: 2px; padding: 3px; background: var(--surface-subtle);
   border-radius: 10px; width: fit-content; max-width: 100%; box-sizing: border-box; scrollbar-width: thin;
@@ -97,37 +130,61 @@
 .ai-surface .studio-metrics { margin: 0; }
 .ai-surface .studio-metrics > div { border: 0; border-radius: 10px; padding: 14px; }
 .ai-surface .studio-metrics dd { font-size: clamp(22px, 4cqw, 32px); color: var(--selected-text); }
+/* A single measure needs one reading line, even in a narrow chat bubble. */
+.ai-surface-metric .ai-surface-panel:has(.studio-metrics > :only-child) {
+  grid-template-columns: minmax(0,1fr) auto; gap: 6px 12px; align-items: center;
+  background: linear-gradient(110deg, var(--selected), var(--surface) 85%);
+}
+.ai-surface-metric .ai-surface-panel > h4 { grid-column: 1 / -1; }
+.ai-surface-metric .studio-metrics > :only-child {
+  display: flex; flex-wrap: wrap-reverse; align-items: baseline; column-gap: 8px; background: transparent; padding: 0;
+}
+.ai-surface-metric .studio-metrics > :only-child dd { order: -1; margin: 0; }
+.ai-surface-metric .studio-metrics:has(> :only-child) + .ai-surface-source {
+  padding: 0; border: 0; align-self: center;
+}
 .ai-surface .canvas-table-container { border: 0; border-radius: 0; box-shadow: none; }
 .ai-surface .canvas-table-toolbar { background: transparent; padding: 0 0 10px; border: 0; }
 .ai-surface .canvas-table-toolbar input { font-size: 13px; border-color: var(--line); }
 .ai-surface .canvas-table-scroll { border-radius: 8px; font-variant-numeric: tabular-nums; max-height: 52dvh; }
 .ai-surface .canvas-chart { padding: 0; box-shadow: none; border: 0; }
 .ai-surface-chart { container: assistant-chart / inline-size; }
-.ai-surface .canvas-chart .canvas-chart-svg { max-height: 265px; }
+.ai-surface .canvas-chart .canvas-chart-svg { max-height: clamp(260px, 42cqw, 360px); }
 .ai-surface .canvas-chart-svg :is(.canvas-axis-tick,.canvas-axis-label,.canvas-bar-value) { font-size: 13px; }
 .ai-surface-bars { display: none; }
 @container assistant-chart (max-width: 480px) {
   .ai-surface .canvas-bar-chart:has(+ .ai-surface-bars) { display: none; }
-  .ai-surface-bars { display: grid; margin: 0; gap: 14px; font-size: 13px; }
-  .ai-surface-bars div { display: flex; flex-wrap: wrap; gap: 5px 10px; align-items: baseline; }
-  .ai-surface-bars dd { margin: 0 0 0 auto; font-weight: 650; font-variant-numeric: tabular-nums; }
-  .ai-surface-bars div::after {
-    content: ""; width: 100%; height: 7px; border-radius: 4px;
-    background: linear-gradient(to right, var(--accent) var(--bar-width), var(--surface-subtle) var(--bar-width));
+  .ai-surface-bars { display: grid; margin: 0; gap: 12px; font-size: 13px; }
+  .ai-surface-bars div { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, max-content); gap: 5px 10px; align-items: center; }
+  .ai-surface-bars dd { margin: 0; font-weight: 650; font-variant-numeric: tabular-nums; text-align: end; }
+  .ai-surface-bars div::before, .ai-surface-bars div::after {
+    content: ""; grid-area: 2 / 1 / 3 / -1; height: 7px; border-radius: 5px; background: var(--surface-subtle);
   }
+  .ai-surface-bars div::after { width: var(--bar-width); background: var(--accent); }
   .ai-surface .canvas-chart-svg :is(.canvas-axis-tick,.canvas-axis-label,.canvas-bar-value) { font-size: 17px; }
   .ai-surface .canvas-chart-svg:has(:nth-child(5 of .canvas-axis-label)) { min-width: 460px; }
 }
+@container assistant-chart (min-width: 315px) and (max-width: 480px) {
+  .ai-surface-bars:has(> :nth-child(4)) div { grid-template-columns: 27% minmax(15%, 1fr) fit-content(45%); }
+  .ai-surface-bars:has(> :nth-child(4)) div::before, .ai-surface-bars:has(> :nth-child(4)) div::after {
+    grid-area: 1 / 2;
+  }
+}
 .ai-action-heading, .ai-action-review { display: grid; gap: 3px; min-width: 0; }
+.ai-action-heading { padding-bottom: 10px; border-bottom: 1px solid var(--line); }
 .ai-action-heading h4 { margin: 0; color: var(--text); font-size: 1rem; font-weight: 650; letter-spacing: -.015em; }
 .ai-action-form small, .ai-action-review code { font-size: 12px; color: var(--muted); }
 .ai-action-form :is(p, dl) { margin: 0; }
 .ai-action-form > button { justify-self: end; }
-.ai-action-fields { display: grid; gap: 10px 14px; grid-template-columns: repeat(auto-fit, minmax(min(100%, 14rem), 1fr)); }
+.ai-action-fields {
+  display: grid; gap: 14px 16px;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, max(14rem, 45%)), 1fr));
+}
 .ai-action-fields > div { display: grid; gap: 4px; grid-template-columns: minmax(0,1fr); align-content: start; }
-.ai-action-fields > div:has(.ai-action-picker) { grid-column: 1 / -1; }
+.ai-action-fields > div:has(.ai-action-picker, .ai-action-check, input[type=email]) { grid-column: 1 / -1; }
 .ai-action-fields:empty, .ai-action-buttons:empty, .ai-action-form dl:empty { display: none; }
-.ai-action-form input[type=checkbox] { justify-self: start; }
+.ai-action-check { display: inline-flex; gap: 9px; align-items: center; justify-self: start; min-height: 32px; cursor: pointer; }
+.ai-action-check input[type=checkbox] { width: 16px; height: 16px; margin: 0; accent-color: var(--accent); }
 .ai-action-picker, .ai-action-picker > div {
   display: flex; flex-wrap: wrap; gap: 6px; align-items: center;
 }
@@ -153,15 +210,22 @@
 .ai-action-form dd { white-space: pre-wrap; font-variant-numeric: tabular-nums; }
 @container assistant-surface (max-width: 26rem) {
   .ai-surface :is(input:not([type=checkbox],[type=radio]), select, button) { min-height: 40px; }
-  .ai-surface .ai-surface-row > :is(.ai-surface-table,.ai-surface-chart,.ai-surface-filter) { flex-basis: 100%; }
+  .ai-surface .ai-surface-row > .ai-surface-filter { flex-basis: 100%; }
   .ai-surface .ai-surface-card { padding: 10px; }
   .ai-surface .ai-surface-filter { gap: 8px; }
   .ai-surface-tablist { width: 100%; }
   .ai-surface-tablist .erp-button { flex-grow: 1; justify-content: center; }
   .ai-surface .ai-surface-source select { flex: 1 1 7rem; }
-  .ai-surface .ai-surface-progress > strong { order: -1; flex-basis: 100%; }
 }
-@container assistant-surface (max-width: 370px) {
+@container assistant-surface (max-width: 30rem) {
+  .ai-surface .ai-surface-panel { padding: 12px; gap: 12px; }
+  .ai-surface .ai-surface-filter select { max-width: none; }
+  .ai-surface .ai-surface-panel h4 { font-size: 14px; }
+  .ai-surface .ai-surface-source :is(button,select) { min-height: 36px; }
+  .ai-surface-metric .ai-surface-panel:has(.studio-metrics > :only-child) { grid-template-columns: minmax(0,1fr); gap: 4px; }
+  .ai-surface-metric .ai-surface-source .ai-workspace-reference { margin-inline-start: 0; }
+
+  .ai-surface .ai-surface-progress > strong { order: -1; flex-basis: 100%; }
   .ai-surface-toolbar h3 { flex-basis: 7rem; }
   .ai-surface-toolbar .erp-button { justify-content: center; width: 40px; padding-inline: 0; }
   .ai-surface-toolbar .erp-button-primary span { display: none; }

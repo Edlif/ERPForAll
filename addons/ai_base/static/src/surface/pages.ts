@@ -1,5 +1,6 @@
 /*! SPDX-License-Identifier: MIT OR Apache-2.0 */
-import { icon } from "@erpforall/client";
+import "../surface-i18n.js";
+import { icon, t } from "@erpforall/client";
 import type { SurfaceNode } from "./catalog.js";
 import { button, element } from "./panels.js";
 
@@ -25,20 +26,21 @@ export function pages(node: SurfaceNode<"Stepper" | "Tabs">, contents: HTMLEleme
   sync.add(() => panels.forEach((panel, i) => { panel.hidden = i !== active(); }));
   if (node.component === "Stepper") {
     nav.className = "ai-surface-progress";
-    const previous = button("Previous", () => select(active() - 1));
-    const next = button("Next", () => select(active() + 1));
+    const previous = button(t("Previous"), () => select(active() - 1));
+    const next = button(t("Next"), () => select(active() + 1));
     const text = element("strong"); text.setAttribute("aria-live", "polite");
     nav.append(previous, text, next);
     sync.add(() => {
       const index = active();
+      nav.style.setProperty("--step-progress", 100 * (index + 1) / panels.length + "%");
       previous.disabled = index === 0; next.disabled = index === panels.length - 1;
-      text.textContent = "Step " + (index + 1) + " of " + panels.length + " · " + node.labels[index];
+      text.textContent = t("Step {step} of {total}", {step:index + 1, total:panels.length}) + " · " + node.labels[index];
     });
     return root;
   }
   nav.className = "ai-surface-tablist";
   nav.setAttribute("role", "tablist");
-  nav.setAttribute("aria-label", "Report views");
+  nav.setAttribute("aria-label", t("Report views"));
   const tabs = panels.map((panel, index) => {
     const tab = button(node.labels[index]!, () => select(index));
     const content = contents[index]!;

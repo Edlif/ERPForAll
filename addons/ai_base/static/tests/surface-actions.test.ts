@@ -1,5 +1,6 @@
 /*! SPDX-License-Identifier: MIT OR Apache-2.0 */
 import { afterEach, expect, test, vi } from "vitest";
+import { setClientLanguage } from "../../../web/static/src/client/translate.js";
 import type { AssistantSession } from "../src/assistant-session.js";
 import { disposeSurfaceTree, renderSurface, type SurfaceArtifact, type SurfaceHost } from "../src/surface.js";
 
@@ -10,10 +11,11 @@ afterEach(() => {
   disposeSurfaceTree(document.body);
   document.body.replaceChildren();
   vi.unstubAllGlobals();
+  setClientLanguage("en_US");
 });
 
-function form(properties: Record<string, unknown>, readOnly = false, prefill = {}) {
-  const name = readOnly ? "sale.order.summary" : "sale.order.action_confirm";
+function form(properties: Record<string, unknown>, readOnly = false, prefill = {},
+  name = readOnly ? "sale.order.summary" : "sale.order.action_confirm") {
   const inputSchema = {type:"object", properties, required:Object.keys(properties)};
   const request = vi.fn<typeof fetch>().mockResolvedValueOnce(Response.json({name, target:name, readOnly, inputSchema}));
   vi.stubGlobal("fetch", request);
@@ -191,4 +193,51 @@ test("multi-step workflows request a schema only for an explicitly opened form",
   await vi.waitFor(() => button(wizard,"Review action"));
   expect(request).toHaveBeenCalledOnce();
   expect(JSON.parse(String(request.mock.calls[0]![1]!.body)).name).toBe("account.move.action_post");
+});
+
+test("an Indonesian contact form orders labels without translating method names, values or argument keys", async () => {
+  setClientLanguage("id_ID");
+  const fields = {email:{type:"string"}, is_company:{type:"boolean"}, name:{type:"string"}, reference:{type:"string"}};
+  const values = {name:"City", reference:"REF-001", email:"contoh@erpforall.example.id", is_company:false};
+  const {root, name, request, body} = form(fields, false, values, "res.partner.create_setup_contact");
+  expect(root.querySelector(".ai-action-form [role=status]")?.textContent).toBe("Memuat formulir…");
+  const review = await vi.waitFor(() => button(root,"Tinjau tindakan"));
+  expect(root.querySelector(".ai-action-heading h4")?.textContent).toBe("Buat kontak");
+  expect(root.querySelector(".ai-action-heading small")?.textContent).toBe("Kontak · Perusahaan #4");
+  const controls = [...root.querySelectorAll<HTMLInputElement>(".ai-action-fields input")];
+  expect(controls.map(input => input.getAttribute("aria-label") ?? input.closest("label")?.textContent))
+    .toEqual(["Nama *","Referensi *","Email *","Kontak ini adalah perusahaan"]);
+  expect(controls.map(input => input.type)).toEqual(["text","text","email","checkbox"]);
+  controls[3]!.click();
+  const args = {...values,is_company:true};
+  request.mockResolvedValueOnce(Response.json({name, proposal_id:proposal, arguments:args}));
+  review.click();
+  expect(root.querySelector(".ai-action-form [role=status]")?.textContent).toBe("Menyiapkan pratinjau…");
+  await vi.waitFor(() => button(root,"Konfirmasi tindakan"));
+  expect(body(1)).toEqual({...identity,kind:"prepare",name,arguments:args});
+  expect(root.querySelector(".ai-action-review code")?.textContent).toBe(name);
+  expect([...root.querySelectorAll("dd")].map(el => el.textContent)).toEqual([values.name,values.reference,values.email,"Ya"]);
+  button(root,"Ubah").click();
+  expect(root.querySelector<HTMLInputElement>("input[type=checkbox]")?.checked).toBe(true);
+  expect(request).toHaveBeenCalledTimes(2);
+});
+
+test("required fields use the ERP caption in Indonesian validation and never submit invalid data", async () => {
+  setClientLanguage("id");
+  const {root, request} = form({name:{type:"string",title:"Nama penagihan {kode}"}});
+  (await vi.waitFor(() => button(root,"Tinjau tindakan"))).click();
+  expect(root.querySelector("[role=alert]")?.textContent).toBe("Periksa kolom Nama penagihan {kode}.");
+  expect(request).toHaveBeenCalledTimes(1);
+});
+
+test("a stale server control remains blocked with a localized explanation", async () => {
+  setClientLanguage("id_ID");
+  const {root, request} = form({});
+  request.mockResolvedValueOnce(Response.json({
+    message:"erp.ai.ui_unavailable: This control is no longer available. Ask for a new form.",
+  },{status:403}));
+  (await vi.waitFor(() => button(root,"Tinjau tindakan"))).click();
+  await vi.waitFor(() => expect(root.querySelector("[role=alert]")?.textContent).toContain("Minta formulir baru."));
+  expect(root.textContent).not.toContain("Konfirmasi tindakan");
+  expect(request).toHaveBeenCalledTimes(2);
 });

@@ -1,5 +1,6 @@
 /*! SPDX-License-Identifier: MIT OR Apache-2.0 */
-import { icon } from "@erpforall/client";
+import { fieldLabel } from "../surface-i18n.js";
+import { icon, t } from "@erpforall/client";
 import { display, object } from "../surface-data.js";
 import type { Layout, SurfaceNode } from "./catalog.js";
 import { element } from "./panels.js";
@@ -20,7 +21,7 @@ export class SurfaceFilter {
         const cell = object(row)[node.field];
         const value = Array.isArray(cell) ? cell[0] : cell;
         if (value !== null && !["string", "boolean", "number"].includes(typeof value)) {
-          throw new Error("Invalid filter value.");
+          throw new Error(t("Invalid filter value."));
         }
         this.choices.set(JSON.stringify(value), {value: value ?? false, label: display(cell)});
       }
@@ -44,16 +45,16 @@ export class SurfaceFilter {
     const {field} = this.node;
     if (choice) {
       const option = this.choices.get(choice);
-      if (!option) throw new Error("Choose one of the available values.");
+      if (!option) throw new Error(t("Choose one of the available values."));
       return [[field, "=", option.value]];
     }
-    if (from && through && through < from) throw new Error("The end date is before the start date.");
+    if (from && through && through < from) throw new Error(t("The end date is before the start date."));
     const range: unknown[] = [];
     if (from) range.push([field, ">=", from]);
     if (through) {
       const next = new Date(through + "T00:00:00Z");
       next.setUTCDate(next.getUTCDate() + 1);
-      if (next.getUTCFullYear() > 9999) throw new Error("Choose an earlier end date.");
+      if (next.getUTCFullYear() > 9999) throw new Error(t("Choose an earlier end date."));
       range.push([field, "<", next.toISOString().slice(0, 10)]);
     }
     return range;
@@ -62,7 +63,8 @@ export class SurfaceFilter {
   control(onChange: () => void, sync: Set<() => void>, enabled: boolean) {
     const field = element("fieldset"); field.className = "ai-surface-filter";
     field.disabled = !enabled;
-    const legend = element("legend", this.node.label);
+    const label = fieldLabel(this.node.label);
+    const legend = element("legend", label);
     legend.prepend(icon(this.node.kind === "choice" ? "sliders-horizontal" : "calendar-days"));
     field.append(legend);
     const bind = (input: HTMLInputElement | HTMLSelectElement, key: keyof Selection, name: string) => {
@@ -73,17 +75,17 @@ export class SurfaceFilter {
     };
     if (this.node.kind === "choice") {
       const select = element("select");
-      const all = element("option", "All"); all.value = ""; select.append(all);
+      const all = element("option", t("All")); all.value = ""; select.append(all);
       for (const [value, entry] of this.choices) {
         const option = element("option", entry.label); option.value = value; select.append(option);
       }
-      bind(select, "choice", this.node.label);
+      bind(select, "choice", label);
     } else {
       const from = element("input"), through = element("input");
       from.type = through.type = "date";
-      bind(from, "from", this.node.label + " from");
-      field.append(element("span", "to"));
-      bind(through, "through", this.node.label + " through");
+      bind(from, "from", t("{label} from", {label}));
+      field.append(element("span", t("to")));
+      bind(through, "through", t("{label} through", {label}));
     }
     return field;
   }

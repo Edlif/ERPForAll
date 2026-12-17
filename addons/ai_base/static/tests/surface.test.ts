@@ -1,5 +1,6 @@
 /*! SPDX-License-Identifier: MIT OR Apache-2.0 */
 import { expect, test, vi } from "vitest";
+import { setClientLanguage } from "../../../web/static/src/client/translate.js";
 import {
   disposeSurfaceTree, registerSurfaceComponent, renderSurface, surfaceComponentKeys,
   updateSurface, validateSurface, type SurfaceArtifact,
@@ -63,7 +64,10 @@ test("chat and Canvas share tabs, stepper and revision state but retain unique A
   const artifact = {...answer(tree), revision: 1};
   const first = renderSurface(artifact, {company:1}), second = renderSurface(artifact, {company:1});
   expect(() => renderSurface(artifact, {company:2})).toThrow("company");
+  const progress = second.querySelector<HTMLElement>(".ai-surface-progress")!;
+  expect(progress.style.getPropertyValue("--step-progress")).toBe("50%");
   first.querySelector<HTMLButtonElement>(".ai-surface-progress button:last-child")!.click();
+  expect(progress.style.getPropertyValue("--step-progress")).toBe("100%");
   expect(second.querySelector(".ai-surface-progress")!.textContent).toContain("Step 2 of 2");
   const tab = first.querySelector<HTMLElement>("[role=tab]")!;
   expect(tab.id).not.toEqual(second.querySelector("[role=tab]")!.id);
@@ -238,4 +242,51 @@ test("only a registered addon gets a panel copy and embedded artifacts stay tran
   expect(renderArtifact).toHaveBeenCalledWith(artifact.artifacts[0]);
   expect(root.querySelector(".ai-surface-toolbar button")).toBeNull();
   root.dispose();
+});
+
+test("Indonesian controls translate known headings, preserve ERP labels, exact values and source filters", () => {
+  const panel = {...spec,title:"Contoh {grup}",groupby:["city"],aggregates:["id:count","amount_total:sum"]};
+  const extra = [["city","=","Count"]];
+  const data = {...grouped,dimensions:panel.groupby,labels:{city:"City","id:count":"ID (count)","amount_total:sum":"Omzet {lokal}"},
+    records:[{city:"Count","id:count":2314,"amount_total:sum":"12345.67890",__extra_domain:extra}]};
+  const artifact = answer([
+    {id:"root",component:"Column",children:["city","list"]},
+    {id:"city",component:"Filter",kind:"choice",field:"city",label:"City",panels:[0]},
+    {...table,id:"list"},
+  ],[panel],[data]);
+  const openSource = vi.fn(), save = vi.fn();
+  try {
+    setClientLanguage("id_ID");
+    const root = renderSurface(artifact,{company:4,rpc:{call:vi.fn()},openSource,save});
+    const texts = (selector:string) => [...root.querySelectorAll(selector)].map(el => el.textContent);
+    expect(texts("th > span:first-child")).toEqual(["Kota","Jumlah","Omzet {lokal}"]);
+    expect(texts("td")).toEqual(["Count","2.314","12345.67890"]);
+    expect(texts(".ai-surface-filter option")).toEqual(["Semua","Count"]);
+    expect(root.querySelector('[aria-label="Atur ulang filter"]')).not.toBeNull();
+    expect(root.querySelector(".canvas-table-count")?.textContent).toBe("1 baris");
+    expect(root.querySelector(".canvas-table-search")?.getAttribute("placeholder")).toBe("Cari di tabel…");
+    const choices = root.querySelector<HTMLSelectElement>(".ai-surface-source select")!;
+    expect(choices.getAttribute("aria-label")).toBe("Grup data sumber untuk Contoh {grup}");
+    expect(choices.options[0]?.textContent).toBe("Semua grup");
+    choices.selectedIndex = 1;
+    const open = root.querySelector<HTMLButtonElement>(".ai-surface-source button")!;
+    expect(open.textContent).toContain("Buka data sumber");
+    open.click();
+    expect(openSource).toHaveBeenCalledWith(panel.title,panel.model,[...panel.domain,...extra]);
+    root.querySelector<HTMLButtonElement>('[aria-label="Simpan wawasan"]')!.click();
+    expect(JSON.parse(save.mock.calls[0]![1]).surface.panels[0]).toEqual(panel);
+    root.dispose();
+    const counted = {...panel, title:"Record count by city"};
+    const header = renderSurface(answer([table],[counted],[data]),{company:4});
+    expect(header.querySelector(".ai-surface-heading-auto")?.textContent).toBe("Jumlah data per Kota");
+    header.dispose();
+    const custom = renderSurface(answer([{...table, title:"Count"}],[counted],[data]),{company:4});
+    expect(custom.querySelector("h4")?.textContent).toBe("Count");
+    custom.dispose();
+    setClientLanguage("fr_FR");
+    const fallback = renderSurface(artifact,{company:4, save});
+    expect(fallback.querySelector('[aria-label="Save insight"]')).not.toBeNull();
+    expect(fallback.querySelector("th")?.textContent).toBe("City");
+    fallback.dispose();
+  } finally { setClientLanguage("en_US"); }
 });

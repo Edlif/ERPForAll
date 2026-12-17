@@ -1,5 +1,6 @@
 /*! SPDX-License-Identifier: MIT OR Apache-2.0 */
-import { icon, type ClientActionEnvironment, type RpcClient } from "@erpforall/client";
+import "./surface-i18n.js";
+import { icon, t, type ClientActionEnvironment, type RpcClient } from "@erpforall/client";
 import type { AssistantSession } from "./assistant-session.js";
 import { renderActionForm } from "./surface-actions.js";
 import { loadSurfacePanels } from "./surface-data.js";
@@ -85,7 +86,7 @@ class SurfaceState {
       const data = await loadSurfacePanels(host.rpc, this.company, definition, controller.signal);
       if (!controller.signal.aborted) layout.refresh(data);
     } catch (error) {
-      if (!controller.signal.aborted) this.error = error instanceof Error ? error.message : "Could not refresh this report.";
+      if (!controller.signal.aborted) this.error = error instanceof Error ? error.message : t("Could not refresh this report.");
     } finally {
       if (!controller.signal.aborted) { this.pending = undefined; this.notify("data"); }
     }
@@ -95,7 +96,7 @@ class SurfaceState {
     const updated = prepare(next);
     if (this.current.forms.size || updated.forms.size) {
       updated.layout.dispose();
-      throw new Error("A revision cannot replace an action form.");
+      throw new Error(t("A revision cannot replace an action form."));
     }
     let refresh = false;
     for (const [id, filter] of updated.filters) {
@@ -113,7 +114,7 @@ class SurfaceState {
     const host = [...this.mounts.values()].find(item => item.rpc);
     if (refresh && host) void this.refresh(host, "layout");
     else {
-      if (refresh) this.error = "Reopen this report to reload its filters.";
+      if (refresh) this.error = t("Reopen this report to reload its filters.");
       this.notify("layout");
     }
   }
@@ -122,7 +123,7 @@ class SurfaceState {
 /** Keep the answer object stable for chat, Canvas and the artifact index. */
 export function updateSurface(artifact: SurfaceArtifact, next: SurfaceArtifact): void {
   if (next.revision !== undefined && artifact.revision !== undefined && next.revision <= artifact.revision) {
-    throw new Error("This assistant revision is out of date.");
+    throw new Error(t("This assistant revision is out of date."));
   }
   const mounted = live.get(artifact);
   if (mounted) { mounted.replace(next); return; }
@@ -140,25 +141,27 @@ function mountContents(root: HTMLElement, state: SurfaceState, host: SurfaceHost
   root.setAttribute("aria-label", artifact.title);
   if (artifact.surfaceId) toolbar.append(element("h3", artifact.title));
   if (filters.size && host.rpc) {
-    const reset = button("Reset filters", () => {
+    const label = t("Reset filters");
+    const reset = button(label, () => {
       for (const filter of filters.values()) filter.value = {};
       void state.refresh(host);
     });
-    reset.setAttribute("aria-label", "Reset filters");
-    reset.title = "Reset filters";
+    reset.setAttribute("aria-label", label);
+    reset.title = label;
     reset.replaceChildren(icon("rotate-ccw"));
     toolbar.append(reset);
   }
   if (host.save && (layout.surface.panels.length || forms.size) && !layout.surface.components.some(node => node.component === "Artifact")) {
-    const save = button("Save insight", () => {
+    const label = t("Save insight");
+    const save = button(label, () => {
       // Save only the reusable definition. Leave live answers, form inputs and filter values in memory.
-      const components = [...layout.nodes.values()].map(node => "text" in node ? {...node, text: "Report note"} : node);
+      const components = [...layout.nodes.values()].map(node => "text" in node ? {...node, text: t("Report note")} : node);
       host.save!(artifact.title, JSON.stringify({surface: {...layout.surface, components}}));
     });
     save.classList.add("erp-button-primary");
-    save.setAttribute("aria-label", "Save insight");
-    save.title = "Save insight";
-    save.replaceChildren(icon("save"), element("span", "Save insight"));
+    save.setAttribute("aria-label", label);
+    save.title = label;
+    save.replaceChildren(icon("save"), element("span", label));
     toolbar.append(save);
   }
   if (host.close) toolbar.append(host.close);
@@ -188,7 +191,7 @@ function mountContents(root: HTMLElement, state: SurfaceState, host: SurfaceHost
       case "Filter": return filters.get(node.id)!.control(() => void state.refresh(host), sync, !!host.rpc);
       case "ActionForm": return renderActionForm(node.name, host, forms.get(node.id)!, artifact.prefill?.[node.id], forms.size === 1);
       case "Artifact": {
-        if (!host.renderArtifact) throw new Error("Open this answer in Canvas to view the attachment.");
+        if (!host.renderArtifact) throw new Error(t("Open this answer in Canvas to view the attachment."));
         return host.renderArtifact(artifact.artifacts![node.index]);
       }
       case "Addon": case "Metric": case "Chart": case "Table": {
@@ -207,7 +210,7 @@ function mountContents(root: HTMLElement, state: SurfaceState, host: SurfaceHost
               ? addonRenderer(node.key)(node.panel === undefined ? undefined : structuredClone(layout.data()[node.panel]))
               : renderPanel(node, layout, host));
           } catch (error) {
-            const failure = element("p", error instanceof Error ? error.message : "Unable to display this component.");
+            const failure = element("p", error instanceof Error ? error.message : t("Unable to display this component."));
             failure.setAttribute("role", "alert"); body.append(failure);
           }
         });
@@ -226,7 +229,7 @@ function mountContents(root: HTMLElement, state: SurfaceState, host: SurfaceHost
     if (!data) return;
     root.setAttribute("aria-busy", String(!!state.pending));
     status.setAttribute("role", state.error ? "alert" : "status");
-    status.textContent = state.error ?? (state.pending ? "Updating report…" : "");
+    status.textContent = state.error ?? (state.pending ? t("Updating report…") : "");
     for (const draw of reports) draw();
   }
   update(true);
@@ -235,7 +238,7 @@ function mountContents(root: HTMLElement, state: SurfaceState, host: SurfaceHost
 
 export function renderSurface(artifact: SurfaceArtifact, host: SurfaceHost): SurfaceRoot {
   const state = live.get(artifact) ?? new SurfaceState(artifact, host.company);
-  if (state.company !== host.company) throw new Error("Reopen this answer in its original company.");
+  if (state.company !== host.company) throw new Error(t("Reopen this answer in its original company."));
   const root = element("section");
   root.className = "ai-surface";
   let contents: ReturnType<typeof mountContents>;

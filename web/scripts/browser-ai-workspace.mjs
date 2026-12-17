@@ -15,6 +15,8 @@ const compiled = await build({
   stdin: { contents: `
     import {workspace} from "${addon}/workspace.ts";
     import {assistantChat} from "${addon}/assistant-chat.ts";
+    import {setClientLanguage} from "${root}/addons/web/static/src/client/translate.ts";
+    if (location.search === "?locale=id") setClientLanguage("id_ID");
     const rpc = {call:async (model, method, args) => {
       const r = await fetch("/rpc", {method:"POST", body:JSON.stringify({model,method,args})});
       if (!r.ok) throw new Error("RPC failed");
@@ -87,14 +89,20 @@ const dashboardQuestion = "Show order counts with a shared status filter";
 const panel = {title:"Orders by status",model:"sale.order",domain:[["active","=",true]],
   groupby:["state"],aggregates:["id:count"],order:"",limit:10};
 const dashboardRows = [{state:"draft","id:count":3},{state:"sale","id:count":7}];
-function dashboard(surfaceId) {
+const sideBySide = "Tampilkan grafik dan tabel berdampingan";
+function dashboard(surfaceId, split) {
   const components = [
     {component:"Column", id:"root", children:["status","views"]},
     {component:"Filter", id:"status", kind:"choice", field:"state", label:"Order status", panels:[0]},
-    {component:"Tabs", id:"views", labels:["Chart","Breakdown"], children:["plot","rows"]},
+    split ? {component:"Row", id:"views", children:["plotCard","rowsCard"]}
+      : {component:"Tabs", id:"views", labels:["Chart","Breakdown"], children:["plot","rows"]},
     {component:"Chart", id:"plot", panel:0, variant:"bar"},
     {component:"Table", id:"rows", panel:0},
   ];
+  if (split) {
+    components.push({component:"Card", id:"plotCard", children:["plot"]},
+      {component:"Card", id:"rowsCard", children:["rows"]});
+  }
   const data = [{source_model:panel.model, source_domain:panel.domain, dimensions:panel.groupby,
     measures:[{key:"id:count",label:"Orders"}], records:dashboardRows,
     series:dashboardRows.map(row => ({label:row.state,value:row["id:count"]}))}];
@@ -114,8 +122,8 @@ const server = createServer(async (req,res) => {
     let reply;
     if (req.url === "/erp/ai/assistant/turn") {
       received.push(value);
-      if (value.message === dashboardQuestion && value.ui_catalog === catalogId && value.request_id) {
-        reply = {session_id:18,text:"Orders by status",ui:dashboard(value.request_id),ui_revise:false};
+      if ([dashboardQuestion,sideBySide].includes(value.message) && value.ui_catalog === catalogId && value.request_id) {
+        reply = {session_id:18,text:"Orders by status",ui:dashboard(value.request_id, value.message === sideBySide),ui_revise:false};
       } else if (value.message === formQuestion && value.ui_catalog === catalogId && value.request_id) {
         reply = {session_id:18,text:"Review the quotation",ui_revise:false,
           ui:{version:"1.0",createSurface:{surfaceId:value.request_id,catalogId,sendDataModel:false,
@@ -161,7 +169,7 @@ const server = createServer(async (req,res) => {
     } else { res.writeHead(400).end(); return; }
     res.writeHead(200,{"Content-Type":"application/json"}).end(JSON.stringify(reply)); return;
   }
-  const theme = req.url === "/blue" ? ' data-office-theme="office-blue"' : "";
+  const theme = req.url?.split("?")[0] === "/blue" ? ' data-office-theme="office-blue"' : "";
   res.writeHead(200,{"Content-Type":"text/html"}).end(`<!doctype html><html lang="en"${theme}><head><title>AI workspace</title><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="/fixture.css"></head><body><div class="erp-client"><header class="app-bar" data-client-header><div class="systray"></div></header><nav class="app-navigation" data-client-navigation></nav><div class="client-notice" data-client-notice></div><main id="erp-content" data-client-content><section class="control-panel"><h1>AI Assistant</h1></section></main></div><script src="/fixture.js" type="module"></script></body></html>`);
 });
 await new Promise(resolve => server.listen(0, "127.0.0.1", resolve));
@@ -345,7 +353,7 @@ try {
       assert.deepEqual(await table.getByRole("row").last().getByRole("cell").allTextContents(),["Total","USD","53,047.92","17"]);
       assert.equal(await table.locator("strong").first().evaluate(el => getComputedStyle(el).display),"inline");
       assert.equal(await reply.locator("ol ul li").innerText(),"Confirm the period");
-      assert.equal(await reply.getByText("Lihat sumber",{exact:true}).count(),1);
+      assert.equal(await reply.getByText("View source",{exact:true}).count(),1);
       assert.equal(await reply.locator("img,iframe").count(),0);
       if (width === 390) {
         const wide = reply.locator(".ai-reply-table").last();
@@ -354,7 +362,7 @@ try {
       }
     }
     await checkSalesReply();
-    const summary = page.getByText("Lihat sumber",{exact:true});
+    const summary = page.getByText("View source",{exact:true});
     await summary.focus();
     await page.keyboard.press("Enter");
     assert.equal(await page.locator("details[open] code").innerText(),sourceTable);
@@ -413,7 +421,7 @@ try {
     await thread.evaluate(el=>{el.scrollTop=120;});
     await input.fill(salesQuestion);
     await input.press("Enter");
-    const jump = page.getByRole("button",{name:"Ke pesan terbaru"});
+    const jump = page.getByRole("button",{name:"Jump to latest message"});
     await jump.waitFor();
     assert.equal(await thread.evaluate(el=>el.scrollTop),120);
     await jump.click();
@@ -427,6 +435,34 @@ try {
     assert.equal(await thread.evaluate(el=>el.scrollTop), initialChatScroll);
     assert.equal(await page.evaluate(()=>document.scrollingElement.scrollTop),0);
     await checkDashboard(page, input, width);
+    await page.evaluate(() => sessionStorage.clear());
+    await page.goto(`http://127.0.0.1:${server.address().port}/${theme}?locale=id`);
+    await page.getByRole("button",{name:"Asisten AI",exact:true}).click();
+    const prompt = page.getByRole("textbox",{name:"Pesan untuk Asisten AI"});
+    await prompt.fill(sideBySide);
+    await prompt.press("Enter");
+    const localized = page.locator("#ai-assistant-dock .ai-surface");
+    await localized.getByRole("button",{name:"Simpan wawasan"}).waitFor();
+    assert.equal(await localized.getByRole("option",{name:"Semua",exact:true}).count(),1);
+    await localized.getByRole("combobox",{name:"Status pesanan"}).selectOption({label:"sale"});
+    const stacked = scope => scope.evaluate(el => {
+      const plot = el.querySelector(".ai-surface-chart").getBoundingClientRect();
+      const table = el.querySelector(".ai-surface-table").getBoundingClientRect();
+      return table.top >= plot.bottom - 1;
+    });
+    await localized.getByRole("cell",{name:"sale"}).waitFor();
+    assert.ok(await stacked(localized), "Chart and table should stack in the narrow dock");
+    await page.getByRole("button",{name:"Buka Canvas Studio"}).click();
+    if (width < 800) await page.getByRole("button",{name:"Canvas",exact:true}).click();
+    const report = page.locator(".canvas-studio .ai-surface");
+    const sources = report.getByRole("button",{name:"Buka data sumber"});
+    await sources.nth(1).waitFor();
+    assert.equal(await sources.count(),2);
+    assert.deepEqual(await report.getByRole("cell").allTextContents(), ["sale","7"]);
+    assert.equal(await stacked(report), width < 800);
+    assert.ok(await report.evaluate(el => el.scrollWidth <= el.clientWidth + 1));
+    await report.getByRole("button",{name:"Atur ulang filter"}).click();
+    await report.getByRole("cell",{name:"draft"}).waitFor();
     assert.deepEqual(embeddedRequests,[]);
     assert.deepEqual(errors,[]);
     console.log(`${theme} ${width}px: conversation and Canvas scroll independently, composer stays in view, sales chart and 17 supporting records render. History, formatted replies, focus mode, approvals, dashboard filters, reusable definitions, dock handoff and reviewed form passed.`);
