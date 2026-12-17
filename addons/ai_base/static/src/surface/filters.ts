@@ -1,4 +1,5 @@
 /*! SPDX-License-Identifier: MIT OR Apache-2.0 */
+import { icon } from "@erpforall/client";
 import { display, object } from "../surface-data.js";
 import type { Layout, SurfaceNode } from "./catalog.js";
 import { element } from "./panels.js";
@@ -61,7 +62,9 @@ export class SurfaceFilter {
   control(onChange: () => void, sync: Set<() => void>, enabled: boolean) {
     const field = element("fieldset"); field.className = "ai-surface-filter";
     field.disabled = !enabled;
-    field.append(element("legend", this.node.label));
+    const legend = element("legend", this.node.label);
+    legend.prepend(icon(this.node.kind === "choice" ? "sliders-horizontal" : "calendar-days"));
+    field.append(legend);
     const bind = (input: HTMLInputElement | HTMLSelectElement, key: keyof Selection, name: string) => {
       input.setAttribute("aria-label", name);
       input.onchange = () => { this.value[key] = input.value; onChange(); };

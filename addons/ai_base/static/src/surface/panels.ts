@@ -1,4 +1,5 @@
 /*! SPDX-License-Identifier: MIT OR Apache-2.0 */
+import { icon } from "@erpforall/client";
 import { renderBarChart, renderLineChart } from "../canvas/canvas-chart.js";
 import { renderRichTable } from "../canvas/canvas-table.js";
 import { dashboardMetrics } from "../canvas/dashboard-metrics.js";
@@ -28,14 +29,17 @@ export function renderPanel(node: SurfaceNode<"Table" | "Chart" | "Metric">, lay
   group.append(element("h4", title));
   const source = element("div");
   source.className = "ai-surface-source";
-  source.append(element("span", "ERP · " + spec.model));
-  if (data["truncated"] === true) source.append(element("span", "Partial results"));
+  if (data["truncated"] === true) {
+    const partial = element("span", "Partial results");
+    partial.className = "ai-surface-partial";
+    group.append(partial);
+  }
   if (host.openSource) {
     const domain = data["source_domain"] as unknown[];
     const choices = element("select");
     choices.setAttribute("aria-label", "Source group for " + title);
     if (spec.groupby.length && records.length && records.every(row => Array.isArray(row["__extra_domain"]))) {
-      choices.append(element("option", "All matching records"));
+      choices.append(element("option", "All groups"));
       for (const row of records) choices.append(element("option", spec.groupby.map(key => display(row[key])).join(" · ")));
       source.append(choices);
     }
@@ -44,9 +48,12 @@ export function renderPanel(node: SurfaceNode<"Table" | "Chart" | "Metric">, lay
       host.openSource!(title, spec.model, Array.isArray(extra) ? [...domain, ...extra] : domain);
     });
     open.className = "ai-workspace-reference";
+    open.title = "Open source records · " + spec.model;
+    open.append(icon("external-link"));
     source.append(open);
+  } else {
+    source.append(icon("database"), element("span", spec.model));
   }
-  group.append(source);
   if (!records.length) {
     group.append(element("p", "No matching records."));
   } else if (node.component === "Chart") {
@@ -59,7 +66,22 @@ export function renderPanel(node: SurfaceNode<"Table" | "Chart" | "Metric">, lay
     });
     const chart = (node.variant ?? spec.visualization) === "line" ? renderLineChart : renderBarChart;
     const unit = typeof data["unit"] === "string" ? data["unit"] : undefined;
-    group.append(chart({title, series, unit}));
+    const plot = chart({title, series, unit});
+    group.append(plot);
+    // Short, non-negative comparisons can use the full label and value on narrow surfaces.
+    if (chart === renderBarChart && series.length <= 12 && series.every(point => point.value >= 0)) {
+      const maximum = Math.max(...series.map(point => point.value)) || 1;
+      const bars = element("dl");
+      bars.className = "ai-surface-bars";
+      for (const {label, value} of series) {
+        const item = element("div");
+        const figure = element("dd", value.toLocaleString("id-ID", {maximumSignificantDigits: 17}) + (unit ? " " + unit : ""));
+        item.style.setProperty("--bar-width", 100 * (value / maximum) + "%");
+        item.append(element("dt", label), figure);
+        bars.append(item);
+      }
+      group.append(bars);
+    }
   } else if (node.component === "Metric") {
     const metrics = dashboardMetrics(data);
     if (!metrics) throw new Error("This metric needs an ungrouped result.");
@@ -76,5 +98,6 @@ export function renderPanel(node: SurfaceNode<"Table" | "Chart" | "Metric">, lay
     table.querySelector("table")?.setAttribute("aria-label", title);
     group.append(table);
   }
+  group.append(source);
   return group;
 }

@@ -1,4 +1,5 @@
 /*! SPDX-License-Identifier: MIT OR Apache-2.0 */
+import { icon } from "@erpforall/client";
 import type { SurfaceNode } from "./catalog.js";
 import { button, element } from "./panels.js";
 
@@ -40,6 +41,9 @@ export function pages(node: SurfaceNode<"Stepper" | "Tabs">, contents: HTMLEleme
   nav.setAttribute("aria-label", "Report views");
   const tabs = panels.map((panel, index) => {
     const tab = button(node.labels[index]!, () => select(index));
+    const content = contents[index]!;
+    if (content.classList.contains("ai-surface-chart")) tab.prepend(icon("chart-column"));
+    if (content.classList.contains("ai-surface-table")) tab.prepend(icon("list"));
     tab.id = prefix + "-tab-" + index;
     tab.setAttribute("role", "tab"); tab.setAttribute("aria-controls", panel.id);
     panel.setAttribute("role", "tabpanel"); panel.setAttribute("aria-labelledby", tab.id);

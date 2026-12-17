@@ -181,6 +181,11 @@ async function checkEmbeddedTable(table) {
 }
 async function checkDashboard(page, input, width) {
   const warnings = [];
+  const capture = async name => {
+    if (!process.env.ERP_CANVAS_SCREENSHOTS) return;
+    const theme = await page.evaluate(() => document.documentElement.dataset.officeTheme || "default");
+    await page.screenshot({animations:"disabled", path:path.join(process.env.ERP_CANVAS_SCREENSHOTS,name+"-"+theme+"-"+width+".png")});
+  };
   page.on("console", entry => {
     if (["warning","error"].includes(entry.type())) warnings.push(entry.text());
   });
@@ -196,11 +201,11 @@ async function checkDashboard(page, input, width) {
   const fits = scope => scope.evaluate(el => el.scrollWidth <= el.clientWidth + 1 &&
     el.getBoundingClientRect().right <= innerWidth + 1 && document.documentElement.scrollWidth <= innerWidth + 1);
   await status(dock).waitFor();
-  assert.equal(await dock.locator(".canvas-bar").count(),2);
+  assert.deepEqual(await dock.locator(".ai-surface-bars dd:visible").allTextContents(), ["3","7"]);
   assert.ok(await fits(dock), "The dock dashboard should fit the viewport");
   await status(dock).selectOption({label:"sale"});
-  await dock.locator(".canvas-bar").first().waitFor();
-  assert.equal(await dock.locator(".canvas-bar").count(),1);
+  await dock.locator(".ai-surface-bars dd").first().waitFor();
+  assert.deepEqual(await dock.locator(".ai-surface-bars dd:visible").allTextContents(), ["7"]);
   await dock.getByRole("tab", {name:"Breakdown"}).click();
   assert.deepEqual(await dock.getByRole("cell").allTextContents(), ["sale","7"]);
   await dock.getByRole("button",{name:"Save insight"}).click();
@@ -230,10 +235,12 @@ async function checkDashboard(page, input, width) {
   assert.deepEqual(surfaceReads.map(r => r.method), ["erp_surface_queries","web_read_group","erp_surface_queries","web_read_group"]);
   assert.ok(surfaceReads.every(r => JSON.stringify(r.args.context.allowed_company_ids) === "[7]"));
   assert.equal(received.length, before + 1, "Filters and handoff must not invoke the provider again");
-  if (process.env.ERP_CANVAS_SCREENSHOTS) {
-    const theme = await page.evaluate(() => document.documentElement.dataset.officeTheme || "default");
-    await page.screenshot({path:path.join(process.env.ERP_CANVAS_SCREENSHOTS,"dashboard-"+theme+"-"+width+".png")});
-  }
+  await capture("dashboard");
+  await canvas.getByRole("tab", {name:"Chart"}).click();
+  assert.equal(await canvas.locator(width < 800 ? ".ai-surface-bars dd:visible" : ".canvas-bar:visible").count(), 2);
+  assert.equal(await canvas.getByRole("tab", {name:"Chart"}).getAttribute("aria-selected"), "true");
+  assert.ok(await fits(canvas), "The chart and source controls should fit the viewport");
+  await capture("chart");
   interactions = [];
   if (width < 800) await page.getByRole("button",{name:"Chat",exact:true}).click();
   await input.fill(formQuestion);
@@ -245,6 +252,7 @@ async function checkDashboard(page, input, width) {
   assert.deepEqual(interactions[1].arguments,{ids:pending.ids});
   if (width < 800) await page.getByRole("button",{name:"Canvas",exact:true}).click();
   const preview = page.locator(".canvas-studio .ai-action-form");
+  await capture("review");
   await preview.getByRole("button",{name:"Confirm action"}).click();
   await preview.getByRole("button",{name:"View approval"}).click();
   assert.deepEqual(await page.evaluate(() => [window.opened.res_model,window.opened.res_id]),["approval.request.view",24]);

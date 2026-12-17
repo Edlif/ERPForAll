@@ -1,5 +1,6 @@
 /*! SPDX-License-Identifier: MIT OR Apache-2.0 */
 // The server selects the method, schema, and exact preview. A surface can only name an offer.
+import { icon } from "@erpforall/client";
 import { operations, type Operation } from "./operations.js";
 import type { SurfaceHost } from "./surface.js";
 import { object } from "./surface-data.js";
@@ -21,7 +22,39 @@ interface ActionState {
 const shared = new WeakMap<object, ActionState>();
 
 function label(key: string) {
+  if (key === "ids") return "Record IDs";
   return key.replaceAll("_", " ").replace(/^./, c => c.toUpperCase());
+}
+
+function heading(target: string, company: number) {
+  const parts = target.split(".");
+  const method = parts.pop()!;
+  const header = element("header");
+  header.className = "ai-action-heading";
+  const title = label(method.replace(/^(?:action|button)_/, "") || method);
+  const model = parts.length ? label(parts.join(" ")) + " · " : "";
+  header.append(element("h4", title), element("small", model + "Company #" + company));
+  return header;
+}
+
+function primary(title: string, click: () => void) {
+  const action = button(title, click);
+  action.classList.add("erp-button-primary");
+  return action;
+}
+
+function receipt(status: string) {
+  const done = status === "completed" || status === "document_approved";
+  const waiting = status === "awaiting_approval" || status === "document_pending";
+  const stopped = status === "document_denied" || status === "document_cancelled";
+  const summary = element("p", status === "completed" ? "Action completed" : label(status));
+  summary.className = "ai-action-receipt";
+  summary.setAttribute("role", "status");
+  if (done || waiting || stopped) {
+    summary.dataset["tone"] = done ? "success" : waiting ? "warning" : "danger";
+    summary.prepend(icon(done ? "clipboard-check" : waiting ? "clock" : "x"));
+  }
+  return summary;
 }
 
 function recordIds(values: unknown): number[] {
@@ -102,7 +135,8 @@ function inputs(state: ActionState, host: SurfaceHost, signal: AbortSignal, chan
     const spec = object(raw);
     const shape = Array.isArray(spec["anyOf"]) ? object(spec["anyOf"].find(v => object(v)["type"] !== "null")) : spec;
     const type = shape["type"], value = state.values[key], model = relation(key,state.target!);
-    const row = element("div"), caption = label(key) + (required.has(key) ? " *" : "");
+    const field = model ? (key === "ids" ? "Records" : label(key.replace(/_ids?$/, ""))) : label(key);
+    const row = element("div"), caption = field + (required.has(key) ? " *" : "");
     row.append(element("span",caption));
     const update = (v: unknown) => { state.values[key] = v; change(); };
     let read: () => unknown;
@@ -157,8 +191,8 @@ export function renderActionForm(name:string, host:SurfaceHost, key:object, pref
   const root = element("section");
   root.className = "ai-action-form";
   if (!host.sessionId || !host.requestId || !host.token || !host.chat) {
-    root.append(element("strong",name));
-    if (host.startWorkflow) root.append(button("Start in assistant", () => host.startWorkflow!(name)));
+    root.append(heading(name,host.company));
+    if (host.startWorkflow) root.append(primary("Start in assistant", () => host.startWorkflow!(name)));
     else root.append(element("p","Ask for this action in a new assistant message."));
     return root;
   }
@@ -200,17 +234,24 @@ export function renderActionForm(name:string, host:SurfaceHost, key:object, pref
   }
   function draw() {
     scope.abort(); scope = new AbortController();
-    root.replaceChildren(element("strong", state.target ?? name));
+    root.replaceChildren(heading(state.target ?? name,host.company));
     if (state.error) {
       const error = element("p",state.error); error.setAttribute("role","alert"); root.append(error);
     }
-    if (state.busy) { root.append(element("p","Checking action…")); return; }
+    if (state.busy) {
+      const progress = element("p","Checking action…");
+      progress.setAttribute("role","status");
+      root.append(progress);
+      return;
+    }
     if (state.receipt) {
       const item=state.receipt;
-      const summary=element("p",item.status.replaceAll("_"," ")); summary.setAttribute("role","status"); root.append(summary);
+      const links = element("div");
+      links.className = "ai-action-buttons";
+      root.append(receipt(item.status), links);
       const target=item.result ?? (item.ids.length===1 ? {res_model:item.model,res_id:item.ids[0]!} : undefined);
       const open = (title:string, model:string, id:number) => {
-        if (host.open && host.run) root.append(button(title, () => host.run!(() => host.open!({
+        if (host.open && host.run) links.append(button(title, () => host.run!(() => host.open!({
           type:"ir.actions.act_window",name:title,res_model:model,res_id:id,views:[[false,"form"]],target:"current",
         },{sourceCompanyId:host.company}))));
       };
@@ -218,7 +259,7 @@ export function renderActionForm(name:string, host:SurfaceHost, key:object, pref
       if (item.approval_request_id) {
         const id = item.approval_request_id;
         open("View approval","approval.request.view",id);
-        if (item.status === "awaiting_approval") root.append(button("Check approval", () => void run(async () => {
+        if (item.status === "awaiting_approval") links.append(primary("Check approval", () => void run(async () => {
           ensureActive();
           state.receipt=await chat.resumeOperation(id);
         })));
@@ -227,23 +268,28 @@ export function renderActionForm(name:string, host:SurfaceHost, key:object, pref
     }
     if (state.preview) {
       const preview = state.preview;
-      root.append(element("h4","Review before confirming"),element("p",preview.name + " · Company #" + host.company),details(preview.values));
-      root.append(button("Edit", () => {state.preview = undefined; state.error = undefined; notify();}),
-        button("Confirm action", () => void run(async () => {
-          const result = await request("confirm",{proposal_id:preview.id});
-          state.receipt=operations([result["operation"]])[0]!;
-          state.preview=undefined;
-        })));
+      const review = element("div"), actions = element("div");
+      review.className = "ai-action-review";
+      review.append(element("strong","Review before confirming"), element("code", preview.name), details(preview.values));
+      actions.className = "ai-action-buttons";
+      const confirm = primary("Confirm action", () => void run(async () => {
+        const result = await request("confirm",{proposal_id:preview.id});
+        state.receipt=operations([result["operation"]])[0]!;
+        state.preview=undefined;
+      }));
+      confirm.prepend(icon("shield-check"));
+      actions.append(button("Edit", () => {state.preview = undefined; state.error = undefined; notify();}), confirm);
+      root.append(review,actions);
       return;
     }
-    if (!state.schema) {root.append(button("Open form",load));return;}
+    if (!state.schema) {root.append(primary("Open form",load));return;}
     try {
       const form=inputs(state,host,scope.signal,() => {
         state.result=undefined;
         root.querySelector("dl")?.remove();
         for (const other of state.listeners) if (other !== draw) other();
       });
-      root.append(form.controls,button(state.readOnly ? "Run report" : "Review action", () => {
+      root.append(form.controls,primary(state.readOnly ? "Run report" : "Review action", () => {
         let args:Values;
         try {args=form.collect();} catch(e) {state.error=e instanceof Error ? e.message : "Check the form."; notify(); return;}
         void run(async () => {

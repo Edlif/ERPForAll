@@ -1,5 +1,5 @@
 /*! SPDX-License-Identifier: MIT OR Apache-2.0 */
-import type { ClientActionEnvironment, RpcClient } from "@erpforall/client";
+import { icon, type ClientActionEnvironment, type RpcClient } from "@erpforall/client";
 import type { AssistantSession } from "./assistant-session.js";
 import { renderActionForm } from "./surface-actions.js";
 import { loadSurfacePanels } from "./surface-data.js";
@@ -140,10 +140,14 @@ function mountContents(root: HTMLElement, state: SurfaceState, host: SurfaceHost
   root.setAttribute("aria-label", artifact.title);
   if (artifact.surfaceId) toolbar.append(element("h3", artifact.title));
   if (filters.size && host.rpc) {
-    toolbar.append(button("Reset filters", () => {
+    const reset = button("Reset filters", () => {
       for (const filter of filters.values()) filter.value = {};
       void state.refresh(host);
-    }));
+    });
+    reset.setAttribute("aria-label", "Reset filters");
+    reset.title = "Reset filters";
+    reset.replaceChildren(icon("rotate-ccw"));
+    toolbar.append(reset);
   }
   if (host.save && (layout.surface.panels.length || forms.size) && !layout.surface.components.some(node => node.component === "Artifact")) {
     const save = button("Save insight", () => {
@@ -151,6 +155,10 @@ function mountContents(root: HTMLElement, state: SurfaceState, host: SurfaceHost
       const components = [...layout.nodes.values()].map(node => "text" in node ? {...node, text: "Report note"} : node);
       host.save!(artifact.title, JSON.stringify({surface: {...layout.surface, components}}));
     });
+    save.classList.add("erp-button-primary");
+    save.setAttribute("aria-label", "Save insight");
+    save.title = "Save insight";
+    save.replaceChildren(icon("save"), element("span", "Save insight"));
     toolbar.append(save);
   }
   if (host.close) toolbar.append(host.close);

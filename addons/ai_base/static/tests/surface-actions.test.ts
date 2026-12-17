@@ -119,6 +119,21 @@ test("the picker only submits a selected ID from a company-scoped search", async
   expect(request).toHaveBeenCalledTimes(2);
 });
 
+test("the action has a readable title and shows its exact server method before confirmation", async () => {
+  const {root, name, request} = form({note:{type:"string"}}, false, {note:"Review this order"});
+  const review = await vi.waitFor(() => button(root,"Review action"));
+  expect(root.querySelector(".ai-action-heading h4")?.textContent).toBe("Confirm");
+  expect(root.querySelector(".ai-action-heading small")?.textContent).toBe("Sale order · Company #4");
+  expect(review.classList.contains("erp-button-primary")).toBe(true);
+  request.mockResolvedValueOnce(Response.json({name,proposal_id:proposal,arguments:{note:"Reviewed"}}));
+  review.click();
+  const confirm = await vi.waitFor(() => button(root,"Confirm action"));
+  expect(root.querySelector(".ai-action-review code")?.textContent).toBe(name);
+  expect(root.querySelector(".ai-action-review dd")?.textContent).toBe("Reviewed");
+  expect(confirm.classList.contains("erp-button-primary")).toBe(true);
+  expect(button(root,"Edit").classList.contains("erp-button-primary")).toBe(false);
+});
+
 test("an approval receipt opens the native request and resumes without resubmitting", async () => {
   const {root, name, request, open, chat} = form({});
   request.mockResolvedValueOnce(Response.json({name,proposal_id:proposal,arguments:{}}))
@@ -126,10 +141,12 @@ test("an approval receipt opens the native request and resumes without resubmitt
   (await vi.waitFor(() => button(root, "Review action"))).click();
   (await vi.waitFor(() => button(root, "Confirm action"))).click();
   (await vi.waitFor(() => button(root, "View approval"))).click();
+  expect(root.querySelector('[role=status][data-tone=warning]')?.textContent).toBe("Awaiting approval");
   expect(open).toHaveBeenCalledWith(expect.objectContaining({res_model:"approval.request.view",res_id:35}),{sourceCompanyId:4});
   chat.resumeOperation.mockResolvedValueOnce({name,model:"sale.order",ids:[2],status:"completed"});
   button(root, "Check approval").click();
   await vi.waitFor(() => expect(root.textContent).toContain("completed"));
+  expect(root.querySelector('[role=status][data-tone=success]')?.textContent).toBe("Action completed");
   expect(chat.resumeOperation).toHaveBeenCalledWith(35);
   expect(request).toHaveBeenCalledTimes(3);
   expect(root.textContent).not.toContain("Check approval");

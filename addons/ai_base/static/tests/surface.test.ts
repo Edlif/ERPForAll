@@ -98,6 +98,10 @@ test("displays server figures exactly, preserves group domains and keeps output 
   expect(root.querySelector(".ai-surface-chart svg[role=img]")).not.toBeNull();
   expect(root.querySelector(".canvas-table-export")).toBeNull();
   expect(root.textContent).toContain("Partial results");
+  const report = root.querySelector(".ai-surface-table .ai-surface-panel")!;
+  expect(report.firstElementChild?.textContent).toBe("Orders");
+  expect(report.lastElementChild?.className).toBe("ai-surface-source");
+  expect(report.querySelector("button.ai-workspace-reference")?.getAttribute("title")).toContain(spec.model);
   const choice = root.querySelector<HTMLSelectElement>(".ai-surface-table select")!;
   choice.selectedIndex = 1;
   root.querySelector<HTMLButtonElement>(".ai-surface-table .ai-workspace-reference")!.click();
@@ -108,6 +112,21 @@ test("displays server figures exactly, preserves group domains and keeps output 
   expect(saved).not.toMatch(/ephemeral|Transient note|123456789|USD/);
   expect(JSON.parse(saved).surface.panels[0]).toEqual(spec);
   root.dispose();
+});
+
+test("compact comparisons keep full labels, preserve zero and leave signed scales to the chart", () => {
+  function bars(value: number) {
+    const series = [{label:"Full category name", value}];
+    return renderSurface(answer([{id:"root", component:"Chart", variant:"bar", panel:0}],
+      [spec], [{...grouped, series, unit:"items"}]), {company:1});
+  }
+  const zero = bars(0), negative = bars(-1);
+  expect(zero.querySelector(".ai-surface-bars dt")?.textContent).toBe("Full category name");
+  expect(zero.querySelector(".ai-surface-bars dd")?.textContent).toBe("0 items");
+  expect(zero.querySelector<HTMLElement>(".ai-surface-bars div")?.style.getPropertyValue("--bar-width")).toBe("0%");
+  expect(negative.querySelector(".ai-surface-bars")).toBeNull();
+  expect(negative.querySelector("svg[role=img]")).not.toBeNull();
+  zero.dispose(); negative.dispose();
 });
 
 function filtered() {
