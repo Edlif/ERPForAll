@@ -856,6 +856,11 @@ export class HumanApp {
           if (screenActive() && this.menuDestinations.includes(entry)) this.run(() => this.navigate(this.menuDestinationRoute(entry)));
         },
       })),
+      open: async (input, options) => {
+        if (this.disposeHeader === headerStops && !this.expired) {
+          await this.openPageAction(input, this.generation, "Workspace", options?.sourceCompanyId);
+        }
+      },
       openRecord: async (model, id) => { if (this.disposeHeader === headerStops) await this.openRelatedRecord(model, id); },
       run: job => this.run(job),
       report: err => this.reportError(err),

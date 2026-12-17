@@ -4,7 +4,9 @@ import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { expect, it, vi } from "vitest";
 import type { ClientActionEnvironment } from "@erpforall/client";
+import { assistantSession } from "../src/assistant-session.js";
 import { savedInsight } from "../src/saved-insight.js";
+import { loadSurfacePanels } from "../src/surface-data.js";
 
 it("the Saved Insights menu opens the native collection with instructions and the owner's filter", () => {
   const path = resolve(dirname(fileURLToPath(import.meta.url)), "../../views/insights.xml");
@@ -41,6 +43,7 @@ it("loads the saved definition, reads live groups and opens contributing records
   ]);
   expect(call.mock.calls[1]?.[2]).toEqual(query.args);
   expect(host.querySelector("tbody")?.textContent).toContain("sale");
+  expect(host.querySelector("svg[role=img]")).toBeNull();
   host.querySelector<HTMLButtonElement>("tbody button")!.click();
   expect(open).toHaveBeenCalledWith(expect.objectContaining({ res_model: "sale.order",
     domain: [["active", "=", true], ["state", "=", "sale"]] }), { sourceCompanyId: 1 });
@@ -105,4 +108,92 @@ it("refuses an analysis definition targeting another company before querying row
   await savedInsight(env);
   expect(call).toHaveBeenCalledTimes(1);
   expect(host.querySelector("[role=alert]")?.textContent).toContain("current company");
+});
+
+const surface = {version: "1.0", catalogId: "urn:erpforall:assistant:1",
+  components: [{id: "root", component: "Table", panel: 0}]};
+
+it.each([
+  {name:"No panels", panels:[]},
+  {name:"Unknown catalog", panels:[], surface:{...surface, catalogId:"unsupported"}},
+])("reports an unusable saved definition without invoking business methods ($name)", async result => {
+  const {env, host, call} = setup();
+  call.mockReset().mockResolvedValueOnce(result);
+  const handle = await savedInsight(env);
+  expect(host.querySelector("[role=alert]")).not.toBeNull();
+  expect(call).toHaveBeenCalledTimes(1);
+  handle.dispose();
+});
+
+it("starts a saved workflow as an editable draft without posting a turn or replaying an action", async () => {
+  const {env, host, call} = setup();
+  const navigate = vi.fn().mockResolvedValue(undefined);
+  const name = "sale.order.action_confirm";
+  const current = {...env, navigate, userId:97, csrfToken:"test"};
+  const chat = assistantSession(env.rpc, 1, current.csrfToken, {
+    userId:current.userId, history:{savedSessions:true, turns:4, bytes:4096, messageBytes:4096},
+  });
+  chat.updateDock({draft:"Keep my question."});
+  call.mockReset().mockResolvedValueOnce({name:"Review", panels:[], surface:{...surface,
+    components:[{id:"root", component:"ActionForm", name}]}});
+  const request = vi.fn().mockResolvedValueOnce(Response.json({available:true,
+    history:{turns:4, bytes:4096, message_bytes:4096, saved_sessions:true, workspace_action_id:11}}));
+  vi.stubGlobal("fetch", request);
+  try {
+    const handle = await savedInsight(current);
+    expect(request).not.toHaveBeenCalled();
+    host.querySelector<HTMLButtonElement>(".ai-surface-actionform button")!.click();
+    await vi.waitFor(() => expect(navigate).toHaveBeenCalledWith({action:"11"}));
+    expect(request).toHaveBeenCalledTimes(1);
+    expect(request.mock.calls[0]?.[0]).toBe("/erp/ai/assistant/status");
+    expect(call).toHaveBeenCalledTimes(1);
+    expect(chat.readDock().draft).toContain("Keep my question.\n");
+    expect(chat.readDock().draft).toContain(name);
+    expect(chat.messages).toHaveLength(0);
+    handle.dispose();
+  } finally {
+    chat.updateDock({draft:"", mode:"closed"});
+    vi.unstubAllGlobals();
+  }
+});
+
+it("reopens a surface from live data, drills into its group and drops stale results if permissions change", async () => {
+  const {env, host, call, query, open} = setup();
+  const extra = [["state","=","draft"]];
+  call.mockReset().mockResolvedValueOnce({name:"Sales", panels:[query], surface})
+    .mockResolvedValueOnce({groups:[{state:"draft","id:count":17,__extra_domain:extra}],length:1});
+  const handle = await savedInsight(env);
+  expect(call).toHaveBeenCalledTimes(2);
+  expect(host.querySelector("tbody")?.textContent).toContain("17");
+  const choice = host.querySelector<HTMLSelectElement>("select[aria-label='Source group for Orders by stage']")!;
+  choice.selectedIndex = 1;
+  host.querySelector<HTMLButtonElement>(".ai-workspace-reference")!.click();
+  expect(open).toHaveBeenCalledWith(expect.objectContaining({domain:[...query.args.domain,...extra]}), {sourceCompanyId:1});
+  call.mockRejectedValueOnce(new Error("Source access denied"));
+  host.querySelector<HTMLButtonElement>("button[aria-label='Refresh insight']")!.click();
+  await vi.waitFor(() => expect(host.querySelector("[role=alert]")?.textContent).toContain("Source access denied"));
+  expect(host.querySelector("tbody")).toBeNull();
+  handle.dispose();
+});
+
+it("checks filters on the server and keeps exact live measures, relation IDs and coverage", async () => {
+  const {env, call, query} = setup();
+  const signal = new AbortController().signal;
+  const panel = {title: "Totals", model: "sale.order", groupby: ["currency_id"], aggregates: ["amount_total:sum"],
+    order: "amount_total:sum desc", domain: [["state","=","sale"]], limit:1};
+  const definition = JSON.stringify({surface:{...surface,panels:[panel]}});
+  const row = {currency_id:[1,"IDR"],"amount_total:sum":"123456789012345678.90",__extra_domain:[["currency_id","=",1]]};
+  call.mockReset().mockResolvedValueOnce({panels:[{...query, title:panel.title, method:"formatted_read_group",limit:1,
+    order:panel.order, labels:{currency_id:"Currency","amount_total:sum":"Total"},
+    args:{...query.args,groupby:panel.groupby,aggregates:[...panel.aggregates,"__count"],domain:panel.domain,
+      order:"amount_total:sum desc, currency_id asc",limit:2}}]})
+    .mockResolvedValueOnce([row, {...row, currency_id:[2,"USD"]}]);
+  const data = await loadSurfacePanels(env.rpc, 1, definition, signal);
+  expect(call.mock.calls[0]).toEqual(["ai.insight","erp_surface_queries",{definition,context:{allowed_company_ids:[1]}},{signal}]);
+  expect(call.mock.calls[1]?.[1]).toBe("formatted_read_group");
+  expect(data).toEqual([expect.objectContaining({source_model:panel.model, source_domain:panel.domain, records:[row],
+    dimensions:panel.groupby, columns:["currency_id","amount_total:sum"], truncated:true, total_groups:null})]);
+  call.mockRejectedValueOnce(new Error("Access denied"));
+  await expect(loadSurfacePanels(env.rpc, 1, definition, signal)).rejects.toThrow("Access denied");
+  expect(call).toHaveBeenCalledTimes(3);
 });

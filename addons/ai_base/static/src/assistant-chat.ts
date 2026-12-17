@@ -7,6 +7,9 @@ import { screenControls } from "./screen-controls.js";
 import { suggestions } from "./suggestions.js";
 import { renderChatReply } from "./presentation.js";
 import { assistantSession, messageCanvases, readHistoryPolicy, type AssistantSession, type AssistantMessage } from "./assistant-session.js";
+import { disposeSurfaceTree } from "./surface.js";
+import { assistantViews } from "./surface-host.js";
+import { isSurface } from "./surface-wire.js";
 import { renderOperations } from "./operations.js";
 import { sessionPanel, type SessionPanelHandle } from "./session-panel.js";
 
@@ -158,6 +161,7 @@ export function assistantChat(env: SystrayEnvironment, request: typeof fetch = (
     sessionsButton.setAttribute("aria-expanded", String(panelOpen && !minimized));
   };
 
+  let views: ReturnType<typeof assistantViews> | undefined;
   const ready = async () => {
     if (typeof company !== "number" || !Number.isSafeInteger(company) || company <= 0 || !token) return;
     const response = await request("/erp/ai/assistant/status", {
@@ -173,6 +177,7 @@ export function assistantChat(env: SystrayEnvironment, request: typeof fetch = (
     const action = object(data["history"]) ? data["history"]["workspace_action_id"] : undefined;
     if (typeof action === "number" && Number.isSafeInteger(action) && action > 0) workspaceId = action;
     session = assistantSession(env.rpc ?? request, company, token, { ...(env.userId !== undefined && { userId: env.userId }), request, history: readHistoryPolicy(data["history"]) });
+    views = assistantViews(env, session, company, token);
     trigger.hidden = false;
     sessionsButton.hidden = !env.rpc;
     studio.hidden = !(workspaceId && env.run && env.navigate);
@@ -342,7 +347,7 @@ export function assistantChat(env: SystrayEnvironment, request: typeof fetch = (
     const visible = new Set(session.messages);
     const awaitingReply = [...rendered.keys()].some(message => message.state === "pending");
     for (const [item, part] of rendered) {
-      if (!visible.has(item)) { part.remove(); rendered.delete(item); }
+      if (!visible.has(item)) { disposeSurfaceTree(part); part.remove(); rendered.delete(item); }
     }
     if (visible.size === 0) {
       if (!emptyPromptContainer.isConnected) {
@@ -402,7 +407,13 @@ export function assistantChat(env: SystrayEnvironment, request: typeof fetch = (
               env.run(() => env.navigate!({action:String(workspaceId)}));
             }
           });
-          if (isCompanySales(c)) canvasCard.append(companySales(c.data, orderDrill(env)));
+          if (isSurface(c)) {
+            try { canvasCard.append(views!.inChat(c)); }
+            catch {
+              descP.textContent = "Could not display this view. Ask for a fresh report.";
+              canvasCard.append(descP);
+            }
+          } else if (isCompanySales(c)) canvasCard.append(companySales(c.data, orderDrill(env)));
           else canvasCard.append(badge, descP);
           if (workspaceId && env.navigate) canvasCard.append(viewBtn);
           content.append(canvasCard);
@@ -431,5 +442,5 @@ export function assistantChat(env: SystrayEnvironment, request: typeof fetch = (
     void session.send(prompt, undefined, screenEnabled ? actions.choices() : undefined);
     thread.scrollTop = thread.scrollHeight;
   });
-  return { node: trigger, dispose() { lifetime.abort(); document.removeEventListener("erp:systray-open", onOtherSystrayOpen); panel?.dispose(); unsubscribe?.(); unsubscribeDraft?.(); dock.remove(); trigger.remove(); } };
+  return { node: trigger, dispose() { lifetime.abort(); document.removeEventListener("erp:systray-open", onOtherSystrayOpen); panel?.dispose(); unsubscribe?.(); unsubscribeDraft?.(); disposeSurfaceTree(dock); dock.remove(); trigger.remove(); } };
 }

@@ -1,0 +1,38 @@
+/*! SPDX-License-Identifier: MIT OR Apache-2.0 */
+import { object } from "./surface-data.js";
+import { catalogId, version } from "./surface/catalog.js";
+import { updateSurface, validateSurface, type SurfaceArtifact } from "./surface.js";
+
+export type SurfaceAnswer = SurfaceArtifact & {canvas_type: "surface"; surfaceId: string; revisable: boolean};
+const answers = new WeakSet<SurfaceAnswer>();
+
+// Only the UI field of a negotiated HTTP turn can create a live answer. A pasted
+// code block, an old Canvas payload or a restored tab cannot mint a form.
+export function isSurface(value: unknown): value is SurfaceAnswer {
+  return typeof value === "object" && value !== null && answers.has(value as SurfaceAnswer);
+}
+
+export function surfaceAnswer(raw: unknown, request: string, previous?: SurfaceAnswer): SurfaceAnswer {
+  const message = object(raw), create = object(message["createSurface"]);
+  const model = object(create["dataModel"]), data = model["data"], artifacts = model["artifacts"];
+  const title = model["title"];
+  if (message["version"] !== version || create["catalogId"] !== catalogId || create["surfaceId"] !== request ||
+      create["sendDataModel"] !== false || typeof title !== "string" || !title.trim() ||
+      !Array.isArray(data) || !Array.isArray(artifacts) || artifacts.length > 12) {
+    throw new Error("Invalid assistant surface receipt.");
+  }
+  const prefill = Object.fromEntries(Object.entries(object(model["prefill"])).map(([key, val]) => [key, object(val)]));
+  const components = create["components"];
+  const revisable = Array.isArray(components) && components.every(node =>
+    !["ActionForm","Artifact"].includes(String(object(node)["component"])));
+  const answer: SurfaceAnswer = {
+    canvas_type:"surface", title, revisable, surfaceId:request, revision:(previous?.revision ?? 0) + 1,
+    definition:JSON.stringify({surface:{version,catalogId,components,panels:model["panels"]}}),
+    data:data.map(object), artifacts, prefill,
+  };
+  if (previous && (!previous.revisable || !revisable)) throw new Error("Cannot replace an interactive workflow.");
+  if (previous) { updateSurface(previous, answer); return previous; }
+  validateSurface(answer);
+  answers.add(answer);
+  return answer;
+}

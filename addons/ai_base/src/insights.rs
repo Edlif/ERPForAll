@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 //! Reusable report definitions. Recipient-specific values are computed when the report opens.
-use crate::aggregate;
+use crate::{aggregate, ui};
 use erp_sdk::ai::{ToolCall, ToolCallId};
 use erp_sdk::client_actions::ClientActionDecl;
 use erp_sdk::domain::Value as Operand;
 use erp_sdk::prelude::*;
-use erp_sdk::{Operation, ValueMap};
+use erp_sdk::{FieldType, Operation, ValueMap};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value as Json, json};
 
@@ -69,35 +69,66 @@ struct Panel {
     limit: usize,
 }
 
+#[derive(Deserialize)]
 enum Definition {
+    #[serde(rename = "report_id")]
     Report(i64),
+    #[serde(rename = "panels")]
     Dashboard(Vec<Panel>),
+    #[serde(rename = "surface")]
+    Surface(Surface),
 }
 
-fn parse(raw: &str) -> Result<Definition> {
-    let invalid = || Error::validation("Use a report_id or 1–8 live aggregation panels.");
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+struct Surface {
+    version: String,
+    catalog_id: String,
+    components: Json,
+    panels: Vec<Panel>,
+}
+
+fn decode(raw: &str) -> Result<Definition> {
+    let invalid = || {
+        Error::validation(
+            "Use a report_id, 1–8 live aggregation panels or a supported assistant surface.",
+        )
+    };
     if raw.len() > MAX_DEFINITION_BYTES {
+        return Err(Error::validation(
+            "An insight definition cannot exceed 32 KiB.",
+        ));
+    }
+    let def: Definition = serde_json::from_str(raw).map_err(|_| invalid())?;
+    let panels = match &def {
+        Definition::Report(id) if *id > 0 => return Ok(def),
+        Definition::Dashboard(panels) if !panels.is_empty() => panels,
+        Definition::Surface(surface) => {
+            if surface.version != ui::VERSION || surface.catalog_id != ui::CATALOG_ID {
+                return Err(Error::validation(
+                    "Unsupported assistant surface version or catalog.",
+                ));
+            }
+            ui::validate_layout(&surface.components, surface.panels.len())?;
+            for node in surface.components.as_array().ok_or_else(invalid)? {
+                if node["component"] == "Metric" {
+                    let panel = node["panel"]
+                        .as_u64()
+                        .and_then(|i| surface.panels.get(i as usize))
+                        .ok_or_else(invalid)?;
+                    if !panel.groupby.is_empty() {
+                        return Err(Error::validation("Use an ungrouped total for a metric."));
+                    }
+                }
+            }
+            &surface.panels
+        }
+        _ => return Err(invalid()),
+    };
+    if panels.len() > MAX_PANELS {
         return Err(invalid());
     }
-    let parsed: Map<String, Json> = serde_json::from_str(raw).map_err(|_| invalid())?;
-    if parsed.len() != 1 {
-        return Err(invalid());
-    }
-    if let Some(id) = parsed
-        .get("report_id")
-        .and_then(Json::as_i64)
-        .filter(|id| *id > 0)
-    {
-        return Ok(Definition::Report(id));
-    }
-    let panels = parsed
-        .get("panels")
-        .and_then(Json::as_array)
-        .filter(|panels| (1..=MAX_PANELS).contains(&panels.len()))
-        .ok_or_else(invalid)?;
-    let mut checked = Vec::with_capacity(panels.len());
-    for raw in panels {
-        let panel: Panel = serde_json::from_value(raw.clone()).map_err(|_| invalid())?;
+    for panel in panels {
         if panel.title.trim().is_empty()
             || panel.title.len() > 160
             || panel.aggregates.is_empty()
@@ -107,9 +138,28 @@ fn parse(raw: &str) -> Result<Definition> {
                 "Each panel needs a title, at least one measure and a positive limit.",
             ));
         }
-        checked.push(panel);
     }
-    Ok(Definition::Dashboard(checked))
+    Ok(def)
+}
+
+fn parse(raw: &str) -> Result<Definition> {
+    let def = decode(raw)?;
+    if let Definition::Surface(surface) = &def {
+        let nodes = surface
+            .components
+            .as_array()
+            .ok_or_else(|| Error::validation("Invalid surface layout."))?;
+        if nodes.iter().any(|node| node["component"] == "Artifact") {
+            return Err(Error::validation(
+                "A saved insight cannot reference another answer's artifacts.",
+            ));
+        }
+        if surface.panels.is_empty() && !nodes.iter().any(|node| node["component"] == "ActionForm")
+        {
+            return Err(Error::validation("Save a live report or an action form."));
+        }
+    }
+    Ok(def)
 }
 
 async fn prepare_panel(tx: &mut Transaction, panel: &Panel) -> Result<Json> {
@@ -142,6 +192,102 @@ async fn prepare_panel(tx: &mut Transaction, panel: &Panel) -> Result<Json> {
         json!({"title":panel.title,"model":plan.model(),"source":records.spec().description,
         "labels":labels,"visualization":panel.visualization,"limit":panel.limit,"method":plan.rpc_method(),"args":plan.rpc_arguments()}),
     )
+}
+
+// A date control may refer to a field not yet in the query. Check it before
+// presenting the control, even if the viewer hasn't chosen a range.
+async fn check_filters(
+    tx: &mut Transaction,
+    nodes: &Json,
+    index: usize,
+    panel: &Panel,
+) -> Result<()> {
+    let mut dates = Vec::new();
+    for filter in nodes
+        .as_array()
+        .ok_or_else(|| Error::validation("Invalid surface layout."))?
+    {
+        if filter["component"] != "Filter"
+            || !filter["panels"]
+                .as_array()
+                .is_some_and(|ids| ids.iter().any(|id| id == index))
+        {
+            continue;
+        }
+        let field = filter["field"]
+            .as_str()
+            .ok_or_else(|| Error::validation("Missing filter field."))?;
+        match filter["kind"].as_str() {
+            Some("choice") if panel.groupby.iter().any(|key| key == field) => {}
+            Some("date") => dates.push(field),
+            _ => {
+                return Err(Error::validation(
+                    "Choice filters require a matching group field on each linked panel.",
+                ));
+            }
+        }
+    }
+    if dates.is_empty() {
+        return Ok(());
+    }
+    let records = tx.env().records(&panel.model)?;
+    let visible = records
+        .fields_get(tx, Some(&dates), Some(&["readonly"]))
+        .await?;
+    for field in dates {
+        let spec = crate::search::available_field(
+            records.spec().field(field),
+            visible.contains_key(field),
+        )?;
+        if !spec.store
+            || spec.is_generated()
+            || !matches!(spec.ty, FieldType::Date | FieldType::Datetime)
+        {
+            return Err(Error::validation(
+                "Date filters require a stored date or datetime field.",
+            ));
+        }
+    }
+    Ok(())
+}
+
+impl Definition {
+    async fn queries(&self, tx: &mut Transaction) -> Result<Vec<Json>> {
+        let (panels, layout) = match self {
+            Self::Report(_) => {
+                return Err(Error::validation(
+                    "Open the dynamic report in its report viewer.",
+                ));
+            }
+            Self::Dashboard(panels) => (panels, None),
+            Self::Surface(surface) => (&surface.panels, Some(&surface.components)),
+        };
+        let mut queries = Vec::with_capacity(panels.len());
+        for (index, panel) in panels.iter().enumerate() {
+            let mut query = prepare_panel(tx, panel).await?;
+            if let Some(nodes) = layout {
+                check_filters(tx, nodes, index, panel).await?;
+                // Keep the authored order apart from RPC-only tie breakers.
+                query["order"] = json!(panel.order);
+            }
+            queries.push(query);
+        }
+        Ok(queries)
+    }
+}
+
+async fn surface_queries(tx: &mut Transaction, raw: &str) -> Result<Vec<Json>> {
+    let def = decode(raw)?;
+    if !matches!(def, Definition::Surface(_)) {
+        return Err(Error::validation(
+            "Expected an assistant surface definition.",
+        ));
+    }
+    def.queries(tx).await
+}
+
+pub(crate) async fn validate_surface(tx: &mut Transaction, definition: &str) -> Result<()> {
+    surface_queries(tx, definition).await.map(|_| ())
 }
 
 async fn read_report(env: &Env, tx: &mut Transaction, id: i64) -> Result<()> {
@@ -202,7 +348,12 @@ impl Insight {
                 Cell::Str(raw) if raw.trim().is_empty() => String::new(),
                 Cell::Str(raw) => match parse(&raw) {
                     Ok(Definition::Report(id)) => format!("Dynamic report #{id}"),
-                    Ok(Definition::Dashboard(panels)) => panels
+                    Ok(Definition::Surface(surface)) if surface.panels.is_empty() => {
+                        "Assistant workflow".to_owned()
+                    }
+                    Ok(
+                        Definition::Dashboard(panels) | Definition::Surface(Surface { panels, .. }),
+                    ) => panels
                         .iter()
                         .map(|panel| format!("{} · {}", panel.title, panel.model))
                         .collect::<Vec<_>>()
@@ -290,10 +441,8 @@ impl Insight {
             };
             match parse(&raw)? {
                 Definition::Report(id) => read_report(this.env(), tx, id).await?,
-                Definition::Dashboard(panels) => {
-                    for panel in &panels {
-                        prepare_panel(tx, panel).await?;
-                    }
+                def => {
+                    def.queries(tx).await?;
                 }
             }
         }
@@ -347,7 +496,9 @@ impl Insight {
                 read_report(this.env(), tx, id).await?;
                 ("reporting.report", json!({"report":id}))
             }
-            Definition::Dashboard(_) => (TAG, json!({"insight":this.as_records().int()?})),
+            Definition::Dashboard(_) | Definition::Surface(_) => {
+                (TAG, json!({"insight":this.as_records().int()?}))
+            }
         };
         Ok(json_value(
             json!({"type":"ir.actions.client","name":name,"tag":tag,"target":"current","params":params}),
@@ -361,16 +512,23 @@ impl Insight {
         tx: &mut Transaction,
     ) -> Result<Value> {
         let (name, def) = stored(this, tx).await?;
-        let Definition::Dashboard(panels) = def else {
-            return Err(Error::validation(
-                "Open the dynamic report in its report viewer.",
-            ));
-        };
-        let mut queries = Vec::with_capacity(panels.len());
-        for panel in &panels {
-            queries.push(prepare_panel(tx, panel).await?);
+        let mut result = json!({"name":name, "panels":def.queries(tx).await?});
+        if let Definition::Surface(surface) = def {
+            result["surface"] = json!({"version":surface.version, "catalogId":surface.catalog_id, "components":surface.components});
         }
-        Ok(json_value(json!({"name":name,"panels":queries})))
+        Ok(json_value(result))
+    }
+
+    #[method(sealed)]
+    #[rpc(effect=read, model)]
+    async fn erp_surface_queries(
+        this: &RecordSet<Insight>,
+        tx: &mut Transaction,
+        definition: String,
+    ) -> Result<Value> {
+        this.as_records().check_access(tx, Operation::Read).await?;
+        let queries = surface_queries(tx, &definition).await?;
+        Ok(json_value(json!({"panels":queries})))
     }
 }
 

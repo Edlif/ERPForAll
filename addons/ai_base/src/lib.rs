@@ -25,6 +25,7 @@ pub mod session_rpc;
 mod settings;
 pub mod skills;
 pub mod transport;
+pub mod ui;
 mod workspace;
 
 // Transport and catalog lookup run only with an ordinary, unimpersonated user.

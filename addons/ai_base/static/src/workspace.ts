@@ -3,8 +3,11 @@ import { icon, type ClientActionEnvironment, type ClientActionHandle } from "@er
 import { insertDraft, messageTools, signal, starter } from "./conversation-ui.js";
 import { assistantSession, messageCanvases, readHistoryPolicy, type AssistantMessage } from "./assistant-session.js";
 import { createCanvasStage } from "./canvas/canvas-stage.js";
-import { companySales, isCompanySales, orderDrill } from "./company-sales.js";
+import { companySales, isCompanySales } from "./company-sales.js";
 import { renderChatReply } from "./presentation.js";
+import { disposeSurfaceTree } from "./surface.js";
+import { assistantViews } from "./surface-host.js";
+import { isSurface } from "./surface-wire.js";
 import { renderOperations } from "./operations.js";
 import { recordProposal } from "./workspace-records.js";
 import { sessionPanel, type SessionPanelHandle } from "./session-panel.js";
@@ -107,7 +110,7 @@ export async function workspace(env: ClientActionEnvironment): Promise<ClientAct
   };
   form.append(input, send);
   conversation.append(toolbar, thread, jump, form);
-  const drill = orderDrill(env);
+  const {drill, save, openSource, mount, inChat} = assistantViews(env,chat,company,token);
   const welcome = document.createElement("div");
   welcome.className = "ai-workspace-welcome";
   const start = document.createElement("h3");
@@ -119,11 +122,7 @@ export async function workspace(env: ClientActionEnvironment): Promise<ClientAct
     starter("chart-column", "Check open orders", () => insertDraft(input, "Group open sales orders by billing status and currency. Show the records behind each total.")),
     starter("clipboard-list", "Review overdue invoices", () => insertDraft(input, "Summarize overdue receivables by aging bucket and currency. Explain the cutoff date and link the sources.")));
   const canvas = createCanvasStage(prompt => { showPane("chat"); closeHistory(); insertDraft(input, prompt); },
-    env.openDraft ? (name, definition) => env.run(() => env.openDraft!("ai_base.insight_action", {name,definition})) : undefined,
-    (name, model, domain) => env.run(() => env.open({
-      type:"ir.actions.act_window", name, res_model:model, domain,
-      views:[[false,"list"],[false,"form"]], target:"current",
-    }, { sourceCompanyId: company })), drill);
+    save, openSource, drill, mount);
   const panels = document.createElement("div");
   panels.className = "ai-workspace-switch";
   panels.setAttribute("role", "group");
@@ -163,7 +162,7 @@ export async function workspace(env: ClientActionEnvironment): Promise<ClientAct
     else thread.append(welcome);
     const awaitingReply = [...rendered.keys()].some(message => message.state === "pending");
     for (const [item, node] of rendered) {
-      if (!messages.has(item)) { node.remove(); rendered.delete(item); }
+      if (!messages.has(item)) { disposeSurfaceTree(node); node.remove(); rendered.delete(item); }
     }
     let previous: HTMLElement | undefined;
     for (const item of messages) {
@@ -187,7 +186,8 @@ export async function workspace(env: ClientActionEnvironment): Promise<ClientAct
         const hasChart = artifacts.some(artifact => kindOf(artifact) === "chart");
         for (const artifact of artifacts) {
           try {
-            if (isCompanySales(artifact)) part.append(companySales(artifact.data, drill));
+            if (isSurface(artifact)) part.append(inChat(artifact));
+            else if (isCompanySales(artifact)) part.append(companySales(artifact.data, drill));
             display(artifact, false, hasChart && kindOf(artifact) === "table");
             const title = artifact && typeof artifact === "object" && "title" in artifact && typeof artifact.title === "string"
               ? artifact.title : "Canvas";
@@ -235,5 +235,5 @@ export async function workspace(env: ClientActionEnvironment): Promise<ClientAct
     if (input.isConnected && shell.dataset["pane"] === "chat") focusChat();
     else requestAnimationFrame(() => { if (input.isConnected && shell.dataset["pane"] === "chat") focusChat(); });
   }
-  return { dispose() { unsubscribe(); unsubscribeDraft(); releaseWorkspace(); panel?.dispose(); canvas.dispose(); resources.remove(); shell.remove(); } };
+  return { dispose() { unsubscribe(); unsubscribeDraft(); releaseWorkspace(); panel?.dispose(); disposeSurfaceTree(thread); canvas.dispose(); resources.remove(); shell.remove(); } };
 }

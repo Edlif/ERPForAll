@@ -80,8 +80,8 @@ export function renderOperations(host: HTMLElement, items: readonly Operation[] 
     if (target) link("Open record", item.name, target);
     const approval = item.approval_request_id;
     if (approval) row.dataset["approval"] = String(approval);
+    if (approval) link("View approval", "Approval", {res_model:"approval.request.view", res_id:approval});
     if (item.status === "awaiting_approval" && approval) {
-      link("View approval", "Approval", {res_model:"ir.approval.request", res_id:approval});
       addButton("Check approval", async button => {
         const scope = row.closest('[role="log"]');
         button.disabled = true;

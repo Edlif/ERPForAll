@@ -1,9 +1,10 @@
 /*! SPDX-License-Identifier: MIT OR Apache-2.0 */
+import { disposeSurfaceTree } from "../surface.js";
 import { icon } from "@erpforall/client";
 
 type Glyph = Parameters<typeof icon>[0];
 const formats: Record<string,[string,Glyph]> = {
-  company_sales:["Chart","chart-column"], chart:["Chart","chart-column"], table:["Table","list"], pivot:["Pivot","layout-grid"],
+  surface:["Interactive","panels-top-left"], company_sales:["Chart","chart-column"], chart:["Chart","chart-column"], table:["Table","list"], pivot:["Pivot","layout-grid"],
   dashboard:["Dashboard","layout-grid"], flow:["Workflow","route"], simulation:["Scenario","sliders-horizontal"],
   document:["Document","file-text"], brief:["Brief","book-open"], slides:["Presentation","presentation"],
   checklist:["Checklist","clipboard-list"], timeline:["Timeline","calendar-days"],
@@ -104,6 +105,7 @@ export function artifactIndex(panels: HTMLElement, empty: HTMLElement, changed: 
     if (!entry) return;
     const order = ordered(), index = order.indexOf(id);
     entry.panel.dispatchEvent(new Event("canvas-deactivate"));
+    disposeSurfaceTree(entry.panel);
     entry.panel.remove(); entry.tab.remove(); entry.option.remove(); entries.delete(id);
     if (selected === id) {
       selected = "";
@@ -117,7 +119,10 @@ export function artifactIndex(panels: HTMLElement, empty: HTMLElement, changed: 
     updateCount();
   }
   function clear() {
-    for (const entry of entries.values()) entry.panel.dispatchEvent(new Event("canvas-deactivate"));
+    for (const entry of entries.values()) {
+      entry.panel.dispatchEvent(new Event("canvas-deactivate"));
+      disposeSurfaceTree(entry.panel);
+    }
     entries.clear(); tabs.replaceChildren(); picker.replaceChildren(); selected = dragging = "";
     panels.replaceChildren(empty); updateCount();
   }

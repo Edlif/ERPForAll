@@ -42,6 +42,32 @@ fn submit(
     session_id: Option<i64>,
     actions: &[&str],
 ) -> http::Reply {
+    let request = if session_id.is_some() {
+        "1d6f923c-96dd-4c80-acaf-b57513271975"
+    } else if group == "sales_team" {
+        "a38d9641-0a59-48f1-9048-4283c4a3c882"
+    } else {
+        "e7ce3765-f730-48a0-b75e-6a811fc0c9d0"
+    };
+    let mut body = json!({
+        "company_id": company,
+        "request_id": request,
+        "session_id": session_id,
+        "message": message
+    });
+    if !actions.is_empty() {
+        body["screen_actions"] = json!(actions);
+    }
+    post(port, database, group, "/erp/ai/assistant/turn", &body)
+}
+
+pub(super) fn post(
+    port: u16,
+    database: &str,
+    group: &str,
+    path: &str,
+    body: &Value,
+) -> http::Reply {
     let login = http::request(port, "GET", "/erp/login", &[], "");
     let prefs = http::cookie(&login, "prefs");
     let csrf = http::embedded(&login, "erp-login")["csrf"]
@@ -70,29 +96,7 @@ fn submit(
         ("sec-fetch-site", "same-origin"),
         ("content-type", "application/json"),
     ];
-    let request = if session_id.is_some() {
-        "1d6f923c-96dd-4c80-acaf-b57513271975"
-    } else if group == "sales_team" {
-        "a38d9641-0a59-48f1-9048-4283c4a3c882"
-    } else {
-        "e7ce3765-f730-48a0-b75e-6a811fc0c9d0"
-    };
-    let mut body = json!({
-        "company_id": company,
-        "request_id": request,
-        "session_id": session_id,
-        "message": message
-    });
-    if !actions.is_empty() {
-        body["screen_actions"] = json!(actions);
-    }
-    http::request(
-        port,
-        "POST",
-        "/erp/ai/assistant/turn",
-        &headers,
-        &body.to_string(),
-    )
+    http::request(port, "POST", path, &headers, &body.to_string())
 }
 
 pub(super) async fn configure(retail: &Retail, endpoint: &str) {
@@ -214,6 +218,203 @@ fn browser_screen_action_is_a_metered_proposal_not_an_operation() {
         assert_eq!(result["usage"]["round_trips"], 1);
         assert_eq!(result["usage"]["tool_calls"], 1);
         assert!(result.get("operations").is_none());
+        serving.abort();
+        let _cancelled = serving.await;
+        drop(retail);
+        db.cleanup().await.unwrap();
+    });
+}
+
+#[test]
+fn assistant_form_binds_the_offer_and_confirms_the_same_quotation_once() {
+    quotation_form(false);
+}
+
+#[test]
+fn assistant_form_approval_resumes_the_bound_quotation_once() {
+    quotation_form(true);
+}
+
+fn quotation_form(review: bool) {
+    use super::history_turn::exchange;
+    const NAME: &str = "sale.order.action_draft_quotation";
+    const TURN: &str = "4a62fe20-cd57-4e2a-9e92-13f742bbffbf";
+    const UI: &str = "/erp/ai/assistant/ui";
+    big(async move {
+        let db = TestDb::create().await.unwrap();
+        let retail = super::retail::install(&db).await;
+        let mut tx = retail.installed.begin(SUPERUSER_ID).await.unwrap();
+        let reviewer: i64 = tx
+            .query("SELECT id FROM res_users WHERE login='catalog-base'", &[])
+            .await
+            .unwrap()[0]
+            .get(0);
+        let partner = tx
+            .env()
+            .records("res.partner")
+            .unwrap()
+            .create(
+                &mut tx,
+                vec![RawVals::new().set_cell("name", Cell::Str("Contoh".into()))],
+            )
+            .await
+            .unwrap()
+            .ids()[0];
+        tx.commit().await.unwrap();
+        drop(tx);
+        let provider = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let endpoint = format!("http://{}/v1", provider.local_addr().unwrap());
+        configure(&retail, &endpoint).await;
+        let (port, _dir, serving) = serve(&db, &retail, &endpoint).await;
+        let database = db.name().to_owned();
+        let company = retail.company;
+        let browser = tokio::task::spawn_blocking(move || {
+            let admin = |path: &str, body: Value| {
+                let response = post(port, &database, "base", path, &body);
+                assert_eq!(response.status, 200, "admin route {path}");
+                serde_json::from_str::<Value>(&response.body).unwrap()
+            };
+            if review {
+                admin(
+                    "/erp/json/2/ir.approval.policy/create",
+                    json!({"vals_list":[{
+                        "name":"Review quotation creation","principal_kind":"user","effect":"write",
+                        "model":"sale.order","method":"action_draft_quotation","outcome":"approve",
+                        "approver_user_ids":[[6,0,[reviewer]]]
+                    }]}),
+                );
+            }
+            let call = |path: &str, body: Value| {
+                let reply = post(port, &database, "sales_team", path, &body);
+                assert_eq!(reply.status, 200, "sales route {path}");
+                serde_json::from_str::<Value>(&reply.body).unwrap()
+            };
+            let response = call(
+                "/erp/ai/assistant/turn",
+                json!({
+                    "company_id":company,"request_id":TURN,
+                    "message":"Create a draft quotation for Contoh.",
+                    "ui_catalog":erp_addon_ai_base::ui::CATALOG_ID
+                }),
+            );
+            let session = response["session_id"].as_i64().unwrap();
+            assert!(response.get("operations").is_none());
+            assert_eq!(response["ui"]["createSurface"]["surfaceId"], TURN);
+            let describe = json!({"kind":"describe","company_id":company,"session_id":session,"request_id":TURN,"name":NAME});
+            let schema = call(UI, describe.clone());
+            assert_eq!(schema["readOnly"], false);
+            assert_eq!(schema["target"], NAME);
+            assert_eq!(
+                schema["inputSchema"]["properties"]["partner_id"]["type"],
+                "integer"
+            );
+            if !review {
+                let record_action = call(
+                    UI,
+                    json!({"kind":"describe","company_id":company,
+                    "name":"sale.order.action_confirm"}),
+                );
+                assert_eq!(record_action["inputSchema"]["required"], json!(["ids"]));
+                assert_eq!(
+                    record_action["inputSchema"]["properties"]["ids"]["minItems"],
+                    1
+                );
+                let mut unoffered = describe.clone();
+                unoffered["name"] = json!("sale.order.action_confirm");
+                assert_eq!(
+                    post(port, &database, "sales_team", UI, &unoffered).status,
+                    403
+                );
+            }
+            assert_eq!(post(port, &database, "purchase", UI, &describe).status, 403);
+            let mut prepare = describe;
+            prepare["kind"] = json!("prepare");
+            prepare["arguments"] = json!({"partner_id":partner,"context":{}});
+            assert_eq!(
+                post(port, &database, "sales_team", UI, &prepare).status,
+                422
+            );
+            prepare["arguments"] = json!({"partner_id":partner});
+            let proposal = call(UI, prepare);
+            assert_eq!(proposal["arguments"], json!({"partner_id":partner}));
+            let mut confirm = json!({"kind":"confirm","company_id":company,"session_id":session,
+                "request_id":TURN,"proposal_id":proposal["proposal_id"]});
+            confirm["arguments"] = json!({"partner_id":1});
+            assert_eq!(
+                post(port, &database, "sales_team", UI, &confirm).status,
+                422
+            );
+            confirm.as_object_mut().unwrap().remove("arguments");
+            let first = call(UI, confirm.clone());
+            assert_eq!(call(UI, confirm.clone()), first);
+            let done = if review {
+                let pending = &first["operation"];
+                assert_eq!(pending["status"], "awaiting_approval");
+                assert!(pending.get("result").is_none());
+                let id = pending["approval_request_id"].as_i64().unwrap();
+                let status = admin(
+                    "/erp/json/2/ir.approval.request/erp_status",
+                    json!({"request_id":id}),
+                );
+                assert_eq!(status["can_decide"], true);
+                admin(
+                    "/erp/json/2/ir.approval.request/erp_decide",
+                    json!({
+                    "request_id":id,"approve":true,"payload_sha256":status["payload_sha256"]}),
+                );
+                let resume = json!({"company_id":company,"approval_request_id":id});
+                let completed = call("/erp/ai/assistant/resume", resume.clone());
+                let duplicate = call("/erp/ai/assistant/resume", resume);
+                assert_eq!(completed["result"], duplicate["result"]);
+                assert_eq!(call(UI, confirm)["operation"], duplicate);
+                completed
+            } else {
+                first["operation"].clone()
+            };
+            assert_eq!(done["status"], "completed");
+            assert_eq!(done["result"]["res_model"], "sale.order");
+        });
+        let provider_turn = async {
+            exchange(
+                &provider,
+                tool("find", "find_actions", json!({"query":NAME,"after":""})),
+                "tool_calls",
+            )
+            .await;
+            exchange(
+                &provider,
+                tool(
+                    "draft",
+                    "run_action",
+                    json!({"name":NAME,
+                "arguments_json":json!({"partner_id":partner}).to_string()}),
+                ),
+                "tool_calls",
+            )
+            .await;
+            let review = exchange(
+                &provider,
+                json!({"role":"assistant","content":"ALLOW"}),
+                "stop",
+            )
+            .await;
+            assert!(review["tools"].as_array().is_none_or(Vec::is_empty));
+        };
+        let (_, response) = tokio::join!(provider_turn, browser);
+        response.unwrap();
+        let mut tx = retail.installed.begin(SUPERUSER_ID).await.unwrap();
+        let counts = tx
+            .query(
+                "SELECT (SELECT count(*) FROM sale_order WHERE partner_id=$1),
+            (SELECT count(*) FROM ai_operation WHERE turn_request=$2 AND completed)",
+                &[&partner, &TURN],
+            )
+            .await
+            .unwrap();
+        assert_eq!(counts[0].get::<_, i64>(0), 1);
+        assert_eq!(counts[0].get::<_, i64>(1), 1);
+        tx.rollback().await.unwrap();
+        drop(tx);
         serving.abort();
         let _cancelled = serving.await;
         drop(retail);

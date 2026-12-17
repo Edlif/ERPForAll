@@ -25,6 +25,15 @@ pub struct AiSubmission {
     /// Successful read definition. Never includes result rows or assistant text.
     #[field(json)]
     pub read_query: Option<Json>,
+    /// Names explicitly offered on this turn, with their configured tool revisions.
+    #[field(json)]
+    pub ui_actions: Option<Json>,
+    /// Private, short-lived confirmation data. Never included in a transcript or export.
+    #[field(json)]
+    pub ui_proposal: Option<Json>,
+    /// Revisable layout without record values, labels or bound action forms.
+    #[field(json)]
+    pub ui_layout: Option<Json>,
 }
 
 const VOLATILE_ANSWER: &str =

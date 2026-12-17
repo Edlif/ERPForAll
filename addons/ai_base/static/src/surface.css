@@ -1,0 +1,97 @@
+/*! SPDX-License-Identifier: MIT OR Apache-2.0 */
+.ai-surface {
+  container: assistant-surface / inline-size;
+  width: 100%; min-width: 0; box-sizing: border-box;
+  color: var(--text); white-space: normal; overflow-wrap: anywhere; line-height: 1.45;
+}
+.ai-surface [hidden], .ai-surface-toolbar:empty, .ai-surface-status:empty { display: none !important; }
+.ai-surface :is(button, input, select, textarea, [tabindex]):focus-visible {
+  outline: 2px solid var(--focus); outline-offset: 2px;
+}
+.ai-surface :is(input:not([type=checkbox],[type=radio]), select, textarea) {
+  border-radius: var(--radius-control); border: 1px solid var(--input-line); background: var(--surface);
+  max-width: 100%; min-width: 0; color: var(--text); font: inherit; padding: 7px 9px; box-sizing: border-box;
+}
+.ai-surface :is(input, select, button) { min-height: 36px; }
+.ai-surface :is(input[type=checkbox], input[type=radio]) { min-height: auto; }
+.ai-surface :is(.ai-surface-column, .ai-surface-row, .ai-surface-card, .ai-surface-grid, .ai-surface-panel,
+                .ai-surface-tabs, .ai-surface-stepper, .ai-surface-actionform) {
+  display: grid; grid-template-columns: minmax(0,1fr); align-content: start; gap: 12px;
+}
+.ai-surface :is(.ai-surface-row, .ai-surface-grid, .ai-surface-column, .ai-surface-card, .ai-surface-panel) > * { min-width: 0; }
+.ai-surface .ai-surface-row { display: flex; flex-wrap: wrap; align-items: start; }
+.ai-surface-row > * { flex: 1 1 11rem; }
+.ai-surface .ai-surface-grid { grid-template-columns: repeat(auto-fit, minmax(min(100%, 20rem), 1fr)); }
+.ai-surface-card, .ai-surface-actionform {
+  border-radius: var(--radius-panel); border: 1px solid var(--line); background: var(--surface);
+  padding: clamp(12px, 2.5cqw, 20px); box-sizing: border-box;
+}
+.ai-surface-panel { padding-block: 4px; }
+.ai-surface-panel > h4 { margin: 0; font-size: 1rem; font-weight: 650; letter-spacing: -.015em; }
+.ai-surface-toolbar, .ai-surface-progress, .ai-surface-source, .ai-surface-filter {
+  display: flex; align-items: center; flex-wrap: wrap; gap: 6px 10px;
+}
+.ai-surface-toolbar h3 { flex: 1 1 9rem; margin: 0; font-size: 1.05rem; line-height: 1.3; }
+.ai-surface-toolbar { justify-content: flex-end; margin-block: 8px 12px; }
+.canvas-studio .ai-surface-toolbar { margin-block-start: 0; }
+.canvas-studio .ai-surface-toolbar h3 { font-size: clamp(20px, 3.6cqw, 30px); letter-spacing: -.025em; }
+.ai-surface-progress { justify-content: space-between; font-size: 13px; }
+.ai-surface-progress > strong { flex: 1 1 6rem; text-align: center; }
+.ai-surface-source, .ai-surface-status { color: var(--muted); font-size: 12px; }
+.ai-surface-source { margin-block-start: -6px; }
+.ai-surface-status { margin: 0 0 12px; }
+.ai-surface [role=alert] { color: var(--danger); }
+.ai-surface-filter { margin: 0; min-inline-size: 0; padding: 0; border: 0; }
+.ai-surface-filter legend, .ai-action-fields > div > span { font-size: 13px; color: var(--label, var(--text)); font-weight: 550; }
+.ai-surface-filter legend { padding: 0 0 4px; }
+.ai-surface-filter input { flex: 1 1 8rem; }
+.ai-surface-filter select { flex: 1 1 12rem; }
+.ai-surface-tablist {
+  display: flex; overflow-x: auto; gap: 6px; padding: 4px 0; border-bottom: 1px solid var(--line);
+}
+.ai-surface-tablist .erp-button {
+  flex-shrink: 0; border: 1px solid transparent; box-shadow: none; background: transparent; color: var(--muted);
+}
+.ai-surface-tablist .erp-button:hover { color: var(--text); background: var(--hover); }
+.ai-surface-tablist .erp-button[aria-selected=true] {
+  color: var(--selected-text); background: var(--selected); border-color: var(--selected-line);
+}
+.ai-surface-tablist .erp-button:focus-visible { outline-offset: -3px; }
+.ai-surface-text, .ai-surface-alert { margin: 0; white-space: pre-wrap; }
+.ai-surface-alert { padding: 10px 14px; background: var(--selected); color: var(--selected-text); border-inline-start: 3px solid var(--accent); }
+.ai-surface-badge {
+  width: fit-content; padding: 3px 8px; border-radius: var(--radius-control); color: var(--group-text);
+  background: var(--group-bg); font-size: 12px; font-weight: 600; flex: 0 0 auto;
+}
+.ai-surface-divider { border: 0; border-block-start: 1px solid var(--line); margin: 0; width: 100%; }
+.ai-surface .studio-metrics { margin: 0; }
+.ai-surface .studio-metrics dd { font-size: clamp(20px, 4cqw, 30px); }
+.ai-surface .canvas-table-scroll { max-height: 52dvh; }
+.ai-action-form > :is(h4, p, dl) { margin: 0; }
+.ai-action-fields, .ai-action-fields > div { display: grid; gap: 6px; grid-template-columns: minmax(0,1fr); }
+.ai-action-fields { gap: 12px; }
+.ai-action-form input[type=checkbox] { justify-self: start; }
+.ai-action-picker, .ai-action-picker > div {
+  display: flex; flex-wrap: wrap; gap: 6px; align-items: center;
+}
+.ai-action-picker > div { flex-basis: 100%; }
+.ai-action-picker > div:empty, .ai-action-form small:empty { display: none; }
+.ai-action-form input[type=search] { flex: 1 1 9rem; }
+.ai-action-form button { white-space: normal; overflow-wrap: anywhere; max-width: 100%; }
+.ai-action-form dl { display: grid; grid-template-columns: minmax(5rem, 1fr) minmax(0, 2fr); }
+.ai-action-form dt, .ai-action-form dd { margin: 0; padding-block: 6px; border-block-start: 1px solid var(--line); }
+.ai-action-form dt { color: var(--muted); padding-inline-end: 12px; }
+.ai-action-form dd { white-space: pre-wrap; font-variant-numeric: tabular-nums; }
+@container assistant-surface (max-width: 26rem) {
+  .ai-surface :is(input:not([type=checkbox],[type=radio]), select, button) { min-height: 40px; }
+  .ai-surface .ai-surface-row > :is(.ai-surface-table,.ai-surface-chart,.ai-surface-filter) { flex-basis: 100%; }
+  .ai-surface .ai-surface-card { padding: 10px; }
+  .ai-surface .ai-surface-filter { gap: 4px; }
+  .ai-surface .ai-surface-progress > strong { order: -1; flex-basis: 100%; }
+}
+@container assistant-surface (max-width: 370px) {
+  .ai-surface-toolbar { justify-content: flex-start; }
+  .ai-surface-toolbar h3 { flex-basis: calc(100% - 50px); order: -2; }
+  .ai-surface-toolbar .canvas-card-btn-close { order: -1; }
+  .ai-surface-toolbar .erp-button { flex: 1 1 7rem; }
+}

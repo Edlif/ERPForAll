@@ -1,0 +1,124 @@
+// SPDX-License-Identifier: MIT OR Apache-2.0
+use super::{
+    tool_http::{configure, post, serve, tool, tool_result},
+    *,
+};
+use serde_json::{Value, json};
+use tokio::net::TcpListener;
+
+#[test]
+fn interactive_dashboard_uses_the_authenticated_read_and_can_be_revised() {
+    big(async {
+        let db = TestDb::create().await.unwrap();
+        let retail = super::retail::install(&db).await;
+        let mut tx = retail.installed.begin(SUPERUSER_ID).await.unwrap();
+        let env = tx.env().with_context([(
+            "allowed_company_ids",
+            erp_sdk::Value::list([erp_sdk::Value::Int(retail.company)]),
+        )]);
+        let partner = env
+            .records("res.partner")
+            .unwrap()
+            .create(
+                &mut tx,
+                vec![RawVals::new().set_cell("name", Cell::Str("Contoh".into()))],
+            )
+            .await
+            .unwrap()
+            .ids()[0];
+        env.records("sale.order")
+            .unwrap()
+            .create(
+                &mut tx,
+                vec![
+                    RawVals::new()
+                        .set_cell("name", Cell::Str("TEST-ORDER".into()))
+                        .set_cell("user_id", Cell::Id(retail.users[1].get()))
+                        .set_cell("partner_id", Cell::Id(partner)),
+                ],
+            )
+            .await
+            .unwrap();
+        tx.commit().await.unwrap();
+        drop(tx);
+        let provider = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let endpoint = format!("http://{}/v1", provider.local_addr().unwrap());
+        configure(&retail, &endpoint).await;
+        let (port, _dir, serving) = serve(&db, &retail, &endpoint).await;
+        let company = retail.company;
+        let mut session = None::<i64>;
+        for (request, revise) in [
+            ("218aa7ed-baf4-4194-bb53-ebfa91395519", false),
+            ("34d388c3-9667-47e7-8478-2df94704d65e", true),
+        ] {
+            let database = db.name().to_owned();
+            let browser = tokio::task::spawn_blocking(move || {
+                post(
+                    port,
+                    &database,
+                    "sales_team",
+                    "/erp/ai/assistant/turn",
+                    &json!({"company_id":company,"request_id":request,"session_id":session,"message":if revise {"Use a line chart"} else {"Interactive overview of my orders by status"},"ui_catalog":"urn:erpforall:assistant:1"}),
+                )
+            });
+            let answer = async {
+                let read = tool(
+                    "groups",
+                    "aggregate_records",
+                    json!({"model":"sale.order","groupby":["state"],"domain":[],"aggregates":["id:count"],"order":"","limit":10}),
+                );
+                let first = super::history_turn::exchange(&provider, read, "tool_calls").await;
+                assert!(
+                    first["tools"]
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .any(|v| v["function"]["name"] == "compose_ui")
+                );
+                if revise {
+                    assert!(first["messages"].to_string().contains("previous_layout"));
+                }
+                let layout = json!([{"id":"root","component":"Grid","children":["choice","plot"]},
+                    {"id":"choice","component":"Filter","field":"state","panels":[0],"kind":"choice","label":"Status"},
+                    {"id":"plot","component":"Chart","variant":if revise {"line"} else {"bar"},"panel":0}]);
+                let compose = tool(
+                    "dashboard",
+                    "compose_ui",
+                    json!({"title":"Orders","revise":revise,"components_json":layout.to_string()}),
+                );
+                let received =
+                    super::history_turn::exchange(&provider, compose, "tool_calls").await;
+                tool_result(&received, "groups")
+            };
+            let (source, response) = tokio::join!(answer, browser);
+            let response = response.unwrap();
+            assert_eq!(response.status, 200, "{}", response.body);
+            let result: Value = serde_json::from_str(&response.body).unwrap();
+            session = result["session_id"].as_i64();
+            assert!(session.is_some());
+            let view = &result["ui"]["createSurface"];
+            assert_eq!(result["ui"]["version"], "1.0");
+            assert_eq!(view["surfaceId"], request);
+            assert_eq!(view["sendDataModel"], false);
+            assert_eq!(result["ui_revise"], revise);
+            let mut records = view["dataModel"]["data"][0]["records"].clone();
+            let rows = records.as_array_mut().unwrap();
+            assert!(!rows.is_empty());
+            for row in rows {
+                let domain = row
+                    .as_object_mut()
+                    .unwrap()
+                    .remove("__extra_domain")
+                    .unwrap();
+                assert!(domain.as_array().is_some_and(|terms| !terms.is_empty()));
+            }
+            assert_eq!(records, source["groups"]);
+            assert_eq!(view["dataModel"]["panels"][0]["model"], "sale.order");
+            assert!(result.get("canvas").is_none());
+        }
+        serving.abort();
+        let _cancelled = serving.await;
+        drop(retail);
+        db.cleanup().await.unwrap();
+    });
+}

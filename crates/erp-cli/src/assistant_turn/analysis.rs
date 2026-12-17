@@ -36,7 +36,7 @@ impl Read {
     }
 }
 
-fn chart_title(result: &Json) -> String {
+pub(super) fn chart_title(result: &Json) -> String {
     // Name the measure actually plotted. The source model is already shown in the provenance.
     let label = |field: &str| field.trim_end_matches("_id").replace('_', " ");
     let Some(measure) = result["aggregates"][0].as_str() else {

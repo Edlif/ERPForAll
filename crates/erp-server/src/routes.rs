@@ -108,6 +108,8 @@ pub const PROVIDER_MODELS: &str = "/erp/ai/provider/models";
 pub const MCP: &str = "/erp/mcp";
 /// A single authenticated assistant text turn.
 pub const ASSISTANT_TURN: &str = "/erp/ai/assistant/turn";
+/// Describe, review or confirm a control in an assistant response.
+pub const ASSISTANT_UI: &str = "/erp/ai/assistant/ui";
 /// Continue a pending assistant operation using its original server-held arguments.
 pub const ASSISTANT_RESUME: &str = "/erp/ai/assistant/resume";
 /// Text that selects the addon static asset branch.
@@ -146,6 +148,7 @@ pub const ROUTES: &[RouteMatch] = &[
     RouteMatch::Exact("/erp/ai/provider/models"),
     RouteMatch::Exact("/erp/mcp"),
     RouteMatch::Exact("/erp/ai/assistant/turn"),
+    RouteMatch::Exact(ASSISTANT_UI),
     RouteMatch::Exact("/erp/ai/assistant/resume"),
     RouteMatch::Exact("/erp/module/install"),
     RouteMatch::Exact("/erp/module/upgrade"),
@@ -257,6 +260,7 @@ mod tests {
         PROVIDER_MODELS,
         MCP,
         ASSISTANT_TURN,
+        ASSISTANT_UI,
         MODULE_INSTALL,
         MODULE_UPGRADE,
         MODULE_UNINSTALL,

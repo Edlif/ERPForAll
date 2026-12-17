@@ -2,6 +2,8 @@
 import type { ScreenAction } from "@erpforall/client";
 import { conversationHistory, locateSubmission, type RpcLike } from "./session-contract.js";
 import { operations, type Operation } from "./operations.js";
+import { catalogId, surfaceComponentKeys } from "./surface/catalog.js";
+import { isSurface, surfaceAnswer } from "./surface-wire.js";
 
 type Choice = Pick<ScreenAction, "id" | "token">;
 export interface AssistantMessage {
@@ -38,7 +40,7 @@ export interface AssistantSession {
 }
 
 interface DockState { mode: "closed" | "expanded" | "minimized"; draft: string; scroll: number }
-interface HistoryPolicy { savedSessions?: boolean; turns: number; bytes: number; messageBytes: number }
+interface HistoryPolicy { uiCatalog?: string; savedSessions?: boolean; turns: number; bytes: number; messageBytes: number }
 interface Options { userId?: number; request?: typeof fetch; history: HistoryPolicy }
 const encoder = new TextEncoder();
 
@@ -51,6 +53,7 @@ export function readHistoryPolicy(raw: unknown): HistoryPolicy {
     return value;
   }
   return {
+    ...(raw["ui_catalog"] === catalogId && {uiCatalog:catalogId}),
     ...(raw["saved_sessions"] === true && { savedSessions: true }),
     turns: bound(raw["turns"], 1, 200),
     bytes: bound(raw["bytes"], 4096, 2097152),
@@ -212,6 +215,7 @@ export function assistantSession(rpcKey: object, company: number, token: string,
         });
         if (!ended) {
           const switching = conversationId !== id;
+          requestedCanvas = undefined;
           entries = restored; conversationId = id; save("conversation",id); warning = "";
           trimmed = false; save("truncated",false); if (switching) session.updateDock({draft:""});
         }
@@ -227,7 +231,9 @@ export function assistantSession(rpcKey: object, company: number, token: string,
       });
       const value:unknown = response.headers.get("content-type")?.includes("application/json") ? await response.json() : null;
       if (!response.ok) throw new Error(record(value) && typeof value["message"] === "string" ? value["message"] : "Could not check approval.");
-      const updated = { ...operations([value])[0]!, approval_request_id: approval };
+      const updated = operations([value])[0]!;
+      // The RPC may have opened a different document review, with its own record and policy.
+      if (updated.status === "awaiting_approval") updated.approval_request_id ??= approval;
       if (!ended && active === conversationId) {
         entries = entries.map(message => message.operations?.some(item => item.approval_request_id === approval)
           ? {...message, operations:message.operations.map(item => item.approval_request_id === approval ? updated : item)}
@@ -284,6 +290,7 @@ export function assistantSession(rpcKey: object, company: number, token: string,
       let reply: AssistantMessage;
       const text = providerText ?? prompt;
       const durable = Boolean(policy.savedSessions && options.userId);
+      const interactive = durable && policy.uiCatalog === catalogId;
       const offered = durable ? choices ?? [] : [];
       let requestId = (conversationId || ((policy.savedSessions || !history.length) && options.userId)) ? crypto.randomUUID().toString() : undefined;
       if (durable && requestId) {
@@ -297,6 +304,7 @@ export function assistantSession(rpcKey: object, company: number, token: string,
           method: "POST", credentials: "same-origin", redirect: "error", cache: "no-store",
           headers: { "Content-Type": "application/json", "X-CSRF-Token": token },
           body: JSON.stringify({ message: text, company_id: company,
+            ...(interactive && {ui_catalog:catalogId, ui_components:surfaceComponentKeys()}),
             ...(offered.length && { screen_actions: offered.map(choice => choice.id) }),
             ...(conversationId ? {session_id:conversationId} : {history:policy.savedSessions ? [] : history}),
             ...(requestId && {request_id:requestId}) }), signal: pending.signal,
@@ -321,7 +329,19 @@ export function assistantSession(rpcKey: object, company: number, token: string,
           if (!ended) { conversationId = id; save("conversation",id); }
         }
         if (durable && !ended) { submission = retryText = undefined; save("submission", null); }
-        reply = { role: "assistant", text: data["text"], state: "ready", ...(proposal && { proposal }), ...(Array.isArray(canvases) ? {canvases} : {canvas:data["canvas"]}),
+        let canvas = data["canvas"], answer = data["text"];
+        if (data["ui"] !== undefined) {
+          try {
+            if (!interactive || !requestId || !data["session_id"] || canvases || canvas || typeof data["ui_revise"] !== "boolean") {
+              throw new Error("Unexpected assistant surface.");
+            }
+            const previous = data["ui_revise"] ? entries.findLast(item => isSurface(item.canvas) && item.canvas.revisable)?.canvas : undefined;
+            canvas = surfaceAnswer(data["ui"], requestId, isSurface(previous) ? previous : undefined);
+          } catch {
+            answer += "\n\nThis interactive view is unavailable. Ask for a fresh view or a text summary.";
+          }
+        }
+        reply = { role: "assistant", text: answer, state: "ready", ...(proposal && { proposal }), ...(Array.isArray(canvases) ? {canvases} : {canvas}),
           ...(data["operations"] !== undefined && {operations:operations(data["operations"])}) };
       } catch (error) {
         reply = { role: "assistant", state: "error", text: error instanceof TypeError ? "Connection lost. The provider may already have processed this question."
@@ -353,7 +373,7 @@ export function assistantSession(rpcKey: object, company: number, token: string,
     });
   }
   window.addEventListener("erp:session-ended", () => {
-    ended = true; workspaces.length = 0; requestedCanvas = undefined; pending?.abort(); pending = undefined; entries = []; dock = emptyDock();
+    ended = true; conversationId = undefined; workspaces.length = 0; requestedCanvas = undefined; pending?.abort(); pending = undefined; entries = []; dock = emptyDock();
     cache.delete(id);
     for (const notify of draftSubscribers) notify("");
     draftSubscribers.clear();

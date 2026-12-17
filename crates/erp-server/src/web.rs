@@ -860,6 +860,7 @@ impl WebApp {
                 | routes::PROVIDER_MODELS
                 | routes::ASSISTANT_STATUS
                 | routes::ASSISTANT_TURN
+                | routes::ASSISTANT_UI
                 | routes::SESSION_API_KEY
                 | routes::ATTACHMENT_UPLOAD
                 | routes::MCP
@@ -1196,6 +1197,7 @@ impl WebApp {
         if matches!(
             path,
             routes::ASSISTANT_TURN
+                | routes::ASSISTANT_UI
                 | routes::PROVIDER_MODELS
                 | routes::ASSISTANT_STATUS
                 | routes::ASSISTANT_RESUME

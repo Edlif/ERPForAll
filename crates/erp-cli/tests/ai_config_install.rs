@@ -50,6 +50,8 @@ mod quotation_tool;
 mod retail;
 #[path = "ai_config_install/search_records.rs"]
 mod search_records;
+#[path = "ai_config_install/surface.rs"]
+mod surface;
 #[path = "ai_config_install/text_turn.rs"]
 mod text_turn;
 #[path = "ai_config_install/tool_http.rs"]

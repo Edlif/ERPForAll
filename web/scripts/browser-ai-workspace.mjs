@@ -10,6 +10,7 @@ import { chromium } from "playwright";
 
 const root = fileURLToPath(new URL("../../", import.meta.url));
 const addon = path.join(root, "addons/ai_base/static/src");
+const catalogId = "urn:erpforall:assistant:1";
 const compiled = await build({
   stdin: { contents: `
     import {workspace} from "${addon}/workspace.ts";
@@ -19,16 +20,18 @@ const compiled = await build({
       if (!r.ok) throw new Error("RPC failed");
       return r.json();
     }};
-    const limits = {turns:80,bytes:131072,message_bytes:4096,saved_sessions:true,workspace_action_id:23};
+    const limits = {turns:80,bytes:131072,message_bytes:4096,saved_sessions:true,workspace_action_id:23,ui_catalog:"${catalogId}"};
     let active;
     const run = job => job().catch(error => {throw error});
     async function openStudio() {
       if (active) return;
       sessionStorage.setItem("fixture.page","studio");
       active = await workspace({currentCompanyId:7,userId:19,csrfToken:"fixture",companies:[],rpc,host:document.querySelector("main"),
-        run,open: async (action, options) => {window.opened=action; window.sourceCompany=options?.sourceCompanyId},action:{params:{company_id:7,sources:[],limit:10,history:limits}}});
+        run,openDraft:async (xmlId,defaults)=>{window.saved={xmlId,...defaults}},
+        open: async (action, options) => {window.opened=action; window.sourceCompany=options?.sourceCompanyId},action:{params:{company_id:7,sources:[],limit:10,history:limits}}});
     }
     const dock = assistantChat({rpc,userId:19,csrfToken:"fixture",context:{allowed_company_ids:[7]},run,
+      openAction:async request=>{window.draft=request},
       navigate:async route=>{ if(route.action === "23") await openStudio(); }
     },async (url,init)=> url === "/erp/ai/assistant/status" ? Response.json({available:true,history:limits}) : fetch(url,init));
     document.querySelector(".systray").append(dock.node);
@@ -47,7 +50,8 @@ const compiled = await build({
 });
 const css = (await Promise.all([
   "addons/web/static/src/client/client.css", "addons/theme_office_blue/static/src/theme.css",
-  "addons/ai_base/static/src/assistant-chat.css", "addons/ai_base/static/src/workspace.css", "addons/ai_base/static/src/presentation.css", "addons/ai_base/static/src/canvas/canvas-studio.css",
+  "addons/ai_base/static/src/assistant-chat.css", "addons/ai_base/static/src/workspace.css", "addons/ai_base/static/src/surface.css",
+  "addons/ai_base/static/src/presentation.css", "addons/ai_base/static/src/canvas/canvas-studio.css",
 ].map(file => readFile(path.join(root,file),"utf8")))).join("\n");
 const pending = {name:"crm.lead.action_create_quotation",model:"crm.lead",ids:[6],status:"awaiting_approval",approval_request_id:24};
 const done = {...pending,status:"completed",result:{res_model:"sale.order",res_id:32}};
@@ -78,7 +82,26 @@ const salesReply = [
   "```html", sourceTable, "```", "",
   '<p><em>End of report.</em><img src="/external-resource"><iframe src="/external-resource"></iframe></p>',
 ].join("\n");
-let received = [], approvals = 0;
+const formQuestion = "Draft a quotation from my selected opportunity";
+const dashboardQuestion = "Show order counts with a shared status filter";
+const panel = {title:"Orders by status",model:"sale.order",domain:[["active","=",true]],
+  groupby:["state"],aggregates:["id:count"],order:"",limit:10};
+const dashboardRows = [{state:"draft","id:count":3},{state:"sale","id:count":7}];
+function dashboard(surfaceId) {
+  const components = [
+    {component:"Column", id:"root", children:["status","views"]},
+    {component:"Filter", id:"status", kind:"choice", field:"state", label:"Order status", panels:[0]},
+    {component:"Tabs", id:"views", labels:["Chart","Breakdown"], children:["plot","rows"]},
+    {component:"Chart", id:"plot", panel:0, variant:"bar"},
+    {component:"Table", id:"rows", panel:0},
+  ];
+  const data = [{source_model:panel.model, source_domain:panel.domain, dimensions:panel.groupby,
+    measures:[{key:"id:count",label:"Orders"}], records:dashboardRows,
+    series:dashboardRows.map(row => ({label:row.state,value:row["id:count"]}))}];
+  return {version:"1.0", createSurface:{surfaceId,catalogId,components,sendDataModel:false,
+    dataModel:{title:"Order dashboard",panels:[panel],data,artifacts:[],prefill:{}}}};
+}
+let received = [], approvals = 0, surfaceReads = [], interactions = [];
 const server = createServer(async (req,res) => {
   if (req.url === "/fixture.js") {
     res.writeHead(200,{"Content-Type":"text/javascript"}).end(compiled.outputFiles[0].contents); return;
@@ -91,12 +114,38 @@ const server = createServer(async (req,res) => {
     let reply;
     if (req.url === "/erp/ai/assistant/turn") {
       received.push(value);
-      if (value.message === salesQuestion) reply = {session_id:18,text:salesReply,canvas:salesRows,canvases:[salesChart,salesRows]};
+      if (value.message === dashboardQuestion && value.ui_catalog === catalogId && value.request_id) {
+        reply = {session_id:18,text:"Orders by status",ui:dashboard(value.request_id),ui_revise:false};
+      } else if (value.message === formQuestion && value.ui_catalog === catalogId && value.request_id) {
+        reply = {session_id:18,text:"Review the quotation",ui_revise:false,
+          ui:{version:"1.0",createSurface:{surfaceId:value.request_id,catalogId,sendDataModel:false,
+            components:[{id:"root",component:"ActionForm",name:pending.name}],
+            dataModel:{title:"Quotation",panels:[],data:[],artifacts:[],prefill:{root:{ids:pending.ids}}}}}};
+      } else if (value.message === salesQuestion) reply = {session_id:18,text:salesReply,canvas:salesRows,canvases:[salesChart,salesRows]};
       else reply = value.message === "Prepare a rollout brief and timeline"
         ? {session_id:18,text:"The purchasing pilot has three milestones. Start with the supplier review.",canvases:[brief,chart,timeline],canvas:timeline}
         : {session_id:18,text:"Quotation approval requested.",operations:[pending]};
+    } else if (req.url === "/erp/ai/assistant/ui" && value.company_id === 7 && value.session_id === 18
+        && value.request_id === received.at(-1)?.request_id && req.headers["x-csrf-token"] === "fixture") {
+      interactions.push(value);
+      if (value.kind === "describe") reply = {name:pending.name,target:pending.name,readOnly:false,
+        inputSchema:{type:"object",required:["ids"],properties:{ids:{type:"array",items:{type:"integer"}}}}};
+      if (value.kind === "prepare") reply = {proposal_id:"fixture-preview",name:pending.name,arguments:value.arguments};
+      if (value.kind === "confirm" && value.proposal_id === "fixture-preview") reply = {operation:pending};
     } else if (req.url === "/erp/ai/assistant/resume" && value.approval_request_id === 24 && value.company_id === 7) {
       approvals++; reply = done;
+    } else if (req.url === "/rpc" && value.model === "ai.insight" && value.method === "erp_surface_queries") {
+      const {surface} = JSON.parse(value.args.definition);
+      surfaceReads.push(value);
+      reply = {panels:surface.panels.map(spec => ({...spec,labels:{state:"Status","id:count":"Orders"},
+        method:"web_read_group",args:{domain:spec.domain,groupby:spec.groupby,aggregates:spec.aggregates,
+          limit:spec.limit,context:value.args.context}}))};
+    } else if (req.url === "/rpc" && value.model === panel.model && value.method === "web_read_group") {
+      surfaceReads.push(value);
+      const status = value.args.domain.find(term => term[0] === "state")?.[2];
+      const groups = dashboardRows.filter(row => !status || row.state === status)
+        .map(row => ({...row,__extra_domain:[["state","=",row.state]]}));
+      reply = {groups,length:groups.length};
     } else if (req.url === "/rpc" && value.method === "search_sessions") {
       reply = Array.from({length:20}, (_, i) => ({
         id:18+i, title:i ? "Earlier conversation " + i : salesQuestion, state:"open",
@@ -117,7 +166,9 @@ const server = createServer(async (req,res) => {
 });
 await new Promise(resolve => server.listen(0, "127.0.0.1", resolve));
 async function checkEmbeddedTable(table) {
-  const layout = await table.evaluate(el => {
+  const layout = await table.evaluate(async el => {
+    // The dock scales in. Compare its final dimensions with unscaled clientWidth.
+    await Promise.all((el.closest(".ai-chat-dock")?.getAnimations() ?? []).map(animation => animation.finished));
     const headings = Array.from(el.tHead.rows[0].cells, cell => cell.getBoundingClientRect());
     const first = el.tBodies[0].rows[0].getBoundingClientRect();
     return {
@@ -127,6 +178,84 @@ async function checkEmbeddedTable(table) {
   });
   assert.ok(layout.headerBottom <= layout.firstTop + 1, "embedded headings overlap report rows: " + JSON.stringify(layout));
   assert.ok(layout.tableWidth >= layout.regionWidth - 1, "report does not fill its scroll region: " + JSON.stringify(layout));
+}
+async function checkDashboard(page, input, width) {
+  const warnings = [];
+  page.on("console", entry => {
+    if (["warning","error"].includes(entry.type())) warnings.push(entry.text());
+  });
+  const before = received.length;
+  surfaceReads = [];
+  await page.evaluate(() => window.leaveStudio());
+  await page.getByRole("button",{name:"AI Assistant",exact:true}).click();
+  await page.getByRole("button",{name:"New chat",exact:true}).click();
+  await input.fill(dashboardQuestion);
+  await input.press("Enter");
+  const dock = page.locator("#ai-assistant-dock .ai-surface");
+  const status = scope => scope.getByRole("combobox", {name:"Order status", exact:true});
+  const fits = scope => scope.evaluate(el => el.scrollWidth <= el.clientWidth + 1 &&
+    el.getBoundingClientRect().right <= innerWidth + 1 && document.documentElement.scrollWidth <= innerWidth + 1);
+  await status(dock).waitFor();
+  assert.equal(await dock.locator(".canvas-bar").count(),2);
+  assert.ok(await fits(dock), "The dock dashboard should fit the viewport");
+  await status(dock).selectOption({label:"sale"});
+  await dock.locator(".canvas-bar").first().waitFor();
+  assert.equal(await dock.locator(".canvas-bar").count(),1);
+  await dock.getByRole("tab", {name:"Breakdown"}).click();
+  assert.deepEqual(await dock.getByRole("cell").allTextContents(), ["sale","7"]);
+  await dock.getByRole("button",{name:"Save insight"}).click();
+  const draft = await page.evaluate(() => window.draft);
+  assert.equal(draft.xmlId,"ai_base.insight_action");
+  const saved = JSON.parse(draft.context.default_definition);
+  assert.deepEqual(saved.surface.panels,[panel]);
+  assert.deepEqual(Object.keys(saved.surface).sort(),["catalogId","components","panels","version"]);
+  await page.getByRole("button",{name:"Open Canvas Studio",exact:true}).click();
+  await page.locator(".ai-workspace-shell").waitFor();
+  if (width < 800) await page.getByRole("button",{name:"Canvas",exact:true}).click();
+  const canvas = page.locator(".canvas-studio .ai-surface");
+  await canvas.getByRole("table").waitFor();
+  assert.equal(await status(canvas).evaluate(el => el.selectedOptions[0].label), "sale");
+  assert.equal(await canvas.getByRole("tab", {name:"Breakdown"}).getAttribute("aria-selected"), "true");
+  assert.ok(await fits(canvas), "The Canvas dashboard should fit the viewport");
+  await canvas.getByRole("button",{name:"Save insight"}).click();
+  assert.deepEqual(await page.evaluate(() => window.saved),
+    {xmlId:draft.xmlId,name:draft.context.default_name,definition:draft.context.default_definition});
+  await canvas.getByRole("button", {name:"Open source records"}).click();
+  assert.deepEqual(await page.evaluate(() => [window.opened.res_model,window.opened.domain,window.sourceCompany]),
+    [panel.model, [...panel.domain,["state","=","sale"]], 7]);
+  await canvas.getByRole("button",{name:"Reset filters"}).click();
+  await canvas.getByRole("cell",{name:"draft"}).waitFor();
+  assert.equal(await canvas.locator("tbody tr").count(),2);
+  assert.equal(await status(canvas).inputValue(),"");
+  assert.deepEqual(surfaceReads.map(r => r.method), ["erp_surface_queries","web_read_group","erp_surface_queries","web_read_group"]);
+  assert.ok(surfaceReads.every(r => JSON.stringify(r.args.context.allowed_company_ids) === "[7]"));
+  assert.equal(received.length, before + 1, "Filters and handoff must not invoke the provider again");
+  if (process.env.ERP_CANVAS_SCREENSHOTS) {
+    const theme = await page.evaluate(() => document.documentElement.dataset.officeTheme || "default");
+    await page.screenshot({path:path.join(process.env.ERP_CANVAS_SCREENSHOTS,"dashboard-"+theme+"-"+width+".png")});
+  }
+  interactions = [];
+  if (width < 800) await page.getByRole("button",{name:"Chat",exact:true}).click();
+  await input.fill(formQuestion);
+  await input.press("Enter");
+  const form = page.locator(".ai-workspace-message .ai-action-form");
+  await form.getByRole("button",{name:"Review action"}).click();
+  await form.getByText("Review before confirming").waitFor();
+  assert.deepEqual(interactions.map(step => step.kind), ["describe","prepare"]);
+  assert.deepEqual(interactions[1].arguments,{ids:pending.ids});
+  if (width < 800) await page.getByRole("button",{name:"Canvas",exact:true}).click();
+  const preview = page.locator(".canvas-studio .ai-action-form");
+  await preview.getByRole("button",{name:"Confirm action"}).click();
+  await preview.getByRole("button",{name:"View approval"}).click();
+  assert.deepEqual(await page.evaluate(() => [window.opened.res_model,window.opened.res_id]),["approval.request.view",24]);
+  await preview.getByRole("button",{name:"Check approval"}).click();
+  await preview.getByRole("button",{name:"Open record"}).click();
+  assert.deepEqual(await page.evaluate(() => [window.opened.res_model,window.opened.res_id]),["sale.order",32]);
+  assert.deepEqual(interactions.map(step => step.kind), ["describe","prepare","confirm"]);
+  assert.equal(interactions[2].arguments,undefined);
+  assert.equal(await form.getByRole("button",{name:"Confirm action",includeHidden:true}).count(),0);
+  assert.equal(received.length,before + 2);
+  assert.deepEqual(warnings, []);
 }
 let browser;
 try {
@@ -163,7 +292,9 @@ try {
     assert.equal(received[1].history,undefined);
     assert.equal(approvals,1);
     await page.getByRole("button",{name:"New chat"}).click();
-    assert.equal(await page.getByRole("log").innerText(),"");
+    const fresh = page.getByRole("log");
+    assert.equal(await fresh.getByRole("article").count(),0);
+    await fresh.getByRole("heading",{name:"Where should we start?"}).waitFor();
     assert.equal(await input.evaluate(el => document.activeElement === el),true);
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth),true);
     await input.fill("Prepare a rollout brief and timeline");
@@ -287,9 +418,10 @@ try {
     await page.waitForFunction(()=>document.querySelector(".canvas-cards-grid").scrollTop > 0);
     assert.equal(await thread.evaluate(el=>el.scrollTop), initialChatScroll);
     assert.equal(await page.evaluate(()=>document.scrollingElement.scrollTop),0);
+    await checkDashboard(page, input, width);
     assert.deepEqual(embeddedRequests,[]);
     assert.deepEqual(errors,[]);
-    console.log(`${theme} ${width}px: conversation and Canvas scroll independently, composer stays in view, sales chart and 17 supporting records render. History, formatted replies, focus mode, approvals and dock handoff passed.`);
+    console.log(`${theme} ${width}px: conversation and Canvas scroll independently, composer stays in view, sales chart and 17 supporting records render. History, formatted replies, focus mode, approvals, dashboard filters, reusable definitions, dock handoff and reviewed form passed.`);
     await page.close();
   }
 } finally {
