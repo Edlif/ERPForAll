@@ -581,8 +581,16 @@ pub(super) async fn adopt(
         )
         .await?;
     tx.flush().await?;
-    tx.invalidate_records(lines, Some(&["qty_delivered", "qty_invoiced"]))
-        .await?;
+    tx.invalidate_records(
+        lines,
+        Some(&[
+            "qty_delivered",
+            "qty_invoiced",
+            "qty_to_invoice",
+            "invoice_status",
+        ]),
+    )
+    .await?;
     check_quantities(tx, lines, &plan).await?;
 
     let receipt = receipts
