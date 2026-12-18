@@ -2,6 +2,7 @@
 //! Only audited aggregate results can supply figures in the final answer.
 //! The provider plans the reads and interprets the result, never supplies operands.
 mod months;
+mod narrative;
 #[cfg(test)]
 mod tests;
 
@@ -10,7 +11,7 @@ use erp_fields::{Decimal, Error, Result};
 use erp_sdk::ai::{LabelledData, ToolResult};
 use serde_json::Value as Json;
 
-pub(super) const GUIDE: &str = "ERP performs all arithmetic. Never calculate, estimate or transcribe numbers. Use aggregate_records for every requested measure, not search_records. For a year-over-year comparison, read each year separately with the identical filters and a single additive measure grouped by the same date:month. Use date filters >= YYYY-MM-01 and < YYYY-MM-01 of the month after the range, never <=. Use limit 24. Once erp_calculation appears do not issue further reads for the same comparison. For confirmed sales orders use sale.order, state = sale, date_order:month, id:count. ERP compares both reads, computes growth, monthly changes and the contribution of the largest movement, then recalculates without it. Read erp_calculation in the tool result. The server displays the figures. For aggregate answers return only concise qualitative interpretation in the user's language, without numbers, calculations, percentages or tables. For interactive dashboards bind all figures to panels. Never write results in captions.";
+pub(super) const GUIDE: &str = "ERP performs all arithmetic. Never calculate, estimate or transcribe numbers. Use aggregate_records for every requested measure, not search_records. For a year-over-year comparison, read each year separately with the identical filters and a single additive measure grouped by the same date:month. Use date filters >= YYYY-MM-01 and < YYYY-MM-01 of the month after the range, never <=. Use limit 24. Once erp_calculation appears do not issue further reads for the same comparison. For confirmed sales orders use sale.order, state = sale, date_order:month, id:count. ERP compares both reads, computes growth, monthly changes and the contribution of the largest movement, then recalculates without it. Read erp_calculation in the tool result. The server displays the figures. For analysis, explain the business implication and suggest a specific follow-up check. Use short standalone sentences in the user's language, no digits, number words, percentages, calculations, headings or tables. Name relevant months without years. Treat causes as hypotheses. For interactive dashboards include that plain-text interpretation alongside compose_ui after reading the results. Bind all figures to panels. Never write results in captions.";
 
 fn amount(value: &Json) -> Option<Decimal> {
     match value {
@@ -133,7 +134,7 @@ fn qualitative(s: &str) -> bool {
 #[derive(Default)]
 pub(super) struct Figures {
     prior: Option<months::Series>,
-    report: Option<String>,
+    report: Option<months::Report>,
     latest: Option<String>,
     rejected: bool,
     focus: Option<usize>,
@@ -149,8 +150,24 @@ impl Figures {
         }
     }
 
-    pub(super) fn comparison(&self) -> Option<&str> {
-        self.report.as_deref()
+    pub(super) fn has_comparison(&self) -> bool {
+        self.report.is_some()
+    }
+
+    pub(super) fn dashboard(&self, prose: &str, id: bool) -> String {
+        if let Some(report) = &self.report {
+            return report.render(&narrative::interpretation(prose, id));
+        }
+        let mut answer = if id {
+            "Tampilan interaktif siap digunakan."
+        } else {
+            "Your interactive view is ready."
+        }
+        .to_owned();
+        if self.latest.is_some() {
+            answer.push_str(&narrative::interpretation(prose, id));
+        }
+        answer
     }
 
     pub(super) fn rejected(&mut self) {
@@ -177,7 +194,7 @@ impl Figures {
         // Attach only to the provider's labelled result. Saved queries, the panel data
         // and the source provenance stay unchanged.
         let mut value = data.clone();
-        value["erp_calculation"] = Json::String(summary.clone());
+        value["erp_calculation"] = Json::String(summary.render(""));
         ToolResult::new(
             result.id().clone(),
             LabelledData::new(result.data().source().clone(), value),
@@ -186,15 +203,14 @@ impl Figures {
     }
 
     pub(super) fn finish(&self, answer: &mut String, id: bool) {
-        let facts = self.report.as_ref().or(self.latest.as_ref());
-        if let Some(facts) = facts {
-            let comment = answer.trim();
-            let mut rendered = facts.clone();
-            if !comment.is_empty() && comment.len() <= 1500 && qualitative(comment) {
-                rendered.push_str("\n\n");
-                rendered.push_str(comment);
-            }
-            *answer = rendered;
+        if let Some(report) = &self.report {
+            *answer = report.render(&narrative::interpretation(answer, id));
+        } else if let Some(facts) = &self.latest {
+            let heading = if id { "Hasil ERP" } else { "ERP results" };
+            *answer = format!(
+                "**{heading}**\n\n{facts}{}",
+                narrative::interpretation(answer, id)
+            );
         } else if (self.rejected || self.required) && !qualitative(answer) {
             *answer = if id {
                 "Perhitungan belum dapat diverifikasi. Tentukan ukuran, periode, dan filter agar ERP dapat menghitungnya."

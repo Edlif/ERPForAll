@@ -787,6 +787,11 @@ Answer the user's question now in plain text using only the results already veri
                         }
                         if !single_call { rejected_read.reset(); }
                         if tool_calls.is_empty() {
+                            // A dashboard correction can request compose_ui after a prose
+                            // reply. Keep the original commentary, never the rendered figures.
+                            if surface_request.is_some() && figures.has_comparison() {
+                                text.clone_from(&current_turn_text);
+                            }
                             figures.finish(&mut current_turn_text, indonesian);
                             if !current_turn_text.trim().is_empty() {
                                 final_text = current_turn_text;
@@ -859,7 +864,7 @@ Answer the user's question now in plain text using only the results already veri
                                         tx.rollback().await?;
                                         match composed {
                                             Ok(())=>{
-                                                final_text=figures.comparison().unwrap_or(if indonesian {"Tampilan interaktif siap digunakan."}else{"Your interactive view is ready."}).into();
+                                                final_text = figures.dashboard(&text, indonesian);
                                                 break 'attempts;
                                             }
                                             Err(err)=>Err(err)
@@ -966,6 +971,8 @@ Answer the user's question now in plain text using only the results already veri
                                         actions.seal();
                                     }
                                     let result = if effective.name() == "aggregate_records" {
+                                        // Text accompanying the request predates this result.
+                                        text.clear();
                                         figures.observe(result, indonesian, zone)
                                     } else {
                                         result
@@ -1064,7 +1071,8 @@ Answer the user's question now in plain text using only the results already veri
                 let mut canvases = visuals.cards;
                 let mut output_text = if !final_text.trim().is_empty() {
                     final_text
-                } else if !text.trim().is_empty() && (!canvases.is_empty() || !operations.is_empty()) {
+                } else if (figures.has_comparison() && operations.is_empty())
+                    || (!text.trim().is_empty() && (!canvases.is_empty() || !operations.is_empty())) {
                     figures.finish(&mut text, indonesian);
                     text
                 } else if !canvases.is_empty() {

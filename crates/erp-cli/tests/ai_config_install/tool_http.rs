@@ -454,7 +454,7 @@ fn confirmed_order_count_uses_the_erp_result_instead_of_provider_arithmetic() {
             exchange(&provider, read, "tool_calls").await;
             let request = exchange(
                 &provider,
-                json!({"role":"assistant","content":"Jumlah pesanan naik 99% menjadi 98765."}),
+                json!({"role":"assistant","content":"Jumlah pesanan naik 99% menjadi 98765. Tinjau penawaran yang belum dikonfirmasi."}),
                 "stop",
             )
             .await;
@@ -471,6 +471,7 @@ fn confirmed_order_count_uses_the_erp_result_instead_of_provider_arithmetic() {
         assert!(text.split(|c: char| !c.is_ascii_digit()).any(|n| n == "0"));
         assert!(!text.contains("98765"));
         assert!(!text.contains("99%"));
+        assert!(text.contains("**Analisis AI**\n\nTinjau penawaran yang belum dikonfirmasi."));
         serving.abort();
         let _cancelled = serving.await;
         drop(retail);

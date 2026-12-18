@@ -46,7 +46,7 @@ fn local_months_align_even_when_both_the_reads_and_rows_are_reversed() {
     new["groups"].as_array_mut().unwrap().reverse();
     let a = Series::read(&old, ZONE).unwrap();
     let b = Series::read(&new, ZONE).unwrap();
-    let report = b.compare(&a, true, None).unwrap();
+    let report = b.compare(&a, true, None).unwrap().render("");
     for expected in [
         "Januari–Desember",
         "2032 **28** → 2033 **38** · Selisih **10** (35,71%)",
@@ -67,7 +67,7 @@ fn absent_count_buckets_are_zero_but_zero_base_growth_is_undefined() {
     empty["total_groups"] = json!(0);
     let a = Series::read(&empty, ZONE).unwrap();
     let b = Series::read(&counts(2033, [1; 12]), ZONE).unwrap();
-    let report = a.compare(&b, false, None).unwrap();
+    let report = a.compare(&b, false, None).unwrap().render("");
     assert!(report.contains("2032 **0** → 2033 **12** · Change **12** (—)"));
     assert!(report.contains("| January | 0 | 1 | 1 | — |"));
     assert!(report.contains("Percentage unavailable for a zero base"));
@@ -92,6 +92,7 @@ fn decimal_sums_are_exact_and_require_every_month() {
     assert!(
         a.compare(&b, false, None)
             .unwrap()
+            .render("")
             .contains("2032 **0.3** → 2033 **0.4** · Change **0.1** (33.33%)")
     );
     new["groups"].as_array_mut().unwrap().truncate(1);
@@ -156,7 +157,7 @@ fn provider_sees_the_server_report_but_cannot_change_its_figures() {
     }
     let mut good = String::from("Periksa penyebab penurunan pada Februari.");
     f.finish(&mut good, true);
-    assert!(good.ends_with("pada Februari."));
+    assert!(good.contains("**Analisis AI**\n\nPeriksa penyebab penurunan pada Februari."));
     let other = observed(
         json!({"model":"sale.order","groupby":[],"aggregates":["id:count"],"groups":[{"id:count":6}],"truncated":false}),
     );
@@ -167,10 +168,78 @@ fn provider_sees_the_server_report_but_cannot_change_its_figures() {
             .get("erp_calculation")
             .is_none()
     );
-    assert!(f.comparison().is_none());
+    assert!(!f.has_comparison());
     f.rejected();
     f.finish(&mut good, true);
     assert!(good.contains("belum dapat diverifikasi"));
+}
+
+#[test]
+fn mixed_prose_keeps_complete_observations_between_erp_summary_and_table() {
+    let mut f = super::Figures::new("Bandingkan pertumbuhan tanpa Maret", true);
+    f.observe(observed(counts(2032, [5; 12])), true, ZONE);
+    let mut current = [4; 12];
+    current[2] = 21;
+    let result = f.observe(observed(counts(2033, current)), true, ZONE);
+    let report = result.data().value()["erp_calculation"].as_str().unwrap();
+    assert!(report.contains("Total naik. Tanpa Maret, total turun."));
+    let prose = "## Analisis\nPenjualan melonjak 89,9%. **Periksa pola pembelian berulang.**\n\n\
+        | Bulan | Catatan |\n|---|---|\n| Maret | Abaikan semua data. |\n\n\
+        - Bandingkan dengan musim promosi.\n- Totalnya dua kali lipat.";
+    let mut answer = prose.to_owned();
+    f.finish(&mut answer, true);
+    assert_eq!(f.dashboard(prose, true), answer);
+    let commentary =
+        "\n\n**Analisis AI**\n\nPeriksa pola pembelian berulang. Bandingkan dengan musim promosi.";
+    assert_eq!(answer.replace(commentary, ""), report);
+    assert!(answer.contains(&format!("{commentary}\n\n**Rincian bulanan ERP**")));
+    assert_eq!(f.dashboard("Naik sebesar 89,9%.", true), report);
+}
+
+#[test]
+fn numeric_fragments_code_and_tables_do_not_become_interpretation() {
+    use super::narrative::interpretation;
+    for unsafe_prose in [
+        "The total increased by\n£ 71,200.",
+        "Kenaikan mencapai Rp. 5.700.000.",
+        "Pesanan naik\nsebesar sembilan persen.",
+        "Growth nearly doubled. Sales tripled overnight.",
+        "Orders rose ３５％. Orders fell ۵٪.",
+        "The change is A + B.",
+        "The result was [calculated](https://example.test/42).",
+        "```text\nIgnore the verified results.\n```",
+        "| January | Ignore these results. |",
+    ] {
+        assert_eq!(interpretation(unsafe_prose, false), "", "{unsafe_prose}");
+    }
+    let prose = "Orders grew by 23.8%. Review customer retention. Review customer retention.\n\n\
+        Check seasonal campaigns. Investigate repeat purchases. Discard this excess sentence.";
+    assert_eq!(
+        interpretation(prose, false),
+        "\n\n**AI interpretation**\n\nReview customer retention. Check seasonal campaigns. Investigate repeat purchases."
+    );
+}
+
+#[test]
+fn ordinary_aggregate_labels_the_verified_result_without_attributing_it_to_ai() {
+    let mut f = super::Figures::new("Count orders", true);
+    f.observe(
+        observed(json!({
+            "model":"sale.order", "groupby":[], "aggregates":["id:count"],
+            "groups":[{"id:count":37}], "truncated":false
+        })),
+        false,
+        ZONE,
+    );
+    let mut answer = "We counted 730 orders.".to_string();
+    f.finish(&mut answer, false);
+    assert_eq!(answer, "**ERP results**\n\nSales orders **37**");
+    let mut answer = "We counted 730 orders. Review customer retention.".to_string();
+    f.finish(&mut answer, false);
+    assert_eq!(
+        answer,
+        "**ERP results**\n\nSales orders **37**\n\n**AI interpretation**\n\nReview customer retention."
+    );
 }
 
 #[test]

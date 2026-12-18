@@ -49,6 +49,31 @@ pub(super) struct Series {
     values: BTreeMap<usize, Decimal>,
 }
 
+/// Keep the verified summary and the detailed rows separate so the UI can
+/// present optional interpretation without editing any part of the report.
+pub(super) struct Report {
+    summary: String,
+    details: String,
+}
+
+impl Report {
+    pub(super) fn render(&self, interpretation: &str) -> String {
+        format!("{}{}{}", self.summary, interpretation, self.details)
+    }
+}
+
+fn direction(change: Decimal, id: bool) -> &'static str {
+    use std::cmp::Ordering;
+    match (change.cmp(&Decimal::ZERO), id) {
+        (Ordering::Less, true) => "turun",
+        (Ordering::Greater, true) => "naik",
+        (Ordering::Equal, true) => "tidak berubah",
+        (Ordering::Less, false) => "fell",
+        (Ordering::Greater, false) => "rose",
+        (Ordering::Equal, false) => "was unchanged",
+    }
+}
+
 // Date fields have plain bounds. Datetime fields are in UTC, unlike their local group labels.
 fn boundary(s: &str, zone: &str) -> Option<Date> {
     if s.len() == 10 {
@@ -171,7 +196,7 @@ impl Series {
         })
     }
 
-    pub(super) fn compare(&self, other: &Self, id: bool, focus: Option<usize>) -> Option<String> {
+    pub(super) fn compare(&self, other: &Self, id: bool, focus: Option<usize>) -> Option<Report> {
         if self.selection != other.selection
             || self.year == other.year
             || !self.values.keys().eq(other.values.keys())
@@ -223,8 +248,14 @@ impl Series {
         }
         let n = a.values.len();
         let subject = measure(&self.selection.measure, &self.selection.model, id);
-        let mut text = format!(
-            "**{subject} · {first}–{last}**\n\n{} **{}** → {} **{}** · {} **{}** ({})\n\n**{up}** {} · **{same}** {} · **{down}** {} · {n} {}",
+        let mut summary = format!(
+            "**{} · {subject} · {first}–{last}**\n\n{} {}.",
+            tr("ERP summary", "Ringkasan ERP"),
+            tr("The total", "Total"),
+            direction(delta, id)
+        );
+        let mut figures = format!(
+            "\n\n{} **{}** → {} **{}** · {} **{}** ({})\n\n**{up}** {} · **{same}** {} · **{down}** {} · {n} {}",
             a.year,
             label(before, id),
             b.year,
@@ -243,8 +274,15 @@ impl Series {
         {
             let left = before.checked_sub(x)?;
             let right = after.checked_sub(y)?;
+            let remainder = right.checked_sub(left)?;
             let month = names[m];
-            text.push_str(&format!(
+            summary.push_str(&format!(
+                " {} {month}, {} {}.",
+                tr("Excluding", "Tanpa"),
+                tr("the total", "total"),
+                direction(remainder, id)
+            ));
+            figures.push_str(&format!(
                 "\n\n**{month}** · {} {} ({})\n\n**{} {month}** · {} → {} ({})",
                 tr("share of net change", "porsi perubahan bersih"),
                 percent(d, delta, id)?,
@@ -252,23 +290,25 @@ impl Series {
                 tr("Excluding", "Tanpa"),
                 label(left, id),
                 label(right, id),
-                percent(right.checked_sub(left)?, left, id)?
+                percent(remainder, left, id)?
             ));
         }
-        text.push_str(&format!(
-            "\n\n| {} | {} | {} | {} | % |\n|---|---:|---:|---:|---:|{rows}",
+        let mut details = format!(
+            "\n\n**{}**\n\n| {} | {} | {} | {} | % |\n|---|---:|---:|---:|---:|{rows}",
+            tr("ERP monthly breakdown", "Rincian bulanan ERP"),
             tr("Month", "Bulan"),
             a.year,
             b.year,
             tr("Change", "Selisih")
-        ));
-        if text.contains('—') {
-            text.push_str(tr(
+        );
+        if figures.contains('—') || details.contains('—') {
+            details.push_str(tr(
                 "\n\n— Percentage unavailable for a zero base.",
                 "\n\n— Persentase tidak tersedia jika pembaginya nol.",
             ));
         }
-        Some(text)
+        summary.push_str(&figures);
+        Some(Report { summary, details })
     }
 }
 
