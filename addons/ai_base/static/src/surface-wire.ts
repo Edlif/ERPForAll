@@ -17,9 +17,10 @@ export function isSurface(value: unknown): value is SurfaceAnswer {
 export function surfaceAnswer(raw: unknown, request: string, previous?: SurfaceAnswer): SurfaceAnswer {
   const message = object(raw), create = object(message["createSurface"]);
   const model = object(create["dataModel"]), data = model["data"], artifacts = model["artifacts"];
-  const title = model["title"];
+  const title = model["title"], lang = model["lang"];
   if (message["version"] !== version || create["catalogId"] !== catalogId || create["surfaceId"] !== request ||
       create["sendDataModel"] !== false || typeof title !== "string" || !title.trim() ||
+      (lang !== undefined && lang !== "id_ID" && lang !== "en_US") ||
       !Array.isArray(data) || !Array.isArray(artifacts) || artifacts.length > 12) {
     throw new Error(t("Invalid assistant surface receipt."));
   }
@@ -28,7 +29,7 @@ export function surfaceAnswer(raw: unknown, request: string, previous?: SurfaceA
   const revisable = Array.isArray(components) && components.every(node =>
     !["ActionForm","Artifact"].includes(String(object(node)["component"])));
   const answer: SurfaceAnswer = {
-    canvas_type:"surface", title, revisable, surfaceId:request, revision:(previous?.revision ?? 0) + 1,
+    canvas_type:"surface", title, lang, revisable, surfaceId:request, revision:(previous?.revision ?? 0) + 1,
     definition:JSON.stringify({surface:{version,catalogId,components,panels:model["panels"]}}),
     data:data.map(object), artifacts, prefill,
   };

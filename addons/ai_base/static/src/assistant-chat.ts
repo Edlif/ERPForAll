@@ -11,6 +11,7 @@ import { assistantSession, messageCanvases, readHistoryPolicy, type AssistantSes
 import { disposeSurfaceTree } from "./surface.js";
 import { assistantViews } from "./surface-host.js";
 import { isSurface } from "./surface-wire.js";
+import { translator } from "./surface-i18n.js";
 import { renderOperations } from "./operations.js";
 import { sessionPanel, type SessionPanelHandle } from "./session-panel.js";
 
@@ -365,6 +366,7 @@ export function assistantChat(env: SystrayEnvironment, request: typeof fetch = (
     for (const item of visible) {
       const existing = rendered.get(item);
       if (existing) { previous = existing; continue; }
+      const t = translator(isSurface(item.canvas) ? item.canvas.lang : undefined);
       const part = document.createElement("div");
       const author = document.createElement("strong");
       author.textContent = item.role === "user" ? t("You") : t("AI Assistant");
@@ -419,7 +421,7 @@ export function assistantChat(env: SystrayEnvironment, request: typeof fetch = (
         content.textContent = item.text;
       }
       part.append(author, content);
-      messageTools(part, item, input);
+      messageTools(part, item, input, t);
       thread.insertBefore(part, previous ? previous.nextSibling : thread.firstChild);
       previous = part;
       rendered.set(item, part);

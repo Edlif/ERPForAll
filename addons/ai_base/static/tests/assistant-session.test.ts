@@ -1,9 +1,78 @@
 /*! SPDX-License-Identifier: MIT OR Apache-2.0 */
 import { afterEach, expect, test, vi } from "vitest";
+import type { ClientActionEnvironment } from "@erpforall/client";
 import { assistantSession } from "../src/assistant-session.js";
+import { workspace } from "../src/workspace.js";
+import { isSurface } from "../src/surface-wire.js";
+import { catalogId } from "../src/surface/catalog.js";
 import { clearProtectedTabState } from "../../../web/static/src/client/session-boundary.js";
 
 afterEach(() => clearProtectedTabState());
+
+test("history reloads a dashboard from current company groups without calling the provider or caching results", async () => {
+  const args = {groupby:["state"], aggregates:["id:count"], domain:[], limit:8, context:{allowed_company_ids:[7]}};
+  const plan = {model:"sale.order", method:"web_read_group", title:"Record count by state",
+    labels:{state:"Status","id:count":"Count"}, limit:8, args};
+  const dashboard = {
+    lang:"id_ID", surfaceId:"1288604c-b112-4461-9556-c276f1a71bb6", panels:[plan],
+    components:[
+      {id:"root",component:"Tabs",children:["plot","records"],labels:["Chart","Table"]},
+      {id:"plot",component:"Chart",panel:0,variant:"line"},
+      {id:"records",component:"Table",panel:0},
+    ],
+  };
+  const transcript = {id:35,messages:[{role:"user",text:"Count orders"},{role:"assistant",text:"Refresh",dashboard}]};
+  const groups = (count:number) => ({groups:[{state:"sale","id:count":count,__extra_domain:[]}],length:1});
+  const request = vi.fn<typeof fetch>();
+  const call = vi.fn().mockResolvedValueOnce(transcript).mockResolvedValueOnce(groups(6))
+    .mockResolvedValueOnce(transcript).mockResolvedValueOnce(groups(9))
+    .mockResolvedValueOnce(transcript).mockRejectedValueOnce(new Error("Access denied"));
+  const options = {userId:51,request,history:{uiCatalog:catalogId,savedSessions:true,turns:4,bytes:16384,messageBytes:2048}};
+  const first = assistantSession({call}, 7, "token", options);
+  await first.resume(35);
+  const answer = first.messages[1]?.canvas;
+  if (!isSurface(answer)) throw new Error("Expected live dashboard");
+  expect(answer.data[0]?.["records"]).toEqual(groups(6).groups);
+  expect(JSON.parse(answer.definition).surface.components[0].labels).toEqual(["Grafik","Tabel"]);
+  expect(window.sessionStorage.getItem("erp.session.ai.51.7.messages")).toBe("[]");
+  const rpc = {call};
+  const next = assistantSession(rpc, 7, "token", options);
+  await vi.waitFor(() => expect(next.messages[1]?.canvas).toMatchObject({data:[{records:groups(9).groups}]}));
+  const host = document.createElement("main");
+  const view = await workspace({host, rpc, currentCompanyId:7, userId:51, csrfToken:"token", run:vi.fn(),
+    action:{params:{company_id:7,history:{turns:4,bytes:16384,message_bytes:2048,ui_catalog:catalogId}}}
+  } as unknown as ClientActionEnvironment);
+  try {
+    expect(host.querySelector(".ai-workspace-thread .ai-surface")).not.toBeNull();
+    expect(host.querySelector(".canvas-studio .ai-surface")).not.toBeNull();
+    await next.resume(35);
+    expect(next.messages[1]?.canvas).toBeUndefined();
+    expect(next.messages[1]?.state).toBe("error");
+    expect(host.querySelector(".ai-surface")).toBeNull();
+  } finally { view.dispose(); }
+  expect(call.mock.calls[1]?.slice(0,3)).toEqual(["sale.order","web_read_group",args]);
+  expect(request).not.toHaveBeenCalled();
+});
+
+test("restoring a chat never mints a form or executes a plan outside the current company", async () => {
+  const plan = {model:"sale.order",method:"web_read_group",title:"Orders",limit:4,
+    args:{groupby:["state"],aggregates:["id:count"],domain:[],limit:4,context:{allowed_company_ids:[6]}}};
+  const message = (component:unknown) => ({role:"assistant",text:"Refresh",dashboard:{
+    surfaceId:"1288604c-b112-4461-9556-c276f1a71bb6",lang:"en_US",panels:[plan],components:[component],
+  }});
+  const question = {role:"user",text:"Orders"};
+  const call = vi.fn().mockResolvedValue({id:35,messages:[
+    question,message({id:"root",component:"ActionForm",name:"sale.order.action_confirm"}),
+    question,message({id:"root",component:"Table",panel:0}),
+  ]});
+  const chat = assistantSession({call}, 7, "token", {userId:51,history:{
+    uiCatalog:catalogId,savedSessions:true,turns:4,bytes:16384,messageBytes:2048,
+  }});
+  await chat.resume(35);
+  expect(chat.messages.map(m => m.state)).toEqual(["ready","error","ready","error"]);
+  expect(chat.messages.every(m => m.canvas === undefined)).toBe(true);
+  expect(call).toHaveBeenCalledOnce();
+});
 test("a fresh shell restores replies and dock state in the same user/company scope only", async () => {
   const request = vi.fn<typeof fetch>().mockImplementation(async () => Response.json({ text: "Received 6" }));
   const options = { userId: 51, request, history: { turns: 4, bytes: 4096, messageBytes: 4096 } };

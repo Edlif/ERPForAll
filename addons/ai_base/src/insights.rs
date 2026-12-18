@@ -290,7 +290,7 @@ impl Definition {
     }
 }
 
-async fn surface_queries(tx: &mut Transaction, raw: &str) -> Result<Vec<Json>> {
+pub(crate) async fn surface_queries(tx: &mut Transaction, raw: &str) -> Result<Vec<Json>> {
     let def = decode(raw)?;
     if !matches!(def, Definition::Surface(_)) {
         return Err(Error::validation(

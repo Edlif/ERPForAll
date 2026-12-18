@@ -1,8 +1,29 @@
 /*! SPDX-License-Identifier: MIT OR Apache-2.0 */
-import { registerTranslations, t } from "@erpforall/client";
+import { clientLanguage, registerTranslations, t } from "@erpforall/client";
 
 // Resolve at render time. An answer may be opened in a different language from its author.
-registerTranslations("id", {
+const captions: Record<string, string> = {
+  "AI Assistant": "Asisten AI",
+  "Open {title}": "Buka {title}",
+  "Copy answer": "Salin jawaban",
+  "Copied": "Tersalin",
+  "Copy unavailable. Select the answer to copy.": "Pilih teks jawaban untuk menyalinnya secara manual.",
+  "View in Canvas Studio": "Lihat di Canvas Studio",
+  "Close artifact": "Tutup hasil",
+  "Show as tabs": "Tampilkan dalam tab",
+  "Show chart and table together": "Tampilkan grafik dan tabel bersama",
+  "Chart": "Grafik",
+  "Table": "Tabel",
+  "Dashboard": "Dasbor",
+  "Could not display this view. Ask for a fresh report.": "Tampilan ini tidak dapat dimuat. Minta laporan baru.",
+  "This interactive view is unavailable. Ask for a fresh view or a text summary.": "Tampilan interaktif ini tidak tersedia. Minta tampilan baru atau ringkasan teks.",
+  "Your interactive view is ready.": "Tampilan interaktif siap digunakan.",
+  "Hour": "Jam",
+  "Day": "Hari",
+  "Week": "Minggu",
+  "Month": "Bulan",
+  "Quarter": "Kuartal",
+  "Year": "Tahun",
   "Record count": "Jumlah data",
   "Record count by {fields}": "Jumlah data per {fields}",
   "Save insight": "Simpan wawasan",
@@ -178,15 +199,37 @@ registerTranslations("id", {
   "This report is missing its authorized ERP source.": "Sumber data ERP yang diizinkan untuk laporan ini tidak ditemukan.",
   "Invalid or unsupported assistant surface. Check the layout, ERP sources and installed addons.":
     "Tampilan asisten tidak valid atau belum didukung. Periksa tata letak, sumber data ERP, dan addon yang terpasang.",
-});
+};
+registerTranslations("id", captions);
+
+/** Each answer can use its own language. Never switch the shell or other mounted views. */
+export function translator(lang?: string): typeof t {
+  if (!lang || lang === clientLanguage()) return t;
+  return (source, values = {}) => {
+    const text = lang === "id_ID" && Object.hasOwn(captions, source) ? captions[source]! : source;
+    return text.replace(/\{([a-z_][a-z0-9_]*)\}/g, (_, key: string) => {
+      if (!Object.hasOwn(values, key)) throw new Error("Missing assistant caption value.");
+      return String(values[key]);
+    });
+  };
+}
 
 export function readable(key: string): string {
   return key.replaceAll("_", " ").replace(/^./, c => c.toUpperCase());
 }
 
 /** Only translate known ERP captions. Never use user text or record values as translation templates. */
-export function fieldLabel(label: string): string {
+export function fieldLabel(label: string, t = translator()): string {
   switch (label) {
+    case "Hour": return t("Hour");
+    case "Day": return t("Day");
+    case "Week": return t("Week");
+    case "Month": return t("Month");
+    case "Quarter": return t("Quarter");
+    case "Year": return t("Year");
+    case "Chart": return t("Chart");
+    case "Table": return t("Table");
+    case "Dashboard": return t("Dashboard");
     case "City": return t("City");
     case "Country id": case "Country": return t("Country");
     case "Name": return t("Name");
@@ -209,8 +252,8 @@ export function fieldLabel(label: string): string {
     case "Note": return t("Note");
     case "Date": return t("Date");
     case "Period": return t("Period");
-    case "Date order": case "Order date": return t("Order date");
-    case "Order status": return t("Order status");
+    case "Date order": case "Order Date": case "Order date": return t("Order date");
+    case "Order Status": case "Order status": return t("Order status");
     case "Result": return t("Result");
     case "Count": return t("Count");
     case "Sum": return t("Sum");
@@ -221,7 +264,7 @@ export function fieldLabel(label: string): string {
   }
 }
 
-export function modelLabel(model: string): string {
+export function modelLabel(model: string, t = translator()): string {
   switch (model) {
     case "res.partner": return t("Contact");
     case "res.company": return t("Company");

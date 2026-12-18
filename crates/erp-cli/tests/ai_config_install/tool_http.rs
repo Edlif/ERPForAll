@@ -421,3 +421,103 @@ fn quotation_form(review: bool) {
         db.cleanup().await.unwrap();
     });
 }
+
+#[test]
+fn count_only_rejects_extra_measures_and_identity_groups_before_dispatch() {
+    use super::history_turn::exchange;
+    big(async {
+        let db = TestDb::create().await.unwrap();
+        let retail = super::retail::install(&db).await;
+        let provider = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let endpoint = format!("http://{}/v1", provider.local_addr().unwrap());
+        configure(&retail, &endpoint).await;
+        let (port, _dir, serving) = serve(&db, &retail, &endpoint).await;
+        let database = db.name().to_owned();
+        let company = retail.company;
+        let browser = tokio::task::spawn_blocking(move || {
+            ask(
+                port,
+                &database,
+                company,
+                "sales_team",
+                "Hitung jumlah pesanan penjualan per status. Tanpa nilai uang atau identitas.",
+                None,
+            )
+        });
+        let answer = async {
+            let aggregate = |id: &str, group: &str, measures: Value| {
+                tool(
+                    id,
+                    "aggregate_records",
+                    json!({"model":"sale.order","groupby":[group],
+                    "domain":[],"aggregates":measures,"order":"","limit":10}),
+                )
+            };
+            let mixed = aggregate(
+                "mixed",
+                "currency_id",
+                json!(["id:count", "amount_total:sum"]),
+            );
+            let first = exchange(&provider, mixed, "tool_calls").await;
+            let tools = first["tools"].as_array().unwrap();
+            let spec = &tools
+                .iter()
+                .find(|t| t["function"]["name"] == "aggregate_records")
+                .unwrap()["function"]["parameters"];
+            assert_eq!(
+                spec["properties"]["aggregates"]["items"]["enum"],
+                json!(["id:count"])
+            );
+            assert!(!tools.iter().any(|t| matches!(
+                t["function"]["name"].as_str(),
+                Some("search_records" | "read_relation" | "run_action")
+            )));
+            for (id, group) in [("names", "partner_id"), ("counts", "state")] {
+                let request = exchange(
+                    &provider,
+                    aggregate(id, group, json!(["id:count"])),
+                    "tool_calls",
+                )
+                .await;
+                let rejection = request["messages"].as_array().unwrap().last().unwrap();
+                let body: Value =
+                    serde_json::from_str(rejection["content"].as_str().unwrap()).unwrap();
+                assert_eq!(body["is_error"], true);
+                assert!(
+                    body["data"]["value"]["error"]
+                        .as_str()
+                        .unwrap()
+                        .contains("only id:count")
+                );
+            }
+            let request = exchange(
+                &provider,
+                json!({"role":"assistant","content":"Selesai."}),
+                "stop",
+            )
+            .await;
+            assert_eq!(
+                tool_result(&request, "counts")["aggregates"],
+                json!(["id:count"])
+            );
+        };
+        let ((), response) = tokio::join!(answer, browser);
+        assert_eq!(response.unwrap().status, 200);
+        let mut tx = retail.installed.begin(SUPERUSER_ID).await.unwrap();
+        let audit = tx
+            .query(
+                "SELECT count(*) FROM erp_event.ir_audit_entry WHERE outcome='read_ok'
+            AND model='sale.order' AND method='web_read_group'",
+                &[],
+            )
+            .await
+            .unwrap();
+        assert_eq!(audit[0].get::<_, i64>(0), 1);
+        tx.rollback().await.unwrap();
+        drop(tx);
+        serving.abort();
+        let _cancelled = serving.await;
+        drop(retail);
+        db.cleanup().await.unwrap();
+    });
+}

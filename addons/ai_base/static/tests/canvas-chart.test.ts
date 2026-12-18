@@ -55,3 +55,10 @@ test("compact category comparisons preserve order, tie emphasis and one common s
     .toEqual(["Bandung", "Jakarta"]);
   root.dispose();
 });
+
+test("short monthly labels stay level and equal peaks keep the same emphasis", () => {
+  const series = ["Jan","Feb","Mar","Apr","May","Jun","Jul"].map((label, i) => ({label, value:i % 3}));
+  const chart = renderLineChart({series});
+  expect(chart.querySelectorAll(".canvas-axis-label[transform]")).toHaveLength(0);
+  expect(chart.querySelectorAll(".canvas-line-point.is-peak")).toHaveLength(2);
+});

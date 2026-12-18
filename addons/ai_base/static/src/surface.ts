@@ -1,6 +1,6 @@
 /*! SPDX-License-Identifier: MIT OR Apache-2.0 */
 import "./surface-i18n.js";
-import { icon, t, type ClientActionEnvironment, type RpcClient } from "@erpforall/client";
+import { icon, languageTag, t, type ClientActionEnvironment, type RpcClient } from "@erpforall/client";
 import type { AssistantSession } from "./assistant-session.js";
 import { renderActionForm } from "./surface-actions.js";
 import { loadSurfacePanels } from "./surface-data.js";
@@ -13,6 +13,7 @@ export { registerSurfaceComponent, surfaceComponentKeys } from "./surface/catalo
 
 export interface SurfaceArtifact {
   title: string;
+  lang?: string;
   definition: string;
   data: Record<string, unknown>[];
   artifacts?: readonly unknown[];
@@ -47,7 +48,16 @@ function prepare(artifact: SurfaceArtifact) {
       if (node.component === "Filter") filters.set(node.id, new SurfaceFilter(node, layout));
       if (node.component === "ActionForm") forms.set(node.id, {});
     }
-    return {layout, filters, forms, charts: new Map<string, ChartMode>()};
+    // Only offer a layout switch when it unambiguously controls two views of the same report.
+    const pairs = [...layout.nodes.values()].filter((node): node is SurfaceNode<"Tabs" | "Row" | "Grid" | "Column"> => {
+      if (node.component !== "Tabs" && node.component !== "Row" && node.component !== "Grid" && node.component !== "Column") return false;
+      if (node.children.length !== 2) return false;
+      const views = node.children.map(id => layout.nodes.get(id)!);
+      const chart = views.find(v => v.component === "Chart");
+      return !!chart && views.some(v => v.component === "Table" && v.panel === chart.panel);
+    });
+    const pair = pairs.length === 1 ? pairs[0] : undefined;
+    return {layout, filters, forms, charts: new Map<string, ChartMode>(), pair, together: pair?.component !== "Tabs"};
   } catch (error) {
     layout.dispose();
     throw error;
@@ -136,10 +146,34 @@ function mountContents(root: HTMLElement, state: SurfaceState, host: SurfaceHost
   const sync = new Set<() => void>(), reports = new Set<() => void>();
   const cleanup = new Set<() => void>();
   const {artifact} = state;
+  const {t} = layout;
+  if (artifact.lang) root.lang = languageTag(artifact.lang);
+  else root.removeAttribute("lang");
   const toolbar = element("div"), status = element("p");
   toolbar.className = "ai-surface-toolbar"; status.className = "ai-surface-status";
   root.setAttribute("aria-label", artifact.title);
   if (artifact.surfaceId) toolbar.append(element("h3", artifact.title));
+  const {pair} = state.current;
+  function asTabs(node: SurfaceNode<"Tabs" | "Row" | "Grid" | "Column">): SurfaceNode<"Tabs"> {
+    if (node.component === "Tabs") return node;
+    const labels = node.children.map(id => layout.nodes.get(id)?.component === "Chart" ? t("Chart") : t("Table"));
+    return {component:"Tabs", id:node.id, children:node.children, labels};
+  }
+  if (pair) {
+    const toggle = button("", () => {
+      state.current.together = !state.current.together;
+      state.notify("controls");
+    });
+    toggle.classList.add("ai-layout-switch");
+    sync.add(() => {
+      const {together} = state.current;
+      const label = together ? t("Show as tabs") : t("Show chart and table together");
+      toggle.title = label;
+      toggle.setAttribute("aria-label", label);
+      toggle.replaceChildren(icon(together ? "panels-top-left" : "layout-grid"));
+    });
+    toolbar.append(toggle);
+  }
   if (filters.size && host.rpc) {
     const label = t("Reset filters");
     const reset = button(label, () => {
@@ -155,8 +189,12 @@ function mountContents(root: HTMLElement, state: SurfaceState, host: SurfaceHost
     const label = t("Save insight");
     const save = button(label, () => {
       // Save only the reusable definition. Leave live answers, form inputs and filter values in memory.
-      const components = [...layout.nodes.values()].map(node =>
-        "text" in node ? {...node, text: t("Report note")} : node.component === "Chart" ? presentation(node) : node);
+      const components = [...layout.nodes.values()].map(node => {
+        if (node === pair) return state.current.together
+          ? {component:"Row", id:pair.id, children:pair.children} : asTabs(pair);
+        if ("text" in node) return {...node, text: t("Report note")};
+        return node.component === "Chart" ? presentation(node) : node;
+      });
       host.save!(artifact.title, JSON.stringify({surface: {...layout.surface, components}}));
     });
     save.classList.add("erp-button-primary");
@@ -165,7 +203,10 @@ function mountContents(root: HTMLElement, state: SurfaceState, host: SurfaceHost
     save.replaceChildren(icon("save"), element("span", label));
     toolbar.append(save);
   }
-  if (host.close) toolbar.append(host.close);
+  if (host.close) {
+    host.close.setAttribute("aria-label", t("Close artifact"));
+    toolbar.append(host.close);
+  }
   function presentation(node: SurfaceNode<"Chart">) {
     const variant = charts.get(node.id);
     if (!variant) return node;
@@ -176,12 +217,16 @@ function mountContents(root: HTMLElement, state: SurfaceState, host: SurfaceHost
   function child(id: string): HTMLElement {
     const node = layout.nodes.get(id)!;
     const result = render(node);
-    result.classList.add("ai-surface-" + node.component.toLowerCase());
+    if (node !== pair) result.classList.add("ai-surface-" + node.component.toLowerCase());
     const disposable = result as HTMLElement & {dispose?: () => void};
     if (disposable.dispose) cleanup.add(() => disposable.dispose!());
     return result;
   }
   function render(node: SurfaceNode): HTMLElement {
+    if (node === pair) {
+      return pages(asTabs(pair), pair.children.map(child), state.selected, sync,
+        () => state.notify("controls"), t, () => state.current.together);
+    }
     switch (node.component) {
       case "Column": case "Row": case "Card": case "Grid": {
         const group = element("div");
@@ -189,7 +234,7 @@ function mountContents(root: HTMLElement, state: SurfaceState, host: SurfaceHost
         return group;
       }
       case "Stepper": case "Tabs":
-        return pages(node, node.children.map(child), state.selected, sync, () => state.notify("controls"));
+        return pages(node, node.children.map(child), state.selected, sync, () => state.notify("controls"), t);
       case "Text": return element("p", node.text);
       case "Badge": return element("span", node.text);
       case "Alert": {
@@ -227,7 +272,7 @@ function mountContents(root: HTMLElement, state: SurfaceState, host: SurfaceHost
                 charts.set(node.id, variant);
                 state.notify("controls");
                 body.querySelector<HTMLButtonElement>('.ai-chart-modes [aria-pressed="true"]')?.focus({preventScroll:true});
-              });
+              }, t);
             }
             body.append(panel);
           } catch (error) {

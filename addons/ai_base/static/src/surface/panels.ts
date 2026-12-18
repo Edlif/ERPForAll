@@ -1,6 +1,6 @@
 /*! SPDX-License-Identifier: MIT OR Apache-2.0 */
 import { modelLabel } from "../surface-i18n.js";
-import { icon, clientLanguage, languageTag, t } from "@erpforall/client";
+import { icon, clientLanguage, languageTag } from "@erpforall/client";
 import { renderBarChart, renderLineChart } from "../canvas/canvas-chart.js";
 import { renderRichTable } from "../canvas/canvas-table.js";
 import { dashboardLabel, dashboardMetrics } from "../canvas/dashboard-metrics.js";
@@ -22,7 +22,7 @@ export function button(label: string, click: () => void) {
 export type ChartMode = "bar" | "line" | "table";
 
 /** Switch only the presentation of an existing ERP result, without another query. */
-export function chartModes(panel: HTMLElement, active: ChartMode, hasTable: boolean, choose: (mode: ChartMode) => void) {
+export function chartModes(panel: HTMLElement, active: ChartMode, hasTable: boolean, choose: (mode: ChartMode) => void, t: Layout["t"]) {
   const heading = panel.querySelector("h4")!;
   const header = panel.querySelector("header") ?? element("header"), choices = element("div");
   choices.className = "ai-chart-modes";
@@ -47,7 +47,7 @@ export function chartModes(panel: HTMLElement, active: ChartMode, hasTable: bool
 }
 
 /** Short lists fit below the heading. Keep search available without reserving a row for it. */
-function compactTable(heading: HTMLElement, table: HTMLElement) {
+function compactTable(heading: HTMLElement, table: HTMLElement, t: Layout["t"]) {
   const toolbar = table.querySelector<HTMLElement>(".canvas-table-toolbar")!;
   const input = toolbar.querySelector("input")!;
   const header = element("header"), label = t("Search this table");
@@ -76,13 +76,31 @@ function compactTable(heading: HTMLElement, table: HTMLElement) {
   header.append(heading, toolbar.querySelector(".canvas-table-count")!, toggle);
 }
 
+// The ORM's month buckets are English labels, independent of the user's timezone.
+// Only format typed buckets, never free text or the domain used for drill-down.
+const months = "January February March April May June July August September October November December".split(" ");
+function monthLabels(lang: string) {
+  const locale = languageTag(lang);
+  const full = new Intl.DateTimeFormat(locale, {month:"long", timeZone:"UTC"});
+  const short = new Intl.DateTimeFormat(locale, {month:"short", timeZone:"UTC"});
+  return (text: string) => {
+    const match = /^([A-Za-z]+) (\d{4})$/.exec(text);
+    if (!match) return;
+    const index = months.indexOf(match[1]!);
+    if (index < 0) return;
+    const date = Date.UTC(2000, index, 1);
+    return {label: full.format(date) + " " + match[2], short: short.format(date), year: match[2]!};
+  };
+}
+
 /** Use the ERP query's exact values for metrics and detail. No totals are recomputed in the browser. */
 export function renderPanel(node: SurfaceNode<"Table" | "Chart" | "Metric">, layout: Layout, host: SurfaceHost) {
+  const {t} = layout, lang = layout.lang ?? clientLanguage();
   const spec = layout.surface.panels[node.panel]!;
   const data = layout.data()[node.panel]!;
   const labels: Record<string, unknown> = data["labels"] ? object(data["labels"]) : {};
   const fieldLabel = (key: string, measure?: unknown) =>
-    dashboardLabel(key, labels[key], measure, key === "id:count" || key === "__count" ? t("Count") : undefined);
+    dashboardLabel(key, [labels[key], measure, key === "id:count" || key === "__count" ? t("Count") : undefined], t);
   // Translate the server's default count caption only. Titles supplied by authors are verbatim.
   const fields = spec.groupby.map(key => key.replace(/_id$/, "").replaceAll("_", " ").replace(":", " · "));
   const count = !node.title && spec.aggregates[0] === "id:count" &&
@@ -91,6 +109,11 @@ export function renderPanel(node: SurfaceNode<"Table" | "Chart" | "Metric">, lay
     ? t("Record count by {fields}", {fields:spec.groupby.map(key => fieldLabel(key)).join(" / ")})
     : t("Record count")) : node.title ?? spec.title;
   const records = (data["records"] as unknown[]).map(object);
+  const month = spec.groupby.some(key => key.endsWith(":month")) ? monthLabels(lang) : undefined;
+  const cell = (key: string, value: unknown) => {
+    if (month && key.endsWith(":month") && typeof value === "string") return month(value)?.label ?? value;
+    return Array.isArray(value) ? display(value, lang) : value;
+  };
   const group = element("section");
   group.className = "ai-surface-panel";
   const heading = element("h4", title);
@@ -112,7 +135,7 @@ export function renderPanel(node: SurfaceNode<"Table" | "Chart" | "Metric">, lay
     choices.setAttribute("aria-label", t("Source group for {title}", {title}));
     if (spec.groupby.length && records.length && records.every(row => Array.isArray(row["__extra_domain"]))) {
       choices.append(element("option", t("All groups")));
-      for (const row of records) choices.append(element("option", spec.groupby.map(key => display(row[key])).join(" · ")));
+      for (const row of records) choices.append(element("option", spec.groupby.map(key => display(cell(key, row[key]), lang)).join(" · ")));
       source.append(choices);
     }
     const open = button(t("Open source records"), () => {
@@ -124,26 +147,30 @@ export function renderPanel(node: SurfaceNode<"Table" | "Chart" | "Metric">, lay
     open.append(icon("external-link"));
     source.append(open);
   } else {
-    source.append(icon("database"), element("span", modelLabel(spec.model)));
+    source.append(icon("database"), element("span", modelLabel(spec.model, t)));
   }
   if (!records.length) {
     group.append(element("p", t("No matching records.")));
   } else if (node.component === "Chart") {
     const raw = data["series"];
     if (!Array.isArray(raw) || !raw.length) throw new Error(t("This chart needs a numeric measure."));
-    const series = raw.map(item => {
+    const buckets = month && spec.groupby.length === 1 ? raw.map(item => month(String(object(item)["label"]))) : [];
+    const sameYear = buckets.every(bucket => bucket?.year === buckets[0]?.year);
+    const series = raw.map((item, i) => {
       const {label, value} = object(item);
       if (typeof label !== "string" || typeof value !== "number" || !Number.isFinite(value)) throw new Error(t("Invalid chart point."));
+      const bucket = buckets[i];
+      if (bucket) return {label: bucket.label, value, axisLabel: sameYear ? bucket.short : bucket.short + " " + bucket.year};
       return {label, value};
     });
     const chart = (node.variant ?? spec.visualization) === "line" ? renderLineChart : renderBarChart;
     const unit = typeof data["unit"] === "string" ? data["unit"] : undefined;
-    const plot = chart({title, series, unit});
+    const plot = chart({title, series, unit, lang});
     group.append(plot);
     // Short, non-negative comparisons can use the full label and value on narrow surfaces.
     if (chart === renderBarChart && series.length <= 12 && series.every(point => point.value >= 0)) {
       const maximum = Math.max(...series.map(point => point.value)) || 1;
-      const numbers = new Intl.NumberFormat(languageTag(clientLanguage()), {maximumSignificantDigits: 17});
+      const numbers = new Intl.NumberFormat(languageTag(lang), {maximumSignificantDigits: 17});
       const bars = element("dl");
       bars.className = "ai-surface-bars";
       for (const {label, value} of series) {
@@ -169,13 +196,13 @@ export function renderPanel(node: SurfaceNode<"Table" | "Chart" | "Metric">, lay
     const columns = [...spec.groupby, ...spec.aggregates];
     const rows = records.map(row => columns.map(key => {
       if (!Object.hasOwn(row, key)) throw new Error(t("A report column is missing."));
-      return Array.isArray(row[key]) ? display(row[key]) : row[key];
+      return cell(key, row[key]);
     }));
     const measures = Array.isArray(data["measures"]) ? data["measures"] : [];
     const headers = columns.map(key => ({key, label: fieldLabel(key, measures.find(m => m?.key === key)?.label)}));
-    const table = renderRichTable({title, columns: headers, rows, allowExport: false});
+    const table = renderRichTable({title, columns: headers, rows, allowExport: false, lang});
     table.querySelector("table")?.setAttribute("aria-label", title);
-    if (rows.length <= 8) compactTable(heading, table);
+    if (rows.length <= 8) compactTable(heading, table, t);
     group.append(table);
   }
   group.append(source);

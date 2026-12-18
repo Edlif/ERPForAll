@@ -1,7 +1,7 @@
 /*! SPDX-License-Identifier: MIT OR Apache-2.0 */
 import { csvCell } from "./csv.js";
-import { clientLanguage, icon, languageTag, t } from "@erpforall/client";
-import "../surface-i18n.js";
+import { clientLanguage, icon, languageTag } from "@erpforall/client";
+import { translator } from "../surface-i18n.js";
 
 export type ColumnItem =
   | string
@@ -16,6 +16,7 @@ export type ColumnItem =
 
 export type TableSpec = {
   allowExport?: boolean;
+  lang?: string;
   title?: string;
   columns?: ColumnItem[];
   rows?: unknown[];
@@ -28,6 +29,7 @@ interface NormalizedColumn {
 }
 
 export function renderRichTable(spec: TableSpec): HTMLElement {
+  const t = translator(spec.lang);
   const container = document.createElement("div");
   container.className = "canvas-table-container";
 
@@ -113,6 +115,10 @@ export function renderRichTable(spec: TableSpec): HTMLElement {
       (typeof value === "string" && /^[-+]?\d[\d.,]*$/.test(value)));
   });
 
+  // Keep the scale fixed when the reader searches or sorts the report.
+  const countColumn = normalizedCols.findIndex(col => col.key === "id:count");
+  const maximum = countColumn < 0 || rawRows.length < 2 ? 0 :
+    rawRows.reduce((peak, row) => Math.max(peak, Number(row[countColumn])), 0);
   let sortColIndex = -1;
   let sortAsc = true;
   let filterText = "";
@@ -187,7 +193,7 @@ export function renderRichTable(spec: TableSpec): HTMLElement {
   });
 
   const tbody = table.createTBody();
-  const numbers = new Intl.NumberFormat(languageTag(clientLanguage()), {maximumSignificantDigits:17});
+  const numbers = new Intl.NumberFormat(languageTag(spec.lang ?? clientLanguage()), {maximumSignificantDigits:17});
 
   function updateDisplayRows() {
     let rows = [...rawRows];
@@ -250,6 +256,11 @@ export function renderRichTable(spec: TableSpec): HTMLElement {
       cells.forEach((val, index) => {
         const td = tr.insertCell();
         td.classList.toggle("list-number", numericColumns[index] === true);
+        if (index === countColumn && maximum > 0 && Number.isSafeInteger(Number(val)) && val != null && Number(val) >= 0) {
+          td.classList.add("ai-count");
+          td.classList.toggle("is-peak", Number(val) === maximum);
+          td.style.setProperty("--count-width", 100 * (Number(val) / maximum) + "%");
+        }
         if (val === null || val === undefined) {
           td.textContent = "—";
           td.classList.add("cell-null");

@@ -1,6 +1,6 @@
 /*! SPDX-License-Identifier: MIT OR Apache-2.0 */
-import "../surface-i18n.js";
-import { icon, t } from "@erpforall/client";
+import { translator } from "../surface-i18n.js";
+import { icon } from "@erpforall/client";
 import type { SurfaceNode } from "./catalog.js";
 import { button, element } from "./panels.js";
 
@@ -8,7 +8,7 @@ let nextGroup = 0;
 
 /** Keep each child mounted so navigation preserves draft fields, sorting and focus. */
 export function pages(node: SurfaceNode<"Stepper" | "Tabs">, contents: HTMLElement[],
-  selected: Map<string, string>, sync: Set<() => void>, notify: () => void) {
+  selected: Map<string, string>, sync: Set<() => void>, notify: () => void, t = translator(), together?: () => boolean) {
   const root = element("div"), nav = element("div");
   const prefix = "ai-surface-pages-" + ++nextGroup;
   const active = () => Math.max(0, node.children.indexOf(selected.get(node.id) ?? ""));
@@ -23,7 +23,27 @@ export function pages(node: SurfaceNode<"Stepper" | "Tabs">, contents: HTMLEleme
     return panel;
   });
   root.append(nav, ...panels);
-  sync.add(() => panels.forEach((panel, i) => { panel.hidden = i !== active(); }));
+  sync.add(() => {
+    const split = !!together?.();
+    if (together) {
+      nav.hidden = split;
+      root.classList.toggle("ai-surface-pair", split);
+      root.classList.toggle("ai-surface-tabs", !split);
+    }
+    panels.forEach((panel, i) => {
+      panel.hidden = !split && i !== active();
+      if (!together) return;
+      if (split) {
+        panel.removeAttribute("role");
+        panel.removeAttribute("aria-labelledby");
+        panel.removeAttribute("tabindex");
+      } else {
+        panel.setAttribute("role", "tabpanel");
+        panel.setAttribute("aria-labelledby", prefix + "-tab-" + i);
+        panel.tabIndex = 0;
+      }
+    });
+  });
   if (node.component === "Stepper") {
     nav.className = "ai-surface-progress";
     const previous = button(t("Previous"), () => select(active() - 1));
@@ -42,7 +62,8 @@ export function pages(node: SurfaceNode<"Stepper" | "Tabs">, contents: HTMLEleme
   nav.setAttribute("role", "tablist");
   nav.setAttribute("aria-label", t("Report views"));
   const tabs = panels.map((panel, index) => {
-    const tab = button(node.labels[index]!, () => select(index));
+    const label = node.labels[index]!;
+    const tab = button(label === "Chart" ? t("Chart") : label === "Table" ? t("Table") : label, () => select(index));
     const content = contents[index]!;
     if (content.classList.contains("ai-surface-chart")) tab.prepend(icon("chart-column"));
     if (content.classList.contains("ai-surface-table")) tab.prepend(icon("list"));

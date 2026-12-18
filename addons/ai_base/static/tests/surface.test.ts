@@ -429,3 +429,57 @@ test("chart display changes follow the answer, preserve exact table values and s
   expect(pick(chat,"Bar chart").getAttribute("aria-pressed")).toBe("true");
   chat.dispose(); canvas.dispose();
 });
+
+test("paired views switch without remounting, share the layout and save only the presentation", () => {
+  const artifact = answer([
+    {id:"root",component:"Row",children:["chart","table"]},
+    {id:"chart",component:"Chart",panel:0}, {...table,id:"table"},
+  ], [spec], [grouped]);
+  const save = vi.fn(), call = vi.fn();
+  const chat = renderSurface(artifact, {company:1, rpc:{call}});
+  const canvas = renderSurface(artifact, {company:1, save});
+  const original = canvas.querySelector("table");
+  expect(original).not.toBeNull();
+  expect(canvas.querySelectorAll(".ai-surface-pair [role=tabpanel]")).toHaveLength(0);
+  chat.querySelector<HTMLButtonElement>('[aria-label="Show as tabs"]')!.click();
+  expect(canvas.querySelectorAll('[role=tabpanel]:not([hidden])')).toHaveLength(1);
+  canvas.querySelectorAll<HTMLButtonElement>('[role=tab]')[1]!.click();
+  expect(chat.querySelector('[role=tabpanel]:not([hidden]) table')).not.toBeNull();
+  canvas.querySelector<HTMLButtonElement>('[aria-label="Save insight"]')!.click();
+  const definition = save.mock.calls[0]![1];
+  expect(JSON.parse(definition).surface.components[0]).toEqual({
+    component:"Tabs",id:"root",children:["chart","table"],labels:["Chart","Table"],
+  });
+  expect(definition).not.toContain("USD");
+  canvas.querySelector<HTMLButtonElement>('[aria-label="Show chart and table together"]')!.click();
+  expect(canvas.querySelector(".ai-surface-pair table")).toBe(original);
+  expect(chat.querySelector(".ai-surface-pair")).not.toBeNull();
+  expect(call).not.toHaveBeenCalled();
+  chat.dispose(); canvas.dispose();
+});
+
+test("independent queries do not offer the paired report layout switch", () => {
+  const artifact = answer([
+    {id:"root",component:"Row",children:["chart","table"]},
+    {id:"chart",component:"Chart",panel:0}, {...table,id:"table",panel:1},
+  ], [spec,spec], [grouped,grouped]);
+  const mount = renderSurface(artifact,{company:1});
+  expect(mount.querySelector(".ai-layout-switch")).toBeNull();
+  mount.dispose();
+});
+
+test("count bars stay scaled to the full result and keep the exact values when searching", () => {
+  const panel = {...spec, groupby:["state"], aggregates:["id:count"]};
+  const data = {...grouped, dimensions:["state"], records:[
+    {state:"draft", "id:count":10, __extra_domain:[]}, {state:"sent","id:count":4, __extra_domain:[]},
+  ]};
+  const root = renderSurface(answer([table], [panel],[data]), {company:1});
+  expect(root.querySelector(".ai-count.is-peak")?.textContent).toBe("10");
+  const search = root.querySelector<HTMLInputElement>(".canvas-table-toolbar input")!;
+  search.value = "sent";
+  search.dispatchEvent(new Event("input"));
+  const visible = root.querySelector<HTMLElement>(".ai-count")!;
+  expect(visible.textContent).toBe("4");
+  expect(visible.style.getPropertyValue("--count-width")).toBe("40%");
+  root.dispose();
+});

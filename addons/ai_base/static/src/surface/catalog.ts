@@ -1,6 +1,6 @@
 /*! SPDX-License-Identifier: MIT OR Apache-2.0 */
 import { t } from "@erpforall/client";
-import "../surface-i18n.js";
+import { translator } from "../surface-i18n.js";
 import { Catalog, type ComponentApi } from "@a2ui/web_core/catalog";
 import { MessageProcessor, STRICT_VALIDATION } from "@a2ui/web_core/processing";
 import { z } from "zod";
@@ -117,7 +117,7 @@ export function createLayout(artifact: SurfaceArtifact) {
     }
     checkData(artifact.data);
     return {
-      surface, nodes,
+      surface, nodes, lang: artifact.lang, t: translator(artifact.lang),
       data: () => model.dataModel.get<SurfaceArtifact["data"]>("/data"),
       refresh(data: SurfaceArtifact["data"]) {
         checkData(data);

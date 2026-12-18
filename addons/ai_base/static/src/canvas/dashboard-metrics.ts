@@ -1,23 +1,25 @@
 /*! SPDX-License-Identifier: MIT OR Apache-2.0 */
 import { t } from "@erpforall/client";
-import { fieldLabel, readable } from "../surface-i18n.js";
+import { fieldLabel, readable, translator } from "../surface-i18n.js";
 
 /** ERP may repeat a query key in the label slot when no display name is available. */
-export function dashboardLabel(key: string, ...labels: unknown[]): string {
+export function dashboardLabel(key: string, labels: unknown[], t = translator()): string {
   for (const label of labels) {
     if (typeof label !== "string" || !label.trim() || label === key) continue;
     // Saved reports supply ERP labels such as "Amount (sum)". Keep custom captions intact.
     if (key === "id:count" && /^id \(count\)$/i.test(label)) return t("Count");
-    const match = /^(.+) \((sum|avg|min|max|count)\)$/.exec(label);
-    if (match && key.endsWith(":" + match[2])) {
-      return fieldLabel(match[1]!) + " · " + fieldLabel(readable(match[2]!));
+    const canonical = label.replace(/ · ([a-z]+)$/i, " ($1)");
+    const match = /^(.+) \((sum|avg|min|max|count|hour|day|week|month|quarter|year)\)$/i.exec(canonical);
+    if (match && key.endsWith(":" + match[2]!.toLowerCase())) {
+      return fieldLabel(match[1]!, t) + " · " + fieldLabel(readable(match[2]!), t);
     }
-    return fieldLabel(label);
+    return fieldLabel(label, t);
   }
-  return key.split(":").map(part => part === "id" ? "ID" : fieldLabel(readable(part))).join(" · ");
+  return key.split(":").map(part => part === "id" ? "ID" : fieldLabel(readable(part), t)).join(" · ");
 }
 
-export function dashboardMetrics(data: Record<string, unknown>, label = dashboardLabel): HTMLElement | null {
+export function dashboardMetrics(data: Record<string, unknown>,
+  label = (key: string, measure: unknown) => dashboardLabel(key, [measure])): HTMLElement | null {
   const { dimensions, records, measures } = data;
   if (!Array.isArray(dimensions) || dimensions.length || !Array.isArray(records) || records.length !== 1
     || !Array.isArray(measures) || !measures.length) return null;

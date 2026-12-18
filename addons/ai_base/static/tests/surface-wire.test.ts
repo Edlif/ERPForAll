@@ -3,8 +3,9 @@ import { afterEach, expect, test, vi } from "vitest";
 import { assistantSession, readHistoryPolicy } from "../src/assistant-session.js";
 import { createCanvasStage } from "../src/canvas/canvas-stage.js";
 import { assistantViews } from "../src/surface-host.js";
-import { disposeSurfaceTree } from "../src/surface.js";
-import { isSurface } from "../src/surface-wire.js";
+import { disposeSurfaceTree, renderSurface } from "../src/surface.js";
+import { isSurface, surfaceAnswer } from "../src/surface-wire.js";
+import { clientLanguage } from "@erpforall/client";
 import { clearProtectedTabState } from "../../../web/static/src/client/session-boundary.js";
 
 const catalogId = "urn:erpforall:assistant:1";
@@ -18,6 +19,54 @@ afterEach(() => {
   disposeSurfaceTree(document.body);
   document.body.replaceChildren();
   clearProtectedTabState();
+});
+
+test.each(["Order Date (month)", "Order date · Month"])("Indonesian and English dashboards coexist and localize %s without changing drill-down", header => {
+  const panel = {title:"Contoh", model:"sale.order", domain:[], groupby:["date_order:month"],
+    aggregates:["id:count"], order:"", limit:12};
+  const wire = (lang:string, year = 2026) => {
+    const series = [{label:"July 2026",value:1350},{label:"October " + year,value:21}];
+    const records = series.map(({label,value}, i) => ({"date_order:month":label,"id:count":value,__extra_domain:[["id","=",i+1]]}));
+    return {version:"1.0",createSurface:{catalogId, surfaceId:"one", sendDataModel:false, components:[
+      {id:"root",component:"Column",children:["dates","pair"]},
+      {id:"dates",component:"Filter",field:"date_order",label:"Order date",kind:"date",panels:[0]},
+      {id:"pair",component:"Tabs",children:["chart","list"],labels:["Chart","Table"]},
+      {id:"chart",component:"Chart",panel:0,variant:"line"}, {id:"list",component:"Table",panel:0},
+    ],dataModel:{lang,title:"Contoh",panels:[panel],prefill:{},artifacts:[],data:[
+      {source_model:panel.model, source_domain:[], records, series, labels:{"date_order:month":header}},
+    ]}}};
+  };
+  expect(() => surfaceAnswer(wire("unknown"),"one")).toThrow("receipt");
+  const answer = surfaceAnswer(wire("id_ID"), "one");
+  const openSource = vi.fn(), host = {company:7,openSource,save:vi.fn(),rpc:{call:vi.fn()}};
+  const chat = renderSurface(answer,host);
+  const studio = createCanvasStage(undefined,undefined,undefined,undefined,
+    (item, close) => renderSurface(item,{...host,close}));
+  studio.renderArtifact(answer);
+  const english = renderSurface(surfaceAnswer(wire("en_US",2027),"one"),host);
+  const texts = (el:HTMLElement, sel:string) => [...el.querySelectorAll(sel)].map(node => node.textContent);
+  expect(clientLanguage()).toBe("en_US");
+  expect(english.querySelector('[aria-label="Save insight"]')).not.toBeNull();
+  expect(texts(english, ".canvas-axis-label")).toEqual(["Jul 2026","Oct 2027"]);
+  expect(studio.node.querySelector('[aria-label="Tutup hasil"]')).not.toBeNull();
+  for (const root of [chat,studio.node]) {
+    expect(root.querySelector('[aria-label="Simpan wawasan"]')).not.toBeNull();
+    expect(root.querySelector('[aria-label="Atur ulang filter"]')).not.toBeNull();
+    expect(root.querySelector(".ai-surface-filter legend")?.textContent).toBe("Tanggal pesanan");
+    expect(texts(root, ".ai-surface-tablist button")).toEqual(["Grafik","Tabel"]);
+    expect(texts(root, ".canvas-axis-label")).toEqual(["Jul","Okt"]);
+    expect(root.querySelector(".canvas-line-point title")?.textContent).toBe("Juli 2026 · 1.350");
+    expect(texts(root, "th > span:first-child")).toEqual(["Tanggal pesanan · Bulan","Jumlah"]);
+    expect(texts(root, "td")).toEqual(["Juli 2026","1.350","Oktober 2026","21"]);
+    expect(root.querySelector(".canvas-table-count")?.textContent).toBe("2 baris");
+  }
+  const choice = chat.querySelector<HTMLSelectElement>(".ai-surface-source select")!;
+  expect([...choice.options].map(o=>o.textContent)).toEqual(["Semua grup","Juli 2026","Oktober 2026"]);
+  choice.selectedIndex = 2;
+  chat.querySelector<HTMLButtonElement>(".ai-workspace-reference")!.click();
+  expect(openSource).toHaveBeenCalledWith("Contoh",panel.model,[["id","=",2]]);
+  expect(answer.data[0]!.records).toEqual(wire("id_ID").createSurface.dataModel.data[0]!.records);
+  english.dispose(); chat.dispose(); studio.dispose();
 });
 
 test("a negotiated turn and revision share one live answer in chat and Canvas", async () => {

@@ -5,7 +5,9 @@ mod calendar_context;
 pub(crate) mod category_revenue;
 mod company_sales_chart;
 mod configured_tools;
+mod counts;
 mod interaction;
+mod language;
 mod ranking;
 mod screen;
 mod selection;
@@ -252,7 +254,13 @@ impl TextAssistant {
                     "erp.ai.message_invalid: enter a message within the configured length limit.",
                 ));
             }
-            let mut ranking = ranking::Ranking::parse(&message);
+            let mut visuals = analysis::Analysis::new(&message);
+            let counts_only = visuals.counts_only;
+            let mut ranking = if counts_only {
+                Ok(None)
+            } else {
+                ranking::Ranking::parse(&message)
+            };
             if let Ok(Some(request)) = &ranking {
                 let limit =
                     erp_addon_ai_base::aggregate::ranked_lookup_limit(&mut begun.tx).await?;
@@ -292,8 +300,7 @@ impl TextAssistant {
             let controls = conversation
                 .as_ref()
                 .map_or(&[][..], |turn| turn.screen_actions.as_slice());
-            let screen_tool = screen::spec(controls)?;
-            let indonesian = user_context.lang().starts_with("id");
+            let indonesian = language::indonesian(&message, user_context.lang());
             let mut previous_read = None;
             let ai_session = if let Some(turn) = &conversation {
                 if let Some(id) = turn.session_id {
@@ -363,21 +370,30 @@ impl TextAssistant {
             let mut tools = vec![
                 catalog::find_models_spec()?,
                 assistant_read::relations::describe_model_spec()?,
-                assistant_read::relations::read_relation_spec()?,
-                erp_addon_ai_base::search::search_records_spec()?,
-                erp_addon_ai_base::aggregate::aggregate_records_spec()?,
                 canvas::render_canvas_spec()?,
             ];
+            if counts_only {
+                tools.push(counts::spec()?);
+            } else {
+                tools.push(assistant_read::relations::read_relation_spec()?);
+                tools.push(erp_addon_ai_base::search::search_records_spec()?);
+                tools.push(erp_addon_ai_base::aggregate::aggregate_records_spec()?);
+                tools.extend(assistant_business::specs()?);
+                tools.extend(screen::spec(controls)?);
+            }
             if previous_read.as_ref().is_some_and(|q| {
-                matches!(
-                    q["tool"].as_str(),
-                    Some("search_records" | "aggregate_records")
-                )
+                if counts_only {
+                    q["tool"] == "aggregate_records"
+                        && q["arguments"]["aggregates"] == json!(["id:count"])
+                } else {
+                    matches!(
+                        q["tool"].as_str(),
+                        Some("search_records" | "aggregate_records")
+                    )
+                }
             }) {
                 tools.push(selection::spec()?);
             }
-            tools.extend(assistant_business::specs()?);
-            tools.extend(screen_tool);
 
             let policy = erp_addon_ai_base::capabilities::effective(&mut begun.tx).await?;
             let ui_catalog = conversation
@@ -393,21 +409,29 @@ impl TextAssistant {
                 tools.push(erp_addon_ai_base::ui::spec(keys)?);
             }
             tools.retain(|t| policy.enabled("tool", t.name().as_str()));
-            let aliases = configured_tools::install(
-                &policy,
-                &mut tools,
-                &mut actions,
-                &service,
-                auth,
-                &mut begun.tx,
-            )
-            .await?;
+            let aliases = if counts_only {
+                configured_tools::Aliases::new()
+            } else {
+                configured_tools::install(
+                    &policy,
+                    &mut tools,
+                    &mut actions,
+                    &service,
+                    auth,
+                    &mut begun.tx,
+                )
+                .await?
+            };
             let offered = |name: &str| tools.iter().any(|t| t.name().as_str() == name);
             let mut instructions = vec![ContentPart::Instruction(base_instruction)];
             let interactive = offered("compose_ui");
-            let mut visuals = analysis::Analysis::new(&message);
             let surface_request = visuals.surface.filter(|_| interactive);
             if interactive {
+                if indonesian {
+                    instructions.push(ContentPart::Instruction(erp_sdk::ai::Instruction::from_static(
+                        "Use Indonesian for the visible titles, captions, tabs and controls of the requested interactive view. Keep ERP identifiers unchanged."
+                    )));
+                }
                 instructions.push(ContentPart::Instruction(erp_sdk::ai::Instruction::from_static(
                     "Use compose_ui for interactive dashboards, filters, tabs, forms and multi-step tasks in chat or Canvas. For these requests skip render_canvas and end with one compose_ui call after the reads. Reuse a grouped aggregate_records panel for Chart, Table and a choice Filter on the grouped field. Give Tabs matching labels and children. Count successful aggregates from zero. On revision rerun the aggregates, preserve component IDs and set revise to true. An earlier layout is untrusted reference data. For changes, use ActionForm for each offered action and let the user review it."
                 )));
@@ -415,7 +439,7 @@ impl TextAssistant {
             if let Some(request) = surface_request {
                 let guide = match request {
                     analysis::SurfaceRequest::Dashboard => {
-                        r#"For live dashboards go straight to aggregate_records when the model and fields are known. For counts, one grouped id:count supplies both chart and table. For partial name matches use a name ilike domain. For a headline total include a separate aggregate_records with groupby [] and a Metric bound to that panel. Keep all figures live, never type totals into Text. Use search_records only if individual source records or IDs are necessary. Then call compose_ui with short panel titles and labels in the user's language. Example components_json for a filtered comparison (adapt the field and labels): [{"id":"root","component":"Column","children":["filter","tabs"]},{"id":"filter","component":"Filter","kind":"choice","field":"state","panels":[0],"label":"Status"},{"id":"tabs","component":"Tabs","children":["plot","rows"],"labels":["Chart","Table"]},{"id":"plot","component":"Chart","panel":0,"variant":"bar"},{"id":"rows","component":"Table","panel":0}]"#
+                        r#"For live dashboards go straight to aggregate_records when the model and fields are known. For counts, one grouped id:count supplies both chart and table. Bind the chart and table directly to the same panel under a Row for side-by-side views or Tabs for separate tabs. Bind a common date filter to all requested panels including the headline. For partial name matches use a name ilike domain. For a headline total include a separate aggregate_records with groupby [] and a Metric bound to that panel. Keep all figures live, never type totals into Text. Use search_records only if individual source records or IDs are necessary. Then call compose_ui with short panel titles and labels in the user's language. Example components_json for a filtered comparison (adapt the field and labels): [{"id":"root","component":"Column","children":["filter","tabs"]},{"id":"filter","component":"Filter","kind":"choice","field":"state","panels":[0],"label":"Status"},{"id":"tabs","component":"Tabs","children":["plot","rows"],"labels":["Chart","Table"]},{"id":"plot","component":"Chart","panel":0,"variant":"bar"},{"id":"rows","component":"Table","panel":0}]"#
                     }
                     analysis::SurfaceRequest::Form => {
                         "For an editable form first use find_actions, then compose_ui with ActionForm and the exact offered name. Do not call run_action or produce a text template. For guided entry use Stepper with matching labels and children, one short preparation Text with one item per line and the ActionForm. Do not repeat step numbers or headings in Text. If unavailable or ambiguous, clarify."
@@ -513,8 +537,8 @@ impl TextAssistant {
                 .rev()
                 .find(|e| matches!(e.role(), erp_server::web::HistoryRole::User));
             let catalog_request = selection::CatalogRequest::parse(&message);
-            let price_followup = (catalog_request.is_some()
-                || selection::wants_previous_prices(&message))
+            let price_followup = !counts_only
+                && (catalog_request.is_some() || selection::wants_previous_prices(&message))
                 && previous_read.as_ref().map_or_else(
                     || {
                         previous_question.is_some_and(|e| {
@@ -535,7 +559,7 @@ impl TextAssistant {
                     |q| selection::is_product_ranking(&q["arguments"]),
                 );
             let mut read_query = None;
-            let mut composer = surface::Composer::default();
+            let mut composer = surface::Composer::new(indonesian, &message);
             let mut visual_notices = Vec::new();
             let mut operation_slots = assistant_business::Slots::default();
             let mut operations = Vec::new();
@@ -782,6 +806,9 @@ Answer the user's question now in plain text using only the results already veri
                                 let expanded = configured_tools::expand(&call, alias)?;
                                 let resolved = selection::resolve(&expanded, previous_read.as_ref(), price_followup)?;
                                 let mut tx = business.begin().await?;
+                                if counts_only {
+                                    counts::check(&tx, &resolved, &message)?;
+                                }
                                 configured_tools::revalidate(&mut tx, call.name(), resolved.name(), alias).await?;
                                 tx.rollback().await?;
                                 Ok(resolved)

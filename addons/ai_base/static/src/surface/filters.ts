@@ -1,6 +1,6 @@
 /*! SPDX-License-Identifier: MIT OR Apache-2.0 */
 import { fieldLabel } from "../surface-i18n.js";
-import { icon, t } from "@erpforall/client";
+import { icon } from "@erpforall/client";
 import { display, object } from "../surface-data.js";
 import type { Layout, SurfaceNode } from "./catalog.js";
 import { button, element } from "./panels.js";
@@ -11,9 +11,12 @@ let nextFilter = 0;
 /** Keep the original options when a narrowed result comes back, including relation IDs. */
 export class SurfaceFilter {
   value: Selection = {};
+  private readonly translate: Layout["t"];
   private readonly choices = new Map<string, {value: unknown; label: string}>();
 
   constructor(readonly node: SurfaceNode<"Filter">, layout: Layout) {
+    const {t} = layout;
+    this.translate = t;
     if (node.kind !== "choice") return;
     const data = layout.data();
     for (const index of node.panels) {
@@ -24,7 +27,7 @@ export class SurfaceFilter {
         if (value !== null && !["string", "boolean", "number"].includes(typeof value)) {
           throw new Error(t("Invalid filter value."));
         }
-        this.choices.set(JSON.stringify(value), {value: value ?? false, label: display(cell) || "—"});
+        this.choices.set(JSON.stringify(value), {value: value ?? false, label: display(cell, layout.lang) || "—"});
       }
     }
   }
@@ -41,6 +44,7 @@ export class SurfaceFilter {
   }
 
   constraints(): unknown[] {
+    const t = this.translate;
     const {choices, from, through} = this.value;
     const {field} = this.node;
     if (choices?.length) {
@@ -64,9 +68,10 @@ export class SurfaceFilter {
   }
 
   control(onChange: () => void, sync: Set<() => void>, enabled: boolean) {
+    const t = this.translate;
     const field = element("fieldset"); field.className = "ai-surface-filter";
     field.disabled = !enabled;
-    const label = fieldLabel(this.node.label);
+    const label = fieldLabel(this.node.label, t);
     const legend = element("legend", label);
     legend.prepend(icon(this.node.kind === "choice" ? "sliders-horizontal" : "calendar-days"));
     field.append(legend);
@@ -90,6 +95,7 @@ export class SurfaceFilter {
 
   /** Keep a local draft until Apply. Only the committed values travel between chat and Canvas. */
   private choiceControl(field: HTMLFieldSetElement, label: string, onChange: () => void, sync: Set<() => void>) {
+    const t = this.translate;
     const panel = element("div"), list = element("div"), actions = element("div");
     panel.id = "ai-filter-options-" + ++nextFilter;
     panel.className = "ai-filter-options";

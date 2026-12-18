@@ -9,6 +9,7 @@ import { renderChatReply } from "./presentation.js";
 import { disposeSurfaceTree } from "./surface.js";
 import { assistantViews } from "./surface-host.js";
 import { isSurface } from "./surface-wire.js";
+import { translator } from "./surface-i18n.js";
 import { renderOperations } from "./operations.js";
 import { recordProposal } from "./workspace-records.js";
 import { sessionPanel, type SessionPanelHandle } from "./session-panel.js";
@@ -155,7 +156,10 @@ export async function workspace(env: ClientActionEnvironment): Promise<ClientAct
   const rendered = new Map<AssistantMessage, HTMLElement>();
   let previousConversation = chat.conversationId;
   function render() {
-    if (previousConversation !== chat.conversationId) { canvas.clear(); previousConversation = chat.conversationId; }
+    if (previousConversation !== chat.conversationId || (rendered.size && !chat.messages.length)) {
+      canvas.clear();
+      previousConversation = chat.conversationId;
+    }
     const atBottom = nearLatest();
     let newReply = false;
     const messages = new Set(chat.messages);
@@ -169,6 +173,7 @@ export async function workspace(env: ClientActionEnvironment): Promise<ClientAct
     for (const item of messages) {
       const existing = rendered.get(item);
       if (existing) { previous = existing; continue; }
+      const t = translator(isSurface(item.canvas) ? item.canvas.lang : undefined);
       const part = document.createElement("article");
       part.className = "ai-workspace-message";
       part.dataset["role"] = item.role;
@@ -204,7 +209,7 @@ export async function workspace(env: ClientActionEnvironment): Promise<ClientAct
         }
         renderOperations(part, item.operations, chat, id => env.run(() => env.open(id)));
       } else { body.textContent = item.text; }
-      messageTools(part, item, input);
+      messageTools(part, item, input, t);
       thread.insertBefore(part, previous ? previous.nextSibling : thread.firstChild);
       previous = part;
       rendered.set(item, part);

@@ -5,12 +5,14 @@ export type ChartPoint = {
   label: string;
   value: number;
   color?: string;
+  axisLabel?: string;
 };
 
 export type ChartSpec = {
   type?: "bar" | "donut" | "line";
   title?: string;
   series: unknown;
+  lang?: string;
   unit?: string;
 };
 
@@ -49,8 +51,8 @@ function svgEl<K extends keyof SVGElementTagNameMap>(
 }
 
 /** Reserve rounding for axis labels. Detail always uses the full value in the reader's language. */
-function chartNumbers(unit?: string) {
-  const locale = languageTag(clientLanguage());
+function chartNumbers(unit?: string, lang = clientLanguage()) {
+  const locale = languageTag(lang);
   const exact = new Intl.NumberFormat(locale, {maximumSignificantDigits: 17});
   const compact = new Intl.NumberFormat(locale, {notation: "compact", maximumFractionDigits: 1});
   const small = new Intl.NumberFormat(locale, {maximumSignificantDigits: 4});
@@ -81,7 +83,8 @@ export function normalizeSeries(input: unknown): ChartPoint[] {
         const label = String(obj["label"] ?? obj["name"] ?? obj["key"] ?? obj["category"] ?? `Item ${idx + 1}`);
         const val = Number(obj["value"] ?? obj["val"] ?? obj["amount"] ?? obj["total"] ?? obj["count"] ?? 0);
         const color = typeof obj["color"] === "string" ? obj["color"] : undefined;
-        return { label, value: Number.isFinite(val) ? val : 0, color };
+        const axisLabel = typeof obj["axisLabel"] === "string" ? obj["axisLabel"] : undefined;
+        return { label, value: Number.isFinite(val) ? val : 0, color, axisLabel };
       }
       return { label: `Item ${idx + 1}`, value: Number(item) || 0 };
     });
@@ -135,7 +138,7 @@ function computeCartesianGeometry(series: ChartPoint[]): AxisGeometry {
   const plotLeft = 64;
   const plotRightPad = series.length === 1 ? plotLeft : 24;
   const plotTop = 26;
-  const angled = series.length > 6 || series.some(p => p.label.length > 10 && series.length > 4);
+  const angled = series.some(p => (p.axisLabel ?? p.label).length > (series.length > 6 ? 6 : 10)) && series.length > 4;
   const plotBottomPad = (angled ? 82 : 36) + (rawMin < 0 ? 18 : 0);
   const plotHeight = 212;
 
@@ -233,7 +236,7 @@ function drawCartesianAxes(
       ? { x: cx, y: cy, "text-anchor": "end", transform: `rotate(-30 ${cx} ${cy})` }
       : { x: cx, y: cy, "text-anchor": "middle" };
     const textLabel = svgEl("text", attrs, "canvas-axis-label");
-    textLabel.textContent = truncateLabel(point.label, geom.angled ? 11 : Math.min(24, Math.floor(band / 9)));
+    textLabel.textContent = truncateLabel(point.axisLabel ?? point.label, geom.angled ? 11 : Math.min(24, Math.floor(band / 9)));
     svg.append(textLabel);
   });
 
@@ -333,7 +336,7 @@ export function renderBarChart(spec: ChartSpec): HTMLElement {
     svg.style.minWidth = `${geom.svgWidth}px`;
   }
 
-  const numbers = chartNumbers(unit);
+  const numbers = chartNumbers(unit, spec.lang);
   const { baseline, band } = drawCartesianAxes(svg, geom, series, numbers.label);
   const peak = series.reduce((maximum, point) => Math.max(maximum, point.value), 0);
   const barWidth = Math.min(44, Math.max(16, band * 0.54));
@@ -426,7 +429,7 @@ export function renderLineChart(spec: ChartSpec): HTMLElement {
   defs.append(linearGrad);
   svg.append(defs);
 
-  const numbers = chartNumbers(unit);
+  const numbers = chartNumbers(unit, spec.lang);
   const { baseline, band } = drawCartesianAxes(svg, geom, series, numbers.label);
 
   const points = series.map((point, i) => ({
@@ -458,6 +461,7 @@ export function renderLineChart(spec: ChartSpec): HTMLElement {
     );
   }
 
+  const peak = series.reduce((best, point) => Math.max(best, point.value), -Infinity);
   const showPointLabels = series.length <= 10;
   points.forEach(({ x, y, point }) => {
     const circle = svgEl(
@@ -475,6 +479,7 @@ export function renderLineChart(spec: ChartSpec): HTMLElement {
 
     const title = svgEl("title");
     title.textContent = `${point.label} · ${numbers.full(point.value)}`;
+    if (point.value === peak && series.length > 1) circle.classList.add("is-peak");
     circle.append(title);
     svg.append(circle);
 
@@ -511,8 +516,8 @@ export function renderDonutChart(spec: ChartSpec): HTMLElement {
     return container;
   }
 
-  const numbers = chartNumbers(unit);
-  const percent = new Intl.NumberFormat(languageTag(clientLanguage()), {style: "percent", minimumFractionDigits: 1});
+  const numbers = chartNumbers(unit, spec.lang);
+  const percent = new Intl.NumberFormat(languageTag(spec.lang ?? clientLanguage()), {style: "percent", minimumFractionDigits: 1});
   const total = series.reduce((acc, p) => acc + Math.max(0, p.value), 0);
   const size = 216;
   const radius = 78;

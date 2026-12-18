@@ -73,6 +73,7 @@ pub(super) enum SurfaceRequest {
 
 pub(super) struct Analysis {
     pub(super) surface: Option<SurfaceRequest>,
+    pub(super) counts_only: bool,
     wants_chart: bool,
     skip_chart: bool,
     wants_details: bool,
@@ -200,19 +201,21 @@ impl Analysis {
                 "what if",
                 "simulasi",
             ]);
-        let wants_details = mentions(&[
-            "underlying records",
-            "records behind",
-            "supporting records",
-            "include the records",
-            "include records",
-            "records behind the trend",
-            "record pendukung",
-            "transaksi pendukung",
-            "rincian transaksi",
-            "detail transaksi",
-            "data pendukung",
-        ]);
+        let counts_only = super::counts::requested(&words);
+        let wants_details = !counts_only
+            && mentions(&[
+                "underlying records",
+                "records behind",
+                "supporting records",
+                "include the records",
+                "include records",
+                "records behind the trend",
+                "record pendukung",
+                "transaksi pendukung",
+                "rincian transaksi",
+                "detail transaksi",
+                "data pendukung",
+            ]);
         let dimension_terms = words
             .into_iter()
             .map(|term| match term.as_str() {
@@ -225,6 +228,7 @@ impl Analysis {
             .collect();
         Self {
             surface,
+            counts_only,
             wants_chart,
             skip_chart,
             wants_details,

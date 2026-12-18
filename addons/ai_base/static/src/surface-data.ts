@@ -9,10 +9,10 @@ export function object(raw: unknown): Record<string, unknown> {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) throw new Error(t("Invalid report response."));
   return raw as Record<string, unknown>;
 }
-export function display(value: unknown): string {
+export function display(value: unknown, lang = clientLanguage()): string {
   if (Array.isArray(value) && value.length === 2 && typeof value[1] === "string") return value[1];
   if (value === null) return "—";
-  if (typeof value === "number" && Number.isFinite(value)) return value.toLocaleString(languageTag(clientLanguage()), {maximumSignificantDigits:17});
+  if (typeof value === "number" && Number.isFinite(value)) return value.toLocaleString(languageTag(lang), {maximumSignificantDigits:17});
   if (typeof value === "string" || typeof value === "boolean") return String(value);
   throw new Error(t("Invalid report cell."));
 }

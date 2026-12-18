@@ -1,5 +1,5 @@
 /*! SPDX-License-Identifier: MIT OR Apache-2.0 */
-import { t } from "./conversation-i18n.js";
+import { t as clientText } from "./conversation-i18n.js";
 import { icon, type IconName } from "@erpforall/client";
 import type { AssistantMessage } from "./assistant-session.js";
 
@@ -30,7 +30,7 @@ export function insertDraft(input: HTMLTextAreaElement, text: string) {
   input.setSelectionRange(input.value.length, input.value.length);
 }
 
-export function messageTools(host: HTMLElement, item: AssistantMessage, input: HTMLTextAreaElement) {
+export function messageTools(host: HTMLElement, item: AssistantMessage, input: HTMLTextAreaElement, t = clientText) {
   if (item.state === "pending") {
     host.classList.add("ai-awaiting");
     host.prepend(signal());

@@ -1,7 +1,10 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 //! Assemble a surface exclusively from the current turn's bounded, authorized results.
+#[path = "surface_arrangement.rs"]
+mod arrangement;
 use super::{analysis, configured_tools::Aliases};
 use crate::assistant_business::Catalog;
+use arrangement::Arrangement;
 use erp_addon_ai_base::{canvas, operation, ui};
 use erp_fields::{Error, Result, Uuid};
 use erp_orm::Transaction;
@@ -17,8 +20,9 @@ struct Compose {
     revise: bool,
 }
 
-#[derive(Default)]
 pub(super) struct Composer {
+    lang: &'static str,
+    arrangement: Option<Arrangement>,
     reads: Vec<(LabelledData, Vec<Json>)>,
     layout: Option<Layout>,
 }
@@ -51,6 +55,15 @@ pub(super) fn needs_form(
 }
 
 impl Composer {
+    pub(super) fn new(indonesian: bool, message: &str) -> Self {
+        Self {
+            lang: if indonesian { "id_ID" } else { "en_US" },
+            arrangement: Arrangement::requested(message),
+            reads: Vec::new(),
+            layout: None,
+        }
+    }
+
     pub(super) fn read(&mut self, data: &LabelledData, domains: Vec<Json>) {
         if self.reads.len() < 8 && data.source().tool().as_str() == "aggregate_records" {
             self.reads.push((data.clone(), domains));
@@ -223,7 +236,11 @@ impl Composer {
                 }
             }
         }
-        let components = Json::Array(nodes);
+        let mut components = Json::Array(nodes);
+        if let Some(preference) = self.arrangement {
+            ui::validate_layout(&components, panels.len())?;
+            preference.apply(&mut components, self.lang)?;
+        }
         let definition = json!({"surface":{"version":ui::VERSION,"catalogId":ui::CATALOG_ID,"panels":panels,"components":components}});
         ui::check(tx, &definition.to_string()).await?;
         self.layout = Some(Layout {
@@ -251,7 +268,15 @@ impl Composer {
             return Ok(());
         };
         operation::bind_actions(tx, session, request, &layout.actions, aliases).await?;
-        ui::remember(tx, session, request, &layout.components).await?;
+        ui::remember(
+            tx,
+            session,
+            request,
+            &layout.components,
+            &layout.panels,
+            self.lang,
+        )
+        .await?;
         let artifacts = if layout
             .components
             .as_array()
@@ -263,7 +288,7 @@ impl Composer {
         };
         let message = json!({"version":ui::VERSION,"createSurface":{"catalogId":ui::CATALOG_ID,"surfaceId":request.to_string(),
             "components":layout.components,"sendDataModel":false,
-            "dataModel":{"title":layout.title,"panels":layout.panels,"data":layout.data,"artifacts":artifacts,"prefill":layout.prefill}}});
+            "dataModel":{"title":layout.title,"lang":self.lang,"panels":layout.panels,"data":layout.data,"artifacts":artifacts,"prefill":layout.prefill}}});
         if message.to_string().len() > 524_288 {
             return Err(Error::validation(
                 "The interactive result exceeds 512 KiB. Narrow the data.",

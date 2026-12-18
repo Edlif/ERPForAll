@@ -190,23 +190,16 @@ pub async fn check(tx: &mut Transaction, definition: &str) -> Result<()> {
     crate::insights::validate_surface(tx, definition).await
 }
 
-/// Save only the structure needed to refine an analysis, without values or user-entered text.
-///
-/// # Errors
-/// Fails if the submission is no longer owned by this user.
-pub async fn remember(
-    tx: &mut Transaction,
-    session: i64,
-    request: Uuid,
-    components: &Json,
-) -> Result<()> {
+// The panel definitions come from verified ERP reads, never the provider's data model.
+// Their titles describe field names. Omit all generated captions, notes and record values.
+fn receipt(components: &Json, panels: &[Json], lang: &str) -> Result<Option<Json>> {
     let Some(nodes) = components.as_array() else {
         return Err(Error::invariant("Missing UI components."));
     };
     let mut shape = Vec::new();
     for node in nodes {
         if matches!(node["component"].as_str(), Some("ActionForm" | "Artifact")) {
-            return Ok(());
+            return Ok(None);
         }
         let mut item = node
             .as_object()
@@ -215,9 +208,31 @@ pub async fn remember(
         item.retain(|key, _| !matches!(key.as_str(), "text" | "title" | "label" | "labels"));
         shape.push(item);
     }
+    if panels.is_empty() {
+        return Ok(Some(json!(shape)));
+    }
+    Ok(Some(json!({"version":VERSION,"catalogId":CATALOG_ID,
+        "components":shape,"panels":panels,"lang":lang})))
+}
+
+/// Keep only the structure and verified aggregate definitions needed to revisit an analysis.
+///
+/// # Errors
+/// Fails if the submission is no longer owned by this user.
+pub async fn remember(
+    tx: &mut Transaction,
+    session: i64,
+    request: Uuid,
+    components: &Json,
+    panels: &[Json],
+    lang: &str,
+) -> Result<()> {
+    let Some(saved) = receipt(components, panels, lang)? else {
+        return Ok(());
+    };
     let uid = tx.env().user_id().get();
     if tx.execute("UPDATE ai_submission SET ui_layout=$1::text::jsonb WHERE session_id=$2 AND request_id=$3::text::uuid AND owner_user_id=$4",
-        &[&json!(shape).to_string(),&session,&request.to_string(),&uid]).await? !=1 {
+        &[&saved.to_string(),&session,&request.to_string(),&uid]).await? !=1 {
         return Err(Error::access("The assistant conversation is unavailable."));
     }
     Ok(())
@@ -232,15 +247,78 @@ pub async fn previous(tx: &mut Transaction, session: i64) -> Result<Option<Strin
     let company = env
         .company_id()?
         .ok_or_else(|| Error::access("Select a company."))?;
-    let rows=tx.query("SELECT q.ui_layout::text FROM ai_submission q JOIN ai_session s ON s.id=q.session_id
+    // Legacy receipts are bare component arrays. Never put query definitions into a model prompt.
+    let rows=tx.query("SELECT (CASE WHEN jsonb_typeof(q.ui_layout) = 'array' THEN q.ui_layout ELSE q.ui_layout->'components' END)::text
+        FROM ai_submission q JOIN ai_session s ON s.id=q.session_id
         WHERE s.id=$1 AND s.owner_user_id=$2 AND s.company_id=$3 AND q.ui_layout IS NOT NULL ORDER BY q.id DESC LIMIT 1",
         &[&session,&env.user_id().get(),&company]).await?;
-    Ok(rows.first().map(|r| r.get(0)))
+    Ok(rows.first().and_then(|r| r.get(0)))
+}
+
+// Rebuild required labels from structure only. The browser localizes them for this answer.
+fn report_components(components: &mut Json) -> Result<()> {
+    let invalid = || Error::validation("Invalid dashboard history.");
+    let nodes = components.as_array_mut().ok_or_else(invalid)?;
+    let mut kinds = BTreeMap::new();
+    for item in nodes.iter() {
+        let id = item["id"].as_str().ok_or_else(invalid)?;
+        let kind = item["component"].as_str().ok_or_else(invalid)?;
+        if matches!(kind, "ActionForm" | "Artifact") {
+            return Err(invalid());
+        }
+        kinds.insert(id.to_owned(), kind.to_owned());
+    }
+    for node in nodes {
+        match node["component"].as_str() {
+            Some("Text" | "Badge" | "Alert") => node["component"] = json!("Divider"),
+            Some("Filter") => node["label"] = node["field"].clone(),
+            Some("Tabs" | "Stepper") => {
+                let children = node["children"].as_array().ok_or_else(invalid)?;
+                let labels = children
+                    .iter()
+                    .map(|id| {
+                        kinds
+                            .get(id.as_str().ok_or_else(invalid)?)
+                            .ok_or_else(invalid)
+                    })
+                    .collect::<Result<Vec<_>>>()?;
+                node["labels"] = json!(labels);
+            }
+            _ => {}
+        }
+    }
+    Ok(())
+}
+
+/// Recheck the saved aggregate definitions under the current reader before returning any query.
+pub(crate) async fn dashboard(tx: &mut Transaction, raw: &str, turn: &str) -> Result<Json> {
+    let mut surface: Json =
+        serde_json::from_str(raw).map_err(|_| Error::validation("Invalid dashboard history."))?;
+    let lang = surface
+        .as_object_mut()
+        .and_then(|v| v.remove("lang"))
+        .ok_or_else(|| Error::validation("Missing dashboard language."))?;
+    report_components(&mut surface["components"])?;
+    let definition = json!({"surface":surface}).to_string();
+    let panels = crate::insights::surface_queries(tx, &definition).await?;
+    Ok(json!({"surfaceId":turn,"lang":lang,"components":surface["components"],"panels":panels}))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn dashboard_history_excludes_workflows_and_embedded_artifacts() {
+        for node in [
+            json!({"id":"root","component":"ActionForm","name":"sale.order.action_confirm"}),
+            json!({"id":"root","component":"Artifact","index":0}),
+        ] {
+            let mut tree = json!([node]);
+            assert!(receipt(&tree, &[], "id_ID").unwrap().is_none());
+            assert!(report_components(&mut tree).is_err());
+        }
+    }
+
     #[test]
     fn closed_tree_binds_valid_sources_only() {
         let tree = json!([{"id":"root","component":"Grid","children":["chart","form"]},
