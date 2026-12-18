@@ -21,12 +21,20 @@ afterEach(() => {
   clearProtectedTabState();
 });
 
-test.each(["Order Date (month)", "Order date · Month"])("Indonesian and English dashboards coexist and localize %s without changing drill-down", header => {
+test.each([
+  {header:"Order Date (month)", paired:false},
+  {header:"Order date · Month", paired:true},
+])("Indonesian and English dashboards localize $header without changing drill-down", ({header, paired}) => {
   const panel = {title:"Contoh", model:"sale.order", domain:[], groupby:["date_order:month"],
     aggregates:["id:count"], order:"", limit:12};
   const wire = (lang:string, year = 2026) => {
     const series = [{label:"July 2026",value:1350},{label:"October " + year,value:21}];
-    const records = series.map(({label,value}, i) => ({"date_order:month":label,"id:count":value,__extra_domain:[["id","=",i+1]]}));
+    const records = series.map(({label,value}, i) => {
+      const start = i === 0 ? "2026-06-30 17:00:00" : year + "-09-30 17:00:00";
+      const end = i === 0 ? "2026-07-31 17:00:00" : year + "-10-31 17:00:00";
+      return {"date_order:month":paired ? [start,label] : label, "id:count":value,
+        __extra_domain:[["date_order",">=",start],["date_order","<",end]]};
+    });
     return {version:"1.0",createSurface:{catalogId, surfaceId:"one", sendDataModel:false, components:[
       {id:"root",component:"Column",children:["dates","pair"]},
       {id:"dates",component:"Filter",field:"date_order",label:"Order date",kind:"date",panels:[0]},
@@ -48,6 +56,7 @@ test.each(["Order Date (month)", "Order date · Month"])("Indonesian and English
   expect(clientLanguage()).toBe("en_US");
   expect(english.querySelector('[aria-label="Save insight"]')).not.toBeNull();
   expect(texts(english, ".canvas-axis-label")).toEqual(["Jul 2026","Oct 2027"]);
+  expect(texts(english, "td:first-child")).toEqual(["July 2026","October 2027"]);
   expect(studio.node.querySelector('[aria-label="Tutup hasil"]')).not.toBeNull();
   for (const root of [chat,studio.node]) {
     expect(root.querySelector('[aria-label="Simpan wawasan"]')).not.toBeNull();
@@ -64,7 +73,9 @@ test.each(["Order Date (month)", "Order date · Month"])("Indonesian and English
   expect([...choice.options].map(o=>o.textContent)).toEqual(["Semua grup","Juli 2026","Oktober 2026"]);
   choice.selectedIndex = 2;
   chat.querySelector<HTMLButtonElement>(".ai-workspace-reference")!.click();
-  expect(openSource).toHaveBeenCalledWith("Contoh",panel.model,[["id","=",2]]);
+  expect(openSource).toHaveBeenCalledWith("Contoh",panel.model,[
+    ["date_order",">=","2026-09-30 17:00:00"], ["date_order","<","2026-10-31 17:00:00"],
+  ]);
   expect(answer.data[0]!.records).toEqual(wire("id_ID").createSurface.dataModel.data[0]!.records);
   english.dispose(); chat.dispose(); studio.dispose();
 });

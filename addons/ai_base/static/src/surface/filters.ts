@@ -8,16 +8,40 @@ import { button, element } from "./panels.js";
 type Selection = {choices?: string[]; from?: string; through?: string};
 let nextFilter = 0;
 
+// Display only unambiguous whole days. The report's original domain stays authoritative.
+function reportPeriod(domain: unknown[], field: string) {
+  if (domain.some(term => term !== "&" && (!Array.isArray(term) || term.length !== 3))) return;
+  const bounds = domain.filter(term => Array.isArray(term) && term[0] === field);
+  if (bounds.length !== 2) return;
+  const day = (operator: string) => {
+    const bound = bounds.find(term => Array.isArray(term) && term[1] === operator);
+    const value: unknown = Array.isArray(bound) ? bound[2] : null;
+    if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}( 00:00:00)?$/.test(value)) return;
+    const date = new Date(value.slice(0, 10) + "T00:00:00Z");
+    return Number.isFinite(date.getTime()) && date.toISOString().startsWith(value.slice(0, 10)) ? date : undefined;
+  };
+  const start = day(">="), end = day("<");
+  if (!start || !end || end <= start) return;
+  end.setUTCDate(end.getUTCDate() - 1);
+  return {from:start.toISOString().slice(0, 10), through:end.toISOString().slice(0, 10)};
+}
+
 /** Keep the original options when a narrowed result comes back, including relation IDs. */
 export class SurfaceFilter {
   value: Selection = {};
+  private readonly period?: {from: string; through: string};
   private readonly translate: Layout["t"];
   private readonly choices = new Map<string, {value: unknown; label: string}>();
 
   constructor(readonly node: SurfaceNode<"Filter">, layout: Layout) {
     const {t} = layout;
     this.translate = t;
-    if (node.kind !== "choice") return;
+    if (node.kind === "date") {
+      const ranges = node.panels.map(i => reportPeriod(layout.surface.panels[i]!.domain, node.field));
+      const first = ranges[0];
+      if (first && ranges.every(r => r?.from === first.from && r.through === first.through)) this.period = first;
+      return;
+    }
     const data = layout.data();
     for (const index of node.panels) {
       const records = data[index]!["records"] as unknown[];
@@ -81,8 +105,20 @@ export class SurfaceFilter {
     }
     const bind = (input: HTMLInputElement, key: "from" | "through", name: string) => {
       input.setAttribute("aria-label", name);
-      input.onchange = () => { this.value[key] = input.value; onChange(); };
-      sync.add(() => { input.value = this.value[key] ?? ""; });
+      if (this.period) {
+        input.min = this.period.from;
+        input.max = this.period.through;
+      }
+      input.onchange = () => {
+        if (!input.reportValidity()) {
+          input.value = this.value[key] ?? this.period?.[key] ?? "";
+          return;
+        }
+        if (input.value && input.value !== this.period?.[key]) this.value[key] = input.value;
+        else delete this.value[key];
+        onChange();
+      };
+      sync.add(() => { input.value = this.value[key] ?? this.period?.[key] ?? ""; });
       field.append(input);
     };
     const from = element("input"), through = element("input");

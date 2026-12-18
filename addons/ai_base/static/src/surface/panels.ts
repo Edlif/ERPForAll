@@ -111,8 +111,10 @@ export function renderPanel(node: SurfaceNode<"Table" | "Chart" | "Metric">, lay
   const records = (data["records"] as unknown[]).map(object);
   const month = spec.groupby.some(key => key.endsWith(":month")) ? monthLabels(lang) : undefined;
   const cell = (key: string, value: unknown) => {
-    if (month && key.endsWith(":month") && typeof value === "string") return month(value)?.label ?? value;
-    return Array.isArray(value) ? display(value, lang) : value;
+    // A bucket's [UTC start, label] can begin in the previous UTC month.
+    const text = Array.isArray(value) ? display(value, lang) : value;
+    if (month && key.endsWith(":month") && typeof text === "string") return month(text)?.label ?? text;
+    return text;
   };
   const group = element("section");
   group.className = "ai-surface-panel";

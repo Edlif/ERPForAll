@@ -198,6 +198,38 @@ function choose(root: HTMLElement, ...indices: number[]) {
   root.querySelector<HTMLButtonElement>(".ai-filter-apply")!.click();
 }
 
+test("a shared half-open date range shows inclusive days without rewriting either base query", () => {
+  const domain = [["date_order",">=","2024-01-01 00:00:00"],["date_order","<","2024-03-01 00:00:00"]];
+  const report = (second: unknown[]) => answer([
+    {id:"root",component:"Column",children:["dates","a","b"]},
+    {id:"dates",component:"Filter",panels:[0,1],kind:"date",field:"date_order",label:"Period"},
+    {...table,id:"a"},{...table,id:"b",panel:1},
+  ], [{...spec,domain},{...spec,domain:second}], [grouped,grouped]);
+  const call = vi.fn().mockImplementation(() => new Promise(() => {}));
+  const host = {company:4, rpc:{call}};
+  const root = renderSurface(report(domain), host);
+  const dates = (node: HTMLElement) => [...node.querySelectorAll<HTMLInputElement>("input[type=date]")];
+  const [from, through] = dates(root);
+  expect(from?.value).toBe("2024-01-01");
+  expect(through?.value).toBe("2024-02-29");
+  expect(from?.max).toBe(through?.value);
+  expect(call).not.toHaveBeenCalled();
+  from!.value = "2024-02-01";
+  from!.dispatchEvent(new Event("change"));
+  for (const panel of JSON.parse(call.mock.calls[0]![2].definition).surface.panels) {
+    expect(panel.domain).toEqual([...domain,["date_order",">=","2024-02-01"]]);
+  }
+  root.querySelector<HTMLButtonElement>('[aria-label="Reset filters"]')!.click();
+  expect(from?.value).toBe("2024-01-01");
+  expect(JSON.parse(call.mock.calls[1]![2].definition).surface.panels[0].domain).toEqual(domain);
+  root.dispose();
+  for (const other of [["|",...domain], [domain[0],["date_order","<","2024-02-01"]], []]) {
+    const mixed = renderSurface(report(other), host);
+    expect(dates(mixed).map(input => input.value)).toEqual(["",""]);
+    mixed.dispose();
+  }
+});
+
 test("linked mounts run one refresh, preserve base filters and discard late or denied responses", async () => {
   const artifact = filtered();
   const call = vi.fn().mockImplementationOnce(() => new Promise(() => {}))
