@@ -200,7 +200,7 @@ async fn world(f: &Fixture, tx: &mut Transaction) -> World {
                 .set_cell("product_uom_qty", Cell::Decimal(Decimal::from(qty)))
                 .set_cell("location_id", Cell::Id(stock))
                 .set_cell("location_dest_id", Cell::Id(customers))
-                .set_cell("date", Cell::DateTime(stamp.clone())),
+                .set_cell("date", Cell::DateTime(stamp)),
         )
     };
     let picking = create(
@@ -215,7 +215,7 @@ async fn world(f: &Fixture, tx: &mut Transaction) -> World {
             .set_cell("picking_type_id", Cell::Id(out_type))
             .set_cell("location_id", Cell::Id(stock))
             .set_cell("location_dest_id", Cell::Id(customers))
-            .set_cell("scheduled_date", Cell::DateTime(stamp.clone()))
+            .set_cell("scheduled_date", Cell::DateTime(stamp))
             .set_commands("move_ids", [move_for(shelf_a, 4), move_for(shelf_b, 2)]),
     )
     .await;
