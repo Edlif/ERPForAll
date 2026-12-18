@@ -423,6 +423,62 @@ fn quotation_form(review: bool) {
 }
 
 #[test]
+fn confirmed_order_count_uses_the_erp_result_instead_of_provider_arithmetic() {
+    use super::history_turn::exchange;
+    big(async {
+        let db = TestDb::create().await.unwrap();
+        let retail = super::retail::install(&db).await;
+        let provider = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let endpoint = format!("http://{}/v1", provider.local_addr().unwrap());
+        configure(&retail, &endpoint).await;
+        let (port, _dir, serving) = serve(&db, &retail, &endpoint).await;
+        let database = db.name().to_owned();
+        let company = retail.company;
+        let browser = tokio::task::spawn_blocking(move || {
+            ask(
+                port,
+                &database,
+                company,
+                "sales_team",
+                "Berapa jumlah pesanan penjualan terkonfirmasi? Hitung pesanan satu kali tanpa identitas dan nilai uang.",
+                None,
+            )
+        });
+        let answer = async {
+            let read = tool(
+                "confirmed",
+                "aggregate_records",
+                json!({"model":"sale.order","groupby":[],"domain":[["state","=","sale"]],
+                    "aggregates":["id:count"],"order":"","limit":1}),
+            );
+            exchange(&provider, read, "tool_calls").await;
+            let request = exchange(
+                &provider,
+                json!({"role":"assistant","content":"Jumlah pesanan naik 99% menjadi 98765."}),
+                "stop",
+            )
+            .await;
+            assert_eq!(
+                tool_result(&request, "confirmed")["groups"][0]["id:count"],
+                0
+            );
+        };
+        let ((), response) = tokio::join!(answer, browser);
+        let response = response.unwrap();
+        assert_eq!(response.status, 200);
+        let result: Value = serde_json::from_str(&response.body).unwrap();
+        let text = result["text"].as_str().unwrap();
+        assert!(text.split(|c: char| !c.is_ascii_digit()).any(|n| n == "0"));
+        assert!(!text.contains("98765"));
+        assert!(!text.contains("99%"));
+        serving.abort();
+        let _cancelled = serving.await;
+        drop(retail);
+        db.cleanup().await.unwrap();
+    });
+}
+
+#[test]
 fn count_only_rejects_extra_measures_and_identity_groups_before_dispatch() {
     use super::history_turn::exchange;
     big(async {
