@@ -104,7 +104,7 @@ impl Window {
     pub async fn current(tx: &mut Transaction, env: &Env) -> Result<Self> {
         let company = env
             .company_id()?
-            .ok_or_else(|| Error::validation("Select a sales company."))?;
+            .ok_or_else(|| Error::validation("Select a company."))?;
         let user_zone = env
             .records("res.users")?
             .browse([env.uid()])?
@@ -113,7 +113,7 @@ impl Window {
         let zone = match &user_zone {
             Cell::Str(s) if !s.is_empty() => s.as_ref(),
             Cell::Null | Cell::Str(_) => env.tz(),
-            _ => return Err(Error::invariant("Invalid salesperson time zone.")),
+            _ => return Err(Error::invariant("Invalid user time zone.")),
         };
         Ok(Self {
             company,

@@ -1,7 +1,10 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
-//! A reviewed quotation follow-up, from the caller's live queue to a verified activity.
+//! Company-scoped work across installed apps and a reviewed quotation follow-up.
 //! Preview stores no proposal. Execution checks the source again under lock.
 mod quotations;
+mod work;
+
+pub use work::Work;
 
 use erp_sdk::client_actions::ClientActionDecl;
 use erp_sdk::prelude::*;

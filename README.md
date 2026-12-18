@@ -20,7 +20,7 @@
 
 ## Enterprise Resource Execution (ERX)
 
-Start in **ERX → My work** to see which records need attention across your installed apps. Open the overdue activities for a team project, check what is due today and go to your approval inbox. The workspace uses your existing permissions.
+Open **ERX → My work** to find work that needs attention across your installed apps. For example, check overdue transfers, review orders ready to invoice and open the original documents. Filter by area or urgency, then check your assigned activities and approval inbox. Each queue respects your access to records in the active company.
 
 Which quotations need attention this week? The Sales workflow lists your sent quotations due to expire within seven calendar days. Review the proposed follow-up, confirm it and open the resulting activity on the quotation. ERPForAll checks access and the current quotation again before it schedules the task. A retry returns the existing receipt.
 

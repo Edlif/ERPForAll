@@ -59,7 +59,7 @@
   border-radius: var(--radius-control);
   background: var(--surface-subtle);
 }
-.erx-work-groups button {
+.erx-work-groups button, .erx-operations .erx-work-choice button {
   background: transparent;
   color: var(--label);
   border-radius: var(--radius-control);
@@ -71,7 +71,7 @@
   padding: .4rem .75rem;
 }
 .erx-work button:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
-.erx-work-groups button:hover { background: var(--hover); }
+.erx-work-groups button:hover, .erx-operations .erx-work-choice button:hover { background: var(--hover); }
 .erx-work-choice button[aria-pressed=true] {
   background: var(--surface);
   border-color: var(--line);
@@ -113,4 +113,69 @@
   .erx-work [data-state] span { display: block; font-size: .8rem; font-weight: 500; }
   .erx-work li button { width: 100%; padding-inline: .15rem; min-height: 3.25rem; }
   .erx-work-choice, .erx-work-choice button { flex: 1 1 auto; }
+}
+
+.erx-operations:not(:empty) {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-panel);
+  box-shadow: var(--shadow-card);
+  margin-bottom: 1.3rem;
+}
+.erx-operations > header { padding: 1.25rem 1.5rem; }
+.erx-operations > header p { color: var(--accent); font-size: .85rem; font-weight: 600; }
+.erx-operations h2 { margin-top: .2rem; font-size: 1.2rem; letter-spacing: -.02em; }
+.erx-operations > .erx-work-error { padding: 1.25rem; }
+.erx-operation-controls { display: flex; gap: .75rem; flex-wrap: wrap; }
+.erx-operation-controls select {
+  font: inherit;
+  background: var(--surface);
+  color: var(--text);
+  padding: .5rem .7rem;
+  border: 1px solid var(--input-line);
+  border-radius: var(--radius-control);
+}
+.erx-operation {
+  display: grid;
+  grid-template-columns: minmax(7rem, 1fr) minmax(13rem, 2.6fr) 10rem minmax(4.8rem, auto) 1.4rem;
+  align-items: center;
+  gap: 1rem;
+  padding: 1.15rem 1.5rem;
+  width: 100%;
+  color: var(--text);
+  font: inherit;
+  text-align: start;
+  white-space: normal;
+  background: transparent;
+  cursor: pointer;
+  border: 0;
+  border-radius: 0;
+  border-top: 1px solid var(--line);
+}
+.erx-operation:hover, .erx-operation:focus-visible { background: var(--surface-subtle); }
+.erx-operation:last-child { border-radius: 0 0 var(--radius-panel) var(--radius-panel); }
+.erx-operation-domain { display: flex; align-items: center; gap: .6rem; color: var(--label); font-size: .91rem; }
+.erx-operation svg { flex: none; color: var(--accent); }
+.erx-operation-info { display: grid; gap: .2rem; }
+.erx-operation-info span, .erx-operation-info small { font-size: .9rem; color: var(--muted); }
+.erx-operation-state {
+  justify-self: start;
+  border-radius: var(--radius-control);
+  background: var(--selected);
+  color: var(--accent);
+  font-size: .82rem;
+  font-weight: 600;
+  padding: .28rem .65rem;
+}
+.erx-operation-state[data-priority=due] { background: var(--warning-bg); color: var(--warning); }
+.erx-operation-count { font-weight: 650; font-size: 1.38rem; text-align: end; letter-spacing: -.025em; }
+@container erx-work (max-width: 55rem) {
+  .erx-operation { grid-template-columns: minmax(0, 1fr) auto auto; gap: .6rem; padding: 1rem; }
+  .erx-operation-domain { grid-row: 1; grid-column: 1; }
+  .erx-operation-state { grid-row: 1; grid-column: 2 / -1; justify-self: end; }
+  .erx-operation-info { grid-row: 2; grid-column: 1; }
+  .erx-operation-count { grid-row: 2; grid-column: 2; }
+  .erx-operation > svg { grid-row: 2; grid-column: 3; }
+  .erx-operations > header { padding: 1rem; }
+  .erx-operation-controls, .erx-operation-controls select { width: 100%; }
 }

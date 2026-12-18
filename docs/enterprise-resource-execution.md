@@ -1,6 +1,6 @@
 # Enterprise Resource Execution (ERX)
 
-A sales team wants to know which quotations are about to expire, who owns the next action and whether it happened. The optional [ERX app](../addons/erx/manifest.toml) answers those questions for the signed-in salesperson. The first workflow schedules one internal activity at a time. You keep control of customer contact and of any decision to confirm an order.
+The optional [ERX app](../addons/erx/manifest.toml) brings operational priorities, personal activities and approvals into one workspace. For example, a sales team can find quotations expiring today, schedule an internal follow-up and verify that it happened. The salesperson decides when to contact the customer or confirm an order.
 
 [Try the public simulation in English](https://erfora.org/en/erx/) or [Bahasa Indonesia](https://erfora.org/id/erx/). The simulation uses fictional data and allows comparing several proposals. In the application each confirmation covers one quotation.
 
@@ -11,6 +11,26 @@ Install ERX in a test database and give an internal user **ERX → My work** (`e
 The summary uses the Mail activity menu's bounded scan. A readable document with multiple activities is counted at its most urgent deadline. The due counter covers overdue and today's work. Upcoming work appears separately. The **My Activities** list is available for a full review. An activity without a readable document can appear under Other Activities without exposing the document.
 
 When the Approvals menu is available, the review count opens the same approval inbox. Workflow stages, separation of duties and history remain with Approvals. The work role grants no additional source document access or business decision rights. It does not include the Sales follow-up role.
+
+## Operational priorities
+
+The top of **My work** shows groups of records that match [server-side rules](../addons/erx/src/work.rs), even if nobody assigned a reminder. Filter by business area or select work that is due or ready for review. The counts come directly from the ERP and require no AI provider.
+
+| Business area | Due | Ready for review or action |
+| --- | --- | --- |
+| Sales and CRM | My sent quotations expiring today, open opportunities at their expected closing date | Confirmed orders ready to invoice |
+| Purchasing | | Purchase orders awaiting approval, submitted purchase requests |
+| Inventory and valuation | Scheduled transfers still waiting or confirmed | Assigned transfers, submitted cost adjustments and posting changes, landed costs awaiting approval |
+| Manufacturing and quality | Released production orders and proposed supply at their scheduled start | Produced orders and pending quality checks |
+| Accounting | Posted customer invoices and vendor bills with outstanding balances, draft depreciation runs, recurring entries | |
+| Projects and support | Unfinished tasks and tickets due for an update | Submitted timesheet weeks |
+| People | Applicant follow-ups and my onboarding tasks | Leave requests, expense submissions and computed payroll runs |
+| Sales channels and marketing | Open point-of-sale sessions past their end time, scheduled mailings | |
+| Documents and signatures | My open file requests | Signature requests I sent that were declined |
+
+Only nonempty groups from installed, readable models appear. Most groups cover all matching documents you can read in the active company. Personal groups are marked above. Dates use the local work day and timestamps use the current instant. Other apps can still contribute assigned activities and approval requests.
+
+Opening a group rechecks access and eligibility. The list includes at most 200 matching records and retains the original conditions. If the last record has been handled since you opened the workspace, refresh the overview. A group count does not grant permission to approve, post or pay a document. Those operations run on the original record with its usual checks.
 
 ## Evaluate quotation follow-ups
 
@@ -49,7 +69,7 @@ For support, provide the app version, steps, visible status and a fictional repr
 
 ## Verify a change
 
-Run the [development setup](development.md) first. The [installation and access test](../crates/erp-suite-sale/tests/sale_order/erx.rs) uses PostgreSQL. The [browser tests](../addons/erx/static/tests/queue.test.ts) exercise review, navigation, failures and retries.
+Run the [development setup](development.md) first. The [installation and access test](../crates/erp-suite-sale/tests/sale_order/erx.rs) uses PostgreSQL. The browser tests cover [operational priorities and navigation](../addons/erx/static/tests/work.test.ts) and [quotation review, failures and retries](../addons/erx/static/tests/queue.test.ts).
 
 ```sh
 cargo test --locked -p erp-addon-erx
@@ -57,7 +77,7 @@ cargo test --locked -p erp-suite-sale --test sale_order erx::
 cargo test --locked -p erp-test-models --test access_entry_points
 python3 -I scripts/check-approval-inventory.py
 eval "$(scripts/web-toolchain.sh env)"
-(cd web && pnpm exec vitest run addons/erx/static/tests/queue.test.ts)
+(cd web && pnpm exec vitest run addons/erx/static/tests/)
 ```
 
 For another business workflow, start with the owning addon's records, scope, approval policy and evidence of success. Test changed records, denied access, duplicate requests and failed verification before allowing writes. This pilot does not install automatic purchasing, stock transfers, payments or a generic executor for arbitrary model calls.

@@ -14,6 +14,28 @@ async fn open_queue(tx: &mut Transaction) -> erp_fields::Result<Json> {
     Ok(value_to_json(&result).unwrap())
 }
 
+async fn overview(tx: &mut Transaction) -> erp_fields::Result<Json> {
+    let value = tx
+        .env()
+        .records("erx.work")?
+        .call::<_, Value>(tx, "erp_erx_work", ())
+        .await?;
+    value_to_json(&value)
+}
+
+async fn open_source(tx: &mut Transaction, key: &str) -> erp_fields::Result<Json> {
+    let args = (key.to_owned(),);
+    let value = tx
+        .savepoint(async move |tx| {
+            tx.env()
+                .records("erx.work")?
+                .call::<_, Value>(tx, "erp_erx_work_action", args)
+                .await
+        })
+        .await?;
+    value_to_json(&value)
+}
+
 async fn schedule(tx: &mut Transaction, order: i64, revision: &str) -> erp_fields::Result<Json> {
     let args = (order, revision.to_owned());
     let result = tx
@@ -63,6 +85,7 @@ fn erx_rechecks_quotation_scope_and_records_one_internal_follow_up_per_cycle() {
         let seller = user(&mut setup, "erx-seller", "group_sale_salesman").await;
         let peer = user(&mut setup, "erx-peer", "group_sale_salesman").await;
         let outside = user(&mut setup, "sales-only", "group_sale_salesman").await;
+        let no_access = user(&mut setup, "no-erx", "group_sale_salesman").await;
         let work = xmlid(&mut setup, "erx", "group_work").await;
         setup
             .env()
@@ -102,6 +125,13 @@ fn erx_rechecks_quotation_scope_and_records_one_internal_follow_up_per_cycle() {
         setup.commit().await.unwrap();
         drop(setup);
         let orm = policy_orm(&db, &installed).await;
+        let mut unauthorized = orm.begin(UserId::new(no_access).unwrap()).await.unwrap();
+        assert_eq!(
+            overview(&mut unauthorized).await.unwrap_err().kind(),
+            ErrorKind::Access
+        );
+        unauthorized.rollback().await.unwrap();
+        drop(unauthorized);
         let mut denied = orm.begin(UserId::new(outside).unwrap()).await.unwrap();
         assert!(
             denied
@@ -109,6 +139,8 @@ fn erx_rechecks_quotation_scope_and_records_one_internal_follow_up_per_cycle() {
                 .await
                 .unwrap()
         );
+        let standalone = overview(&mut denied).await.unwrap();
+        assert_eq!(standalone["groups"], serde_json::json!([]));
         assert_eq!(
             open_queue(&mut denied).await.unwrap_err().kind(),
             ErrorKind::Access
@@ -118,6 +150,21 @@ fn erx_rechecks_quotation_scope_and_records_one_internal_follow_up_per_cycle() {
 
         let uid = UserId::new(seller).unwrap();
         let mut tx = orm.begin(uid).await.unwrap();
+        let view = overview(&mut tx).await.unwrap();
+        let groups = view["groups"].as_array().unwrap();
+        assert_eq!(groups.len(), 1);
+        assert_eq!(groups[0]["key"], "sale_expiring");
+        assert_eq!(groups[0]["count"], 1);
+        assert!(groups[0].get("ids").is_none());
+        let source = open_source(&mut tx, "sale_expiring").await.unwrap();
+        assert_eq!(source["res_model"], "sale.order");
+        assert_eq!(source["domain"][0], serde_json::json!(["id", "in", [due]]));
+        for invalid in ["res.users", "stock_ready", "sale.order.action_confirm"] {
+            assert_eq!(
+                open_source(&mut tx, invalid).await.unwrap_err().kind(),
+                ErrorKind::Validation
+            );
+        }
         let queue = open_queue(&mut tx).await.unwrap();
         assert_eq!(queue["ready"], 2);
         let rows = queue["rows"].as_array().unwrap();
@@ -190,6 +237,23 @@ fn erx_rechecks_quotation_scope_and_records_one_internal_follow_up_per_cycle() {
         assert_eq!(count[0].get::<_, i64>(0), 1);
         tx.commit().await.unwrap();
         drop(tx);
+        let mut changed = orm.begin(uid).await.unwrap();
+        let order = changed
+            .env()
+            .records("sale.order")
+            .unwrap()
+            .browse([due])
+            .unwrap();
+        act(&mut changed, &order, "action_cancel").await.unwrap();
+        assert_eq!(
+            open_source(&mut changed, "sale_expiring")
+                .await
+                .unwrap_err()
+                .kind(),
+            ErrorKind::Validation
+        );
+        changed.rollback().await.unwrap();
+        drop(changed);
         let mut edit = orm.begin(uid).await.unwrap();
         let log = edit
             .env()
