@@ -6,7 +6,7 @@ import { conversationHistory, locateSubmission, type RpcLike } from "./session-c
 import { operations, type Operation } from "./operations.js";
 import { catalogId, surfaceComponentKeys, version } from "./surface/catalog.js";
 import { object, readPanel } from "./surface-data.js";
-import { isSurface, surfaceAnswer } from "./surface-wire.js";
+import { isSurface, surfaceAnswer, type SurfaceAnswer } from "./surface-wire.js";
 
 type Choice = Pick<ScreenAction, "id" | "token">;
 export interface AssistantMessage {
@@ -77,21 +77,28 @@ function dockState(value: unknown): value is DockState {
     && typeof value["scroll"] === "number" && Number.isFinite(value["scroll"]) && value["scroll"] >= 0;
 }
 
+type Revision = {replaces: string; canvas: SurfaceAnswer};
+
 // Only authenticated history carries revalidated query plans. Fetch fresh groups through the
 // same scoped read path as Saved Insights. Never restore a proposal, form, prefill or snapshot.
-async function reopenDashboard(raw: unknown, rpc: RpcLike, company: number, signal: AbortSignal) {
-  const saved = object(raw);
+async function reopenDashboard(saved: Record<string, unknown>, rpc: RpcLike, company: number,
+  signal: AbortSignal, revision?: Revision) {
   const id = saved["surfaceId"], lang = saved["lang"], plans = saved["panels"], nodes = saved["components"];
+  const caption = saved["title"];
   if (typeof id !== "string" || !/^[a-f0-9-]{36}$/.test(id) || (lang !== "id_ID" && lang !== "en_US") ||
+      (caption !== undefined && (typeof caption !== "string" || !caption.trim() || encoder.encode(caption).length > 160)) ||
       !Array.isArray(plans) || !plans.length || plans.length > 8 || !Array.isArray(nodes) || nodes.length > 64) {
     throw new Error("Invalid dashboard history.");
   }
   const translate = translator(lang);
   const components = nodes.map(rawNode => {
     const node = object(rawNode);
-    if (["ActionForm", "Artifact", "Text", "Alert", "Badge"].includes(String(node["component"]))) {
+    const kind = String(node["component"]);
+    if (kind === "ActionForm" || kind === "Artifact" || (caption === undefined && ["Text", "Alert", "Badge"].includes(kind))) {
       throw new Error("Expected a read-only dashboard.");
     }
+    // Only legacy receipts lack the original title, filter captions and page labels.
+    if (caption !== undefined) return node;
     if (node["component"] === "Filter") return {...node, label:fieldLabel(readable(String(node["field"])), translate)};
     if (Array.isArray(node["labels"])) {
       return {...node, labels:node["labels"].map((kind, i) =>
@@ -99,14 +106,16 @@ async function reopenDashboard(raw: unknown, rpc: RpcLike, company: number, sign
     }
     return node;
   });
+  const text = translate("Your interactive view is ready.");
+  if (revision?.replaces === id) return {canvas:revision.canvas, text};
   const panels = await Promise.all(plans.map(plan => readPanel(rpc, plan, company, signal)));
   signal.throwIfAborted();
-  const title = translate("Dashboard") + " · " + modelLabel(panels[0]!.definition.model, translate);
+  const title = caption ?? translate("Dashboard") + " · " + modelLabel(panels[0]!.definition.model, translate);
   const canvas = surfaceAnswer({version, createSurface: {
     catalogId, surfaceId:id, sendDataModel:false, components,
     dataModel:{title, lang, panels:panels.map(p => p.definition), data:panels.map(p => p.data), prefill:{}, artifacts:[]},
-  }}, id);
-  return {canvas, text:translate("Your interactive view is ready.")};
+  }}, id, undefined, caption === undefined ? null : saved["view"]);
+  return {canvas, text};
 }
 
 /** One live HTTP turn per authenticated shell and company, shared by its dock and workspace. */
@@ -248,18 +257,24 @@ export function assistantSession(rpcKey: object, company: number, token: string,
       try {
         const rows = await conversationHistory(rpc,id,company);
         const restored: AssistantMessage[] = [];
-        // Limit parallelism to the panels of one dashboard, even for a long conversation.
-        for (const row of rows) {
+        // Revisions share one answer in chat and Canvas. Start at the newest so we only
+        // query the current version, never matching dashboards by their display name.
+        let revision: Revision | undefined;
+        for (const row of rows.toReversed()) {
           if (ended) return;
           if (!record(row) || (row["role"] !== "user" && row["role"] !== "assistant") || typeof row["text"] !== "string")
             throw new Error(t("Invalid saved message."));
           if (row["role"] === "assistant" && row["dashboard"] !== undefined && row["operations"] === undefined &&
               policy.savedSessions && policy.uiCatalog === catalogId) {
             try {
-              const report = await reopenDashboard(row["dashboard"], rpc, company, controller.signal);
+              const dashboard = object(row["dashboard"]);
+              const report = await reopenDashboard(dashboard, rpc, company, controller.signal, revision);
+              revision = dashboard["revise"] === true && typeof dashboard["replaces"] === "string"
+                ? {replaces:dashboard["replaces"], canvas:report.canvas} : undefined;
               restored.push({role:"assistant", state:"ready", ...report});
             } catch {
               if (ended) return;
+              revision = undefined;
               restored.push({role:"assistant", state:"error", text:t("This interactive view is unavailable. Ask for a fresh view or a text summary.")});
             }
           } else {
@@ -269,7 +284,7 @@ export function assistantSession(rpcKey: object, company: number, token: string,
         if (!ended) {
           const switching = conversationId !== id;
           requestedCanvas = undefined;
-          entries = restored; conversationId = id; save("conversation",id); warning = undefined;
+          entries = restored.reverse(); conversationId = id; save("conversation",id); warning = undefined;
           trimmed = false; save("truncated",false); if (switching) session.updateDock({draft:""});
         }
       } finally { pending = undefined; loading = false; if (!ended) publish(); }

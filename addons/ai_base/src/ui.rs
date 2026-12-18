@@ -23,13 +23,20 @@ fn qualified(s: &str) -> bool {
     s.len() <= 128 && s.split('.').all(|part| identifier(part, 63, true))
 }
 
+fn plain_text(s: &str, max: usize) -> bool {
+    !s.trim().is_empty()
+        && s.len() <= max
+        && !s.contains(['<', '>'])
+        && !s.chars().any(|c| c.is_control() && c != '\n')
+}
+
 fn plain(value: &Json, max: usize) -> bool {
-    value.as_str().is_some_and(|s| {
-        !s.trim().is_empty()
-            && s.len() <= max
-            && !s.contains(['<', '>'])
-            && !s.chars().any(|c| c.is_control() && c != '\n')
-    })
+    value.as_str().is_some_and(|s| plain_text(s, max))
+}
+
+/// Dashboard titles follow the same plain-text rules as report captions.
+pub fn valid_title(title: &str) -> bool {
+    plain_text(title, 160)
 }
 
 /// Describe only the version of the catalog mounted by this browser.
@@ -43,6 +50,7 @@ pub fn spec(keys: &[String]) -> Result<ToolSpec> {
     let mut description = String::from(
         "JSON array of up to 64 flat nodes with unique id and component, root id root, depth <=8. Row/Column/Grid/Card: children (id array). Tabs/Stepper: children and labels. Text/Badge/Alert: text (plain). Divider. Metric/Chart/Table: panel (zero-based index in successful aggregate_records results of this turn, in order, max 8), optional title, Chart variant bar/line. Metric needs ungrouped totals. Filter: field, panels (indices), kind date or choice, label. One choice filter lets the user select one or more groups. Link it only to panels grouped by that field. ActionForm: name (exact offered action); no values. Artifact: index of existing render_canvas output (zero-based). No HTML, code, URLs or raw figures.",
     );
+    description.push_str(" Titles, labels and notes are saved. Keep them descriptive and independent of result values. Never copy ERP records or figures into captions.");
     if !keys.is_empty() {
         description.push_str(&format!(
             " Addon: optional panel and key from {}.",
@@ -190,32 +198,56 @@ pub async fn check(tx: &mut Transaction, definition: &str) -> Result<()> {
     crate::insights::validate_surface(tx, definition).await
 }
 
-// The panel definitions come from verified ERP reads, never the provider's data model.
-// Their titles describe field names. Omit all generated captions, notes and record values.
-fn receipt(components: &Json, panels: &[Json], lang: &str) -> Result<Option<Json>> {
-    let Some(nodes) = components.as_array() else {
-        return Err(Error::invariant("Missing UI components."));
-    };
-    let mut shape = Vec::new();
-    for node in nodes {
-        if matches!(node["component"].as_str(), Some("ActionForm" | "Artifact")) {
-            return Ok(None);
-        }
-        let mut item = node
-            .as_object()
-            .cloned()
-            .ok_or_else(|| Error::invariant("Invalid UI component."))?;
-        item.retain(|key, _| !matches!(key.as_str(), "text" | "title" | "label" | "labels"));
-        shape.push(item);
-    }
-    if panels.is_empty() {
-        return Ok(Some(json!(shape)));
-    }
-    Ok(Some(json!({"version":VERSION,"catalogId":CATALOG_ID,
-        "components":shape,"panels":panels,"lang":lang})))
+pub(crate) fn bound(nodes: &[Json]) -> bool {
+    nodes
+        .iter()
+        .any(|node| matches!(node["component"].as_str(), Some("ActionForm" | "Artifact")))
 }
 
-/// Keep only the structure and verified aggregate definitions needed to revisit an analysis.
+// Only the structure is useful to the next model turn. Never replay the owner's captions.
+fn layout_hint(mut components: Json) -> Result<Json> {
+    let invalid = || Error::validation("Invalid dashboard history.");
+    for node in components.as_array_mut().ok_or_else(invalid)? {
+        node.as_object_mut().ok_or_else(invalid)?.retain(|key, _| {
+            matches!(
+                key.as_str(),
+                "id" | "component"
+                    | "children"
+                    | "panel"
+                    | "panels"
+                    | "field"
+                    | "kind"
+                    | "variant"
+                    | "key"
+            )
+        });
+    }
+    Ok(components)
+}
+
+// Select the final presentation and the verified ERP definitions explicitly. The response
+// also contains result rows, source domains for individual groups and possibly prefill.
+fn receipt(surface: &Json, revise: bool) -> Result<Option<Json>> {
+    let invalid = || Error::invariant("Invalid dashboard presentation.");
+    let components = &surface["components"];
+    if bound(components.as_array().ok_or_else(invalid)?) {
+        return Ok(None);
+    }
+    let model = &surface["dataModel"];
+    let panels = model["panels"].as_array().ok_or_else(invalid)?;
+    if panels.is_empty() {
+        return layout_hint(components.clone()).map(Some);
+    }
+    if !plain(&model["title"], 160) {
+        return Err(invalid());
+    }
+    validate_layout(components, panels.len())?;
+    Ok(Some(json!({"version":VERSION,"catalogId":CATALOG_ID,
+        "title":model["title"],"components":components,"panels":panels,
+        "lang":model["lang"],"revise":revise})))
+}
+
+/// Keep the owner's presentation apart from model history and volatile ERP results.
 ///
 /// # Errors
 /// Fails if the submission is no longer owned by this user.
@@ -223,16 +255,34 @@ pub async fn remember(
     tx: &mut Transaction,
     session: i64,
     request: Uuid,
-    components: &Json,
-    panels: &[Json],
-    lang: &str,
+    surface: &Json,
+    revise: bool,
 ) -> Result<()> {
-    let Some(saved) = receipt(components, panels, lang)? else {
+    let Some(saved) = receipt(surface, revise)? else {
         return Ok(());
     };
     let uid = tx.env().user_id().get();
-    if tx.execute("UPDATE ai_submission SET ui_layout=$1::text::jsonb WHERE session_id=$2 AND request_id=$3::text::uuid AND owner_user_id=$4",
-        &[&saved.to_string(),&session,&request.to_string(),&uid]).await? !=1 {
+    // Link revisions by request, not transcript position. An older view can become inaccessible.
+    if tx
+        .execute(
+            "UPDATE ai_submission s SET ui_layout=
+           CASE WHEN $5 THEN $1::text::jsonb || jsonb_build_object('replaces',
+             (SELECT p.request_id FROM ai_submission p WHERE p.session_id=s.session_id
+              AND p.owner_user_id=s.owner_user_id AND p.id<s.id AND p.ui_layout IS NOT NULL
+              ORDER BY p.id DESC LIMIT 1))
+           ELSE $1::text::jsonb END
+         WHERE s.session_id=$2 AND s.request_id=$3::text::uuid AND s.owner_user_id=$4",
+            &[
+                &saved.to_string(),
+                &session,
+                &request.to_string(),
+                &uid,
+                &(revise && saved.is_object()),
+            ],
+        )
+        .await?
+        != 1
+    {
         return Err(Error::access("The assistant conversation is unavailable."));
     }
     Ok(())
@@ -252,20 +302,22 @@ pub async fn previous(tx: &mut Transaction, session: i64) -> Result<Option<Strin
         FROM ai_submission q JOIN ai_session s ON s.id=q.session_id
         WHERE s.id=$1 AND s.owner_user_id=$2 AND s.company_id=$3 AND q.ui_layout IS NOT NULL ORDER BY q.id DESC LIMIT 1",
         &[&session,&env.user_id().get(),&company]).await?;
-    Ok(rows.first().and_then(|r| r.get(0)))
+    let Some(raw) = rows.first().and_then(|r| r.get::<_, Option<&str>>(0)) else {
+        return Ok(None);
+    };
+    let components =
+        serde_json::from_str(raw).map_err(|_| Error::invariant("Invalid dashboard history."))?;
+    Ok(Some(layout_hint(components)?.to_string()))
 }
 
-// Rebuild required labels from structure only. The browser localizes them for this answer.
-fn report_components(components: &mut Json) -> Result<()> {
+// Older dashboards only retained the structure. Synthesize labels only for those receipts.
+fn legacy_labels(components: &mut Json) -> Result<()> {
     let invalid = || Error::validation("Invalid dashboard history.");
     let nodes = components.as_array_mut().ok_or_else(invalid)?;
     let mut kinds = BTreeMap::new();
     for item in nodes.iter() {
         let id = item["id"].as_str().ok_or_else(invalid)?;
         let kind = item["component"].as_str().ok_or_else(invalid)?;
-        if matches!(kind, "ActionForm" | "Artifact") {
-            return Err(invalid());
-        }
         kinds.insert(id.to_owned(), kind.to_owned());
     }
     for node in nodes {
@@ -290,18 +342,45 @@ fn report_components(components: &mut Json) -> Result<()> {
     Ok(())
 }
 
+// Remove browser-only metadata before passing the original surface to the strict catalog.
+fn presentation(surface: &mut Json, turn: &str) -> Result<Json> {
+    let invalid = || Error::validation("Invalid dashboard history.");
+    if bound(surface["components"].as_array().ok_or_else(invalid)?)
+        || surface["panels"].as_array().is_none_or(Vec::is_empty)
+    {
+        return Err(invalid());
+    }
+    let fields = surface.as_object_mut().ok_or_else(invalid)?;
+    let lang = fields.remove("lang").ok_or_else(invalid)?;
+    if !matches!(lang.as_str(), Some("id_ID" | "en_US")) {
+        return Err(invalid());
+    }
+    let mut result = json!({"surfaceId":turn,"lang":lang});
+    if let Some(title) = fields.remove("title") {
+        if !plain(&title, 160) {
+            return Err(invalid());
+        }
+        result["title"] = title;
+        for key in ["revise", "replaces", "view"] {
+            if let Some(value) = fields.remove(key) {
+                result[key] = value;
+            }
+        }
+    } else {
+        legacy_labels(&mut surface["components"])?;
+    }
+    Ok(result)
+}
+
 /// Recheck the saved aggregate definitions under the current reader before returning any query.
 pub(crate) async fn dashboard(tx: &mut Transaction, raw: &str, turn: &str) -> Result<Json> {
     let mut surface: Json =
         serde_json::from_str(raw).map_err(|_| Error::validation("Invalid dashboard history."))?;
-    let lang = surface
-        .as_object_mut()
-        .and_then(|v| v.remove("lang"))
-        .ok_or_else(|| Error::validation("Missing dashboard language."))?;
-    report_components(&mut surface["components"])?;
+    let mut report = presentation(&mut surface, turn)?;
     let definition = json!({"surface":surface}).to_string();
-    let panels = crate::insights::surface_queries(tx, &definition).await?;
-    Ok(json!({"surfaceId":turn,"lang":lang,"components":surface["components"],"panels":panels}))
+    report["panels"] = json!(crate::insights::surface_queries(tx, &definition).await?);
+    report["components"] = surface["components"].take();
+    Ok(report)
 }
 
 #[cfg(test)]
@@ -313,10 +392,72 @@ mod tests {
             json!({"id":"root","component":"ActionForm","name":"sale.order.action_confirm"}),
             json!({"id":"root","component":"Artifact","index":0}),
         ] {
-            let mut tree = json!([node]);
-            assert!(receipt(&tree, &[], "id_ID").unwrap().is_none());
-            assert!(report_components(&mut tree).is_err());
+            let mut saved = json!({"components":[node],"panels":[{}],"lang":"id_ID"});
+            assert!(receipt(&saved, false).unwrap().is_none());
+            assert!(presentation(&mut saved.clone(), "one").is_err());
+            saved["title"] = json!("Contoh");
+            assert!(presentation(&mut saved, "one").is_err());
         }
+    }
+
+    #[test]
+    fn receipt_keeps_presentation_out_of_provider_hints_and_omits_live_values() {
+        let components = json!([
+            {"component":"Row","id":"root","children":["note","plot"]},
+            {"component":"Text","id":"note","text":"Private note"},
+            {"component":"Chart","id":"plot","panel":0,"title":"Private plot","variant":"line"}
+        ]);
+        let mut surface = json!({"components":components,"dataModel":{
+            "title":"Private report","lang":"id_ID","panels":[{"title":"Record count"}],
+            "data":[{"records":[{"id:count":123}]}],"prefill":{"root":{"extra":1}},"artifacts":[{}]
+        }});
+        let mut saved = receipt(&surface, true).unwrap().unwrap();
+        assert_eq!(
+            saved,
+            json!({"version":VERSION,"catalogId":CATALOG_ID,
+            "title":"Private report","lang":"id_ID","revise":true,
+            "components":components,"panels":[{"title":"Record count"}]})
+        );
+        saved["view"] = json!({"together":true});
+        let meta = presentation(&mut saved, "turn").unwrap();
+        assert_eq!(meta["view"]["together"], true);
+        assert_eq!(saved["components"], components);
+        assert!(saved.get("view").is_none());
+        assert!(
+            !layout_hint(components)
+                .unwrap()
+                .to_string()
+                .contains("Private")
+        );
+        for title in ["", "   ", "<script>", "a\tb"] {
+            surface["dataModel"]["title"] = json!(title);
+            assert!(receipt(&surface, false).is_err());
+        }
+        let note = json!({"components":[{"id":"root","component":"Text","text":"Private note"}],
+            "dataModel":{"panels":[]}});
+        assert_eq!(
+            receipt(&note, false).unwrap().unwrap(),
+            json!([{"id":"root","component":"Text"}])
+        );
+    }
+
+    #[test]
+    fn legacy_receipts_keep_structural_fallbacks_without_guessing_a_title() {
+        let mut saved = json!({"lang":"id_ID","panels":[{}],"components":[
+            {"id":"root","component":"Column","children":["note","filter","tabs"]},
+            {"id":"note","component":"Text"},
+            {"id":"filter","component":"Filter","field":"state","panels":[0],"kind":"choice"},
+            {"id":"tabs","component":"Tabs","children":["plot","rows"]},
+            {"id":"plot","component":"Chart","panel":0},
+            {"id":"rows","component":"Table","panel":0}
+        ]});
+        let meta = presentation(&mut saved, "turn").unwrap();
+        assert_eq!(meta, json!({"surfaceId":"turn","lang":"id_ID"}));
+        let nodes = &saved["components"];
+        assert_eq!(nodes[1]["component"], "Divider");
+        assert_eq!(nodes[2]["label"], "state");
+        assert_eq!(nodes[3]["labels"], json!(["Chart", "Table"]));
+        validate_layout(nodes, 1).unwrap();
     }
 
     #[test]

@@ -10,6 +10,7 @@ pub mod compact;
 pub mod config;
 pub mod context_cache;
 pub mod conversation;
+mod dashboard_view;
 pub mod encoding;
 pub mod implementation;
 mod insights;

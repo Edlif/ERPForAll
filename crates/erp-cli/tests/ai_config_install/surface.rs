@@ -57,8 +57,9 @@ fn interactive_dashboard_uses_the_authenticated_read_and_can_be_revised() {
         let (port, _dir, serving) = serve(&db, &retail, &endpoint).await;
         let company = retail.company;
         let mut session = None::<i64>;
+        let original = "218aa7ed-baf4-4194-bb53-ebfa91395519";
         for (request, revise) in [
-            ("218aa7ed-baf4-4194-bb53-ebfa91395519", false),
+            (original, false),
             ("34d388c3-9667-47e7-8478-2df94704d65e", true),
         ] {
             let database = db.name().to_owned();
@@ -94,6 +95,8 @@ fn interactive_dashboard_uses_the_authenticated_read_and_can_be_revised() {
                 assert!(!instructions.contains("pivot or dashboard, use render_canvas"));
                 if revise {
                     assert!(first["messages"].to_string().contains("previous_layout"));
+                    assert!(!first["messages"].to_string().contains("Contoh dashboard"));
+                    assert!(!first["messages"].to_string().contains("Contoh filter"));
                 }
                 let prior = if revise {
                     None
@@ -109,12 +112,12 @@ fn interactive_dashboard_uses_the_authenticated_read_and_can_be_revised() {
                     Some(super::history_turn::exchange(&provider, prose, "stop").await)
                 };
                 let layout = json!([{"id":"root","component":"Grid","children":["choice","plot"]},
-                    {"id":"choice","component":"Filter","field":"state","panels":[0],"kind":"choice","label":"Status"},
+                    {"id":"choice","component":"Filter","field":"state","panels":[0],"kind":"choice","label":"Contoh filter"},
                     {"id":"plot","component":"Chart","variant":if revise {"line"} else {"bar"},"panel":0}]);
                 let compose = tool(
                     "dashboard",
                     "compose_ui",
-                    json!({"title":"Orders","revise":revise,"components_json":layout.to_string()}),
+                    json!({"title":if revise {"Contoh updated"} else {"Contoh dashboard"},"revise":revise,"components_json":layout.to_string()}),
                 );
                 let received =
                     super::history_turn::exchange(&provider, compose, "tool_calls").await;
@@ -159,6 +162,19 @@ fn interactive_dashboard_uses_the_authenticated_read_and_can_be_revised() {
             assert_eq!(records, source["groups"]);
             assert_eq!(view["dataModel"]["panels"][0]["model"], "sale.order");
             assert!(result.get("canvas").is_none());
+            let mut tx = retail.orm.begin(retail.users[1]).await.unwrap();
+            let history =
+                erp_addon_ai_base::conversation::transcript(&mut tx, session.unwrap(), true)
+                    .await
+                    .unwrap();
+            let saved = &history.last().unwrap()["dashboard"];
+            assert_eq!(saved["surfaceId"], request);
+            assert_eq!(saved["title"], view["dataModel"]["title"]);
+            assert_eq!(saved["components"], view["components"]);
+            assert_eq!(saved["revise"], revise);
+            assert_eq!(saved["replaces"], json!(revise.then_some(original)));
+            assert!(saved.get("data").is_none());
+            tx.rollback().await.unwrap();
         }
         serving.abort();
         let _cancelled = serving.await;

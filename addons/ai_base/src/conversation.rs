@@ -31,7 +31,7 @@ pub struct AiSubmission {
     /// Private, short-lived confirmation data. Never included in a transcript or export.
     #[field(json)]
     pub ui_proposal: Option<Json>,
-    /// Layout and aggregate definitions without result rows, generated captions or bound forms.
+    /// Owner-only dashboard presentation and aggregate definitions, never rows or bound forms.
     #[field(json)]
     pub ui_layout: Option<Json>,
 }
@@ -40,7 +40,7 @@ const VOLATILE_ANSWER: &str =
     "ERP data was used for this answer. Ask for the current figures to refresh it.";
 const OVERSIZED_ANSWER: &str = "This reply exceeded the saved history limit.";
 
-fn identity(tx: &Transaction) -> Result<(i64, i64)> {
+pub(crate) fn identity(tx: &Transaction) -> Result<(i64, i64)> {
     let env = tx.env();
     if !crate::ordinary_user(&env) {
         return Err(Error::access("An interactive user is required."));

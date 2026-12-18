@@ -20,6 +20,7 @@ export interface SurfaceArtifact {
   prefill?: Record<string, Record<string, unknown>>;
   surfaceId?: string;
   revision?: number;
+  view?: {together?:boolean; selected:[string,string][]; charts:[string,ChartMode][]};
 }
 export interface SurfaceHost {
   company: number;
@@ -57,7 +58,8 @@ function prepare(artifact: SurfaceArtifact) {
       return !!chart && views.some(v => v.component === "Table" && v.panel === chart.panel);
     });
     const pair = pairs.length === 1 ? pairs[0] : undefined;
-    return {layout, filters, forms, charts: new Map<string, ChartMode>(), pair, together: pair?.component !== "Tabs"};
+    return {layout, filters, forms, charts:new Map(artifact.view?.charts), pair,
+      together:artifact.view?.together ?? pair?.component !== "Tabs"};
   } catch (error) {
     layout.dispose();
     throw error;
@@ -76,12 +78,38 @@ class SurfaceState {
   current: ReturnType<typeof prepare>;
   pending?: AbortController;
   error?: string;
+  viewError?: string;
+  private writes = Promise.resolve();
 
   constructor(readonly artifact: SurfaceArtifact, readonly company: number) {
     this.current = prepare(artifact);
+    for (const [id, child] of artifact.view?.selected ?? []) this.selected.set(id, child);
   }
 
   notify(update: Update) { for (const mount of this.mounts.keys()) mount(update); }
+
+  choose(host: SurfaceHost) {
+    this.notify("controls");
+    const {rpc} = host, {surfaceId: request, view} = this.artifact;
+    if (!view || !request || !rpc || !host.sessionId) return;
+    const {pair, together, charts, layout} = this.current;
+    // Only presentation choices belong in history. Never send filters or ERP values.
+    const next = {together:pair ? together : undefined, selected:[...this.selected], charts:[...charts]};
+    this.artifact.view = next;
+    this.writes = this.writes.then(async () => {
+      if (this.artifact.view !== next) return;
+      try {
+        const saved = await rpc.call("ai.session", "set_dashboard_view", {
+          request, view:JSON.stringify(next), context:{allowed_company_ids:[this.company]},
+        });
+        if (saved !== true) throw new Error("Unconfirmed dashboard preference.");
+        if (this.artifact.view === next) this.viewError = undefined;
+      } catch {
+        if (this.artifact.view === next) this.viewError = layout.t("This view could not be saved to history.");
+      }
+      this.notify("controls");
+    });
+  }
 
   async refresh(host: SurfaceHost, update: Update = "data") {
     if (!host.rpc || !this.mounts.size) return;
@@ -118,6 +146,7 @@ class SurfaceState {
       if (!page || !("labels" in page) || !page.children.includes(selected)) this.selected.delete(id);
     }
     this.pending?.abort(); this.pending = undefined; this.error = undefined;
+    this.viewError = undefined;
     this.current.layout.dispose();
     this.current = updated;
     Object.assign(this.artifact, next, {artifacts: next.artifacts, prefill: undefined});
@@ -162,7 +191,7 @@ function mountContents(root: HTMLElement, state: SurfaceState, host: SurfaceHost
   if (pair) {
     const toggle = button("", () => {
       state.current.together = !state.current.together;
-      state.notify("controls");
+      state.choose(host);
     });
     toggle.classList.add("ai-layout-switch");
     sync.add(() => {
@@ -225,7 +254,7 @@ function mountContents(root: HTMLElement, state: SurfaceState, host: SurfaceHost
   function render(node: SurfaceNode): HTMLElement {
     if (node === pair) {
       return pages(asTabs(pair), pair.children.map(child), state.selected, sync,
-        () => state.notify("controls"), t, () => state.current.together);
+        () => state.choose(host), t, () => state.current.together);
     }
     switch (node.component) {
       case "Column": case "Row": case "Card": case "Grid": {
@@ -234,7 +263,7 @@ function mountContents(root: HTMLElement, state: SurfaceState, host: SurfaceHost
         return group;
       }
       case "Stepper": case "Tabs":
-        return pages(node, node.children.map(child), state.selected, sync, () => state.notify("controls"), t);
+        return pages(node, node.children.map(child), state.selected, sync, () => state.choose(host), t);
       case "Text": return element("p", node.text);
       case "Badge": return element("span", node.text);
       case "Alert": {
@@ -270,7 +299,7 @@ function mountContents(root: HTMLElement, state: SurfaceState, host: SurfaceHost
               const hasTable = layout.surface.components.some(c => c.component === "Table" && c["panel"] === node.panel);
               chartModes(panel, shown, hasTable, variant => {
                 charts.set(node.id, variant);
-                state.notify("controls");
+                state.choose(host);
                 body.querySelector<HTMLButtonElement>('.ai-chart-modes [aria-pressed="true"]')?.focus({preventScroll:true});
               }, t);
             }
@@ -296,10 +325,10 @@ function mountContents(root: HTMLElement, state: SurfaceState, host: SurfaceHost
   }
   function update(data: boolean) {
     for (const apply of sync) apply();
+    status.setAttribute("role", state.error || state.viewError ? "alert" : "status");
+    status.textContent = state.error ?? (state.pending ? t("Updating report…") : state.viewError ?? "");
     if (!data) return;
     root.setAttribute("aria-busy", String(!!state.pending));
-    status.setAttribute("role", state.error ? "alert" : "status");
-    status.textContent = state.error ?? (state.pending ? t("Updating report…") : "");
     for (const draw of reports) draw();
   }
   update(true);
@@ -321,6 +350,7 @@ export function renderSurface(artifact: SurfaceArtifact, host: SurfaceHost): Sur
     if (update === "layout") {
       contents.dispose();
       contents = mountContents(root, state, host);
+      root.dispatchEvent(new Event("erp:surface-revised", {bubbles:true}));
     } else contents.update(update === "data");
   };
   state.mounts.set(listen, host); live.set(artifact, state);

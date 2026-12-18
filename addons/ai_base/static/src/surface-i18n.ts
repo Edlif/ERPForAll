@@ -15,6 +15,7 @@ const captions: Record<string, string> = {
   "Chart": "Grafik",
   "Table": "Tabel",
   "Dashboard": "Dasbor",
+  "This view could not be saved to history.": "Pilihan tampilan ini gagal disimpan ke riwayat.",
   "Could not display this view. Ask for a fresh report.": "Tampilan ini tidak dapat dimuat. Minta laporan baru.",
   "This interactive view is unavailable. Ask for a fresh view or a text summary.": "Tampilan interaktif ini tidak tersedia. Minta tampilan baru atau ringkasan teks.",
   "Your interactive view is ready.": "Tampilan interaktif siap digunakan.",

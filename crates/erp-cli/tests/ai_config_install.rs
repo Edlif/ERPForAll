@@ -28,6 +28,8 @@ mod consolidated_sales;
 mod conversation;
 #[path = "ai_config_install/correction_turn.rs"]
 mod correction_turn;
+#[path = "ai_config_install/dashboard_view.rs"]
+mod dashboard_view;
 #[path = "ai_config_install/find_models.rs"]
 mod find_models;
 #[path = "ai_config_install/history_turn.rs"]

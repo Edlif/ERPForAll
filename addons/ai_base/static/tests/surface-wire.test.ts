@@ -85,7 +85,9 @@ test("a negotiated turn and revision share one live answer in chat and Canvas", 
   const request = vi.fn<typeof fetch>().mockImplementation(async (_url, init) => {
     const {request_id} = JSON.parse(String(init!.body));
     count++;
-    return Response.json({session_id:17,text:"View ready",ui:ui(request_id, "Part " + count),ui_revise:count > 1});
+    const result = ui(request_id, "Part " + count);
+    result.createSurface.dataModel.title = "Overview " + count;
+    return Response.json({session_id:17,text:"View ready",ui:result,ui_revise:count > 1});
   });
   const chat = assistantSession({}, 7, "test", {userId:51, request, history:readHistoryPolicy(history)});
   const views = assistantViews({},chat,7,"test");
@@ -105,6 +107,8 @@ test("a negotiated turn and revision share one live answer in chat and Canvas", 
   expect(views.inChat(answer)).toBe(inline);
   expect(inline.textContent).toContain("Part 2");
   expect(stage.node.textContent).toContain("Part 2");
+  expect(stage.node.querySelector(".studio-picker option")?.textContent).toContain("Overview 2");
+  expect(stage.node.querySelector(".studio-tab")?.textContent).toContain("Overview 2");
   expect(stage.node.querySelectorAll(".ai-surface")).toHaveLength(1);
   expect(stage.node.querySelectorAll(".ai-surface-toolbar .canvas-card-btn-close")).toHaveLength(1);
   expect(inline.querySelector(".canvas-card-btn-close")).toBeNull();
@@ -114,6 +118,34 @@ test("a negotiated turn and revision share one live answer in chat and Canvas", 
   stage.dispose();
   clearProtectedTabState();
   expect(chat.conversationId).toBeUndefined();
+});
+
+test("chat and Canvas save only the latest presentation, and surface a failed write", async () => {
+  const request = crypto.randomUUID();
+  const wire = {version:"1.0",createSurface:{catalogId,surfaceId:request,sendDataModel:false,components:[
+    {id:"root",component:"Row",children:["plot","rows"]},
+    {id:"plot",component:"Chart",variant:"line",panel:0},{id:"rows",component:"Table",panel:0},
+  ],dataModel:{title:"Report",lang:"id_ID",artifacts:[],prefill:{},panels:[
+    {title:"Contoh",model:"sale.order",domain:[],groupby:["state"],aggregates:["id:count"],limit:8,order:""},
+  ],data:[{source_model:"sale.order",source_domain:[],records:[{state:"sale","id:count":3}],series:[{label:"sale",value:3}]}]}}};
+  const answer = surfaceAnswer(wire,request);
+  const call = vi.fn().mockResolvedValueOnce(true).mockRejectedValueOnce(new Error("Denied"));
+  const host = {company:7,sessionId:17,rpc:{call}};
+  const chat = renderSurface(answer,host), canvas = renderSurface(answer,host);
+  chat.querySelector<HTMLButtonElement>(".ai-layout-switch")!.click();
+  canvas.querySelector<HTMLButtonElement>(".ai-chart-modes button[aria-pressed=false]")!.click();
+  chat.querySelectorAll<HTMLButtonElement>("[role=tab]")[1]!.click();
+  await vi.waitFor(() => expect(call).toHaveBeenCalledTimes(1));
+  const expected = {together:false,selected:[["root","rows"]],charts:[["plot","bar"]]};
+  expect(call).toHaveBeenCalledWith("ai.session","set_dashboard_view",{
+    request,view:JSON.stringify(expected),context:{allowed_company_ids:[7]},
+  });
+  expect(canvas.querySelector("[role=tab][aria-selected=true]")?.textContent).toBe("Tabel");
+  canvas.querySelector<HTMLButtonElement>(".ai-layout-switch")!.click();
+  await vi.waitFor(() => expect(chat.querySelector("[role=alert]")?.textContent).toContain("gagal disimpan"));
+  expect(canvas.querySelector(".ai-surface-pair")).not.toBeNull();
+  expect(() => surfaceAnswer(wire,request,undefined,{...expected,records:[]})).toThrow();
+  chat.dispose(); canvas.dispose();
 });
 
 test.each([catalogId, "other"])("wrong request or unknown catalog %s preserves the safe answer only", async advertised => {

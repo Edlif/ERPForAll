@@ -131,10 +131,7 @@ impl Composer {
             || Error::validation("Use a short title and a valid compose_ui components_json array.");
         let spec: Compose =
             serde_json::from_value(call.arguments().clone()).map_err(|_| invalid())?;
-        if spec.title.trim().is_empty()
-            || spec.title.len() > 160
-            || spec.components_json.len() > 32768
-        {
+        if !ui::valid_title(&spec.title) || spec.components_json.len() > 32768 {
             return Err(invalid());
         }
         let mut nodes: Vec<Json> =
@@ -268,15 +265,6 @@ impl Composer {
             return Ok(());
         };
         operation::bind_actions(tx, session, request, &layout.actions, aliases).await?;
-        ui::remember(
-            tx,
-            session,
-            request,
-            &layout.components,
-            &layout.panels,
-            self.lang,
-        )
-        .await?;
         let artifacts = if layout
             .components
             .as_array()
@@ -294,6 +282,14 @@ impl Composer {
                 "The interactive result exceeds 512 KiB. Narrow the data.",
             ));
         }
+        ui::remember(
+            tx,
+            session,
+            request,
+            &message["createSurface"],
+            layout.revise,
+        )
+        .await?;
         reply["ui"] = message;
         reply["ui_revise"] = json!(layout.revise);
         Ok(())

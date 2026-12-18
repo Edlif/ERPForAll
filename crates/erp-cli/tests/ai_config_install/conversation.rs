@@ -16,16 +16,21 @@ fn restored_dashboard_rechecks_the_reader_and_keeps_queries_out_of_model_history
             .await
             .unwrap();
         let tree = json!([
-            {"id":"root","component":"Column","children":["note","status","views"]},
+            {"id":"root","component":"Column","children":["note","status","views","badge","alert"]},
             {"id":"note","component":"Text","text":"Private note"},
             {"id":"status","component":"Filter","kind":"choice","field":"state","panels":[0],"label":"Private filter"},
             {"id":"views","component":"Tabs","children":["plot","table"],"labels":["Private plot","Private rows"]},
             {"id":"plot","component":"Chart","panel":0,"variant":"bar","title":"Private caption"},
-            {"id":"table","component":"Table","panel":0}
+            {"id":"table","component":"Table","panel":0,"title":"Private detail"},
+            {"id":"badge","component":"Badge","text":"Private status"},
+            {"id":"alert","component":"Alert","text":"Private warning"}
         ]);
         let panel = json!({"title":"Record count by state","model":"sale.order",
             "groupby":["state"],"aggregates":["id:count"],"domain":[],"limit":8,"order":""});
-        erp_addon_ai_base::ui::remember(&mut tx, id, turn, &tree, &[panel], "id_ID")
+        let surface = json!({"components":tree,"dataModel":{
+            "panels":[panel],"lang":"id_ID","title":"Private dashboard","data":[{"records":[]}]
+        }});
+        erp_addon_ai_base::ui::remember(&mut tx, id, turn, &surface, false)
             .await
             .unwrap();
         assert!(
@@ -40,21 +45,26 @@ fn restored_dashboard_rechecks_the_reader_and_keeps_queries_out_of_model_history
         let report = &browser[1]["dashboard"];
         assert_eq!(report["surfaceId"], turn.to_string());
         assert_eq!(report["lang"], "id_ID");
-        assert_eq!(report["components"][3]["labels"], json!(["Chart", "Table"]));
+        assert_eq!(report["title"], "Private dashboard");
+        assert_eq!(report["components"], tree);
+        assert_eq!(report["revise"], false);
+        assert!(report.get("replaces").is_none());
         assert_eq!(report["panels"][0]["method"], "web_read_group");
         assert_eq!(
             report["panels"][0]["args"]["context"]["allowed_company_ids"],
             json!([retail.company])
         );
-        assert!(!report.to_string().contains("Private"));
         assert!(report.get("data").is_none());
+        assert!(report["panels"][0].get("records").is_none());
         let provider = transcript(&mut tx, id, false).await.unwrap();
         assert!(provider[1].get("dashboard").is_none());
+        assert!(!json!(provider).to_string().contains("Private"));
         let hint = erp_addon_ai_base::ui::previous(&mut tx, id)
             .await
             .unwrap()
             .unwrap();
         assert!(!hint.contains("sale.order") && !hint.contains("Private"));
+        assert!(hint.contains("views"));
         tx.commit().await.unwrap();
         drop(tx);
 

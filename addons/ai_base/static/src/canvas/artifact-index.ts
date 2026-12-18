@@ -105,6 +105,13 @@ export function artifactIndex(panels: HTMLElement, empty: HTMLElement, changed: 
     panel.id = id; panel.hidden = true; panel.dataset["artifactType"] = kind;
     panel.setAttribute("role","tabpanel"); panel.setAttribute("aria-labelledby",tab.id); panel.tabIndex = 0;
     option.value = id; option.textContent = `${title} · ${label}`;
+    if (kind === "surface") panel.addEventListener("erp:surface-revised", () => {
+      const revised = panel.querySelector(".ai-surface")?.getAttribute("aria-label");
+      if (revised) {
+        name.textContent = revised;
+        option.textContent = `${revised} · ${label}`;
+      }
+    });
     entries.set(id,{panel,tab,option}); tabs.append(tab); picker.append(option);
     empty.remove(); panels.append(panel);
     if (!selected || activate) select(id);
