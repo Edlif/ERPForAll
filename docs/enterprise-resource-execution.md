@@ -1,0 +1,63 @@
+# Enterprise Resource Execution (ERX)
+
+A sales team wants to know which quotations are about to expire, who owns the next action and whether it happened. The optional [ERX app](../addons/erx/manifest.toml) answers those questions for the signed-in salesperson. The first workflow schedules one internal activity at a time. You keep control of customer contact and of any decision to confirm an order.
+
+[Try the public simulation in English](https://erfora.org/en/erx/) or [Bahasa Indonesia](https://erfora.org/id/erx/). The simulation uses fictional data and allows comparing several proposals. In the application each confirmation covers one quotation.
+
+## My work across applications
+
+Install ERX in a test database and give an internal user **ERX → My work** (`erx.group_work`). Open **ERX → My work** to see activity groups for the selected company context. A project task and a quotation appear in different groups when both have assigned activities and their source documents are visible. Open an overdue group to inspect the matching records. Resolve the work on the original documents and refresh the list.
+
+The summary uses the Mail activity menu's bounded scan. A readable document with multiple activities is counted at its most urgent deadline. The due counter covers overdue and today's work. Upcoming work appears separately. The **My Activities** list is available for a full review. An activity without a readable document can appear under Other Activities without exposing the document.
+
+When the Approvals menu is available, the review count opens the same approval inbox. Workflow stages, separation of duties and history remain with Approvals. The work role grants no additional source document access or business decision rights. It does not include the Sales follow-up role.
+
+## Evaluate quotation follow-ups
+
+1. Use a [test installation](install.md) built from a revision containing `erx`. Include the `erx` client assets in the browser build. Install **ERX** explicitly in Apps. Its direct dependencies are Base, Web, Mail and Sales.
+2. Grant an internal test salesperson the **Quotation follow-ups** role under ERX and the ordinary Sales user role. Their technical IDs are `erx.group_user` and `sales_team.group_sale_salesman`. The first role includes My work and does not grant Sales access. Use a normal user session in the relevant company.
+3. In Sales, prepare a sample quotation assigned to that person. Give it an expiration date within the next seven calendar dates, including today. Mark it sent in the test environment. Keep outbound delivery disabled.
+4. Open **ERX → Quotation follow-ups** or use the shortcut in Sales. Choose **Needs follow-up**. Check the quotation, select **Review**, then **Schedule activity**. The resulting To-Do belongs to you and is due today. You can cancel the review without creating anything.
+5. Open **View receipt**. Check the quotation, salesperson, deadline and activity number. Find the activity on the quotation and complete it after the work is done. Refresh the queue to check the new status. A completed task does not establish a sale.
+6. In **ERX → Follow-up log**, use the list and form to inspect a receipt. Pivot and graph views count recorded scheduling events. They cannot establish conversion, revenue or incremental impact.
+
+## How ERP makes the decision
+
+| Step | Behavior |
+| --- | --- |
+| Detect | On open or refresh, read the user's sent quotations in the active company from the local date through six days later. Earlier expirations appear first. Nothing is queued in the background. |
+| Check coverage | Existing visible activities on the quotation count too. An open activity takes precedence. Otherwise a completion within the expiration window can cover the quotation. A receipt survives removal of the original activity. |
+| Review | The server returns a source revision bound to company, salesperson, document, day, expiration and last write. The client sends the selected ID and revision back. The revision by itself grants no access. |
+| Execute | Check roles and source read/write rights, lock the quotation, reread it and recheck eligibility. Create the internal task as the caller. Read back the activity, verify its fields and append the receipt in the same transaction. A failed check rolls it back. |
+| Reconcile | A unique company, quotation and expiration date identifies each cycle. Replaying the same valid request returns the original receipt. A changed source requires a fresh review. A separate manual task created concurrently outside ERX is outside this guarantee. |
+
+Only the salesperson's own receipts for readable quotations are visible. Ordinary users cannot create receipts directly, edit them or remove them. The server elevates only to append verified receipt values. This action neither submits a business approval nor changes quotation status. Existing [approval rules](approval-integrations.md) still apply at their source.
+
+The queue runs without an AI provider. The model-level `erx.execution.preview` method is eligible for read-only assistant discovery subject to the company's assistant settings and caller access. `action_schedule` is available for explicit confirmation in the application and is excluded from assistant discovery. No AI output determines eligibility, quantities, recipients or dates.
+
+## Troubleshooting
+
+| Symptom | Check |
+| --- | --- |
+| Missing menu or access denied | Check installation, current browser bundle, both roles, company and source permissions. Use a normal interactive session. Elevated, impersonated and scoped principals cannot use this queue. |
+| Empty list | Check ownership, Sent status, expiration, active company, user time zone and selected status. The first 100 eligible quotations are shown. A partial result is marked and all counts refer to those rows. |
+| A quotation already has a task | Inspect its activities. **In the log** means a receipt exists without a matching active task or visible completion. Reconcile the original activity before any manual follow-up. |
+| The source changed or a request timed out | Refresh and check the quotation and the log first. A new day, changed expiry, reassignment, cancellation or new task can invalidate a proposal. Avoid blind retries. |
+| Too many activities to verify | The check stops above 2,000 related activities. Review activity volume and coverage before scheduling more work. |
+
+For support, provide the app version, steps, visible status and a fictional reproduction in [Discussions](https://github.com/IndoERP/ERPForAll/discussions). Leave out customer details, screenshots of private records and credentials.
+
+## Verify a change
+
+Run the [development setup](development.md) first. The [installation and access test](../crates/erp-suite-sale/tests/sale_order/erx.rs) uses PostgreSQL. The [browser tests](../addons/erx/static/tests/queue.test.ts) exercise review, navigation, failures and retries.
+
+```sh
+cargo test --locked -p erp-addon-erx
+cargo test --locked -p erp-suite-sale --test sale_order erx::
+cargo test --locked -p erp-test-models --test access_entry_points
+python3 -I scripts/check-approval-inventory.py
+eval "$(scripts/web-toolchain.sh env)"
+(cd web && pnpm exec vitest run addons/erx/static/tests/queue.test.ts)
+```
+
+For another business workflow, start with the owning addon's records, scope, approval policy and evidence of success. Test changed records, denied access, duplicate requests and failed verification before allowing writes. This pilot does not install automatic purchasing, stock transfers, payments or a generic executor for arbitrary model calls.

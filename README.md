@@ -18,6 +18,14 @@
 
 **ERPForAll is in early development.** Use sample records for evaluation. The project is available under your choice of the MIT or Apache 2.0 license.
 
+## Enterprise Resource Execution (ERX)
+
+Start in **ERX → My work** to see which records need attention across your installed apps. Open the overdue activities for a team project, check what is due today and go to your approval inbox. The workspace uses your existing permissions.
+
+Which quotations need attention this week? The Sales workflow lists your sent quotations due to expire within seven calendar days. Review the proposed follow-up, confirm it and open the resulting activity on the quotation. ERPForAll checks access and the current quotation again before it schedules the task. A retry returns the existing receipt.
+
+The first workflow stays internal. You decide when to contact the customer. [Try the interactive example](https://erfora.org/en/erx/) · [Install, test and troubleshoot ERX](docs/enterprise-resource-execution.md)
+
 ## AI Assistant and Canvas Studio
 
 > Did orders keep growing after March? Count confirmed sales orders by month from January through June. Put the total above a line chart and a table, with one date filter for all three.

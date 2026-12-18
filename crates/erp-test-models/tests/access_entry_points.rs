@@ -1190,6 +1190,11 @@ fn stored_value_open_sites_are_listed() {
 /// leave the engine. replaces them with scoped elevation blocks where it can.
 const SUDO_SITES: &[(&str, usize, &str)] = &[
     (
+        "erx/lib.rs::append_receipt",
+        1,
+        "Append a server-derived receipt after checking the salesperson, quotation and internal activity under the caller's permissions.",
+    ),
+    (
         "survey/invite.rs::issue",
         1,
         "Only the survey manager can issue a link for a locked, validated questionnaire. The issuer and company come from the authenticated environment.",

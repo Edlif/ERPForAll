@@ -1,0 +1,129 @@
+/*! SPDX-License-Identifier: MIT OR Apache-2.0 */
+.erx-queue {
+  container: erx / inline-size;
+  box-sizing: border-box;
+  width: 100%;
+  max-width: 78rem;
+  margin-inline: auto;
+  padding: clamp(.8rem, 3vw, 2.25rem);
+  color: var(--text);
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+.erx-queue :is(h1, p, ol) { margin: 0; }
+.erx-queue > header, .erx-actions, .erx-message, .erx-preview {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: .65rem;
+}
+.erx-queue > header, .erx-preview { justify-content: space-between; gap: 1rem; }
+.erx-queue > header { margin-block-end: 1.5rem; }
+.erx-queue h1 {
+  margin-block: .3rem;
+  font-size: clamp(1.45rem, 3.2cqi, 2rem);
+  letter-spacing: -.025em;
+  line-height: 1.2;
+}
+.erx-company, .erx-queue .erp-button, .erx-link {
+  display: inline-flex;
+  align-items: center;
+  gap: .45rem;
+}
+.erx-company { color: var(--accent); font-weight: 600; font-size: .875rem; }
+.erx-company svg, .erx-message > svg { width: 1.1rem; height: 1.1rem; flex-shrink: 0; }
+.erx-period, .erx-loading, .erx-source span, .erx-expiry span, .erx-ref { color: var(--muted); }
+.erx-queue .erp-button { justify-content: center; min-height: 2.55rem; white-space: normal; }
+.erx-panel {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-panel);
+  box-shadow: var(--shadow-card);
+  overflow: clip;
+}
+.erx-filters { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); }
+.erx-filter {
+  display: grid;
+  align-content: space-between;
+  gap: .45rem;
+  padding: 1rem clamp(.7rem, 2cqi, 1.5rem);
+  border: 0;
+  border-radius: 0;
+  background: var(--surface-subtle);
+  color: var(--label);
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+}
+.erx-filter span { font-size: .875rem; font-weight: 500; }
+.erx-filter strong { font-size: 1.625rem; font-variant-numeric: tabular-nums; line-height: 1.1; }
+.erx-filter:not([aria-pressed=true]):hover { background: var(--hover); }
+.erx-filter[aria-pressed=true] {
+  color: var(--selected-text);
+  background: var(--selected);
+  box-shadow: inset 0 -3px var(--accent);
+}
+.erx-filter:focus-visible { outline: 2px solid var(--focus); outline-offset: -3px; }
+.erx-list { padding: 0; list-style: none; }
+.erx-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1.8fr) minmax(0, 1fr) minmax(0, 1fr) minmax(0, .85fr);
+  align-items: center;
+  padding: 1.05rem clamp(.8rem, 2cqi, 1.5rem);
+  gap: .85rem;
+  border-top: 1px solid var(--line);
+}
+.erx-source, .erx-expiry { display: grid; justify-items: start; gap: .2rem; min-width: 0; }
+.erx-source span, .erx-expiry span, .erx-ref { font-size: .85rem; }
+.erx-link {
+  min-width: 0;
+  max-width: 100%;
+  min-height: 1.5rem;
+  border: 0;
+  padding: 0;
+  background: transparent;
+  color: var(--accent);
+  font: inherit;
+  font-weight: 650;
+  text-align: start;
+  cursor: pointer;
+}
+.erx-link:hover { text-decoration: underline; }
+.erx-link svg { width: .9rem; height: .9rem; flex: none; }
+.erx-expiry[data-priority=today] span { color: var(--danger); font-weight: 600; }
+.erx-expiry strong { font-weight: 550; font-variant-numeric: tabular-nums; }
+.erx-status {
+  justify-self: start;
+  padding: .25rem .65rem;
+  font-size: .8rem;
+  font-weight: 600;
+  border-radius: var(--radius-pill);
+  color: var(--label);
+  background: var(--surface-subtle);
+}
+.erx-status[data-stage=ready], .erx-limit { color: var(--warning); background: var(--warning-bg); }
+.erx-status[data-stage=scheduled] { color: var(--info); background: var(--info-bg); }
+.erx-status[data-stage=completed], .erx-message { color: var(--success); background: var(--success-bg); }
+.erx-review, .erx-ref { justify-self: end; }
+.erx-review[aria-expanded=true] { color: var(--selected-text); border-color: var(--selected-line); background: var(--selected); }
+.erx-preview, .erx-message { border-radius: var(--radius-control); padding: 1rem; }
+.erx-preview { grid-column: 1 / -1; background: var(--surface-subtle); }
+.erx-preview p { margin-top: .15rem; color: var(--label); }
+.erx-message { margin-bottom: 1rem; }
+.erx-message:empty, .erx-empty[hidden] { display: none; }
+.erx-message .erx-link { margin-inline-start: auto; color: inherit; text-decoration: underline; }
+.erx-queue :is(.erx-loading, .erx-error, .erx-limit) { padding: 1rem 1.25rem; }
+.erx-error { color: var(--danger); }
+.erx-empty { display: grid; gap: .65rem; justify-items: center; padding: 2.5rem 1rem; text-align: center; }
+.erx-empty svg { width: 2rem; height: 2rem; color: var(--muted); }
+@container erx (max-width: 44rem) {
+  .erx-filters { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .erx-filter { display: flex; align-items: center; justify-content: space-between; gap: .4rem; padding: .8rem; }
+  .erx-filter:first-child { grid-column: 1 / -1; }
+  .erx-filter strong { font-size: 1.2rem; }
+  .erx-row { grid-template-columns: minmax(0, 1fr) minmax(0, .8fr); }
+  .erx-expiry { justify-items: end; text-align: end; }
+  .erx-queue .erp-button { min-height: 44px; }
+  .erx-actions { gap: .45rem; }
+  .erx-preview .erx-actions { width: 100%; justify-content: end; }
+}

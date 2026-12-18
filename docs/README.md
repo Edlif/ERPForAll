@@ -16,6 +16,8 @@ These guides follow `main`. For a released version, check the instructions at it
 
 ## Work in ERPForAll
 
+[Enterprise Resource Execution (ERX)](enterprise-resource-execution.md) walks through scheduling and verifying a follow-up on an expiring quotation.
+
 [Everyday procedures](operating-procedures.md) give steps and checks for common tasks. The [workspace guide](workspace.md) explains dashboards, Map, Period Grid, report drill-down and AI controls. [Browse screenshots](showcase/README.md) to see the views.
 
 | Team | Guides |

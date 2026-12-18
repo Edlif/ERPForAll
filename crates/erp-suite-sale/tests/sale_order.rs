@@ -26,6 +26,9 @@ mod crm_lifecycle;
 #[path = "sale_order/crm.rs"]
 mod crm;
 
+#[path = "sale_order/erx.rs"]
+mod erx;
+
 #[path = "sale_order/lines.rs"]
 mod lines;
 
@@ -147,6 +150,7 @@ fn system_for_pool(pool: erp_testkit::deadpool_postgres::Pool, stock: bool) -> M
                 &erp_addon_reporting::ADDON,
                 &erp_addon_sales_team::ADDON,
                 &erp_addon_sale::ADDON,
+                &erp_addon_erx::ADDON,
                 &erp_addon_utm::ADDON,
                 &erp_addon_crm::ADDON,
                 &erp_addon_sale_crm::ADDON,

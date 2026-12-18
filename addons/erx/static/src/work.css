@@ -1,0 +1,116 @@
+/*! SPDX-License-Identifier: MIT OR Apache-2.0 */
+.erx-work {
+  container: erx-work / inline-size;
+  box-sizing: border-box;
+  width: 100%;
+  max-width: 78rem;
+  margin-inline: auto;
+  padding: clamp(.8rem, 3vw, 2.25rem);
+  color: var(--text);
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+  font-variant-numeric: tabular-nums;
+}
+.erx-work :is(h1, h2, p, ul) { margin: 0; }
+.erx-work h1 { font-size: clamp(1.5rem, 3cqi, 2rem); letter-spacing: -.03em; }
+.erx-work h2 { font-size: 1rem; font-weight: 600; }
+.erx-work header, .erx-work .erp-button, .erx-work li strong, .erx-work-empty {
+  display: flex;
+  align-items: center;
+  gap: .6rem;
+}
+.erx-work header { flex-wrap: wrap; justify-content: space-between; gap: 1rem; }
+.erx-work-summary {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 20rem), 1fr));
+  gap: 1rem;
+  margin-block: 1.3rem;
+}
+.erx-work-summary section, .erx-work-groups:not(:empty) {
+  background: var(--surface);
+  border-radius: var(--radius-panel);
+  border: 1px solid var(--line);
+  box-shadow: var(--shadow-card);
+}
+.erx-work-summary section {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  padding: clamp(1rem, 2cqi, 1.5rem);
+  gap: .5rem;
+}
+.erx-work-summary section:first-child {
+  background: linear-gradient(120deg, var(--selected), var(--surface));
+  border-color: var(--selected-line);
+}
+.erx-work-summary h2 { flex-basis: 100%; color: var(--label); font-size: .925rem; }
+.erx-work-summary strong { font-size: 2rem; line-height: 1.2; letter-spacing: -.025em; }
+.erx-work-summary .erx-link { min-height: 2.5rem; }
+.erx-work .erx-work-error { display: block; color: var(--danger); font-size: .925rem; font-weight: 500; letter-spacing: normal; }
+.erx-work-groups header { padding: 1.2rem; }
+.erx-work-groups header p, .erx-work-status, .erx-work-empty { color: var(--muted); font-size: .9rem; }
+.erx-work-groups header p { margin-top: .2rem; max-width: 55ch; }
+.erx-work-choice {
+  display: flex;
+  flex-wrap: wrap;
+  gap: .2rem;
+  padding: .2rem;
+  border-radius: var(--radius-control);
+  background: var(--surface-subtle);
+}
+.erx-work-groups button {
+  background: transparent;
+  color: var(--label);
+  border-radius: var(--radius-control);
+  border: 1px solid transparent;
+  cursor: pointer;
+  font: inherit;
+  font-size: .875rem;
+  min-height: 2.4rem;
+  padding: .4rem .75rem;
+}
+.erx-work button:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
+.erx-work-groups button:hover { background: var(--hover); }
+.erx-work-choice button[aria-pressed=true] {
+  background: var(--surface);
+  border-color: var(--line);
+  color: var(--text);
+  font-weight: 600;
+  box-shadow: var(--shadow-card);
+}
+.erx-work ul { list-style: none; padding: 0; }
+.erx-work-columns, .erx-work li {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) repeat(3, minmax(0, 1fr));
+  text-align: center;
+  align-items: center;
+  gap: .6rem;
+  padding: .8rem 1.2rem;
+  border-top: 1px solid var(--line);
+}
+.erx-work-columns { background: var(--surface-subtle); color: var(--label); font-size: .85rem; }
+.erx-work li strong, .erx-work-columns :first-child { text-align: start; font-weight: 600; }
+.erx-work li svg { color: var(--accent); flex: none; }
+.erx-work li:hover { background: var(--surface-subtle); }
+.erx-work li > span { color: var(--muted); }
+.erx-work li button {
+  font-weight: 650;
+  min-width: min(4rem, 100%);
+  justify-self: center;
+  color: var(--info);
+  background: var(--info-bg);
+}
+.erx-work li button[data-state=overdue] { color: var(--danger); background: var(--danger-bg); }
+.erx-work li button[data-state=today] { color: var(--warning); background: var(--warning-bg); }
+.erx-work li button:hover { border-color: currentColor; }
+.erx-work-empty { justify-content: center; padding: 2.5rem 1rem; }
+.erx-work [hidden], .erx-work [data-state] span { display: none; }
+@container erx-work (max-width: 39rem) {
+  .erx-work-columns { display: none; }
+  .erx-work li { grid-template-columns: repeat(3, minmax(0, 1fr)); padding: 1rem; }
+  .erx-work li strong { grid-column: 1 / -1; }
+  .erx-work [data-state] span { display: block; font-size: .8rem; font-weight: 500; }
+  .erx-work li button { width: 100%; padding-inline: .15rem; min-height: 3.25rem; }
+  .erx-work-choice, .erx-work-choice button { flex: 1 1 auto; }
+}

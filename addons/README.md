@@ -23,6 +23,7 @@ For example, choose **CRM** and **Period Grid** to compare sales quotas. With bo
 | Sales Approvals | [`sale_approvals`](sale_approvals/manifest.toml) | — | `sale`, `approvals` | — |
 | Sale Stock | [`sale_stock`](sale_stock/manifest.toml) | — | `sale`, `stock`, `stock_account` | Yes |
 | Sales Payment Status | [`sale_payment_status`](sale_payment_status/manifest.toml) | — | `web`, `sale`, `account` | — |
+| [ERX](../docs/enterprise-resource-execution.md) | [`erx`](erx/manifest.toml) | — | `web`, `mail`, `sale` | — |
 | Expense Rebilling | [`sale_expense`](sale_expense/manifest.toml) | — | `hr_expense`, `sale` | Yes |
 | Billable Timesheets | [`sale_timesheet`](sale_timesheet/manifest.toml) | — | `hr_timesheet`, `sale` | Yes |
 | Email Marketing | [`mass_mailing`](mass_mailing/manifest.toml) | Email Marketing | `mail`, `link_tracker`, `sales_team`, `utm` | — |

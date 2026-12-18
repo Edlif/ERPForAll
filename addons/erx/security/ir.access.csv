@@ -1,0 +1,2 @@
+id,name,model_id/id,group_id/id,operation,domain
+execution_user,Own follow-ups on visible quotations,model_erx_execution,erx.group_user,r,"[('user_id', '=', user.id), ('order_id', 'access', 'read')]"

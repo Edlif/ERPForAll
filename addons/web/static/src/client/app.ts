@@ -5759,6 +5759,12 @@ export class HumanApp {
       ...(sourceView ? { sourceView } : {}),
       restored: this.clientStates.get(key) ?? null,
       open: (input, options) => this.openPageAction(input, generation, result.name, options?.sourceCompanyId),
+      openActivities: async () => {
+        if (this.live(generation) && !this.wizard) await this.openActivities(null);
+      },
+      ...(this.approvalsMenu() ? { openApprovals: async () => {
+        if (this.live(generation) && !this.wizard) await this.openApprovals();
+      } } : {}),
       openWizard: async xmlId => {
         if (!this.live(generation) || this.wizard) return false;
         const action = object(await this.rpc.call("ir.actions.act_window", "erp_load_web_action_ref", { xml_id: xmlId, context: this.context }));
