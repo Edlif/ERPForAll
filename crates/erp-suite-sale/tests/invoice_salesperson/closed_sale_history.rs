@@ -80,6 +80,7 @@ async fn posted_original(
     date: &str,
     lines: &[(i64, i32)],
 ) -> i64 {
+    let unit = xmlid(tx, "uom", "product_uom_unit").await;
     let invoice = create(
         tx,
         f.company,
@@ -101,6 +102,7 @@ async fn posted_original(
                             RawVals::new()
                                 .set_cell("product_id", Cell::Id(product))
                                 .set_cell("name", text("Shelf"))
+                                .set_cell("product_uom_id", Cell::Id(unit))
                                 .set_cell("quantity", Cell::Decimal(Decimal::from(qty)))
                                 .set_cell("price_unit", Cell::Decimal(Decimal::from(10))),
                         )
@@ -155,7 +157,7 @@ async fn world(f: &Fixture, tx: &mut Transaction) -> World {
     let customers = xmlid(tx, "stock", "stock_location_customers").await;
     let rows = tx
         .query(
-            "SELECT id, lot_stock_id, out_type_id FROM stock_warehouse WHERE company_id=$1 ORDER BY id LIMIT 1",
+            "SELECT id::bigint, lot_stock_id::bigint, out_type_id::bigint FROM stock_warehouse WHERE company_id=$1 ORDER BY id LIMIT 1",
             &[&f.company],
         )
         .await
@@ -228,14 +230,14 @@ async fn world(f: &Fixture, tx: &mut Transaction) -> World {
         .unwrap();
     let move_a = one_id(
         tx,
-        "SELECT id FROM stock_move WHERE picking_id=$1 AND product_id=$2",
+        "SELECT id::bigint FROM stock_move WHERE picking_id=$1 AND product_id=$2",
         picking,
         shelf_a,
     )
     .await;
     let move_b = one_id(
         tx,
-        "SELECT id FROM stock_move WHERE picking_id=$1 AND product_id=$2",
+        "SELECT id::bigint FROM stock_move WHERE picking_id=$1 AND product_id=$2",
         picking,
         shelf_b,
     )
@@ -291,35 +293,35 @@ async fn world(f: &Fixture, tx: &mut Transaction) -> World {
     .await;
     let line_a = one_id(
         tx,
-        "SELECT id FROM sale_order_line WHERE order_id=$1 AND product_id=$2",
+        "SELECT id::bigint FROM sale_order_line WHERE order_id=$1 AND product_id=$2",
         order,
         shelf_a,
     )
     .await;
     let line_b = one_id(
         tx,
-        "SELECT id FROM sale_order_line WHERE order_id=$1 AND product_id=$2",
+        "SELECT id::bigint FROM sale_order_line WHERE order_id=$1 AND product_id=$2",
         order,
         shelf_b,
     )
     .await;
     let item_a1 = one_id(
         tx,
-        "SELECT id FROM account_move_line WHERE move_id=$1 AND product_id=$2",
+        "SELECT id::bigint FROM account_move_line WHERE move_id=$1 AND product_id=$2",
         first,
         shelf_a,
     )
     .await;
     let item_b1 = one_id(
         tx,
-        "SELECT id FROM account_move_line WHERE move_id=$1 AND product_id=$2",
+        "SELECT id::bigint FROM account_move_line WHERE move_id=$1 AND product_id=$2",
         first,
         shelf_b,
     )
     .await;
     let item_a2 = one_id(
         tx,
-        "SELECT id FROM account_move_line WHERE move_id=$1 AND product_id=$2",
+        "SELECT id::bigint FROM account_move_line WHERE move_id=$1 AND product_id=$2",
         second,
         shelf_a,
     )
@@ -389,7 +391,7 @@ fn evidence(w: &World, edit: Edit) -> ValueMap {
         ("invoiced", Value::str("4")),
         (
             "moves",
-            Value::List(vec![object([
+            Value::list(vec![object([
                 ("external_id", Value::str(move_name)),
                 ("move_id", Value::Int(first_move)),
                 ("quantity", Value::str("2")),
@@ -397,7 +399,7 @@ fn evidence(w: &World, edit: Edit) -> ValueMap {
         ),
         (
             "invoice_items",
-            Value::List(vec![
+            Value::list(vec![
                 object([
                     ("external_id", Value::str("__import__.i1")),
                     ("item_id", Value::Int(w.items[0])),
@@ -419,7 +421,7 @@ fn evidence(w: &World, edit: Edit) -> ValueMap {
         ("invoiced", Value::str("2")),
         (
             "moves",
-            Value::List(vec![object([
+            Value::list(vec![object([
                 ("external_id", Value::str("__import__.m2")),
                 ("move_id", Value::Int(w.moves[1])),
                 ("quantity", Value::str("1")),
@@ -427,7 +429,7 @@ fn evidence(w: &World, edit: Edit) -> ValueMap {
         ),
         (
             "invoice_items",
-            Value::List(vec![object([
+            Value::list(vec![object([
                 ("external_id", Value::str("__import__.i2")),
                 ("item_id", Value::Int(w.items[1])),
                 ("quantity", Value::str("2")),
@@ -447,17 +449,17 @@ fn evidence(w: &World, edit: Edit) -> ValueMap {
         ("order_date".into(), Value::str(ORDER_DATE)),
         ("amount_total".into(), Value::str("60")),
         ("line_count".into(), Value::Int(2)),
-        ("lines".into(), Value::List(vec![line_a, line_b])),
+        ("lines".into(), Value::list(vec![line_a, line_b])),
         (
             "transfers".into(),
-            Value::List(vec![object([
+            Value::list(vec![object([
                 ("external_id", Value::str("__import__.picking")),
                 ("picking_id", Value::Int(w.picking)),
             ])]),
         ),
         (
             "invoices".into(),
-            Value::List(vec![
+            Value::list(vec![
                 object([
                     ("external_id", Value::str("__import__.inv1")),
                     ("move_id", Value::Int(w.invoices[0])),
@@ -609,7 +611,7 @@ fn closed_sale_history_restores_original_links_once_and_replays_stably() {
 
         let mut delivery_links: Vec<(i64, i64)> = tx
             .query(
-                "SELECT sale_line_id, move_id FROM sale_stock_delivery_move_link",
+                "SELECT sale_line_id::bigint, move_id::bigint FROM sale_stock_delivery_move_link",
                 &[],
             )
             .await
@@ -624,7 +626,7 @@ fn closed_sale_history_restores_original_links_once_and_replays_stably() {
 
         let mut item_links: Vec<(i64, i64)> = tx
             .query(
-                "SELECT sale_line_id, invoice_item_id FROM sale_invoice_item",
+                "SELECT sale_line_id::bigint, invoice_item_id::bigint FROM sale_invoice_item",
                 &[],
             )
             .await
