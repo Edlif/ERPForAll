@@ -454,10 +454,15 @@ pub(super) async fn adopt(
             "The original transfer or invoice items are already assigned to another sale.",
         ));
     }
+    for field in ["picking_ids", "invoice_ids"] {
+        if order.spec().field(field).is_some() && !order.related(tx, field).await?.is_empty() {
+            return Err(Error::validation(
+                "This draft already has downstream documents.",
+            ));
+        }
+    }
     if order.cell(tx, "state").await? != Cell::Str("draft".into())
         || order.cell(tx, "locked").await? == Cell::Bool(true)
-        || !order.related(tx, "picking_ids").await?.is_empty()
-        || !order.related(tx, "invoice_ids").await?.is_empty()
         || lines
             .cells(tx, "qty_invoiced")
             .await?
