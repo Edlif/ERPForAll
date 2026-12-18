@@ -14,10 +14,8 @@ const label = z.string().min(1);
 const bytes = new TextEncoder();
 const plain = (max: number) => label.refine(s => s.trim().length > 0 && !/[<>\p{Cc}]/u.test(s.replaceAll("\n", "")) && bytes.encode(s).length <= max);
 const panel = z.number().int().min(0).max(7);
-// Mark actual child references for the A2UI topology checker. Labels and query fields are inert.
-const children = z.array(id).min(1).max(63).describe("ChildList");
-const layout = z.object({children}).strict();
-const pages = layout.extend({labels: z.array(plain(160))});
+const layout = z.object({children: z.array(id).min(1).max(63)}).strict();
+const pages = layout.extend({labels: z.array(plain(160)).max(63)});
 const literal = z.object({text: plain(1024)}).strict();
 const report = z.object({panel, title: plain(160).optional()}).strict();
 const schemas = {
@@ -37,6 +35,13 @@ export type SurfaceNode<K extends Kind = Kind> = {
 }[K];
 const catalog = new Catalog<ComponentApi>(catalogId, version,
   Object.entries(schemas).map(([name, schema]) => ({name, schema})));
+// A2UI 0.18 infers child references from Zod 3 internals. Declare the edges
+// explicitly so its topology checks still apply to our Zod 4 schemas.
+for (const [name, schema] of Object.entries(schemas)) {
+  if ("children" in schema.shape) {
+    catalog.componentRefMap[name] = {singleRefs: new Set(), listRefs: new Set(["children"])};
+  }
+}
 
 type Renderer = (panel: Readonly<Record<string, unknown>> | undefined) => HTMLElement;
 const extensions = new Map<string, Renderer>();
@@ -74,7 +79,9 @@ export function createLayout(artifact: SurfaceArtifact) {
   });
   try {
     if (bytes.encode(artifact.definition).length > 32768) throw new Error("Oversized surface.");
-    const {surface} = definition.parse(JSON.parse(artifact.definition));
+    const parsed: unknown = JSON.parse(artifact.definition);
+    if (!definition.validate(parsed)) throw new Error("Invalid surface definition.");
+    const {surface} = parsed;
     const {panels, components} = surface;
     if (components.some(node => Object.keys(node).some(k => k.startsWith("@") ||
       ["metadata", "catalogId", "accessibility", "checks"].includes(k)))) {

@@ -42,6 +42,16 @@ test("rejects unsupported versions, types, properties, broken trees, embedded co
   for (const item of invalid) expect(() => validateSurface(item)).toThrow("Invalid or unsupported");
 });
 
+test("the 64-component limit counts the root and follows only child references", () => {
+  const leaves = Array.from({length: 62}, (_, i) => ({id: "item" + i, component: "Divider"}));
+  const children = ["group", ...leaves.map(leaf => leaf.id)];
+  const root = {id: "root", component: "Tabs", children, labels: children.map(id => "Tab " + id)};
+  expect(() => validateSurface(answer([root, {id: "group", component: "Divider"}, ...leaves]))).not.toThrow();
+  const group = {id: "group", component: "Grid", children: ["extra"]};
+  expect(() => validateSurface(answer([root, group, ...leaves, {id: "extra", component: "Divider"}])))
+    .toThrow("Invalid or unsupported");
+});
+
 test("the eight-level layout budget includes the root", () => {
   const chain = (depth: number) => answer(Array.from({length: depth}, (_, index) => {
     const id = index === 0 ? "root" : "part" + index;
