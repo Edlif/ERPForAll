@@ -154,6 +154,9 @@ const server = createServer(async (req,res) => {
       const groups = dashboardRows.filter(row => !status || (Array.isArray(status) ? status.includes(row.state) : row.state === status))
         .map(row => ({...row,__extra_domain:[["state","=",row.state]]}));
       reply = {groups,length:groups.length};
+    } else if (req.url === "/rpc" && value.model === "ai.session" && value.method === "set_dashboard_view"
+        && value.args.request === received.at(-1)?.request_id && value.args.context.allowed_company_ids[0] === 7) {
+      reply = true;
     } else if (req.url === "/rpc" && value.method === "search_sessions") {
       reply = Array.from({length:20}, (_, i) => ({
         id:18+i, title:i ? "Earlier conversation " + i : salesQuestion, state:"open",
@@ -272,7 +275,16 @@ async function checkDashboard(page, input, width) {
   assert.equal(await canvas.locator(".canvas-chart-detail").textContent(), "sale · 7");
   await line.press("Escape");
   assert.equal(await canvas.locator(".canvas-chart-detail").textContent(), "");
+  const savedBar = page.waitForResponse(response => {
+    if (!response.url().endsWith("/rpc")) return false;
+    const call = response.request().postDataJSON();
+    return call.method === "set_dashboard_view" && JSON.parse(call.args.view).charts[0]?.[1] === "bar";
+  });
   await canvas.getByRole("button", {name:"Bar chart", exact:true}).click();
+  const response = await savedBar;
+  assert.equal(await response.json(), true);
+  assert.deepEqual(JSON.parse(response.request().postDataJSON().args.view),
+    {together:false,selected:[["views","plot"]],charts:[["plot","bar"]]});
   assert.equal(surfaceReads.length, 6);
   assert.equal(received.length, before + 1);
   interactions = [];
