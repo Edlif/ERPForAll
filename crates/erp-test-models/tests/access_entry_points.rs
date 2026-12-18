@@ -1615,9 +1615,9 @@ const SUDO_SITES: &[(&str, usize, &str)] = &[
         "reads the one declared global base.report_barcode_dpi setting for the renderer and returns the validated module grid",
     ),
     (
-        "sale_stock/delivery.rs::create",
+        "sale_stock/delivery.rs::delivery_env",
         1,
-        "creates and confirms one outgoing transfer and its exact moves from an authorized, locked quotation; caller-side checks admit its complete line set, product and unit chains, and ship-only route before creation. The private company-scoped environment drops default overrides, retains the caller identity, and returns no Stock records or new access rights to the caller",
+        "creates the admitted quotation's outgoing transfer and exact moves, or reduces only the open shipment linked to a writable, row-locked sales line in the same company, product and unit. The private company-scoped environment drops default overrides, retains the caller identity, and returns no Stock records or new access rights to the caller",
     ),
     (
         "account/fiscal/settings.rs::read",

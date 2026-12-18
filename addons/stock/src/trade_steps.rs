@@ -322,6 +322,61 @@ pub(crate) async fn guard_new_demand(tx: &mut Transaction, pickings: &[i64]) -> 
     Ok(())
 }
 
+/// Reduce a single open order move in its own unit. Keep other moves on the same
+/// transfer intact, including their reservations. Never unpick warehouse work.
+pub async fn reduce_demand(
+    tx: &mut Transaction,
+    env: &Env,
+    id: i64,
+    remaining: Decimal,
+) -> Result<()> {
+    let movement = env.records("stock.move")?.browse([id])?;
+    movement.check_access(tx, erp_sdk::Operation::Write).await?;
+    tx.flush().await?;
+    let roots = crate::move_counters::lock_move_roots(tx, &[id], &[]).await?;
+    guard_ready(tx, &roots).await?;
+    env.records("stock.picking")?
+        .browse(roots)?
+        .check_access(tx, erp_sdk::Operation::Write)
+        .await?;
+    let rows = tx.query(
+        "SELECT product_uom_qty, quantity, picked OR EXISTS (
+             SELECT 1 FROM stock_move_line l WHERE l.move_id=m.id AND l.active AND l.membership='open' AND l.picked
+         ) FROM stock_move m WHERE m.id=$1 AND m.state NOT IN ('done','cancel')",
+        &[&id],
+    ).await?;
+    let row = rows
+        .first()
+        .ok_or_else(|| Error::user("The transfer changed. Refresh the order and try again."))?;
+    let demand: Decimal = row.try_get(0).map_err(decode)?;
+    if remaining >= demand {
+        return Ok(());
+    }
+    let reserved: Decimal = row.try_get(1).map_err(decode)?;
+    let picked: bool = row.try_get(2).map_err(decode)?;
+    if picked && reserved > remaining {
+        return Err(Error::user(
+            "Unpick the excess quantity in Inventory before reducing this order.",
+        ));
+    }
+    if remaining.is_zero() {
+        return crate::picking_flow::cancel_moves(&movement, tx, &[id]).await;
+    }
+    if reserved > remaining {
+        crate::reservation::unreserve_moves(&movement, tx, &[id]).await?;
+    }
+    movement
+        .write(
+            tx,
+            RawVals::new().set_cell("product_uom_qty", Cell::Decimal(remaining)),
+        )
+        .await?;
+    if reserved > remaining {
+        crate::reservation::assign_moves(&movement, tx, &[id]).await?;
+    }
+    Ok(())
+}
+
 /// A short-closed upstream step limits downstream demand to what actually arrived. A zero
 /// supply cancels just that demand, which may in turn remove demand on the next step.
 pub(crate) async fn settle_short_supply(
