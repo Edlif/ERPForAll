@@ -89,6 +89,7 @@ pub const LINKED: &[&str] = &[
     "calendar_leave",
     "documents",
     "sign",
+    "survey",
     "documents_approvals",
     "sale_approvals",
     "purchase_approvals",

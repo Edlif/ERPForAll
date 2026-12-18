@@ -1190,6 +1190,21 @@ fn stored_value_open_sites_are_listed() {
 /// leave the engine. replaces them with scoped elevation blocks where it can.
 const SUDO_SITES: &[(&str, usize, &str)] = &[
     (
+        "survey/invite.rs::issue",
+        1,
+        "Only the survey manager can issue a link for a locked, validated questionnaire. The issuer and company come from the authenticated environment.",
+    ),
+    (
+        "survey/invite.rs::action_revoke",
+        1,
+        "Only revokes the invitation after checking manager access to the owning survey and locking both records.",
+    ),
+    (
+        "survey/public.rs::complete",
+        1,
+        "Saves validated answers for the locked survey, consumes only its verified invitation and drops elevation before invoking completion extensions.",
+    ),
+    (
         "calendar/conflicts.rs::conflict_choice",
         1,
         "After locking the attendee's calendar event by company and organizer, records only the chosen resolution of its conflict; no foreign event or attendee is writable.",

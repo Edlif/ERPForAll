@@ -26,6 +26,7 @@ The addon link opens the reviewed implementation or manifest. **Test** links ide
 [295]: https://github.com/IndoERP/ERPForAll/issues/295
 [296]: https://github.com/IndoERP/ERPForAll/issues/296
 [299]: https://github.com/IndoERP/ERPForAll/issues/299
+[305]: https://github.com/IndoERP/ERPForAll/issues/305
 
 ## Shared services and administration
 
@@ -248,6 +249,7 @@ The addon link opens the reviewed implementation or manifest. **Test** links ide
 | [documents_sale](../addons/documents_sale/manifest.toml) | Link sales files | Attachment rules | Keep reviews on Sales | None | [#296][296] | Source |
 | [documents_expense](../addons/documents_expense/src/lib.rs) | Review receipt extraction | OCR suggestions | Route the resulting claim through Expenses | Linked | [#296][296] | [Test](../crates/erp-suite-documents/tests/bridges.rs) |
 | [documents_sign](../addons/documents_sign/src/lib.rs) | Request a signature | Document version link | Use the Sign recipient process | Linked | [#296][296] | [Test](../crates/erp-suite-documents/tests/bridges.rs) |
+| [survey](../addons/survey/src/public.rs) | Complete a questionnaire | Respondent link and scoring rules | Save the response and notify extensions without approving another document | None | [#305][305] | [Test](../crates/erp-suite-survey/tests/responses.rs) |
 | [sign](../addons/sign/src/recipient.rs) | Sign or decline a document | Recipient consent | Keep signature authentication and completion evidence | Control | [#296][296] | Source |
 | [calendar](../addons/calendar/src/meetings.rs) | Respond to invitations | Attendee responses | Keep participant consent | Control | [#296][296] | Source |
 | [mass_mailing](../addons/mass_mailing/src/campaign.rs) | Schedule or send a campaign | Audience and sender controls | Preserve consent and delivery restrictions | Control | [#296][296] | Source |

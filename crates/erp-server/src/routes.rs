@@ -124,6 +124,8 @@ pub const ROUTES: &[RouteMatch] = &[
     RouteMatch::Prefix("/erp/sign/"),
     RouteMatch::Exact("/erp/shared-file"),
     RouteMatch::Prefix("/erp/shared-file/"),
+    RouteMatch::Exact("/erp/survey"),
+    RouteMatch::Prefix("/erp/survey/"),
     RouteMatch::Exact("/erp/login"),
     RouteMatch::Exact("/erp/login/external"),
     RouteMatch::Exact("/erp/login/external/callback"),

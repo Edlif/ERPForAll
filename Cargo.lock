@@ -2438,6 +2438,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "erp-addon-survey"
+version = "1.1.0"
+dependencies = [
+ "base64 0.23.1",
+ "erp-addon-mail",
+ "erp-sdk",
+ "getrandom 0.4.3",
+ "serde",
+ "sha2 0.11.1",
+]
+
+[[package]]
 name = "erp-addon-test_addon_a"
 version = "1.1.0"
 dependencies = [
@@ -2775,6 +2787,7 @@ dependencies = [
  "erp-addon-stock_fleet",
  "erp-addon-stock_landed_costs",
  "erp-addon-stock_sms",
+ "erp-addon-survey",
  "erp-addon-theme-office-blue",
  "erp-addon-trade_history_migration",
  "erp-addon-uom",
@@ -3708,6 +3721,24 @@ dependencies = [
  "erp-testkit",
  "erp-views",
  "serde_json",
+ "tokio",
+]
+
+[[package]]
+name = "erp-suite-survey"
+version = "1.1.0"
+dependencies = [
+ "erp-addon-base",
+ "erp-addon-mail",
+ "erp-addon-survey",
+ "erp-addon-web",
+ "erp-modules",
+ "erp-orm",
+ "erp-sdk",
+ "erp-security",
+ "erp-testkit",
+ "serde_json",
+ "tempfile",
  "tokio",
 ]
 

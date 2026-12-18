@@ -111,6 +111,7 @@ erp-addon-calendar-leave.workspace = true
 erp-addon-documents.workspace = true
 erp-sign-worker.workspace = true
 erp-addon-sign.workspace = true
+erp-addon-survey.workspace = true
 erp-addon-documents-approvals.workspace = true
 erp-addon-sale-approvals.workspace = true
 erp-addon-purchase-approvals.workspace = true

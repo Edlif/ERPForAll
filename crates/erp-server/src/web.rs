@@ -1068,6 +1068,7 @@ impl WebApp {
         for (root, portal) in [
             ("/erp/sign", FilePortal::Sign),
             ("/erp/shared-file", FilePortal::Share),
+            ("/erp/survey", FilePortal::Survey),
         ] {
             if let Some(suffix) = path.strip_prefix(root)
                 && (suffix.is_empty() || suffix.starts_with('/'))
