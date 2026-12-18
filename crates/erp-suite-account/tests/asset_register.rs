@@ -465,6 +465,86 @@ async fn adopted() {
 }
 
 #[test]
+fn a_disposed_adopted_asset_keeps_its_opening_in_accumulated_depreciation() {
+    big_stack(disposed);
+}
+
+/// A disposed asset keeps its accumulated depreciation, including the opening, but its net book
+/// value is zero: the register must not add the opening to the book value of a disposed asset.
+async fn disposed() {
+    let fx = installed().await;
+    let company = fx.company;
+    let mut tx = fx.orm.begin(SUPERUSER_ID).await.unwrap();
+    let l = ledger_accounts(&mut tx, company).await;
+    let press = tx
+        .env()
+        .with_company(company)
+        .unwrap()
+        .records("account.asset")
+        .unwrap()
+        .create(
+            &mut tx,
+            vec![asset_vals(company, &l, "Press", "1000", d(2023, 1, 1))],
+        )
+        .await
+        .unwrap();
+    entry(
+        &mut tx,
+        company,
+        l.journal,
+        d(2024, 1, 1),
+        &[(l.fixed, "1000"), (l.accum, "-200"), (l.bank, "-800")],
+        None,
+        true,
+    )
+    .await;
+    tx.execute(
+        "INSERT INTO ir_model_data(module, name, model, res_id, noupdate) \
+         VALUES ('asset_test', 'press', 'account.asset', $1, true)",
+        &[&press.int().unwrap()],
+    )
+    .await
+    .unwrap();
+    press
+        .call::<_, ()>(
+            &mut tx,
+            "action_adopt_depreciation_board_with_opening",
+            (
+                "asset_test.press".to_owned(),
+                vec!["asset_test.remaining".to_owned()],
+                vec![String::new()],
+                vec!["2024-01-31".to_owned()],
+                vec!["800".to_owned()],
+                0_i64,
+                "800".to_owned(),
+                "200".to_owned(),
+                Vec::<String>::new(),
+            ),
+        )
+        .await
+        .unwrap();
+    // the disposal itself is out of scope here: only the disposed state the register reads
+    tx.execute(
+        "UPDATE account_asset SET state = 'disposed' WHERE id = $1",
+        &[&press.int().unwrap()],
+    )
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+    drop(tx);
+
+    let (total, _) = register(&fx, "2024-02-29").await;
+    let [gross, _settled, depreciation, book_value] = total;
+    assert_eq!(gross, num("1000"));
+    assert_eq!(depreciation, num("200"), "the opening stays accumulated");
+    assert_eq!(
+        book_value,
+        Decimal::ZERO,
+        "a disposed asset has no book value"
+    );
+}
+
+#[test]
 fn the_opening_counts_once_for_draft_future_and_other_company_assets() {
     big_stack(scope);
 }
