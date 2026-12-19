@@ -5,7 +5,7 @@ import type { AssistantSession } from "./assistant-session.js";
 import { renderActionForm } from "./surface-actions.js";
 import { loadSurfacePanels } from "./surface-data.js";
 import { addonRenderer, createLayout, type SurfaceNode } from "./surface/catalog.js";
-import { filteredDefinition, SurfaceFilter } from "./surface/filters.js";
+import { bindReportPeriod, filteredDefinition, SurfaceFilter } from "./surface/filters.js";
 import { pages } from "./surface/pages.js";
 import { button, chartModes, element, renderPanel, type ChartMode } from "./surface/panels.js";
 
@@ -45,10 +45,6 @@ function prepare(artifact: SurfaceArtifact) {
   const filters = new Map<string, SurfaceFilter>();
   const forms = new Map<string, object>();
   try {
-    for (const node of layout.nodes.values()) {
-      if (node.component === "Filter") filters.set(node.id, new SurfaceFilter(node, layout));
-      if (node.component === "ActionForm") forms.set(node.id, {});
-    }
     // Only offer a layout switch when it unambiguously controls two views of the same report.
     const pairs = [...layout.nodes.values()].filter((node): node is SurfaceNode<"Tabs" | "Row" | "Grid" | "Column"> => {
       if (node.component !== "Tabs" && node.component !== "Row" && node.component !== "Grid" && node.component !== "Column") return false;
@@ -58,6 +54,11 @@ function prepare(artifact: SurfaceArtifact) {
       return !!chart && views.some(v => v.component === "Table" && v.panel === chart.panel);
     });
     const pair = pairs.length === 1 ? pairs[0] : undefined;
+    if (pair) bindReportPeriod(layout, pair.id);
+    for (const node of layout.nodes.values()) {
+      if (node.component === "Filter") filters.set(node.id, new SurfaceFilter(node, layout));
+      if (node.component === "ActionForm") forms.set(node.id, {});
+    }
     return {layout, filters, forms, charts:new Map(artifact.view?.charts), pair,
       together:artifact.view?.together ?? pair?.component !== "Tabs"};
   } catch (error) {

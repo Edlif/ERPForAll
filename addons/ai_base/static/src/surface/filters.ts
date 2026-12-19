@@ -26,6 +26,36 @@ function reportPeriod(domain: unknown[], field: string) {
   return {from:start.toISOString().slice(0, 10), through:end.toISOString().slice(0, 10)};
 }
 
+/** A single report period above a total and its breakdown must narrow both.
+ * Keep local controls, separate comparisons and explicitly named scopes intact. */
+export function bindReportPeriod(layout: Layout, pairId: string) {
+  const {nodes, surface} = layout;
+  const root = nodes.get("root");
+  if (surface.panels.length !== 2 || root?.component !== "Column" ||
+      root.children.length !== 3 || root.children[2] !== pairId) return;
+  const filter = nodes.get(root.children[0]!);
+  if (filter?.component !== "Filter" || filter.kind !== "date" || filter.panels.length !== 1) return;
+  const field = filter.field;
+  const common = [field, field.replaceAll("_", " "), "date", "period", "tanggal", "periode"];
+  if (field === "date_order") common.push("order date", "tanggal pesanan", "periode tanggal pesanan");
+  if (!common.includes(filter.label.trim().toLowerCase())) return;
+
+  let metric = nodes.get(root.children[1]!);
+  if (metric?.component === "Card" && metric.children.length === 1) metric = nodes.get(metric.children[0]!);
+  if (metric?.component !== "Metric") return;
+  // The validated chart/table pair must reference the only other panel.
+  const total = surface.panels[metric.panel]!, series = surface.panels[1 - metric.panel]!;
+  if (total.model !== series.model || total.aggregates.length !== 1 || series.aggregates.length !== 1 ||
+      total.aggregates[0] !== series.aggregates[0] || series.groupby.length !== 1 ||
+      !["day", "week", "month", "quarter", "year"].some(unit => series.groupby[0] === field + ":" + unit) ||
+      !reportPeriod(total.domain, field) || JSON.stringify(total.domain) !== JSON.stringify(series.domain)) return;
+
+  // Only update this private layout. Refresh and Save insight use the same targets.
+  const shared = {...filter, panels:[0, 1]};
+  nodes.set(filter.id, shared);
+  surface.components = surface.components.map(node => node.id === filter.id ? shared : node);
+}
+
 /** Keep the original options when a narrowed result comes back, including relation IDs. */
 export class SurfaceFilter {
   value: Selection = {};

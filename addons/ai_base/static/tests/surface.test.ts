@@ -240,6 +240,63 @@ test("a shared half-open date range shows inclusive days without rewriting eithe
   }
 });
 
+const orderPeriod = [["state","=","sale"], ["date_order",">=","2030-01-01"], ["date_order","<","2030-03-01"]];
+const total = {...spec, domain:orderPeriod, groupby:[], aggregates:["id:count"]};
+const timeline = {...total, groupby:["date_order:month"]};
+
+function orderReport(target: number, series = timeline, label = "Tanggal pesanan", local = false) {
+  const artifact = answer([
+    {id:"root",component:"Column",children:local ? ["card","pair"] : ["dates","card","pair"]},
+    {id:"dates",component:"Filter",panels:[target],kind:"date",field:"date_order",label},
+    {id:"card",component:"Card",children:local ? ["dates","total"] : ["total"]},
+    {id:"total",component:"Metric",panel:0},
+    {id:"pair",component:"Row",children:["plot","rows"]},
+    {id:"plot",component:"Chart",panel:1,variant:"line"},
+    {id:"rows",component:"Table",panel:1},
+  ], [total,series], [total,series].map(panel => ({
+    source_model:panel.model,source_domain:panel.domain,records:[],
+  })));
+  const call = vi.fn().mockImplementation(() => new Promise(() => {}));
+  const save = vi.fn();
+  // Reopening the chart/table pair as tabs must preserve the same date control.
+  artifact.view = {together:false, selected:[["pair","rows"]], charts:[]};
+  const root = renderSurface(artifact, {company:4,rpc:{call},save});
+  const from = root.querySelector<HTMLInputElement>("input[type=date]")!;
+  from.value = "2030-02-01";
+  from.dispatchEvent(new Event("change"));
+  const refreshed = JSON.parse(call.mock.calls[0]![2].definition).surface;
+  root.querySelector<HTMLButtonElement>('[aria-label="Save insight"]')!.click();
+  const saved = JSON.parse(save.mock.calls[0]![1]).surface;
+  root.dispose();
+  return {refreshed,saved,original:JSON.parse(artifact.definition).surface};
+}
+
+test.each([0,1])("a single report period narrows both total and timeline when only panel %i was bound", target => {
+  const {refreshed,saved,original} = orderReport(target);
+  for (const panel of refreshed.panels) {
+    expect(panel.domain).toEqual([...orderPeriod,["date_order",">=","2030-02-01"]]);
+  }
+  expect(refreshed.components[1].panels).toEqual([0,1]);
+  expect(saved.components.find((n:{id:string}) => n.id === "dates").panels).toEqual([0,1]);
+  expect(saved.panels).toEqual(original.panels);
+  expect(original.components[1].panels).toEqual([target]);
+});
+
+test("a local date filter or a different comparison stays bound only to its own panel", () => {
+  for (const {refreshed} of [
+    orderReport(0, timeline, "Period", true),
+    orderReport(0, timeline, "Total only"),
+    orderReport(0, {...timeline, model:"purchase.order"}),
+    orderReport(0, {...timeline, aggregates:["amount_total:sum"]}),
+    orderReport(0, {...timeline, groupby:["create_date:month"]}),
+    orderReport(0, {...timeline, domain:[...orderPeriod,["active","=","true"]]}),
+    orderReport(0, {...timeline, domain:[...orderPeriod.slice(0,2),["date_order","<","2030-04-01"]]}),
+  ]) {
+    expect(refreshed.components[1].panels).toEqual([0]);
+    expect(refreshed.panels[1].domain).not.toContainEqual(["date_order",">=","2030-02-01"]);
+  }
+});
+
 test("linked mounts run one refresh, preserve base filters and discard late or denied responses", async () => {
   const artifact = filtered();
   const call = vi.fn().mockImplementationOnce(() => new Promise(() => {}))
