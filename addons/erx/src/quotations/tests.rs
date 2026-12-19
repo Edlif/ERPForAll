@@ -8,6 +8,7 @@ fn quotation() -> Quotation {
         expiry: Date::from_ymd(2032, 3, 2).unwrap(),
         revision: "first".into(),
         receipt: None,
+        private_receipt: false,
         task: None,
     }
 }

@@ -3,11 +3,11 @@
 //! use this selection and the caller's read rules.
 use erp_sdk::prelude::*;
 use erp_sdk::serde_json::json;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 const PAGE: usize = 100;
 const RELATED_LIMIT: u64 = 2_000;
-const DAYS_AHEAD: i32 = 6;
+pub(super) const DAYS_AHEAD: i32 = 6;
 
 #[cfg(test)]
 mod tests;
@@ -30,6 +30,7 @@ pub(super) struct Quotation {
     pub expiry: Date,
     pub revision: String,
     pub receipt: Option<Receipt>,
+    private_receipt: bool,
     task: Option<Task>,
 }
 
@@ -50,11 +51,11 @@ impl Quotation {
         }
     }
 
-    fn status(&self) -> &'static str {
+    pub(super) fn status(&self) -> &'static str {
         match self.task {
             Some(t) if t.active => "scheduled",
             Some(_) => "completed",
-            None if self.receipt.is_some() => "recorded",
+            None if self.receipt.is_some() || self.private_receipt => "recorded",
             None => "ready",
         }
     }
@@ -67,7 +68,7 @@ impl Quotation {
     }
 
     fn validate_review(&self, revision: &str) -> Result<()> {
-        if self.revision != revision {
+        if self.revision != revision || self.private_receipt {
             return Err(stale());
         }
         match &self.receipt {
@@ -102,6 +103,14 @@ fn stale() -> Error {
 
 impl Window {
     pub async fn current(tx: &mut Transaction, env: &Env) -> Result<Self> {
+        Ok(Self::calendar(tx, env, env.tz()).await?.0)
+    }
+
+    pub(super) async fn calendar(
+        tx: &mut Transaction,
+        env: &Env,
+        fallback_zone: &str,
+    ) -> Result<(Self, Arc<str>)> {
         let company = env
             .company_id()?
             .ok_or_else(|| Error::validation("Select a company."))?;
@@ -110,19 +119,47 @@ impl Window {
             .browse([env.uid()])?
             .cell(tx, "tz")
             .await?;
-        let zone = match &user_zone {
-            Cell::Str(s) if !s.is_empty() => s.as_ref(),
-            Cell::Null | Cell::Str(_) => env.tz(),
+        let zone = match user_zone {
+            Cell::Str(s) if !s.is_empty() => s,
+            Cell::Null | Cell::Str(_) => Arc::from(fallback_zone),
             _ => return Err(Error::invariant("Invalid user time zone.")),
         };
-        Ok(Self {
-            company,
-            today: Date::context_today_at(zone, tx.now().unwrap_or_else(DateTime::now))?,
-        })
+        let today = Date::context_today_at(&zone, tx.now().unwrap_or_else(DateTime::now))?;
+        Ok((Self { company, today }, zone))
     }
 
-    fn through(&self) -> Date {
+    pub(super) fn through(&self) -> Date {
         Date::from_days(self.today.days() + DAYS_AHEAD)
+    }
+
+    pub(super) fn eligible(&self, env: &Env) -> Result<Domain> {
+        Ok(Domain::field("company_id")?.eq(self.company)
+            & Domain::field("user_id")?.eq(env.uid())
+            & Domain::field("state")?.eq("sent")
+            & Domain::field("validity_date")?.ge(self.today.to_string()))
+    }
+
+    // Only ask about exact cycles read through the current owner's quotation rules.
+    // Reassigning a quote cannot reset its unique cycle, even if the activity was removed.
+    // Return only membership in that set, never another user's receipt or activity.
+    pub(super) async fn recorded(
+        &self,
+        tx: &mut Transaction,
+        ids: &[i64],
+        dates: &[Date],
+    ) -> Result<BTreeSet<i64>> {
+        if ids.is_empty() {
+            return Ok(BTreeSet::new());
+        }
+        let rows = tx
+            .query(
+                "SELECT q.id FROM unnest($1::bigint[], $2::date[]) AS q(id, expiry) \
+             WHERE EXISTS (SELECT 1 FROM erx_execution e WHERE e.company_id=$3 \
+                 AND e.order_id=q.id AND e.validity_date=q.expiry)",
+                &[&ids, &dates, &self.company],
+            )
+            .await?;
+        Ok(rows.iter().map(|row| row.get(0)).collect())
     }
 
     pub async fn preview(&self, tx: &mut Transaction, env: &Env) -> Result<Value> {
@@ -152,10 +189,18 @@ impl Window {
         id: i64,
         revision: &str,
     ) -> Result<Quotation> {
-        let (mut quotes, _) = self.load(tx, env, Some(id)).await?;
-        let quote = quotes.pop().ok_or_else(stale)?;
+        let quote = self.selected(tx, env, id).await?.ok_or_else(stale)?;
         quote.validate_review(revision)?;
         Ok(quote)
+    }
+
+    pub(super) async fn selected(
+        &self,
+        tx: &mut Transaction,
+        env: &Env,
+        id: i64,
+    ) -> Result<Option<Quotation>> {
+        Ok(self.load(tx, env, Some(id)).await?.0.pop())
     }
 
     async fn load(
@@ -164,12 +209,8 @@ impl Window {
         env: &Env,
         selected: Option<i64>,
     ) -> Result<(Vec<Quotation>, bool)> {
-        let expiry = Domain::field("validity_date")?;
-        let mut domain = Domain::field("company_id")?.eq(self.company)
-            & Domain::field("user_id")?.eq(env.uid())
-            & Domain::field("state")?.eq("sent")
-            & expiry.ge(self.today.to_string())
-            & expiry.le(self.through().to_string());
+        let mut domain =
+            self.eligible(env)? & Domain::field("validity_date")?.le(self.through().to_string());
         if let Some(id) = selected {
             domain = domain & Domain::field("id")?.eq(id);
         }
@@ -216,9 +257,18 @@ impl Window {
                 ),
                 task: None,
                 receipt: None,
+                private_receipt: false,
             });
         }
         self.receipts(tx, env, &positions, &mut quotes).await?;
+        let (ids_to_check, dates): (Vec<_>, Vec<_>) = quotes
+            .iter()
+            .filter(|q| q.receipt.is_none())
+            .map(|q| (q.id, q.expiry))
+            .unzip();
+        for id in self.recorded(tx, &ids_to_check, &dates).await? {
+            quotes[positions[&id]].private_receipt = true;
+        }
         self.activities(tx, env, &positions, &mut quotes).await?;
         Ok((quotes, ids.len() > PAGE))
     }

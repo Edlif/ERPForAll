@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
-//! Company-scoped work across installed apps and a reviewed quotation follow-up.
-//! Preview stores no proposal. Execution checks the source again under lock.
+//! Company-scoped work across installed apps and internal quotation follow-ups.
+//! Both reviewed and opt-in automatic execution recheck the source under lock.
+mod proactive;
 mod quotations;
 mod work;
 
+pub use proactive::job_kinds;
 pub use work::Work;
 
 use erp_sdk::client_actions::ClientActionDecl;
@@ -42,14 +44,16 @@ fn actions() -> Result<Vec<ClientActionDecl>> {
 }
 erp_sdk::client_action_declarations!(actions);
 
-async fn authorize_work(tx: &mut Transaction, env: &Env) -> Result<()> {
+fn direct_user(env: &Env) -> bool {
     let principal = env.principal();
-    if principal.kind() != PrincipalKind::User
-        || principal.actor().is_some()
-        || principal.scope().is_some()
-        || env.su()
-        || !tx.has_group(env, "erx.group_work").await?
-    {
+    principal.kind() == PrincipalKind::User
+        && principal.actor().is_none()
+        && principal.scope().is_none()
+        && !env.su()
+}
+
+async fn authorize_work(tx: &mut Transaction, env: &Env) -> Result<()> {
+    if !direct_user(env) || !tx.has_group(env, "erx.group_work").await? {
         return Err(Error::access("My work requires ERX access."));
     }
     Ok(())
@@ -174,20 +178,33 @@ impl Execution {
 async fn schedule(tx: &mut Transaction, env: &Env, order_id: i64, revision: &str) -> Result<Value> {
     let window = Window::current(tx, env).await?;
     let order = env.records("sale.order")?.browse([order_id])?;
+    lock_order(tx, &order).await?;
+    let quote = window.review(tx, env, order_id, revision).await?;
+    record_followup(tx, env, &window, &quote).await
+}
+
+async fn lock_order(tx: &mut Transaction, order: &Records) -> Result<()> {
     order.check_access(tx, Operation::Read).await?;
     order.check_access(tx, Operation::Write).await?;
     order.lock_for_update(tx, false).await?;
-    tx.invalidate_records(&order, None).await?;
-    let quote = window.review(tx, env, order_id, revision).await?;
-    let (execution_id, activity_ref, deadline, replayed) = if let Some(receipt) = quote.receipt {
+    tx.invalidate_records(order, None).await
+}
+
+async fn record_followup(
+    tx: &mut Transaction,
+    env: &Env,
+    window: &Window,
+    quote: &Quotation,
+) -> Result<Value> {
+    let (execution_id, activity_ref, deadline, replayed) = if let Some(receipt) = &quote.receipt {
         (receipt.id, receipt.activity, receipt.deadline, true)
     } else {
-        let activity = create_activity(tx, env, &quote, window.today).await?;
-        let id = append_receipt(tx, env, &window, &quote, activity).await?;
+        let activity = create_activity(tx, env, quote, window.today).await?;
+        let id = append_receipt(tx, env, window, quote, activity).await?;
         (id, activity, window.today, false)
     };
     Ok(Value::Json(Arc::new(json!({
-        "execution_id": execution_id, "activity_ref": activity_ref, "order_id": order_id,
+        "execution_id": execution_id, "activity_ref": activity_ref, "order_id": quote.id,
         "date_deadline": deadline.to_string(), "replayed": replayed
     }))))
 }

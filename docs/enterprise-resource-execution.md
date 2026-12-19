@@ -32,6 +32,12 @@ Only nonempty groups from installed, readable models appear. Most groups cover a
 
 Opening a group rechecks access and eligibility. The list includes at most 200 matching records and retains the original conditions. If the last record has been handled since you opened the workspace, refresh the overview. A group count does not grant permission to approve, post or pay a document. Those operations run on the original record with its usual checks.
 
+## Delegate a review
+
+The optional [Erfora agent](../integrations/erx-agent/README.md) accepts structured A2A tasks from another agent or from Codex through an MCP adapter. It calls `erx.work.agent_brief` using a named read-only ERP connection. Include `erx.work` and the intended source models in the model list and restrict the method to `agent_brief`. The user needs the separate **ERX delegation → Delegate operational reviews** role (`erx.group_delegate`) and ordinary access to the sources. This role includes My work. Existing ERX roles do not enable delegation. A connection with no readable source is refused. A valid review with no outstanding work returns an empty list.
+
+The agent receives a date, group labels, counts, priorities and suggestions. Each request for data rechecks access. To inspect a document or act on a recommendation, go to **My work** in the ERP. A remote agent cannot open the quotation queue, schedule work, approve documents or read follow-up receipts through this channel.
+
 ## Evaluate quotation follow-ups
 
 1. Use a [test installation](install.md) built from a revision containing `erx`. Include the `erx` client assets in the browser build. Install **ERX** explicitly in Apps. Its direct dependencies are Base, Web, Mail and Sales.
@@ -41,13 +47,21 @@ Opening a group rechecks access and eligibility. The list includes at most 200 m
 5. Open **View receipt**. Check the quotation, salesperson, deadline and activity number. Find the activity on the quotation and complete it after the work is done. Refresh the queue to check the new status. A completed task does not establish a sale.
 6. In **ERX → Follow-up log**, use the list and form to inspect a receipt. Pivot and graph views count recorded scheduling events. They cannot establish conversion, revenue or incremental impact.
 
+## Automatic internal follow-ups
+
+Enable the [ordinary job runner](installation/background-jobs.md) with `jobs_run_in_app = true`. If the server uses `jobs_in_app_kinds`, include `erx.quotation_followup`. Grant **ERX → Automatic internal quotation follow-ups** (`erx.group_proactive`) to an internal test salesperson with Sales access. This role includes the manual workflow. Granting it does not scan existing quotations.
+
+When the owner marks their quotation sent or changes its expiry or assignment while it is sent and assigned to them, ERPForAll queues the check with that transaction. A manager editing another person's quotation does not queue it for them. With a future expiration date, the check becomes due at local midnight six days before expiry. Inside the seven-day window it becomes due immediately. Check the Follow-up log and quotation after the worker runs. No customer message, order confirmation or approval is issued.
+
+The worker rechecks roles, company, ownership, current expiry, existing activities and access under the original salesperson. A later local opening can defer the check. An obsolete quotation or covered cycle produces no additional activity. Removing the automatic role prevents the worker from scheduling a new activity. Existing receipts survive reassignment. The next owner can see that a cycle was recorded without seeing the previous owner's private receipt.
+
 ## How ERP makes the decision
 
 | Step | Behavior |
 | --- | --- |
-| Detect | On open or refresh, read the user's sent quotations in the active company from the local date through six days later. Earlier expirations appear first. Nothing is queued in the background. |
+| Detect | On open or refresh, read the user's sent quotations in the active company from the local date through six days later. Earlier expirations appear first. The optional worker checks a single quotation at its scheduled time. |
 | Check coverage | Existing visible activities on the quotation count too. An open activity takes precedence. Otherwise a completion within the expiration window can cover the quotation. A receipt survives removal of the original activity. |
-| Review | The server returns a source revision bound to company, salesperson, document, day, expiration and last write. The client sends the selected ID and revision back. The revision by itself grants no access. |
+| Review | Manual review binds a source revision to company, salesperson, document, day, expiration and last write. The client sends the selected ID and revision back. The worker checks the scheduled cycle under its separate role. Neither a revision nor a job payload grants access. |
 | Execute | Check roles and source read/write rights, lock the quotation, reread it and recheck eligibility. Create the internal task as the caller. Read back the activity, verify its fields and append the receipt in the same transaction. A failed check rolls it back. |
 | Reconcile | A unique company, quotation and expiration date identifies each cycle. Replaying the same valid request returns the original receipt. A changed source requires a fresh review. A separate manual task created concurrently outside ERX is outside this guarantee. |
 

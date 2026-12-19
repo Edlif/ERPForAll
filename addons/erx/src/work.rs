@@ -2,9 +2,9 @@
 //! Read-only queues for business documents, independent of reminders.
 //! The caller chooses a rule key, never a model, field, company or domain.
 use super::{Window, authorize_work};
-use erp_sdk::Operation;
 use erp_sdk::prelude::*;
 use erp_sdk::serde_json::{Value as Json, json};
+use erp_sdk::{Operation, PrincipalKind};
 
 const OPEN_LIMIT: u64 = 200;
 
@@ -19,25 +19,37 @@ impl Work {
     pub async fn erp_erx_work(this: &RecordSet<Work>, tx: &mut Transaction) -> Result<Value> {
         let env = this.env().without_default_overrides();
         authorize_work(tx, &env).await?;
-        let window = Window::current(tx, &env).await?;
-        let mut groups = Vec::new();
-        for rule in rules(&window, env.uid(), tx.now().unwrap_or_else(DateTime::now))? {
-            if !rule.available(&env, tx).await? {
-                continue;
-            }
-            let count = env
-                .records(rule.model)?
-                .search_count(tx, &rule.filter, None)
-                .await?;
-            if count > 0 {
-                groups.push(rule.summary(count, env.lang()));
-            }
+        overview(tx, &env, false).await
+    }
+
+    /// Review operational priorities and next steps across permitted applications.
+    /// This tool returns aggregate counts only. A delegated connection must be read-only.
+    #[method]
+    #[rpc(effect = read, model, assistant = offer)]
+    pub async fn agent_brief(this: &RecordSet<Work>, tx: &mut Transaction) -> Result<Value> {
+        let env = this.env().without_default_overrides();
+        if !tx.has_group(&env, "erx.group_delegate").await? {
+            return Err(Error::access("ERX delegation is disabled."));
         }
-        Ok(Value::Json(Arc::new(json!({
-            "company_id": window.company,
-            "today": window.today.to_string(),
-            "groups": groups,
-        }))))
+        let principal = env.principal();
+        if principal.kind() == PrincipalKind::Agent {
+            if env.su()
+                || !principal.scope().is_some_and(|scope| {
+                    scope.read_only()
+                        && scope.models().allows("erx.work")
+                        && scope.methods().allows("agent_brief")
+                })
+                || principal.companies().current().map(|id| id.get()) != env.company_id()?
+                || !tx.has_group(&env, "erx.group_work").await?
+            {
+                return Err(Error::access(
+                    "Use a read-only ERX connection in its active company.",
+                ));
+            }
+        } else {
+            authorize_work(tx, &env).await?;
+        }
+        overview(tx, &env, true).await
     }
 
     /// A fresh, bounded selection. The source form owns every business action.
@@ -68,6 +80,52 @@ impl Work {
             .await?;
         rule.action(records.ids(), env.lang())
     }
+}
+
+async fn overview(tx: &mut Transaction, env: &Env, brief: bool) -> Result<Value> {
+    let window = Window::current(tx, env).await?;
+    let mut groups = Vec::new();
+    let mut in_scope = false;
+    for rule in rules(&window, env.uid(), tx.now().unwrap_or_else(DateTime::now))? {
+        // Admission of the tool alone never authorizes every source model.
+        if env
+            .principal()
+            .scope()
+            .is_some_and(|s| !s.models().allows(rule.model))
+            || !rule.available(env, tx).await?
+        {
+            continue;
+        }
+        in_scope = true;
+        let count = env
+            .records(rule.model)?
+            .search_count(tx, &rule.filter, None)
+            .await?;
+        if count > 0 {
+            groups.push(rule.summary(count, env.lang()));
+        }
+    }
+    if !in_scope && env.principal().kind() == PrincipalKind::Agent {
+        return Err(Error::access(
+            "No readable ERX sources in the connection scope.",
+        ));
+    }
+    let data = if brief {
+        // Do not give an external agent record links, identifiers or action arguments.
+        let rows = groups
+            .iter()
+            .map(|row| {
+                json!({
+                    "key":row["key"], "name":row["name"], "domain":row["domain"],
+                    "hint":row["hint"], "priority":row["priority"], "count":row["count"]
+                })
+            })
+            .collect::<Vec<_>>();
+        json!({"asOf":window.today.to_string(),"groups":rows})
+    } else {
+        json!({"company_id":window.company,"today":window.today.to_string(),"groups":groups})
+    };
+    Ok(Value::Json(Arc::new(data)))
 }
 
 fn unavailable() -> Error {
