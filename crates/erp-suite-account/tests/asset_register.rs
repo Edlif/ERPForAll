@@ -202,7 +202,6 @@ async fn register(fx: &Installed, to: &str) -> ([Decimal; 4], [Decimal; 4]) {
     let output = runtime::report_lines(&tx.env(), &mut tx, &options)
         .await
         .unwrap();
-    tx.rollback().await.unwrap();
     let rows = output["lines"].as_array().unwrap();
     let columns = |row: &Json| -> [Decimal; 4] {
         // columns: type, status, gross, settled, accumulated depreciation, net book value
@@ -212,10 +211,28 @@ async fn register(fx: &Installed, to: &str) -> ([Decimal; 4], [Decimal; 4]) {
     assert_eq!(total["name"], "Total Fixed Assets & CIP", "{rows:?}");
     let mut added = [Decimal::ZERO; 4];
     for class in classes {
-        for (sum, value) in added.iter_mut().zip(columns(class)) {
+        let expanded = runtime::report_expand(
+            &tx.env(),
+            &mut tx,
+            &options,
+            class["id"].as_str().unwrap(),
+            0,
+        )
+        .await
+        .unwrap();
+        let mut details = [Decimal::ZERO; 4];
+        for asset in expanded["lines"].as_array().unwrap() {
+            for (sum, value) in details.iter_mut().zip(columns(asset)) {
+                *sum += value;
+            }
+        }
+        assert_eq!(details, columns(class), "asset details at {to}");
+        for (sum, value) in added.iter_mut().zip(details) {
             *sum += value;
         }
     }
+    tx.rollback().await.unwrap();
+    assert_eq!(columns(total), added, "class totals at {to}");
     (columns(total), added)
 }
 
@@ -457,6 +474,14 @@ async fn adopted() {
     drop(tx);
     assert_eq!(accum_ledger, num("-900"));
 
+    for (date, depreciation, book) in [
+        ("2024-01-30", "200", "800"),
+        ("2024-01-31", "500", "500"),
+        ("2024-02-28", "500", "500"),
+    ] {
+        let ([_, _, accumulated, nbv], _) = register(&fx, date).await;
+        assert_eq!((accumulated, nbv), (num(depreciation), num(book)), "{date}");
+    }
     let (total, _) = register(&fx, "2024-02-29").await;
     let [gross, _settled, depreciation, book_value] = total;
     assert_eq!(gross, num("1000"));
@@ -545,12 +570,11 @@ async fn disposed() {
 }
 
 #[test]
-fn the_opening_counts_once_for_draft_future_and_other_company_assets() {
+fn the_register_excludes_drafts_future_assets_and_other_companies() {
     big_stack(scope);
 }
 
-/// Assets the register must not count: a draft asset, an asset acquired after the cut-off and an
-/// asset of another company. None is validated with an opening, so the register stays empty.
+/// Only the draft is excluded by state. Both other assets have an opening balance.
 async fn scope() {
     let fx = installed().await;
     let company = fx.company;
@@ -568,7 +592,7 @@ async fn scope() {
         .await
         .unwrap();
     // acquired after the cut-off: outside the register at 2024-02-29
-    assets
+    let later = assets
         .create(
             &mut tx,
             vec![asset_vals(company, &l, "Later", "1000", d(2024, 6, 1))],
@@ -577,7 +601,8 @@ async fn scope() {
         .unwrap();
     // another company: not visible to this company's register, with its own ledger accounts
     let theirs = ledger_accounts(&mut tx, other).await;
-    tx.env()
+    let elsewhere = tx
+        .env()
         .with_company(other)
         .unwrap()
         .records("account.asset")
@@ -594,6 +619,12 @@ async fn scope() {
         )
         .await
         .unwrap();
+    tx.execute(
+        "UPDATE account_asset SET state = 'open', opening_depreciation = 200 WHERE id IN ($1, $2)",
+        &[&later.int().unwrap(), &elsewhere.int().unwrap()],
+    )
+    .await
+    .unwrap();
     tx.commit().await.unwrap();
     drop(tx);
 
@@ -605,6 +636,8 @@ async fn scope() {
         "draft, later and other-company assets"
     );
     assert_eq!(classes, [Decimal::ZERO; 4]);
+    let (total, _) = register(&fx, "2024-06-01").await;
+    assert_eq!(total, [num("1000"), Decimal::ZERO, num("200"), num("800")]);
 }
 
 #[test]

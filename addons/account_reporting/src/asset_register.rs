@@ -403,9 +403,7 @@ impl ReportProvider for AssetRegisterReport {
             }
 
             let mut by_cat = BTreeMap::<Option<i64>, AssetTotals>::new();
-            let mut opening_by_cat = BTreeMap::<Option<i64>, Decimal>::new();
             let mut active_orig_by_cat = BTreeMap::<Option<i64>, Decimal>::new();
-            let mut active_opening_by_cat = BTreeMap::<Option<i64>, Decimal>::new();
             let mut cat_ids = BTreeSet::new();
 
             for row in grouped.rows() {
@@ -421,10 +419,10 @@ impl ReportProvider for AssetRegisterReport {
                 let entry = by_cat.entry(cat_id).or_default();
                 if atype != "cip" {
                     entry.gross += orig;
-                    *opening_by_cat.entry(cat_id).or_insert(Decimal::ZERO) += opening;
+                    *dep_by_cat.entry(cat_id).or_default() += opening;
                     if state != "disposed" {
                         *active_orig_by_cat.entry(cat_id).or_insert(Decimal::ZERO) += orig;
-                        *active_opening_by_cat.entry(cat_id).or_insert(Decimal::ZERO) += opening;
+                        *active_dep_by_cat.entry(cat_id).or_default() += opening;
                     }
                 }
             }
@@ -454,13 +452,8 @@ impl ReportProvider for AssetRegisterReport {
                     .get(cat_id)
                     .copied()
                     .unwrap_or(Decimal::ZERO);
-                let opening = opening_by_cat.get(cat_id).copied().unwrap_or(Decimal::ZERO);
-                let active_opening = active_opening_by_cat
-                    .get(cat_id)
-                    .copied()
-                    .unwrap_or(Decimal::ZERO);
-                totals.depreciation = dep + opening;
-                totals.nbv += (active_orig - active_opening - active_dep).max(Decimal::ZERO);
+                totals.depreciation = dep;
+                totals.nbv += (active_orig - active_dep).max(Decimal::ZERO);
 
                 grand.gross += totals.gross;
                 grand.settled += totals.settled;
