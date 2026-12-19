@@ -12,6 +12,7 @@ mod acceptance;
 mod completed_receipt;
 mod customer_amendment;
 mod invoiced_sale;
+mod multi_invoiced_sale;
 mod open_delivery;
 mod originals;
 mod received_purchase;
@@ -478,6 +479,9 @@ async fn restore(
         ));
     }
     if route == Route::InvoicedSale {
+        if data.contains_key("invoices") {
+            return multi_invoiced_sale::adopt(tx, &order, &lines, data).await;
+        }
         return invoiced_sale::adopt(tx, &order, &lines, data).await;
     }
     if route == Route::ReceivedPurchase {

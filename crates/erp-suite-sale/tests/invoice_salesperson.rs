@@ -880,6 +880,9 @@ mod invoiced_history;
 
 #[path = "invoice_salesperson/completed_receipts.rs"]
 mod completed_receipts;
+
+#[path = "invoice_salesperson/closed_sale_history.rs"]
+mod closed_sale_history;
 #[path = "invoice_salesperson/received_purchase.rs"]
 mod received_purchase;
 
