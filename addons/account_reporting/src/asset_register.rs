@@ -92,7 +92,8 @@ fn dec_field(row: &Value, field: &str) -> Result<Decimal> {
     match get(row, field)? {
         Value::Decimal(d) => Ok(d),
         Value::Int(n) => Ok(Decimal::from(n)),
-        Value::False => Ok(Decimal::ZERO),
+        // The ORM reads a NULL monetary column on legacy assets as floating-point zero.
+        Value::False | Value::Float(0.0) => Ok(Decimal::ZERO),
         other => Err(Error::internal(format!(
             "Asset Register {field} is not exact decimal: {other:?}"
         ))),

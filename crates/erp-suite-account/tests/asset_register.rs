@@ -365,6 +365,7 @@ async fn tie_out() {
         balance_of(&mut tx, l.fixed).await,
         balance_of(&mut tx, l.accum).await,
     );
+    let press_id = press.int().unwrap();
     tx.commit().await.unwrap();
     drop(tx);
     assert_eq!(
@@ -380,6 +381,18 @@ async fn tie_out() {
     assert_eq!(settled, num("10000"));
     // net book value = unsettled CIP + depreciable cost less depreciation
     assert_eq!(book_value, cip_ledger + fixed_ledger + accum_ledger);
+
+    // A legacy asset with a NULL opening balance must unfold just like an explicit zero.
+    let mut tx = fx.orm.begin(SUPERUSER_ID).await.unwrap();
+    tx.execute(
+        "UPDATE account_asset SET opening_depreciation = NULL WHERE id = $1",
+        &[&press_id],
+    )
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+    drop(tx);
+    assert_eq!(register(&fx, "2024-04-30").await, (total, classes));
 }
 
 #[test]
