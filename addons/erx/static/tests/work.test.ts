@@ -14,11 +14,11 @@ const snapshot = {
 };
 const item = {
   key: "stock_ready", name: "Transfers ready", hint: "Review the reserved items.", domain: "Warehouse",
-  model: "stock.picking", priority: "ready", count: 210, truncated: true,
+  model: "stock.picking", priority: "ready", priority_rank: 2, document_count: 210, count: 210, truncated: true,
 };
 const operations = { company_id: 3, today: "2026-05-11", groups: [
   { ...item, key: "project_due", name: "Tasks due", model: "project.task", hint: "Check the deadline.",
-    domain: "Projects", count: 2, priority: "due", truncated: false },
+    domain: "Projects", count: 2, document_count: 2, priority_rank: 1, priority: "due", truncated: false },
   item,
 ] };
 const reviews = { total: 7, items: [] };
@@ -83,6 +83,8 @@ test("without Approvals, filters restore in Indonesian and never fetch sales or 
   const { host, call, find, handle } = await scene(snapshot, null, "upcoming", "id_ID");
   expect(host.querySelectorAll(".erx-work-summary section")).toHaveLength(1);
   expect(find("h1").textContent).toBe("Pekerjaan saya");
+  expect(find(".erx-operation .erx-rank").textContent).toBe("Prioritas 1");
+  expect(find(".erx-operation-volume small").textContent).toBe("dokumen");
   expect(find(".erx-work-groups .erx-work-choice [aria-pressed=true]").textContent).toBe("Mendatang");
   expect(host.querySelectorAll("li")).toHaveLength(1);
   expect(find("li strong").textContent).toBe("Tasks");
@@ -118,15 +120,20 @@ test("operational priorities filter without extra queries and open the server se
   const { host, call, find, settled, open } = await scene();
   expect(call).toHaveBeenCalledWith("erx.work", "erp_erx_work", { context }, { signal: expect.any(AbortSignal) });
   expect(host.querySelectorAll(".erx-operation")).toHaveLength(2);
+  expect(find(".erx-operation .erx-rank").textContent).toBe("Priority 1");
+  expect(find(".erx-operation-count").textContent).toBe("2");
   const area = host.querySelector("select")!;
   area.value = "Warehouse";
   area.dispatchEvent(new Event("change"));
   expect(host.querySelectorAll(".erx-operation")).toHaveLength(1);
+  expect(find(".erx-operation .erx-rank").textContent).toBe("Priority 2");
   expect(find(".erx-operation").textContent).toContain("Opens the first 200 matches");
   expect(find(".erx-operation-count").textContent).toBe("210");
+  expect(find(".erx-operation-volume small").textContent).toBe("documents");
   find(".erx-operations .erx-work-choice button:nth-child(2)").click();
   expect(find(".erx-operations").textContent).toContain("No matching priorities");
   find(".erx-operations .erx-work-choice button:last-child").click();
+  expect(find(".erx-operation .erx-rank").textContent).toBe("Priority 2");
   expect(call).toHaveBeenCalledTimes(3);
   call.mockResolvedValueOnce(action);
   find(".erx-operation").click();
@@ -138,9 +145,31 @@ test("operational priorities filter without extra queries and open the server se
   expect(open).toHaveBeenCalledWith(action, { sourceCompanyId: 3 });
 });
 
+test("returning from a source restores filters but reloads authorized counts and ranks", async () => {
+  const { find, host, handle } = await scene();
+  const area = host.querySelector("select")!;
+  area.value = "Warehouse";
+  area.dispatchEvent(new Event("change"));
+  find(".erx-operations .erx-work-choice button:last-child").click();
+  const saved = handle.captureState?.();
+  expect(saved).toEqual({ activity: "groups", area: "Warehouse", priority: "ready" });
+  const updated = { ...operations, groups: [{ ...item, priority_rank: 1, count: 8, document_count: 8, truncated: false }] };
+  const back = await scene(snapshot, reviews, saved, "en_US", updated);
+  expect(back.host.querySelector("select")!.value).toBe("Warehouse");
+  expect(back.find(".erx-operations .erx-work-choice button:last-child").getAttribute("aria-pressed")).toBe("true");
+  expect(back.find(".erx-rank").textContent).toBe("Priority 1");
+  expect(back.find(".erx-operation-count").textContent).toBe("8");
+  expect(back.find(".erx-personal .erx-work-summary strong").textContent).toBe("3");
+});
+
 test("a switched company, bad data or a mismatched action cannot open an operational record", async () => {
-  for (const bad of [{ company_id: 4 }, { today: "2026-02-31" }, { groups: [item, item] },
-    { groups: [{ ...item, count: -1 }] }, { groups: [{ ...item, truncated: false }] }]) {
+  const first = { ...item, priority_rank: 1 };
+  for (const bad of [{ company_id: 4 }, { today: "2026-02-31" }, { groups: [first, item] },
+    { groups: [item] }, { groups: [{ ...first, priority_rank: undefined }] },
+    { groups: [first, { ...item, key: "project_due", priority: "due" }] },
+    { groups: [{ ...first, document_count: undefined }] }, { groups: [{ ...first, document_count: 211 }] },
+    { groups: [{ ...first, count: -1, document_count: -1, truncated: false }] },
+    { groups: [{ ...first, truncated: false }] }]) {
     const { find, host } = await scene(snapshot, null, null, "en_US", { ...operations, ...bad });
     expect(find("[role=alert]").textContent).toContain("Invalid work snapshot");
     expect(host.querySelector(".erx-operation")).toBeNull();

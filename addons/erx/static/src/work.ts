@@ -11,7 +11,7 @@ type State = typeof states[number];
 
 type WorkItem = {
   key: string; model: string; domain: string; name: string; hint: string;
-  priority: "due" | "ready"; count: number; truncated: boolean;
+  priority: "due" | "ready"; priority_rank: number; document_count: number; count: number; truncated: boolean;
 };
 type Snapshot = { company_id: number; today: string; groups: WorkItem[] };
 
@@ -21,10 +21,18 @@ function validSnapshot(raw: unknown, company: number): raw is Snapshot {
   return data?.company_id === company && typeof data.today === "string"
     && /^\d{4}-\d{2}-\d{2}$/.test(data.today) && Number.isFinite(Date.parse(data.today))
     && new Date(data.today).toISOString().slice(0, 10) === data.today && Array.isArray(data.groups)
-    && data.groups.every(row => row && text(row.key) && text(row.model) && text(row.domain) && text(row.name)
-      && text(row.hint) && (row.priority === "due" || row.priority === "ready")
-      && Number.isSafeInteger(row.count) && row.count > 0 && row.truncated === (row.count > 200))
+    && data.groups.every((row, index) => row && text(row.key) && text(row.model) && text(row.domain) && text(row.name)
+      && text(row.hint) && row.priority_rank === index + 1
+      && (row.priority === "ready" || (row.priority === "due" && data.groups[index - 1]?.priority !== "ready"))
+      && Number.isSafeInteger(row.document_count) && row.document_count > 0
+      && row.document_count === row.count && row.truncated === (row.document_count > 200))
     && new Set(data.groups.map(item => item.key)).size === data.groups.length;
+}
+
+export function priorityRank(rank: number, lang: string) {
+  const badge = el("span", undefined, "erx-rank");
+  badge.append(el("span", lang.startsWith("id") ? "Prioritas " : "Priority "), String(rank));
+  return badge;
 }
 
 export async function work(env: ClientActionEnvironment): Promise<ClientActionHandle> {
@@ -42,7 +50,13 @@ export async function work(env: ClientActionEnvironment): Promise<ClientActionHa
     today: tr("Today", "Hari ini"),
     planned: tr("Later", "Berikutnya"),
   };
-  let filter = filters.find(key => env.restored === key) ?? "groups";
+  // Keep the user's place when returning from a source document. Restore filters only.
+  const saved = env.restored && typeof env.restored === "object" ? env.restored : null;
+  const activity = saved && "activity" in saved ? saved.activity : env.restored;
+  let filter = filters.find(key => activity === key) ?? "groups";
+  let area = saved && "area" in saved && typeof saved.area === "string" ? saved.area : "";
+  let priority = saved && "priority" in saved && (saved.priority === "ready" || saved.priority === "due")
+    ? saved.priority : "";
   const abort = new AbortController();
   const { signal } = abort;
   const root = el("section", undefined, "erx-work");
@@ -50,7 +64,10 @@ export async function work(env: ClientActionEnvironment): Promise<ClientActionHa
   const title = el("div");
   const scope = el("p", env.companies.find(c => c.id === company)?.name, "erx-company");
   scope.prepend(icon("workflow"));
-  title.append(scope, el("h1", tr("My work", "Pekerjaan saya")));
+  const date = el("span", undefined, "erx-date");
+  const contextLine = el("div", undefined, "erx-context");
+  contextLine.append(scope, date);
+  title.append(el("h1", tr("My work", "Pekerjaan saya")), contextLine);
   const reload = button(tr("Refresh", "Muat ulang"), () => env.run(load), "erp-button");
   reload.prepend(icon("refresh-cw"));
   header.append(title, reload);
@@ -59,14 +76,21 @@ export async function work(env: ClientActionEnvironment): Promise<ClientActionHa
   const groups = el("section", undefined, "erx-work-groups");
   const status = el("p", undefined, "erx-work-status");
   status.setAttribute("role", "status");
-  root.append(header, status, summary, operations, groups);
+  const layout = el("div", undefined, "erx-work-layout");
+  const personal = el("aside", undefined, "erx-personal");
+  personal.setAttribute("aria-label", tr("My activities and reviews", "Aktivitas dan tinjauan saya"));
+  personal.append(summary, groups);
+  layout.append(operations, personal);
+  root.append(header, status, layout);
   env.host.append(root);
 
-  function metric(label: string, link: string, open?: () => Promise<void>) {
+  function metric(symbol: "clock" | "clipboard-check", label: string, link: string, open?: () => Promise<void>) {
     const section = el("section");
     const count = el("strong");
     count.setAttribute("aria-live", "polite");
-    section.append(el("h2", label), count);
+    const heading = el("h2", label);
+    heading.prepend(icon(symbol));
+    section.append(heading, count);
     if (open) {
       const target = button(link, () => env.run(open), "erx-link");
       target.append(icon("chevron-right"));
@@ -76,9 +100,9 @@ export async function work(env: ClientActionEnvironment): Promise<ClientActionHa
     return count;
   }
 
-  const due = metric(tr("Overdue or due today", "Terlambat atau jatuh tempo hari ini"),
+  const due = metric("clock", tr("Overdue or due today", "Terlambat atau jatuh tempo hari ini"),
     tr("My activities", "Aktivitas saya"), env.openActivities);
-  const approvals = env.openApprovals && metric(tr("Awaiting my approval", "Menunggu persetujuan saya"),
+  const approvals = env.openApprovals && metric("clipboard-check", tr("Awaiting my approval", "Menunggu persetujuan saya"),
     tr("Open approvals", "Buka persetujuan"), env.openApprovals);
 
   function failure(target: HTMLElement, error: unknown) {
@@ -174,22 +198,21 @@ export async function work(env: ClientActionEnvironment): Promise<ClientActionHa
     show();
   }
 
-  let area = "";
-  let priority = "";
   function displayWork(data: Snapshot) {
     const heading = el("header");
     const caption = el("div");
-    const date = new Intl.DateTimeFormat(lang.replaceAll("_", "-"), { dateStyle: "long", timeZone: "UTC" })
+    date.textContent = new Intl.DateTimeFormat(lang.replaceAll("_", "-"), { dateStyle: "long", timeZone: "UTC" })
       .format(new Date(data.today));
-    caption.append(el("p", date), el("h2", tr("Operational priorities", "Prioritas operasional")));
+    caption.append(el("h2", tr("Operational priorities", "Prioritas operasional")));
     heading.append(caption);
     operations.replaceChildren(heading);
     if (!data.groups.length) {
-      operations.append(el("p", tr("No matching work in the records you can access.",
-        "Tidak ada pekerjaan yang cocok pada data yang dapat Anda akses."), "erx-work-empty"));
+      const empty = el("p", tr("No matching work in the records you can access.",
+        "Tidak ada pekerjaan yang cocok pada data yang dapat Anda akses."), "erx-work-empty");
+      empty.prepend(icon("inbox"));
+      operations.append(empty);
       return;
     }
-    const controls = el("div", undefined, "erx-operation-controls");
     const dueText = tr("Needs attention", "Perlu perhatian");
     const readyText = tr("Ready to process", "Siap diproses");
     const domains = [...new Set(data.groups.map(row => row.domain))].sort((a, b) => a.localeCompare(b));
@@ -211,12 +234,14 @@ export async function work(env: ClientActionEnvironment): Promise<ClientActionHa
         const meta = el("span", undefined, "erx-operation-domain");
         meta.append(icon(getModelIconName(item.model)), item.domain);
         const description = el("span", undefined, "erx-operation-info");
-        description.append(el("strong", item.name), el("span", item.hint));
+        description.append(meta, el("strong", item.name), el("span", item.hint));
         if (item.truncated) description.append(el("small", tr("Opens the first 200 matches.", "Membuka 200 hasil pertama.")));
         const state = el("span", item.priority === "due" ? dueText : readyText, "erx-operation-state");
         state.dataset["priority"] = item.priority;
-        const count = el("span", numbers.format(item.count), "erx-operation-count");
-        row.append(meta, description, state, count, icon("chevron-right"));
+        const volume = el("span", undefined, "erx-operation-volume");
+        volume.append(el("span", numbers.format(item.document_count), "erx-operation-count"),
+          el("small", tr(item.document_count === 1 ? "document" : "documents", "dokumen")));
+        row.append(priorityRank(item.priority_rank, lang), description, state, volume, icon("chevron-right"));
         list.append(row);
       }
       if (!list.childElementCount) list.append(el("p", tr("No matching priorities. Try a different filter.",
@@ -233,8 +258,8 @@ export async function work(env: ClientActionEnvironment): Promise<ClientActionHa
       choices.append(control);
     }
     select.addEventListener("change", () => { area = select.value; show(); });
-    controls.append(select, choices);
-    heading.append(controls);
+    caption.append(select);
+    heading.append(choices);
     operations.append(list);
     show();
   }
@@ -282,6 +307,7 @@ export async function work(env: ClientActionEnvironment): Promise<ClientActionHa
     due.textContent = "…";
     if (approvals) approvals.textContent = "…";
     groups.replaceChildren();
+    date.replaceChildren();
     operations.replaceChildren();
     await Promise.all([activities(), reviews(), priorities()]);
     status.replaceChildren();
@@ -290,7 +316,7 @@ export async function work(env: ClientActionEnvironment): Promise<ClientActionHa
 
   await load();
   return {
-    captureState: () => filter,
+    captureState: () => area || priority ? { activity: filter, area, priority } : filter,
     dispose() { abort.abort(); root.remove(); },
   };
 }

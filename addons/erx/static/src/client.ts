@@ -1,5 +1,5 @@
 /*! SPDX-License-Identifier: MIT OR Apache-2.0 */
-import "./work.js";
+import { priorityRank } from "./work.js";
 import {
   button, el, errorMessage, icon, recordFormAction, registerClientAction,
   type ClientActionEnvironment, type ClientActionHandle,
@@ -10,6 +10,7 @@ type Stage = typeof stages[number];
 type Filter = Stage | "total";
 type Quotation = {
   order_id: number;
+  priority_rank: number;
   name: string;
   validity_date: string;
   date_deadline: string;
@@ -21,6 +22,7 @@ type Quotation = {
 type Preview = Record<Filter, number> & {
   from_date: string;
   through_date: string;
+  document_count: number;
   truncated: boolean;
   rows: Quotation[];
 };
@@ -38,13 +40,22 @@ function preview(value: unknown): value is Preview {
   if (!value || typeof value !== "object") return false;
   const data = value as Preview;
   return date(data.from_date) && date(data.through_date) && data.from_date <= data.through_date
-    && typeof data.truncated === "boolean" && Array.isArray(data.rows)
-    && data.rows.length === data.total && data.total <= 100
-    && data.rows.every(row => row && id(row.order_id) && typeof row.name === "string" && row.name.trim()
-      && date(row.validity_date) && row.validity_date >= data.from_date && row.validity_date <= data.through_date
-      && date(row.date_deadline) && (row.priority === "today" || row.priority === "upcoming")
-      && stages.includes(row.status) && (row.status === "ready" ? row.activity_ref === null : id(row.activity_ref))
-      && typeof row.source_revision === "string" && row.source_revision.length > 0)
+    && Number.isSafeInteger(data.document_count) && data.document_count >= 0
+    && data.truncated === (data.document_count > 100) && Array.isArray(data.rows)
+    && data.rows.length === data.total && data.total === Math.min(data.document_count, 100)
+    && data.rows.every((row, index) => {
+      const previous = data.rows[index - 1];
+      return row && row.priority_rank === index + 1 && id(row.order_id) && typeof row.name === "string" && row.name.trim()
+        && date(row.validity_date) && row.validity_date >= data.from_date && row.validity_date <= data.through_date
+        && (!previous || previous.validity_date < row.validity_date
+          || (previous.validity_date === row.validity_date && previous.order_id < row.order_id))
+        && date(row.date_deadline) && row.priority === (row.validity_date === data.from_date ? "today" : "upcoming")
+        && stages.includes(row.status)
+        // A previous owner's receipt can cover the quotation without disclosing the activity.
+        && (row.activity_ref === null ? row.status === "ready" || row.status === "recorded"
+          : row.status !== "ready" && id(row.activity_ref))
+        && typeof row.source_revision === "string" && row.source_revision.length > 0;
+    })
     && new Set(data.rows.map(row => row.order_id)).size === data.total
     && stages.every(stage => data[stage] === data.rows.filter(row => row.status === stage).length);
 }
@@ -56,6 +67,7 @@ export async function queue(env: ClientActionEnvironment): Promise<ClientActionH
   const company = env.currentCompanyId;
   const context = { allowed_company_ids: [company], lang, tz };
   const dates = new Intl.DateTimeFormat(lang.replaceAll("_", "-"), { dateStyle: "medium", timeZone: "UTC" });
+  const numbers = new Intl.NumberFormat(lang.replaceAll("_", "-"));
   const labels = {
     total: tr("All quotations", "Semua penawaran"),
     ready: tr("Needs follow-up", "Perlu tindak lanjut"),
@@ -79,7 +91,9 @@ export async function queue(env: ClientActionEnvironment): Promise<ClientActionH
   const scope = el("p", env.companies.find(c => c.id === company)?.name, "erx-company");
   scope.prepend(icon("workflow"));
   const period = el("p", undefined, "erx-period");
-  titles.append(scope, el("h1", tr("My quotation follow-ups", "Tindak lanjut penawaran saya")), period);
+  const contextLine = el("div", undefined, "erx-context");
+  contextLine.append(scope, period);
+  titles.append(el("h1", tr("My quotation follow-ups", "Tindak lanjut penawaran saya")), contextLine);
   const refresh = button(tr("Refresh", "Muat ulang"), () => env.run(() => load()), "erp-button");
   refresh.prepend(icon("refresh-cw"));
   const log = env.openMenuAction;
@@ -154,20 +168,28 @@ export async function queue(env: ClientActionEnvironment): Promise<ClientActionH
     const list = el("ol", undefined, "erx-list");
     const empty = el("div", undefined, "erx-empty");
     empty.append(icon("inbox"), el("strong", data.total
-      ? tr("No quotations with this status", "Tidak ada penawaran dengan status ini")
+      ? tr("No quotations with this status in the preview", "Tidak ada penawaran dengan status ini dalam pratinjau")
       : tr("No sent quotations expire in this period", "Tidak ada penawaran terkirim yang berakhir pada periode ini")));
     panel.replaceChildren(strip);
-    if (data.truncated) panel.append(el("p", tr(
-      "Only the first 100 quotations are shown. Counts cover these rows only.",
-      "Hanya 100 penawaran pertama yang ditampilkan. Jumlah hanya mencakup baris tersebut.",
-    ), "erx-limit"));
-    panel.append(list, empty);
+    if (data.truncated) {
+      const shown = numbers.format(data.total), full = numbers.format(data.document_count);
+      panel.append(el("p", tr(
+        `Preview of ${shown} of ${full} quotations by earliest expiry. Status counts and filters apply only to this preview.`,
+        `Pratinjau ${shown} dari ${full} penawaran yang paling cepat berakhir. Jumlah dan filter status hanya berlaku untuk pratinjau ini.`,
+      ), "erx-limit"));
+    }
+    const columns = el("div", undefined, "erx-columns");
+    columns.setAttribute("aria-hidden", "true");
+    for (const label of [tr("Priority", "Prioritas"), tr("Quotation", "Penawaran"), tr("Expiration", "Masa berlaku"),
+      tr("Status", "Status"), tr("Activity", "Aktivitas")]) columns.append(el("span", label));
+    panel.append(columns, list, empty);
     function showRows() {
       selected = undefined;
       list.replaceChildren();
       for (const row of data.rows) {
         if (filter !== "total" && row.status !== filter) continue;
         const item = el("li", undefined, "erx-row");
+        item.value = row.priority_rank;
         const source = el("div", undefined, "erx-source");
         const detail = row.status === "scheduled"
           ? explanation.scheduled + " " + dates.format(new Date(row.date_deadline))
@@ -180,7 +202,7 @@ export async function queue(env: ClientActionEnvironment): Promise<ClientActionH
         expiry.dataset["priority"] = row.priority;
         const status = el("span", labels[row.status], "erx-status");
         status.dataset["stage"] = row.status;
-        item.append(source, expiry, status);
+        item.append(priorityRank(row.priority_rank, lang), source, expiry, status);
         if (row.status === "ready") {
           const review = button(tr("Review", "Tinjau"), () => {
             if (busy) return;
@@ -203,6 +225,7 @@ export async function queue(env: ClientActionEnvironment): Promise<ClientActionH
             controls.append(cancel, confirm);
             detail.append(info, controls);
             item.append(detail);
+            cancel.focus();
           }, "erp-button erx-review");
           review.setAttribute("aria-expanded", "false");
           review.setAttribute("aria-label", review.textContent + " " + row.name);
@@ -213,6 +236,7 @@ export async function queue(env: ClientActionEnvironment): Promise<ClientActionH
         list.append(item);
       }
       empty.hidden = list.childElementCount !== 0;
+      columns.hidden = !empty.hidden;
     }
     for (const key of filters) {
       const control = button("", () => {
@@ -223,7 +247,9 @@ export async function queue(env: ClientActionEnvironment): Promise<ClientActionH
         showRows();
       }, "erx-filter");
       control.setAttribute("aria-pressed", String(key === filter));
-      control.append(el("span", labels[key]), el("strong", String(data[key])));
+      control.dataset["stage"] = key;
+      const count = key === "total" ? data.document_count : data[key];
+      control.append(el("span", labels[key]), el("strong", numbers.format(count)));
       strip.append(control);
     }
     showRows();
