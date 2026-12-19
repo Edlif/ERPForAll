@@ -38,10 +38,12 @@ export function dashboardLabel(key: string, labels: unknown[], t = translator())
     const canonical = label.replace(/ · ([a-z]+)$/i, " ($1)");
     const match = /^(.+) \((sum|avg|min|max|count|hour|day|week|month|quarter|year)\)$/i.exec(canonical);
     if (match && key.endsWith(":" + match[2]!.toLowerCase())) {
+      if (key === "amount_total:sum" && /^(total|amount total)$/i.test(match[1]!)) return t("Total amount");
       return fieldLabel(match[1]!, t) + " · " + fieldLabel(readable(match[2]!), t);
     }
     return fieldLabel(label, t);
   }
+  if (key === "amount_total:sum") return t("Total amount");
   return key.split(":").map(part => part === "id" ? "ID" : fieldLabel(readable(part), t)).join(" · ");
 }
 

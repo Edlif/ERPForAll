@@ -36,6 +36,7 @@ const captions: Record<string, string> = {
   "Report note": "Catatan laporan",
   "Updating report…": "Memperbarui laporan…",
   "Bar chart": "Grafik batang",
+  "Chart measure": "Metrik grafik",
   "Line chart": "Grafik garis",
   "View as table": "Tampilkan sebagai tabel",
   "Report views": "Tampilan laporan",
@@ -81,6 +82,8 @@ const captions: Record<string, string> = {
   "Quantity": "Jumlah",
   "Amount": "Nominal",
   "Amount total": "Total nominal",
+  "Total amount": "Total nominal",
+  "Expiration": "Tanggal berakhir",
   "Currency": "Mata uang",
   "Active": "Aktif",
   "Note": "Catatan",
@@ -248,6 +251,7 @@ export function fieldLabel(label: string, t = translator()): string {
     case "Quantity": return t("Quantity");
     case "Amount": return t("Amount");
     case "Amount total": return t("Amount total");
+    case "Expiration": case "Validity date": return t("Expiration");
     case "Currency id": case "Currency": return t("Currency");
     case "Active": return t("Active");
     case "Note": return t("Note");

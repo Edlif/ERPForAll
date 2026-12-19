@@ -13,6 +13,7 @@ export type ChartSpec = {
   type?: "bar" | "donut" | "line";
   title?: string;
   series: unknown;
+  integer?: boolean;
   lang?: string;
   unit?: string;
 };
@@ -114,7 +115,7 @@ interface AxisGeometry {
   angled: boolean;
 }
 
-function computeCartesianGeometry(series: ChartPoint[]): AxisGeometry {
+function computeCartesianGeometry(series: ChartPoint[], integer = false): AxisGeometry {
   let rawMin = 0;
   let rawMax = 0;
   for (const point of series) {
@@ -124,7 +125,7 @@ function computeCartesianGeometry(series: ChartPoint[]): AxisGeometry {
   if (rawMax === rawMin) rawMax = rawMin + 1;
 
   const span = rawMax - rawMin;
-  const step = niceStep(span / 4);
+  const step = Math.max(integer ? 1 : 0, niceStep(span / 4));
   const minVal = rawMin < 0 ? Math.floor(rawMin / step) * step : 0;
   const maxVal = rawMax > 0 ? Math.ceil(rawMax / step) * step : 0;
 
@@ -322,7 +323,7 @@ export function renderBarChart(spec: ChartSpec): HTMLElement {
 
   appendUnitBadge(container, unit);
 
-  const geom = computeCartesianGeometry(series);
+  const geom = computeCartesianGeometry(series, spec.integer);
   const svg = svgEl(
     "svg",
     {
@@ -405,7 +406,7 @@ export function renderLineChart(spec: ChartSpec): HTMLElement {
 
   appendUnitBadge(container, unit);
 
-  const geom = computeCartesianGeometry(series);
+  const geom = computeCartesianGeometry(series, spec.integer);
   const svg = svgEl(
     "svg",
     {

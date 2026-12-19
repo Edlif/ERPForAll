@@ -94,6 +94,36 @@ test("chat and Canvas share tabs, stepper and revision state but retain unique A
   first.dispose(); second.dispose();
 });
 
+test("a companion count cannot replace rupiah on the graph and integer axes have no fractions", () => {
+  const key = "amount_total:sum", count = "id:count";
+  const panel = {...spec, title:"Nilai (IDR)", groupby:["city"], aggregates:[count,key]};
+  const data = {...grouped, dimensions:panel.groupby, truncated:false,
+    formats:{[count]:{kind:"integer"},[key]:{kind:"monetary"}}, labels:{[key]:"Total (sum)"},
+    records:[{city:"A",[count]:1,[key]:"18900000.12"}, {city:"B",[count]:1,[key]:"6300000"}],
+    series:[{label:"A",value:1},{label:"B",value:1}]};
+  const artifact = answer([{id:"root", component:"Chart", variant:"bar", panel:0}], [panel], [data]);
+  artifact.lang = "id_ID";
+  const call = vi.fn();
+  const chat = renderSurface(artifact, {company:1,rpc:{call}}), canvas = renderSurface(artifact, {company:1});
+  const picker = () => chat.querySelector<HTMLSelectElement>('header select[aria-label="Metrik grafik"]')!;
+  expect(picker().value).toBe(key);
+  expect(picker().selectedOptions[0]?.textContent).toBe("Total nominal");
+  expect(canvas.querySelector("svg title")?.textContent).toBe("A · 18.900.000,12");
+  expect(chat.querySelector(".ai-surface-bars dd")?.textContent).toBe("18.900.000,12");
+  const select = picker();
+  select.value = count;
+  select.dispatchEvent(new Event("change"));
+  expect(canvas.querySelector("svg title")?.textContent).toBe("A · 1");
+  expect(canvas.querySelector("h4")?.textContent).not.toContain("IDR");
+  const ticks = [...canvas.querySelectorAll(".canvas-axis-tick")].map(tick => tick.textContent);
+  expect(ticks).toContain("1");
+  expect(ticks).not.toContain("0,5");
+  expect(chat.querySelector(".ai-surface-bars dd")?.textContent).toBe("1");
+  expect(call).not.toHaveBeenCalled();
+  expect(data.records[0]![key]).toBe("18900000.12");
+  chat.dispose(); canvas.dispose();
+});
+
 test("metrics, charts and tables retain the exact ERP monetary amount across locales", () => {
   const formats = {"amount_total:sum": {kind:"monetary", currency_field:"currency_id"}};
   const artifact = answer([
@@ -179,8 +209,8 @@ test("tables and metrics use readable query keys only when a display label is un
     {...table, id:"rows"}, {id:"totals", component:"Metric", panel:1},
   ], [panel, {...panel, groupby:[]}], [data, {...data, dimensions:[]}]), {company:1});
   const texts = (selector: string) => [...root.querySelectorAll(selector)].map(el => el.textContent);
-  expect(texts("th > span:first-child")).toEqual(["City","Count","Amount total · Sum","Average order"]);
-  expect(texts("dt")).toEqual(["Count","Amount total · Sum","Average order"]);
+  expect(texts("th > span:first-child")).toEqual(["City","Count","Total amount","Average order"]);
+  expect(texts("dt")).toEqual(["Count","Total amount","Average order"]);
   expect(texts("dd")).toEqual(["2","2300.0400","1150.0200"]);
   root.dispose();
 });

@@ -59,7 +59,7 @@ function prepare(artifact: SurfaceArtifact) {
       if (node.component === "Filter") filters.set(node.id, new SurfaceFilter(node, layout));
       if (node.component === "ActionForm") forms.set(node.id, {});
     }
-    return {layout, filters, forms, charts:new Map(artifact.view?.charts), pair,
+    return {layout, filters, forms, charts:new Map(artifact.view?.charts), chartMeasures:new Map<string,string>(), pair,
       together:artifact.view?.together ?? pair?.component !== "Tabs"};
   } catch (error) {
     layout.dispose();
@@ -282,6 +282,8 @@ function mountContents(root: HTMLElement, state: SurfaceState, host: SurfaceHost
         const mode = () => node.component === "Chart" &&
           (charts.get(node.id) ?? node.variant ?? (layout.surface.panels[node.panel]!.visualization === "line" ? "line" : "bar"));
         let shown = mode();
+        const measures = state.current.chartMeasures;
+        let measure = measures.get(node.id);
         const clear = () => {
           const old = body.firstElementChild as (HTMLElement & {dispose?: () => void}) | null;
           old?.dispose?.();
@@ -295,7 +297,11 @@ function mountContents(root: HTMLElement, state: SurfaceState, host: SurfaceHost
             const view = node.component === "Chart" ? presentation(node) : node;
             const panel = view.component === "Addon"
               ? addonRenderer(view.key)(view.panel === undefined ? undefined : structuredClone(layout.data()[view.panel]))
-              : renderPanel(view, layout, host);
+              : renderPanel(view, layout, host, measure, key => {
+                measures.set(node.id, key);
+                state.notify("controls");
+                body.querySelector<HTMLSelectElement>("header select")?.focus({preventScroll:true});
+              });
             if (node.component === "Chart" && shown && panel.querySelector(".canvas-chart, .canvas-table-container")) {
               const hasTable = layout.surface.components.some(c => c.component === "Table" && c["panel"] === node.panel);
               chartModes(panel, shown, hasTable, variant => {
@@ -312,7 +318,9 @@ function mountContents(root: HTMLElement, state: SurfaceState, host: SurfaceHost
         };
         reports.add(draw);
         if (node.component === "Chart") sync.add(() => {
-          if (shown !== mode()) { shown = mode(); draw(); }
+          if (shown !== mode() || measure !== measures.get(node.id)) {
+            shown = mode(); measure = measures.get(node.id); draw();
+          }
         });
         return body;
       }
