@@ -8,20 +8,19 @@ use super::{integer, text};
 use erp_sdk::prelude::*;
 use erp_sdk::{Operation, Value, ValueMap};
 use std::collections::{BTreeMap, BTreeSet};
-use std::str::FromStr;
 
 const DELIVERY_SQL: &str = include_str!("multi_delivery.sql");
 const INVOICE_SQL: &str = include_str!("multi_invoice.sql");
 
 fn positive(text: &str, field: &str) -> Result<Decimal> {
-    Decimal::from_str(text)
+    Decimal::from_str_exact(text)
         .ok()
         .filter(|value| *value > Decimal::ZERO)
         .ok_or_else(|| Error::validation(format!("Expected a positive exact decimal for {field}.")))
 }
 
 fn nonnegative(text: &str, field: &str) -> Result<Decimal> {
-    Decimal::from_str(text)
+    Decimal::from_str_exact(text)
         .ok()
         .filter(|value| *value >= Decimal::ZERO)
         .ok_or_else(|| {
@@ -70,13 +69,19 @@ fn resolve(ids: &OriginalIds, entry: &ValueMap, model: &str, field: &str) -> Res
     Ok(id)
 }
 
+struct InvoiceItem {
+    id: i64,
+    invoice: i64,
+    quantity: Decimal,
+}
+
 struct Line {
     sale: i64,
     ordered: Decimal,
     delivered: Decimal,
     invoiced: Decimal,
     moves: Vec<(i64, Decimal)>,
-    items: Vec<(i64, Decimal)>,
+    items: Vec<InvoiceItem>,
 }
 
 struct Plan {
@@ -145,11 +150,13 @@ async fn plan(tx: &mut Transaction, data: &ValueMap) -> Result<Plan> {
         }
         let mut items = Vec::new();
         for item in entries(raw, "invoice_items")? {
-            let id = resolve(&ids, item, "account.move.line", "item_id")?;
-            items.push((
-                id,
-                positive(text(item, "quantity")?, "invoice item quantity")?,
-            ));
+            // Only invoice headers named in the evidence were loaded above.
+            let parent = alias(text(item, "invoice_external_id")?)?;
+            items.push(InvoiceItem {
+                id: resolve(&ids, item, "account.move.line", "item_id")?,
+                invoice: ids.get("account.move", parent)?,
+                quantity: positive(text(item, "quantity")?, "invoice item quantity")?,
+            });
         }
         lines.push(Line {
             sale: resolve(&ids, raw, "sale.order.line", "sale_line_id")?,
@@ -190,8 +197,9 @@ fn check_shape(plan: &Plan) -> Result<()> {
             ));
         }
     }
-    let mut total_ordered = Decimal::ZERO;
-    let mut total_delivered = Decimal::ZERO;
+    let mut covered = BTreeSet::new();
+    let mut shipped = false;
+    let mut outstanding = false;
     for line in &plan.lines {
         if !sales.insert(line.sale) {
             return Err(Error::validation("A sale line is listed twice."));
@@ -211,13 +219,17 @@ fn check_shape(plan: &Plan) -> Result<()> {
                 "Every line requires its posted invoice items.",
             ));
         }
-        let delivered: Decimal = line.moves.iter().map(|(_, q)| *q).sum();
+        let delivered = line.moves.first().map_or(Decimal::ZERO, |(_, qty)| *qty);
         if delivered != line.delivered {
             return Err(Error::validation(
                 "A line's delivery moves do not total its delivered quantity.",
             ));
         }
-        let invoiced: Decimal = line.items.iter().map(|(_, q)| *q).sum();
+        let invoiced = line.items.iter().try_fold(Decimal::ZERO, |total, item| {
+            total.checked_add(item.quantity).ok_or_else(|| {
+                Error::validation("The invoiced quantity exceeds the decimal range.")
+            })
+        })?;
         if invoiced != line.invoiced {
             return Err(Error::validation(
                 "A line's invoice items do not total its invoiced quantity.",
@@ -230,17 +242,24 @@ fn check_shape(plan: &Plan) -> Result<()> {
                 ));
             }
         }
-        for (id, _) in &line.items {
-            if !items.insert(*id) {
+        for item in &line.items {
+            covered.insert(item.invoice);
+            if !items.insert(item.id) {
                 return Err(Error::validation(
                     "An original invoice item may be attributed only once.",
                 ));
             }
         }
-        total_ordered += line.ordered;
-        total_delivered += line.delivered;
+        // Different lines may use different units. Do not sum across them.
+        shipped |= line.delivered > Decimal::ZERO;
+        outstanding |= line.delivered < line.ordered;
     }
-    if !(Decimal::ZERO < total_delivered && total_delivered < total_ordered) {
+    if covered != invoices {
+        return Err(Error::validation(
+            "Every original invoice needs at least one attributed item.",
+        ));
+    }
+    if !shipped || !outstanding {
         return Err(Error::validation(
             "A closed sale restores only a partially delivered order.",
         ));
@@ -313,25 +332,24 @@ pub(super) async fn adopt(
     picking_moves.check_access(tx, Operation::Write).await?;
     picking_moves.lock_for_update(tx, false).await?;
 
-    let items: Vec<(i64, i64, Decimal)> = plan
+    let items: Vec<(&InvoiceItem, i64)> = plan
         .lines
         .iter()
-        .flat_map(|l| l.items.iter().map(move |(i, q)| (*i, l.sale, *q)))
+        .flat_map(|line| line.items.iter().map(move |item| (item, line.sale)))
         .collect();
-    let item_ids: Vec<i64> = items.iter().map(|(i, _, _)| *i).collect();
+    let item_ids: Vec<i64> = items.iter().map(|(item, _)| item.id).collect();
     let invoice_ids: Vec<i64> = plan.invoices.iter().map(|(m, _)| *m).collect();
     let invoice_records = env
         .records("account.move")?
         .browse(invoice_ids.iter().copied())?;
     invoice_records.check_access(tx, Operation::Write).await?;
     invoice_records.lock_for_update(tx, false).await?;
-    exact_ids(&invoice_records, invoice_ids.iter().copied())?;
     let item_records = env
         .records("account.move.line")?
         .browse(item_ids.iter().copied())?;
     item_records.check_access(tx, Operation::Write).await?;
     item_records.lock_for_update(tx, false).await?;
-    exact_ids(&item_records, item_ids.iter().copied())?;
+    tx.flush().await?;
     // Every product line of each attributed invoice must appear in the evidence, and every
     // invoice must carry at least one attributed item.
     let product_lines: i64 = tx
@@ -346,24 +364,6 @@ pub(super) async fn adopt(
             "The original invoices hold product lines that the evidence does not attribute.",
         ));
     }
-    // The invoice of each attributed item must be one of the evidenced invoices, and every
-    // evidenced invoice must carry at least one attributed item.
-    let item_invoices: BTreeMap<i64, i64> = tx
-        .query(
-            "SELECT id::bigint, move_id::bigint FROM account_move_line WHERE id=ANY($1)",
-            &[&item_ids],
-        )
-        .await?
-        .iter()
-        .map(|r| (r.get(0), r.get(1)))
-        .collect();
-    let covered: BTreeSet<i64> = item_invoices.values().copied().collect();
-    if covered != invoice_ids.iter().copied().collect::<BTreeSet<_>>() {
-        return Err(Error::validation(
-            "Every original invoice needs at least one attributed item, and no other invoice may carry one.",
-        ));
-    }
-
     let dates = invoice_records.cells(tx, "invoice_date").await?;
     let expected_dates: BTreeMap<i64, Date> = plan.invoices.iter().copied().collect();
     for (id, date) in invoice_records.ids().into_iter().zip(dates) {
@@ -399,12 +399,16 @@ pub(super) async fn adopt(
         ));
     }
 
-    let item_sales: Vec<i64> = items.iter().map(|(_, s, _)| *s).collect();
-    let item_qty: Vec<String> = items.iter().map(|(_, _, q)| q.to_string()).collect();
+    let item_sales: Vec<i64> = items.iter().map(|(_, s)| *s).collect();
+    let item_qty: Vec<String> = items
+        .iter()
+        .map(|(item, _)| item.quantity.to_string())
+        .collect();
+    let parents: Vec<i64> = items.iter().map(|(item, _)| item.invoice).collect();
     let verified_items = tx
         .query(
             INVOICE_SQL,
-            &[&order_id, &item_ids, &item_sales, &item_qty, &invoice_ids],
+            &[&order_id, &item_ids, &item_sales, &item_qty, &parents],
         )
         .await?;
     let witnessed_items: BTreeSet<i64> = verified_items.iter().map(|row| row.get(0)).collect();
@@ -448,14 +452,14 @@ pub(super) async fn adopt(
         .query(
             "SELECT sale_line_id::bigint, move_id::bigint FROM sale_stock_delivery_move_link
              WHERE sale_line_id=ANY($1) OR move_id=ANY($2)",
-            &[&move_sales, &move_ids],
+            &[&sales, &move_ids],
         )
         .await?;
     let item_links = tx
         .query(
             "SELECT invoice_item_id::bigint, sale_line_id::bigint FROM sale_invoice_item
              WHERE invoice_item_id=ANY($1) OR sale_line_id=ANY($2)",
-            &[&item_ids, &item_sales],
+            &[&item_ids, &sales],
         )
         .await?;
     let expected_move_links: BTreeSet<(i64, i64)> =
@@ -465,7 +469,7 @@ pub(super) async fn adopt(
         .map(|r| (r.get::<_, i64>(0), r.get::<_, i64>(1)))
         .collect();
     let expected_item_links: BTreeSet<(i64, i64)> =
-        items.iter().map(|(i, s, _)| (*i, *s)).collect();
+        items.iter().map(|(item, sale)| (item.id, *sale)).collect();
     let found_item_links: BTreeSet<(i64, i64)> = item_links
         .iter()
         .map(|r| (r.get::<_, i64>(0), r.get::<_, i64>(1)))
@@ -508,19 +512,23 @@ pub(super) async fn adopt(
     }
     if order.cell(tx, "state").await? != Cell::Str("draft".into())
         || order.cell(tx, "locked").await? == Cell::Bool(true)
-        || lines
-            .cells(tx, "qty_invoiced")
-            .await?
-            .iter()
-            .any(|q| *q != Cell::Decimal(Decimal::ZERO))
     {
         return Err(Error::validation(
             "Expected an unused draft sale with no downstream documents.",
         ));
     }
-    order.check_access(tx, Operation::Write).await?;
-    lines.check_access(tx, Operation::Write).await?;
-    lines.lock_for_update(tx, false).await?;
+    for field in ["qty_delivered", "qty_invoiced"] {
+        if lines
+            .cells(tx, field)
+            .await?
+            .iter()
+            .any(|q| *q != Cell::Decimal(Decimal::ZERO))
+        {
+            return Err(Error::validation(
+                "A staged sale must not have delivered or invoiced quantities.",
+            ));
+        }
+    }
 
     // Only this authenticated cutover operation may restore the source state. The links below
     // are written through Sales' own association models, never onto posted accounting records.
@@ -566,15 +574,16 @@ pub(super) async fn adopt(
             tx,
             items
                 .iter()
-                .map(|(item, sale, _)| {
+                .map(|(item, sale)| {
                     RawVals::new()
-                        .set_cell("invoice_item_id", Cell::Id(*item))
+                        .set_cell("invoice_item_id", Cell::Id(item.id))
                         .set_cell("sale_line_id", Cell::Id(*sale))
                 })
                 .collect(),
         )
         .await?;
     lines
+        .browse(move_sales)?
         .write_base(
             tx,
             RawVals::new().set_cell("qty_delivered_method", Cell::Str("stock_move".into())),
@@ -589,6 +598,19 @@ pub(super) async fn adopt(
             "qty_to_invoice",
             "invoice_status",
         ]),
+    )
+    .await?;
+    // These inverse fields read the association tables, not columns on the
+    // original documents. Discard any values cached before linking.
+    tx.invalidate_records(&item_records, Some(&["sale_line_id", "sale_bundle_slot"]))
+        .await?;
+    tx.invalidate_records(&invoice_records, Some(&["sale_order_count"]))
+        .await?;
+    tx.invalidate_records(&picking, Some(&["sale_order_id", "sale_order_count"]))
+        .await?;
+    tx.invalidate_records(
+        order,
+        Some(&["direct_delivery_id", "delivery_count", "invoice_count"]),
     )
     .await?;
     check_quantities(tx, lines, &plan).await?;

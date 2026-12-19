@@ -358,6 +358,8 @@ enum Edit {
     MissingMove,
     ChangedMove,
     ChangedInvoice,
+    SwappedParents,
+    Overflow,
     Company(i64),
 }
 
@@ -383,6 +385,16 @@ fn evidence(w: &World, edit: Edit) -> ValueMap {
     } else {
         w.company
     };
+    let (first_parent, second_parent) = if matches!(edit, Edit::SwappedParents) {
+        ("__import__.inv2", "__import__.inv1")
+    } else {
+        ("__import__.inv1", "__import__.inv2")
+    };
+    let second_quantity = if matches!(edit, Edit::Overflow) {
+        "79228162514264337593543950335"
+    } else {
+        "3"
+    };
     let line_a = object([
         ("external_id", Value::str("__import__.s1")),
         ("sale_line_id", Value::Int(w.lines[0])),
@@ -402,13 +414,15 @@ fn evidence(w: &World, edit: Edit) -> ValueMap {
             Value::list(vec![
                 object([
                     ("external_id", Value::str("__import__.i1")),
+                    ("invoice_external_id", Value::str(first_parent)),
                     ("item_id", Value::Int(w.items[0])),
                     ("quantity", Value::str("1")),
                 ]),
                 object([
                     ("external_id", Value::str("__import__.i3")),
+                    ("invoice_external_id", Value::str(second_parent)),
                     ("item_id", Value::Int(w.items[2])),
-                    ("quantity", Value::str("3")),
+                    ("quantity", Value::str(second_quantity)),
                 ]),
             ]),
         ),
@@ -431,6 +445,7 @@ fn evidence(w: &World, edit: Edit) -> ValueMap {
             "invoice_items",
             Value::list(vec![object([
                 ("external_id", Value::str("__import__.i2")),
+                ("invoice_external_id", Value::str("__import__.inv1")),
                 ("item_id", Value::Int(w.items[1])),
                 ("quantity", Value::str("2")),
             ])]),
@@ -522,6 +537,24 @@ fn closed_sale_history_restores_original_links_once_and_replays_stably() {
             .browse([w.picking])
             .unwrap();
         let moves = env.records("stock.move").unwrap().browse(w.moves).unwrap();
+        let items = env
+            .records("account.move.line")
+            .unwrap()
+            .browse(w.items)
+            .unwrap();
+        // Warm the inverse caches before linking these already posted documents.
+        assert_eq!(
+            picking.cell(&mut tx, "sale_order_id").await.unwrap(),
+            Cell::Null
+        );
+        assert_eq!(
+            invoices.cells(&mut tx, "sale_order_count").await.unwrap(),
+            [Cell::Int(0), Cell::Int(0)]
+        );
+        assert_eq!(
+            items.cells(&mut tx, "sale_line_id").await.unwrap(),
+            vec![Cell::Null; 3]
+        );
         assert_eq!(order.cell(&mut tx, "state").await.unwrap(), text("draft"));
         let before = footprint(&mut tx).await;
 
@@ -587,6 +620,42 @@ fn closed_sale_history_restores_original_links_once_and_replays_stably() {
             [
                 Cell::Decimal(Decimal::from(4)),
                 Cell::Decimal(Decimal::from(2))
+            ]
+        );
+        assert_eq!(
+            lines.cells(&mut tx, "qty_to_invoice").await.unwrap(),
+            vec![Cell::Decimal(Decimal::ZERO); 2]
+        );
+        assert_eq!(
+            lines.cells(&mut tx, "invoice_status").await.unwrap(),
+            vec![text("invoiced"); 2]
+        );
+        assert_eq!(
+            order.cell(&mut tx, "invoice_status").await.unwrap(),
+            text("invoiced")
+        );
+        assert_eq!(
+            order.cell(&mut tx, "invoice_count").await.unwrap(),
+            Cell::Int(2)
+        );
+        assert_eq!(
+            order.cell(&mut tx, "direct_delivery_id").await.unwrap(),
+            Cell::Id(w.picking)
+        );
+        assert_eq!(
+            picking.cell(&mut tx, "sale_order_id").await.unwrap(),
+            Cell::Id(w.order)
+        );
+        assert_eq!(
+            invoices.cells(&mut tx, "sale_order_count").await.unwrap(),
+            [Cell::Int(1), Cell::Int(1)]
+        );
+        assert_eq!(
+            items.cells(&mut tx, "sale_line_id").await.unwrap(),
+            [
+                Cell::Id(w.lines[0]),
+                Cell::Id(w.lines[1]),
+                Cell::Id(w.lines[0])
             ]
         );
         assert_eq!(
@@ -691,6 +760,16 @@ fn closed_sale_history_restores_original_links_once_and_replays_stably() {
             "a replay leaves every count unchanged"
         );
 
+        import
+            .call::<_, i64>(
+                &mut tx,
+                "restore_invoiced_sale",
+                call(evidence(&w, Edit::SwappedParents)),
+            )
+            .await
+            .expect_err("replay cannot swap two invoice items between periods");
+        assert_eq!(footprint(&mut tx).await, after);
+
         let mut changed = evidence(&w, Edit::Sound);
         changed.insert("digest".into(), Value::str("d".repeat(64)));
         import
@@ -731,6 +810,14 @@ fn closed_sale_history_refuses_missing_or_changed_identities_without_mutation() 
                 Edit::ChangedInvoice,
                 "an invoice identity bound to another invoice was admitted",
             ),
+            (
+                Edit::SwappedParents,
+                "invoice items traded periods despite matching the same header set",
+            ),
+            (
+                Edit::Overflow,
+                "invoice quantities exceeded the decimal range",
+            ),
         ] {
             import
                 .call::<_, i64>(&mut tx, "restore_invoiced_sale", call(evidence(&w, edit)))
@@ -740,6 +827,27 @@ fn closed_sale_history_refuses_missing_or_changed_identities_without_mutation() 
             assert_eq!(footprint(&mut tx).await, before);
         }
 
+        let line = env
+            .records("sale.order.line")
+            .unwrap()
+            .browse([w.lines[0]])
+            .unwrap();
+        let manual = |qty| RawVals::new().set_cell("qty_delivered", Cell::Decimal(qty));
+        line.write(&mut tx, manual(Decimal::ONE)).await.unwrap();
+        import
+            .call::<_, i64>(
+                &mut tx,
+                "restore_invoiced_sale",
+                call(evidence(&w, Edit::Sound)),
+            )
+            .await
+            .expect_err("restoring a shipment must not replace manual delivery");
+        assert_eq!(
+            line.cell(&mut tx, "qty_delivered").await.unwrap(),
+            Cell::Decimal(Decimal::ONE)
+        );
+        assert_eq!(footprint(&mut tx).await, before);
+        line.write(&mut tx, manual(Decimal::ZERO)).await.unwrap();
         import
             .call::<_, i64>(
                 &mut tx,
