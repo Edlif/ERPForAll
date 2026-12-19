@@ -90,6 +90,7 @@ const captions: Record<string, string> = {
   "Date": "Tanggal",
   "Period": "Periode",
   "Order date": "Tanggal pesanan",
+  "Invoice date": "Tanggal faktur",
   "Order status": "Status pesanan",
   "Result": "Hasil",
   "Count": "Jumlah",
@@ -258,6 +259,7 @@ export function fieldLabel(label: string, t = translator()): string {
     case "Date": return t("Date");
     case "Period": return t("Period");
     case "Date order": case "Order Date": case "Order date": return t("Order date");
+    case "Invoice Date": case "Invoice date": return t("Invoice date");
     case "Order Status": case "Order status": return t("Order status");
     case "Result": return t("Result");
     case "Count": return t("Count");

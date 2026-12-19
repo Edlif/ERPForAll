@@ -1,5 +1,5 @@
 /*! SPDX-License-Identifier: MIT OR Apache-2.0 */
-import { fieldLabel } from "../surface-i18n.js";
+import { fieldLabel, readable } from "../surface-i18n.js";
 import { icon } from "@erpforall/client";
 import { display, object } from "../surface-data.js";
 import type { Layout, SurfaceNode } from "./catalog.js";
@@ -61,12 +61,22 @@ export class SurfaceFilter {
   value: Selection = {};
   private readonly period?: {from: string; through: string};
   private readonly translate: Layout["t"];
+  private readonly label: string;
   private readonly choices = new Map<string, {value: unknown; label: string}>();
 
   constructor(readonly node: SurfaceNode<"Filter">, layout: Layout) {
     const {t} = layout;
     this.translate = t;
+    this.label = fieldLabel(node.label, t);
     if (node.kind === "date") {
+      // Saved dashboards can reuse "Document date" for independent order and invoice ranges.
+      for (const other of layout.nodes.values()) {
+        if (other.component === "Filter" && other.kind === "date" && other.field !== node.field &&
+            fieldLabel(other.label, t) === this.label) {
+          this.label = fieldLabel(readable(node.field), t);
+          break;
+        }
+      }
       const ranges = node.panels.map(i => reportPeriod(layout.surface.panels[i]!.domain, node.field));
       const first = ranges[0];
       if (first && ranges.every(r => r?.from === first.from && r.through === first.through)) this.period = first;
@@ -125,7 +135,7 @@ export class SurfaceFilter {
     const t = this.translate;
     const field = element("fieldset"); field.className = "ai-surface-filter";
     field.disabled = !enabled;
-    const label = fieldLabel(this.node.label, t);
+    const label = this.label;
     const legend = element("legend", label);
     legend.prepend(icon(this.node.kind === "choice" ? "sliders-horizontal" : "calendar-days"));
     field.append(legend);

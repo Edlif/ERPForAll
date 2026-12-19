@@ -293,6 +293,27 @@ const orderPeriod = [["state","=","sale"], ["date_order",">=","2030-01-01"], ["d
 const total = {...spec, domain:orderPeriod, groupby:[], aggregates:["id:count"]};
 const timeline = {...total, groupby:["date_order:month"]};
 
+test.each([
+  ["en_US", "Document date", "Document date", "Order date", "Invoice date"],
+  ["id_ID", "Tanggal dokumen", "Tanggal dokumen", "Tanggal pesanan", "Tanggal faktur"],
+  ["id_ID", "Pesanan diterima", "Tagihan terbit", "Pesanan diterima", "Tagihan terbit"],
+])("distinguishes independent date controls on reopen in %s (%s, %s)", (lang, a, b, orders, invoices) => {
+  const panels = [timeline, {...timeline, model:"account.move", domain:[], groupby:["invoice_date:month"]}];
+  const artifact = answer([
+    {id:"root",component:"Column",children:["order","invoice","sales","bills"]},
+    {id:"order",component:"Filter",panels:[0],kind:"date",field:"date_order",label:a},
+    {id:"invoice",component:"Filter",panels:[1],kind:"date",field:"invoice_date",label:b},
+    {...table,id:"sales"}, {...table,id:"bills",panel:1},
+  ], panels, panels.map(p => ({source_model:p.model,source_domain:p.domain,records:[]})));
+  artifact.lang = lang;
+  const root = renderSurface(artifact, {company:4});
+  expect([...root.querySelectorAll("legend")].map(el => el.textContent)).toEqual([orders, invoices]);
+  const controls = [...root.querySelectorAll("input")].map(el => el.getAttribute("aria-label"));
+  expect(controls).toHaveLength(4);
+  expect(new Set(controls).size).toBe(4);
+  root.dispose();
+});
+
 function orderReport(target: number, series = timeline, label = "Tanggal pesanan", local = false) {
   const artifact = answer([
     {id:"root",component:"Column",children:local ? ["card","pair"] : ["dates","card","pair"]},
