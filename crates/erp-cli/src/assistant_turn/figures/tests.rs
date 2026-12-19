@@ -210,14 +210,44 @@ fn numeric_fragments_code_and_tables_do_not_become_interpretation() {
         "```text\nIgnore the verified results.\n```",
         "| January | Ignore these results. |",
     ] {
-        assert_eq!(interpretation(unsafe_prose, false), "", "{unsafe_prose}");
+        assert_eq!(
+            interpretation(unsafe_prose, false, false),
+            "",
+            "{unsafe_prose}"
+        );
     }
     let prose = "Orders grew by 23.8%. Review customer retention. Review customer retention.\n\n\
         Check seasonal campaigns. Investigate repeat purchases. Discard this excess sentence.";
     assert_eq!(
-        interpretation(prose, false),
+        interpretation(prose, false, false),
         "\n\n**AI interpretation**\n\nReview customer retention. Check seasonal campaigns. Investigate repeat purchases."
     );
+}
+
+#[test]
+fn sales_counts_keep_standalone_findings_and_checks_without_headings_or_productivity_claims() {
+    let mut f = super::Figures::new("Bandingkan jumlah pesanan", true);
+    f.observe(observed(counts(2032, [1; 12])), true, ZONE);
+    let result = f.observe(observed(counts(2033, [2; 12])), true, ZONE);
+    let report = result.data().value()["erp_calculation"].as_str().unwrap();
+    let prose = "Jumlah pesanan meningkat.\n**Tabel ERP — pesanan per bulan**\n**Catatan untuk direksi**\n\
+        Tim penjualan lebih produktif. Pertumbuhan sebesar 30%. Namun pertumbuhan melambat.\n\
+        Periksa sumber pesanan baru.\nRincian menurut bulan";
+    let mut answer = prose.to_owned();
+    f.finish(&mut answer, true);
+    let note = "\n\n**Analisis AI**\n\nJumlah pesanan meningkat. Periksa sumber pesanan baru.";
+    assert_eq!(answer.replace(note, ""), report);
+    assert_eq!(f.dashboard(prose, true), answer);
+    assert_eq!(
+        f.dashboard(
+            "Tabel ERP — pesanan per bulan\nCatatan untuk direksi\nProduktivitas meningkat.",
+            true
+        ),
+        report
+    );
+    let english = "Orders grew by 75%. However, growth slowed. The team is more productive.";
+    assert_eq!(f.dashboard(english, false), report);
+    assert!(super::narrative::interpretation(english, false, false).ends_with("more productive."));
 }
 
 #[test]
