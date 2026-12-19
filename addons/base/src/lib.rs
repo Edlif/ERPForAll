@@ -60,6 +60,7 @@ pub mod jobs_settings_source;
 mod mcp_connections;
 pub mod migrations;
 pub mod money;
+mod monthly;
 pub mod partition_upkeep_settings;
 mod partner_address;
 mod partner_address_budget;

@@ -2649,8 +2649,10 @@ impl Transaction {
         check_generated_columns(specs, registry, &cat)?;
         // partitioned leaf models: adopt matching tables, recreate empty ones whose
         // partitioning changes, refuse the ones with rows
+        let monthly = crate::partition::monthly::existing(self, registry).await?;
         let states: Vec<crate::partition::sync::TableState<'_>> = specs
             .iter()
+            .filter(|spec| !monthly.contains(&spec.table))
             .map(|spec| partition_state(spec, &cat))
             .collect();
         let partitions = self.plan_partitions(&states).await?;
@@ -3448,6 +3450,12 @@ impl Transaction {
             let constraints = cat.constraints.get(&spec.table);
             let indexes = cat.indexes.get(&spec.table);
             for obj in &spec.table_objects {
+                if monthly.contains(&spec.table)
+                    && crate::partition::monthly::declaration(spec)
+                        .is_some_and(|decl| decl.globals.contains(&obj.full_name.as_str()))
+                {
+                    continue;
+                }
                 match obj.kind {
                     TableObjectKind::Constraint { definition, .. } => {
                         let mut statements = Vec::new();
@@ -3794,6 +3802,11 @@ impl Transaction {
             keys.retain(|(table, ..)| table == only.table);
         }
         for (table, column, target, ondelete) in keys {
+            let target = if monthly.contains(&target) {
+                format!("erp_keys.{target}")
+            } else {
+                target
+            };
             let existed = cat.tables.contains(&table);
             let wanted = format!("f:{column}");
             let mut current: Vec<(&String, &ConstraintInfo)> = cat
@@ -4074,6 +4087,7 @@ impl Transaction {
         if changed_by_steps {
             self.signal_schema_change().await?;
         }
+        crate::partition::monthly::provision(self, specs).await?;
         Ok(steps)
     }
 }

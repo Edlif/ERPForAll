@@ -58,6 +58,38 @@ pub(crate) async fn maintain(orm: &Orm, owner: &Pool) -> Result<PartitionReport>
                 Error::db("invalid generic partition upkeep clock").with_source(error)
             })?
     };
+    // Create future transaction partitions outside the posting path. Keep
+    // document history indefinitely and serialize competing server nodes.
+    let tables: Vec<_> = erp_orm::MONTHLY_TABLES
+        .iter()
+        .filter_map(|decl| orm.registry().model(decl.model))
+        .map(|spec| spec.table.as_str())
+        .collect();
+    if !tables.is_empty() {
+        let mut client = owner.get().await.map_err(|error| {
+            Error::db("cannot acquire monthly partition owner connection").with_source(error)
+        })?;
+        let tx = client.transaction().await.map_err(|error| {
+            Error::db("cannot start monthly partition maintenance").with_source(error)
+        })?;
+        tx.batch_execute("SET LOCAL lock_timeout = '3s'")
+            .await
+            .map_err(|error| {
+                Error::db("cannot bound monthly partition maintenance locks").with_source(error)
+            })?;
+        let lock = tx
+            .query_one("SELECT pg_try_advisory_xact_lock(70438255,1)", &[])
+            .await
+            .map_err(|error| Error::db("monthly partition lock failed").with_source(error))?;
+        if lock.get::<_, bool>(0) {
+            tx.query("SELECT erp_keys.ensure_months(t, current_date, (current_date + interval '12 months')::date)
+                      FROM unnest($1::text[]) AS names(t) ORDER BY t", &[&tables])
+                .await.map_err(|error| Error::db("monthly partition maintenance failed").with_source(error))?;
+        }
+        tx.commit()
+            .await
+            .map_err(|error| Error::db("monthly partition commit failed").with_source(error))?;
+    }
     let report = orm.maintain_partitions(owner, now).await?;
     for entry in report.entries() {
         match entry.action() {
