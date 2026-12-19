@@ -24,7 +24,11 @@ Open **ERX → My work** to find work that needs attention across your installed
 
 Which quotations need attention this week? The Sales workflow lists your sent quotations due to expire within seven calendar days. Review the proposed follow-up, confirm it and open the resulting activity on the quotation. ERPForAll checks access and the current quotation again before it schedules the task. A retry returns the existing receipt.
 
-The first workflow stays internal. You decide when to contact the customer. [Try the interactive example](https://erfora.org/en/erx/) · [Install, test and troubleshoot ERX](docs/enterprise-resource-execution.md)
+Salespeople with the optional automatic follow-up role can have ERPForAll schedule the internal activity when the review window opens. You decide when to contact the customer.
+
+An external agent can also ask which work is due, hand a group back for review and check the latest count. [Connect Codex or an A2A client](integrations/erx-agent/README.md) using a separate read-only connection for each user and company.
+
+[Try the interactive example](https://erfora.org/en/erx/) · [Install, test and troubleshoot ERX](docs/enterprise-resource-execution.md)
 
 ## AI Assistant and Canvas Studio
 
