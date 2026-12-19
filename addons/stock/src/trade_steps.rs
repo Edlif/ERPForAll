@@ -379,7 +379,9 @@ pub async fn reduce_demand(
 
 /// Raise a single open order move by `delta` in its own unit, under the same lock and checks as
 /// [`reduce_demand`]. The demand is re-read under the lock. Only the demand grows: units already
-/// reserved stay reserved, and the new units reserve from free stock the way a confirmed move does.
+/// reserved stay reserved. The new units reserve from free stock only when the warehouse
+/// reservation policy reserves this move now, the same rule confirmation applies; a manual or
+/// by-date move leaves them unreserved until its reservation.
 pub async fn increase_demand(
     tx: &mut Transaction,
     env: &Env,
@@ -411,7 +413,8 @@ pub async fn increase_demand(
             RawVals::new().set_cell("product_uom_qty", Cell::Decimal(demand + delta)),
         )
         .await?;
-    crate::reservation::assign_moves(&movement, tx, &[id]).await
+    let reserving = crate::confirm::reserving_now(&movement, tx, &[id]).await?;
+    crate::reservation::assign_moves(&movement, tx, &reserving).await
 }
 
 /// A short-closed upstream step limits downstream demand to what actually arrived. A zero
