@@ -311,9 +311,39 @@ async function checkDashboard(page, input, width) {
   assert.equal(received.length,before + 2);
   assert.deepEqual(warnings, []);
 }
+// Exercise the same panel widths in a dock and in a multi-source Canvas grid.
+async function checkDashboardWidths(browser) {
+  const page = await browser.newPage({viewport:{width:1550,height:950}});
+  await page.setContent('<main class="ai-surface"></main>');
+  await page.addStyleTag({content:css});
+  const surface = page.locator(".ai-surface");
+  const sources = ["Confirmed sales orders", "Confirmed purchase orders", "Posted customer invoices", "Vendor bills"];
+  const card = `<div class="ai-surface-metric"><div class="ai-surface-panel">
+    <dl class="studio-metrics"><div><dt>Amount</dt><dd>123.456.789,25</dd></div>
+    <div><dt>Count</dt><dd>125</dd></div></dl></div></div>`;
+  for (const [width, count] of [[580,2],[1100,3],[1400,4]]) {
+    await surface.evaluate((root, {width, count, card, sources}) => {
+      root.style.width = width + "px";
+      root.innerHTML = `<div class="ai-surface-grid">${card.repeat(count)}</div>
+        <div class="ai-surface-tabs"><div class="ai-surface-tablist">${sources.map(label =>
+          `<button class="erp-button">${label} · IDR</button>`).join("")}</div>
+        <div class="ai-surface-row"><div class="ai-surface-chart">Chart</div>
+        <div class="ai-surface-table">Table</div></div></div>`;
+    }, {width,count,card,sources});
+    assert.ok(await surface.locator("dd").evaluateAll(nodes => nodes.length && nodes.every(el =>
+      el.scrollWidth <= el.clientWidth + 1 && el.clientHeight <= parseFloat(getComputedStyle(el).lineHeight) + 1)),
+    `Each amount and count should fit on one line at ${width}px`);
+    assert.ok(await surface.locator(".ai-surface-tablist").evaluate(el => el.scrollWidth <= el.clientWidth + 1));
+    const chart = await surface.locator(".ai-surface-chart").boundingBox();
+    const table = await surface.locator(".ai-surface-table").boundingBox();
+    assert.equal(table.y >= chart.y + chart.height - 1, width === 580);
+  }
+  await page.close();
+}
 let browser;
 try {
   browser = await chromium.launch({headless:true,...(process.env.CHROME_BIN && {executablePath:process.env.CHROME_BIN})});
+  await checkDashboardWidths(browser);
   for (const theme of ["default","blue"]) for (const width of [390,1280]) {
     received = []; approvals = 0;
     const page = await browser.newPage({viewport:{width,height:850}});

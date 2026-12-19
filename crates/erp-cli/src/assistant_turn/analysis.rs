@@ -74,6 +74,7 @@ pub(super) enum SurfaceRequest {
 pub(super) struct Analysis {
     pub(super) surface: Option<SurfaceRequest>,
     pub(super) counts_only: bool,
+    pub(super) timeline: Option<super::time_dashboard::Request>,
     wants_chart: bool,
     skip_chart: bool,
     wants_details: bool,
@@ -216,6 +217,15 @@ impl Analysis {
                 "detail transaksi",
                 "data pendukung",
             ]);
+        let timeline = if surface == Some(SurfaceRequest::Dashboard)
+            && wants_chart
+            && !counts_only
+            && !wants_details
+        {
+            super::time_dashboard::Request::detect(mentions)
+        } else {
+            None
+        };
         let dimension_terms = words
             .into_iter()
             .map(|term| match term.as_str() {
@@ -229,6 +239,7 @@ impl Analysis {
         Self {
             surface,
             counts_only,
+            timeline,
             wants_chart,
             skip_chart,
             wants_details,

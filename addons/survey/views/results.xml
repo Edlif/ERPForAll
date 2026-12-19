@@ -130,7 +130,7 @@
     <field name="view_mode">list,form</field>
     <field name="search_view_id" ref="input_search"/>
   </record>
-  <menuitem id="menu_root" name="Surveys" sequence="104" groups="survey.group_survey_manager" web_icon="lucide:clipboard-list">
+  <menuitem id="menu_root" name="Surveys" sequence="104" groups="survey.group_survey_manager" web_icon="base,static/description/icons/survey.svg">
     <menuitem id="menu_surveys" name="Surveys" action="action_surveys" sequence="10"/>
     <menuitem id="menu_questions" name="Questions" action="action_questions" sequence="20"/>
     <menuitem id="menu_invites" name="Invitations" action="action_invitations" sequence="30"/>

@@ -2015,6 +2015,7 @@ export class HumanApp {
   private appCategoryFor(moduleName: string | null): { key: string; label: string } {
     switch (moduleName) {
       case "crm":
+      case "erx":
       case "sale":
       case "point_of_sale":
       case "membership":
@@ -2035,6 +2036,7 @@ export class HumanApp {
         return { key: "hr", label: "HR & People" };
       case "mail":
       case "ai_base":
+      case "survey":
       case "documents":
       case "sign":
       case "approvals":
@@ -5759,6 +5761,12 @@ export class HumanApp {
       ...(sourceView ? { sourceView } : {}),
       restored: this.clientStates.get(key) ?? null,
       open: (input, options) => this.openPageAction(input, generation, result.name, options?.sourceCompanyId),
+      openActivities: async () => {
+        if (this.live(generation) && !this.wizard) await this.openActivities(null);
+      },
+      ...(this.approvalsMenu() ? { openApprovals: async () => {
+        if (this.live(generation) && !this.wizard) await this.openApprovals();
+      } } : {}),
       openWizard: async xmlId => {
         if (!this.live(generation) || this.wizard) return false;
         const action = object(await this.rpc.call("ir.actions.act_window", "erp_load_web_action_ref", { xml_id: xmlId, context: this.context }));

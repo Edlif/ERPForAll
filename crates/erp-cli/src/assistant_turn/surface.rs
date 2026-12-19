@@ -2,8 +2,11 @@
 //! Assemble a surface exclusively from the current turn's bounded, authorized results.
 #[path = "surface_arrangement.rs"]
 mod arrangement;
+#[path = "surface_metrics.rs"]
+mod metrics;
 use super::{analysis, configured_tools::Aliases};
-use crate::assistant_business::Catalog;
+use crate::assistant_business::{Business, Catalog};
+use crate::assistant_read;
 use arrangement::Arrangement;
 use erp_addon_ai_base::{canvas, operation, ui};
 use erp_fields::{Error, Result, Uuid};
@@ -25,6 +28,7 @@ pub(super) struct Composer {
     arrangement: Option<Arrangement>,
     reads: Vec<(LabelledData, Vec<Json>)>,
     layout: Option<Layout>,
+    pub(super) total_reads: i64,
 }
 
 struct Layout {
@@ -61,6 +65,7 @@ impl Composer {
             arrangement: Arrangement::requested(message),
             reads: Vec::new(),
             layout: None,
+            total_reads: 0,
         }
     }
 
@@ -68,6 +73,11 @@ impl Composer {
         if self.reads.len() < 8 && data.source().tool().as_str() == "aggregate_records" {
             self.reads.push((data.clone(), domains));
         }
+    }
+
+    pub(super) fn replace_series(&mut self, reads: Vec<(LabelledData, Vec<Json>)>) {
+        // A corrected source replaces the failed attempt, including its panel indices.
+        self.reads = reads;
     }
 
     pub(super) fn has_reads(&self) -> bool {
@@ -89,7 +99,7 @@ impl Composer {
                 let panels: Vec<_> = self.reads.iter().enumerate().map(|(panel, (read, _))| {
                     json!({"panel":panel,"groupby":read.value()["groupby"]})
                 }).collect();
-                Some(format!("The interactive view is missing. Call compose_ui now. Reuse the same panel for the chart and table. A choice Filter can only target panels grouped by its field. Available panels: {}", Json::Array(panels)))
+                Some(format!("The interactive view is missing. Call compose_ui now. Reuse the same panel for the chart and table. One Metric shows all measures in a panel. Prefer its matching ungrouped total. A choice Filter can only target panels grouped by its field. Available panels: {}", Json::Array(panels)))
             }
             _ => None,
         }
@@ -120,7 +130,7 @@ impl Composer {
 
     pub(super) async fn compose(
         &mut self,
-        tx: &mut Transaction,
+        business: &Business<'_>,
         call: &ToolCall,
         catalog: &Catalog,
         aliases: &Aliases,
@@ -134,10 +144,8 @@ impl Composer {
         if !ui::valid_title(&spec.title) || spec.components_json.len() > 32768 {
             return Err(invalid());
         }
-        let mut nodes: Vec<Json> =
+        let nodes: Vec<Json> =
             serde_json::from_str(&spec.components_json).map_err(|_| invalid())?;
-        // Preserve the query order. Exploratory reads that no control uses do not reach the browser.
-        let mut selected = [false; 8];
         let mut actions = Vec::new();
         let mut embedded = false;
         for node in &nodes {
@@ -172,26 +180,43 @@ impl Composer {
                 }
                 _ => {}
             }
-            if let Some(slot) = node.get("panel") {
-                let index = slot
-                    .as_u64()
-                    .filter(|v| *v < self.reads.len() as u64)
-                    .ok_or_else(|| {
-                        Error::validation(
-                            "Reference an existing aggregate_records result, numbered from zero.",
-                        )
-                    })? as usize;
-                if node["component"] == "Metric"
-                    && self.reads[index].0.value()["groupby"] != json!([])
-                {
-                    return Err(Error::validation("Use an ungrouped total for a metric."));
-                }
-                selected[index] = true;
-            }
+        }
+        let queries: Vec<_> = self
+            .reads
+            .iter()
+            .map(|(read, _)| &read.value()["query"])
+            .collect();
+        let (mut components, plan) = metrics::plan(nodes, &queries, self.lang)?;
+        if let Some(preference) = self.arrangement {
+            preference.apply(&mut components, self.lang)?;
         }
         let (mut panels, mut data) = (Vec::new(), Vec::new());
-        let mut indices = [None; 8];
-        for (i, (source, domains)) in self.reads.iter().enumerate().filter(|(i, _)| selected[*i]) {
+        for panel in plan {
+            let mut extra = Vec::new();
+            let result;
+            let (source, domains) = match panel {
+                metrics::Panel::Read(i) => (&self.reads[i].0, &self.reads[i].1),
+                metrics::Panel::Total(query) => {
+                    // Re-run only an authorized query with its grouping removed. The
+                    // audited read repeats currency, scope, field and session checks.
+                    if self.total_reads >= 8 {
+                        return Err(Error::validation("Too many dashboard totals in one turn."));
+                    }
+                    let total = ToolCall::new(call.id().clone(), "aggregate_records".into(), query)
+                        .map_err(|_| invalid())?;
+                    self.total_reads += 1;
+                    result = assistant_read::grouped_read(
+                        business.service,
+                        business.auth.clone(),
+                        business.secret.clone(),
+                        business.company,
+                        &total,
+                        Some(&mut extra),
+                    )
+                    .await?;
+                    (result.data(), &extra)
+                }
+            };
             let mut title = analysis::chart_title(source.value());
             title.truncate(title.floor_char_boundary(160));
             let mut payload = canvas::analytical_output("table", &title, source)?;
@@ -209,37 +234,14 @@ impl Composer {
                 .as_object_mut()
                 .and_then(|v| v.remove("analysis_definition"))
                 .ok_or_else(invalid)?;
-            indices[i] = Some(panels.len());
             panels.push(definition["panels"][0].take());
             data.push(values);
         }
-        for node in &mut nodes {
-            let remap = |slot: &mut Json| -> Result<()> {
-                let i = slot
-                    .as_u64()
-                    .and_then(|v| indices.get(v as usize))
-                    .copied()
-                    .flatten()
-                    .ok_or_else(invalid)?;
-                *slot = json!(i);
-                Ok(())
-            };
-            if let Some(slot) = node.get_mut("panel") {
-                remap(slot)?;
-            }
-            if let Some(slots) = node.get_mut("panels").and_then(Json::as_array_mut) {
-                for slot in slots {
-                    remap(slot)?;
-                }
-            }
-        }
-        let mut components = Json::Array(nodes);
-        if let Some(preference) = self.arrangement {
-            ui::validate_layout(&components, panels.len())?;
-            preference.apply(&mut components, self.lang)?;
-        }
         let definition = json!({"surface":{"version":ui::VERSION,"catalogId":ui::CATALOG_ID,"panels":panels,"components":components}});
-        ui::check(tx, &definition.to_string()).await?;
+        let mut tx = business.begin().await?;
+        let checked = ui::check(&mut tx, &definition.to_string()).await;
+        tx.rollback().await?;
+        checked?;
         self.layout = Some(Layout {
             title: spec.title,
             revise: spec.revise && !embedded && actions.is_empty(),

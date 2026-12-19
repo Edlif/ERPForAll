@@ -1,6 +1,7 @@
 /*! SPDX-License-Identifier: MIT OR Apache-2.0 */
 import { csvCell } from "./csv.js";
-import { clientLanguage, icon, languageTag } from "@erpforall/client";
+import { clientLanguage, icon } from "@erpforall/client";
+import { numberFormatter, compareNumeric } from "./numeric.js";
 import { translator } from "../surface-i18n.js";
 
 export type ColumnItem =
@@ -15,6 +16,7 @@ export type ColumnItem =
     };
 
 export type TableSpec = {
+  formats?: unknown;
   allowExport?: boolean;
   lang?: string;
   title?: string;
@@ -84,10 +86,18 @@ export function renderRichTable(spec: TableSpec): HTMLElement {
     return container;
   }
 
-  // Convert every row into a guaranteed (string | number | boolean | null)[]
+  // Use relation labels for sorting, filtering and export. Keep numeric values unformatted.
+  function scalar(cell: unknown) {
+    if (Array.isArray(cell) && cell.length === 2) {
+      if (cell[1] === false) return null;
+      if (typeof cell[1] === "string") return cell[1];
+    }
+    if (cell == null || typeof cell === "number" || typeof cell === "boolean") return cell ?? null;
+    return String(cell);
+  }
   const rawRows: (string | number | boolean | null)[][] = rawInputRows.map(row => {
     if (Array.isArray(row)) {
-      return row.map(cell => (cell === undefined ? null : (cell as any)));
+      return row.map(scalar);
     }
     if (typeof row === "object" && row !== null) {
       const rec = row as Record<string, unknown>;
@@ -103,13 +113,21 @@ export function renderRichTable(spec: TableSpec): HTMLElement {
           rec[lLow] ??
           rec[k.replace(/ /g, "_").toLowerCase()] ??
           rec[l.replace(/ /g, "_").toLowerCase()];
-        return val === undefined ? null : (val as any);
+        return scalar(val);
       });
     }
-    return [row as any];
+    return [scalar(row)];
   });
 
+  const formats = spec.formats && typeof spec.formats === "object" ? spec.formats as Record<string, unknown> : {};
+  const format = numberFormatter(spec.lang ?? clientLanguage());
+  const columns = normalizedCols.map(({key}) => {
+    const hint = Object.hasOwn(formats, key) ? formats[key] : undefined;
+    const currency = hint && typeof hint === "object" && "currency_field" in hint ? hint.currency_field : undefined;
+    return {hint, currency: currency ? normalizedCols.findIndex(col => col.key === currency) : -1};
+  });
   const numericColumns = normalizedCols.map((_, index) => {
+    if (columns[index]?.hint) return true;
     const values = rawRows.map(row => row[index]).filter(value => value != null && value !== "");
     return values.length > 0 && values.every(value => typeof value === "number" ||
       (typeof value === "string" && /^[-+]?\d[\d.,]*$/.test(value)));
@@ -193,14 +211,20 @@ export function renderRichTable(spec: TableSpec): HTMLElement {
   });
 
   const tbody = table.createTBody();
-  const numbers = new Intl.NumberFormat(languageTag(spec.lang ?? clientLanguage()), {maximumSignificantDigits:17});
+  function displayCell(row: unknown[], index: number) {
+    const value = row[index], col = columns[index];
+    if (value == null) return "—";
+    if (normalizedCols[index]?.key === "id") return String(value);
+    if (col?.hint || typeof value === "number") return format(value, col?.hint, row[col?.currency ?? -1]);
+    return String(value);
+  }
 
   function updateDisplayRows() {
     let rows = [...rawRows];
     if (filterText.trim()) {
       const q = filterText.toLowerCase();
       rows = rows.filter(r =>
-        Array.isArray(r) && r.some(cell => cell !== null && String(cell).toLowerCase().includes(q))
+        r.some((cell, i) => cell !== null && (String(cell).toLowerCase().includes(q) || displayCell(r, i).toLowerCase().includes(q)))
       );
     }
     if (sortColIndex >= 0) {
@@ -210,6 +234,10 @@ export function renderRichTable(spec: TableSpec): HTMLElement {
         if (valA === valB) return 0;
         if (valA === null || valA === undefined) return 1;
         if (valB === null || valB === undefined) return -1;
+        if (columns[sortColIndex]?.hint) {
+          const order = compareNumeric(valA, valB);
+          if (order !== undefined) return sortAsc ? order : -order;
+        }
         if (typeof valA === "number" && typeof valB === "number") {
           return sortAsc ? valA - valB : valB - valA;
         }
@@ -261,14 +289,11 @@ export function renderRichTable(spec: TableSpec): HTMLElement {
           td.classList.toggle("is-peak", Number(val) === maximum);
           td.style.setProperty("--count-width", 100 * (Number(val) / maximum) + "%");
         }
-        if (val === null || val === undefined) {
-          td.textContent = "—";
+        td.textContent = displayCell(cells, index);
+        if (val === null || val === undefined || (val === false && columns[index]?.hint)) {
           td.classList.add("cell-null");
-        } else if (typeof val === "number") {
-          td.textContent = numbers.format(val);
+        } else if (typeof val === "number" || columns[index]?.hint) {
           td.classList.add("cell-numeric");
-        } else {
-          td.textContent = String(val);
         }
       });
     });

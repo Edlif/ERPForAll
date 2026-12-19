@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
-//! The purchase line's received quantity is a projection of its own completed incoming moves.
+//! Purchase lines project completed receipts less their completed returns to the vendor.
 
 use erp_addon_purchase::line::PurchaseOrderLine;
 use erp_addon_stock::stock_move_line::StockMoveLine;
@@ -33,14 +33,16 @@ fn decode(error: impl std::error::Error + Send + Sync + 'static) -> Error {
 // transfer, another line for the same SKU, or a later unlinked exchange is a different document.
 // m.quantity is already the actual sum of its stock lines expressed in its own captured unit.
 // The same-unit path preserves that historical measure across changes to the unit catalogue.
+// Keep receipts and returns in separate rows so multiple returns count the receipt only once.
 fn update_sql() -> Result<String> {
     let converted = product_quantity_sql("actual", "source_factor", "target_factor", "digits")
         .map_err(|error| {
             Error::invariant("Could not form the purchase quantity conversion.").with_source(error)
         })?;
     Ok(format!(
-        "WITH amounts AS (
-             SELECT l.id, m.quantity AS actual, m.uom_factor AS source_factor,
+        "WITH receipts AS (
+             SELECT l.id, m.id AS move_id, m.picking_id, m.company_id, m.product_id,
+                    l.uom_id AS purchase_unit, m.quantity AS actual, m.uom_factor AS source_factor,
                     unit.factor AS target_factor, m.product_unit_digits AS digits,
                     l.uom_id IS NULL OR l.uom_id=m.uom_id AS same_unit,
                     m.state='done' AND m.is_scrap IS NOT TRUE AND m.product_id=l.product_id
@@ -55,8 +57,21 @@ fn update_sql() -> Result<String> {
              JOIN stock_location dst ON dst.id=m.location_dest_id
              LEFT JOIN uom_uom unit ON unit.id=l.uom_id
              WHERE ($1::bigint[] IS NULL OR l.id=ANY($1))
+         ), amounts AS (
+             SELECT id, actual, source_factor, target_factor, digits, same_unit, received
+             FROM receipts
+             UNION ALL
+             SELECT r.id, -m.quantity, m.uom_factor, r.target_factor, m.product_unit_digits,
+                    r.purchase_unit IS NULL OR r.purchase_unit=m.uom_id, TRUE
+             FROM receipts r
+             JOIN stock_move m ON m.origin_returned_move_id=r.move_id
+                 AND m.company_id=r.company_id AND m.product_id=r.product_id
+             JOIN stock_picking p ON p.id=m.picking_id AND p.company_id=r.company_id AND p.return_id=r.picking_id
+             JOIN stock_location src ON src.id=m.location_id AND src.usage='internal'
+             JOIN stock_location dst ON dst.id=m.location_dest_id AND dst.usage='supplier'
+             WHERE r.received AND m.state='done' AND m.is_scrap IS NOT TRUE
          ), totals AS (
-             SELECT id, SUM(CASE WHEN NOT received THEN 0 WHEN same_unit THEN actual
+             SELECT id, SUM(CASE WHEN received IS NOT TRUE THEN 0 WHEN same_unit THEN actual
                                  ELSE {converted} END) AS received FROM amounts GROUP BY id
          )
          UPDATE purchase_order_line l SET qty_received=t.received, qty_received_method='stock_moves'
@@ -207,7 +222,9 @@ impl CompletedReceiptLine {
         let rows = tx.query(
             "SELECT DISTINCT ml.purchase_line_id FROM stock_move_line s
              JOIN stock_move m ON m.id=s.move_id AND m.company_id=s.company_id
-             JOIN purchase_stock_receipt_move_link ml ON ml.move_id=COALESCE(m.backorder_root_move_id,m.id) AND ml.company_id=s.company_id
+             LEFT JOIN stock_move returned ON returned.id=m.origin_returned_move_id AND returned.company_id=m.company_id
+             JOIN purchase_stock_receipt_move_link ml ON ml.company_id=s.company_id
+                 AND ml.move_id=COALESCE(returned.backorder_root_move_id,returned.id,m.backorder_root_move_id,m.id)
              WHERE s.id=ANY($1) AND s.membership='done' ORDER BY ml.purchase_line_id",
             &[&records.ids()],
         ).await?;

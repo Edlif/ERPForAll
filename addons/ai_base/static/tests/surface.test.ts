@@ -94,6 +94,55 @@ test("chat and Canvas share tabs, stepper and revision state but retain unique A
   first.dispose(); second.dispose();
 });
 
+test("a companion count cannot replace rupiah on the graph and integer axes have no fractions", () => {
+  const key = "amount_total:sum", count = "id:count";
+  const panel = {...spec, title:"Nilai (IDR)", groupby:["city"], aggregates:[count,key]};
+  const data = {...grouped, dimensions:panel.groupby, truncated:false,
+    formats:{[count]:{kind:"integer"},[key]:{kind:"monetary"}}, labels:{[key]:"Total (sum)"},
+    records:[{city:"A",[count]:1,[key]:"18900000.12"}, {city:"B",[count]:1,[key]:"6300000"}],
+    series:[{label:"A",value:1},{label:"B",value:1}]};
+  const artifact = answer([{id:"root", component:"Chart", variant:"bar", panel:0}], [panel], [data]);
+  artifact.lang = "id_ID";
+  const call = vi.fn();
+  const chat = renderSurface(artifact, {company:1,rpc:{call}}), canvas = renderSurface(artifact, {company:1});
+  const picker = () => chat.querySelector<HTMLSelectElement>('header select[aria-label="Metrik grafik"]')!;
+  expect(picker().value).toBe(key);
+  expect(picker().selectedOptions[0]?.textContent).toBe("Total nominal");
+  expect(canvas.querySelector("svg title")?.textContent).toBe("A · 18.900.000,12");
+  expect(chat.querySelector(".ai-surface-bars dd")?.textContent).toBe("18.900.000,12");
+  const select = picker();
+  select.value = count;
+  select.dispatchEvent(new Event("change"));
+  expect(canvas.querySelector("svg title")?.textContent).toBe("A · 1");
+  expect(canvas.querySelector("h4")?.textContent).not.toContain("IDR");
+  const ticks = [...canvas.querySelectorAll(".canvas-axis-tick")].map(tick => tick.textContent);
+  expect(ticks).toContain("1");
+  expect(ticks).not.toContain("0,5");
+  expect(chat.querySelector(".ai-surface-bars dd")?.textContent).toBe("1");
+  expect(call).not.toHaveBeenCalled();
+  expect(data.records[0]![key]).toBe("18900000.12");
+  chat.dispose(); canvas.dispose();
+});
+
+test("metrics, charts and tables retain the exact ERP monetary amount across locales", () => {
+  const formats = {"amount_total:sum": {kind:"monetary", currency_field:"currency_id"}};
+  const artifact = answer([
+    {id:"root", component:"Column", children:["total","trend","items"]},
+    {id:"total", component:"Metric", panel:1},
+    {id:"trend", component:"Chart", variant:"line", panel:0}, {...table, id:"items"},
+  ], [spec, {...spec, groupby:[]}], [
+    {...grouped, formats},
+    {...grouped, formats, dimensions:[], measures:[{key:"amount_total:sum"}]},
+  ]);
+  artifact.lang = "id_ID";
+  const root = renderSurface(artifact, {company:1});
+  const amount = "USD\u00a01.234.567.890.123.456,90";
+  expect(root.querySelector("dd")?.textContent).toBe(amount);
+  expect(root.querySelector("td:last-child")?.textContent).toBe(amount);
+  expect(root.querySelector(".ai-surface-chart svg title")?.textContent).toContain(amount);
+  expect(row["amount_total:sum"]).toBe("1234567890123456.90");
+});
+
 test("displays server figures exactly, preserves group domains and keeps output data out of reusable templates", () => {
   const artifact = answer([
     {id:"root", component:"Column", children:["note","grid"]}, {id:"note", component:"Text", text:"Transient note"},
@@ -160,8 +209,8 @@ test("tables and metrics use readable query keys only when a display label is un
     {...table, id:"rows"}, {id:"totals", component:"Metric", panel:1},
   ], [panel, {...panel, groupby:[]}], [data, {...data, dimensions:[]}]), {company:1});
   const texts = (selector: string) => [...root.querySelectorAll(selector)].map(el => el.textContent);
-  expect(texts("th > span:first-child")).toEqual(["City","Count","Amount total · Sum","Average order"]);
-  expect(texts("dt")).toEqual(["Count","Amount total · Sum","Average order"]);
+  expect(texts("th > span:first-child")).toEqual(["City","Count","Total amount","Average order"]);
+  expect(texts("dt")).toEqual(["Count","Total amount","Average order"]);
   expect(texts("dd")).toEqual(["2","2300.0400","1150.0200"]);
   root.dispose();
 });
@@ -240,6 +289,84 @@ test("a shared half-open date range shows inclusive days without rewriting eithe
   }
 });
 
+const orderPeriod = [["state","=","sale"], ["date_order",">=","2030-01-01"], ["date_order","<","2030-03-01"]];
+const total = {...spec, domain:orderPeriod, groupby:[], aggregates:["id:count"]};
+const timeline = {...total, groupby:["date_order:month"]};
+
+test.each([
+  ["en_US", "Document date", "Document date", "Order date", "Invoice date"],
+  ["id_ID", "Tanggal dokumen", "Tanggal dokumen", "Tanggal pesanan", "Tanggal faktur"],
+  ["id_ID", "Pesanan diterima", "Tagihan terbit", "Pesanan diterima", "Tagihan terbit"],
+])("distinguishes independent date controls on reopen in %s (%s, %s)", (lang, a, b, orders, invoices) => {
+  const panels = [timeline, {...timeline, model:"account.move", domain:[], groupby:["invoice_date:month"]}];
+  const artifact = answer([
+    {id:"root",component:"Column",children:["order","invoice","sales","bills"]},
+    {id:"order",component:"Filter",panels:[0],kind:"date",field:"date_order",label:a},
+    {id:"invoice",component:"Filter",panels:[1],kind:"date",field:"invoice_date",label:b},
+    {...table,id:"sales"}, {...table,id:"bills",panel:1},
+  ], panels, panels.map(p => ({source_model:p.model,source_domain:p.domain,records:[]})));
+  artifact.lang = lang;
+  const root = renderSurface(artifact, {company:4});
+  expect([...root.querySelectorAll("legend")].map(el => el.textContent)).toEqual([orders, invoices]);
+  const controls = [...root.querySelectorAll("input")].map(el => el.getAttribute("aria-label"));
+  expect(controls).toHaveLength(4);
+  expect(new Set(controls).size).toBe(4);
+  root.dispose();
+});
+
+function orderReport(target: number, series = timeline, label = "Tanggal pesanan", local = false) {
+  const artifact = answer([
+    {id:"root",component:"Column",children:local ? ["card","pair"] : ["dates","card","pair"]},
+    {id:"dates",component:"Filter",panels:[target],kind:"date",field:"date_order",label},
+    {id:"card",component:"Card",children:local ? ["dates","total"] : ["total"]},
+    {id:"total",component:"Metric",panel:0},
+    {id:"pair",component:"Row",children:["plot","rows"]},
+    {id:"plot",component:"Chart",panel:1,variant:"line"},
+    {id:"rows",component:"Table",panel:1},
+  ], [total,series], [total,series].map(panel => ({
+    source_model:panel.model,source_domain:panel.domain,records:[],
+  })));
+  const call = vi.fn().mockImplementation(() => new Promise(() => {}));
+  const save = vi.fn();
+  // Reopening the chart/table pair as tabs must preserve the same date control.
+  artifact.view = {together:false, selected:[["pair","rows"]], charts:[]};
+  const root = renderSurface(artifact, {company:4,rpc:{call},save});
+  const from = root.querySelector<HTMLInputElement>("input[type=date]")!;
+  from.value = "2030-02-01";
+  from.dispatchEvent(new Event("change"));
+  const refreshed = JSON.parse(call.mock.calls[0]![2].definition).surface;
+  root.querySelector<HTMLButtonElement>('[aria-label="Save insight"]')!.click();
+  const saved = JSON.parse(save.mock.calls[0]![1]).surface;
+  root.dispose();
+  return {refreshed,saved,original:JSON.parse(artifact.definition).surface};
+}
+
+test.each([0,1])("a single report period narrows both total and timeline when only panel %i was bound", target => {
+  const {refreshed,saved,original} = orderReport(target);
+  for (const panel of refreshed.panels) {
+    expect(panel.domain).toEqual([...orderPeriod,["date_order",">=","2030-02-01"]]);
+  }
+  expect(refreshed.components[1].panels).toEqual([0,1]);
+  expect(saved.components.find((n:{id:string}) => n.id === "dates").panels).toEqual([0,1]);
+  expect(saved.panels).toEqual(original.panels);
+  expect(original.components[1].panels).toEqual([target]);
+});
+
+test("a local date filter or a different comparison stays bound only to its own panel", () => {
+  for (const {refreshed} of [
+    orderReport(0, timeline, "Period", true),
+    orderReport(0, timeline, "Total only"),
+    orderReport(0, {...timeline, model:"purchase.order"}),
+    orderReport(0, {...timeline, aggregates:["amount_total:sum"]}),
+    orderReport(0, {...timeline, groupby:["create_date:month"]}),
+    orderReport(0, {...timeline, domain:[...orderPeriod,["active","=","true"]]}),
+    orderReport(0, {...timeline, domain:[...orderPeriod.slice(0,2),["date_order","<","2030-04-01"]]}),
+  ]) {
+    expect(refreshed.components[1].panels).toEqual([0]);
+    expect(refreshed.panels[1].domain).not.toContainEqual(["date_order",">=","2030-02-01"]);
+  }
+});
+
 test("linked mounts run one refresh, preserve base filters and discard late or denied responses", async () => {
   const artifact = filtered();
   const call = vi.fn().mockImplementationOnce(() => new Promise(() => {}))
@@ -262,6 +389,7 @@ test("linked mounts run one refresh, preserve base filters and discard late or d
     ...spec.domain, ["currency_id","=",2], ["date_order","<","2027-01-01"],
   ]);
   await vi.waitFor(() => expect(first.querySelector("tbody")?.textContent).toContain("81.30"));
+  expect(call.mock.calls[2]![2].context).toEqual({allowed_company_ids:[4], json_exact_numbers:true});
   expect(second.querySelector("tbody")?.textContent).toContain("81.30");
   second.querySelector<HTMLButtonElement>(".ai-surface-toolbar button")!.click();
   expect(JSON.parse(call.mock.calls[3]![2].definition).surface.panels[0].domain).toEqual(spec.domain);

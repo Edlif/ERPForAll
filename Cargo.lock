@@ -1767,6 +1767,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "erp-addon-erx"
+version = "1.1.0"
+dependencies = [
+ "erp-sdk",
+]
+
+[[package]]
 name = "erp-addon-helpdesk"
 version = "1.1.0"
 dependencies = [
@@ -2730,6 +2737,7 @@ dependencies = [
  "erp-addon-documents-expense",
  "erp-addon-documents-hr",
  "erp-addon-documents-sign",
+ "erp-addon-erx",
  "erp-addon-helpdesk",
  "erp-addon-helpdesk-account",
  "erp-addon-helpdesk-project",
@@ -3643,6 +3651,7 @@ dependencies = [
  "erp-addon-barcodes_gs1_nomenclature",
  "erp-addon-base",
  "erp-addon-crm",
+ "erp-addon-erx",
  "erp-addon-hr",
  "erp-addon-mail",
  "erp-addon-product",

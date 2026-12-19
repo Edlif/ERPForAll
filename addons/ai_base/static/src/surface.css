@@ -24,6 +24,10 @@
 .ai-surface-row > :is(.ai-surface-table, .ai-surface-chart, :has(.ai-surface-table, .ai-surface-chart)) {
   flex-basis: 20rem;
 }
+/* Leave room for the date, amount and count before placing a table beside a plot. */
+.ai-surface-row:has(> .ai-surface-chart):has(> .ai-surface-table) > :is(.ai-surface-chart, .ai-surface-table) {
+  flex-basis: 29rem;
+}
 .ai-surface .ai-surface-grid { grid-template-columns: repeat(auto-fit, minmax(min(100%, 20rem), 1fr)); }
 .ai-surface-card, .ai-surface-actionform {
   border-radius: var(--radius-panel); border: 1px solid var(--line); background: var(--surface);
@@ -197,6 +201,10 @@
   color: var(--selected-text); background: var(--surface); border-color: var(--line); box-shadow: var(--shadow-sm);
 }
 .ai-surface-tablist .erp-button:focus-visible { outline-offset: -3px; }
+.ai-surface-grid + .ai-surface-tabs > .ai-surface-tablist {
+  flex-wrap: wrap;
+  & > .erp-button { flex: 1 1 auto; min-width: 0; white-space: normal; text-wrap: balance; }
+}
 .ai-surface-text, .ai-surface-alert { margin: 0; white-space: pre-wrap; }
 .ai-surface-alert { padding: 10px 14px; background: var(--selected); color: var(--selected-text); border-inline-start: 3px solid var(--accent); }
 .ai-surface-badge {
@@ -220,6 +228,12 @@
 }
 .ai-surface .studio-metrics > div { border: 0; border-radius: 10px; padding: 14px; }
 .ai-surface .studio-metrics dd { font-size: clamp(22px, 4cqw, 32px); color: var(--selected-text); }
+/* Size a total against its card. Wrap whole measures before splitting an amount. */
+.ai-surface-metric .studio-metrics:has(> :nth-child(2)) {
+  display: flex; flex-wrap: wrap; container-type: inline-size;
+  & > div { flex: 1 1 max-content; min-width: 0; }
+  & dd { font-size: clamp(18px, 6.6cqw, 32px); white-space: nowrap; overflow-x: auto; }
+}
 /* A single measure needs one reading line, even in a narrow chat bubble. */
 .ai-surface-metric .ai-surface-panel:has(.studio-metrics > :only-child) {
   grid-template-columns: minmax(0,1fr) minmax(0, max-content); gap: 3px 10px; align-items: center;

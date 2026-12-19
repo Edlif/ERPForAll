@@ -5,6 +5,7 @@ import { fileURLToPath } from "node:url";
 import { expect, it, vi } from "vitest";
 import type { ClientActionEnvironment } from "@erpforall/client";
 import { assistantSession } from "../src/assistant-session.js";
+import { createCanvasStage } from "../src/canvas/canvas-stage.js";
 import { savedInsight } from "../src/saved-insight.js";
 import { loadSurfacePanels } from "../src/surface-data.js";
 
@@ -41,7 +42,7 @@ it("loads the saved definition, reads live groups and opens contributing records
   expect(call.mock.calls.map(([model, method]) => [model, method])).toEqual([
     ["ai.insight", "erp_analysis_queries"], ["sale.order", "web_read_group"],
   ]);
-  expect(call.mock.calls[1]?.[2]).toEqual(query.args);
+  expect(call.mock.calls[1]?.[2]).toEqual({...query.args, context:{allowed_company_ids:[1], json_exact_numbers:true}});
   expect(host.querySelector("tbody")?.textContent).toContain("sale");
   expect(host.querySelector("svg[role=img]")).toBeNull();
   host.querySelector<HTMLButtonElement>("tbody button")!.click();
@@ -50,6 +51,31 @@ it("loads the saved definition, reads live groups and opens contributing records
   expect(open.mock.calls[0]![0]).not.toHaveProperty("context");
   handle.dispose();
   expect(host.childElementCount).toBe(0);
+});
+
+it("saved reports and static Canvas inspect the original decimal even after skipping a missing value", async () => {
+  const {env, host, call, query} = setup();
+  const key = "amount_total:sum", value = "12345678901234567.8900";
+  const formats = {[key]: {kind:"monetary", currency_field:"currency_id", scale:2}};
+  const records = [
+    {code:"000001", currency_id:[1,"IDR"], [key]:null, __extra_domain:[]},
+    {code:"000002", currency_id:[1,"IDR"], [key]:value, __extra_domain:[]},
+  ];
+  call.mockReset().mockResolvedValueOnce({name:"Sales", panels:[{...query, method:"formatted_read_group",
+    visualization:"bar", formats, labels:{code:"Code", currency_id:"Currency", [key]:"Total"},
+    args:{...query.args, groupby:["code", "currency_id"], aggregates:[key], limit:11}}]}).mockResolvedValueOnce(records);
+  const handle = await savedInsight({...env, editorLocale:{...env.editorLocale, lang:"id_ID"}});
+  const amount = "IDR\u00a012.345.678.901.234.567,8900";
+  expect(host.querySelector("tbody tr:last-child button")?.textContent).toBe("000002");
+  expect(host.querySelector("tbody tr:last-child td:last-child")?.textContent).toBe(amount);
+  expect(host.querySelector(".canvas-chart svg title")?.textContent).toContain(amount);
+  handle.dispose();
+
+  const stage = createCanvasStage();
+  stage.renderArtifact({canvas_type:"chart", title:"Sales", data:{source_model:"sale.order",
+    measures:[{key}], formats, records, series:[{label:"000002", value:Number(value)}]}});
+  expect(stage.node.querySelector(".canvas-chart svg title")?.textContent).toBe("000002 · IDR\u00a012,345,678,901,234,567.8900");
+  stage.dispose();
 });
 
 it("shows a source access error and clears stale numbers when refreshing", async () => {

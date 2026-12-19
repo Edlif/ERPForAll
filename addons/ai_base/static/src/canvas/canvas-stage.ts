@@ -2,7 +2,7 @@
 
 import { t } from "../conversation-i18n.js";
 import { isSurface, type SurfaceAnswer } from "../surface-wire.js";
-import { dashboardMetrics } from "./dashboard-metrics.js";
+import { chartDetails, dashboardMetrics } from "./dashboard-metrics.js";
 import { icon } from "@erpforall/client";
 import {
   renderBarChart,
@@ -272,6 +272,7 @@ export function renderCanvasCard(raw: unknown, {drill, onSave, onOpenSource, onP
       series = normalizeSeries(data);
     }
 
+    if (grounded && series.length) series = chartDetails(series, data);
     if (grounded && (initialMode === "pivot" || !series.length)) initialMode = "table";
     const metrics = canvasType === "dashboard" && grounded ? dashboardMetrics(data) : null;
 
@@ -280,6 +281,7 @@ export function renderCanvasCard(raw: unknown, {drill, onSave, onOpenSource, onP
       tableSpec = {
         title,
         allowExport: !grounded,
+        formats: grounded ? data["formats"] : undefined,
         columns: Array.isArray(data["columns"]) ? (data["columns"] as any[]) : undefined,
         rows: Array.isArray(data["rows"]) ? (data["rows"] as any[]) : undefined,
         records: Array.isArray(data["records"]) ? (data["records"] as any[]) : undefined,
