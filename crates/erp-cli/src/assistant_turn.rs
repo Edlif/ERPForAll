@@ -751,10 +751,6 @@ Answer the user's question now in plain text using only the results already veri
                             total_completion_tokens.saturating_add(u64::from(reply.usage().completion_tokens));
                         last_model = reply.usage().model.clone();
 
-                        messages.push(
-                            TurnMessage::new(TurnRole::Assistant, reply.parts().to_vec()).map_err(invalid)?,
-                        );
-
                         let mut current_turn_text = String::new();
                         let mut tool_calls = Vec::new();
                         for part in reply.parts() {
@@ -779,6 +775,24 @@ Answer the user's question now in plain text using only the results already veri
                             }
                         }
 
+                        if tool_retry::tool_markup(&current_turn_text) {
+                            // The exchange is metered. Discard the entire malformed response
+                            // before it can enter the transcript, the UI or tool dispatch.
+                            if attempt + 1 == max_attempts {
+                                return Err(Error::user(if indonesian {
+                                    "Format jawaban penyedia AI tidak valid. Coba lagi."
+                                } else {
+                                    "The AI provider returned an invalid answer format. Please retry."
+                                }));
+                            }
+                            messages.push(TurnMessage::new(TurnRole::User, vec![ContentPart::UserText(UserText::new(
+                                "Use only native structured calls for the available tools. Do not print tool syntax. Reuse verified results and never repeat a completed operation.".to_string(),
+                            ))]).map_err(invalid)?);
+                            continue 'attempts;
+                        }
+                        messages.push(
+                            TurnMessage::new(TurnRole::Assistant, reply.parts().to_vec()).map_err(invalid)?,
+                        );
                         if prose_only && !tool_calls.is_empty() {
                             break 'rounds;
                         }
