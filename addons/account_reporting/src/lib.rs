@@ -3,7 +3,7 @@
 erp_sdk::addon!(
     name = "account_reporting",
     exact_only = true,
-    depends = ["account", "analytic", "reporting"]
+    depends = ["account", "account_htap", "analytic", "reporting"]
 );
 mod aged_partner;
 mod asset_register;
@@ -17,6 +17,7 @@ mod feature_gates;
 mod general_ledger;
 mod migrations;
 mod partner_ledger;
+mod pivot;
 mod revenue_by_category;
 pub mod schema;
 mod trial_balance;

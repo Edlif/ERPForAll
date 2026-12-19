@@ -74,13 +74,16 @@ pub async fn report_options(
     report: i64,
     previous: &Json,
 ) -> Result<Json> {
-    let p = prepare(env, tx, report, previous, false).await?;
-    let mut filters = p.def.filters();
-    filters["indexed_cells"] = Json::Bool(true);
-    if p.searches_on_server() {
-        filters["server_search"] = Json::Bool(true);
-    }
-    Ok(json!({"name": p.def.name, "options": p.options.to_json(&p.def), "filters": filters}))
+    crate::storage::read(env, tx, async |tx| {
+        let p = prepare(env, tx, report, previous, false).await?;
+        let mut filters = p.def.filters();
+        filters["indexed_cells"] = Json::Bool(true);
+        if p.searches_on_server() {
+            filters["server_search"] = Json::Bool(true);
+        }
+        Ok(json!({"name": p.def.name, "options": p.options.to_json(&p.def), "filters": filters}))
+    })
+    .await
 }
 
 /// Share the screen among the parents of this level. Leave room for opening
@@ -262,13 +265,16 @@ pub(crate) async fn export_lines(
     tx: &mut Transaction,
     input: &Json,
 ) -> Result<(Prepared, Vec<Line>, Vec<String>)> {
-    let p = prepare(env, tx, report_of(input)?, input, true).await?;
-    let mut cx = ReportCx::new(env.clone(), tx, p.bounds);
-    let top = p.provider.lines(&mut cx, &p.def, &p.options).await?;
-    let bound = (p.bounds.export_max_rows, settings::EXPORT_MAX_ROWS);
-    let hidden = top.hidden;
-    let lines = unfold(&mut cx, &p, top.lines, bound).await?;
-    Ok((p, lines, hidden))
+    crate::storage::read(env, tx, async |tx| {
+        let p = prepare(env, tx, report_of(input)?, input, true).await?;
+        let mut cx = ReportCx::new(env.clone(), tx, p.bounds);
+        let top = p.provider.lines(&mut cx, &p.def, &p.options).await?;
+        let bound = (p.bounds.export_max_rows, settings::EXPORT_MAX_ROWS);
+        let hidden = top.hidden;
+        let lines = unfold(&mut cx, &p, top.lines, bound).await?;
+        Ok((p, lines, hidden))
+    })
+    .await
 }
 
 fn answer(input: &Json, lines: &[Line]) -> Json {
@@ -287,14 +293,17 @@ fn answer(input: &Json, lines: &[Line]) -> Json {
 /// As [`options::resolve`] (strict); the provider's errors; `Validation` naming
 /// `reporting.max_screen_lines` when the answer would hold more lines (never a cut tree).
 pub async fn report_lines(env: &Env, tx: &mut Transaction, input: &Json) -> Result<Json> {
-    let p = prepare(env, tx, report_of(input)?, input, true).await?;
-    let mut cx = ReportCx::new(env.clone(), tx, p.bounds);
-    let top = p.provider.lines(&mut cx, &p.def, &p.options).await?;
-    let lines = unfold(&mut cx, &p, top.lines, screen(&p)).await?;
-    let mut result = answer(input, &lines);
-    result["options"] = p.options.to_json(&p.def);
-    result["hidden_lines"] = json!(top.hidden);
-    Ok(result)
+    crate::storage::read(env, tx, async |tx| {
+        let p = prepare(env, tx, report_of(input)?, input, true).await?;
+        let mut cx = ReportCx::new(env.clone(), tx, p.bounds);
+        let top = p.provider.lines(&mut cx, &p.def, &p.options).await?;
+        let lines = unfold(&mut cx, &p, top.lines, screen(&p)).await?;
+        let mut result = answer(input, &lines);
+        result["options"] = p.options.to_json(&p.def);
+        result["hidden_lines"] = json!(top.hidden);
+        Ok(result)
+    })
+    .await
 }
 
 /// `erp_report_expand`: the children of `line` from `offset`, one page of the report's
@@ -309,22 +318,25 @@ pub async fn report_expand(
     line: &str,
     offset: i64,
 ) -> Result<Json> {
-    let line = LineId::parse(line)?;
-    let offset =
-        u64::try_from(offset).map_err(|_| Error::validation("The page offset is negative."))?;
-    let p = prepare(env, tx, report_of(input)?, input, true).await?;
-    let mut cx = ReportCx::new(env.clone(), tx, p.bounds);
-    let page = ExpandPage {
-        offset,
-        limit: p.def.load_more_limit,
-    };
-    let children = p
-        .provider
-        .expand(&mut cx, &p.def, &p.options, &line, page)
-        .await?
-        .lines;
-    let lines = unfold(&mut cx, &p, children, screen(&p)).await?;
-    Ok(answer(input, &lines))
+    crate::storage::read(env, tx, async |tx| {
+        let line = LineId::parse(line)?;
+        let offset =
+            u64::try_from(offset).map_err(|_| Error::validation("The page offset is negative."))?;
+        let p = prepare(env, tx, report_of(input)?, input, true).await?;
+        let mut cx = ReportCx::new(env.clone(), tx, p.bounds);
+        let page = ExpandPage {
+            offset,
+            limit: p.def.load_more_limit,
+        };
+        let children = p
+            .provider
+            .expand(&mut cx, &p.def, &p.options, &line, page)
+            .await?
+            .lines;
+        let lines = unfold(&mut cx, &p, children, screen(&p)).await?;
+        Ok(answer(input, &lines))
+    })
+    .await
 }
 
 /// `erp_report_drill`: the action behind a caret item (`{"item": "open"}`) or a cell
@@ -339,13 +351,16 @@ pub async fn report_drill(
     line: &str,
     target: &Json,
 ) -> Result<Json> {
-    let line = LineId::parse(line)?;
-    let target = DrillTarget::parse(target)?;
-    let p = prepare(env, tx, report_of(input)?, input, true).await?;
-    let mut cx = ReportCx::new(env.clone(), tx, p.bounds);
-    p.provider
-        .drill(&mut cx, &p.def, &p.options, &line, &target)
-        .await
+    crate::storage::read(env, tx, async |tx| {
+        let line = LineId::parse(line)?;
+        let target = DrillTarget::parse(target)?;
+        let p = prepare(env, tx, report_of(input)?, input, true).await?;
+        let mut cx = ReportCx::new(env.clone(), tx, p.bounds);
+        p.provider
+            .drill(&mut cx, &p.def, &p.options, &line, &target)
+            .await
+    })
+    .await
 }
 
 struct PendingReport;

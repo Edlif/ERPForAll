@@ -54,6 +54,7 @@ members = [
     "addons/report_designer",
     "addons/view_editor",
     "addons/reporting",
+    "addons/account_htap",
     "addons/account_reporting",
     "addons/hr",
     "addons/promotion",
@@ -232,6 +233,7 @@ erp-addon-sale = { path = "addons/sale" }
 erp-addon-report_designer = { path = "addons/report_designer" }
 erp-addon-view_editor = { path = "addons/view_editor" }
 erp-addon-reporting = { path = "addons/reporting" }
+erp-addon-account-htap = { path = "addons/account_htap" }
 erp-addon-account-reporting = { path = "addons/account_reporting" }
 erp-addon-hr = { path = "addons/hr" }
 erp-addon-project = { path = "addons/project" }
