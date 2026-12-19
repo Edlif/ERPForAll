@@ -204,7 +204,12 @@ fn successive_partial_receipts_reduce_only_the_latest_open_backorder() {
             .await
             .unwrap()[0]
             .get(0);
-        let second = picking.env().records("stock.picking").unwrap().browse([second]).unwrap();
+        let second = picking
+            .env()
+            .records("stock.picking")
+            .unwrap()
+            .browse([second])
+            .unwrap();
         receive(&mut tx, &second, 2).await;
 
         set_ordered(&mut tx, &line, 8).await.unwrap();

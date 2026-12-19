@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 //! Purchase lines project completed receipts less their completed returns to the vendor.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use erp_addon_purchase::line::PurchaseOrderLine;
-use erp_addon_stock::trade_steps;
 use erp_addon_stock::stock_move_line::StockMoveLine;
+use erp_addon_stock::trade_steps;
 use erp_addon_uom::stock::product_quantity_sql;
 use erp_sdk::migrations::SemverVersion;
 use erp_sdk::prelude::*;
@@ -117,12 +117,27 @@ pub(crate) async fn refresh(tx: &mut Transaction, lines: &Records) -> Result<()>
     Ok(())
 }
 
-/// Ordered quantity of each line before a write. The line write right is checked first, so a
-/// caller without it learns nothing; the core write then takes the order lock and refuses closed
-/// orders before any quantity changes.
+/// Ordered quantity of each line before a write. The line write right is checked first. The
+/// parent orders are then locked in ascending id order, as the core `order_heads` does, so this
+/// read cannot see a value a concurrent order edit is still changing. The core write follows and
+/// refuses closed orders before any quantity changes.
 async fn prior_quantities(tx: &mut Transaction, lines: &Records) -> Result<Vec<(i64, Decimal)>> {
     lines.check_access(tx, erp_sdk::Operation::Write).await?;
     tx.flush().await?;
+    let orders: BTreeSet<i64> = tx
+        .query(
+            "SELECT order_id FROM purchase_order_line WHERE id=ANY($1)",
+            &[&lines.ids()],
+        )
+        .await?
+        .iter()
+        .map(|row| row.try_get(0).map_err(decode))
+        .collect::<Result<_>>()?;
+    let env = lines.env();
+    env.records("purchase.order")?
+        .browse(orders.iter().copied())?
+        .lock_for_update(tx, true)
+        .await?;
     let rows = tx
         .query(
             "SELECT id, product_qty FROM purchase_order_line WHERE id=ANY($1) ORDER BY id",
@@ -130,7 +145,12 @@ async fn prior_quantities(tx: &mut Transaction, lines: &Records) -> Result<Vec<(
         )
         .await?;
     rows.iter()
-        .map(|row| Ok((row.try_get(0).map_err(decode)?, row.try_get(1).map_err(decode)?)))
+        .map(|row| {
+            Ok((
+                row.try_get(0).map_err(decode)?,
+                row.try_get(1).map_err(decode)?,
+            ))
+        })
         .collect()
 }
 
@@ -298,8 +318,8 @@ impl ReceiptQuantity {
             return sup.call(tx, lines, (values,)).await;
         }
         tx.savepoint(async |tx| {
-            // Prior ordered quantities are read under the order lock the core already holds, so a
-            // decrease is measured against what the line really had before this write.
+            // Prior ordered quantities are read under the parent order locks taken by
+            // `prior_quantities`, so a decrease is measured against the value before this write.
             let prior = match target {
                 Some(_) => prior_quantities(tx, lines).await?,
                 None => Vec::new(),
