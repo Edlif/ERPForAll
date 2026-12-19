@@ -6425,10 +6425,12 @@ button.statusbar-step.is-passed:hover, button.statusbar-step:not(.is-current):ho
 @media (prefers-reduced-motion: reduce) { .document-viewer .document-viewer-btn { transition: none; } }
 .erp-mail-chatter-file-thumbnail.is-viewable { cursor: zoom-in; }
 
+/* Let the shell allocate the space left below navigation and notices. Office Blue keeps its sidebar grid. */
+:where(.erp-client):has(> main > :is(.discuss-workspace, .client-fill-height)) { display: flex; flex-direction: column; height: 100dvh; }
+main:has(> :is(.discuss-workspace, .client-fill-height)) { display: flex; flex: 1 1 0; flex-direction: column; min-height: 0; }
+main > .client-fill-height { flex: 1 1 0; min-height: 0; }
 /* The same conversation surface lives in the shell popover or the Discuss workspace. */
 .control-panel[hidden], .systray .discuss-trigger[hidden] { display: none; }
-:where(.erp-client):has(> main > .discuss-workspace) { display: flex; flex-direction: column; height: 100dvh; }
-main:has(> .discuss-workspace) { display: flex; flex: 1 1 0; flex-direction: column; min-height: 0; }
 .discuss-panel {
   position: fixed; inset: calc(var(--app-bar-height) + 8px) 12px auto auto; z-index: 110;
   width: min(56rem, calc(100vw - 24px)); height: min(39rem, calc(100dvh - var(--app-bar-height) - 20px));
