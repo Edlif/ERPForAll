@@ -299,3 +299,266 @@ fn interactive_dashboard_uses_the_authenticated_read_and_can_be_revised() {
         db.cleanup().await.unwrap();
     });
 }
+
+fn check_series(view: &Value, expected: &[(&str, &str, i64, &str, i64)]) {
+    let nodes = view["components"].as_array().unwrap();
+    let panels = view["dataModel"]["panels"].as_array().unwrap();
+    let data = view["dataModel"]["data"].as_array().unwrap();
+    assert_eq!(panels.len(), 2 * expected.len());
+    assert_eq!(data.len(), panels.len());
+    let mut filters = nodes.iter().filter(|n| n["component"] == "Filter");
+    let dates = filters.next().unwrap();
+    assert!(filters.next().is_none());
+    assert_eq!(dates["kind"], "date");
+    assert_eq!(dates["field"], "date_order");
+    let linked = dates["panels"].as_array().unwrap();
+    assert_eq!(linked.len(), panels.len());
+    for (group, &(model, iso, currency, amount, count)) in expected.iter().enumerate() {
+        let query = &panels[group];
+        assert_eq!(query["model"], model);
+        assert_eq!(query["groupby"], json!(["date_order:day"]));
+        let terms = query["domain"].as_array().unwrap();
+        let (state, source) = if model == "sale.order" {
+            ("sale", "Pesanan penjualan")
+        } else {
+            ("purchase", "Pesanan pembelian")
+        };
+        assert!(terms.contains(&json!(["state", "=", state])));
+        assert!(terms.contains(&json!(["currency_id", "=", currency])));
+        let total = panels
+            .iter()
+            .position(|p| {
+                p["model"] == model && p["domain"] == query["domain"] && p["groupby"] == json!([])
+            })
+            .unwrap();
+        assert!(linked.contains(&json!(group)) && linked.contains(&json!(total)));
+        for (kind, index) in [("Chart", group), ("Table", group), ("Metric", total)] {
+            let node = nodes
+                .iter()
+                .find(|n| n["component"] == kind && n["panel"] == index)
+                .unwrap();
+            let title = node["title"].as_str().unwrap();
+            assert!(title.contains(iso) && title.contains(source));
+        }
+        let rows = data[group]["records"].as_array().unwrap();
+        if count == 2 {
+            assert_eq!(rows.len(), 2);
+            assert_eq!(rows[0]["amount_total:sum"], "125.17");
+            assert_eq!(rows[1]["amount_total:sum"], "10.06");
+        } else {
+            assert_eq!(rows.len(), 1);
+            assert_eq!(rows[0]["amount_total:sum"], amount);
+        }
+        assert!(rows.iter().all(|row| row["id:count"] == 1));
+        let totals = data[total]["records"].as_array().unwrap();
+        assert_eq!(totals.len(), 1);
+        assert_eq!(totals[0]["amount_total:sum"], amount);
+        assert_eq!(totals[0]["id:count"], count);
+    }
+}
+
+#[test]
+fn multi_source_dashboard_resolves_currencies_per_authorized_order_model() {
+    use super::history_turn::exchange;
+    big(async {
+        let db = TestDb::create().await.unwrap();
+        let retail = super::retail::install(&db).await;
+        let company = retail.company;
+        let mut tx = retail.installed.begin(SUPERUSER_ID).await.unwrap();
+        let currencies = tx.query(
+            "UPDATE res_currency SET active=true WHERE name IN ('IDR','USD','EUR') RETURNING name::text,id::bigint",
+            &[],
+        ).await.unwrap();
+        let currency = |iso: &str| {
+            currencies
+                .iter()
+                .find(|r| r.get::<_, String>(0) == iso)
+                .unwrap()
+                .get::<_, i64>(1)
+        };
+        let env = tx.env().with_context([(
+            "allowed_company_ids",
+            erp_sdk::Value::list([erp_sdk::Value::Int(company)]),
+        )]);
+        let partner = env
+            .records("res.partner")
+            .unwrap()
+            .create(
+                &mut tx,
+                vec![RawVals::new().set_cell("name", Cell::Str("Contoh".into()))],
+            )
+            .await
+            .unwrap()
+            .ids()[0];
+        let order = || RawVals::new().set_cell("partner_id", Cell::Id(partner));
+        let po = env
+            .records("purchase.order")
+            .unwrap()
+            .create(&mut tx, vec![order()])
+            .await
+            .unwrap()
+            .ids()[0];
+        let sales = env
+            .records("sale.order")
+            .unwrap()
+            .create(
+                &mut tx,
+                (0..4)
+                    .map(|i| {
+                        order()
+                            .set_cell("name", Cell::Str(format!("MULTI-{i}").into()))
+                            .set_cell("user_id", Cell::Id(retail.users[1].get()))
+                    })
+                    .collect(),
+            )
+            .await
+            .unwrap();
+        tx.flush().await.unwrap();
+        // Keep an extra sales currency outside the explicit selection, also used by purchasing.
+        tx.execute("UPDATE purchase_order SET state='purchase',date_order='2026-02-04 12:00',currency_id=$1,amount_total=72.19 WHERE id=$2",
+            &[&currency("EUR"),&po]).await.unwrap();
+        for (id, (iso, date, amount)) in sales.ids().into_iter().zip([
+            ("IDR", "2026-02-04 12:00", "125.17"),
+            ("IDR", "2026-02-05 12:00", "10.06"),
+            ("USD", "2026-02-04 12:00", "9007199254740993.01"),
+            ("EUR", "2026-02-04 12:00", "45.67"),
+        ]) {
+            tx.execute("UPDATE sale_order SET state='sale',date_order=$1::text::timestamp,currency_id=$2,amount_total=$3::text::numeric WHERE id=$4",
+                &[&date,&currency(iso),&amount,&id]).await.unwrap();
+        }
+        tx.commit().await.unwrap();
+        drop(tx);
+        let provider = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let endpoint = format!("http://{}/v1", provider.local_addr().unwrap());
+        configure(&retail, &endpoint).await;
+        let (port, _dir, serving) = serve(&db, &retail, &endpoint).await;
+        let selected = "Buat dashboard nilai dan jumlah pesanan penjualan terkonfirmasi dalam IDR dan USD. Tampilkan grafik dan tabel harian dengan filter tanggal pesanan.";
+        let empty = "Bandingkan pesanan pembelian yang dikonfirmasi dalam rupiah dan EUR. Buat dashboard grafik nilai harian.";
+        let discovered = "Buat dashboard nilai dan jumlah pesanan penjualan dan pesanan pembelian terkonfirmasi per mata uang. Tampilkan grafik dan tabel harian dengan filter tanggal pesanan.";
+        let source = |title: &str, model: &str, state: &str| {
+            json!({
+                "title":title,"model":model,"domain":[["state","=",state]],"date_field":"date_order",
+                "date_label":"Tanggal pesanan","amount_field":"amount_total","period":"day",
+                "variant":"bar","layout":"side_by_side"
+            })
+        };
+        let idr = ("sale.order", "IDR", currency("IDR"), "135.23", 2);
+        let usd = (
+            "sale.order",
+            "USD",
+            currency("USD"),
+            "9007199254740993.01",
+            1,
+        );
+        for (request, user, message) in [
+            (
+                "b75cee83-c2c4-4dc6-ae27-c2633acb4e22",
+                "sales_team",
+                selected,
+            ),
+            (
+                "38fc51cc-dc84-4047-a901-090c10546632",
+                "sales_team",
+                discovered,
+            ),
+            ("502755ef-7016-4fd2-90e6-4ed8e59f1aec", "base", discovered),
+            ("35204f7d-17d0-4ba3-801a-42aa58e2a473", "base", empty),
+        ] {
+            let database = db.name().to_owned();
+            let browser = tokio::task::spawn_blocking(move || {
+                post(
+                    port,
+                    &database,
+                    user,
+                    "/erp/ai/assistant/turn",
+                    &json!({"company_id":company,"request_id":request,"message":message,"ui_catalog":"urn:erpforall:assistant:1"}),
+                )
+            });
+            let mut sources = Vec::new();
+            if message != empty {
+                sources.push(source("Pesanan penjualan", "sale.order", "sale"));
+            }
+            if message != selected {
+                sources.push(source("Pesanan pembelian", "purchase.order", "purchase"));
+            }
+            let compose = |id| {
+                tool(
+                    id,
+                    "compose_ui",
+                    json!({"title":"Nilai pesanan","sources":sources}),
+                )
+            };
+            let sent = exchange(&provider, compose("series"), "tool_calls").await;
+            let spec = sent["tools"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|t| t["function"]["name"] == "compose_ui")
+                .unwrap();
+            assert_eq!(
+                spec["function"]["parameters"]["properties"]["sources"]["type"],
+                "array"
+            );
+            let denied = user == "sales_team" && message == discovered;
+            if denied {
+                // Repeating the rejected call ends the turn without exposing a partial dashboard.
+                let retry = exchange(&provider, compose("retry"), "tool_calls").await;
+                let last = retry["messages"].as_array().unwrap().last().unwrap();
+                let rejection: Value =
+                    serde_json::from_str(last["content"].as_str().unwrap()).unwrap();
+                assert_eq!(rejection["is_error"], true);
+                assert!(
+                    rejection["data"]["value"]["error"]
+                        .as_str()
+                        .unwrap()
+                        .contains("unavailable in the current session")
+                );
+                assert!(!retry.to_string().contains("72.19"));
+            }
+            let response = tokio::time::timeout(std::time::Duration::from_secs(15), browser)
+                .await
+                .unwrap()
+                .unwrap();
+            assert_eq!(response.status, 200, "{}", response.body);
+            let result: Value = serde_json::from_str(&response.body).unwrap();
+            if denied {
+                assert!(result.get("ui").is_none() && result.get("canvas").is_none());
+                assert!(!response.body.contains("72.19"));
+            } else if message == empty {
+                // An explicitly selected currency with no records keeps its own
+                // empty series. It must never inherit the other currency's amount.
+                let data = &result["ui"]["createSurface"]["dataModel"];
+                let panels = data["panels"].as_array().unwrap();
+                assert_eq!(panels.len(), 4);
+                for (i, iso) in ["IDR", "EUR"].iter().enumerate() {
+                    assert!(panels[i]["domain"].as_array().unwrap().contains(&json!([
+                        "currency_id",
+                        "=",
+                        currency(iso)
+                    ])));
+                }
+                assert_eq!(data["data"][0]["records"], json!([]));
+                assert_eq!(data["data"][1]["records"][0]["amount_total:sum"], "72.19");
+                assert_eq!(panels[0]["domain"], panels[2]["domain"]);
+                assert_eq!(panels[1]["domain"], panels[3]["domain"]);
+                assert_ne!(data["data"][2]["records"][0]["amount_total:sum"], "72.19");
+            } else if message == selected {
+                check_series(&result["ui"]["createSurface"], &[idr, usd]);
+            } else {
+                check_series(
+                    &result["ui"]["createSurface"],
+                    &[
+                        ("sale.order", "EUR", currency("EUR"), "45.67", 1),
+                        idr,
+                        usd,
+                        ("purchase.order", "EUR", currency("EUR"), "72.19", 1),
+                    ],
+                );
+            }
+        }
+        serving.abort();
+        let _cancelled = serving.await;
+        drop(retail);
+        db.cleanup().await.unwrap();
+    });
+}

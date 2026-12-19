@@ -907,7 +907,7 @@ Answer the user's question now in plain text using only the results already veri
                                             };
                                             let presentation = series.as_ref().map_or(effective, |(view, _)| view);
                                             composer.compose(&business, presentation, &actions, &aliases, ui_keys.unwrap_or_default(), &visuals.cards).await?;
-                                            if let Some((_, query)) = series {
+                                            if let Some((_, Some(query))) = series {
                                                 selection::remember(&mut read_query, &query);
                                             }
                                             Ok(())

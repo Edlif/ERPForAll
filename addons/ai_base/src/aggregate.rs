@@ -28,6 +28,56 @@ pub async fn ranked_lookup_limit(tx: &mut Transaction) -> Result<usize> {
     Ok(groups.min(rows))
 }
 
+/// Resolve the currency dimension of a dated monetary measure before discovery.
+/// Both relationships and the date must be visible to the caller. Each eventual
+/// grouped read still passes through the regular aggregate policy.
+///
+/// # Errors
+/// Rejects missing or unreadable fields, unsupported axes and invalid limits.
+pub async fn monetary_series(
+    tx: &mut Transaction,
+    model: &str,
+    measure: &str,
+    date: &str,
+) -> Result<(String, usize)> {
+    let env = tx.env();
+    if !crate::ordinary_user(&env)
+        || env.company()?.is_none()
+        || env.registry().model(model).is_none_or(|s| s.is_abstract())
+    {
+        return Err(denied());
+    }
+    let records = env.records(model)?;
+    if !records.has_access(tx, Operation::Read).await? {
+        return Err(denied());
+    }
+    let spec = records.spec();
+    let Some(FieldType::Monetary {
+        currency_field: Some(currency),
+    }) = spec.field(measure).map(|f| &f.ty)
+    else {
+        return Err(denied());
+    };
+    let fields = [measure, date, currency.as_str()];
+    let visible = records
+        .fields_get(tx, Some(&fields), Some(&["readonly"]))
+        .await?;
+    for name in fields {
+        let field = crate::search::available_field(spec.field(name), visible.contains_key(name))?;
+        if !field.store || field.is_generated() {
+            return Err(denied());
+        }
+    }
+    if !matches!(
+        spec.field(date).map(|f| &f.ty),
+        Some(FieldType::Date | FieldType::Datetime)
+    ) || !matches!(spec.field(currency).map(|f| &f.ty), Some(FieldType::Many2one {comodel, ..}) if comodel == "res.currency")
+    {
+        return Err(denied());
+    }
+    Ok((currency.clone(), crate::catalog::limit(tx, ROWS).await?))
+}
+
 fn parameters() -> Result<Vec<ParameterDecl>> {
     Ok(vec![
         ParameterDecl::integer(
