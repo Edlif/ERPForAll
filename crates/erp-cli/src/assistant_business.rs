@@ -398,19 +398,21 @@ impl AttemptHook for Claim {
 // consolidated sales even when the optional per-company breakdown exceeds the tool limit.
 fn action_result(name: &str, body: &[u8]) -> Result<Option<Json>> {
     const MAX_BYTES: usize = 16_384;
-    use crate::assistant_turn::category_revenue;
+    use crate::assistant_turn::{category_revenue, erx};
     let oversized = body.len() > MAX_BYTES;
     if oversized
         && !matches!(
             name,
-            company_scope::CONSOLIDATED_SALES | category_revenue::ACTION
+            company_scope::CONSOLIDATED_SALES | category_revenue::ACTION | erx::QUEUE
         )
     {
         return Ok(None);
     }
     let mut value: Json =
         serde_json::from_slice(body).map_err(|_| Error::invariant("Invalid ERP action result."))?;
-    if oversized && name == category_revenue::ACTION {
+    if oversized && name == erx::QUEUE {
+        erx::compact(&mut value, MAX_BYTES)?;
+    } else if oversized && name == category_revenue::ACTION {
         category_revenue::compact_result(&mut value, MAX_BYTES)?;
     } else if oversized {
         let report = value
