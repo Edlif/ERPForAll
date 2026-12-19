@@ -198,6 +198,101 @@ fn interactive_dashboard_uses_the_authenticated_read_and_can_be_revised() {
             assert!(saved.get("data").is_none());
             tx.rollback().await.unwrap();
         }
+        // A new conversation may ask for an interactive series in one call. A
+        // snapshot or a hand-written total cannot back the live filter.
+        let mut tx = retail.installed.begin(SUPERUSER_ID).await.unwrap();
+        tx.execute("UPDATE res_currency SET active=true WHERE name='IDR'", &[])
+            .await
+            .unwrap();
+        tx.execute("UPDATE sale_order SET state='sent',validity_date='2026-02-04',currency_id=(SELECT id FROM res_currency WHERE name='IDR'),amount_total=135.75 WHERE name='TEST-ORDER'", &[]).await.unwrap();
+        tx.commit().await.unwrap();
+        drop(tx);
+        let ask = |id: &'static str, message: &'static str| {
+            let database = db.name().to_owned();
+            tokio::task::spawn_blocking(move || {
+                post(
+                    port,
+                    &database,
+                    "sales_team",
+                    "/erp/ai/assistant/turn",
+                    &json!({"company_id":company,"request_id":id,"message":message,
+                        "ui_catalog":"urn:erpforall:assistant:1"}),
+                )
+            })
+        };
+        let browser = ask(
+            "a5f98efb-e10a-4c99-810e-30938104738e",
+            "Buat dashboard penawaran terkirim dengan grafik dan tabel harian, nilai rupiah dan jumlah dokumen. Filter tanggal berakhir untuk semua tanggal.",
+        );
+        let compose = tool(
+            "series",
+            "compose_ui",
+            json!({
+                "model":"sale.order","date_field":"validity_date","amount_field":"amount_total",
+                "domain":[["state","=","sent"]],"period":"day","layout":"tabs","variant":"bar",
+                "title":"Penawaran","date_label":"Tanggal berakhir"
+            }),
+        );
+        let sent = super::history_turn::exchange(&provider, compose, "tool_calls").await;
+        let specs = sent["tools"].as_array().unwrap();
+        assert!(specs.iter().all(|t| matches!(
+            t["function"]["name"].as_str(),
+            Some("compose_ui" | "find_models" | "describe_model")
+        )));
+        assert!(
+            specs
+                .iter()
+                .any(|t| t["function"]["parameters"]["properties"]["amount_field"].is_object())
+        );
+        let response = tokio::time::timeout(std::time::Duration::from_secs(15), browser)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(response.status, 200, "{}", response.body);
+        let result: Value = serde_json::from_str(&response.body).unwrap();
+        let view = &result["ui"]["createSurface"];
+        let data = &view["dataModel"];
+        assert_eq!(data["title"], "Penawaran");
+        assert_eq!(data["panels"][0]["groupby"], json!(["validity_date:day"]));
+        assert_eq!(data["panels"][1]["groupby"], json!([]));
+        assert_eq!(data["panels"][0]["domain"], data["panels"][1]["domain"]);
+        for i in 0..2 {
+            let row = &data["data"][i]["records"][0];
+            assert_eq!(row["id:count"], 1);
+            assert_eq!(
+                row["amount_total:sum"]
+                    .to_string()
+                    .trim_matches('"')
+                    .parse::<f64>()
+                    .unwrap(),
+                135.75
+            );
+        }
+        let nodes = &view["components"];
+        assert_eq!(nodes[1]["panels"], json!([0, 1]));
+        assert_eq!(nodes[2]["panel"], 1);
+        assert_eq!(nodes[3]["component"], "Tabs");
+        assert_eq!(nodes[4]["component"], "Chart");
+        assert_eq!(nodes[5]["component"], "Table");
+        assert_eq!(nodes[4]["panel"], 0);
+        assert_eq!(nodes[5]["panel"], 0);
+        // With no business object selected, preserve a clarification instead
+        // of forcing the model to guess a data source on the next round.
+        let browser = ask(
+            "65dd7c28-4f54-4b46-bb98-44c32cb68c49",
+            "Dashboard nilai rupiah dan jumlah dokumen. Grafik dan tabel harian dengan filter tanggal.",
+        );
+        let clarification = "Dokumen apa yang ingin Anda tinjau?";
+        let reply = json!({"role":"assistant","content":clarification});
+        super::history_turn::exchange(&provider, reply, "stop").await;
+        let response = tokio::time::timeout(std::time::Duration::from_secs(15), browser)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(response.status, 200);
+        let result: Value = serde_json::from_str(&response.body).unwrap();
+        assert_eq!(result["text"], clarification);
+        assert!(result.get("ui").is_none());
         serving.abort();
         let _cancelled = serving.await;
         drop(retail);

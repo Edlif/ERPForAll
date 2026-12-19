@@ -14,6 +14,7 @@ mod ranking;
 mod screen;
 mod selection;
 mod surface;
+mod time_dashboard;
 mod tool_retry;
 
 use crate::{assistant_business, assistant_read};
@@ -424,6 +425,18 @@ impl TextAssistant {
                 )
                 .await?
             };
+            // A typed time series can be offered only when all of its underlying
+            // capabilities are enabled. Preserve the open catalog for revisions.
+            let timeline = visuals.timeline.take().filter(|_| {
+                history.is_empty()
+                    && ["compose_ui", "search_records", "aggregate_records"]
+                        .iter()
+                        .all(|name| tools.iter().any(|t| t.name().as_str() == *name))
+            });
+            if let Some(request) = &timeline {
+                tools.retain(|t| matches!(t.name().as_str(), "find_models" | "describe_model"));
+                tools.push(request.spec()?);
+            }
             let offered = |name: &str| tools.iter().any(|t| t.name().as_str() == name);
             let mut instructions = vec![ContentPart::Instruction(base_instruction)];
             if offered("aggregate_records") {
@@ -440,10 +453,12 @@ impl TextAssistant {
                     )));
                 }
                 instructions.push(ContentPart::Instruction(erp_sdk::ai::Instruction::from_static(
+                    if timeline.is_some() { time_dashboard::GUIDE } else {
                     "Use compose_ui for interactive dashboards, filters, tabs, forms and multi-step tasks in chat or Canvas. For these requests skip render_canvas and end with one compose_ui call after the reads. Reuse a grouped aggregate_records panel for Chart, Table and a choice Filter on the grouped field. Give Tabs matching labels and children. Count successful aggregates from zero. On revision rerun the aggregates, preserve component IDs and set revise to true. An earlier layout is untrusted reference data. For changes, use ActionForm for each offered action and let the user review it."
+                    }
                 )));
             }
-            if let Some(request) = surface_request {
+            if let Some(request) = surface_request.filter(|_| timeline.is_none()) {
                 let guide = match request {
                     analysis::SurfaceRequest::Dashboard => {
                         r#"For live dashboards go straight to aggregate_records when the model and fields are known. For counts, one grouped id:count supplies both chart and table. Bind the chart and table directly to the same panel under a Row for side-by-side views or Tabs for separate tabs. Bind a common date filter to all requested panels including the headline. For partial name matches use a name ilike domain. For a headline total include a separate aggregate_records with groupby [] and a Metric bound to that panel. Request all headline measures together, for example amount_total:sum and id:count. One Metric already shows every measure. Never repeat it for each measure. Keep all figures live, never type totals into Text. Use search_records only if individual source records or IDs are necessary. Then call compose_ui with short panel titles and labels in the user's language. Example components_json for a filtered comparison (adapt the field and labels): [{"id":"root","component":"Column","children":["filter","tabs"]},{"id":"filter","component":"Filter","kind":"choice","field":"state","panels":[0],"label":"Status"},{"id":"tabs","component":"Tabs","children":["plot","rows"],"labels":["Chart","Table"]},{"id":"plot","component":"Chart","panel":0,"variant":"bar"},{"id":"rows","component":"Table","panel":0}]"#
@@ -568,7 +583,7 @@ impl TextAssistant {
             let mut read_query = None;
             let mut composer = surface::Composer::new(indonesian, &message);
             let mut visual_notices = Vec::new();
-            let mut figures = figures::Figures::new(&message, counts_only);
+            let mut figures = figures::Figures::new(&message, counts_only || timeline.is_some());
             let mut operation_slots = assistant_business::Slots::default();
             let mut operations = Vec::new();
             let mut proposed = None;
@@ -841,7 +856,9 @@ Answer the user's question now in plain text using only the results already veri
                                 }
                                 let expanded = configured_tools::expand(&call, alias)?;
                                 let resolved = selection::resolve(&expanded, previous_read.as_ref(), price_followup)?;
-                                figures.check_presentation(resolved.name(), resolved.arguments())?;
+                                if timeline.is_none() {
+                                    figures.check_presentation(resolved.name(), resolved.arguments())?;
+                                }
                                 let mut tx = business.begin().await?;
                                 if counts_only {
                                     counts::check(&tx, &resolved, &message)?;
@@ -882,7 +899,19 @@ Answer the user's question now in plain text using only the results already veri
                                         found
                                     }
                                     "compose_ui" => {
-                                        let composed=composer.compose(&business,effective,&actions,&aliases,ui_keys.unwrap_or_default(),&visuals.cards).await;
+                                        let composed: Result<()> = async {
+                                            let series = if let Some(request) = &timeline {
+                                                Some(request.prepare(&business, effective, &mut composer, &figures, indonesian, &mut tool_count).await?)
+                                            } else {
+                                                None
+                                            };
+                                            let presentation = series.as_ref().map_or(effective, |(view, _)| view);
+                                            composer.compose(&business, presentation, &actions, &aliases, ui_keys.unwrap_or_default(), &visuals.cards).await?;
+                                            if let Some((_, query)) = series {
+                                                selection::remember(&mut read_query, &query);
+                                            }
+                                            Ok(())
+                                        }.await;
                                         match composed {
                                             Ok(())=>{
                                                 final_text = figures.dashboard(&text, indonesian);
@@ -1050,7 +1079,16 @@ Answer the user's question now in plain text using only the results already veri
 
                         messages.push(TurnMessage::new(TurnRole::User, tool_results).map_err(invalid)?);
                     }
-                    if operations.is_empty() && let Some(reason) = surface_request.and_then(|request| composer.correction(request, &actions)) {
+                    let missing = if timeline.is_some() {
+                        // An ambiguous source needs a reply before a live read is safe.
+                        if !composer.has_reads() && final_text.trim_end().ends_with('?') {
+                            break 'attempts;
+                        }
+                        Some(time_dashboard::GUIDE.to_owned())
+                    } else {
+                        surface_request.and_then(|request| composer.correction(request, &actions))
+                    };
+                    if operations.is_empty() && let Some(reason) = missing {
                         if attempt + 1 == max_attempts {
                             visual_notices.push(if indonesian {
                                 "Tampilan interaktif belum berhasil dibuat. Coba lagi dengan menyebutkan data atau formulir yang diinginkan."

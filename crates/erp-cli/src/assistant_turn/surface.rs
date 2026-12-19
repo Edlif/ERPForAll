@@ -75,6 +75,12 @@ impl Composer {
         }
     }
 
+    pub(super) fn replace_series(&mut self, data: &LabelledData, domains: Vec<Json>) {
+        // A corrected source replaces the failed attempt, including its panel indices.
+        self.reads.clear();
+        self.read(data, domains);
+    }
+
     pub(super) fn has_reads(&self) -> bool {
         !self.reads.is_empty()
     }
