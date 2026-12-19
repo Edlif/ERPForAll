@@ -134,6 +134,8 @@ pub struct Execution {
 #[methods(Execution, addon = "erx")]
 impl Execution {
     /// Inspect my sent quotations expiring today or within the following six dates.
+    /// Use document_count for the full window. Other counts cover the displayed
+    /// page only. Follow priority_rank, earliest expiry first regardless of status.
     #[method]
     #[rpc(effect = read, model, assistant = offer)]
     pub async fn preview(this: &RecordSet<Execution>, tx: &mut Transaction) -> Result<Value> {

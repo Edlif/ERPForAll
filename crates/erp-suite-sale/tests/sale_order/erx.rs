@@ -128,16 +128,32 @@ fn erx_rechecks_quotation_scope_and_records_one_internal_follow_up_per_cycle() {
             )
             .await
             .unwrap();
-        let due = quote(&mut setup, &w, seller, 0, true).await;
+        // Insert the later expiry first and tie two rows on today's date.
         let later = quote(&mut setup, &w, seller, 6, true).await;
-        for (owner, days, sent) in [
-            (seller, 7, true),
-            (seller, -1, true),
-            (seller, 0, false),
-            (peer, 0, true),
-        ] {
-            quote(&mut setup, &w, owner, days, sent).await;
+        let due = quote(&mut setup, &w, seller, 0, true).await;
+        let tied = quote(&mut setup, &w, seller, 0, true).await;
+        for (days, sent) in [(7, true), (-1, true), (0, false)] {
+            quote(&mut setup, &w, seller, days, sent).await;
         }
+        let peer_quote = RawVals::new()
+            .set_cell("partner_id", Cell::Id(w.customer))
+            .set_cell("company_id", Cell::Id(w.company))
+            .set_cell("user_id", Cell::Id(peer))
+            .set_cell(
+                "validity_date",
+                Cell::Date(Date::context_today("UTC").unwrap()),
+            );
+        let batch = setup
+            .env()
+            .records("sale.order")
+            .unwrap()
+            .create(&mut setup, vec![peer_quote; 103])
+            .await
+            .unwrap();
+        act(&mut setup, &batch, "action_quotation_sent")
+            .await
+            .unwrap();
+        drop(batch);
         setup.commit().await.unwrap();
         drop(setup);
         let orm = policy_orm(&db, &installed).await;
@@ -172,11 +188,16 @@ fn erx_rechecks_quotation_scope_and_records_one_internal_follow_up_per_cycle() {
         let groups = view["groups"].as_array().unwrap();
         assert_eq!(groups.len(), 1);
         assert_eq!(groups[0]["key"], "sale_expiring");
-        assert_eq!(groups[0]["count"], 1);
+        assert_eq!(groups[0]["count"], 2);
+        assert_eq!(groups[0]["document_count"], 2);
+        assert_eq!(groups[0]["priority_rank"], 1);
         assert!(groups[0].get("ids").is_none());
         let source = open_source(&mut tx, "sale_expiring").await.unwrap();
         assert_eq!(source["res_model"], "sale.order");
-        assert_eq!(source["domain"][0], serde_json::json!(["id", "in", [due]]));
+        assert_eq!(
+            source["domain"][0],
+            serde_json::json!(["id", "in", [due, tied]])
+        );
         for invalid in ["res.users", "stock_ready", "sale.order.action_confirm"] {
             assert_eq!(
                 open_source(&mut tx, invalid).await.unwrap_err().kind(),
@@ -184,28 +205,50 @@ fn erx_rechecks_quotation_scope_and_records_one_internal_follow_up_per_cycle() {
             );
         }
         let queue = open_queue(&mut tx).await.unwrap();
-        assert_eq!(queue["ready"], 2);
+        assert_eq!(queue["document_count"], 3);
+        assert_eq!(queue["truncated"], false);
+        assert_eq!(queue["ready"], 3);
         let rows = queue["rows"].as_array().unwrap();
-        assert_eq!(rows.len(), 2);
+        assert_eq!(rows.len(), 3);
         assert_eq!(rows[0]["order_id"], due);
         assert_eq!(rows[0]["priority"], "today");
-        assert_eq!(rows[1]["order_id"], later);
+        assert_eq!(rows[1]["order_id"], tied);
+        assert_eq!(rows[2]["order_id"], later);
+        for (i, row) in rows.iter().enumerate() {
+            assert_eq!(row["priority_rank"], i + 1);
+        }
         let revision = rows[0]["source_revision"].as_str().unwrap();
-        let stale = rows[1]["source_revision"].as_str().unwrap();
+        let stale = rows[2]["source_revision"].as_str().unwrap();
         tx.commit().await.unwrap();
         drop(tx);
 
         let mut other = orm.begin(UserId::new(peer).unwrap()).await.unwrap();
+        let page = open_queue(&mut other).await.unwrap();
+        assert_eq!(page["document_count"], 103);
+        assert_eq!(page["truncated"], true);
+        assert_eq!(page["total"], 100);
+        assert_eq!(page["ready"], 100);
+        assert_eq!(page["rows"][99]["priority_rank"], 100);
         assert!(schedule(&mut other, due, revision).await.is_err());
         other.rollback().await.unwrap();
         drop(other);
         let mut tx = orm.begin(uid).await.unwrap();
-        let orders = tx.env().records("sale.order").unwrap();
-        act(&mut tx, &orders.browse([later]).unwrap(), "action_cancel")
-            .await
-            .unwrap();
-        assert!(schedule(&mut tx, later, stale).await.is_err());
         let receipt = schedule(&mut tx, due, revision).await.unwrap();
+        let ranked = open_queue(&mut tx).await.unwrap();
+        assert_eq!(ranked["rows"][0]["order_id"], due);
+        assert_eq!(ranked["rows"][0]["status"], "scheduled");
+        assert_eq!(ranked["rows"][0]["priority_rank"], 1);
+        assert_eq!(ranked["rows"][2]["order_id"], later);
+        assert_eq!(ranked["rows"][2]["status"], "ready");
+        let orders = tx.env().records("sale.order").unwrap();
+        act(
+            &mut tx,
+            &orders.browse([later, tied]).unwrap(),
+            "action_cancel",
+        )
+        .await
+        .unwrap();
+        assert!(schedule(&mut tx, later, stale).await.is_err());
         let activity = receipt["activity_ref"].as_i64().unwrap();
         let execution = receipt["execution_id"].as_i64().unwrap();
         assert_eq!(receipt["replayed"], false);

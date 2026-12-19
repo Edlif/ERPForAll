@@ -49,8 +49,10 @@ pub(super) async fn verify(orm: &Orm, seller: i64, denied: i64) {
     assert!(result["asOf"].is_string());
     assert_eq!(result.as_object().unwrap().len(), 2);
     assert_eq!(groups[0]["key"], "sale_expiring");
-    assert_eq!(groups[0]["count"], 1);
-    assert_eq!(groups[0].as_object().unwrap().len(), 6);
+    assert_eq!(groups[0]["count"], 2);
+    assert_eq!(groups[0]["document_count"], 2);
+    assert_eq!(groups[0]["priority_rank"], 1);
+    assert_eq!(groups[0].as_object().unwrap().len(), 8);
     for field in ["key", "priority", "domain", "hint", "name"] {
         assert!(groups[0][field].is_string());
     }

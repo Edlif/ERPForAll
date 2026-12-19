@@ -53,6 +53,12 @@ Try this request with a user who has pending work.
 2. When the state is `TASK_STATE_INPUT_REQUIRED`, select a returned key. Call `erfora_delegate` again with `operation="focus"`, `key`, `task_id` from `id` and `context_id` from `contextId`. The result is a fresh read of that group. Use the ERP's count directly. Different groups may overlap.
 3. Use `erfora_task` to check the task or `erfora_cancel` to end a pending review. Open the original ERP workspace for actions and approvals.
 
+### Interpret a brief
+
+Use `document_count` for the number of visible documents in **each** group. A single group can contain 30 documents. Groups can overlap, so adding counts does not give a distinct document total. `priority_rank` starts at 1 and puts due work before ready work, with ties resolved by the ERP rule order. A focused result retains the selected group's rank in the current briefing, even when only one group is returned.
+
+Upgrade the A2A service and Codex adapter before the ERP. Both accept older reports with only `count` and leave those reports unranked. New reports retain `count` as an alias of `document_count`. The bridge rejects inconsistent counts and ranks.
+
 ## Connect another agent
 
 Discover `GET /.well-known/agent-card.json`. For task calls send `Authorization: Bearer …`, `A2A-Version: 1.0` and JSON (`application/a2a+json` or `application/json`). Send the following body to `POST /message:send`, with a fresh message ID.

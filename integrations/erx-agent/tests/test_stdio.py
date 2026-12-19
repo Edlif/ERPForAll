@@ -46,10 +46,12 @@ async def loopback(read, token):
 class StdioDelegationTest(unittest.IsolatedAsyncioTestCase):
     async def test_review_focus_cancel_expiry_and_revocation(self):
         groups = [
-            {"key": "sale_invoice", "name": "Orders to invoice", "domain": "Sales",
-             "priority": "ready", "count": 3, "hint": "Review billable quantities."},
             {"key": "stock_due", "name": "Transfers due", "domain": "Inventory",
-             "priority": "due", "count": 4, "hint": "Check the scheduled transfers."},
+             "priority": "due", "priority_rank": 1, "count": 4, "document_count": 4,
+             "hint": "Check the scheduled transfers."},
+            {"key": "sale_invoice", "name": "Orders to invoice", "domain": "Sales",
+             "priority": "ready", "priority_rank": 2, "count": 7, "document_count": 7,
+             "hint": "Review billable quantities."},
         ]
         revoked = False
 
@@ -97,12 +99,15 @@ class StdioDelegationTest(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(ParseDict(live.json(), types.Task()).id, task_id)
 
                 # A handoff reads current work, even if it changed after the briefing.
-                groups[1]["count"] = 2
-                focused = await call("erfora_delegate", operation="focus", key="stock_due",
+                groups[1].update(count=5, document_count=5)
+                focused = await call("erfora_delegate", operation="focus", key="sale_invoice",
                                      task_id=task_id, context_id=pending["contextId"])
                 self.assertEqual(focused["id"], task_id)
                 self.assertEqual(focused["status"]["state"], "TASK_STATE_COMPLETED")
-                self.assertEqual(focused["artifacts"][0]["parts"][0]["data"]["groups"], [groups[1]])
+                selected = focused["artifacts"][0]["parts"][0]["data"]["groups"]
+                self.assertEqual(selected, [groups[1]])
+                self.assertEqual(selected[0]["priority_rank"], 2)
+                self.assertEqual(selected[0]["document_count"], 5)
                 self.assertEqual(await call("erfora_task", task_id=task_id), focused)
 
                 waiting = await call("erfora_delegate", review=True)

@@ -35,7 +35,7 @@ def credential(name: str) -> str:
     return value
 
 
-def validate_report(data: object) -> dict:
+def validate_report(data: object, *, allow_focus: bool = False) -> dict:
     """Apply the aggregate-only contract on both sides of the agent boundary."""
     if not isinstance(data, dict) or data.keys() != {"asOf", "groups"}:
         raise ValueError("Invalid report.")
@@ -44,18 +44,33 @@ def validate_report(data: object) -> dict:
         raise ValueError("Invalid date.")
     if not isinstance(groups, list) or len(groups) > 128:
         raise ValueError("Invalid work list.")
+    labels = {"key", "priority", "domain", "name", "hint"}
+    fields = labels | {"count"}
+    # Keep legacy reports intact. Never infer a missing rank or mix contracts.
+    ranked = any(isinstance(r, dict) and "priority_rank" in r for r in groups)
+    if ranked:
+        fields.update(("document_count", "priority_rank"))
     seen = set()
-    for row in groups:
-        if not isinstance(row, dict) or row.keys() != {"key", "priority", "count", "domain", "name", "hint"}:
+    ready = False
+    for position, row in enumerate(groups, start=1):
+        if not isinstance(row, dict) or row.keys() != fields:
             raise ValueError("Unexpected work fields.")
         if any(not isinstance(v, str) or not v.strip() or len(v) > 512 or not v.isprintable()
-               for k, v in row.items() if k != "count"):
+               for k, v in row.items() if k in labels):
             raise ValueError("Invalid label.")
         key = row["key"]
         if (not re.fullmatch(r"[a-z][a-z0-9_]{0,62}", key) or key in seen
                 or row["priority"] not in ("due", "ready")
                 or type(row["count"]) is not int or not 0 < row["count"] < 2**53):
             raise ValueError("Invalid work group.")
+        if ranked:
+            rank = row["priority_rank"]
+            if (type(row["document_count"]) is not int or row["document_count"] != row["count"]
+                    or type(rank) is not int or not 1 <= rank <= 128
+                    or (rank != position and not (allow_focus and len(groups) == 1))
+                    or (ready and row["priority"] == "due")):
+                raise ValueError("Invalid ERP document count or priority rank.")
+            ready = row["priority"] == "ready"
         seen.add(key)
     return data
 

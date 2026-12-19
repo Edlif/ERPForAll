@@ -55,6 +55,25 @@ class ErpTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(await self.reader(), self.data)
         self.assertEqual(self.calls, ["initialize", "notifications/initialized", "tools/call"])
 
+    async def test_erp_counts_and_ranks_are_validated_without_reordering(self):
+        ready = self.data["groups"][0]
+        due = dict(ready, key="stock_due", priority="due", count=2, document_count=2, priority_rank=1)
+        self.data["groups"].insert(0, due)
+        with self.assertRaises(transport.Unavailable):
+            await self.reader()  # Mixed legacy and ranked groups.
+        ready.update(document_count=7, priority_rank=2)
+        self.assertEqual(await self.reader(), self.data)
+        for changes in ({"document_count": 8}, {"document_count": 7.0},
+                        {"priority_rank": 1}, {"priority_rank": 3}, {"priority_rank": 2.0}):
+            with patch.dict(ready, changes), self.assertRaises(transport.Unavailable):
+                await self.reader()
+        with patch.dict(due, priority_rank=True), self.assertRaises(transport.Unavailable):
+            await self.reader()
+        with patch.dict(ready, priority="due"), patch.dict(due, priority="ready"), self.assertRaises(transport.Unavailable):
+            await self.reader()
+        with patch.dict(self.data, groups=[ready]), self.assertRaises(transport.Unavailable):
+            await self.reader()  # Only the A2A focus response can start at rank 2.
+
     async def test_deny_other_company_tool_errors_and_unexpected_fields(self):
         for key, value in [("authenticated_company_id", 8), ("method", "write"), ("model", "sale.order")]:
             with patch.dict(self.source, {key: value}), self.assertRaises(transport.Unavailable):

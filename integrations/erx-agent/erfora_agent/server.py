@@ -39,7 +39,9 @@ def card(origin):
         "skills": [{
             "id": "operational-review", "name": "Review operational priorities",
             "description": "Send one data part with operation brief. With review true, continue "
-                           "the same task and context using operation focus and a returned group key.",
+                           "the same task and context using operation focus and a returned group key. "
+                           "Follow priority_rank, lowest first. Use document_count per group. "
+                           "Groups can overlap.",
             "tags": ["erp", "erx", "operations"],
             "examples": ['{"operation":"brief","review":true}', '{"operation":"focus","key":"stock_ready"}'],
         }],

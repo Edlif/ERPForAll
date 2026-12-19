@@ -41,7 +41,8 @@ def _task(raw: dict, task_id: str | None, context_id: str | None) -> dict[str, A
         raise ValueError("Unsupported task state.")
     (artifact,) = raw["artifacts"]
     (part,) = artifact["parts"]
-    report = validate_report(part["data"])
+    # A focused result keeps its current rank among all visible groups.
+    report = validate_report(part["data"], allow_focus=task_id is not None and state == "TASK_STATE_COMPLETED")
     result["artifacts"] = [{
         "artifactId": _id(artifact["artifactId"]),
         "name": "Operational priorities",
@@ -107,6 +108,10 @@ async def erfora_delegate(
 ) -> dict[str, Any]:
     """Request ERX work priorities. Set review=true to choose a group in a follow-up.
 
+    Follow ERP priority_rank, lowest first. Use each group's document_count
+    (legacy count) as its number of documents. Never sum overlapping groups
+    or count groups as documents.
+
     For TASK_STATE_INPUT_REQUIRED call again with operation=focus, a returned group key,
     task_id from id and context_id from contextId. This only reads business data.
     """
@@ -127,7 +132,7 @@ async def erfora_delegate(
 
 @server.tool()
 async def erfora_task(task_id: str) -> dict[str, Any]:
-    """Retrieve an ERX briefing by its returned task id."""
+    """Retrieve a briefing. Use document_count per group and keep the ERP priority_rank."""
     task_id = _id(task_id)
     return await _request(f"/tasks/{task_id}", None, task_id)
 

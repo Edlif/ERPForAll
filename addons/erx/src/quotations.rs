@@ -163,12 +163,13 @@ impl Window {
     }
 
     pub async fn preview(&self, tx: &mut Transaction, env: &Env) -> Result<Value> {
-        let (quotes, truncated) = self.load(tx, env, None).await?;
+        let (quotes, document_count) = self.load(tx, env, None).await?;
         let mut rows = Vec::with_capacity(quotes.len());
-        for q in &quotes {
+        for (index, q) in quotes.iter().enumerate() {
             rows.push(json!({
                 "order_id":q.id,"name":q.name.as_ref(),"validity_date":q.expiry.to_string(),
                 "source_revision":q.revision,"priority":q.priority(self.today),"status":q.status(),
+                "priority_rank":index + 1,
                 "date_deadline":q.deadline(self.today).to_string(),
                 "activity_ref":q.task.map(|t|t.id).or_else(||q.receipt.as_ref().map(|r|r.activity))
             }));
@@ -176,7 +177,8 @@ impl Window {
         let count = |status: &str| quotes.iter().filter(|q| q.status() == status).count();
         Ok(Value::Json(Arc::new(json!({
             "from_date":self.today.to_string(),"through_date":self.through().to_string(),
-            "truncated":truncated,"total":quotes.len(),"ready":count("ready"),
+            "document_count":document_count,"truncated":document_count > PAGE as u64,
+            "total":quotes.len(),"ready":count("ready"),
             "scheduled":count("scheduled"),"completed":count("completed"),
             "recorded":count("recorded"),"rows":rows
         }))))
@@ -208,14 +210,14 @@ impl Window {
         tx: &mut Transaction,
         env: &Env,
         selected: Option<i64>,
-    ) -> Result<(Vec<Quotation>, bool)> {
+    ) -> Result<(Vec<Quotation>, u64)> {
         let mut domain =
             self.eligible(env)? & Domain::field("validity_date")?.le(self.through().to_string());
         if let Some(id) = selected {
             domain = domain & Domain::field("id")?.eq(id);
         }
-        let orders = env
-            .records("sale.order")?
+        let sales = env.records("sale.order")?;
+        let orders = sales
             .search_with(
                 tx,
                 &domain,
@@ -226,8 +228,15 @@ impl Window {
             .await?;
         let ids = orders.ids();
         if ids.is_empty() {
-            return Ok((vec![], false));
+            return Ok((vec![], 0));
         }
+        // Count through the same eligibility and record rules only on overflow.
+        // The page, its status counts and the activity lookup remain bounded.
+        let document_count = if ids.len() > PAGE {
+            sales.search_count(tx, &domain, None).await?
+        } else {
+            ids.len() as u64
+        };
         let names = orders.cells(tx, "name").await?;
         let dates = orders.cells(tx, "validity_date").await?;
         let stamps = orders.cells(tx, "write_date").await?;
@@ -270,7 +279,7 @@ impl Window {
             quotes[positions[&id]].private_receipt = true;
         }
         self.activities(tx, env, &positions, &mut quotes).await?;
-        Ok((quotes, ids.len() > PAGE))
+        Ok((quotes, document_count))
     }
 
     async fn receipts(

@@ -16,6 +16,8 @@ When the Approvals menu is available, the review count opens the same approval i
 
 The top of **My work** shows groups of records that match [server-side rules](../addons/erx/src/work.rs), even if nobody assigned a reminder. Filter by business area or select work that is due or ready for review. The counts come directly from the ERP and require no AI provider.
 
+ERP ranks visible, nonempty groups starting at 1. Due work comes first, then work ready for review. Each tier follows the order of the business rules. Filtering preserves the original rank. A single group may contain several documents, and a document can match several rules. Use each group's `document_count` and `priority_rank` in integrations. Adding group counts can double-count documents.
+
 | Business area | Due | Ready for review or action |
 | --- | --- | --- |
 | Sales and CRM | My sent quotations expiring today, open opportunities at their expected closing date | Confirmed orders ready to invoice |
@@ -59,7 +61,7 @@ The worker rechecks roles, company, ownership, current expiry, existing activiti
 
 | Step | Behavior |
 | --- | --- |
-| Detect | On open or refresh, read the user's sent quotations in the active company from the local date through six days later. Earlier expirations appear first. The optional worker checks a single quotation at its scheduled time. |
+| Detect | On open or refresh, read the user's sent quotations in the active company from the local date through six days later. ERP sorts by expiration date, then quotation ID. Scheduling status never changes the rank. The optional worker checks a single quotation at its scheduled time. |
 | Check coverage | Existing visible activities on the quotation count too. An open activity takes precedence. Otherwise a completion within the expiration window can cover the quotation. A receipt survives removal of the original activity. |
 | Review | Manual review binds a source revision to company, salesperson, document, day, expiration and last write. The client sends the selected ID and revision back. The worker checks the scheduled cycle under its separate role. Neither a revision nor a job payload grants access. |
 | Execute | Check roles and source read/write rights, lock the quotation, reread it and recheck eligibility. Create the internal task as the caller. Read back the activity, verify its fields and append the receipt in the same transaction. A failed check rolls it back. |
@@ -74,7 +76,7 @@ The queue runs without an AI provider. The model-level `erx.execution.preview` m
 | Symptom | Check |
 | --- | --- |
 | Missing menu or access denied | Check installation, current browser bundle, both roles, company and source permissions. Use a normal interactive session. Elevated, impersonated and scoped principals cannot use this queue. |
-| Empty list | Check ownership, Sent status, expiration, active company, user time zone and selected status. The first 100 eligible quotations are shown. A partial result is marked and all counts refer to those rows. |
+| Empty list | Check ownership, Sent status, expiration, active company, user time zone and selected status. The full document count covers all eligible quotations. The status counters and filters cover the first 100, and the queue flags a partial result. |
 | A quotation already has a task | Inspect its activities. **In the log** means a receipt exists without a matching active task or visible completion. Reconcile the original activity before any manual follow-up. |
 | The source changed or a request timed out | Refresh and check the quotation and the log first. A new day, changed expiry, reassignment, cancellation or new task can invalidate a proposal. Avoid blind retries. |
 | Too many activities to verify | The check stops above 2,000 related activities. Review activity volume and coverage before scheduling more work. |

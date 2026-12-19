@@ -23,7 +23,9 @@ impl Work {
     }
 
     /// Review operational priorities and next steps across permitted applications.
-    /// This tool returns aggregate counts only. A delegated connection must be read-only.
+    /// Use each group's document_count for the number of documents. Never count
+    /// or sum groups, which may overlap. Follow priority_rank starting with 1.
+    /// A delegated connection must be read-only.
     #[method]
     #[rpc(effect = read, model, assistant = offer)]
     pub async fn agent_brief(this: &RecordSet<Work>, tx: &mut Transaction) -> Result<Value> {
@@ -102,7 +104,8 @@ async fn overview(tx: &mut Transaction, env: &Env, brief: bool) -> Result<Value>
             .search_count(tx, &rule.filter, None)
             .await?;
         if count > 0 {
-            groups.push(rule.summary(count, env.lang()));
+            // Rank only visible, nonempty groups. Gaps could reveal restricted work.
+            groups.push(rule.summary(count, groups.len() + 1, env.lang(), brief));
         }
     }
     if !in_scope && env.principal().kind() == PrincipalKind::Agent {
@@ -111,17 +114,7 @@ async fn overview(tx: &mut Transaction, env: &Env, brief: bool) -> Result<Value>
         ));
     }
     let data = if brief {
-        // Do not give an external agent record links, identifiers or action arguments.
-        let rows = groups
-            .iter()
-            .map(|row| {
-                json!({
-                    "key":row["key"], "name":row["name"], "domain":row["domain"],
-                    "hint":row["hint"], "priority":row["priority"], "count":row["count"]
-                })
-            })
-            .collect::<Vec<_>>();
-        json!({"asOf":window.today.to_string(),"groups":rows})
+        json!({"asOf":window.today.to_string(),"groups":groups})
     } else {
         json!({"company_id":window.company,"today":window.today.to_string(),"groups":groups})
     };
@@ -163,13 +156,19 @@ impl Rule {
             .await
     }
 
-    fn summary(&self, count: u64, lang: Option<&str>) -> Json {
-        json!({
-            "key": self.key, "model": self.model,
+    fn summary(&self, count: u64, rank: usize, lang: Option<&str>, brief: bool) -> Json {
+        let mut row = json!({
+            "key": self.key, "priority_rank": rank,
             "domain": text(self.area, lang), "name": text(self.name, lang),
             "hint": text(self.hint, lang), "priority": self.priority,
-            "count": count, "truncated": count > OPEN_LIMIT
-        })
+            "document_count": count, "count": count
+        });
+        // Only the interactive overview can open a source list.
+        if !brief {
+            row["model"] = json!(self.model);
+            row["truncated"] = json!(count > OPEN_LIMIT);
+        }
+        row
     }
 
     fn action(&self, ids: Vec<i64>, lang: Option<&str>) -> Result<Value> {
@@ -648,6 +647,9 @@ fn rules(window: &Window, user: i64, now: DateTime) -> Result<Vec<Rule>> {
         };
         rule.filter = scope & rule.filter.clone();
     }
+    // Preserve the business rule order within each priority, independent of
+    // localized labels and document volume.
+    rules.sort_by_key(|rule| rule.priority != "due");
     Ok(rules)
 }
 
@@ -700,19 +702,37 @@ mod tests {
     fn overview_contains_only_localized_counts_and_marks_a_bounded_drilldown() {
         let rules = catalog();
         let stock = rules.iter().find(|r| r.key == "stock_ready").unwrap();
-        let summary = stock.summary(200, Some("id_ID"));
+        let summary = stock.summary(200, 2, Some("id_ID"), false);
         assert_eq!(
             summary,
             json!({
                 "key": "stock_ready", "model": "stock.picking",
                 "domain": "Persediaan", "name": "Transfer siap diproses",
-                "hint": stock.hint.1, "priority": "ready", "count": 200, "truncated": false
+                "hint": stock.hint.1, "priority": "ready", "priority_rank": 2,
+                "document_count": 200, "count": 200, "truncated": false
             })
         );
-        let more = stock.summary(201, Some("en_US"));
+        let more = stock.summary(201, 2, Some("en_US"), false);
         assert_eq!(more["truncated"], true);
         assert_eq!(more["count"], 201);
+        assert_eq!(more["document_count"], 201);
         assert_eq!(more["domain"], "Inventory");
+    }
+
+    #[test]
+    fn brief_keeps_due_work_first_and_full_counts_without_drilldown_data() {
+        let rules = catalog();
+        let split = rules.partition_point(|r| r.priority == "due");
+        assert!(rules[..split].iter().all(|r| r.priority == "due"));
+        assert!(rules[split..].iter().all(|r| r.priority == "ready"));
+        assert_eq!(rules[0].key, "sale_expiring");
+        assert_eq!(rules[split].key, "sale_invoice");
+        let row = rules[split].summary(201, 2, None, true);
+        assert_eq!(row["priority_rank"], 2);
+        assert_eq!(row["document_count"], 201);
+        assert_eq!(row["count"], row["document_count"]);
+        assert!(row.get("model").is_none());
+        assert!(row.get("truncated").is_none());
     }
 
     #[test]
