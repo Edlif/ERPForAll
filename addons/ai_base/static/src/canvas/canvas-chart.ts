@@ -6,6 +6,7 @@ export type ChartPoint = {
   value: number;
   color?: string;
   axisLabel?: string;
+  detail?: string;
 };
 
 export type ChartSpec = {
@@ -84,7 +85,8 @@ export function normalizeSeries(input: unknown): ChartPoint[] {
         const val = Number(obj["value"] ?? obj["val"] ?? obj["amount"] ?? obj["total"] ?? obj["count"] ?? 0);
         const color = typeof obj["color"] === "string" ? obj["color"] : undefined;
         const axisLabel = typeof obj["axisLabel"] === "string" ? obj["axisLabel"] : undefined;
-        return { label, value: Number.isFinite(val) ? val : 0, color, axisLabel };
+        const detail = typeof obj["detail"] === "string" ? obj["detail"] : undefined;
+        return { label, value: Number.isFinite(val) ? val : 0, color, axisLabel, detail };
       }
       return { label: `Item ${idx + 1}`, value: Number(item) || 0 };
     });
@@ -274,7 +276,7 @@ function appendPlot(
     const point = series[index]!;
     targets[index]!.classList.add("is-active");
     detail.classList.toggle("at-start", index >= series.length / 2);
-    detail.textContent = `${point.label} · ${full(point.value)}`;
+    detail.textContent = `${point.label} · ${point.detail ?? full(point.value)}`;
   }
   svg.setAttribute("tabindex", "0");
   svg.setAttribute("aria-keyshortcuts", "ArrowLeft ArrowRight Home End Escape");
@@ -364,7 +366,7 @@ export function renderBarChart(spec: ChartSpec): HTMLElement {
     );
 
     const title = svgEl("title");
-    title.textContent = `${point.label} · ${numbers.full(point.value)}`;
+    title.textContent = `${point.label} · ${point.detail ?? numbers.full(point.value)}`;
     rect.append(title);
     svg.append(rect);
 
@@ -478,7 +480,7 @@ export function renderLineChart(spec: ChartSpec): HTMLElement {
     );
 
     const title = svgEl("title");
-    title.textContent = `${point.label} · ${numbers.full(point.value)}`;
+    title.textContent = `${point.label} · ${point.detail ?? numbers.full(point.value)}`;
     if (point.value === peak && series.length > 1) circle.classList.add("is-peak");
     circle.append(title);
     svg.append(circle);
@@ -577,7 +579,7 @@ export function renderDonutChart(spec: ChartSpec): HTMLElement {
     );
 
     const titleEl = svgEl("title");
-    titleEl.textContent = `${point.label}: ${numbers.full(val)} (${percent.format(fraction)})`;
+    titleEl.textContent = `${point.label}: ${point.detail ?? numbers.full(val)} (${percent.format(fraction)})`;
     circle.append(titleEl);
 
     svg.append(circle);
@@ -633,7 +635,7 @@ export function renderDonutChart(spec: ChartSpec): HTMLElement {
 
     const valSpan = document.createElement("strong");
     valSpan.className = "canvas-legend-value";
-    valSpan.textContent = numbers.full(p.value);
+    valSpan.textContent = p.detail ?? numbers.full(p.value);
 
     const pctSpan = document.createElement("span");
     pctSpan.className = "canvas-legend-pct";

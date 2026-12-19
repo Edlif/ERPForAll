@@ -11,6 +11,7 @@ export function object(raw: unknown): Record<string, unknown> {
 }
 export function display(value: unknown, lang = clientLanguage()): string {
   if (Array.isArray(value) && value.length === 2 && typeof value[1] === "string") return value[1];
+  if (Array.isArray(value) && value.length === 2 && value[1] === false) return "—";
   if (value === null) return "—";
   if (typeof value === "number" && Number.isFinite(value)) return value.toLocaleString(languageTag(lang), {maximumSignificantDigits:17});
   if (typeof value === "string" || typeof value === "boolean") return String(value);
@@ -29,7 +30,7 @@ export async function readPanel(rpc: Rpc, raw: unknown, company: number, signal:
   const args = object(spec["args"]);
   const domain = args["domain"];
   const groups = list(args["groupby"], true), measures = list(args["aggregates"]).filter(field => field !== "__count");
-  const context = { allowed_company_ids: [company] };
+  const context = { allowed_company_ids: [company], json_exact_numbers: true };
   const active = object(args["context"])["allowed_company_ids"];
   if (!measures.length || typeof model !== "string" || typeof title !== "string" || !Array.isArray(domain) ||
       !Array.isArray(active) || active.length !== 1 || active[0] !== company) {
@@ -71,7 +72,7 @@ export async function readPanel(rpc: Rpc, raw: unknown, company: number, signal:
     definition: {title, model, visualization, domain, groupby: groups, aggregates: measures, order, limit},
     source: typeof spec["source"] === "string" ? spec["source"] : model,
     labels,
-    data: {title, labels, records: rows, columns, dimensions: groups, measures: measures.map(key => ({key, label: labels[key]})),
+    data: {title, labels, formats: spec["formats"], records: rows, columns, dimensions: groups, measures: measures.map(key => ({key, label: labels[key]})),
       series, source_model: model, source_domain: domain, total_groups: flat && truncated ? null : length, truncated},
   };
 }

@@ -94,6 +94,25 @@ test("chat and Canvas share tabs, stepper and revision state but retain unique A
   first.dispose(); second.dispose();
 });
 
+test("metrics, charts and tables retain the exact ERP monetary amount across locales", () => {
+  const formats = {"amount_total:sum": {kind:"monetary", currency_field:"currency_id"}};
+  const artifact = answer([
+    {id:"root", component:"Column", children:["total","trend","items"]},
+    {id:"total", component:"Metric", panel:1},
+    {id:"trend", component:"Chart", variant:"line", panel:0}, {...table, id:"items"},
+  ], [spec, {...spec, groupby:[]}], [
+    {...grouped, formats},
+    {...grouped, formats, dimensions:[], measures:[{key:"amount_total:sum"}]},
+  ]);
+  artifact.lang = "id_ID";
+  const root = renderSurface(artifact, {company:1});
+  const amount = "USD\u00a01.234.567.890.123.456,90";
+  expect(root.querySelector("dd")?.textContent).toBe(amount);
+  expect(root.querySelector("td:last-child")?.textContent).toBe(amount);
+  expect(root.querySelector(".ai-surface-chart svg title")?.textContent).toContain(amount);
+  expect(row["amount_total:sum"]).toBe("1234567890123456.90");
+});
+
 test("displays server figures exactly, preserves group domains and keeps output data out of reusable templates", () => {
   const artifact = answer([
     {id:"root", component:"Column", children:["note","grid"]}, {id:"note", component:"Text", text:"Transient note"},
@@ -319,6 +338,7 @@ test("linked mounts run one refresh, preserve base filters and discard late or d
     ...spec.domain, ["currency_id","=",2], ["date_order","<","2027-01-01"],
   ]);
   await vi.waitFor(() => expect(first.querySelector("tbody")?.textContent).toContain("81.30"));
+  expect(call.mock.calls[2]![2].context).toEqual({allowed_company_ids:[4], json_exact_numbers:true});
   expect(second.querySelector("tbody")?.textContent).toContain("81.30");
   second.querySelector<HTMLButtonElement>(".ai-surface-toolbar button")!.click();
   expect(JSON.parse(call.mock.calls[3]![2].definition).surface.panels[0].domain).toEqual(spec.domain);

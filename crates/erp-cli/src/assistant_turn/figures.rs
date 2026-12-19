@@ -36,12 +36,12 @@ fn measure(key: &str, model: &str, id: bool) -> String {
     markdown_cell(&key.replace('_', " "))
 }
 
-fn cell(value: &Json, id: bool) -> String {
-    let value = if value.is_array() { &value[1] } else { value };
-    if let Some(n) = amount(value) {
+fn cell(value: &Json, id: bool, numeric: bool) -> String {
+    if numeric && let Some(n) = amount(value) {
         return label(n, id);
     }
-    if value.is_null() {
+    let value = if value.is_array() { &value[1] } else { value };
+    if value.is_null() || (numeric && value == false) {
         return "—".into();
     }
     markdown_cell(
@@ -66,14 +66,15 @@ fn rows(data: &Json, id: bool) -> Option<String> {
     for row in groups.iter().take(12) {
         let mut values = Vec::new();
         for key in keys {
-            values.push(cell(&row[key.as_str()?], id));
+            let key = key.as_str()?;
+            values.push(cell(&row[key], id, data["formats"][key].is_object()));
         }
         for m in measures {
             let key = m.as_str()?;
             values.push(format!(
                 "{} **{}**",
                 measure(key, data["model"].as_str()?, id),
-                cell(&row[key], id)
+                cell(&row[key], id, true)
             ));
         }
         lines.push(values.join(" · "));

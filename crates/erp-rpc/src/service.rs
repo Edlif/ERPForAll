@@ -2218,10 +2218,17 @@ impl RpcService {
         } else {
             &value
         };
+        // Analytical readers can retain exact decimal text through JSON parsers.
+        let exact_numbers = matches!(
+            plan.route.method(),
+            "web_read_group" | "formatted_read_group" | "web_search_read"
+        ) && plan.bound.context.context.get("json_exact_numbers")
+            == Some(Value::Bool(true));
         let body = match output::serialize_html(
             value,
             reports.as_deref(),
             usize::try_from(limit).unwrap_or(usize::MAX),
+            exact_numbers,
         ) {
             Ok(body) => body,
             Err(WriteError::TooLarge) => {

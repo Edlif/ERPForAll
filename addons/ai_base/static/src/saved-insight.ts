@@ -1,7 +1,8 @@
 /*! SPDX-License-Identifier: MIT OR Apache-2.0 */
-import { icon, type ClientActionEnvironment, type ClientActionHandle } from "@erpforall/client";
+import { clientLanguage, icon, type ClientActionEnvironment, type ClientActionHandle } from "@erpforall/client";
 import { assistantSession, readHistoryPolicy } from "./assistant-session.js";
 import { renderBarChart, renderLineChart } from "./canvas/canvas-chart.js";
+import { chartDetails, measureDisplay } from "./canvas/dashboard-metrics.js";
 import { disposeSurfaceTree, renderSurface } from "./surface.js";
 import { display, object, readPanel } from "./surface-data.js";
 
@@ -41,7 +42,7 @@ async function startSavedWorkflow(env: ClientActionEnvironment, name: string, si
 
 function panel(env: ClientActionEnvironment, query: Awaited<ReturnType<typeof readPanel>>, company: number, signal: AbortSignal) {
   const {definition: {title, model, domain, groupby: groups, aggregates: measures, limit, visualization},
-    data: {series, total_groups: total, records: rows}, labels} = query;
+    data: {series, total_groups: total, records: rows, formats}, labels} = query;
   const section = element("section"); section.className = "ai-insight-panel";
   section.append(element("h2", title));
   const source = element("button", query.source);
@@ -69,21 +70,26 @@ function panel(env: ClientActionEnvironment, query: Awaited<ReturnType<typeof re
     const th = element("th", label); th.scope = "col"; head.append(th);
   }
   const body = table.createTBody();
+  const lang = env.editorLocale?.lang ?? clientLanguage();
+  const amount = measureDisplay(formats, lang);
+  const cell = (row: Record<string, unknown>, key: string) => formats && Object.hasOwn(formats, key)
+    ? amount(row, key) : display(row[key], lang);
   for (const row of rows) {
     const tr = body.insertRow();
     const extra = row["__extra_domain"];
     if (!Array.isArray(extra)) throw new Error("This result has no source domain.");
-    const groupLabel = axis ? display(row[axis]) : "All matching records";
+    const groupLabel = axis ? cell(row, axis) : "All matching records";
     const group = element("button", groupLabel); group.type = "button"; group.className = "ai-workspace-reference";
     group.onclick = () => drillDown(extra);
     const heading = element("th"); heading.scope = "row"; heading.append(group); tr.append(heading);
     for (const key of [...groups.slice(1), ...measures]) {
-      tr.insertCell().textContent = display(row[key]);
+      tr.insertCell().textContent = cell(row, key);
     }
   }
   if (visualization !== "table" && series.length) {
     const chart = visualization === "line" ? renderLineChart : renderBarChart;
-    section.append(chart({title: `${title} · ${String(labels[measures[0]!] ?? measures[0])}`, series}));
+    section.append(chart({title: `${title} · ${String(labels[measures[0]!] ?? measures[0])}`,
+      series: chartDetails(series, query.data, lang), lang}));
   }
   const region = element("div"); region.className = "ai-insight-table"; region.append(table); section.append(region);
   if (typeof total === "number" && rows.length < total) section.append(element("p", `Showing ${rows.length} of ${total} groups.`));

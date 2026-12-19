@@ -11,7 +11,7 @@ afterEach(() => clearProtectedTabState());
 
 const orderPlan = {model:"sale.order", method:"web_read_group", title:"Record count by state",
   labels:{state:"Status","id:count":"Count"}, limit:8,
-  args:{groupby:["state"], aggregates:["id:count"], domain:[], limit:8, context:{allowed_company_ids:[7]}}};
+  args:{groupby:["state"], aggregates:["id:count"], domain:[], limit:8, context:{allowed_company_ids:[7],json_exact_numbers:true}}};
 const groups = (count:number) => ({groups:[{state:"sale","id:count":count,__extra_domain:[]}],length:1});
 const history = {turns:4,bytes:32768,message_bytes:2048,ui_catalog:catalogId,saved_sessions:true};
 const options = {userId:51,history:{turns:4,bytes:32768,messageBytes:2048,uiCatalog:catalogId,savedSessions:true}};

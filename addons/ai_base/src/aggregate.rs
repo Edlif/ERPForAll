@@ -151,6 +151,7 @@ pub struct AggregatePlan {
     model: String,
     groupby: Vec<String>,
     aggregates: Vec<String>,
+    pub(crate) formats: Map<String, Json>,
     domain: Json,
     order: String,
     limit: usize,
@@ -221,7 +222,7 @@ impl AggregatePlan {
         }
         map.insert(
             "context".to_string(),
-            json!({ "allowed_company_ids": [self.company] }),
+            json!({ "allowed_company_ids": [self.company], "json_exact_numbers": true }),
         );
         Json::Object(map)
     }
@@ -290,6 +291,7 @@ impl AggregatePlan {
         let data = json!({
             "model": self.model,
             "groups": projected_groups,
+            "formats": self.formats,
             "total_groups": total_groups,
             "truncated":truncated,
             "query": {"model":self.model,"domain":self.domain,"groupby":self.groupby,
@@ -547,7 +549,7 @@ async fn prepare_authorized(
 
     let check_vec: Vec<&str> = check_fields.into_iter().collect();
     let readable = recs
-        .fields_get(tx, Some(&check_vec), Some(&["readonly"]))
+        .fields_get(tx, Some(&check_vec), Some(&["digits"]))
         .await?;
 
     for name in &check_vec {
@@ -584,6 +586,21 @@ async fn prepare_authorized(
         }
     }
 
+    let mut formats = Map::new();
+    for key in groupby.iter().chain(&aggregates) {
+        let (name, operation) = key
+            .split_once(':')
+            .map_or((key.as_str(), None), |(field, op)| (field, Some(op)));
+        let field = recs.spec().field(name).ok_or_else(denied)?;
+        if let Some(format) = crate::search::number_format(
+            &field.ty,
+            operation,
+            readable[name].get("digits"),
+            &groupby,
+        )? {
+            formats.insert(key.clone(), format);
+        }
+    }
     for f in &groupby {
         let (field, bucket) = f
             .split_once(':')
@@ -629,6 +646,7 @@ async fn prepare_authorized(
         model: model.to_string(),
         groupby,
         aggregates,
+        formats,
         domain,
         order,
         limit,
@@ -770,6 +788,7 @@ mod projection_tests {
             model: "sale.order.line".into(),
             groupby: vec!["product_id".into()],
             aggregates: vec!["product_uom_qty:sum".into()],
+            formats: Map::new(),
             domain: json!([]),
             order: "product_uom_qty:sum desc".into(),
             limit: 3,
@@ -789,6 +808,10 @@ mod projection_tests {
             model: "sale.order".into(),
             groupby: vec!["state".into(), "currency_id".into()],
             aggregates: vec!["amount:sum".into(), "amount:avg".into()],
+            formats: Map::from_iter([(
+                "amount:sum".into(),
+                json!({"kind":"monetary","currency_field":"currency_id"}),
+            )]),
             domain: json!([]),
             order: String::new(),
             limit: 1,
@@ -817,6 +840,12 @@ mod projection_tests {
         let val = reply.data().value();
         assert_eq!(val["groups"][0]["amount:sum"], 100);
         assert_eq!(val["groups"][0]["amount:avg"], 25);
+        assert_eq!(
+            val["formats"]["amount:sum"]["currency_field"],
+            "currency_id"
+        );
+        assert!(val["query"].get("formats").is_none());
+        assert!(query.rpc_arguments().get("formats").is_none());
         assert!(val["groups"][0].get("amount").is_none());
         assert_eq!(val["truncated"], true);
         assert!(val["total_groups"].is_null());

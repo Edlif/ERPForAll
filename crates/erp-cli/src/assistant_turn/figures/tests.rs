@@ -4,6 +4,19 @@ use serde_json::{Value as Json, json};
 
 const ZONE: &str = "Asia/Jakarta";
 
+#[test]
+fn identifiers_and_relation_labels_are_not_measures() {
+    let data = json!({
+        "model":"sale.order","groupby":["code","partner_id","quantity"],"aggregates":["amount:sum"],
+        "formats":{"quantity":{"kind":"decimal"}},
+        "groups":[{"code":"001234","partner_id":[2,"0123"],"quantity":"2134.75","amount:sum":"45675000.50"}],
+        "truncated":false
+    });
+    let result = super::rows(&data, true).unwrap();
+    assert!(result.starts_with("001234 · 0123 · 2.134,75 · "));
+    assert!(result.ends_with("**45.675.000,5**"));
+}
+
 fn counts(year: i16, values: [u8; 12]) -> Json {
     let months = [
         "January",

@@ -190,7 +190,7 @@ async fn prepare_panel(tx: &mut Transaction, panel: &Panel, choices: &[&str]) ->
     }
     Ok(
         json!({"title":panel.title,"model":plan.model(),"source":records.spec().description,
-        "labels":labels,"visualization":panel.visualization,"limit":panel.limit,"method":plan.rpc_method(),"args":plan.rpc_arguments()}),
+        "labels":labels,"formats":plan.formats,"visualization":panel.visualization,"limit":panel.limit,"method":plan.rpc_method(),"args":plan.rpc_arguments()}),
     )
 }
 

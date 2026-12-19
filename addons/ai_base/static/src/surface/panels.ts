@@ -3,7 +3,7 @@ import { modelLabel } from "../surface-i18n.js";
 import { icon, clientLanguage, languageTag } from "@erpforall/client";
 import { renderBarChart, renderLineChart } from "../canvas/canvas-chart.js";
 import { renderRichTable } from "../canvas/canvas-table.js";
-import { dashboardLabel, dashboardMetrics } from "../canvas/dashboard-metrics.js";
+import { chartDetails, dashboardLabel, dashboardMetrics } from "../canvas/dashboard-metrics.js";
 import { display, object } from "../surface-data.js";
 import type { SurfaceHost } from "../surface.js";
 import type { Layout, SurfaceNode } from "./catalog.js";
@@ -158,13 +158,13 @@ export function renderPanel(node: SurfaceNode<"Table" | "Chart" | "Metric">, lay
     if (!Array.isArray(raw) || !raw.length) throw new Error(t("This chart needs a numeric measure."));
     const buckets = month && spec.groupby.length === 1 ? raw.map(item => month(String(object(item)["label"]))) : [];
     const sameYear = buckets.every(bucket => bucket?.year === buckets[0]?.year);
-    const series = raw.map((item, i) => {
+    const series = chartDetails(raw.map((item, i) => {
       const {label, value} = object(item);
       if (typeof label !== "string" || typeof value !== "number" || !Number.isFinite(value)) throw new Error(t("Invalid chart point."));
       const bucket = buckets[i];
       if (bucket) return {label: bucket.label, value, axisLabel: sameYear ? bucket.short : bucket.short + " " + bucket.year};
       return {label, value};
-    });
+    }), data, lang, spec.aggregates[0]);
     const chart = (node.variant ?? spec.visualization) === "line" ? renderLineChart : renderBarChart;
     const unit = typeof data["unit"] === "string" ? data["unit"] : undefined;
     const plot = chart({title, series, unit, lang});
@@ -175,9 +175,9 @@ export function renderPanel(node: SurfaceNode<"Table" | "Chart" | "Metric">, lay
       const numbers = new Intl.NumberFormat(languageTag(lang), {maximumSignificantDigits: 17});
       const bars = element("dl");
       bars.className = "ai-surface-bars";
-      for (const {label, value} of series) {
+      for (const {label, value, detail} of series) {
         const item = element("div");
-        const figure = element("dd", numbers.format(value) + (unit ? " " + unit : ""));
+        const figure = element("dd", detail ?? (numbers.format(value) + (unit ? " " + unit : "")));
         if (value === maximum) item.className = "is-peak";
         item.style.setProperty("--bar-width", 100 * (value / maximum) + "%");
         item.append(element("dt", label), figure);
@@ -186,7 +186,7 @@ export function renderPanel(node: SurfaceNode<"Table" | "Chart" | "Metric">, lay
       group.append(bars);
     }
   } else if (node.component === "Metric") {
-    const metrics = dashboardMetrics(data, fieldLabel);
+    const metrics = dashboardMetrics(data, fieldLabel, lang);
     if (!metrics) throw new Error(t("This metric needs an ungrouped result."));
     // A standalone count already has a report heading. Keep its type for screen readers.
     if (spec.aggregates.length === 1 && spec.aggregates[0] === "id:count") {
@@ -202,7 +202,7 @@ export function renderPanel(node: SurfaceNode<"Table" | "Chart" | "Metric">, lay
     }));
     const measures = Array.isArray(data["measures"]) ? data["measures"] : [];
     const headers = columns.map(key => ({key, label: fieldLabel(key, measures.find(m => m?.key === key)?.label)}));
-    const table = renderRichTable({title, columns: headers, rows, allowExport: false, lang});
+    const table = renderRichTable({title, columns: headers, rows, formats: data["formats"], allowExport: false, lang});
     table.querySelector("table")?.setAttribute("aria-label", title);
     if (rows.length <= 8) compactTable(heading, table, t);
     group.append(table);

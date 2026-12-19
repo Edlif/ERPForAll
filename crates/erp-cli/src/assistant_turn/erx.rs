@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 //! Present the authorized ERX read in its original order, without another model pass.
-use super::category_revenue::markdown_cell;
+use super::category_revenue::{formatted, markdown_cell};
 use erp_fields::{Error, Result};
 use erp_sdk::ai::LabelledData;
 use serde_json::{Value as Json, json};
@@ -128,7 +128,10 @@ fn report(input: &Json, queue: bool, id: bool) -> Result<(String, Option<Json>)>
         let from = input["from_date"].as_str().ok_or_else(invalid)?;
         let through = input["through_date"].as_str().ok_or_else(invalid)?;
         let unit = tr(if count == 1 { "document" } else { "documents" }, "dokumen");
-        let mut scope = format!("{count} {unit} · {from} – {through}");
+        let mut scope = format!(
+            "{} {unit} · {from} – {through}",
+            formatted(count.into(), id)
+        );
         if count > shown {
             if id {
                 let _ = write!(scope, " · {shown} teratas ditampilkan");
@@ -181,7 +184,11 @@ fn report(input: &Json, queue: bool, id: bool) -> Result<(String, Option<Json>)>
             if row["count"] != count || count == 0 {
                 return Err(invalid());
             }
-            vec![rank.to_string(), name.to_string(), count.to_string()]
+            vec![
+                rank.to_string(),
+                name.to_string(),
+                formatted(count.into(), id),
+            ]
         };
         let _ = writeln!(
             text,
@@ -271,6 +278,19 @@ mod tests {
         let (empty, card) = report(&queue(0), true, false)?;
         assert!(empty.contains("0 documents ·"));
         assert!(card.is_none());
+        Ok(())
+    }
+
+    #[test]
+    fn full_counts_are_localized_even_when_rows_are_limited() -> Result<()> {
+        let (text, card) = report(&queue(12345), true, true)?;
+        assert!(text.contains("12.345 dokumen"));
+        assert!(
+            card.unwrap()["title"]
+                .as_str()
+                .unwrap()
+                .contains("12.345 dokumen")
+        );
         Ok(())
     }
 
