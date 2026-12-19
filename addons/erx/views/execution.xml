@@ -93,7 +93,7 @@
     <field name="search_view_id" ref="view_execution_search"/>
     <field name="group_ids" eval="[Command.link(ref('erx.group_user'))]"/>
   </record>
-  <menuitem id="menu_root" name="ERX" groups="erx.group_work" sequence="36" web_icon="lucide:workflow">
+  <menuitem id="menu_root" name="ERX" groups="erx.group_work" sequence="36" web_icon="base,static/description/icons/erx.svg">
     <menuitem id="menu_work" name="My work" action="action_work" groups="erx.group_work" sequence="5"/>
     <menuitem id="menu_queue" action="action_queue" groups="erx.group_user" sequence="10"/>
     <menuitem id="menu_executions" action="action_executions" groups="erx.group_user" sequence="20"/>

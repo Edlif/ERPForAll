@@ -2015,6 +2015,7 @@ export class HumanApp {
   private appCategoryFor(moduleName: string | null): { key: string; label: string } {
     switch (moduleName) {
       case "crm":
+      case "erx":
       case "sale":
       case "point_of_sale":
       case "membership":
@@ -2035,6 +2036,7 @@ export class HumanApp {
         return { key: "hr", label: "HR & People" };
       case "mail":
       case "ai_base":
+      case "survey":
       case "documents":
       case "sign":
       case "approvals":
