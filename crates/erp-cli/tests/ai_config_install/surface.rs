@@ -112,7 +112,9 @@ fn interactive_dashboard_uses_the_authenticated_read_and_can_be_revised() {
                     let prose = json!({"role":"assistant","content":"Here is a summary."});
                     Some(super::history_turn::exchange(&provider, prose, "stop").await)
                 };
-                let layout = json!([{"id":"root","component":"Grid","children":["choice","plot"]},
+                let layout = json!([{"id":"root","component":"Grid","children":["choice","plot","total","again"]},
+                    {"id":"total","component":"Metric","panel":0,"title":"Orders"},
+                    {"id":"again","component":"Metric","panel":0,"title":"Count"},
                     {"id":"choice","component":"Filter","field":"state","panels":[0],"kind":"choice","label":"Contoh filter"},
                     {"id":"plot","component":"Chart","variant":if revise {"line"} else {"bar"},"panel":0}]);
                 let mut compose = tool(
@@ -171,6 +173,16 @@ fn interactive_dashboard_uses_the_authenticated_read_and_can_be_revised() {
             }
             assert_eq!(records, source["groups"]);
             assert_eq!(view["dataModel"]["panels"][0]["model"], "sale.order");
+            // Both proposed headlines point to a grouped result. A single audited
+            // whole-query read supplies one Metric, including on history revisions.
+            assert_eq!(
+                view["components"][0]["children"],
+                json!(["choice", "plot", "total"])
+            );
+            assert_eq!(view["components"][1]["panel"], 1);
+            assert_eq!(view["components"][2]["panels"], json!([0]));
+            assert_eq!(view["dataModel"]["panels"][1]["groupby"], json!([]));
+            assert_eq!(view["dataModel"]["data"][1]["records"][0]["id:count"], 1);
             assert!(result.get("canvas").is_none());
             let mut tx = retail.orm.begin(retail.users[1]).await.unwrap();
             let history =

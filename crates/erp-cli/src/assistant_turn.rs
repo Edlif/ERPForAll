@@ -446,7 +446,7 @@ impl TextAssistant {
             if let Some(request) = surface_request {
                 let guide = match request {
                     analysis::SurfaceRequest::Dashboard => {
-                        r#"For live dashboards go straight to aggregate_records when the model and fields are known. For counts, one grouped id:count supplies both chart and table. Bind the chart and table directly to the same panel under a Row for side-by-side views or Tabs for separate tabs. Bind a common date filter to all requested panels including the headline. For partial name matches use a name ilike domain. For a headline total include a separate aggregate_records with groupby [] and a Metric bound to that panel. Keep all figures live, never type totals into Text. Use search_records only if individual source records or IDs are necessary. Then call compose_ui with short panel titles and labels in the user's language. Example components_json for a filtered comparison (adapt the field and labels): [{"id":"root","component":"Column","children":["filter","tabs"]},{"id":"filter","component":"Filter","kind":"choice","field":"state","panels":[0],"label":"Status"},{"id":"tabs","component":"Tabs","children":["plot","rows"],"labels":["Chart","Table"]},{"id":"plot","component":"Chart","panel":0,"variant":"bar"},{"id":"rows","component":"Table","panel":0}]"#
+                        r#"For live dashboards go straight to aggregate_records when the model and fields are known. For counts, one grouped id:count supplies both chart and table. Bind the chart and table directly to the same panel under a Row for side-by-side views or Tabs for separate tabs. Bind a common date filter to all requested panels including the headline. For partial name matches use a name ilike domain. For a headline total include a separate aggregate_records with groupby [] and a Metric bound to that panel. Request all headline measures together, for example amount_total:sum and id:count. One Metric already shows every measure. Never repeat it for each measure. Keep all figures live, never type totals into Text. Use search_records only if individual source records or IDs are necessary. Then call compose_ui with short panel titles and labels in the user's language. Example components_json for a filtered comparison (adapt the field and labels): [{"id":"root","component":"Column","children":["filter","tabs"]},{"id":"filter","component":"Filter","kind":"choice","field":"state","panels":[0],"label":"Status"},{"id":"tabs","component":"Tabs","children":["plot","rows"],"labels":["Chart","Table"]},{"id":"plot","component":"Chart","panel":0,"variant":"bar"},{"id":"rows","component":"Table","panel":0}]"#
                     }
                     analysis::SurfaceRequest::Form => {
                         "For an editable form first use find_actions, then compose_ui with ActionForm and the exact offered name. Do not call run_action or produce a text template. For guided entry use Stepper with matching labels and children, one short preparation Text with one item per line and the ActionForm. Do not repeat step numbers or headings in Text. If unavailable or ambiguous, clarify."
@@ -882,9 +882,7 @@ Answer the user's question now in plain text using only the results already veri
                                         found
                                     }
                                     "compose_ui" => {
-                                        let mut tx = business.begin().await?;
-                                        let composed=composer.compose(&mut tx,effective,&actions,&aliases,ui_keys.unwrap_or_default(),&visuals.cards).await;
-                                        tx.rollback().await?;
+                                        let composed=composer.compose(&business,effective,&actions,&aliases,ui_keys.unwrap_or_default(),&visuals.cards).await;
                                         match composed {
                                             Ok(())=>{
                                                 final_text = figures.dashboard(&text, indonesian);
@@ -1094,6 +1092,7 @@ Answer the user's question now in plain text using only the results already veri
                 Ok(())
             }
             .await;
+            tool_count += composer.total_reads;
             let last_reservation = meter.reserved;
             let last_usage = meter.usage;
             let completion = async {
