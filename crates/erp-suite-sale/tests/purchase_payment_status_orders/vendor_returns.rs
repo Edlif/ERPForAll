@@ -4,7 +4,7 @@
 use super::*;
 use erp_orm::Records;
 
-async fn open(
+pub(super) async fn open(
     tx: &mut Transaction,
     document: &Records,
     method: &'static str,
