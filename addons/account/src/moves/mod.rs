@@ -802,16 +802,26 @@ pub(crate) fn unchecked(records: &Records) -> Records {
 
 /// The statement setting the total of plain entries (`move_type = entry`) from their items: the
 /// sum of the debit items' amounts in the entry's currency, as the reference shows a
-/// miscellaneous entry's total (invoice totals come from the invoice line sync). `filter` narrows
-/// the entries (`e` is the entry); only entries whose total changed are written.
-fn entry_totals_sql(filter: &str) -> String {
+/// miscellaneous entry's total (invoice totals come from the invoice line sync). Bound the
+/// UPDATE target as well as the aggregate: a generic plan cannot infer the small ID list
+/// through GROUP BY and otherwise hashes or scans the whole partitioned ledger.
+fn entry_totals_sql(targeted: bool) -> String {
+    let (lines, entries, target) = if targeted {
+        (
+            " AND l.move_id = ANY($1::int8[])",
+            " AND e.id = ANY($1::int8[])",
+            " AND m.id = ANY($1::int8[])",
+        )
+    } else {
+        ("", "", "")
+    };
     format!(
         "UPDATE account_move m SET amount_total = t.total \
          FROM (SELECT e.id, COALESCE(SUM(l.amount_currency) FILTER (WHERE l.balance > 0), 0) \
                AS total \
-               FROM account_move e LEFT JOIN account_move_line l ON l.move_id = e.id \
-               WHERE e.move_type = 'entry'{filter} GROUP BY e.id) t \
-         WHERE m.id = t.id AND m.amount_total IS DISTINCT FROM t.total"
+               FROM account_move e LEFT JOIN account_move_line l ON l.move_id = e.id{lines} \
+               WHERE e.move_type = 'entry'{entries} GROUP BY e.id) t \
+         WHERE m.id = t.id{target} AND m.amount_total IS DISTINCT FROM t.total"
     )
 }
 
@@ -823,11 +833,7 @@ pub(crate) async fn refresh_entry_totals(tx: &mut Transaction, move_ids: &[i64])
         return Ok(());
     }
     tx.flush().await?;
-    tx.execute(
-        &entry_totals_sql(" AND e.id = ANY($1::int8[])"),
-        &[&move_ids],
-    )
-    .await?;
+    tx.execute(&entry_totals_sql(true), &[&move_ids]).await?;
     let moves = tx
         .env()
         .records("account.move")?
@@ -842,7 +848,7 @@ pub async fn fill_entry_totals(
     tx: &mut Transaction,
     _from: &erp_sdk::migrations::SemverVersion,
 ) -> Result<()> {
-    tx.execute(&entry_totals_sql(""), &[]).await?;
+    tx.execute(&entry_totals_sql(false), &[]).await?;
     Ok(())
 }
 

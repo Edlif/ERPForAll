@@ -110,6 +110,7 @@ async fn check_point_reads() {
         .unwrap();
     let b = books(&mut tx, company).await;
     let mut ids = Vec::new();
+    tx.capture_statements(true);
     for month in [1, 2] {
         ids.push(
             posted_entry(
@@ -125,6 +126,23 @@ async fn check_point_reads() {
             .ids()[0],
         );
     }
+    // A generic plan cannot push the ID list through a locking CTE or an
+    // aggregate. Both direct update targets need their own bound predicate.
+    for prefix in [
+        "WITH held AS (SELECT id FROM account_move WHERE",
+        "UPDATE account_move m SET amount_total = t.total",
+    ] {
+        let sql = tx
+            .captured()
+            .iter()
+            .find(|s| s.starts_with(prefix))
+            .unwrap();
+        assert!(sql.contains("AND m.id = ANY($1::int8[])"));
+    }
+    tx.capture_statements(false);
+    let rows = tx.query("SELECT id FROM account_move WHERE id=ANY($1::int8[]) AND amount_total=100 AND state='posted'", &[&ids])
+        .await.unwrap();
+    assert_eq!(rows.len(), 2);
     tx.commit().await.unwrap();
     let client = db.client().await.unwrap();
     client

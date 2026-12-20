@@ -1429,10 +1429,13 @@ pub(crate) async fn hold_draft_entries(
         return Ok(());
     }
     authorize_entries(tx, env, move_ids, operation).await?;
+    // The locking CTE preserves ID order but hides its selectivity from the UPDATE.
+    // Bind the target explicitly too, especially for reusable monthly plans.
     tx.execute(
         "WITH held AS (SELECT id FROM account_move WHERE id = ANY($1::int8[]) \
                        ORDER BY id FOR NO KEY UPDATE) \
-         UPDATE account_move m SET write_date = m.write_date FROM held WHERE m.id = held.id",
+         UPDATE account_move m SET write_date = m.write_date FROM held \
+         WHERE m.id = held.id AND m.id = ANY($1::int8[])",
         &[&move_ids],
     )
     .await?;
