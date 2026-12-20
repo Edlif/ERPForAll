@@ -18,6 +18,7 @@ fn system_for_db(db: &TestDb) -> ModuleSystem {
     let pool = db.pool().clone();
     let linked = [
         &erp_addon_account::ADDON,
+        &erp_addon_account_htap::ADDON,
         &erp_addon_account_reporting::ADDON,
         &erp_addon_analytic::ADDON,
         &erp_addon_barcodes::ADDON,

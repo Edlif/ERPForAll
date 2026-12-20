@@ -1025,7 +1025,9 @@ fn foreign_key_statement(
         quote(table),
         quote(&foreign_key_name(table, column)),
         quote(column),
-        quote(target),
+        target
+            .strip_prefix("erp_keys.")
+            .map_or_else(|| quote(target), |t| format!("erp_keys.{}", quote(t))),
         quote("id"),
         ondelete.sql(),
     )

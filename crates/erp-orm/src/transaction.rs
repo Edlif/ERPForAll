@@ -2397,6 +2397,7 @@ enum QuerySource {
     Generated,
     VaultEpoch,
     VaultSession(usize),
+    ReportPath,
 }
 
 /// The first [`SESSION_STATE_FUNCTIONS`] name `sql` calls (in the list's order, lowercase), else
@@ -4063,6 +4064,7 @@ impl Transaction {
             _ => None,
         };
         match session_state_except_fence(sql, fence_end) {
+            Some("set_config") if matches!(source, QuerySource::ReportPath) => Ok(()),
             Some("pg_try_advisory_xact_lock_shared")
                 if matches!(source, QuerySource::VaultEpoch) =>
             {
@@ -4816,6 +4818,48 @@ impl Transaction {
         params: &[&(dyn ToSql + Sync)],
     ) -> impl std::future::Future<Output = Result<Vec<Row>>> {
         self.query_allowed("Transaction::query", sql, params, QuerySource::Public)
+    }
+
+    /// Evaluate a report with the owner-managed analytical schema ahead of public.
+    /// Only these two fixed, transaction-local statements may change the path on a
+    /// read route. Raw SQL remains subject to the ordinary session-state guard.
+    ///
+    /// # Errors
+    /// Propagates failures to select or restore the schema and errors from the report.
+    pub async fn with_reporting_schema<T>(
+        &mut self,
+        read: impl AsyncFnOnce(&mut Self) -> Result<T>,
+    ) -> Result<T> {
+        let rows = self
+            .query("SELECT pg_catalog.current_setting('search_path'), pg_catalog.current_setting('jit')", &[])
+            .await?;
+        let previous: String = rows[0]
+            .try_get(0)
+            .map_err(|e| Error::db("Cannot read report search path").with_source(e))?;
+        let jit: String = rows[0]
+            .try_get(1)
+            .map_err(|e| Error::db("Cannot read report JIT setting").with_source(e))?;
+        // Compiling each monthly scan can dominate short interactive reports.
+        self.query_allowed(
+            "select report schema",
+            "SELECT pg_catalog.set_config('search_path','pg_catalog,erp_htap,public,pg_temp',true), pg_catalog.set_config('jit','off',true)",
+            &[],
+            QuerySource::ReportPath,
+        )
+        .await?;
+        let result = read(self).await;
+        let restored = self
+            .query_allowed(
+                "restore report schema",
+                "SELECT pg_catalog.set_config('search_path',$1,true), pg_catalog.set_config('jit',$2,true)",
+                &[&previous, &jit],
+                QuerySource::ReportPath,
+            )
+            .await;
+        match result {
+            Ok(value) => restored.map(|_| value),
+            Err(error) => Err(error),
+        }
     }
 
     /// Generated ORM DELETE RETURNING whose caller applies followed-delete invalidation.

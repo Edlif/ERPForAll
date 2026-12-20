@@ -98,6 +98,7 @@ pub use erp_fields::{
 /// Image fields: the database's image limits ([`image::ImagePolicy`]), the system parameter names
 /// and the admission function an `Image` field applies (B6).
 pub use erp_orm::image;
+pub use erp_orm::{MONTHLY_TABLES, MonthlyTable};
 /// The kind of a principal (user, agent, service, public, link, system).
 pub use erp_orm::{PrincipalKind, lock_access_protection, require_account_authority};
 /// Serialization traits used by the typed SDK wire schemas.

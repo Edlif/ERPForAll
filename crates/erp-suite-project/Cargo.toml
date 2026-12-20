@@ -11,6 +11,7 @@ publish.workspace = true
 [dev-dependencies]
 erp-addon-account = { workspace = true }
 erp-addon-account-mail = { workspace = true }
+erp-addon-account-htap = { workspace = true }
 erp-addon-account-reporting = { workspace = true }
 erp-addon-analytic = { workspace = true }
 erp-addon-approvals = { workspace = true }
