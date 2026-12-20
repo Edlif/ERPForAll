@@ -23,6 +23,15 @@ use erp_sdk::{Condition, FieldType};
 
 mod settings_migration;
 
+/// Schedule a native posting unit whose destination journal is known before
+/// opening the transaction. Pass the result to `Orm::run_with_options` and call
+/// `action_post` normally. Keep batches spanning several journals on the regular
+/// path. This hint never determines the journal, period, number or permissions.
+#[must_use]
+pub fn for_journal(options: erp_sdk::RunOptions, journal_id: i64) -> erp_sdk::RunOptions {
+    options.serialize_on("account.journal", journal_id)
+}
+
 /// The chain model.
 pub const CHAIN_MODEL: &str = "account.sequence.chain";
 
@@ -444,26 +453,35 @@ async fn lock_chains(
         }
         lock_error(e, wait, keys)
     };
-    tx.execute(
-        "INSERT INTO account_sequence_chain (company_id, journal_id, kind, period_key, next_number) \
-         SELECT v.c, v.j, v.k, v.p, 1 FROM unnest($1::int8[], $2::int8[], $3::text[], $4::text[]) \
-         AS v(c, j, k, p) ORDER BY v.j, v.k COLLATE \"C\", v.p COLLATE \"C\" \
-         ON CONFLICT (journal_id, kind, period_key) DO NOTHING",
-        &[&companies, &journals, &kinds, &periods],
-    )
-    .await
-    .map_err(failed)?;
-    let found = tx
-        .query(
-            "SELECT c.id::int8, c.company_id::int8, c.next_number, c.journal_id::int8, c.kind, \
+    // Almost every allocation advances an existing counter. Lock it directly,
+    // without consuming an identity value or probing a unique index on INSERT.
+    // All advisory keys are already held, including those for missing rows.
+    const LOCK_ROWS: &str = "SELECT c.id::int8, c.company_id::int8, c.next_number, c.journal_id::int8, c.kind, \
              c.period_key FROM account_sequence_chain c \
              WHERE (c.journal_id, c.kind, c.period_key) IN \
              (SELECT * FROM unnest($1::int8[], $2::text[], $3::text[])) \
-             ORDER BY c.journal_id, c.kind COLLATE \"C\", c.period_key COLLATE \"C\" FOR UPDATE OF c",
-            &[&journals, &kinds, &periods],
+             ORDER BY c.journal_id, c.kind COLLATE \"C\", c.period_key COLLATE \"C\" FOR UPDATE OF c";
+    let mut found = tx
+        .query(LOCK_ROWS, &[&journals, &kinds, &periods])
+        .await
+        .map_err(failed)?;
+    if found.len() != keys.len() {
+        tx.execute(
+            "INSERT INTO account_sequence_chain (company_id, journal_id, kind, period_key, next_number) \
+             SELECT v.c, v.j, v.k, v.p, 1 FROM unnest($1::int8[], $2::int8[], $3::text[], $4::text[]) \
+             AS v(c, j, k, p) WHERE NOT EXISTS (SELECT FROM account_sequence_chain c \
+                 WHERE (c.journal_id, c.kind, c.period_key) = (v.j, v.k, v.p)) \
+             ORDER BY v.j, v.k COLLATE \"C\", v.p COLLATE \"C\" \
+             ON CONFLICT (journal_id, kind, period_key) DO NOTHING",
+            &[&companies, &journals, &kinds, &periods],
         )
         .await
         .map_err(failed)?;
+        found = tx
+            .query(LOCK_ROWS, &[&journals, &kinds, &periods])
+            .await
+            .map_err(failed)?;
+    }
     // an internal error here must not leave the numbering wait in force either
     let parsed = (|| -> Result<Vec<LockedRow>> {
         if found.len() != keys.len() {

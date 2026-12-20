@@ -86,9 +86,33 @@ transaction still receives the serialization failure and must roll back the whol
 
 On a numbering conflict the runner waits on the same PostgreSQL session before the retry takes its
 `REPEATABLE READ` snapshot, including credential checks. It transfers the locks to the new transaction
-and releases the session locks. This also coordinates different application processes. Use a direct
+and releases the session locks. A known lock queue replaces the random retry delay. This also coordinates different application processes. Use a direct
 connection or session pooling. A timeout or cancellation during the transfer closes the connection.
 The retry still validates the documents and allocates numbers at the end. The retry limit is unchanged.
+
+### Repeated native writes to one journal
+
+When a native writer knows the destination journal before it opens a transaction, pass that journal
+to `erp_addon_account::numbering::for_journal`. For example, a dispatcher can schedule each import
+independently with its own caller, identity and retry policy.
+
+```rust
+let options = erp_addon_account::numbering::for_journal(options, journal_id);
+orm.run_with_options(options, async |tx| {
+    let draft = create_entry(tx, journal_id, &input).await?;
+    draft.call::<(), ()>(tx, "action_post", ()).await
+}).await?;
+```
+
+`create_entry` represents the caller's draft creation function. All work must be repeatable.
+Writers on the same ORM and journal wait in arrival order before checking out a connection, even
+across periods. Different journals have independent queues. The queue wait is capped by the
+effective statement limit. A timeout returns `Lock` with zero attempts. Cancellation drops the
+queue position. The configured database lock wait and attempt budget still apply inside the unit.
+
+The hint only affects local scheduling. Keep the regular path for calls with unknown or multiple
+destinations and for RPCs. Concurrent writers in other processes use the same database safeguards.
+Each allocation locks existing counters directly and creates rows only for new chains.
 
 <a id="setting"></a>
 ## The lock-wait parameter

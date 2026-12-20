@@ -23,6 +23,7 @@ use rustc_hash::FxHashMap;
 use tokio_postgres::Row;
 use tokio_postgres::types::ToSql;
 
+mod admission;
 pub(crate) mod batches;
 pub(crate) mod cursors;
 mod lifecycle_open;
@@ -131,6 +132,7 @@ impl Default for OrmConfig {
 }
 
 pub(crate) struct Shared {
+    writers: admission::Queues,
     pub(crate) generation_attachments: Arc<crate::generation::GenerationAttachments>,
     pub(crate) registry: Arc<Registry>,
     pub(crate) dispatch: Dispatch,
@@ -1044,6 +1046,7 @@ impl OrmBuilder {
         }
         Ok(Orm {
             shared: Arc::new(Shared {
+                writers: admission::Queues::default(),
                 generation_attachments: Arc::new(self.generation_attachments),
                 tables: write_gens::TableModels::build(&self.registry),
                 capture_models: self
@@ -1672,7 +1675,7 @@ impl Orm {
     /// Run a unit of work in a transaction and commit it. On a serialization failure
     /// or deadlock — from a statement or from the commit — the transaction is rolled back, its cache
     /// discarded, and the work runs again in a new transaction after a full-jitter exponential
-    /// backoff, up to `max_attempts` attempts in total. Any other error rolls back and is
+    /// backoff (or directly in the queue for a known lock), up to `max_attempts` attempts in total. Any other error rolls back and is
     /// returned. After-commit hooks registered by the work run only after the final successful
     /// commit.
     pub async fn run<T, F>(
@@ -1712,6 +1715,18 @@ impl Orm {
         let options = options
             .prepare(self.shared.config.timeouts)
             .map_err(|error| RunFailure::new(error, 0, false))?;
+        // Never consume a pool slot or pin a snapshot while waiting for a peer.
+        let ticket = options.admission.map(|key| self.shared.writers.join(key));
+        let _turn = match &ticket {
+            Some(ticket) => {
+                let limits = options
+                    .begin
+                    .timeouts
+                    .unwrap_or(self.shared.config.timeouts);
+                Some(ticket.wait(limits.statement()).await?)
+            }
+            None => None,
+        };
         crate::route::unit_of_work(self.run_attempts(options, &mut work)).await
     }
 
@@ -1764,7 +1779,9 @@ impl Orm {
                     if options.accepts(&error) && attempt < options.retry.attempts =>
                 {
                     options.begin = options.begin.retry_after(&error);
-                    tokio::time::sleep(options.retry.delay(attempt)).await;
+                    if options.begin.retry_locks.is_none() {
+                        tokio::time::sleep(options.retry.delay(attempt)).await;
+                    }
                 }
                 Err((error, retry_allowed)) => {
                     let exhausted = retry_allowed && options.accepts(&error);

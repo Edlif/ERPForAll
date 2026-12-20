@@ -1397,7 +1397,11 @@ impl RpcService {
                             .await;
                         return Err(Box::new((failure, debug)));
                     }
-                    let pause = self.backoff(attempt);
+                    let pause = if erp_orm::Transaction::has_retry_locks(&error) {
+                        Duration::ZERO
+                    } else {
+                        self.backoff(attempt)
+                    };
                     if Instant::now() + pause >= plan.deadline {
                         // the next attempt could not finish in time: the last error stands
                         let failure: RpcFailure = error.into();
@@ -1405,7 +1409,9 @@ impl RpcService {
                             .await;
                         return Err(Box::new((failure, debug)));
                     }
-                    tokio::time::sleep(pause).await;
+                    if !pause.is_zero() {
+                        tokio::time::sleep(pause).await;
+                    }
                     if error.is_superseded() {
                         orm = self.orms.current().map_err(|e| plain(e.into()))?;
                     }

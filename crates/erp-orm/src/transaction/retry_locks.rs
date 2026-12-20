@@ -54,6 +54,12 @@ impl CredentialOptions {
 }
 
 impl Transaction {
+    /// True only for errors carrying a trusted retry queue. The runner can join
+    /// that queue immediately instead of competing again after a random delay.
+    pub fn has_retry_locks(error: &Error) -> bool {
+        error.source().is_some_and(|cause| cause.is::<Conflict>())
+    }
+
     /// Annotate a serialization failure with the bigint advisory
     /// locks protecting the conflicting rows. Every allocating writer must acquire
     /// these transaction locks in ascending order before touching the rows.

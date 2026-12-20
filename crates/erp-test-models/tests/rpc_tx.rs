@@ -247,6 +247,10 @@ async fn the_retry_loop() {
     // a new transaction (and cache) per attempt; after-commit hooks run once
     ATTEMPTS.store(0, Ordering::SeqCst);
     HOOKS.store(0, Ordering::SeqCst);
+    // This conflict supplies a real queue. An ordinary retry would miss the
+    // deadline with this injected backoff, as the unkeyed probe below verifies.
+    h.service()
+        .inject_retry_pause(Some(Duration::from_secs(10)));
     let r = call(
         &h,
         "/json/2/test_rpc.effects/conflict_once",
@@ -254,6 +258,7 @@ async fn the_retry_loop() {
         alice(),
     )
     .await;
+    h.service().inject_retry_pause(None);
     let ids = ok(&r);
     assert_eq!(r.attempts(), 2);
     assert_eq!(
