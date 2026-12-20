@@ -346,25 +346,37 @@ fn covered(args: &FormattedReadGroupingSets) -> bool {
         })
 }
 
-/// Whether the request's domain is a top-level AND with the term `state = posted`, so every
-/// selected document is posted. Only such requests take the company-currency override: the
-/// posted invoice pivot and graph, with or without further filters. Any other request (a draft
-/// pivot, a request whose posted state is not a top-level term) stays entirely native: no extra
-/// reads and no projection use, which the HTAP route pins.
-fn posted_only(args: &FormattedReadGroupingSets) -> bool {
+/// Whether the company-currency override applies to the request. It needs two top-level AND
+/// terms: `state = posted` (every selected document is posted) and a `move_type` restriction to
+/// invoice types only (`in` a list of invoice types, or `=` one of them). Posted entries and
+/// payments have no product, tax or payment-term items, so they stay on the shipped read. Any
+/// other request (a draft pivot, a missing or wider `move_type`) is returned untouched, with no
+/// extra reads and no projection use, which the HTAP route pins. Extra filters are allowed.
+fn company_scope(args: &FormattedReadGroupingSets) -> bool {
     let DomainKind::And(terms) = args.domain.kind() else {
         return false;
     };
-    terms.iter().any(|term| {
-        matches!(
-            term.kind(),
-            DomainKind::Condition(c)
-                if matches!(
-                    (c.field_expr(), c.operator(), c.value()),
-                    ("state", Operator::Eq, Operand::Str(state)) if state == "posted"
-                )
-        )
-    })
+    let mut posted = false;
+    let mut invoices = false;
+    for term in terms {
+        let DomainKind::Condition(c) = term.kind() else {
+            continue;
+        };
+        match (c.field_expr(), c.operator(), c.value()) {
+            ("state", Operator::Eq, Operand::Str(state)) if state == "posted" => posted = true,
+            ("move_type", Operator::Eq, Operand::Str(name)) => {
+                invoices |= erp_addon_account::invoice::is_invoice(name);
+            }
+            ("move_type", Operator::In, Operand::List(types)) => {
+                invoices |= !types.is_empty()
+                    && types.iter().all(|t| {
+                        matches!(t, Operand::Str(name) if erp_addon_account::invoice::is_invoice(name))
+                    });
+            }
+            _ => {}
+        }
+    }
+    posted && invoices
 }
 
 #[methods(Invoice, addon = "account_reporting")]
@@ -376,22 +388,27 @@ impl Invoice {
         args: FormattedReadGroupingSets,
         sup: Super,
     ) -> Result<Vec<Vec<Value>>> {
-        if !posted_only(&args)
-            || !args
-                .aggregates
-                .iter()
-                .any(|m| MONETARY.contains(&m.as_str()))
-        {
-            return sup.call(tx, this.as_records(), (args,)).await;
-        }
-        // Routing stays as shipped: only the covered posted-invoice reads use the projection.
+        // Routing stays as shipped: a covered request reads the projection whatever it asks for.
+        // Only the company-currency override depends on the monetary aggregates and the scope.
+        let monetary = args
+            .aggregates
+            .iter()
+            .any(|m| MONETARY.contains(&m.as_str()));
+        let company = monetary && company_scope(&args);
         if covered(&args) {
             return erp_addon_reporting::storage::read(this.env(), tx, async |tx| {
-                company_sets(this.env(), tx, &args, sup, this).await
+                if company {
+                    company_sets(this.env(), tx, &args, sup, this).await
+                } else {
+                    sup.call(tx, this.as_records(), (args,)).await
+                }
             })
             .await;
         }
-        company_sets(this.env(), tx, &args, sup, this).await
+        if company {
+            return company_sets(this.env(), tx, &args, sup, this).await;
+        }
+        sup.call(tx, this.as_records(), (args,)).await
     }
 }
 
@@ -399,6 +416,13 @@ impl Invoice {
 /// groups and the counts; the move ids of each group (one extra `id:array_agg`) select the
 /// company totals of its documents. A native group with no mapping row is an error, never a
 /// document-currency number.
+///
+/// Per-company assumption: the totals sum the raw company `balance` of the move lines (and the
+/// raw open-item residuals), so one request must span one company currency. A multi-company
+/// request whose companies use different currencies would add amounts in different units; the
+/// shipped `account.move` read has no company-currency measure to convert with, so this is not
+/// guarded here. Cost: the move ids are passed in `in` lists, O(documents in the request) ids
+/// per read, and two extra reads (lines and open items) per request.
 async fn company_sets(
     env: &Env,
     tx: &mut Transaction,
