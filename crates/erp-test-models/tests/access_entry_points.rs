@@ -593,6 +593,12 @@ const ENTRY_POINTS: &[(&str, Class)] = &[
         ),
     ),
     (
+        "Transaction::with_monthly_point_plans",
+        Unchecked(
+            "checks registered table metadata in pg_class and temporarily changes the transaction's plan_cache_mode for point writes. It reads no business records and the callback retains the caller's access checks",
+        ),
+    ),
+    (
         "Transaction::with_reporting_schema",
         Unchecked(
             "sets and restores a fixed transaction-local search path and JIT mode; the callback uses the transaction's ordinary access checks and SQL guards",
@@ -2889,6 +2895,11 @@ const SUDO_SITES: &[(&str, usize, &str)] = &[
         "trade_history_migration/invoiced_sale.rs::adopt",
         1,
         "Looks up and creates the import receipt (company, external id, digest, order id, invoice id) of the sale that `restore` write-checked and locked for a migration administrator in the selected company, after the caller's write access and locks on the original invoice, its items and the order lines were taken and the invoice, quantities and prices matched to the order. An existing receipt is only compared with the evidence and its id returned.",
+    ),
+    (
+        "trade_history_migration/multi_invoiced_sale.rs::adopt",
+        2,
+        "The migration administrator gate and caller's write checks and locks cover the order, lines, delivery, moves, invoices and invoice items. Elevation looks up and records the verified import receipt and creates the delivery and invoice associations for those matched records. Posted invoice data stays unchanged.",
     ),
     (
         "trade_history_migration/lib.rs::restore",
