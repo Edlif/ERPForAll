@@ -149,12 +149,13 @@ try {
   const written = sender.waitForResponse(r => r.url().endsWith("/res.users/web_save") && r.status() === 200);
   await pending.getByRole("button", { name: "Check approval" }).click();
   await written;
-  // The original request bookmark still opens the completed native form for its requester.
-  await sender.goto(`${origin}/erp/action-${legacyRequestAction}?id=${id}&view_type=form`);
-  await checkDecision(sender, "Compliance", finalReviewer);
-  assert.notEqual(new URL(sender.url()).pathname, `/erp/action-${legacyRequestAction}`);
-  assert.equal(await button(sender, "Approve").count(), 0);
-  await fit(sender);
+  // Saving preferences reloads the original tab. Open the old bookmark in the same session.
+  const bookmark = await sender.context().newPage();
+  await bookmark.goto(`${origin}/erp/action-${legacyRequestAction}?id=${id}&view_type=form`);
+  await checkDecision(bookmark, "Compliance", finalReviewer);
+  assert.notEqual(new URL(bookmark.url()).pathname, `/erp/action-${legacyRequestAction}`);
+  assert.equal(await button(bookmark, "Approve").count(), 0);
+  await fit(bookmark);
 
   await approver.setViewportSize({ width: 1280, height: 800 });
   await approver.goto(workflows);
