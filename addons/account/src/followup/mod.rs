@@ -380,7 +380,8 @@ impl AccountFollowupReport {
                     (summary_calc.total_due + credit_offset).max(Decimal::ZERO);
                 summary_calc.total_overdue =
                     (summary_calc.total_overdue + credit_offset).max(Decimal::ZERO);
-                if summary_calc.total_due.is_zero() {
+                // Credits offset overdue first; with no net overdue left, nothing needs escalation.
+                if summary_calc.total_overdue.is_zero() {
                     summary_calc.status = "no_action_needed";
                     summary_calc.matched_level_id = None;
                 }
