@@ -9,7 +9,9 @@ use erp_addon_base::company_calendar::business_date;
 use erp_addon_sale::{SaleOrder, readable_links};
 use erp_sdk::prelude::*;
 
-use crate::status::{Document, Kind, shared_documents, summarize_attributable};
+use crate::status::{
+    Document, Kind, earliest_open_maturities, overdue_due, shared_documents, summarize_attributable,
+};
 
 /// Sales order id, posted customer document id: the invoices and credit notes an order is
 /// billed through.
@@ -183,6 +185,7 @@ impl OrderPaymentStatus {
 
         let linked: Vec<i64> = found.values().flatten().copied().collect();
         let shared = shared_documents(tx, SHARED_DOCUMENTS, &linked).await?;
+        let open_maturities = earliest_open_maturities(tx, &linked).await?;
         let moves = records.env().records("account.move")?.browse(linked)?;
         let ids = moves.ids();
         let kinds = moves.cells(tx, "move_type").await?;
@@ -242,7 +245,7 @@ impl OrderPaymentStatus {
                         payment_state: fact.payment_state.clone(),
                         amount_total: fact.amount_total,
                         residual: fact.residual,
-                        due: fact.due,
+                        due: overdue_due(open_maturities.get(linked).copied(), fact.due),
                     });
                 }
                 today = match today_by_company.get(&company) {

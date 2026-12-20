@@ -11,7 +11,7 @@
 
 use std::path::Path;
 
-use erp_fields::{Cell, Decimal, RecId};
+use erp_fields::{Cell, Date, Decimal, RecId};
 use erp_modules::{AddonIndex, InitOptions, ModuleName, ModuleSystem};
 use erp_orm::{Command, Context, Orm, RawVals, SUPERUSER_ID, Transaction};
 use erp_sdk::Value;
@@ -369,6 +369,146 @@ fn posting_and_paying_the_bill_change_a_status_already_read_in_the_transaction()
         assert_eq!(
             order.cell(&mut tx, "amount_due").await.unwrap(),
             Cell::Decimal(Decimal::ZERO)
+        );
+        drop(tx);
+        drop(db);
+    });
+}
+
+/// A payment term of two 50% instalments: the first 30 days before the bill date and the second
+/// 31 days after it.
+async fn two_instalment_term(tx: &mut Transaction, company: i64) -> i64 {
+    let line = |days: i32| {
+        Command::create(
+            RawVals::new()
+                .set_cell("value", text("percent"))
+                .set_cell("value_amount", Cell::Decimal(Decimal::from(50)))
+                .set_cell("nb_days", Cell::Int(days)),
+        )
+    };
+    create(
+        tx,
+        company,
+        "account.payment.term",
+        RawVals::new()
+            .set_cell("name", text("Two instalments"))
+            .set_commands("line_ids", [line(-30), line(31)]),
+    )
+    .await
+}
+
+/// The due dates of the instalment lines of `bill`, earliest first.
+async fn instalment_dates(tx: &mut Transaction, bill: i64) -> Vec<String> {
+    tx.query(
+        "SELECT date_maturity::text FROM account_move_line \
+         WHERE move_id=$1 AND display_type='payment_term' ORDER BY date_maturity",
+        &[&bill],
+    )
+    .await
+    .unwrap()
+    .iter()
+    .map(|row| row.get::<_, String>(0))
+    .collect()
+}
+
+/// A bill of 1000.00 on two instalments, the first 30 days overdue and the second 31 days ahead,
+/// nothing paid: the order is overdue by the first instalment, not by the bill's last one.
+#[test]
+fn unpaid_order_with_a_first_instalment_overdue_is_overdue_by_it() {
+    run(async {
+        let (db, installed) = installed().await;
+        let mut tx = installed.begin(SUPERUSER_ID).await.unwrap();
+        let company = xmlid(&mut tx, "base", "main_company").await;
+        books(&mut tx, company).await;
+        let term = two_instalment_term(&mut tx, company).await;
+        let vendor = create(
+            &mut tx,
+            company,
+            "res.partner",
+            RawVals::new().set_cell("name", text("Instalment vendor")),
+        )
+        .await;
+        let unit = xmlid(&mut tx, "uom", "product_uom_unit").await;
+        let service = create(
+            &mut tx,
+            company,
+            "product.product",
+            RawVals::new()
+                .set_cell("name", text("Instalment service"))
+                .set_cell("type", text("service"))
+                .set_cell("uom_id", Cell::Id(unit)),
+        )
+        .await;
+        let order = create(
+            &mut tx,
+            company,
+            "purchase.order",
+            RawVals::new()
+                .set_cell("partner_id", Cell::Id(vendor))
+                .set_cell("company_id", Cell::Id(company))
+                .set_cell("payment_term_id", Cell::Id(term))
+                .set_commands(
+                    "order_line",
+                    [Command::create(
+                        RawVals::new()
+                            .set_cell("product_id", Cell::Id(service))
+                            .set_cell("name", text("Service"))
+                            .set_cell("product_qty", Cell::Decimal(Decimal::from(10)))
+                            .set_cell("price_unit", Cell::Decimal(Decimal::from(100))),
+                    )],
+                ),
+        )
+        .await;
+        let env = tx.env().with_company(company).unwrap();
+        let order = env
+            .records("purchase.order")
+            .unwrap()
+            .browse([order])
+            .unwrap();
+        order
+            .call::<(), ()>(&mut tx, "button_confirm", ())
+            .await
+            .unwrap();
+        let action: Value = order
+            .call(&mut tx, "action_create_vendor_bill", ())
+            .await
+            .unwrap();
+        let bill = match action {
+            Value::Json(json) => json["res_id"].as_i64().unwrap(),
+            other => panic!("not a window action: {other:?}"),
+        };
+        let bill = env.records("account.move").unwrap().browse([bill]).unwrap();
+        bill.call::<(), ()>(&mut tx, "action_post", ())
+            .await
+            .unwrap();
+        let today = erp_addon_base::company_calendar::business_date(&mut tx, company)
+            .await
+            .unwrap();
+        let first = Date::from_days(today.days() - 30);
+        let second = Date::from_days(today.days() + 31);
+        assert_eq!(
+            instalment_dates(&mut tx, bill.ids()[0]).await,
+            [first.to_string(), second.to_string()]
+        );
+        assert_eq!(
+            order.cell(&mut tx, "amount_due").await.unwrap(),
+            Cell::Decimal(Decimal::from(1000))
+        );
+        assert_eq!(
+            order.cell(&mut tx, "payment_status").await.unwrap(),
+            text("not_paid")
+        );
+        assert_eq!(
+            order.cell(&mut tx, "has_overdue").await.unwrap(),
+            Cell::Bool(true)
+        );
+        assert_eq!(
+            order.cell(&mut tx, "oldest_due_date").await.unwrap(),
+            Cell::Date(first)
+        );
+        assert_eq!(
+            order.cell(&mut tx, "days_overdue").await.unwrap(),
+            Cell::Int(30)
         );
         drop(tx);
         drop(db);
