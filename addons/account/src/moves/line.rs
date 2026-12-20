@@ -908,20 +908,31 @@ async fn edit_side(
 // A parent form can refresh while its inline editor is still waiting for the
 // line onchange. Seed the same balance before the ORM computes either side,
 // otherwise a virtual row with no balance would replace a typed debit with zero.
-fn draft_amount(value: Option<&Value>) -> Result<Decimal> {
+fn draft_amount(value: &Value) -> Result<Decimal> {
     match value {
-        None | Some(Value::False | Value::Bool(false)) => Ok(Decimal::ZERO),
-        Some(Value::Decimal(n)) => Ok(*n),
-        Some(Value::Int(n)) => Ok(Decimal::from(*n)),
-        Some(Value::Float(n)) => n
+        Value::False | Value::Bool(false) => Ok(Decimal::ZERO),
+        Value::Decimal(n) => Ok(*n),
+        Value::Int(n) => Ok(Decimal::from(*n)),
+        Value::Float(n) => n
             .to_string()
             .parse()
             .map_err(|_| Error::validation("Invalid journal amount")),
-        Some(Value::Str(n)) => n
+        Value::Str(n) => n
             .parse()
             .map_err(|_| Error::validation("Invalid journal amount")),
         _ => Err(Error::validation("Invalid journal amount")),
     }
+}
+
+fn seed_draft_balance(
+    input: &mut erp_sdk::ValueMap,
+    stored: Option<(Decimal, Decimal)>,
+) -> Result<Decimal> {
+    let debit = input.get("entry_debit").map(draft_amount).transpose()?;
+    let credit = input.get("entry_credit").map(draft_amount).transpose()?;
+    let balance = balance_of(debit, credit, stored)?;
+    input.insert("balance".to_owned(), Value::Decimal(balance));
+    Ok(balance)
 }
 
 #[methods(AccountMove, addon = "account")]
@@ -936,19 +947,63 @@ impl AccountMove {
         sup: Super,
     ) -> Result<Value> {
         if let Some(Value::List(commands)) = values.get_mut("line_ids") {
+            let mut edits = Vec::new();
+            let mut partial = BTreeSet::new();
             for command in Arc::make_mut(commands) {
                 let Value::List(parts) = command else {
                     continue;
                 };
-                let [Value::Int(0 | 1), _, Value::Map(input)] = Arc::make_mut(parts) else {
+                let [Value::Int(kind @ (0 | 1)), key, Value::Map(input)] = Arc::make_mut(parts)
+                else {
                     continue;
                 };
-                if input.contains_key("entry_debit") || input.contains_key("entry_credit") {
-                    let debit = draft_amount(input.get("entry_debit"))?;
-                    let credit = draft_amount(input.get("entry_credit"))?;
-                    if debit.is_zero() || credit.is_zero() {
-                        Arc::make_mut(input)
-                            .insert("balance".to_owned(), Value::Decimal(debit - credit));
+                let debit = input.contains_key("entry_debit");
+                let credit = input.contains_key("entry_credit");
+                if !debit && !credit {
+                    continue;
+                }
+                if *kind == 1
+                    && debit != credit
+                    && let Value::Int(id) = &*key
+                    && *id > 0
+                {
+                    partial.insert(*id);
+                }
+                edits.push((&*key, input));
+            }
+            // A zero on one side preserves the stored opposite side. Fetch the
+            // affected rows together under the caller's normal access rules.
+            let mut stored = BTreeMap::new();
+            if !partial.is_empty() {
+                let lines = this.env().records("account.move.line")?.browse(partial)?;
+                lines.check_access(tx, Operation::Read).await?;
+                let lines = RecordSet::<AccountMoveLine>::try_from(lines)?;
+                let balances = lines.mapped(tx, AccountMoveLine::BALANCE).await?;
+                let stornos = lines.mapped(tx, AccountMoveLine::IS_STORNO).await?;
+                stored.extend(
+                    lines
+                        .ids()
+                        .into_iter()
+                        .zip(balances.into_iter().zip(stornos)),
+                );
+            }
+            let mut drafts = BTreeMap::new();
+            for (key, input) in edits {
+                let previous = match key {
+                    Value::Int(id) => stored.get_mut(id),
+                    Value::Str(name) => {
+                        Some(drafts.entry(name.clone()).or_insert((Decimal::ZERO, false)))
+                    }
+                    _ => None,
+                };
+                let sides = previous
+                    .as_deref()
+                    .map(|&(balance, storno)| entry_sides(balance, storno));
+                let balance = seed_draft_balance(Arc::make_mut(input), sides)?;
+                if let Some(row) = previous {
+                    row.0 = balance;
+                    if let Some(Value::Bool(storno)) = input.get("is_storno") {
+                        row.1 = *storno;
                     }
                 }
             }
@@ -1155,14 +1210,24 @@ impl AccountMoveLine {
         mut vals: RawVals,
         sup: Super,
     ) -> Result<()> {
-        let side_edit = vals.contains("entry_debit") || vals.contains("entry_credit");
-        if side_edit {
+        let mut derive_currency = false;
+        if vals.contains("entry_debit") || vals.contains("entry_credit") {
             let rec = this.ensure_one()?;
-            let stored = entry_sides(
-                rec.get(tx, AccountMoveLine::BALANCE).await?,
-                rec.get(tx, AccountMoveLine::IS_STORNO).await?,
-            );
+            let balance = rec.get(tx, AccountMoveLine::BALANCE).await?;
+            let stored = entry_sides(balance, rec.get(tx, AccountMoveLine::IS_STORNO).await?);
             entry_input(&mut vals, Some(stored))?;
+            // Resubmitting the empty side must not replace a negotiated foreign
+            // amount with the spot conversion of the unchanged balance.
+            if !vals.contains("amount_currency") {
+                derive_currency = amount_of(vals.get("balance"), "balance")? != Some(balance);
+                if !derive_currency
+                    && let Some(id) = id_cell(vals.get("currency_id"), "currency_id")?
+                {
+                    let original = rec.get(tx, AccountMoveLine::CURRENCY_ID).await?;
+                    derive_currency =
+                        original.and_then(|id| id.as_real()).map(|id| id.get()) != Some(id);
+                }
+            }
         }
         clear_replaced_allocation(&mut vals);
         refuse_line_inputs(&vals)?;
@@ -1284,9 +1349,6 @@ impl AccountMoveLine {
         };
         // an amount in currency written without a balance re-derives the balance of each foreign
         // line at its entry's company and date
-        // Editing a side in the journal grid changes the company balance.
-        // Revalue a foreign line unless the user supplied its foreign amount too.
-        let derive_currency = side_edit && !vals.contains("amount_currency");
         let derive =
             derive_currency || (vals.contains("amount_currency") && !vals.contains("balance"));
         let (companies, dates) = if derive {
@@ -1490,6 +1552,36 @@ mod tests {
             .set_cell("entry_debit", Cell::Decimal(d(1)))
             .set_cell("entry_credit", Cell::Decimal(d(1)));
         assert!(entry_input(&mut both, None).is_err());
+    }
+
+    #[test]
+    fn partial_entry_preview_matches_saved_balance() {
+        for (side, before, typed, expected) in [
+            ("entry_debit", -125, 0, -125),
+            ("entry_credit", 125, 0, 125),
+            ("entry_debit", 125, 0, 0),
+            ("entry_credit", -125, 0, 0),
+            ("entry_debit", -125, 40, 40),
+            ("entry_credit", 125, 40, -40),
+        ] {
+            for storno in [false, true] {
+                let before = if storno { -before } else { before };
+                let typed = if storno { -typed } else { typed };
+                let expected = if storno { -expected } else { expected };
+                let stored = Some(entry_sides(d(before), storno));
+                let mut input = erp_sdk::ValueMap::from_iter([
+                    (side.to_owned(), Value::Int(typed)),
+                    ("currency_id".to_owned(), Value::Int(10)),
+                ]);
+                let mut saved = RawVals::new().set_cell(side, Cell::Decimal(d(typed)));
+                entry_input(&mut saved, stored).unwrap();
+                let preview = seed_draft_balance(&mut input, stored).unwrap();
+                assert_eq!(preview, d(expected));
+                assert_eq!(input["balance"], Value::Decimal(preview));
+                assert_eq!(input["currency_id"], Value::Int(10));
+                assert_eq!(saved.get("balance"), Some(&Cell::Decimal(preview)));
+            }
+        }
     }
 
     #[test]
