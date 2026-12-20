@@ -173,6 +173,7 @@ async fn partial_credit(
 
 /// The stored follow-up report after its public `action_compute_overdue`.
 struct Escalation {
+    report: i64,
     total_due: Decimal,
     total_overdue: Decimal,
     overdue_count: i64,
@@ -214,6 +215,7 @@ async fn compute(
     let row = &rows[0];
     let level: String = row.get(4);
     Ok(Escalation {
+        report,
         total_due: row.get::<_, String>(0).parse().unwrap(),
         total_overdue: row.get::<_, String>(1).parse().unwrap(),
         overdue_count: row.get::<_, String>(2).parse().unwrap(),
@@ -361,6 +363,15 @@ async fn exercise(tx: &mut Transaction) -> Result<()> {
     assert!(e.summary.contains("(Credit Note)"));
     assert!(e.summary.contains("Open Credit -100.00"));
     assert!(e.summary.contains("Remaining 200.00 (not yet due)"));
+    let report = env.records("account.followup.report")?.browse([e.report])?;
+    let err = report
+        .call::<_, Value>(tx, "action_send_reminder", ())
+        .await
+        .unwrap_err();
+    assert!(err.message().contains("no overdue balance"));
+    assert_eq!(report.cell(tx, "last_reminder_date").await?, Cell::Null);
+    assert_eq!(report.cell(tx, "next_reminder_date").await?, Cell::Null);
+    assert_eq!(report.cell(tx, "summary").await?, text(&e.summary));
 
     // Control without any credit: the same two invoices keep the escalation.
     let d = customer(tx, &env, "Customer D", receivable).await?;
@@ -397,5 +408,27 @@ async fn exercise(tx: &mut Transaction) -> Result<()> {
     assert_eq!(e.overdue_count, 1);
     assert_eq!(e.max_days_overdue, 10);
     assert!(e.summary.contains("Open Credit -40.00"));
+    let report = env.records("account.followup.report")?.browse([e.report])?;
+    // Retrying on the same day keeps one reminder for the net overdue amount.
+    for _ in 0..2 {
+        report
+            .call::<_, Value>(tx, "action_send_reminder", ())
+            .await?;
+        assert_eq!(
+            report.cell(tx, "last_reminder_date").await?,
+            Cell::Date(today)
+        );
+        assert_eq!(
+            report.cell(tx, "next_reminder_date").await?,
+            Cell::Date(shift(today, 7))
+        );
+        assert_eq!(
+            report.cell(tx, "summary").await?,
+            text(&format!(
+                "{}\n[Reminder logged on {today} — Net Overdue: {}]",
+                e.summary, e.total_overdue
+            ))
+        );
+    }
     Ok(())
 }
