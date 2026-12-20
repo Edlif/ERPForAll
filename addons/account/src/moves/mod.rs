@@ -15,6 +15,7 @@
 //! equal to the balance in the company currency) are checked by the ORM for now.
 
 pub(crate) mod bill_ledger;
+mod credit;
 mod display;
 pub(crate) use display::draft_label;
 mod line;
@@ -32,6 +33,26 @@ use erp_sdk::prelude::*;
 
 /// The context key that skips the balance check of drafts (`check_move_validity`).
 pub const CHECK_KEY: &str = "check_move_validity";
+
+/// Sales and Purchase supply an `items` CTE scoped to the requested order lines and
+/// active product items. Reserve draft refunds against their precise invoice item,
+/// after posted credits. Preserve signed posted history and independent refunds.
+/// The first item identifies the same immutable commercial allocation as its credits.
+pub const INVOICED_UNITS_SQL: &str = "
+    SELECT line_id, item_id, linked,
+           CASE WHEN sign(booked) = sign(requested)
+                THEN sign(booked) * greatest(abs(booked) - abs(requested), 0)
+                ELSE booked END AS quantity
+    FROM (
+        SELECT line_id, min(id) AS item_id, count(*) AS linked,
+               sum(CASE WHEN NOT refund THEN quantity
+                        WHEN state='posted' OR analytic_reversal_line_id IS NULL THEN -quantity
+                        ELSE 0 END) AS booked,
+               sum(CASE WHEN refund AND state='draft' AND analytic_reversal_line_id IS NOT NULL
+                        THEN quantity ELSE 0 END) AS requested
+        FROM items
+        GROUP BY line_id, CASE WHEN refund THEN coalesce(analytic_reversal_line_id,id) ELSE id END
+    ) by_source";
 
 /// The selection keys of a line's `display_type` that carry no amount and no account.
 pub(crate) const TEXT_LINE_TYPES: [&str; 3] = ["line_section", "line_subsection", "line_note"];
@@ -81,6 +102,18 @@ pub struct AccountMove {
         string = "Full reversal of"
     )]
     pub full_reversal_of_id: Option<RecId>,
+    /// A correction to the line amount that leaves the billed units unchanged.
+    #[field(
+        boolean,
+        required,
+        default = false,
+        db_default,
+        readonly = true,
+        copy = false,
+        string = "Price-only credit",
+        help = "Enter the total correction for each line in Unit Price. Keep Quantity and Discount at zero."
+    )]
+    pub price_only_credit: bool,
     /// Accounting date; today when none is given.
     #[field(date, required = true, string = "Date")]
     pub date: Option<Date>,
@@ -489,6 +522,7 @@ impl AccountMove {
                 "issued_tax_items",
                 "reversal_control_account_id",
                 "full_reversal_of_id",
+                "price_only_credit",
             ],
         )?;
         refuse_sync_owned_defaults(&env)?;
@@ -500,6 +534,7 @@ impl AccountMove {
             refuse_service_owned_links(vals)?;
             vals.insert("issued_bank_instructions".into(), Cell::Null);
             vals.insert("full_reversal_of_id".into(), Cell::Null);
+            vals.insert("price_only_credit".into(), Cell::Bool(false));
             vals.insert("issued_installments".into(), Cell::Null);
             vals.insert("issued_tax_items".into(), Cell::Null);
             // given with the record, so no default (context or stored) can stand in for Post
@@ -547,6 +582,24 @@ impl AccountMove {
         refuse_state(&vals, "state")?;
         refuse_payment_link(&vals)?;
         refuse_service_owned_links(&vals)?;
+        if let Some(kind) = vals.get("move_type") {
+            let moves = this.as_records();
+            let types = moves.cells(tx, "move_type").await?;
+            let controls = moves.cells(tx, "reversal_control_account_id").await?;
+            let corrections = this.mapped(tx, AccountMove::PRICE_ONLY_CREDIT).await?;
+            if types
+                .iter()
+                .zip(controls)
+                .zip(corrections)
+                .any(|((old, control), price)| {
+                    old != kind && (price || !matches!(control, Cell::Null))
+                })
+            {
+                return Err(Error::user(
+                    "A linked credit or reversal must keep its document type.",
+                ));
+            }
+        }
         let skip = skip_balance_check(this.env())?;
         if vals.contains("journal_id") && !vals.contains("name") {
             vals.insert("name".into(), Cell::Null);
@@ -667,7 +720,9 @@ impl AccountMove {
                 "An issued document with verified original tax items cannot be deleted.",
             ));
         }
-        sup.call(tx, &unchecked(this.as_records()), ()).await
+        sup.call(tx, &unchecked(this.as_records()), ()).await?;
+        tx.invalidate_model("account.move", Some(&["reset_blocked"]))
+            .await
     }
 }
 
@@ -710,6 +765,11 @@ fn refuse_sync_owned_defaults(env: &Env) -> Result<()> {
 }
 
 fn refuse_service_owned_links(vals: &RawVals) -> Result<()> {
+    if vals.contains("price_only_credit") {
+        return Err(Error::user(
+            "Only the credit note wizard can choose a price-only credit.",
+        ));
+    }
     if vals.contains("full_reversal_of_id") {
         return Err(Error::user(
             "Only the full reversal action can set the entry to reconcile.",

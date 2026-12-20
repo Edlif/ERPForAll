@@ -58,7 +58,7 @@ The addon link opens the reviewed implementation or manifest. **Test** links ide
 | Addon | Business action or scope | Original mechanism | Current route | Status | Issue | Evidence |
 |---|---|---|---|---|---|---|
 | [account](../addons/account/src/moves/post.rs) | Post entries, invoices and bills (`account.move.action_post`) | Accountant and period controls | Check document review before posting and numbering | Optional | [#293][293] | [Test](../crates/erp-suite-account/tests/posting_review.rs) |
-| [account](../addons/account/src/moves/reversal.rs) | Refund or reverse a posting | Reversal wizard | Apply the posting route to credit notes before reconciliation | Linked | [#293][293] | [Test](../crates/erp-suite-account/tests/posting_review.rs) |
+| [account](../addons/account/src/moves/reversal.rs) | Refund or reverse a posting | Reversal wizard | Apply the posting route and recheck remaining credit after approval, before numbering or reconciliation | Linked | [#293][293] | [Test](../crates/erp-suite-account/tests/posting_review.rs) |
 | [account](../addons/account/src/budget/mod.rs) | Confirm and validate a budget | Budget workflow | Use the optional Accounting review for new confirmations | Optional | [#296][296] | [Test](../crates/erp-suite-account/tests/posting_review.rs) |
 | [account](../addons/account/src/budget/amendment.rs) | Submit and approve an amendment | Budget manager decision | Route new amendments through the same budget setting | Optional | [#296][296] | [Test](../crates/erp-suite-account/tests/posting_review.rs) |
 | [account](../addons/account/src/budget/avc.rs) | Allow a budget overrun | Override privilege | Check budget authority at the original commitment | Control | [#296][296] | Source |

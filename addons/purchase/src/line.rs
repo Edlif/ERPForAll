@@ -686,14 +686,7 @@ const LINE_CONSEQUENCES: &str = "SELECT l.id::int8, COALESCE(l.name, ''), o.name
     l.uom_id::int8, COALESCE(l.qty_received, 0)::numeric, COALESCE(b.net, 0)::numeric, \
     COALESCE(l.product_qty, 0)::numeric, COALESCE(b.linked, 0)::int8 \
     FROM purchase_order_line l JOIN purchase_order o ON o.id = l.order_id \
-    LEFT JOIN (SELECT s.purchase_line_id, COUNT(*) AS linked, \
-        SUM(CASE m.move_type WHEN 'in_invoice' THEN i.quantity ELSE -i.quantity END) AS net \
-        FROM purchase_direct_bill_line s \
-        JOIN account_move_line i ON i.id = s.bill_line_id AND i.move_id = s.bill_id \
-        JOIN account_move m ON m.id = s.bill_id \
-        WHERE i.display_type = 'product' AND m.move_type IN ('in_invoice', 'in_refund') \
-            AND m.state IN ('draft', 'posted') GROUP BY s.purchase_line_id) b \
-    ON b.purchase_line_id = l.id WHERE l.id = ANY($1) ORDER BY l.id";
+    LEFT JOIN billed b ON b.line_id = l.id WHERE l.id = ANY($1) ORDER BY l.id";
 
 /// Refuses, on lines with received goods or linked bill items, a new product or unit, and a
 /// quantity below what was received or what the linked bills net to (bills less vendor credit
@@ -716,7 +709,11 @@ async fn refuse_consequences(tx: &mut Transaction, lines: &Records, vals: &RawVa
     // the write right first: the refusal names the line and its order
     lines.check_access(tx, erp_sdk::Operation::Write).await?;
     tx.flush().await?;
-    for row in tx.query(LINE_CONSEQUENCES, &[&lines.ids()]).await? {
+    let sql = format!(
+        "WITH billed AS ({}) {LINE_CONSEQUENCES}",
+        crate::billing::billed_lines_sql()
+    );
+    for row in tx.query(&sql, &[&lines.ids()]).await? {
         let line: String = row.try_get(1).map_err(db_error)?;
         // the first line of the description names the line, when it has one
         let line = match line.lines().next() {

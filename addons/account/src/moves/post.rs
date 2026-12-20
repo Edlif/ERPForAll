@@ -512,6 +512,9 @@ async fn post_authorized(
                 return Ok(());
             }
         }
+        if headers.iter().any(|h| crate::invoice::is_invoice(&h.move_type)) {
+            super::credit::check_posting(tx, ids).await?;
+        }
         let mut vendor_dates = BTreeMap::<Date, Vec<i64>>::new();
         for (header, date) in headers.iter().zip(&dates) {
             if matches!(
@@ -841,6 +844,9 @@ pub async fn reset_moves(tx: &mut Transaction, moves: &Records) -> Result<()> {
                 "Only a posted or cancelled entry can go back to draft; the selection holds a draft.",
             ));
         }
+        if posted.len() < ids.len() {
+            super::credit::check_restore(tx, &ids).await?;
+        }
         refuse_consequences(tx, &ids, "reset to draft").await?;
         let pairs: Vec<(i64, Date)> = states.iter().map(|(id, _, date)| (*id, *date)).collect();
         set_state(tx, &pairs, "draft").await?;
@@ -897,6 +903,7 @@ pub async fn cancel_moves(tx: &mut Transaction, moves: &Records) -> Result<()> {
         refuse_consequences(tx, &ids, "cancel").await?;
         let pairs: Vec<(i64, Date)> = states.iter().map(|(id, _, date)| (*id, *date)).collect();
         set_state(tx, &pairs, "cancel").await?;
+        tx.invalidate_model("account.move", Some(&["reset_blocked"])).await?;
         tx.track_external(
             moves,
             "state",
@@ -1120,7 +1127,12 @@ async fn consequences(
                         EXISTS (SELECT 1 FROM account_move_line l \
                                 JOIN account_asset_acquisition_item acq ON acq.line_id=l.id WHERE l.move_id=m.id), \
                         EXISTS (SELECT 1 FROM account_recurring_period rp WHERE rp.move_id=m.id) OR EXISTS (SELECT 1 FROM account_recurring_origin_rel o JOIN account_move_line l ON l.id=o.line_id WHERE l.move_id=m.id) \
-                          OR EXISTS (SELECT 1 FROM account_recurring_entry re WHERE re.deferral_move_id=m.id OR (re.origin_move_id=m.id AND re.state<>'draft')) \
+                          OR EXISTS (SELECT 1 FROM account_recurring_entry re WHERE re.deferral_move_id=m.id OR (re.origin_move_id=m.id AND re.state<>'draft')), \
+                        EXISTS (SELECT 1 FROM account_move_line o \
+                                JOIN account_move_line r ON r.analytic_reversal_line_id=o.id \
+                                JOIN account_move c ON c.id=r.move_id \
+                                WHERE o.move_id=m.id AND o.display_type='product' AND r.display_type='product' \
+                                  AND m.move_type<>'entry' AND c.state IN ('posted','draft')) \
                  FROM account_move m LEFT JOIN account_payment p ON p.id = m.origin_payment_id \
                  WHERE m.id = ANY($1::int8[]) \
                  ORDER BY m.id"
@@ -1142,6 +1154,9 @@ async fn consequences(
         let has_acquisition: bool = row.try_get(9).map_err(db)?;
         let has_recognition: bool = row.try_get(10).map_err(db)?;
         let mut reasons = Vec::new();
+        if row.try_get::<_, bool>(11).map_err(db)? {
+            reasons.push("it has a draft or posted credit or reversal".to_owned());
+        }
         if has_recognition {
             reasons.push("it belongs to a recognition schedule".to_owned());
         }
@@ -1471,6 +1486,17 @@ pub async fn reverse_move_with_options(
     override_journal: Option<i64>,
     reason: Option<&str>,
 ) -> Result<i64> {
+    reverse_with_method(tx, moves, override_date, override_journal, reason, "refund").await
+}
+
+pub(super) async fn reverse_with_method(
+    tx: &mut Transaction,
+    moves: &Records,
+    override_date: Option<Date>,
+    override_journal: Option<i64>,
+    reason: Option<&str>,
+    method: &str,
+) -> Result<i64> {
     authorize(tx, moves, "reverse").await?;
     let (): () = moves.call(tx, "_check_subledger_change", (true,)).await?;
     let source_id = moves.ensure_one()?.int()?;
@@ -1486,7 +1512,7 @@ pub async fn reverse_move_with_options(
                 "SELECT m.state::text, m.name::text, m.move_type::text, m.journal_id::int8, \
                         m.company_id::int8, m.currency_id::int8, m.partner_id::int8, m.date, \
                         COALESCE(c.account_storno, false), m.invoice_user_id::int8, \
-                        m.invoice_origin::text \
+                        m.invoice_origin::text, m.price_only_credit \
                  FROM account_move m \
                  JOIN res_company c ON c.id = m.company_id \
                  WHERE m.id = $1",
@@ -1518,6 +1544,16 @@ pub async fn reverse_move_with_options(
             "in_invoice" | "in_receipt" => "in_refund",
             "in_refund" => "in_invoice",
             _ => "entry",
+        };
+        let correction = method == "price";
+        if correction && !crate::invoice::is_refund(rev_type) {
+            return Err(Error::user("A price-only credit requires an invoice, bill or receipt."));
+        }
+        let price_only = correction || hrow.try_get::<_, bool>(11).map_err(db)?;
+        let remaining = if crate::invoice::is_invoice(rev_type) {
+            super::credit::remaining(tx, source_id, method).await?
+        } else {
+            BTreeMap::new()
         };
         let base_label = format!("Reversal of {}", orig_name.as_deref().unwrap_or("Entry"));
         let ref_label = match &reason_owned {
@@ -1561,6 +1597,9 @@ pub async fn reverse_move_with_options(
 
         let unchecked_moves = super::unchecked(&env.records("account.move")?);
         let created = unchecked_moves.create(tx, vec![mvals]).await?;
+        if price_only {
+            created.write_base(tx, RawVals::new().set_cell("price_only_credit", Cell::Bool(true))).await?;
+        }
         let rev_id = created
             .ids()
             .into_iter()
@@ -1621,9 +1660,15 @@ pub async fn reverse_move_with_options(
             let amt_cur: Decimal = lrow.try_get(7).map_err(db)?;
             let product_id: Option<i64> = lrow.try_get(8).map_err(db)?;
             let uom_id: Option<i64> = lrow.try_get(9).map_err(db)?;
-            let qty: Decimal = lrow.try_get(10).map_err(db)?;
-            let price_unit: Decimal = lrow.try_get(11).map_err(db)?;
-            let discount: Decimal = lrow.try_get(12).map_err(db)?;
+            let (qty, price_unit, discount) = if rev_type != "entry" && display_type == "product" {
+                let Some(&(qty, price)) = remaining.get(&src_line_id) else {
+                    continue;
+                };
+                let discount = if correction { Decimal::ZERO } else { lrow.try_get(12).map_err(db)? };
+                (qty, price, discount)
+            } else {
+                (Decimal::ZERO, Decimal::ZERO, Decimal::ZERO)
+            };
             let tax_ids: Vec<i64> = lrow.try_get(13).map_err(db)?;
             let analytic_id: Option<i64> = lrow.try_get(14).map_err(db)?;
             let trading_partner_id: Option<i64> = lrow.try_get(15).map_err(db)?;
@@ -1699,6 +1744,7 @@ pub async fn reverse_move_with_options(
         }
         if rev_type != "entry" {
             crate::invoice::sync_lines(tx, &env, &[rev_id]).await?;
+            tx.invalidate_records(moves, Some(&["reset_blocked"])).await?;
         } else {
             super::refresh_entry_totals(tx, &[rev_id]).await?;
             super::check_balanced(tx, &[rev_id]).await?;
