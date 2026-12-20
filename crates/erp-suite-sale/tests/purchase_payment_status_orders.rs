@@ -376,3 +376,6 @@ fn posting_and_paying_the_bill_change_a_status_already_read_in_the_transaction()
 
 #[path = "purchase_payment_status_orders/vendor_returns.rs"]
 mod vendor_returns;
+
+#[path = "purchase_payment_status_orders/vendor_credit_floor.rs"]
+mod vendor_credit_floor;
