@@ -64,12 +64,6 @@ pub(crate) async fn grant_ordinary(
     let sequences = exclusive_id_sequences(registry);
     let rows = tx.query("WITH RECURSIVE restricted(oid) AS (SELECT c.oid FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname='public' AND c.relname=ANY($1::text[]) UNION SELECT i.inhrelid FROM pg_catalog.pg_inherits i JOIN restricted r ON r.oid=i.inhparent) SELECT c.relkind::text, n.nspname, c.relname FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname='public' AND c.relkind IN ('r','p','v','m','f','S') AND c.oid NOT IN (SELECT oid FROM restricted) AND NOT (c.relkind='S' AND c.relname=ANY($2::text[])) AND NOT (c.relkind='S' AND EXISTS (SELECT 1 FROM pg_catalog.pg_depend d JOIN pg_catalog.pg_class t ON t.oid=d.refobjid WHERE d.classid='pg_catalog.pg_class'::regclass AND d.refclassid='pg_catalog.pg_class'::regclass AND d.objid=c.oid AND d.deptype IN ('a','i') AND t.relnamespace=n.oid AND t.oid IN (SELECT oid FROM restricted))) ORDER BY c.oid", &[&restricted,&sequences]).await?;
     let mut sql = format!("GRANT USAGE ON SCHEMA public TO {};", erp_sql::quote(role));
-    if registry.addons().iter().any(|a| a.name == "account_htap") {
-        sql.push_str(&format!(
-            "GRANT USAGE ON SCHEMA erp_htap TO {0}; GRANT SELECT ON erp_htap.account_move, erp_htap.account_move_line TO {0};",
-            erp_sql::quote(role)
-        ));
-    }
     for row in rows {
         let kind: String = row.try_get(0).map_err(|e| {
             erp_fields::Error::db("invalid ordinary grant object kind").with_source(e)
@@ -93,6 +87,9 @@ pub(crate) async fn grant_ordinary(
         ));
     }
     tx.batch(&sql).await?;
+    if registry.addons().iter().any(|a| a.name == "account_htap") {
+        grant_reporting_projections(tx, role).await?;
+    }
     // Only the loader may set or release protection. Mail's compatibility guard has read-only
     // access to the owner ledger; deleting a business record runs its foreign keys without
     // granting the request role any access to the protection bindings.
@@ -120,6 +117,69 @@ pub(crate) async fn grant_ordinary(
     if !grants.is_empty() {
         tx.batch(&grants).await?;
     }
+    Ok(())
+}
+
+/// The projection is a complete copy. Column grants and row policies cannot be
+/// represented by a blanket SELECT. Inspect the source after ordinary publication.
+async fn grant_reporting_projections(tx: &mut Transaction, role: &str) -> Result<()> {
+    // Remove grants from former runtime roles as well as the current one. The owner
+    // retains the privileges needed for maintenance and the synchronization triggers.
+    let previous = tx
+        .query(
+            "WITH grants AS (
+             SELECT nspacl AS acl, nspowner AS owner FROM pg_catalog.pg_namespace
+             WHERE nspname='erp_htap'
+             UNION ALL
+             SELECT c.relacl, c.relowner FROM pg_catalog.pg_class c
+             JOIN pg_catalog.pg_namespace n ON n.oid=c.relnamespace
+             WHERE n.nspname='erp_htap' AND c.relname IN ('account_move','account_move_line')
+         )
+         SELECT DISTINCT r.rolname::text FROM grants g
+         CROSS JOIN LATERAL pg_catalog.aclexplode(g.acl) a
+         JOIN pg_catalog.pg_roles r ON r.oid=a.grantee
+         WHERE a.grantee<>g.owner",
+            &[],
+        )
+        .await?;
+    let mut readers = vec!["PUBLIC".to_owned(), erp_sql::quote(role)];
+    for row in previous {
+        let old: String = row
+            .try_get(0)
+            .map_err(|e| erp_fields::Error::db("invalid projection reader").with_source(e))?;
+        if old != role {
+            readers.push(erp_sql::quote(&old));
+        }
+    }
+    let readers = readers.join(", ");
+    let mut grants = format!(
+        "REVOKE ALL ON SCHEMA erp_htap FROM {readers};
+         REVOKE ALL ON erp_htap.account_move, erp_htap.account_move_line FROM {readers};"
+    );
+    let sources = tx
+        .query(
+            "SELECT c.relname::text FROM pg_catalog.pg_class c
+         JOIN pg_catalog.pg_namespace n ON n.oid=c.relnamespace
+         WHERE n.nspname='public' AND c.relname IN ('account_move','account_move_line')
+           AND NOT c.relrowsecurity
+           AND pg_catalog.has_table_privilege($1::text::name,c.oid,'SELECT')",
+            &[&role],
+        )
+        .await?;
+    let role = erp_sql::quote(role);
+    if !sources.is_empty() {
+        grants.push_str(&format!("GRANT USAGE ON SCHEMA erp_htap TO {role};"));
+    }
+    for row in sources {
+        let table: String = row
+            .try_get(0)
+            .map_err(|e| erp_fields::Error::db("invalid projection source").with_source(e))?;
+        grants.push_str(&format!(
+            "GRANT SELECT ON erp_htap.{} TO {role};",
+            erp_sql::quote(&table)
+        ));
+    }
+    tx.batch(&grants).await?;
     Ok(())
 }
 

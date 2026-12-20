@@ -4826,6 +4826,7 @@ impl Transaction {
     ///
     /// # Errors
     /// Propagates failures to select or restore the schema and errors from the report.
+    /// Dropping the future while the path may be switched requires rollback before reuse.
     pub async fn with_reporting_schema<T>(
         &mut self,
         read: impl AsyncFnOnce(&mut Self) -> Result<T>,
@@ -4833,12 +4834,18 @@ impl Transaction {
         let rows = self
             .query("SELECT pg_catalog.current_setting('search_path'), pg_catalog.current_setting('jit')", &[])
             .await?;
-        let previous: String = rows[0]
+        let row = rows
+            .first()
+            .ok_or_else(|| Error::db("Cannot read report settings"))?;
+        let previous: String = row
             .try_get(0)
             .map_err(|e| Error::db("Cannot read report search path").with_source(e))?;
-        let jit: String = rows[0]
+        let jit: String = row
             .try_get(1)
             .map_err(|e| Error::db("Cannot read report JIT setting").with_source(e))?;
+        // A dropped future cannot restore a GUC asynchronously. Cover both SETs and the
+        // callback with the ordinary cancellation guard. Rollback clears both local settings.
+        let guard = self.guard();
         // Compiling each monthly scan can dominate short interactive reports.
         self.query_allowed(
             "select report schema",
@@ -4856,6 +4863,11 @@ impl Transaction {
                 QuerySource::ReportPath,
             )
             .await;
+        // A server-aborted transaction cannot execute another query before a rollback
+        // (possibly to the caller's savepoint), which also restores the previous settings.
+        if restored.is_ok() || matches!(self.state, State::Aborted { .. } | State::Released) {
+            guard.disarm();
+        }
         match result {
             Ok(value) => restored.map(|_| value),
             Err(error) => Err(error),
