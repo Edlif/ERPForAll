@@ -11,6 +11,7 @@ use std::str::FromStr;
 mod acceptance;
 mod completed_receipt;
 mod customer_amendment;
+mod fulfilled_sale;
 mod invoiced_sale;
 mod multi_invoiced_sale;
 mod open_delivery;
@@ -216,6 +217,17 @@ impl TradeHistoryReceipt {
         admit(tx, this.as_records(), evidence, Route::ReceivedPurchase).await
     }
 
+    /// Reconnect a completed outbound transfer and posted customer invoices to a closed sale.
+    #[method]
+    #[rpc(effect = write, model)]
+    async fn restore_fulfilled_sale(
+        this: &RecordSet<TradeHistoryReceipt>,
+        tx: &mut Transaction,
+        evidence: Value,
+    ) -> Result<i64> {
+        admit(tx, this.as_records(), evidence, Route::FulfilledSale).await
+    }
+
     /// Attribute the original invoice on a fully billed, stock-delivered historical sale.
     #[method]
     #[rpc(effect = write, model)]
@@ -233,6 +245,7 @@ enum Route {
     Service,
     ReceivedPurchase,
     InvoicedSale,
+    FulfilledSale,
 }
 
 async fn admit(
@@ -353,7 +366,7 @@ async fn restore(
             ));
         }
     };
-    if route == Route::InvoicedSale
+    if matches!(route, Route::InvoicedSale | Route::FulfilledSale)
         && (model != "sale.order"
             || source_state != "done"
             || !matches!(data.get("source_has_stock_moves"), Some(Value::Bool(true))))
@@ -477,6 +490,9 @@ async fn restore(
         return Err(Error::validation(
             "Order lines differ from historical evidence.",
         ));
+    }
+    if route == Route::FulfilledSale {
+        return fulfilled_sale::adopt(tx, &order, &lines, data).await;
     }
     if route == Route::InvoicedSale {
         if data.contains_key("invoices") {

@@ -157,6 +157,19 @@ pub(super) async fn refresh(tx: &mut Transaction, lines: &Records) -> Result<()>
 
 #[methods(SaleOrderLine, addon = "sale_stock")]
 impl DeliveredLine {
+    #[method]
+    async fn _refresh_original_delivery(
+        this: &RecordSet<SaleOrderLine>,
+        tx: &mut Transaction,
+    ) -> Result<()> {
+        if !this.env().su() {
+            return Err(Error::access(
+                "Original delivery associations require the migration service.",
+            ));
+        }
+        refresh(tx, this.as_records()).await
+    }
+
     #[method(override)]
     async fn _bundle_shipping(
         this: &RecordSet<SaleOrderLine>,

@@ -896,3 +896,6 @@ mod sales_dashboard;
 
 #[path = "invoice_salesperson/service_period.rs"]
 mod service_period;
+
+#[path = "invoice_salesperson/fulfilled_sale.rs"]
+mod fulfilled_sale;

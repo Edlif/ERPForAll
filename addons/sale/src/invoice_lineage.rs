@@ -160,6 +160,49 @@ impl SalesInvoiceItem {
         Ok(())
     }
 
+    /// Reconnect the commercial association without altering a posted accounting line.
+    #[method]
+    async fn _adopt_original_sale_sources(
+        this: &RecordSet<AccountMoveLine>,
+        tx: &mut Transaction,
+        original: BTreeMap<i64, i64>,
+    ) -> Result<()> {
+        if !this.env().su() {
+            return Err(Error::access(
+                "Original invoice associations require the migration service.",
+            ));
+        }
+        let items = this.as_records();
+        let desired = items
+            .ids()
+            .into_iter()
+            .map(|id| {
+                original
+                    .get(&id)
+                    .copied()
+                    .and_then(RecId::from_real)
+                    .map(|line| (Some(line), None))
+                    .ok_or_else(|| Error::validation("Missing original sales line."))
+            })
+            .collect::<Result<Vec<_>>>()?;
+        if original.len() != desired.len()
+            || !tx
+                .query(
+                    "SELECT 1 FROM sale_invoice_item WHERE invoice_item_id=ANY($1) LIMIT 1",
+                    &[&items.ids()],
+                )
+                .await?
+                .is_empty()
+        {
+            return Err(Error::validation(
+                "An original invoice item is ambiguous or already assigned.",
+            ));
+        }
+        assign_sources(tx, items, desired).await?;
+        tx.invalidate_records(items, Some(&["sale_line_id", "sale_bundle_slot"]))
+            .await
+    }
+
     #[method]
     async fn _inverse_sale_bundle_slot(
         _this: &RecordSet<AccountMoveLine>,
