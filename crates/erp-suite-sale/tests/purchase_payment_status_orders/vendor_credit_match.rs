@@ -360,3 +360,86 @@ fn a_credit_larger_than_its_bill_flags_review() {
         );
     });
 }
+
+#[test]
+fn linked_credit_price_and_discount_require_review_only_while_active() {
+    run(async {
+        let (_db, orm) = with_purchase_match().await;
+        let mut tx = erp_testkit::begin_audited_fixture(&orm, SUPERUSER_ID)
+            .await
+            .unwrap();
+        let company = xmlid(&mut tx, "base", "main_company").await;
+        books(&mut tx, company).await;
+        let vendor = create(
+            &mut tx,
+            company,
+            "res.partner",
+            RawVals::new().set_cell("name", text("Contoh")),
+        )
+        .await;
+        let order = received_order(&mut tx, company, vendor, 8).await;
+        let (first, first_item) = posted_first_bill(&mut tx, &order, 2).await;
+        let second = open(&mut tx, &order, "action_bill_remaining", "account.move").await;
+        let second_id = second.ids()[0];
+        let second_item = product_item(&mut tx, second_id).await;
+        let credit = open(&mut tx, &first, "action_reverse", "account.move").await;
+        let items = credit.related(&mut tx, "invoice_line_ids").await.unwrap();
+        // The two bills total eight units, so the quantity fits with or without the credit.
+        assert_eq!(
+            bill_status(&mut tx, company, second_id).await,
+            text("Matched")
+        );
+        for (price, discount) in [(99, 0), (100, 5)] {
+            items
+                .write(
+                    &mut tx,
+                    RawVals::new()
+                        .set_cell("price_unit", Cell::Decimal(Decimal::from(price)))
+                        .set_cell("discount", Cell::Decimal(Decimal::from(discount))),
+                )
+                .await
+                .unwrap();
+            for item in [first_item, second_item] {
+                assert_eq!(
+                    item_status(&mut tx, company, item).await,
+                    text("Review price or discount")
+                );
+            }
+            assert_eq!(
+                bill_status(&mut tx, company, second_id).await,
+                text("Review purchase items")
+            );
+            assert_eq!(
+                bill_status(&mut tx, company, credit.ids()[0]).await,
+                Cell::Null
+            );
+        }
+        credit
+            .call::<(), ()>(&mut tx, "button_cancel", ())
+            .await
+            .unwrap();
+        assert_eq!(
+            bill_status(&mut tx, company, second_id).await,
+            text("Matched")
+        );
+        credit
+            .call::<(), ()>(&mut tx, "button_draft", ())
+            .await
+            .unwrap();
+        assert_eq!(
+            item_status(&mut tx, company, second_item).await,
+            text("Review price or discount")
+        );
+        items
+            .write(
+                &mut tx,
+                RawVals::new().set_cell("discount", Cell::Decimal(Decimal::ZERO)),
+            )
+            .await
+            .unwrap();
+        assert_eq!(
+            bill_status(&mut tx, company, second_id).await,
+            text("Matched")
+        );
+    });
+}

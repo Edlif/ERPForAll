@@ -265,6 +265,7 @@ async fn inspect(
     let mut totals = BTreeMap::<i64, Decimal>::new();
     let mut incompatible = BTreeSet::new();
     let mut negative = BTreeSet::new();
+    let mut credit_price_mismatch = BTreeSet::new();
     let mut terms = BTreeMap::new();
     for row in &rows {
         let item: i64 = row.try_get(0).map_err(sql_error)?;
@@ -291,7 +292,13 @@ async fn inspect(
         // A vendor credit subtracts its quantity, as the billed quantity of the purchase does.
         let signed = match kind {
             "in_invoice" => qty,
-            "in_refund" => -qty,
+            "in_refund" => {
+                // Credits have no match status of their own. Flag their terms on the linked bills.
+                if !price {
+                    credit_price_mismatch.insert(source);
+                }
+                -qty
+            }
             _ => return Err(Error::invariant("Unknown kind of a linked vendor bill.").into()),
         };
         let total = totals.entry(source).or_default();
@@ -325,7 +332,7 @@ async fn inspect(
                     Advice::Received
                 } else if *billed > ordered_qty {
                     Advice::Ordered
-                } else if !price {
+                } else if !price || credit_price_mismatch.contains(&s) {
                     Advice::Price
                 } else {
                     Advice::Matched
