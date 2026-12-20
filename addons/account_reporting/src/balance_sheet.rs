@@ -95,6 +95,7 @@ impl ReportProvider for BalanceSheet {
         options: &'a Options,
     ) -> BoxFuture<'a, Result<Expansion>> {
         Box::pin(async move {
+            let _scan = cx.tx().historical_scan_slot().await?;
             admit(cx, options).await?;
             DefinitionProvider.lines(cx, report, options).await
         })

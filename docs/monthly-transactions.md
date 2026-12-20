@@ -80,6 +80,16 @@ Posting still reads the complete set of lines, including when a lock date moves
 a journal to a different month. For analytical routing see
 [accounting projections](../addons/account_htap/README.md).
 
+When native writers queue on the same `RunOptions::serialize_on` key, the
+top-level General Ledger and Balance Sheet reports share a
+limit on concurrent history scans. The limit is local to one ORM and uses
+the ERP process's available CPUs, setting aside a third (rounded down)
+for other work. It applies to read-only transactions on the primary.
+Short queries, drill-downs, reads on a replica and writes stay outside
+this queue. A waiting reader keeps its connection and a wait past the
+transaction's lock timeout returns a lock error. The permit is released
+on completion, error or cancellation. Avoid nested waits.
+
 ## Owner migration
 
 Run `psql -X -v ON_ERROR_STOP=1` from the release source root with the database

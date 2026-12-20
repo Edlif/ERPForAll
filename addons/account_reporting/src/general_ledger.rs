@@ -491,6 +491,7 @@ async fn top(cx: &mut ReportCx<'_>, report: &ReportDef, options: &Options) -> Re
     let root = LineId::root(report.id);
 
     let mut lines = Vec::new();
+    let _scan = cx.tx().historical_scan_slot().await?;
     let mut unallocated_bal = Decimal::ZERO;
     if let Some(domain) = unallocated(options)? {
         let balance = sums(cx, domain).await?[2];

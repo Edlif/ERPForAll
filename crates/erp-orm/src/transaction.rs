@@ -133,6 +133,7 @@ impl Default for OrmConfig {
 
 pub(crate) struct Shared {
     writers: admission::Queues,
+    scan_slots: OnceLock<Arc<tokio::sync::Semaphore>>,
     pub(crate) generation_attachments: Arc<crate::generation::GenerationAttachments>,
     pub(crate) registry: Arc<Registry>,
     pub(crate) dispatch: Dispatch,
@@ -1047,6 +1048,7 @@ impl OrmBuilder {
         Ok(Orm {
             shared: Arc::new(Shared {
                 writers: admission::Queues::default(),
+                scan_slots: OnceLock::new(),
                 generation_attachments: Arc::new(self.generation_attachments),
                 tables: write_gens::TableModels::build(&self.registry),
                 capture_models: self
