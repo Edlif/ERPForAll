@@ -380,7 +380,8 @@ impl AccountFollowupReport {
                     (summary_calc.total_due + credit_offset).max(Decimal::ZERO);
                 summary_calc.total_overdue =
                     (summary_calc.total_overdue + credit_offset).max(Decimal::ZERO);
-                if summary_calc.total_due.is_zero() {
+                // Credits offset overdue first; with no net overdue left, nothing needs escalation.
+                if summary_calc.total_overdue.is_zero() {
                     summary_calc.status = "no_action_needed";
                     summary_calc.matched_level_id = None;
                 }
@@ -427,8 +428,7 @@ impl AccountFollowupReport {
         Ok(())
     }
 
-    /// Sends a follow-up reminder for overdue invoices, logs the dispatch date, schedules the
-    /// next reminder, and marks the follow-up status as up to date.
+    /// Logs a reminder for the net overdue balance and schedules the next follow-up.
     #[method]
     #[rpc(effect = write)]
     pub async fn action_send_reminder(
@@ -438,11 +438,9 @@ impl AccountFollowupReport {
         let rec = this.ensure_one()?;
         Self::action_compute_overdue(rec, tx).await?;
         let fid = rec.as_records().ids()[0];
-        let total_due = rec.get(tx, AccountFollowupReport::TOTAL_DUE).await?;
-        if total_due <= Decimal::ZERO {
-            return Err(Error::user(
-                "This customer has no open balance requiring a reminder.",
-            ));
+        let overdue = rec.get(tx, AccountFollowupReport::TOTAL_OVERDUE).await?;
+        if overdue <= Decimal::ZERO {
+            return Err(Error::user("This customer has no overdue balance."));
         }
         let company_id = rec
             .get(tx, AccountFollowupReport::COMPANY_ID)
@@ -456,7 +454,7 @@ impl AccountFollowupReport {
             .await?
             .unwrap_or_default();
         let updated_summary =
-            format!("{prev}\n[Reminder logged on {today} — Total Due: {total_due}]");
+            format!("{prev}\n[Reminder logged on {today} — Net Overdue: {overdue}]");
         let uid = rec.env().uid();
         tx.execute(
             "UPDATE account_followup_report \
