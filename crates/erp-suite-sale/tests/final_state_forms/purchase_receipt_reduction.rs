@@ -153,6 +153,83 @@ async fn confirm_order(tx: &mut Transaction, fx: &Fixture, quantity: i64) -> (Re
 }
 
 #[test]
+fn an_open_receipt_keeps_its_product_and_effective_unit_before_receiving() {
+    run(async {
+        let (db, orm, buyer) = installed().await;
+        let fx = fixture(&orm).await;
+        let mut setup = orm.begin(SUPERUSER_ID).await.unwrap();
+        let env = setup.env().with_company(fx.company).unwrap();
+        let other = create(
+            &mut setup,
+            &env,
+            "product.product",
+            RawVals::new()
+                .set_cell("name", Cell::Str("Nut".into()))
+                .set_cell("type", Cell::Str("consu".into())),
+        )
+        .await
+        .ids()[0];
+        setup.commit().await.unwrap();
+        drop(setup);
+        let mut tx = orm
+            .begin_with(buyer, Context::new().with_company_id(fx.company))
+            .await
+            .unwrap();
+        let (line, picking) = confirm_order(&mut tx, &fx, 10).await;
+        let picking_id = picking.ids()[0];
+        let unit = line.cell(&mut tx, "uom_id").await.unwrap();
+        let reduced = RawVals::new().set_cell("product_qty", Cell::Decimal(8.into()));
+        let changed = reduced.clone().set_cell("product_id", Cell::Id(other));
+        let error = tx
+            .savepoint(async |tx| line.write(tx, changed).await)
+            .await
+            .unwrap_err();
+        assert!(
+            error.message().contains("must match the open receipt"),
+            "{error}"
+        );
+        assert_eq!(
+            line.cell(&mut tx, "product_id").await.unwrap(),
+            Cell::Id(fx.bolt)
+        );
+        assert_eq!(
+            line.cell(&mut tx, "product_qty").await.unwrap(),
+            Cell::Decimal(10.into())
+        );
+        assert_eq!(
+            chain_demand(&mut tx, picking_id).await[0].1,
+            Decimal::from(10)
+        );
+
+        // A blank unit on this line denotes the same inventory unit as the receipt.
+        line.write(&mut tx, reduced.set_cell("uom_id", Cell::Null))
+            .await
+            .unwrap();
+        assert_eq!(
+            chain_demand(&mut tx, picking_id).await[0].1,
+            Decimal::from(8)
+        );
+        line.write(
+            &mut tx,
+            RawVals::new()
+                .set_cell("product_id", Cell::Id(fx.bolt))
+                .set_cell("uom_id", unit)
+                .set_cell("product_qty", Cell::Decimal(6.into())),
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            chain_demand(&mut tx, picking_id).await[0].1,
+            Decimal::from(6)
+        );
+        tx.rollback().await.unwrap();
+        drop(tx);
+        drop(orm);
+        db.cleanup().await.unwrap();
+    });
+}
+
+#[test]
 fn reducing_a_partly_received_order_reduces_the_open_incoming_demand() {
     run(async {
         let (db, orm, buyer) = installed().await;

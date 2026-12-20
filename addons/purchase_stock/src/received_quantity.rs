@@ -154,29 +154,40 @@ async fn prior_quantities(tx: &mut Transaction, lines: &Records) -> Result<Vec<(
         .collect()
 }
 
-/// Reduce the open incoming demand of each receipt line whose ordered quantity really decreased.
+/// Check the final product and effective unit after purchase defaults have run, even when no
+/// goods were received yet. Reduce demand only for lines whose ordered quantity decreased.
 /// Only the single open direct-incoming move of the line qualifies: a completed ancestor, a return,
 /// a scrap or a move of another product or unit is never touched. More than one open candidate
 /// is refused, not guessed. `reduce_demand` keeps picked goods and completed moves intact.
-async fn reduce_open_receipts(
+async fn sync_open_receipts(
     tx: &mut Transaction,
     lines: &Records,
     prior: &[(i64, Decimal)],
-    target: Decimal,
+    target: Option<Decimal>,
+    check_identity: bool,
 ) -> Result<()> {
-    let decreased: Vec<i64> = prior
+    let decreased: BTreeSet<i64> = prior
         .iter()
-        .filter(|(_, before)| target < *before)
+        .filter(|(_, before)| target.is_some_and(|qty| qty < *before))
         .map(|(id, _)| *id)
         .collect();
-    if decreased.is_empty() {
+    if decreased.is_empty() && !check_identity {
         return Ok(());
     }
+    let candidates = if check_identity {
+        lines.ids()
+    } else {
+        decreased.iter().copied().collect()
+    };
     tx.flush().await?;
     let rows = tx
         .query(
             "SELECT l.id, l.company_id, m.id, m.product_uom_qty,
-                    GREATEST(l.product_qty - COALESCE(l.qty_received, 0), 0)
+                    GREATEST(l.product_qty - COALESCE(l.qty_received, 0), 0),
+                    (l.product_id, COALESCE(l.uom_id, (
+                        SELECT t.uom_id FROM product_product p
+                        JOIN product_template t ON t.id=p.product_tmpl_id WHERE p.id=l.product_id
+                    ))) IS DISTINCT FROM (m.product_id, m.uom_id)
              FROM purchase_order_line l
              JOIN purchase_order o ON o.id=l.order_id AND o.company_id=l.company_id
              JOIN purchase_stock_receipt_link r ON r.order_id=l.order_id AND r.company_id=l.company_id
@@ -189,14 +200,21 @@ async fn reduce_open_receipts(
                AND m.state NOT IN ('done','cancel') AND m.is_scrap IS NOT TRUE
                AND m.origin_returned_move_id IS NULL
                AND src.usage='supplier' AND dst.usage='internal'
-               AND m.product_id=l.product_id AND (l.uom_id IS NULL OR l.uom_id=m.uom_id)
              ORDER BY l.id, m.id",
-            &[&decreased],
+            &[&candidates],
         )
         .await?;
     let mut open: BTreeMap<i64, (i64, i64, Decimal, Decimal)> = BTreeMap::new();
     for row in rows {
         let line: i64 = row.try_get(0).map_err(decode)?;
+        if row.try_get::<_, bool>(5).map_err(decode)? {
+            return Err(Error::user(
+                "The product and unit must match the open receipt for this purchase order line.",
+            ));
+        }
+        if !decreased.contains(&line) {
+            continue;
+        }
         let candidate = (
             row.try_get(1).map_err(decode)?,
             row.try_get(2).map_err(decode)?,
@@ -328,10 +346,7 @@ impl ReceiptQuantity {
             if refreshes {
                 refresh(tx, lines).await?;
             }
-            if let Some(target) = target {
-                reduce_open_receipts(tx, lines, &prior, target).await?;
-            }
-            Ok(())
+            sync_open_receipts(tx, lines, &prior, target, refreshes).await
         })
         .await
     }
