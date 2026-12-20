@@ -113,6 +113,8 @@ async fn check_point_reads() {
     accounting::user(&mut tx, "monthly.admin", company, &[admin]).await;
     let group = accounting::xml_id(&mut tx, "account", "group_account_user").await;
     let actor = accounting::user(&mut tx, "monthly.writer", company, &[group]).await;
+    let other = accounting::other_company(&mut tx, company).await;
+    let outsider = accounting::user(&mut tx, "monthly.other", other, &[group]).await;
     let mut ids = Vec::new();
     tx.capture_statements(true);
     for month in [1, 2] {
@@ -195,13 +197,11 @@ async fn check_point_reads() {
     // Two different months and IDs share the statement, including the company
     // rule. Neither the date nor the record identity may stick to the plan.
     let secured = accounting::policy_orm(&db, &orm).await;
-    let mut tx = secured
-        .begin(erp_sdk::UserId::new(actor).unwrap())
-        .await
-        .unwrap();
+    let mut tx = secured.begin(SUPERUSER_ID).await.unwrap();
+    let model = tx.env().records("account.move").unwrap();
     let mut names = Vec::new();
     for id in &ids {
-        let one = moves(&tx, company).browse([*id]).unwrap();
+        let one = model.with_user(actor).browse([*id]).unwrap();
         one.fetch(&mut tx, Some(&["date"])).await.unwrap();
         one.check_access(&mut tx, erp_sdk::Operation::Write)
             .await
@@ -210,13 +210,27 @@ async fn check_point_reads() {
         names.push(accounting::string(&one, &mut tx, "name").await);
     }
     assert_ne!(names[0], names[1]);
+    // Rebind the company rule on the same connection, document and cached date.
+    tx.capture_statements(true);
+    let denied = model
+        .with_user(outsider)
+        .browse([ids[0]])
+        .unwrap()
+        .check_access(&mut tx, erp_sdk::Operation::Write)
+        .await
+        .unwrap_err();
+    assert_eq!(denied.kind(), erp_sdk::ErrorKind::Access);
+    assert!(tx.captured().iter().any(|sql| {
+        sql.contains(r#""account_move"."company_id" = ANY($1::int8[])"#)
+            && sql.contains(r#"AND "account_move"."date" = $3"#)
+    }));
     let reused = tx
         .query(
             r#"SELECT FROM pg_prepared_statements
            WHERE statement LIKE 'SELECT "account_move"."id" FROM "account_move" WHERE %'
              AND statement LIKE '%"account_move"."company_id" = ANY($1::int8[])%'
              AND statement LIKE '%"account_move"."date" = $3'
-             AND generic_plans + custom_plans >= 2"#,
+             AND generic_plans + custom_plans >= 3"#,
             &[],
         )
         .await
