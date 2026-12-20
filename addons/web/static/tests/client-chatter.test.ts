@@ -1836,7 +1836,7 @@ test("Discuss keeps a focused message, draft and earlier history during wakes an
 test.each([
   { tz: "UTC", state: "planned", expected: "Besok" },
   { tz: "Asia/Jakarta", state: "today", expected: "Hari ini" },
-])("RecordForm uses the editor language and $tz calendar day for activity deadlines", async ({ tz, state, expected }) => {
+])("RecordForm uses the editor language and $tz calendar day for activity deadlines", async ({ tz, state: activityState, expected }) => {
   const previousLanguage = clientLanguage();
   setClientLanguage("en_US");
   try {
@@ -1854,7 +1854,7 @@ test.each([
     ];
     const view: View = { type: "form", mode: "record", nodes: formNodes, fields };
     const activityRow = {
-      id: 9, summary: "Follow up", note: "", date_deadline: "2026-12-21", state, can_write: true,
+      id: 9, summary: "Follow up", note: "", date_deadline: "2026-12-21", state: activityState, can_write: true,
       user_id: { id: 2, display_name: "Alice Adams" }, activity_type_id: { id: 4, display_name: "Call", icon: "phone" },
     };
     const rpc = new RpcClient(async (path) => {
