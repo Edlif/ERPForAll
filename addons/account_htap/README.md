@@ -17,9 +17,29 @@ Converting the source tables separately changes the foreign key target. See
 Row triggers propagate journal changes in the same transaction. A synchronization
 failure aborts the posting. This trades additional posting I/O for consistent reads.
 Reports keep the caller's ORM permissions, domains and record rules. The dynamic report
-runtime selects the analytical schema for options, lines, expansions, drill actions and
-exports. Revenue by category, journal dashboard totals and dimension grouping use the same scope. Related masters and other sources
-such as reconciliation history remain in public. Opening a document uses normal OLTP.
+runtime checks viewer access and resolves options before choosing a source. The same
+policy covers options, lines, expansions, drill actions and exports. Opening a document
+uses the public ledger.
+
+## Report routing
+
+With this addon installed, the following single-company, single-period reports use
+projections when their external ID and provider match the shipped pair.
+
+- Posted Journal Activity, Account Movements, Trial Balance and Balance Sheet
+- Profit and Loss, Tax Report and Invoice Analysis
+
+Cash Flow, General Ledger, Partner Ledger, aged reports, other definitions,
+period comparisons and custom provider filters stay on the source. This avoids
+scanning every month for reports with costly cross-period joins. The server checks
+the installed addon's `reporting.projected_reports` declarations on each request.
+Display names and client-supplied routing hints do not select a schema.
+
+The invoice pivot and graph use projections for the posted invoice domain grouped by
+partner and invoice type with the covered sums and count. Drafts, additional filters
+and other groupings use the source. Revenue by category, journal dashboard totals
+and dimension grouping retain their explicit projection scope. Related masters and
+reconciliation history remain in public.
 
 Only the schema owner should have CREATE on erp_htap. Runtime roles need USAGE on
 that schema and SELECT on both parents and their source tables. Rerun runtime grants
@@ -83,11 +103,12 @@ The cash adjustment template includes a sales tax credit. The source is loaded i
 batches before rebuilding both projections, so this measures reporting after backfill.
 It excludes posting throughput and the one-time cost of installation.
 
-The test alternates between the monthly tables and simple, security-invoker views over
-the original ledger. Both paths use the same reader, ORM, permissions and report
-options. The test checks the routing SQL and compares the returned data from every
-run except for the calculation timestamp. There is one warm-up and three timed runs
-per path. The printed medians are milliseconds, source first and HTAP second.
+For eligible reports the test alternates between the monthly tables and simple,
+security-invoker views over the original ledger. Reports routed to the source use it
+in both runs. Both paths use the same reader, ORM, permissions and report options.
+The test checks the routing SQL and compares the returned data from every run except
+for the calculation timestamp. There is one warm-up and three timed runs per path.
+The printed medians are milliseconds, source first and routed configuration second.
 
 The benchmark includes option resolution and the initial report request, or the
 formatted grouping sets used by the invoice pivot. It excludes browser rendering,

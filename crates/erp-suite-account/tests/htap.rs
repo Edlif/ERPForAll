@@ -10,6 +10,7 @@
 mod accounting;
 
 use accounting::*;
+use erp_addon_reporting::{export, runtime};
 use erp_modules::{InitOptions, ModuleName};
 use erp_orm::BeginOptions;
 use erp_sdk::prelude::*;
@@ -168,6 +169,61 @@ async fn draft_entry(tx: &mut Transaction, b: &Books, equity: i64) {
     }
 }
 
+fn projected(tx: &Transaction) -> bool {
+    tx.captured()
+        .iter()
+        .any(|s| s.contains("pg_catalog,erp_htap,public"))
+}
+
+async fn check_report_paths(tx: &mut Transaction, company: i64, trial: i64) {
+    let env = tx.env();
+    let activity = xml_id(tx, "account_reporting", "report_posted_journal_activity").await;
+    let cash = xml_id(tx, "account_reporting", "report_cash_flow").await;
+    let period = json!({"preset":"custom","from":"2024-02-01","to":"2024-02-29"});
+    // Both reports share the definition provider. Switch back and forth in one
+    // transaction, including options, interactive calls and an export.
+    for report in [activity, cash, activity] {
+        let input = json!({"report":report, "companies":[company], "date":period});
+        tx.capture_statements(true);
+        let resolved = runtime::report_options(&env, tx, report, &input)
+            .await
+            .unwrap();
+        assert_eq!(projected(tx), report == activity);
+        let options = &resolved["options"];
+        tx.capture_statements(true);
+        let result = runtime::report_lines(&env, tx, options).await.unwrap();
+        assert_eq!(projected(tx), report == activity);
+        let payload = json!({"report":report,"options":options,"format":"xlsx"});
+        tx.capture_statements(true);
+        export::prepare(tx, payload.to_string().as_bytes())
+            .await
+            .unwrap();
+        assert_eq!(projected(tx), report == activity);
+        if report == activity {
+            let root = result["lines"][0]["id"].as_str().unwrap();
+            tx.capture_statements(true);
+            let groups = runtime::report_expand(&env, tx, options, root, 0)
+                .await
+                .unwrap();
+            assert!(projected(tx));
+            let journal = groups["lines"][0]["id"].as_str().unwrap();
+            tx.capture_statements(true);
+            let action = runtime::report_drill(&env, tx, options, journal, &json!({"cell":0}))
+                .await
+                .unwrap();
+            assert!(projected(tx));
+            assert_eq!(action["res_model"], "account.move.line");
+        }
+    }
+    tx.capture_statements(true);
+    let compared = json!({"report":trial, "companies":[company], "date": period,
+        "comparison":{"mode":"previous_period","periods":1,"order":"descending"}});
+    let result = runtime::report_lines(&env, tx, &compared).await.unwrap();
+    assert!(!projected(tx));
+    assert_eq!(result["options"]["comparison"]["mode"], "previous_period");
+    tx.capture_statements(false);
+}
+
 async fn check_routing() {
     let (db, orm, company) = install_reports().await;
     let mut tx = erp_testkit::begin_audited_fixture(&orm, SUPERUSER_ID)
@@ -184,6 +240,7 @@ async fn check_routing() {
     user(&mut tx, "htap.admin", company, &[admin]).await;
     let group = xml_id(&mut tx, "account", "group_account_readonly").await;
     let reader = user(&mut tx, "htap.reader", company, &[group]).await;
+    let outsider = user(&mut tx, "htap.outsider", company, &[]).await;
     tx.install_audit_schema().await.unwrap();
     tx.commit().await.unwrap();
     let orm = policy_orm(&db, &orm).await;
@@ -197,12 +254,12 @@ async fn check_routing() {
     let env = tx.env();
     tx.capture_statements(true);
     pivot(&mut tx).await;
-    assert!(
-        tx.captured()
-            .iter()
-            .any(|s| s.contains("pg_catalog,erp_htap,public"))
-    );
-    tx.capture_statements(false);
+    assert!(projected(&tx));
+    tx.capture_statements(true);
+    invoice_pivot(&mut tx, "draft").await;
+    assert!(!projected(&tx));
+    check_report_paths(&mut tx, company, tb).await;
+    tx.capture_statements(true);
     let sheet = erp_addon_reporting::runtime::report_lines(
         &env,
         &mut tx,
@@ -210,6 +267,8 @@ async fn check_routing() {
     )
     .await
     .unwrap();
+    assert!(projected(&tx));
+    tx.capture_statements(false);
     let assets = sheet["lines"]
         .as_array()
         .unwrap()
@@ -220,9 +279,12 @@ async fn check_routing() {
         num(assets["cells"][0]["value"].as_str().unwrap()),
         num("125")
     );
+    tx.capture_statements(true);
     let trial = erp_addon_reporting::runtime::report_lines(&env, &mut tx,
         &json!({"report":tb,"companies":[company],"date":{"preset":"custom","from":"2024-02-01","to":"2024-02-29"}})
     ).await.unwrap();
+    assert!(projected(&tx));
+    tx.capture_statements(false);
     let total = trial["lines"].as_array().unwrap().last().unwrap();
     assert_eq!(total["kind"], "total");
     for index in [1, 2] {
@@ -269,6 +331,16 @@ async fn check_routing() {
     tx.rollback().await.unwrap();
     drop(tx);
     drop(env);
+    let mut tx = orm
+        .begin(erp_orm::UserId::new(outsider).unwrap())
+        .await
+        .unwrap();
+    tx.capture_statements(true);
+    let result = runtime::report_lines(&tx.env(), &mut tx, &sheet["options"]).await;
+    assert_eq!(result.unwrap_err().kind(), erp_sdk::ErrorKind::Access);
+    assert!(!projected(&tx), "admit the viewer before selecting storage");
+    tx.rollback().await.unwrap();
+    drop(tx);
     drop(orm);
     db.cleanup().await.unwrap();
 }

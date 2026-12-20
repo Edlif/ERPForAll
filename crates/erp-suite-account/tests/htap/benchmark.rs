@@ -239,10 +239,21 @@ async fn compare() {
                 let now = Instant::now();
                 let output = render(&mut tx, input).await;
                 let ms = now.elapsed().as_secs_f64() * 1000.;
-                assert!(
+                assert_eq!(
                     tx.captured()
                         .iter()
                         .any(|s| s.contains("pg_catalog,erp_htap,public")),
+                    matches!(
+                        REPORTS[i],
+                        "posted_journal_activity"
+                            | "account_movements"
+                            | "ledger_trial_balance"
+                            | "balance_sheet"
+                            | "profit_loss"
+                            | "tax_report"
+                            | "invoice_analysis"
+                            | "invoice_pivot_graph"
+                    ),
                     "{}",
                     REPORTS[i]
                 );
