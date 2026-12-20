@@ -22,6 +22,7 @@ pub mod options;
 pub mod provider;
 pub mod runtime;
 pub mod settings;
+pub use erp_addon_base::report_storage as storage;
 
 pub use models::{
     ReportingReport, ReportingReportColumn, ReportingReportExpression, ReportingReportLine,

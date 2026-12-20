@@ -17,6 +17,7 @@ mod feature_gates;
 mod general_ledger;
 mod migrations;
 mod partner_ledger;
+mod pivot;
 mod revenue_by_category;
 pub mod schema;
 mod trial_balance;

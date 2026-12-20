@@ -592,6 +592,12 @@ const ENTRY_POINTS: &[(&str, Class)] = &[
              read",
         ),
     ),
+    (
+        "Transaction::with_reporting_schema",
+        Unchecked(
+            "sets and restores a fixed transaction-local search path and JIT mode; the callback uses the transaction's ordinary access checks and SQL guards",
+        ),
+    ),
     ("Transaction::query", Unchecked(RAW_SQL)),
     ("Transaction::query_each", Unchecked(RAW_SQL)),
     ("Transaction::query_typed", Unchecked(RAW_SQL)),

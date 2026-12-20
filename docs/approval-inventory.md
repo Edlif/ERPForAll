@@ -85,6 +85,7 @@ The addon link opens the reviewed implementation or manifest. **Test** links ide
 | [account_dividend](../addons/account_dividend/src/posting.rs) | Post and reverse dividends | Approved distribution | Preserve the resolution decision and accounting checks | Linked | [#296][296] | [Test](../crates/erp-suite-account/tests/dividends.rs) |
 | [account_mail](../addons/account_mail/src/send.rs) | Send invoices | Email and print preview | Keep delivery separate from posting | Control | [#296][296] | Source |
 | [account_map](../addons/account_map/manifest.toml) | Customer and supplier maps | Map views | Display locations | None | [#296][296] | Source |
+| [account_htap](../addons/account_htap/src/lib.rs) | Synchronize journal projections | Database triggers | Preserve source permissions in reports | None | [#296][296] | Source |
 | [account_reporting](../addons/account_reporting/src/budget_avc_report.rs) | Report approved amendments | Financial reporting | Read authoritative balances and decision status | Linked | [#296][296] | Source |
 | [analytic](../addons/analytic/src/allocation.rs) | Execute an allocation | Cost allocation service | Keep dimension, scope and execution checks | Control | [#296][296] | Source |
 
