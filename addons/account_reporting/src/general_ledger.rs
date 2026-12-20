@@ -1003,9 +1003,9 @@ impl ReportProvider for GeneralLedger {
                 }
             }
             let records = cx.env().records("account.move.line")?;
-            records
-                ._read_group(cx.tx(), ReadGroup::new(source).aggregates(["__count"]))
-                .await?;
+            // Options only need to check source access. Stop after the first
+            // visible item, even when a full ledger is available.
+            records.search_count(cx.tx(), &source, Some(1)).await?;
             let supplied_start = fiscal_start(options)?;
             let resolved_start = resolve_fiscal_start(cx, options).await?;
             options

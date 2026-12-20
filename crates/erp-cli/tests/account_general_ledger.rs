@@ -218,10 +218,17 @@ async fn oracle() {
     let mut tx = orm.begin(reader).await.unwrap();
     let env = tx.env();
     let input = json!({"report":report,"companies":[company],"date":{"preset":"custom","from":"2024-02-01","to":"2024-02-29"}});
+    tx.capture_statements(true);
     let options = runtime::report_options(&env, &mut tx, report, &input)
         .await
         .unwrap()["options"]
         .clone();
+    let mut probes = tx.captured().iter().filter(|sql| {
+        sql.starts_with("SELECT COUNT(*)") && sql.contains("FROM \"account_move_line\"")
+    });
+    assert!(probes.next().is_some_and(|sql| sql.contains(" LIMIT ")));
+    assert!(probes.all(|sql| sql.contains(" LIMIT ")));
+    tx.capture_statements(false);
     let c = cols(&options);
     let top = runtime::report_lines(&env, &mut tx, &options)
         .await
