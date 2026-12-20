@@ -12,6 +12,7 @@ use erp_sdk::Operation;
 use erp_sdk::money::{Increment, RateDateRule};
 use erp_sdk::prelude::*;
 
+use super::AccountMove;
 use super::post::LockScope;
 use super::{
     TEXT_LINE_TYPES, check_balanced, id_cell, refuse_state, skip_balance_check, unchecked,
@@ -297,6 +298,24 @@ pub struct AccountMoveLine {
         string = "Credit"
     )]
     pub credit: Decimal,
+    /// Editable draft values. Generated columns cannot participate in a virtual form record.
+    #[field(
+        monetary,
+        currency_field = "company_currency_id",
+        compute = "_compute_entry_sides",
+        inverse = "_inverse_entry_sides",
+        string = "Debit"
+    )]
+    pub entry_debit: Decimal,
+    /// Credit side of the same signed balance.
+    #[field(
+        monetary,
+        currency_field = "company_currency_id",
+        compute = "_compute_entry_sides",
+        inverse = "_inverse_entry_sides",
+        string = "Credit"
+    )]
+    pub entry_credit: Decimal,
     /// Due date of the line.
     #[field(date, string = "Due Date")]
     pub date_maturity: Option<Date>,
@@ -501,6 +520,25 @@ fn adapt_row(row: &mut RawVals, stored: Option<(Decimal, Decimal)>) -> Result<()
             Ok(())
         }
     }
+}
+
+fn entry_sides(balance: Decimal, storno: bool) -> (Decimal, Decimal) {
+    let (positive, negative) = (balance.max(Decimal::ZERO), balance.min(Decimal::ZERO));
+    if storno {
+        (negative, -positive)
+    } else {
+        (positive, -negative)
+    }
+}
+
+// Normalize before the existing currency, reconciliation and posting checks run.
+fn entry_input(vals: &mut RawVals, stored: Option<(Decimal, Decimal)>) -> Result<()> {
+    for (source, side) in [("entry_debit", "debit"), ("entry_credit", "credit")] {
+        if let Some(value) = vals.remove(source) {
+            vals.insert(side.into(), value);
+        }
+    }
+    adapt_row(vals, stored)
 }
 
 /// The amounts of a company-currency line agree: the written one sets the other.
@@ -841,12 +879,138 @@ fn missing_amount(
     )))
 }
 
+async fn edit_side(
+    line: &Records,
+    tx: &mut Transaction,
+    side: &str,
+    other: &'static str,
+) -> Result<OnchangeResult> {
+    let value = amount_of(Some(&line.cell(tx, side).await?), side)?.unwrap_or_default();
+    let mut changes = RawVals::new();
+    if !value.is_zero() {
+        changes.insert(other.into(), Cell::Decimal(Decimal::ZERO));
+    }
+    let opposite = if value.is_zero() {
+        amount_of(Some(&line.cell(tx, other).await?), other)?.unwrap_or_default()
+    } else {
+        Decimal::ZERO
+    };
+    let balance = if side == "entry_debit" {
+        value - opposite
+    } else {
+        opposite - value
+    };
+    changes.insert("balance".into(), Cell::Decimal(balance));
+    line.write_base(tx, changes).await?;
+    Ok(OnchangeResult::none())
+}
+
+// A parent form can refresh while its inline editor is still waiting for the
+// line onchange. Seed the same balance before the ORM computes either side,
+// otherwise a virtual row with no balance would replace a typed debit with zero.
+fn draft_amount(value: Option<&Value>) -> Result<Decimal> {
+    match value {
+        None | Some(Value::False | Value::Bool(false)) => Ok(Decimal::ZERO),
+        Some(Value::Decimal(n)) => Ok(*n),
+        Some(Value::Int(n)) => Ok(Decimal::from(*n)),
+        Some(Value::Float(n)) => n
+            .to_string()
+            .parse()
+            .map_err(|_| Error::validation("Invalid journal amount")),
+        Some(Value::Str(n)) => n
+            .parse()
+            .map_err(|_| Error::validation("Invalid journal amount")),
+        _ => Err(Error::validation("Invalid journal amount")),
+    }
+}
+
+#[methods(AccountMove, addon = "account")]
+impl AccountMove {
+    #[method(override)]
+    async fn onchange(
+        this: &RecordSet<AccountMove>,
+        tx: &mut Transaction,
+        mut values: erp_sdk::ValueMap,
+        field_names: Vec<String>,
+        spec: erp_sdk::web::Spec,
+        sup: Super,
+    ) -> Result<Value> {
+        if let Some(Value::List(commands)) = values.get_mut("line_ids") {
+            for command in Arc::make_mut(commands) {
+                let Value::List(parts) = command else {
+                    continue;
+                };
+                let [Value::Int(0 | 1), _, Value::Map(input)] = Arc::make_mut(parts) else {
+                    continue;
+                };
+                if input.contains_key("entry_debit") || input.contains_key("entry_credit") {
+                    let debit = draft_amount(input.get("entry_debit"))?;
+                    let credit = draft_amount(input.get("entry_credit"))?;
+                    if debit.is_zero() || credit.is_zero() {
+                        Arc::make_mut(input)
+                            .insert("balance".to_owned(), Value::Decimal(debit - credit));
+                    }
+                }
+            }
+        }
+        sup.call(tx, this.as_records(), (values, field_names, spec))
+            .await
+    }
+}
+
 const CURRENCY_ONLY_REFUSED: &str = "Changing only the currency of a journal item that has an amount would keep its \
      amounts under the new currency: give the amount in currency (the balance is converted at the entry's rate) or \
      both amounts.";
 
 #[methods(AccountMoveLine, addon = "account")]
 impl AccountMoveLine {
+    #[compute(depends = ["balance", "is_storno"])]
+    fn _compute_entry_sides(batch: &mut Batch<'_, AccountMoveLine>) -> Result<()> {
+        for i in batch.indices() {
+            let (debit, credit) = entry_sides(
+                batch.get(i, AccountMoveLine::BALANCE)?,
+                batch.get(i, AccountMoveLine::IS_STORNO)?,
+            );
+            batch.set(i, AccountMoveLine::ENTRY_DEBIT, debit)?;
+            batch.set(i, AccountMoveLine::ENTRY_CREDIT, credit)?;
+        }
+        Ok(())
+    }
+
+    #[method]
+    async fn _inverse_entry_sides(
+        this: &RecordSet<AccountMoveLine>,
+        tx: &mut Transaction,
+    ) -> Result<()> {
+        for line in this.iter() {
+            let debit = line.get(tx, AccountMoveLine::ENTRY_DEBIT).await?;
+            let credit = line.get(tx, AccountMoveLine::ENTRY_CREDIT).await?;
+            line.set(
+                tx,
+                AccountMoveLine::BALANCE,
+                balance_of(Some(debit), Some(credit), None)?,
+            )
+            .await?;
+        }
+        Ok(())
+    }
+
+    #[onchange("entry_debit")]
+    async fn _onchange_entry_debit(
+        this: &RecordSet<AccountMoveLine>,
+        tx: &mut Transaction,
+    ) -> Result<OnchangeResult> {
+        edit_side(this.as_records(), tx, "entry_debit", "entry_credit").await
+    }
+
+    #[onchange("entry_credit")]
+    async fn _onchange_entry_credit(
+        this: &RecordSet<AccountMoveLine>,
+        tx: &mut Transaction,
+    ) -> Result<OnchangeResult> {
+        edit_side(this.as_records(), tx, "entry_credit", "entry_debit").await
+    }
+
     /// Turns written debits and credits into balances before the generated-column guard.
     /// On a write, a side written as zero keeps the stored amount of the other side.
     #[method]
@@ -866,13 +1030,7 @@ impl AccountMoveLine {
         let balances = this.mapped(tx, AccountMoveLine::BALANCE).await?;
         let stornos = this.mapped(tx, AccountMoveLine::IS_STORNO).await?;
         for ((row, balance), storno) in rows.iter_mut().zip(balances).zip(stornos) {
-            let (positive, negative) = (balance.max(Decimal::ZERO), balance.min(Decimal::ZERO));
-            // the generated expressions of debit and credit, on the stored row
-            let stored = if storno {
-                (negative, -positive)
-            } else {
-                (positive, -negative)
-            };
+            let stored = entry_sides(balance, storno);
             adapt_row(row, Some(stored))?;
         }
         Ok(rows)
@@ -914,6 +1072,7 @@ impl AccountMoveLine {
         let mut move_ids = Vec::with_capacity(vals_list.len());
         let mut storno_moves = Vec::new();
         for vals in &mut vals_list {
+            entry_input(vals, None)?;
             clear_replaced_allocation(vals);
             refuse_line_inputs(vals)?;
             if let Some(id) = id_cell(vals.get("move_id"), "move_id")? {
@@ -996,6 +1155,15 @@ impl AccountMoveLine {
         mut vals: RawVals,
         sup: Super,
     ) -> Result<()> {
+        let side_edit = vals.contains("entry_debit") || vals.contains("entry_credit");
+        if side_edit {
+            let rec = this.ensure_one()?;
+            let stored = entry_sides(
+                rec.get(tx, AccountMoveLine::BALANCE).await?,
+                rec.get(tx, AccountMoveLine::IS_STORNO).await?,
+            );
+            entry_input(&mut vals, Some(stored))?;
+        }
         clear_replaced_allocation(&mut vals);
         refuse_line_inputs(&vals)?;
         let env = this.env().clone();
@@ -1116,7 +1284,11 @@ impl AccountMoveLine {
         };
         // an amount in currency written without a balance re-derives the balance of each foreign
         // line at its entry's company and date
-        let derive = vals.contains("amount_currency") && !vals.contains("balance");
+        // Editing a side in the journal grid changes the company balance.
+        // Revalue a foreign line unless the user supplied its foreign amount too.
+        let derive_currency = side_edit && !vals.contains("amount_currency");
+        let derive =
+            derive_currency || (vals.contains("amount_currency") && !vals.contains("balance"));
         let (companies, dates) = if derive {
             (
                 this.mapped(tx, AccountMoveLine::COMPANY_ID).await?,
@@ -1189,8 +1361,13 @@ impl AccountMoveLine {
                 } else {
                     align_company_amounts(&mut group_vals)?;
                 }
-            } else if let Some(balance) = derived {
-                group_vals.insert("balance".into(), Cell::Decimal(balance));
+            } else if let Some(amount) = derived {
+                let target = if derive_currency {
+                    "amount_currency"
+                } else {
+                    "balance"
+                };
+                group_vals.insert(target.into(), Cell::Decimal(amount));
             }
             let records = this.as_records().browse(ids)?;
             match sup.take() {
@@ -1293,6 +1470,26 @@ mod tests {
             Some(Cell::Null)
         ));
         assert!(refuse_line_inputs(&vals).is_ok());
+    }
+
+    #[test]
+    fn draft_entry_sides_preserve_currency_and_normalize_balance() {
+        for (field, expected) in [("entry_debit", 125), ("entry_credit", -125)] {
+            let mut row = RawVals::new()
+                .set_cell("currency_id", Cell::Int(10))
+                .set_cell(field, Cell::Decimal(d(125)));
+            entry_input(&mut row, None).unwrap();
+            assert!(!row.contains(field));
+            assert!(matches!(row.get("currency_id"), Some(Cell::Int(10))));
+            assert_eq!(
+                amount_of(row.get("balance"), "balance").unwrap(),
+                Some(d(expected))
+            );
+        }
+        let mut both = RawVals::new()
+            .set_cell("entry_debit", Cell::Decimal(d(1)))
+            .set_cell("entry_credit", Cell::Decimal(d(1)));
+        assert!(entry_input(&mut both, None).is_err());
     }
 
     #[test]
