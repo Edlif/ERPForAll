@@ -109,6 +109,10 @@ async fn check_point_reads() {
         .await
         .unwrap();
     let b = books(&mut tx, company).await;
+    let admin = accounting::xml_id(&mut tx, "base", "group_system").await;
+    accounting::user(&mut tx, "monthly.admin", company, &[admin]).await;
+    let group = accounting::xml_id(&mut tx, "account", "group_account_user").await;
+    let actor = accounting::user(&mut tx, "monthly.writer", company, &[group]).await;
     let mut ids = Vec::new();
     tx.capture_statements(true);
     for month in [1, 2] {
@@ -139,6 +143,11 @@ async fn check_point_reads() {
             .unwrap();
         assert!(sql.contains("AND m.id = ANY($1::int8[])"));
     }
+    assert!(
+        !tx.captured()
+            .iter()
+            .any(|sql| sql.contains("p.journal_id = "))
+    );
     tx.capture_statements(false);
     let rows = tx.query("SELECT id FROM account_move WHERE id=ANY($1::int8[]) AND amount_total=100 AND state='posted'", &[&ids])
         .await.unwrap();
@@ -182,6 +191,87 @@ async fn check_point_reads() {
     assert!(tx.is_cached(&first, "journal_id").unwrap());
     tx.rollback().await.unwrap();
     drop(client);
+
+    // Two different months and IDs share the statement, including the company
+    // rule. Neither the date nor the record identity may stick to the plan.
+    let secured = accounting::policy_orm(&db, &orm).await;
+    let mut tx = secured
+        .begin(erp_sdk::UserId::new(actor).unwrap())
+        .await
+        .unwrap();
+    let mut names = Vec::new();
+    for id in &ids {
+        let one = moves(&tx, company).browse([*id]).unwrap();
+        one.fetch(&mut tx, Some(&["date"])).await.unwrap();
+        one.check_access(&mut tx, erp_sdk::Operation::Write)
+            .await
+            .unwrap();
+        one.fetch(&mut tx, Some(&["name"])).await.unwrap();
+        names.push(accounting::string(&one, &mut tx, "name").await);
+    }
+    assert_ne!(names[0], names[1]);
+    let reused = tx
+        .query(
+            r#"SELECT FROM pg_prepared_statements
+           WHERE statement LIKE 'SELECT "account_move"."id" FROM "account_move" WHERE %'
+             AND statement LIKE '%"account_move"."company_id" = ANY($1::int8[])%'
+             AND statement LIKE '%"account_move"."date" = $3'
+             AND generic_plans + custom_plans >= 2"#,
+            &[],
+        )
+        .await
+        .unwrap();
+    assert_eq!(reused.len(), 1);
+    tx.rollback().await.unwrap();
+    drop(secured);
+    drop(orm);
+    db.cleanup().await.unwrap();
+}
+
+#[test]
+fn locked_dates_consult_posted_history_only_when_shifting() {
+    accounting::big_stack(check_shifted_dates);
+}
+
+async fn check_shifted_dates() {
+    use accounting::{books, d, main_company, periods, posted_entry};
+    let (db, orm) = accounting::install().await;
+    let mut tx = orm.begin(SUPERUSER_ID).await.unwrap();
+    let company = main_company(&mut tx).await;
+    tx.commit().await.unwrap();
+    periods(&orm, company).await;
+    let mut tx = erp_testkit::begin_audited_fixture(&orm, SUPERUSER_ID)
+        .await
+        .unwrap();
+    let b = books(&mut tx, company).await;
+    tx.execute(
+        "UPDATE account_journal SET sequence_reset='year' WHERE company_id=$1 AND type='general'",
+        &[&company],
+    )
+    .await
+    .unwrap();
+    tx.execute(
+        "UPDATE res_company SET fiscalyear_lock_date=$2 WHERE id=$1",
+        &[&company, &d(2024, 1, 31)],
+    )
+    .await
+    .unwrap();
+    // The first posted entry still takes month end. On the same journal an
+    // existing annual sequence shifts the next entry to year end.
+    for expected in [d(2024, 2, 29), d(2024, 12, 31)] {
+        let entry = posted_entry(&mut tx, &b, b.bank, b.income, None, "100", d(2024, 1, 15)).await;
+        let row = tx
+            .query(
+                "SELECT count(*) FROM account_move m JOIN account_move_line l ON m.id=l.move_id \
+                 WHERE m.id=$1 AND m.date=$2 AND l.date=m.date AND l.parent_state='posted'",
+                &[&entry.ids()[0], &expected],
+            )
+            .await
+            .unwrap();
+        assert_eq!(row[0].get::<_, i64>(0), 2);
+    }
+    tx.rollback().await.unwrap();
+    drop(tx);
     drop(orm);
     db.cleanup().await.unwrap();
 }

@@ -1813,6 +1813,19 @@ impl FetchStatements {
         let mut fetched = FxHashSet::with_capacity_and_hasher(ids.len(), Default::default());
         let literals = bind(&self.literals)?;
         let literal_types: Vec<Type> = self.literals.iter().map(param_type).collect();
+        // A single ID plus a time key is a point lookup even when a rule
+        // restricts it to company IDs. Reuse only the plan, binding all IDs
+        // and the current rule values on every execution. Misses still run
+        // the unrestricted-by-date query with its original plan policy.
+        let policy = if hint.is_some()
+            && ids.len() == 1
+            && !tx.intent().is_read()
+            && literal_types.iter().all(|ty| *ty == Type::INT8_ARRAY)
+        {
+            PlanPolicy::Cached
+        } else {
+            self.policy
+        };
         let mut chunk_ids: Vec<i64> = Vec::with_capacity(ids.len().min(self.chunk));
         // the row count of every chunk together is known: the cache grows once
         let mut rows = cacher.sink(ids.len());
@@ -1831,7 +1844,7 @@ impl FetchStatements {
                 fetched.insert(rows.cache_row(cache, row)?);
                 Ok(())
             };
-            match self.policy {
+            match policy {
                 PlanPolicy::Cached => {
                     tx.query_each_args(sql, Args::Prepared(&refs), sink).await?;
                 }

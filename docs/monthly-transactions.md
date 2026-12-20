@@ -66,7 +66,16 @@ only for one document in a write transaction with automatic plan selection. It
 leaves explicit planner settings intact. Cancellation requires rollback. Keep
 range reports and bulk processing outside that scope.
 
+In a write transaction, a fetch for one ID with a clean time key can reuse a
+prepared statement when all rule parameters are lists of integer IDs. Each
+execution binds the current rule values, record ID and time key. A miss still
+checks the same access rules without the time key. The default connection pool
+uses the most recently returned idle session first to reuse prepared statements
+after a burst. This choice does not change the order of waiting writers.
+
 Journal creation and posting use this scope for the header and line models.
+Posting checks for earlier posted entries only for journals whose accounting
+date must move past a lock date, in one lookup for the affected journals.
 Posting still reads the complete set of lines, including when a lock date moves
 a journal to a different month. For analytical routing see
 [accounting projections](../addons/account_htap/README.md).

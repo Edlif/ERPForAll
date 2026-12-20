@@ -307,7 +307,6 @@ struct Header {
     journal_type: String,
     journal_active: bool,
     journal_reset: String,
-    journal_numbered_before: bool,
     currency_active: bool,
     currency_name: String,
     reference: Option<String>,
@@ -1730,16 +1729,12 @@ fn db(error: impl std::fmt::Display) -> Error {
 }
 
 async fn read_headers(tx: &mut Transaction, ids: &[i64]) -> Result<Vec<Header>> {
-    // `journal_numbered_before` stands for the reference's "the journal has a highest name"
-    // : a posted entry exists in the journal.
     let rows = tx
         .query(
             "SELECT m.id::int8, m.state::text, m.name::text, m.date, m.company_id::int8, \
              NULLIF(split_part(co.parent_path, '/', 1), '')::int8, \
              m.journal_id::int8, j.company_id::int8, j.code::text, j.type::text, j.active, \
              j.sequence_reset::text, \
-             EXISTS (SELECT 1 FROM account_move p WHERE p.journal_id = m.journal_id \
-                     AND p.state = 'posted'), \
              cur.active, cur.name::text, m.ref::text, m.move_type::text, \
              m.origin_payment_id IS NOT NULL, COALESCE(co.allow_posted_reset, false), \
              EXISTS (SELECT 1 FROM account_asset_depreciation_line dl WHERE dl.move_id=m.id AND dl.history_ref IS NOT NULL), \
@@ -1776,16 +1771,15 @@ async fn read_headers(tx: &mut Transaction, ids: &[i64]) -> Result<Vec<Header>> 
             journal_type: row.try_get(9).map_err(db)?,
             journal_active: row.try_get(10).map_err(db)?,
             journal_reset: row.try_get(11).map_err(db)?,
-            journal_numbered_before: row.try_get(12).map_err(db)?,
-            currency_active: row.try_get(13).map_err(db)?,
-            currency_name: row.try_get(14).map_err(db)?,
-            reference: row.try_get(15).map_err(db)?,
-            move_type: row.try_get(16).map_err(db)?,
-            payment: row.try_get(17).map_err(db)?,
-            allow_posted_reset: row.try_get(18).map_err(db)?,
-            historical_depreciation: row.try_get(19).map_err(db)?,
-            issued_recognition: row.try_get(20).map_err(db)?,
-            full_reversal_of: row.try_get(21).map_err(db)?,
+            currency_active: row.try_get(12).map_err(db)?,
+            currency_name: row.try_get(13).map_err(db)?,
+            reference: row.try_get(14).map_err(db)?,
+            move_type: row.try_get(15).map_err(db)?,
+            payment: row.try_get(16).map_err(db)?,
+            allow_posted_reset: row.try_get(17).map_err(db)?,
+            historical_depreciation: row.try_get(18).map_err(db)?,
+            issued_recognition: row.try_get(19).map_err(db)?,
+            full_reversal_of: row.try_get(20).map_err(db)?,
         });
     }
     Ok(headers)
@@ -2015,6 +2009,28 @@ async fn accounting_dates(
         .collect::<Result<_>>()?;
     ensure_periods_for(tx, env, &checks).await?;
     let verdicts = check_lock_dates(tx, &checks).await?;
+    // Only redating uses journal history. Avoid probing every partition for
+    // ordinary posts, and probe each affected journal once for a locked batch.
+    let journals: BTreeSet<_> = headers
+        .iter()
+        .zip(&verdicts)
+        .filter(|(_, verdict)| matches!(verdict, LockVerdict::Refused(LockRefusal::Dates { .. })))
+        .map(|(header, _)| header.journal)
+        .collect();
+    let mut numbered = BTreeSet::new();
+    if !journals.is_empty() {
+        let ids: Vec<_> = journals.into_iter().collect();
+        for row in tx
+            .query(
+                "SELECT j.id FROM unnest($1::int8[]) AS j(id) WHERE EXISTS \
+                 (SELECT FROM account_move p WHERE p.journal_id = j.id AND p.state = 'posted')",
+                &[&ids],
+            )
+            .await?
+        {
+            numbered.insert(row.try_get::<_, i64>(0).map_err(db)?);
+        }
+    }
     let mut dates = Vec::with_capacity(headers.len());
     let mut moved = Vec::new();
     for (index, (header, verdict)) in headers.iter().zip(verdicts).enumerate() {
@@ -2035,7 +2051,7 @@ async fn accounting_dates(
                         })?
                         .date,
                     reset,
-                    header.journal_numbered_before,
+                    numbered.contains(&header.journal),
                     header.is_sale_document(),
                 )?);
                 moved.push(index);
