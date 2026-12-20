@@ -100,4 +100,8 @@
   </menuitem>
   <menuitem id="menu_sales_queue" name="Quotation follow-ups" action="action_queue"
             parent="sale.sale_order_menu" groups="erx.group_user" sequence="15"/>
+  <record id="menu_work" model="ir.ui.menu"><field name="web_icon">lucide:list-todo</field></record>
+  <record id="menu_queue" model="ir.ui.menu"><field name="web_icon">lucide:alarm-clock</field></record>
+  <record id="menu_sales_queue" model="ir.ui.menu"><field name="web_icon">lucide:alarm-clock</field></record>
+  <record id="menu_executions" model="ir.ui.menu"><field name="web_icon">lucide:notebook-text</field></record>
 </erp>
