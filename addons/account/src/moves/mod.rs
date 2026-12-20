@@ -893,7 +893,20 @@ pub(crate) async fn refresh_entry_totals(tx: &mut Transaction, move_ids: &[i64])
         return Ok(());
     }
     tx.flush().await?;
-    tx.execute(&entry_totals_sql(true), &[&move_ids]).await?;
+    if let [id] = move_ids {
+        // One scalar aggregate also covers a draft with no items. Avoid a second
+        // scan of the header partitions just to group the items by this same ID.
+        tx.execute(
+            "UPDATE account_move m SET amount_total = t.total \
+             FROM (SELECT COALESCE(SUM(amount_currency) FILTER (WHERE balance > 0), 0) AS total \
+                   FROM account_move_line WHERE move_id = $1) t \
+             WHERE m.id = $1 AND m.move_type = 'entry' AND m.amount_total IS DISTINCT FROM t.total",
+            &[id],
+        )
+        .await?;
+    } else {
+        tx.execute(&entry_totals_sql(true), &[&move_ids]).await?;
+    }
     let moves = tx
         .env()
         .records("account.move")?

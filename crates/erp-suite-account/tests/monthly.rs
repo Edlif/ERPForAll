@@ -132,19 +132,20 @@ async fn check_point_reads() {
             .ids()[0],
         );
     }
-    // A generic plan cannot push the ID list through a locking CTE or an
-    // aggregate. Both direct update targets need their own bound predicate.
+    // A single entry needs no self-join for locking or for its debit total.
     for prefix in [
-        "WITH held AS (SELECT id FROM account_move WHERE",
-        "UPDATE account_move m SET amount_total = t.total",
+        "UPDATE account_move m SET write_date = m.write_date WHERE m.id = $1",
+        "UPDATE account_move m SET amount_total = t.total FROM (SELECT COALESCE",
+        "UPDATE account_move SET name = $1 WHERE id = $2 AND date = $3",
     ] {
-        let sql = tx
-            .captured()
-            .iter()
-            .find(|s| s.starts_with(prefix))
-            .unwrap();
-        assert!(sql.contains("AND m.id = ANY($1::int8[])"));
+        assert!(
+            tx.captured().iter().any(|s| s.starts_with(prefix)),
+            "{prefix}"
+        );
     }
+    assert!(!tx.captured().iter().any(|s| {
+        s.contains("COALESCE(l.name,m.name,'Journal Item')") || s.contains("'CIP Cost'")
+    }));
     assert!(
         !tx.captured()
             .iter()
@@ -154,6 +155,52 @@ async fn check_point_reads() {
     let rows = tx.query("SELECT id FROM account_move WHERE id=ANY($1::int8[]) AND amount_total=100 AND state='posted'", &[&ids])
         .await.unwrap();
     assert_eq!(rows.len(), 2);
+    // Multi-entry operations still need an ordered lock and explicit target
+    // predicates on both UPDATEs, even under a generic plan.
+    use erp_sdk::prelude::{Cell, RawVals};
+    let line = |account, value| {
+        erp_sdk::Command::create(
+            RawVals::new()
+                .set_cell("account_id", Cell::Id(account))
+                .set_cell("balance", Cell::Decimal(accounting::num(value))),
+        )
+    };
+    let drafts = [3, 4]
+        .into_iter()
+        .map(|month| {
+            RawVals::new()
+                .set_cell("date", Cell::Date(d(2024, month, 10)))
+                .set_commands(
+                    "line_ids",
+                    vec![line(b.bank, "100"), line(b.income, "-100")],
+                )
+        })
+        .collect();
+    tx.capture_statements(true);
+    let batch = moves(&tx, company).create(&mut tx, drafts).await.unwrap();
+    let items = accounting::items_on(&mut tx, &[&batch], b.bank).await;
+    items
+        .write(
+            &mut tx,
+            RawVals::new().set_cell("account_id", Cell::Id(b.bank)),
+        )
+        .await
+        .unwrap();
+    batch
+        .call::<(), ()>(&mut tx, "action_post", ())
+        .await
+        .unwrap();
+    for prefix in [
+        "WITH held AS (SELECT id FROM account_move WHERE",
+        "UPDATE account_move m SET amount_total = t.total",
+    ] {
+        assert!(
+            tx.captured()
+                .iter()
+                .any(|s| s.starts_with(prefix) && s.contains("AND m.id = ANY($1::int8[])"))
+        );
+    }
+    tx.capture_statements(false);
     tx.commit().await.unwrap();
     let client = db.client().await.unwrap();
     client
@@ -250,6 +297,25 @@ fn locked_dates_consult_posted_history_only_when_shifting() {
 async fn check_shifted_dates() {
     use accounting::{books, d, main_company, periods, posted_entry};
     let (db, orm) = accounting::install().await;
+    let client = db.client().await.unwrap();
+    client
+        .batch_execute(include_str!("../../erp-orm/src/partition/monthly.sql"))
+        .await
+        .unwrap();
+    for model in ["account.move", "account.move.line"] {
+        client
+            .batch_execute(&erp_orm::monthly_migration_sql(orm.registry(), model).unwrap())
+            .await
+            .unwrap();
+    }
+    client
+        .batch_execute(
+            "SELECT erp_keys.ensure_months('account_move','2024-01-01','2024-02-01');
+         SELECT erp_keys.ensure_months('account_move_line','2024-01-01','2024-02-01')",
+        )
+        .await
+        .unwrap();
+    drop(client);
     let mut tx = orm.begin(SUPERUSER_ID).await.unwrap();
     let company = main_company(&mut tx).await;
     tx.commit().await.unwrap();
@@ -277,7 +343,7 @@ async fn check_shifted_dates() {
         let row = tx
             .query(
                 "SELECT count(*) FROM account_move m JOIN account_move_line l ON m.id=l.move_id \
-                 WHERE m.id=$1 AND m.date=$2 AND l.date=m.date AND l.parent_state='posted'",
+                 WHERE m.id=$1 AND m.date=$2 AND m.name IS NOT NULL AND l.date=m.date AND l.parent_state='posted'",
                 &[&entry.ids()[0], &expected],
             )
             .await

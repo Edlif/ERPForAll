@@ -446,7 +446,7 @@ async fn post_authorized(
         crate::invoice::post::before_post(tx, moves.env(), ids).await?;
         tx.flush().await?;
         let headers = read_headers(tx, ids).await?;
-        let facts = line_facts(tx, ids).await?;
+        let facts = line_facts(tx, &headers).await?;
         let mut messages = Vec::new();
         let mut account_ids = BTreeSet::new();
         for header in &headers {
@@ -570,7 +570,7 @@ async fn post_authorized(
         let avc_touched =
             crate::budget::avc::apply_move_avc(tx, moves.env(), &pairs, budgeting).await?;
 
-        set_state(tx, &pairs, "posted").await?;
+        let inputs = set_state(tx, &pairs, "posted").await?;
         let recognition: Vec<i64> = headers
             .iter()
             .filter(|h| h.issued_recognition)
@@ -609,8 +609,10 @@ async fn post_authorized(
                 .map(|((id, date), h)| (*id, Cell::Date(h.date), Cell::Date(*date))),
         )?;
         number(tx, moves, &headers, &dates).await?;
-        create_analytic_lines_for_moves(tx, moves.env(), ids, controlling).await?;
-        if assets {
+        if inputs.analytic {
+            create_analytic_lines_for_moves(tx, moves.env(), ids, controlling).await?;
+        }
+        if assets && inputs.asset {
             crate::asset::cip::record_cip_lines_for_moves(tx, moves.env(), ids).await?;
         }
         if !avc_touched.is_empty() {
@@ -1063,19 +1065,24 @@ impl ClosedEntry {
     }
 }
 
+// A historical depreciation or recurring schedule also protects its original draft.
+const CLOSED_ENTRY: &str = "m.state <> 'draft' OR EXISTS (SELECT 1 FROM account_asset_depreciation_line dl \
+    WHERE dl.move_id=m.id AND dl.history_ref IS NOT NULL) OR EXISTS (SELECT 1 FROM account_recurring_period rp WHERE rp.move_id=m.id)";
+
 /// The posted and cancelled entries of `move_ids`, in id order, in one read (a batch of drafts
 /// reads nothing more).
 async fn read_closed(tx: &mut Transaction, move_ids: &[i64]) -> Result<Vec<ClosedEntry>> {
     let rows = tx
         .query(
-            "SELECT m.id::int8, m.state::text, m.name::text, m.company_id::int8, m.date, \
+            &format!(
+                "SELECT m.id::int8, m.state::text, m.name::text, m.company_id::int8, m.date, \
              j.type::text, EXISTS (SELECT 1 FROM account_move_line l WHERE l.move_id = m.id \
                AND (l.tax_line_id IS NOT NULL OR l.tax_repartition_line_id IS NOT NULL \
                     OR EXISTS (SELECT 1 FROM account_move_line_account_tax_rel r \
                                WHERE r.account_move_line_id = l.id))) \
              FROM account_move m JOIN account_journal j ON j.id = m.journal_id \
-             WHERE m.id = ANY($1::int8[]) AND (m.state <> 'draft' OR EXISTS (SELECT 1 FROM account_asset_depreciation_line dl \
-                     WHERE dl.move_id=m.id AND dl.history_ref IS NOT NULL) OR EXISTS (SELECT 1 FROM account_recurring_period rp WHERE rp.move_id=m.id)) ORDER BY m.id",
+             WHERE m.id = ANY($1::int8[]) AND ({CLOSED_ENTRY}) ORDER BY m.id"
+            ),
             &[&move_ids],
         )
         .await?;
@@ -1443,6 +1450,21 @@ pub(crate) async fn hold_draft_entries(
         return Ok(());
     }
     authorize_entries(tx, env, move_ids, operation).await?;
+    // A single header already has a unique lock order. Still write it to
+    // serialize concurrent item changes at repeatable read.
+    if let [id] = move_ids {
+        let rows = tx.query(
+            &format!("UPDATE account_move m SET write_date = m.write_date WHERE m.id = $1 RETURNING ({CLOSED_ENTRY})"),
+            &[id],
+        )
+        .await?;
+        if let [row] = rows.as_slice()
+            && !row.try_get::<_, bool>(0).map_err(db)?
+        {
+            return Ok(());
+        }
+        return closed_refusal(tx, move_ids, what, scope, None).await;
+    }
     // The locking CTE preserves ID order but hides its selectivity from the UPDATE.
     // Bind the target explicitly too, especially for reusable monthly plans.
     tx.execute(
@@ -1835,7 +1857,12 @@ async fn read_headers(tx: &mut Transaction, ids: &[i64]) -> Result<Vec<Header>> 
 /// accounts, accounts none of whose companies is the entry's company or one of its parents
 /// (reference), and whether a line has taxes or is a tax line (the
 /// reference's tax-report impact; tax tags do not exist yet).
-async fn line_facts(tx: &mut Transaction, ids: &[i64]) -> Result<BTreeMap<i64, LineFacts>> {
+async fn line_facts(tx: &mut Transaction, headers: &[Header]) -> Result<BTreeMap<i64, LineFacts>> {
+    // Reuse the just-read headers in this snapshot. Match every item by move
+    // ID, including undated items or items still in a different partition.
+    let ids: Vec<_> = headers.iter().map(|h| h.id).collect();
+    let companies: Vec<_> = headers.iter().map(|h| h.company).collect();
+    let kinds: Vec<_> = headers.iter().map(|h| h.move_type.as_str()).collect();
     let text_types: Vec<&str> = TEXT_LINE_TYPES.to_vec();
     let rows = tx
         .query(
@@ -1864,12 +1891,12 @@ async fn line_facts(tx: &mut Transaction, ids: &[i64]) -> Result<BTreeMap<i64, L
              COALESCE(bool_or(l.asset_id IS NOT NULL),false), \
              COALESCE(bool_or(l.trading_partner_company_id IS NOT NULL AND \
                   l.trading_partner_company_id IS DISTINCT FROM original.trading_partner_company_id),false) \
-             FROM account_move m \
+             FROM unnest($1::int8[], $3::int8[], $4::text[]) AS m(id, company_id, move_type) \
              JOIN res_company co ON co.id = m.company_id \
-             LEFT JOIN account_move_line l ON l.move_id = m.id \
+             LEFT JOIN account_move_line l ON l.move_id = m.id AND l.move_id = ANY($1::int8[]) \
              LEFT JOIN account_account a ON a.id = l.account_id \
-             {exact} WHERE m.id = ANY($1::int8[]) GROUP BY m.id ORDER BY m.id", exact=crate::controlling::EXACT_REVERSAL_JOIN),
-            &[&ids, &text_types],
+             {exact} GROUP BY m.id ORDER BY m.id", exact=crate::controlling::EXACT_REVERSAL_JOIN),
+            &[&ids, &text_types, &companies, &kinds],
         )
         .await?;
     let mut facts = BTreeMap::new();
@@ -2006,7 +2033,7 @@ fn names(ids: &[i64], account_names: &BTreeMap<i64, String>) -> String {
 /// Resolve the same posting date for dimension applicability in the saved bill preview.
 pub(crate) async fn preview_date(tx: &mut Transaction, env: &Env, id: i64) -> Result<Date> {
     let headers = read_headers(tx, &[id]).await?;
-    let facts = line_facts(tx, &[id]).await?;
+    let facts = line_facts(tx, &headers).await?;
     let taxed = facts
         .into_iter()
         .filter_map(|(id, f)| f.taxed.then_some(id))
@@ -2213,9 +2240,20 @@ fn text_cell(text: &str) -> Cell {
     Cell::Str(text.into())
 }
 
+struct PostedInputs {
+    analytic: bool,
+    asset: bool,
+}
+
 /// One statement flips the headers of `pairs` (entry, accounting date) and their lines to `state`
 /// and writes the accounting date on both (3 step 5).
-async fn set_state(tx: &mut Transaction, pairs: &[(i64, Date)], state: &str) -> Result<()> {
+/// Check the actual items after default allocations and bill splits. This avoids
+/// scanning the partitioned journal again under the number lock for empty inputs.
+async fn set_state(
+    tx: &mut Transaction,
+    pairs: &[(i64, Date)],
+    state: &str,
+) -> Result<PostedInputs> {
     let (ids, dates): (Vec<i64>, Vec<Date>) = pairs.iter().copied().unzip();
     let uid = tx.env().uid();
     let rows = tx
@@ -2223,26 +2261,31 @@ async fn set_state(tx: &mut Transaction, pairs: &[(i64, Date)], state: &str) -> 
             "WITH v AS (SELECT * FROM unnest($1::int8[], $2::date[]) AS v(id, date)), \
              m AS (UPDATE account_move SET state = $3, date = v.date, write_uid = $4, \
                    write_date = (now() AT TIME ZONE 'UTC') \
-                   FROM v WHERE account_move.id = v.id RETURNING account_move.id), \
+                   FROM v WHERE account_move.id = v.id AND account_move.id = ANY($1::int8[]) RETURNING account_move.id), \
              l AS (UPDATE account_move_line SET parent_state = $3, date = v.date, write_uid = $4, \
                    write_date = (now() AT TIME ZONE 'UTC') \
-                   FROM v WHERE account_move_line.move_id = v.id RETURNING 1) \
-             SELECT (SELECT count(*) FROM m)::int8",
+                   FROM v WHERE account_move_line.move_id = v.id AND account_move_line.move_id = ANY($1::int8[]) \
+                   RETURNING analytic_account_id IS NOT NULL OR analytic_distribution IS NOT NULL \
+                             OR analytic_reversal_line_id IS NOT NULL AS analytic, asset_id IS NOT NULL AS asset) \
+             SELECT (SELECT count(*) FROM m)::int8, COALESCE(bool_or(analytic),false), \
+                    COALESCE(bool_or(asset),false) FROM l",
             &[&ids, &dates, &state, &uid],
         )
         .await?;
-    let changed: i64 = rows
+    let row = rows
         .first()
-        .ok_or_else(|| Error::internal("The state change returned no row."))?
-        .try_get(0)
-        .map_err(db)?;
+        .ok_or_else(|| Error::internal("The state change returned no row."))?;
+    let changed: i64 = row.try_get(0).map_err(db)?;
     if usize::try_from(changed).ok() != Some(ids.len()) {
         return Err(Error::internal(format!(
             "The state change wrote {changed} of {} journal entries.",
             ids.len()
         )));
     }
-    Ok(())
+    Ok(PostedInputs {
+        analytic: row.try_get(1).map_err(db)?,
+        asset: row.try_get(2).map_err(db)?,
+    })
 }
 
 /// Number the entries, last in the posting (3 step 7): one declaration read per
@@ -2321,19 +2364,28 @@ async fn number(
     }
     let wait = LockWait::from_settings(tx).await?;
     let assigned = assign_numbers(tx, wait, &requests).await?;
-    let ids: Vec<i64> = assigned.iter().map(|a| a.document_id).collect();
-    let names: Vec<&str> = assigned.iter().map(|a| a.name.as_str()).collect();
-    let written = tx
-        .execute(
+    let written = if let ([number], [request]) = (assigned.as_slice(), requests.as_slice()) {
+        // set_state already wrote the effective date, including any lock-date shift.
+        tx.execute(
+            "UPDATE account_move SET name = $1 WHERE id = $2 AND date = $3",
+            &[&number.name, &number.document_id, &request.date],
+        )
+        .await?
+    } else {
+        let ids: Vec<i64> = assigned.iter().map(|a| a.document_id).collect();
+        let names: Vec<&str> = assigned.iter().map(|a| a.name.as_str()).collect();
+        tx.execute(
             "UPDATE account_move SET name = v.name \
-             FROM unnest($1::int8[], $2::text[]) AS v(id, name) WHERE account_move.id = v.id",
+             FROM unnest($1::int8[], $2::text[]) AS v(id, name) WHERE account_move.id = v.id \
+             AND account_move.id = ANY($1::int8[])",
             &[&ids, &names],
         )
-        .await?;
-    if usize::try_from(written).ok() != Some(ids.len()) {
+        .await?
+    };
+    if usize::try_from(written).ok() != Some(requests.len()) {
         return Err(Error::internal(format!(
             "Numbering wrote {written} of {} entry names.",
-            ids.len()
+            requests.len()
         )));
     }
     // the number in the entry's history; every entry was unnamed before (checked above)
