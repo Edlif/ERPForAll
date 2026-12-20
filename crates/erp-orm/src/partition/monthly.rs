@@ -42,7 +42,9 @@ pub(crate) async fn existing(
     let rows = tx
         .query(
             "SELECT c.relname::text, pg_get_partkeydef(c.oid),
-                to_regclass(format('erp_keys.%I',c.relname)) IS NOT NULL AND
+                EXISTS (SELECT FROM pg_constraint k
+                  WHERE k.conrelid=to_regclass(format('erp_keys.%I',c.relname))
+                  AND k.contype='p' AND pg_get_constraintdef(k.oid)='PRIMARY KEY (id)') AND
                 (SELECT count(*)=3 FROM pg_trigger WHERE tgrelid=c.oid AND tgenabled='O'
                   AND tgname IN ('erp_global_key','00_global_key','erp_clear_keys'))
          FROM pg_class c WHERE c.relnamespace='public'::regnamespace
@@ -74,23 +76,4 @@ pub(crate) async fn existing(
         found.insert(table);
     }
     Ok(found)
-}
-
-pub(crate) async fn provision(tx: &mut Transaction, specs: &[&ModelSpec]) -> Result<()> {
-    let mut installed = false;
-    for spec in specs {
-        let Some(entry) = declaration(spec) else {
-            continue;
-        };
-        if !installed {
-            tx.batch(include_str!("monthly.sql")).await?;
-            installed = true;
-        }
-        tx.query(
-            "SELECT erp_keys.convert($1,$2,$3,$4)",
-            &[&spec.table, &entry.key, &entry.columns, &entry.globals],
-        )
-        .await?;
-    }
-    Ok(())
 }

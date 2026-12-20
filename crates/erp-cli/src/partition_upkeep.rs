@@ -82,9 +82,36 @@ pub(crate) async fn maintain(orm: &Orm, owner: &Pool) -> Result<PartitionReport>
             .await
             .map_err(|error| Error::db("monthly partition lock failed").with_source(error))?;
         if lock.get::<_, bool>(0) {
-            tx.query("SELECT erp_keys.ensure_months(t, current_date, (current_date + interval '12 months')::date)
-                      FROM unnest($1::text[]) AS names(t) ORDER BY t", &[&tables])
-                .await.map_err(|error| Error::db("monthly partition maintenance failed").with_source(error))?;
+            // The private schema need not exist. Resolve the function only
+            // after finding a monthly parent explicitly migrated by the owner.
+            let parents = tx
+                .query(
+                    "SELECT relname::text FROM pg_class WHERE relnamespace='public'::regnamespace
+                     AND relkind='p' AND relname::text=ANY($1::text[]) ORDER BY relname",
+                    &[&tables],
+                )
+                .await
+                .map_err(|error| Error::db("monthly partition lookup failed").with_source(error))?;
+            for parent in parents {
+                let table: String = parent.get(0);
+                let row = tx
+                    .query_one(
+                        "SELECT erp_keys.prepare_months($1, current_date,
+                            (current_date + interval '12 months')::date, false)",
+                        &[&table],
+                    )
+                    .await
+                    .map_err(|error| {
+                        Error::db("monthly partition maintenance failed").with_source(error)
+                    })?;
+                for month in row.get::<_, Vec<String>>(0) {
+                    tracing::warn!(
+                        table,
+                        month,
+                        "pending transactions require offline partition promotion"
+                    );
+                }
+            }
         }
         tx.commit()
             .await

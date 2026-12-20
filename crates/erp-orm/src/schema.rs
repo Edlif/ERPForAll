@@ -2649,6 +2649,8 @@ impl Transaction {
         check_generated_columns(specs, registry, &cat)?;
         // partitioned leaf models: adopt matching tables, recreate empty ones whose
         // partitioning changes, refuse the ones with rows
+        // Only adopt tables explicitly converted offline by the owner. A normal
+        // install, upgrade or re-plan must retain the public primary key.
         let monthly = crate::partition::monthly::existing(self, registry).await?;
         let states: Vec<crate::partition::sync::TableState<'_>> = specs
             .iter()
@@ -4087,7 +4089,6 @@ impl Transaction {
         if changed_by_steps {
             self.signal_schema_change().await?;
         }
-        crate::partition::monthly::provision(self, specs).await?;
         Ok(steps)
     }
 }
@@ -5138,6 +5139,19 @@ mod tests {
             OnDelete::Cascade
         ));
         assert!(!fk_matches(def, "create_uid", "other", OnDelete::SetNull));
+        let monthly = "FOREIGN KEY (order_id) REFERENCES erp_keys.sale_order(id) ON DELETE CASCADE";
+        assert!(fk_matches(
+            monthly,
+            "order_id",
+            "erp_keys.sale_order",
+            OnDelete::Cascade
+        ));
+        assert!(!fk_matches(
+            monthly,
+            "order_id",
+            "sale_order",
+            OnDelete::Cascade
+        ));
         assert!(fk_matches(
             "FOREIGN KEY (a) REFERENCES t(id) ON DELETE RESTRICT NOT VALID",
             "a",

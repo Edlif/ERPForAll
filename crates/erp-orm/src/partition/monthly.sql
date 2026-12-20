@@ -1,28 +1,81 @@
 -- SPDX-License-Identifier: MIT OR Apache-2.0
--- Owner only. The original relation keeps its OID, incoming FKs and global keys.
+-- Install manually as owner during an offline migration. The original relation
+-- keeps its OID, incoming FKs and global keys. See docs/monthly-transactions.md.
 CREATE SCHEMA IF NOT EXISTS erp_keys;
 CREATE SCHEMA IF NOT EXISTS erp_month;
 REVOKE ALL ON SCHEMA erp_keys, erp_month FROM PUBLIC;
 
-CREATE OR REPLACE FUNCTION erp_keys.ensure_months(src text, first_month date, last_month date)
-RETURNS void LANGUAGE plpgsql SET search_path = pg_catalog AS $body$
+-- Online upkeep creates empty ranges only. The owner can move transactions
+-- offline, without firing document delete/insert hooks or cascading into children.
+CREATE OR REPLACE FUNCTION erp_keys.prepare_months(src text, first_month date, last_month date, promote boolean)
+RETURNS text[] LANGUAGE plpgsql SET search_path = pg_catalog AS $body$
 DECLARE
+    parent regclass := format('public.%I',src)::regclass;
+    pending text := src || '_pending';
+    key_name name;
     d date;
+    until_day date;
     leaf text;
+    occupied boolean;
+    cols text;
+    deferred_months text[] := '{}';
 BEGIN
     IF NOT EXISTS (SELECT FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
                    WHERE n.nspname='erp_keys' AND c.relname=src AND c.relkind='r') THEN
         RAISE EXCEPTION 'No key table for %', src;
     END IF;
+    SELECT a.attname INTO STRICT key_name
+        FROM pg_partitioned_table p JOIN pg_attribute a
+          ON a.attrelid=p.partrelid AND a.attnum=p.partattrs[0]
+        WHERE p.partrelid=parent AND p.partstrat='r' AND p.partnatts=1;
     FOR d IN SELECT generate_series(date_trunc('month',first_month::timestamp),
                         date_trunc('month',last_month::timestamp),interval '1 month')::date
     LOOP
         leaf := src || '_' || to_char(d,'YYYYMM');
-        IF to_regclass(format('erp_month.%I',leaf)) IS NULL THEN
+        IF to_regclass(format('erp_month.%I',leaf)) IS NOT NULL THEN
+            CONTINUE;
+        END IF;
+        -- Keep the overlap check and attach atomic with respect to normal writes.
+        EXECUTE format('LOCK TABLE public.%I IN ACCESS EXCLUSIVE MODE',src);
+        until_day := (d+interval '1 month')::date;
+        occupied := false;
+        IF to_regclass(format('erp_month.%I',pending)) IS NOT NULL THEN
+            EXECUTE format('SELECT EXISTS (SELECT FROM erp_month.%I WHERE %I >= $1 AND %I < $2)',
+                pending,key_name,key_name) INTO occupied USING d,until_day;
+        END IF;
+        IF NOT occupied THEN
             EXECUTE format('CREATE TABLE erp_month.%I PARTITION OF public.%I FOR VALUES FROM (%L) TO (%L)',
-                           leaf,src,d,(d+interval '1 month')::date);
+                           leaf,src,d,until_day);
+        ELSIF promote IS TRUE THEN
+            SELECT string_agg(quote_ident(attname),',' ORDER BY attnum) INTO cols
+                FROM pg_attribute WHERE attrelid=parent AND attnum>0 AND NOT attisdropped AND attgenerated='';
+            -- Detach removes the parent's cloned triggers. Both tables are plain
+            -- storage during the move. Reattach validates bounds and restores hooks.
+            EXECUTE format('ALTER TABLE public.%I DETACH PARTITION erp_month.%I',src,pending);
+            IF EXISTS (SELECT FROM pg_trigger WHERE tgrelid=format('erp_month.%I',pending)::regclass
+                       AND NOT tgisinternal) THEN
+                RAISE EXCEPTION 'Unexpected local trigger on %', pending;
+            END IF;
+            EXECUTE format('CREATE TABLE erp_month.%I (LIKE public.%I INCLUDING DEFAULTS
+                            INCLUDING GENERATED INCLUDING CONSTRAINTS)',leaf,src);
+            EXECUTE format('WITH moved AS (DELETE FROM erp_month.%1$I WHERE %2$I >= $1 AND %2$I < $2
+                            RETURNING %3$s) INSERT INTO erp_month.%4$I (%3$s) SELECT %3$s FROM moved',
+                           pending,key_name,cols,leaf) USING d,until_day;
+            EXECUTE format('ALTER TABLE public.%I ATTACH PARTITION erp_month.%I FOR VALUES FROM (%L) TO (%L)',
+                           src,leaf,d,until_day);
+            EXECUTE format('ALTER TABLE public.%I ATTACH PARTITION erp_month.%I DEFAULT',src,pending);
+        ELSE
+            deferred_months := array_append(deferred_months,to_char(d,'YYYY-MM'));
         END IF;
     END LOOP;
+    RETURN deferred_months;
+END $body$;
+REVOKE ALL ON FUNCTION erp_keys.prepare_months(text,date,date,boolean) FROM PUBLIC;
+
+CREATE OR REPLACE FUNCTION erp_keys.ensure_months(src text, first_month date, last_month date)
+RETURNS void LANGUAGE plpgsql SET search_path = pg_catalog AS $body$
+BEGIN
+    PERFORM erp_keys.prepare_months(src,first_month,last_month,true);
 END $body$;
 REVOKE ALL ON FUNCTION erp_keys.ensure_months(text,date,date) FROM PUBLIC;
 
@@ -70,6 +123,11 @@ BEGIN
        OR EXISTS (SELECT FROM pg_inherits WHERE inhparent=original OR inhrelid=original)
        OR NOT EXISTS (SELECT FROM pg_constraint WHERE conrelid=original AND contype='p'
                      AND pg_get_constraintdef(oid)='PRIMARY KEY (id)')
+       -- Incoming references stay on the original relation. A different
+       -- referenced key could lose its columns during the conversion.
+       OR EXISTS (SELECT FROM pg_constraint c WHERE c.confrelid=original AND c.contype='f'
+                  AND c.confkey IS DISTINCT FROM ARRAY[(SELECT attnum FROM pg_attribute
+                      WHERE attrelid=original AND attname='id')])
        OR EXISTS (SELECT FROM pg_trigger WHERE tgrelid=original AND NOT tgisinternal AND tgenabled NOT IN ('O','A'))
        OR EXISTS (SELECT FROM pg_index i JOIN pg_class c ON c.oid=i.indexrelid WHERE indrelid=original
                   AND (NOT indisvalid OR ((indisunique OR indisexclusion) AND NOT indisprimary
@@ -137,6 +195,13 @@ BEGIN
     FOR r IN SELECT c.relname FROM pg_index i JOIN pg_class c ON c.oid=i.indexrelid
             WHERE indrelid=original AND NOT indisprimary AND NOT c.relname=ANY(globals) LOOP
         EXECUTE format('DROP INDEX erp_keys.%I',r.relname);
+    END LOOP;
+    FOREACH item IN ARRAY globals LOOP
+        IF NOT EXISTS (SELECT FROM pg_index WHERE indrelid=original
+                       AND indexrelid=to_regclass(format('erp_keys.%I',item))
+                       AND indisvalid AND (indisunique OR indisexclusion)) THEN
+            RAISE EXCEPTION 'Missing global key % on %',item,src;
+        END IF;
     END LOOP;
     SELECT string_agg(format('%I',x),','),string_agg(format('NEW.%I',x),','),
            string_agg(format('%I=NEW.%I',x,x),',') FILTER (WHERE x<>'id'),
