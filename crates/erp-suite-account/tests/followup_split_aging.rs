@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 //! Follow-up aging of posted invoices with several payment-term installments: each open installment
 //! ages on its own maturity, an invoice counts once as overdue, and the drill-down lists the invoices
-//! with an overdue open installment, as the journal dashboard's Late stat does.
+//! with overdue receivables in company currency.
 #![allow(clippy::unwrap_used, reason = "integration test fixtures")]
 
 use erp_sdk::serde_json::Value as Json;
@@ -158,14 +158,18 @@ async fn customer(tx: &mut Transaction, books: &Books, name: &str) -> Result<i64
     Ok(pid)
 }
 
-/// A payment term with one percent installment per `(percent, days after the invoice date)` pair.
-async fn payment_term(tx: &mut Transaction, books: &Books, lines: &[(&str, i32)]) -> Result<i64> {
+/// Each line specifies its kind, value and number of days after the invoice date.
+async fn payment_term(
+    tx: &mut Transaction,
+    books: &Books,
+    lines: &[(&str, &str, i32)],
+) -> Result<i64> {
     let commands: Vec<Command> = lines
         .iter()
-        .map(|&(value, days)| {
+        .map(|&(kind, value, days)| {
             Command::create(
                 RawVals::new()
-                    .set_cell("value", text("percent"))
+                    .set_cell("value", text(kind))
                     .set_cell("value_amount", amount(value))
                     .set_cell("nb_days", Cell::Int(days)),
             )
@@ -340,7 +344,7 @@ async fn split_installments_age_each_line_on_its_own_maturity() {
 async fn straddling_installments(tx: &mut Transaction) -> Result<()> {
     let books = setup(tx).await?;
     let pid = customer(tx, &books, "Straddling").await?;
-    let term = payment_term(tx, &books, &[("50", 0), ("50", 110)]).await?;
+    let term = payment_term(tx, &books, &[("percent", "50", 0), ("percent", "50", 110)]).await?;
     let inv = invoice(tx, &books, pid, term).await?;
     let (report, f) = followup(tx, &books, pid).await?;
     assert_eq!(f.total_due, dec("100"));
@@ -372,7 +376,7 @@ async fn two_overdue_installments(tx: &mut Transaction) -> Result<()> {
     let books = setup(tx).await?;
     let pid = customer(tx, &books, "Two late").await?;
     let other = customer(tx, &books, "Other customer").await?;
-    let term = payment_term(tx, &books, &[("50", 0), ("50", 30)]).await?;
+    let term = payment_term(tx, &books, &[("percent", "50", 0), ("percent", "50", 30)]).await?;
     let inv = invoice(tx, &books, pid, term).await?;
     let other_inv = invoice(tx, &books, other, term).await?;
     let (report, f) = followup(tx, &books, pid).await?;
@@ -404,7 +408,7 @@ async fn single_overdue_installment_control() {
 async fn single_overdue_installment(tx: &mut Transaction) -> Result<()> {
     let books = setup(tx).await?;
     let pid = customer(tx, &books, "Single").await?;
-    let term = payment_term(tx, &books, &[("100", 0)]).await?;
+    let term = payment_term(tx, &books, &[("percent", "100", 0)]).await?;
     let inv = invoice(tx, &books, pid, term).await?;
     let (report, f) = followup(tx, &books, pid).await?;
     assert_eq!(f.total_due, dec("100"));
@@ -415,6 +419,67 @@ async fn single_overdue_installment(tx: &mut Transaction) -> Result<()> {
     assert_eq!(f.status, "in_need_of_action");
     assert_eq!(drill_ids(tx, &books, report).await?, vec![inv]);
     assert_eq!(late_stat(tx, &books).await?, (1, dec("100"), vec![inv]));
+    Ok(())
+}
+
+#[tokio::test]
+async fn missing_maturity_uses_header_due_date_in_statement_and_drill() {
+    let h = harness().await;
+    let mut tx = h.begin().await.unwrap();
+    missing_maturity(&mut tx).await.unwrap();
+    tx.rollback().await.unwrap();
+    drop(tx);
+    h.cleanup().await.unwrap();
+}
+
+async fn missing_maturity(tx: &mut Transaction) -> Result<()> {
+    let books = setup(tx).await?;
+    let pid = customer(tx, &books, "Missing maturity").await?;
+    let late_term = payment_term(tx, &books, &[("percent", "100", 20)]).await?;
+    let future_term = payment_term(tx, &books, &[("percent", "100", 110)]).await?;
+    let late = invoice(tx, &books, pid, late_term).await?;
+    let future = invoice(tx, &books, pid, future_term).await?;
+    let terms = Domain::field("move_id")?.in_(vec![late, future])
+        & Domain::field("display_type")?.eq("payment_term");
+    let lines = books
+        .env
+        .records("account.move.line")?
+        .search(tx, &terms)
+        .await?;
+    assert_eq!(lines.len(), 2);
+    lines
+        .write(tx, RawVals::new().set_cell("date_maturity", Cell::Null))
+        .await?;
+
+    let (report, f) = followup(tx, &books, pid).await?;
+    assert_eq!(f.total_due, dec("200"));
+    assert_eq!(f.total_overdue, dec("100"));
+    assert_eq!(f.max_days, 40);
+    assert_eq!(f.overdue_count, 1);
+    assert_eq!(drill_ids(tx, &books, report).await?, vec![late]);
+    Ok(())
+}
+
+#[tokio::test]
+async fn past_credit_installment_does_not_open_a_future_invoice() {
+    let h = harness().await;
+    let mut tx = h.begin().await.unwrap();
+    past_credit_installment(&mut tx).await.unwrap();
+    tx.rollback().await.unwrap();
+    drop(tx);
+    h.cleanup().await.unwrap();
+}
+
+async fn past_credit_installment(tx: &mut Transaction) -> Result<()> {
+    let books = setup(tx).await?;
+    let pid = customer(tx, &books, "Credit installment").await?;
+    let term = payment_term(tx, &books, &[("fixed", "-50", 0), ("percent", "100", 110)]).await?;
+    invoice(tx, &books, pid, term).await?;
+    let (report, f) = followup(tx, &books, pid).await?;
+    assert_eq!(f.total_due, dec("100"));
+    assert_eq!(f.total_overdue, Decimal::ZERO);
+    assert_eq!(f.overdue_count, 0);
+    assert!(drill_ids(tx, &books, report).await?.is_empty());
     Ok(())
 }
 
@@ -432,7 +497,7 @@ async fn settled_overdue_installment_is_not_reported() {
 async fn settled_overdue_installment(tx: &mut Transaction) -> Result<()> {
     let books = setup(tx).await?;
     let pid = customer(tx, &books, "Settled").await?;
-    let term = payment_term(tx, &books, &[("50", 0), ("50", 110)]).await?;
+    let term = payment_term(tx, &books, &[("percent", "50", 0), ("percent", "50", 110)]).await?;
     let inv = invoice(tx, &books, pid, term).await?;
     tx.flush().await?;
     let overdue_day = Date::from_days(books.today.days() - 60);

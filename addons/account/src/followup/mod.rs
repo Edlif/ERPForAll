@@ -18,11 +18,23 @@ pub struct OverdueSummary {
     pub status: &'static str,
 }
 
-/// Classifies open customer installments `(move_id, due_date, amount_residual)` against `today` and
-/// configured follow-up levels `(level_id, delay_days)`. An invoice counts once in `overdue_count`,
-/// however many of its installments are overdue.
+/// Classifies open customer invoices `(due_date, amount_residual)` against `today` and configured
+/// follow-up levels `(level_id, delay_days)`.
 pub fn classify_overdue(
-    invoices: &[(i64, Date, Decimal)],
+    invoices: &[(Date, Decimal)],
+    today: Date,
+    levels: &[(i64, i32)],
+) -> OverdueSummary {
+    let rows = invoices
+        .iter()
+        .enumerate()
+        .map(|(id, &(date, amount))| (id, date, amount));
+    classify_installments(rows, today, levels)
+}
+
+/// Each installment ages independently, but each invoice counts at most once.
+fn classify_installments<K: Ord>(
+    installments: impl IntoIterator<Item = (K, Date, Decimal)>,
     today: Date,
     levels: &[(i64, i32)],
 ) -> OverdueSummary {
@@ -32,7 +44,7 @@ pub fn classify_overdue(
     let mut overdue_moves = BTreeSet::new();
     let mut max_days_overdue = 0i32;
 
-    for &(move_id, due, residual) in invoices {
+    for (move_id, due, residual) in installments {
         if residual <= Decimal::ZERO {
             continue;
         }
@@ -81,20 +93,23 @@ fn db(err: impl std::fmt::Display) -> Error {
     Error::db(format!("Follow-up query failed: {err}"))
 }
 
-/// Open customer installments due before `today`, with the same eligibility as the journal dashboard's
-/// Late stat (`installments::open_terms`), so the drill-down lists exactly the lines that stat counts.
+/// Match the positive company-currency amounts and date fallback in `action_compute_overdue`.
 fn overdue_installments(today: Date) -> Result<Domain> {
     let open_item = Domain::field("open_item_ids")?;
-    let unmatched = open_item.not_any(Domain::TRUE)
-        & (Domain::field("balance")?.ne(0) | Domain::field("amount_currency")?.ne(0));
-    let allocated = open_item.any(
-        Domain::field("amount_residual")?.ne(0) | Domain::field("amount_residual_currency")?.ne(0),
-    );
+    let unmatched = open_item.not_any(Domain::TRUE) & Domain::field("balance")?.gt(0);
+    let allocated = open_item.any(Domain::field("amount_residual")?.gt(0));
+    let cutoff = today.to_string();
+    let mut header = Domain::field("date")?.lt(cutoff.as_str());
+    for field in ["invoice_date", "invoice_date_due"] {
+        let date = Domain::field(field)?;
+        header = date.lt(cutoff.as_str()) | (date.eq(false) & header);
+    }
+    let maturity = Domain::field("date_maturity")?;
     Ok(Domain::and([
         Domain::field("display_type")?.eq("payment_term"),
         Domain::field("full_reconcile_id")?.eq(false),
         unmatched | allocated,
-        Domain::field("date_maturity")?.lt(today.to_string()),
+        maturity.lt(cutoff) | (maturity.eq(false) & Domain::field("move_id")?.any(header)),
     ]))
 }
 
@@ -398,7 +413,7 @@ impl AccountFollowupReport {
                 .map(|r| Ok((r.try_get(0).map_err(db)?, r.try_get(1).map_err(db)?)))
                 .collect::<Result<_>>()?;
 
-            let mut summary_calc = classify_overdue(&pairs, today, &levels);
+            let mut summary_calc = classify_installments(pairs, today, &levels);
             if !credit_offset.is_zero() {
                 summary_calc.total_due =
                     (summary_calc.total_due + credit_offset).max(Decimal::ZERO);
@@ -551,7 +566,7 @@ impl AccountFollowupReport {
 
 #[cfg(test)]
 mod tests {
-    use super::classify_overdue;
+    use super::{classify_installments, classify_overdue};
     use erp_sdk::{Date, Decimal};
     use std::str::FromStr;
 
@@ -560,17 +575,14 @@ mod tests {
         let today = Date::from_ymd(2026, 11, 25).unwrap();
         let invoices = vec![
             (
-                1,
                 Date::from_ymd(2026, 10, 20).unwrap(),
                 Decimal::from_str("250.50").unwrap(),
             ), // 36 days overdue
             (
-                2,
                 Date::from_ymd(2026, 11, 5).unwrap(),
                 Decimal::from_str("100.25").unwrap(),
             ), // 20 days overdue
             (
-                3,
                 Date::from_ymd(2026, 12, 10).unwrap(),
                 Decimal::from_str("400.00").unwrap(),
             ), // future
@@ -605,7 +617,7 @@ mod tests {
                 Decimal::from_str("5.00").unwrap(),
             ), // future
         ];
-        let res = classify_overdue(&installments, today, &[(1, 15), (2, 30)]);
+        let res = classify_installments(installments, today, &[(1, 15), (2, 30)]);
         assert_eq!(res.overdue_count, 1);
         assert_eq!(res.total_overdue, Decimal::from_str("30.00").unwrap());
         assert_eq!(res.max_days_overdue, 55);
