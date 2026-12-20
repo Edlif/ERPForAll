@@ -116,7 +116,7 @@ pub use outbox::delivery::{
 };
 mod parent_store;
 mod partition;
-pub use partition::monthly::{MONTHLY_TABLES, MonthlyTable};
+pub use partition::monthly::{MONTHLY_TABLES, MonthlyTable, monthly_migration_sql};
 pub mod pool;
 mod precision;
 mod predicate;

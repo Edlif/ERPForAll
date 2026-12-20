@@ -26,6 +26,29 @@ exclusive locks and rewrites each selected table regardless of the ORM's
 `large_table_rows` setting. Back up the database and release together, stop
 application processes and writers, and schedule a maintenance window.
 
+## Adding a document model
+
+Measure a slow date-bounded query and the cost of posting before selecting a table.
+A native addon can opt a model into the migration planner with one declaration.
+
+```rust
+erp_sdk::monthly_table!("example.order", "date_order");
+```
+
+Use a stored date or datetime field. For unique or exclusion constraints that span
+months, declare the extra stored columns and global index names as in
+`addons/account/src/lib.rs`. Do not combine this with leaf retention. The existing
+leaf policy can retire data. Monthly document storage keeps all history.
+
+Ask the ORM for the SQL from the installed registry. This call only returns text.
+
+```rust
+let sql = erp_sdk::monthly_migration_sql(orm.registry(), "example.order")?;
+```
+
+Review the statement and the dependencies below. Compare plans, latency and
+write throughput on a disposable copy before scheduling an owner migration.
+
 ## Owner migration
 
 Run `psql -X -v ON_ERROR_STOP=1` from the release source root with the database
@@ -40,7 +63,7 @@ SELECT erp_keys.convert('sale_order_line','date_order','{}','{}');
 COMMIT;
 ```
 
-The declarations live in `addons/base/src/monthly.rs`. Supply the exact key,
+The declarations live in the owning addons. Supply the exact key,
 extra columns and global indexes for the selected table.
 
 | Table | Key | Extra columns | Global indexes |

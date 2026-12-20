@@ -6,6 +6,11 @@ mod accounting;
 
 use erp_sdk::SUPERUSER_ID;
 
+// Deliberately invalid declarations local to this test binary.
+erp_sdk::monthly_table!("account.account", "name");
+erp_sdk::monthly_table!("res.company", "create_date");
+erp_sdk::monthly_table!("res.company", "write_date");
+
 #[test]
 fn ordinary_sync_preserves_public_keys_and_adopts_only_migrated_tables() {
     accounting::big_stack(check_storage);
@@ -14,6 +19,22 @@ fn ordinary_sync_preserves_public_keys_and_adopts_only_migrated_tables() {
 async fn check_storage() {
     let (db, orm) = accounting::install().await;
     let client = db.client().await.unwrap();
+    let registry = orm.registry();
+    assert!(erp_orm::monthly_migration_sql(registry, "missing.model").is_err());
+    assert!(erp_orm::monthly_migration_sql(registry, "res.partner").is_err());
+    assert!(
+        erp_orm::monthly_migration_sql(registry, "account.account")
+            .unwrap_err()
+            .message()
+            .contains("Invalid monthly storage fields")
+    );
+    assert!(
+        erp_orm::monthly_migration_sql(registry, "res.company")
+            .unwrap_err()
+            .message()
+            .contains("Conflicting partition")
+    );
+    let migration = erp_orm::monthly_migration_sql(registry, "account.move").unwrap();
     let models =
         ["account.move", "account.move.line"].map(|name| orm.registry().model(name).unwrap().id);
     let mut tx = orm.begin(SUPERUSER_ID).await.unwrap();
@@ -34,11 +55,10 @@ async fn check_storage() {
         .await
         .unwrap();
     // Convert only the document. Force sync to rebuild its line reference.
+    client.batch_execute(&migration).await.unwrap();
     client
         .batch_execute(
-            "SELECT erp_keys.convert('account_move','date',
-                 '{full_reversal_of_id,state}','{account_move_full_reversal}');
-             DO $$ DECLARE fk name;
+            "DO $$ DECLARE fk name;
              BEGIN
                  SELECT c.conname INTO STRICT fk FROM pg_constraint c
                  JOIN pg_attribute a ON a.attrelid=c.conrelid AND a.attnum=c.conkey[1]
@@ -65,4 +85,8 @@ async fn check_storage() {
             .await
             .unwrap();
     }
+    drop(tx);
+    drop(client);
+    drop(orm);
+    db.cleanup().await.unwrap();
 }

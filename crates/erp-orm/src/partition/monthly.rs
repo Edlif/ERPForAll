@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 //! Monthly transaction storage with a private, globally unique document key.
 use crate::Transaction;
-use erp_fields::{Error, Result};
+use erp_fields::{Error, FieldType, Result};
 use erp_registry::{ModelSpec, Registry};
 use std::collections::BTreeSet;
 
@@ -24,6 +24,53 @@ pub static MONTHLY_TABLES: [MonthlyTable];
 
 pub(crate) fn declaration(spec: &ModelSpec) -> Option<&'static MonthlyTable> {
     MONTHLY_TABLES.iter().find(|entry| entry.model == spec.name)
+}
+
+/// Produce one reviewable migration statement without changing the database.
+/// Run it as the owner after loading the matching monthly SQL in an offline transaction.
+///
+/// # Errors
+/// Reject absent or ambiguous declarations, non-stored time keys, missing integrity
+/// columns and models already using the leaf partition retention policy.
+pub fn monthly_migration_sql(registry: &Registry, model: &str) -> Result<String> {
+    let spec = registry
+        .model(model)
+        .ok_or_else(|| Error::validation(format!("Unknown model {model}")))?;
+    let mut entries = MONTHLY_TABLES.iter().filter(|entry| entry.model == model);
+    let entry = entries
+        .next()
+        .ok_or_else(|| Error::validation(format!("No monthly storage declaration for {model}")))?;
+    if entries.next().is_some() || spec.partition.is_some() {
+        return Err(Error::validation(format!(
+            "Conflicting partition declarations for {model}"
+        )));
+    }
+    if !spec.field(entry.key).is_some_and(|field| {
+        field.store && matches!(field.ty, FieldType::Date | FieldType::Datetime)
+    }) || entry
+        .columns
+        .iter()
+        .any(|column| !spec.field(column).is_some_and(|f| f.store))
+    {
+        return Err(Error::validation(format!(
+            "Invalid monthly storage fields for {model}"
+        )));
+    }
+    let array = |values: &[&str]| {
+        let items = values
+            .iter()
+            .map(|v| erp_sql::literal(v))
+            .collect::<Vec<_>>()
+            .join(", ");
+        format!("ARRAY[{items}]::text[]")
+    };
+    Ok(format!(
+        "SELECT erp_keys.convert({}, {}, {}, {});",
+        erp_sql::literal(&spec.table),
+        erp_sql::literal(entry.key),
+        array(entry.columns),
+        array(entry.globals)
+    ))
 }
 
 pub(crate) async fn existing(
