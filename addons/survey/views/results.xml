@@ -136,4 +136,8 @@
     <menuitem id="menu_invites" name="Invitations" action="action_invitations" sequence="30"/>
     <menuitem id="menu_inputs" name="Responses" action="action_inputs" sequence="40"/>
   </menuitem>
+  <record id="menu_surveys" model="ir.ui.menu"><field name="web_icon">lucide:clipboard-list</field></record>
+  <record id="menu_questions" model="ir.ui.menu"><field name="web_icon">lucide:message-square</field></record>
+  <record id="menu_invites" model="ir.ui.menu"><field name="web_icon">lucide:send</field></record>
+  <record id="menu_inputs" model="ir.ui.menu"><field name="web_icon">lucide:inbox</field></record>
 </erp>
