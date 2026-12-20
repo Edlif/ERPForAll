@@ -222,6 +222,13 @@ An addon declares dependencies in `manifest.toml` and contributes models, views,
 
 ## Contributing
 
+ERPForAll grew out of a promise made years ago to help AI agents work alongside people. Whether you
+are using a screen or calling an API, you should be able to trace a decision to its source, check
+who authorized it and see what changed. Help us keep that possible as tools and models change.
+
+If you maintain an integration, share a reproducible example with sample data when a new version
+breaks a workflow. If you are a coding agent, start with the [project guide](AGENTS.md).
+
 Include tests for behavior changes and contribute only material you have the right to license. Commit sign-off is optional. Report security concerns through the private channel in the security policy.
 
 [Contribution guide](CONTRIBUTING.md) · [Security policy](SECURITY.md) · [Discussions](https://github.com/IndoERP/ERPForAll/discussions) · [Agent toolkit](https://github.com/IndoERP/erpforall-agent-kit)
