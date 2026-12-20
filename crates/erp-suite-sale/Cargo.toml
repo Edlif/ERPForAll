@@ -26,6 +26,7 @@ erp-addon-purchase-hr.workspace = true
 erp-addon-approvals.workspace = true
 erp-addon-purchase-mail = { workspace = true }
 erp-addon-purchase-payment-status = { workspace = true }
+erp-addon-purchase-three-way-match = { workspace = true }
 erp-addon-purchase_stock = { workspace = true }
 erp-addon-reporting = { workspace = true }
 erp-addon-utm.workspace = true

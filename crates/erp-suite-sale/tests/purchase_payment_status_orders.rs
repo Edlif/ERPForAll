@@ -75,6 +75,7 @@ fn system_for_pool(pool: erp_testkit::deadpool_postgres::Pool) -> ModuleSystem {
             &erp_addon_purchase_mail::ADDON,
             &erp_addon_purchase_stock::ADDON,
             &erp_addon_purchase_payment_status::ADDON,
+            &erp_addon_purchase_three_way_match::ADDON,
         ])
         .build()
         .unwrap()
@@ -100,7 +101,7 @@ fn run(body: impl std::future::Future<Output = ()> + Send + 'static) {
 /// A database with the purchase payment status addon installed, cloned per test.
 async fn installed() -> (TestDb, Orm) {
     let db = TemplateDb::clone_or_init(
-        "erp-suite-sale:purchase-payment-status-orders:v1",
+        "erp-suite-sale:purchase-payment-status-orders:v2",
         |pool| async move {
             let system = system_for_pool(pool);
             let initialized = Box::pin(system.initialize(InitOptions::new()))
@@ -373,6 +374,9 @@ fn posting_and_paying_the_bill_change_a_status_already_read_in_the_transaction()
         drop(db);
     });
 }
+
+#[path = "purchase_payment_status_orders/vendor_credit_match.rs"]
+mod vendor_credit_match;
 
 #[path = "purchase_payment_status_orders/vendor_returns.rs"]
 mod vendor_returns;
