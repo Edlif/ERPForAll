@@ -66,8 +66,8 @@ When placing PgBouncer in front of PostgreSQL:
 - **Prepared Statement Limit**: `max_prepared_statements` must be **explicitly configured** to at least `1024`
   (to match the ORM connection statement cache limit). The default of `200` introduced in PgBouncer 1.24 is too small
   for active ERP workloads.
-- Use **session pooling** (`pool_mode = session`) for application connections, as described in the
-  [deployment guide](../deployment.md). During a [journal numbering retry](../addon-guide/accounting-numbering.md#concurrency)
+- Use **session pooling** (`pool_mode = session`) for application connections.
+  During a [journal numbering retry](../addon-guide/accounting-numbering.md#concurrency)
   the same backend must hold the queue position across two transactions. Transaction pooling can leave
   a session lock on a different backend.
 

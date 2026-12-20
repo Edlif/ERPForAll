@@ -60,8 +60,9 @@ let numbers = assign_numbers(tx, wait, &requests).await?;
 1. groups the requests by chain and orders each chain's documents by `(date, reference, id)`, a missing reference
    sorting as empty text and text compared by code point (the reference's posting order);
 2. sets the configured wait as the transaction's `lock_timeout` and takes transaction advisory locks for the batch in ascending key order.
-3. creates the missing chain rows, then locks every chain row of the batch with `SELECT ... FOR UPDATE`, in
-   `(journal_id, kind, period_key)` order (lock step 4 of ADR 0048 D2.1);
+3. locks existing chain rows with `SELECT ... FOR UPDATE` in `(journal_id, kind, period_key)` order.
+   If any rows are missing, it creates just those rows and locks the complete batch in the same order
+   (lock step 4 of ADR 0048 D2.1);
 4. raises each chain's counter with one `UPDATE` and renders the names with the pattern;
 5. puts the transaction's own `lock_timeout` back and returns the numbers in request order.
 
@@ -90,6 +91,7 @@ and releases the session locks. A known lock queue replaces the random retry del
 connection or session pooling. A timeout or cancellation during the transfer closes the connection.
 The retry still validates the documents and allocates numbers at the end. The retry limit is unchanged.
 
+<a id="native-journal-writes"></a>
 ### Repeated native writes to one journal
 
 When a native writer knows the destination journal before it opens a transaction, pass that journal
