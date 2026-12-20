@@ -2,7 +2,7 @@
 schema: 1
 id: developer/addon-guide/accounting-numbering
 title: "Journal entry numbering: number chains and the allocation point"
-description: "How the account addon gives gap-free numbers to journal entries: one chain row per journal, kind and period, locked in a fixed order in the last step of posting, with a configured wait and no retry loop."
+description: "How the account addon gives gap-free numbers to journal entries: one chain row per journal, kind and period, locked in a fixed order in the last step of posting, with a bounded wait and whole-transaction retries."
 audience: developer
 kind: reference
 module: account
@@ -59,7 +59,7 @@ let numbers = assign_numbers(tx, wait, &requests).await?;
 
 1. groups the requests by chain and orders each chain's documents by `(date, reference, id)`, a missing reference
    sorting as empty text and text compared by code point (the reference's posting order);
-2. sets the configured wait as the transaction's `lock_timeout`;
+2. sets the configured wait as the transaction's `lock_timeout` and takes transaction advisory locks for the batch in ascending key order.
 3. creates the missing chain rows, then locks every chain row of the batch with `SELECT ... FOR UPDATE`, in
    `(journal_id, kind, period_key)` order (lock step 4 of ADR 0048 D2.1);
 4. raises each chain's counter with one `UPDATE` and renders the names with the pattern;
@@ -75,11 +75,20 @@ itself refuses a duplicate number, whatever path wrote it.
 
 | Situation | What happens |
 |---|---|
-| Two postings take numbers of the same chain | the second waits for the first. When the first commits, the second fails with `Concurrency`/`40001` (a `REPEATABLE READ` transaction may not see the new counter); `Orm::run` runs its unit again and it takes the next number. Keep posting inside `Orm::run`. |
+| Two postings take numbers of the same chain | A stale snapshot raises `Concurrency`/`40001`. The ORM or RPC runner queues the next attempt for the same chains before it reads the new counters. |
 | A posting rolls back, or a savepoint around the numbering rolls back | the counter rolls back with it: the next posting gets the same number, so no gap appears |
 | The chain is held longer than the configured wait | the call fails with `Lock`, SQLSTATE `55P03` and `Condition::LockTimeout`, naming the chain and the setting. It is never retried, by this service or by `Orm::run`. |
-| A transaction that has not reached the numbering step | holds no chain lock and blocks no other posting |
+| A first attempt that has not reached the numbering step | holds no chain lock and blocks no other posting |
 | One batch asks for a chain with two patterns or two companies, an undeclared kind, a document twice, or a fiscal pattern without a fiscal year | `Validation` (or `Programming` for the missing fiscal year), before any statement |
+
+Keep posting inside `Orm::run`, `Orm::run_with_options` or a write RPC. A caller managing its own
+transaction still receives the serialization failure and must roll back the whole unit.
+
+On a numbering conflict the runner waits on the same PostgreSQL session before the retry takes its
+`REPEATABLE READ` snapshot, including credential checks. It transfers the locks to the new transaction
+and releases the session locks. This also coordinates different application processes. Use a direct
+connection or session pooling. A timeout or cancellation during the transfer closes the connection.
+The retry still validates the documents and allocates numbers at the end. The retry limit is unchanged.
 
 <a id="setting"></a>
 ## The lock-wait parameter

@@ -543,3 +543,58 @@ async fn retry_works_with_a_single_connection_pool() {
     drop(orm);
     h.cleanup().await.unwrap();
 }
+
+#[tokio::test]
+async fn cancelling_a_retry_mid_queue_releases_the_partial_session_locks() {
+    let h = support::orm().await;
+    let mut holder = h.begin().await.unwrap();
+    holder
+        .query("SELECT pg_advisory_xact_lock(802)", &[])
+        .await
+        .unwrap();
+    let conflict = erp_orm::Transaction::retry_with_locks(
+        Error::new(ErrorKind::Concurrency, "conflict").with_sqlstate(Some("40001".into())),
+        vec![802, 801, 801],
+        10000,
+        "held".into(),
+    );
+    let retry = async {
+        let mut tx = h
+            .orm()
+            .begin_opts(BeginOptions::new(SUPERUSER_ID).retry_after(&conflict))
+            .await?;
+        tx.query("SELECT 1", &[]).await
+    };
+    // Wait for the partial acquisition, then drop the pending opening flight.
+    let waiting = async {
+        loop {
+            if !holder.query(
+                "SELECT 1 FROM pg_locks WHERE database = (SELECT oid FROM pg_database WHERE datname = current_database()) \
+                 AND locktype = 'advisory' AND objid = 801 AND granted", &[]
+            ).await.unwrap().is_empty() {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    };
+    tokio::select! {
+        result = retry => panic!("retry should be waiting: {result:?}"),
+        result = tokio::time::timeout(Duration::from_secs(5), waiting) => result.unwrap(),
+    }
+    holder.rollback().await.unwrap();
+    let mut probe = h.begin().await.unwrap();
+    let available = tokio::time::timeout(
+        Duration::from_secs(3),
+        probe.query(
+            "SELECT pg_advisory_xact_lock(801), pg_advisory_xact_lock(802)",
+            &[],
+        ),
+    )
+    .await;
+    available
+        .expect("cancelled retry leaked a session lock")
+        .unwrap();
+    probe.rollback().await.unwrap();
+    drop((holder, probe));
+    h.cleanup().await.unwrap();
+}

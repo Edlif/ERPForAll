@@ -28,6 +28,7 @@ pub(crate) mod cursors;
 mod lifecycle_open;
 mod pipelined;
 pub(crate) mod raw_row;
+mod retry_locks;
 mod run_options;
 pub use run_options::{RetryPolicy, RunFailure, RunOptions, require_top_level_unit};
 pub(crate) mod scoped_ids;
@@ -1510,6 +1511,7 @@ impl Orm {
         options: BeginOptions,
     ) -> Result<(Transaction, Option<PrincipalHint>)> {
         let BeginOptions {
+            retry_locks,
             principal,
             hint,
             context,
@@ -1644,6 +1646,7 @@ impl Orm {
             base_installing: false,
             connection_tainted: false,
             initial_locks: None,
+            retry_locks,
             strings_unsure: false,
             operation: None,
             orm_id: self.id(),
@@ -1714,7 +1717,7 @@ impl Orm {
 
     async fn run_attempts<T, F>(
         &self,
-        options: RunOptions,
+        mut options: RunOptions,
         work: &mut F,
     ) -> std::result::Result<T, RunFailure>
     where
@@ -1760,6 +1763,7 @@ impl Orm {
                 Err((error, true))
                     if options.accepts(&error) && attempt < options.retry.attempts =>
                 {
+                    options.begin = options.begin.retry_after(&error);
                     tokio::time::sleep(options.retry.delay(attempt)).await;
                 }
                 Err((error, retry_allowed)) => {
@@ -1995,6 +1999,7 @@ impl ReadAuditOwner {
 #[derive(Debug, Clone)]
 #[must_use = "pass it to Orm::begin_opts"]
 pub struct BeginOptions {
+    retry_locks: Option<Arc<retry_locks::RetryLocks>>,
     operation_identity: Option<Arc<crate::OperationIdentity>>,
     /// [`BeginOptions::request`].
     request: Option<Arc<crate::RequestInfo>>,
@@ -2051,6 +2056,7 @@ impl BeginOptions {
     /// P6's lint lists this entry.
     pub fn for_principal(principal: Principal) -> Self {
         Self {
+            retry_locks: None,
             operation_identity: None,
             request: None,
             principal,
@@ -2716,6 +2722,7 @@ pub struct Transaction {
     connection_tainted: bool,
     /// Internal lifecycle opening statement, consumed before all signal/snapshot reads.
     initial_locks: Option<String>,
+    retry_locks: Option<Arc<retry_locks::RetryLocks>>,
     /// The server reported a new `standard_conforming_strings` or `client_encoding` on this
     /// transaction object's connection ([`Transaction::note_string_reading`], review round 5, M3):
     /// from then on every raw statement is unknown to the classifiers, and a read-intent

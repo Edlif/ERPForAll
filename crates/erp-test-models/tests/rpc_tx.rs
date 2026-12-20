@@ -19,6 +19,10 @@ use erp_test_models::test_rpc::{ATTEMPTS, HOOKS, READS};
 use serde_json::json;
 use support::rpc::*;
 
+// The two retry probes reset the same fixture counters. Only their callers need
+// isolation from each other. The competing RPCs inside the test still run together.
+static RETRY_PROBES: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
 fn read_guard(method: &str, op: &str) -> String {
     format!(
         "'test_rpc.effects.{method}' is declared effect = read but tried to {op}; declare effect \
@@ -102,6 +106,7 @@ async fn call_kw_read_methods_that_write_are_not_retried() {
 
 #[tokio::test]
 async fn conflicts_are_retried_and_integrity_errors_are_not() {
+    let _probe = RETRY_PROBES.lock().await;
     let h = harness().await;
     let id = effect(&h, "shared", 1).await;
     ATTEMPTS.store(0, Ordering::SeqCst);
@@ -221,6 +226,7 @@ impl OrmSource for Counting {
 
 #[tokio::test]
 async fn the_retry_loop() {
+    let _probe = RETRY_PROBES.lock().await;
     let h = harness().await;
     ATTEMPTS.store(0, Ordering::SeqCst);
     let r = call(

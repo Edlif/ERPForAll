@@ -203,6 +203,31 @@ async fn counters(h: &Harness) -> Vec<(i64, String, String, i32)> {
         .collect()
 }
 
+async fn assert_no_advisory_locks(h: &Harness) {
+    let client = h.db().client().await.unwrap();
+    // On an interrupted handoff PostgreSQL may still be closing the discarded session.
+    let started = Instant::now();
+    loop {
+        let held: i64 = client
+            .query_one(
+                "SELECT count(*) FROM pg_locks WHERE locktype = 'advisory' AND granted \
+                 AND database = (SELECT oid FROM pg_database WHERE datname = current_database())",
+                &[],
+            )
+            .await
+            .unwrap()
+            .get(0);
+        if held == 0 {
+            return;
+        }
+        assert!(
+            started.elapsed() < Duration::from_secs(5),
+            "{held} advisory locks remain"
+        );
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+}
+
 /// Wait until some session of the test database waits for a lock.
 async fn until_a_session_waits(h: &Harness) {
     let client = h.db().client().await.unwrap();
@@ -279,6 +304,77 @@ async fn a_concurrent_allocation_waits_and_takes_the_next_number() {
         counters(&h).await,
         [(1, "document".into(), "2026".into(), 3)]
     );
+    h.cleanup().await.unwrap();
+}
+
+#[tokio::test]
+async fn concurrent_batches_on_two_nodes_need_at_most_one_retry_per_writer() {
+    const WRITERS: usize = 8;
+    let (h, company) = harness().await;
+    // The harness has four connections. Split the writers across two independent pools.
+    let pool = erp_orm::pool::create_pool(h.db().config(), WRITERS / 2).unwrap();
+    let peer = erp_orm::Orm::builder(h.registry().clone(), pool)
+        .policy(erp_orm::StaticPolicy::AllowAll)
+        .build()
+        .unwrap();
+    let rows = [(1, d(2026, 3, 1), None), (2, d(2026, 3, 1), None)].repeat(WRITERS);
+    let docs = drafts(&h, company, &rows).await;
+    let inv = invoices();
+    let start = tokio::sync::Barrier::new(WRITERS);
+    let writers = docs.as_chunks::<2>().0.iter().enumerate().map(|(i, pair)| {
+        let (orm, first, second) = if i % 2 == 0 {
+            (h.orm(), pair[0], pair[1])
+        } else {
+            (&peer, pair[1], pair[0])
+        };
+        let batch = [(first, "document", &inv), (second, "document", &inv)];
+        let start = &start;
+        async move {
+            let mut attempts = 0;
+            orm.run(erp_orm::SUPERUSER_ID, erp_orm::Context::new(), async |tx| {
+                attempts += 1;
+                if attempts == 1 {
+                    // Pin every initial snapshot before either chain exists.
+                    tx.query("SELECT count(*) FROM account_sequence_chain", &[])
+                        .await?;
+                    start.wait().await;
+                }
+                let assigned = number(tx, wait(), &batch).await?;
+                assert_eq!(assigned[0].sequence_number, assigned[1].sequence_number);
+                Ok(())
+            })
+            .await
+            .unwrap();
+            attempts
+        }
+    });
+    let mut attempts = tokio::time::timeout(
+        Duration::from_secs(30),
+        futures_util::future::join_all(writers),
+    )
+    .await
+    .expect("all writers must finish");
+    attempts.sort_unstable();
+    let mut expected = [2; WRITERS];
+    expected[0] = 1;
+    assert_eq!(attempts, expected);
+
+    let mut committed = names(&h, &docs).await;
+    committed.sort_unstable();
+    let expected: Vec<_> = (1..=WRITERS)
+        .flat_map(|i| std::iter::repeat_n(Some(format!("INV/2026/{i:05}")), 2))
+        .collect();
+    assert_eq!(committed, expected);
+    let next = i32::try_from(WRITERS + 1).unwrap();
+    assert_eq!(
+        counters(&h).await,
+        [
+            (1, "document".into(), "2026".into(), next),
+            (2, "document".into(), "2026".into(), next),
+        ]
+    );
+    assert_no_advisory_locks(&h).await;
+    drop(peer);
     h.cleanup().await.unwrap();
 }
 
@@ -471,7 +567,59 @@ async fn a_chain_held_past_the_wait_is_refused_without_retry() {
     h.cleanup().await.unwrap();
 }
 
-/// chain lock; once another posting numbered, it must run again)
+#[tokio::test]
+async fn retry_waits_only_up_to_the_numbering_limit_before_opening_a_new_snapshot() {
+    let (h, company) = harness().await;
+    let docs = drafts(&h, company, &[(1, d(2026, 3, 1), None); 3]).await;
+    let inv = invoices();
+    let floor = LockWait::from_millis(100).unwrap();
+    let mut holder = None;
+    let mut snapshots = 0;
+    let posting = h.run(async |tx| {
+        tx.query("SELECT count(*) FROM account_sequence_chain", &[])
+            .await?;
+        snapshots += 1;
+        assert_eq!(snapshots, 1, "retry read while its chain was still held");
+
+        // Commit a competitor after the first snapshot, then occupy the same chain
+        // between the serialization failure and the next attempt. No timing race.
+        let mut winner = h.begin().await.unwrap();
+        number(&mut winner, wait(), &[(docs[0], "document", &inv)]).await?;
+        winner.commit().await?;
+        let conflict = number(tx, floor, &[(docs[2], "document", &inv)])
+            .await
+            .unwrap_err();
+        assert_eq!(conflict.sqlstate(), Some("40001"));
+        let mut blocker = h.begin().await.unwrap();
+        number(&mut blocker, wait(), &[(docs[1], "document", &inv)]).await?;
+        holder = Some(blocker);
+        Err::<(), _>(conflict)
+    });
+    let refused = tokio::time::timeout(Duration::from_secs(5), posting)
+        .await
+        .expect("retry exceeded the numbering limit");
+    let HarnessError::Orm(error) = refused.unwrap_err() else {
+        panic!("expected the ORM error");
+    };
+    assert_eq!(error.kind(), ErrorKind::Lock);
+    assert_eq!(error.condition(), Some(Condition::LockTimeout));
+    assert_eq!(error.sqlstate(), Some("55P03"));
+    assert!(error.message().contains(LOCK_WAIT_SETTING), "{error}");
+    assert!(error.message().contains("100 ms"), "{error}");
+    holder.unwrap().rollback().await.unwrap();
+    assert_no_advisory_locks(&h).await;
+    assert_eq!(
+        names(&h, &docs).await,
+        [Some("INV/2026/00001".into()), None, None]
+    );
+    assert_eq!(
+        counters(&h).await,
+        [(1, "document".into(), "2026".into(), 2)]
+    );
+    h.cleanup().await.unwrap();
+}
+
+/// Once another posting numbered, the earlier snapshot must run again.
 #[tokio::test]
 async fn work_before_the_numbering_step_blocks_no_other_poster() {
     let (h, company) = harness().await;

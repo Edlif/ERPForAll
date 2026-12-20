@@ -647,6 +647,7 @@ enum Lookup {
 /// Everything decided before the first transaction.
 #[derive(Clone)]
 struct Plan<'a> {
+    previous_error: Option<Error>,
     assistant: bool,
     mcp_business: Option<&'a crate::mcp::Request>,
     callback: bool,
@@ -1334,7 +1335,8 @@ impl RpcService {
                 &bound.kwargs_json,
             )
         });
-        let plan = Plan {
+        let mut plan = Plan {
+            previous_error: None,
             assistant: call.assistant,
             mcp_business: mcp_business.as_ref(),
             callback: call.callback,
@@ -1407,6 +1409,7 @@ impl RpcService {
                     if error.is_superseded() {
                         orm = self.orms.current().map_err(|e| plain(e.into()))?;
                     }
+                    plan.previous_error = Some(error);
                     // the ORM may have been replaced: the gates, the key check and the binding
                     // were decided on the first registry's declaration, so a retry runs only when
                     // the new one declares the same effect, receiver and parameters
@@ -1561,6 +1564,9 @@ impl RpcService {
         let mut options = BeginOptions::for_principal(plan.principal.clone())
             .context(plan.bound.context.context.clone())
             .operation_identity(plan.identity.clone());
+        if let Some(error) = &plan.previous_error {
+            options = options.retry_after(error);
+        }
         if let Some(request) = plan.request {
             options = options.request(request.clone());
         }
@@ -1583,6 +1589,9 @@ impl RpcService {
                     let mut options = erp_orm::CredentialOptions::new()
                         .context(plan.bound.context.context.clone())
                         .operation_identity(plan.identity.clone());
+                    if let Some(error) = &plan.previous_error {
+                        options = options.retry_after(error);
+                    }
                     if let Some(request) = plan.request {
                         options = options.request(request.clone());
                     }
