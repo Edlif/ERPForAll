@@ -35,12 +35,39 @@ async fn install_reports() -> (TestDb, erp_sdk::Orm, i64) {
     .await
     .unwrap();
     let client = db.client().await.unwrap();
+    let ordinary = client
+        .query_one(
+            "SELECT to_regclass('erp_htap.account_move') IS NULL AND
+                    to_regclass('erp_htap.account_move_line') IS NULL",
+            &[],
+        )
+        .await
+        .unwrap();
+    assert!(ordinary.get::<_, bool>(0));
+    let installed = Box::pin(sys.button_immediate_install(
+        &installed.orm.env(SUPERUSER_ID, Context::new()),
+        &[ModuleName::new("account_htap").unwrap()],
+    ))
+    .await
+    .unwrap();
     for name in ["account_move", "account_move_line"] {
+        let source = client
+            .query_one(
+                "SELECT relkind = 'r' AND EXISTS (
+                    SELECT FROM pg_constraint WHERE conrelid=c.oid AND contype='p'
+                    AND pg_get_constraintdef(oid)='PRIMARY KEY (id)')
+                 FROM pg_class c WHERE c.relnamespace='public'::regnamespace
+                 AND c.relname::text=$1",
+                &[&name],
+            )
+            .await
+            .unwrap();
+        assert!(source.get::<_, bool>(0));
         let layout = client
             .query_one(
                 "SELECT pg_get_partkeydef(c.oid), count(i.inhrelid)
                  FROM pg_class c JOIN pg_inherits i ON i.inhparent=c.oid
-                 WHERE c.relnamespace='public'::regnamespace AND c.relname::text=$1
+                 WHERE c.relnamespace='erp_htap'::regnamespace AND c.relname::text=$1
                  GROUP BY c.oid",
                 &[&name],
             )
@@ -239,6 +266,11 @@ async fn check_routing() {
             .await
             .is_err()
     );
+    tx.rollback().await.unwrap();
+    drop(tx);
+    drop(env);
+    drop(orm);
+    db.cleanup().await.unwrap();
 }
 
 async fn pivot(tx: &mut Transaction) -> Vec<Vec<Value>> {

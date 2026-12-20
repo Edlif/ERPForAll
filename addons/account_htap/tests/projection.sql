@@ -34,10 +34,19 @@ DELETE FROM account_move;
 DO $$ BEGIN ASSERT NOT EXISTS (SELECT FROM erp_htap.account_move_line); END $$;
 ROLLBACK TO posting;
 CREATE ROLE projection_reader NOLOGIN;
+CREATE ROLE former_reader NOLOGIN;
+GRANT SELECT ON public.account_move, public.account_move_line TO projection_reader;
+GRANT USAGE ON SCHEMA erp_htap TO former_reader;
+GRANT SELECT ON erp_htap.account_move, erp_htap.account_move_line TO former_reader;
 GRANT USAGE ON SCHEMA erp_htap TO projection_reader;
 GRANT SELECT ON erp_htap.account_move, erp_htap.account_move_line TO projection_reader;
 ALTER TABLE account_move_line ADD COLUMN extension_field integer DEFAULT 7;
 SELECT erp_htap.provision('account_move_line');
+SELECT erp_htap.provision('account_move');
+DO $$ BEGIN
+    ASSERT NOT has_table_privilege('former_reader','erp_htap.account_move','SELECT');
+    ASSERT NOT has_table_privilege('former_reader','erp_htap.account_move_line','SELECT');
+END $$;
 SET LOCAL ROLE projection_reader;
 SET LOCAL search_path = pg_catalog, erp_htap, public, pg_temp;
 DO $$

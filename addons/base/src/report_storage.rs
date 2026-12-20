@@ -25,6 +25,9 @@ pub async fn read<T>(
             "SELECT name FROM unnest($1::text[]) AS sources(name)
              WHERE to_regclass(format('%I',name)) IS DISTINCT FROM
                    to_regclass(format('erp_htap.%I',name))
+                OR NOT EXISTS (
+                    SELECT FROM pg_class c WHERE c.oid=to_regclass(format('public.%I',name))
+                    AND NOT c.relrowsecurity AND has_table_privilege(c.oid,'SELECT'))
                 OR NOT coalesce(has_table_privilege(to_regclass(format('erp_htap.%I',name)), 'SELECT'),false)",
             &[&tables],
         ).await?;

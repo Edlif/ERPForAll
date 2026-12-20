@@ -2718,8 +2718,8 @@ dependencies = [
  "erp-addon-account-approvals",
  "erp-addon-account-deferral-scheduler",
  "erp-addon-account-dividend",
- "erp-addon-account-mail",
  "erp-addon-account-htap",
+ "erp-addon-account-mail",
  "erp-addon-account-reporting",
  "erp-addon-ai-base",
  "erp-addon-analytic",
@@ -3398,7 +3398,6 @@ name = "erp-suite-expense"
 version = "1.1.0"
 dependencies = [
  "erp-addon-account",
- "erp-addon-account-htap",
  "erp-addon-account-reporting",
  "erp-addon-analytic",
  "erp-addon-approvals",
@@ -3599,7 +3598,6 @@ version = "1.1.0"
 dependencies = [
  "erp-addon-account",
  "erp-addon-account-mail",
- "erp-addon-account-htap",
  "erp-addon-account-reporting",
  "erp-addon-analytic",
  "erp-addon-approvals",

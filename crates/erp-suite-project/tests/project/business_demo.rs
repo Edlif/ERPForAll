@@ -90,7 +90,6 @@ fn business_system(pool: erp_testkit::deadpool_postgres::Pool) -> ModuleSystem {
             &erp_addon_purchase_mail::ADDON,
             &erp_addon_barcodes_gs1_nomenclature::ADDON,
             &erp_addon_reporting::ADDON,
-            &erp_addon_account_htap::ADDON,
             &erp_addon_account_reporting::ADDON,
             &erp_addon_stock::ADDON,
             &erp_addon_stock_account::ADDON,

@@ -22,6 +22,9 @@ BEGIN
     dst := format('erp_htap.%I', src);
     pending := dst || '_pending';
     EXECUTE format('LOCK TABLE public.%I IN SHARE ROW EXCLUSIVE MODE', src);
+    IF EXISTS (SELECT FROM pg_class WHERE oid=format('public.%I',src)::regclass AND relrowsecurity) THEN
+        RAISE EXCEPTION 'Reporting projections require a source without row-level security';
+    END IF;
     fresh := to_regclass(dst) IS NULL;
     IF NOT fresh THEN
         -- Stored extension fields can change on any model upgrade. Rebuild atomically.
@@ -32,6 +35,15 @@ BEGIN
                (SELECT array_agg(ROW(attname,atttypid,atttypmod,attcollation) ORDER BY attnum)
                   FROM pg_attribute WHERE attrelid = dst::regclass
                    AND attnum > 0 AND NOT attisdropped) INTO mismatch;
+        -- A previous projection grant is valid only while its source is readable.
+        FOR reader IN SELECT r.rolname FROM pg_class c
+            CROSS JOIN LATERAL aclexplode(c.relacl) a JOIN pg_roles r ON r.oid=a.grantee
+            WHERE c.oid=dst::regclass AND a.privilege_type='SELECT'
+              AND a.grantee<>c.relowner
+              AND NOT has_table_privilege(r.oid,format('public.%I',src)::regclass,'SELECT')
+        LOOP
+            EXECUTE format('REVOKE SELECT ON %s FROM %I',dst,reader);
+        END LOOP;
         IF mismatch THEN
             SELECT array_agg(r.rolname) INTO readers
               FROM pg_class c CROSS JOIN LATERAL aclexplode(c.relacl) a

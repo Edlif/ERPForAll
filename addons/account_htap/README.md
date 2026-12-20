@@ -1,7 +1,8 @@
 # Accounting HTAP
 
-Installing or upgrading account_reporting to 1.24 installs account_htap. Run the normal
-module lifecycle and runtime grants as the schema owner. Allow a maintenance window for
+Install `account_htap` explicitly to enable the projections. Installing or upgrading
+`account_reporting` alone continues to use the public ledger. Run the module lifecycle
+and runtime grants as the schema owner. Allow a maintenance window for
 the initial copy and index build. The source tables are locked against concurrent writes
 until the install transaction commits. Plan space for a second copy of journal rows,
 its indexes and WAL. Validate on a recent staging copy before production deployment.
@@ -9,9 +10,9 @@ its indexes and WAL. Validate on a recent staging copy before production deploym
 ## Storage and consistency
 
 The PostgreSQL database contains two monthly range-partitioned reporting tables,
-`erp_htap.account_move` and `erp_htap.account_move_line`. The public tables retain
-their primary keys and all incoming foreign keys on id. Native range partitioning
-those parents on date would require changing the unique key and referencing tables.
+`erp_htap.account_move` and `erp_htap.account_move_line`. Installing projections leaves the public ledger's primary and foreign keys intact.
+Converting the source tables separately changes the foreign key target. See
+[monthly transactions](../../docs/monthly-transactions.md) before planning that migration.
 
 Row triggers propagate journal changes in the same transaction. A synchronization
 failure aborts the posting. This trades additional posting I/O for consistent reads.
@@ -21,7 +22,9 @@ exports. Revenue by category, journal dashboard totals and dimension grouping us
 such as reconciliation history remain in public. Opening a document uses normal OLTP.
 
 Only the schema owner should have CREATE on erp_htap. Runtime roles need USAGE on
-that schema and SELECT on both parents. Missing permissions or parents fail the read.
+that schema and SELECT on both parents and their source tables. Rerun runtime grants
+after any change to source privileges. Missing permissions, row-level security on a
+source or missing parents prevent routing to projections.
 Do not disable triggers during bulk imports. After an import that bypasses triggers,
 rebuild from the authoritative tables before reopening reporting.
 

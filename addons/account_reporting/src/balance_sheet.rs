@@ -109,7 +109,9 @@ impl ReportProvider for BalanceSheet {
     ) -> BoxFuture<'a, Result<Expansion>> {
         Box::pin(async move {
             admit(cx, options).await?;
-            DefinitionProvider.expand(cx, report, options, line, page).await
+            DefinitionProvider
+                .expand(cx, report, options, line, page)
+                .await
         })
     }
     fn expand_many<'a>(
@@ -123,7 +125,9 @@ impl ReportProvider for BalanceSheet {
         Box::pin(async move {
             // All siblings use the same source and periods in this read transaction.
             admit(cx, options).await?;
-            DefinitionProvider.expand_many(cx, report, options, lines, page).await
+            DefinitionProvider
+                .expand_many(cx, report, options, lines, page)
+                .await
         })
     }
     fn drill<'a>(
@@ -136,7 +140,9 @@ impl ReportProvider for BalanceSheet {
     ) -> BoxFuture<'a, Result<Json>> {
         Box::pin(async move {
             admit(cx, options).await?;
-            DefinitionProvider.drill(cx, report, options, line, target).await
+            DefinitionProvider
+                .drill(cx, report, options, line, target)
+                .await
         })
     }
 }
