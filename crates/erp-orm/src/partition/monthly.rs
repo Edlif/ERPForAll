@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 //! Monthly transaction storage with a private, globally unique document key.
 use crate::Transaction;
-use erp_fields::{Error, FieldType, Result};
+use erp_fields::{Cell, Error, FieldType, RealId, RecId, Result};
 use erp_registry::{ModelSpec, Registry};
 use std::collections::BTreeSet;
 
@@ -24,6 +24,88 @@ pub static MONTHLY_TABLES: [MonthlyTable];
 
 pub(crate) fn declaration(spec: &ModelSpec) -> Option<&'static MonthlyTable> {
     MONTHLY_TABLES.iter().find(|entry| entry.model == spec.name)
+}
+
+impl Transaction {
+    /// Reuse prepared plans for the repeated point lookups in a single document write.
+    /// A new custom plan can cost more than the lookup on a parent with many leaves.
+    /// Leave batches, read routes, ordinary tables and explicit DBA choices alone.
+    ///
+    /// # Errors
+    /// Reject unknown models and undeclared storage. Propagate the operation and SQL errors.
+    /// A cancelled scope needs rollback, just like a cancelled report schema switch.
+    pub async fn with_monthly_point_plans<T>(
+        &mut self,
+        models: &[&str],
+        documents: usize,
+        work: impl AsyncFnOnce(&mut Self) -> Result<T>,
+    ) -> Result<T> {
+        if documents != 1 || self.intent().is_read() {
+            return work(self).await;
+        }
+        let mut tables = Vec::with_capacity(models.len());
+        for model in models {
+            let spec = self
+                .registry()
+                .model(model)
+                .filter(|spec| declaration(spec).is_some())
+                .ok_or_else(|| Error::programming(format!("No monthly storage for {model}")))?;
+            tables.push(spec.table.clone());
+        }
+        let guard = self.guard();
+        let changed = self
+            .query(
+                "SELECT pg_catalog.set_config('plan_cache_mode','force_generic_plan',true)
+             WHERE pg_catalog.current_setting('plan_cache_mode')='auto' AND EXISTS (
+               SELECT FROM pg_catalog.pg_class c
+               WHERE c.relnamespace='public'::regnamespace AND c.relkind='p'
+                 AND c.relname=ANY($1::name[]))",
+                &[&tables],
+            )
+            .await?;
+        if changed.is_empty() {
+            guard.disarm();
+            return work(self).await;
+        }
+        let result = work(self).await;
+        if !self.is_aborted_or_released() {
+            self.query(
+                "SELECT pg_catalog.set_config('plan_cache_mode','auto',true)",
+                &[],
+            )
+            .await?;
+        }
+        guard.disarm();
+        result
+    }
+}
+
+/// A clean, common time key can narrow an ID fetch to one partition. This is only
+/// a hint: callers must retry misses without the predicate, including after raw SQL
+/// moved a row. Never read the private key table or infer dates from record IDs.
+pub(crate) fn fetch_key(
+    tx: &Transaction,
+    spec: &ModelSpec,
+    ids: &[RealId],
+) -> Option<(&'static str, Cell)> {
+    let field = spec.field(declaration(spec)?.key)?;
+    let cache = tx.cache.model(spec.id)?;
+    let clean = |id: &RealId| {
+        let id = RecId::real(*id);
+        if cache.is_dirty(field.id, id) {
+            return None;
+        }
+        cache.get(field.id, id)
+    };
+    let (first, rest) = ids.split_first()?;
+    let value = clean(first)?;
+    if !field.store
+        || !matches!(value, Cell::Date(_) | Cell::DateTime(_))
+        || !rest.iter().all(|id| clean(id).as_ref() == Some(&value))
+    {
+        return None;
+    }
+    Some((field.name, value))
 }
 
 /// Produce one reviewable migration statement without changing the database.

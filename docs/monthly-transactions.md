@@ -49,6 +49,28 @@ let sql = erp_sdk::monthly_migration_sql(orm.registry(), "example.order")?;
 Review the statement and the dependencies below. Compare plans, latency and
 write throughput on a disposable copy before scheduling an owner migration.
 
+## Point reads and writes
+
+For declared models, a sequential ORM fetch by record ID can include the stored
+time key when every requested record has the same clean value in the transaction
+cache. PostgreSQL can then exclude unrelated months. The ORM retries missing IDs
+with the original predicate and access checks, so a stale hint cannot hide a
+record. Missing, null, dirty and mixed keys use the original query. The ORM does
+not need read privileges on the private keys or leaves.
+
+When a single document operation repeats many prepared lookups, use
+`tx.with_monthly_point_plans(&["example.order"], orders.len(), async |tx| { … })`
+around that work. Measure the operation on the converted database first. The
+helper checks the declared public parents and temporarily requests generic plans
+only for one document in a write transaction with automatic plan selection. It
+leaves explicit planner settings intact. Cancellation requires rollback. Keep
+range reports and bulk processing outside that scope.
+
+Journal creation and posting use this scope for the header and line models.
+Posting still reads the complete set of lines, including when a lock date moves
+a journal to a different month. For analytical routing see
+[accounting projections](../addons/account_htap/README.md).
+
 ## Owner migration
 
 Run `psql -X -v ON_ERROR_STOP=1` from the release source root with the database
@@ -80,6 +102,12 @@ publication. Check key counts, constraint enforcement and analytical totals
 before restarting processes. Include both private schemas in backups. Restore
 the matching database and release together for rollback. Dropped columns can
 retain disk space until a later table rewrite.
+
+When installing an addon with new indexes on an existing monthly parent, allow
+the owner to complete concurrent index creation in the leaf schemas. Check the
+post-commit steps before restoring traffic. The build tracks the leaf OID and
+schema when checking, attaching or cleaning up a child index. A replacement
+partition requires another synchronization.
 
 ## Rollover
 

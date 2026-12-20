@@ -419,6 +419,20 @@ async fn post_or_submit(tx: &mut Transaction, moves: &Records, allow_pending: bo
     }
     authorize(tx, moves, "post").await?;
     let ids = sorted_ids(moves);
+    tx.with_monthly_point_plans(
+        &["account.move", "account.move.line"],
+        ids.len(),
+        async |tx| post_authorized(tx, moves, &ids, allow_pending).await,
+    )
+    .await
+}
+
+async fn post_authorized(
+    tx: &mut Transaction,
+    moves: &Records,
+    ids: &[i64],
+    allow_pending: bool,
+) -> Result<()> {
     tx.savepoint(async |tx| {
         tx.flush().await?;
         // The draft invoices of the batch are rebuilt from their product lines first: a price,
@@ -426,14 +440,14 @@ async fn post_or_submit(tx: &mut Transaction, moves: &Records, allow_pending: bo
         // the checks below read the stored totals. Then the invoice checks and the invoice date
         // default: the date they write is part of what the header read below sees. Entries that
         // are not invoices pass all three.
-        crate::invoice::sync_lines(tx, moves.env(), &ids).await?;
-        super::refresh_entry_totals(tx, &ids).await?;
+        crate::invoice::sync_lines(tx, moves.env(), ids).await?;
+        super::refresh_entry_totals(tx, ids).await?;
         tx.flush().await?;
-        crate::invoice::post::check_and_snapshot(tx, moves.env(), &ids).await?;
-        crate::invoice::post::before_post(tx, moves.env(), &ids).await?;
+        crate::invoice::post::check_and_snapshot(tx, moves.env(), ids).await?;
+        crate::invoice::post::before_post(tx, moves.env(), ids).await?;
         tx.flush().await?;
-        let headers = read_headers(tx, &ids).await?;
-        let facts = line_facts(tx, &ids).await?;
+        let headers = read_headers(tx, ids).await?;
+        let facts = line_facts(tx, ids).await?;
         let mut messages = Vec::new();
         let mut account_ids = BTreeSet::new();
         for header in &headers {
@@ -467,7 +481,7 @@ async fn post_or_submit(tx: &mut Transaction, moves: &Records, allow_pending: bo
             .map(|(id, _)| *id)
             .collect();
         let dates = accounting_dates(tx, moves.env(), &headers, &taxed).await?;
-        let locked = lock_headers(tx, &ids).await?;
+        let locked = lock_headers(tx, ids).await?;
         let unchanged = headers.len() == locked.len()
             && headers
                 .iter()
@@ -535,7 +549,7 @@ async fn post_or_submit(tx: &mut Transaction, moves: &Records, allow_pending: bo
             require_posting_features(lines, controlling, assets, consolidation)?;
         }
         if controlling {
-            crate::controlling::apply_default_cost_centers(tx, &ids).await?;
+            crate::controlling::apply_default_cost_centers(tx, ids).await?;
         }
         let dimensional: Vec<_> = pairs
             .iter()
@@ -549,7 +563,7 @@ async fn post_or_submit(tx: &mut Transaction, moves: &Records, allow_pending: bo
             crate::controlling::validate_move_cost_centers(tx, moves.env(), &pairs).await?;
         }
         if consolidation {
-            stamp_trading_partners_for_moves(tx, &ids).await?;
+            stamp_trading_partners_for_moves(tx, ids).await?;
         }
         let avc_touched =
             crate::budget::avc::apply_move_avc(tx, moves.env(), &pairs, budgeting).await?;
@@ -593,15 +607,15 @@ async fn post_or_submit(tx: &mut Transaction, moves: &Records, allow_pending: bo
                 .map(|((id, date), h)| (*id, Cell::Date(h.date), Cell::Date(*date))),
         )?;
         number(tx, moves, &headers, &dates).await?;
-        create_analytic_lines_for_moves(tx, moves.env(), &ids, controlling).await?;
+        create_analytic_lines_for_moves(tx, moves.env(), ids, controlling).await?;
         if assets {
-            crate::asset::cip::record_cip_lines_for_moves(tx, moves.env(), &ids).await?;
+            crate::asset::cip::record_cip_lines_for_moves(tx, moves.env(), ids).await?;
         }
         if !avc_touched.is_empty() {
             crate::budget::refresh_budget_lines(tx, &avc_touched).await?;
         }
         if budgeting {
-            crate::budget::refresh_matching_budget_lines_for_moves(tx, &ids).await?;
+            crate::budget::refresh_matching_budget_lines_for_moves(tx, ids).await?;
         }
         // customer and vendor ranks last, so the partner rows stay locked for the shortest time;
         // invoice documents only, so plain entries run no statement

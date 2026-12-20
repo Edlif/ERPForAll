@@ -513,13 +513,20 @@ impl AccountMove {
             crate::invoice::fill_create_salesperson(tx, &env, vals).await?;
         }
         let records = unchecked(this.as_records());
-        let created = sup.call(tx, &records, (vals_list,)).await?;
-        crate::invoice::sync_lines(tx, &env, &created.ids()).await?;
-        refresh_entry_totals(tx, &created.ids()).await?;
-        if !skip {
-            check_balanced(tx, &created.ids()).await?;
-        }
-        Ok(created.with_env(env))
+        tx.with_monthly_point_plans(
+            &["account.move", "account.move.line"],
+            vals_list.len(),
+            async |tx| {
+                let created = sup.call(tx, &records, (vals_list,)).await?;
+                crate::invoice::sync_lines(tx, &env, &created.ids()).await?;
+                refresh_entry_totals(tx, &created.ids()).await?;
+                if !skip {
+                    check_balanced(tx, &created.ids()).await?;
+                }
+                Ok(created.with_env(env))
+            },
+        )
+        .await
     }
 
     /// A journal change of a never-posted draft clears its number; line commands

@@ -38,6 +38,7 @@ async fn check_storage() {
     let models =
         ["account.move", "account.move.line"].map(|name| orm.registry().model(name).unwrap().id);
     let mut tx = orm.begin(SUPERUSER_ID).await.unwrap();
+    assert_point_plans(&mut tx, "auto").await;
     tx.init_models(&models).await.unwrap();
     tx.commit().await.unwrap();
     let keys = client
@@ -71,6 +72,7 @@ async fn check_storage() {
         .unwrap();
     for _ in 0..2 {
         let mut tx = orm.begin(SUPERUSER_ID).await.unwrap();
+        assert_point_plans(&mut tx, "force_generic_plan").await;
         tx.init_models(&models).await.unwrap();
         tx.commit().await.unwrap();
         client
@@ -89,4 +91,116 @@ async fn check_storage() {
     drop(client);
     drop(orm);
     db.cleanup().await.unwrap();
+}
+
+#[test]
+fn point_reads_prune_by_cached_date_and_retry_after_a_move() {
+    accounting::big_stack(check_point_reads);
+}
+
+async fn check_point_reads() {
+    use accounting::{books, d, main_company, moves, periods, posted_entry};
+    let (db, orm) = accounting::install().await;
+    let mut tx = orm.begin(SUPERUSER_ID).await.unwrap();
+    let company = main_company(&mut tx).await;
+    tx.commit().await.unwrap();
+    periods(&orm, company).await;
+    let mut tx = erp_testkit::begin_audited_fixture(&orm, SUPERUSER_ID)
+        .await
+        .unwrap();
+    let b = books(&mut tx, company).await;
+    let mut ids = Vec::new();
+    for month in [1, 2] {
+        ids.push(
+            posted_entry(
+                &mut tx,
+                &b,
+                b.bank,
+                b.income,
+                None,
+                "100",
+                d(2024, month, 10),
+            )
+            .await
+            .ids()[0],
+        );
+    }
+    tx.commit().await.unwrap();
+    let client = db.client().await.unwrap();
+    client
+        .batch_execute(include_str!("../../erp-orm/src/partition/monthly.sql"))
+        .await
+        .unwrap();
+    client
+        .batch_execute(&erp_orm::monthly_migration_sql(orm.registry(), "account.move").unwrap())
+        .await
+        .unwrap();
+    let mut tx = orm.begin(SUPERUSER_ID).await.unwrap();
+    let all = moves(&tx, company).browse(ids.iter().copied()).unwrap();
+    let first = all.browse([ids[0]]).unwrap();
+    let hinted = |sql: &String| sql.contains(r#"AND "account_move"."date" = $2"#);
+    all.fetch(&mut tx, Some(&["date"])).await.unwrap();
+    tx.capture_statements(true);
+    all.fetch(&mut tx, Some(&["state"])).await.unwrap();
+    assert!(!tx.captured().iter().any(hinted), "different months");
+    tx.capture_statements(true);
+    first.fetch(&mut tx, Some(&["name"])).await.unwrap();
+    assert!(tx.captured().iter().any(hinted));
+    // Stand in for an addon that used SQL and hasn't invalidated the old date yet.
+    tx.execute(
+        "UPDATE account_move SET date='2024-02-15' WHERE id=$1",
+        &[&ids[0]],
+    )
+    .await
+    .unwrap();
+    tx.capture_statements(true);
+    first.fetch(&mut tx, Some(&["journal_id"])).await.unwrap();
+    assert!(tx.captured().iter().any(hinted));
+    assert!(
+        tx.captured()
+            .iter()
+            .any(|s| s.contains(r#"FROM "account_move" WHERE"#) && !hinted(s))
+    );
+    assert!(tx.is_cached(&first, "journal_id").unwrap());
+    tx.rollback().await.unwrap();
+    drop(client);
+    drop(orm);
+    db.cleanup().await.unwrap();
+}
+
+async fn mode(tx: &mut erp_sdk::Transaction) -> String {
+    tx.query("SELECT current_setting('plan_cache_mode')", &[])
+        .await
+        .unwrap()[0]
+        .get(0)
+}
+
+async fn assert_point_plans(tx: &mut erp_sdk::Transaction, expected: &str) {
+    let models = ["account.move", "account.move.line"];
+    tx.with_monthly_point_plans(&models, 2, async |tx| {
+        assert_eq!(mode(tx).await, "auto");
+        Ok(())
+    })
+    .await
+    .unwrap();
+    let err = tx
+        .with_monthly_point_plans(&models, 1, async |tx| {
+            assert_eq!(mode(tx).await, expected);
+            Err::<(), _>(erp_sdk::Error::validation("refuse"))
+        })
+        .await
+        .unwrap_err();
+    assert_eq!(err.message(), "refuse");
+    assert_eq!(mode(tx).await, "auto");
+    tx.batch("SET LOCAL plan_cache_mode=force_custom_plan")
+        .await
+        .unwrap();
+    tx.with_monthly_point_plans(&models, 1, async |tx| {
+        assert_eq!(mode(tx).await, "force_custom_plan");
+        Ok(())
+    })
+    .await
+    .unwrap();
+    assert_eq!(mode(tx).await, "force_custom_plan");
+    tx.batch("SET LOCAL plan_cache_mode=auto").await.unwrap();
 }
