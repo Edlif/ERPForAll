@@ -5,6 +5,7 @@
 use erp_sdk::Operation;
 use erp_sdk::prelude::*;
 use erp_sdk::serde_json::json;
+use std::collections::BTreeSet;
 
 /// Pure exact-decimal overdue summary computed from open customer invoices.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -17,19 +18,21 @@ pub struct OverdueSummary {
     pub status: &'static str,
 }
 
-/// Classifies open customer invoices `(due_date, amount_residual)` against `today` and configured
-/// follow-up levels `(level_id, delay_days)`.
+/// Classifies open customer installments `(move_id, due_date, amount_residual)` against `today` and
+/// configured follow-up levels `(level_id, delay_days)`. An invoice counts once in `overdue_count`,
+/// however many of its installments are overdue.
 pub fn classify_overdue(
-    invoices: &[(Date, Decimal)],
+    invoices: &[(i64, Date, Decimal)],
     today: Date,
     levels: &[(i64, i32)],
 ) -> OverdueSummary {
     let mut total_due = Decimal::ZERO;
     let mut total_overdue = Decimal::ZERO;
     let mut overdue_count = 0i32;
+    let mut overdue_moves = BTreeSet::new();
     let mut max_days_overdue = 0i32;
 
-    for &(due, residual) in invoices {
+    for &(move_id, due, residual) in invoices {
         if residual <= Decimal::ZERO {
             continue;
         }
@@ -37,7 +40,9 @@ pub fn classify_overdue(
         let days = today.days() - due.days();
         if days > 0 {
             total_overdue += residual;
-            overdue_count += 1;
+            if overdue_moves.insert(move_id) {
+                overdue_count += 1;
+            }
             if days > max_days_overdue {
                 max_days_overdue = days;
             }
@@ -74,6 +79,23 @@ pub fn classify_overdue(
 
 fn db(err: impl std::fmt::Display) -> Error {
     Error::db(format!("Follow-up query failed: {err}"))
+}
+
+/// Open customer installments due before `today`, with the same eligibility as the journal dashboard's
+/// Late stat (`installments::open_terms`), so the drill-down lists exactly the lines that stat counts.
+fn overdue_installments(today: Date) -> Result<Domain> {
+    let open_item = Domain::field("open_item_ids")?;
+    let unmatched = open_item.not_any(Domain::TRUE)
+        & (Domain::field("balance")?.ne(0) | Domain::field("amount_currency")?.ne(0));
+    let allocated = open_item.any(
+        Domain::field("amount_residual")?.ne(0) | Domain::field("amount_residual_currency")?.ne(0),
+    );
+    Ok(Domain::and([
+        Domain::field("display_type")?.eq("payment_term"),
+        Domain::field("full_reconcile_id")?.eq(false),
+        unmatched | allocated,
+        Domain::field("date_maturity")?.lt(today.to_string()),
+    ]))
 }
 
 /// `account.followup.level`: configurable escalation step for overdue customer receivables.
@@ -311,12 +333,14 @@ impl AccountFollowupReport {
             // Compute open customer receivables (both out_invoice and out_refund credit notes)
             // directly in company currency from payment_term items + account_open_item so foreign
             // invoices are summed accurately in company currency without currency mixing.
+            // One row per open payment-term line. Each installment ages on its own maturity; the
+            // invoice header dates are only the fallback for a line without one.
             let inv_rows = tx
                 .query(
-                    "SELECT COALESCE(m.name, 'Invoice')::text, \
-                            COALESCE(m.invoice_date_due, m.invoice_date, m.date), \
+                    "SELECT COALESCE(m.name, 'Invoice')::text, m.id::int8, \
+                            COALESCE(l.date_maturity, m.invoice_date_due, m.invoice_date, m.date), \
                             m.move_type::text, \
-                            COALESCE(SUM(COALESCE(o.amount_residual, l.balance)), 0) \
+                            COALESCE(o.amount_residual, l.balance) \
                      FROM account_move m \
                      JOIN account_move_line l ON l.move_id = m.id \
                      LEFT JOIN account_open_item o ON o.line_id = l.id \
@@ -324,9 +348,8 @@ impl AccountFollowupReport {
                        AND m.state = 'posted' AND m.move_type IN ('out_invoice', 'out_refund', 'out_receipt') \
                        AND m.payment_state IN ('not_paid', 'partial') \
                        AND l.display_type = 'payment_term' AND l.full_reconcile_id IS NULL \
-                     GROUP BY m.id, m.name, m.invoice_date_due, m.invoice_date, m.date, m.move_type \
-                     HAVING COALESCE(SUM(COALESCE(o.amount_residual, l.balance)), 0) <> 0 \
-                     ORDER BY COALESCE(m.invoice_date_due, m.date), m.id",
+                       AND COALESCE(o.amount_residual, l.balance) <> 0 \
+                     ORDER BY COALESCE(l.date_maturity, m.invoice_date_due, m.invoice_date, m.date), m.id, l.id",
                     &[&partner_id, &company_id],
                 )
                 .await?;
@@ -335,9 +358,10 @@ impl AccountFollowupReport {
             let mut lines = Vec::new();
             for row in &inv_rows {
                 let num: String = row.try_get(0).map_err(db)?;
-                let due: Date = row.try_get(1).map_err(db)?;
-                let mtype: String = row.try_get(2).map_err(db)?;
-                let residual_co: Decimal = row.try_get(3).map_err(db)?;
+                let move_id: i64 = row.try_get(1).map_err(db)?;
+                let due: Date = row.try_get(2).map_err(db)?;
+                let mtype: String = row.try_get(3).map_err(db)?;
+                let residual_co: Decimal = row.try_get(4).map_err(db)?;
                 if mtype == "out_refund" || residual_co < Decimal::ZERO {
                     credit_offset += residual_co; // negative credit reducing due balance
                     lines.push(format!(
@@ -345,7 +369,7 @@ impl AccountFollowupReport {
                     ));
                     continue;
                 }
-                pairs.push((due, residual_co));
+                pairs.push((move_id, due, residual_co));
                 let days = today.days() - due.days();
                 let flag = if days > 0 {
                     format!("{days} day(s) overdue")
@@ -506,6 +530,7 @@ impl AccountFollowupReport {
             .ok_or_else(|| Error::validation("No company set on this follow-up."))?
             .get();
         let today = erp_addon_base::company_calendar::business_date(tx, company_id).await?;
+        let open_lines = overdue_installments(today)?.to_json()?;
         Ok(Value::Json(Arc::new(json!({
             "type": "ir.actions.act_window",
             "name": "Overdue Customer Invoices",
@@ -518,7 +543,7 @@ impl AccountFollowupReport {
                 ["state", "=", "posted"],
                 ["move_type", "in", ["out_invoice", "out_receipt"]],
                 ["payment_state", "in", ["not_paid", "partial"]],
-                ["invoice_date_due", "<", today.to_string()],
+                ["line_ids", "any", open_lines],
             ],
         }))))
     }
@@ -535,14 +560,17 @@ mod tests {
         let today = Date::from_ymd(2026, 11, 25).unwrap();
         let invoices = vec![
             (
+                1,
                 Date::from_ymd(2026, 10, 20).unwrap(),
                 Decimal::from_str("250.50").unwrap(),
             ), // 36 days overdue
             (
+                2,
                 Date::from_ymd(2026, 11, 5).unwrap(),
                 Decimal::from_str("100.25").unwrap(),
             ), // 20 days overdue
             (
+                3,
                 Date::from_ymd(2026, 12, 10).unwrap(),
                 Decimal::from_str("400.00").unwrap(),
             ), // future
@@ -555,5 +583,32 @@ mod tests {
         assert_eq!(res.max_days_overdue, 36);
         assert_eq!(res.matched_level_id, Some(2));
         assert_eq!(res.status, "in_need_of_action");
+    }
+
+    #[test]
+    fn overdue_count_counts_each_invoice_once() {
+        let today = Date::from_ymd(2026, 11, 25).unwrap();
+        let installments = vec![
+            (
+                7,
+                Date::from_ymd(2026, 10, 20).unwrap(),
+                Decimal::from_str("10.00").unwrap(),
+            ), // 36 days overdue
+            (
+                7,
+                Date::from_ymd(2026, 10, 1).unwrap(),
+                Decimal::from_str("20.00").unwrap(),
+            ), // 55 days overdue, same invoice
+            (
+                8,
+                Date::from_ymd(2026, 12, 10).unwrap(),
+                Decimal::from_str("5.00").unwrap(),
+            ), // future
+        ];
+        let res = classify_overdue(&installments, today, &[(1, 15), (2, 30)]);
+        assert_eq!(res.overdue_count, 1);
+        assert_eq!(res.total_overdue, Decimal::from_str("30.00").unwrap());
+        assert_eq!(res.max_days_overdue, 55);
+        assert_eq!(res.matched_level_id, Some(2));
     }
 }
