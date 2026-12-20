@@ -1231,6 +1231,87 @@ fn reduce_backorder(replenish: bool) {
 }
 
 #[test]
+fn open_delivery_keeps_its_product_and_unit_before_shipping() {
+    run(async move {
+        let (db, installed) = cloned_sales(true).await;
+        let mut tx = erp_testkit::begin_audited_fixture(&installed, SUPERUSER_ID)
+            .await
+            .unwrap();
+        admin(&mut tx).await;
+        let world = world(&mut tx).await;
+        let salesperson = user(&mut tx, "identity-sales", "group_sale_salesman").await;
+        let goods = product(&mut tx, "Shipping cartons", "consu").await;
+        let other = product(&mut tx, "Mailing bags", "consu").await;
+        let dozen = xmlid(&mut tx, "uom", "product_uom_dozen").await;
+        allow_packaging(&mut tx, goods, dozen).await;
+        let (order_id, line_id, _) =
+            order_with_product(&mut tx, &world, salesperson, other, RawVals::new()).await;
+        tx.commit().await.unwrap();
+        drop(tx);
+
+        let orm = policy_orm(&db, &installed).await;
+        let mut tx = orm.begin(UserId::new(salesperson).unwrap()).await.unwrap();
+        let order = tx
+            .env()
+            .records("sale.order")
+            .unwrap()
+            .browse([order_id])
+            .unwrap();
+        let line = tx
+            .env()
+            .records("sale.order.line")
+            .unwrap()
+            .browse([line_id])
+            .unwrap();
+        let unit = many2one(&mut tx, &line, "product_uom_id").await.unwrap();
+        let identity = RawVals::new()
+            .set_cell("product_id", Cell::Id(goods))
+            .set_cell("product_uom_id", Cell::Id(unit));
+        // Replacing the product on a quotation is still allowed.
+        write(&mut tx, &line, identity.clone()).await.unwrap();
+        act(&mut tx, &order, "action_confirm").await.unwrap();
+
+        let increase =
+            |vals: RawVals| vals.set_cell("product_uom_qty", Cell::Decimal(Decimal::from(5)));
+        for (field, value) in [("product_id", other), ("product_uom_id", dozen)] {
+            let change = RawVals::new().set_cell(field, Cell::Id(value));
+            for vals in [increase(change.clone()), change] {
+                refused_exact(
+                    write(&mut tx, &line, vals).await,
+                    ErrorKind::UserError,
+                    "The product and unit cannot change while this sales order line has an open delivery.",
+                );
+            }
+        }
+        let demand = "SELECT l.product_id, l.product_uom_id, l.product_uom_qty, m.product_id, m.uom_id, m.product_uom_qty
+                      FROM sale_stock_delivery_move_link link
+                      JOIN sale_order_line l ON l.id=link.sale_line_id
+                      JOIN stock_move m ON m.id=link.move_id WHERE l.id=$1";
+        for expected in [3, 5] {
+            if expected == 5 {
+                // A form can resubmit the same identity with a real increase.
+                write(&mut tx, &line, increase(identity.clone()))
+                    .await
+                    .unwrap();
+            }
+            let rows = tx.query(demand, &[&line_id]).await.unwrap();
+            assert_eq!(rows.len(), 1);
+            for offset in [0usize, 3] {
+                assert_eq!(rows[0].get::<_, i64>(offset), goods);
+                assert_eq!(rows[0].get::<_, i64>(offset + 1), unit);
+                assert_eq!(
+                    rows[0].get::<_, Decimal>(offset + 2),
+                    Decimal::from(expected)
+                );
+            }
+        }
+        tx.rollback().await.unwrap();
+        drop(tx);
+        db.cleanup().await.unwrap();
+    });
+}
+
+#[test]
 fn increasing_a_partly_delivered_sale_grows_the_open_backorder() {
     run(async move {
         use erp_addon_stock::quant_engine::{QuantChange, QuantKey, apply_quant_changes};
