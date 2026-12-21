@@ -2197,6 +2197,7 @@ name = "erp-addon-sale-approvals"
 version = "1.2.1"
 dependencies = [
  "erp-addon-approvals",
+ "erp-addon-base",
  "erp-addon-sale",
  "erp-sdk",
 ]

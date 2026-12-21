@@ -17,6 +17,9 @@ use erp_testkit::{TemplateDb, TestDb};
 #[path = "support/install_defaults.rs"]
 mod install_defaults;
 
+#[path = "sale_order/automation.rs"]
+mod automation;
+
 #[path = "sale_order/crm_forecast.rs"]
 mod crm_forecast;
 

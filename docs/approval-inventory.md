@@ -28,6 +28,7 @@ The addon link opens the reviewed implementation or manifest. **Test** links ide
 [299]: https://github.com/IndoERP/ERPForAll/issues/299
 [305]: https://github.com/IndoERP/ERPForAll/issues/305
 [331]: https://github.com/IndoERP/ERPForAll/issues/331
+[337]: https://github.com/IndoERP/ERPForAll/issues/337
 
 ## Shared services and administration
 
@@ -37,6 +38,7 @@ The addon link opens the reviewed implementation or manifest. **Test** links ide
 | [base](../addons/base/src/ir_approval_policy.rs) | Operation admission | RPC policy and revision | Use the strictest matching policy across active companies and reject overlapping approval routes | Shared | [#300][300] | [Test](../crates/erp-cli/tests/approval_policy.rs) |
 | [base](../addons/base/src/approval_request.rs) | Review, deny, cancel and resume | Operation receipt | Keep identity, stage signatures, exclusions and history | Shared | [#296][296] | [Test](../crates/erp-test-models/tests/approval_document_upgrade.rs) |
 | [base](../addons/base/src/approval_request/surface.rs) | Read and decide from the request form | Scoped requests and queues | Limit actions to the eligible viewer and current step | Shared | [#296][296] | [Test](../crates/erp-cli/tests/approval_http.rs) |
+| [base](../addons/base/src/server_action/reviewed.rs) | Dispatch a reviewed server action | Private job hook | Pass a run reference and selected IDs to the source for fresh authorization | Shared | [#337][337] | [Test](../crates/erp-suite-sale/tests/sale_order/automation.rs) |
 | [base](../addons/base/src/approval_request/automation.rs) | Dispatch a signed document action | Final decision | Run the guarded action in a job with fresh requester authority and retain the decision on failure | Shared | [#300][300] | [Test](../crates/erp-suite-sale/tests/sale_order/purchase_approvals.rs) |
 | [approvals](../addons/approvals/src/automation.rs) | Confirm, post or cancel after the final decision | Opt-in document workflows | Recheck the active policy, requester, source and signatures before running the ordinary source method | Optional | [#300][300] | [Test](../crates/erp-suite-sale/tests/sale_order/purchase_approvals.rs) |
 | [base](../addons/base/src/approval_request/queue.rs) | Show assignments and outcomes | Activity menu | Use the visible stage and current company scope for the activity count and updates | Shared | [#300][300] | [Test](../crates/erp-cli/tests/approval_http.rs) |
@@ -117,6 +119,8 @@ The addon link opens the reviewed implementation or manifest. **Test** links ide
 | [sale](../addons/sale/src/portal.rs) | Accept a quotation online (`sale.order.portal_accept_quotation`) | Customer consent on a sent offer | An eligible customer can finish an unchanged internally approved offer | Linked | [#296][296] | [Test](../crates/erp-suite-sale/tests/sale_order/portal.rs) |
 | [sale](../addons/sale/src/order_status.rs) | Close invoicing | Invoicing state and quantity | Keep the billing controls | Control | [#296][296] | Source |
 | [sale](../addons/sale/src/invoice_lineage.rs) | Post a sales invoice | Sales line integrity | Retain the Accounting posting checks | Linked | [#296][296] | [Test](../crates/erp-suite-sale/tests/sale_payment_status_orders.rs) |
+| [sale_approvals](../addons/sale_approvals/src/automation/mod.rs) | Submit and approve a follow-up revision (`sale.quotation.automation.action_submit`, `action_approve`) | Independent sales manager | Freeze the script, execution account and company for one document decision | Optional | [#337][337] | [Test](../crates/erp-suite-sale/tests/sale_order/automation.rs) |
+| [sale_approvals](../addons/sale_approvals/src/automation/run.rs) | Schedule an activity on a sent quotation | Reviewed manual or scheduled action | Recheck the authorization and the execution account before each attempt | Control | [#337][337] | [Test](../crates/erp-suite-sale/tests/sale_order/automation.rs) |
 | [sale_approvals](../addons/sale_approvals/src/lib.rs) | Review quotations and discounts (`sale.order.action_confirm`) | New bridge | Recheck seller, document version and workflow at acceptance | Optional | [#293][293] | [Test](../crates/erp-suite-sale/tests/sale_order/portal.rs) |
 | [sale_crm](../addons/sale_crm/src/order.rs) | Record a booking | Order confirmation hook | Follow the completed Sales action | Linked | [#296][296] | Source |
 | [sale_stock](../addons/sale_stock/src/delivery.rs) | Release a delivery | Order confirmation hook | Run fulfillment only after confirmation | Linked | [#296][296] | [Test](../crates/erp-suite-sale/tests/sale_order/delivery.rs) |
