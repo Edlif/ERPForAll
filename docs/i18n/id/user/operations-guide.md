@@ -8,7 +8,7 @@ kind: "task"
 module: "base"
 version: "next"
 lang: "id"
-source_hash: "4d2f9fd1b73ab48482c25d6860b15e8aa696bc8513dc392b77ef5c3aad71f15c"
+source_hash: "af9927713abf04b498013b8458e4b7f1732a31155d9831f25d0a6d77db346e94"
 models: []
 rpc: []
 spec_ids: []
@@ -21,6 +21,7 @@ Selamat datang di Panduan Pengguna ERPForAll. Setiap bab dalam manual ini disusu
 
 ![Pemilih Aplikasi ERPForAll memberikan akses satu klik ke seluruh aplikasi bisnis yang terpasang.](../../../assets/user-manual/getting-started/app-switcher.webp)
 
+<a id="working-in-a-list"></a>
 ## Bekerja di daftar
 
 Tekan Tab hingga fokus berada pada satu catatan, lalu gunakan tombol panah untuk berpindah antarsel dan antarhalaman. Enter membuka catatan. Ctrl+Enter atau Cmd+Enter membuka catatan dari menu biasa di tab baru. Gunakan tombol Kembali untuk kembali ke daftar. Tombol halaman tetap tersedia. Pilihan di halaman aktif tetap tersimpan saat menggulir dan dihapus saat berganti halaman atau memfilter.
