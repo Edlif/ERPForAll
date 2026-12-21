@@ -6398,7 +6398,7 @@ export class HumanApp {
     const statusBadge = el("span", "Saved", "status-badge saved");
     const archivedBadge = el("span", "Archived", "status-badge archived");
     archivedBadge.hidden = true;
-    // Archive is a rare, state-changing command: it lives in the Actions menu, never beside the primary header action.
+    // The generic Archive and Unarchive commands need the current record's active flag.
     const archiveNames = new Set(["action_archive", "action_unarchive"]);
     const archivable = view.fields.some(field => field.name === "active" && field.kind === "boolean");
     const archiveBtn = actionButton("Archive", () => {}, "dropdown-item form-archive-btn");
@@ -6731,8 +6731,9 @@ export class HumanApp {
         failure = errorMessage(error);
         if (!brokenButtons.has(node.name)) { brokenButtons.add(node.name); this.reportError(error); }
       }
-      // A declared Archive button is the same command as the Actions menu entry; it is not repeated in the header.
-      if (node.kind === "button" && archiveNames.has(node.name)) return;
+      // Forms that omit active can still declare their own button with a context and confirmation.
+      // Suppress it when the menu already owns the command or the record cannot be changed.
+      if (node.kind === "button" && archiveNames.has(node.name) && (archivable || !canEdit || state.id === undefined)) return;
       const control = viewButton(node,{activate:()=>debounce.run(node,node.details?.debounce_ms??0,()=>runFormAction(()=>clickButton(node))),model:state.model,debug:this.debug,messages:this.messages,report:error=>this.reportError(error),className:`form-header-btn ${node.variant}`});
       control.dataset["focusKey"] = `button:${node.name}`;
       control.disabled = control.disabled || this.uncertainMethod || failure !== undefined;
