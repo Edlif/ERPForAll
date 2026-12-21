@@ -106,6 +106,14 @@ pub const ASSISTANT_STATUS: &str = "/erp/ai/assistant/status";
 pub const PROVIDER_MODELS: &str = "/erp/ai/provider/models";
 /// Authenticated streamable HTTP endpoint for assistant tool discovery and invocation.
 pub const MCP: &str = "/erp/mcp";
+/// MCP protected resource metadata.
+pub const MCP_RESOURCE: &str = "/.well-known/oauth-protected-resource/erp/mcp";
+/// OAuth authorization server metadata.
+pub const MCP_ISSUER: &str = "/.well-known/oauth-authorization-server";
+/// Interactive consent for a pre-registered MCP client.
+pub const MCP_AUTHORIZE: &str = "/erp/mcp/authorize";
+/// Single-use MCP code exchange.
+pub const MCP_TOKEN: &str = "/erp/mcp/token";
 /// A single authenticated assistant text turn.
 pub const ASSISTANT_TURN: &str = "/erp/ai/assistant/turn";
 /// Describe, review or confirm a control in an assistant response.
@@ -149,6 +157,10 @@ pub const ROUTES: &[RouteMatch] = &[
     RouteMatch::Exact("/erp/ai/assistant/status"),
     RouteMatch::Exact("/erp/ai/provider/models"),
     RouteMatch::Exact("/erp/mcp"),
+    RouteMatch::Exact(MCP_RESOURCE),
+    RouteMatch::Exact(MCP_ISSUER),
+    RouteMatch::Exact(MCP_AUTHORIZE),
+    RouteMatch::Exact(MCP_TOKEN),
     RouteMatch::Exact("/erp/ai/assistant/turn"),
     RouteMatch::Exact(ASSISTANT_UI),
     RouteMatch::Exact("/erp/ai/assistant/resume"),
@@ -261,6 +273,10 @@ mod tests {
         ASSISTANT_STATUS,
         PROVIDER_MODELS,
         MCP,
+        MCP_RESOURCE,
+        MCP_ISSUER,
+        MCP_AUTHORIZE,
+        MCP_TOKEN,
         ASSISTANT_TURN,
         ASSISTANT_UI,
         MODULE_INSTALL,

@@ -27,11 +27,13 @@ The addon link opens the reviewed implementation or manifest. **Test** links ide
 [296]: https://github.com/IndoERP/ERPForAll/issues/296
 [299]: https://github.com/IndoERP/ERPForAll/issues/299
 [305]: https://github.com/IndoERP/ERPForAll/issues/305
+[331]: https://github.com/IndoERP/ERPForAll/issues/331
 
 ## Shared services and administration
 
 | Addon | Business action or scope | Original mechanism | Current route | Status | Issue | Evidence |
 |---|---|---|---|---|---|---|
+| [base](../addons/base/src/mcp_connections.rs) | Preview agent policy before a grant | Connect AI | Show a verdict to the owner without authorizing a call or opening a request | Linked | [#331][331] | [Test](../crates/erp-test-models/tests/api_key_login_http.rs) |
 | [base](../addons/base/src/ir_approval_policy.rs) | Operation admission | RPC policy and revision | Use the strictest matching policy across active companies and reject overlapping approval routes | Shared | [#300][300] | [Test](../crates/erp-cli/tests/approval_policy.rs) |
 | [base](../addons/base/src/approval_request.rs) | Review, deny, cancel and resume | Operation receipt | Keep identity, stage signatures, exclusions and history | Shared | [#296][296] | [Test](../crates/erp-test-models/tests/approval_document_upgrade.rs) |
 | [base](../addons/base/src/approval_request/surface.rs) | Read and decide from the request form | Scoped requests and queues | Limit actions to the eligible viewer and current step | Shared | [#296][296] | [Test](../crates/erp-cli/tests/approval_http.rs) |
