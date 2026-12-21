@@ -1,4 +1,5 @@
 /*! SPDX-License-Identifier: MIT OR Apache-2.0 */
+import { operationsInbox } from "./inbox.js";
 import {
   button, el, errorMessage, fetchApprovalActivity, getModelIconName, icon,
   parseActivityGroupAction, parseActivityMenuData, registerClientAction,
@@ -81,7 +82,8 @@ export async function work(env: ClientActionEnvironment): Promise<ClientActionHa
   personal.setAttribute("aria-label", tr("My activities and reviews", "Aktivitas dan tinjauan saya"));
   personal.append(summary, groups);
   layout.append(operations, personal);
-  root.append(header, status, layout);
+  const inbox = operationsInbox(env, signal, context);
+  root.append(header, status, inbox.area, layout);
   env.host.append(root);
 
   function metric(symbol: "clock" | "clipboard-check", label: string, link: string, open?: () => Promise<void>) {
@@ -309,7 +311,7 @@ export async function work(env: ClientActionEnvironment): Promise<ClientActionHa
     groups.replaceChildren();
     date.replaceChildren();
     operations.replaceChildren();
-    await Promise.all([activities(), reviews(), priorities()]);
+    await Promise.all([activities(), reviews(), priorities(), inbox.load()]);
     status.replaceChildren();
     reload.disabled = false;
   }

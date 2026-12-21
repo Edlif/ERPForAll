@@ -192,3 +192,25 @@ test("a successful empty snapshot is distinct from an unavailable source", async
   expect(find(".erx-operations [role=alert]").textContent).toContain("Gagal memuat");
   expect(find(".erx-operations").textContent).not.toContain("Tidak ada pekerjaan");
 });
+
+test("Operations Inbox checks the company again and clears cases when access is revoked", async () => {
+  const { host, call, open, find, settled } = await scene();
+  const row = { id: 21, name: "INV-1", rule: "Customer invoices due", source: 7, model: "account.move",
+    occurrence: 1, bucket: "attention", history: [{ status: "partial", state: "posted", currency: "IDR", amount: "12000", at: "2026-05-11 01:00:00" }] };
+  call.mockResolvedValueOnce({ company_id: 3, cases: [row] });
+  const area = host.querySelector<HTMLDetailsElement>(".erx-inbox")!;
+  area.open = true; await vi.waitFor(() => expect(area.textContent).toContain("Needs attention (1)"));
+  expect(area.textContent).toContain("IDR 12000");
+  find(".erx-inbox .erx-link").click(); await settled();
+  expect(open).toHaveBeenCalledWith(expect.anything(), { sourceCompanyId: 3 });
+  call.mockResolvedValueOnce({ company_id: 3, cases: [{ ...row, mine: true, bucket: "review" }] });
+  find(".erx-inbox .erp-button").click(); await settled();
+  expect(area.textContent).toContain("For review (1)");
+  call.mockRejectedValueOnce(new Error("Denied"));
+  find(".erx-inbox .erp-button").click(); await settled();
+  expect(area.textContent).not.toContain("INV-1");
+  call.mockResolvedValueOnce({ company_id: 5, cases: [row] });
+  find(".erx-inbox .erp-button").click(); await settled();
+  expect(area.textContent).toContain("Invalid case data.");
+  expect(area.textContent).not.toContain("12000");
+});

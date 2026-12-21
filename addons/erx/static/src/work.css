@@ -172,3 +172,9 @@
 @container erx-work (max-width: 36rem) {
   .erx-work-summary section + section { border-inline-start: 0; border-top: 1px solid var(--line); }
 }
+
+.erx-inbox { padding: 1rem 1.25rem; margin-bottom: 1rem; background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius-panel); }
+.erx-inbox summary { cursor: pointer; font-weight: 600; }
+.erx-inbox article { display: flex; flex-wrap: wrap; gap: .5rem 1rem; align-items: center; padding-block: .8rem; border-top: 1px solid var(--line); }
+.erx-inbox article :is(p,details) { flex-basis: 100%; font-size: .9rem; overflow-wrap: anywhere; }
+.erx-inbox > div > p { margin-top: .5rem; color: var(--muted); }

@@ -6,6 +6,8 @@ use erp_sdk::prelude::*;
 use erp_sdk::serde_json::{Value as Json, json};
 use erp_sdk::{Operation, PrincipalKind};
 
+mod inbox;
+
 const OPEN_LIMIT: u64 = 200;
 
 #[model(name = "erx.work", description = "Work across apps", kind = "abstract")]

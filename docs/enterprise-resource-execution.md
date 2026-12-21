@@ -34,6 +34,12 @@ Only nonempty groups from installed, readable models appear. Most groups cover a
 
 Opening a group rechecks access and eligibility. The list includes at most 200 matching records and retains the original conditions. If the last record has been handled since you opened the workspace, refresh the overview. A group count does not grant permission to approve, post or pay a document. Those operations run on the original record with its usual checks.
 
+## Operations Inbox
+
+Open **Operations Inbox** in **My work** to scan customer invoices due and confirmed orders ready for billing. The counts include cases in the selected company whose source documents you can read. Each scan records changes observed since the previous scan. It does not reconstruct events between scans. Partial payment keeps an invoice open. Settlement or completed billing closes the occurrence. A new match after resolution starts another occurrence.
+
+Choose **Take case** to begin review, then **Schedule activity** to create one internal to-do for that occurrence. Open the source to investigate its history and any existing approvals. These operations never post, settle or approve a document. Refresh after an interrupted request. Upgrading ERX creates an empty case history. The first scan starts tracking current exceptions without requiring an AI provider.
+
 ## Delegate a review
 
 The optional [Erfora agent](../integrations/erx-agent/README.md) accepts structured A2A tasks from another agent or from Codex through an MCP adapter. It calls `erx.work.agent_brief` using a named read-only ERP connection. Include `erx.work` and the intended source models in the model list and restrict the method to `agent_brief`. The user needs the separate **ERX delegation → Delegate operational reviews** role (`erx.group_delegate`) and ordinary access to the sources. This role includes My work. Existing ERX roles do not enable delegation. A connection with no readable source is refused. A valid review with no outstanding work returns an empty list.

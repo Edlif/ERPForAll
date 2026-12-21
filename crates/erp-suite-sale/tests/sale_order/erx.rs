@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 //! Exercise the execution queue through an ordinary salesperson's installed access rules.
 use super::*;
-use erp_fields::{Date, convert::value_to_json};
+use erp_fields::{Date, Decimal, convert::value_to_json};
 use erp_orm::UserId;
 use serde_json::Value as Json;
 
@@ -705,5 +705,179 @@ fn erx_keeps_local_openings_and_private_coverage_when_an_order_changes_hands() {
         assert!(runner.claim(1).await.unwrap().is_empty());
         drop((tx, order, runner, base, orm, installed, system));
         db.cleanup().await.unwrap();
+    });
+}
+
+async fn inbox(tx: &mut Transaction, action: Option<(i64, &str)>) -> erp_fields::Result<Json> {
+    let work = tx.env().records("erx.work")?;
+    let result: Value = match action {
+        None => work.call(tx, "erp_inbox", ()).await?,
+        Some((id, op)) => {
+            work.call(tx, "erp_review_case", (id, op.to_owned()))
+                .await?
+        }
+    };
+    value_to_json(&result)
+}
+
+#[test]
+fn operations_inbox_keeps_occurrences_and_deduplicates_followups() {
+    run(async {
+        let (db, system, _) = cloned_sale_system().await;
+        let loaded = Box::pin(system.button_immediate_install(
+            &system.system_env(Context::new()),
+            &[ModuleName::new("erx").unwrap()],
+        ))
+        .await
+        .unwrap();
+        let installed = loaded.orm;
+        let mut setup = erp_testkit::begin_audited_fixture(&installed, SUPERUSER_ID)
+            .await
+            .unwrap();
+        let w = world(&mut setup).await;
+        admin(&mut setup).await;
+        let seller = user(&mut setup, "case-reviewer", "group_sale_salesman_all_leads").await;
+        let peer = user(&mut setup, "case-peer", "group_sale_salesman_all_leads").await;
+        let role = xmlid(&mut setup, "erx", "group_work").await;
+        let accounting = xmlid(&mut setup, "account", "group_account_user").await;
+        let users = setup.env().records("res.users").unwrap();
+        users
+            .browse([seller, peer])
+            .unwrap()
+            .write(
+                &mut setup,
+                RawVals::new().set_commands("group_ids", [Command::link(id(role))]),
+            )
+            .await
+            .unwrap();
+        users
+            .browse([seller])
+            .unwrap()
+            .write(
+                &mut setup,
+                RawVals::new().set_commands("group_ids", [Command::link(id(accounting))]),
+            )
+            .await
+            .unwrap();
+        let env = setup.env().with_company(w.company).unwrap();
+        super::lines::invoice_chart(&mut setup, &env, w.company).await;
+        let product = super::lines::product(&mut setup, "Consulting", "service", "order").await;
+        let order = order(
+            &mut setup,
+            &w,
+            RawVals::new().set_cell("user_id", Cell::Id(seller)),
+        )
+        .await;
+        let item = super::lines::product_line(&mut setup, &order, product, 4).await;
+        item.write(
+            &mut setup,
+            RawVals::new().set_cell("price_unit", Cell::Decimal(10.into())),
+        )
+        .await
+        .unwrap();
+        act(&mut setup, &order, "action_confirm").await.unwrap();
+        let order_id = order.int().unwrap();
+        setup.commit().await.unwrap();
+        drop(setup);
+        let orm = policy_orm(&db, &installed).await;
+        let reviewer = UserId::new(seller).unwrap();
+        let mut tx = orm.begin(reviewer).await.unwrap();
+        let first = inbox(&mut tx, None).await.unwrap();
+        assert_eq!(inbox(&mut tx, None).await.unwrap(), first);
+        let case = &first["cases"][0];
+        assert_eq!(case["source"], order_id);
+        assert_eq!(case["bucket"], "attention");
+        let key = case["id"].as_i64().unwrap();
+        let taken = inbox(&mut tx, Some((key, "take"))).await.unwrap();
+        assert_eq!(taken["cases"][0]["bucket"], "review");
+        let scheduled = inbox(&mut tx, Some((key, "activity"))).await.unwrap();
+        assert_eq!(
+            inbox(&mut tx, Some((key, "activity"))).await.unwrap(),
+            scheduled
+        );
+        assert_eq!(
+            scheduled["cases"][0]["history"].as_array().unwrap().len(),
+            3
+        );
+        tx.commit().await.unwrap();
+        drop(tx);
+        let mut other = orm.begin(UserId::new(peer).unwrap()).await.unwrap();
+        assert!(inbox(&mut other, Some((key, "take"))).await.is_err());
+        other.rollback().await.unwrap();
+        drop(other);
+        let mut tx = orm.begin(reviewer).await.unwrap();
+        let document = tx
+            .env()
+            .records("sale.order")
+            .unwrap()
+            .browse([order_id])
+            .unwrap();
+        let action: Value = document
+            .call(&mut tx, "action_create_draft_invoice", ())
+            .await
+            .unwrap();
+        let resolved = inbox(&mut tx, None).await.unwrap();
+        assert_eq!(resolved["cases"][0]["bucket"], "resolved");
+        assert!(inbox(&mut tx, Some((key, "activity"))).await.is_err());
+        let invoice_id = value_to_json(&action).unwrap()["res_id"].as_i64().unwrap();
+        let invoice = tx
+            .env()
+            .records("account.move")
+            .unwrap()
+            .browse([invoice_id])
+            .unwrap();
+        // Exercise the same stored reconciliation outcomes the rule reads, isolated
+        // from the actual draft invoice and cancellation below.
+        tx.flush().await.unwrap();
+        let simulated: erp_fields::Result<()> = tx.savepoint(async |tx| {
+            for (status,amount,occurrence,bucket) in [
+                ("not_paid",40,1,"attention"),("partial",10,1,"attention"),
+                ("paid",0,1,"resolved"),("not_paid",40,2,"attention")
+            ] {
+                tx.execute("UPDATE account_move SET state='posted',invoice_date_due=$2,payment_state=$3,amount_residual=$4 WHERE id=$1",
+                    &[&invoice_id,&Date::context_today("UTC").unwrap(),&status,&Decimal::from(amount)]).await?;
+                tx.invalidate_records(&invoice,None).await?;
+                let data=inbox(tx,None).await?;
+                let row=data["cases"].as_array().unwrap().iter().find(|row|row["model"]=="account.move" && row["source"]==invoice_id && row["occurrence"]==occurrence).unwrap();
+                assert_eq!(row["bucket"],bucket);
+                assert_eq!(row["history"].as_array().unwrap().last().unwrap()["status"],status);
+            }
+            Err(erp_fields::Error::user("End invoice fixture"))
+        }).await;
+        assert_eq!(simulated.unwrap_err().message(), "End invoice fixture");
+        invoice
+            .call::<_, ()>(&mut tx, "button_cancel", ())
+            .await
+            .unwrap();
+        let again = inbox(&mut tx, None).await.unwrap();
+        assert_eq!(again["cases"][0], resolved["cases"][0]);
+        assert_eq!(again["cases"][1]["occurrence"], 2);
+        assert_eq!(again["cases"][1]["bucket"], "attention");
+        tx.commit().await.unwrap();
+        drop(tx);
+        drop(orm);
+        let mut revoke = erp_testkit::begin_audited_fixture(&installed, SUPERUSER_ID)
+            .await
+            .unwrap();
+        revoke
+            .env()
+            .records("res.users")
+            .unwrap()
+            .browse([seller])
+            .unwrap()
+            .write(
+                &mut revoke,
+                RawVals::new().set_commands("group_ids", [Command::unlink(id(role))]),
+            )
+            .await
+            .unwrap();
+        revoke.commit().await.unwrap();
+        drop(revoke);
+        let fresh = policy_orm(&db, &installed).await;
+        let mut denied = fresh.begin(reviewer).await.unwrap();
+        assert_eq!(
+            inbox(&mut denied, None).await.unwrap_err().kind(),
+            ErrorKind::Access
+        );
     });
 }

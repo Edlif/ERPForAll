@@ -217,6 +217,27 @@ async fn create_activity(
     quote: &Quotation,
     deadline: Date,
 ) -> Result<i64> {
+    follow_up(
+        tx,
+        env,
+        "sale.order",
+        quote.id,
+        deadline,
+        "Review expiring quotation",
+        "Check the quotation and record the outcome of your follow-up.",
+    )
+    .await
+}
+
+async fn follow_up(
+    tx: &mut Transaction,
+    env: &Env,
+    model: &str,
+    source: i64,
+    deadline: Date,
+    summary: &str,
+    note: &str,
+) -> Result<i64> {
     let key = erp_sdk::script::XmlId::parse("mail.mail_activity_data_todo")
         .map_err(|_| Error::programming("Invalid follow-up activity type."))?;
     let todo = erp_sdk::script::env_ref(tx, env, &key, true)
@@ -224,22 +245,19 @@ async fn create_activity(
         .ok_or_else(|| Error::missing("The To-Do activity type is missing."))?
         .int()?;
     let vals = RawVals::new()
-        .set_cell("res_model", Cell::Str("sale.order".into()))
-        .set_cell("res_id", Cell::Id(quote.id))
+        .set_cell("res_model", Cell::Str(model.into()))
+        .set_cell("res_id", Cell::Id(source))
         .set_cell("activity_type_id", Cell::Id(todo))
         .set_cell("user_id", Cell::Id(env.uid()))
         .set_cell("date_deadline", Cell::Date(deadline))
         .set_cell("automated", Cell::Bool(true))
-        .set_cell("summary", Cell::Str("Review expiring quotation".into()))
-        .set_cell(
-            "note",
-            Cell::Str("Check the quotation and record the outcome of your follow-up.".into()),
-        );
+        .set_cell("summary", Cell::Str(summary.into()))
+        .set_cell("note", Cell::Str(note.into()));
     let activity = env.records("mail.activity")?.create(tx, vec![vals]).await?;
     tx.invalidate_records(&activity, None).await?;
     activity.check_access(tx, Operation::Read).await?;
-    if activity.cell(tx, "res_model").await? != Cell::Str("sale.order".into())
-        || activity.cell(tx, "res_id").await? != Cell::Id(quote.id)
+    if activity.cell(tx, "res_model").await? != Cell::Str(model.into())
+        || activity.cell(tx, "res_id").await? != Cell::Id(source)
         || activity.cell(tx, "activity_type_id").await? != Cell::Id(todo)
         || activity.cell(tx, "user_id").await? != Cell::Id(env.uid())
         || activity.cell(tx, "date_deadline").await? != Cell::Date(deadline)
