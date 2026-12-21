@@ -3981,12 +3981,17 @@ test("an unknown action outcome disables the record menu writes and their jobs r
 /// The server narrows create/edit/delete to the caller's model rights (`get_views`); the form then offers none of the
 /// record commands those rights refuse.
 test("a form whose caller may not create, write or delete offers no New, Duplicate, Archive or Delete", async () => {
-  const { root } = await startArchivableForm({ create: false, edit: false, delete: false });
+  const { root, writes } = await startArchivableForm({ create: false, edit: false, delete: false });
   const content = root.querySelector<HTMLElement>("[data-client-content]")!;
   expect([...content.querySelectorAll("button")].some(button => button.textContent === "New")).toBe(false);
   root.querySelector<HTMLButtonElement>(".record-menu-btn")!.click();
   expect(root.querySelector<HTMLElement>(".form-duplicate-btn")!.hidden).toBe(true);
-  expect(root.querySelector<HTMLElement>(".form-archive-btn")!.hidden).toBe(true);
+  const archive = root.querySelector<HTMLButtonElement>(".form-archive-btn")!;
+  expect(archive.hidden).toBe(true);
+  // A hidden command must also refuse a direct click before confirmation or RPC.
+  archive.click();
+  expect(document.querySelector("dialog[open]")).toBeNull();
+  expect(writes).toEqual([]);
   expect(root.querySelector(".form-delete-btn")).toBeNull();
   expect(root.querySelector<HTMLElement>(".form-reload-btn")!.hidden).toBe(false);
   // without the write right the record is shown read-only

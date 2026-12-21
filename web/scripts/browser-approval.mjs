@@ -155,6 +155,13 @@ try {
   await checkDecision(bookmark, "Compliance", finalReviewer);
   assert.notEqual(new URL(bookmark.url()).pathname, `/erp/action-${legacyRequestAction}`);
   assert.equal(await button(bookmark, "Approve").count(), 0);
+  // The read-only approval.request.view has no active field. Check the rendered menu with its CSS.
+  await bookmark.locator(".record-menu-btn").click();
+  const actions = bookmark.locator(".form-action-menu");
+  await actions.locator(".form-reload-btn").waitFor();
+  assert.equal(await actions.locator(".form-archive-btn").count(), 0);
+  assert.equal(await actions.locator(".form-duplicate-btn").isVisible(), false);
+  await bookmark.keyboard.press("Escape");
   await fit(bookmark);
 
   await approver.setViewportSize({ width: 1280, height: 800 });

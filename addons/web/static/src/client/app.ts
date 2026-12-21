@@ -6400,7 +6400,7 @@ export class HumanApp {
     archivedBadge.hidden = true;
     // Archive is a rare, state-changing command: it lives in the Actions menu, never beside the primary header action.
     const archiveNames = new Set(["action_archive", "action_unarchive"]);
-    const archivable = view.fields.some(field => field.name === "active") || view.nodes.some(node => node.kind === "button" && archiveNames.has(node.name));
+    const archivable = view.fields.some(field => field.name === "active" && field.kind === "boolean");
     const archiveBtn = actionButton("Archive", () => {}, "dropdown-item form-archive-btn");
     archiveBtn.hidden = true;
     const statusActions = el("div", undefined, "status-actions");
@@ -6417,6 +6417,7 @@ export class HumanApp {
     statusIndicator.append(editBtn, statusActions, statusBadge, archivedBadge);
 
     const canEdit = view.canEdit !== false && !isFalsy(context["edit"]);
+    const canArchive = (): boolean => archivable && canEdit && state.id !== undefined;
     const readFirst = view.editMode === "read" && canEdit;
     if (!canEdit) this.lockedRecords.add(state);
     const hasLocalEdit = (): boolean => surface?.hasLocalEdits() === true;
@@ -6440,7 +6441,7 @@ export class HumanApp {
       const archived = state.id !== undefined && state.values["active"] === false;
       archivedBadge.hidden = !archived;
       relabelActionButton(archiveBtn, archived ? "Unarchive" : "Archive");
-      archiveBtn.hidden = !archivable || state.id === undefined || !canEdit;
+      archiveBtn.hidden = !canArchive();
     };
 
     // Opening a form-only action without the record id starts a new record. Keep its real caller instead.
@@ -6848,6 +6849,7 @@ export class HumanApp {
     actionMenu.append(duplicateBtn);
 
     archiveBtn.onclick = () => runFormAction(async () => {
+      if (!canArchive()) return;
       actionMenu.classList.remove("open");
       refuseUncertain();
       const archiving = state.values["active"] !== false;
@@ -6863,7 +6865,7 @@ export class HumanApp {
       render(); updateStatus();
       this.notice(archiving ? "Record archived." : "Record unarchived.");
     });
-    actionMenu.append(archiveBtn);
+    if (archivable) actionMenu.append(archiveBtn);
 
     const canDelete = view.canDelete !== false && !isFalsy(context["delete"]);
     if (state.id && canDelete) {
