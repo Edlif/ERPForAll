@@ -3933,12 +3933,22 @@ test("the command palette lists authorized menus, finds Notes from 'No', and hin
 
 
 
-/** An existing, archivable record in the default theme; `writes` collects every write-method call. */
-async function startArchivableForm(rootFlags: Record<string, boolean> = {}): Promise<{ root: HTMLElement; writes: string[] }> {
+/** An existing record in the default theme. Track writes from the form's record menu. */
+async function startArchivableForm(rootFlags: Record<string, boolean> = {}, control: "field" | "button" | "none" = "field"): Promise<{ root: HTMLElement; writes: string[] }> {
   history.replaceState(null, "", "/erp/action-20?id=5&view_type=form");
   const writes: string[] = [];
   const note = description.fields["test.note"];
-  const archivable = {
+  const archivable = control === "none" ? description : control === "button" ? {
+    ...description,
+    views: description.views.map(view => view.type !== "form" ? view : {
+      ...view, nodes: [
+        { kind: "form", record_mode: "record", children: [1, 3], ...rootFlags },
+        { kind: "header", children: [2] },
+        { kind: "button", name: "action_archive", button_type: "object", label: "Archive record", variant: "secondary", confirm: "Archive this record?", modifiers: { readonly: null, required: null, invisible: null } },
+        view.nodes[1]
+      ]
+    })
+  } : {
     ...description, fields: { "test.note": { ...note, active: { type: "boolean", label: "Active", required: false, readonly: false, relation: null, relation_field: null, selection: null } } },
     views: description.views.map(view => view.type !== "form" ? view : {
       ...view, nodes: [{ kind: "form", record_mode: "record", children: [1, 2], ...rootFlags }, view.nodes[1],
@@ -3953,7 +3963,7 @@ async function startArchivableForm(rootFlags: Record<string, boolean> = {}): Pro
     } : (path.endsWith("erp_load_web_action") || path.endsWith("erp_load_web_action_views")) ? actionMetadata(path, {
       wire_major: 1, id: 20, name: "Notes", model: "test.note", target: "current", views: [{ id: 1, type: "form" }, { id: 2, type: "list" }], domain: null, context: null
     }, archivable) : path.endsWith("get_views") ? archivable
-      : path.endsWith("web_read") ? [{ id: 5, name: "Existing note", active: true }]
+      : path.endsWith("web_read") ? [{ id: 5, name: "Existing note", ...(control === "field" ? { active: true } : {}) }]
       : [];
     return new Response(JSON.stringify(value), { headers: { "Content-Type": "application/json" } });
   }));
@@ -3963,6 +3973,18 @@ async function startArchivableForm(rootFlags: Record<string, boolean> = {}): Pro
   await vi.waitFor(() => expect(root.querySelector(".form-actions-dropdown")).not.toBeNull());
   return { root, writes };
 }
+
+test("a form without active offers no generic Archive command", async () => {
+  const { root } = await startArchivableForm({}, "none");
+  expect(root.querySelector(".form-archive-btn")).toBeNull();
+  expect(root.querySelector(".form-reload-btn")).not.toBeNull();
+});
+
+test("an explicit archive button survives when the form omits active", async () => {
+  const { root } = await startArchivableForm({}, "button");
+  expect(root.querySelector(".form-archive-btn")).toBeNull();
+  expect(root.querySelector('[data-focus-key="button:action_archive"]')?.textContent).toContain("Archive record");
+});
 
 /// CYCLE3 MUST 1: after an unknown action outcome the record menu cannot send a write, in the default theme too.
 test("an unknown action outcome disables the record menu writes and their jobs refuse", async () => {
@@ -3981,12 +4003,17 @@ test("an unknown action outcome disables the record menu writes and their jobs r
 /// The server narrows create/edit/delete to the caller's model rights (`get_views`); the form then offers none of the
 /// record commands those rights refuse.
 test("a form whose caller may not create, write or delete offers no New, Duplicate, Archive or Delete", async () => {
-  const { root } = await startArchivableForm({ create: false, edit: false, delete: false });
+  const { root, writes } = await startArchivableForm({ create: false, edit: false, delete: false });
   const content = root.querySelector<HTMLElement>("[data-client-content]")!;
   expect([...content.querySelectorAll("button")].some(button => button.textContent === "New")).toBe(false);
   root.querySelector<HTMLButtonElement>(".record-menu-btn")!.click();
   expect(root.querySelector<HTMLElement>(".form-duplicate-btn")!.hidden).toBe(true);
-  expect(root.querySelector<HTMLElement>(".form-archive-btn")!.hidden).toBe(true);
+  const archive = root.querySelector<HTMLButtonElement>(".form-archive-btn")!;
+  expect(archive.hidden).toBe(true);
+  // A hidden command must also refuse a direct click before confirmation or RPC.
+  archive.click();
+  expect(document.querySelector("dialog[open]")).toBeNull();
+  expect(writes).toEqual([]);
   expect(root.querySelector(".form-delete-btn")).toBeNull();
   expect(root.querySelector<HTMLElement>(".form-reload-btn")!.hidden).toBe(false);
   // without the write right the record is shown read-only

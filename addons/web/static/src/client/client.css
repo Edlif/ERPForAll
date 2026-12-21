@@ -3236,6 +3236,7 @@ body.bottom-sheet-open {
 .dropdown-header:has(> .erp-icon), .drawer-section-subtitle:has(> .erp-icon) { display: flex; align-items: center; gap: 8px; }
 .dropdown-header:first-child, .debug-section-header:first-child { padding-top: 4px; }
 :is(.dropdown-item, .debug-menu-item, .cog-menu-item, .action-menu-item, .user-menu-row, .user-menu-item) { display: flex; align-items: center; justify-content: flex-start; gap: 8px; width: 100%; min-height: 32px; padding: 4px 12px; font-size: 14px; line-height: 1.3; text-align: start; white-space: normal; cursor: pointer; text-decoration: none; }
+.form-action-menu .dropdown-item[hidden] { display: none; }
 :is(.dropdown-item, .debug-menu-item, .user-menu-row, .user-menu-item) { color: var(--text); background: transparent; border: 0; border-radius: var(--radius-control); }
 :is(.dropdown-item, .debug-menu-item, .user-menu-row, .user-menu-item):is(:hover, :focus-visible) { background: var(--hover); color: var(--text); }
 :is(.dropdown-item, .debug-menu-item, .user-menu-row, .user-menu-item).danger { color: var(--danger); }
