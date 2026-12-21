@@ -723,6 +723,12 @@ const ENTRY_POINTS: &[(&str, Class)] = &[
     ),
     ("Transaction::flush", Unchecked(TX_CONTROL)),
     (
+        "Transaction::historical_scan_slot",
+        Unchecked(
+            "Waits for a process-local scan permit when writers contend on the primary. It reads no records and grants no access to them.",
+        ),
+    ),
+    (
         "Transaction::raw_statements_only",
         Unchecked(
             "borrowing scope that only restricts record operations; no record data read or written",
@@ -2890,6 +2896,11 @@ const SUDO_SITES: &[(&str, usize, &str)] = &[
         "trade_history_migration/completed_receipt.rs::restore",
         2,
         "After the migration administrator gate and, as the caller, write access and a lock on the staged receipt resolved from its import identity in the selected company (header matched to the evidence) and write access to its moves and detail lines: the elevated recordset looks up and creates the import receipt of that transfer, and the elevated call runs stock's superuser-only `_complete_original_receipt` on that one transfer, which requires the supplied moves and details to be exactly the transfer's own. Only the receipt id is returned.",
+    ),
+    (
+        "trade_history_migration/fulfilled_sale.rs::adopt",
+        3,
+        "After the migration administrator gate and the caller's write checks on the selected company's order, lines, transfer, moves, invoices and items, the internal environment verifies or creates the receipt and links the matched delivery and moves. The other two calls refresh delivered quantities on those lines and attach the verified sales sources to those invoice items. Replay checks the existing links and returns only the receipt id.",
     ),
     (
         "trade_history_migration/invoiced_sale.rs::adopt",
