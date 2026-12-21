@@ -11279,3 +11279,11 @@ select.styled-select::picker-icon { display: none; }
 .list-input-panel :is(select, input) { min-width: 0; width: 100%; }
 .list-edit-actions { display: flex; gap: 8px; }
 .list-table td .list-edit { float: inline-end; margin-inline-start: 4px; }
+
+.list-table .list-record-selector:has(.list-row-actions) input[type=checkbox] { display: inline-grid; vertical-align: middle; margin-inline: 6px; }
+.list-table .list-row-actions { padding: 2px; width: 30px; min-height: 28px; vertical-align: middle; color: var(--muted); }
+.list-row-menu { display: grid; gap: 6px; min-width: min(12rem, 72vw); padding: 8px; }
+.list-row-menu button, .list-row-menu summary { display: block; text-align: start; width: 100%; padding: 6px 10px; cursor: pointer; }
+.list-row-menu summary { display: list-item; }
+.list-row-menu details button { padding-inline-start: 24px; }
+.list-row-menu strong { padding-inline: 10px; color: var(--muted); }

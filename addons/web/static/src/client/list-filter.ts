@@ -37,6 +37,13 @@ export function columnFilter(field: Field, search: SearchModel, popovers: Popove
       value.type = until.type = "date";
       form.append(labelled("From", value), labelled("Through", until));
     } else {
+      if (field.kind === "many2one" && field.relation === "res.users") {
+        form.append(button("Assigned to me (@me)", () => {
+          try { search.addCustomFilter(field.name, "=", "@me"); }
+          catch (failure) { error.textContent = errorMessage(failure); return; }
+          panel?.close(); apply();
+        }));
+      }
       const operators = number ? ["=", "!=", ">", ">=", "<", "<="] : text ? ["ilike"] : ["=", "!="];
       for (const op of operators) operator.append(new Option(op === "ilike" ? "Contains" : op, op));
       if (options) for (const [key, label] of options) value.append(new Option(label, key));

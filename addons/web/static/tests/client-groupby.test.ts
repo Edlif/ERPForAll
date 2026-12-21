@@ -1052,3 +1052,14 @@ test("header search ignores a superseded page and passes its filter to the serve
   expect(of("web_read_group").at(-1)!.body).toMatchObject({ domain: [["name", "ilike", "new"]], aggregates: ["__count"], offset: 0, limit: 40 });
   expect(heads()[0]!.getAttribute("aria-label")).toBe("High, 95 records");
 });
+
+test("a saved layout restores a permitted column order and sort, and removing it resets the list", async () => {
+  const { root, of } = await startNotes(call => call.method === "erp_get_favorites" ?
+    [favoriteRow(6, "Daily", { columns: ["missing", "name"], sort: ["name desc"], is_default: true })] : undefined);
+  const names = () => [...root.querySelectorAll(".sort-label")].map(node => node.textContent);
+  expect(names()).toEqual(["Name"]);
+  expect(of("web_search_read").at(-1)!.body["order"]).toBe("name desc");
+  root.querySelector<HTMLButtonElement>(".erp-facet-favorite .chip-remove-btn")!.click();
+  await vi.waitFor(() => expect(names()).toEqual(["Name", "Priority"]));
+  expect(of("web_search_read").at(-1)!.body["order"]).toBe("id asc");
+});

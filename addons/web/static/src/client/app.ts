@@ -31,6 +31,7 @@ import { headerMenuSearch, menuSearchResults, typeIntoMenuSearch } from "./heade
 import { indexMenus, searchMenus, type MenuDestination } from "./menu-search.js";
 import { columnChoices } from "./column-choices.js";
 import { focusListCell, listKeys, listWindow } from "./list-window.js";
+import { rowMenu } from "./list-row-menu.js";
 import { columnFilter } from "./list-filter.js";
 import { editCell, editableColumn } from "./list-edit.js";
 import { resizeColumns } from "./columns.js";
@@ -4755,7 +4756,7 @@ export class HumanApp {
     if (favorite) {
       try { searchModel.toggleFavorite(favorite.id); return restored; }
       catch (error) {
-        if (!(error instanceof ClientError) || (error.kind !== "validation" && error.kind !== "unsupported")) throw error;
+        if (searchModel.layout || !(error instanceof ClientError) || (error.kind !== "validation" && error.kind !== "unsupported")) throw error;
         if (generation === this.generation && !this.expired) this.messages.notifications.add(`Your default favorite could not be applied: ${error.message}`, { level: "warning" });
       }
     }
@@ -4789,6 +4790,8 @@ export class HumanApp {
     let redrawColumns: (() => void) | undefined;
     const choices = columnChoices(view.fields, JSON.stringify([this.userId, "list", description.model, view.id ?? route.action]),
       this.messages.popovers, () => redrawColumns?.(), error => this.reportError(error));
+    const announcement = el("span", undefined, "visually-hidden");
+    announcement.setAttribute("aria-live", "polite"); panel.append(announcement);
     const columnWidths = resume?.widths ?? new Map<string, number>();
     let settleColumns: (() => void) | undefined;
 
@@ -4858,6 +4861,7 @@ export class HumanApp {
 
     const searchModel = new SearchModel({
       model: description.model,
+      layout: () => ({ columns: choices.visible().map(field => field.name), sort: order }),
       fields: description.fields,
       viewFields: view.fields,
       nameSearch: async (relation, name) => array(await this.rpc.call(relation, "web_name_search", {
@@ -4929,6 +4933,19 @@ export class HumanApp {
     const keptFilters = urlParams.get("search_filters");
     if (keptFilters === null) delete route.search_filters; else route.search_filters = keptFilters;
     await this.prepareSearch(searchModel, description, context, route, () => urlParams, scope?.searchDefaults ?? new Map(), generation);
+    let appliedLayout: string | undefined;
+    const syncLayout = (): void => {
+      const favorite = searchModel.getFavorites().find(item => item.isActive && (item.columns || item.sort.length));
+      if (favorite?.id === appliedLayout) return;
+      appliedLayout = favorite?.id;
+      choices.applyLayout(favorite?.columns);
+      const saved = favorite?.sort[0];
+      order = saved && view.fields.some(field => !field.invisible && (saved === field.name + " asc" || saved === field.name + " desc"))
+        ? saved : "id asc";
+    };
+    syncLayout();
+    if (resume) order = resume.order;
+    if (searchModel.getGroupBy().length) await searchModel.loadGroupByCatalogue();
     const restoredList = searchModel.getListState();
     if (restoredList) { offset = restoredList.offset;
       if (restoredList.limit !== undefined) {
@@ -4994,6 +5011,7 @@ export class HumanApp {
     if (tabs) categoriesArea.append(tabs.element);
 
     const applySearch = async (): Promise<void> => {
+      syncLayout();
       offset = 0;
       resetGroups();
       updateUrlWithSearch();
@@ -5397,6 +5415,7 @@ export class HumanApp {
           }), "sort-button");
           sortBtn.append(el("span", field.label, "sort-label"));
           sortBtn.title = field.label;
+          choices.moveButtons(field, sortBtn, announcement);
           if (isSorted) {
             const arrow = icon("chevron-down"); // ascending rotates it in CSS; aria-sort carries the meaning
             arrow.classList.add("sort-indicator"); sortBtn.append(arrow);
@@ -5409,7 +5428,7 @@ export class HumanApp {
         choices.attach(header.cells[header.cells.length - 1]);
         head.append(header);
         table.append(head, body);
-        settleColumns = resizeColumns(table, visible, columnWidths);
+        settleColumns = resizeColumns(table, visible, columnWidths, { selector: 76, actions: false });
 
         return table;
       };
@@ -5448,6 +5467,17 @@ export class HumanApp {
         open.append(value ?? icon("chevron-right"));
         return open;
       };
+      const commands = {
+        popovers: this.messages.popovers, selected: selectedIds, ...(hasForm && { open: openRecord }),
+        actions: () => this.boundOf(description.model), reports: () => this.reportsOf(description.model),
+        report: (error: unknown) => this.reportError(error),
+        run: (action: BoundAction, ids: number[]) => this.run(() => this.runBound(action, description.model, ids, context, () => load(true))),
+        print: (report: PrintableReport, ids: number[]) => this.run(async () => {
+          await printRecords({
+            rpc: this.rpc, dialogs: this.messages.dialogs, report: error => this.reporter.report("render", error)
+          }, report, description.model, ids);
+        })
+      };
       const buildRow = (raw: unknown, stops: (() => void)[]): HTMLTableRowElement => {
         const record = object(raw), id = integer(record["id"], "record id"), row = el("tr");
         row.setAttribute("data-id", String(id));
@@ -5470,7 +5500,7 @@ export class HumanApp {
           event.stopPropagation();
           if (event.target !== rowCheckbox) rowCheckbox.click();
         });
-        selectorTd.append(rowCheckbox);
+        selectorTd.append(rowCheckbox, rowMenu(row, id, commands));
         row.append(selectorTd);
 
         let needsOpen = hasForm;

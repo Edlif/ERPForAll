@@ -58,6 +58,7 @@ export class SearchModel {
   readonly model: string;
   readonly fields: Map<string, Field>;
   readonly viewFields: Field[];
+  readonly layout: SearchModelOptions["layout"];
   readonly userId: number;
   readonly companyId: number;
   private facets: SearchFacet[] = [];
@@ -93,6 +94,7 @@ export class SearchModel {
     this.model = options.model;
     this.fields = options.fields;
     this.viewFields = options.viewFields ?? [...options.fields.values()];
+    this.layout = options.layout;
     this.userId = options.userId ?? 0;
     this.companyId = options.companyId ?? 0;
     this.initialDomain = options.initialDomain ?? [];
@@ -299,6 +301,12 @@ export class SearchModel {
   /** Add one favorite's facet next to the others (an address restores it this way). */
   private addFavoriteFacet(item: FavoriteItem): void {
     if (this.facets.some(facet => facet.favoriteId === item.id)) return;
+    for (const token of item.domain) {
+      if (!Array.isArray(token) || typeof token[0] !== "string") continue;
+      const name = token[0].split(".")[0]!, field = this.fields.get(name);
+      if (name !== "id" && !field) throw new ClientError("unsupported", `The favorite “${item.name}” requires an unavailable filter field. Check the view or your permissions.`);
+      if (token[1] === "=" && token[2] === "@me" && field?.kind === "many2one") this.value(name, "=", "@me");
+    }
     this.checkCapacity();
     this.listState = undefined;
     this.facets.push({ id: `${FAVORITE_PREFIX}${item.id}`, type: "favorite", title: "Favorite", values: [item.name], separator: "or",
@@ -317,10 +325,10 @@ export class SearchModel {
     });
   }
   /** Save the current search (its facets' domain and grouping) as a favorite, then show the search as that favorite. */
-  async saveFavorite(name: string, isDefault: boolean, isShared: boolean): Promise<FavoriteItem> {
+  async saveFavorite(name: string, isDefault: boolean, isShared: boolean, includeLayout = true): Promise<FavoriteItem> {
     const store = this.favoriteStore;
     if (!store) return favoritesUnavailable();
-    const saved = await store.save({ name, domain: this.facetDomain(), groupBy: this.getGroupBy(), isDefault, isShared });
+    const saved = await store.save({ ...(includeLayout && this.layout?.()), name, domain: this.facetDomain(), groupBy: this.getGroupBy(), isDefault, isShared });
     const others = (this.favorites ?? []).filter(item => item.id !== saved.id).map(item => saved.isDefault && item.isOwn ? { ...item, isDefault: false } : item);
     this.favorites = [...others, { ...saved, isActive: false }];
     this.commitMutation(() => { this.resetFacets(); this.addFavoriteFacet(saved); });
@@ -409,6 +417,10 @@ export class SearchModel {
       if (raw === true || raw === "true") return true;
       if (raw === false || raw === "false") return false;
       return invalid(`boolean value for ${field.label}`);
+    }
+    if (field.kind === "many2one" && raw === "@me") {
+      if (field.relation !== "res.users" || operator !== "=" || this.userId < 1) throw new ClientError("validation", "@me requires a user field and a signed-in user.");
+      return raw;
     }
     if (["integer", "float", "monetary", "many2one"].includes(field.kind)) {
       const decimal = field.kind === "float" || field.kind === "monetary";
@@ -565,7 +577,24 @@ export class SearchModel {
       this.notify();
     });
   }
-  getDomain(): unknown[] { return [...structuredClone(this.initialDomain), ...this.facetDomain()]; }
+  getDomain(): unknown[] {
+    // Bind only for this query. Saving, re-saving and copying the search keep the marker.
+    const domain = this.facetDomain();
+    let mine = false;
+    for (const token of domain) {
+      if (!Array.isArray(token) || token[1] !== "=" || token[2] !== "@me") continue;
+      const field = this.fields.get(token[0]);
+      if (field?.kind !== "many2one") continue;
+      this.value(field.name, "=", token[2]);
+      token[2] = this.userId;
+      mine = true;
+    }
+    if (mine && this.fields.get("company_id")?.relation === "res.company") {
+      if (this.companyId < 1) throw new ClientError("validation", "@me requires an active company.");
+      domain.push(["company_id", "=", this.companyId]);
+    }
+    return [...structuredClone(this.initialDomain), ...domain];
+  }
   /** The domain of the facets alone, without the owner's initial domain: what a favorite saves. */
   private facetDomain(): unknown[] {
     this.refreshDates();
@@ -615,7 +644,7 @@ export class SearchModel {
   loadFromUrlParams(params: URLSearchParams): boolean {
     const keys = ["search_facets", "search_filters", "search_groupby"];
     if (!keys.some(key => params.has(key))) return false;
-    const staging = new SearchModel({ model: this.model, fields: this.fields, viewFields: this.viewFields, initialDomain: this.initialDomain, groupBy: this.groupByLoader, filters: this.declaredFilters });
+    const staging = new SearchModel({ model: this.model, userId: this.userId, companyId: this.companyId, fields: this.fields, viewFields: this.viewFields, initialDomain: this.initialDomain, groupBy: this.groupByLoader, filters: this.declaredFilters });
     staging.catalogue = this.catalogue;
     staging.favoriteStore = this.favoriteStore; staging.favorites = this.favorites;
     for (const key of keys) {

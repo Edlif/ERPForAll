@@ -8,7 +8,7 @@ kind: "task"
 module: "base"
 version: "next"
 lang: "id"
-source_hash: "1a50d066ecbdab3d61c874c11a9c49a826d70f3389f1c3dd6e95912630c57a90"
+source_hash: "4d2f9fd1b73ab48482c25d6860b15e8aa696bc8513dc392b77ef5c3aad71f15c"
 models: []
 rpc: []
 spec_ids: []
@@ -28,6 +28,10 @@ Tekan Tab hingga fokus berada pada satu catatan, lalu gunakan tombol panah untuk
 Pilih judul kolom untuk mengurutkan. Tombol pencarian di sebelah judul menambahkan filter ke bilah pencarian. Rentang tanggal mencakup hari awal dan akhir dalam zona waktu Anda. Gunakan pemisah angka seperti biasa untuk nilai uang. Klik × untuk menghapus filter.
 
 Pada sel yang menampilkan **Edit**, pilih tombol itu atau tekan F2. Misalnya, ubah tanggal kedaluwarsa penawaran draf atau referensi pemasok pada RFQ. Saat menyimpan, sistem memeriksa catatan seperti di formulir. Perbaiki isian yang ditolak di sel tersebut atau tekan Escape untuk membatalkan.
+
+Seret judul kolom atau fokuskan judul dan tekan Ctrl+Shift+Kiri atau Kanan untuk mengubah urutan kolom. Kolom pengenal tetap di tempatnya. Di **Favorites**, centang **Include columns and sort** saat menyimpan pencarian untuk menyimpan tata letak, filter, urutan, dan pengelompokan sekaligus. Hapus penanda favorit untuk kembali ke tata letak biasa. Pada kolom pengguna, filter **Assigned to me (@me)** mengikuti pengguna yang membuka favorit dan perusahaan aktifnya.
+
+Buka panah di sebelah kotak centang baris atau tekan Shift+F10 pada sel. Kelompok Actions dan Print berlaku untuk catatan tersebut, atau untuk semua catatan yang dipilih jika baris itu dicentang. Tekan Escape untuk menutup menu.
 
 <a id="choose-workflow"></a>
 ## Pilih Alur Kerja Anda

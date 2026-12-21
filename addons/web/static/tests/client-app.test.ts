@@ -1190,14 +1190,14 @@ test("declared list tabs count the base search, filter actual rows and ignore a 
     await vi.waitFor(() => expect(limits.at(-1)).toBe(50));
     expect(rowDomains.at(-1)).toEqual([["name", "ilike", "match"], ["priority", "=", "high"]]);
     tabs.querySelector<HTMLButtonElement>('[data-tab-token="value:normal"]')!.click();
-    await vi.waitFor(() => expect(root.querySelector(".list-table tbody button")?.textContent).toBe("match normal"));
+    await vi.waitFor(() => expect(root.querySelector(".list-table tbody [data-record-open]")?.textContent).toBe("match normal"));
     deferCount = true; high.click();
     await vi.waitFor(() => expect(releaseCount).toBeTypeOf("function"));
     tabs.querySelector<HTMLButtonElement>('[data-tab-token="value:normal"]')!.click();
     await vi.waitFor(() => expect(tabs.getAttribute("aria-busy")).toBe("false"));
     releaseCount!();
     await new Promise(resolve => setTimeout(resolve, 0));
-    expect(root.querySelector(".list-table tbody button")?.textContent).toBe("match normal");
+    expect(root.querySelector(".list-table tbody [data-record-open]")?.textContent).toBe("match normal");
     expect(tabs.querySelector('[aria-selected="true"]')?.textContent).toBe("Normal1");
     expect(document.querySelector(".client-error-dialog")).toBeNull();
     failCount = true; high.click();
@@ -1211,7 +1211,7 @@ test("declared list tabs count the base search, filter actual rows and ignore a 
     expect(document.querySelector(".client-error-dialog")).not.toBeNull();
     document.querySelector<HTMLButtonElement>("[data-error-close]")!.click();
     tabs.querySelector<HTMLButtonElement>('[data-tab-token="value:normal"]')!.click();
-    await vi.waitFor(() => expect(root.querySelector(".list-table tbody button")?.textContent).toBe("match normal"));
+    await vi.waitFor(() => expect(root.querySelector(".list-table tbody [data-record-open]")?.textContent).toBe("match normal"));
     releaseCount = undefined; deferCount = true; high.click();
     await vi.waitFor(() => expect(releaseCount).toBeTypeOf("function"));
     root.querySelector<HTMLButtonElement>(".brand")!.click();

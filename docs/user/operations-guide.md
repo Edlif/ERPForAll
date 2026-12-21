@@ -28,6 +28,10 @@ Select a column name to sort. Its search button adds a filter to the search bar.
 
 Where the list shows **Edit**, choose it or press F2 on the cell. For example, change a draft quotation's expiration date or an RFQ's vendor reference. Save applies the normal record checks. Correct an invalid entry in place or cancel with Escape.
 
+Drag a column title or focus it and press Ctrl+Shift+Left or Right to reorder columns. The record identifier stays in place. Under **Favorites**, save your search with **Include columns and sort** checked to keep the current layout, filters and grouping together. Remove the favorite chip to restore your usual layout. On user columns, the **Assigned to me (@me)** filter uses the person opening the favorite and their current company.
+
+Open the arrow next to a row checkbox or press Shift+F10 on a cell. The Actions and Print groups apply to that record, or to the selection if the record is selected. Escape closes the menu.
+
 <a id="choose-workflow"></a>
 ## Choose Your Workflow
 

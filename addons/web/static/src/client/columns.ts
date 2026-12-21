@@ -110,15 +110,16 @@ function flagWide(table: HTMLTableElement): void {
  *  same task and the content layout is never painted. A table attached later settles on an animation frame. */
 /** `selector`: the list starts with the 40 px row-selection column (the main list); `actions`: it ends with an
  *  actions column (40 px by default, or an explicit pixel width for sub-lists with multiple row actions). */
-export type ColumnFrame = { selector: boolean; actions: boolean | number };
+export type ColumnFrame = { selector: boolean | number; actions: boolean | number };
 export function resizeColumns(table: HTMLTableElement, columns: readonly ListColumn[], widths: Map<string, number>, frame: ColumnFrame = { selector: true, actions: false }): () => void {
   const row = table.tHead?.rows[0];
   if (!row) throw new Error("Resizable columns require a table header.");
   const group = el("colgroup");
-  if (frame.selector) { const selector = el("col"); selector.style.width = "40px"; group.append(selector); }
+  const selectorWidth = frame.selector === true ? 40 : frame.selector || 0;
+  if (selectorWidth) { const selector = el("col"); selector.style.width = `${selectorWidth}px`; group.append(selector); }
   const actionsWidth = frame.actions === true ? 40 : typeof frame.actions === "number" && frame.actions > 0 ? frame.actions : 0;
   // Room the data columns cannot use: the selector and actions columns.
-  const side = (frame.selector ? 40 : 0) + actionsWidth, offset = frame.selector ? 1 : 0;
+  const side = selectorWidth + actionsWidth, offset = frame.selector ? 1 : 0;
   const nameIndex = columns.findIndex(column => column.kind !== undefined && NAME_KINDS.has(column.kind) && !ruleOf(column));
   const entries = columns.map((field, index) => {
     const head = row.cells[index + offset];
