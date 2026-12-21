@@ -46,7 +46,9 @@
       </div>
       <div class="oe_title"><h1><field name="name" readonly="1"/></h1></div>
       <group><group><field name="requested_by" readonly="1"/><field name="procurement_type" readonly="state != 'draft'"/>
-      <field name="date" readonly="state != 'draft'"/></group>
+      <field name="date" readonly="state != 'draft'"/>
+      <!-- Installed purchase_approvals views anchor has_review here. Vendor selection belongs to the RFQ wizard. -->
+      <field name="vendor_id" invisible="1" readonly="1"/></group>
       <group><field name="id" invisible="1"/><field name="company_id" readonly="id"/><field name="currency_id" readonly="1"/></group></group>
       <group string="Requested Items"><field name="line_ids" nolabel="1" readonly="state != 'draft'"/></group>
       <group><field name="purpose" readonly="state != 'draft'"/></group>

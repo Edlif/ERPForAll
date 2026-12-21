@@ -385,6 +385,7 @@ fn one_submission_and_receipt_for_both_review_surfaces() {
         assert!(installed.post_commit.is_clean());
         assert!(installed.orm.registry().model("sale.order").is_none());
         let orm = policy_orm(&db, &installed.orm).await;
+        request_form_with_approvals(&people, &orm).await;
         people.settings(&orm).await;
         requests_in_both_surfaces(&people, &orm).await;
         let native_order = people.new_order(&orm, 100_000_000).await;
@@ -644,6 +645,45 @@ async fn changed_order_requires_a_new_submission(people: &Buyers, orm: &Orm) {
     people.sign(orm, people.manager, id, true).await;
     people.sign(orm, people.finance, id, false).await;
     people.confirm(orm, people.buyer, id, "purchase").await;
+}
+
+/// The installed approval view inherits the request form at the old vendor field.
+/// Its review controls must still resolve without offering vendor selection on the request.
+async fn request_form_with_approvals(people: &Buyers, orm: &Orm) {
+    use erp_sdk::expr::{EvalContext, eval_ast, wire::ValidatedAst};
+
+    let mut tx = people.start(orm, people.buyer).await;
+    let result = erp_addon_web::metadata_test_support::test_get_views(
+        &tx.env(),
+        &mut tx,
+        "purchase.request",
+        vec![Value::list([Value::False, Value::str("form")])],
+        32 * 1024 * 1024,
+    )
+    .await
+    .unwrap();
+    let payload = serde_json::to_value(result).unwrap();
+    let nodes = payload["views"][0]["nodes"].as_array().unwrap();
+    assert!(
+        nodes
+            .iter()
+            .any(|node| node["field"]["name"] == "has_review")
+    );
+    for vendor in nodes
+        .iter()
+        .filter(|node| node["field"]["name"] == "vendor_id")
+    {
+        let condition = ValidatedAst::from_json(
+            &serde_json::to_vec(&vendor["modifiers"]["invisible"]).unwrap(),
+        )
+        .unwrap();
+        assert!(
+            eval_ast(condition.as_expr(), &EvalContext::standard())
+                .unwrap()
+                .is_truthy()
+        );
+    }
+    tx.rollback().await.unwrap();
 }
 
 async fn requests_in_both_surfaces(people: &Buyers, orm: &Orm) {
