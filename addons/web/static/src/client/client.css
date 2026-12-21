@@ -11265,3 +11265,17 @@ select.styled-select::picker-icon { display: none; }
   /* Same outer height as before (line box of 1.3em plus 2px padding on each side), whatever the font's cap height. */
   .field-badge { display: inline-block; padding-block: calc((1.3em + 4px - 1cap) / 2); text-box: trim-both cap alphabetic; }
 }
+
+/* The current server page is also the accessible fallback for small result sets. */
+:root .table-scroll.list-results.list-window { max-height: min(70dvh, 760px); overflow: auto; overflow-anchor: none; scroll-padding-block-start: 52px; }
+:root .list-results.list-window .list-table thead th { top: 0; }
+.list-table .list-spacer td { padding: 0; border: 0; }
+.list-table td[tabindex]:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.list-table th.list-filterable > .sort-button { width: calc(100% - var(--column-touch-size, 28px)); vertical-align: middle; }
+.list-table .list-column-filter { width: var(--column-touch-size, 28px); min-height: var(--column-touch-size, 28px); padding: 3px; vertical-align: middle; color: var(--muted); }
+.list-table .list-column-filter:is(:hover, [aria-expanded=true]) { color: var(--accent); background: var(--hover); }
+.list-input-panel { display: grid; gap: 8px; padding: 12px; width: min(18rem, 78vw); }
+.list-input-panel .field-error:empty { display: none; }
+.list-input-panel :is(select, input) { min-width: 0; width: 100%; }
+.list-edit-actions { display: flex; gap: 8px; }
+.list-table td .list-edit { float: inline-end; margin-inline-start: 4px; }

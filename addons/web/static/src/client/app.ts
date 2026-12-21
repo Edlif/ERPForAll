@@ -30,6 +30,9 @@ import { documentScroller, lockDocumentScroll } from "./scroll-lock.js";
 import { headerMenuSearch, menuSearchResults, typeIntoMenuSearch } from "./header-search.js";
 import { indexMenus, searchMenus, type MenuDestination } from "./menu-search.js";
 import { columnChoices } from "./column-choices.js";
+import { focusListCell, listKeys, listWindow } from "./list-window.js";
+import { columnFilter } from "./list-filter.js";
+import { editCell, editableColumn } from "./list-edit.js";
 import { resizeColumns } from "./columns.js";
 import { createListTabs, decodeSelectionCounts } from "./list-tabs.js";
 import { buildGroupByCatalogue, decodeGroupableFields } from "./group-by-catalogue.js";
@@ -405,7 +408,7 @@ export class HumanApp {
     board?: { left: number; top: number; loaded: [KanbanColumnKey, number][] } };
   /** Display state of the list that opened the current record, scoped by its complete route. */
   private rememberList?: (id?: number) => void;
-  private listResume?: { url: string; offset: number; limit: number; order: string; id?: number;
+  private listResume?: { column?: number; url: string; offset: number; limit: number; order: string; id?: number;
     scroll: number; left: number; top: number; widths: Map<string, number>; wrap: boolean };
   private listContext?: ListContext;
   private disposeWidgets: (() => void)[] = [];
@@ -4774,6 +4777,8 @@ export class HumanApp {
     const fieldStops: (() => void)[] = [];
     let groupedModel: ListGroupModel | undefined;
     const currencies = new CurrencyDisplayCache();
+    const form = hasForm && !isFalsy(context["edit"]) ? description.views.get("form") : undefined;
+    let windowed: ReturnType<typeof listWindow> | undefined;
     const resume = this.listResume?.url === routeUrl(listRouteOf(route)) ? this.listResume : undefined;
     let offset = resume?.offset ?? 0, order = resume?.order ?? "id asc", request = 0, pageSize = resume?.limit ?? view.pageLimit ?? 40;
     const officeBlue = officeShell();
@@ -4862,7 +4867,7 @@ export class HumanApp {
       companyId: this.companyId,
       initialDomain: baseDomain,
       groupBy: { load: () => this.groupByCatalogue(description, context), multiple: true, maxLevels: 32, persist: true, accept: params => {
-        if (!params.has("search_groupby")) return;
+        if (!params.has("search_groupby") && !params.has("search_filters")) return;
         const proposed = { ...route };
         for (const key of ["search", "search_facets", "search_filters", "search_groupby"] as const) { const value = params.get(key); if (value === null) delete proposed[key]; else proposed[key] = value; }
         try { routeUrl(proposed); }
@@ -5222,6 +5227,7 @@ export class HumanApp {
     };
 
     const markListUnavailable = (): void => {
+      windowed?.dispose(); windowed = undefined;
       count.textContent = "Results unavailable";
       previous.disabled = true; next.disabled = true; pageNumbers.replaceChildren();
       selectedIds.clear(); dataMenu.updateSelection();
@@ -5371,6 +5377,7 @@ export class HumanApp {
         const visible = choices.visible();
         const table = el("table", undefined, "list-table table-hover"), head = el("thead"), header = el("tr");
         table.setAttribute("aria-label", "Records");
+        if (!groups) table.setAttribute("aria-rowcount", String(rows.length + 1));
         header.append(headerTh);
 
         for (const field of visible) {
@@ -5395,6 +5402,8 @@ export class HumanApp {
             arrow.classList.add("sort-indicator"); sortBtn.append(arrow);
           }
           th.append(sortBtn);
+          const filter = columnFilter(field, searchModel, this.messages.popovers, this.editorLocale, this.numericLocale, () => this.run(applySearch));
+          if (filter) { th.classList.add("list-filterable"); th.append(filter); }
           header.append(th);
         }
         choices.attach(header.cells[header.cells.length - 1]);
@@ -5405,10 +5414,32 @@ export class HumanApp {
         return table;
       };
 
+      windowed?.dispose(); windowed = undefined;
       for (const stop of fieldStops.splice(0)) stop();
 
+      const openRecord = (id: number, newTab: boolean): void => {
+        const destination: Route = { ...route, id: String(id), view_type: "form" };
+        if (!newTab) this.run(() => this.navigate(destination));
+        else if (route.method_action) this.notice("This related record is available only in this tab.");
+        else window.open(addressUrl(destination, { action: actionTitle }), "_blank", "noopener,noreferrer");
+      };
+      listKeys(body, {
+        ...(hasForm && { open: openRecord }),
+        ...(!groups && { move: (index: number, column: number) => {
+          if (index >= 0 && index < rows.length) { focusListCell(windowed?.ensure(index), column); return; }
+          if (index < 0 ? previous.disabled : next.disabled) return;
+          this.run(async () => {
+            if (mine !== request) return;
+            offset += index < 0 ? -pageSize : pageSize;
+            await load();
+            if (mine + 1 !== request || !results.isConnected) return;
+            const target = index < 0 ? (this.listContext?.ids.length ?? 0) - 1 : 0;
+            focusListCell(windowed?.ensure(target), column);
+          });
+        } })
+      });
       const openRecordButton = (id: number, value?: HTMLElement): HTMLButtonElement => {
-        const open = button("", () => this.run(() => this.navigate({ ...route, id: String(id), view_type: "form" })), "link");
+        const open = button("", () => openRecord(id, false), "link");
         open.dataset["recordOpen"] = String(id); open.title = `Open record ${id}`;
         if (!value) {
           open.classList.add("list-record-open");
@@ -5447,6 +5478,7 @@ export class HumanApp {
           const cell = el("td");
           row.append(cell);
           if (conditionalColumns.has(field) && effectiveField(field, view.fields, record).invisible) continue;
+          cell.tabIndex = -1;
           const adapter = resolveFieldWidget(field.widget ?? field.kind, "list");
           const handle = adapter.render({
             field: { ...field, readonly: true }, value: record[field.name], values: record, model: description.model, fields: view.fields.map(field => ({ ...field, readonly: true })), viewContext: "list",
@@ -5476,22 +5508,39 @@ export class HumanApp {
               cell.append(handle.node, openRecordButton(id));
             }
           } else cell.append(handle.node);
+          if (form && editableColumn(view, form, field, record)) {
+            const edit = button("Edit", () => this.run(async () => {
+              edit.disabled = true;
+              try {
+                await editCell(edit, id, view, form, field, {
+                  model: description.model, rpc: this.rpc, context, numericLocale: this.numericLocale, editorLocale: this.editorLocale,
+                  messages: this.messages, run: this.run, report: error => this.reportError(error), signal: this.lifetime.signal
+                }, async () => { if (mine === request && generation === this.generation) await load(true); });
+              } finally { edit.disabled = false; }
+            }), "link list-edit");
+            edit.title = `Edit ${field.label} (F2)`; edit.setAttribute("aria-label", `Edit ${field.label} on record ${id}`);
+            cell.prepend(edit);
+          }
         }
         if (needsOpen) (row.cells[1] ?? selectorTd).append(openRecordButton(id));
 
         if (hasForm) row.addEventListener("click", event => {
-          if ((event.target as HTMLElement).closest("input, button, a")) return;
-          this.run(() => this.navigate({ ...route, id: String(id), view_type: "form" }));
+          if ((event.target as HTMLElement).closest("input, button, a, select, textarea, [contenteditable]")) return;
+          openRecord(id, event.ctrlKey || event.metaKey);
         });
 
         return row;
       };
       let drawRows = (): void => {
         for (const stop of fieldStops.splice(0)) stop();
+        windowed?.dispose();
         body.replaceChildren();
-        for (const raw of rows) body.append(buildRow(raw, fieldStops));
+        windowed = listWindow(results, body, rows.length, choices.visible().length + 1, (index, stops) => buildRow(rows[index], stops));
       };
-      if (!groups) drawRows();
+      if (!groups) {
+        if (mine > 1 && !refreshDashboard) results.scrollTop = 0;
+        drawRows();
+      }
       results.replaceChildren(drawTable());
       redrawColumns = () => {
         const prior = results.querySelector("table");
@@ -5588,6 +5637,8 @@ export class HumanApp {
             }
           } };
           append(model.roots);
+          const first = body.querySelector<HTMLElement>("tr[data-id] > td[tabindex]");
+          if (first) first.tabIndex = 0;
           const shown = new Set(rows.map(row => integer(object(row)["id"], "record id")));
           for (const id of selectedIds) if (!shown.has(id)) selectedIds.delete(id);
           updateSelectionUI();
@@ -5660,14 +5711,16 @@ export class HumanApp {
       await load();
     } catch (error) { disposeHeaders(); listSidebar?.dispose(); disposeActionMenu(); disposeQuickFilters(); disposePageSize(); searchBar.dispose(); dashboard?.dispose(); throw error; }
     const remember = (id?: number): void => {
-      this.listResume = { url: routeUrl(listRouteOf(route)), offset, limit: pageSize, order, id,
+      const focused = document.activeElement;
+      const column = focused instanceof HTMLTableCellElement && results.contains(focused) ? focused.cellIndex : undefined;
+      this.listResume = { column, url: routeUrl(listRouteOf(route)), offset, limit: pageSize, order, id,
         scroll: documentScroller().scrollTop, left: results.scrollLeft, top: results.scrollTop,
         widths: columnWidths, wrap: results.classList.contains("list-wrap") };
     };
     return {
       dispose: () => {
         if (this.rememberList === remember) this.rememberList = undefined;
-        choices.dispose(); for (const stop of fieldStops.splice(0)) stop(); disposeHeaders(); listSidebar?.dispose(); groupedModel?.dispose(); disposeActionMenu(); disposeQuickFilters(); disposePageSize(); searchBar.dispose(); dashboard?.dispose();
+        windowed?.dispose(); choices.dispose(); for (const stop of fieldStops.splice(0)) stop(); disposeHeaders(); listSidebar?.dispose(); groupedModel?.dispose(); disposeActionMenu(); disposeQuickFilters(); disposePageSize(); searchBar.dispose(); dashboard?.dispose();
       },
       selection: () => Array.from(selectedIds),
       settle: () => { this.rememberList = remember; settleColumns?.(); },
@@ -5676,7 +5729,11 @@ export class HumanApp {
         documentScroller().scrollTop = resume.scroll;
         results.scrollLeft = resume.left;
         results.scrollTop = resume.top;
-        if (resume.id !== undefined) results.querySelector<HTMLButtonElement>(`[data-record-open="${resume.id}"]`)?.focus({ preventScroll: true });
+        if (resume.id !== undefined) {
+          const row = windowed?.ensure(this.listContext?.ids.indexOf(resume.id) ?? -1) ??
+            results.querySelector<HTMLTableRowElement>(`tr[data-id="${resume.id}"]`);
+          (resume.column ? row?.cells[resume.column] : row?.querySelector<HTMLButtonElement>("[data-record-open]"))?.focus({ preventScroll: true });
+        }
       }
     };
   }

@@ -4510,3 +4510,73 @@ test("Edit layout opens the authorized editor for the active stored view without
   await app.start();
   expect(document.querySelector(".edit-layout-btn")).toBeNull();
 });
+
+test("list keys cross page boundaries, open a fresh tab and preserve native checkbox keys", async () => {
+  history.replaceState(null, "", "/erp/action-20");
+  const log = { unlink: [] as number[][], offsets: [] as number[] };
+  vi.stubGlobal("fetch", pagedFetch(81, log));
+  const open = vi.spyOn(window, "open").mockReturnValue(null);
+  const root = host();
+  app = new HumanApp(root, bootstrap);
+  await app.start();
+  const key = (target: Element, key: string, modifiers: KeyboardEventInit = {}) =>
+    target.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true, cancelable: true, ...modifiers }));
+  expect(key(root.querySelector(".list-row-select")!, "ArrowDown")).toBe(true);
+  expect(root.querySelector(".list-edit")).toBeNull();
+  expect(key(root.querySelector("[data-record-open='40']")!, "ArrowDown")).toBe(false);
+  await vi.waitFor(() => expect(document.activeElement?.closest("tr")?.dataset["id"]).toBe("41"));
+  key(document.activeElement!, "Enter", { ctrlKey: true });
+  key(document.activeElement!, "Enter", { metaKey: true });
+  expect(open).toHaveBeenCalledTimes(2);
+  expect(open).toHaveBeenCalledWith(expect.stringMatching(/\/41(\?|$)/), "_blank", "noopener,noreferrer");
+  key(document.activeElement!, "ArrowUp");
+  await vi.waitFor(() => expect(document.activeElement?.closest("tr")?.dataset["id"]).toBe("40"));
+  expect(log.offsets).toEqual([0, 40, 0]);
+});
+
+test("list edit opt-in uses normal onchange, keeps invalid input, cancels with Escape and saves one field", async () => {
+  history.replaceState(null, "", "/erp/action-20");
+  const source = pagedFetch(1, { unlink: [], offsets: [] });
+  const editable = { ...description, views: description.views.map(view => view.type !== "list" ? view : {
+    ...view, nodes: [{ kind: "list", edit: true, children: [1] }, { ...view.nodes[1],
+      modifiers: { invisible: null, required: null, readonly: { schema: 1, nodes: [{ kind: "literal", value: { kind: "bool", value: false } }] } }
+    }]
+  }) };
+  const writes: unknown[] = [], changes: unknown[] = [];
+  let value = "Note 1";
+  vi.stubGlobal("fetch", async (path: string, init: RequestInit) => {
+    const body = JSON.parse(String(init.body));
+    if (path.endsWith("erp_load_web_action_views")) {
+      const bundle = await (await source(path, init)).json();
+      return Response.json({ ...bundle, views: editable });
+    }
+    if (path.endsWith("get_views")) return Response.json(editable);
+    if (path.endsWith("web_search_read")) return Response.json({ length: 1, records: [{ id: 1, name: value }] });
+    if (path.endsWith("onchange")) {
+      changes.push(body.field_names);
+      return Response.json({ value: {} });
+    }
+    if (path.endsWith("web_save")) {
+      writes.push(body.vals); value = body.vals.name;
+      return Response.json([{ id: 1, name: value }]);
+    }
+    return source(path, init);
+  });
+  const root = host();
+  app = new HumanApp(root, bootstrap); await app.start();
+  const edit = root.querySelector<HTMLButtonElement>(".list-edit")!;
+  const input = () => document.querySelector<HTMLInputElement>(".list-input-panel input")!;
+  const save = () => document.querySelector<HTMLButtonElement>(".list-input-panel button.primary")!.click();
+  edit.click();
+  await vi.waitFor(() => expect(input()?.value).toBe("Note 1"));
+  input().value = ""; input().dispatchEvent(new Event("change")); save();
+  expect(input().matches(":invalid")).toBe(true);
+  input().dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+  await vi.waitFor(() => expect(input()).toBeNull());
+  expect(writes).toEqual([]); expect(changes).toEqual([]);
+  edit.closest("td")!.dispatchEvent(new KeyboardEvent("keydown", { key: "F2", bubbles: true }));
+  await vi.waitFor(() => expect(input()?.value).toBe("Note 1"));
+  input().value = "Corrected"; input().dispatchEvent(new Event("change")); save();
+  await vi.waitFor(() => expect(root.querySelector("[data-record-open='1']")?.textContent).toBe("Corrected"));
+  expect(changes).toEqual([["name"]]); expect(writes).toEqual([{ name: "Corrected" }]);
+});

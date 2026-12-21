@@ -20,6 +20,14 @@ Welcome to the ERPForAll User Manual. Every chapter in this manual reflects live
 
 ![The ERPForAll App Switcher gives one-click access to every installed business application.](../assets/user-manual/getting-started/app-switcher.webp)
 
+## Working in a list
+
+Tab to a record, then use the arrow keys to move between cells and across pages. Enter opens the record. Ctrl+Enter or Cmd+Enter opens a regular action record in a new tab. Back returns to the list. The page buttons remain available. Scrolling keeps the current page's selections. Changing pages or filtering clears them.
+
+Select a column name to sort. Its search button adds a filter to the search bar. Date ranges include both days in your time zone. Use your usual number separators for amounts. Remove a filter with its × button.
+
+Where the list shows **Edit**, choose it or press F2 on the cell. For example, change a draft quotation's expiration date or an RFQ's vendor reference. Save applies the normal record checks. Correct an invalid entry in place or cancel with Escape.
+
 <a id="choose-workflow"></a>
 ## Choose Your Workflow
 

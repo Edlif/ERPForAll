@@ -8,7 +8,7 @@ kind: "task"
 module: "base"
 version: "next"
 lang: "id"
-source_hash: "719c0945df89fd2cb6c241d925fddc45dfe5d0a73ce8c779a11a87d9f17faeb8"
+source_hash: "1a50d066ecbdab3d61c874c11a9c49a826d70f3389f1c3dd6e95912630c57a90"
 models: []
 rpc: []
 spec_ids: []
@@ -20,6 +20,14 @@ spec_ids: []
 Selamat datang di Panduan Pengguna ERPForAll. Setiap bab dalam manual ini disusun berdasarkan alur kerja nyata yang telah diuji menyeluruh di modul Akuntansi, Pembelian, Inventaris, Penjualan, Point of Sale, Manajemen Proyek, SDM, dan pengaturan ruang kerja. Sebelum membuat atau memposting transaksi, pastikan perusahaan aktif pada pemilih perusahaan di pojok kanan atas sudah sesuai.
 
 ![Pemilih Aplikasi ERPForAll memberikan akses satu klik ke seluruh aplikasi bisnis yang terpasang.](../../../assets/user-manual/getting-started/app-switcher.webp)
+
+## Bekerja di daftar
+
+Tekan Tab hingga fokus berada pada satu catatan, lalu gunakan tombol panah untuk berpindah antarsel dan antarhalaman. Enter membuka catatan. Ctrl+Enter atau Cmd+Enter membuka catatan dari menu biasa di tab baru. Gunakan tombol Kembali untuk kembali ke daftar. Tombol halaman tetap tersedia. Pilihan di halaman aktif tetap tersimpan saat menggulir dan dihapus saat berganti halaman atau memfilter.
+
+Pilih judul kolom untuk mengurutkan. Tombol pencarian di sebelah judul menambahkan filter ke bilah pencarian. Rentang tanggal mencakup hari awal dan akhir dalam zona waktu Anda. Gunakan pemisah angka seperti biasa untuk nilai uang. Klik × untuk menghapus filter.
+
+Pada sel yang menampilkan **Edit**, pilih tombol itu atau tekan F2. Misalnya, ubah tanggal kedaluwarsa penawaran draf atau referensi pemasok pada RFQ. Saat menyimpan, sistem memeriksa catatan seperti di formulir. Perbaiki isian yang ditolak di sel tersebut atau tekan Escape untuk membatalkan.
 
 <a id="choose-workflow"></a>
 ## Pilih Alur Kerja Anda

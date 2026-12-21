@@ -126,7 +126,8 @@ export function resizeColumns(table: HTMLTableElement, columns: readonly ListCol
     const col = el("col"); group.append(col);
     const rule = ruleOf(field);
     // The narrowest this column is drawn when the list is fitted; a manual resize may go down to 80 px or this floor.
-    const controlsMin = head.matches(".sortable-column.column-choices-anchor") ? CHOOSER_HEADER_MIN : 0;
+    const controlsMin = (head.matches(".sortable-column.column-choices-anchor") ? CHOOSER_HEADER_MIN : 0)
+      + (head.classList.contains("list-filterable") ? (head.classList.contains("column-choices-anchor") ? 44 : 96) : 0);
     const floor = Math.max(controlsMin, rule?.lo ?? (index === nameIndex ? NAME_MIN : FLEX_MIN));
     const flexible = !rule || !rule.fixed && rule.hi === undefined;
     // One-line content width bound by the rule: a fixed column keeps it, a flexible one starts from it (capped).

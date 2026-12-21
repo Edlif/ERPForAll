@@ -410,12 +410,13 @@ export class SearchModel {
       if (raw === false || raw === "false") return false;
       return invalid(`boolean value for ${field.label}`);
     }
-    if (["integer", "float", "many2one"].includes(field.kind)) {
+    if (["integer", "float", "monetary", "many2one"].includes(field.kind)) {
+      const decimal = field.kind === "float" || field.kind === "monetary";
       if (typeof raw !== "number" && typeof raw !== "string" || String(raw).trim() === "" || String(raw).length > MAX_VALUE) return invalid(`number for ${field.label}`);
       const numeric = String(raw).trim();
-      if (!(field.kind === "float" ? /^-?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$/ : /^-?\d+$/).test(numeric)) return invalid(`number for ${field.label}`);
+      if (!(decimal ? /^-?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$/ : /^-?\d+$/).test(numeric)) return invalid(`number for ${field.label}`);
       const value = Number(raw);
-      if (!Number.isFinite(value) || field.kind !== "float" && !Number.isSafeInteger(value) || field.kind === "many2one" && value <= 0) return invalid(`number for ${field.label}`);
+      if (!Number.isFinite(value) || !decimal && !Number.isSafeInteger(value) || field.kind === "many2one" && value <= 0) return invalid(`number for ${field.label}`);
       return value;
     }
     if (!["char", "text", "selection", "date", "datetime"].includes(field.kind)) {
@@ -549,12 +550,19 @@ export class SearchModel {
     });
   }
   addCustomFilter(fieldName: string, operator: string, raw: unknown): void {
+    this.addCustomFilters(fieldName, [{ operator, value: raw }]);
+  }
+  /** Admit both bounds of a range together. A rejected second bound must not broaden the search. */
+  addCustomFilters(fieldName: string, bounds: readonly { operator: string; value: unknown }[]): void {
     this.commitMutation(() => {
-      const value = this.value(fieldName, operator, raw);
-      this.checkCapacity();
-      const id = `custom_${++this.sequence}`, description = `${this.fields.get(fieldName)!.label} ${operator} "${String(value)}"`, domain = [[fieldName, operator, value]];
-      this.filters.push({ id, description, domain, isActive: true, custom: { field: fieldName, operator, value } });
-      this.facets.push({ id, filterId: id, type: "filter", title: description, values: [description], separator: "or", domain }); this.notify();
+      for (const bound of bounds) {
+        const operator = bound.operator, value = this.value(fieldName, operator, bound.value);
+        this.checkCapacity();
+        const id = `custom_${++this.sequence}`, description = `${this.fields.get(fieldName)!.label} ${operator} "${String(value)}"`, domain = [[fieldName, operator, value]];
+        this.filters.push({ id, description, domain, isActive: true, custom: { field: fieldName, operator, value } });
+        this.facets.push({ id, filterId: id, type: "filter", title: description, values: [description], separator: "or", domain });
+      }
+      this.notify();
     });
   }
   getDomain(): unknown[] { return [...structuredClone(this.initialDomain), ...this.facetDomain()]; }
