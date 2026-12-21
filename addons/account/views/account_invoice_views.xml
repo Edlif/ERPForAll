@@ -102,6 +102,8 @@
       <form>
         <header>
           <button name="action_post" type="object" string="Confirm" data-hotkey="q" class="btn-primary" invisible="state != 'draft'"/>
+          <button name="action_preview_budget_impact" type="object" string="Preview budget impact"
+                  feature_group="account.group_budget_avc" invisible="state != 'draft' or move_type not in ('in_invoice', 'in_refund')"/>
           <button name="action_preview_bill_dimensions" type="object" string="Preview Journal"
                   invisible="not native_bill_dimensions or state != 'draft' or move_type not in ('in_invoice', 'in_refund', 'in_receipt')"/>
           <button name="action_register_payment" type="object" string="Register Payment" class="btn-primary"
