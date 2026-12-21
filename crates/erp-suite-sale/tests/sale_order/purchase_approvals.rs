@@ -392,6 +392,7 @@ fn one_submission_and_receipt_for_both_review_surfaces() {
         people
             .confirm(&orm, people.buyer, native_order, "to approve")
             .await;
+        order_dashboard_with_approvals(&people, &orm).await;
         let revision = people.publish(&orm, "workflow").await;
         second.confirm_without_workflow(&orm).await;
         changed_order_requires_a_new_submission(&people, &orm).await;
@@ -645,6 +646,74 @@ async fn changed_order_requires_a_new_submission(people: &Buyers, orm: &Orm) {
     people.sign(orm, people.manager, id, true).await;
     people.sign(orm, people.finance, id, false).await;
     people.confirm(orm, people.buyer, id, "purchase").await;
+}
+
+/// The dashboard counts orders awaiting native approval even when the workflow
+/// bridge adds a separate search filter for the current user's assignments.
+async fn order_dashboard_with_approvals(people: &Buyers, orm: &Orm) {
+    use erp_orm::rpc::{Exposure, RpcArgs};
+    use erp_sdk::ValueMap;
+    use erp_views::wire::ViewNode;
+
+    let mut tx = people.start(orm, people.manager).await;
+    let action = xmlid(&mut tx, "purchase", "purchase_overview_action").await;
+    let list = xmlid(&mut tx, "purchase", "purchase_overview_list").await;
+    let search = xmlid(&mut tx, "purchase", "purchase_order_search").await;
+    let views = erp_addon_web::metadata_test_support::test_get_views(
+        &tx.env(),
+        &mut tx,
+        ORDERS,
+        vec![
+            Value::list([Value::Int(list), Value::str("list")]),
+            Value::list([Value::Int(search), Value::str("search")]),
+        ],
+        32 * 1024 * 1024,
+    )
+    .await
+    .unwrap();
+    let nodes = || views.views.iter().flat_map(|view| &view.nodes);
+    assert!(nodes().any(|node| {
+        matches!(node, ViewNode::SearchFilter { name, .. } if name == "to_review")
+    }));
+    let revision = nodes()
+        .find_map(|node| match node {
+            ViewNode::Dashboard { revision, .. } => Some(revision.clone()),
+            _ => None,
+        })
+        .unwrap();
+    let orders = tx.env().records(ORDERS).unwrap();
+    let Exposure::Exposed(read) = tx
+        .exposure()
+        .get(orders.model_id(), "erp_read_dashboard")
+        .unwrap()
+        .clone()
+    else {
+        panic!("erp_read_dashboard is exposed")
+    };
+    let result = read
+        .call(
+            &mut tx,
+            orders,
+            RpcArgs::new(ValueMap::from_iter([
+                ("action_id".into(), Value::Int(action)),
+                ("view_id".into(), Value::Int(list)),
+                ("revision".into(), Value::str(revision)),
+                ("period".into(), Value::str("")),
+                ("domain_scope".into(), Value::list([])),
+            ])),
+        )
+        .await
+        .unwrap();
+    let answer = erp_fields::convert::value_to_json(&result).unwrap();
+    let count = answer["values"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|item| item["name"] == "to_approve")
+        .unwrap();
+    assert_eq!(count["domain"], json!([["state", "=", "to approve"]]));
+    assert_eq!(count["value"], "1");
+    tx.rollback().await.unwrap();
 }
 
 /// The installed approval view inherits the request form at the old vendor field.
