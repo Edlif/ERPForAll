@@ -19,6 +19,8 @@ use erp_orm::{Command, Context, Env, Orm, RawVals, Records, SUPERUSER_ID, Transa
 use erp_sdk::expr::ExprValue;
 use erp_testkit::{TemplateDb, TestDb};
 
+#[path = "final_state_forms/inventory_publication.rs"]
+mod inventory_publication;
 #[path = "final_state_forms/order_units.rs"]
 mod order_units;
 #[path = "final_state_forms/product_eligibility.rs"]
