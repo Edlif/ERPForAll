@@ -13,6 +13,7 @@ mod consolidation_report;
 mod cost_center_report;
 mod deferrals;
 mod dimensions;
+mod discovery;
 mod feature_gates;
 mod general_ledger;
 mod migrations;

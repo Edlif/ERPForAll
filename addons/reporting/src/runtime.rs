@@ -391,10 +391,33 @@ pub async fn report_drill(
     let line = LineId::parse(line)?;
     let target = DrillTarget::parse(target)?;
     read(env, tx, report_of(input)?, input, true, async |tx, p| {
+        let guide = p.provider.spec().guide;
+        if let Some(guide) = guide
+            && !guide.readable(env, tx).await?
+        {
+            return Err(Error::access("The report sources are no longer readable."));
+        }
         let mut cx = ReportCx::new(env.clone(), tx, p.bounds);
-        p.provider
+        let action = p
+            .provider
             .drill(&mut cx, &p.def, &p.options, &line, &target)
-            .await
+            .await?;
+        if guide.is_some()
+            && let Some(model) = action["res_model"].as_str()
+        {
+            if env
+                .principal()
+                .scope()
+                .is_some_and(|scope| !scope.models().allows(model))
+            {
+                return Err(Error::access(
+                    "The drill-down target is outside this connection's scope.",
+                ));
+            }
+            let target = env.records(model)?.browse(action["res_id"].as_i64())?;
+            target.check_access(tx, erp_sdk::Operation::Read).await?;
+        }
+        Ok(action)
     })
     .await
 }
@@ -441,6 +464,7 @@ pub(crate) async fn check_saved(env: &Env, tx: &mut Transaction, reports: &[i64]
 }
 
 pub(crate) async fn check_pending(env: &Env, tx: &mut Transaction) -> Result<()> {
+    crate::discovery::validate(env)?;
     let pending = tx.scoped_ids::<PendingReport>();
     if pending.is_empty() {
         return Ok(());
