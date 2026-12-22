@@ -218,30 +218,75 @@ fn method_change_keeps_the_opening_balance_and_requires_a_fresh_decision_after_d
     });
 }
 
+async fn foreign_currency(tx: &mut Transaction, company: i64) -> i64 {
+    let home: i64 = tx
+        .query("SELECT currency_id FROM res_company WHERE id=$1", &[&company])
+        .await
+        .unwrap()[0]
+        .get(0);
+    let eur = xid(tx, "base", "EUR").await;
+    let foreign = if home == eur {
+        xid(tx, "base", "USD").await
+    } else {
+        eur
+    };
+    tx.env()
+        .records("res.currency")
+        .unwrap()
+        .browse([foreign])
+        .unwrap()
+        .write(tx, RawVals::new().set_cell("active", Cell::Bool(true)))
+        .await
+        .unwrap();
+    // The PO freezes the rate strictly before its order date.
+    for (id, rate) in [(home, Decimal::ONE), (foreign, Decimal::new(5, 1))] {
+        create(
+            tx,
+            "res.currency.rate",
+            RawVals::new()
+                .set_cell("currency_id", Cell::Id(id))
+                .set_cell("company_id", Cell::Id(company))
+                .set_cell("name", Cell::Date(Date::from_ymd(2000, 1, 1).unwrap()))
+                .set_cell("rate", Cell::Decimal(rate)),
+        )
+        .await;
+    }
+    foreign
+}
+
 async fn purchase_receipt(tx: &mut Transaction, company: i64, item: i64) -> Records {
+    priced_receipt(tx, company, item, None, 25).await
+}
+
+async fn priced_receipt(
+    tx: &mut Transaction,
+    company: i64,
+    item: i64,
+    currency: Option<i64>,
+    unit_price: i64,
+) -> Records {
     let vendor = create(
         tx,
         "res.partner",
         RawVals::new().set_cell("name", Cell::Str("Components supplier".into())),
     )
     .await;
-    let order = create(
-        tx,
-        "purchase.order",
-        RawVals::new()
-            .set_cell("company_id", Cell::Id(company))
-            .set_cell("partner_id", Cell::Id(vendor.int().unwrap()))
-            .set_commands(
-                "order_line",
-                [Command::Create(
-                    RawVals::new()
-                        .set_cell("product_id", Cell::Id(item))
-                        .set_cell("product_qty", Cell::Decimal(4.into()))
-                        .set_cell("price_unit", Cell::Decimal(25.into())),
-                )],
-            ),
-    )
-    .await;
+    let mut values = RawVals::new()
+        .set_cell("company_id", Cell::Id(company))
+        .set_cell("partner_id", Cell::Id(vendor.int().unwrap()))
+        .set_commands(
+            "order_line",
+            [Command::Create(
+                RawVals::new()
+                    .set_cell("product_id", Cell::Id(item))
+                    .set_cell("product_qty", Cell::Decimal(4.into()))
+                    .set_cell("price_unit", Cell::Decimal(unit_price.into())),
+            )],
+        );
+    if let Some(id) = currency {
+        values.insert("currency_id".into(), Cell::Id(id));
+    }
+    let order = create(tx, "purchase.order", values).await;
     order.call::<_, ()>(tx, "button_confirm", ()).await.unwrap();
     order.related(tx, "direct_receipt_id").await.unwrap()
 }
@@ -517,6 +562,7 @@ fn landed_charges_close_only_after_shared_approval_and_withdrawal_retires_the_ol
             .unwrap();
         let item = product(&mut tx, "Incoming component", true).await;
         let freight = product(&mut tx, "Shipping", false).await;
+        let foreign = foreign_currency(&mut tx, company).await;
         let today = erp_addon_base::company_calendar::business_date(&mut tx, company)
             .await
             .unwrap();
@@ -700,5 +746,259 @@ fn landed_charges_close_only_after_shared_approval_and_withdrawal_retires_the_ol
             Cell::Decimal(28.into())
         );
         tx.commit().await.unwrap();
+        drop(tx);
+
+        // The first transfer now includes posted freight. The second contains
+        // the same four units at 100 in the order currency, or 200 in the book.
+        let mut tx = orm
+            .begin_with(
+                UserId::new(receiver).unwrap(),
+                Context::new().with_company_id(company),
+            )
+            .await
+            .unwrap();
+        let imported = priced_receipt(&mut tx, company, item, Some(foreign), 25).await;
+        imported
+            .call::<_, ()>(&mut tx, "button_validate", ())
+            .await
+            .unwrap();
+        let second = imported.int().unwrap();
+        let source = tx
+            .query(
+                "SELECT d.transaction_currency_id,d.transaction_amount,d.source_value
+                 FROM stock_cost_distribution d JOIN stock_move m ON m.id=d.move_id
+                 WHERE m.picking_id=$1 AND d.event='receipt' AND d.product_id=$2",
+                &[&second, &item],
+            )
+            .await
+            .unwrap();
+        assert_eq!(source.len(), 1);
+        assert_eq!(source[0].get::<_, i64>(0), foreign);
+        assert_eq!(source[0].get::<_, Decimal>(1), Decimal::from(100));
+        assert_eq!(source[0].get::<_, Decimal>(2), Decimal::from(200));
+        tx.commit().await.unwrap();
+        drop(tx);
+
+        let mut tx = orm.begin(UserId::new(preparer).unwrap()).await.unwrap();
+        let charges = [
+            ("Duty", "by_current_cost_price", 78),
+            ("Handling", "by_quantity", 16),
+        ]
+        .map(|(name, method, amount)| {
+            Command::Create(
+                RawVals::new()
+                    .set_cell("name", Cell::Str(name.into()))
+                    .set_cell("product_id", Cell::Id(freight))
+                    .set_cell("account_id", Cell::Id(offset))
+                    .set_cell("split_method", Cell::Str(method.into()))
+                    .set_cell("price_unit", Cell::Decimal(Decimal::from(amount))),
+            )
+        });
+        let followup = create(
+            &mut tx,
+            "stock.landed.cost",
+            RawVals::new()
+                .set_cell("name", Cell::Str("Duty and handling".into()))
+                .set_cell("date", Cell::Date(today))
+                .set_cell("company_id", Cell::Id(company))
+                .set_commands(
+                    "picking_ids",
+                    [receipt, second].map(|id| Command::link(RecId::from_real(id).unwrap())),
+                )
+                .set_commands("cost_lines", charges),
+        )
+        .await;
+        let followup_id = followup.int().unwrap();
+        // Repeating Compute replaces its own rows and leaves the first document intact.
+        for _ in 0..2 {
+            followup
+                .call::<_, ()>(&mut tx, "compute_landed_cost", ())
+                .await
+                .unwrap();
+            let rows = tx
+                .query(
+                    "SELECT picking_id,quantity,before_cost,landed,after_cost,before_unit,
+                            after_unit,(SELECT COUNT(*) FROM stock_valuation_adjustment_lines a
+                                        WHERE a.cost_id=s.cost_id)
+                     FROM stock_landed_receipt s WHERE cost_id=$1 AND product_id=$2
+                     ORDER BY picking_id",
+                    &[&followup_id, &item],
+                )
+                .await
+                .unwrap();
+            assert_eq!(rows.len(), 2);
+            // 78 × 112/312 = 28 and 78 × 200/312 = 50. Handling adds 8 each.
+            for (row, (picking, basis, extra)) in
+                rows.iter().zip([(receipt, 112, 36), (second, 200, 58)])
+            {
+                assert_eq!(row.get::<_, i64>(0), picking);
+                assert_eq!(row.get::<_, Decimal>(1), Decimal::from(4));
+                assert_eq!(row.get::<_, Decimal>(2), Decimal::from(basis));
+                assert_eq!(row.get::<_, Decimal>(3), Decimal::from(extra));
+                assert_eq!(row.get::<_, Decimal>(4), Decimal::from(basis + extra));
+                assert_eq!(
+                    row.get::<_, Decimal>(5),
+                    Decimal::from(basis) / Decimal::from(4)
+                );
+                assert_eq!(
+                    row.get::<_, Decimal>(6),
+                    Decimal::from(basis + extra) / Decimal::from(4)
+                );
+                assert_eq!(row.get::<_, i64>(7), 4);
+            }
+            let check = tx
+                .query(
+                    "SELECT l.allocation_estimate,l.summary_stale,
+                            (SELECT COUNT(*) FROM stock_cost_adjustment a
+                             WHERE a.landed_document_id=l.id),
+                            (SELECT SUM(landed) FROM stock_landed_receipt WHERE cost_id=$2)
+                     FROM stock_landed_cost l WHERE l.id=$1",
+                    &[&followup_id, &id],
+                )
+                .await
+                .unwrap();
+            assert!(check[0].get::<_, String>(0).contains("Total · Cost 94"));
+            assert!(!check[0].get::<_, bool>(1));
+            assert_eq!(check[0].get::<_, i64>(2), 0);
+            assert_eq!(check[0].get::<_, Decimal>(3), Decimal::from(12));
+        }
+        let handling: i64 = tx
+            .query(
+                "SELECT id FROM stock_landed_cost_lines
+                 WHERE cost_id=$1 AND split_method='by_quantity'",
+                &[&followup_id],
+            )
+            .await
+            .unwrap()[0]
+            .get(0);
+        tx.env()
+            .records("stock.landed.cost.lines")
+            .unwrap()
+            .browse([handling])
+            .unwrap()
+            .write(
+                &mut tx,
+                RawVals::new().set_cell("price_unit", Cell::Decimal(20.into())),
+            )
+            .await
+            .unwrap();
+        assert_eq!(
+            followup.cell(&mut tx, "summary_stale").await.unwrap(),
+            Cell::Bool(true)
+        );
+        let pending = tx
+            .query(
+                "SELECT allocation_estimate IS NULL,
+                     (SELECT SUM(landed) FROM stock_landed_receipt WHERE cost_id=$1)
+                 FROM stock_landed_cost WHERE id=$1",
+                &[&followup_id],
+            )
+            .await
+            .unwrap();
+        assert!(pending[0].get::<_, bool>(0));
+        assert_eq!(pending[0].get::<_, Decimal>(1), Decimal::from(94));
+        followup
+            .call::<_, ()>(&mut tx, "compute_landed_cost", ())
+            .await
+            .unwrap();
+        assert_eq!(
+            followup.cell(&mut tx, "summary_stale").await.unwrap(),
+            Cell::Bool(false)
+        );
+        let total: Decimal = tx
+            .query(
+                "SELECT SUM(landed) FROM stock_landed_receipt WHERE cost_id=$1",
+                &[&followup_id],
+            )
+            .await
+            .unwrap()[0]
+            .get(0);
+        assert_eq!(total, Decimal::from(98));
+    });
+}
+
+#[test]
+fn unvalued_transfer_with_no_move_price_uses_the_company_product_cost() {
+    run(|| async {
+        let (_db, orm) = installed(&["stock_landed_costs"], false).await;
+        let mut tx = erp_testkit::begin_audited_fixture(&orm, SUPERUSER_ID)
+            .await
+            .unwrap();
+        let company = xid(&mut tx, "base", "main_company").await;
+        ensure_admin(&mut tx, company).await;
+        let today = erp_addon_base::company_calendar::business_date(&mut tx, company)
+            .await
+            .unwrap();
+        let item = product(&mut tx, "Free samples", true).await;
+        let freight = product(&mut tx, "Sample freight", false).await;
+        let transfer = priced_receipt(&mut tx, company, item, None, 0).await;
+        transfer
+            .call::<_, ()>(&mut tx, "button_validate", ())
+            .await
+            .unwrap();
+        let picking = transfer.int().unwrap();
+        let variant = tx
+            .env()
+            .with_company(company)
+            .unwrap()
+            .records("product.product")
+            .unwrap()
+            .browse([item])
+            .unwrap();
+        variant
+            .write(
+                &mut tx,
+                RawVals::new().set_cell("standard_price", Cell::Decimal(19.into())),
+            )
+            .await
+            .unwrap();
+        let document = create(
+            &mut tx,
+            "stock.landed.cost",
+            RawVals::new()
+                .set_cell("name", Cell::Str("Samples without a posting book".into()))
+                .set_cell("date", Cell::Date(today))
+                .set_cell("company_id", Cell::Id(company))
+                .set_commands(
+                    "picking_ids",
+                    [Command::link(RecId::from_real(picking).unwrap())],
+                )
+                .set_commands(
+                    "cost_lines",
+                    [Command::Create(
+                        RawVals::new()
+                            .set_cell("name", Cell::Str("Freight".into()))
+                            .set_cell("product_id", Cell::Id(freight))
+                            .set_cell("price_unit", Cell::Decimal(8.into())),
+                    )],
+                ),
+        )
+        .await;
+        document
+            .call::<_, ()>(&mut tx, "compute_landed_cost", ())
+            .await
+            .unwrap();
+        let rows = tx
+            .query(
+                "SELECT s.quantity,s.before_cost,s.landed,s.after_cost,s.before_unit,
+                        s.after_unit,c.allocation_estimate IS NULL,COALESCE(m.price_unit,0)
+                 FROM stock_landed_receipt s JOIN stock_landed_cost c ON c.id=s.cost_id
+                 JOIN stock_move m ON m.picking_id=s.picking_id AND m.product_id=s.product_id
+                 WHERE s.cost_id=$1 AND s.picking_id=$2 AND s.product_id=$3",
+                &[&document.int().unwrap(), &picking, &item],
+            )
+            .await
+            .unwrap();
+        assert_eq!(rows.len(), 1);
+        let row = &rows[0];
+        for (index, expected) in [4, 76, 8, 84, 19, 21].into_iter().enumerate() {
+            assert_eq!(row.get::<_, Decimal>(index), Decimal::from(expected));
+        }
+        assert!(row.get::<_, bool>(6));
+        assert_eq!(row.get::<_, Decimal>(7), Decimal::ZERO);
+        assert_eq!(
+            variant.cell(&mut tx, "standard_price").await.unwrap(),
+            Cell::Decimal(19.into())
+        );
     });
 }
