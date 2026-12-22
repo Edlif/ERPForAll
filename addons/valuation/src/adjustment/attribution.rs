@@ -277,7 +277,7 @@ pub(super) async fn estimate(
     src: i64,
     delta: Decimal,
     inc: Decimal,
-) -> Result<(Decimal, Decimal)> {
+) -> Result<(Decimal, Decimal, Decimal)> {
     use costing::Method;
     let rows = tx.query("SELECT company_id,book_id,product_id,cost_site_id,quantity,method FROM stock_cost_distribution WHERE id=$1 AND event='receipt'", &[&src]).await?;
     let r = rows
@@ -291,7 +291,7 @@ pub(super) async fn estimate(
     };
     let method = Method::parse(r.try_get::<_, &str>(5).map_err(db)?)?;
     if method == Method::Standard || delta.is_zero() {
-        return Ok((Decimal::ZERO, Decimal::ZERO));
+        return Ok((Decimal::ZERO, Decimal::ZERO, Decimal::ZERO));
     }
     let pooled = matches!(method, Method::MovingAverage | Method::PeriodicAverage);
     let state = replay(
@@ -308,17 +308,40 @@ pub(super) async fn estimate(
     .await?;
     let ids: Vec<_> = state.issues.keys().copied().collect();
     let mut cogs = Decimal::ZERO;
+    let mut interim = Decimal::ZERO;
     for row in tx
         .query(
-            "SELECT id FROM stock_cost_distribution WHERE id=ANY($1) AND event='delivery'",
+            "SELECT d.id, to_jsonb(d)->>'delivered_cogs_id' IS NOT NULL,
+                -d.quantity-coalesce((SELECT sum(a.quantity) FROM stock_cost_allocation a
+                    WHERE a.source_id=d.id AND a.kind='return'),0)
+             FROM stock_cost_distribution d WHERE d.id=ANY($1) AND d.event='delivery'",
             &[&ids],
         )
         .await?
     {
         let id: i64 = row.try_get(0).map_err(db)?;
-        cogs = super::posting::add(cogs, state.issues[&id].1.value)?;
+        let amount = state.issues[&id].1.value;
+        if !row.try_get::<_,bool>(1).map_err(db)? {
+            cogs = super::posting::add(cogs, amount)?;
+            continue;
+        }
+        // The optional sales bridge records this marker only for interim deliveries.
+        // Take billed portions in settlement order to preserve per-line rounding.
+        let mut retained: Decimal = row.try_get(2).map_err(db)?;
+        let mut pending = amount;
+        for r in tx.query("SELECT sum(quantity) FROM stock_cost_sale_clearing
+            WHERE distribution_id=$1 AND NOT retired GROUP BY coalesce(original_line_id,invoice_line_id)
+            HAVING sum(quantity)>0 ORDER BY min(id)", &[&id]).await? {
+            if retained <= Decimal::ZERO { break; }
+            let taken = retained.min(r.try_get(0).map_err(db)?);
+            let part = costing::cost_adjustment(retained,taken,pending,inc)?.inventory_value;
+            retained = super::posting::add(retained,-taken)?;
+            pending = super::posting::add(pending,-part)?;
+            cogs = super::posting::add(cogs,part)?;
+        }
+        interim = super::posting::add(interim,pending)?;
     }
-    Ok((state.pool.value, cogs))
+    Ok((state.pool.value, cogs, interim))
 }
 
 #[allow(clippy::too_many_arguments)]

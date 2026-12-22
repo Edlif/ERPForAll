@@ -9,21 +9,23 @@ struct Split {
     cost: Decimal,
     inventory: Decimal,
     cogs: Decimal,
+    interim: Decimal,
 }
 
 impl Split {
-    fn accumulate(&mut self, cost: Decimal, inventory: Decimal, cogs: Decimal) -> Result<()> {
+    fn accumulate(&mut self, cost: Decimal, inventory: Decimal, cogs: Decimal, interim: Decimal) -> Result<()> {
         self.cost = add(self.cost, cost)?;
         self.inventory = add(self.inventory, inventory)?;
+        self.interim = add(self.interim, interim)?;
         self.cogs = add(self.cogs, cogs)?;
         Ok(())
     }
 
     fn label(&self) -> Result<String> {
-        let other = add(add(self.cost, -self.inventory)?, -self.cogs)?;
+        let other = add(add(add(self.cost, -self.inventory)?, -self.cogs)?, -self.interim)?;
         Ok(format!(
-            "Cost {} · Inventory {} · COGS {} · Other {other}",
-            self.cost, self.inventory, self.cogs
+            "Cost {} · Inventory {} · COGS {} · Delivered interim {} · Other {other}",
+            self.cost, self.inventory, self.cogs, self.interim
         ))
     }
 }
@@ -37,7 +39,7 @@ pub(super) async fn request(tx: &mut Transaction, id: i64) -> Result<Option<Stri
         return Ok(None);
     };
     let cost = row.try_get(1).map_err(db)?;
-    let (inventory, cogs) = attribution::estimate(
+    let (inventory, cogs, interim) = attribution::estimate(
         tx,
         row.try_get(0).map_err(db)?,
         cost,
@@ -49,6 +51,7 @@ pub(super) async fn request(tx: &mut Transaction, id: i64) -> Result<Option<Stri
             cost,
             inventory,
             cogs,
+            interim,
         }
         .label()?,
     ))
@@ -85,10 +88,10 @@ pub(super) async fn document(tx: &mut Transaction, id: i64) -> Result<Option<Str
             let part = crate::costing::cost_adjustment(qty, n, cost, inc)?.inventory_value;
             qty = add(qty, -n)?;
             cost = add(cost, -part)?;
-            let (inventory, cogs) =
+            let (inventory, cogs, interim) =
                 attribution::estimate(tx, src.try_get(0).map_err(db)?, part, inc).await?;
-            item.accumulate(part, inventory, cogs)?;
-            total.accumulate(part, inventory, cogs)?;
+            item.accumulate(part, inventory, cogs, interim)?;
+            total.accumulate(part, inventory, cogs, interim)?;
         }
         if !qty.is_zero() || !cost.is_zero() {
             return Err(Error::validation(
