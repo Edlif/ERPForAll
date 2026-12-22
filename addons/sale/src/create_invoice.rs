@@ -117,7 +117,9 @@ pub(super) async fn create_draft(
     let invoice = invoices.create(tx, vec![vals]).await?;
     invoice.check_access(tx, Operation::Read).await?;
     if !is_refund {
-        crate::downpayment::POLICY.deduct(tx, order, &invoice, requested).await?;
+        crate::downpayment::POLICY
+            .deduct(tx, order, &invoice, requested)
+            .await?;
     }
     let views = tx.query(
         "SELECT res_id::int8 FROM ir_model_data WHERE module='account' AND name='view_invoice_form' AND model='ir.ui.view'",

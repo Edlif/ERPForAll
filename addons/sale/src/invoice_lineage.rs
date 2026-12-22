@@ -380,7 +380,9 @@ impl SalesInvoiceHeader {
         sup: Super,
     ) -> Result<()> {
         sup.call(tx, this.as_records(), (reset,)).await?;
-        crate::downpayment::POLICY.check_post(tx, this.as_records(), reset).await
+        crate::downpayment::POLICY
+            .check_post(tx, this.as_records(), reset)
+            .await
     }
 
     #[method(override)]

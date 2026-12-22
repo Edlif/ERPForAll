@@ -61,13 +61,24 @@ struct DepositItem {
         ondelete = "cascade"
     )]
     bill_id: Option<RecId>,
-    #[field(many2one, comodel = "account.move.line", required = true, ondelete = "cascade")]
+    #[field(
+        many2one,
+        comodel = "account.move.line",
+        required = true,
+        ondelete = "cascade"
+    )]
     bill_line_id: Option<RecId>,
 }
 
 #[extend(PurchaseOrder, addon = "purchase")]
 struct AdvanceAmounts {
-    #[field(one2many, comodel = "purchase.deposit.item", inverse_name = "order_id", readonly = true, copy = false)]
+    #[field(
+        one2many,
+        comodel = "purchase.deposit.item",
+        inverse_name = "order_id",
+        readonly = true,
+        copy = false
+    )]
     deposit_item_ids: Vec<RecId>,
     #[field(
         monetary,
@@ -136,11 +147,29 @@ impl AdvanceAmounts {
     company_access = direct(field = "company_id", branch = "exact", empty = "deny")
 )]
 struct PurchaseDeposit {
-    #[field(many2one, comodel = "purchase.order", required = true, ondelete = "cascade", string = "Purchase Order")]
+    #[field(
+        many2one,
+        comodel = "purchase.order",
+        required = true,
+        ondelete = "cascade",
+        string = "Purchase Order"
+    )]
     order_id: Option<RecId>,
-    #[field(many2one, comodel = "res.company", related = "order_id.company_id", store = true, string = "Company")]
+    #[field(
+        many2one,
+        comodel = "res.company",
+        related = "order_id.company_id",
+        store = true,
+        string = "Company"
+    )]
     company_id: Option<RecId>,
-    #[field(many2one, comodel = "res.currency", related = "order_id.currency_id", store = true, string = "Currency")]
+    #[field(
+        many2one,
+        comodel = "res.currency",
+        related = "order_id.currency_id",
+        store = true,
+        string = "Currency"
+    )]
     currency_id: Option<RecId>,
     #[field(
         selection,
@@ -156,16 +185,30 @@ struct PurchaseDeposit {
     method: Option<Arc<str>>,
     #[field(float, digits = (16, 2), default = 0, string = "Deposit (%)")]
     amount: Decimal,
-    #[field(monetary, currency_field = "currency_id", default = 0, string = "Deposit (including tax)")]
+    #[field(
+        monetary,
+        currency_field = "currency_id",
+        default = 0,
+        string = "Deposit (including tax)"
+    )]
     fixed_amount: Decimal,
     /// Explicit confirmation applies only to this request.
-    #[field(boolean, default = false, string = "Allow total advances above the order total")]
+    #[field(
+        boolean,
+        default = false,
+        string = "Allow total advances above the order total"
+    )]
     pub confirm_excess: bool,
     /// Optional, including an explicit zero to leave the whole advance open.
     #[field(boolean, default = false, string = "Change proportional deduction")]
     pub override_deduction: bool,
     /// Gross amount to use on the regular document.
-    #[field(monetary, currency_field = "currency_id", default = 0, string = "Deduct (including tax)")]
+    #[field(
+        monetary,
+        currency_field = "currency_id",
+        default = 0,
+        string = "Deduct (including tax)"
+    )]
     pub deduction: Decimal,
 }
 
@@ -206,9 +249,14 @@ impl PurchaseDeposit {
         if request.exists(tx).await?.is_empty() {
             return Err(Error::user("This deposit request has already been used."));
         }
-        let order_id = wizard.get(tx, PurchaseDeposit::ORDER_ID).await?
-            .ok_or_else(|| Error::user("Select a purchase order."))?.get();
-        let method = wizard.get(tx, PurchaseDeposit::METHOD).await?
+        let order_id = wizard
+            .get(tx, PurchaseDeposit::ORDER_ID)
+            .await?
+            .ok_or_else(|| Error::user("Select a purchase order."))?
+            .get();
+        let method = wizard
+            .get(tx, PurchaseDeposit::METHOD)
+            .await?
             .ok_or_else(|| Error::user("Select a deposit method."))?;
         let percentage = wizard.get(tx, PurchaseDeposit::AMOUNT).await?;
         let fixed = wizard.get(tx, PurchaseDeposit::FIXED_AMOUNT).await?;
@@ -221,9 +269,19 @@ impl PurchaseDeposit {
         let order = this.env().records("purchase.order")?.browse([order_id])?;
         order.check_access(tx, Operation::Write).await?;
         authorize_fields(
-            tx, &order,
-            &["state", "company_id", "currency_id", "partner_id", "amount_total", "name", "payment_term_id"],
-        ).await?;
+            tx,
+            &order,
+            &[
+                "state",
+                "company_id",
+                "currency_id",
+                "partner_id",
+                "amount_total",
+                "name",
+                "payment_term_id",
+            ],
+        )
+        .await?;
         tx.savepoint(async |tx| {
             order.lock_for_update(tx, true).await?;
             if order.cell(tx, "state").await? != Cell::Str("purchase".into()) {
@@ -232,10 +290,18 @@ impl PurchaseDeposit {
             let Cell::Id(company) = order.cell(tx, "company_id").await? else {
                 return Err(Error::validation("A purchase order requires a company."));
             };
-            if !this.env().su() && !tx.companies(this.env()).await?.iter().any(|c| c.get() == company) {
+            if !this.env().su()
+                && !tx
+                    .companies(this.env())
+                    .await?
+                    .iter()
+                    .any(|c| c.get() == company)
+            {
                 return Err(Error::access("Select the purchase order company first."));
             }
-            let env = this.env().with_context_replaced(Context::new().with_company_id(company));
+            let env = this
+                .env()
+                .with_context_replaced(Context::new().with_company_id(company));
             let order = env.records("purchase.order")?.browse([order_id])?;
             request.unlink(tx).await?;
             if method.as_ref() == "regular" {
@@ -244,7 +310,8 @@ impl PurchaseDeposit {
             tx.execute(
                 "UPDATE purchase_order SET write_date=write_date WHERE id=$1",
                 &[&order_id],
-            ).await?;
+            )
+            .await?;
             let inc = advance::rounding(tx, &order).await?;
             let account = POLICY.account(tx, &env, company).await?;
             let balance = POLICY.balance(tx, &env, order_id, false).await?;
@@ -255,8 +322,11 @@ impl PurchaseDeposit {
                 fixed,
                 confirmed,
             )?;
-            let portions = POLICY.deposit(tx, &env, order_id, account, &inc, gross).await?;
-            let items = portions.into_iter()
+            let portions = POLICY
+                .deposit(tx, &env, order_id, account, &inc, gross)
+                .await?;
+            let items = portions
+                .into_iter()
                 .map(|part| Command::create(part.item("Vendor advance", false)))
                 .collect::<Vec<_>>();
             let count = items.len();
@@ -264,7 +334,8 @@ impl PurchaseDeposit {
             POLICY.reserve(tx, &order, bill, gross).await?;
             link(tx, company, order_id, bill, count).await?;
             document_action(tx, bill).await
-        }).await
+        })
+        .await
     }
 }
 
@@ -286,28 +357,36 @@ pub(super) async fn link(
     count: usize,
 ) -> Result<()> {
     tx.flush().await?;
-    let rows = tx.query(
-        "SELECT i.id FROM account_move_line i
+    let rows = tx
+        .query(
+            "SELECT i.id FROM account_move_line i
          WHERE i.move_id=$1 AND i.display_type='product' AND i.product_id IS NULL
            AND NOT EXISTS (SELECT 1 FROM purchase_direct_bill_line k WHERE k.bill_line_id=i.id)
          ORDER BY i.id",
-        &[&bill],
-    ).await?;
+            &[&bill],
+        )
+        .await?;
     if rows.len() != count || count == 0 {
         return Err(Error::invariant("The vendor bill lost its deposit items."));
     }
-    let links = rows.iter().map(|r| {
-        Ok(source(company, order, bill, r.try_get(0).map_err(decode)?))
-    }).collect::<Result<Vec<_>>>()?;
+    let links = rows
+        .iter()
+        .map(|r| Ok(source(company, order, bill, r.try_get(0).map_err(decode)?)))
+        .collect::<Result<Vec<_>>>()?;
     save_links(tx, links, bill).await
 }
 
 async fn save_links(tx: &mut Transaction, links: Vec<RawVals>, bill: i64) -> Result<()> {
     // Only private source metadata is privileged. The bill is created as the caller.
-    tx.env().sudo(true).records("purchase.deposit.item")?.create(tx, links).await?;
+    tx.env()
+        .sudo(true)
+        .records("purchase.deposit.item")?
+        .create(tx, links)
+        .await?;
     tx.flush().await?;
     let linked = tx.env().records("account.move")?.browse([bill])?;
-    tx.invalidate_records(&linked, Some(&["purchase_order_count"])).await?;
+    tx.invalidate_records(&linked, Some(&["purchase_order_count"]))
+        .await?;
     crate::line::invalidate_bill_comparisons(tx).await
 }
 
@@ -318,10 +397,13 @@ pub(super) async fn reverse(
     pairs: &[(i64, i64)],
 ) -> Result<()> {
     let mut links = Vec::new();
-    for row in tx.query(
-        "SELECT company_id, order_id, bill_line_id FROM purchase_deposit_item WHERE bill_id=$1",
-        &[&original],
-    ).await? {
+    for row in tx
+        .query(
+            "SELECT company_id, order_id, bill_line_id FROM purchase_deposit_item WHERE bill_id=$1",
+            &[&original],
+        )
+        .await?
+    {
         let item: i64 = row.try_get(2).map_err(decode)?;
         if let Some((_, target)) = pairs.iter().find(|(id, _)| *id == item) {
             links.push(source(

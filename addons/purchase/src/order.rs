@@ -45,7 +45,8 @@ const POSTED_BILLS: &str = "SELECT DISTINCT o.id::int8, o.name, m.name, m.id::in
     WHERE k.order_id = ANY($1) AND m.state = 'posted' ORDER BY 1, 3";
 
 /// The draft vendor bills of the orders.
-const DRAFT_BILLS: &str = "SELECT DISTINCT k.bill_id::int8 FROM (SELECT order_id,bill_id FROM purchase_direct_bill_line
+const DRAFT_BILLS: &str =
+    "SELECT DISTINCT k.bill_id::int8 FROM (SELECT order_id,bill_id FROM purchase_direct_bill_line
           UNION SELECT order_id,bill_id FROM purchase_deposit_item) k \
     JOIN account_move m ON m.id = k.bill_id \
     WHERE k.order_id = ANY($1) AND m.state = 'draft' ORDER BY 1";

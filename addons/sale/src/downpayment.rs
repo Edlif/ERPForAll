@@ -198,13 +198,22 @@ pub struct SaleAdvancePaymentInv {
     )]
     pub fixed_amount: Decimal,
     /// Explicit confirmation applies only to this request.
-    #[field(boolean, default = false, string = "Allow total advances above the order total")]
+    #[field(
+        boolean,
+        default = false,
+        string = "Allow total advances above the order total"
+    )]
     pub confirm_excess: bool,
     /// Optional, including an explicit zero to leave the whole advance open.
     #[field(boolean, default = false, string = "Change proportional deduction")]
     pub override_deduction: bool,
     /// Gross amount to use on the regular document.
-    #[field(monetary, currency_field = "currency_id", default = 0, string = "Deduct (including tax)")]
+    #[field(
+        monetary,
+        currency_field = "currency_id",
+        default = 0,
+        string = "Deduct (including tax)"
+    )]
     pub deduction: Decimal,
 }
 
@@ -225,7 +234,9 @@ impl SaleAdvancePaymentInv {
         tx.flush().await?;
         wizard.as_records().lock_for_update(tx, true).await?;
         if wizard.as_records().exists(tx).await?.is_empty() {
-            return Err(Error::user("This down payment request has already been used."));
+            return Err(Error::user(
+                "This down payment request has already been used.",
+            ));
         }
         let order_id = wizard
             .get(tx, SaleAdvancePaymentInv::SALE_ORDER_ID)
@@ -239,13 +250,18 @@ impl SaleAdvancePaymentInv {
         let pct = wizard.get(tx, SaleAdvancePaymentInv::AMOUNT).await?;
         let fixed = wizard.get(tx, SaleAdvancePaymentInv::FIXED_AMOUNT).await?;
 
-        let confirmed = wizard.get(tx, SaleAdvancePaymentInv::CONFIRM_EXCESS).await?;
+        let confirmed = wizard
+            .get(tx, SaleAdvancePaymentInv::CONFIRM_EXCESS)
+            .await?;
         let clean_env = strip_default_context(wizard.env());
         let order_raw = clean_env.records("sale.order")?.browse([order_id])?;
         order_raw.check_access(tx, Operation::Write).await?;
 
         if method.as_ref() == "delivered" {
-            let requested = if wizard.get(tx, SaleAdvancePaymentInv::OVERRIDE_DEDUCTION).await? {
+            let requested = if wizard
+                .get(tx, SaleAdvancePaymentInv::OVERRIDE_DEDUCTION)
+                .await?
+            {
                 Some(wizard.get(tx, SaleAdvancePaymentInv::DEDUCTION).await?)
             } else {
                 None
@@ -254,7 +270,8 @@ impl SaleAdvancePaymentInv {
                 .savepoint(async |tx| {
                     wizard.as_records().unlink(tx).await?;
                     if requested.is_some() {
-                        crate::create_invoice::create_draft(tx, &order_raw, order_id, requested).await
+                        crate::create_invoice::create_draft(tx, &order_raw, order_id, requested)
+                            .await
                     } else {
                         order_raw.call(tx, "action_create_draft_invoice", ()).await
                     }

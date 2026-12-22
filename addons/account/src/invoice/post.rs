@@ -202,7 +202,7 @@ async fn validate_invoices(
             ));
         } else if !sale && total.is_zero() && with_lines.contains(id) {
             let covered: bool = records
-                .browse([id])?
+                .browse([*id])?
                 .call(tx, "_advance_covers_bill", ())
                 .await?;
             if !covered {

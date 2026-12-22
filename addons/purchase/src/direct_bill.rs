@@ -266,7 +266,9 @@ pub(super) async fn draft_or_open(
     }
     link_items(tx, company, order_id, bill, &sources).await?;
     created.check_access(tx, Operation::Read).await?;
-    let count = crate::deposit::POLICY.deduct(tx, order, &created, requested).await?;
+    let count = crate::deposit::POLICY
+        .deduct(tx, order, &created, requested)
+        .await?;
     if count > 0 {
         crate::deposit::link(tx, company, order_id, bill, count).await?;
     }
