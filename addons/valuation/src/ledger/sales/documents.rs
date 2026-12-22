@@ -16,7 +16,8 @@ impl Choices {
         for line in text.lines().filter(|s| !s.trim().is_empty()) {
             let (name, value) = line.rsplit_once('=').ok_or_else(invalid)?;
             let qty: Decimal = value.trim().parse().map_err(|_| invalid())?;
-            if name.trim().is_empty() || qty <= Decimal::ZERO
+            if name.trim().is_empty()
+                || qty <= Decimal::ZERO
                 || choices.0.insert(name.trim().to_owned(), qty).is_some()
             {
                 return Err(invalid());
@@ -47,14 +48,20 @@ pub(crate) async fn invoice(invoices: &Records, tx: &mut Transaction, date: Date
         return Ok(());
     }
     let ids = invoices.ids();
-    for row in tx.query(
-        "SELECT DISTINCT company_id FROM account_move WHERE id=ANY($1)
+    for row in tx
+        .query(
+            "SELECT DISTINCT company_id FROM account_move WHERE id=ANY($1)
          AND move_type IN ('out_invoice','out_refund') ORDER BY company_id",
-        &[&ids],
-    ).await? {
+            &[&ids],
+        )
+        .await?
+    {
         crate::profile::lock_posting_policy(env, tx, row.try_get(0).map_err(decode)?).await?;
     }
-    for row in tx.query(include_str!("invoice_sources.sql"), &[&ids, &date]).await? {
+    for row in tx
+        .query(include_str!("invoice_sources.sql"), &[&ids, &date])
+        .await?
+    {
         let sale = Sale {
             company: row.try_get(2).map_err(decode)?,
             product: row.try_get(3).map_err(decode)?,
@@ -71,7 +78,9 @@ pub(crate) async fn invoice(invoices: &Records, tx: &mut Transaction, date: Date
             original: row.try_get(10).map_err(decode)?,
         };
         if qty <= Decimal::ZERO {
-            return Err(Error::validation("Use a positive stock quantity or a credit note."));
+            return Err(Error::validation(
+                "Use a positive stock quantity or a credit note.",
+            ));
         }
         lock_product(tx, sale.company, sale.product).await?;
         sale.fence(tx).await?;
@@ -84,11 +93,14 @@ pub(crate) async fn invoice(invoices: &Records, tx: &mut Transaction, date: Date
         ).await?.is_empty() {
             return Err(Error::conflict("This invoice item already has a cost posting."));
         }
-        let p = crate::profile::resolve(env, tx, sale.company, sale.product, site, date, "delivery")
-            .await?
-            .ok_or_else(|| Error::validation("No applicable inventory posting book."))?;
+        let p =
+            crate::profile::resolve(env, tx, sale.company, sale.product, site, date, "delivery")
+                .await?
+                .ok_or_else(|| Error::validation("No applicable inventory posting book."))?;
         if sale.book != p.book_id || p.management {
-            return Err(Error::conflict("The sales posting book changed. Retry posting."));
+            return Err(Error::conflict(
+                "The sales posting book changed. Retry posting.",
+            ));
         }
         let accounts = Accounts {
             interim: p.delivered_interim_id.ok_or_else(|| {
@@ -112,8 +124,13 @@ pub(crate) async fn invoice(invoices: &Records, tx: &mut Transaction, date: Date
                 ));
             }
             let transfer: Option<i64> = row.try_get(12).map_err(decode)?;
-            for credit in tx.query(include_str!("credits.sql"),
-                &[&sale.company, &sale.root, &item.original, &date, &transfer]).await? {
+            for credit in tx
+                .query(
+                    include_str!("credits.sql"),
+                    &[&sale.company, &sale.root, &item.original, &date, &transfer],
+                )
+                .await?
+            {
                 let mut part = Part {
                     delivery: credit.try_get(0).map_err(decode)?,
                     lot: credit.try_get(1).map_err(decode)?,
@@ -129,7 +146,8 @@ pub(crate) async fn invoice(invoices: &Records, tx: &mut Transaction, date: Date
                     take = take.min(returned);
                 }
                 if let Some(selection) = &mut choices {
-                    take = selection.take(credit.try_get::<_, Option<&str>>(2).map_err(decode)?, take)?;
+                    take = selection
+                        .take(credit.try_get::<_, Option<&str>>(2).map_err(decode)?, take)?;
                 }
                 if take.is_zero() {
                     continue;
@@ -140,7 +158,15 @@ pub(crate) async fn invoice(invoices: &Records, tx: &mut Transaction, date: Date
                     center: credit.try_get(7).map_err(decode)?,
                     ..accounts
                 };
-                sale.post(env, tx, item, historical, date, part.take(take, inc)?.reversed()).await?;
+                sale.post(
+                    env,
+                    tx,
+                    item,
+                    historical,
+                    date,
+                    part.take(take, inc)?.reversed(),
+                )
+                .await?;
                 remaining = remaining.checked_sub(take).ok_or_else(arithmetic)?;
                 if remaining.is_zero() {
                     break;
@@ -154,8 +180,13 @@ pub(crate) async fn invoice(invoices: &Records, tx: &mut Transaction, date: Date
             }
             continue;
         }
-        for delivered in tx.query(include_str!("available.sql"),
-            &[&sale.company, &sale.book, &sale.root]).await? {
+        for delivered in tx
+            .query(
+                include_str!("available.sql"),
+                &[&sale.company, &sale.book, &sale.root],
+            )
+            .await?
+        {
             let mut part = Part {
                 delivery: Some(delivered.try_get(0).map_err(decode)?),
                 lot: delivered.try_get(1).map_err(decode)?,
@@ -167,7 +198,10 @@ pub(crate) async fn invoice(invoices: &Records, tx: &mut Transaction, date: Date
             }
             let mut take = remaining.min(part.qty);
             if let Some(selection) = &mut choices {
-                take = selection.take(delivered.try_get::<_, Option<&str>>(2).map_err(decode)?, take)?;
+                take = selection.take(
+                    delivered.try_get::<_, Option<&str>>(2).map_err(decode)?,
+                    take,
+                )?;
             }
             if take.is_zero() {
                 continue;
@@ -178,7 +212,8 @@ pub(crate) async fn invoice(invoices: &Records, tx: &mut Transaction, date: Date
                 center: delivered.try_get(5).map_err(decode)?,
                 ..accounts
             };
-            sale.post(env, tx, item, historical, date, part.take(take, inc)?).await?;
+            sale.post(env, tx, item, historical, date, part.take(take, inc)?)
+                .await?;
             remaining = remaining.checked_sub(take).ok_or_else(arithmetic)?;
             if remaining.is_zero() {
                 break;
@@ -208,23 +243,27 @@ async fn estimates(
     inc: Decimal,
     specific: bool,
 ) -> Result<Vec<Part>> {
-    let capacity = tx.query(
-        "SELECT COALESCE((SELECT sum(m.product_qty) FROM stock_move m WHERE m.company_id=$1
+    let capacity = tx
+        .query(
+            "SELECT COALESCE((SELECT sum(m.product_qty) FROM stock_move m WHERE m.company_id=$1
             AND COALESCE(m.backorder_root_move_id,m.id)=$2 AND m.state NOT IN ('done','cancel')),0)
           - COALESCE((SELECT sum(c.quantity) FROM stock_cost_sale_clearing c WHERE c.company_id=$1
             AND c.root_move_id=$2 AND c.distribution_id IS NULL AND NOT c.retired),0)",
-        &[&sale.company, &sale.root],
-    ).await?;
+            &[&sale.company, &sale.root],
+        )
+        .await?;
     if left > capacity[0].try_get::<_, Decimal>(0).map_err(decode)? {
         return Err(Error::validation(
             "This invoice exceeds the open delivery and unbilled units of its sales order line.",
         ));
     }
-    let pool = tx.query(
-        "SELECT quantity,value FROM stock_cost_pool WHERE company_id=$1 AND book_id=$2
+    let pool = tx
+        .query(
+            "SELECT quantity,value FROM stock_cost_pool WHERE company_id=$1 AND book_id=$2
          AND product_id=$3 AND cost_site_id IS NOT DISTINCT FROM $4 FOR UPDATE",
-        &[&unit.company, &unit.book, &unit.product, &unit.site],
-    ).await?;
+            &[&unit.company, &unit.book, &unit.product, &unit.site],
+        )
+        .await?;
     let mut average = None;
     if let Some(row) = pool.first() {
         let qty: Decimal = row.try_get(0).map_err(decode)?;
@@ -239,10 +278,19 @@ async fn estimates(
     };
     let price = |qty: Decimal| -> Result<Decimal> {
         let value = average.checked_mul(qty).ok_or_else(arithmetic)?;
-        Ok(costing::receipt(costing::Method::MovingAverage, qty, value, None, inc)?.inventory_value)
+        Ok(
+            costing::receipt(costing::Method::MovingAverage, qty, value, None, inc)?
+                .inventory_value,
+        )
     };
     let mut parts = Vec::new();
-    for row in tx.query(include_str!("reservations.sql"), &[&sale.company, &sale.root]).await? {
+    for row in tx
+        .query(
+            include_str!("reservations.sql"),
+            &[&sale.company, &sale.root],
+        )
+        .await?
+    {
         let lot: i64 = row.try_get(0).map_err(decode)?;
         let qty = left.min(row.try_get(1).map_err(decode)?);
         let value = if specific {
@@ -255,20 +303,32 @@ async fn estimates(
                 remaining = remaining.checked_sub(take).ok_or_else(arithmetic)?;
             }
             if !remaining.is_zero() {
-                return Err(Error::validation("The reserved lot has insufficient cost layers."));
+                return Err(Error::validation(
+                    "The reserved lot has insufficient cost layers.",
+                ));
             }
             total
         } else {
             price(qty)?
         };
-        parts.push(Part { delivery: None, lot: Some(lot), qty, value });
+        parts.push(Part {
+            delivery: None,
+            lot: Some(lot),
+            qty,
+            value,
+        });
         left = left.checked_sub(qty).ok_or_else(arithmetic)?;
         if left.is_zero() {
             break;
         }
     }
     if !left.is_zero() {
-        parts.push(Part { delivery: None, lot: None, qty: left, value: price(left)? });
+        parts.push(Part {
+            delivery: None,
+            lot: None,
+            qty: left,
+            value: price(left)?,
+        });
     }
     Ok(parts)
 }

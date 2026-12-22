@@ -1052,14 +1052,22 @@ impl AccountMoveLine {
             .filter_map(|id| id.as_real().or(id.origin()).map(|key| key.get()))
             .collect();
         let details: erp_sdk::ValueMap = if !ids.is_empty()
-            && tx.exposure().get(records.model_id(), "_delivery_lot_summary").is_some()
+            && tx
+                .exposure()
+                .get(records.model_id(), "_delivery_lot_summary")
+                .is_some()
         {
-            records.browse(ids)?.call(tx, "_delivery_lot_summary", ()).await?
+            records
+                .browse(ids)?
+                .call(tx, "_delivery_lot_summary", ())
+                .await?
         } else {
             Default::default()
         };
         for (index, id) in records.rec_ids().iter().enumerate() {
-            let value = id.as_real().or(id.origin())
+            let value = id
+                .as_real()
+                .or(id.origin())
                 .and_then(|key| details.get(key.get().to_string().as_str()))
                 .and_then(|v| match v {
                     Value::Str(text) => Some(text.clone()),

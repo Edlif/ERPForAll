@@ -21,7 +21,9 @@ fn returned_billed_units(
         return Ok(returning.min(billed));
     }
     let unbilled = available.checked_sub(billed).ok_or_else(arithmetic)?;
-    returning.checked_sub(returning.min(unbilled)).ok_or_else(arithmetic)
+    returning
+        .checked_sub(returning.min(unbilled))
+        .ok_or_else(arithmetic)
 }
 
 pub(in crate::ledger) async fn on_return(
@@ -30,8 +32,9 @@ pub(in crate::ledger) async fn on_return(
     part: costing::Layer,
     inc: Decimal,
 ) -> Result<()> {
-    let rows = tx.query(
-        "SELECT d.company_id,d.product_id,d.book_id,d.sale_line_id,d.sale_root_move_id,
+    let rows = tx
+        .query(
+            "SELECT d.company_id,d.product_id,d.book_id,d.sale_line_id,d.sale_root_move_id,
                 -d.quantity-COALESCE(r.qty,0),COALESCE(c.qty,0)-COALESCE(r.billed,0),
                 COALESCE(p.return_unbilled_first,false)
          FROM stock_cost_distribution d
@@ -47,8 +50,9 @@ pub(in crate::ledger) async fn on_return(
               WHERE distribution_id=d.id AND original_line_id IS NULL AND NOT retired
          ) c ON true
          WHERE d.id=$1 AND d.delivered_cogs_id IS NOT NULL",
-        &[&part.source_id, &returned],
-    ).await?;
+            &[&part.source_id, &returned],
+        )
+        .await?;
     let Some(row) = rows.first() else {
         return Ok(());
     };
@@ -71,13 +75,19 @@ pub(in crate::ledger) async fn on_return(
         "UPDATE stock_cost_allocation SET billed_quantity=$3,billed_value=$4
          WHERE distribution_id=$1 AND source_id=$2 AND kind='return'",
         &[&returned, &part.source_id, &billed, &value],
-    ).await?;
+    )
+    .await?;
     Ok(())
 }
 
 #[extend(StockPicking, addon = "valuation")]
 struct ReturnCredit {
-    #[field(boolean, default = false, copy = false, string = "Return unbilled units first")]
+    #[field(
+        boolean,
+        default = false,
+        copy = false,
+        string = "Return unbilled units first"
+    )]
     return_unbilled_first: bool,
     #[field(boolean, compute = "_compute_can_credit_return", compute_sudo = false)]
     can_credit_return: bool,
@@ -93,13 +103,16 @@ impl ReturnCredit {
         tx: &mut Transaction,
         out: &mut Assign<'_, StockPicking>,
     ) -> Result<()> {
-        let ids: Vec<i64> = tx.query(
-            "SELECT DISTINCT m.picking_id FROM stock_move m
+        let ids: Vec<i64> = tx
+            .query(
+                "SELECT DISTINCT m.picking_id FROM stock_move m
              JOIN stock_cost_distribution d ON d.move_id=m.id AND d.event='customer_return'
              JOIN stock_cost_allocation a ON a.distribution_id=d.id AND a.kind='return'
              WHERE m.picking_id=ANY($1) AND a.billed_quantity>0",
-            &[&this.ids()],
-        ).await?.into_iter()
+                &[&this.ids()],
+            )
+            .await?
+            .into_iter()
             .map(|row| row.try_get(0).map_err(decode))
             .collect::<Result<_>>()?;
         for (index, key) in this.rec_ids().iter().enumerate() {
@@ -113,18 +126,29 @@ impl ReturnCredit {
     /// taxes and the original Sales links. A return covering several invoices opens one at a time.
     #[method]
     #[rpc(effect = write)]
-    async fn action_credit_return(this: &RecordSet<StockPicking>, tx: &mut Transaction) -> Result<Value> {
+    async fn action_credit_return(
+        this: &RecordSet<StockPicking>,
+        tx: &mut Transaction,
+    ) -> Result<Value> {
         let picking = this.ensure_one()?.as_records();
         picking.check_access(tx, Operation::Read).await?;
         let id = picking.int()?;
-        let rows = tx.query(include_str!("credit_limits.sql"), &[&None::<i64>, &id, &None::<Date>]).await?;
+        let rows = tx
+            .query(
+                include_str!("credit_limits.sql"),
+                &[&None::<i64>, &id, &None::<Date>],
+            )
+            .await?;
         for row in rows {
             let qty: Decimal = row.try_get(2).map_err(decode)?;
             if qty <= Decimal::ZERO {
                 continue;
             }
             let invoice: i64 = row.try_get(0).map_err(decode)?;
-            let source = picking.env().records("account.move")?.browse([invoice])?
+            let source = picking
+                .env()
+                .records("account.move")?
+                .browse([invoice])?
                 .with_context([(TRANSFER, Value::Int(id))]);
             source.check_access(tx, Operation::Read).await?;
             return source.call(tx, "action_reverse", ()).await;
@@ -158,7 +182,13 @@ impl SalesCredit {
         let mut limits = erp_sdk::ValueMap::new();
         let mut available = false;
         let mut needed = None;
-        for row in tx.query(include_str!("credit_limits.sql"), &[&invoice, &transfer, &date]).await? {
+        for row in tx
+            .query(
+                include_str!("credit_limits.sql"),
+                &[&invoice, &transfer, &date],
+            )
+            .await?
+        {
             let id: i64 = row.try_get(1).map_err(decode)?;
             let qty: Decimal = row.try_get(2).map_err(decode)?;
             needed = Some(row.try_get::<_, i64>(3).map_err(decode)?);
@@ -188,9 +218,15 @@ mod tests {
         let billed = Decimal::from(3);
         let one = Decimal::ONE;
         assert_eq!(returned_billed_units(qty, billed, one, false)?, one);
-        assert_eq!(returned_billed_units(qty, billed, one, true)?, Decimal::ZERO);
+        assert_eq!(
+            returned_billed_units(qty, billed, one, true)?,
+            Decimal::ZERO
+        );
         assert_eq!(returned_billed_units(qty, billed, qty, true)?, billed);
-        assert_eq!(returned_billed_units(qty, Decimal::ZERO, one, false)?, Decimal::ZERO);
+        assert_eq!(
+            returned_billed_units(qty, Decimal::ZERO, one, false)?,
+            Decimal::ZERO
+        );
         assert!(returned_billed_units(one, billed, one, false).is_err());
         Ok(())
     }

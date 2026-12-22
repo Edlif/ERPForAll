@@ -56,7 +56,7 @@ WITH draft AS (
     JOIN stock_move_line l ON l.move_id=m.id AND l.active AND l.membership='open'
     LEFT JOIN stock_move_line_serial s ON s.line_id=l.id AND s.active
     WHERE NOT x.refund AND m.state NOT IN ('done','cancel')
-    GROUP BY x.id,x.root,x.qty,x.delivery_lot_choice,COALESCE(s.lot_id,l.lot_id)
+    GROUP BY x.id,x.root,x.qty,x.delivery_lot_choice,s.lot_id,l.lot_id
 )
 SELECT p.line,l.name,left(to_jsonb(l)->>'expiration_date',10),p.move_id,p.qty,p.demand,p.choice
 FROM pieces p JOIN stock_lot l ON l.id=p.lot_id

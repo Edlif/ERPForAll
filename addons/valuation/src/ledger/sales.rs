@@ -69,7 +69,9 @@ impl Part {
 }
 
 fn installed(env: &Env) -> bool {
-    env.registry().model("sale.stock.delivery.move.link").is_some()
+    env.registry()
+        .model("sale.stock.delivery.move.link")
+        .is_some()
 }
 
 impl Sale {
@@ -77,13 +79,17 @@ impl Sale {
     /// snapshot. Touch the same durable source on every claim or stock transition, so a second
     /// writer retries with fresh delivered, returned and invoiced totals.
     async fn fence(self, tx: &mut Transaction) -> Result<()> {
-        let count = tx.execute(
-            "UPDATE sale_stock_delivery_move_link SET move_id=move_id
+        let count = tx
+            .execute(
+                "UPDATE sale_stock_delivery_move_link SET move_id=move_id
              WHERE company_id=$1 AND sale_line_id=$2 AND move_id=$3",
-            &[&self.company, &self.line, &self.root],
-        ).await?;
+                &[&self.company, &self.line, &self.root],
+            )
+            .await?;
         if count != 1 {
-            return Err(Error::conflict("The sales delivery changed. Retry posting."));
+            return Err(Error::conflict(
+                "The sales delivery changed. Retry posting.",
+            ));
         }
         Ok(())
     }
@@ -91,8 +97,12 @@ impl Sale {
     /// Finish the whole existing order item under its previous policy. In particular, a new
     /// invoice may not expense a pre-cutover delivery a second time.
     async fn legacy(self, tx: &mut Transaction) -> Result<bool> {
-        let rows = tx.query(include_str!("sales/legacy.sql"),
-            &[&self.company, &self.book, &self.root, &self.line]).await?;
+        let rows = tx
+            .query(
+                include_str!("sales/legacy.sql"),
+                &[&self.company, &self.book, &self.root, &self.line],
+            )
+            .await?;
         Ok(!rows.is_empty())
     }
 
@@ -113,10 +123,28 @@ impl Sale {
              VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,false,
                      CASE WHEN $8::bigint IS NOT NULL THEN
                      (SELECT delivery_return_id FROM account_move_line WHERE id=$7) END)",
-            &[&self.company,&self.book,&self.product,&self.root,&self.line,&item.invoice,
-              &item.line,&item.original,&part.delivery,&part.lot,&accounts.interim,&accounts.cogs,
-              &accounts.center,&accounts.journal,&voucher,&date,&part.qty,&part.value],
-        ).await?;
+            &[
+                &self.company,
+                &self.book,
+                &self.product,
+                &self.root,
+                &self.line,
+                &item.invoice,
+                &item.line,
+                &item.original,
+                &part.delivery,
+                &part.lot,
+                &accounts.interim,
+                &accounts.cogs,
+                &accounts.center,
+                &accounts.journal,
+                &voucher,
+                &date,
+                &part.qty,
+                &part.value,
+            ],
+        )
+        .await?;
         Ok(())
     }
 
@@ -129,8 +157,13 @@ impl Sale {
         date: Date,
         part: Part,
     ) -> Result<()> {
-        let label = format!("Sales cost · invoice #{} · item #{}", item.invoice, item.line);
-        let voucher = accounts.post(env, tx, self.company, date, &label, part.value).await?;
+        let label = format!(
+            "Sales cost · invoice #{} · item #{}",
+            item.invoice, item.line
+        );
+        let voucher = accounts
+            .post(env, tx, self.company, date, &label, part.value)
+            .await?;
         self.record(tx, item, accounts, date, part, voucher).await
     }
 }
@@ -146,7 +179,9 @@ impl Accounts {
         amount: Decimal,
     ) -> Result<Option<i64>> {
         if self.cogs == self.interim {
-            return Err(Error::validation("Use distinct COGS and delivered interim accounts."));
+            return Err(Error::validation(
+                "Use distinct COGS and delivered interim accounts.",
+            ));
         }
         post_entry_with_dimension(
             env,
@@ -157,7 +192,8 @@ impl Accounts {
             label,
             &[(self.cogs, amount), (self.interim, -amount)],
             self.center,
-        ).await
+        )
+        .await
     }
 }
 
@@ -224,11 +260,14 @@ pub(crate) async fn reset(invoices: &Records, tx: &mut Transaction) -> Result<()
         lock_product(tx, sale.company, sale.product).await?;
         sale.fence(tx).await?;
         let label = format!("Reverse sales cost · invoice #{invoice} · allocation #{id}");
-        let voucher = accounts.post(invoices.env(), tx, sale.company, date, &label, -value).await?;
+        let voucher = accounts
+            .post(invoices.env(), tx, sale.company, date, &label, -value)
+            .await?;
         tx.execute(
             "UPDATE stock_cost_sale_clearing SET retired=true,reversal_id=$2 WHERE id=$1",
             &[&id, &voucher],
-        ).await?;
+        )
+        .await?;
     }
     Ok(())
 }

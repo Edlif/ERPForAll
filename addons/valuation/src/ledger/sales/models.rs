@@ -20,13 +20,33 @@ use erp_sdk::prelude::*;
     ]
 )]
 struct SaleClearing {
-    #[field(many2one, comodel = "res.company", required = true, ondelete = "restrict")]
+    #[field(
+        many2one,
+        comodel = "res.company",
+        required = true,
+        ondelete = "restrict"
+    )]
     company_id: Option<RecId>,
-    #[field(many2one, comodel = "stock.posting.book", required = true, ondelete = "restrict")]
+    #[field(
+        many2one,
+        comodel = "stock.posting.book",
+        required = true,
+        ondelete = "restrict"
+    )]
     book_id: Option<RecId>,
-    #[field(many2one, comodel = "product.product", required = true, ondelete = "restrict")]
+    #[field(
+        many2one,
+        comodel = "product.product",
+        required = true,
+        ondelete = "restrict"
+    )]
     product_id: Option<RecId>,
-    #[field(many2one, comodel = "stock.move", required = true, ondelete = "restrict")]
+    #[field(
+        many2one,
+        comodel = "stock.move",
+        required = true,
+        ondelete = "restrict"
+    )]
     root_move_id: Option<RecId>,
     #[field(bigint, required = true)]
     sale_line_id: erp_sdk::BigInt,
@@ -43,13 +63,28 @@ struct SaleClearing {
     distribution_id: Option<RecId>,
     #[field(many2one, comodel = "stock.lot", ondelete = "restrict")]
     lot_id: Option<RecId>,
-    #[field(many2one, comodel = "account.account", required = true, ondelete = "restrict")]
+    #[field(
+        many2one,
+        comodel = "account.account",
+        required = true,
+        ondelete = "restrict"
+    )]
     interim_id: Option<RecId>,
-    #[field(many2one, comodel = "account.account", required = true, ondelete = "restrict")]
+    #[field(
+        many2one,
+        comodel = "account.account",
+        required = true,
+        ondelete = "restrict"
+    )]
     cogs_id: Option<RecId>,
     #[field(many2one, comodel = "account.analytic.account", ondelete = "restrict")]
     analytic_account_id: Option<RecId>,
-    #[field(many2one, comodel = "account.journal", required = true, ondelete = "restrict")]
+    #[field(
+        many2one,
+        comodel = "account.journal",
+        required = true,
+        ondelete = "restrict"
+    )]
     journal_id: Option<RecId>,
     #[field(many2one, comodel = "account.move", ondelete = "restrict")]
     account_move_id: Option<RecId>,

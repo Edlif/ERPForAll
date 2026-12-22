@@ -185,8 +185,14 @@ pub(super) async fn prepare(
                 ));
             }
             // A future control account change checked today could strand intervening receipts.
-            if from > today && ["asset_id","nrv_allowance_id","wip_id"].iter().any(|field|vals.contains(field)) {
-                return Err(Error::validation("Change balance-bearing accounts on the company business date after reconciling them."));
+            if from > today
+                && ["asset_id", "nrv_allowance_id", "wip_id"]
+                    .iter()
+                    .any(|field| vals.contains(field))
+            {
+                return Err(Error::validation(
+                    "Change balance-bearing accounts on the company business date after reconciling them.",
+                ));
             }
             if vals.contains("asset_id") && !tx.query("SELECT 1 FROM stock_cost_pool WHERE book_id=$1 AND (quantity<>0 OR value<>0) LIMIT 1",&[&parent]).await?.is_empty() {
                 return Err(Error::validation("Clear or reclassify open inventory before changing the inventory asset."));
@@ -194,12 +200,22 @@ pub(super) async fn prepare(
             if vals.contains("nrv_allowance_id") && !tx.query("SELECT 1 FROM stock_cost_allowance WHERE book_id=$1 GROUP BY product_id,cost_site_id,allowance_account_id HAVING sum(amount)<>0 LIMIT 1",&[&parent]).await?.is_empty() {
                 return Err(Error::validation("Settle outstanding allowances before changing the allowance account."));
             }
-            if vals.contains("wip_id") && !tx.query("SELECT 1 FROM account_move_line l JOIN account_move m ON m.id=l.move_id
+            if vals.contains("wip_id")
+                && !tx
+                    .query(
+                        "SELECT 1 FROM account_move_line l JOIN account_move m ON m.id=l.move_id
                 WHERE m.company_id=$1 AND m.state='posted' AND l.account_id IN
                 (SELECT coalesce(r.wip_id,b.wip_id) FROM stock_posting_book b
                       LEFT JOIN stock_posting_rule r ON r.id=$3 AND r.book_id=b.id WHERE b.id=$2)
-                GROUP BY l.account_id HAVING sum(l.balance)<>0 LIMIT 1",&[&company,&parent,&rule]).await?.is_empty() {
-                return Err(Error::validation("Settle outstanding production costs before changing work in progress."));
+                GROUP BY l.account_id HAVING sum(l.balance)<>0 LIMIT 1",
+                        &[&company, &parent, &rule],
+                    )
+                    .await?
+                    .is_empty()
+            {
+                return Err(Error::validation(
+                    "Settle outstanding production costs before changing work in progress.",
+                ));
             }
             if vals.contains("delivered_interim_from") {
                 let Some(Cell::Date(cutover)) = vals.get("delivered_interim_from") else {

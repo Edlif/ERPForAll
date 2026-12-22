@@ -76,7 +76,10 @@ fn a_billed_lot_clears_interim_once_in_both_document_orders() {
                 .set_cell("delivered_interim_id", Cell::Id(interim)),
         )
         .await;
-        ledger.call::<_, ()>(&mut tx, "action_publish", ()).await.unwrap();
+        ledger
+            .call::<_, ()>(&mut tx, "action_publish", ())
+            .await
+            .unwrap();
         let product = create(
             &mut tx,
             "product.product",
@@ -115,8 +118,16 @@ fn a_billed_lot_clears_interim_once_in_both_document_orders() {
         line.write(&mut tx, RawVals::new().set_cell("lot_name", text("LOT-SI")))
             .await
             .unwrap();
-        incoming.call::<_, ()>(&mut tx, "button_validate", ()).await.unwrap();
-        let lot = line.related(&mut tx, "lot_id").await.unwrap().int().unwrap();
+        incoming
+            .call::<_, ()>(&mut tx, "button_validate", ())
+            .await
+            .unwrap();
+        let lot = line
+            .related(&mut tx, "lot_id")
+            .await
+            .unwrap()
+            .int()
+            .unwrap();
 
         for (invoice_first, running_expense) in [(false, 30), (true, 60)] {
             let order = create(
@@ -136,36 +147,81 @@ fn a_billed_lot_clears_interim_once_in_both_document_orders() {
                     ),
             )
             .await;
-            order.call::<_, ()>(&mut tx, "action_confirm", ()).await.unwrap();
+            order
+                .call::<_, ()>(&mut tx, "action_confirm", ())
+                .await
+                .unwrap();
             let delivery = order.related(&mut tx, "direct_delivery_id").await.unwrap();
-            delivery.call::<_, ()>(&mut tx, "action_assign", ()).await.unwrap();
+            delivery
+                .call::<_, ()>(&mut tx, "action_assign", ())
+                .await
+                .unwrap();
             if !invoice_first {
-                delivery.call::<_, ()>(&mut tx, "button_validate", ()).await.unwrap();
+                delivery
+                    .call::<_, ()>(&mut tx, "button_validate", ())
+                    .await
+                    .unwrap();
                 assert_eq!(posted_balance(&mut tx, interim).await, Decimal::from(30));
             }
-            let action: Value = order.call(&mut tx, "action_create_draft_invoice", ()).await.unwrap();
-            let Value::Map(action) = action else { unreachable!("Expected the invoice action") };
-            let Some(Value::Int(id)) = action.get("res_id") else { unreachable!("Missing invoice") };
-            let invoice = tx.env().records("account.move").unwrap().browse([*id]).unwrap();
-            invoice.call::<_, ()>(&mut tx, "action_post", ()).await.unwrap();
+            let action: Value = order
+                .call(&mut tx, "action_create_draft_invoice", ())
+                .await
+                .unwrap();
+            let Value::Map(action) = action else {
+                unreachable!("Expected the invoice action")
+            };
+            let Some(Value::Int(id)) = action.get("res_id") else {
+                unreachable!("Missing invoice")
+            };
+            let invoice = tx
+                .env()
+                .records("account.move")
+                .unwrap()
+                .browse([*id])
+                .unwrap();
+            invoice
+                .call::<_, ()>(&mut tx, "action_post", ())
+                .await
+                .unwrap();
             if invoice_first {
                 assert_eq!(posted_balance(&mut tx, interim).await, Decimal::from(-30));
-                delivery.call::<_, ()>(&mut tx, "button_validate", ()).await.unwrap();
+                delivery
+                    .call::<_, ()>(&mut tx, "button_validate", ())
+                    .await
+                    .unwrap();
             }
             assert_eq!(posted_balance(&mut tx, interim).await, Decimal::ZERO);
-            assert_eq!(posted_balance(&mut tx, cogs).await, Decimal::from(running_expense));
-            let retry = tx.savepoint(async |tx| invoice.call::<_, ()>(tx, "action_post", ()).await).await;
+            assert_eq!(
+                posted_balance(&mut tx, cogs).await,
+                Decimal::from(running_expense)
+            );
+            let retry = tx
+                .savepoint(async |tx| invoice.call::<_, ()>(tx, "action_post", ()).await)
+                .await;
             assert!(retry.is_err());
-            let linked = tx.query(
-                "SELECT sum(quantity),sum(value) FROM stock_cost_sale_clearing
+            let linked = tx
+                .query(
+                    "SELECT sum(quantity),sum(value) FROM stock_cost_sale_clearing
                  WHERE invoice_id=$1 AND lot_id=$2 AND distribution_id IS NOT NULL AND NOT retired",
-                &[id, &lot],
-            ).await.unwrap();
+                    &[id, &lot],
+                )
+                .await
+                .unwrap();
             assert_eq!(linked[0].get::<_, Decimal>(0), Decimal::TWO);
             assert_eq!(linked[0].get::<_, Decimal>(1), Decimal::from(30));
-            assert_eq!(posted_balance(&mut tx, cogs).await, Decimal::from(running_expense));
-            let credit = tx.savepoint(async |tx| invoice.call::<_, Value>(tx, "action_reverse", ()).await).await;
-            assert!(credit.unwrap_err().to_string().contains("Validate the return"));
+            assert_eq!(
+                posted_balance(&mut tx, cogs).await,
+                Decimal::from(running_expense)
+            );
+            let credit = tx
+                .savepoint(async |tx| invoice.call::<_, Value>(tx, "action_reverse", ()).await)
+                .await;
+            assert!(
+                credit
+                    .unwrap_err()
+                    .to_string()
+                    .contains("Validate the return")
+            );
         }
     });
 }
