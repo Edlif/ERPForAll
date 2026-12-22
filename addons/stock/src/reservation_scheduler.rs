@@ -139,7 +139,9 @@ impl StockMove {
             .await?;
         let roots = crate::move_counters::lock_move_roots(tx, &moves, &[]).await?;
         let transfers = env.records("stock.picking")?.browse(roots)?;
-        transfers.check_access(tx, erp_sdk::Operation::Write).await?;
+        transfers
+            .check_access(tx, erp_sdk::Operation::Write)
+            .await?;
         let before = crate::state_history::before(tx, &transfers).await?;
         crate::reservation::assign_moves(&transfers, tx, &moves).await?;
         crate::state_history::report(tx, &transfers, before).await?;

@@ -399,7 +399,9 @@ impl StockPickingType {
         tx: &mut Transaction,
         sup: Super,
     ) -> Result<()> {
-        this.as_records().check_access(tx, Operation::Unlink).await?;
+        this.as_records()
+            .check_access(tx, Operation::Unlink)
+            .await?;
         let scheduled = uses_scheduler(this.as_records(), tx).await?;
         sup.call(tx, this.as_records(), ()).await?;
         if scheduled {

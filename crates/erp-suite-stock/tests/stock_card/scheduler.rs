@@ -159,7 +159,11 @@ fn service_account_follows_only_the_companies_using_date_reservations() {
         assert!(!env.su());
         assert_eq!(env.company_id().unwrap(), Some(second));
         assert!(tx.has_group(&env, "stock.group_stock_user").await.unwrap());
-        assert!(!tx.has_group(&env, "stock.group_stock_manager").await.unwrap());
+        assert!(
+            !tx.has_group(&env, "stock.group_stock_manager")
+                .await
+                .unwrap()
+        );
         assert_eq!(invoke(&mut tx).await.unwrap().processed, 1);
         assert_eq!(invoke(&mut tx).await.unwrap().processed, 0);
         let state = env
