@@ -10,7 +10,6 @@ data = [
     "security/stock_group_classification.xml",
     "security/ir.access.csv",
     "data/res.partner.csv",
-    "data/res.users.csv",
     "data/default_barcode_patterns.xml",
     "data/stock_data.xml",
     "data/stock_sequence_data.xml",

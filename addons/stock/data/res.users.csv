@@ -1,3 +1,0 @@
-# noupdate: 1
-id,name,login,partner_id/id,company_id/id,company_ids/id,group_ids/id
-user_reservation,Stock Reservation Scheduler,stock.reservation@example.invalid,stock.reservation_contact,base.main_company,base.main_company,stock.group_stock_user

@@ -386,10 +386,28 @@ impl StockPickingType {
             let created = sup.call(tx, &records, (vals_list,)).await?;
             // after the base create, so a sequence from a context default is checked too
             admit_links(records.env(), tx, &created.ids(), &own).await?;
+            if uses_scheduler(&created, tx).await? {
+                crate::reservation_scheduler::sync(tx, records.env()).await?;
+            }
             Ok(created)
         })
         .await
     }
+    #[method(override)]
+    async fn unlink(
+        this: &RecordSet<StockPickingType>,
+        tx: &mut Transaction,
+        sup: Super,
+    ) -> Result<()> {
+        this.as_records().check_access(tx, Operation::Unlink).await?;
+        let scheduled = uses_scheduler(this.as_records(), tx).await?;
+        sup.call(tx, this.as_records(), ()).await?;
+        if scheduled {
+            crate::reservation_scheduler::sync(tx, this.env()).await?;
+        }
+        Ok(())
+    }
+
     #[method(override)]
     async fn copy_data(
         this: &RecordSet<StockPickingType>,
@@ -742,10 +760,23 @@ pub(crate) async fn write(
         if let Some(Cell::Str(prefix)) = prefix_edit.as_ref() {
             set_prefix(tx, &records, prefix).await?;
         }
+        if (vals.contains("active") || vals.contains("reservation_method"))
+            && (old_methods.contains(&Cell::Str("by_date".into()))
+                || uses_scheduler(&records, tx).await?)
+        {
+            crate::reservation_scheduler::sync(tx, records.env()).await?;
+        }
         for (record, old) in records.iter().zip(old_methods) {
             crate::operation_type_reservation::transition(&record, tx, &old).await?;
         }
         Ok(())
     })
     .await
+}
+
+async fn uses_scheduler(types: &Records, tx: &mut Transaction) -> Result<bool> {
+    Ok(types
+        .cells(tx, "reservation_method")
+        .await?
+        .contains(&Cell::Str("by_date".into())))
 }

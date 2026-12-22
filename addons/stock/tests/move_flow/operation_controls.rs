@@ -307,6 +307,29 @@ async fn the_location_form_writes_only_its_own_policy_and_keeps_hard_limits() {
         .unwrap();
     let f = fixture_with(Some(policy)).await;
     let mut tx = f.h.begin().await.unwrap();
+    tx.execute(
+        "INSERT INTO res_users (id, name, login, active, company_id)
+         VALUES (7, 'Clerk', 'clerk', true, $1)",
+        &[&f.company],
+    )
+    .await
+    .unwrap();
+    tx.execute(
+        "INSERT INTO res_company_users_rel (user_id, cid) VALUES (7, $1)",
+        &[&f.company],
+    )
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+    let mut tx = f.h.begin_as(7).await.unwrap();
+    let on = RawVals::new().set_cell("forbid_negative", Cell::Bool(true));
+    let error = f
+        .write_as(&mut tx, "stock.location", &[f.l], on.clone(), false)
+        .await
+        .unwrap_err();
+    assert_eq!(error.kind(), ErrorKind::Access);
+    tx.rollback().await.unwrap();
+    let mut tx = f.h.begin().await.unwrap();
     let child = create(
         &mut tx,
         "stock.location",
@@ -326,12 +349,6 @@ async fn the_location_form_writes_only_its_own_policy_and_keeps_hard_limits() {
         locations.cells(&mut tx, "forbid_negative").await.unwrap(),
         [Cell::Bool(false), Cell::Bool(false)]
     );
-    let on = RawVals::new().set_cell("forbid_negative", Cell::Bool(true));
-    let error = f
-        .write_as(&mut tx, "stock.location", &[f.l], on.clone(), false)
-        .await
-        .unwrap_err();
-    assert_eq!(error.kind(), ErrorKind::Access);
     f.write_as(&mut tx, "stock.location", &[f.l], on, true)
         .await
         .unwrap();
