@@ -21,7 +21,10 @@ impl Split {
 
     fn label(&self) -> Result<String> {
         let other = add(add(self.cost, -self.inventory)?, -self.cogs)?;
-        Ok(format!("Cost {} · Inventory {} · COGS {} · Other {other}", self.cost, self.inventory, self.cogs))
+        Ok(format!(
+            "Cost {} · Inventory {} · COGS {} · Other {other}",
+            self.cost, self.inventory, self.cogs
+        ))
     }
 }
 
@@ -30,10 +33,25 @@ pub(super) async fn request(tx: &mut Transaction, id: i64) -> Result<Option<Stri
         JOIN stock_cost_distribution d ON d.id=a.receipt_id AND d.company_id=a.company_id AND d.product_id=a.product_id
         JOIN res_currency c ON c.id=d.currency_id
         WHERE a.id=$1 AND a.kind='landed_cost' AND a.state='submitted' AND d.event='receipt'", &[&id]).await?;
-    let Some(row) = rows.first() else { return Ok(None) };
+    let Some(row) = rows.first() else {
+        return Ok(None);
+    };
     let cost = row.try_get(1).map_err(db)?;
-    let (inventory,cogs) = attribution::estimate(tx, row.try_get(0).map_err(db)?,cost,row.try_get(2).map_err(db)?).await?;
-    Ok(Some(Split { cost, inventory, cogs }.label()?))
+    let (inventory, cogs) = attribution::estimate(
+        tx,
+        row.try_get(0).map_err(db)?,
+        cost,
+        row.try_get(2).map_err(db)?,
+    )
+    .await?;
+    Ok(Some(
+        Split {
+            cost,
+            inventory,
+            cogs,
+        }
+        .label()?,
+    ))
 }
 
 pub(super) async fn document(tx: &mut Transaction, id: i64) -> Result<Option<String>> {
@@ -42,7 +60,7 @@ pub(super) async fn document(tx: &mut Transaction, id: i64) -> Result<Option<Str
         JOIN stock_move m ON m.id=a.move_id AND m.company_id=lc.company_id
         JOIN res_currency c ON c.id=lc.currency_id
         WHERE lc.id=$1 ORDER BY a.product_id,a.move_id,a.cost_line_id", &[&id]).await?;
-    let mut items = BTreeMap::<(i64,i64),Split>::new();
+    let mut items = BTreeMap::<(i64, i64), Split>::new();
     let mut total = Split::default();
     for row in rows {
         let movement: i64 = row.try_get(0).map_err(db)?;
@@ -58,26 +76,36 @@ pub(super) async fn document(tx: &mut Transaction, id: i64) -> Result<Option<Str
             WHERE lc.id=$1 AND d.move_id=$2 AND d.product_id=$3 AND d.event='receipt'
             AND b.published AND b.purpose='primary' AND b.effective_from<=lc.date
             AND (b.effective_to IS NULL OR b.effective_to>=lc.date) ORDER BY d.id", &[&id,&movement,&product]).await?;
-        if sources.is_empty() { return Ok(None); }
+        if sources.is_empty() {
+            return Ok(None);
+        }
         let item = items.entry((receipt, product)).or_default();
         for src in sources {
             let n: Decimal = src.try_get(1).map_err(db)?;
-            let part = crate::costing::cost_adjustment(qty,n,cost,inc)?.inventory_value;
-            qty = add(qty,-n)?;
-            cost = add(cost,-part)?;
-            let (inventory,cogs) = attribution::estimate(tx, src.try_get(0).map_err(db)?,part,inc).await?;
-            item.accumulate(part,inventory,cogs)?;
-            total.accumulate(part,inventory,cogs)?;
+            let part = crate::costing::cost_adjustment(qty, n, cost, inc)?.inventory_value;
+            qty = add(qty, -n)?;
+            cost = add(cost, -part)?;
+            let (inventory, cogs) =
+                attribution::estimate(tx, src.try_get(0).map_err(db)?, part, inc).await?;
+            item.accumulate(part, inventory, cogs)?;
+            total.accumulate(part, inventory, cogs)?;
         }
         if !qty.is_zero() || !cost.is_zero() {
-            return Err(Error::validation("Receipt quantities changed. Recompute landed costs."));
+            return Err(Error::validation(
+                "Receipt quantities changed. Recompute landed costs.",
+            ));
         }
     }
-    if items.is_empty() { return Ok(None); }
+    if items.is_empty() {
+        return Ok(None);
+    }
     let mut lines = Vec::new();
     for ((receipt, product), item) in items {
-        lines.push(format!("Receipt #{receipt} · Product #{product} · {}",item.label()?));
+        lines.push(format!(
+            "Receipt #{receipt} · Product #{product} · {}",
+            item.label()?
+        ));
     }
-    lines.push(format!("Total · {}",total.label()?));
+    lines.push(format!("Total · {}", total.label()?));
     Ok(Some(lines.join("\n")))
 }

@@ -280,7 +280,9 @@ pub(super) async fn estimate(
 ) -> Result<(Decimal, Decimal)> {
     use costing::Method;
     let rows = tx.query("SELECT company_id,book_id,product_id,cost_site_id,quantity,method FROM stock_cost_distribution WHERE id=$1 AND event='receipt'", &[&src]).await?;
-    let r = rows.first().ok_or_else(|| Error::validation("Expected a receipt for this landed cost."))?;
+    let r = rows
+        .first()
+        .ok_or_else(|| Error::validation("Expected a receipt for this landed cost."))?;
     let u = Pool {
         company: r.try_get(0).map_err(db)?,
         book: r.try_get(1).map_err(db)?,
@@ -292,10 +294,27 @@ pub(super) async fn estimate(
         return Ok((Decimal::ZERO, Decimal::ZERO));
     }
     let pooled = matches!(method, Method::MovingAverage | Method::PeriodicAverage);
-    let state = replay(tx, u, src, r.try_get(4).map_err(db)?, delta, inc, pooled, false, 0).await?;
+    let state = replay(
+        tx,
+        u,
+        src,
+        r.try_get(4).map_err(db)?,
+        delta,
+        inc,
+        pooled,
+        false,
+        0,
+    )
+    .await?;
     let ids: Vec<_> = state.issues.keys().copied().collect();
     let mut cogs = Decimal::ZERO;
-    for row in tx.query("SELECT id FROM stock_cost_distribution WHERE id=ANY($1) AND event='delivery'", &[&ids]).await? {
+    for row in tx
+        .query(
+            "SELECT id FROM stock_cost_distribution WHERE id=ANY($1) AND event='delivery'",
+            &[&ids],
+        )
+        .await?
+    {
         let id: i64 = row.try_get(0).map_err(db)?;
         cogs = super::posting::add(cogs, state.issues[&id].1.value)?;
     }
@@ -318,7 +337,18 @@ pub(super) async fn propagate(
     matched_bill: bool,
     variance: i64,
 ) -> Result<(Decimal, Vec<(i64, Decimal)>)> {
-    let state = replay(tx, u, src, receipt, delta, inc, pooled, matched_bill, variance).await?;
+    let state = replay(
+        tx,
+        u,
+        src,
+        receipt,
+        delta,
+        inc,
+        pooled,
+        matched_bill,
+        variance,
+    )
+    .await?;
     let mut assigned = state.pool.value;
     let mut balances = Vec::new();
     if !pooled {
@@ -371,7 +401,14 @@ mod tests {
             for sold in [0, 4, 10] {
                 let mut state = Replay::new(pooled, 10, d(10), d(10), d(1_500_000));
                 if sold > 0 {
-                    state.movement(11, "delivery", d(-sold), 40, &[("consumption".into(), 10, d(sold))], d(1))?;
+                    state.movement(
+                        11,
+                        "delivery",
+                        d(-sold),
+                        40,
+                        &[("consumption".into(), 10, d(sold))],
+                        d(1),
+                    )?;
                     assert_eq!(state.issues[&11].1.value, d(sold * 150_000));
                 }
                 assert_eq!(state.pool.value, d((10 - sold) * 150_000));

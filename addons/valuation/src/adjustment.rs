@@ -5,10 +5,10 @@ use erp_sdk::{Operation, prelude::*};
 mod allowance;
 mod attribution;
 mod downstream;
+mod estimate;
 mod landed;
 mod opening;
 mod posting;
-mod estimate;
 
 pub(crate) use allowance::{
     release_allowance, require_unimpaired, restore_allowance, transfer_allowance,
@@ -85,7 +85,13 @@ pub(crate) struct Adjustment {
         string = "Original Receipt"
     )]
     receipt_id: Option<RecId>,
-    #[field(text,compute="_compute_estimate",compute_sudo=false,groups="account.group_account_readonly",string="Current estimate in book currency")]
+    #[field(
+        text,
+        compute = "_compute_estimate",
+        compute_sudo = false,
+        groups = "account.group_account_readonly",
+        string = "Current estimate in book currency"
+    )]
     current_estimate: Option<Arc<str>>,
     #[field(
         many2one,
@@ -323,7 +329,7 @@ impl Adjustment {
                 Some(real) => estimate::request(tx, real.get()).await?,
                 None => None,
             };
-            out.set(i,Adjustment::CURRENT_ESTIMATE,estimate.map(Into::into))?;
+            out.set(i, Adjustment::CURRENT_ESTIMATE, estimate.map(Into::into))?;
         }
         Ok(())
     }
@@ -333,7 +339,11 @@ impl Adjustment {
         tx: &mut Transaction,
         id: i64,
     ) -> Result<Option<String>> {
-        this.env().records("stock.landed.cost")?.browse([id])?.check_access(tx, Operation::Write).await?;
+        this.env()
+            .records("stock.landed.cost")?
+            .browse([id])?
+            .check_access(tx, Operation::Write)
+            .await?;
         estimate::document(tx, id).await
     }
     #[method]

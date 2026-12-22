@@ -280,13 +280,32 @@ pub struct StockLandedCost {
     )]
     pub valuation_adjustment_lines: Vec<RecId>,
     /// Last computation, grouped by transfer and product.
-    #[field(one2many,comodel="stock.landed.receipt",inverse_name="cost_id",readonly=true,copy=false,string="Receipt costs")]
+    #[field(
+        one2many,
+        comodel = "stock.landed.receipt",
+        inverse_name = "cost_id",
+        readonly = true,
+        copy = false,
+        string = "Receipt costs"
+    )]
     pub receipt_summary_ids: Vec<RecId>,
     /// Snapshots remain visible until the next Compute.
-    #[field(boolean, readonly=true, copy=false, default=false, string="Out of date — compute again")]
+    #[field(
+        boolean,
+        readonly = true,
+        copy = false,
+        default = false,
+        string = "Out of date — compute again"
+    )]
     pub summary_stale: bool,
     /// The accounting bridge provides a snapshot only for companies with a book.
-    #[field(text,groups="account.group_account_readonly",readonly=true,copy=false,string="Estimated posting at Compute (stock may change before approval)")]
+    #[field(
+        text,
+        groups = "account.group_account_readonly",
+        readonly = true,
+        copy = false,
+        string = "Estimated posting at Compute (stock may change before approval)"
+    )]
     pub allocation_estimate: Option<Arc<str>>,
     /// Total additional landed cost across all cost lines.
     #[field(
@@ -419,29 +438,57 @@ pub struct StockLandedCostLine {
     company_access=direct(field="company_id",branch="exact",empty="deny",parent="cost_id"),
     constraints=[("_receipt","UNIQUE(cost_id,picking_id,product_id)","Each receipt item has one summary.")])]
 struct ReceiptSummary {
-    #[field(many2one,comodel="stock.landed.cost",required=true,ondelete="cascade")]
+    #[field(
+        many2one,
+        comodel = "stock.landed.cost",
+        required = true,
+        ondelete = "cascade"
+    )]
     cost_id: Option<RecId>,
-    #[field(many2one,comodel="res.company",required=true,ondelete="restrict")]
+    #[field(
+        many2one,
+        comodel = "res.company",
+        required = true,
+        ondelete = "restrict"
+    )]
     company_id: Option<RecId>,
-    #[field(many2one,comodel="stock.picking",required=true,ondelete="restrict",string="Receipt")]
+    #[field(
+        many2one,
+        comodel = "stock.picking",
+        required = true,
+        ondelete = "restrict",
+        string = "Receipt"
+    )]
     picking_id: Option<RecId>,
-    #[field(many2one,comodel="product.product",required=true,ondelete="restrict",string="Product")]
+    #[field(
+        many2one,
+        comodel = "product.product",
+        required = true,
+        ondelete = "restrict",
+        string = "Product"
+    )]
     product_id: Option<RecId>,
-    #[field(many2one,comodel="uom.uom",required=true,ondelete="restrict",string="Stock unit")]
+    #[field(
+        many2one,
+        comodel = "uom.uom",
+        required = true,
+        ondelete = "restrict",
+        string = "Stock unit"
+    )]
     uom_id: Option<RecId>,
-    #[field(float,digits="Product Unit",string="Quantity")]
+    #[field(float, digits = "Product Unit", string = "Quantity")]
     quantity: Decimal,
-    #[field(float,digits=0,string="Before")]
+    #[field(float, digits = 0, string = "Before")]
     before_cost: Decimal,
-    #[field(float,digits=0,string="Landed cost")]
+    #[field(float, digits = 0, string = "Landed cost")]
     landed: Decimal,
-    #[field(float,digits=0,string="After")]
+    #[field(float, digits = 0, string = "After")]
     after_cost: Decimal,
-    #[field(float,digits=0,string="Per unit before")]
+    #[field(float, digits = 0, string = "Per unit before")]
     before_unit: Decimal,
-    #[field(float,digits=0,string="Per unit after")]
+    #[field(float, digits = 0, string = "Per unit after")]
     after_unit: Decimal,
-    #[field(char,string="Change")]
+    #[field(char, string = "Change")]
     change_pct: Option<Arc<str>>,
 }
 
@@ -596,24 +643,45 @@ async fn mark_stale(env: &Env, tx: &mut Transaction, ids: &[i64]) -> Result<()> 
     if ids.is_empty() {
         return Ok(());
     }
-    tx.execute("UPDATE stock_landed_cost c SET summary_stale=true,allocation_estimate=NULL
-        WHERE c.id=ANY($1) AND EXISTS (SELECT FROM stock_landed_receipt s WHERE s.cost_id=c.id)", &[&ids]).await?;
+    tx.execute(
+        "UPDATE stock_landed_cost c SET summary_stale=true,allocation_estimate=NULL
+        WHERE c.id=ANY($1) AND EXISTS (SELECT FROM stock_landed_receipt s WHERE s.cost_id=c.id)",
+        &[&ids],
+    )
+    .await?;
     let docs = env.records("stock.landed.cost")?.browse(ids.to_vec())?;
-    tx.invalidate_records(&docs, Some(&["summary_stale", "allocation_estimate"])).await
+    tx.invalidate_records(&docs, Some(&["summary_stale", "allocation_estimate"]))
+        .await
 }
 
 async fn refresh_receipts(env: &Env, tx: &mut Transaction, id: i64, company: i64) -> Result<()> {
     tx.flush().await?;
-    tx.execute("DELETE FROM stock_landed_receipt WHERE cost_id=$1", &[&id]).await?;
-    tx.execute(include_str!("receipt_summary.sql"), &[&id, &company]).await?;
+    tx.execute("DELETE FROM stock_landed_receipt WHERE cost_id=$1", &[&id])
+        .await?;
+    tx.execute(include_str!("receipt_summary.sql"), &[&id, &company])
+        .await?;
     let estimate: Option<String> = if env.registry().model("stock.cost.adjustment").is_some() {
-        env.records("stock.cost.adjustment")?.call(tx, "_estimate_landed_document", (id,)).await?
+        env.records("stock.cost.adjustment")?
+            .call(tx, "_estimate_landed_document", (id,))
+            .await?
     } else {
         None
     };
-    tx.execute("UPDATE stock_landed_cost SET summary_stale=false,allocation_estimate=$2 WHERE id=$1", &[&id, &estimate]).await?;
+    tx.execute(
+        "UPDATE stock_landed_cost SET summary_stale=false,allocation_estimate=$2 WHERE id=$1",
+        &[&id, &estimate],
+    )
+    .await?;
     let doc = env.records("stock.landed.cost")?.browse([id])?;
-    tx.invalidate_records(&doc, Some(&["receipt_summary_ids", "summary_stale", "allocation_estimate"])).await
+    tx.invalidate_records(
+        &doc,
+        Some(&[
+            "receipt_summary_ids",
+            "summary_stale",
+            "allocation_estimate",
+        ]),
+    )
+    .await
 }
 
 async fn recompute_adjustments(
@@ -726,10 +794,20 @@ async fn recompute_adjustments(
     // A zero-valued receipt is a valid cost basis. Only absent receipts use fallback prices.
     let mut receipts = BTreeMap::new();
     if env.registry().model("stock.cost.adjustment").is_some() {
-        let moves = move_rows.iter().map(|r| r.try_get::<_, i64>(0).map_err(db_err)).collect::<Result<Vec<_>>>()?;
-        for r in tx.query(include_str!("receipt_values.sql"), &[&cost_id, &moves]).await? {
-            let key: (i64,i64) = (r.try_get(0).map_err(db_err)?, r.try_get(1).map_err(db_err)?);
-            let basis: (Decimal,Decimal,bool) = (r.try_get(2).map_err(db_err)?, r.try_get(3).map_err(db_err)?, r.try_get(4).map_err(db_err)?);
+        let moves = move_rows
+            .iter()
+            .map(|r| r.try_get::<_, i64>(0).map_err(db_err))
+            .collect::<Result<Vec<_>>>()?;
+        for r in tx
+            .query(include_str!("receipt_values.sql"), &[&cost_id, &moves])
+            .await?
+        {
+            let key: (i64, i64) = (r.try_get(0).map_err(db_err)?, r.try_get(1).map_err(db_err)?);
+            let basis: (Decimal, Decimal, bool) = (
+                r.try_get(2).map_err(db_err)?,
+                r.try_get(3).map_err(db_err)?,
+                r.try_get(4).map_err(db_err)?,
+            );
             receipts.insert(key, basis);
         }
     }
@@ -751,7 +829,11 @@ async fn recompute_adjustments(
         };
         let former_cost = match receipts.get(&(move_id, product_id)) {
             Some((qty, value, true)) if *qty == quantity => *value,
-            Some(_) => return Err(Error::validation("Check receipt quantities and book currency before allocating landed costs.")),
+            Some(_) => {
+                return Err(Error::validation(
+                    "Check receipt quantities and book currency before allocating landed costs.",
+                ));
+            }
             None => (quantity * unit_cost).round_dp(scale),
         };
         targets.push(AllocationTarget {
@@ -837,7 +919,7 @@ impl StockLandedCostLine {
             })
             .collect();
         ensure_draft_costs(tx, &cost_ids, "add cost lines to").await?;
-            mark_stale(this.env(),tx,&cost_ids).await?;
+        mark_stale(this.env(), tx, &cost_ids).await?;
         for vals in &mut vals_list {
             let empty_name = match vals.get("name") {
                 None | Some(Cell::Null) => true,
@@ -877,7 +959,9 @@ impl StockLandedCostLine {
         sup: Super,
     ) -> Result<()> {
         if vals.contains("cost_id") {
-            return Err(Error::validation("Remove and recreate a charge to change its landed cost document."));
+            return Err(Error::validation(
+                "Remove and recreate a charge to change its landed cost document.",
+            ));
         }
         let ids = this.ids();
         if !ids.is_empty() {
@@ -892,7 +976,7 @@ impl StockLandedCostLine {
                 .collect::<std::result::Result<Vec<i64>, _>>()
                 .map_err(db_err)?;
             ensure_draft_costs(tx, &cost_ids, "modify cost lines on").await?;
-            mark_stale(this.env(),tx,&cost_ids).await?;
+            mark_stale(this.env(), tx, &cost_ids).await?;
         }
         sup.call(tx, this.as_records(), (vals,)).await
     }
@@ -916,7 +1000,7 @@ impl StockLandedCostLine {
                 .collect::<std::result::Result<Vec<i64>, _>>()
                 .map_err(db_err)?;
             ensure_draft_costs(tx, &cost_ids, "delete cost lines from").await?;
-            mark_stale(this.env(),tx,&cost_ids).await?;
+            mark_stale(this.env(), tx, &cost_ids).await?;
         }
         sup.call(tx, this.as_records(), ()).await
     }
@@ -944,7 +1028,7 @@ impl StockValuationAdjustmentLine {
                 .collect::<std::result::Result<Vec<i64>, _>>()
                 .map_err(db_err)?;
             ensure_draft_costs(tx, &cost_ids, "modify valuation adjustments on").await?;
-            mark_stale(this.env(),tx,&cost_ids).await?;
+            mark_stale(this.env(), tx, &cost_ids).await?;
         }
         sup.call(tx, this.as_records(), (vals,)).await
     }
@@ -968,7 +1052,7 @@ impl StockValuationAdjustmentLine {
                 .collect::<std::result::Result<Vec<i64>, _>>()
                 .map_err(db_err)?;
             ensure_draft_costs(tx, &cost_ids, "delete valuation adjustments from").await?;
-            mark_stale(this.env(),tx,&cost_ids).await?;
+            mark_stale(this.env(), tx, &cost_ids).await?;
         }
         sup.call(tx, this.as_records(), ()).await
     }
@@ -1069,7 +1153,9 @@ impl StockLandedCost {
             if vals.contains("state")
                 || vals.contains("account_move_id")
                 || vals.contains("has_cost_requests")
-            || vals.contains("summary_stale") || vals.contains("allocation_estimate") || vals.contains("receipt_summary_ids")
+                || vals.contains("summary_stale")
+                || vals.contains("allocation_estimate")
+                || vals.contains("receipt_summary_ids")
             {
                 return Err(Error::validation(
                     "Landed cost status and journal entry are managed by posting actions.",
@@ -1133,7 +1219,9 @@ impl StockLandedCost {
         if vals.contains("state")
             || vals.contains("account_move_id")
             || vals.contains("has_cost_requests")
-            || vals.contains("summary_stale") || vals.contains("allocation_estimate") || vals.contains("receipt_summary_ids")
+            || vals.contains("summary_stale")
+            || vals.contains("allocation_estimate")
+            || vals.contains("receipt_summary_ids")
         {
             return Err(Error::validation(
                 "Landed cost status and journal entry are managed by posting actions.",
@@ -1141,8 +1229,18 @@ impl StockLandedCost {
         }
         let ids = this.ids();
         ensure_draft_costs(tx, &ids, "modify").await?;
-        if ["date", "currency_id", "company_id", "picking_ids", "cost_lines"].iter().any(|field| vals.contains(field)) || vals.iter_commands().next().is_some() {
-            mark_stale(this.env(),tx,&ids).await?;
+        if [
+            "date",
+            "currency_id",
+            "company_id",
+            "picking_ids",
+            "cost_lines",
+        ]
+        .iter()
+        .any(|field| vals.contains(field))
+            || vals.iter_commands().next().is_some()
+        {
+            mark_stale(this.env(), tx, &ids).await?;
         }
         sup.call(tx, this.as_records(), (vals,)).await
     }
@@ -1511,10 +1609,12 @@ mod tests {
             row.quantity = dec("10");
             row.former_cost = dec("10000000");
         }
-        let allocate = |items: &[AllocationTarget]| allocate_landed_cost(dec("2000000"), SplitMethod::ByCurrentCost, items, 2);
-        assert_eq!(allocate(&targets)?, vec![dec("1000000"),dec("1000000")]);
+        let allocate = |items: &[AllocationTarget]| {
+            allocate_landed_cost(dec("2000000"), SplitMethod::ByCurrentCost, items, 2)
+        };
+        assert_eq!(allocate(&targets)?, vec![dec("1000000"), dec("1000000")]);
         targets[0].former_cost += dec("5000000");
-        assert_eq!(allocate(&targets)?, vec![dec("1200000"),dec("800000")]);
+        assert_eq!(allocate(&targets)?, vec![dec("1200000"), dec("800000")]);
         Ok(())
     }
 
