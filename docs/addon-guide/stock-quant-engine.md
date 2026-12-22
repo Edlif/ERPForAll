@@ -251,9 +251,12 @@ move's `state` and `quantity`: a `create` or `write` naming either, for any call
 `move_ids` commands, is refused with `StockError::DerivedFromLines`, as is a `default_state` or `default_quantity`
 context key on a move `create`; a new or copied move starts `draft` with no quantity. A source location that
 bypasses reservation (vendor, customer, inventory, production) and a product that does not track inventory store
-no reservation. Lots on lines and lines without a move are refused by name until their slices exist, also when the
-lot comes as a `default_lot_id`, `default_lot_name` or `default_child_mode` context key; done lines are fixed (see
-[Validation](#validation)). A `create` checks that the caller may read the moves it names before it locks them.
+no reservation. Done lines are fixed (see [Validation](#validation)).
+
+In Detailed Operations, a new line can omit `move_id` when its `picking_id` and `product_id` identify one
+open, non-scrap move the caller can read. Several lines can share that move to split the quantity across lots.
+If several moves match, choose **Stock Operation** on the line or pass `move_id` explicitly. If none matches,
+the save fails without creating a move. A `create` checks that the caller may read the moves it names before it locks them.
 The lines that Check Availability and validation create themselves never take the caller's `default_*` context.
 
 <a id="reservation"></a>

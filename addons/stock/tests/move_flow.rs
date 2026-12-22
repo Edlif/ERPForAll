@@ -12,6 +12,8 @@
 
 #[path = "move_flow/completion_relations.rs"]
 mod completion_relations;
+#[path = "move_flow/detail_moves.rs"]
+mod detail_moves;
 
 use erp_addon_stock::{QuantChange, QuantKey, StockPicking, apply_quant_changes};
 use erp_sdk::ErrorKind;

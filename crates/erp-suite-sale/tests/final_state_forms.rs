@@ -721,6 +721,73 @@ fn picking_details_precede_demand_and_only_open_transfers_allow_done_quantities(
 }
 
 #[test]
+fn detailed_operation_pickers_follow_the_transfer_product_and_source() {
+    use erp_sdk::Value;
+    use erp_sdk::expr::{EvalContext, eval_ast, parse, wire::ValidatedAst};
+
+    let evaluate = |node: &serde_json::Value, context: &EvalContext| {
+        let ast = ValidatedAst::from_json(&serde_json::to_vec(node).unwrap()).unwrap();
+        eval_ast(ast.as_expr(), context).unwrap()
+    };
+    run(async move {
+        let (_db, orm, reader) = installed().await;
+        let mut tx = orm.begin(reader).await.unwrap();
+        let picking = erp_addon_web::metadata_test_support::test_get_views(
+            &tx.env(),
+            &mut tx,
+            "stock.picking",
+            vec![Value::list([Value::False, Value::str("form")])],
+            32 * 1024 * 1024,
+        )
+        .await
+        .unwrap();
+        let picking = serde_json::to_value(picking).unwrap();
+        let details = picking["views"][0]["nodes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|n| n["field"]["name"] == "move_line_ids")
+            .unwrap();
+        let header = EvalContext::standard()
+            .with_var("id", ExprValue::Int(42))
+            .with_var("location_id", ExprValue::Int(1))
+            .with_var("location_dest_id", ExprValue::Int(2))
+            .with_var("company_id", ExprValue::Int(3));
+        let line = EvalContext::standard()
+            .with_var("context", evaluate(&details["options"]["context"], &header))
+            .with_var("product_id", ExprValue::Int(7))
+            .with_var("location_id", ExprValue::Int(4));
+        let views = erp_addon_web::metadata_test_support::test_get_views(
+            &tx.env(),
+            &mut tx,
+            "stock.move.line",
+            ["list", "form"]
+                .map(|kind| Value::list([Value::False, Value::str(kind)]))
+                .to_vec(),
+            32 * 1024 * 1024,
+        )
+        .await
+        .unwrap();
+        let views = serde_json::to_value(views).unwrap();
+        let views = views["views"].as_array().unwrap();
+        assert_eq!(views.len(), 2);
+        for view in views {
+            let nodes = view["nodes"].as_array().unwrap();
+            let picker = |name: &str| nodes.iter().find(|n| n["field"]["name"] == name).unwrap();
+            let operation = picker("move_id");
+            assert!(!evaluate(&operation["modifiers"]["required"], &line).is_truthy());
+            let expected = |source| eval_ast(&parse(source).unwrap(), &line).unwrap();
+            assert_eq!(
+                evaluate(&operation["options"]["domain"], &line),
+                expected(
+                    "[('picking_id', '=', 42), ('product_id', '=', 7), ('state', 'not in', ['done', 'cancel']), ('is_scrap', '=', False)]"
+                )
+            );
+        }
+    });
+}
+
+#[test]
 fn purchase_request_and_tax_mapping_editors_use_native_line_views() {
     use erp_sdk::Value;
     run(async {
