@@ -220,7 +220,10 @@ fn method_change_keeps_the_opening_balance_and_requires_a_fresh_decision_after_d
 
 async fn foreign_currency(tx: &mut Transaction, company: i64) -> i64 {
     let home: i64 = tx
-        .query("SELECT currency_id FROM res_company WHERE id=$1", &[&company])
+        .query(
+            "SELECT currency_id FROM res_company WHERE id=$1",
+            &[&company],
+        )
         .await
         .unwrap()[0]
         .get(0);
