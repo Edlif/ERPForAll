@@ -212,13 +212,9 @@ impl Replay {
 }
 
 #[allow(clippy::too_many_arguments)]
-pub(super) async fn propagate(
-    env: &Env,
+async fn replay(
     tx: &mut Transaction,
     u: Pool,
-    doc: i64,
-    date: Date,
-    transfer_clearing: Option<i64>,
     src: i64,
     receipt: Decimal,
     delta: Decimal,
@@ -226,7 +222,7 @@ pub(super) async fn propagate(
     pooled: bool,
     matched_bill: bool,
     variance: i64,
-) -> Result<(Decimal, Vec<(i64, Decimal)>)> {
+) -> Result<Replay> {
     let start=tx.query("SELECT SUM(quantity) FROM stock_cost_distribution WHERE company_id=$1 AND book_id=$2 AND product_id=$3 AND cost_site_id IS NOT DISTINCT FROM $4 AND id<=$5",&[&u.company,&u.book,&u.product,&u.site,&src]).await?;
     let mut state = Replay::new(
         pooled,
@@ -273,6 +269,56 @@ pub(super) async fn propagate(
             "Unresolved supplier returns in purchase price correction history.",
         ));
     }
+    Ok(state)
+}
+
+pub(super) async fn estimate(
+    tx: &mut Transaction,
+    src: i64,
+    delta: Decimal,
+    inc: Decimal,
+) -> Result<(Decimal, Decimal)> {
+    use costing::Method;
+    let rows = tx.query("SELECT company_id,book_id,product_id,cost_site_id,quantity,method FROM stock_cost_distribution WHERE id=$1 AND event='receipt'", &[&src]).await?;
+    let r = rows.first().ok_or_else(|| Error::validation("Expected a receipt for this landed cost."))?;
+    let u = Pool {
+        company: r.try_get(0).map_err(db)?,
+        book: r.try_get(1).map_err(db)?,
+        product: r.try_get(2).map_err(db)?,
+        site: r.try_get(3).map_err(db)?,
+    };
+    let method = Method::parse(r.try_get::<_, &str>(5).map_err(db)?)?;
+    if method == Method::Standard || delta.is_zero() {
+        return Ok((Decimal::ZERO, Decimal::ZERO));
+    }
+    let pooled = matches!(method, Method::MovingAverage | Method::PeriodicAverage);
+    let state = replay(tx, u, src, r.try_get(4).map_err(db)?, delta, inc, pooled, false, 0).await?;
+    let ids: Vec<_> = state.issues.keys().copied().collect();
+    let mut cogs = Decimal::ZERO;
+    for row in tx.query("SELECT id FROM stock_cost_distribution WHERE id=ANY($1) AND event='delivery'", &[&ids]).await? {
+        let id: i64 = row.try_get(0).map_err(db)?;
+        cogs = super::posting::add(cogs, state.issues[&id].1.value)?;
+    }
+    Ok((state.pool.value, cogs))
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(super) async fn propagate(
+    env: &Env,
+    tx: &mut Transaction,
+    u: Pool,
+    doc: i64,
+    date: Date,
+    transfer_clearing: Option<i64>,
+    src: i64,
+    receipt: Decimal,
+    delta: Decimal,
+    inc: Decimal,
+    pooled: bool,
+    matched_bill: bool,
+    variance: i64,
+) -> Result<(Decimal, Vec<(i64, Decimal)>)> {
+    let state = replay(tx, u, src, receipt, delta, inc, pooled, matched_bill, variance).await?;
     let mut assigned = state.pool.value;
     let mut balances = Vec::new();
     if !pooled {
@@ -318,6 +364,22 @@ pub(super) async fn propagate(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn receipt_preview_matches_fifo_and_average_issue_shares() -> Result<()> {
+        let d = Decimal::from;
+        for pooled in [false, true] {
+            for sold in [0, 4, 10] {
+                let mut state = Replay::new(pooled, 10, d(10), d(10), d(1_500_000));
+                if sold > 0 {
+                    state.movement(11, "delivery", d(-sold), 40, &[("consumption".into(), 10, d(sold))], d(1))?;
+                    assert_eq!(state.issues[&11].1.value, d(sold * 150_000));
+                }
+                assert_eq!(state.pool.value, d((10 - sold) * 150_000));
+            }
+        }
+        Ok(())
+    }
+
     #[test]
     fn moving_average_dilutes_late_cost_and_persists_a_partial_return() -> Result<()> {
         let d = Decimal::from;

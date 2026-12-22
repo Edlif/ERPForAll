@@ -573,6 +573,23 @@ fn landed_charges_close_only_after_shared_approval_and_withdrawal_retires_the_ol
         )
         .await;
         let id = doc.int().unwrap();
+        let before: i64 = tx.query("SELECT COUNT(*) FROM stock_cost_distribution", &[]).await.unwrap()[0].get(0);
+        doc.call::<_, ()>(&mut tx, "compute_landed_cost", ()).await.unwrap();
+        let summary = tx.query("SELECT s.before_cost, s.landed, s.after_cost, lc.allocation_estimate,
+                (SELECT SUM(source_value) FROM stock_cost_distribution WHERE event='receipt' AND product_id=s.product_id AND company_id=s.company_id),
+                (SELECT COUNT(*) FROM stock_cost_distribution),
+                (SELECT COUNT(*) FROM stock_cost_adjustment WHERE landed_document_id=s.cost_id)
+            FROM stock_landed_receipt s JOIN stock_landed_cost lc ON lc.id=s.cost_id
+            WHERE s.cost_id=$1 AND s.picking_id=$2", &[&id,&receipt]).await.unwrap();
+        assert_eq!(summary.len(),1);
+        let line = &summary[0];
+        let basis: Decimal = line.get(4);
+        assert_eq!(line.get::<_,Decimal>(0), basis);
+        assert_eq!(line.get::<_,Decimal>(1), Decimal::from(12));
+        assert_eq!(line.get::<_,Decimal>(2), basis + Decimal::from(12));
+        assert!(line.get::<_,String>(3).contains("Inventory 12"));
+        assert_eq!(line.get::<_,i64>(5), before);
+        assert_eq!(line.get::<_,i64>(6), 0);
         doc.call::<_, ()>(&mut tx, "button_validate", ())
             .await
             .unwrap();
