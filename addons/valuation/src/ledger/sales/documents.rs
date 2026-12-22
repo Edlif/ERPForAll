@@ -206,6 +206,14 @@ pub(crate) async fn invoice(invoices: &Records, tx: &mut Transaction, date: Date
             if take.is_zero() {
                 continue;
             }
+            // A delivery that was already posted will not trigger a second settlement
+            // callback. Never bring its future cost or subsequent corrections forward.
+            let earliest: Date = delivered.try_get(8).map_err(decode)?;
+            if date < earliest {
+                return Err(Error::validation(format!(
+                    "The selected delivery includes costs posted on {earliest}. Review the invoice date before applying these units."
+                )));
+            }
             let historical = Accounts {
                 interim: delivered.try_get(3).map_err(decode)?,
                 cogs: delivered.try_get(4).map_err(decode)?,

@@ -2,15 +2,20 @@
 -- Never offer the same outstanding delivered quantity on a second invoice.
 SELECT d.id,d.lot_id,lot.name,d.counterpart_account_id,d.delivered_cogs_id,d.analytic_account_id,
        -d.quantity - COALESCE(r.qty,0) - COALESCE(c.qty,0) AS qty,
-       -d.value + COALESCE(a.value,0) - COALESCE(r.value,0) - COALESCE(c.value,0) AS value
+       -d.value + COALESCE(a.value,0) - COALESCE(r.value,0) - COALESCE(c.value,0) AS value,
+       greatest(d.recognition_date,a.last_change,r.last_return) AS earliest_date
 FROM stock_cost_distribution d
 LEFT JOIN stock_lot lot ON lot.id=d.lot_id
 LEFT JOIN LATERAL (
-    SELECT sum(quantity-COALESCE(billed_quantity,0)) qty,sum(value-COALESCE(billed_value,0)) value FROM stock_cost_allocation
-    WHERE source_id=d.id AND kind='return'
+    SELECT sum(x.quantity-COALESCE(x.billed_quantity,0)) qty,
+           sum(x.value-COALESCE(x.billed_value,0)) value, max(z.recognition_date) last_return
+    FROM stock_cost_allocation x JOIN stock_cost_distribution z ON z.id=x.distribution_id
+    WHERE x.source_id=d.id AND x.kind='return'
 ) r ON true
 LEFT JOIN LATERAL (
-    SELECT sum(amount) value FROM stock_cost_issue_restatement WHERE distribution_id=d.id
+    SELECT sum(s.amount) value,max(t.date) last_change
+    FROM stock_cost_issue_restatement s JOIN stock_cost_adjustment t ON t.id=s.adjustment_id
+    WHERE s.distribution_id=d.id
 ) a ON true
 LEFT JOIN LATERAL (
     SELECT sum(quantity) qty,sum(value) value FROM stock_cost_sale_clearing
