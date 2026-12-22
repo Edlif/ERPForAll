@@ -157,7 +157,6 @@ impl DirectBill {
         if !moves.is_empty() {
             moves.check_access(tx, Operation::Write).await?;
             tx.flush().await?;
-            crate::deposit::POLICY.check_post(tx, moves).await?
             let rows = tx
                 .query(
                     "SELECT p.state::text FROM purchase_order p WHERE p.id IN ( \

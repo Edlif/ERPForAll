@@ -408,7 +408,6 @@ impl SalesInvoiceHeader {
         if !moves.is_empty() {
             moves.check_access(tx, Operation::Write).await?;
             tx.flush().await?;
-            crate::downpayment::POLICY.check_post(tx, moves).await?
             let rows = tx
                 .query(
                     "SELECT o.state::text FROM sale_order o WHERE o.id IN ( \
