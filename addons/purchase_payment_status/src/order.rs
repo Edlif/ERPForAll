@@ -23,7 +23,8 @@ const ORDER_POSTED: &str = "SELECT DISTINCT k.order_id::int8, m.id::int8 FROM (S
 
 // Check only lineage of documents readable by the caller; never return other orders.
 // A document with any unlinked commercial item also needs an allocation policy.
-const SHARED_DOCUMENTS: &str = "SELECT k.bill_id::int8 FROM (SELECT order_id,bill_id FROM purchase_direct_bill_line
+const SHARED_DOCUMENTS: &str =
+    "SELECT k.bill_id::int8 FROM (SELECT order_id,bill_id FROM purchase_direct_bill_line
           UNION SELECT order_id,bill_id FROM purchase_deposit_item) k
     WHERE k.bill_id = ANY($1) GROUP BY k.bill_id HAVING COUNT(DISTINCT k.order_id) > 1
     UNION

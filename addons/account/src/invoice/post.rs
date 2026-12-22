@@ -201,7 +201,10 @@ async fn validate_invoices(
                 "{what} {id}: the total is negative; record a credit note instead."
             ));
         } else if !sale && total.is_zero() && with_lines.contains(id) {
-            let covered: bool = records.browse([id])?.call(tx, "_advance_covers_bill", ()).await?;
+            let covered: bool = records
+                .browse([id])?
+                .call(tx, "_advance_covers_bill", ())
+                .await?;
             if !covered {
                 problems.push(format!(
                     "{what} {id}: the total is zero; enter a non-zero quantity and price before confirming."

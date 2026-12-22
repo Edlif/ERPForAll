@@ -122,7 +122,10 @@ async fn targets_readable(records: &Records, tx: &mut Transaction, vals: &RawVal
                     "The account or journal selected for {field} is unavailable."
                 )));
             }
-            if matches!(*field, "customer_deposit_account_id" | "vendor_advance_account_id") {
+            if matches!(
+                *field,
+                "customer_deposit_account_id" | "vendor_advance_account_id"
+            ) {
                 crate::invoice::advance::validate_account(
                     tx,
                     &target,

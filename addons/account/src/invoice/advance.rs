@@ -50,7 +50,11 @@ pub async fn rounding(tx: &mut Transaction, order: &Records) -> Result<Increment
 }
 
 /// Check the configured account both when setting it and at use.
-pub async fn validate_account(tx: &mut Transaction, account: &Records, customer: bool) -> Result<()> {
+pub async fn validate_account(
+    tx: &mut Transaction,
+    account: &Records,
+    customer: bool,
+) -> Result<()> {
     account.check_access(tx, Operation::Read).await?;
     let kind = account.cell(tx, "account_type").await?;
     let valid = if customer {
@@ -80,11 +84,26 @@ pub async fn validate_account(tx: &mut Transaction, account: &Records, customer:
     ],
 )]
 struct AdvanceRequest {
-    #[field(many2one, comodel = "account.move", required = true, ondelete = "cascade")]
+    #[field(
+        many2one,
+        comodel = "account.move",
+        required = true,
+        ondelete = "cascade"
+    )]
     move_id: Option<RecId>,
-    #[field(many2one, comodel = "res.company", required = true, ondelete = "restrict")]
+    #[field(
+        many2one,
+        comodel = "res.company",
+        required = true,
+        ondelete = "restrict"
+    )]
     company_id: Option<RecId>,
-    #[field(many2one, comodel = "res.currency", required = true, ondelete = "restrict")]
+    #[field(
+        many2one,
+        comodel = "res.currency",
+        required = true,
+        ondelete = "restrict"
+    )]
     currency_id: Option<RecId>,
     #[field(bigint, required = true)]
     source_order: Option<BigInt>,
@@ -111,7 +130,11 @@ impl Policy {
             .set_cell("customer", Cell::Bool(self.customer))
             .set_cell("source_order", Cell::BigInt(BigInt::from_i64(order.int()?)))
             .set_cell("gross", Cell::Decimal(gross));
-        tx.env().sudo(true).records("account.advance.request")?.create(tx, vec![vals]).await?;
+        tx.env()
+            .sudo(true)
+            .records("account.advance.request")?
+            .create(tx, vec![vals])
+            .await?;
         tx.flush().await?;
         Ok(())
     }
@@ -241,16 +264,16 @@ impl Balance {
         if limit.is_zero() || order <= prior.checked_add(gross).ok_or_else(range)? {
             return Ok(limit);
         }
-        let share = ratio(self.open(), gross, order.checked_sub(prior).ok_or_else(range)?)?;
+        let share = ratio(
+            self.open(),
+            gross,
+            order.checked_sub(prior).ok_or_else(range)?,
+        )?;
         Ok(round(inc, share)?.min(limit))
     }
 }
 
-async fn readable(
-    tx: &mut Transaction,
-    records: &Records,
-    fields: &[&str],
-) -> Result<()> {
+async fn readable(tx: &mut Transaction, records: &Records, fields: &[&str]) -> Result<()> {
     if records.is_empty() {
         return Ok(());
     }
@@ -260,7 +283,9 @@ async fn readable(
             .has_field_access(records.env(), records.spec().name, field, FieldOp::Read)
             .await?
         {
-            return Err(Error::access("Reading the advance requires its source fields."));
+            return Err(Error::access(
+                "Reading the advance requires its source fields.",
+            ));
         }
     }
     Ok(())
@@ -330,7 +355,10 @@ impl Policy {
                 if counted.insert(document)
                     && let Some(paid) = row.try_get::<_, Option<Decimal>>(8).map_err(decode)?
                 {
-                    balance.paid = balance.paid.checked_add(if refund { -paid } else { paid }).ok_or_else(range)?;
+                    balance.paid = balance
+                        .paid
+                        .checked_add(if refund { -paid } else { paid })
+                        .ok_or_else(range)?;
                 }
             } else {
                 balance.deducted = balance.deducted.checked_sub(signed).ok_or_else(range)?;
@@ -338,8 +366,18 @@ impl Policy {
             let entry = balance.remaining.entry(key).or_default();
             *entry = entry.checked_add(signed).ok_or_else(range)?;
         }
-        readable(tx, &env.records("account.move")?.browse(moves)?, &["amount_total", "amount_residual", "state", "move_type"]).await?;
-        readable(tx, &env.records("account.move.line")?.browse(items)?, &["price_total", "account_id", "tax_ids"]).await?;
+        readable(
+            tx,
+            &env.records("account.move")?.browse(moves)?,
+            &["amount_total", "amount_residual", "state", "move_type"],
+        )
+        .await?;
+        readable(
+            tx,
+            &env.records("account.move.line")?.browse(items)?,
+            &["price_total", "account_id", "tax_ids"],
+        )
+        .await?;
         Ok(balance)
     }
 
@@ -357,7 +395,11 @@ impl Policy {
         let mut ids = Vec::new();
         for row in tx.query(self.lines, &[&order]).await? {
             ids.push(row.try_get::<_, i64>(0).map_err(decode)?);
-            let amount: Decimal = row.try_get::<_, String>(1).map_err(decode)?.parse().map_err(decode)?;
+            let amount: Decimal = row
+                .try_get::<_, String>(1)
+                .map_err(decode)?
+                .parse()
+                .map_err(decode)?;
             let key = Key {
                 account,
                 taxes: row.try_get(2).map_err(decode)?,
@@ -366,8 +408,17 @@ impl Policy {
             let entry = weights.entry(key).or_default();
             *entry = entry.checked_add(amount).ok_or_else(range)?;
         }
-        let model = if self.customer { "sale.order.line" } else { "purchase.order.line" };
-        readable(tx, &env.records(model)?.browse(ids)?, &["price_total", "tax_ids"]).await?;
+        let model = if self.customer {
+            "sale.order.line"
+        } else {
+            "purchase.order.line"
+        };
+        readable(
+            tx,
+            &env.records(model)?.browse(ids)?,
+            &["price_total", "tax_ids"],
+        )
+        .await?;
         portions(tx, env, inc, gross, weights).await
     }
 
@@ -384,17 +435,32 @@ impl Policy {
         let env = order.env();
         let balance = self.balance(tx, env, id, false).await?;
         if balance.remaining.values().any(|v| *v < Decimal::ZERO) {
-            return Err(Error::user("Correct the over-applied advance before continuing."));
+            return Err(Error::user(
+                "Correct the over-applied advance before continuing.",
+            ));
         }
         if balance.open().is_zero() && requested.unwrap_or_default().is_zero() {
             return Ok((Decimal::ZERO, Vec::new()));
         }
         let inc = rounding(tx, order).await?;
         let gross = if let Some(document) = invoice {
-            let rows = tx.query(self.billed, &[&id, &document.ensure_one()?.int()?]).await?;
-            let prior = rows.first().ok_or_else(|| Error::invariant("Missing invoice history."))?
-                .try_get::<_, String>(0).map_err(decode)?.parse().map_err(decode)?;
-            balance.deduction(&inc, total(tx, order).await?, prior, total(tx, document).await?, requested)?
+            let rows = tx
+                .query(self.billed, &[&id, &document.ensure_one()?.int()?])
+                .await?;
+            let prior = rows
+                .first()
+                .ok_or_else(|| Error::invariant("Missing invoice history."))?
+                .try_get::<_, String>(0)
+                .map_err(decode)?
+                .parse()
+                .map_err(decode)?;
+            balance.deduction(
+                &inc,
+                total(tx, order).await?,
+                prior,
+                total(tx, document).await?,
+                requested,
+            )?
         } else {
             balance.open()
         };
@@ -420,8 +486,13 @@ impl Policy {
         let (gross, items) = self.apply(tx, order, Some(document), requested).await?;
         let count = items.len();
         if count > 0 {
-            let expected = total(tx, document).await?.checked_sub(gross).ok_or_else(range)?;
-            document.write(tx, RawVals::new().set_commands("invoice_line_ids", items)).await?;
+            let expected = total(tx, document)
+                .await?
+                .checked_sub(gross)
+                .ok_or_else(range)?;
+            document
+                .write(tx, RawVals::new().set_commands("invoice_line_ids", items))
+                .await?;
             check_total(tx, document, expected).await?;
         }
         Ok(count)
@@ -430,7 +501,11 @@ impl Policy {
 
 /// Tax repartition, precision and document synchronization must agree with
 /// the requested gross amount. The caller rolls back the entire wizard on error.
-pub async fn check_total(tx: &mut Transaction, document: &Records, expected: Decimal) -> Result<()> {
+pub async fn check_total(
+    tx: &mut Transaction,
+    document: &Records,
+    expected: Decimal,
+) -> Result<()> {
     tx.flush().await?;
     if total(tx, document).await? != expected {
         return Err(Error::validation(
@@ -474,8 +549,16 @@ async fn portions(
     gross: Decimal,
     weights: BTreeMap<Key, Decimal>,
 ) -> Result<Vec<Portion>> {
-    let ids: BTreeSet<_> = weights.keys().flat_map(|k| k.taxes.iter().copied()).collect();
-    readable(tx, &env.records("account.tax")?.browse(ids.iter().copied())?, &["amount", "amount_type", "price_include"]).await?;
+    let ids: BTreeSet<_> = weights
+        .keys()
+        .flat_map(|k| k.taxes.iter().copied())
+        .collect();
+    readable(
+        tx,
+        &env.records("account.tax")?.browse(ids.iter().copied())?,
+        &["amount", "amount_type", "price_include"],
+    )
+    .await?;
     let (taxes, _, _) = super::sync::load_taxes(tx, env, &ids).await?;
     let shares = allocate(&weights.values().copied().collect::<Vec<_>>(), gross, inc)?;
     let mut output = Vec::new();
@@ -487,11 +570,17 @@ async fn portions(
             .taxes
             .iter()
             .map(|id| {
-                taxes.get(id).map(|(def, _)| def.clone()).ok_or_else(|| Error::validation("A source tax is missing."))
+                taxes
+                    .get(id)
+                    .map(|(def, _)| def.clone())
+                    .ok_or_else(|| Error::validation("A source tax is missing."))
             })
             .collect::<Result<Vec<_>>>()?;
         for price in prices(share, &defs, inc)? {
-            output.push(Portion { key: key.clone(), price });
+            output.push(Portion {
+                key: key.clone(),
+                price,
+            });
         }
     }
     Ok(output)
@@ -511,8 +600,13 @@ fn line(price: Decimal, taxes: &[TaxDef], inc: &Increment) -> Result<compute::Li
 /// excluded tax the gross sometimes skips a cent. In that case split off a
 /// small second item with the same taxes, never an untaxed adjustment.
 fn prices(gross: Decimal, taxes: &[TaxDef], inc: &Increment) -> Result<Vec<Decimal>> {
-    if taxes.iter().any(|t| matches!(t.kind, TaxKind::Simple(AmountType::Fixed))) {
-        return Err(Error::user("A fixed tax per unit cannot be apportioned to a monetary advance."));
+    if taxes
+        .iter()
+        .any(|t| matches!(t.kind, TaxKind::Simple(AmountType::Fixed)))
+    {
+        return Err(Error::user(
+            "A fixed tax per unit cannot be apportioned to a monetary advance.",
+        ));
     }
     let solve = |target: Decimal| -> Result<Option<Decimal>> {
         let mut price = target;
@@ -536,7 +630,10 @@ fn prices(gross: Decimal, taxes: &[TaxDef], inc: &Increment) -> Result<Vec<Decim
         return Ok(vec![price]);
     }
     for n in 1..=16 {
-        let small = inc.as_decimal().checked_mul(Decimal::from(n)).ok_or_else(range)?;
+        let small = inc
+            .as_decimal()
+            .checked_mul(Decimal::from(n))
+            .ok_or_else(range)?;
         if small >= gross {
             break;
         }
@@ -567,9 +664,17 @@ pub async fn document(
         .env()
         .with_context_replaced(erp_sdk::Context::new().with_company_id(company));
     let customer = kind.starts_with("out_");
-    let partner = if customer { "partner_invoice_id" } else { "partner_id" };
+    let partner = if customer {
+        "partner_invoice_id"
+    } else {
+        "partner_id"
+    };
     for field in [partner, "currency_id", "payment_term_id"] {
-        order.related(tx, field).await?.check_access(tx, Operation::Read).await?;
+        order
+            .related(tx, field)
+            .await?
+            .check_access(tx, Operation::Read)
+            .await?;
     }
     let name = order.cell(tx, "name").await?;
     let mut vals = RawVals::new()
@@ -579,7 +684,10 @@ pub async fn document(
         .set_cell("currency_id", order.cell(tx, "currency_id").await?)
         .set_cell("ref", name.clone())
         .set_cell("invoice_origin", name)
-        .set_cell("invoice_date", Cell::Date(erp_addon_base::company_calendar::business_date(tx, company).await?))
+        .set_cell(
+            "invoice_date",
+            Cell::Date(erp_addon_base::company_calendar::business_date(tx, company).await?),
+        )
         .set_commands("invoice_line_ids", items);
     if let term @ Cell::Id(_) = order.cell(tx, "payment_term_id").await? {
         vals.insert("invoice_payment_term_id".into(), term);
@@ -612,7 +720,11 @@ impl Policy {
             Some(Value::Str(choice)) if choice.as_ref() == "refund" => {
                 let (gross, items) = self.apply(tx, order, None, None).await?;
                 let count = items.len();
-                let kind = if self.customer { "out_refund" } else { "in_refund" };
+                let kind = if self.customer {
+                    "out_refund"
+                } else {
+                    "in_refund"
+                };
                 let id = document(tx, order, kind, items, gross).await?;
                 Ok(Some((id, count)))
             }
@@ -635,13 +747,27 @@ impl Policy {
             return Ok(());
         }
         let (table, order_state, invoice, refund, partner) = if self.customer {
-            ("sale_order", "sale", "out_invoice", "out_refund", "partner_invoice_id")
+            (
+                "sale_order",
+                "sale",
+                "out_invoice",
+                "out_refund",
+                "partner_invoice_id",
+            )
         } else {
-            ("purchase_order", "purchase", "in_invoice", "in_refund", "partner_id")
+            (
+                "purchase_order",
+                "purchase",
+                "in_invoice",
+                "in_refund",
+                "partner_id",
+            )
         };
         let links = self.links;
-        let invalid = tx.query(&format!(
-            "SELECT 1 FROM account_advance_request r JOIN account_move m ON m.id=r.move_id
+        let invalid = tx
+            .query(
+                &format!(
+                    "SELECT 1 FROM account_advance_request r JOIN account_move m ON m.id=r.move_id
              WHERE m.id=ANY($1) AND r.customer=$2
                AND (r.gross IS DISTINCT FROM m.amount_total OR m.move_type<>'{invoice}'
                     OR m.company_id IS DISTINCT FROM r.company_id
@@ -652,23 +778,36 @@ impl Policy {
                                    SELECT 1 FROM ({links}) k
                                    WHERE k.item_id=i.id AND k.order_id=r.source_order))))
              LIMIT 1"
-        ), &[&ids, &self.customer]).await?;
+                ),
+                &[&ids, &self.customer],
+            )
+            .await?;
         if !invalid.is_empty() {
-            return Err(Error::user("Recreate the advance from its order to change the authorized amount."));
+            return Err(Error::user(
+                "Recreate the advance from its order to change the authorized amount.",
+            ));
         }
-        let locked = tx.query(&format!(
-            "UPDATE {table} SET write_date=write_date
+        let locked = tx
+            .query(
+                &format!(
+                    "UPDATE {table} SET write_date=write_date
              WHERE id IN (SELECT k.order_id FROM ({links}) k
                           JOIN account_move_line l ON l.id=k.item_id WHERE l.move_id=ANY($1))
              RETURNING id"
-        ), &[&ids]).await?;
+                ),
+                &[&ids],
+            )
+            .await?;
         if locked.is_empty() {
             return Ok(());
         }
         if reset {
-            return Err(Error::user("Correct a posted order advance with a credit note."));
+            return Err(Error::user(
+                "Correct a posted order advance with a credit note.",
+            ));
         }
-        let orders = locked.iter()
+        let orders = locked
+            .iter()
             .map(|r| r.try_get::<_, i64>(0).map_err(decode))
             .collect::<Result<Vec<_>>>()?;
         let query = format!(
@@ -711,11 +850,16 @@ impl Policy {
                 "An advance must match its order and cannot be deducted or refunded beyond the posted balance.",
             ));
         }
-        let accounts = tx.query(&format!(
+        let accounts = tx
+            .query(
+                &format!(
             "SELECT DISTINCT i.account_id, m.company_id, m.move_type='{invoice}' AND i.price_total>0
              FROM ({links}) k JOIN account_move_line i ON i.id=k.item_id
              JOIN account_move m ON m.id=i.move_id WHERE m.id=ANY($1)"
-        ), &[&ids]).await?;
+        ),
+                &[&ids],
+            )
+            .await?;
         for row in accounts {
             let id: i64 = row.try_get(0).map_err(decode)?;
             let company: i64 = row.try_get(1).map_err(decode)?;
@@ -762,7 +906,9 @@ fn variance(
     inc: &Increment,
 ) -> Result<Decimal> {
     if open.is_zero() || applied.abs() > open.abs() {
-        return Err(Error::validation("The foreign advance exceeds the available balance."));
+        return Err(Error::validation(
+            "The foreign advance exceeds the available balance.",
+        ));
     }
     let historical = if applied == -open {
         -carrying
@@ -819,21 +965,29 @@ impl Policy {
                 variance(*open, *carrying, amount, balance, &inc)?
             };
             *open = open.checked_add(amount).ok_or_else(range)?;
-            *carrying = carrying.checked_add(balance)
-                .and_then(|v| v.checked_add(adjustment)).ok_or_else(range)?;
+            *carrying = carrying
+                .checked_add(balance)
+                .and_then(|v| v.checked_add(adjustment))
+                .ok_or_else(range)?;
             if posted || adjustment.is_zero() {
                 continue;
             }
             let gain = adjustment > Decimal::ZERO;
-            let other = row.try_get::<_, Option<i64>>(if gain { 9 } else { 10 }).map_err(decode)?
-                .ok_or_else(|| Error::user("Configure the company's exchange gain and loss accounts."))?;
+            let other = row
+                .try_get::<_, Option<i64>>(if gain { 9 } else { 10 })
+                .map_err(decode)?
+                .ok_or_else(|| {
+                    Error::user("Configure the company's exchange gain and loss accounts.")
+                })?;
             let target = env.records("account.account")?.browse([other])?;
             target.check_access(tx, Operation::Read).await?;
             let group = if gain { "income" } else { "expense" };
             if target.cell(tx, "internal_group").await? != Cell::Str(group.into())
                 || target.cell(tx, "active").await? != Cell::Bool(true)
             {
-                return Err(Error::validation("Choose an active exchange gain or loss account."));
+                return Err(Error::validation(
+                    "Choose an active exchange gain or loss account.",
+                ));
             }
             let uid = env.uid();
             let written = tx.execute(
@@ -858,7 +1012,8 @@ impl Policy {
         }
         if changed {
             tx.invalidate_model("account.move.line", None).await?;
-            tx.invalidate_model("account.move", Some(&["line_ids", "posting_line_ids"])).await?;
+            tx.invalidate_model("account.move", Some(&["line_ids", "posting_line_ids"]))
+                .await?;
         }
         Ok(())
     }
@@ -880,7 +1035,14 @@ mod tests {
             assert_eq!(adjustment, sign * Decimal::from(25));
             let remaining = carrying + current + adjustment;
             let final_value = -sign * Decimal::from(1200);
-            let last = variance(open + applied, remaining, -(open + applied), final_value, &inc).unwrap();
+            let last = variance(
+                open + applied,
+                remaining,
+                -(open + applied),
+                final_value,
+                &inc,
+            )
+            .unwrap();
             assert_eq!(remaining + final_value + last, Decimal::ZERO);
         }
     }
@@ -903,7 +1065,9 @@ mod tests {
         let order = Decimal::from(111_000_000);
         let amount = Decimal::from(33_300_000);
         for rate in [None, Some(Decimal::from(30))] {
-            let gross = Balance::default().request(&inc, order, rate, amount, false).unwrap();
+            let gross = Balance::default()
+                .request(&inc, order, rate, amount, false)
+                .unwrap();
             for included in [false, true] {
                 let tax = [vat(included)];
                 let parts = prices(gross, &tax, &inc).unwrap();
@@ -912,11 +1076,29 @@ mod tests {
                 assert_eq!(advance.total_excluded, Decimal::from(30_000_000));
                 assert_eq!(advance.total_included, amount);
                 let deduction = line(-parts[0], &tax, &inc).unwrap();
-                let goods = line(if included { order } else { Decimal::from(100_000_000) }, &tax, &inc).unwrap();
-                assert_eq!(goods.total_included + deduction.total_included, Decimal::from(77_700_000));
-                assert_eq!(advance.total_included + goods.total_included + deduction.total_included, order);
+                let goods = line(
+                    if included {
+                        order
+                    } else {
+                        Decimal::from(100_000_000)
+                    },
+                    &tax,
+                    &inc,
+                )
+                .unwrap();
+                assert_eq!(
+                    goods.total_included + deduction.total_included,
+                    Decimal::from(77_700_000)
+                );
+                assert_eq!(
+                    advance.total_included + goods.total_included + deduction.total_included,
+                    order
+                );
                 assert_eq!(advance.taxes[0].amount, Decimal::from(3_300_000));
-                assert_eq!(goods.taxes[0].amount + deduction.taxes[0].amount, Decimal::from(7_700_000));
+                assert_eq!(
+                    goods.taxes[0].amount + deduction.taxes[0].amount,
+                    Decimal::from(7_700_000)
+                );
             }
         }
     }
@@ -931,7 +1113,9 @@ mod tests {
         let tax = [vat(false)];
         for cents in 1..=250 {
             let target = Decimal::new(cents, 2);
-            let sum: Decimal = prices(target, &tax, &inc).unwrap().into_iter()
+            let sum: Decimal = prices(target, &tax, &inc)
+                .unwrap()
+                .into_iter()
                 .map(|price| line(price, &tax, &inc).unwrap().total_included)
                 .sum();
             assert_eq!(sum, target);
@@ -943,19 +1127,48 @@ mod tests {
         let inc = Increment::unit();
         let order = Decimal::from(200);
         let mut b = Balance {
-            invoiced: Balance::default().request(&inc, order, None, Decimal::from(60), false).unwrap(),
+            invoiced: Balance::default()
+                .request(&inc, order, None, Decimal::from(60), false)
+                .unwrap(),
             ..Balance::default()
         };
-        let second = b.request(&inc, order, Some(Decimal::from(30)), Decimal::ZERO, false).unwrap();
+        let second = b
+            .request(&inc, order, Some(Decimal::from(30)), Decimal::ZERO, false)
+            .unwrap();
         b.invoiced += second;
-        assert!(b.request(&inc, order, None, Decimal::from(81), false).is_err());
-        assert!(b.request(&inc, order, None, Decimal::from(81), true).is_ok());
+        assert!(
+            b.request(&inc, order, None, Decimal::from(81), false)
+                .is_err()
+        );
+        assert!(
+            b.request(&inc, order, None, Decimal::from(81), true)
+                .is_ok()
+        );
         let first = Decimal::from(50);
-        assert!(b.deduction(&inc, order, Decimal::ZERO, first, Some(first + Decimal::ONE)).is_err());
-        assert_eq!(b.deduction(&inc, order, Decimal::ZERO, first, Some(Decimal::ZERO)).unwrap(), Decimal::ZERO);
-        b.deducted = b.deduction(&inc, order, Decimal::ZERO, first, None).unwrap();
+        assert!(
+            b.deduction(
+                &inc,
+                order,
+                Decimal::ZERO,
+                first,
+                Some(first + Decimal::ONE)
+            )
+            .is_err()
+        );
+        assert_eq!(
+            b.deduction(&inc, order, Decimal::ZERO, first, Some(Decimal::ZERO))
+                .unwrap(),
+            Decimal::ZERO
+        );
+        b.deducted = b
+            .deduction(&inc, order, Decimal::ZERO, first, None)
+            .unwrap();
         assert_eq!(b.deducted, Decimal::from(30));
-        assert_eq!(b.deduction(&inc, order, first, order - first, None).unwrap(), Decimal::from(90));
+        assert_eq!(
+            b.deduction(&inc, order, first, order - first, None)
+                .unwrap(),
+            Decimal::from(90)
+        );
         b.invoiced -= Decimal::from(20);
         assert_eq!(b.open(), Decimal::from(70));
     }

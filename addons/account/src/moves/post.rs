@@ -124,7 +124,10 @@ impl AccountMove {
         reverse: bool,
     ) -> Result<()> {
         if !reverse {
-            let () = this.as_records().call(tx, "_prepare_order_advances", (true,)).await?;
+            let () = this
+                .as_records()
+                .call(tx, "_prepare_order_advances", (true,))
+                .await?;
         }
         crate::asset::history::protect_original_moves(tx, &this.ids()).await
     }

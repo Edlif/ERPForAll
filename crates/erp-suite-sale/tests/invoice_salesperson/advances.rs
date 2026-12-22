@@ -12,11 +12,19 @@ async fn request(
     amount: i64,
 ) -> Records {
     let (model, link, choice) = if sale {
-        ("sale.advance.payment.inv", "sale_order_id", "advance_payment_method")
+        (
+            "sale.advance.payment.inv",
+            "sale_order_id",
+            "advance_payment_method",
+        )
     } else {
         ("purchase.deposit", "order_id", "method")
     };
-    let field = if method == "percentage" { "amount" } else { "fixed_amount" };
+    let field = if method == "percentage" {
+        "amount"
+    } else {
+        "fixed_amount"
+    };
     let id = create(
         tx,
         company,
@@ -27,7 +35,11 @@ async fn request(
             .set_cell(field, Cell::Decimal(Decimal::from(amount))),
     )
     .await;
-    env_of(tx, company).records(model).unwrap().browse([id]).unwrap()
+    env_of(tx, company)
+        .records(model)
+        .unwrap()
+        .browse([id])
+        .unwrap()
 }
 
 async fn amount(tx: &mut Transaction, rec: &Records, field: &str, expected: i64) {
@@ -47,32 +59,61 @@ fn customer_deposits_are_liabilities_and_credit_notes_reduce_available_amounts()
         let order = confirmed_sale(&mut tx, f.company, f.customer, f.seller, f.desk).await;
         let method = "action_create_invoices";
         let first = request(&mut tx, f.company, &order, true, "percentage", 30).await;
-        let invoice = opened(&env, first.call(&mut tx, method, ()).await.unwrap(), "account.move");
+        let invoice = opened(
+            &env,
+            first.call(&mut tx, method, ()).await.unwrap(),
+            "account.move",
+        );
         assert!(first.call::<(), Value>(&mut tx, method, ()).await.is_err());
         amount(&mut tx, &invoice, "amount_total", 60).await;
-        invoice.call::<(), ()>(&mut tx, "action_post", ()).await.unwrap();
-        let rows = tx.query(
-            "SELECT i.balance FROM account_move_line i JOIN res_company c ON c.id=i.company_id
+        invoice
+            .call::<(), ()>(&mut tx, "action_post", ())
+            .await
+            .unwrap();
+        let rows = tx
+            .query(
+                "SELECT i.balance FROM account_move_line i JOIN res_company c ON c.id=i.company_id
              WHERE i.move_id=$1 AND i.account_id=c.customer_deposit_account_id
                AND i.product_id IS NULL AND i.display_type='product'",
-            &[&invoice.ids()[0]],
-        ).await.unwrap();
+                &[&invoice.ids()[0]],
+            )
+            .await
+            .unwrap();
         assert_eq!(rows.len(), 1);
-        assert_eq!(rows[0].try_get::<_, Decimal>(0).unwrap(), Decimal::from(-60));
+        assert_eq!(
+            rows[0].try_get::<_, Decimal>(0).unwrap(),
+            Decimal::from(-60)
+        );
         let second = request(&mut tx, f.company, &order, true, "fixed", 50).await;
-        let second = opened(&env, second.call(&mut tx, method, ()).await.unwrap(), "account.move");
-        second.call::<(), ()>(&mut tx, "action_post", ()).await.unwrap();
+        let second = opened(
+            &env,
+            second.call(&mut tx, method, ()).await.unwrap(),
+            "account.move",
+        );
+        second
+            .call::<(), ()>(&mut tx, "action_post", ())
+            .await
+            .unwrap();
         amount(&mut tx, &order, "advance_open", 110).await;
         let excess = request(&mut tx, f.company, &order, true, "fixed", 91).await;
         assert!(excess.call::<(), Value>(&mut tx, method, ()).await.is_err());
         let reverse: Value = second.call(&mut tx, "action_reverse", ()).await.unwrap();
         let credit = opened(&env, reverse, "account.move");
-        credit.call::<(), ()>(&mut tx, "action_post", ()).await.unwrap();
+        credit
+            .call::<(), ()>(&mut tx, "action_post", ())
+            .await
+            .unwrap();
         amount(&mut tx, &order, "advance_open", 60).await;
-        let regular: Value = order.call(&mut tx, "action_create_draft_invoice", ()).await.unwrap();
+        let regular: Value = order
+            .call(&mut tx, "action_create_draft_invoice", ())
+            .await
+            .unwrap();
         let final_invoice = opened(&env, regular, "account.move");
         amount(&mut tx, &final_invoice, "amount_total", 140).await;
-        final_invoice.call::<(), ()>(&mut tx, "action_post", ()).await.unwrap();
+        final_invoice
+            .call::<(), ()>(&mut tx, "action_post", ())
+            .await
+            .unwrap();
         amount(&mut tx, &order, "advance_deducted", 60).await;
         amount(&mut tx, &order, "advance_open", 0).await;
         tx.rollback().await.unwrap();
@@ -90,11 +131,21 @@ fn deposits_do_not_bill_goods_and_the_final_bill_applies_only_the_open_total() {
         let order = confirmed_purchase(&f, &mut tx, RawVals::new()).await;
         for (method, input, gross) in [("percentage", 30, 36), ("fixed", 10, 10)] {
             let wizard = request(&mut tx, f.company, &order, false, method, input).await;
-            let action: Value = wizard.call(&mut tx, "action_create_bill", ()).await.unwrap();
+            let action: Value = wizard
+                .call(&mut tx, "action_create_bill", ())
+                .await
+                .unwrap();
             let bill = opened(&env, action, "account.move");
-            assert!(wizard.call::<(), Value>(&mut tx, "action_create_bill", ()).await.is_err());
+            assert!(
+                wizard
+                    .call::<(), Value>(&mut tx, "action_create_bill", ())
+                    .await
+                    .is_err()
+            );
             amount(&mut tx, &bill, "amount_total", gross).await;
-            bill.call::<(), ()>(&mut tx, "action_post", ()).await.unwrap();
+            bill.call::<(), ()>(&mut tx, "action_post", ())
+                .await
+                .unwrap();
             let rows = tx.query(
                 "SELECT i.balance FROM account_move_line i JOIN res_company c ON c.id=i.company_id
                  WHERE i.move_id=$1 AND i.account_id=c.vendor_advance_account_id
@@ -103,17 +154,30 @@ fn deposits_do_not_bill_goods_and_the_final_bill_applies_only_the_open_total() {
                 &[&bill.ids()[0]],
             ).await.unwrap();
             assert_eq!(rows.len(), 1);
-            assert_eq!(rows[0].try_get::<_, Decimal>(0).unwrap(), Decimal::from(gross));
+            assert_eq!(
+                rows[0].try_get::<_, Decimal>(0).unwrap(),
+                Decimal::from(gross)
+            );
         }
         amount(&mut tx, &order, "advance_invoiced", 46).await;
         let lines = order.related(&mut tx, "order_line").await.unwrap();
         amount(&mut tx, &lines, "qty_to_invoice", 3).await;
         let excess = request(&mut tx, f.company, &order, false, "fixed", 75).await;
-        assert!(excess.call::<(), Value>(&mut tx, "action_create_bill", ()).await.is_err());
-        let action: Value = order.call(&mut tx, "action_create_vendor_bill", ()).await.unwrap();
+        assert!(
+            excess
+                .call::<(), Value>(&mut tx, "action_create_bill", ())
+                .await
+                .is_err()
+        );
+        let action: Value = order
+            .call(&mut tx, "action_create_vendor_bill", ())
+            .await
+            .unwrap();
         let bill = opened(&env, action, "account.move");
         amount(&mut tx, &bill, "amount_total", 74).await;
-        bill.call::<(), ()>(&mut tx, "action_post", ()).await.unwrap();
+        bill.call::<(), ()>(&mut tx, "action_post", ())
+            .await
+            .unwrap();
         amount(&mut tx, &lines, "qty_to_invoice", 0).await;
         amount(&mut tx, &order, "advance_deducted", 46).await;
         amount(&mut tx, &order, "advance_open", 0).await;
@@ -131,22 +195,45 @@ fn cancellation_needs_a_disposition_and_creates_a_linked_vendor_credit() {
         let env = env_of(&tx, f.company);
         let order = confirmed_purchase(&f, &mut tx, RawVals::new()).await;
         let wizard = request(&mut tx, f.company, &order, false, "fixed", 50).await;
-        let action: Value = wizard.call(&mut tx, "action_create_bill", ()).await.unwrap();
+        let action: Value = wizard
+            .call(&mut tx, "action_create_bill", ())
+            .await
+            .unwrap();
         let advance = opened(&env, action, "account.move");
-        advance.call::<(), ()>(&mut tx, "action_post", ()).await.unwrap();
-        assert!(order.call::<(), ()>(&mut tx, "button_cancel", ()).await.is_err());
-        order.with_context([("advance_disposition", Value::str("refund"))])
-            .call::<(), ()>(&mut tx, "button_cancel", ()).await.unwrap();
-        let rows = tx.query(
-            "SELECT m.id FROM purchase_deposit_item k JOIN account_move m ON m.id=k.bill_id
+        advance
+            .call::<(), ()>(&mut tx, "action_post", ())
+            .await
+            .unwrap();
+        assert!(
+            order
+                .call::<(), ()>(&mut tx, "button_cancel", ())
+                .await
+                .is_err()
+        );
+        order
+            .with_context([("advance_disposition", Value::str("refund"))])
+            .call::<(), ()>(&mut tx, "button_cancel", ())
+            .await
+            .unwrap();
+        let rows = tx
+            .query(
+                "SELECT m.id FROM purchase_deposit_item k JOIN account_move m ON m.id=k.bill_id
              WHERE k.order_id=$1 AND m.move_type='in_refund' AND m.state='draft'",
-            &[&order.ids()[0]],
-        ).await.unwrap();
+                &[&order.ids()[0]],
+            )
+            .await
+            .unwrap();
         assert_eq!(rows.len(), 1);
-        let credit = env.records("account.move").unwrap()
-            .browse([rows[0].try_get::<_, i64>(0).unwrap()]).unwrap();
+        let credit = env
+            .records("account.move")
+            .unwrap()
+            .browse([rows[0].try_get::<_, i64>(0).unwrap()])
+            .unwrap();
         amount(&mut tx, &credit, "amount_total", 50).await;
-        credit.call::<(), ()>(&mut tx, "action_post", ()).await.unwrap();
+        credit
+            .call::<(), ()>(&mut tx, "action_post", ())
+            .await
+            .unwrap();
         amount(&mut tx, &order, "advance_open", 0).await;
         tx.rollback().await.unwrap();
         drop(tx);
