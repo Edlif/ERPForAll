@@ -321,7 +321,7 @@ pub(super) async fn estimate(
     {
         let id: i64 = row.try_get(0).map_err(db)?;
         let amount = state.issues[&id].1.value;
-        if !row.try_get::<_,bool>(1).map_err(db)? {
+        if !row.try_get::<_, bool>(1).map_err(db)? {
             cogs = super::posting::add(cogs, amount)?;
             continue;
         }
@@ -339,7 +339,7 @@ pub(super) async fn estimate(
             pending = super::posting::add(pending,-part)?;
             cogs = super::posting::add(cogs,part)?;
         }
-        interim = super::posting::add(interim,pending)?;
+        interim = super::posting::add(interim, pending)?;
     }
     Ok((state.pool.value, cogs, interim))
 }

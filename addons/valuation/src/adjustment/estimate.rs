@@ -13,7 +13,13 @@ struct Split {
 }
 
 impl Split {
-    fn accumulate(&mut self, cost: Decimal, inventory: Decimal, cogs: Decimal, interim: Decimal) -> Result<()> {
+    fn accumulate(
+        &mut self,
+        cost: Decimal,
+        inventory: Decimal,
+        cogs: Decimal,
+        interim: Decimal,
+    ) -> Result<()> {
         self.cost = add(self.cost, cost)?;
         self.inventory = add(self.inventory, inventory)?;
         self.interim = add(self.interim, interim)?;
@@ -22,7 +28,10 @@ impl Split {
     }
 
     fn label(&self) -> Result<String> {
-        let other = add(add(add(self.cost, -self.inventory)?, -self.cogs)?, -self.interim)?;
+        let other = add(
+            add(add(self.cost, -self.inventory)?, -self.cogs)?,
+            -self.interim,
+        )?;
         Ok(format!(
             "Cost {} · Inventory {} · COGS {} · Delivered interim {} · Other {other}",
             self.cost, self.inventory, self.cogs, self.interim
