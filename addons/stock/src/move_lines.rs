@@ -38,6 +38,7 @@ use crate::move_counters::{cell_id, lock_move_roots, notify_pickings};
 use crate::move_units::{
     LINE_SNAPSHOT_FIELDS, LINE_UNIT_INPUTS, Target, fill_create_for, write_groups_for,
 };
+use crate::picking_detailed_operations::DetailChanges;
 use crate::quant_engine::{QuantChange, QuantKey, apply_quant_changes_in_chunks};
 
 /// Line columns whose change moves the line's reservation (its quantity or its quant key).
@@ -360,6 +361,15 @@ pub(crate) async fn settle(
     nets: HashMap<QuantKey, Decimal>,
     probed: bool,
 ) -> Result<()> {
+    if let Some(changes) = tx.extension::<Option<DetailChanges>>() {
+        changes.lines.extend(records.ids());
+        changes.moves.extend(moves);
+        changes.roots.extend(roots);
+        for (key, delta) in nets {
+            *changes.nets.entry(key).or_default() += delta;
+        }
+        return Ok(());
+    }
     if nets.keys().any(|key| key.lot_id.is_some()) {
         crate::done::check_serial_sources(records.env(), tx, &records.ids()).await?;
     }

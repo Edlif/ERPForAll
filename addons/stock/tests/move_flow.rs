@@ -14,6 +14,8 @@
 mod completion_relations;
 #[path = "move_flow/detail_moves.rs"]
 mod detail_moves;
+#[path = "move_flow/detail_save.rs"]
+mod detail_save;
 #[path = "move_flow/lot_selection.rs"]
 mod lot_selection;
 #[path = "move_flow/serial_availability.rs"]

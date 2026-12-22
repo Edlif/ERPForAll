@@ -639,7 +639,15 @@ impl StockPicking {
             let source = vals.get("location_id").and_then(cell_id);
             lock_sources(tx, source.into_iter().collect()).await?;
         }
-        sup.call(tx, records, (vals,)).await?;
+        if vals
+            .commands("move_line_ids")
+            .is_some_and(|lines| lines.len() > 1)
+            && !records.is_empty()
+        {
+            crate::picking_detailed_operations::write_details(records, tx, vals, sup).await?;
+        } else {
+            sup.call(tx, records, (vals,)).await?;
+        }
         if reevaluate {
             tx.flush().await?;
             notify_pickings(records, tx, &records.ids()).await?;

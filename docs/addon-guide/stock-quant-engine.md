@@ -286,6 +286,10 @@ An existing serial must be on hand at the source for the selected package and ow
 cannot reserve it. Validation checks again after resolving typed serials and locking their lot records.
 Receipts and customer returns do not require prior stock at the external source.
 
+Send all changes to Detailed Operations in one `stock.picking.write` with `move_line_ids` commands. The save
+applies the net reservation changes in key order, so two lines can exchange serials without releasing stock
+to another transfer. If a line fails, the whole save rolls back.
+
 <a id="confirmation"></a>
 ## Confirmation
 
