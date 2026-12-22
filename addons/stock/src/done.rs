@@ -695,7 +695,12 @@ async fn validate(records: &Records, tx: &mut Transaction) -> Result<Vec<i64>> {
         })
         .collect();
     // in ascending key chunks under the engine's bound, so a large validation is not refused
-    apply_quant_changes_in_chunks(tx, &changes).await?;
+    let balances = apply_quant_changes_in_chunks(tx, &changes).await?;
+    // Scanned sessions have their own completion flow. Automatic callers of button_validate
+    // also keep their existing outcome. Both still pass the locked policy checks above.
+    if scanned.is_empty() {
+        crate::negative_stock::check(records, tx, &changes, &balances).await?;
+    }
 
     let env = records.env();
     if !deleted.is_empty() {

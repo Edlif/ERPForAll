@@ -18,6 +18,8 @@ mod detail_moves;
 mod detail_save;
 #[path = "move_flow/lot_selection.rs"]
 mod lot_selection;
+#[path = "move_flow/operation_controls.rs"]
+mod operation_controls;
 #[path = "move_flow/serial_availability.rs"]
 mod serial_availability;
 

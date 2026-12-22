@@ -27,7 +27,7 @@
 //!
 //! Not here yet: moves with origin moves (chained reservation from what the origins brought,
 //! W-I2.15) keep their state; removal strategies other than oldest first; the negative-sibling
-//! offset of the reference; packaging rounding; the scheduler's chunked assignment and the
+//! offset of the reference; packaging rounding and the
 //! waiting queue per key.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};

@@ -297,6 +297,26 @@ async fn create_sequence(
 }
 #[methods(StockPickingType, addon = "stock")]
 impl StockPickingType {
+    #[onchange("reservation_method")]
+    async fn _onchange_reservation_method(
+        this: &RecordSet<StockPickingType>,
+        tx: &mut Transaction,
+    ) -> Result<OnchangeResult> {
+        for operation in this.as_records().iter() {
+            if operation.cell(tx, "reservation_method").await? != Cell::Str("by_date".into()) {
+                operation
+                    .write_base(
+                        tx,
+                        RawVals::new()
+                            .set_cell("reservation_days_before", Cell::Int(0))
+                            .set_cell("reservation_days_before_priority", Cell::Int(0)),
+                    )
+                    .await?;
+            }
+        }
+        Ok(OnchangeResult::none())
+    }
+
     /// Use the owner's delivery policy when no more specific field default was supplied.
     #[method(override)]
     async fn default_get(
@@ -670,7 +690,7 @@ pub(crate) async fn write(
             "reservation_days_before",
             "reservation_days_before_priority",
         ];
-        let old_methods = if vals.contains("reservation_method") {
+        let old_methods = if policy_fields.iter().any(|field| vals.contains(field)) {
             records.cells(tx, "reservation_method").await?
         } else {
             Vec::new()
