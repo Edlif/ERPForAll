@@ -202,6 +202,8 @@ impl Portion {
 pub struct Balance {
     /// Invoices less credit notes.
     pub invoiced: Decimal,
+    // A cancellable refund reserves funds for deductions but cannot free the order limit.
+    pending_refunds: Decimal,
     /// Settled amounts, counting a document only once across all tax groups.
     pub paid: Decimal,
     /// Gross deductions less reversed deductions.
@@ -236,7 +238,11 @@ impl Balance {
         if amount <= Decimal::ZERO {
             return Err(Error::user("Enter an advance greater than zero."));
         }
-        if !confirmed && self.invoiced.checked_add(amount).ok_or_else(range)? > order {
+        let committed = self
+            .invoiced
+            .checked_add(self.pending_refunds)
+            .ok_or_else(range)?;
+        if !confirmed && committed.checked_add(amount).ok_or_else(range)? > order {
             return Err(Error::user(
                 "Total advances exceed the order. Confirm the excess or reduce the amount.",
             ));
@@ -325,7 +331,8 @@ impl Policy {
                     ARRAY(SELECT r.account_tax_id::bigint FROM account_move_line_account_tax_rel r
                           WHERE r.account_move_line_id=l.id ORDER BY 1),
                     l.price_total, m.move_type IN ('out_refund','in_refund'),
-                    CASE WHEN m.state='posted' THEN m.amount_total-m.amount_residual END
+                    CASE WHEN m.state='posted' THEN m.amount_total-m.amount_residual END,
+                    m.state='draft'
              FROM ({}) k JOIN account_move_line l ON l.id=k.item_id
              JOIN account_move m ON m.id=l.move_id
              WHERE k.order_id=$1 AND (m.state='posted' OR (NOT $2 AND m.state='draft'))
@@ -352,6 +359,12 @@ impl Policy {
             let signed = if refund { -gross } else { gross };
             if gross > Decimal::ZERO {
                 balance.invoiced = balance.invoiced.checked_add(signed).ok_or_else(range)?;
+                if refund && row.try_get::<_, bool>(9).map_err(decode)? {
+                    balance.pending_refunds = balance
+                        .pending_refunds
+                        .checked_add(gross)
+                        .ok_or_else(range)?;
+                }
                 if counted.insert(document)
                     && let Some(paid) = row.try_get::<_, Option<Decimal>>(8).map_err(decode)?
                 {
@@ -1120,6 +1133,19 @@ mod tests {
                 .sum();
             assert_eq!(sum, target);
         }
+    }
+
+    #[test]
+    fn draft_refunds_do_not_release_the_advance_limit() {
+        let inc = Increment::unit();
+        let order = Decimal::from(100);
+        let balance = Balance {
+            pending_refunds: order,
+            ..Balance::default()
+        };
+        assert!(balance.request(&inc, order, None, order, false).is_err());
+        assert!(balance.request(&inc, order, None, order, true).is_ok());
+        assert_eq!(balance.open(), Decimal::ZERO);
     }
 
     #[test]
