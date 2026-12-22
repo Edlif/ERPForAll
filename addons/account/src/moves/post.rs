@@ -1636,9 +1636,17 @@ pub(super) async fn reverse_with_method(
                     *qty = (*qty).min(*ceiling);
                     *qty > Decimal::ZERO
                 } else {
+                    partial |= delivery_return.is_some();
                     delivery_return.is_none()
                 }
             });
+            if (remaining.is_empty() || (method == "cancel" && partial))
+                && let Some(Value::Int(root)) = limits.get("blocked_delivery")
+            {
+                return Err(Error::user(format!(
+                    "Validate the return of sales delivery move #{root} and create the credit from that transfer. Use a price-only credit for a price adjustment."
+                )));
+            }
             if method == "cancel" && partial {
                 return Err(Error::user("A full cancellation requires all billed goods to be returned."));
             }

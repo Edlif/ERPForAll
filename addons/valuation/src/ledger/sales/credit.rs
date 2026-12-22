@@ -173,15 +173,13 @@ impl SalesCredit {
         let invoice = this.ensure_one()?.as_records().int()?;
         let transfer = match this.env().context().get(TRANSFER) {
             Some(Value::Int(id)) => {
-                let picking = this.env().records("stock.picking")?.browse([*id])?;
+                let picking = this.env().records("stock.picking")?.browse([id])?;
                 picking.check_access(tx, Operation::Read).await?;
-                Some(*id)
+                Some(id)
             }
             _ => None,
         };
         let mut limits = erp_sdk::ValueMap::new();
-        let mut available = false;
-        let mut needed = None;
         for row in tx
             .query(
                 include_str!("credit_limits.sql"),
@@ -191,16 +189,11 @@ impl SalesCredit {
         {
             let id: i64 = row.try_get(1).map_err(decode)?;
             let qty: Decimal = row.try_get(2).map_err(decode)?;
-            needed = Some(row.try_get::<_, i64>(3).map_err(decode)?);
-            available |= qty > Decimal::ZERO;
+            if qty.is_zero() {
+                let root: i64 = row.try_get(3).map_err(decode)?;
+                limits.insert("blocked_delivery".to_owned(), Value::Int(root));
+            }
             limits.insert(id.to_string(), Value::Decimal(qty));
-        }
-        if let Some(root) = needed
-            && !available
-        {
-            return Err(Error::validation(format!(
-                "Validate the return of sales delivery move #{root} and create the credit from the returned transfer. For a price adjustment use a price-only credit."
-            )));
         }
         if let Some(id) = transfer {
             limits.insert("return".to_owned(), Value::Int(id));
