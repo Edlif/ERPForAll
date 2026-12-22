@@ -373,6 +373,17 @@ impl SalesInvoiceItem {
 #[methods(AccountMove, addon = "sale")]
 impl SalesInvoiceHeader {
     #[method(override)]
+    async fn _prepare_order_advances(
+        this: &RecordSet<AccountMove>,
+        tx: &mut Transaction,
+        reset: bool,
+        sup: Super,
+    ) -> Result<()> {
+        sup.call(tx, this.as_records(), (reset,)).await?;
+        crate::downpayment::POLICY.check_post(tx, this.as_records(), reset).await
+    }
+
+    #[method(override)]
     async fn unlink(this: &RecordSet<AccountMove>, tx: &mut Transaction, sup: Super) -> Result<()> {
         this.check_access(tx, Operation::Unlink).await?;
         tx.savepoint(async |tx| {
@@ -397,13 +408,14 @@ impl SalesInvoiceHeader {
         if !moves.is_empty() {
             moves.check_access(tx, Operation::Write).await?;
             tx.flush().await?;
+            crate::downpayment::POLICY.check_post(tx, moves).await?
             let rows = tx
                 .query(
                     "SELECT o.state::text FROM sale_order o WHERE o.id IN ( \
                          SELECT s.order_id FROM sale_invoice_item k \
                          JOIN sale_order_line s ON s.id = k.sale_line_id \
                          JOIN account_move_line l ON l.id = k.invoice_item_id \
-                         WHERE l.move_id = ANY($1)) ORDER BY o.id FOR SHARE",
+                         WHERE l.move_id = ANY($1) AND NOT COALESCE(s.is_downpayment,false)) ORDER BY o.id FOR SHARE",
                     &[&moves.ids()],
                 )
                 .await?;

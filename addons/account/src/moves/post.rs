@@ -121,8 +121,11 @@ impl AccountMove {
     pub async fn _check_subledger_change(
         this: &RecordSet<AccountMove>,
         tx: &mut Transaction,
-        _reverse: bool,
+        reverse: bool,
     ) -> Result<()> {
+        if !reverse {
+            let () = this.as_records().call(tx, "_prepare_order_advances", (true,)).await?;
+        }
         crate::asset::history::protect_original_moves(tx, &this.ids()).await
     }
 
@@ -513,6 +516,7 @@ async fn post_authorized(
             }
         }
         if headers.iter().any(|h| crate::invoice::is_invoice(&h.move_type)) {
+            let () = moves.call(tx, "_prepare_order_advances", (false,)).await?;
             super::credit::check_posting(tx, ids).await?;
         }
         let mut vendor_dates = BTreeMap::<Date, Vec<i64>>::new();

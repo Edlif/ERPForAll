@@ -45,7 +45,8 @@ const POSTED_BILLS: &str = "SELECT DISTINCT o.id::int8, o.name, m.name, m.id::in
     WHERE k.order_id = ANY($1) AND m.state = 'posted' ORDER BY 1, 3";
 
 /// The draft vendor bills of the orders.
-const DRAFT_BILLS: &str = "SELECT DISTINCT k.bill_id::int8 FROM purchase_direct_bill_line k \
+const DRAFT_BILLS: &str = "SELECT DISTINCT k.bill_id::int8 FROM (SELECT order_id,bill_id FROM purchase_direct_bill_line
+          UNION SELECT order_id,bill_id FROM purchase_deposit_item) k \
     JOIN account_move m ON m.id = k.bill_id \
     WHERE k.order_id = ANY($1) AND m.state = 'draft' ORDER BY 1";
 
@@ -812,15 +813,27 @@ impl PurchaseOrder {
             .iter()
             .map(|row| row.try_get(0).map_err(db))
             .collect::<Result<_>>()?;
-        erp_addon_account::moves::cancel_document_drafts(tx, records.env(), &drafts).await?;
-        let ids = records.ids();
-        reconcile_procurement(tx, records.env(), &ids, &[], &ids).await?;
-        records
-            .write_base(
-                tx,
-                RawVals::new().set_cell("state", Cell::Str("cancel".into())),
-            )
-            .await
+        tx.savepoint(async |tx| {
+            erp_addon_account::moves::cancel_document_drafts(tx, records.env(), &drafts).await?;
+            for id in records.ids() {
+                let order = records.browse([id])?;
+                if let Some((refund, count)) = crate::deposit::POLICY.cancel(tx, &order).await? {
+                    let Cell::Id(company) = order.cell(tx, "company_id").await? else {
+                        return Err(Error::invariant("The purchase order requires a company."));
+                    };
+                    crate::deposit::link(tx, company, id, refund, count).await?;
+                }
+            }
+            let ids = records.ids();
+            reconcile_procurement(tx, records.env(), &ids, &[], &ids).await?;
+            records
+                .write_base(
+                    tx,
+                    RawVals::new().set_cell("state", Cell::Str("cancel".into())),
+                )
+                .await
+        })
+        .await
     }
 
     /// The orders whose Cancel would be refused: in the base, those with a posted vendor bill or

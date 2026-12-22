@@ -113,6 +113,7 @@
           <button name="action_open_rfq_send" type="object" string="Send by Email" invisible="state not in ('draft', 'sent')"/>
           <button name="action_open_alternative_wizard" type="object" string="Alternative" invisible="state not in ('draft', 'sent')"/>
           <button name="button_approve" type="object" string="Approve Order" class="btn-primary" invisible="state != 'to approve'" groups="purchase.group_purchase_manager"/>
+          <button name="action_register_deposit" type="object" string="Register Deposit" groups="account.group_account_user" invisible="state != 'purchase'"/>
           <button name="action_create_vendor_bill" type="object" string="Create Bill" groups="account.group_account_user" invisible="state != 'purchase'"/>
           <button name="action_bill_remaining" type="object" string="Bill Remaining" groups="account.group_account_user" invisible="state != 'purchase'"/>
           <button name="action_send_receipt_reminder" type="object" string="Reminder" invisible="state != 'purchase' or mail_reminder_confirmed"/>
@@ -155,6 +156,20 @@
               <field name="invoice_status" readonly="1" invisible="state != 'purchase'"/>
               <field name="locked" invisible="1"/>
               <field name="cancel_blocked" invisible="1"/>
+            </group>
+          </group>
+          <group string="Vendor deposits" groups="account.group_account_user" invisible="state not in ('purchase', 'cancel')">
+            <group>
+              <field name="advance_invoiced" readonly="1"/>
+              <field name="advance_paid" readonly="1"/>
+            </group>
+            <group>
+              <field name="advance_deducted" readonly="1"/>
+              <field name="advance_open" readonly="1"/>
+            </group>
+            <group invisible="advance_invoiced == 0 or state == 'cancel' or locked or cancel_blocked">
+              <button type="object" name="button_cancel" string="Cancel and refund" context="{'advance_disposition': 'refund'}" confirm="Cancel this order and create a draft credit note for the open posted advance?"/>
+              <button type="object" name="button_cancel" string="Cancel and keep advance" context="{'advance_disposition': 'keep'}" confirm="Cancel this order and leave the posted advance open?"/>
             </group>
           </group>
           <notebook>
@@ -359,4 +374,27 @@
   <record id="menu_purchase_config" model="ir.ui.menu"><field name="web_icon">lucide:sliders-horizontal</field></record>
   <record id="menu_purchase_general_settings" model="ir.ui.menu"><field name="web_icon">lucide:settings</field></record>
   <record id="menu_purchase_config_supplierinfo" model="ir.ui.menu"><field name="web_icon">lucide:tag</field></record>
+  <record id="view_purchase_deposit_form" model="ir.ui.view">
+    <field name="name">purchase.deposit.form</field>
+    <field name="model">purchase.deposit</field>
+    <field name="arch" type="xml">
+      <form string="Register Deposit" record_mode="record">
+        <group>
+          <field name="order_id" readonly="1"/>
+          <field name="method" widget="radio"/>
+          <field name="amount" invisible="method != 'percentage'"/>
+          <field name="fixed_amount" invisible="method != 'fixed'"/>
+          <field name="confirm_excess" invisible="method == 'regular'"/>
+          <field name="override_deduction" invisible="method != 'regular'"/>
+          <field name="deduction" invisible="method != 'regular' or not override_deduction"/>
+          <field name="currency_id" invisible="1"/>
+          <field name="company_id" invisible="1"/>
+        </group>
+        <footer>
+          <button name="action_create_bill" type="object" string="Create Draft Bill" class="btn-primary"/>
+          <button special="cancel" string="Cancel" data-hotkey="x"/>
+        </footer>
+      </form>
+    </field>
+  </record>
 </erp>
