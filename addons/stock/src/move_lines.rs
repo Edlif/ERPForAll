@@ -360,6 +360,9 @@ pub(crate) async fn settle(
     nets: HashMap<QuantKey, Decimal>,
     probed: bool,
 ) -> Result<()> {
+    if nets.keys().any(|key| key.lot_id.is_some()) {
+        crate::done::check_serial_sources(records.env(), tx, &records.ids()).await?;
+    }
     apply_reserved(tx, nets, probed).await?;
     sync_moves(tx, moves).await?;
     recompute_states(tx, moves).await?;

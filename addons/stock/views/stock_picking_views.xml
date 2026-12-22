@@ -181,7 +181,9 @@
                domain="[('picking_id', '=', context.get('default_picking_id', False)), ('product_id', '=', product_id or False), ('state', 'not in', ['done', 'cancel']), ('is_scrap', '=', False)]"/>
         <field name="location_id"/>
         <field name="location_dest_id"/>
-        <field name="lot_id" groups="stock.group_production_lot" feature_group="stock.group_production_lot"/>
+        <field name="lot_id" groups="stock.group_production_lot" feature_group="stock.group_production_lot"
+               domain="[('product_id', '=', product_id or False)]"
+               context="{'lot_source_id': location_id or False}" options="{'no_create': True}"/>
         <field name="lot_name" groups="stock.group_production_lot" feature_group="stock.group_production_lot"/>
         <field name="package_id" groups="stock.group_tracking_lot" feature_group="stock.group_tracking_lot"/>
         <field name="result_package_id" groups="stock.group_tracking_lot" feature_group="stock.group_tracking_lot"/>
@@ -204,7 +206,9 @@
                      domain="[('picking_id', '=', context.get('default_picking_id', False)), ('product_id', '=', product_id or False), ('state', 'not in', ['done', 'cancel']), ('is_scrap', '=', False)]"/>
               <field name="quantity"/>
               <field name="uom_id" string="Unit"/>
-              <field name="lot_id" groups="stock.group_production_lot" feature_group="stock.group_production_lot"/>
+              <field name="lot_id" groups="stock.group_production_lot" feature_group="stock.group_production_lot"
+                     domain="[('product_id', '=', product_id or False)]"
+                     context="{'lot_source_id': location_id or False}" options="{'no_create': True}"/>
               <field name="lot_name" groups="stock.group_production_lot" feature_group="stock.group_production_lot"/>
             </group>
             <group>

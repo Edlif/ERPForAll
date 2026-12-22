@@ -14,6 +14,10 @@
 mod completion_relations;
 #[path = "move_flow/detail_moves.rs"]
 mod detail_moves;
+#[path = "move_flow/lot_selection.rs"]
+mod lot_selection;
+#[path = "move_flow/serial_availability.rs"]
+mod serial_availability;
 
 use erp_addon_stock::{QuantChange, QuantKey, StockPicking, apply_quant_changes};
 use erp_sdk::ErrorKind;

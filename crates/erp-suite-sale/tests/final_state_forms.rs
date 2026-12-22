@@ -731,6 +731,19 @@ fn detailed_operation_pickers_follow_the_transfer_product_and_source() {
     };
     run(async move {
         let (_db, orm, reader) = installed().await;
+        let mut settings = erp_testkit::begin_audited_fixture(&orm, SUPERUSER_ID)
+            .await
+            .unwrap();
+        erp_addon_base::ir_config_setting::toggle_group(
+            &settings.env(),
+            &mut settings,
+            "stock.group_stock_production_lot",
+            true,
+        )
+        .await
+        .unwrap();
+        settings.commit().await.unwrap();
+        drop(settings);
         let mut tx = orm.begin(reader).await.unwrap();
         let picking = erp_addon_web::metadata_test_support::test_get_views(
             &tx.env(),
@@ -782,6 +795,15 @@ fn detailed_operation_pickers_follow_the_transfer_product_and_source() {
                 expected(
                     "[('picking_id', '=', 42), ('product_id', '=', 7), ('state', 'not in', ['done', 'cancel']), ('is_scrap', '=', False)]"
                 )
+            );
+            let lot = picker("lot_id");
+            assert_eq!(
+                evaluate(&lot["options"]["domain"], &line),
+                expected("[('product_id', '=', 7)]")
+            );
+            assert_eq!(
+                evaluate(&lot["options"]["context"], &line),
+                expected("{'lot_source_id': 4}")
             );
         }
     });

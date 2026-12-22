@@ -281,7 +281,10 @@ changed after the probe fails the unit with a retryable `40001` (from the lock, 
 `QuantError::ChangedSinceProbe` from the floor), and the retry probes again, so a reservation is short only when
 the probe found less, never because of a lock. At a location whose policy forbids negative stock, every growing
 reservation, an explicit line edit included, is refused with `QuantError::ReservationExceedsFree` when it would
-take more than is free; elsewhere an explicit line may over-reserve, as in the reference.
+take more than is free. Serial-tracked withdrawals have an additional check even where negative stock is allowed.
+An existing serial must be on hand at the source for the selected package and owner. Another open line
+cannot reserve it. Validation checks again after resolving typed serials and locking their lot records.
+Receipts and customer returns do not require prior stock at the external source.
 
 <a id="confirmation"></a>
 ## Confirmation
