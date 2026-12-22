@@ -22,7 +22,9 @@ use crate::warehouse::StockWarehouse;
     rec_names_search = ["complete_name", "barcode"],
     company_access = direct(field = "company_id", branch = "exact", empty = "allow"),
     company_match = "parent_of",
+    unique_indexes=[("_count_destination","(company_id) WHERE is_count_location","Choose one inventory count location per company.")],
     constraints = [
+        ("_count_usage","CHECK (NOT is_count_location OR (usage='inventory' AND active AND company_id IS NOT NULL))","The count location must be an active inventory loss location for one company."),
         (
             "_barcode_company_uniq",
             "UNIQUE (barcode, company_id)",
@@ -79,6 +81,9 @@ pub struct StockLocation {
         string = "Location Type"
     )]
     pub usage: Option<Arc<str>>,
+    /// This company's explicit destination for gains and losses on counts.
+    #[field(boolean,default=false,copy=false,string="Use for inventory counts")]
+    pub is_count_location: bool,
     /// Parent location.
     #[field(
         many2one,

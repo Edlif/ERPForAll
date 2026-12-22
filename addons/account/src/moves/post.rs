@@ -116,6 +116,25 @@ impl AccountMove {
         Ok(())
     }
 
+    /// Customer subledgers receive locked, authorized drafts on their final accounting date.
+    #[method]
+    pub async fn _prepare_customer_posting(
+        _this: &RecordSet<AccountMove>,
+        _tx: &mut Transaction,
+        _date: Date,
+    ) -> Result<()> {
+        Ok(())
+    }
+
+    /// Retire the corresponding subledger postings only after all reset checks have passed.
+    #[method]
+    pub async fn _reset_customer_posting(
+        _this: &RecordSet<AccountMove>,
+        _tx: &mut Transaction,
+    ) -> Result<()> {
+        Ok(())
+    }
+
     /// Let source subledgers protect posted vouchers that must be reversed at source.
     #[method]
     pub async fn _check_subledger_change(
@@ -516,13 +535,22 @@ async fn post_authorized(
             super::credit::check_posting(tx, ids).await?;
         }
         let mut vendor_dates = BTreeMap::<Date, Vec<i64>>::new();
+        let mut customer_dates = BTreeMap::<Date, Vec<i64>>::new();
         for (header, date) in headers.iter().zip(&dates) {
             if matches!(
                 header.move_type.as_str(),
                 "in_invoice" | "in_refund" | "in_receipt"
             ) {
                 vendor_dates.entry(*date).or_default().push(header.id);
+            } else if header.is_sale_document() {
+                customer_dates.entry(*date).or_default().push(header.id);
             }
+        }
+        for (date, invoices) in customer_dates {
+            let (): () = moves
+                .browse(invoices)?
+                .call(tx, "_prepare_customer_posting", (date,))
+                .await?;
         }
         for (date, bills) in vendor_dates {
             let (): () = moves
@@ -857,6 +885,10 @@ pub async fn reset_moves(tx: &mut Transaction, moves: &Records) -> Result<()> {
                 .await?;
             crate::budget::refresh_matching_budget_lines_for_moves(tx, &posted).await?;
             super::bill_ledger::reset(tx, &posted).await?;
+            let (): () = moves
+                .browse(posted.iter().copied())?
+                .call(tx, "_reset_customer_posting", ())
+                .await?;
         }
         tx.track_external(
             moves,

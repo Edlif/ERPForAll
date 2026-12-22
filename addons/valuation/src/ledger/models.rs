@@ -15,6 +15,13 @@ use erp_sdk::prelude::*;
     indexes = [("_pool", "(company_id, book_id, product_id, cost_site_id, recognition_date, id)"), ("_origin_move", "(move_id, lot_id, id)"), ("_bill_receipt", "(company_id, purchase_line_id) WHERE purchase_line_id IS NOT NULL")],
 )]
 pub(crate) struct Distribution {
+    /// Present only for an order-backed, deferred delivery. Sales is an optional addon.
+    #[field(bigint, index = true)]
+    sale_line_id: Option<erp_sdk::BigInt>,
+    #[field(bigint)]
+    sale_root_move_id: Option<erp_sdk::BigInt>,
+    #[field(many2one, comodel = "account.account", ondelete = "restrict")]
+    delivered_cogs_id: Option<RecId>,
     #[field(
         many2one,
         comodel = "res.currency",
