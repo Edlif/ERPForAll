@@ -1604,7 +1604,7 @@ pub(super) async fn reverse_with_method(
             return Err(Error::user("A price-only credit requires an invoice, bill or receipt."));
         }
         let price_only = correction || hrow.try_get::<_, bool>(11).map_err(db)?;
-        let remaining = if crate::invoice::is_invoice(rev_type) {
+        let mut remaining = if crate::invoice::is_invoice(rev_type) {
             super::credit::remaining(tx, source_id, method).await?
         } else {
             BTreeMap::new()
@@ -1619,6 +1619,33 @@ pub(super) async fn reverse_with_method(
             None => erp_addon_base::company_calendar::business_date(tx, company_id).await?,
         };
 
+        // Inventory may cap quantities to those returned from a billed delivery or still
+        // awaiting dispatch. Price adjustments never return units. Check again at posting.
+        let mut delivery_return = None;
+        if rev_type == "out_refund" && !price_only
+            && tx.exposure().get(moves.model_id(), "_creditable_sales_items").is_some()
+        {
+            let limits: erp_sdk::ValueMap = moves.call(tx, "_creditable_sales_items", (rev_date,)).await?;
+            if let Some(Value::Int(id)) = limits.get("return") {
+                delivery_return = Some(*id);
+            }
+            let mut partial = false;
+            remaining.retain(|id, (qty, _)| {
+                if let Some(Value::Decimal(ceiling)) = limits.get(id.to_string().as_str()) {
+                    partial |= *ceiling < *qty;
+                    *qty = (*qty).min(*ceiling);
+                    *qty > Decimal::ZERO
+                } else {
+                    delivery_return.is_none()
+                }
+            });
+            if method == "cancel" && partial {
+                return Err(Error::user("A full cancellation requires all billed goods to be returned."));
+            }
+            if remaining.is_empty() {
+                return Err(Error::user("No returned goods remain to credit on this document."));
+            }
+        }
         let mut mvals = RawVals::new();
         mvals.insert("move_type".into(), Cell::Str(rev_type.into()));
         mvals.insert("journal_id".into(), Cell::Id(journal_id));
@@ -1730,6 +1757,11 @@ pub(super) async fn reverse_with_method(
 
             let mut lvals = RawVals::new();
             lvals.insert("move_id".into(), Cell::Id(rev_id));
+            if let Some(transfer) = delivery_return
+                && display_type == "product"
+            {
+                lvals.insert("delivery_return_id".into(), Cell::BigInt(erp_sdk::BigInt::from_i64(transfer)));
+            }
             if let Some(aid) = account_id {
                 lvals.insert("account_id".into(), Cell::Id(aid));
             }

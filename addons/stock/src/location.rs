@@ -82,7 +82,12 @@ pub struct StockLocation {
     )]
     pub usage: Option<Arc<str>>,
     /// This company's explicit destination for gains and losses on counts.
-    #[field(boolean,default=false,copy=false,string="Use for inventory counts")]
+    #[field(
+        boolean,
+        default = false,
+        copy = false,
+        string = "Use for inventory counts"
+    )]
     pub is_count_location: bool,
     /// Parent location.
     #[field(

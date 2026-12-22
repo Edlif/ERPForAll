@@ -396,7 +396,9 @@ pub(super) async fn evaluate(
         ));
     }
     if location.is_some() && !matches!(event, "inventory_loss" | "inventory_gain") {
-        return Err(Error::validation("Choose a loss location only for an inventory gain or loss."));
+        return Err(Error::validation(
+            "Choose a loss location only for an inventory gain or loss.",
+        ));
     }
     let mut result = Effective::default();
     for row in tx
@@ -425,10 +427,12 @@ pub(super) async fn evaluate(
             get(0)?,
         );
     }
-    if settings.management || !exists[0].try_get::<_,bool>(1).map_err(db)? {
+    if settings.management || !exists[0].try_get::<_, bool>(1).map_err(db)? {
         result.accounts.delivered = None;
     } else if result.accounts.delivered.is_none() {
-        return Err(Error::validation("Configure Stock Interim (Delivered) before invoice-date cost recognition."));
+        return Err(Error::validation(
+            "Configure Stock Interim (Delivered) before invoice-date cost recognition.",
+        ));
     }
     let resolved = result.finish(
         book,
@@ -436,8 +440,13 @@ pub(super) async fn evaluate(
         settings.management,
         settings.post_async,
     )?;
-    if resolved.delivered_interim_id.is_some_and(|a| a==resolved.asset_id || a==resolved.grni_id) {
-        return Err(Error::validation("Stock Interim (Delivered) must be distinct from inventory and GRNI."));
+    if resolved
+        .delivered_interim_id
+        .is_some_and(|a| a == resolved.asset_id || a == resolved.grni_id)
+    {
+        return Err(Error::validation(
+            "Stock Interim (Delivered) must be distinct from inventory and GRNI.",
+        ));
     }
     // Recheck at use time: referenced journals and ledger accounts can be archived after publication.
     if resolved.analytic_account_id.is_some() {

@@ -4,7 +4,11 @@ WITH dated_book AS (
   SELECT (jsonb_populate_record(b,coalesce(history.before_values::jsonb,'{}'::jsonb))).*
     FROM stock_posting_book b
     LEFT JOIN LATERAL (
-      SELECT before_values FROM stock_posting_revision
+      SELECT (SELECT jsonb_object_agg(key,value) FROM jsonb_each(before_values::jsonb)
+                WHERE key=ANY(ARRAY['journal_id','asset_id','grni_id','cogs_id','adjustment_id',
+                    'variance_id','nrv_expense_id','nrv_allowance_id','opening_id','wip_id',
+                    'landed_cost_id','analytic_account_id','delivered_interim_id','delivered_interim_from'])) AS before_values
+      FROM stock_posting_revision
        WHERE book_id=b.id AND rule_id IS NULL AND account_change AND effective_from>$4
        ORDER BY effective_from,id LIMIT 1
     ) history ON true
@@ -13,7 +17,11 @@ WITH dated_book AS (
   SELECT (jsonb_populate_record(r,coalesce(history.before_values::jsonb,'{}'::jsonb))).*
     FROM stock_posting_rule r
     LEFT JOIN LATERAL (
-      SELECT before_values FROM stock_posting_revision
+      SELECT (SELECT jsonb_object_agg(key,value) FROM jsonb_each(before_values::jsonb)
+                WHERE key=ANY(ARRAY['journal_id','asset_id','grni_id','cogs_id','adjustment_id',
+                    'variance_id','nrv_expense_id','nrv_allowance_id','opening_id','wip_id',
+                    'landed_cost_id','analytic_account_id','delivered_interim_id','delivered_interim_from'])) AS before_values
+      FROM stock_posting_revision
        WHERE rule_id=r.id AND account_change AND effective_from>$4
        ORDER BY effective_from,id LIMIT 1
     ) history ON true

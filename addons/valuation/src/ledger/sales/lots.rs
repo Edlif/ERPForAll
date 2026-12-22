@@ -22,7 +22,10 @@ impl DeliveryLots {
         records.check_access(tx, Operation::Read).await?;
         let mut choices = BTreeMap::new();
         let mut remaining = BTreeMap::<i64, Decimal>::new();
-        for row in tx.query(include_str!("lots.sql"), &[&records.ids()]).await? {
+        for row in tx
+            .query(include_str!("lots.sql"), &[&records.ids()])
+            .await?
+        {
             let line: i64 = row.try_get(0).map_err(decode)?;
             let name: &str = row.try_get(1).map_err(decode)?;
             let expiry: Option<&str> = row.try_get(2).map_err(decode)?;
@@ -51,13 +54,16 @@ impl DeliveryLots {
                 Some(id) => format!("delivery #{id}"),
                 None => "reserved".to_owned(),
             };
-            let expires = expiry.map(|day| format!(", expires {day}")).unwrap_or_default();
-            summaries.entry(line).or_default().push(format!(
-                "{name} × {} ({origin}{expires})",
-                qty.normalize()
-            ));
+            let expires = expiry
+                .map(|day| format!(", expires {day}"))
+                .unwrap_or_default();
+            summaries
+                .entry(line)
+                .or_default()
+                .push(format!("{name} × {} ({origin}{expires})", qty.normalize()));
         }
-        Ok(summaries.into_iter()
+        Ok(summaries
+            .into_iter()
             .map(|(id, parts)| (id.to_string(), Value::Str(parts.join("; ").into())))
             .collect())
     }

@@ -143,6 +143,11 @@ pub(crate) struct Distribution {
     indexes = [("_source", "(source_id, kind, distribution_id)")],
 )]
 pub(crate) struct Allocation {
+    /// Part of this return allocated to previously billed stock.
+    #[field(float, digits = 0)]
+    billed_quantity: Decimal,
+    #[field(float, digits = 0)]
+    billed_value: Decimal,
     #[field(float, digits = 0, string = "Amount returned in transaction currency")]
     transaction_amount: Decimal,
     #[field(float, digits = 0, string = "Original clearing value")]

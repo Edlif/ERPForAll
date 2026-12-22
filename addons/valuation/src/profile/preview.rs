@@ -22,7 +22,11 @@ struct PostingPreview {
     product_id: Option<RecId>,
     #[field(many2one, comodel = "stock.warehouse", string = "Warehouse")]
     site_id: Option<RecId>,
-    #[field(many2one,comodel="stock.location",string="Inventory loss location")]
+    #[field(
+        many2one,
+        comodel = "stock.location",
+        string = "Inventory loss location"
+    )]
     loss_location_id: Option<RecId>,
     #[field(date, required = true, string = "Accounting date")]
     accounting_date: Option<Date>,
@@ -75,7 +79,11 @@ impl PostingPreview {
                 .await?;
             let location = locations[i].map(RecId::get);
             if let Some(id) = location {
-                this.env().records("stock.location")?.browse([id])?.check_access(tx,Operation::Read).await?;
+                this.env()
+                    .records("stock.location")?
+                    .browse([id])?
+                    .check_access(tx, Operation::Read)
+                    .await?;
             }
             let site = sites[i].map(RecId::get);
             if let Some(site) = site {
@@ -171,10 +179,12 @@ async fn describe(
         }
     }
     let mut lines = vec![format!("Cost method: {}", p.method)];
-    let roles = match (event,p.delivered_interim_id) {
-        ("delivery",Some(_)) => {
-            lines.push("For sales order deliveries. Unlinked deliveries use cost of goods sold.".into());
-            Some(("delivered_interim","asset"))
+    let roles = match (event, p.delivered_interim_id) {
+        ("delivery", Some(_)) => {
+            lines.push(
+                "For sales order deliveries. Unlinked deliveries use cost of goods sold.".into(),
+            );
+            Some(("delivered_interim", "asset"))
         }
         _ => example_roles(event),
     };

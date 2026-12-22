@@ -20,8 +20,8 @@ fn delivered_first_takes_only_the_billed_lots_and_clears_the_final_residual() ->
     assert_eq!(paid.delivery, Some(101));
     let returned = b.take(Decimal::ONE, Decimal::ONE)?;
     assert_eq!(returned.value, Decimal::from(120_000));
-    let rest = a.take(Decimal::ONE, Decimal::ONE)?.value
-        + b.take(Decimal::ONE, Decimal::ONE)?.value;
+    let rest =
+        a.take(Decimal::ONE, Decimal::ONE)?.value + b.take(Decimal::ONE, Decimal::ONE)?.value;
     assert_eq!(paid.value + rest + returned.value, Decimal::from(640_000));
     assert!(b.take(Decimal::ONE, Decimal::ONE).is_err());
     Ok(())
@@ -37,10 +37,16 @@ fn invoice_first_replaces_the_reservation_only_for_the_quantity_shipped() -> Res
         let billed = shipment.take(shipment.qty, Decimal::ONE)?;
         assert_eq!(advance.value, Decimal::from(400_000));
         assert_eq!(billed.lot, Some(2));
-        assert_eq!(release.value + billed.value, Decimal::from((actual - 100_000) * 6));
+        assert_eq!(
+            release.value + billed.value,
+            Decimal::from((actual - 100_000) * 6)
+        );
         // Crediting the pre-billed remainder cancels the outstanding interim credit.
         let credit = advance.take(advance.qty, Decimal::ONE)?.reversed();
-        assert_eq!(Decimal::from(1_000_000) + release.value + credit.value, Decimal::ZERO);
+        assert_eq!(
+            Decimal::from(1_000_000) + release.value + credit.value,
+            Decimal::ZERO
+        );
     }
     Ok(())
 }

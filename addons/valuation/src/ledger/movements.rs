@@ -200,15 +200,35 @@ async fn process(
     );
     let site = if inbound { m.to_site } else { m.from_site };
     let event = m.flow.name();
-    crate::profile::lock_posting_policy(env,tx,m.company).await?;
-    let p = crate::profile::select_at(env, tx, m.company, m.product, site, m.date, event, None, m.loss_location)
-        .await?
-        .ok_or_else(|| {
-            Error::validation("The inventory posting book changed during valuation. Retry.")
-        })?;
+    crate::profile::lock_posting_policy(env, tx, m.company).await?;
+    let p = crate::profile::select_at(
+        env,
+        tx,
+        m.company,
+        m.product,
+        site,
+        m.date,
+        event,
+        None,
+        m.loss_location,
+    )
+    .await?
+    .ok_or_else(|| {
+        Error::validation("The inventory posting book changed during valuation. Retry.")
+    })?;
     let mut books = vec![p];
     books.extend(
-        crate::profile::shadows_at(env, tx, m.company, m.product, site, m.date, event, m.loss_location).await?,
+        crate::profile::shadows_at(
+            env,
+            tx,
+            m.company,
+            m.product,
+            site,
+            m.date,
+            event,
+            m.loss_location,
+        )
+        .await?,
     );
     for p in books {
         let u = Unit::new(m.company, m.product, site, &p)?;

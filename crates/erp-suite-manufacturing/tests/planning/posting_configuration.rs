@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 //! Posting book and rule changes through the same ORM commands as the two forms.
+#[path = "interim_sales.rs"]
+mod interim_sales;
 use super::*;
 use erp_fields::Decimal;
 use erp_orm::Context;
@@ -60,11 +62,20 @@ impl Config {
         .await
         .int()
         .unwrap();
-        Self { company, book, item, today }
+        Self {
+            company,
+            book,
+            item,
+            today,
+        }
     }
 
     fn ledger(&self, tx: &Transaction) -> Records {
-        tx.env().records("stock.posting.book").unwrap().browse([self.book]).unwrap()
+        tx.env()
+            .records("stock.posting.book")
+            .unwrap()
+            .browse([self.book])
+            .unwrap()
     }
 
     fn rule(&self, name: &str) -> RawVals {
@@ -101,7 +112,9 @@ impl Config {
 }
 
 async fn refused(tx: &mut Transaction, records: &Records, values: RawVals) {
-    let result = tx.savepoint(async |tx| records.write(tx, values).await).await;
+    let result = tx
+        .savepoint(async |tx| records.write(tx, values).await)
+        .await;
     assert!(result.is_err());
 }
 
@@ -109,47 +122,87 @@ async fn refused(tx: &mut Transaction, records: &Records, values: RawVals) {
 fn published_book_accepts_draft_rule_commands_and_checks_the_childs_own_lock() {
     run(|| async {
         let (_db, initial) = installed(&["valuation"], false).await;
-        let mut tx = erp_testkit::begin_audited_fixture(&initial, SUPERUSER_ID).await.unwrap();
+        let mut tx = erp_testkit::begin_audited_fixture(&initial, SUPERUSER_ID)
+            .await
+            .unwrap();
         let f = Config::setup(&mut tx).await;
         let ledger = f.ledger(&tx);
         let command = |cmd| RawVals::new().set_commands("rule_ids", [cmd]);
         ledger
             .write(&mut tx, command(Command::Create(f.rule("Draft"))))
-            .await.unwrap();
+            .await
+            .unwrap();
         let draft = ledger.related(&mut tx, "rule_ids").await.unwrap();
         let id = RecId::from_real(draft.int().unwrap()).unwrap();
-        assert_eq!(draft.cell(&mut tx, "published").await.unwrap(), Cell::Bool(false));
-        ledger.write(
-            &mut tx,
-            command(Command::Update(id, RawVals::new().set_cell("name", text("Edited")))),
-        ).await.unwrap();
+        assert_eq!(
+            draft.cell(&mut tx, "published").await.unwrap(),
+            Cell::Bool(false)
+        );
+        ledger
+            .write(
+                &mut tx,
+                command(Command::Update(
+                    id,
+                    RawVals::new().set_cell("name", text("Edited")),
+                )),
+            )
+            .await
+            .unwrap();
         assert_eq!(draft.cell(&mut tx, "name").await.unwrap(), text("Edited"));
-        ledger.write(&mut tx, command(Command::Delete(id))).await.unwrap();
-        assert!(ledger.related(&mut tx, "rule_ids").await.unwrap().is_empty());
+        ledger
+            .write(&mut tx, command(Command::Delete(id)))
+            .await
+            .unwrap();
+        assert!(
+            ledger
+                .related(&mut tx, "rule_ids")
+                .await
+                .unwrap()
+                .is_empty()
+        );
         let expense = account(&mut tx, f.company, "INV6401", "expense").await;
-        ledger.write(
-            &mut tx,
-            command(Command::Create(f.rule("Published").set_cell("adjustment_id", Cell::Id(expense)))),
-        ).await.unwrap();
+        ledger
+            .write(
+                &mut tx,
+                command(Command::Create(
+                    f.rule("Published")
+                        .set_cell("adjustment_id", Cell::Id(expense)),
+                )),
+            )
+            .await
+            .unwrap();
         let rule = ledger.related(&mut tx, "rule_ids").await.unwrap();
-        rule.call::<_, ()>(&mut tx, "action_publish", ()).await.unwrap();
+        rule.call::<_, ()>(&mut tx, "action_publish", ())
+            .await
+            .unwrap();
         let id = RecId::from_real(rule.int().unwrap()).unwrap();
         refused(
             &mut tx,
             &ledger,
-            command(Command::Update(id, RawVals::new().set_cell("variant_id", Cell::Id(f.item)))),
-        ).await;
+            command(Command::Update(
+                id,
+                RawVals::new().set_cell("variant_id", Cell::Id(f.item)),
+            )),
+        )
+        .await;
         refused(&mut tx, &ledger, command(Command::Delete(id))).await;
         assert_eq!(rule.cell(&mut tx, "variant_id").await.unwrap(), Cell::Null);
-        assert_eq!(ledger.cell(&mut tx, "published").await.unwrap(), Cell::Bool(true));
+        assert_eq!(
+            ledger.cell(&mut tx, "published").await.unwrap(),
+            Cell::Bool(true)
+        );
         // A parent edit in the same form save must still pass the book's retirement checks.
         refused(
             &mut tx,
             &ledger,
             command(Command::Create(f.rule("Must roll back")))
-                .set_cell("effective_to", Cell::Date(Date::from_days(f.today.days() + 1)))
+                .set_cell(
+                    "effective_to",
+                    Cell::Date(Date::from_days(f.today.days() + 1)),
+                )
                 .set_cell("change_reason", text("Retirement attempt")),
-        ).await;
+        )
+        .await;
         assert_eq!(ledger.related(&mut tx, "rule_ids").await.unwrap().len(), 1);
     });
 }
@@ -158,7 +211,9 @@ fn published_book_accepts_draft_rule_commands_and_checks_the_childs_own_lock() {
 fn dated_changes_preserve_prior_accounts_and_immutable_history_under_real_permissions() {
     run(|| async {
         let (db, initial) = installed(&["valuation"], false).await;
-        let mut tx = erp_testkit::begin_audited_fixture(&initial, SUPERUSER_ID).await.unwrap();
+        let mut tx = erp_testkit::begin_audited_fixture(&initial, SUPERUSER_ID)
+            .await
+            .unwrap();
         let f = Config::setup(&mut tx).await;
         let manager_group = xid(&mut tx, "account", "group_account_manager").await;
         let manager = staff(&mut tx, f.company, manager_group, "posting-manager").await;
@@ -170,34 +225,65 @@ fn dated_changes_preserve_prior_accounts_and_immutable_history_under_real_permis
         drop(tx);
         let orm = policy_orm(&db, &initial).await;
         let context = Context::new().with_company_id(f.company);
-        let mut tx = orm.begin_with(UserId::new(reader).unwrap(), context.clone()).await.unwrap();
+        let mut tx = orm
+            .begin_with(UserId::new(reader).unwrap(), context.clone())
+            .await
+            .unwrap();
         let ledger = f.ledger(&tx);
         let corrected = RawVals::new()
             .set_cell("cogs_id", Cell::Id(cost))
             .set_cell("wip_id", Cell::Id(work))
             .set_cell("change_from", Cell::Date(f.today))
-            .set_cell("change_reason", text("Enable production and revise delivery expense"));
+            .set_cell(
+                "change_reason",
+                text("Enable production and revise delivery expense"),
+            );
         refused(&mut tx, &ledger, corrected.clone()).await;
         tx.rollback().await.unwrap();
         drop(tx);
-        let mut tx = orm.begin_with(UserId::new(manager).unwrap(), context).await.unwrap();
+        let mut tx = orm
+            .begin_with(UserId::new(manager).unwrap(), context)
+            .await
+            .unwrap();
         let ledger = f.ledger(&tx);
         let guidance = ledger.cell(&mut tx, "account_guidance").await.unwrap();
         assert!(matches!(guidance, Cell::Str(ref s) if s.to_lowercase().contains("manufactur")));
         let initial_count = ledger.related(&mut tx, "revision_ids").await.unwrap().len();
         assert!(initial_count >= 2);
-        refused(&mut tx, &ledger, RawVals::new().set_cell("name", text("No reason"))).await;
-        refused(&mut tx, &ledger, corrected.clone().set_cell("asset_id", Cell::Id(cost))).await;
-        assert_eq!(ledger.related(&mut tx, "revision_ids").await.unwrap().len(), initial_count);
-        ledger.write(&mut tx, corrected).await.unwrap();
-        ledger.write(
+        refused(
             &mut tx,
-            RawVals::new()
-                .set_cell("name", text("Updated cost control"))
-                .set_cell("change_reason", text("Clarify the purpose")),
-        ).await.unwrap();
-        assert_eq!(ledger.cell(&mut tx, "wip_id").await.unwrap(), Cell::Id(work));
-        assert_eq!(ledger.cell(&mut tx, "name").await.unwrap(), text("Updated cost control"));
+            &ledger,
+            RawVals::new().set_cell("name", text("No reason")),
+        )
+        .await;
+        refused(
+            &mut tx,
+            &ledger,
+            corrected.clone().set_cell("asset_id", Cell::Id(cost)),
+        )
+        .await;
+        assert_eq!(
+            ledger.related(&mut tx, "revision_ids").await.unwrap().len(),
+            initial_count
+        );
+        ledger.write(&mut tx, corrected).await.unwrap();
+        ledger
+            .write(
+                &mut tx,
+                RawVals::new()
+                    .set_cell("name", text("Updated cost control"))
+                    .set_cell("change_reason", text("Clarify the purpose")),
+            )
+            .await
+            .unwrap();
+        assert_eq!(
+            ledger.cell(&mut tx, "wip_id").await.unwrap(),
+            Cell::Id(work)
+        );
+        assert_eq!(
+            ledger.cell(&mut tx, "name").await.unwrap(),
+            text("Updated cost control")
+        );
         tx.flush().await.unwrap();
         let rows = tx.query(
             "SELECT id,effective_from,before_values::jsonb->>'cogs_id',after_values::jsonb->>'cogs_id',actor_id,actor_name,changed_at IS NOT NULL
@@ -211,13 +297,34 @@ fn dated_changes_preserve_prior_accounts_and_immutable_history_under_real_permis
         assert_eq!(rows[0].get::<_, i64>(4), manager);
         assert!(rows[0].get::<_, String>(5).contains("posting-manager"));
         assert!(rows[0].get::<_, bool>(6));
-        let revision = tx.env().records("stock.posting.revision").unwrap().browse([rows[0].get::<_,i64>(0)]).unwrap();
-        refused(&mut tx, &revision, RawVals::new().set_cell("reason", text("Overwrite"))).await;
-        assert!(tx.savepoint(async |tx| revision.unlink(tx).await).await.is_err());
+        let revision = tx
+            .env()
+            .records("stock.posting.revision")
+            .unwrap()
+            .browse([rows[0].get::<_, i64>(0)])
+            .unwrap();
+        refused(
+            &mut tx,
+            &revision,
+            RawVals::new().set_cell("reason", text("Overwrite")),
+        )
+        .await;
+        assert!(
+            tx.savepoint(async |tx| revision.unlink(tx).await)
+                .await
+                .is_err()
+        );
         tx.commit().await.unwrap();
         drop(tx);
         let mut tx = initial.begin(SUPERUSER_ID).await.unwrap();
-        let old = f.preview(&mut tx, "delivery", None, Date::from_days(f.today.days() - 1)).await;
+        let old = f
+            .preview(
+                &mut tx,
+                "delivery",
+                None,
+                Date::from_days(f.today.days() - 1),
+            )
+            .await;
         assert!(old.contains("INV6100"), "{old}");
         let new = f.preview(&mut tx, "delivery", None, f.today).await;
         assert!(new.contains("INV6402"), "{new}");
@@ -226,7 +333,12 @@ fn dated_changes_preserve_prior_accounts_and_immutable_history_under_real_permis
 
 impl Config {
     async fn purchase(&self, tx: &mut Transaction) -> (Records, Records) {
-        let supplier = create(tx, "res.partner", RawVals::new().set_cell("name", text("Stock vendor"))).await;
+        let supplier = create(
+            tx,
+            "res.partner",
+            RawVals::new().set_cell("name", text("Stock vendor")),
+        )
+        .await;
         let order = create(
             tx,
             "purchase.order",
@@ -242,7 +354,8 @@ impl Config {
                             .set_cell("price_unit", Cell::Decimal(15.into())),
                     )],
                 ),
-        ).await;
+        )
+        .await;
         order.call::<_, ()>(tx, "button_confirm", ()).await.unwrap();
         let incoming = order.related(tx, "direct_receipt_id").await.unwrap();
         (order, incoming)
@@ -253,7 +366,8 @@ impl Config {
             tx,
             "stock.posting.rule",
             values.set_cell("book_id", Cell::Id(self.book)),
-        ).await;
+        )
+        .await;
         rule.call::<_, ()>(tx, "action_publish", ()).await.unwrap();
         rule
     }
@@ -275,7 +389,8 @@ impl Config {
                             .set_cell("product_uom_qty", Cell::Decimal(Decimal::ONE)),
                     )],
                 ),
-        ).await;
+        )
+        .await;
         doc.call::<_, ()>(tx, "action_assign", ()).await.unwrap();
         doc.call::<_, ()>(tx, "button_validate", ()).await.unwrap();
         doc
@@ -286,16 +401,24 @@ impl Config {
             "SELECT counterpart_account_id FROM stock_cost_distribution
              WHERE book_id=$1 AND product_id=$2 AND event=$3 ORDER BY id DESC LIMIT 1",
             &[&self.book, &self.item, &event],
-        ).await.unwrap()[0].get(0)
+        )
+        .await
+        .unwrap()[0]
+            .get(0)
     }
 
     async fn purpose(&self, tx: &mut Transaction, name: &str) -> i64 {
         create(
             tx,
             "stock.location",
-            RawVals::new().set_cell("name", text(name)).set_cell("company_id", Cell::Id(self.company))
+            RawVals::new()
+                .set_cell("name", text(name))
+                .set_cell("company_id", Cell::Id(self.company))
                 .set_cell("usage", text("inventory")),
-        ).await.int().unwrap()
+        )
+        .await
+        .int()
+        .unwrap()
     }
 }
 
@@ -303,7 +426,9 @@ impl Config {
 fn posting_rules_share_loss_destinations_across_transfers_scrap_returns_and_counts() {
     run(|| async {
         let (_db, initial) = installed(&["valuation", "purchase_stock"], false).await;
-        let mut tx = erp_testkit::begin_audited_fixture(&initial, SUPERUSER_ID).await.unwrap();
+        let mut tx = erp_testkit::begin_audited_fixture(&initial, SUPERUSER_ID)
+            .await
+            .unwrap();
         let f = Config::setup(&mut tx).await;
         let supplies = f.purpose(&mut tx, "Internal use").await;
         let samples = f.purpose(&mut tx, "Samples").await;
@@ -319,11 +444,16 @@ fn posting_rules_share_loss_destinations_across_transfers_scrap_returns_and_coun
                 f.rule(name)
                     .set_cell("loss_location_id", Cell::Id(location))
                     .set_cell("adjustment_id", Cell::Id(expense)),
-            ).await;
-            let preview = f.preview(&mut tx, "inventory_loss", Some(location), f.today).await;
+            )
+            .await;
+            let preview = f
+                .preview(&mut tx, "inventory_loss", Some(location), f.today)
+                .await;
             assert!(preview.contains(name), "{preview}");
         }
-        let fallback = f.preview(&mut tx, "inventory_loss", Some(unmatched), f.today).await;
+        let fallback = f
+            .preview(&mut tx, "inventory_loss", Some(unmatched), f.today)
+            .await;
         assert!(fallback.contains("INV6200"), "{fallback}");
         // A product-specific rule takes precedence over a more general destination rule.
         let later = Date::from_days(f.today.days() + 1);
@@ -334,19 +464,35 @@ fn posting_rules_share_loss_destinations_across_transfers_scrap_returns_and_coun
                 .set_cell("variant_id", Cell::Id(f.item))
                 .set_cell("event", text("inventory_loss"))
                 .set_cell("adjustment_id", Cell::Id(internal)),
-        ).await;
-        let matched = f.preview(&mut tx, "inventory_loss", Some(samples), later).await;
+        )
+        .await;
+        let matched = f
+            .preview(&mut tx, "inventory_loss", Some(samples), later)
+            .await;
         assert!(matched.contains("Product exception"), "{matched}");
         let customer = xid(&mut tx, "stock", "stock_location_customers").await;
-        let invalid = f.rule("Not an inventory loss location")
+        let invalid = f
+            .rule("Not an inventory loss location")
             .set_cell("book_id", Cell::Id(f.book))
             .set_cell("loss_location_id", Cell::Id(customer));
         let rules = tx.env().records("stock.posting.rule").unwrap();
-        assert!(tx.savepoint(async |tx| rules.create(tx, vec![invalid]).await).await.is_err());
+        assert!(
+            tx.savepoint(async |tx| rules.create(tx, vec![invalid]).await)
+                .await
+                .is_err()
+        );
         let ledger = f.ledger(&tx);
-        let default_loss = ledger.related(&mut tx, "adjustment_id").await.unwrap().int().unwrap();
+        let default_loss = ledger
+            .related(&mut tx, "adjustment_id")
+            .await
+            .unwrap()
+            .int()
+            .unwrap();
         let (_, receipt) = f.purchase(&mut tx).await;
-        receipt.call::<_, ()>(&mut tx, "button_validate", ()).await.unwrap();
+        receipt
+            .call::<_, ()>(&mut tx, "button_validate", ())
+            .await
+            .unwrap();
         let source = receipt.related(&mut tx, "location_dest_id").await.unwrap();
         let stock = source.int().unwrap();
         let warehouse = source.related(&mut tx, "warehouse_id").await.unwrap();
@@ -367,29 +513,51 @@ fn posting_rules_share_loss_destinations_across_transfers_scrap_returns_and_coun
                 .set_cell("location_id", Cell::Id(stock))
                 .set_cell("scrap_location_id", Cell::Id(supplies))
                 .set_cell("scrap_qty", Cell::Decimal(Decimal::ONE)),
-        ).await;
-        scrap.call::<_, ()>(&mut tx, "action_validate", ()).await.unwrap();
+        )
+        .await;
+        scrap
+            .call::<_, ()>(&mut tx, "action_validate", ())
+            .await
+            .unwrap();
         assert_eq!(f.counterpart(&mut tx, "inventory_loss").await, internal);
-        let quant_id: i64 = tx.query(
-            "SELECT id FROM stock_quant WHERE product_id=$1 AND location_id=$2 AND quantity=6",
-            &[&f.item, &stock],
-        ).await.unwrap()[0].get(0);
-        let quant = tx.env().records("stock.quant").unwrap().browse([quant_id]).unwrap();
-        quant.write(
-            &mut tx,
-            RawVals::new()
-                .set_cell("inventory_quantity", Cell::Decimal(5.into()))
-                .set_cell("inventory_quantity_set", Cell::Bool(true))
-                .set_cell("inventory_note", text("One missing from the shelf")),
-        ).await.unwrap();
-        quant.call::<_, ()>(&mut tx, "action_apply_inventory", ()).await.unwrap();
+        let quant_id: i64 = tx
+            .query(
+                "SELECT id FROM stock_quant WHERE product_id=$1 AND location_id=$2 AND quantity=6",
+                &[&f.item, &stock],
+            )
+            .await
+            .unwrap()[0]
+            .get(0);
+        let quant = tx
+            .env()
+            .records("stock.quant")
+            .unwrap()
+            .browse([quant_id])
+            .unwrap();
+        quant
+            .write(
+                &mut tx,
+                RawVals::new()
+                    .set_cell("inventory_quantity", Cell::Decimal(5.into()))
+                    .set_cell("inventory_quantity_set", Cell::Bool(true))
+                    .set_cell("inventory_note", text("One missing from the shelf")),
+            )
+            .await
+            .unwrap();
+        quant
+            .call::<_, ()>(&mut tx, "action_apply_inventory", ())
+            .await
+            .unwrap();
         assert_eq!(f.counterpart(&mut tx, "inventory_loss").await, default_loss);
-        let destinations = tx.query(
-            "SELECT id FROM stock_location WHERE company_id=$1 AND is_count_location",
-            &[&f.company],
-        ).await.unwrap();
+        let destinations = tx
+            .query(
+                "SELECT id FROM stock_location WHERE company_id=$1 AND is_count_location",
+                &[&f.company],
+            )
+            .await
+            .unwrap();
         assert_eq!(destinations.len(), 1);
-        assert!(![supplies,samples,unmatched].contains(&destinations[0].get(0)));
+        assert!(![supplies, samples, unmatched].contains(&destinations[0].get(0)));
     });
 }
 
@@ -397,54 +565,113 @@ fn posting_rules_share_loss_destinations_across_transfers_scrap_returns_and_coun
 fn stock_on_hand_blocks_asset_changes_but_a_later_expense_change_preserves_the_journal() {
     run(|| async {
         let (_db, initial) = installed(&["valuation", "purchase_stock"], false).await;
-        let mut tx = erp_testkit::begin_audited_fixture(&initial, SUPERUSER_ID).await.unwrap();
+        let mut tx = erp_testkit::begin_audited_fixture(&initial, SUPERUSER_ID)
+            .await
+            .unwrap();
         let f = Config::setup(&mut tx).await;
         // Two local dates in one test transaction, without sleeping or backdating journals.
-        let company = tx.env().records("res.company").unwrap().browse([f.company]).unwrap();
-        company.write(&mut tx, RawVals::new().set_cell("tz", text("Pacific/Pago_Pago"))).await.unwrap();
+        let company = tx
+            .env()
+            .records("res.company")
+            .unwrap()
+            .browse([f.company])
+            .unwrap();
+        company
+            .write(
+                &mut tx,
+                RawVals::new().set_cell("tz", text("Pacific/Pago_Pago")),
+            )
+            .await
+            .unwrap();
         tx.flush().await.unwrap();
-        let first_day = erp_addon_base::company_calendar::business_date(&mut tx, f.company).await.unwrap();
+        let first_day = erp_addon_base::company_calendar::business_date(&mut tx, f.company)
+            .await
+            .unwrap();
         let (_, receipt) = f.purchase(&mut tx).await;
-        receipt.call::<_, ()>(&mut tx, "button_validate", ()).await.unwrap();
+        receipt
+            .call::<_, ()>(&mut tx, "button_validate", ())
+            .await
+            .unwrap();
         let stock = receipt.related(&mut tx, "location_dest_id").await.unwrap();
-        let out = stock.related(&mut tx, "warehouse_id").await.unwrap().cell(&mut tx, "out_type_id").await.unwrap();
+        let out = stock
+            .related(&mut tx, "warehouse_id")
+            .await
+            .unwrap()
+            .cell(&mut tx, "out_type_id")
+            .await
+            .unwrap();
         let customer = xid(&mut tx, "stock", "stock_location_customers").await;
-        let delivery = f.transfer(&mut tx, out.clone(), stock.int().unwrap(), customer).await;
+        let delivery = f
+            .transfer(&mut tx, out.clone(), stock.int().unwrap(), customer)
+            .await;
         let original = f.counterpart(&mut tx, "delivery").await;
         let ledger = f.ledger(&tx);
         let asset = account(&mut tx, f.company, "INV1502", "asset_current").await;
         let cost = account(&mut tx, f.company, "INV6503", "expense_direct_cost").await;
-        company.write(&mut tx, RawVals::new().set_cell("tz", text("Pacific/Kiritimati"))).await.unwrap();
+        company
+            .write(
+                &mut tx,
+                RawVals::new().set_cell("tz", text("Pacific/Kiritimati")),
+            )
+            .await
+            .unwrap();
         tx.flush().await.unwrap();
-        let tomorrow = erp_addon_base::company_calendar::business_date(&mut tx, f.company).await.unwrap();
+        let tomorrow = erp_addon_base::company_calendar::business_date(&mut tx, f.company)
+            .await
+            .unwrap();
         assert!(tomorrow > first_day);
         let edit = RawVals::new()
             .set_cell("change_from", Cell::Date(tomorrow))
             .set_cell("change_reason", text("New account from next day"));
-        refused(&mut tx, &ledger, edit.clone().set_cell("asset_id", Cell::Id(asset))).await;
-        ledger.write(&mut tx, edit.set_cell("cogs_id", Cell::Id(cost))).await.unwrap();
+        refused(
+            &mut tx,
+            &ledger,
+            edit.clone().set_cell("asset_id", Cell::Id(asset)),
+        )
+        .await;
+        ledger
+            .write(&mut tx, edit.set_cell("cogs_id", Cell::Id(cost)))
+            .await
+            .unwrap();
         let past = f.preview(&mut tx, "delivery", None, first_day).await;
         let next = f.preview(&mut tx, "delivery", None, tomorrow).await;
         assert!(past.contains("INV6100"), "{past}");
         assert!(next.contains("INV6503"), "{next}");
         assert_eq!(f.counterpart(&mut tx, "delivery").await, original);
-        let rows = tx.query(
-            "SELECT l.account_id FROM stock_cost_distribution d
+        let rows = tx
+            .query(
+                "SELECT l.account_id FROM stock_cost_distribution d
              JOIN account_move_line l ON l.move_id=d.account_move_id
              WHERE d.book_id=$1 AND d.product_id=$2 AND d.event='delivery' AND l.debit>0",
-            &[&f.book, &f.item],
-        ).await.unwrap();
+                &[&f.book, &f.item],
+            )
+            .await
+            .unwrap();
         assert_eq!(rows.len(), 1);
         assert_eq!(rows[0].get::<_, i64>(0), original);
-        f.transfer(&mut tx, out, stock.int().unwrap(), customer).await;
+        f.transfer(&mut tx, out, stock.int().unwrap(), customer)
+            .await;
         assert_eq!(f.counterpart(&mut tx, "delivery").await, cost);
         let action: Value = delivery.call(&mut tx, "action_return", ()).await.unwrap();
-        let Value::Map(result) = action else { unreachable!("Return form expected") };
-        let Some(Value::Int(id)) = result.get("res_id") else { unreachable!("Return transfer expected") };
+        let Value::Map(result) = action else {
+            unreachable!("Return form expected")
+        };
+        let Some(Value::Int(id)) = result.get("res_id") else {
+            unreachable!("Return transfer expected")
+        };
         let reversal = delivery.browse([*id]).unwrap();
-        reversal.call::<_, ()>(&mut tx, "action_return_all", ()).await.unwrap();
-        reversal.call::<_, ()>(&mut tx, "action_assign", ()).await.unwrap();
-        reversal.call::<_, ()>(&mut tx, "button_validate", ()).await.unwrap();
+        reversal
+            .call::<_, ()>(&mut tx, "action_return_all", ())
+            .await
+            .unwrap();
+        reversal
+            .call::<_, ()>(&mut tx, "action_assign", ())
+            .await
+            .unwrap();
+        reversal
+            .call::<_, ()>(&mut tx, "button_validate", ())
+            .await
+            .unwrap();
         assert_eq!(f.counterpart(&mut tx, "customer_return").await, original);
     });
 }
@@ -453,7 +680,9 @@ fn stock_on_hand_blocks_asset_changes_but_a_later_expense_change_preserves_the_j
 fn receipt_rules_supply_bill_clearing_both_before_and_after_the_goods_arrive() {
     run(|| async {
         let (_db, initial) = installed(&["valuation", "purchase_stock"], false).await;
-        let mut tx = erp_testkit::begin_audited_fixture(&initial, SUPERUSER_ID).await.unwrap();
+        let mut tx = erp_testkit::begin_audited_fixture(&initial, SUPERUSER_ID)
+            .await
+            .unwrap();
         let f = Config::setup(&mut tx).await;
         account(&mut tx, f.company, "211000", "liability_payable").await;
         let expense = account(&mut tx, f.company, "600000", "expense").await;
@@ -466,30 +695,66 @@ fn receipt_rules_supply_bill_clearing_both_before_and_after_the_goods_arrive() {
                 .set_cell("company_id", Cell::Id(f.company))
                 .set_cell("code", text("BILL"))
                 .set_cell("default_account_id", Cell::Id(expense)),
-        ).await;
+        )
+        .await;
         let clearing = account(&mut tx, f.company, "INV2201", "liability_current").await;
-        let rule = f.publish(
-            &mut tx,
-            f.rule("Inbound clearing")
-                .set_cell("event", text("receipt"))
-                .set_cell("grni_id", Cell::Id(clearing)),
-        ).await;
+        let rule = f
+            .publish(
+                &mut tx,
+                f.rule("Inbound clearing")
+                    .set_cell("event", text("receipt"))
+                    .set_cell("grni_id", Cell::Id(clearing)),
+            )
+            .await;
         let preview = f.preview(&mut tx, "receipt", None, f.today).await;
-        assert!(preview.contains("INV2201") && preview.contains("Inbound clearing"), "{preview}");
-        let item = tx.env().records("product.product").unwrap().browse([f.item]).unwrap();
-        item.write(&mut tx, RawVals::new().set_cell("purchase_method", text("purchase"))).await.unwrap();
+        assert!(
+            preview.contains("INV2201") && preview.contains("Inbound clearing"),
+            "{preview}"
+        );
+        let item = tx
+            .env()
+            .records("product.product")
+            .unwrap()
+            .browse([f.item])
+            .unwrap();
+        item.write(
+            &mut tx,
+            RawVals::new().set_cell("purchase_method", text("purchase")),
+        )
+        .await
+        .unwrap();
         for first_bill in [true, false] {
             let (order, receipt) = f.purchase(&mut tx).await;
             if !first_bill {
-                receipt.call::<_, ()>(&mut tx, "button_validate", ()).await.unwrap();
+                receipt
+                    .call::<_, ()>(&mut tx, "button_validate", ())
+                    .await
+                    .unwrap();
             }
-            let result: Value = order.call(&mut tx, "action_create_vendor_bill", ()).await.unwrap();
-            let Value::Json(action) = result else { unreachable!("Expected a vendor bill action") };
+            let result: Value = order
+                .call(&mut tx, "action_create_vendor_bill", ())
+                .await
+                .unwrap();
+            let Value::Json(action) = result else {
+                unreachable!("Expected a vendor bill action")
+            };
             let id = action["res_id"].as_i64().unwrap();
-            let bill = tx.env().with_company(f.company).unwrap().records("account.move").unwrap().browse([id]).unwrap();
-            bill.call::<_, ()>(&mut tx, "action_post", ()).await.unwrap();
+            let bill = tx
+                .env()
+                .with_company(f.company)
+                .unwrap()
+                .records("account.move")
+                .unwrap()
+                .browse([id])
+                .unwrap();
+            bill.call::<_, ()>(&mut tx, "action_post", ())
+                .await
+                .unwrap();
             if first_bill {
-                receipt.call::<_, ()>(&mut tx, "button_validate", ()).await.unwrap();
+                receipt
+                    .call::<_, ()>(&mut tx, "button_validate", ())
+                    .await
+                    .unwrap();
             }
             let rows = tx.query(
                 "SELECT c.account_id,d.grni_account_id,l.account_id FROM stock_cost_bill_clearing c
@@ -500,7 +765,7 @@ fn receipt_rules_supply_bill_clearing_both_before_and_after_the_goods_arrive() {
             ).await.unwrap();
             assert_eq!(rows.len(), 1);
             for column in 0..3 {
-                assert_eq!(rows[0].get::<_,i64>(column), clearing);
+                assert_eq!(rows[0].get::<_, i64>(column), clearing);
             }
         }
         let replacement = account(&mut tx, f.company, "INV2202", "liability_current").await;
@@ -509,18 +774,26 @@ fn receipt_rules_supply_bill_clearing_both_before_and_after_the_goods_arrive() {
             &mut tx,
             RawVals::new()
                 .set_cell("grni_id", Cell::Id(replacement))
-                .set_cell("change_reason", text("Use the new clearing account for new lines"))
+                .set_cell(
+                    "change_reason",
+                    text("Use the new clearing account for new lines"),
+                )
                 .set_cell("change_from", Cell::Date(tomorrow)),
-        ).await.unwrap();
+        )
+        .await
+        .unwrap();
         let old = f.preview(&mut tx, "receipt", None, f.today).await;
         let new = f.preview(&mut tx, "receipt", None, tomorrow).await;
         assert!(old.contains("INV2201") && new.contains("INV2202"));
-        let historical = tx.query(
-            "SELECT DISTINCT account_id FROM stock_cost_bill_clearing WHERE product_id=$1",
-            &[&f.item],
-        ).await.unwrap();
+        let historical = tx
+            .query(
+                "SELECT DISTINCT account_id FROM stock_cost_bill_clearing WHERE product_id=$1",
+                &[&f.item],
+            )
+            .await
+            .unwrap();
         assert_eq!(historical.len(), 1);
-        assert_eq!(historical[0].get::<_,i64>(0), clearing);
+        assert_eq!(historical[0].get::<_, i64>(0), clearing);
     });
 }
 
@@ -528,20 +801,30 @@ fn receipt_rules_supply_bill_clearing_both_before_and_after_the_goods_arrive() {
 fn neither_the_preview_nor_the_rule_accepts_a_vendor_bill_event() {
     run(|| async {
         let (_db, initial) = installed(&["valuation"], false).await;
-        let mut tx = erp_testkit::begin_audited_fixture(&initial, SUPERUSER_ID).await.unwrap();
+        let mut tx = erp_testkit::begin_audited_fixture(&initial, SUPERUSER_ID)
+            .await
+            .unwrap();
         let f = Config::setup(&mut tx).await;
         for (model, values) in [
             ("stock.posting.rule", f.rule("Unreachable rule")),
-            ("stock.posting.preview", RawVals::new()
-                .set_cell("product_id", Cell::Id(f.item))
-                .set_cell("accounting_date", Cell::Date(f.today))),
+            (
+                "stock.posting.preview",
+                RawVals::new()
+                    .set_cell("product_id", Cell::Id(f.item))
+                    .set_cell("accounting_date", Cell::Date(f.today)),
+            ),
         ] {
             let values = values
                 .set_cell("book_id", Cell::Id(f.book))
                 .set_cell("event", text("vendor_bill"));
             let records = tx.env().records(model).unwrap();
-            let result = tx.savepoint(async |tx| records.create(tx, vec![values]).await).await;
-            assert!(result.is_err(), "{model} still permits the unused vendor bill event");
+            let result = tx
+                .savepoint(async |tx| records.create(tx, vec![values]).await)
+                .await;
+            assert!(
+                result.is_err(),
+                "{model} still permits the unused vendor bill event"
+            );
         }
     });
 }
@@ -550,21 +833,33 @@ fn neither_the_preview_nor_the_rule_accepts_a_vendor_bill_event() {
 fn upgrade_retires_existing_vendor_bill_rules_without_widening_their_scope() {
     run(|| async {
         let (db, initial) = installed(&["valuation"], false).await;
-        let mut tx = erp_testkit::begin_audited_fixture(&initial, SUPERUSER_ID).await.unwrap();
+        let mut tx = erp_testkit::begin_audited_fixture(&initial, SUPERUSER_ID)
+            .await
+            .unwrap();
         let f = Config::setup(&mut tx).await;
         let account = account(&mut tx, f.company, "INV2203", "liability_current").await;
-        let old = f.publish(
-            &mut tx,
-            f.rule("Legacy clearing")
-                .set_cell("event", text("receipt"))
-                .set_cell("grni_id", Cell::Id(account)),
-        ).await;
+        let old = f
+            .publish(
+                &mut tx,
+                f.rule("Legacy clearing")
+                    .set_cell("event", text("receipt"))
+                    .set_cell("grni_id", Cell::Id(account)),
+            )
+            .await;
         let id = old.int().unwrap();
         tx.flush().await.unwrap();
-        tx.execute("UPDATE stock_posting_rule SET event='vendor_bill' WHERE id=$1", &[&id])
-            .await.unwrap();
-        tx.execute("UPDATE ir_module_module SET latest_version='1.9.0' WHERE name='valuation'", &[])
-            .await.unwrap();
+        tx.execute(
+            "UPDATE stock_posting_rule SET event='vendor_bill' WHERE id=$1",
+            &[&id],
+        )
+        .await
+        .unwrap();
+        tx.execute(
+            "UPDATE ir_module_module SET latest_version='1.9.0' WHERE name='valuation'",
+            &[],
+        )
+        .await
+        .unwrap();
         tx.commit().await.unwrap();
         drop(tx);
         drop(old);
@@ -573,13 +868,31 @@ fn upgrade_retires_existing_vendor_bill_rules_without_widening_their_scope() {
         let upgraded = Box::pin(system.button_immediate_upgrade(
             &system.system_env(Context::new()),
             &[erp_modules::ModuleName::new("valuation").unwrap()],
-        )).await.unwrap();
+        ))
+        .await
+        .unwrap();
         assert!(upgraded.post_commit.is_clean());
         let mut tx = upgraded.orm.begin(SUPERUSER_ID).await.unwrap();
-        let retired = tx.env().records("stock.posting.rule").unwrap().browse([id]).unwrap();
-        assert_eq!(retired.cell(&mut tx, "retired_vendor_bill").await.unwrap(), Cell::Bool(true));
-        assert_eq!(retired.cell(&mut tx, "published").await.unwrap(), Cell::Bool(false));
-        assert!(retired.call::<_, ()>(&mut tx, "action_publish", ()).await.is_err());
+        let retired = tx
+            .env()
+            .records("stock.posting.rule")
+            .unwrap()
+            .browse([id])
+            .unwrap();
+        assert_eq!(
+            retired.cell(&mut tx, "retired_vendor_bill").await.unwrap(),
+            Cell::Bool(true)
+        );
+        assert_eq!(
+            retired.cell(&mut tx, "published").await.unwrap(),
+            Cell::Bool(false)
+        );
+        assert!(
+            retired
+                .call::<_, ()>(&mut tx, "action_publish", ())
+                .await
+                .is_err()
+        );
         for event in ["receipt", "delivery"] {
             let selected = f.preview(&mut tx, event, None, f.today).await;
             assert!(!selected.contains("INV2203"), "{selected}");

@@ -1,6 +1,6 @@
 -- Never select costs here. The caller has read access to every requested invoice item.
 WITH draft AS (
-    SELECT l.id,k.move_id AS root,l.company_id,l.delivery_lot_choice,
+    SELECT l.id,k.move_id AS root,l.company_id,l.delivery_lot_choice,l.delivery_return_id,
            round(l.quantity*m.uom_factor/m.product_uom_factor,m.product_unit_digits::integer) AS qty,
            l.analytic_reversal_line_id AS original,a.move_type='out_refund' AS refund
     FROM account_move_line l
@@ -31,14 +31,17 @@ WITH draft AS (
     FROM draft x
     JOIN stock_cost_distribution d ON d.sale_root_move_id=x.root AND d.company_id=x.company_id
     LEFT JOIN LATERAL (
-        SELECT sum(quantity) qty,
+        SELECT sum(quantity) FILTER (WHERE original_line_id IS NULL) qty,
                sum(quantity) FILTER (WHERE COALESCE(original_line_id,invoice_line_id)=x.original) billed,
-               sum(quantity) FILTER (WHERE original_line_id IS NOT NULL) credits
+               sum(quantity) FILTER (WHERE original_line_id IS NOT NULL AND return_id=x.delivery_return_id) credits
         FROM stock_cost_sale_clearing
         WHERE distribution_id=d.id AND NOT retired
     ) c ON true
     LEFT JOIN LATERAL (
-        SELECT sum(quantity) qty FROM stock_cost_allocation WHERE source_id=d.id AND kind='return'
+        SELECT sum(CASE WHEN x.refund THEN a.billed_quantity ELSE a.quantity-COALESCE(a.billed_quantity,0) END) qty
+        FROM stock_cost_allocation a JOIN stock_cost_distribution z ON z.id=a.distribution_id
+        JOIN stock_move m ON m.id=z.move_id
+        WHERE a.source_id=d.id AND a.kind='return' AND (NOT x.refund OR m.picking_id=x.delivery_return_id)
     ) r ON true
     WHERE d.lot_id IS NOT NULL AND d.delivered_cogs_id IS NOT NULL
     UNION ALL

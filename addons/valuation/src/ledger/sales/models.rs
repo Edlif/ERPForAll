@@ -37,6 +37,8 @@ struct SaleClearing {
     invoice_line_id: erp_sdk::BigInt,
     #[field(bigint)]
     original_line_id: Option<erp_sdk::BigInt>,
+    #[field(many2one, comodel = "stock.picking", ondelete = "restrict")]
+    return_id: Option<RecId>,
     #[field(many2one, comodel = "stock.cost.distribution", ondelete = "restrict")]
     distribution_id: Option<RecId>,
     #[field(many2one, comodel = "stock.lot", ondelete = "restrict")]

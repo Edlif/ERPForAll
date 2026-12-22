@@ -2,7 +2,7 @@
 -- conversion even after the delivered quantities have been moved onto backorders.
 SELECT a.id,l.id,a.company_id,l.product_id,k.sale_line_id,k.move_id,b.id,src.warehouse_id,
        round(l.quantity*m.uom_factor/m.product_uom_factor,m.product_unit_digits::integer),
-       a.move_type='out_refund',l.analytic_reversal_line_id,l.delivery_lot_choice
+       a.move_type='out_refund',l.analytic_reversal_line_id,l.delivery_lot_choice,l.delivery_return_id
 FROM account_move a
 JOIN account_move_line l ON l.move_id=a.id AND l.display_type='product'
 JOIN sale_invoice_item i ON i.invoice_item_id=l.id

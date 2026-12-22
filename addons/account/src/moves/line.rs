@@ -236,6 +236,9 @@ pub struct AccountMoveLine {
     /// Label.
     #[field(char, string = "Label")]
     pub name: Option<Arc<str>>,
+    /// Optional return source of a credit item. Inventory rechecks the source at posting.
+    #[field(bigint, readonly = true, copy = false)]
+    pub delivery_return_id: Option<erp_sdk::BigInt>,
     /// The optional sales delivery integration resolves and validates these choices at posting.
     #[field(text, copy = false, string = "Lots to bill (Name=Quantity per line)")]
     pub delivery_lot_choice: Option<Arc<str>>,

@@ -14,7 +14,7 @@ WITH images AS (
 INSERT INTO stock_posting_revision(company_id,book_id,rule_id,action,actor_id,actor_name,changed_at,effective_from,account_change,reason,before_values,after_values,changes)
 SELECT (v->>'company_id')::bigint, coalesce(v->>'book_id',v->>'id')::bigint,
        CASE WHEN v ? 'book_id' THEN (v->>'id')::bigint END,action,$4,
-       (SELECT coalesce(p.name,u.login) FROM res_users u LEFT JOIN res_partner p ON p.id=u.partner_id WHERE u.id=$4),
+       (SELECT coalesce(to_jsonb(u)->>'name',p.name,u.login) FROM res_users u LEFT JOIN res_partner p ON p.id=u.partner_id WHERE u.id=$4),
        now() AT TIME ZONE 'UTC', coalesce($3::date, CASE WHEN action='End date' THEN (v->>'effective_to')::date ELSE (v->>'effective_from')::date END),
        $6, $5,old::text,new::text,
        (SELECT string_agg(k || ' · ' || coalesce(old->>k,'—') || ' → ' || coalesce(new->>k,'—'),chr(10) ORDER BY k)

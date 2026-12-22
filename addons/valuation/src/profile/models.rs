@@ -57,11 +57,17 @@ pub(super) struct PostingVersion {
         string = "Cost of goods sold"
     )]
     pub cogs_id: Option<RecId>,
-    #[field(many2one,comodel="account.account",ondelete="restrict",check_company=true,string="Stock Interim (Delivered)")]
+    #[field(
+        many2one,
+        comodel = "account.account",
+        ondelete = "restrict",
+        check_company = true,
+        string = "Stock Interim (Delivered)"
+    )]
     pub delivered_interim_id: Option<RecId>,
-    #[field(date,copy=false,string="Account changes from")]
+    #[field(date, copy = false, string = "Account changes from")]
     pub change_from: Option<Date>,
-    #[field(text,copy=false,string="Reason for published change")]
+    #[field(text, copy = false, string = "Reason for published change")]
     pub change_reason: Option<Arc<str>>,
     #[field(
         many2one,
@@ -141,13 +147,30 @@ pub(super) struct PostingVersion {
 pub(super) struct PostingBook {
     #[field(selection, selection = [("primary", "Primary general ledger"), ("shadow", "Parallel management ledger"), ("simulation", "What-if simulation")], default = "primary", required = true)]
     pub purpose: Option<Arc<str>>,
-    #[field(date,string="Recognise sales costs on invoices from")]
+    #[field(date, string = "Recognise sales costs on invoices from")]
     pub delivered_interim_from: Option<Date>,
-    #[field(one2many,comodel="stock.posting.revision",inverse_name="book_id",readonly=true,copy=false,string="Configuration history")]
+    #[field(
+        one2many,
+        comodel = "stock.posting.revision",
+        inverse_name = "book_id",
+        readonly = true,
+        copy = false,
+        string = "Configuration history"
+    )]
     pub revision_ids: Vec<RecId>,
-    #[field(text,compute="_account_guidance",string="Optional accounts and operations")]
+    #[field(
+        text,
+        compute = "_account_guidance",
+        string = "Optional accounts and operations"
+    )]
     pub account_guidance: Option<Arc<str>>,
-    #[field(text,compute="_delivered_balance",compute_sudo=false,groups="account.group_account_readonly",string="Stock Interim (Delivered) by sales order line in book currency")]
+    #[field(
+        text,
+        compute = "_delivered_balance",
+        compute_sudo = false,
+        groups = "account.group_account_readonly",
+        string = "Stock Interim (Delivered) by sales order line in book currency"
+    )]
     pub delivered_balance: Option<Arc<str>>,
     #[field(selection, selection = [("company", "Company and product"), ("site", "Company, warehouse and product")], default = "company", required = true, string = "Cost pool")]
     pub cost_scope: Option<Arc<str>>,
@@ -247,11 +270,30 @@ pub(super) struct PostingRule {
         string = "Warehouse"
     )]
     pub site_id: Option<RecId>,
-    #[field(many2one,comodel="stock.location",ondelete="restrict",check_company=true,string="Inventory loss location")]
+    #[field(
+        many2one,
+        comodel = "stock.location",
+        ondelete = "restrict",
+        check_company = true,
+        string = "Inventory loss location"
+    )]
     pub loss_location_id: Option<RecId>,
-    #[field(one2many,comodel="stock.posting.revision",inverse_name="rule_id",readonly=true,copy=false,string="Configuration history")]
+    #[field(
+        one2many,
+        comodel = "stock.posting.revision",
+        inverse_name = "rule_id",
+        readonly = true,
+        copy = false,
+        string = "Configuration history"
+    )]
     pub revision_ids: Vec<RecId>,
-    #[field(boolean,readonly=true,copy=false,default=false,string="Retired vendor bill rule — use the receipt accounts")]
+    #[field(
+        boolean,
+        readonly = true,
+        copy = false,
+        default = false,
+        string = "Retired vendor bill rule — use the receipt accounts"
+    )]
     pub retired_vendor_bill: bool,
     #[field(selection, selection = [("receipt","Supplier receipt"),("delivery","Customer delivery"),("customer_return","Customer return"),("vendor_return","Vendor return"),("inventory_gain","Inventory gain"),("inventory_loss","Inventory loss"),("opening","Opening balance"),("standard_revaluation","Standard revaluation"),("period_close","Period close"),("transit","Transfer"),("nrv","Net realisable value"),("landed_cost","Landed cost"),("production_receipt","Production receipt"),("production_issue","Production issue")], string="Operation")]
     pub event: Option<Arc<str>>,

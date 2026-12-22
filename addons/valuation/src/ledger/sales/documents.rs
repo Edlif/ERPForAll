@@ -111,8 +111,9 @@ pub(crate) async fn invoice(invoices: &Records, tx: &mut Transaction, date: Date
                     "Create the credit from the original invoice to identify the billed lots.",
                 ));
             }
+            let transfer: Option<i64> = row.try_get(12).map_err(decode)?;
             for credit in tx.query(include_str!("credits.sql"),
-                &[&sale.company, &sale.root, &item.original, &date]).await? {
+                &[&sale.company, &sale.root, &item.original, &date, &transfer]).await? {
                 let mut part = Part {
                     delivery: credit.try_get(0).map_err(decode)?,
                     lot: credit.try_get(1).map_err(decode)?,

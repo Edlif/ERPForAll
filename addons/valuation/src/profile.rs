@@ -12,6 +12,6 @@ mod validation;
 
 pub(crate) use resolve::policy_lock as lock_policy_epoch;
 pub(crate) use resolve::{
-    PostingProfile, is_enabled, lock_posting_policy, resolve, resolve_target,
-    select_effective_profile, shadow_profiles, select_at, shadows_at,
+    PostingProfile, is_enabled, lock_posting_policy, resolve, resolve_target, select_at,
+    select_effective_profile, shadow_profiles, shadows_at,
 };

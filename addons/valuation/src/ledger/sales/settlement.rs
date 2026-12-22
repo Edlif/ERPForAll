@@ -15,7 +15,9 @@ pub(in crate::ledger) async fn match_delivery(
          RETURNING lot_id,-quantity,-value,journal_id,counterpart_account_id,analytic_account_id,recognition_date",
         &[&id, &sale.line, &sale.root, &cogs, &sale.company, &sale.book, &sale.product],
     ).await?;
-    let row = result.first().ok_or_else(|| Error::invariant("Missing valued delivery."))?;
+    let row = result
+        .first()
+        .ok_or_else(|| Error::invariant("Missing valued delivery."))?;
     let mut delivered = Part {
         delivery: Some(id),
         lot: row.try_get(0).map_err(decode)?,
@@ -89,8 +91,9 @@ pub(in crate::ledger) async fn restate(
     company: i64,
     date: Date,
 ) -> Result<()> {
-    let issues = tx.query(
-        "SELECT d.id,d.product_id,d.book_id,d.sale_line_id,d.sale_root_move_id,d.lot_id,
+    let issues = tx
+        .query(
+            "SELECT d.id,d.product_id,d.book_id,d.sale_line_id,d.sale_root_move_id,d.lot_id,
                 d.journal_id,d.counterpart_account_id,d.delivered_cogs_id,d.analytic_account_id,
                 -d.quantity-COALESCE((SELECT sum(a.quantity) FROM stock_cost_allocation a
                     WHERE a.source_id=d.id AND a.kind='return'),0),s.amount
@@ -98,8 +101,9 @@ pub(in crate::ledger) async fn restate(
          JOIN stock_cost_distribution d ON d.id=s.distribution_id AND d.company_id=s.company_id
          WHERE s.company_id=$1 AND s.adjustment_id=$2 AND d.delivered_cogs_id IS NOT NULL
          ORDER BY d.sale_root_move_id,d.id",
-        &[&company,&adjustment],
-    ).await?;
+            &[&company, &adjustment],
+        )
+        .await?;
     for row in issues {
         let id: i64 = row.try_get(0).map_err(decode)?;
         let sale = Sale {

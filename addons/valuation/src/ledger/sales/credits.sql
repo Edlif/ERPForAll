@@ -11,12 +11,14 @@ WITH billed AS (
 )
 SELECT b.distribution_id,b.lot_id,l.name,b.qty,b.value,b.interim_id,b.cogs_id,b.analytic_account_id,
        COALESCE((
-           SELECT sum(a.quantity) FROM stock_cost_allocation a
+           SELECT sum(a.billed_quantity) FROM stock_cost_allocation a
            JOIN stock_cost_distribution r ON r.id=a.distribution_id
+           JOIN stock_move m ON m.id=r.move_id AND m.picking_id=$5
            WHERE a.source_id=b.distribution_id AND a.kind='return' AND r.recognition_date <= $4
        ),0) + COALESCE((
            SELECT sum(c.quantity) FROM stock_cost_sale_clearing c
-           WHERE c.distribution_id=b.distribution_id AND c.original_line_id IS NOT NULL AND NOT c.retired
+           WHERE c.distribution_id=b.distribution_id AND c.return_id=$5 AND c.original_line_id IS NOT NULL AND NOT c.retired
        ),0) AS returned
 FROM billed b LEFT JOIN stock_lot l ON l.id=b.lot_id
+WHERE (b.distribution_id IS NULL) = ($5::bigint IS NULL)
 ORDER BY b.distribution_id NULLS LAST,b.lot_id

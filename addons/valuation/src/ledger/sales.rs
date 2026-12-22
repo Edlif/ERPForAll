@@ -4,11 +4,13 @@
 //! When invoiced first, replace only the delivered slice of the estimate on the dispatch date.
 use super::{store::Unit, *};
 
+mod credit;
 mod documents;
 mod lots;
 mod models;
 mod settlement;
 
+pub(super) use credit::on_return;
 pub(crate) use documents::invoice;
 pub(super) use settlement::{match_delivery, restate};
 
@@ -107,8 +109,10 @@ impl Sale {
             "INSERT INTO stock_cost_sale_clearing
              (company_id,book_id,product_id,root_move_id,sale_line_id,invoice_id,invoice_line_id,
               original_line_id,distribution_id,lot_id,interim_id,cogs_id,analytic_account_id,
-              journal_id,account_move_id,recognition_date,quantity,value,retired)
-             VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,false)",
+              journal_id,account_move_id,recognition_date,quantity,value,retired,return_id)
+             VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,false,
+                     CASE WHEN $8::bigint IS NOT NULL THEN
+                     (SELECT delivery_return_id FROM account_move_line WHERE id=$7) END)",
             &[&self.company,&self.book,&self.product,&self.root,&self.line,&item.invoice,
               &item.line,&item.original,&part.delivery,&part.lot,&accounts.interim,&accounts.cogs,
               &accounts.center,&accounts.journal,&voucher,&date,&part.qty,&part.value],

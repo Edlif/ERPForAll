@@ -81,14 +81,27 @@ impl PostingVersion {
     ) -> Result<Records> {
         let records = this.as_records();
         records.check_access(tx, Operation::Create).await?;
-        if vals.iter().any(|v| v.contains("retired_vendor_bill") || v.contains("revision_ids")) {
-            return Err(Error::validation("The upgrade marker and change history are managed by the system."));
+        if vals
+            .iter()
+            .any(|v| v.contains("retired_vendor_bill") || v.contains("revision_ids"))
+        {
+            return Err(Error::validation(
+                "The upgrade marker and change history are managed by the system.",
+            ));
         }
         // Server-side validation also covers defaults, imports and nested one-to-many creates.
         tx.savepoint(async move |tx| {
             let created: Records = sup.call(tx, records, (vals,)).await?;
             verify(&created, tx, &BTreeMap::new()).await?;
-            history::record(tx,&created,table(is_book(&created)?),BTreeMap::new(),None,false).await?;
+            history::record(
+                tx,
+                &created,
+                table(is_book(&created)?),
+                BTreeMap::new(),
+                None,
+                false,
+            )
+            .await?;
             Ok(created)
         })
         .await
@@ -129,7 +142,7 @@ impl PostingVersion {
                     };
                     validate_end_dates(old_ends.values().copied(), *new_end)?;
                 }
-                let change=history::prepare(tx,records,book,&vals,records.env().context_today()?).await?;
+                let change=history::prepare(tx,records,book,&vals).await?;
                 vals.insert("change_from".into(),Cell::Null);
                 vals.insert("change_reason".into(),Cell::Null);
                 Some(change)
@@ -159,11 +172,12 @@ impl PostingVersion {
             ));
         }
         tx.savepoint(async move |tx| {
-            let name=table(is_book(records)?);
-            let before=history::snapshots(tx,name,&records.ids()).await?;
-            history::record(tx,records,name,before,None,true).await?;
+            let name = table(is_book(records)?);
+            let before = history::snapshots(tx, name, &records.ids()).await?;
+            history::record(tx, records, name, before, None, true).await?;
             sup.call(tx, records, ()).await
-        }).await
+        })
+        .await
     }
     #[method(override)]
     async fn upsert(
