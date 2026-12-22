@@ -46,13 +46,15 @@ impl StockMove {
         args: StepArgs,
     ) -> Result<StepOutcome> {
         if !this.env().su() {
-            let worker =
-                erp_sdk::script::XmlId::parse(WORKER).map_err(|e| Error::invariant(e.to_string()))?;
+            let worker = erp_sdk::script::XmlId::parse(WORKER)
+                .map_err(|e| Error::invariant(e.to_string()))?;
             let actor = erp_sdk::script::env_ref(tx, this.env(), &worker, true)
                 .await?
                 .ok_or_else(|| Error::invariant("Missing stock reservation scheduler."))?;
             if actor.model_name() != "res.users" || actor.int()? != this.env().uid() {
-                return Err(Error::access("Only the stock reservation scheduler may run this job."));
+                return Err(Error::access(
+                    "Only the stock reservation scheduler may run this job.",
+                ));
             }
         }
         let seen = |key: &str| {

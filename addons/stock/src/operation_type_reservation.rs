@@ -141,14 +141,20 @@ pub(crate) async fn reschedule(
         ("stock.picking.type", "reservation_days_before_priority"),
         ("res.company", "tz"),
     ] {
-        if !tx.has_field_access(env, model, field, FieldOp::Read).await? {
+        if !tx
+            .has_field_access(env, model, field, FieldOp::Read)
+            .await?
+        {
             return Err(Error::access(format!(
                 "Reading {model}.{field} is required to reschedule stock moves."
             )));
         }
     }
     let model = env.records("stock.move")?;
-    model.browse(ids.iter().copied())?.check_access(tx, erp_sdk::Operation::Write).await?;
+    model
+        .browse(ids.iter().copied())?
+        .check_access(tx, erp_sdk::Operation::Write)
+        .await?;
     crate::move_counters::lock_move_roots(tx, &ids, &[]).await?;
     for (date, ids) in groups {
         model

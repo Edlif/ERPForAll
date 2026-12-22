@@ -48,7 +48,10 @@ async fn submit(records: &Records, tx: &mut Transaction, keep: Option<bool>) -> 
             ("view_picking_backorder_choice", "Remaining demand")
         }
         Err(error) => {
-            let Some(warning) = error.source().and_then(|cause| cause.downcast_ref::<Warning>()) else {
+            let Some(warning) = error
+                .source()
+                .and_then(|cause| cause.downcast_ref::<Warning>())
+            else {
                 return Err(error);
             };
             let choice = match keep {
@@ -56,7 +59,10 @@ async fn submit(records: &Records, tx: &mut Transaction, keep: Option<bool>) -> 
                 Some(true) => 1,
                 Some(false) => 2,
             };
-            context.insert("stock_negative_warning".into(), Value::str(warning.0.as_str()));
+            context.insert(
+                "stock_negative_warning".into(),
+                Value::str(warning.0.as_str()),
+            );
             context.insert("stock_negative_choice".into(), Value::Int(choice));
             ("view_picking_negative_stock", "Negative stock")
         }
@@ -66,7 +72,9 @@ async fn submit(records: &Records, tx: &mut Transaction, keep: Option<bool>) -> 
         &[&form],
     ).await?;
     let [row] = rows.as_slice() else {
-        return Err(Error::invariant(format!("The transfer decision form {form} is missing.")));
+        return Err(Error::invariant(format!(
+            "The transfer decision form {form} is missing."
+        )));
     };
     let view = row
         .try_get::<_, i64>(0)

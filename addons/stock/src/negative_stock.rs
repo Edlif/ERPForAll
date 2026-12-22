@@ -101,13 +101,21 @@ pub(super) async fn check(
     let mut lines = Vec::new();
     for balance in deficits {
         let key = balance.key;
-        let delta = takes.get(&key).ok_or_else(|| Error::invariant("Missing stock change."))?;
+        let delta = takes
+            .get(&key)
+            .ok_or_else(|| Error::invariant("Missing stock change."))?;
         let before = balance.quantity - *delta;
-        let product = products.get(&key.product_id).ok_or_else(|| Error::invariant("Missing product."))?;
-        let location = locations.get(&key.location_id).ok_or_else(|| Error::invariant("Missing location."))?;
+        let product = products
+            .get(&key.product_id)
+            .ok_or_else(|| Error::invariant("Missing product."))?;
+        let location = locations
+            .get(&key.location_id)
+            .ok_or_else(|| Error::invariant("Missing location."))?;
         let mut item = format!("{product} at {location}");
         if let Some(id) = key.lot_id {
-            let name = lots.get(&id).ok_or_else(|| Error::invariant("Missing lot."))?;
+            let name = lots
+                .get(&id)
+                .ok_or_else(|| Error::invariant("Missing lot."))?;
             item.push_str(&format!(" · Lot {name}"));
         }
         if let Some(id) = key.package_id {
@@ -124,9 +132,12 @@ pub(super) async fn check(
     }
     lines.sort();
     let text = lines.join("\n");
-    if tx.extension::<Accepted>().0.as_ref().is_some_and(|(picking, previous)| {
-        id == *picking && previous.as_ref() == text
-    }) {
+    if tx
+        .extension::<Accepted>()
+        .0
+        .as_ref()
+        .is_some_and(|(picking, previous)| id == *picking && previous.as_ref() == text)
+    {
         return Ok(());
     }
     Err(Error::user("Review negative stock before validating.").with_source(Warning(text)))
@@ -162,7 +173,9 @@ impl StockPicking {
         let id = records.ensure_one()?.int()?;
         let context = this.env().context();
         let Some(Value::Str(text)) = context.get("stock_negative_warning") else {
-            return Err(Error::user("Reopen the transfer to review its current stock."));
+            return Err(Error::user(
+                "Reopen the transfer to review its current stock.",
+            ));
         };
         let method = match context.get("stock_negative_choice") {
             Some(Value::Int(1)) => "action_keep_backorder",

@@ -301,9 +301,10 @@ impl StockMove {
         let relinked = vals.contains("picking_id");
         let referenced = relinked || names(&vals, "reference_ids");
         let deadline = vals.contains("date_deadline");
-        let schedule = relinked || ["priority", "date", "picking_type_id"]
-            .iter()
-            .any(|field| vals.contains(field));
+        let schedule = relinked
+            || ["priority", "date", "picking_type_id"]
+                .iter()
+                .any(|field| vals.contains(field));
         if records.is_empty() || !(units || counted || referenced || deadline || schedule) {
             return sup.call(tx, records, (vals,)).await;
         }
@@ -659,7 +660,8 @@ impl StockPicking {
             sup.call(tx, records, (vals,)).await?;
         }
         if schedule {
-            crate::operation_type_reservation::reschedule(records.env(), tx, &[], &records.ids()).await?;
+            crate::operation_type_reservation::reschedule(records.env(), tx, &[], &records.ids())
+                .await?;
         }
         if reevaluate {
             tx.flush().await?;
