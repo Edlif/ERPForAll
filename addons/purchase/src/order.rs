@@ -257,6 +257,46 @@ pub struct PurchaseOrder {
         string = "Total"
     )]
     pub amount_total: Decimal,
+    #[field(
+        one2many,
+        comodel = "purchase.deposit.item",
+        inverse_name = "order_id",
+        readonly = true,
+        copy = false
+    )]
+    pub deposit_item_ids: Vec<RecId>,
+    #[field(
+        monetary,
+        currency_field = "currency_id",
+        compute = "_compute_advance_amounts",
+        readonly = true,
+        string = "Billed"
+    )]
+    pub advance_invoiced: Decimal,
+    #[field(
+        monetary,
+        currency_field = "currency_id",
+        compute = "_compute_advance_amounts",
+        readonly = true,
+        string = "Paid"
+    )]
+    pub advance_paid: Decimal,
+    #[field(
+        monetary,
+        currency_field = "currency_id",
+        compute = "_compute_advance_amounts",
+        readonly = true,
+        string = "Deducted"
+    )]
+    pub advance_deducted: Decimal,
+    #[field(
+        monetary,
+        currency_field = "currency_id",
+        compute = "_compute_advance_amounts",
+        readonly = true,
+        string = "Open"
+    )]
+    pub advance_open: Decimal,
     /// How many vendor bills and refunds of the order the caller may read
     /// (`crate::bill_buttons`).
     #[field(integer, compute = "_compute_invoice_count", string = "Bill Count")]

@@ -70,52 +70,8 @@ struct DepositItem {
     bill_line_id: Option<RecId>,
 }
 
-#[extend(PurchaseOrder, addon = "purchase")]
-struct AdvanceAmounts {
-    #[field(
-        one2many,
-        comodel = "purchase.deposit.item",
-        inverse_name = "order_id",
-        readonly = true,
-        copy = false
-    )]
-    deposit_item_ids: Vec<RecId>,
-    #[field(
-        monetary,
-        currency_field = "currency_id",
-        compute = "_compute_advance_amounts",
-        readonly = true,
-        string = "Billed"
-    )]
-    advance_invoiced: Decimal,
-    #[field(
-        monetary,
-        currency_field = "currency_id",
-        compute = "_compute_advance_amounts",
-        readonly = true,
-        string = "Paid"
-    )]
-    advance_paid: Decimal,
-    #[field(
-        monetary,
-        currency_field = "currency_id",
-        compute = "_compute_advance_amounts",
-        readonly = true,
-        string = "Deducted"
-    )]
-    advance_deducted: Decimal,
-    #[field(
-        monetary,
-        currency_field = "currency_id",
-        compute = "_compute_advance_amounts",
-        readonly = true,
-        string = "Open"
-    )]
-    advance_open: Decimal,
-}
-
 #[methods(PurchaseOrder, addon = "purchase")]
-impl AdvanceAmounts {
+impl PurchaseOrder {
     #[compute(
         depends = ["deposit_item_ids", "state", "deposit_item_ids.bill_line_id.price_total", "deposit_item_ids.bill_id.state", "deposit_item_ids.bill_id.amount_residual"],
         depends_context = ["uid", "allowed_company_ids"]
@@ -130,10 +86,10 @@ impl AdvanceAmounts {
                 Some(order) => POLICY.balance(tx, this.env(), order.get(), false).await?,
                 None => advance::Balance::default(),
             };
-            out.set(index, AdvanceAmounts::ADVANCE_INVOICED, balance.invoiced)?;
-            out.set(index, AdvanceAmounts::ADVANCE_PAID, balance.paid)?;
-            out.set(index, AdvanceAmounts::ADVANCE_DEDUCTED, balance.deducted)?;
-            out.set(index, AdvanceAmounts::ADVANCE_OPEN, balance.open())?;
+            out.set(index, PurchaseOrder::ADVANCE_INVOICED, balance.invoiced)?;
+            out.set(index, PurchaseOrder::ADVANCE_PAID, balance.paid)?;
+            out.set(index, PurchaseOrder::ADVANCE_DEDUCTED, balance.deducted)?;
+            out.set(index, PurchaseOrder::ADVANCE_OPEN, balance.open())?;
         }
         Ok(())
     }

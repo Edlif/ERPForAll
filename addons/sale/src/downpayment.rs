@@ -30,44 +30,8 @@ pub(super) const POLICY: advance::Policy = advance::Policy {
              AND m.id<>$2 AND m.state IN ('draft','posted') AND i.display_type='product'",
 };
 
-#[extend(SaleOrder, addon = "sale")]
-struct AdvanceAmounts {
-    #[field(
-        monetary,
-        currency_field = "currency_id",
-        compute = "_compute_advance_amounts",
-        readonly = true,
-        string = "Invoiced"
-    )]
-    advance_invoiced: Decimal,
-    #[field(
-        monetary,
-        currency_field = "currency_id",
-        compute = "_compute_advance_amounts",
-        readonly = true,
-        string = "Paid"
-    )]
-    advance_paid: Decimal,
-    #[field(
-        monetary,
-        currency_field = "currency_id",
-        compute = "_compute_advance_amounts",
-        readonly = true,
-        string = "Deducted"
-    )]
-    advance_deducted: Decimal,
-    #[field(
-        monetary,
-        currency_field = "currency_id",
-        compute = "_compute_advance_amounts",
-        readonly = true,
-        string = "Open"
-    )]
-    advance_open: Decimal,
-}
-
 #[methods(SaleOrder, addon = "sale")]
-impl AdvanceAmounts {
+impl SaleOrder {
     #[compute(
         depends = [
             "order_line.invoice_item_link_ids",
@@ -88,10 +52,10 @@ impl AdvanceAmounts {
                 Some(order) => POLICY.balance(tx, this.env(), order.get(), false).await?,
                 None => advance::Balance::default(),
             };
-            out.set(index, AdvanceAmounts::ADVANCE_INVOICED, balance.invoiced)?;
-            out.set(index, AdvanceAmounts::ADVANCE_PAID, balance.paid)?;
-            out.set(index, AdvanceAmounts::ADVANCE_DEDUCTED, balance.deducted)?;
-            out.set(index, AdvanceAmounts::ADVANCE_OPEN, balance.open())?;
+            out.set(index, SaleOrder::ADVANCE_INVOICED, balance.invoiced)?;
+            out.set(index, SaleOrder::ADVANCE_PAID, balance.paid)?;
+            out.set(index, SaleOrder::ADVANCE_DEDUCTED, balance.deducted)?;
+            out.set(index, SaleOrder::ADVANCE_OPEN, balance.open())?;
         }
         Ok(())
     }
