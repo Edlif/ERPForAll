@@ -356,6 +356,7 @@ impl Config {
                 ),
         )
         .await;
+        let order = order.with_env(tx.env().with_company(self.company).unwrap());
         order.call::<_, ()>(tx, "button_confirm", ()).await.unwrap();
         let incoming = order.related(tx, "direct_receipt_id").await.unwrap();
         (order, incoming)
