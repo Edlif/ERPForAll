@@ -3777,7 +3777,7 @@ test.each(["list", "form"])("View Fields opens the authorized list with an exact
     return new Response(JSON.stringify(value), { headers: { "Content-Type": "application/json" } });
   }));
   const root = host(); app = new HumanApp(root, bootstrap); await app.start();
-  if (mode === "list") expect(root.querySelector("th.sortable-column")?.title).toContain("Name (name)\nType: char\nWidget: char");
+  if (mode === "list") expect(root.querySelector<HTMLTableCellElement>("th.sortable-column")?.title).toContain("Name (name)\nType: char\nWidget: char");
   root.querySelector<HTMLButtonElement>(".debug-menu-button")!.click();
   const shortcut = () => [...root.querySelectorAll<HTMLButtonElement>(".debug-menu-dropdown button")].find(item => item.textContent?.includes("View Fields"));
   await vi.waitFor(() => expect(shortcut()).toBeDefined());
