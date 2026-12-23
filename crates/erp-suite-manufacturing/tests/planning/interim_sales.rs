@@ -67,20 +67,21 @@ fn a_billed_lot_clears_interim_once_in_both_document_orders() {
                 .set_cell("default_account_id", Cell::Id(income)),
         )
         .await;
+        let start = Date::from_days(today.days() - 40);
         let ledger = create(
             &mut tx,
             "stock.posting.book",
             RawVals::new()
                 .set_cell("company_id", Cell::Id(company))
                 .set_cell("name", text("Invoice-date COGS"))
-                .set_cell("effective_from", Cell::Date(today))
+                .set_cell("effective_from", Cell::Date(start))
                 .set_cell("method", text("specific"))
                 .set_cell("journal_id", Cell::Id(journal.int().unwrap()))
                 .set_cell("asset_id", Cell::Id(asset))
                 .set_cell("grni_id", Cell::Id(grni))
                 .set_cell("cogs_id", Cell::Id(cogs))
                 .set_cell("adjustment_id", Cell::Id(adjustment))
-                .set_cell("delivered_interim_from", Cell::Date(today))
+                .set_cell("delivered_interim_from", Cell::Date(start))
                 .set_cell("delivered_interim_id", Cell::Id(interim)),
         )
         .await;
@@ -142,7 +143,15 @@ fn a_billed_lot_clears_interim_once_in_both_document_orders() {
             .int()
             .unwrap();
 
-        for (invoice_first, running_expense) in [(false, 30), (true, 60)] {
+        // The same-day sale, both sides of month-end and a credit before dispatch.
+        for (offset, running_expense, credit_first) in [
+            (0, 30, false),
+            (-32, 60, false),
+            (32, 90, false),
+            (-1, 120, true),
+        ] {
+            let invoice_first = offset < 0;
+            let day = Date::from_days(today.days() + offset);
             let order = create(
                 &mut tx,
                 "sale.order",
@@ -176,32 +185,18 @@ fn a_billed_lot_clears_interim_once_in_both_document_orders() {
                     .unwrap();
                 assert_eq!(posted_balance(&mut tx, interim).await, Decimal::from(30));
             }
-            let action: Value = order
-                .call(&mut tx, "action_create_draft_invoice", ())
-                .await
-                .unwrap();
-            let Value::Map(action) = action else {
-                unreachable!("Expected the invoice action")
-            };
-            let Some(Value::Int(id)) = action.get("res_id") else {
-                unreachable!("Missing invoice")
-            };
-            let invoice = tx
-                .env()
-                .records("account.move")
-                .unwrap()
-                .browse([*id])
-                .unwrap();
-            if !invoice_first {
-                let yesterday = Date::from_days(today.days() - 1);
+            let invoice = document(&mut tx, &order, "action_create_draft_invoice").await;
+            let item = invoice.related(&mut tx, "invoice_line_ids").await.unwrap();
+            if offset == 0 {
+                let before_start = Date::from_days(start.days() - 1);
                 let backdated = tx
                     .savepoint(async |tx| {
                         invoice
                             .write(
                                 tx,
                                 RawVals::new()
-                                    .set_cell("date", Cell::Date(yesterday))
-                                    .set_cell("invoice_date", Cell::Date(yesterday)),
+                                    .set_cell("date", Cell::Date(before_start))
+                                    .set_cell("invoice_date", Cell::Date(before_start)),
                             )
                             .await?;
                         invoice.call::<_, ()>(tx, "action_post", ()).await
@@ -215,7 +210,6 @@ fn a_billed_lot_clears_interim_once_in_both_document_orders() {
                 );
                 assert_eq!(posted_balance(&mut tx, interim).await, Decimal::from(30));
                 assert_eq!(invoice.cell(&mut tx, "state").await.unwrap(), text("draft"));
-                let item = invoice.related(&mut tx, "invoice_line_ids").await.unwrap();
                 for choice in ["LOT-SI=1", "UNAVAILABLE=2"] {
                     item.write(
                         &mut tx,
@@ -237,13 +231,76 @@ fn a_billed_lot_clears_interim_once_in_both_document_orders() {
                 )
                 .await
                 .unwrap();
+            } else {
+                invoice.write(&mut tx, dated(day)).await.unwrap();
+                if offset > 0 {
+                    item.write(
+                        &mut tx,
+                        RawVals::new()
+                            .set_cell("quantity", Cell::Decimal(Decimal::ONE))
+                            .set_cell("hide_delivery_lots", Cell::Bool(true)),
+                    )
+                    .await
+                    .unwrap();
+                }
             }
             invoice
                 .call::<_, ()>(&mut tx, "action_post", ())
                 .await
                 .unwrap();
+            if offset > 0 {
+                assert_eq!(posted_balance(&mut tx, interim).await, Decimal::from(15));
+                let rest = document(&mut tx, &order, "action_create_draft_invoice").await;
+                rest.write(&mut tx, dated(day)).await.unwrap();
+                let remaining = rest.related(&mut tx, "invoice_line_ids").await.unwrap();
+                assert_eq!(
+                    remaining.cell(&mut tx, "quantity").await.unwrap(),
+                    Cell::Decimal(Decimal::ONE)
+                );
+                // Claiming the whole dispatch again must leave the second draft untouched.
+                let denied = tx
+                    .savepoint(async |tx| {
+                        remaining
+                            .write(
+                                tx,
+                                RawVals::new()
+                                    .set_cell("quantity", Cell::Decimal(Decimal::TWO))
+                                    .set_cell("delivery_lot_choice", text("LOT-SI=2")),
+                            )
+                            .await?;
+                        rest.call::<_, ()>(tx, "action_post", ()).await
+                    })
+                    .await;
+                assert!(denied.is_err());
+                assert_eq!(posted_balance(&mut tx, interim).await, Decimal::from(15));
+                rest.call::<_, ()>(&mut tx, "action_post", ())
+                    .await
+                    .unwrap();
+            }
+            let balances = tx
+                .query(
+                    "SELECT sum(balance) FILTER (WHERE account_id=$1),
+                        sum(balance) FILTER (WHERE account_id=$2)
+                   FROM account_move_line WHERE parent_state='posted' AND date=$3",
+                    &[&income, &cogs, &day],
+                )
+                .await
+                .unwrap();
+            assert_eq!(balances[0].get::<_, Decimal>(0), Decimal::from(-100));
+            assert_eq!(balances[0].get::<_, Decimal>(1), Decimal::from(30));
             if invoice_first {
                 assert_eq!(posted_balance(&mut tx, interim).await, Decimal::from(-30));
+                if credit_first {
+                    let credit = document(&mut tx, &invoice, "action_reverse").await;
+                    credit
+                        .call::<_, ()>(&mut tx, "action_post", ())
+                        .await
+                        .unwrap();
+                    assert_eq!(posted_balance(&mut tx, interim).await, Decimal::ZERO);
+                    assert_eq!(posted_balance(&mut tx, cogs).await, Decimal::from(90));
+                    assert_eq!(posted_balance(&mut tx, income).await, Decimal::from(-300));
+                    continue;
+                }
                 delivery
                     .call::<_, ()>(&mut tx, "button_validate", ())
                     .await
@@ -258,7 +315,7 @@ fn a_billed_lot_clears_interim_once_in_both_document_orders() {
                 .savepoint(async |tx| invoice.call::<_, ()>(tx, "action_post", ()).await)
                 .await;
             assert!(retry.is_err());
-            if !invoice_first {
+            if offset == 0 {
                 invoice
                     .call::<_, ()>(&mut tx, "button_draft", ())
                     .await
@@ -271,21 +328,33 @@ fn a_billed_lot_clears_interim_once_in_both_document_orders() {
                     .unwrap();
                 assert_eq!(posted_balance(&mut tx, interim).await, Decimal::ZERO);
             }
-            let item = invoice.related(&mut tx, "invoice_line_ids").await.unwrap();
             let details = item.cell(&mut tx, "delivery_lot_details").await.unwrap();
             assert!(
                 matches!(details, Cell::Str(v) if v.contains("LOT-SI") && v.contains("delivery #"))
             );
+            let report = erp_addon_base::report_print::find(&mut tx, "account.report_invoice")
+                .await
+                .unwrap();
+            let document = erp_addon_base::report_print::prepare(&mut tx, &report, &invoice.ids())
+                .await
+                .unwrap();
+            let html = erp_sdk::report::render_html(&document, &[]).unwrap();
+            assert_eq!(html.contains("LOT-SI"), offset <= 0);
             let linked = tx
                 .query(
                     "SELECT sum(quantity),sum(value) FROM stock_cost_sale_clearing
                  WHERE invoice_id=$1 AND lot_id=$2 AND distribution_id IS NOT NULL AND NOT retired",
-                    &[id, &lot],
+                    &[&invoice.int().unwrap(), &lot],
                 )
                 .await
                 .unwrap();
-            assert_eq!(linked[0].get::<_, Decimal>(0), Decimal::TWO);
-            assert_eq!(linked[0].get::<_, Decimal>(1), Decimal::from(30));
+            let units = if offset > 0 {
+                Decimal::ONE
+            } else {
+                Decimal::TWO
+            };
+            assert_eq!(linked[0].get::<_, Decimal>(0), units);
+            assert_eq!(linked[0].get::<_, Decimal>(1), units * Decimal::from(15));
             assert_eq!(
                 posted_balance(&mut tx, cogs).await,
                 Decimal::from(running_expense)
@@ -301,6 +370,26 @@ fn a_billed_lot_clears_interim_once_in_both_document_orders() {
             );
         }
     });
+}
+
+fn dated(day: Date) -> RawVals {
+    RawVals::new()
+        .set_cell("date", Cell::Date(day))
+        .set_cell("invoice_date", Cell::Date(day))
+}
+
+async fn document(tx: &mut Transaction, source: &Records, method: &'static str) -> Records {
+    let Value::Map(action) = action(source, tx, method).await else {
+        unreachable!("Expected a document action")
+    };
+    let Some(Value::Int(id)) = action.get("res_id") else {
+        unreachable!("Missing document")
+    };
+    tx.env()
+        .records("account.move")
+        .unwrap()
+        .browse([*id])
+        .unwrap()
 }
 
 async fn posted_balance(tx: &mut Transaction, account: i64) -> Decimal {
