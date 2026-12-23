@@ -2067,6 +2067,7 @@ export class HumanApp {
         return { key: "hr", label: "HR & People" };
       case "mail":
       case "ai_base":
+      case "reporting":
       case "survey":
       case "documents":
       case "sign":
