@@ -350,6 +350,9 @@ pub struct StockPicking {
     /// Plain text shown only in the negative stock confirmation dialog.
     #[field(text, compute = "_compute_negative_stock_warning", readonly = true)]
     pub negative_stock_warning: Option<Arc<str>>,
+    /// Preserve the backorder decision when the same transfer opens the stock warning.
+    #[field(integer, compute = "_compute_negative_stock_warning", readonly = true)]
+    pub negative_stock_choice: i32,
     /// Traceability lines included on customer-facing delivery slips.
     #[field(
         boolean,

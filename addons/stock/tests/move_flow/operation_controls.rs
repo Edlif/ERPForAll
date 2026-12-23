@@ -191,14 +191,20 @@ fn review(transfer: &Records, action: Value) -> (Records, String) {
     let Some(Value::Map(context)) = fields.get("context") else {
         panic!("missing review")
     };
-    let Some(Value::Str(message)) = context.get("stock_negative_warning") else {
+    let Some(Value::Str(message)) = context.get("default_negative_stock_warning") else {
         panic!("missing warning")
     };
     let dialog = transfer.with_context([
-        ("stock_negative_warning", Value::Str(message.clone())),
         (
-            "stock_negative_choice",
-            context.get("stock_negative_choice").unwrap().clone(),
+            "default_negative_stock_warning",
+            Value::Str(message.clone()),
+        ),
+        (
+            "default_negative_stock_choice",
+            context
+                .get("default_negative_stock_choice")
+                .unwrap()
+                .clone(),
         ),
     ]);
     (dialog, message.to_string())

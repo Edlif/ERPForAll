@@ -145,18 +145,24 @@ pub(super) async fn check(
 
 #[methods(StockPicking, addon = "stock")]
 impl StockPicking {
-    #[compute(depends_context = ["stock_negative_warning"])]
+    #[compute(depends_context = ["default_negative_stock_warning", "default_negative_stock_choice"])]
     async fn _compute_negative_stock_warning(
         this: &RecordSet<StockPicking>,
         _tx: &mut Transaction,
         out: &mut Assign<'_, StockPicking>,
     ) -> Result<()> {
-        let message = match this.env().context().get("stock_negative_warning") {
+        let message = match this.env().context().get("default_negative_stock_warning") {
             Some(Value::Str(text)) => Some(text.clone()),
             _ => None,
         };
+        let choice = match this.env().context().get("default_negative_stock_choice") {
+            Some(Value::Int(1)) => 1,
+            Some(Value::Int(2)) => 2,
+            _ => 0,
+        };
         for index in 0..this.len() {
             out.set(index, StockPicking::NEGATIVE_STOCK_WARNING, message.clone())?;
+            out.set(index, StockPicking::NEGATIVE_STOCK_CHOICE, choice)?;
         }
         Ok(())
     }
@@ -172,15 +178,20 @@ impl StockPicking {
         let records = this.as_records();
         let id = records.ensure_one()?.int()?;
         let context = this.env().context();
-        let Some(Value::Str(text)) = context.get("stock_negative_warning") else {
+        let Some(Value::Str(text)) = context.get("default_negative_stock_warning") else {
             return Err(Error::user(
                 "Reopen the transfer to review its current stock.",
             ));
         };
-        let method = match context.get("stock_negative_choice") {
+        let method = match context.get("default_negative_stock_choice") {
             Some(Value::Int(1)) => "action_keep_backorder",
             Some(Value::Int(2)) => "action_close_remainder",
-            _ => "action_validate_transfer",
+            Some(Value::Int(0)) => "action_validate_transfer",
+            _ => {
+                return Err(Error::user(
+                    "Reopen the transfer to review its current stock.",
+                ));
+            }
         };
         let previous = tx.extension::<Accepted>().0.replace((id, text.clone()));
         let result = records.call::<(), Value>(tx, method, ()).await;

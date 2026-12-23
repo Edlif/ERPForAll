@@ -60,10 +60,10 @@ async fn submit(records: &Records, tx: &mut Transaction, keep: Option<bool>) -> 
                 Some(false) => 2,
             };
             context.insert(
-                "stock_negative_warning".into(),
+                "default_negative_stock_warning".into(),
                 Value::str(warning.0.as_str()),
             );
-            context.insert("stock_negative_choice".into(), Value::Int(choice));
+            context.insert("default_negative_stock_choice".into(), Value::Int(choice));
             ("view_picking_negative_stock", "Negative stock")
         }
     };

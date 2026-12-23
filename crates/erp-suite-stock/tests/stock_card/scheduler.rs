@@ -41,9 +41,7 @@ async fn policy(tx: &mut Transaction, company: i64, method: &str) {
         .unwrap();
 }
 
-async fn due_delivery(tx: &mut Transaction, company: i64) -> i64 {
-    use erp_addon_stock::{QuantChange, QuantKey, apply_quant_changes};
-
+async fn draft_delivery(tx: &mut Transaction, company: i64) -> (i64, i64, i64, i64) {
     let rows = tx
         .query(
             "SELECT id, default_location_src_id, default_location_dest_id
@@ -79,6 +77,41 @@ async fn due_delivery(tx: &mut Transaction, company: i64) -> i64 {
             .set_cell("product_uom_qty", Cell::Decimal(Decimal::ONE)),
     )
     .await;
+    (delivery, movement, item, source)
+}
+
+#[test]
+fn negative_stock_warning_is_a_valid_web_action() {
+    run(async {
+        let (_db, orm) = installed().await;
+        let mut tx = erp_testkit::begin_audited_fixture(&orm, SUPERUSER_ID)
+            .await
+            .unwrap();
+        let main = xmlid(&mut tx, "base", "main_company").await;
+        ensure_admin(&mut tx, main).await;
+        policy(&mut tx, main, "by_date").await;
+        let (delivery, ..) = draft_delivery(&mut tx, main).await;
+        let env = tx.env().with_company(main).unwrap();
+        let action = env
+            .records("stock.picking")
+            .unwrap()
+            .browse([delivery])
+            .unwrap()
+            .call(&mut tx, "action_validate_transfer", ())
+            .await
+            .unwrap();
+        assert!(matches!(&action, erp_sdk::Value::Map(_)));
+        erp_addon_web::metadata_test_support::test_normalize_action_result(&env, &mut tx, action)
+            .await
+            .unwrap();
+        tx.rollback().await.unwrap();
+    });
+}
+
+async fn due_delivery(tx: &mut Transaction, company: i64) -> i64 {
+    use erp_addon_stock::{QuantChange, QuantKey, apply_quant_changes};
+
+    let (delivery, movement, item, source) = draft_delivery(tx, company).await;
     call(tx, company, delivery, "action_confirm").await;
     let key = QuantKey::new(company, item, source);
     apply_quant_changes(tx, &[QuantChange::new(key, Decimal::ONE, Decimal::ZERO)])
@@ -202,6 +235,17 @@ fn service_account_follows_only_the_companies_using_date_reservations() {
         let denial = invoke(&mut tx).await.unwrap_err();
         assert_eq!(denial.kind(), erp_sdk::ErrorKind::Access);
         tx.rollback().await.unwrap();
+        let runner = erp_orm::jobs::JobRunner::builder(
+            secure.clone(),
+            erp_security::jobs::SecurityJobPrincipalResolver,
+        )
+        .only_caller_kinds(&["stock.reserve_due".to_owned()])
+        .unwrap()
+        .build()
+        .unwrap();
+        let job = runner.claim(1).await.unwrap().pop().unwrap();
+        runner.run_claimed(job).await.unwrap();
+        assert!(runner.claim(1).await.unwrap().is_empty());
         let mut tx = secure.begin(UserId::new(worker).unwrap()).await.unwrap();
         let env = tx.env();
         assert!(!env.su());
@@ -212,7 +256,6 @@ fn service_account_follows_only_the_companies_using_date_reservations() {
                 .await
                 .unwrap()
         );
-        assert_eq!(invoke(&mut tx).await.unwrap().processed, 1);
         assert_eq!(invoke(&mut tx).await.unwrap().processed, 0);
         let state = env
             .records("stock.move")
