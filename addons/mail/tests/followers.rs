@@ -141,11 +141,11 @@ async fn technical_followers_filter_unreadable_contacts_before_pagination() {
         .unwrap();
     let page = page.dict().unwrap();
     assert_eq!(page.get("length").unwrap(), Value::Int(1));
-    let Value::List(records) = page.get("records").unwrap() else {
+    let Value::Rows(records) = page.get("records").unwrap() else {
         panic!("expected a page of followers");
     };
     assert_eq!(records.len(), 1);
-    let row = records[0].dict().unwrap();
+    let row = records.get(0).unwrap();
     assert_eq!(row.get("id").unwrap(), Value::Int(visible));
     assert_eq!(row.get("is_active").unwrap(), Value::Bool(true));
     let form = rows
