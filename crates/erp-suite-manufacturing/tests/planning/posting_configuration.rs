@@ -423,14 +423,47 @@ impl Config {
     }
 }
 
+async fn stock_fixture() -> (erp_testkit::TestDb, Config, Transaction) {
+    let (db, initial) = installed(&["valuation", "purchase_stock"], false).await;
+    let mut tx = erp_testkit::begin_audited_fixture(&initial, SUPERUSER_ID)
+        .await
+        .unwrap();
+    let f = Config::setup(&mut tx).await;
+    let system = xid(&mut tx, "base", "group_system").await;
+    let operator = staff(&mut tx, f.company, system, "inventory-operator").await;
+    let internal = xid(&mut tx, "base", "group_user").await;
+    let locations = xid(&mut tx, "stock", "group_stock_multi_locations").await;
+    tx.env()
+        .records("res.groups")
+        .unwrap()
+        .browse([internal])
+        .unwrap()
+        .write(
+            &mut tx,
+            RawVals::new().set_commands(
+                "implied_ids",
+                [Command::link(RecId::from_real(locations).unwrap())],
+            ),
+        )
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+    drop(tx);
+    let orm = policy_orm(&db, &initial).await;
+    let tx = orm
+        .begin_with(
+            UserId::new(operator).unwrap(),
+            Context::new().with_company_id(f.company),
+        )
+        .await
+        .unwrap();
+    (db, f, tx)
+}
+
 #[test]
 fn posting_rules_share_loss_destinations_across_transfers_scrap_returns_and_counts() {
     run(|| async {
-        let (_db, initial) = installed(&["valuation", "purchase_stock"], false).await;
-        let mut tx = erp_testkit::begin_audited_fixture(&initial, SUPERUSER_ID)
-            .await
-            .unwrap();
-        let f = Config::setup(&mut tx).await;
+        let (_db, f, mut tx) = stock_fixture().await;
         let supplies = f.purpose(&mut tx, "Internal use").await;
         let samples = f.purpose(&mut tx, "Samples").await;
         let unmatched = f.purpose(&mut tx, "Other losses").await;
@@ -565,11 +598,7 @@ fn posting_rules_share_loss_destinations_across_transfers_scrap_returns_and_coun
 #[test]
 fn stock_on_hand_blocks_asset_changes_but_a_later_expense_change_preserves_the_journal() {
     run(|| async {
-        let (_db, initial) = installed(&["valuation", "purchase_stock"], false).await;
-        let mut tx = erp_testkit::begin_audited_fixture(&initial, SUPERUSER_ID)
-            .await
-            .unwrap();
-        let f = Config::setup(&mut tx).await;
+        let (_db, f, mut tx) = stock_fixture().await;
         // Two local dates in one test transaction, without sleeping or backdating journals.
         let company = tx
             .env()
@@ -680,11 +709,7 @@ fn stock_on_hand_blocks_asset_changes_but_a_later_expense_change_preserves_the_j
 #[test]
 fn receipt_rules_supply_bill_clearing_both_before_and_after_the_goods_arrive() {
     run(|| async {
-        let (_db, initial) = installed(&["valuation", "purchase_stock"], false).await;
-        let mut tx = erp_testkit::begin_audited_fixture(&initial, SUPERUSER_ID)
-            .await
-            .unwrap();
-        let f = Config::setup(&mut tx).await;
+        let (_db, f, mut tx) = stock_fixture().await;
         account(&mut tx, f.company, "211000", "liability_payable").await;
         let expense = account(&mut tx, f.company, "600000", "expense").await;
         create(

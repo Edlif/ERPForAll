@@ -5,12 +5,20 @@ use super::*;
 #[test]
 fn a_billed_lot_clears_interim_once_in_both_document_orders() {
     run(|| async {
-        let (_db, initial) = installed(&["valuation", "purchase_stock", "sale_stock"], false).await;
+        let (db, initial) = installed(&["valuation", "purchase_stock", "sale_stock"], false).await;
         let mut tx = erp_testkit::begin_audited_fixture(&initial, SUPERUSER_ID)
             .await
             .unwrap();
         let company = xid(&mut tx, "base", "main_company").await;
         ensure_admin(&mut tx, company).await;
+        let system = xid(&mut tx, "base", "group_system").await;
+        let operator = staff(&mut tx, company, system, "interim-operator").await;
+        tx.execute(
+            "UPDATE res_company SET allow_posted_reset=true WHERE id=$1",
+            &[&company],
+        )
+        .await
+        .unwrap();
         let lots = xid(&mut tx, "stock", "group_production_lot").await;
         let internal = xid(&mut tx, "base", "group_user").await;
         tx.env()
@@ -110,7 +118,12 @@ fn a_billed_lot_clears_interim_once_in_both_document_orders() {
         tx.commit().await.unwrap();
         drop(tx);
 
-        let mut tx = erp_testkit::begin_audited_fixture(&initial, SUPERUSER_ID)
+        let orm = policy_orm(&db, &initial).await;
+        let mut tx = orm
+            .begin_with(
+                UserId::new(operator).unwrap(),
+                Context::new().with_company_id(company),
+            )
             .await
             .unwrap();
         let (_, incoming) = setup.purchase(&mut tx).await;
@@ -202,6 +215,28 @@ fn a_billed_lot_clears_interim_once_in_both_document_orders() {
                 );
                 assert_eq!(posted_balance(&mut tx, interim).await, Decimal::from(30));
                 assert_eq!(invoice.cell(&mut tx, "state").await.unwrap(), text("draft"));
+                let item = invoice.related(&mut tx, "invoice_line_ids").await.unwrap();
+                for choice in ["LOT-SI=1", "UNAVAILABLE=2"] {
+                    item.write(
+                        &mut tx,
+                        RawVals::new().set_cell("delivery_lot_choice", text(choice)),
+                    )
+                    .await
+                    .unwrap();
+                    // A bad draft must stay readable and editable, but must never post.
+                    item.cell(&mut tx, "delivery_lot_details").await.unwrap();
+                    let denied = tx
+                        .savepoint(async |tx| invoice.call::<_, ()>(tx, "action_post", ()).await)
+                        .await;
+                    assert!(denied.is_err());
+                    assert_eq!(posted_balance(&mut tx, interim).await, Decimal::from(30));
+                }
+                item.write(
+                    &mut tx,
+                    RawVals::new().set_cell("delivery_lot_choice", text("LOT-SI=2")),
+                )
+                .await
+                .unwrap();
             }
             invoice
                 .call::<_, ()>(&mut tx, "action_post", ())
@@ -223,6 +258,24 @@ fn a_billed_lot_clears_interim_once_in_both_document_orders() {
                 .savepoint(async |tx| invoice.call::<_, ()>(tx, "action_post", ()).await)
                 .await;
             assert!(retry.is_err());
+            if !invoice_first {
+                invoice
+                    .call::<_, ()>(&mut tx, "button_draft", ())
+                    .await
+                    .unwrap();
+                assert_eq!(posted_balance(&mut tx, interim).await, Decimal::from(30));
+                assert_eq!(posted_balance(&mut tx, cogs).await, Decimal::ZERO);
+                invoice
+                    .call::<_, ()>(&mut tx, "action_post", ())
+                    .await
+                    .unwrap();
+                assert_eq!(posted_balance(&mut tx, interim).await, Decimal::ZERO);
+            }
+            let item = invoice.related(&mut tx, "invoice_line_ids").await.unwrap();
+            let details = item.cell(&mut tx, "delivery_lot_details").await.unwrap();
+            assert!(
+                matches!(details, Cell::Str(v) if v.contains("LOT-SI") && v.contains("delivery #"))
+            );
             let linked = tx
                 .query(
                     "SELECT sum(quantity),sum(value) FROM stock_cost_sale_clearing
