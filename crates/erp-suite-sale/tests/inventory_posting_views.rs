@@ -44,6 +44,7 @@ fn inventory_posting_views_render_with_the_product_and_accounting_contract()
         source!("product", "views/product_product_views.xml"),
         source!("stock", "security/stock_security.xml"),
         source!("stock", "views/stock_picking_views.xml"),
+        source!("stock", "views/stock_location_views.xml"),
     ];
     let folder =
         std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../addons/valuation/views");
@@ -82,6 +83,7 @@ fn inventory_posting_views_render_with_the_product_and_accounting_contract()
         "account.view_move_form",
         "account.view_invoice_form",
         "stock.view_picking_form",
+        "stock.view_stock_location_form",
         "stock.view_stock_move_form",
     ];
     native_view_layouts::check_matching(

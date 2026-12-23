@@ -121,6 +121,12 @@
           <button name="button_unlock" type="object" string="Unlock" invisible="not locked" groups="purchase.group_purchase_manager"/>
           <button name="button_draft" type="object" string="Set to Draft" invisible="state != 'cancel'"/>
           <button name="button_cancel" type="object" string="Cancel" data-hotkey="x" invisible="state == 'cancel' or locked or cancel_blocked"/>
+          <button name="button_cancel" type="object" string="Cancel and refund" groups="account.group_account_user"
+                  invisible="state != 'purchase' or locked or cancel_blocked or advance_invoiced == 0"
+                  context="{'advance_disposition': 'refund'}" confirm="Cancel this order and create a draft credit note for the open posted advance?"/>
+          <button name="button_cancel" type="object" string="Cancel and keep advance" groups="account.group_account_user"
+                  invisible="state != 'purchase' or locked or cancel_blocked or advance_invoiced == 0"
+                  context="{'advance_disposition': 'keep'}" confirm="Cancel this order and leave the posted advance open?"/>
           <field name="state" widget="statusbar" statusbar_visible="draft,sent,purchase" readonly="1"/>
         </header>
         <sheet>
@@ -158,20 +164,6 @@
               <field name="cancel_blocked" invisible="1"/>
             </group>
           </group>
-          <group string="Vendor deposits" groups="account.group_account_user" invisible="state not in ('purchase', 'cancel')">
-            <group>
-              <field name="advance_invoiced" readonly="1"/>
-              <field name="advance_paid" readonly="1"/>
-            </group>
-            <group>
-              <field name="advance_deducted" readonly="1"/>
-              <field name="advance_open" readonly="1"/>
-            </group>
-            <group invisible="advance_invoiced == 0 or state == 'cancel' or locked or cancel_blocked">
-              <button type="object" name="button_cancel" string="Cancel and refund" context="{'advance_disposition': 'refund'}" confirm="Cancel this order and create a draft credit note for the open posted advance?"/>
-              <button type="object" name="button_cancel" string="Cancel and keep advance" context="{'advance_disposition': 'keep'}" confirm="Cancel this order and leave the posted advance open?"/>
-            </group>
-          </group>
           <notebook>
             <page string="Products" name="products">
               <field name="order_line" context="{'inline_search_field': 'product_id'}" readonly="state == 'cancel' or locked"/>
@@ -181,6 +173,18 @@
                   <field name="amount_untaxed"/>
                   <field name="amount_tax"/>
                   <field name="amount_total"/>
+                </group>
+              </group>
+            </page>
+            <page string="Vendor deposits" name="advances" groups="account.group_account_user" invisible="state not in ('purchase', 'cancel')">
+              <group>
+                <group>
+                  <field name="advance_invoiced" readonly="1"/>
+                  <field name="advance_paid" readonly="1"/>
+                </group>
+                <group>
+                  <field name="advance_deducted" readonly="1"/>
+                  <field name="advance_open" readonly="1"/>
                 </group>
               </group>
             </page>

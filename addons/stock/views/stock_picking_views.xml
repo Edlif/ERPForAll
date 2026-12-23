@@ -106,7 +106,7 @@
               <field name="location_dest_id" readonly="state in ('done', 'cancel')"/>
             </group>
             <group>
-              <field name="priority" readonly="state in ('done', 'cancel')"/>
+              <field name="priority"/>
               <field name="scheduled_date" readonly="state in ('done', 'cancel')"/>
               <field name="origin"/>
               <field name="backorder_id" readonly="1" invisible="not backorder_id"/>
