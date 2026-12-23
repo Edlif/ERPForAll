@@ -101,4 +101,20 @@ pub async fn check(db: &TestDb, orm: &Orm, modules: &[&str]) {
             result.err()
         );
     }
+    // The client requests the line list and form together, even for a new payroll batch.
+    if modules.contains(&"hr_payroll") {
+        let views = erp_addon_web::metadata_test_support::test_get_views(
+            &tx.env(),
+            &mut tx,
+            "hr.payslip.input",
+            ["list", "form"]
+                .into_iter()
+                .map(|kind| Value::list([Value::False, Value::str(kind)]))
+                .collect(),
+            32 * 1024 * 1024,
+        )
+        .await
+        .unwrap();
+        assert_eq!(views.views.len(), 2);
+    }
 }
