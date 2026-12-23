@@ -1208,6 +1208,11 @@ fn stored_value_open_sites_are_listed() {
 /// leave the engine. replaces them with scoped elevation blocks where it can.
 const SUDO_SITES: &[(&str, usize, &str)] = &[
     (
+        "erx/work/inbox.rs::scan",
+        1,
+        "Maintain internal case history for company documents visible to the caller. Case actions recheck write access and lock the source document.",
+    ),
+    (
         "erx/lib.rs::append_receipt",
         1,
         "Append a server-derived receipt after checking the salesperson, quotation and internal activity under the caller's permissions.",
@@ -2436,6 +2441,11 @@ const SUDO_SITES: &[(&str, usize, &str)] = &[
         "sale/team_dashboard.rs::compute_dashboard_cards",
         1,
         "reads only `currency_id` of the companies of sales teams the caller can read, so each dashboard card formats amounts in the team company's currency without returning company records",
+    ),
+    (
+        "purchase/request_rfq.rs::open",
+        1,
+        "Populate the buyer's RFQ wizard with fixed rows derived from readable remaining demand on a locked, approved request.",
     ),
     (
         "purchase/request.rs::create",
