@@ -290,6 +290,7 @@ async fn priced_receipt(
         values.insert("currency_id".into(), Cell::Id(id));
     }
     let order = create(tx, "purchase.order", values).await;
+    let order = order.with_env(tx.env().with_company(company).unwrap());
     order.call::<_, ()>(tx, "button_confirm", ()).await.unwrap();
     order.related(tx, "direct_receipt_id").await.unwrap()
 }
