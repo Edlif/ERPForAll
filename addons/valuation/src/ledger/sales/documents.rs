@@ -67,7 +67,14 @@ pub(crate) async fn invoice(invoices: &Records, tx: &mut Transaction, date: Date
             product: row.try_get(3).map_err(decode)?,
             line: row.try_get(4).map_err(decode)?,
             root: row.try_get(5).map_err(decode)?,
-            book: row.try_get(6).map_err(decode)?,
+            book: row
+                .try_get::<_, Option<i64>>(6)
+                .map_err(decode)?
+                .ok_or_else(|| {
+                    Error::validation(
+                        "The invoice date falls outside the delivery's interim posting policy.",
+                    )
+                })?,
         };
         let site = row.try_get(7).map_err(decode)?;
         let qty: Decimal = row.try_get(8).map_err(decode)?;
@@ -151,6 +158,11 @@ pub(crate) async fn invoice(invoices: &Records, tx: &mut Transaction, date: Date
                 }
                 if take.is_zero() {
                     continue;
+                }
+                if credit.try_get::<_, Date>(9).map_err(decode)? > date {
+                    return Err(Error::validation(
+                        "The credit date precedes a cost posting on the billed units.",
+                    ));
                 }
                 let historical = Accounts {
                     interim: credit.try_get(5).map_err(decode)?,

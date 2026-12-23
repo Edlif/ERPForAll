@@ -202,6 +202,7 @@ pub(super) async fn delivery_source(
     tx: &mut Transaction,
     unit: Unit,
     movement: i64,
+    deferred: bool,
 ) -> Result<Option<Sale>> {
     if !installed(env) {
         return Ok(None);
@@ -225,6 +226,22 @@ pub(super) async fn delivery_source(
         root: row.try_get(1).map_err(decode)?,
     };
     sale.fence(tx).await?;
+    if !deferred {
+        if !tx
+            .query(
+                "SELECT 1 FROM stock_cost_sale_clearing WHERE company_id=$1 AND root_move_id=$2
+             AND NOT retired AND distribution_id IS NULL HAVING sum(quantity)>0",
+                &[&sale.company, &sale.root],
+            )
+            .await?
+            .is_empty()
+        {
+            return Err(Error::validation(
+                "The delivery date falls outside the invoiced order's interim posting policy.",
+            ));
+        }
+        return Ok(None);
+    }
     Ok((!sale.legacy(tx).await?).then_some(sale))
 }
 

@@ -14,9 +14,18 @@ JOIN stock_location src ON src.id=m.location_id
 JOIN stock_location dst ON dst.id=m.location_dest_id AND dst.usage='customer'
 JOIN product_product p ON p.id=l.product_id
 JOIN product_template t ON t.id=p.product_tmpl_id AND t.is_storable
-JOIN stock_posting_book b ON b.company_id=a.company_id AND b.purpose='primary' AND b.published
+LEFT JOIN stock_posting_book b ON b.company_id=a.company_id AND b.purpose='primary' AND b.published
                           AND $2::date <@ daterange(b.effective_from,b.effective_to,'[]')
                           AND b.delivered_interim_from <= $2
 WHERE a.id=ANY($1) AND a.state='draft' AND a.move_type IN ('out_invoice','out_refund') AND NOT COALESCE(a.price_only_credit,false)
   AND NOT COALESCE(s.is_downpayment,false) AND src.usage IN ('internal','transit')
+  -- A backdated invoice must not silently strand an existing interim posting.
+  AND (b.id IS NOT NULL OR EXISTS (
+      SELECT 1 FROM stock_cost_distribution d
+      WHERE d.sale_line_id=s.id AND d.sale_root_move_id=k.move_id
+        AND d.company_id=a.company_id AND d.delivered_cogs_id IS NOT NULL
+  ) OR EXISTS (
+      SELECT 1 FROM stock_cost_sale_clearing c
+      WHERE c.company_id=a.company_id AND c.root_move_id=k.move_id AND NOT c.retired
+  ))
 ORDER BY a.company_id,l.product_id,k.move_id,a.id,l.id

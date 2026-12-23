@@ -322,8 +322,8 @@ async fn process_book(
     }
     // Only an order-backed dispatch can be matched to a customer invoice. Unlinked
     // deliveries (including POS and free issues) keep their normal expense treatment.
-    let sale = if m.flow == Flow::Delivery && p.delivered_interim_id.is_some() && !p.management {
-        sales::delivery_source(env, tx, u, m.movement).await?
+    let sale = if m.flow == Flow::Delivery && !p.management {
+        sales::delivery_source(env, tx, u, m.movement, p.delivered_interim_id.is_some()).await?
     } else {
         None
     };

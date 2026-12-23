@@ -35,7 +35,18 @@ impl DeliveryLots {
             if let Some(total) = draft_qty {
                 if let std::collections::btree_map::Entry::Vacant(slot) = choices.entry(line) {
                     let text = row.try_get::<_, Option<&str>>(6).map_err(decode)?;
-                    slot.insert(documents::Choices::parse(text.unwrap_or_default(), total)?);
+                    let selection = match documents::Choices::parse(text.unwrap_or_default(), total)
+                    {
+                        Ok(value) => value,
+                        Err(error) => {
+                            // A saved draft must stay readable so its selection can be corrected.
+                            // Posting independently validates the full selection.
+                            summaries.insert(line, vec![error.message().to_owned()]);
+                            remaining.insert(line, Decimal::ZERO);
+                            None
+                        }
+                    };
+                    slot.insert(selection);
                 }
                 let left = remaining.entry(line).or_insert(total);
                 qty = qty.min(*left);

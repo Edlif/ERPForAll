@@ -395,6 +395,27 @@ async fn verify_cutover(
                 r.try_get(0).map_err(db)?,
                 r.try_get(1).map_err(db)?,
             )?;
+            let amounts = tx
+                .query(include_str!("delivered_balance.sql"), &[&id])
+                .await?;
+            let total = amounts
+                .last()
+                .ok_or_else(|| Error::invariant("Missing interim balance."))?;
+            if !total.try_get::<_, Decimal>(3).map_err(db)?.is_zero()
+                || !total.try_get::<_, Decimal>(4).map_err(db)?.is_zero()
+                || !tx
+                    .query(
+                        "SELECT 1 FROM stock_cost_sale_clearing WHERE book_id=$1 AND NOT retired
+                     AND recognition_date>$2 LIMIT 1",
+                        &[&id, &date],
+                    )
+                    .await?
+                    .is_empty()
+            {
+                return Err(Error::validation(
+                    "Settle both delivered and invoiced interim balances before retiring this book.",
+                ));
+            }
         }
         crate::publication::require_settled(tx, company, id, date).await?;
     }

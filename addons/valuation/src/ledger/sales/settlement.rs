@@ -34,14 +34,21 @@ pub(in crate::ledger) async fn match_delivery(
     for pending in tx.query(
         "SELECT max(invoice_id) FILTER (WHERE original_line_id IS NULL),
                 COALESCE(original_line_id,invoice_line_id),lot_id,sum(quantity),sum(value),
-                interim_id,cogs_id,analytic_account_id
+                interim_id,cogs_id,analytic_account_id,max(recognition_date),bool_and(book_id=$4)
            FROM stock_cost_sale_clearing
           WHERE company_id=$1 AND root_move_id=$2 AND distribution_id IS NULL AND NOT retired
           GROUP BY COALESCE(original_line_id,invoice_line_id),lot_id,interim_id,cogs_id,analytic_account_id
          HAVING sum(quantity)>0
           ORDER BY (lot_id IS NOT DISTINCT FROM $3) DESC,min(recognition_date),min(id)",
-        &[&sale.company, &sale.root, &delivered.lot],
+        &[&sale.company, &sale.root, &delivered.lot, &sale.book],
     ).await? {
+        if pending.try_get::<_, Date>(8).map_err(decode)? > date
+            || !pending.try_get::<_, bool>(9).map_err(decode)?
+        {
+            return Err(Error::validation(
+                "The delivery must follow the invoice cost estimate in the same posting book.",
+            ));
+        }
         let item = Item {
             invoice: pending.try_get(0).map_err(decode)?,
             line: pending.try_get(1).map_err(decode)?,

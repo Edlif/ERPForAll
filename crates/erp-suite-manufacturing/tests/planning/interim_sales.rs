@@ -179,6 +179,30 @@ fn a_billed_lot_clears_interim_once_in_both_document_orders() {
                 .unwrap()
                 .browse([*id])
                 .unwrap();
+            if !invoice_first {
+                let yesterday = Date::from_days(today.days() - 1);
+                let backdated = tx
+                    .savepoint(async |tx| {
+                        invoice
+                            .write(
+                                tx,
+                                RawVals::new()
+                                    .set_cell("date", Cell::Date(yesterday))
+                                    .set_cell("invoice_date", Cell::Date(yesterday)),
+                            )
+                            .await?;
+                        invoice.call::<_, ()>(tx, "action_post", ()).await
+                    })
+                    .await;
+                assert!(
+                    backdated
+                        .unwrap_err()
+                        .to_string()
+                        .contains("interim posting policy")
+                );
+                assert_eq!(posted_balance(&mut tx, interim).await, Decimal::from(30));
+                assert_eq!(invoice.cell(&mut tx, "state").await.unwrap(), text("draft"));
+            }
             invoice
                 .call::<_, ()>(&mut tx, "action_post", ())
                 .await
