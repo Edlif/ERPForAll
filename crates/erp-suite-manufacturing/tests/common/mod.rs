@@ -160,6 +160,13 @@ pub async fn policy_orm(db: &TestDb, installed: &Orm) -> Orm {
     .await
     .unwrap();
     Orm::builder(Arc::clone(installed.registry()), db.pool().clone())
+        .generation_attachment(erp_orm::GenerationAttachment::new(
+            Arc::clone(installed.registry()),
+            installed
+                .env(SUPERUSER_ID, Context::new())
+                .generation_attachment::<erp_views::PublishedViewTypes>()
+                .unwrap(),
+        ))
         .require_core_tables(erp_security::auth::core_tables())
         .require_core_tables(erp_addon_base::partner_hierarchy::core_tables())
         .resolver(erp_security::resolver::Resolver::for_registry(installed.registry()).unwrap())
