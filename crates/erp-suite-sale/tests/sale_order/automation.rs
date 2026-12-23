@@ -214,6 +214,29 @@ impl Fixture {
 }
 
 #[test]
+fn quotation_followup_form_and_run_history_render_for_a_manager() {
+    run(async {
+        let db = TestDb::builder().pool_size(8).create().await.unwrap();
+        let f = Fixture::new(&db).await;
+        let mut tx = f.start(f.author).await;
+        for (model, kind) in [(MODEL, "form"), ("sale.quotation.automation.run", "list")] {
+            let views = erp_addon_web::metadata_test_support::test_get_views(
+                &tx.env(),
+                &mut tx,
+                model,
+                vec![Value::list([Value::False, Value::str(kind)])],
+                32 * 1024 * 1024,
+            )
+            .await
+            .unwrap_or_else(|error| panic!("{model}: {error}"));
+            assert_eq!(views.views.len(), 1, "{model}");
+        }
+        tx.rollback().await.unwrap();
+        db.cleanup().await.unwrap();
+    });
+}
+
+#[test]
 fn manual_and_scheduled_followups_share_one_immutable_review_and_effect() {
     run(async {
         let db = TestDb::builder().pool_size(8).create().await.unwrap();
