@@ -231,6 +231,20 @@ The total with taxes and
               <field name="cancel_blocked" invisible="1" readonly="1"/>
             </group>
           </group>
+          <group string="Down payments" groups="account.group_account_user" invisible="state not in ('sale', 'cancel')">
+            <group>
+              <field name="advance_invoiced" readonly="1"/>
+              <field name="advance_paid" readonly="1"/>
+            </group>
+            <group>
+              <field name="advance_deducted" readonly="1"/>
+              <field name="advance_open" readonly="1"/>
+            </group>
+            <group invisible="advance_invoiced == 0 or state == 'cancel' or locked or cancel_blocked">
+              <button type="object" name="action_cancel" string="Cancel and refund" context="{'advance_disposition': 'refund'}" confirm="Cancel this order and create a draft credit note for the open posted advance?"/>
+              <button type="object" name="action_cancel" string="Cancel and keep advance" context="{'advance_disposition': 'keep'}" confirm="Cancel this order and leave the posted advance open?"/>
+            </group>
+          </group>
           <notebook>
             <page string="Order Lines" name="order_lines">
               <field name="order_line" context="{'inline_search_field': 'product_id'}" readonly="locked or state == 'cancel'"/>

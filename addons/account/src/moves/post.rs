@@ -121,8 +121,14 @@ impl AccountMove {
     pub async fn _check_subledger_change(
         this: &RecordSet<AccountMove>,
         tx: &mut Transaction,
-        _reverse: bool,
+        reverse: bool,
     ) -> Result<()> {
+        if !reverse {
+            let () = this
+                .as_records()
+                .call(tx, "_prepare_order_advances", (true,))
+                .await?;
+        }
         crate::asset::history::protect_original_moves(tx, &this.ids()).await
     }
 
@@ -513,6 +519,7 @@ async fn post_authorized(
             }
         }
         if headers.iter().any(|h| crate::invoice::is_invoice(&h.move_type)) {
+            let () = moves.call(tx, "_prepare_order_advances", (false,)).await?;
             super::credit::check_posting(tx, ids).await?;
         }
         let mut vendor_dates = BTreeMap::<Date, Vec<i64>>::new();
@@ -847,6 +854,15 @@ pub async fn reset_moves(tx: &mut Transaction, moves: &Records) -> Result<()> {
             ));
         }
         if posted.len() < ids.len() {
+            if !tx.query(
+                "SELECT 1 FROM account_advance_request r JOIN account_move m ON m.id=r.move_id
+                 WHERE m.id=ANY($1) AND m.state='cancel' LIMIT 1",
+                &[&ids],
+            ).await?.is_empty() {
+                return Err(Error::user(
+                    "A cancelled advance has released its order limit. Create a new advance from the order.",
+                ));
+            }
             super::credit::check_restore(tx, &ids).await?;
         }
         refuse_consequences(tx, &ids, "reset to draft").await?;

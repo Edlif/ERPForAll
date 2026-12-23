@@ -2483,6 +2483,11 @@ const SUDO_SITES: &[(&str, usize, &str)] = &[
         "records computed request reservations and order commitments on the private ledgers after authorization of the procurement transition, matching its company and checking the net increase against each locked budget line",
     ),
     (
+        "account/invoice/advance.rs::reserve",
+        1,
+        "Record only the internal authorization for a caller-created and validated order advance, deriving its company, currency and source from the locked order.",
+    ),
+    (
         "account/consolidation/engine.rs::action_execute_run",
         1,
         "reads subsidiary posted ledger lines across the consolidation group's member companies after explicitly checking `account.group_account_manager`, `account.group_group_consolidation`, and access to every member company of the group",
@@ -2846,6 +2851,11 @@ const SUDO_SITES: &[(&str, usize, &str)] = &[
         "project/update.rs::sync_project_health",
         2,
         "After the base create, write or unlink of status updates succeeded for the caller, takes the latest update of each affected project, whoever may read it, and writes only `last_update_status` and `last_update_progress` of that project (`to_define` and 0 when none is left). The project ids come from the caller's own records and values; nothing is returned.",
+    ),
+    (
+        "purchase/deposit.rs::save_links",
+        1,
+        "Link the validated deposit items to their source order after creating the bill as the caller. The elevated write is limited to the internal item links.",
     ),
     (
         "purchase/bill_origins.rs::adopt_locked",

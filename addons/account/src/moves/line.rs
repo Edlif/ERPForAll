@@ -214,6 +214,17 @@ pub struct AccountMoveLine {
         string = "Reversed Journal Item"
     )]
     pub analytic_reversal_line_id: Option<RecId>,
+    /// Original advance deduction for each side of its exchange adjustment.
+    #[field(
+        many2one,
+        comodel = "account.move.line",
+        readonly = true,
+        copy = false,
+        ondelete = "restrict",
+        index = "btree_not_null",
+        string = "Advance exchange source"
+    )]
+    pub advance_exchange_source_id: Option<RecId>,
     /// Optional CIP or Fixed Asset receiving construction costs from this line.
     #[field(
         many2one,
@@ -246,6 +257,7 @@ pub struct AccountMoveLine {
         selection = [
             ("product", "Product"),
             ("dimension_expense", "Allocated expense"),
+            ("advance_exchange", "Advance exchange difference"),
             ("tax", "Tax"),
             ("payment_term", "Payment Term"),
             ("line_section", "Section"),
@@ -678,12 +690,13 @@ fn clear_replaced_allocation(vals: &mut RawVals) {
 fn refuse_line_inputs(vals: &RawVals) -> Result<()> {
     if [
         "dimension_set_id",
+        "advance_exchange_source_id",
         "bill_source_line_id",
         "bill_commercial_only",
     ]
     .iter()
     .any(|name| vals.contains(name))
-        || matches!(vals.get("display_type"), Some(Cell::Str(kind)) if kind.as_ref()=="dimension_expense")
+        || matches!(vals.get("display_type"), Some(Cell::Str(kind)) if matches!(kind.as_ref(), "dimension_expense" | "advance_exchange"))
     {
         return Err(Error::access(
             "Posted ledger assignments are managed by the posting workflow.",
@@ -1109,6 +1122,7 @@ impl AccountMoveLine {
                 "move_id",
                 "parent_state",
                 "analytic_reversal_line_id",
+                "advance_exchange_source_id",
                 "dimension_set_id",
                 "bill_source_line_id",
                 "bill_commercial_only",
@@ -1118,7 +1132,7 @@ impl AccountMoveLine {
                 "matched_credit_ids",
             ],
         )?;
-        if matches!(env.context().get("default_display_type"), Some(Value::Str(kind)) if kind.as_ref() == "dimension_expense")
+        if matches!(env.context().get("default_display_type"), Some(Value::Str(kind)) if matches!(kind.as_ref(), "dimension_expense" | "advance_exchange"))
         {
             return Err(Error::access(
                 "Allocated expenses can only be created by posting a bill.",
