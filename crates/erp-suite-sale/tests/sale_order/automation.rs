@@ -219,17 +219,32 @@ fn quotation_followup_form_and_run_history_render_for_a_manager() {
         let db = TestDb::builder().pool_size(8).create().await.unwrap();
         let f = Fixture::new(&db).await;
         let mut tx = f.start(f.author).await;
-        for (model, kind) in [(MODEL, "form"), ("sale.quotation.automation.run", "list")] {
+        // The one2many client requests both child views, even for an empty run history.
+        for (model, kinds) in [
+            (MODEL, &["form"][..]),
+            ("sale.quotation.automation.run", &["list", "form"]),
+        ] {
             let views = erp_addon_web::metadata_test_support::test_get_views(
                 &tx.env(),
                 &mut tx,
                 model,
-                vec![Value::list([Value::False, Value::str(kind)])],
+                kinds
+                    .iter()
+                    .map(|&kind| Value::list([Value::False, Value::str(kind)]))
+                    .collect(),
                 32 * 1024 * 1024,
             )
             .await
             .unwrap_or_else(|error| panic!("{model}: {error}"));
-            assert_eq!(views.views.len(), 1, "{model}");
+            assert_eq!(views.views.len(), kinds.len(), "{model}");
+            if model != MODEL {
+                for view in &views.views {
+                    let root = serde_json::to_value(&view.nodes[view.root as usize]).unwrap();
+                    for action in ["create", "edit", "delete"] {
+                        assert_eq!(root[action], false, "{model}: {action}");
+                    }
+                }
+            }
         }
         tx.rollback().await.unwrap();
         db.cleanup().await.unwrap();

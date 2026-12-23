@@ -23,6 +23,29 @@
       </list>
     </field>
   </record>
+  <record id="followup_run_form" model="ir.ui.view">
+    <field name="name">sale.quotation.automation.run.form</field>
+    <field name="model">sale.quotation.automation.run</field>
+    <field name="arch" type="xml">
+      <form string="Quotation follow-up run" create="0" edit="0" delete="0" record_mode="record">
+        <sheet>
+          <group>
+            <group string="Result">
+              <field name="outcome"/>
+              <field name="quotation"/>
+              <field name="company_id"/>
+            </group>
+            <group string="Execution">
+              <field name="create_date" string="Recorded at"/>
+              <field name="started_by" string="Initiator ID"/>
+              <field name="action_number" string="Action ID"/>
+              <field name="correlation"/>
+            </group>
+          </group>
+        </sheet>
+      </form>
+    </field>
+  </record>
   <record id="followup_form" model="ir.ui.view">
     <field name="name">sale.quotation.automation.form</field>
     <field name="model">sale.quotation.automation</field>
