@@ -2513,6 +2513,11 @@ const SUDO_SITES: &[(&str, usize, &str)] = &[
         "creates the virtual inventory-adjustment counterpart location on first adjustment if missing, after checking caller write access and `stock.group_stock_manager`; returns only the location id",
     ),
     (
+        "stock/reservation_scheduler/worker.rs::sync",
+        1,
+        "After authorized reservation policy changes, synchronize only the service user's company memberships from the saved operation types.",
+    ),
+    (
         "stock/orderpoint_ops.rs::company_horizon_days",
         1,
         "reads the company-scoped integer setting `stock.horizon_days` scoped with `with_company(company_id)` for orderpoint forecast bounds; callers need no settings group and only the bounded integer leaves",

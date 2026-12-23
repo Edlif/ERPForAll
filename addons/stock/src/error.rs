@@ -258,7 +258,7 @@ impl fmt::Display for StockError {
                 f,
                 "Negative stock cannot be forbidden at location {location_id}: {negative} stock \
                  balances there are below zero and {over} other balances have more reserved than \
-                 on hand. Correct them first."
+                 on hand. Open “Review negative or over-reserved stock” on the location to correct them first."
             ),
             Self::TrackingChangeBlocked { product, count } => write!(
                 f,
