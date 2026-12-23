@@ -117,7 +117,7 @@ struct AdvanceAmounts {
 #[methods(PurchaseOrder, addon = "purchase")]
 impl AdvanceAmounts {
     #[compute(
-        depends = ["deposit_item_ids", "state", "deposit_item_ids.bill_id.state", "deposit_item_ids.bill_id.amount_residual"],
+        depends = ["deposit_item_ids", "state", "deposit_item_ids.bill_line_id.price_total", "deposit_item_ids.bill_id.state", "deposit_item_ids.bill_id.amount_residual"],
         depends_context = ["uid", "allowed_company_ids"]
     )]
     async fn _compute_advance_amounts(
@@ -380,6 +380,7 @@ async fn save_links(tx: &mut Transaction, links: Vec<RawVals>, bill: i64) -> Res
     // Only private source metadata is privileged. The bill is created as the caller.
     tx.env()
         .sudo(true)
+        .without_default_overrides()
         .records("purchase.deposit.item")?
         .create(tx, links)
         .await?;

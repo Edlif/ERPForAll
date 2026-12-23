@@ -854,6 +854,15 @@ pub async fn reset_moves(tx: &mut Transaction, moves: &Records) -> Result<()> {
             ));
         }
         if posted.len() < ids.len() {
+            if !tx.query(
+                "SELECT 1 FROM account_advance_request r JOIN account_move m ON m.id=r.move_id
+                 WHERE m.id=ANY($1) AND m.state='cancel' LIMIT 1",
+                &[&ids],
+            ).await?.is_empty() {
+                return Err(Error::user(
+                    "A cancelled advance has released its order limit. Create a new advance from the order.",
+                ));
+            }
             super::credit::check_restore(tx, &ids).await?;
         }
         refuse_consequences(tx, &ids, "reset to draft").await?;

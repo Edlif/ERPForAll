@@ -51,6 +51,57 @@ async fn amount(tx: &mut Transaction, rec: &Records, field: &str, expected: i64)
 }
 
 #[test]
+fn cancelled_advance_cannot_be_restored_after_its_limit_is_reused() {
+    run(async {
+        let f = setup().await;
+        let mut tx = f.installed.begin(SUPERUSER_ID).await.unwrap();
+        let env = env_of(&tx, f.company);
+        for sale in [true, false] {
+            let (order, method, total) = if sale {
+                (
+                    confirmed_sale(&mut tx, f.company, f.customer, f.seller, f.desk).await,
+                    "action_create_invoices",
+                    200,
+                )
+            } else {
+                (
+                    confirmed_purchase(&f, &mut tx, RawVals::new()).await,
+                    "action_create_bill",
+                    120,
+                )
+            };
+            let first = request(&mut tx, f.company, &order, sale, "percentage", 100).await;
+            let old = opened(
+                &env,
+                first.call(&mut tx, method, ()).await.unwrap(),
+                "account.move",
+            );
+            old.call::<(), ()>(&mut tx, "button_cancel", ())
+                .await
+                .unwrap();
+            let next = request(&mut tx, f.company, &order, sale, "percentage", 100).await;
+            let current = opened(
+                &env,
+                next.call(&mut tx, method, ()).await.unwrap(),
+                "account.move",
+            );
+            let error = old
+                .call::<(), ()>(&mut tx, "button_draft", ())
+                .await
+                .unwrap_err();
+            assert!(error.message().contains("released its order limit"));
+            current
+                .call::<(), ()>(&mut tx, "action_post", ())
+                .await
+                .unwrap();
+            amount(&mut tx, &order, "advance_invoiced", total).await;
+            assert_eq!(old.cell(&mut tx, "state").await.unwrap(), text("cancel"));
+        }
+        tx.rollback().await.unwrap();
+    });
+}
+
+#[test]
 fn customer_deposits_are_liabilities_and_credit_notes_reduce_available_amounts() {
     run(async {
         let f = setup().await;

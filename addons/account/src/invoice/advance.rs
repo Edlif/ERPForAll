@@ -123,6 +123,28 @@ impl Policy {
         document: i64,
         gross: Decimal,
     ) -> Result<()> {
+        // The order is locked. A temporarily reduced or unlinked draft must not free
+        // any part of its original authorization for a second request.
+        let changed = tx
+            .query(
+                &format!(
+                    "SELECT 1 FROM account_advance_request r JOIN account_move m ON m.id=r.move_id
+                     WHERE r.source_order=$1 AND r.customer=$2 AND m.state='draft'
+                       AND r.gross IS DISTINCT FROM (
+                         SELECT SUM(l.price_total) FROM ({}) k
+                         JOIN account_move_line l ON l.id=k.item_id
+                         WHERE l.move_id=r.move_id AND k.order_id=r.source_order)
+                     LIMIT 1",
+                    self.links
+                ),
+                &[&order.int()?, &self.customer],
+            )
+            .await?;
+        if !changed.is_empty() {
+            return Err(Error::user(
+                "Restore or cancel the edited advance before requesting another one.",
+            ));
+        }
         let vals = RawVals::new()
             .set_cell("move_id", Cell::Id(document))
             .set_cell("company_id", order.cell(tx, "company_id").await?)
@@ -132,6 +154,7 @@ impl Policy {
             .set_cell("gross", Cell::Decimal(gross));
         tx.env()
             .sudo(true)
+            .without_default_overrides()
             .records("account.advance.request")?
             .create(tx, vec![vals])
             .await?;
@@ -825,7 +848,7 @@ impl Policy {
             .collect::<Result<Vec<_>>>()?;
         let query = format!(
             "WITH items AS (
-                SELECT k.order_id, k.source_id, i.id, i.move_id, i.account_id, i.price_total,
+                SELECT k.order_id, k.source_id, i.id, i.move_id, i.account_id, i.price_total, i.price_subtotal,
                        ARRAY(SELECT r.account_tax_id FROM account_move_line_account_tax_rel r
                              WHERE r.account_move_line_id=i.id ORDER BY 1) AS taxes,
                        m.move_type='{refund}' AS refund,
@@ -855,12 +878,14 @@ impl Policy {
              SELECT 1 FROM items GROUP BY order_id, source_id, account_id, taxes
              HAVING BOOL_OR(invalid AND move_id=ANY($1))
                 OR SUM(CASE WHEN refund THEN -price_total ELSE price_total END)<0
+                OR (SUM(CASE WHEN refund THEN -price_total ELSE price_total END)=0
+                    AND SUM(CASE WHEN refund THEN -price_subtotal ELSE price_subtotal END)<>0)
                 OR SUM(CASE WHEN refund THEN -LEAST(price_total,0) ELSE LEAST(price_total,0) END)>0
              LIMIT 1"
         );
         if !tx.query(&query, &[&ids, &orders]).await?.is_empty() {
             return Err(Error::validation(
-                "An advance must match its order and cannot be deducted or refunded beyond the posted balance.",
+                "An advance must match its order. Check the posted balance and tax rounding on partial deductions or refunds.",
             ));
         }
         let accounts = tx

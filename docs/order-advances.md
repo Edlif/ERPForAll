@@ -12,9 +12,10 @@ the company exchange gain and loss accounts. An archived or incompatible account
 
 Existing orders without advances keep their normal invoice and bill actions. Posted documents
 are never rewritten. Before upgrading, finish or cancel existing down-payment drafts. After
-upgrading, recreate any remaining old drafts from their orders. If an old down payment was
-posted to revenue, review it with Accounting and reverse it before replacing it under the new
-account policy. A new deduction cannot silently reclassify the original account.
+upgrading, recreate any remaining old drafts from their orders. Before upgrading, check
+open down payments against their journal items with Accounting. Reverse any outstanding
+revenue-booked advances under the old policy before replacing them under the new one.
+The new policy requires a deposit account and cannot reclassify the original revenue.
 
 ## Register, pay and deduct
 
@@ -43,6 +44,9 @@ still to bill. **Change proportional deduction** accepts a gross override, inclu
 up to the smaller of the new document and the open advance. On a purchase order select
 **Bill goods with deduction** in **Register Deposit** to override the default. Post the advance
 before posting a document that consumes it. A fully covered goods bill may have zero due.
+Cancel an edited advance and recreate it from its order. Cancelled advances release
+their order limit and cannot be reset to draft. When tax rounding leaves a residual
+on final settlement, adjust the partial deductions before posting.
 Order advances do not carry product or receipt quantities. Direct purchase line associations
 remain exclusive to goods, so receipt valuation and matching use only those lines.
 
