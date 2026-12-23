@@ -114,6 +114,15 @@ test("developer preview and hand-edited domains share field validation, URL and 
   expect(restored.getDomain()).toEqual([...or, ["selection", "in", ["1"]]]);
 });
 
+test("submitting a typed filter or domain twice keeps the address reloadable", () => {
+  const search = model(true);
+  for (let i = 0; i < 2; i++) {
+    search.addCustomFilter("selection", "in", ["1"]);
+    search.addCustomDomain('[("id", "in", [2, 3])]');
+  }
+  expect(reload(search).getFacets()).toHaveLength(2);
+});
+
 test("malformed custom filters from the URL leave the existing search intact", () => {
   const search = model();
   search.addCustomFilter("many2many", "not ilike", "Test");

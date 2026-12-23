@@ -607,6 +607,9 @@ export class SearchModel {
   }
 
   private pushCustom({ domain, description, custom }: Pick<FilterItem, "domain" | "custom" | "description">): void {
+    // A repeated submission must still produce a URL the loader accepts.
+    const identity = JSON.stringify(custom);
+    if (this.filters.some(filter => filter.isActive && filter.custom && JSON.stringify(filter.custom) === identity)) return;
     this.checkCapacity();
     const id = `custom_${++this.sequence}`;
     this.filters.push({ id, description, domain, isActive: true, custom });
