@@ -4,6 +4,42 @@
 #[allow(dead_code, reason = "shared fixture also supports complete XML files")]
 mod native_view_layouts;
 
+// Both the book and rule forms request the two revision views together,
+// even when the read-only change log has no entries.
+#[test]
+fn posting_history_has_read_only_list_and_form() -> Result<(), Box<dyn std::error::Error>> {
+    use erp_data::{DataOperation, FieldValue, parse_xml_str};
+    use erp_views::{ViewCatalogue, ViewDescriptor};
+
+    let xml = include_str!("../../../addons/valuation/views/profile_views.xml");
+    let mut kinds = Vec::new();
+    for item in parse_xml_str(xml, "profile_views.xml", "valuation", false)? {
+        let DataOperation::Record(view) = item else {
+            continue;
+        };
+        let field = |key| view.field(key).map(|f| f.value());
+        if view.model() != "ir.ui.view"
+            || !matches!(field("model"), Some(FieldValue::Text(m)) if m == "stock.posting.revision")
+        {
+            continue;
+        }
+        assert!(field("inherit_id").is_none());
+        let Some(FieldValue::Xml(arch)) = field("arch") else {
+            return Err("Posting history has no layout".into());
+        };
+        let descriptor = ViewDescriptor::new(1, "history", "stock.posting.revision", arch);
+        let combined = ViewCatalogue::new(vec![descriptor])?.combine(1)?;
+        let root = combined.arch().root();
+        kinds.push(root.tag().to_owned());
+        for flag in ["create", "edit", "delete"] {
+            assert_eq!(root.attr(flag), Some("0"), "{} {flag}", root.tag());
+        }
+    }
+    kinds.sort();
+    assert_eq!(kinds, ["form", "list"]);
+    Ok(())
+}
+
 #[test]
 fn inventory_posting_views_render_with_the_product_and_accounting_contract()
 -> Result<(), Box<dyn std::error::Error>> {

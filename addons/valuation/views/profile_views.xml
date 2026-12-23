@@ -20,6 +20,31 @@
       </list>
     </field>
   </record>
+  <record id="view_revision_form" model="ir.ui.view">
+    <field name="name">stock.posting.revision.form</field>
+    <field name="model">stock.posting.revision</field>
+    <field name="arch" type="xml">
+      <form string="Posting configuration change" record_mode="record" create="0" edit="0" delete="0">
+        <sheet>
+          <group>
+            <group>
+              <field name="action"/>
+              <field name="rule_id"/>
+              <field name="effective_from"/>
+            </group>
+            <group>
+              <field name="changed_at"/>
+              <field name="actor_name"/>
+            </group>
+          </group>
+          <group>
+            <field name="reason"/>
+            <field name="changes"/>
+          </group>
+        </sheet>
+      </form>
+    </field>
+  </record>
   <record id="view_posting_book_list" model="ir.ui.view">
     <field name="name">view_posting_book_list</field>
     <field name="model">stock.posting.book</field>
