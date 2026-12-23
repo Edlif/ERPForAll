@@ -34,6 +34,7 @@
             <group>
               <field name="location_id"/>
               <field name="usage"/>
+              <field name="is_count_location" invisible="usage != 'inventory'"/>
               <field name="company_id"/>
               <field name="active"/>
             </group>

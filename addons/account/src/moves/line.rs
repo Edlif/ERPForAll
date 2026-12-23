@@ -247,6 +247,22 @@ pub struct AccountMoveLine {
     /// Label.
     #[field(char, string = "Label")]
     pub name: Option<Arc<str>>,
+    /// Optional return source of a credit item. Inventory rechecks the source at posting.
+    #[field(bigint, readonly = true, copy = false)]
+    pub delivery_return_id: Option<erp_sdk::BigInt>,
+    /// The optional sales delivery integration resolves and validates these choices at posting.
+    #[field(text, copy = false, string = "Lots to bill (Name=Quantity per line)")]
+    pub delivery_lot_choice: Option<Arc<str>>,
+    #[field(boolean, default = false, string = "Hide lots on printed invoice")]
+    pub hide_delivery_lots: bool,
+    #[field(
+        text,
+        compute = "_compute_delivery_lots",
+        compute_sudo = false,
+        readonly = true,
+        string = "Lots and serial numbers"
+    )]
+    pub delivery_lot_details: Option<Arc<str>>,
     /// Order inside the entry.
     #[field(integer, default = 10)]
     pub sequence: i32,
@@ -1032,6 +1048,49 @@ const CURRENCY_ONLY_REFUSED: &str = "Changing only the currency of a journal ite
 
 #[methods(AccountMoveLine, addon = "account")]
 impl AccountMoveLine {
+    /// The accounting addon can run without stock, sales or inventory accounting.
+    #[compute(
+        depends = ["move_id", "parent_state", "quantity", "delivery_lot_choice"],
+        depends_context = ["uid", "allowed_company_ids"]
+    )]
+    async fn _compute_delivery_lots(
+        this: &RecordSet<AccountMoveLine>,
+        tx: &mut Transaction,
+        out: &mut Assign<'_, AccountMoveLine>,
+    ) -> Result<()> {
+        let records = this.as_records();
+        let ids: Vec<_> = records
+            .rec_ids()
+            .iter()
+            .filter_map(|id| id.as_real().or(id.origin()).map(|key| key.get()))
+            .collect();
+        let details: erp_sdk::ValueMap = if !ids.is_empty()
+            && tx
+                .exposure()
+                .get(records.model_id(), "_delivery_lot_summary")
+                .is_some()
+        {
+            records
+                .browse(ids)?
+                .call(tx, "_delivery_lot_summary", ())
+                .await?
+        } else {
+            Default::default()
+        };
+        for (index, id) in records.rec_ids().iter().enumerate() {
+            let value = id
+                .as_real()
+                .or(id.origin())
+                .and_then(|key| details.get(key.get().to_string().as_str()))
+                .and_then(|v| match v {
+                    Value::Str(text) => Some(text.clone()),
+                    _ => None,
+                });
+            out.set(index, AccountMoveLine::DELIVERY_LOT_DETAILS, value)?;
+        }
+        Ok(())
+    }
+
     #[compute(depends = ["balance", "is_storno"])]
     fn _compute_entry_sides(batch: &mut Batch<'_, AccountMoveLine>) -> Result<()> {
         for i in batch.indices() {
