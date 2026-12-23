@@ -576,7 +576,9 @@ pub(crate) async fn unreserve_moves(
         .records("stock.move.line")?
         .browse(lines)?
         .unlink(tx)
-        .await
+        .await?;
+    // Assigned moves keep their original date while the transfer can be rescheduled.
+    crate::operation_type_reservation::reschedule(records.env(), tx, moves, &[]).await
 }
 
 /// The moves of the transfers `pickings`, ascending.

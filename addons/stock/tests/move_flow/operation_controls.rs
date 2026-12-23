@@ -161,6 +161,16 @@ async fn due_date_uses_local_schedule_priority_and_updated_leads_and_retries_sho
     assert_eq!(run_reservation_job(&f, &mut tx).await, 0);
     assert_eq!(lines_of(&mut tx, second).await, [(dec("4"), f.l)]);
     assert_eq!(move_row(&mut tx, second).await.2, "assigned");
+
+    // Moving a fully assigned transfer out of the window must also affect a later retry.
+    transfer.write(&mut tx, schedule(6)).await.unwrap();
+    f.call(&mut tx, later, "do_unreserve").await.unwrap();
+    assert_eq!(reservation_date(&mut tx, second).await, date(2));
+    assert_eq!(run_reservation_job(&f, &mut tx).await, 0);
+    assert!(lines_of(&mut tx, second).await.is_empty());
+    transfer.write(&mut tx, schedule(4)).await.unwrap();
+    assert_eq!(run_reservation_job(&f, &mut tx).await, 1);
+    assert_eq!(run_reservation_job(&f, &mut tx).await, 0);
 }
 
 async fn warning_form(tx: &mut Transaction) {

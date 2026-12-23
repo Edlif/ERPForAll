@@ -87,6 +87,54 @@ async fn due_delivery(tx: &mut Transaction, company: i64) -> i64 {
     movement
 }
 
+#[test]
+fn upgrading_open_transfers_restores_dates_and_keeps_one_reservation_job() {
+    run(async {
+        let (db, orm) = installed().await;
+        let mut tx = erp_testkit::begin_audited_fixture(&orm, SUPERUSER_ID)
+            .await
+            .unwrap();
+        let main = xmlid(&mut tx, "base", "main_company").await;
+        ensure_admin(&mut tx, main).await;
+        policy(&mut tx, main, "by_date").await;
+        let movement = due_delivery(&mut tx, main).await;
+        tx.flush().await.unwrap();
+        tx.execute(
+            "UPDATE stock_move SET reservation_date=NULL WHERE id=$1",
+            &[&movement],
+        )
+        .await
+        .unwrap();
+        tx.execute(
+            "UPDATE ir_module_module SET latest_version='1.20.11' WHERE name='stock'",
+            &[],
+        )
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+        drop(tx);
+        drop(orm);
+        let system = system_for_pool(db.pool().clone());
+        let upgraded = Box::pin(system.button_immediate_upgrade(
+            &system.system_env(Context::new()),
+            &[ModuleName::new("stock").unwrap()],
+        ))
+        .await
+        .unwrap();
+        assert!(upgraded.post_commit.is_clean());
+        let mut tx = upgraded.orm.begin(SUPERUSER_ID).await.unwrap();
+        let rows = tx
+            .query(
+                "SELECT 1 FROM stock_move m CROSS JOIN erp_job j
+                 WHERE m.id=$1 AND m.reservation_date IS NOT NULL AND j.kind='stock.reserve_due'",
+                &[&movement],
+            )
+            .await
+            .unwrap();
+        assert_eq!(rows.len(), 1);
+    });
+}
+
 async fn invoke(tx: &mut Transaction) -> erp_sdk::Result<StepOutcome> {
     let args = StepArgs {
         payload: Json::Null,
