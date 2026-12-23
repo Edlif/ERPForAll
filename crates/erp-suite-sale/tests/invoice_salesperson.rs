@@ -255,6 +255,11 @@ async fn books(tx: &mut Transaction, company: i64) {
             tx,
             RawVals::new()
                 .set_cell("customer_deposit_account_id", Cell::Id(defaults[4]))
+                .set_cell("income_currency_exchange_account_id", Cell::Id(defaults[0]))
+                .set_cell(
+                    "expense_currency_exchange_account_id",
+                    Cell::Id(defaults[2]),
+                )
                 .set_cell("vendor_advance_account_id", Cell::Id(defaults[5])),
         )
         .await

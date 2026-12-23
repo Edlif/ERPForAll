@@ -76,6 +76,19 @@ fn cancelled_advance_cannot_be_restored_after_its_limit_is_reused() {
                 first.call(&mut tx, method, ()).await.unwrap(),
                 "account.move",
             );
+            // Simulate a saved draft edit without changing the order's authorization.
+            let edited = tx
+                .savepoint(async |tx| {
+                    tx.execute(
+                        "UPDATE account_move_line SET price_total=1 WHERE move_id=$1 AND display_type='product'",
+                        &[&old.ids()[0]],
+                    ).await?;
+                    let extra = request(tx, f.company, &order, sale, "fixed", 10).await;
+                    extra.call::<(), Value>(tx, method, ()).await
+                })
+                .await
+                .unwrap_err();
+            assert!(edited.message().contains("edited advance"), "{edited}");
             old.call::<(), ()>(&mut tx, "button_cancel", ())
                 .await
                 .unwrap();
@@ -97,6 +110,120 @@ fn cancelled_advance_cannot_be_restored_after_its_limit_is_reused() {
             amount(&mut tx, &order, "advance_invoiced", total).await;
             assert_eq!(old.cell(&mut tx, "state").await.unwrap(), text("cancel"));
         }
+        tx.rollback().await.unwrap();
+    });
+}
+
+#[test]
+fn foreign_vendor_advance_clears_at_its_original_value_when_the_rate_changes() {
+    run(async {
+        let f = setup().await;
+        let mut tx = f.installed.begin(SUPERUSER_ID).await.unwrap();
+        let env = env_of(&tx, f.company);
+        let company = env
+            .records("res.company")
+            .unwrap()
+            .browse([f.company])
+            .unwrap();
+        let home = company
+            .related(&mut tx, "currency_id")
+            .await
+            .unwrap()
+            .int()
+            .unwrap();
+        let eur = xmlid(&mut tx, "base", "EUR").await;
+        let foreign = if home == eur {
+            xmlid(&mut tx, "base", "USD").await
+        } else {
+            eur
+        };
+        let today = erp_addon_base::company_calendar::business_date(&mut tx, f.company)
+            .await
+            .unwrap();
+        // Ledger conversion uses the last spot rate strictly before each entry date.
+        let yesterday = erp_fields::Date::from_days(today.days() - 1);
+        let tomorrow = erp_fields::Date::from_days(today.days() + 1);
+        env.records("res.currency")
+            .unwrap()
+            .browse([foreign])
+            .unwrap()
+            .write(&mut tx, RawVals::new().set_cell("active", Cell::Bool(true)))
+            .await
+            .unwrap();
+        for (currency, day, rate) in [
+            (home, yesterday, 1),
+            (foreign, yesterday, 2),
+            (foreign, today, 3),
+        ] {
+            create(
+                &mut tx,
+                f.company,
+                "res.currency.rate",
+                RawVals::new()
+                    .set_cell("name", Cell::Date(day))
+                    .set_cell("rate", Cell::Decimal(Decimal::from(rate)))
+                    .set_cell("currency_id", Cell::Id(currency))
+                    .set_cell("company_id", Cell::Id(f.company)),
+            )
+            .await;
+        }
+        let order = confirmed_purchase(
+            &f,
+            &mut tx,
+            RawVals::new().set_cell("currency_id", Cell::Id(foreign)),
+        )
+        .await;
+        let wizard = request(&mut tx, f.company, &order, false, "fixed", 30).await;
+        let advance = opened(
+            &env,
+            wizard
+                .call(&mut tx, "action_create_bill", ())
+                .await
+                .unwrap(),
+            "account.move",
+        );
+        advance
+            .call::<(), ()>(&mut tx, "action_post", ())
+            .await
+            .unwrap();
+        let bill = opened(
+            &env,
+            order
+                .call(&mut tx, "action_create_vendor_bill", ())
+                .await
+                .unwrap(),
+            "account.move",
+        );
+        bill.write(
+            &mut tx,
+            RawVals::new()
+                .set_cell("date", Cell::Date(tomorrow))
+                .set_cell("invoice_date", Cell::Date(tomorrow)),
+        )
+        .await
+        .unwrap();
+        bill.call::<(), ()>(&mut tx, "action_post", ())
+            .await
+            .unwrap();
+        assert_eq!(
+            bill.cell(&mut tx, "currency_id").await.unwrap(),
+            Cell::Id(foreign)
+        );
+        amount(&mut tx, &bill, "amount_total", 90).await;
+        let amounts = tx
+            .query(
+                "SELECT sum(l.balance) FILTER (WHERE l.account_id=c.vendor_advance_account_id),
+                count(*) FILTER (WHERE l.display_type='advance_exchange'),
+                sum(l.balance) FILTER (WHERE l.display_type='advance_exchange')
+                FROM account_move_line l JOIN res_company c ON c.id=l.company_id
+                WHERE l.move_id IN ($1,$2)",
+                &[&advance.ids()[0], &bill.ids()[0]],
+            )
+            .await
+            .unwrap();
+        assert_eq!(amounts[0].get::<_, Decimal>(0), Decimal::ZERO);
+        assert_eq!(amounts[0].get::<_, i64>(1), 2);
+        assert_eq!(amounts[0].get::<_, Decimal>(2), Decimal::ZERO);
         tx.rollback().await.unwrap();
     });
 }
