@@ -70,6 +70,39 @@
     </field>
   </record>
 
+  <record id="view_stock_landed_receipt_form" model="ir.ui.view">
+    <field name="name">stock.landed.receipt.form</field>
+    <field name="model">stock.landed.receipt</field>
+    <field name="arch" type="xml">
+      <form string="Receipt Cost" record_mode="record" create="0" edit="0" delete="0">
+        <sheet>
+          <group>
+            <group>
+              <field name="picking_id"/>
+              <field name="product_id"/>
+            </group>
+            <group>
+              <field name="quantity"/>
+              <field name="uom_id"/>
+            </group>
+          </group>
+          <group>
+            <group string="Receipt Cost">
+              <field name="before_cost"/>
+              <field name="landed"/>
+              <field name="after_cost"/>
+            </group>
+            <group string="Unit Cost">
+              <field name="before_unit"/>
+              <field name="after_unit"/>
+              <field name="change_pct"/>
+            </group>
+          </group>
+        </sheet>
+      </form>
+    </field>
+  </record>
+
   <record id="view_stock_valuation_adjustment_line_list" model="ir.ui.view">
     <field name="name">stock.valuation.adjustment.lines.list</field>
     <field name="model">stock.valuation.adjustment.lines</field>

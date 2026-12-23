@@ -535,6 +535,60 @@ fn product_cost_uses_the_current_company_pool_and_preserves_the_manual_fallback(
 }
 
 #[test]
+fn landed_cost_form_and_all_line_views_render_before_the_first_receipt() {
+    run(|| async {
+        let (db, initial) = installed(&["stock_landed_costs"], false).await;
+        let mut tx = erp_testkit::begin_audited_fixture(&initial, SUPERUSER_ID)
+            .await
+            .unwrap();
+        let company = xid(&mut tx, "base", "main_company").await;
+        ensure_admin(&mut tx, company).await;
+        let group = xid(&mut tx, "stock", "group_stock_manager").await;
+        let manager = staff(&mut tx, company, group, "warehouse-manager").await;
+        tx.commit().await.unwrap();
+        drop(tx);
+        let orm = policy_orm(&db, &initial).await;
+        let mut tx = orm
+            .begin_with(
+                UserId::new(manager).unwrap(),
+                Context::new().with_company_id(company),
+            )
+            .await
+            .unwrap();
+        // The client requests both views for every one2many before loading any lines.
+        for (model, kinds) in [
+            ("stock.landed.cost", &["form"][..]),
+            ("stock.landed.cost.lines", &["list", "form"]),
+            ("stock.landed.receipt", &["list", "form"]),
+            ("stock.valuation.adjustment.lines", &["list", "form"]),
+        ] {
+            let views = erp_addon_web::metadata_test_support::test_get_views(
+                &tx.env(),
+                &mut tx,
+                model,
+                kinds
+                    .iter()
+                    .map(|&kind| Value::list([Value::False, Value::str(kind)]))
+                    .collect(),
+                32 * 1024 * 1024,
+            )
+            .await
+            .unwrap_or_else(|error| panic!("{model}: {error}"));
+            assert_eq!(views.views.len(), kinds.len(), "{model}");
+            if model == "stock.landed.receipt" {
+                for view in &views.views {
+                    let root = json!(view.nodes[view.root as usize]);
+                    for action in ["create", "edit", "delete"] {
+                        assert_eq!(root[action], false, "{model}: {action}");
+                    }
+                }
+            }
+        }
+        tx.rollback().await.unwrap();
+    });
+}
+
+#[test]
 fn landed_charges_close_only_after_shared_approval_and_withdrawal_retires_the_old_request() {
     run(|| async {
         let (db, initial) =
