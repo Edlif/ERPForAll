@@ -71,6 +71,8 @@ let failSearch: boolean;
 let denyRelatedRecord: boolean;
 /** Whether the note's lines may be edited in their dialog. */
 let editableLines: boolean;
+/** Set, the note has a second line. */
+let twoLines: boolean;
 /** A note whose read fails on the server, and one that no longer exists (its read finds no row). */
 let failRead: number | undefined, gone: number | undefined;
 /** Notes as the server holds them after a save in this case. */
@@ -93,7 +95,7 @@ const showModal = Object.getOwnPropertyDescriptor(HTMLDialogElement.prototype, "
 const closeDialog = Object.getOwnPropertyDescriptor(HTMLDialogElement.prototype, "close");
 
 beforeEach(() => {
-  extraMenus = false; failSearch = false; denyRelatedRecord = false; editableLines = false; lineOnchange = undefined; failRead = undefined; gone = undefined; saved = new Map(); writes = []; board = undefined;
+  extraMenus = false; failSearch = false; denyRelatedRecord = false; editableLines = false; twoLines = false; lineOnchange = undefined; failRead = undefined; gone = undefined; saved = new Map(); writes = []; board = undefined;
   Object.defineProperty(HTMLDialogElement.prototype, "showModal", { configurable: true, value(this: HTMLDialogElement) { this.open = true; } });
   Object.defineProperty(HTMLDialogElement.prototype, "close", { configurable: true, value(this: HTMLDialogElement) { this.open = false; } });
   configureClientTemplates([{
@@ -182,7 +184,7 @@ async function start(resolve: (model: string) => unknown = model => model === "r
     else if (call === "test.note/web_read") {
       const id = (body["ids"] as number[])[0]!;
       if (id === failRead) return new Response(JSON.stringify({ name: "erp.exceptions.ServerError", message: "The note could not be read." }), { status: 500, headers: { "Content-Type": "application/json" } });
-      value = id === gone ? [] : [saved.get(id) ?? notes[id]];
+      value = id === gone ? [] : [saved.get(id) ?? (twoLines ? { ...notes[id], line_ids: [...notes[id]!["line_ids"] as unknown[], { id: 41, name: "Second line", company_id: false }] } : notes[id])];
     }
     else if (call === "res.company/web_read") value = [{ id: 9, name: "Company record", note_id: { id: 6, display_name: "Parent record" } }];
     return new Response(JSON.stringify(value), { headers: { "Content-Type": "application/json" } });
@@ -560,6 +562,73 @@ test("a rejected inline onchange cancels Save and keeps the draft until correcte
   button(root, "Save")!.click();
   await vi.waitFor(() => expect(writes).toHaveLength(1));
   expect(JSON.stringify(writes[0])).toContain("Corrected line");
+});
+
+test("text typed in a line while the previous line's onchange redraws the form is saved too", async () => {
+  editableLines = true; twoLines = true;
+  let answerLine!: () => void;
+  lineOnchange = new Promise<void>(resolve => { answerLine = resolve; });
+  const { root, calls } = await start();
+  const editor = (id: number): Promise<HTMLInputElement> => vi.waitFor(() => {
+    const found = root.querySelector<HTMLInputElement>(`tbody tr.x2many-row-editing input[data-focus-key="x2many:line_ids:i:${id}:name"]`);
+    expect(found).not.toBeNull();
+    return found!;
+  });
+  root.querySelector<HTMLTableCellElement>('tbody tr td[data-column="name"]')!.click();
+  const first = await editor(40);
+  first.value = "First typed";
+  first.dispatchEvent(new Event("change", { bubbles: true }));
+  await vi.waitFor(() => expect(calls).toContain("test.note.line/onchange"));
+  // the user goes on typing in the next line while the first one is still on its way
+  root.querySelectorAll<HTMLTableCellElement>('tbody tr td[data-column="name"]')[1]!.click();
+  const second = await editor(41);
+  second.focus();
+  second.value = "Second typed";
+  second.dispatchEvent(new Event("input", { bubbles: true }));
+  answerLine();
+  // the form is drawn again with a new input that shows the typed text
+  await vi.waitFor(() => expect(second.isConnected).toBe(false));
+  const redrawn = await editor(41);
+  expect(redrawn.value).toBe("Second typed");
+  // a browser sends no change event for a value set by code: leaving the cell must commit it
+  redrawn.focus();
+  redrawn.blur();
+  button(root, "Save")!.click();
+  await vi.waitFor(() => expect(writes).toHaveLength(1));
+  expect(JSON.stringify(writes[0])).toContain("First typed");
+  expect(JSON.stringify(writes[0])).toContain("Second typed");
+});
+
+test("text put back in a line after a redraw is dropped with Escape", async () => {
+  editableLines = true; twoLines = true;
+  let answerLine!: () => void;
+  lineOnchange = new Promise<void>(resolve => { answerLine = resolve; });
+  const { root, calls } = await start();
+  root.querySelector<HTMLTableCellElement>('tbody tr td[data-column="name"]')!.click();
+  const first = await vi.waitFor(() => {
+    const found = root.querySelector<HTMLInputElement>("tbody tr.x2many-row-editing input"); expect(found).not.toBeNull(); return found!;
+  });
+  first.value = "First typed";
+  first.dispatchEvent(new Event("change", { bubbles: true }));
+  await vi.waitFor(() => expect(calls).toContain("test.note.line/onchange"));
+  root.querySelectorAll<HTMLTableCellElement>('tbody tr td[data-column="name"]')[1]!.click();
+  const second = await vi.waitFor(() => {
+    const found = root.querySelector<HTMLInputElement>('tbody tr.x2many-row-editing input[data-focus-key="x2many:line_ids:i:41:name"]'); expect(found).not.toBeNull(); return found!;
+  });
+  second.focus();
+  second.value = "Dropped text";
+  second.dispatchEvent(new Event("input", { bubbles: true }));
+  answerLine();
+  await vi.waitFor(() => expect(second.isConnected).toBe(false));
+  const redrawn = root.querySelector<HTMLInputElement>('tbody tr.x2many-row-editing input[data-focus-key="x2many:line_ids:i:41:name"]')!;
+  expect(redrawn.value).toBe("Dropped text");
+  redrawn.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+  // Chrome sends blur to a focused control that is taken out of the page: it must not commit the dropped text
+  redrawn.dispatchEvent(new FocusEvent("blur"));
+  button(root, "Save")!.click();
+  await vi.waitFor(() => expect(writes).toHaveLength(1));
+  expect(JSON.stringify(writes[0])).toContain("First typed");
+  expect(JSON.stringify(writes[0])).not.toContain("Dropped text");
 });
 
 test("a navigation that fails after the list drew its trail leaves the trail of the page that stays", async () => {

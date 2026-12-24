@@ -14,6 +14,7 @@ import { resolveFieldWidget, registerFieldWidget, type WidgetEnvironment, type W
 import { ClientError } from "./transport.js";
 import { columnChoices } from "./column-choices.js";
 import { resizeColumns } from "./columns.js";
+import { forgetTyped, restoreTyped } from "./typed-text.js";
 
 /** Column widths of each sub-list, kept across the redraws a line change causes (one map per field's sub-view). */
 const subListWidths = new WeakMap<Subview, Map<string, number>>();
@@ -404,6 +405,7 @@ export function one2manyField(environment: WidgetEnvironment): WidgetHandle {
           if (inlineField.options?.help) cell.title = inlineField.options.help;
           if (numeric) cell.classList.add("x2many-inline-number");
           cell.append(control.node);
+          if (primary) cellStops.push(() => forgetTyped([primary]));
           cellStops.push(control.dispose);
         } else if (editable && subview && listWidget.editableLineCell && !effectiveField(column, readonlyColumns, line).readonly) {
           const policy = linePolicy(subview, line);
@@ -897,6 +899,7 @@ async function openLine(environment: WidgetEnvironment, items: readonly Line[], 
     }
     const nodes = effectiveNodes(form.nodes, lineFields(subview), values);
     const policy = linePolicy(subview, values);
+    forgetTyped(body.querySelectorAll("input,textarea"));
     disposeWidgets();
     body.replaceChildren();
     heading.textContent = current === null ? `Create ${field.label}` : `Open: ${field.label}`;
@@ -1004,7 +1007,7 @@ async function openLine(environment: WidgetEnvironment, items: readonly Line[], 
       renderingLine = false;
     }
     for (const control of body.querySelectorAll<HTMLInputElement | HTMLTextAreaElement>("input,textarea")) if (!control.closest(".code-field,.html-field") && !control.disabled && !managed.has(control.name) && drafts.has(control.name)) {
-      const draft = drafts.get(control.name)!; control.value = draft.value; control.dispatchEvent(new Event("input"));
+      const draft = drafts.get(control.name)!; restoreTyped(control, draft.value);
       if (draft.message && control.validity.valid) { control.setCustomValidity(draft.message); control.setAttribute("aria-invalid", "true"); const error = control.closest(".datetime-editor,.field-shell")?.querySelector<HTMLElement>(".editor-validation,.field-error"); if (error) { error.textContent = draft.message; error.hidden = false; } }
     }
     if (focused) body.querySelector<HTMLElement>(`[name="${CSS.escape(focused)}"]`)?.focus();

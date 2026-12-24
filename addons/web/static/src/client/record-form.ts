@@ -17,6 +17,7 @@ import type { ButtonNode, CancelNode, Node, View } from "./metadata.js";
 import { resolveFieldWidget, type RecordEvent, type ShellNavigation, type ViewLoader, type WidgetHandle } from "./registry.js";
 import type { RecordState } from "./record.js";
 import { ClientError, type RpcClient } from "./transport.js";
+import { forgetTyped, restoreTyped } from "./typed-text.js";
 
 let nextRecordForm = 0;
 let nextFieldInfo = 0;
@@ -141,7 +142,7 @@ export class RecordForm {
     return this.hosts().flatMap(host => [...host.querySelectorAll<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement | HTMLButtonElement>("input,select,textarea,button")])
       .filter(control => ![...this.retained.values()].some(handle => handle.node.contains(control)));
   }
-  private clearLayout(): void { this.layout?.dispose(); this.layout = undefined; this.stops.forEach(stop => stop()); this.stops = []; this.validators = []; this.widgetHandles = []; }
+  private clearLayout(): void { forgetTyped(this.controls()); this.layout?.dispose(); this.layout = undefined; this.stops.forEach(stop => stop()); this.stops = []; this.validators = []; this.widgetHandles = []; }
   dispose(): void {
     if (this.dead) return;
     this.dead = true; this.epoch++; this.unbind(); this.env.signal?.removeEventListener("abort", this.onAbort); this.clearLayout();
@@ -517,7 +518,7 @@ export class RecordForm {
     for (const control of this.controls()) {
       if ((control instanceof HTMLInputElement || control instanceof HTMLTextAreaElement) && !control.disabled && !managed.has(control.name) && drafts.has(control.name)) {
         const draft = drafts.get(control.name)!;
-        control.value = draft.value; control.dispatchEvent(new Event("input"));
+        restoreTyped(control, draft.value);
         if (draft.message && control.validity.valid) {
           control.setCustomValidity(draft.message); control.setAttribute("aria-invalid", "true");
           const error = control.closest(".datetime-editor,.field-shell")?.querySelector<HTMLElement>(".editor-validation,.field-error");
