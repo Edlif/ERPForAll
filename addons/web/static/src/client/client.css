@@ -700,6 +700,8 @@ td button.link { border: 0; background: transparent; color: var(--accent); paddi
 .list-table .list-record-selector { width: 40px; padding: 0; text-align: center; }
 .list-record-selector input[type=checkbox] { display: grid; margin-inline: auto; cursor: pointer; } /* grid, not block: the check mark is a sized grid child */
 .list-table tbody tr { cursor: pointer; transition: background var(--motion-fast) ease-out; }
+/* Every second row is shaded, so a long row is easy to follow; hover, selection and group rows below win. */
+.list-table tbody tr:nth-child(even) { background: var(--surface-subtle); }
 .list-table tbody tr:hover { background: var(--hover); }
 .list-table tbody tr.row-selected { background: var(--selected); }
 .list-table tbody tr.row-selected:hover { background: var(--selected-hover); }
