@@ -282,6 +282,7 @@ The addon link opens the reviewed implementation or manifest. **Test** links ide
 | [contacts](../addons/contacts/manifest.toml) | Edit contacts | Directory views | Keep partner record permissions | None | [#296][296] | Source |
 | [reporting](../addons/reporting/src/runtime.rs) | Run and unfold reports | Report engine | Read and aggregate data | None | [#296][296] | Source |
 | [report_fonts](../addons/report_fonts/manifest.toml) | Render fonts | Font assets | Supply print resources | None | [#296][296] | Source |
+| [web_appearance](../addons/web_appearance/src/lib.rs) | Choose a theme and background | Company and user settings | Set the look of the pages of a company or of one user | None | [#296][296] | Source |
 | [web_gantt](../addons/web_gantt/src/lib.rs) | Display and schedule intervals | Timeline view | Use source model access | None | [#296][296] | Source |
 | [web_grid](../addons/web_grid/src/lib.rs) | Edit grid values | Period grid | Use source model writes | None | [#296][296] | Source |
 | [web_map](../addons/web_map/src/lib.rs) | Display a map | Map view | Plot stored locations | None | [#296][296] | Source |

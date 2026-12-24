@@ -1,0 +1,25 @@
+name = "Web Appearance"
+summary = "Theme and background per company, with each user's own choice in My Preferences"
+description = """
+The theme of a database (General Settings > Themes) applies to every company and every user. This addon narrows that \
+choice twice:
+
+- Per company: General Settings, scope of the company, block Themes: Company theme and Company background.
+- Per user: user menu > My Preferences: Appearance and Background, next to the light and dark choice. A user who \
+leaves them on Company follows the company; a company left on Theme of the database follows General Settings.
+
+The theme is resolved once, when the page loads, for the user and the company the page opens with; switching company \
+or saving My Preferences loads the page again. Only themes of installed addons can be chosen; when a chosen theme is \
+uninstalled later, the theme of the database applies again.
+
+A company background left on Match the theme keeps the client's own background with the default theme and shows the \
+plain canvas of any other theme. A background picked in the background picker of a device stays on that device until \
+the user or the company chooses another one.
+"""
+icon = "lucide:palette"
+version = "1.0.0"
+license = "MIT OR Apache-2.0"
+author = "ERPForAll"
+category = "Technical"
+depends = ["base", "web"]
+data = ["views/appearance_views.xml"]

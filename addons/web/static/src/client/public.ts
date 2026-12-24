@@ -115,6 +115,10 @@ export type { ActionMenuItem, ActionMenuEnvironment, ActionMenuOptions, PrintMen
 
 export { BottomSheet, getActiveBottomSheetCount } from "./bottom-sheet.js";
 export type { BottomSheetOptions } from "./bottom-sheet.js";
+export { registerThemeChoice } from "./theme.js";
+export type { ThemeCatalog, ThemeChoice, ThemeChoiceEnvironment, ThemeEntry } from "./theme.js";
+export { WALLPAPER_PRESETS, applyWallpaperConfig, loadWallpaperConfig, saveWallpaperConfig } from "./wallpaper.js";
+export type { WallpaperConfig, WallpaperPreset } from "./wallpaper.js";
 export { HomeMenu } from "./home-menu.js";
 export type { HomeMenuApp, HomeMenuOptions } from "./home-menu.js";
 export { NavbarOverflow } from "./navbar-overflow.js";

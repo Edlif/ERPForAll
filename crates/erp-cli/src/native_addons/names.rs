@@ -21,6 +21,7 @@ pub const LINKED: &[&str] = &[
     "trade_history_migration",
     "web_gantt",
     "web_map",
+    "web_appearance",
     "acceptance_notes",
     "theme_office_blue",
     "analytic",

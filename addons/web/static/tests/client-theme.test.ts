@@ -2,7 +2,7 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { afterEach, expect, test, vi } from "vitest";
-import { loadDatabaseTheme, officeShell, type ThemeEntry } from "../src/client/theme.js";
+import { loadDatabaseTheme, officeShell, registerThemeChoice, type ThemeEntry } from "../src/client/theme.js";
 import { RpcClient } from "../src/client/transport.js";
 import { contrastOnLayers } from "../../../../web/scripts/browser-office-measurements.mjs";
 import { hasRule, lastRule, rulesOf } from "./support/stylesheet.js";
@@ -120,6 +120,50 @@ test.each(["unknown", false, null])("invalid theme %j is reported instead of sil
     kind: "server",
     message: "Invalid database appearance setting.",
   });
+});
+
+test("a registered choice narrows the database theme and is asked before any theme is applied", async () => {
+  const { rpc } = client(true, "default");
+  const seen: unknown[] = [];
+  const remove = registerThemeChoice(async environment => {
+    seen.push(environment.context, environment.catalog.active_theme, document.documentElement.dataset["activeTheme"]);
+    return "office-blue";
+  });
+  try {
+    expect(() => registerThemeChoice(async () => null)).toThrow("Another addon already chooses the theme of this page.");
+    const loaded: string[] = [];
+    await loadDatabaseTheme(rpc, "r1", { allowed_company_ids: [2] }, async href => { loaded.push(href); });
+    expect(seen).toEqual([{ allowed_company_ids: [2] }, "default", undefined]);
+    expect(loaded).toEqual(["/theme_office_blue/static/src/theme.css"]);
+    expect(document.documentElement.dataset["activeTheme"]).toBe("office-blue");
+  } finally { remove(); }
+});
+
+test("a choice may return to the default theme or keep the theme of the database", async () => {
+  for (const [choice, shown] of [["default", undefined], [null, "office-blue"]] as const) {
+    const remove = registerThemeChoice(async () => choice);
+    try {
+      await loadDatabaseTheme(client(true).rpc, "r1", {}, async () => {});
+      expect(document.documentElement.dataset["activeTheme"]).toBe(shown);
+    } finally { remove(); }
+  }
+});
+
+test("a choice that fails or names a theme that is not installed keeps the theme of the database and says why", async () => {
+  const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+  try {
+    for (const choose of [async () => "unknown", async () => { throw new Error("no such method"); }]) {
+      const remove = registerThemeChoice(choose);
+      try {
+        await loadDatabaseTheme(client(true).rpc, "r1", {}, async () => {});
+        expect(document.documentElement.dataset["activeTheme"]).toBe("office-blue");
+      } finally { remove(); }
+    }
+    expect(warn.mock.calls.map(call => call.join(" "))).toEqual([
+      "The chosen theme 'unknown' is not installed; the theme of the database applies.",
+      "The theme of the database applies: no such method",
+    ]);
+  } finally { warn.mockRestore(); }
 });
 
 test("stale declaration registry requires reload", async () => {
