@@ -41,6 +41,7 @@ erp-manufacturing-report-provider.workspace = true
 erp-addon-mrp-barcode.workspace = true
 erp-addon-web-gantt.workspace = true
 erp-addon-web-map.workspace = true
+erp-addon-web-appearance.workspace = true
 erp-addon-acceptance-notes.workspace = true
 erp-addon-theme-office-blue.workspace = true
 # accounting and inventory: linked, so a served node offers them

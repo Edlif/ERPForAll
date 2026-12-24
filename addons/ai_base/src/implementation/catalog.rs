@@ -640,7 +640,8 @@ pub fn coverage(addon: &str) -> Coverage {
         "account_htap" => return Coverage::Platform,
         // Shared design tools and additional view types have no independent business workflow.
         "web" | "web_gantt" | "web_grid" | "theme_office_blue" | "report_fonts" | "ai_base"
-        | "account_map" | "crm_grid" | "mass_mailing_grid" | "report_designer" | "view_editor" => {
+        | "account_map" | "crm_grid" | "mass_mailing_grid" | "report_designer" | "view_editor"
+        | "web_appearance" => {
             return Coverage::Platform;
         }
         _ => return Coverage::Unknown,

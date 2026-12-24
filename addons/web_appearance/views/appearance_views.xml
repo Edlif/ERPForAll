@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<erp>
+  <!-- My Preferences: the user's own theme and background, below the light and dark choice. -->
+  <record id="users_preferences_form_inherit_appearance" model="ir.ui.view">
+    <field name="name">res.users.preferences.form.inherit.appearance</field>
+    <field name="model">res.users</field>
+    <field name="inherit_id" ref="base.users_preferences_form"/>
+    <field name="arch" type="xml">
+      <xpath expr="//group[@name='other_preferences']" position="inside">
+        <field name="appearance_theme" widget="web_appearance.theme_choice"/>
+        <field name="appearance_wallpaper"/>
+      </xpath>
+    </field>
+  </record>
+</erp>

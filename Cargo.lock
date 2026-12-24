@@ -2657,6 +2657,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "erp-addon-web-appearance"
+version = "1.2.1"
+dependencies = [
+ "erp-addon-base",
+ "erp-addon-web",
+ "erp-sdk",
+]
+
+[[package]]
 name = "erp-addon-web-gantt"
 version = "1.2.1"
 dependencies = [
@@ -2812,6 +2821,7 @@ dependencies = [
  "erp-addon-valuation",
  "erp-addon-view_editor",
  "erp-addon-web",
+ "erp-addon-web-appearance",
  "erp-addon-web-gantt",
  "erp-addon-web-grid",
  "erp-addon-web-map",
