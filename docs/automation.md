@@ -25,6 +25,22 @@ A bound action appears in the **Actions** button of the model: beside Print when
 and in a form's header. It runs as the user who clicked, with that user's rights, inside one transaction: an
 error in the script undoes everything it wrote.
 
+### As a button of a form
+
+A step of a workflow is easier to find as a button than in a menu. An action button of a form
+(`<button type="action" name="%(my_addon.action_approve)d" string="Approve" invisible="state != 'draft'"/>`) that
+names a bound server action of the form's model runs it on the record: an edited record is saved first, then the
+script runs, the form does what it answers and shows the record again. Give the button the `groups` of the action, so
+nobody sees a button they may not use.
+
+A form that has such buttons also settles its menus. Its **Actions** menu leaves out the steps it has as buttons, and
+the **Actions** menu of the lists of the same page offers only those steps: a model that several pages share binds the
+steps of all of them, and each page shows its own. Pages whose form has no such button offer every bound action.
+
+The **Print** menu is settled by the window action: `print_reports` in its context lists the report names the page
+offers, for example `{'print_reports': ['my_addon.report_receipt']}`. Without the key every report of the model is
+offered; an empty list removes the Print button.
+
 ## Scheduled actions
 
 **Settings > Technical > Automation > Scheduled Actions.** A scheduled action is a server action plus a
@@ -104,7 +120,9 @@ Every `env.*` call goes through the ORM as the running user: access rules, recor
 exactly as for a click in the interface.
 
 To make the client do something after the script, set the global `action` (or `return` the same table, not
-both). The Actions button shows a notification; other results are refused there.
+both). It may show a notification (below), open a page (`ir.actions.act_window`, for example the record the script
+created, with its `res_id`) or print a report (`ir.actions.report`). A form button may also open a dialog
+(`target = "new"`); the Actions menu refuses one, because its action can run on many records.
 
 ```lua
 action = {
