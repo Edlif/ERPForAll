@@ -9,6 +9,7 @@ import { ClientError } from "./transport.js";
 import { t } from "./translate.js";
 import { previewFormula, parseNumeric, formatNumeric, percentFromFraction, fractionFromPercent } from "./numeric-values.js";
 import type { FieldControl, FieldControlOptions } from "./fields.js";
+import { restoreTyped } from "./typed-text.js";
 
 /**
  * Link target for a typed URL, e-mail or phone value, or `null` when the value has no safe link. Values are user
@@ -261,7 +262,7 @@ export function scalarControl(options: FieldControlOptions, validateAmount?: (am
   return { node: shell.node, dispose: reset,
     captureDraft: () => input.value !== represented || !input.validity.valid ? { value: input.value, message: input.validationMessage } : undefined,
     restoreDraft: draft => {
-      input.value = draft.value; input.dispatchEvent(new Event("input"));
+      restoreTyped(input, draft.value);
       if (draft.message && input.validity.valid) shell.invalid(draft.message);
     },
   };
