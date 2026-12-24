@@ -4727,7 +4727,7 @@ export class HumanApp {
 
     const actions = panel.querySelector("[data-control-actions]") ?? panel;
     actions.append(...overviewToolbarButtons(description.model, view.type, effectiveDomain,
-      this.pageNavigation(generation, route, () => actionTitle).openAction, task => this.run(task)));
+      this.pageNavigation(generation, route, () => actionTitle).openAction, task => this.run(task), context));
     this.wrapWithSearchPanel(staging, container, sidebar);
     return { dispose: () => { request++; schedule?.dispose(); matrix?.dispose(); sidebar?.dispose(); searchBar.dispose(); } };
   }
@@ -5089,6 +5089,9 @@ export class HumanApp {
     }
 
     const controls = panel.querySelector("[data-control-actions]") || staging;
+    // Beside New, which the caller put there first.
+    controls.append(...overviewToolbarButtons(description.model, "list", () => listDomain(),
+      this.pageNavigation(generation, route, () => actionTitle).openAction, task => this.run(task), context));
 
     const selectionBox = el("div", undefined, "selection-box");
     selectionBox.style.display = "none";

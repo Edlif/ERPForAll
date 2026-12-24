@@ -187,12 +187,14 @@ export function registerClientActionRedirect(tag: string, redirect: (environment
   checkClientActionTag(tag);
   clientActionRedirects.add(tag, redirect);
 }
-/** A native window action offered alongside one model's analytical view. */
+/** A native window action offered beside New on one model's list or analytical view. */
 export interface OverviewToolbarAction {
   model: string;
-  viewType: "grid" | "gantt" | "map" | "activity";
+  viewType: "list" | "grid" | "gantt" | "map" | "activity";
   /** Use a getter for labels translated when the active language changes. */
   readonly label: string;
+  /** Offered only on the pages whose action context this accepts: several menus may list one model. Default: all. */
+  offered?(context: Readonly<Record<string, unknown>>): boolean;
   request(domain: readonly unknown[]): ActionRequest;
 }
 export const overviewToolbarActions = new Registry<OverviewToolbarAction>("overview toolbar action");

@@ -1000,11 +1000,12 @@ navigation gets. The HTML preview
 
 ### Grouped and analytical views
 
-An addon can put a window-action shortcut on its own grid, Gantt, activity or map view with
+An addon can put a window-action shortcut beside New on its own list, grid, Gantt, activity or map view with
 `registerOverviewToolbarAction` from `@erpforall/client`. Supply the model, view type, label and
 a `request(domain)` callback returning an `ActionRequest`. The callback receives the current search
 domain when clicked. Map any filters appropriate to the destination model. The shell loads the
-authorized window action by XML id and keeps the active companies and back navigation.
+authorized window action by XML id and keeps the active companies and back navigation. When several menus list
+one model, `offered(context)` limits the shortcut to the pages whose action context it accepts.
 
 Kanban groups by the first active search grouping or its declared default. Each column loads cards
 up to the configured limit. Folded columns keep their position in the page address. A card's
