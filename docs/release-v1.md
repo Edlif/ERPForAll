@@ -1,4 +1,35 @@
-# ERPForAll v1.0 release candidates
+# ERPForAll 1.x
+
+## Install 1.2.1
+
+The native installer chooses the package for the operating system and processor that run the server.
+People using ERPForAll in a browser do not need a local binary.
+
+| Server | Package suffix |
+| --- | --- |
+| Linux on Intel or AMD x86-64 | `linux-amd64.tar.gz` |
+| Linux on 64-bit Arm | `linux-arm64.tar.gz` |
+| Mac with Apple silicon | `macos-arm64.tar.gz` |
+| Intel Mac | `macos-amd64.tar.gz` |
+
+Use the matching [GitHub release](https://github.com/IndoERP/ERPForAll/releases) and check
+the published checksums before running a binary. Use a separate database and installation
+directory when evaluating the release. Back up the database, filestore and configuration
+together before upgrading.
+
+| Package | Platform | Command from the release source |
+| --- | --- | --- |
+| Native server, addons and browser assets | All four targets above | `scripts/install.sh --binary --tag v1.2.1` |
+| Offline container image | Linux AMD64 | `docker load -i erpforall-1.2.1-linux-amd64.docker.tar.gz` |
+| Dockerfile | Linux AMD64 builder | `docker build --platform linux/amd64 -t erpforall:1.2.1 .` |
+
+Run the Docker build from the extracted source root. The standalone Dockerfile needs
+the complete build context. Each native archive contains `bin/erp`, `addons/`, `assets/`,
+`licenses/`, `SOURCE_REVISION` and `RELEASE_VERSION`. Both macOS packages use ad hoc signatures without Developer ID or notarization. The installer
+checks the platform and SHA-256 digest before extraction. Verify downloads in one directory
+with `sha256sum -c SHA256SUMS` on Linux or `shasum -a 256 -c SHA256SUMS` on macOS.
+
+## Candidate builds
 
 The maintainer advances the trusted `release/v1.0-rc` branch to an explicitly
 reviewed commit. Its push workflow automatically runs Agent Kit **normal**,

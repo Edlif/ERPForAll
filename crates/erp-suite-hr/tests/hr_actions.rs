@@ -63,7 +63,7 @@ fn system_for_pool(pool: erp_testkit::deadpool_postgres::Pool) -> ModuleSystem {
 
 /// A clone of the installed `hr` template and an Orm that enforces access rows and memberships.
 async fn cloned_installed() -> (TestDb, Orm) {
-    installed("erp-suite-hr:hr:v6", "hr").await
+    installed("erp-suite-hr:hr:v7", "hr").await
 }
 
 async fn installed(key: &str, target: &'static str) -> (TestDb, Orm) {
@@ -722,7 +722,9 @@ fn officer_fields_and_default_time_zone() {
         let user_group = xid(&db, "base", "group_user").await;
         let admin_group = xid(&db, "base", "group_system").await;
         let officer_group = xid(&db, "hr", "group_hr_user").await;
-        let mut tx = orm.begin(SUPERUSER_ID).await.unwrap();
+        let mut tx = erp_testkit::begin_audited_fixture(&orm, SUPERUSER_ID)
+            .await
+            .unwrap();
         records(&tx, "res.company", company)
             .write(
                 &mut tx,
@@ -841,6 +843,8 @@ fn officer_fields_and_default_time_zone() {
 
 #[path = "hr_actions/attendance.rs"]
 mod attendance;
+#[path = "hr_actions/employee_reviewers.rs"]
+mod employee_reviewers;
 #[path = "hr_actions/shift.rs"]
 mod shift;
 

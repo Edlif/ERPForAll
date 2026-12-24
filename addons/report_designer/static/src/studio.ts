@@ -40,7 +40,7 @@ function label(b: Block): string {
 }
 const maxSteps = 60;
 export class Studio implements ClientActionHandle {
-  private root = el("div", undefined, "rd-studio");
+  private root = el("div", undefined, "rd-studio client-fill-height");
   private workspace = el("div", undefined, "rd-workspace");
   private browsing = true;
   private native?: NativeSession;
@@ -451,7 +451,7 @@ export class Studio implements ClientActionHandle {
     this.zoom.textContent = this.canvas.zoom + "%";
   }
   private refresh(): void {
-    this.canvas.render(this.doc.layout, this.record ?? sample(this.doc));
+    this.canvas.render(this.doc.layout, this.record ?? sample(this.doc), this.env.editorLocale.lang);
     this.toolbar();
     this.palette();
     this.inspector();
@@ -1035,7 +1035,7 @@ export class Studio implements ClientActionHandle {
         this.record = record;
         this.refresh();
       }
-      preview(doc.name + (this.record ? "" : " · Sample data"), doc.layout, [this.record ?? sample(doc)]);
+      preview(doc.name + (this.record ? "" : " · Sample data"), doc.layout, [this.record ?? sample(doc)], this.env.editorLocale.lang);
     } catch (e) {
       this.message(e);
     }

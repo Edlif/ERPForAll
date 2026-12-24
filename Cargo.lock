@@ -1548,7 +1548,7 @@ checksum = "00d174d5400e5e8fd687ad1049e2f578285fa914201b1af7e8b112a4546bd826"
 
 [[package]]
 name = "erp-addon-account"
-version = "0.1.0"
+version = "1.2.1"
 dependencies = [
  "erp-addon-analytic",
  "erp-addon-base",
@@ -1562,8 +1562,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "erp-addon-account-approvals"
+version = "1.2.1"
+dependencies = [
+ "erp-addon-account",
+ "erp-addon-approvals",
+ "erp-addon-base",
+ "erp-sdk",
+]
+
+[[package]]
 name = "erp-addon-account-deferral-scheduler"
-version = "0.1.0"
+version = "1.2.1"
 dependencies = [
  "erp-addon-account",
  "erp-addon-base",
@@ -1571,8 +1581,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "erp-addon-account-dividend"
+version = "1.2.1"
+dependencies = [
+ "erp-addon-account",
+ "erp-addon-base",
+ "erp-sdk",
+]
+
+[[package]]
+name = "erp-addon-account-htap"
+version = "1.2.1"
+dependencies = [
+ "erp-sdk",
+]
+
+[[package]]
 name = "erp-addon-account-mail"
-version = "0.1.0"
+version = "1.2.1"
 dependencies = [
  "erp-addon-account",
  "erp-addon-mail",
@@ -1581,7 +1607,7 @@ dependencies = [
 
 [[package]]
 name = "erp-addon-account-reporting"
-version = "0.1.0"
+version = "1.2.1"
 dependencies = [
  "erp-addon-account",
  "erp-addon-analytic",
@@ -1592,7 +1618,7 @@ dependencies = [
 
 [[package]]
 name = "erp-addon-ai-base"
-version = "0.1.0"
+version = "1.2.1"
 dependencies = [
  "erp-addon-base",
  "erp-sdk",
@@ -1614,21 +1640,22 @@ dependencies = [
 
 [[package]]
 name = "erp-addon-analytic"
-version = "0.1.0"
+version = "1.2.1"
 dependencies = [
  "erp-sdk",
 ]
 
 [[package]]
 name = "erp-addon-approvals"
-version = "0.1.0"
+version = "1.2.1"
 dependencies = [
+ "erp-addon-base",
  "erp-sdk",
 ]
 
 [[package]]
 name = "erp-addon-barcodes"
-version = "0.1.0"
+version = "1.2.1"
 dependencies = [
  "erp-addon-base",
  "erp-addon-web",
@@ -1641,7 +1668,7 @@ dependencies = [
 
 [[package]]
 name = "erp-addon-barcodes_gs1_nomenclature"
-version = "0.1.0"
+version = "1.2.1"
 dependencies = [
  "erp-addon-barcodes",
  "erp-sdk",
@@ -1649,7 +1676,7 @@ dependencies = [
 
 [[package]]
 name = "erp-addon-base"
-version = "0.1.0"
+version = "1.2.1"
 dependencies = [
  "base64 0.23.1",
  "erp-sdk",
@@ -1661,21 +1688,21 @@ dependencies = [
 
 [[package]]
 name = "erp-addon-calendar"
-version = "0.1.0"
+version = "1.2.1"
 dependencies = [
  "erp-sdk",
 ]
 
 [[package]]
 name = "erp-addon-calendar-leave"
-version = "0.1.0"
+version = "1.2.1"
 dependencies = [
  "erp-sdk",
 ]
 
 [[package]]
 name = "erp-addon-crm"
-version = "0.1.0"
+version = "1.2.1"
 dependencies = [
  "erp-addon-base",
  "erp-addon-mail",
@@ -1689,7 +1716,7 @@ dependencies = [
 
 [[package]]
 name = "erp-addon-delivery"
-version = "0.1.0"
+version = "1.2.1"
 dependencies = [
  "erp-addon-base",
  "erp-addon-product",
@@ -1698,7 +1725,7 @@ dependencies = [
 
 [[package]]
 name = "erp-addon-documents"
-version = "0.1.0"
+version = "1.2.1"
 dependencies = [
  "erp-sdk",
  "serde",
@@ -1706,84 +1733,91 @@ dependencies = [
 
 [[package]]
 name = "erp-addon-documents-approvals"
-version = "0.1.0"
+version = "1.2.1"
 dependencies = [
  "erp-sdk",
 ]
 
 [[package]]
 name = "erp-addon-documents-business"
-version = "0.1.0"
+version = "1.2.1"
 dependencies = [
  "erp-sdk",
 ]
 
 [[package]]
 name = "erp-addon-documents-expense"
-version = "0.1.0"
+version = "1.2.1"
 dependencies = [
  "erp-sdk",
 ]
 
 [[package]]
 name = "erp-addon-documents-hr"
-version = "0.1.0"
+version = "1.2.1"
 dependencies = [
  "erp-sdk",
 ]
 
 [[package]]
 name = "erp-addon-documents-sign"
-version = "0.1.0"
+version = "1.2.1"
+dependencies = [
+ "erp-sdk",
+]
+
+[[package]]
+name = "erp-addon-erx"
+version = "1.2.1"
 dependencies = [
  "erp-sdk",
 ]
 
 [[package]]
 name = "erp-addon-helpdesk"
-version = "0.1.0"
+version = "1.2.1"
 dependencies = [
  "erp-sdk",
 ]
 
 [[package]]
 name = "erp-addon-helpdesk-account"
-version = "0.1.0"
+version = "1.2.1"
 dependencies = [
  "erp-sdk",
 ]
 
 [[package]]
 name = "erp-addon-helpdesk-project"
-version = "0.1.0"
+version = "1.2.1"
 dependencies = [
  "erp-sdk",
 ]
 
 [[package]]
 name = "erp-addon-helpdesk-sale"
-version = "0.1.0"
+version = "1.2.1"
 dependencies = [
  "erp-sdk",
 ]
 
 [[package]]
 name = "erp-addon-helpdesk-stock"
-version = "0.1.0"
+version = "1.2.1"
 dependencies = [
  "erp-sdk",
 ]
 
 [[package]]
 name = "erp-addon-helpdesk-timesheet"
-version = "0.1.0"
+version = "1.2.1"
 dependencies = [
  "erp-sdk",
 ]
 
 [[package]]
 name = "erp-addon-hr"
-version = "0.1.0"
+version = "1.2.1"
 dependencies = [
  "erp-addon-base",
  "erp-addon-mail",
@@ -1795,17 +1829,18 @@ dependencies = [
 
 [[package]]
 name = "erp-addon-hr-expense"
-version = "0.1.0"
+version = "1.2.1"
 dependencies = [
  "erp-addon-analytic",
  "erp-addon-approvals",
+ "erp-addon-base",
  "erp-addon-hr",
  "erp-sdk",
 ]
 
 [[package]]
 name = "erp-addon-hr-leave"
-version = "0.1.0"
+version = "1.2.1"
 dependencies = [
  "erp-addon-approvals",
  "erp-addon-hr",
@@ -1814,71 +1849,72 @@ dependencies = [
 
 [[package]]
 name = "erp-addon-hr-leave-timesheet"
-version = "0.1.0"
+version = "1.2.1"
 dependencies = [
  "erp-sdk",
 ]
 
 [[package]]
 name = "erp-addon-hr-payroll"
-version = "0.1.0"
+version = "1.2.1"
 dependencies = [
  "erp-sdk",
 ]
 
 [[package]]
 name = "erp-addon-hr-payroll-account"
-version = "0.1.0"
+version = "1.2.1"
 dependencies = [
  "erp-sdk",
 ]
 
 [[package]]
 name = "erp-addon-hr-payroll-history"
-version = "0.1.0"
+version = "1.2.1"
 dependencies = [
  "erp-sdk",
 ]
 
 [[package]]
 name = "erp-addon-hr-recruitment"
-version = "0.1.0"
+version = "1.2.1"
 dependencies = [
  "erp-sdk",
 ]
 
 [[package]]
 name = "erp-addon-hr-timesheet"
-version = "0.1.0"
+version = "1.2.1"
 dependencies = [
  "erp-addon-analytic",
+ "erp-addon-hr",
  "erp-sdk",
 ]
 
 [[package]]
 name = "erp-addon-l10n-id-hr-payroll"
-version = "0.1.0"
+version = "1.2.1"
 dependencies = [
  "erp-sdk",
 ]
 
 [[package]]
 name = "erp-addon-l10n-id-hr-payroll-bank"
-version = "0.1.0"
+version = "1.2.1"
 dependencies = [
  "erp-sdk",
 ]
 
 [[package]]
 name = "erp-addon-link-tracker"
-version = "0.1.0"
+version = "1.2.1"
 dependencies = [
  "erp-sdk",
 ]
 
 [[package]]
 name = "erp-addon-mail"
-version = "0.1.0"
+version = "1.2.1"
 dependencies = [
  "erp-addon-base",
  "erp-sdk",
@@ -1891,7 +1927,7 @@ dependencies = [
 
 [[package]]
 name = "erp-addon-mass-mailing"
-version = "0.1.0"
+version = "1.2.1"
 dependencies = [
  "erp-addon-base",
  "erp-addon-link-tracker",
@@ -1903,77 +1939,77 @@ dependencies = [
 
 [[package]]
 name = "erp-addon-membership"
-version = "0.1.0"
+version = "1.2.1"
 dependencies = [
  "erp-sdk",
 ]
 
 [[package]]
 name = "erp-addon-mrp"
-version = "0.1.0"
+version = "1.2.1"
 dependencies = [
  "erp-sdk",
 ]
 
 [[package]]
 name = "erp-addon-mrp-barcode"
-version = "0.1.0"
+version = "1.2.1"
 dependencies = [
  "erp-sdk",
 ]
 
 [[package]]
 name = "erp-addon-mrp-planning"
-version = "0.1.0"
+version = "1.2.1"
 dependencies = [
  "erp-sdk",
 ]
 
 [[package]]
 name = "erp-addon-mrp-quality"
-version = "0.1.0"
+version = "1.2.1"
 dependencies = [
  "erp-sdk",
 ]
 
 [[package]]
 name = "erp-addon-mrp-reporting"
-version = "0.1.0"
+version = "1.2.1"
 dependencies = [
  "erp-sdk",
 ]
 
 [[package]]
 name = "erp-addon-mrp-subcontracting"
-version = "0.1.0"
+version = "1.2.1"
 dependencies = [
  "erp-sdk",
 ]
 
 [[package]]
 name = "erp-addon-mrp-valuation"
-version = "0.1.0"
+version = "1.2.1"
 dependencies = [
  "erp-sdk",
 ]
 
 [[package]]
 name = "erp-addon-point_of_sale"
-version = "0.1.0"
+version = "1.2.1"
 dependencies = [
  "erp-sdk",
 ]
 
 [[package]]
 name = "erp-addon-pos_restaurant"
-version = "0.1.0"
+version = "1.2.1"
 dependencies = [
  "erp-sdk",
 ]
 
 [[package]]
 name = "erp-addon-product"
-version = "0.1.0"
+version = "1.2.1"
 dependencies = [
  "erp-addon-base",
  "erp-addon-uom",
@@ -1988,7 +2024,7 @@ dependencies = [
 
 [[package]]
 name = "erp-addon-product-mail"
-version = "0.1.0"
+version = "1.2.1"
 dependencies = [
  "erp-addon-mail",
  "erp-addon-product",
@@ -1997,7 +2033,7 @@ dependencies = [
 
 [[package]]
 name = "erp-addon-product_expiry"
-version = "0.1.0"
+version = "1.2.1"
 dependencies = [
  "erp-addon-base",
  "erp-addon-product",
@@ -2007,7 +2043,7 @@ dependencies = [
 
 [[package]]
 name = "erp-addon-project"
-version = "0.1.0"
+version = "1.2.1"
 dependencies = [
  "erp-addon-base",
  "erp-addon-mail",
@@ -2021,7 +2057,7 @@ dependencies = [
 
 [[package]]
 name = "erp-addon-promotion"
-version = "0.1.0"
+version = "1.2.1"
 dependencies = [
  "erp-addon-base",
  "erp-addon-product",
@@ -2032,7 +2068,7 @@ dependencies = [
 
 [[package]]
 name = "erp-addon-purchase"
-version = "0.1.0"
+version = "1.2.1"
 dependencies = [
  "erp-addon-account",
  "erp-addon-analytic",
@@ -2048,8 +2084,26 @@ dependencies = [
 ]
 
 [[package]]
+name = "erp-addon-purchase-approvals"
+version = "1.2.1"
+dependencies = [
+ "erp-addon-approvals",
+ "erp-addon-base",
+ "erp-addon-purchase",
+ "erp-sdk",
+]
+
+[[package]]
+name = "erp-addon-purchase-hr"
+version = "1.2.1"
+dependencies = [
+ "erp-addon-purchase",
+ "erp-sdk",
+]
+
+[[package]]
 name = "erp-addon-purchase-mail"
-version = "0.1.0"
+version = "1.2.1"
 dependencies = [
  "erp-addon-mail",
  "erp-addon-purchase",
@@ -2058,7 +2112,7 @@ dependencies = [
 
 [[package]]
 name = "erp-addon-purchase-payment-status"
-version = "0.1.0"
+version = "1.2.1"
 dependencies = [
  "erp-addon-account",
  "erp-addon-base",
@@ -2068,7 +2122,7 @@ dependencies = [
 
 [[package]]
 name = "erp-addon-purchase-three-way-match"
-version = "0.1.0"
+version = "1.2.1"
 dependencies = [
  "erp-addon-account",
  "erp-addon-purchase",
@@ -2077,7 +2131,7 @@ dependencies = [
 
 [[package]]
 name = "erp-addon-purchase_stock"
-version = "0.1.0"
+version = "1.2.1"
 dependencies = [
  "erp-addon-base",
  "erp-addon-product",
@@ -2090,7 +2144,7 @@ dependencies = [
 
 [[package]]
 name = "erp-addon-quality_control"
-version = "0.1.0"
+version = "1.2.1"
 dependencies = [
  "erp-addon-base",
  "erp-addon-product",
@@ -2100,7 +2154,7 @@ dependencies = [
 
 [[package]]
 name = "erp-addon-report_designer"
-version = "0.1.0"
+version = "1.2.1"
 dependencies = [
  "base64 0.23.1",
  "erp-addon-base",
@@ -2111,7 +2165,7 @@ dependencies = [
 
 [[package]]
 name = "erp-addon-reporting"
-version = "0.1.0"
+version = "1.2.1"
 dependencies = [
  "erp-addon-base",
  "erp-addon-web",
@@ -2120,7 +2174,7 @@ dependencies = [
 
 [[package]]
 name = "erp-addon-sale"
-version = "0.1.0"
+version = "1.2.1"
 dependencies = [
  "erp-addon-account",
  "erp-addon-analytic",
@@ -2139,15 +2193,25 @@ dependencies = [
 ]
 
 [[package]]
+name = "erp-addon-sale-approvals"
+version = "1.2.1"
+dependencies = [
+ "erp-addon-approvals",
+ "erp-addon-base",
+ "erp-addon-sale",
+ "erp-sdk",
+]
+
+[[package]]
 name = "erp-addon-sale-expense"
-version = "0.1.0"
+version = "1.2.1"
 dependencies = [
  "erp-sdk",
 ]
 
 [[package]]
 name = "erp-addon-sale-payment-status"
-version = "0.1.0"
+version = "1.2.1"
 dependencies = [
  "erp-addon-account",
  "erp-addon-base",
@@ -2157,21 +2221,21 @@ dependencies = [
 
 [[package]]
 name = "erp-addon-sale-timesheet"
-version = "0.1.0"
+version = "1.2.1"
 dependencies = [
  "erp-sdk",
 ]
 
 [[package]]
 name = "erp-addon-sale_crm"
-version = "0.1.0"
+version = "1.2.1"
 dependencies = [
  "erp-sdk",
 ]
 
 [[package]]
 name = "erp-addon-sale_stock"
-version = "0.1.0"
+version = "1.2.1"
 dependencies = [
  "erp-addon-sale",
  "erp-addon-stock",
@@ -2182,7 +2246,7 @@ dependencies = [
 
 [[package]]
 name = "erp-addon-sales_team"
-version = "0.1.0"
+version = "1.2.1"
 dependencies = [
  "erp-addon-base",
  "erp-addon-mail",
@@ -2194,14 +2258,14 @@ dependencies = [
 
 [[package]]
 name = "erp-addon-sample_library_wasm"
-version = "0.1.0"
+version = "1.2.1"
 dependencies = [
  "erp-sdk",
 ]
 
 [[package]]
 name = "erp-addon-sample_library_wasm_policy"
-version = "0.1.0"
+version = "1.2.1"
 dependencies = [
  "erp-addon-sample_library_wasm",
  "erp-sdk",
@@ -2209,7 +2273,7 @@ dependencies = [
 
 [[package]]
 name = "erp-addon-sign"
-version = "0.1.0"
+version = "1.2.1"
 dependencies = [
  "base64 0.23.1",
  "encoding_rs",
@@ -2228,7 +2292,7 @@ dependencies = [
 
 [[package]]
 name = "erp-addon-stock"
-version = "0.1.0"
+version = "1.2.1"
 dependencies = [
  "bytes",
  "erp-addon-account",
@@ -2262,7 +2326,7 @@ dependencies = [
 
 [[package]]
 name = "erp-addon-stock-card"
-version = "0.1.0"
+version = "1.2.1"
 dependencies = [
  "erp-addon-base",
  "erp-addon-product",
@@ -2273,7 +2337,7 @@ dependencies = [
 
 [[package]]
 name = "erp-addon-stock-card-account"
-version = "0.1.0"
+version = "1.2.1"
 dependencies = [
  "erp-addon-reporting",
  "erp-addon-stock-card",
@@ -2282,7 +2346,7 @@ dependencies = [
 
 [[package]]
 name = "erp-addon-stock-mail"
-version = "0.1.0"
+version = "1.2.1"
 dependencies = [
  "erp-addon-mail",
  "erp-addon-stock",
@@ -2291,7 +2355,7 @@ dependencies = [
 
 [[package]]
 name = "erp-addon-stock_account"
-version = "0.1.0"
+version = "1.2.1"
 dependencies = [
  "erp-addon-account",
  "erp-addon-analytic",
@@ -2311,7 +2375,7 @@ dependencies = [
 
 [[package]]
 name = "erp-addon-stock_barcode"
-version = "0.1.0"
+version = "1.2.1"
 dependencies = [
  "erp-addon-barcodes_gs1_nomenclature",
  "erp-addon-base",
@@ -2322,7 +2386,7 @@ dependencies = [
 
 [[package]]
 name = "erp-addon-stock_delivery"
-version = "0.1.0"
+version = "1.2.1"
 dependencies = [
  "erp-addon-delivery",
  "erp-addon-sale",
@@ -2333,7 +2397,7 @@ dependencies = [
 
 [[package]]
 name = "erp-addon-stock_dropshipping"
-version = "0.1.0"
+version = "1.2.1"
 dependencies = [
  "erp-addon-account",
  "erp-addon-analytic",
@@ -2360,7 +2424,7 @@ dependencies = [
 
 [[package]]
 name = "erp-addon-stock_fleet"
-version = "0.1.0"
+version = "1.2.1"
 dependencies = [
  "erp-addon-base",
  "erp-addon-stock",
@@ -2369,7 +2433,7 @@ dependencies = [
 
 [[package]]
 name = "erp-addon-stock_landed_costs"
-version = "0.1.0"
+version = "1.2.1"
 dependencies = [
  "erp-addon-account",
  "erp-addon-product",
@@ -2381,7 +2445,7 @@ dependencies = [
 
 [[package]]
 name = "erp-addon-stock_sms"
-version = "0.1.0"
+version = "1.2.1"
 dependencies = [
  "erp-addon-base",
  "erp-addon-stock",
@@ -2389,15 +2453,27 @@ dependencies = [
 ]
 
 [[package]]
+name = "erp-addon-survey"
+version = "1.2.1"
+dependencies = [
+ "base64 0.23.1",
+ "erp-addon-mail",
+ "erp-sdk",
+ "getrandom 0.4.3",
+ "serde",
+ "sha2 0.11.1",
+]
+
+[[package]]
 name = "erp-addon-test_addon_a"
-version = "0.1.0"
+version = "1.2.1"
 dependencies = [
  "erp-sdk",
 ]
 
 [[package]]
 name = "erp-addon-test_addon_b"
-version = "0.1.0"
+version = "1.2.1"
 dependencies = [
  "erp-addon-test_addon_a",
  "erp-sdk",
@@ -2405,14 +2481,14 @@ dependencies = [
 
 [[package]]
 name = "erp-addon-test_ext_a"
-version = "0.1.0"
+version = "1.2.1"
 dependencies = [
  "erp-sdk",
 ]
 
 [[package]]
 name = "erp-addon-test_ext_b"
-version = "0.1.0"
+version = "1.2.1"
 dependencies = [
  "erp-addon-test_ext_a",
  "erp-sdk",
@@ -2420,7 +2496,7 @@ dependencies = [
 
 [[package]]
 name = "erp-addon-test_ext_c"
-version = "0.1.0"
+version = "1.2.1"
 dependencies = [
  "erp-addon-test_ext_a",
  "erp-sdk",
@@ -2428,14 +2504,14 @@ dependencies = [
 
 [[package]]
 name = "erp-addon-test_wasm_dual_a"
-version = "0.1.0"
+version = "1.2.1"
 dependencies = [
  "erp-sdk",
 ]
 
 [[package]]
 name = "erp-addon-test_wasm_dual_b"
-version = "0.1.0"
+version = "1.2.1"
 dependencies = [
  "erp-addon-test_wasm_dual_a",
  "erp-sdk",
@@ -2443,7 +2519,7 @@ dependencies = [
 
 [[package]]
 name = "erp-addon-test_wasm_dual_c"
-version = "0.1.0"
+version = "1.2.1"
 dependencies = [
  "erp-addon-test_wasm_dual_a",
  "erp-addon-test_wasm_dual_b",
@@ -2452,7 +2528,7 @@ dependencies = [
 
 [[package]]
 name = "erp-addon-test_wasm_forge"
-version = "0.1.0"
+version = "1.2.1"
 dependencies = [
  "erp-addon-test_wasm_ovr_a",
  "erp-sdk",
@@ -2460,21 +2536,21 @@ dependencies = [
 
 [[package]]
 name = "erp-addon-test_wasm_life"
-version = "0.1.0"
+version = "1.2.1"
 dependencies = [
  "erp-sdk",
 ]
 
 [[package]]
 name = "erp-addon-test_wasm_ovr_a"
-version = "0.1.0"
+version = "1.2.1"
 dependencies = [
  "erp-sdk",
 ]
 
 [[package]]
 name = "erp-addon-test_wasm_ovr_c"
-version = "0.1.0"
+version = "1.2.1"
 dependencies = [
  "erp-addon-test_wasm_ovr_a",
  "erp-addon-test_wasm_ovr_w",
@@ -2483,7 +2559,7 @@ dependencies = [
 
 [[package]]
 name = "erp-addon-test_wasm_ovr_w"
-version = "0.1.0"
+version = "1.2.1"
 dependencies = [
  "erp-addon-test_wasm_ovr_a",
  "erp-sdk",
@@ -2491,14 +2567,14 @@ dependencies = [
 
 [[package]]
 name = "erp-addon-test_wasm_refs"
-version = "0.1.0"
+version = "1.2.1"
 dependencies = [
  "erp-sdk",
 ]
 
 [[package]]
 name = "erp-addon-theme-office-blue"
-version = "0.1.0"
+version = "1.2.1"
 dependencies = [
  "erp-addon-base",
  "erp-addon-web",
@@ -2507,14 +2583,14 @@ dependencies = [
 
 [[package]]
 name = "erp-addon-trade_history_migration"
-version = "0.1.0"
+version = "1.2.1"
 dependencies = [
  "erp-sdk",
 ]
 
 [[package]]
 name = "erp-addon-uom"
-version = "0.1.0"
+version = "1.2.1"
 dependencies = [
  "erp-addon-base",
  "erp-modules",
@@ -2527,14 +2603,14 @@ dependencies = [
 
 [[package]]
 name = "erp-addon-utm"
-version = "0.1.0"
+version = "1.2.1"
 dependencies = [
  "erp-sdk",
 ]
 
 [[package]]
 name = "erp-addon-valuation"
-version = "0.1.0"
+version = "1.2.1"
 dependencies = [
  "erp-addon-account",
  "erp-addon-reporting",
@@ -2544,7 +2620,7 @@ dependencies = [
 
 [[package]]
 name = "erp-addon-view_editor"
-version = "0.1.0"
+version = "1.2.1"
 dependencies = [
  "base64 0.23.1",
  "erp-addon-web",
@@ -2555,7 +2631,7 @@ dependencies = [
 
 [[package]]
 name = "erp-addon-web"
-version = "0.1.0"
+version = "1.2.1"
 dependencies = [
  "brotli",
  "erp-addon-base",
@@ -2582,28 +2658,28 @@ dependencies = [
 
 [[package]]
 name = "erp-addon-web-gantt"
-version = "0.1.0"
+version = "1.2.1"
 dependencies = [
  "erp-sdk",
 ]
 
 [[package]]
 name = "erp-addon-web-grid"
-version = "0.1.0"
+version = "1.2.1"
 dependencies = [
  "erp-sdk",
 ]
 
 [[package]]
 name = "erp-addon-web-map"
-version = "0.1.0"
+version = "1.2.1"
 dependencies = [
  "erp-sdk",
 ]
 
 [[package]]
 name = "erp-alloc-budget"
-version = "0.1.0"
+version = "1.2.1"
 dependencies = [
  "dhat",
  "thiserror",
@@ -2611,7 +2687,7 @@ dependencies = [
 
 [[package]]
 name = "erp-blob"
-version = "0.1.0"
+version = "1.2.1"
 dependencies = [
  "futures-util",
  "getrandom 0.4.3",
@@ -2631,7 +2707,7 @@ dependencies = [
 
 [[package]]
 name = "erp-cli"
-version = "0.1.0"
+version = "1.2.1"
 dependencies = [
  "addon-acceptance_notes",
  "base64 0.23.1",
@@ -2640,7 +2716,10 @@ dependencies = [
  "csv",
  "deadpool-postgres",
  "erp-addon-account",
+ "erp-addon-account-approvals",
  "erp-addon-account-deferral-scheduler",
+ "erp-addon-account-dividend",
+ "erp-addon-account-htap",
  "erp-addon-account-mail",
  "erp-addon-account-reporting",
  "erp-addon-ai-base",
@@ -2659,6 +2738,7 @@ dependencies = [
  "erp-addon-documents-expense",
  "erp-addon-documents-hr",
  "erp-addon-documents-sign",
+ "erp-addon-erx",
  "erp-addon-helpdesk",
  "erp-addon-helpdesk-account",
  "erp-addon-helpdesk-project",
@@ -2694,6 +2774,8 @@ dependencies = [
  "erp-addon-project",
  "erp-addon-promotion",
  "erp-addon-purchase",
+ "erp-addon-purchase-approvals",
+ "erp-addon-purchase-hr",
  "erp-addon-purchase-mail",
  "erp-addon-purchase-payment-status",
  "erp-addon-purchase-three-way-match",
@@ -2702,6 +2784,7 @@ dependencies = [
  "erp-addon-report_designer",
  "erp-addon-reporting",
  "erp-addon-sale",
+ "erp-addon-sale-approvals",
  "erp-addon-sale-expense",
  "erp-addon-sale-payment-status",
  "erp-addon-sale-timesheet",
@@ -2721,6 +2804,7 @@ dependencies = [
  "erp-addon-stock_fleet",
  "erp-addon-stock_landed_costs",
  "erp-addon-stock_sms",
+ "erp-addon-survey",
  "erp-addon-theme-office-blue",
  "erp-addon-trade_history_migration",
  "erp-addon-uom",
@@ -2775,7 +2859,7 @@ dependencies = [
 
 [[package]]
 name = "erp-data"
-version = "0.1.0"
+version = "1.2.1"
 dependencies = [
  "csv",
  "erp-alloc-budget",
@@ -2797,7 +2881,7 @@ dependencies = [
 
 [[package]]
 name = "erp-domain"
-version = "0.1.0"
+version = "1.2.1"
 dependencies = [
  "erp-fields",
  "indexmap",
@@ -2809,7 +2893,7 @@ dependencies = [
 
 [[package]]
 name = "erp-expr"
-version = "0.1.0"
+version = "1.2.1"
 dependencies = [
  "erp-alloc-budget",
  "erp-macros",
@@ -2825,7 +2909,7 @@ dependencies = [
 
 [[package]]
 name = "erp-fields"
-version = "0.1.0"
+version = "1.2.1"
 dependencies = [
  "bytes",
  "erp-alloc-budget",
@@ -2841,14 +2925,14 @@ dependencies = [
 
 [[package]]
 name = "erp-guest"
-version = "0.1.0"
+version = "1.2.1"
 dependencies = [
  "wit-bindgen",
 ]
 
 [[package]]
 name = "erp-html"
-version = "0.1.0"
+version = "1.2.1"
 dependencies = [
  "html5ever",
  "proptest",
@@ -2857,7 +2941,7 @@ dependencies = [
 
 [[package]]
 name = "erp-macros"
-version = "0.1.0"
+version = "1.2.1"
 dependencies = [
  "erp-fields",
  "erp-registry",
@@ -2870,7 +2954,7 @@ dependencies = [
 
 [[package]]
 name = "erp-manufacturing-report-provider"
-version = "0.1.0"
+version = "1.2.1"
 dependencies = [
  "erp-addon-mrp-reporting",
  "erp-addon-reporting",
@@ -2879,7 +2963,7 @@ dependencies = [
 
 [[package]]
 name = "erp-modules"
-version = "0.1.0"
+version = "1.2.1"
 dependencies = [
  "csv",
  "deadpool-postgres",
@@ -2913,7 +2997,7 @@ dependencies = [
 
 [[package]]
 name = "erp-orm"
-version = "0.1.0"
+version = "1.2.1"
 dependencies = [
  "bytes",
  "chacha20poly1305",
@@ -2948,7 +3032,7 @@ dependencies = [
 
 [[package]]
 name = "erp-pdf"
-version = "0.1.0"
+version = "1.2.1"
 dependencies = [
  "flate2",
  "hayro 0.8.0",
@@ -2960,7 +3044,7 @@ dependencies = [
 
 [[package]]
 name = "erp-registry"
-version = "0.1.0"
+version = "1.2.1"
 dependencies = [
  "erp-expr",
  "erp-fields",
@@ -2970,7 +3054,7 @@ dependencies = [
 
 [[package]]
 name = "erp-report"
-version = "0.1.0"
+version = "1.2.1"
 dependencies = [
  "base64 0.23.1",
  "datamatrix",
@@ -2987,7 +3071,7 @@ dependencies = [
 
 [[package]]
 name = "erp-report-data"
-version = "0.1.0"
+version = "1.2.1"
 dependencies = [
  "erp-domain",
  "erp-expr",
@@ -3005,7 +3089,7 @@ dependencies = [
 
 [[package]]
 name = "erp-report-typst"
-version = "0.1.0"
+version = "1.2.1"
 dependencies = [
  "comemo",
  "erp-expr",
@@ -3025,7 +3109,7 @@ dependencies = [
 
 [[package]]
 name = "erp-report-worker"
-version = "0.1.0"
+version = "1.2.1"
 dependencies = [
  "ciborium",
  "erp-expr",
@@ -3040,7 +3124,7 @@ dependencies = [
 
 [[package]]
 name = "erp-rpc"
-version = "0.1.0"
+version = "1.2.1"
 dependencies = [
  "erp-alloc-budget",
  "erp-domain",
@@ -3057,7 +3141,7 @@ dependencies = [
 
 [[package]]
 name = "erp-script"
-version = "0.1.0"
+version = "1.2.1"
 dependencies = [
  "indexmap",
  "mlua",
@@ -3067,7 +3151,7 @@ dependencies = [
 
 [[package]]
 name = "erp-sdk"
-version = "0.1.0"
+version = "1.2.1"
 dependencies = [
  "erp-blob",
  "erp-data",
@@ -3096,7 +3180,7 @@ dependencies = [
 
 [[package]]
 name = "erp-security"
-version = "0.1.0"
+version = "1.2.1"
 dependencies = [
  "argon2",
  "base64 0.23.1",
@@ -3136,7 +3220,7 @@ dependencies = [
 
 [[package]]
 name = "erp-server"
-version = "0.1.0"
+version = "1.2.1"
 dependencies = [
  "axum",
  "base64 0.23.1",
@@ -3176,7 +3260,7 @@ dependencies = [
 
 [[package]]
 name = "erp-sign-worker"
-version = "0.1.0"
+version = "1.2.1"
 dependencies = [
  "base64 0.23.1",
  "cryptoki",
@@ -3201,7 +3285,7 @@ dependencies = [
 
 [[package]]
 name = "erp-sql"
-version = "0.1.0"
+version = "1.2.1"
 dependencies = [
  "erp-alloc-budget",
  "erp-domain",
@@ -3214,7 +3298,7 @@ dependencies = [
 
 [[package]]
 name = "erp-store-wire"
-version = "0.1.0"
+version = "1.2.1"
 dependencies = [
  "proptest",
  "serde",
@@ -3225,12 +3309,16 @@ dependencies = [
 
 [[package]]
 name = "erp-suite-account"
-version = "0.1.0"
+version = "1.2.1"
 dependencies = [
  "erp-addon-account",
+ "erp-addon-account-approvals",
  "erp-addon-account-deferral-scheduler",
+ "erp-addon-account-dividend",
+ "erp-addon-account-htap",
  "erp-addon-account-reporting",
  "erp-addon-analytic",
+ "erp-addon-approvals",
  "erp-addon-base",
  "erp-addon-product",
  "erp-addon-reporting",
@@ -3248,7 +3336,7 @@ dependencies = [
 
 [[package]]
 name = "erp-suite-calendar"
-version = "0.1.0"
+version = "1.2.1"
 dependencies = [
  "erp-addon-approvals",
  "erp-addon-base",
@@ -3272,7 +3360,7 @@ dependencies = [
 
 [[package]]
 name = "erp-suite-documents"
-version = "0.1.0"
+version = "1.2.1"
 dependencies = [
  "erp-addon-account",
  "erp-addon-analytic",
@@ -3308,7 +3396,7 @@ dependencies = [
 
 [[package]]
 name = "erp-suite-expense"
-version = "0.1.0"
+version = "1.2.1"
 dependencies = [
  "erp-addon-account",
  "erp-addon-account-reporting",
@@ -3344,7 +3432,7 @@ dependencies = [
 
 [[package]]
 name = "erp-suite-helpdesk"
-version = "0.1.0"
+version = "1.2.1"
 dependencies = [
  "erp-addon-account",
  "erp-addon-analytic",
@@ -3378,7 +3466,7 @@ dependencies = [
 
 [[package]]
 name = "erp-suite-hr"
-version = "0.1.0"
+version = "1.2.1"
 dependencies = [
  "axum",
  "erp-addon-account",
@@ -3418,10 +3506,11 @@ dependencies = [
 
 [[package]]
 name = "erp-suite-manufacturing"
-version = "0.1.0"
+version = "1.2.1"
 dependencies = [
  "erp-addon-account",
  "erp-addon-analytic",
+ "erp-addon-approvals",
  "erp-addon-barcodes",
  "erp-addon-barcodes_gs1_nomenclature",
  "erp-addon-base",
@@ -3444,6 +3533,7 @@ dependencies = [
  "erp-addon-stock",
  "erp-addon-stock_account",
  "erp-addon-stock_barcode",
+ "erp-addon-stock_landed_costs",
  "erp-addon-uom",
  "erp-addon-valuation",
  "erp-addon-web",
@@ -3463,10 +3553,11 @@ dependencies = [
 
 [[package]]
 name = "erp-suite-pos"
-version = "0.1.0"
+version = "1.2.1"
 dependencies = [
  "erp-addon-account",
  "erp-addon-analytic",
+ "erp-addon-approvals",
  "erp-addon-barcodes",
  "erp-addon-barcodes_gs1_nomenclature",
  "erp-addon-base",
@@ -3504,7 +3595,7 @@ dependencies = [
 
 [[package]]
 name = "erp-suite-project"
-version = "0.1.0"
+version = "1.2.1"
 dependencies = [
  "erp-addon-account",
  "erp-addon-account-mail",
@@ -3520,6 +3611,7 @@ dependencies = [
  "erp-addon-product-mail",
  "erp-addon-project",
  "erp-addon-purchase",
+ "erp-addon-purchase-hr",
  "erp-addon-purchase-mail",
  "erp-addon-purchase_stock",
  "erp-addon-reporting",
@@ -3548,24 +3640,31 @@ dependencies = [
 
 [[package]]
 name = "erp-suite-sale"
-version = "0.1.0"
+version = "1.2.1"
 dependencies = [
  "erp-addon-account",
  "erp-addon-account-mail",
  "erp-addon-analytic",
+ "erp-addon-approvals",
  "erp-addon-barcodes",
  "erp-addon-barcodes_gs1_nomenclature",
  "erp-addon-base",
  "erp-addon-crm",
+ "erp-addon-erx",
+ "erp-addon-hr",
  "erp-addon-mail",
  "erp-addon-product",
  "erp-addon-product-mail",
  "erp-addon-purchase",
+ "erp-addon-purchase-approvals",
+ "erp-addon-purchase-hr",
  "erp-addon-purchase-mail",
  "erp-addon-purchase-payment-status",
+ "erp-addon-purchase-three-way-match",
  "erp-addon-purchase_stock",
  "erp-addon-reporting",
  "erp-addon-sale",
+ "erp-addon-sale-approvals",
  "erp-addon-sale-payment-status",
  "erp-addon-sale_crm",
  "erp-addon-sale_stock",
@@ -3578,6 +3677,7 @@ dependencies = [
  "erp-addon-utm",
  "erp-addon-valuation",
  "erp-addon-web",
+ "erp-addon-web-gantt",
  "erp-data",
  "erp-fields",
  "erp-modules",
@@ -3596,7 +3696,7 @@ dependencies = [
 
 [[package]]
 name = "erp-suite-sign"
-version = "0.1.0"
+version = "1.2.1"
 dependencies = [
  "base64 0.23.1",
  "erp-addon-base",
@@ -3621,7 +3721,7 @@ dependencies = [
 
 [[package]]
 name = "erp-suite-stock"
-version = "0.1.0"
+version = "1.2.1"
 dependencies = [
  "erp-addon-barcodes",
  "erp-addon-barcodes_gs1_nomenclature",
@@ -3645,8 +3745,26 @@ dependencies = [
 ]
 
 [[package]]
+name = "erp-suite-survey"
+version = "1.2.1"
+dependencies = [
+ "erp-addon-base",
+ "erp-addon-mail",
+ "erp-addon-survey",
+ "erp-addon-web",
+ "erp-modules",
+ "erp-orm",
+ "erp-sdk",
+ "erp-security",
+ "erp-testkit",
+ "serde_json",
+ "tempfile",
+ "tokio",
+]
+
+[[package]]
 name = "erp-suite-timesheet"
-version = "0.1.0"
+version = "1.2.1"
 dependencies = [
  "erp-addon-account",
  "erp-addon-analytic",
@@ -3685,7 +3803,7 @@ dependencies = [
 
 [[package]]
 name = "erp-test-models"
-version = "0.1.0"
+version = "1.2.1"
 dependencies = [
  "axum",
  "base64 0.23.1",
@@ -3747,7 +3865,7 @@ dependencies = [
 
 [[package]]
 name = "erp-testkit"
-version = "0.1.0"
+version = "1.2.1"
 dependencies = [
  "bytes",
  "clap",
@@ -3761,6 +3879,7 @@ dependencies = [
  "erp-rpc",
  "erp-sdk",
  "futures-core",
+ "getrandom 0.4.3",
  "http-body-util",
  "hyper",
  "hyper-util",
@@ -3773,7 +3892,7 @@ dependencies = [
 
 [[package]]
 name = "erp-ui-compiler"
-version = "0.1.0"
+version = "1.2.1"
 dependencies = [
  "erp-alloc-budget",
  "erp-modules",
@@ -3794,7 +3913,7 @@ dependencies = [
 
 [[package]]
 name = "erp-ui-compiler-cli"
-version = "0.1.0"
+version = "1.2.1"
 dependencies = [
  "erp-ui-compiler",
  "markup5ever_rcdom",
@@ -3807,7 +3926,7 @@ dependencies = [
 
 [[package]]
 name = "erp-ui-compiler-host"
-version = "0.1.0"
+version = "1.2.1"
 dependencies = [
  "erp-ui-compiler",
  "erp-ui-compiler-cli",
@@ -3820,7 +3939,7 @@ dependencies = [
 
 [[package]]
 name = "erp-views"
-version = "0.1.0"
+version = "1.2.1"
 dependencies = [
  "criterion",
  "erp-alloc-budget",
@@ -3841,7 +3960,7 @@ dependencies = [
 
 [[package]]
 name = "erp-wasm-host"
-version = "0.1.0"
+version = "1.2.1"
 dependencies = [
  "erp-domain",
  "erp-fields",

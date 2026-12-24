@@ -45,7 +45,9 @@ const POSTED_BILLS: &str = "SELECT DISTINCT o.id::int8, o.name, m.name, m.id::in
     WHERE k.order_id = ANY($1) AND m.state = 'posted' ORDER BY 1, 3";
 
 /// The draft vendor bills of the orders.
-const DRAFT_BILLS: &str = "SELECT DISTINCT k.bill_id::int8 FROM purchase_direct_bill_line k \
+const DRAFT_BILLS: &str =
+    "SELECT DISTINCT k.bill_id::int8 FROM (SELECT order_id,bill_id FROM purchase_direct_bill_line
+          UNION SELECT order_id,bill_id FROM purchase_deposit_item) k \
     JOIN account_move m ON m.id = k.bill_id \
     WHERE k.order_id = ANY($1) AND m.state = 'draft' ORDER BY 1";
 
@@ -255,6 +257,46 @@ pub struct PurchaseOrder {
         string = "Total"
     )]
     pub amount_total: Decimal,
+    #[field(
+        one2many,
+        comodel = "purchase.deposit.item",
+        inverse_name = "order_id",
+        readonly = true,
+        copy = false
+    )]
+    pub deposit_item_ids: Vec<RecId>,
+    #[field(
+        monetary,
+        currency_field = "currency_id",
+        compute = "_compute_advance_amounts",
+        readonly = true,
+        string = "Billed"
+    )]
+    pub advance_invoiced: Decimal,
+    #[field(
+        monetary,
+        currency_field = "currency_id",
+        compute = "_compute_advance_amounts",
+        readonly = true,
+        string = "Paid"
+    )]
+    pub advance_paid: Decimal,
+    #[field(
+        monetary,
+        currency_field = "currency_id",
+        compute = "_compute_advance_amounts",
+        readonly = true,
+        string = "Deducted"
+    )]
+    pub advance_deducted: Decimal,
+    #[field(
+        monetary,
+        currency_field = "currency_id",
+        compute = "_compute_advance_amounts",
+        readonly = true,
+        string = "Open"
+    )]
+    pub advance_open: Decimal,
     /// How many vendor bills and refunds of the order the caller may read
     /// (`crate::bill_buttons`).
     #[field(integer, compute = "_compute_invoice_count", string = "Bill Count")]
@@ -590,6 +632,22 @@ impl PurchaseOrder {
         }
         let allowed: Vec<bool> = orders.call(tx, "_approval_allowed", ()).await?;
         let (approve, wait) = split(&heads, &allowed)?;
+        orders
+            .call(tx, "_route_confirmation", (approve, wait))
+            .await
+    }
+
+    /// Called with locked, validated RFQs and the current native approval decision.
+    /// An optional document workflow can defer confirmation here. It never changes
+    /// `_approval_allowed` for subsequent line edits or gives the buyer new rights.
+    #[method]
+    async fn _route_confirmation(
+        this: &RecordSet<PurchaseOrder>,
+        tx: &mut Transaction,
+        approve: Vec<i64>,
+        wait: Vec<i64>,
+    ) -> Result<()> {
+        let orders = this.as_records();
         if !wait.is_empty() {
             orders
                 .browse(wait)?
@@ -796,15 +854,27 @@ impl PurchaseOrder {
             .iter()
             .map(|row| row.try_get(0).map_err(db))
             .collect::<Result<_>>()?;
-        erp_addon_account::moves::cancel_document_drafts(tx, records.env(), &drafts).await?;
-        let ids = records.ids();
-        reconcile_procurement(tx, records.env(), &ids, &[], &ids).await?;
-        records
-            .write_base(
-                tx,
-                RawVals::new().set_cell("state", Cell::Str("cancel".into())),
-            )
-            .await
+        tx.savepoint(async |tx| {
+            erp_addon_account::moves::cancel_document_drafts(tx, records.env(), &drafts).await?;
+            for id in records.ids() {
+                let order = records.browse([id])?;
+                if let Some((refund, count)) = crate::deposit::POLICY.cancel(tx, &order).await? {
+                    let Cell::Id(company) = order.cell(tx, "company_id").await? else {
+                        return Err(Error::invariant("The purchase order requires a company."));
+                    };
+                    crate::deposit::link(tx, company, id, refund, count).await?;
+                }
+            }
+            let ids = records.ids();
+            reconcile_procurement(tx, records.env(), &ids, &[], &ids).await?;
+            records
+                .write_base(
+                    tx,
+                    RawVals::new().set_cell("state", Cell::Str("cancel".into())),
+                )
+                .await
+        })
+        .await
     }
 
     /// The orders whose Cancel would be refused: in the base, those with a posted vendor bill or
@@ -1327,11 +1397,13 @@ async fn reconcile_procurement(
         .query(
             "SELECT l.id::int8, o.name::text, o.company_id::int8, o.currency_id::int8, \
                     o.date_order, l.analytic_account_id::int8, l.asset_id::int8, \
-                    COALESCE(l.price_subtotal, 0), a.account_asset_id::int8, \
+                    COALESCE(l.price_subtotal, 0), COALESCE(a.account_asset_id, b.account_id)::int8, \
                     a.company_id::int8, l.request_line_id::int8, o.id::int8, l.analytic_distribution \
              FROM purchase_order_line l \
              JOIN purchase_order o ON o.id = l.order_id \
              LEFT JOIN account_asset a ON a.id = l.asset_id \
+             LEFT JOIN purchase_request_line s ON s.id=l.request_line_id \
+             LEFT JOIN account_budget_line b ON b.id=s.budget_line_id AND b.company_id=o.company_id \
              WHERE l.order_id = ANY($1::int8[]) AND l.display_type IS NULL \
              ORDER BY l.id",
             &[&order_ids],
@@ -1398,7 +1470,10 @@ async fn reconcile_procurement(
             }
         }
         let cc_amount = if releasing
-            || (cc_id.is_none() && analytic_distribution.is_none() && asset_id.is_none())
+            || (cc_id.is_none()
+                && analytic_distribution.is_none()
+                && asset_id.is_none()
+                && asset_acc.is_none())
             || subtotal <= Decimal::ZERO
         {
             Decimal::ZERO
@@ -1442,7 +1517,25 @@ async fn reconcile_procurement(
     .map(|s| s.reservation)
     .collect::<Vec<_>>();
     erp_addon_account::budget::avc::sync_procurement_exposure(tx, env, &reservations, &requests)
-        .await
+        .await?;
+    if !reservations.is_empty() {
+        tx.flush().await?;
+        let missing = tx.query("SELECT 1 FROM purchase_order_line l
+            JOIN purchase_request_line s ON s.id=l.request_line_id
+            WHERE l.order_id=ANY($1) AND NOT (l.order_id=ANY($2)) AND l.price_subtotal>0
+            AND s.budget_line_id IS NOT NULL AND NOT EXISTS (
+                SELECT 1 FROM account_budget_commitment c
+                WHERE c.source_model='purchase.order.line' AND c.source_id=l.id AND c.company_id=s.company_id
+                AND COALESCE(c.matched_budget_line_id,c.budget_line_id)=s.budget_line_id
+                AND c.state IN ('open','partially_billed','closed'))
+            LIMIT 1", &[&order_ids, &cancelling]).await?;
+        if !missing.is_empty() {
+            return Err(Error::validation(
+                "This order would release the request reservation without committing to its selected budget line. Check the order date and budget controls.",
+            ));
+        }
+    }
+    Ok(())
 }
 
 fn db(error: impl std::fmt::Display) -> Error {

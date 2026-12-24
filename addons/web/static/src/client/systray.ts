@@ -3,7 +3,7 @@ import type { ComponentClass } from "@erpforall/elang";
 import type { RpcClient } from "./transport.js";
 import type { MessageServices } from "./messages.js";
 import type { ActivityWindowAction } from "./activity-menu.js";
-import type { ActionRequest } from "./registry.js";
+import type { ActionRequest, ClientActionEnvironment } from "./registry.js";
 import type { Route } from "./route.js";
 
 export interface DiscussNotifications {
@@ -32,12 +32,15 @@ export interface SystrayEnvironment {
   screenActions?: () => readonly import("./screen-actions.js").ScreenAction[];
   /** Local search over the same authorized destinations as the command palette. */
   findMenus?: (query: string) => readonly { label: string; open(): void }[];
+  /** Whether the user has a visible root menu from this module in the current database. */
+  hasApp?: (module: string) => boolean;
   run?: (job: () => Promise<void>) => void;
   report?: (error: unknown) => void;
   messages?: MessageServices;
   /** Opens a checked activity window action as a list; `null` opens the user's own "My Activities" list. */
   openActivities?: (action: ActivityWindowAction | null) => Promise<void>;
-  /** Opens the current user's approval review queue. */
+  /** Open a related list or form with the same company guard as a client action. */
+  open?: ClientActionEnvironment["open"];
   openRecord?: (model: string, id: number) => Promise<void>;
   openApprovals?: () => void | Promise<void>;
   /** Personal Discuss notifications, available when Discuss is installed. */
@@ -51,6 +54,8 @@ export interface SystrayEnvironment {
 export interface SystrayItem {
   key?: string;
   sequence?: number;
+  /** A bundled extension can be absent from this database or hidden from this user. */
+  requiresApp?: string;
   isDisplayed?(env: SystrayEnvironment): boolean | Promise<boolean>;
   Component?: ComponentClass;
   render?(env: SystrayEnvironment): { node: HTMLElement; dispose(): void };
@@ -63,6 +68,7 @@ export async function prepareSystrayItems(
   const admitted: SystrayItem[] = [];
 
   for (const [key, item] of entries) {
+    if (item.requiresApp && !env.hasApp?.(item.requiresApp)) continue;
     if (typeof item.isDisplayed === "function") {
       const display = await item.isDisplayed(env);
       if (!display) continue;

@@ -1050,7 +1050,9 @@ Values a user can type never break rendering. A `url` value without an `http(s):
 `ftp(s)://` prefix gets `http://` (so `localhost:3000` links to `http://localhost:3000`); a value
 that still has no safe link, such as `javascript:…`, is shown as plain text. `search_threshold` on
 `many2one` and `many2many_tags` is the number of typed characters before a relation search starts
-(0 to 4096, as admitted by the server); the result count stays the default. `password` columns of
+(0 to 4096, as admitted by the server); the result count stays the default. The suggestions of a
+`many2many_tags` field end with "Search more…", which opens the select dialog with the typed text, leaves out the
+records already chosen and adds the record picked there, as "Search more…" does for a `many2one`. `password` columns of
 embedded x2many lists are masked like the main list. A tag created with quick-create has no colour
 until it is read again.
 
