@@ -180,6 +180,11 @@ read-only and cannot declare read mode. A field widget of the record form receiv
 `onRecordEvent(listener)`, which returns an unsubscribe function and reports `saved` (with the record id),
 `saveFailed`, `discarded` and `modeChanged` after the form has shown the outcome; subscriptions end with the widget.
 
+`<field name="signature" widget="web.signature"/>` on a `text` field keeps a signature picture as a PNG or JPEG data URL
+(at most 2 MiB), which a report can print with `<img t-att-src="doc.signature"/>`. The form shows the picture; Sign
+opens a pad to draw, type a name or upload an image, and every finished stroke is part of the unsaved record. Lists and
+cards only say that there is a signature. It records a picture, not who signed: use the Sign addon for that.
+
 ### Protecting addon records
 
 Use `protect="1"` on an XML `<record>` with an external ID owned by your addon. For example,

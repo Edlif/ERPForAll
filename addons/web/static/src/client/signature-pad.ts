@@ -1,5 +1,6 @@
 /*! SPDX-License-Identifier: MIT OR Apache-2.0 */
 import { button, el, errorMessage } from "./dom.js";
+import { t } from "./translate.js";
 import { ClientError } from "./transport.js";
 import { fitSignatureImage, inspectSignatureImage, signatureDataUrlBytes, SIGNATURE_INPUT_BYTES, SIGNATURE_OUTPUT_BYTES } from "./signature-image.js";
 
@@ -34,16 +35,16 @@ export function createSignaturePad(options: SignaturePadOptions): SignaturePadHa
   if (options.initialImage!==undefined && typeof options.initialImage!=="string") throw new ClientError("validation","Signature initial image must be a data URL string.");
   if (options.readonly!==undefined && typeof options.readonly!=="boolean") throw new ClientError("validation","Signature readonly must be a boolean.");
   if (options.signal!==undefined && !(options.signal instanceof AbortSignal)) throw new ClientError("validation","Signature signal must be an AbortSignal.");
-  const node=el("fieldset",undefined,"signature-pad choice-editor"),legend=el("legend",options.label??"Signature");node.append(legend);
-  const modes=el("div",undefined,"signature-modes");modes.setAttribute("role","group");modes.setAttribute("aria-label","Signature input mode");
-  const name=el("input");name.type="text";name.value=options.name??"";name.setAttribute("aria-label","Signature name");name.autocomplete="name";
-  const nameLabel=el("label",undefined,"signature-name");nameLabel.append(el("span","Name"),name);
-  const fonts=el("select");fonts.setAttribute("aria-label","Signature font");
+  const node=el("fieldset",undefined,"signature-pad choice-editor"),legend=el("legend",options.label??t("Signature"));node.append(legend);
+  const modes=el("div",undefined,"signature-modes");modes.setAttribute("role","group");modes.setAttribute("aria-label",t("Signature input mode"));
+  const name=el("input");name.type="text";name.value=options.name??"";name.setAttribute("aria-label",t("Signature name"));name.autocomplete="name";
+  const nameLabel=el("label",undefined,"signature-name");nameLabel.append(el("span",t("Name")),name);
+  const fonts=el("select");fonts.setAttribute("aria-label",t("Signature font"));
   for (const family of FONTS) fonts.append(new Option(family=== "sans-serif"?"Sans serif":family[0]!.toUpperCase()+family.slice(1),family));
-  const canvas=el("canvas",undefined,"signature-canvas");canvas.width=1024;canvas.height=256;canvas.setAttribute("role","img");canvas.setAttribute("aria-label","Signature preview. Use Type or Upload for a keyboard alternative to drawing.");canvas.style.touchAction="none";
+  const canvas=el("canvas",undefined,"signature-canvas");canvas.width=1024;canvas.height=256;canvas.setAttribute("role","img");canvas.setAttribute("aria-label",t("Signature preview. Type a name or upload an image instead of drawing."));canvas.style.touchAction="none";
   const context=canvas.getContext("2d");if (!context) throw new ClientError("unsupported","Canvas drawing is unavailable for signature capture.");
-  const upload=el("input");upload.type="file";upload.accept="image/png,image/jpeg";upload.setAttribute("aria-label","Upload a signature image");
-  const uploadLabel=el("label",undefined,"signature-upload");uploadLabel.append(el("span","Image (PNG or JPEG, up to 2 MiB)"),upload);
+  const upload=el("input");upload.type="file";upload.accept="image/png,image/jpeg";upload.setAttribute("aria-label",t("Upload a signature image"));
+  const uploadLabel=el("label",undefined,"signature-upload");uploadLabel.append(el("span",t("Image (PNG or JPEG, up to 2 MiB)")),upload);
   const status=el("p",undefined,"signature-status");status.setAttribute("role","status");status.setAttribute("aria-live","polite");
   const alert=el("p",undefined,"signature-error");alert.setAttribute("role","alert");alert.hidden=true;
   let mode:SignatureMode=options.mode??"type",empty=true,pending=false,invalid=false,dead=false,generation=0,pointer:number|undefined,currentFont:typeof FONTS[number]="cursive";
@@ -54,7 +55,7 @@ export function createSignaturePad(options: SignaturePadOptions): SignaturePadHa
   const update=():void=>{
     nameLabel.hidden=mode!=="type";fonts.hidden=mode!=="type";uploadLabel.hidden=mode!=="upload";
     canvas.dataset["mode"]=mode;canvas.setAttribute("aria-busy",String(pending));node.dataset["invalid"]=String(invalid);
-    status.textContent=pending?"Loading signature image…":invalid?"Signature image is invalid.":empty?"Signature is empty.":"Signature is ready.";
+    status.textContent=pending?t("Loading signature image…"):invalid?t("Signature image is invalid."):empty?t("Signature is empty."):t("Signature is ready.");
     for(const [key,control] of modeButtons) control.setAttribute("aria-pressed",String(key===mode));
     for(const control of node.querySelectorAll<HTMLInputElement|HTMLButtonElement|HTMLSelectElement>("input,button,select"))control.disabled=Boolean(options.readonly)||dead;
   };
@@ -75,9 +76,9 @@ export function createSignaturePad(options: SignaturePadOptions): SignaturePadHa
   const setMode=(next:SignatureMode):void=>{editable();modeValue(next);cancel();mode=next;resetError();erase();if(mode==="type")drawName();update();notify();};
   const safe=(job:()=>void):void=>{try{job();}catch(error){failure(error);}};
   const modeButtons=new Map<SignatureMode,HTMLButtonElement>();
-  for(const [key,label] of [["type","Type"],["draw","Draw"],["upload","Upload"]] as const){const control=button(label,()=>safe(()=>setMode(key)));modeButtons.set(key,control);modes.append(control);}
+  for(const [key,label] of [["type",t("Type name")],["draw",t("Draw")],["upload",t("Upload")]] as const){const control=button(label,()=>safe(()=>setMode(key)));modeButtons.set(key,control);modes.append(control);}
   const clear=():void=>{editable();cancel();erase();resetError();if(mode==="type")name.value="";upload.value="";update();notify();};
-  const clearButton=button("Clear signature",()=>safe(clear));
+  const clearButton=button(t("Clear signature"),()=>safe(clear));
   node.append(modes,nameLabel,fonts,canvas,uploadLabel,clearButton,status,alert);
   const read=(file:File,request:number):Promise<Uint8Array|undefined>=>new Promise((resolve,reject)=>{
     const reader=new FileReader();

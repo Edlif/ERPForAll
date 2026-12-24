@@ -8918,6 +8918,16 @@ select.styled-select::picker-icon { display: none; }
   box-shadow: none;
 }
 
+/* A signature kept in a text field (web.signature): the picture on paper white, or the pad with its own label. */
+.signature-field { grid-column: 1 / -1; display: flex; flex-direction: column; align-items: stretch; gap: 8px; min-width: 0; }
+.signature-field-label { font-weight: 600; }
+.signature-field-image {
+  max-width: min(100%, 320px); max-height: 96px; object-fit: contain; align-self: flex-start;
+  background: #fff; border: 1px solid var(--line); border-radius: var(--radius-control);
+}
+.signature-field-note { color: var(--muted); }
+.signature-field-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+
 /* File Editor, Menu Icon Picker, Color Picker & Many2One Dropdown Polish */
 .file-editor {
   border-color: var(--line);
