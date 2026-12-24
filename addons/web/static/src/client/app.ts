@@ -83,8 +83,8 @@ import { type ServiceController } from "./services.js";
 import { clientActionRedirects, clientActions, listHeaderExtensions, serviceControllers, type ClientActionEnvironment, type ClientActionHandle, type ListHeaderHandle } from "./registry.js";
 import { mountControlPanel } from "./control-panel.js";
 import { printLayouts } from "./print-layouts.js";
-import { loadPrintReports, printDropdown, printRecords, type PrintableReport } from "./report-print.js";
-import { boundActionsDropdown, loadBoundActions, runBoundAction, type BoundAction } from "./bound-actions.js";
+import { loadPrintReports, printDropdown, PRINT_REPORTS_KEY, printRecords, reportsOfPage, splitPageReports, type PrintableReport } from "./report-print.js";
+import { actionsBesideForm, actionsOfPage, boundActionsDropdown, loadBoundActions, runBoundAction, type BoundAction } from "./bound-actions.js";
 import { listDataMenu, MAX_EXPORT_RECORDS } from "./list-data-menu.js";
 import { requestLoading } from "./loading.js";
 import { RefusedAction, isActionRefusal, mountRefusedActionPage } from "./refused-action.js";
@@ -206,7 +206,7 @@ interface Menu {
 const MAX_CLIENT_STATE_BYTES = 16384;
 type ClientResult = Extract<ActionResult, { kind: "client" }>;
 type SourceView = ClientActionEnvironment["sourceView"];
-type FormNavigation = { stack?: boolean; returnTo?: BreadcrumbItem };
+type FormNavigation = { stack?: boolean; returnTo?: BreadcrumbItem; reports?: readonly string[] };
 type MountedClient = { key: string; name: string; handle: ClientActionHandle };
 
 /** The `[id, type]` view requests of a window action, in action order. */
@@ -1662,14 +1662,16 @@ export class HumanApp {
   }
 
   /** A window action's own context: the server admits only a literal dictionary of `default_<field>` and
-   *  `search_default_<name>` text, safe integer or boolean values (`addons/web/src/metadata.rs`, `parse_action_context`);
-   *  the same is checked here (the search defaults by `splitSearchDefaults`). */
+   *  `search_default_<name>` text, safe integer or boolean values, and `print_reports`, a list of report names
+   *  (`addons/web/src/metadata.rs`, `parse_action_context`); the same is checked here (the search defaults by
+   *  `splitSearchDefaults`). */
   private actionContext(action: Record<string, unknown>): Record<string, unknown> {
     if (action["context"] === null) return {};
     const ast = decodeAst(parseBoundedJson(JSON.stringify(action["context"])));
     const value = jsonValue(evalAst(ast, createContext({ names: {} })));
     const context = object(value, "action context");
     for (const [key, item] of Object.entries(context)) {
+      if (key === PRINT_REPORTS_KEY) continue; // checked by `splitPageReports`
       if (!/^default_[a-z_][a-z0-9_]*$/.test(key) && !key.startsWith(SEARCH_DEFAULT_PREFIX)) throw new ClientError("unsupported", `Unsupported action context key: ${key}.`);
       if (!(typeof item === "string" || typeof item === "boolean" || typeof item === "number" && Number.isSafeInteger(item))) {
         throw new ClientError("server", `Invalid action context value for ${key}.`);
@@ -1759,7 +1761,12 @@ export class HumanApp {
   }
 
   /** The reports the Print button offers for `model`, shared for the page's lifetime; a failed read is tried again next time. */
-  private reportsOf(model: string): Promise<PrintableReport[]> {
+  private reportsOf(model: string, named?: readonly string[]): Promise<PrintableReport[]> {
+    const all = this.modelReports(model);
+    return named === undefined ? all : all.then(reports => reportsOfPage(reports, named));
+  }
+
+  private modelReports(model: string): Promise<PrintableReport[]> {
     const known = this.printReports.get(model);
     if (known) return known;
     const builtin = loadPrintReports(this.rpc, model, { background: true });
@@ -1786,16 +1793,33 @@ export class HumanApp {
     return loading;
   }
 
-  /** Run a bound server action on `ids`, show the notification it answers (if any), then `refresh`.
-   *  shortcut: an action that answers a page, a dialog or a report is refused after it ran; send it through
-   *  `consumeAction` once a script needs to open one from the Actions button. */
+  /** Run a server action on `ids` and hand back what it wants done next; undefined when it only changed records. */
+  private async boundResult(action: BoundAction, model: string, ids: readonly number[], context: Record<string, unknown>): Promise<ActionResult | undefined> {
+    let value: unknown;
+    try { value = await runBoundAction(this.rpc, action, model, ids, this.context); }
+    catch (error) { if (error instanceof ClientError && error.kind === "ambiguous") this.uncertainMethod = true; throw error; }
+    if (value === false || value === null || value === undefined) return undefined;
+    return actionResult(await this.rpc.call(model, "erp_normalize_action_result", { wire_major: 1, result: value, context }));
+  }
+
+  /** Run a bound server action from the Actions button on `ids`, then do what it answers: a notification, a report, or a
+   *  page (the record it created) opened on top of this one. `refresh` reloads this page, whatever the answer.
+   *  shortcut: a dialog is refused after the action ran; the Actions button has no record a dialog could belong to. */
   private async runBound(action: BoundAction, model: string, ids: readonly number[], context: Record<string, unknown>, refresh: () => Promise<void>): Promise<void> {
-    const value = await runBoundAction(this.rpc, action, model, ids, this.context);
-    const result = value === false || value === null || value === undefined ? undefined
-      : actionResult(await this.rpc.call(model, "erp_normalize_action_result", { wire_major: 1, result: value, context }));
+    const generation = this.generation;
+    const result = await this.boundResult(action, model, ids, context);
+    if (result?.kind === "current_window") {
+      if (generation !== this.generation || this.expired) return;
+      await this.openResultWindow(result, { ...context, active_model: model, active_id: ids[0], active_ids: [...ids], ...result.context }, this.resultOrigin(), refresh);
+      return;
+    }
     // the records may have changed whatever the action answered
     await refresh();
     if (!result || result.kind === "none" || result.kind === "close") return;
+    if (result.kind === "report") {
+      await printRecords({ rpc: this.rpc, dialogs: this.messages.dialogs, report: error => this.reporter.report("render", error) }, { report: result.report, name: result.name }, result.model, result.ids);
+      return;
+    }
     if (result.kind !== "notification") throw new ClientError("unsupported", `"${action.name}" ran, but it answered with a ${result.kind} result, which the Actions button does not open.`);
     this.messages.notifications.add(result.message, { ...(result.title ? { title: result.title } : {}), level: result.level });
   }
@@ -2915,7 +2939,8 @@ export class HumanApp {
           throw new ClientError("unsupported", "Unsupported or mismatched window action.");
         }
         // `search_default_<name>` keys only choose the search the view opens with; they never travel with its requests.
-        const { context, defaults: searchDefaults } = splitSearchDefaults(entry?.context ?? { ...this.context, ...this.actionContext(action) });
+        const { context: pageContext, defaults: searchDefaults } = splitSearchDefaults(entry?.context ?? { ...this.context, ...this.actionContext(action) });
+        const { context, reports } = splitPageReports(pageContext);
         const actionDomain: unknown[] = entry ? [...entry.result.domain] : this.actionDomain(action, context);
         const model = text(action["model"], "action model");
         if (route.model && route.model !== model) throw new ClientError("validation", "URL model does not match the action.");
@@ -3006,7 +3031,7 @@ export class HumanApp {
           const hasForm = views.some(view => view[1] === "form");
           const canCreate = hasForm && view.canCreate !== false && !isFalsy(context["create"]);
           if (canCreate) controls.append(actionButton("New", () => this.run(() => this.navigate({ ...route, id: undefined, view_type: "form" })), "primary"));
-          const list = await this.listView(staging, panel, actionTitle, description, view, route, generation, actionHelp, views as [number | null, string][], {baseDomain: actionDomain, context, hasForm, canCreate, searchDefaults});
+          const list = await this.listView(staging, panel, actionTitle, description, view, route, generation, actionHelp, views as [number | null, string][], {baseDomain: actionDomain, context, hasForm, canCreate, searchDefaults, ...(reports && { reports })});
           nextDispose = list.dispose;
           nextSelection = list.selection;
           nextSettle = list.settle;
@@ -3057,7 +3082,7 @@ export class HumanApp {
           } : view;
           nextRecord = new RecordState(this.rpc, model, formViewMeta.fields, context);
           await nextRecord.load(route.id ? rpcId(route.id) : undefined);
-          nextDispose = this.formView(staging, controls, panel, actionTitle, nextRecord, formViewMeta, route, views as [number | null, string][], context, options);
+          nextDispose = this.formView(staging, controls, panel, actionTitle, nextRecord, formViewMeta, route, views as [number | null, string][], context, { ...options, ...(reports && { reports }) });
           stagedDisposers.push(nextDispose);
         }
       }
@@ -4806,7 +4831,7 @@ export class HumanApp {
     return restored;
   }
 
-  private async listView(staging: HTMLElement, panel: HTMLElement, actionTitle: string, description: Description, view: View, route: Route, generation: number, actionHelp?: string, availableViews?: [number | null, string][], scope?: {baseDomain: unknown[]; context: Record<string, unknown>; hasForm: boolean; canCreate: boolean; searchDefaults?: ReadonlyMap<string, unknown>}): Promise<{ dispose: () => void; settle: () => void; restore: () => void; selection: () => number[] }> {
+  private async listView(staging: HTMLElement, panel: HTMLElement, actionTitle: string, description: Description, view: View, route: Route, generation: number, actionHelp?: string, availableViews?: [number | null, string][], scope?: {baseDomain: unknown[]; context: Record<string, unknown>; hasForm: boolean; canCreate: boolean; searchDefaults?: ReadonlyMap<string, unknown>; reports?: readonly string[]}): Promise<{ dispose: () => void; settle: () => void; restore: () => void; selection: () => number[] }> {
     const context = scope?.context ?? this.context, baseDomain = scope?.baseDomain ?? [], hasForm = scope?.hasForm ?? true, canCreate = scope?.canCreate ?? hasForm;
     const cellNavigation = this.pageNavigation(generation, route, () => actionTitle);
     const fieldStops: (() => void)[] = [];
@@ -5115,12 +5140,13 @@ export class HumanApp {
     const print = printDropdown(this.rpc, description.model, report => this.run(async () => {
       if (!selectedIds.size) return;
       await printRecords({ rpc: this.rpc, dialogs: this.messages.dialogs, report: error => this.reporter.report("render", error) }, report, description.model, Array.from(selectedIds));
-    }), error => this.reportError(error), () => this.reportsOf(description.model));
+    }), error => this.reportError(error), () => this.reportsOf(description.model, scope?.reports));
     selectionCount.setAttribute("aria-live", "polite");
+    const pageActions = (): Promise<BoundAction[]> => this.boundOf(description.model).then(actions => actionsOfPage(actions, hasForm ? description.views.get("form") : undefined));
     const bound = boundActionsDropdown(this.rpc, description.model, action => this.run(async () => {
       if (!selectedIds.size) return;
       await this.runBound(action, description.model, Array.from(selectedIds), context, () => load(true));
-    }), error => this.reportError(error), () => this.boundOf(description.model));
+    }), error => this.reportError(error), pageActions);
     selectionBox.append(selectionCount, print.node, bound.node);
 
     const editLayout = this.layoutEditor(view, description.model);
@@ -5508,7 +5534,7 @@ export class HumanApp {
       };
       const commands = {
         popovers: this.messages.popovers, selected: selectedIds, ...(hasForm && { open: openRecord }),
-        actions: () => this.boundOf(description.model), reports: () => this.reportsOf(description.model),
+        actions: pageActions, reports: () => this.reportsOf(description.model, scope?.reports),
         report: (error: unknown) => this.reportError(error),
         run: (action: BoundAction, ids: number[]) => this.run(() => this.runBound(action, description.model, ids, context, () => load(true))),
         print: (report: PrintableReport, ids: number[]) => this.run(async () => {
@@ -6126,6 +6152,29 @@ export class HumanApp {
     return button(entry.originLabel, () => this.run(() => this.navigate({ ...entry.origin })), "link breadcrumb-origin");
   }
 
+  /** Open the page a method answered on top of the current one; answers the id of its navigation entry. */
+  private async openResultWindow(result: Extract<ActionResult, { kind: "current_window" }>, context: Record<string, unknown>, origin: Route, refresh: () => Promise<void>,
+    invocation?: { caller: RecordState; generation: number }): Promise<string> {
+    // The way back names the page the result opens from: its record, or its own crumb (a dialog the user menu opened
+    // has no caller on the page, and its own record is not that page).
+    const page = this.record, name = page?.values["display_name"] ?? page?.values["name"];
+    const originLabel = typeof name === "string" && name ? name : page ? page.id === undefined ? "Record" : `#${page.id}`
+      : this.pageCrumb()?.title ?? this.clientMounted?.name ?? "Previous page";
+    const id = this.methodActions.add({ result, context, origin, originLabel });
+    try {
+      // One record opens straight in its form, on top of the page the button is on.
+      await this.navigate({ action: origin.action, menu: origin.menu, cids: origin.cids, method_action: id, model: result.model,
+        ...result.res_id === undefined ? { view_type: result.views[0]?.type === "grid" ? "grid" : "list" } : { id: String(result.res_id), view_type: "form" } },
+        false, false, invocation, result.res_id === undefined ? undefined : { stack: true });
+    } catch (error) {
+      this.methodActions.remove(id);
+      // The method already completed. Refresh the originating page without repeating it.
+      await refresh();
+      throw error;
+    }
+    return id;
+  }
+
   /** The page a result opens from: the current page, or the dialog's own menu action when the page under the dialog has none. */
   private resultOrigin(anchor?: Route): Route {
     return this.current.action === undefined && anchor ? { ...this.current, ...anchor } : { ...this.current };
@@ -6170,24 +6219,7 @@ export class HumanApp {
       if (!source && (!invocation || invocation.caller !== caller || invocation.generation !== binding)) throw new ClientError("validation", "The action's source is no longer available for navigation.");
       const context = { ...callerContext, active_model: caller.model, active_id: caller.id,
         active_ids: caller.id === undefined ? [] : [caller.id], ...result.context };
-      const origin = this.resultOrigin(anchor);
-      // The way back names the page the result opens from: its record, or its own crumb (a dialog the user menu opened
-      // has no caller on the page, and its own record is not that page).
-      const page = this.record, name = page?.values["display_name"] ?? page?.values["name"];
-      const originLabel = typeof name === "string" && name ? name : page ? page.id === undefined ? "Record" : `#${page.id}`
-        : this.pageCrumb()?.title ?? this.clientMounted?.name ?? "Previous page";
-      const id = this.methodActions.add({ result, context, origin, originLabel });
-      try {
-        // One record opens straight in its form, on top of the page the button is on.
-        await this.navigate({ action: origin.action, menu: origin.menu, cids: origin.cids, method_action: id, model: result.model,
-          ...result.res_id === undefined ? { view_type: result.views[0]?.type === "grid" ? "grid" : "list" } : { id: String(result.res_id), view_type: "form" } },
-          false, false, invocation, result.res_id === undefined ? undefined : { stack: true });
-      } catch (error) {
-        this.methodActions.remove(id);
-        // The method already completed. Refresh the originating page without repeating it.
-        if (this.live(binding)) await refresh();
-        throw error;
-      }
+      const id = await this.openResultWindow(result, context, this.resultOrigin(anchor), async () => { if (this.live(binding)) await refresh(); }, invocation);
       if (source && this.current.method_action !== id) this.methodActions.remove(id);
       return;
     }
@@ -6237,7 +6269,7 @@ export class HumanApp {
       throw new ClientError("unsupported", "A wizard requires a modal window action.");
     }
     const defaults = this.actionContext(action);
-    const { context } = splitSearchDefaults({ ...defaults, ...this.context });
+    const { context } = splitPageReports(splitSearchDefaults({ ...defaults, ...this.context }).context);
     if (this.actionDomain(action, context).length) throw new ClientError("unsupported", "A dialog action cannot carry a domain.");
     const model = text(action["model"], "action model");
     const normalized = actionResult(await this.rpc.call(model, "erp_normalize_action_result", {
@@ -6344,8 +6376,16 @@ export class HumanApp {
     }, undefined, true);
   }
 
-  /** Load a declared action under the current caller, then reuse the existing result admission. */
+  /** Load a declared action under the current caller, then reuse the existing result admission. A button that names one of
+   *  the model's bound server actions runs it on the record instead of opening a window. */
   private async declaredButtonAction(id:number,state:RecordState,fields:readonly Field[],context:Record<string,unknown>,binding:Binding,refresh:()=>Promise<void>,source?:WizardDialog):Promise<void> {
+    const step=state.id===undefined?undefined:(await this.boundOf(state.model)).find(entry=>entry.id===id);
+    if(step && state.id!==undefined) {
+      const answer=await this.boundResult(step,state.model,[state.id],context);
+      if(!this.live(binding))return;
+      if(answer)await this.consumeAction(answer,state,binding,refresh,source,context); else await refresh();
+      return;
+    }
     const activeContext={...context,active_model:state.model,active_id:state.id,active_ids:state.id===undefined?[]:[state.id]};
     const action=object(await this.rpc.call("ir.actions.act_window","erp_load_web_action",{ids:[id],context:activeContext}),"declared action");
     if(action["wire_major"]!==1 || action["id"]!==id)throw new ClientError("server","Mismatched declared button action.");
@@ -6353,14 +6393,16 @@ export class HumanApp {
     if(target!=="current" && target!=="new")throw new ClientError("unsupported","This button action target is not supported.");
     const environment:ButtonEnvironment={model:state.model,context:activeContext,uid:this.userId,fields,values:()=>state.values,id:()=>state.id,dirty:()=>state.dirty,save:async()=>{},call:async()=>{throw new ClientError("server","Action expression cannot invoke an RPC.");},reload:async()=>{},confirm:async()=>false};
     const domain=action["domain"]===null?[]:buttonExpression(action["domain"],environment);
-    const defaults=action["context"]===null?{}:buttonExpression(action["context"],environment);
+    const {context:defaults,reports}=splitPageReports(action["context"]===null?{}:object(buttonExpression(action["context"],environment),"action context"));
     if(target==="new" && (!Array.isArray(domain) || domain.length))throw new ClientError("unsupported","A dialog action cannot carry a domain.");
     const resultInput={type:"ir.actions.act_window",name:text(action["name"],"action name"),res_model:text(action["model"],"action model"),target,views:actionViews(action),context:defaults,...(target==="current"?{domain}:{})};
     const normalized=actionResult(await this.rpc.call(state.model,"erp_normalize_action_result",{wire_major:1,result:resultInput,context:activeContext}));
-    if(this.live(binding))await this.consumeAction(normalized,state,binding,refresh,source,activeContext);
+    // The normalizer admits only defaults; the reports the action names go along with the page it opens.
+    const opened=normalized.kind==="current_window" && reports?{...normalized,context:{...normalized.context,[PRINT_REPORTS_KEY]:[...reports]}}:normalized;
+    if(this.live(binding))await this.consumeAction(opened,state,binding,refresh,source,activeContext);
   }
 
-  private formView(staging: HTMLElement, controls: HTMLElement, panel: HTMLElement, actionTitle: string, state: RecordState, view: View, route: Route, availableViews: [number | null, string][], context = this.context, { stack = false, returnTo }: FormNavigation = {}): () => void {
+  private formView(staging: HTMLElement, controls: HTMLElement, panel: HTMLElement, actionTitle: string, state: RecordState, view: View, route: Route, availableViews: [number | null, string][], context = this.context, { stack = false, returnTo, reports }: FormNavigation = {}): () => void {
     const titleField = view.fields.find(f => f.name === "name" && f.kind === "char") || view.fields.find(f => f.kind === "char");
     // Built while its navigation stages, so the current generation is this form's.
     const fieldNavigation = this.pageNavigation(this.generation, route, () => {
@@ -6946,7 +6988,7 @@ export class HumanApp {
       if ((state.dirty || !state.id) && !await trySave()) return;
       if (!state.id) throw new ClientError("validation", "Save the record before printing it.");
       await printRecords({ rpc: this.rpc, dialogs: this.messages.dialogs, report: error => this.reporter.report("render", error) }, report, state.model, [state.id]);
-    }), error => this.reportError(error), () => this.reportsOf(state.model));
+    }), error => this.reportError(error), () => this.reportsOf(state.model, reports));
     const recordMenus = el("div", undefined, "form-record-menus");
     // A bound server action runs on the saved record, as Print does.
     const bound = boundActionsDropdown(this.rpc, state.model, action => runFormAction(async () => {
@@ -6958,7 +7000,7 @@ export class HumanApp {
         await state.load(id);
         if (binding === this.generation && !this.expired) { render(); updateStatus(); }
       });
-    }), error => this.reportError(error), () => this.boundOf(state.model));
+    }), error => this.reportError(error), () => this.boundOf(state.model).then(actions => actionsBesideForm(actions, view)));
     recordMenus.append(print.node, bound.node, actionDropdown);
     const actionMenuDropdown = attachMenuDropdown({ trigger: actionToggle, menu: actionMenu, mode: "class-open", onOpen: () => { duplicateBtn.hidden = !state.id || !canCreate; } });
     recordMenu = recordMenus; updateBreadcrumbs();

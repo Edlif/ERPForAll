@@ -70,6 +70,26 @@ export async function loadPrintReports(rpc: RpcClient, model: string, options: C
   });
 }
 
+/** The context key of a window action that names the reports of its page. */
+export const PRINT_REPORTS_KEY = "print_reports";
+
+/**
+ * Split the reports a window action names (`print_reports`, a list of report names) from its context: a model that
+ * several pages share prints other documents on each. The names stay with the page; they never reach the server or a
+ * page opened from this one. `undefined` when the action names none: the page then offers every report of its model.
+ */
+export function splitPageReports(context: Readonly<Record<string, unknown>>): { context: Record<string, unknown>; reports: readonly string[] | undefined } {
+  const { [PRINT_REPORTS_KEY]: named, ...rest } = context;
+  if (named === undefined) return { context: rest, reports: undefined };
+  if (!Array.isArray(named) || named.some(name => typeof name !== "string")) throw new ClientError("validation", `The context key '${PRINT_REPORTS_KEY}' must be a list of report names.`);
+  return { context: rest, reports: named as string[] };
+}
+
+/** The named reports of a page. The layouts a user designed (`render`) stay, because no action can name them. */
+export function reportsOfPage(reports: readonly PrintableReport[], named: readonly string[]): PrintableReport[] {
+  return reports.filter(report => report.render !== undefined || named.includes(report.report));
+}
+
 /**
  * Print `report` for `ids`. A small request is saved as a file at once, or shown in the document viewer when the
  * server asks for a preview; a large one becomes a background print whose progress, failures and result the

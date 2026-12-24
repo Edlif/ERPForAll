@@ -2,6 +2,7 @@
 import { button, el } from "./dom.js";
 import { icon } from "./icons.js";
 import { attachMenuDropdown } from "./menu-dropdown.js";
+import type { Node, View } from "./metadata.js";
 import { ClientError, type CallOptions, type RpcClient } from "./transport.js";
 
 /** A server action the Actions menu offers for a model (`ir.actions.server.erp_bound_actions`). */
@@ -18,6 +19,34 @@ export async function loadBoundActions(rpc: RpcClient, model: string, options: C
     if (!Number.isSafeInteger(entry["id"]) || typeof entry["name"] !== "string") throw new ClientError("server", "An action of the Actions menu has no id or no name.");
     return { id: entry["id"] as number, name: entry["name"] };
   });
+}
+
+/** The actions the buttons of `view` name (`<button type="action">`), the ones a condition hides included. */
+function buttonActions(view: View): ReadonlySet<number> {
+  const ids = new Set<number>();
+  const visit = (node: Node): void => {
+    if (node.kind === "button" && node.target?.kind === "action") ids.add(node.target.id);
+    if ("children" in node) node.children.forEach(visit);
+  };
+  view.nodes.forEach(visit);
+  return ids;
+}
+
+/** The Actions menu of a form: a server action the form has as a button is not offered twice. */
+export function actionsBesideForm(actions: readonly BoundAction[], form: View): BoundAction[] {
+  const shown = buttonActions(form);
+  return actions.filter(action => !shown.has(action.id));
+}
+
+/**
+ * The Actions menu of a list. A model used by several pages binds the steps of all of them; the form a page opens
+ * shows its own steps as buttons, so the list offers those and leaves the steps of the other pages out. A form
+ * without such a button says nothing about steps: the list offers every bound action.
+ */
+export function actionsOfPage(actions: readonly BoundAction[], form: View | undefined): BoundAction[] {
+  const shown = form ? buttonActions(form) : new Set<number>();
+  const own = actions.filter(action => shown.has(action.id));
+  return own.length ? own : [...actions];
 }
 
 /**

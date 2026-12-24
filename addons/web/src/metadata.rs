@@ -1678,13 +1678,36 @@ fn parse_action_domain(domain: Option<&str>) -> Result<Option<wire::WireDocument
 
 /// Most keys of a window-action context (the source is also bounded by `MAX_ACTION_EXPR_BYTES`).
 const MAX_ACTION_CONTEXT_KEYS: usize = 16;
+
+/// The window action context key that names the reports of its pages.
+const PRINT_REPORTS_KEY: &str = "print_reports";
+
+/// Most reports one window action may name.
+const MAX_PAGE_REPORTS: usize = 32;
+
+/// Whether `value` is a bounded list of report names (`module.report`), each a text literal.
+fn report_names(value: &erp_sdk::expr::Expr) -> bool {
+    use erp_sdk::expr::{Expr, Literal};
+    let Expr::List(names) = value else {
+        return false;
+    };
+    names.len() <= MAX_PAGE_REPORTS
+        && names.iter().all(|name| {
+            matches!(name, Expr::Literal(Literal::Str(name))
+                if !name.is_empty()
+                    && name.len() <= 128
+                    && name.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'.')))
+        })
+}
 /// The browser's exact integer range (`Number.MAX_SAFE_INTEGER`).
 const MAX_SAFE_INTEGER: i64 = (1 << 53) - 1;
 
 /// A window action's own context, admitted only as a literal dictionary of `default_<field>` keys
 /// naming fields of the action's model, each with a text, integer or boolean literal that fits the
 /// field, and of `search_default_<name>` keys, each naming a search item by a plain identifier with
-/// a boolean, integer or short text literal. The browser applies a search default against the
+/// a boolean, integer or short text literal, and of `print_reports`, a list of the report names the
+/// Print menu of the action's pages offers (a model several pages share prints other documents on
+/// each). The browser applies a search default against the
 /// search view it reads for the caller and names one it cannot apply. A field a default cannot set
 /// (readonly, computed, related, one2many, many2many, a type without a literal form here) and
 /// everything else (expressions, session keys, other keys) is refused by name.
@@ -1737,6 +1760,17 @@ fn parse_action_context(
                 return Err(refuse(format!(
                     "value of '{shown}' must be a boolean, a safe integer or a text of at most {} bytes.",
                     crate::action_result::MAX_SEARCH_DEFAULT_BYTES
+                )));
+            }
+            continue;
+        }
+        if key == PRINT_REPORTS_KEY {
+            if !seen.insert(key.as_str()) {
+                return Err(refuse(format!("repeats the key '{shown}'.")));
+            }
+            if !report_names(value) {
+                return Err(refuse(format!(
+                    "value of '{shown}' must be a list of at most {MAX_PAGE_REPORTS} report names."
                 )));
             }
             continue;
@@ -5641,6 +5675,8 @@ mod producer_admission_tests {
             "{'default_date': '2026-11-17', 'default_posted_at': '2026-11-17 08:30:00'}",
             "{'search_default_posted': 1, 'search_default_by_journal': True, 'search_default_ref': 'INV'}",
             "{'default_move_type': 'entry', 'search_default_draft': 0}",
+            "{'print_reports': ['account.report_invoice', 'account.report_payment_receipt']}",
+            "{'default_move_type': 'entry', 'print_reports': []}",
         ] {
             let (_, document) = sources(None, Some(context)).unwrap();
             let document = document.expect("an admitted context is sent");
@@ -5679,6 +5715,22 @@ mod producer_admission_tests {
             (
                 "{'allowed_company_ids': [1]}",
                 "Window action context key 'allowed_company_ids' is not admitted",
+            ),
+            (
+                "{'print_reports': 'account.report_invoice'}",
+                "Window action context value of 'print_reports' must be a list of at most 32 report names.",
+            ),
+            (
+                "{'print_reports': ['account.report_invoice', 7]}",
+                "Window action context value of 'print_reports' must be a list of at most 32 report names.",
+            ),
+            (
+                "{'print_reports': ['../secret']}",
+                "Window action context value of 'print_reports' must be a list of at most 32 report names.",
+            ),
+            (
+                "{'print_reports': [], 'print_reports': []}",
+                "Window action context repeats the key 'print_reports'.",
             ),
             (
                 "{'search_default_a-b': 1}",
