@@ -55,7 +55,7 @@ usage() {
 Usage: scripts/install.sh [--setup | --binary | --docker | --source] [flags]
 
   --setup   Open the local setup wizard and database manager (Python 3.10+, Docker Compose).
-  --binary  Download and verify the Linux x86_64 release with its addons and web UI.
+  --binary  Download and verify the Linux or macOS release for x86_64 or ARM64 with its addons and web UI.
             Use --tag TAG to pin a release. Default state: ~/.erpforall/binary.
   --docker  Run the published image and PostgreSQL with Docker. See --docker --help.
   --source  Build from the checkout (the default when no mode is given).
@@ -229,12 +229,11 @@ fi
 # ---- platform and helpers -----------------------------------------------------------------------
 OS="${ERPFORALL_INSTALL_UNAME_S:-$(uname -s)}"   # the two overrides let a test name another platform
 ARCH="${ERPFORALL_INSTALL_UNAME_M:-$(uname -m)}"
-if [ "$INSTALL_MODE" = binary ] && [ "$OS/$ARCH" != Linux/x86_64 ]; then
-  die "the native bundle requires Linux x86_64; use --docker with linux/amd64 support, or --source on macOS arm64"
-fi
 case "$OS/$ARCH" in
   Linux/x86_64|Darwin/arm64) ;;
-  *) die "unsupported platform $OS/$ARCH. Supported: Linux x86_64 and macOS arm64 (Windows is not supported)." ;;
+  Linux/aarch64|Linux/arm64|Darwin/x86_64)
+    [ "$INSTALL_MODE" = binary ] || die "use --binary on $OS/$ARCH. The source installer requires Linux x86_64 or macOS arm64." ;;
+  *) die "unsupported platform $OS/$ARCH. Native packages support Linux and macOS on x86_64 and ARM64." ;;
 esac
 
 host_ram_bytes() {
@@ -371,7 +370,7 @@ build_binaries() {
 }
 
 prepare_binary_release() {
-  step "3/8 Verifying the Linux release and its web assets"
+  step "3/8 Verifying the native release and its web assets"
   dry "verify SHA-256 and install the binary, addons and web assets in $BUNDLE" && return 0
   local args=(--dest "$BUNDLE")
   [ -z "$RELEASE_TAG" ] || args+=(--tag "$RELEASE_TAG")

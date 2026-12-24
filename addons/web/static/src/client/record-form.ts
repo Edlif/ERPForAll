@@ -55,6 +55,7 @@ export class RecordForm {
   private effective = new Map<Node, Extract<Node, { kind: "field" }>>();
   private committed = new Map<string, unknown>();
   private pending = new Set<string>();
+  private readonly lineChecks = new Map<string, () => boolean>();
   private committing: Promise<void> | undefined;
   private dead = false;
   private rendering = false;
@@ -75,6 +76,7 @@ export class RecordForm {
     signal?: AbortSignal;
     notify?(message: string): void;
     messages?: MessageServices;
+    debug?: boolean;
     editorLocale?: EditorLocale;
     numericLocale?: import("./numeric-values.js").NumericLocale;
     canEdit?: boolean;
@@ -114,6 +116,10 @@ export class RecordForm {
         for (const [node] of this.retained) if (node.kind === "field") this.committed.set(node.field.name, values[node.field.name]);
       },
       beforeSave: () => {
+        for (const [key, stillPresent] of this.lineChecks) {
+          if (stillPresent()) throw new ClientError("validation", "Finish or correct the edited line before saving.");
+          this.lineChecks.delete(key);
+        }
         // Ordinary forms keep their existing validation/admission path.
         if (!this.retained.size && !this.pending.size && !this.committing) return undefined;
         return this.commit().then(() => { if (!this.valid()) throw new ClientError("validation", "Complete the required fields before saving."); });
@@ -187,6 +193,7 @@ export class RecordForm {
   /** Authoritative load/save/discard starts a fresh editor baseline, even for identical source. */
   reset(): void {
     if (this.dead) return;
+    this.lineChecks.clear();
     this.refreshChatter();
     if (!this.retained.size) { this.epoch++; this.pending.clear(); this.committed.clear(); return; }
     this.rendering = true; this.epoch++;
@@ -345,7 +352,17 @@ export class RecordForm {
         columnScope: this.env.uid === undefined ? undefined : JSON.stringify([this.env.uid, "form", state.model, this.env.view.id]),
         field: { ...node.field, widget: node.widget, label: node.label }, value: state.values[node.field.name], values: state.values, model: state.model, changed: state.isChanged(node.field.name), fields: state.currentFields, changeValues: this.env.changeValues ? changes => this.env.changeValues!(changes, this.focus()) : undefined, numericLocale: this.env.numericLocale, currencies: this.currencies, viewContext: "form",
         rpc: this.env.rpc, context: this.env.context, ...(this.env.messages ? { messages: this.env.messages } : {}), editorLocale: this.env.editorLocale, signal: this.env.signal, run: this.env.run, report: this.env.report,
-        ...(this.env.hold ? { hold: (work: Promise<void>) => this.env.hold!(work) } : {}),
+        hold: (work, cell, stillPresent) => {
+          const key = `${node.field.name}:${cell}`;
+          const check = () => stillPresent(state.values[node.field.name]);
+          this.lineChecks.set(key, check);
+          // A failed cell stays unsavable until corrected, removed or discarded. An older
+          // response must never clear a newer check for the same cell.
+          void work.then(() => {
+            if (this.lineChecks.get(key) === check) this.lineChecks.delete(key);
+          }, () => { /* The widget reports the failure and keeps the draft. */ });
+          this.env.hold?.(work);
+        },
         openRecord: this.env.openRecord, ...(this.env.views ? { views: this.env.views } : {}),
         ...(this.env.navigation ? { navigate: this.env.navigation.navigate, openAction: this.env.navigation.openAction } : {}),
         draft: {
@@ -419,13 +436,15 @@ export class RecordForm {
         if (widget.isEmpty && node.field.required && !node.field.readonly && !node.field.invisible && currentEmpty) return "missing";
         return result ? "ok" : "invalid";
       } });
-      const tooltip = fieldTooltip(node.field, node.widget, this.env.context["debug"] === true);
+      const debug = this.env.debug ?? (this.env.context["debug"] === true);
+      const tooltip = fieldTooltip(node.field, node.widget, debug);
       if (tooltip && this.env.messages) {
         if (new TextEncoder().encode(tooltip).length > 16384) throw new ClientError("validation", "Field tooltip metadata exceeds 16384 bytes.");
         // The handle host survives asynchronous child replacement (e.g. currency metadata).
         const anchor = handle.node;
         pendingTips.push({ anchor, text: tooltip });
-        if (this.env.context["debug"] === true) {
+        if (debug) {
+          anchor.querySelector("label")?.removeAttribute("title");
           const detail = el("span", tooltip, "visually-hidden"); detail.id = `field-info-${++nextFieldInfo}`; handle.node.after(detail);
           if (!anchor.matches("input,select,textarea,button,a[href],[role]")) { anchor.setAttribute("role", "group"); anchor.setAttribute("aria-label", node.field.label); }
           anchor.setAttribute("aria-describedby", [anchor.getAttribute("aria-describedby"), detail.id].filter(Boolean).join(" "));
@@ -455,6 +474,8 @@ export class RecordForm {
         hasActivities: node.hasActivities,
         reloadOnActivity: node.reloadOnActivity,
         ...(this.env.uid !== undefined ? { uid: this.env.uid } : {}),
+        ...(this.env.editorLocale?.lang ? { locale: this.env.editorLocale.lang } : {}),
+        ...(this.env.editorLocale?.tz ? { timeZone: this.env.editorLocale.tz } : {}),
         ...(this.env.userName !== undefined ? { userName: this.env.userName } : {}),
         reloadForm: () => {
           if (state.id === undefined) return Promise.resolve();

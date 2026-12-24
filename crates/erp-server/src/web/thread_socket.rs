@@ -101,6 +101,7 @@ impl Subscription {
                 .companies
                 .iter()
                 .all(|&company| company > 0 && seen.insert(company))
+            || (seen.len() == MAX_SUBSCRIPTION_COMPANIES && !seen.contains(&sub.company))
             || sub.model.is_empty()
             || !sub
                 .model
@@ -115,7 +116,12 @@ impl Subscription {
     /// The companies the observation reads with: the active company first, then the other listed ones in order.
     fn allowed_companies(&self) -> Vec<erp_fields::Value> {
         std::iter::once(self.company)
-            .chain(self.companies.iter().copied().filter(|&c| c != self.company))
+            .chain(
+                self.companies
+                    .iter()
+                    .copied()
+                    .filter(|&c| c != self.company),
+            )
             .map(erp_fields::Value::Int)
             .collect()
     }
@@ -574,12 +580,29 @@ mod subscription_tests {
     }
 
     #[test]
+    fn the_company_limit_includes_the_active_company_even_if_it_was_not_listed() {
+        let subscription = |company: i64| {
+            let text = serde_json::json!({
+                "type": "subscribe", "model": "project.task", "id": 7, "company": company,
+                "companies": (1..=256).collect::<Vec<_>>(), "csrf": "x",
+            })
+            .to_string();
+            Subscription::parse(&text)
+        };
+        assert_eq!(ids(&subscription(256).unwrap()).len(), 256);
+        assert!(subscription(257).is_none());
+    }
+
+    #[test]
     fn a_subscription_with_a_bad_company_list_is_refused() {
         for companies in ["[0]", "[-1]", "[1,1]", "[\"1\"]"] {
             let text = format!(
                 r#"{{"type":"subscribe","model":"project.task","id":7,"company":2,"companies":{companies},"csrf":"x"}}"#
             );
-            assert!(Subscription::parse(&text).is_none(), "{companies} must be refused");
+            assert!(
+                Subscription::parse(&text).is_none(),
+                "{companies} must be refused"
+            );
         }
         let many: Vec<i64> = (1..=257).collect();
         let text = serde_json::json!({

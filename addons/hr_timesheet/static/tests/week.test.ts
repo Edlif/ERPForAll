@@ -36,6 +36,32 @@ function mount(data: Record<string, unknown>, failCapacity = false) {
   } as unknown as ClientActionEnvironment;
   return { env, call };
 }
+test("an unlinked account can refresh after setup without reading capacity or logging work early", async () => {
+  const { env, call } = mount(open);
+  call.mockResolvedValueOnce({ state: "employee_required", employee_id: null });
+  const handle = await weekly(env);
+  const setup = env.host.querySelector('[data-state="setup"]');
+  expect(setup?.querySelector('[role="status"]')?.textContent).toContain("Ask HR");
+  expect(env.host.querySelector(".ts-day, .ts-editor")).toBeNull();
+  expect(call.mock.calls.map((c) => c[1])).toEqual(["weekly"]);
+  const refresh = setup?.querySelector("button");
+  expect(refresh?.textContent).toContain("Refresh");
+  refresh!.click();
+  await vi.waitFor(() => expect(env.host.querySelectorAll(".ts-day")).toHaveLength(7));
+  expect(env.host.querySelector('[data-state="setup"]')).toBeNull();
+  expect(call.mock.calls.map((c) => c[1])).toEqual(["weekly", "weekly", "weekly_capacity"]);
+  handle.dispose();
+});
+test("an employee read error is not mistaken for an unlinked account", async () => {
+  const { env, call } = mount(open);
+  call.mockRejectedValueOnce(Error("Employee access denied."));
+  const handle = await weekly(env);
+  expect(env.host.querySelector('[data-state="setup"]')).toBeNull();
+  const alert = env.host.querySelector('[data-state="unavailable"] [role="alert"]');
+  expect(alert?.textContent).toContain("Employee access denied.");
+  expect(call).toHaveBeenCalledTimes(1);
+  handle.dispose();
+});
 test("the weekly grid separates leave, logged work and the remaining working capacity", async () => {
   const { env } = mount({
     ...open,
@@ -67,6 +93,9 @@ test("manager reviews a submitted week while missing capacity does not hide the 
   expect(action).toBeDefined();
   action!.click();
   await vi.waitFor(() => expect(call.mock.calls.some((c) => c[1] === "decide")).toBe(true));
+  await vi.waitFor(() => expect(env.host.textContent).toContain("Week approved"));
+  expect(call.mock.calls.filter((c) => c[1] === "weekly")).toHaveLength(1);
+  expect(env.host.textContent).not.toContain("Ticket");
   expect(env.host.querySelector(".ts-day button")).toBeNull();
   handle.dispose();
 });

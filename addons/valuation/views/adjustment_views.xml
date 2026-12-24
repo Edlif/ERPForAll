@@ -19,11 +19,13 @@
         <header>
           <button name="action_preview_close" type="object" string="Preview Closing" invisible="kind != 'period_close' or state not in ('draft','submitted')"/>
           <button name="action_submit" type="object" string="Submit" class="btn-primary" invisible="state != 'draft'"/>
+          <button name="action_open_review" type="object" string="Review history" invisible="not approval_visible"/>
           <button name="action_approve" type="object" string="Approve and Post" groups="account.group_account_manager" class="btn-primary" invisible="state != 'submitted'" confirm="Post this inventory adjustment to the book?"/>
           <button name="action_withdraw" type="object" string="Withdraw" invisible="state != 'submitted'"/>
           <field name="state" widget="statusbar" statusbar_visible="draft,submitted,posted"/>
         </header>
         <sheet>
+          <field name="approval_visible" invisible="1"/>
           <group>
             <group>
               <field name="name" readonly="state != 'draft'"/>
@@ -49,6 +51,7 @@
               <field name="receipt_id" readonly="state != 'draft'" invisible="kind not in ('landed_cost','downstream_cost','production_settlement')"/>
               <field name="receipt_id" string="Finished Production Receipt" readonly="state != 'draft'" invisible="kind != 'conversion_cost'"/>
               <field name="amount" string="Actual Conversion Cost to Allocate" readonly="state != 'draft'" invisible="kind != 'conversion_cost'"/>
+              <field name="current_estimate" groups="account.group_account_readonly" readonly="1" invisible="not current_estimate"/>
               <field name="reason" readonly="state != 'draft'"/>
             </group>
           </group>

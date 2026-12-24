@@ -20,6 +20,19 @@ Welcome to the ERPForAll User Manual. Every chapter in this manual reflects live
 
 ![The ERPForAll App Switcher gives one-click access to every installed business application.](../assets/user-manual/getting-started/app-switcher.webp)
 
+<a id="working-in-a-list"></a>
+## Working in a list
+
+Tab to a record, then use the arrow keys to move between cells and across pages. Enter opens the record. Ctrl+Enter or Cmd+Enter opens a regular action record in a new tab. Back returns to the list. The page buttons remain available. Scrolling keeps the current page's selections. Changing pages or filtering clears them.
+
+Select a column name to sort. Its search button adds a filter to the search bar. Date ranges include both days in your time zone. Use your usual number separators for amounts. Remove a filter with its × button.
+
+Where the list shows **Edit**, choose it or press F2 on the cell. For example, change a draft quotation's expiration date or an RFQ's vendor reference. Save applies the normal record checks. Correct an invalid entry in place or cancel with Escape.
+
+Drag a column title or focus it and press Ctrl+Shift+Left or Right to reorder columns. The record identifier stays in place. Under **Favorites**, save your search with **Include columns and sort** checked to keep the current layout, filters and grouping together. Remove the favorite chip to restore your usual layout. On user columns, the **Assigned to me (@me)** filter uses the person opening the favorite and their current company.
+
+Open the arrow next to a row checkbox or press Shift+F10 on a cell. The Actions and Print groups apply to that record, or to the selection if the record is selected. Escape closes the menu.
+
 <a id="choose-workflow"></a>
 ## Choose Your Workflow
 
@@ -53,7 +66,7 @@ Welcome to the ERPForAll User Manual. Every chapter in this manual reflects live
 | **Human Resources** | Browse the employee directory, navigate the interactive org chart, and maintain departments and profiles | [Employee Directory & Org Chart](hr-employees-and-org-chart.md) |
 | **Human Resources** | Track employment contract history, skills and certifications, resumes, and headcount reports | [Contracts, Skills & HR Analytics](hr-contracts-skills-and-analytics.md) |
 | **Human Resources** | Check in/out with My Attendance, audit HR punch corrections, and plan team rosters in Calendar and Gantt views | [Attendance & Shift Scheduling](hr-attendance-and-shift-scheduling.md) |
-| **Approvals & Governance** | Configure multistage approval workflows and review, approve, or deny pending requests in the Approvals inbox | [Multistage Approvals & Activity Inbox](approvals-workflows-and-inbox.md) |
+| **Approvals & Governance** | Configure multistage approval workflows and review, approve, or deny pending requests in **My approvals** | [Multistage Approvals & Activity Inbox](approvals-workflows-and-inbox.md) |
 | **Workspace & Master Data** | Configure settings, switch companies, use Discuss & outbound email, schedule activities, manage passwords/SSO, and work with AI Assistant | [Settings, Discuss, Email & AI Assistant](configure-your-workspace.md) |
 | **Workspace & Master Data** | Maintain shared customers, vendors (List & Kanban), products (Sales/Purchase/Accounting/Inventory tabs), units of measure, and currencies | [Contacts & Product Master Data](master-data-contacts-products.md) |
 | **Workspace & Master Data** | Bulk-import records with CSV/Excel templates and dry-run validation, or export filtered lists | [Guided Data Import & Export](data-import-and-export.md) |
@@ -81,6 +94,6 @@ ERPForAll links operational documents directly to inventory movements and statut
 - **Sidebar Navigation & Operational Overviews**: The left sidebar displays declared semantic icons for every top-level app and submenu, ordered by daily workflow (**Discuss**, **AI Assistant**, **CRM**, **Sales**, **Purchase**, **Inventory**, **Accounting**, **Contacts**, **Catalog**, **Employees**, **Notes**, **Library**, with **Settings** at the bottom). Clicking a business application opens directly on its operational landing overview (**CRM Overview**, **Sales Overview**, **Purchase Overview**, **Contacts Overview**, **Approvals Overview**, **Accounting Dashboard**, or **Inventory Overview**).
 - **Command Palette**: Press `Cmd+K` (macOS) or `Ctrl+K` (Windows/Linux)—or open **User Menu → Shortcuts**—to jump quickly to menus and commands.
 - **Interactive List Dashboard Strip**: Operational list views (Quotations, Sales Orders, RFQs, Purchase Orders, Invoices, Transfers, Quality Checks) feature a single-row KPI bar with color-coded icon cards and an inline period selector (`Last 7 days`, `This month`, etc.). Click any counter card to filter the table immediately, and click it again to clear.
-- **Top-Bar Discuss & Activities**: Click **Discuss** in the header to open your real-time team messaging workspace, or click the clock (**Activities**) icon to view pending and overdue tasks across all records.
+- **Top-Bar Discuss & Activities**: Click **Discuss** in the header to open your real-time team messaging workspace, or click the clock (**Activities**) icon to view pending and overdue tasks across all records. If Approvals is installed, choose **My approvals** from the same menu to review requests.
 - **Company Context**: Check the active company name in the top-right header before creating documents. Multi-company users can select one or several companies at once.
 - **Smart Buttons & Breadcrumbs**: Use the stat buttons at the top of any form (such as **Delivery**, **Receipt**, **Invoices**, **Payments**, **Alternatives**, or **History**) to jump directly to linked records, then click the breadcrumb trail to return without losing filters.

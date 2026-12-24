@@ -7,6 +7,10 @@ erp_sdk::addon!(
     exact_only = true
 );
 
+erp_sdk::monthly_table!("purchase.order", "date_order");
+// Purchase line deadlines can change independently of receipt history.
+erp_sdk::monthly_table!("purchase.order.line", "create_date");
+
 mod assistant_skills;
 mod bill_buttons;
 pub use bill_buttons::{counts, flat, readable_links, window};
@@ -14,6 +18,7 @@ mod bill_history;
 mod bill_origins;
 mod bill_source_review;
 pub mod billing;
+mod deposit;
 mod direct_bill;
 mod direct_bill_integrity;
 pub mod line;
@@ -24,6 +29,8 @@ pub mod report;
 pub mod request;
 mod request_drill;
 mod request_exposure;
+mod request_rfq;
+mod request_tracking;
 pub mod requisition;
 mod res_groups;
 pub mod rfq_send;

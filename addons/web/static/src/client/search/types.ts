@@ -1,4 +1,5 @@
 /*! SPDX-License-Identifier: MIT OR Apache-2.0 */
+import type { EditorLocale } from "../datetime-values.js";
 import type { Field } from "../metadata.js";
 
 export type FacetType = "field" | "filter" | "groupBy" | "favorite";
@@ -46,7 +47,8 @@ export interface FilterItem {
   isActive: boolean;
   groupNumber?: number;
   fieldName?: string;
-  custom?: { field: string; operator: string; value: string | number | boolean };
+  custom?: { field: string; operator: string; value: string | number | boolean | (string | number)[] | null; labels?: string[] }
+    | { source: string };
   type?: "filter" | "dateFilter";
   dateOptions?: { id: string; label: string; domain: unknown[]; isActive: boolean }[];
 }
@@ -91,14 +93,15 @@ export interface FavoriteItem {
   isActive: boolean;
   /** The caller's own favorite: the caller may delete it. */
   isOwn: boolean;
-  /** The list order the favorite was saved with; the search panel does not apply it yet. */
+  /** Visible columns in the order the layout was saved. Older favorites contain only search criteria. */
+  columns?: string[];
   sort: string[];
   /** Why the favorite cannot be applied, when it cannot. */
   problem?: string;
 }
 
 /** What to save: the current search under a name. */
-export interface FavoriteDraft { name: string; domain: unknown[]; groupBy: string[]; isDefault: boolean; isShared: boolean }
+export interface FavoriteDraft { columns?: string[]; sort?: string; name: string; domain: unknown[]; groupBy: string[]; isDefault: boolean; isShared: boolean }
 
 /** Where an owner keeps the favorites of its list (`ir.filters` for the action). */
 export interface FavoriteStore {
@@ -108,6 +111,9 @@ export interface FavoriteStore {
 }
 
 export interface SearchModelOptions {
+  debug?: boolean;
+  editorLocale?: EditorLocale;
+  layout?: () => { columns: string[]; sort: string };
   /** Additional server-admitted filters, supplied before URL restoration. */
   filters?: readonly FilterItem[];
   model: string;

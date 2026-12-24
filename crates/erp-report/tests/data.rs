@@ -407,8 +407,7 @@ fn an_unset_relation_reads_as_empty_when_no_record_of_its_model_was_loaded() {
     .unwrap();
     run(&mut stage).unwrap();
     let store = Arc::new(stage.finish().unwrap());
-    let context =
-        EvalContext::standard().with_var("docs", store.recordset("sale.order", &[5_005]));
+    let context = EvalContext::standard().with_var("docs", store.recordset("sale.order", &[5_005]));
     assert_eq!(print(&program, &context, &store).unwrap(), ["none"]);
 }
 

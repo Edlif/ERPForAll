@@ -116,6 +116,14 @@ pub struct PurchaseOrderLine {
     /// The unit of the quantity and the price; the product's unit when none is given.
     #[field(many2one, comodel = "uom.uom", ondelete = "restrict", string = "Unit")]
     pub uom_id: Option<RecId>,
+    /// Inventory, packaging and applicable supplier units.
+    #[field(
+        many2many,
+        comodel = "uom.uom",
+        compute = "_compute_allowed_uom_ids",
+        string = "Allowed Units"
+    )]
+    pub allowed_uom_ids: Vec<RecId>,
     /// The date the goods are expected: the order deadline plus the vendor's lead time.
     #[field(datetime, index = true, copy = false, string = "Expected Arrival")]
     pub date_planned: Option<DateTime>,
@@ -333,6 +341,21 @@ pub struct PurchaseOrderLine {
 
 #[methods(PurchaseOrderLine, addon = "purchase")]
 impl PurchaseOrderLine {
+    #[compute(depends = ["product_id", "product_id.uom_id", "product_id.uom_ids", "product_id.extra_uom_ids", "company_id", "product_id.seller_ids.product_id", "product_id.seller_ids.company_id", "product_id.seller_ids.uom_id"], depends_context = ["uid", "allowed_company_ids"])]
+    async fn _compute_allowed_uom_ids(
+        this: &RecordSet<PurchaseOrderLine>,
+        tx: &mut Transaction,
+        out: &mut Assign<'_, PurchaseOrderLine>,
+    ) -> Result<()> {
+        for (index, line) in this.as_records().iter().enumerate() {
+            let units = erp_addon_product::packaging::OrderUnits::Purchase
+                .allowed(tx, &line)
+                .await?;
+            out.set(index, PurchaseOrderLine::ALLOWED_UOM_IDS, units)?;
+        }
+        Ok(())
+    }
+
     #[constrains("display_type", "tax_ids")]
     async fn _check_display_taxes(
         this: &RecordSet<PurchaseOrderLine>,
@@ -517,6 +540,9 @@ impl PurchaseOrderLine {
             }
         }
         let lines = sup.call(tx, this.as_records(), (vals_list,)).await?;
+        erp_addon_product::packaging::OrderUnits::Purchase
+            .check(tx, &lines)
+            .await?;
         sync_lines(tx, &env, &lines).await?;
         refuse_unapproved_raise(tx, &env, &heads, &before).await?;
         let confirmed_orders: Vec<i64> = heads
@@ -653,20 +679,20 @@ impl PurchaseOrderLine {
     }
 }
 
-/// Per line: description, order number, product, unit, received quantity, billed quantity (draft
-/// and posted vendor bills; a linked bill is always a vendor bill) and ordered quantity.
+/// Per line: description, order number, product, unit, received quantity, net billed quantity,
+/// ordered quantity and the count of linked bill items. The bill items are those of
+/// [`crate::billing`]: draft and posted, bills adding and vendor credit notes subtracting.
 const LINE_CONSEQUENCES: &str = "SELECT l.id::int8, COALESCE(l.name, ''), o.name, l.product_id::int8, \
-    l.uom_id::int8, COALESCE(l.qty_received, 0)::numeric, COALESCE(b.billed, 0)::numeric, \
-    COALESCE(l.product_qty, 0)::numeric \
+    l.uom_id::int8, COALESCE(l.qty_received, 0)::numeric, COALESCE(b.net, 0)::numeric, \
+    COALESCE(l.product_qty, 0)::numeric, COALESCE(b.linked, 0)::int8 \
     FROM purchase_order_line l JOIN purchase_order o ON o.id = l.order_id \
-    LEFT JOIN (SELECT k.purchase_line_id, SUM(i.quantity) AS billed FROM purchase_direct_bill_line k \
-        JOIN account_move_line i ON i.id = k.bill_line_id JOIN account_move m ON m.id = i.move_id \
-        WHERE m.state IN ('draft', 'posted') GROUP BY k.purchase_line_id) b \
-    ON b.purchase_line_id = l.id WHERE l.id = ANY($1) ORDER BY l.id";
+    LEFT JOIN billed b ON b.line_id = l.id WHERE l.id = ANY($1) ORDER BY l.id";
 
-/// Refuses, on lines with received or billed goods, a new product or unit and a quantity below
-/// what was received or billed, naming the line and its order. Stricter than the reference, which
-/// checks neither on a write: the receipts and bills keep the line's product, unit and quantity.
+/// Refuses, on lines with received goods or linked bill items, a new product or unit, and a
+/// quantity below what was received or what the linked bills net to (bills less vendor credit
+/// notes), naming the line and its order. The identity guard holds while any linked item is active,
+/// a fully credited one included; the floor follows the net quantity. Stricter than the reference,
+/// which checks neither on a write: the receipts and bills keep the line's product, unit and quantity.
 async fn refuse_consequences(tx: &mut Transaction, lines: &Records, vals: &RawVals) -> Result<()> {
     let id_of = |field: &str| match vals.get(field) {
         Some(Cell::Id(id)) => Some(*id),
@@ -683,7 +709,11 @@ async fn refuse_consequences(tx: &mut Transaction, lines: &Records, vals: &RawVa
     // the write right first: the refusal names the line and its order
     lines.check_access(tx, erp_sdk::Operation::Write).await?;
     tx.flush().await?;
-    for row in tx.query(LINE_CONSEQUENCES, &[&lines.ids()]).await? {
+    let sql = format!(
+        "WITH billed AS ({}) {LINE_CONSEQUENCES}",
+        crate::billing::billed_lines_sql()
+    );
+    for row in tx.query(&sql, &[&lines.ids()]).await? {
         let line: String = row.try_get(1).map_err(db_error)?;
         // the first line of the description names the line, when it has one
         let line = match line.lines().next() {
@@ -694,9 +724,10 @@ async fn refuse_consequences(tx: &mut Transaction, lines: &Records, vals: &RawVa
         let product: Option<i64> = row.try_get(3).map_err(db_error)?;
         let unit: Option<i64> = row.try_get(4).map_err(db_error)?;
         let received: Decimal = row.try_get(5).map_err(db_error)?;
-        let billed: Decimal = row.try_get(6).map_err(db_error)?;
+        let net: Decimal = row.try_get(6).map_err(db_error)?;
         let ordered: Decimal = row.try_get(7).map_err(db_error)?;
-        if received.is_zero() && billed.is_zero() {
+        let linked: i64 = row.try_get(8).map_err(db_error)?;
+        if received.is_zero() && linked == 0 {
             continue;
         }
         let moved = (vals.contains("product_id") && id_of("product_id") != product)
@@ -707,9 +738,9 @@ async fn refuse_consequences(tx: &mut Transaction, lines: &Records, vals: &RawVa
             )));
         }
         // a raise or an unchanged quantity passes, even while still below the floor
-        let floor = received.max(billed);
+        let floor = received.max(net);
         if let Some(asked) = quantity.filter(|asked| *asked < floor && *asked < ordered) {
-            let hint = if received >= billed {
+            let hint = if received >= net {
                 "return the goods first"
             } else {
                 "correct the bill first"
@@ -718,7 +749,7 @@ async fn refuse_consequences(tx: &mut Transaction, lines: &Records, vals: &RawVa
                 "The quantity of the purchase order line{line} of {order} cannot go below what was received or billed ({} asked, {} received, {} billed); {hint}.",
                 asked.normalize(),
                 received.normalize(),
-                billed.normalize()
+                net.normalize()
             )));
         }
     }
@@ -837,6 +868,11 @@ async fn write_lines(
             refill_for_product(tx, &env, &heads[&orders[&id]], id, &written).await?;
         }
     }
+    if written.contains("product_id") || written.contains("uom_id") {
+        erp_addon_product::packaging::OrderUnits::Purchase
+            .check(tx, lines)
+            .await?;
+    }
     if reprice {
         for id in lines.ids() {
             if !manual.contains(&id) {
@@ -928,7 +964,8 @@ async fn refill_for_product(
         );
     }
     if !written.contains("tax_ids") {
-        let taxes = vendor_taxes(tx, &company_env, &record, head.company).await?;
+        let taxes =
+            erp_addon_account::fpos::product_taxes(tx, &record, false, Some(head.partner)).await?;
         set = set.set_commands("tax_ids", [Command::Set(taxes)]);
     }
     // the vendor price row and discount of the former product are no longer this line's; a line
@@ -1381,7 +1418,8 @@ async fn fill_line(
         vals.insert("name".into(), Cell::Str(text));
     }
     if vals.commands("tax_ids").is_none() && !vals.contains("tax_ids") {
-        let taxes = vendor_taxes(tx, &company_env, &record, head.company).await?;
+        let taxes =
+            erp_addon_account::fpos::product_taxes(tx, &record, false, Some(head.partner)).await?;
         vals.insert_commands("tax_ids".into(), vec![Command::Set(taxes)]);
     }
     // a price is set by hand unless it equals the price the line was last given: the line form
@@ -1442,40 +1480,6 @@ async fn description(tx: &mut Transaction, product: &Records) -> Result<Option<A
         Cell::Str(text) if !text.trim().is_empty() => Some(text),
         _ => None,
     })
-}
-
-/// The product's vendor taxes that belong to `company` or a parent of it
-/// (fiscal positions come with the order defaults slice).
-async fn vendor_taxes(
-    tx: &mut Transaction,
-    env: &Env,
-    product: &Records,
-    company: i64,
-) -> Result<Vec<RecId>> {
-    let proposed: Vec<i64> = match product.cell(tx, "supplier_taxes_id").await? {
-        Cell::Ids(ids) => ids
-            .iter()
-            .filter_map(|id| id.as_real().map(|id| id.get()))
-            .collect(),
-        _ => Vec::new(),
-    };
-    if proposed.is_empty() {
-        return Ok(Vec::new());
-    }
-    Ok(env
-        .records("account.tax")?
-        .search(
-            tx,
-            &Domain::and([
-                Domain::condition("id", Operator::In, proposed)?,
-                Domain::condition("company_id", Operator::ParentOf, company)?,
-            ]),
-        )
-        .await?
-        .ids()
-        .into_iter()
-        .filter_map(RecId::from_real)
-        .collect())
 }
 
 /// Prices line `id` again from its current product, quantity and unit.
@@ -1824,7 +1828,11 @@ pub(crate) async fn sync_orders(
 
 /// `total` in `currency` expressed in the currency of `company` at the deadline's date (today
 /// without one), with the rates of that company (BUG-132).
-pub(crate) async fn in_company_currency(
+///
+/// # Errors
+///
+/// Propagates currency access, calendar or conversion errors.
+pub async fn in_company_currency(
     tx: &mut Transaction,
     env: &Env,
     total: Decimal,
@@ -2051,7 +2059,7 @@ async fn onchange_line_product(tx: &mut Transaction, line: &Records) -> Result<O
     } else if let Cell::Str(text) = record.cell(tx, "display_name").await? {
         assign.insert("name".into(), Cell::Str(text));
     }
-    let taxes = vendor_taxes(tx, &company_env, &record, head.company).await?;
+    let taxes = erp_addon_account::fpos::product_taxes(tx, &record, false, head.partner).await?;
     assign.insert_commands("tax_ids".into(), vec![Command::Set(taxes)]);
     let quantity = amount(&line.cell(tx, "product_qty").await?, "product_qty")?;
     let (price, discount, row, delay) =

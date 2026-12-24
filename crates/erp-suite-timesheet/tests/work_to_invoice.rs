@@ -8,7 +8,7 @@
 #[path = "work_to_invoice/history_delivery.rs"]
 mod history_delivery;
 mod support;
-use erp_fields::{Cell, Decimal, RecId, Value};
+use erp_fields::{Cell, Decimal, ErrorKind, RecId, Value};
 use erp_orm::{Command, Context, RawVals, Records, SUPERUSER_ID, Transaction};
 
 async fn assert_nothing_to_invoice(tx: &mut Transaction, order: &Records) {
@@ -141,6 +141,190 @@ async fn user(tx: &mut Transaction, company: i64, name: &str, roles: &[i64]) -> 
     .int()
     .unwrap()
 }
+async fn assigned_timesheet_review(
+    orm: &erp_orm::Orm,
+    employee: i64,
+    week_id: i64,
+    entry_id: i64,
+    draft_entry: i64,
+    reviewer: i64,
+    owner: i64,
+) {
+    let actor = |id| orm.begin(erp_orm::UserId::new(id).unwrap());
+    let week = |tx: &Transaction| {
+        tx.env()
+            .records("hr.timesheet.week")
+            .unwrap()
+            .browse([week_id])
+            .unwrap()
+    };
+    let mut tx = actor(reviewer).await.unwrap();
+    let pending = week(&tx);
+    assert_eq!(
+        pending.cell(&mut tx, "pending_reviewer_id").await.unwrap(),
+        Cell::Id(reviewer)
+    );
+    let entries = tx.env().records("hr.timesheet.entry").unwrap();
+    let entry = entries.browse([entry_id]).unwrap();
+    assert_eq!(
+        entry.cell(&mut tx, "minutes").await.unwrap(),
+        Cell::Int(120)
+    );
+    assert!(entry.cell(&mut tx, "hourly_cost").await.is_err());
+    assert!(entry.cell(&mut tx, "labour_cost").await.is_err());
+    assert!(
+        entries
+            .browse([draft_entry])
+            .unwrap()
+            .cell(&mut tx, "name")
+            .await
+            .is_err()
+    );
+    let Value::Json(grid) = tx
+        .env()
+        .records("hr.timesheet.week")
+        .unwrap()
+        .call(&mut tx, "weekly", (String::new(), week_id))
+        .await
+        .unwrap()
+    else {
+        panic!("expected weekly grid")
+    };
+    assert_eq!(grid["manager"], true);
+    assert!(grid["entries"][0].get("hourly_cost").is_none());
+    let action = pending
+        .call::<_, Value>(&mut tx, "action_approval_history", ())
+        .await
+        .unwrap();
+    let action = erp_fields::convert::value_to_json(&action).unwrap();
+    let receipt_id = action["res_id"].as_i64().unwrap();
+    let receipt = tx
+        .env()
+        .records("approval.request.view")
+        .unwrap()
+        .browse([receipt_id])
+        .unwrap();
+    let step = receipt.value(&mut tx, "current_step").await.unwrap();
+    let digest = receipt.value(&mut tx, "payload_sha256").await.unwrap();
+    receipt
+        .with_env(
+            receipt
+                .env()
+                .with_context([("approval_step", step), ("approval_digest", digest)]),
+        )
+        .call::<_, ()>(
+            &mut tx,
+            "action_deny_document",
+            ("Correct the work notes".to_owned(),),
+        )
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+    drop(tx);
+
+    let mut tx = actor(reviewer).await.unwrap();
+    assert!(week(&tx).cell(&mut tx, "state").await.is_err());
+    tx.rollback().await.unwrap();
+    drop(tx);
+    let mut tx = actor(owner).await.unwrap();
+    let pending = week(&tx);
+    assert_eq!(
+        pending.cell(&mut tx, "pending_reviewer_id").await.unwrap(),
+        Cell::Null
+    );
+    pending
+        .call::<_, ()>(&mut tx, "decide", ("submit".to_owned(), String::new()))
+        .await
+        .unwrap();
+    assert_eq!(
+        pending.cell(&mut tx, "pending_reviewer_id").await.unwrap(),
+        Cell::Id(reviewer)
+    );
+    tx.commit().await.unwrap();
+    drop(tx);
+
+    // Removing the override moves the new request back to the direct manager.
+    let mut tx = orm.begin(SUPERUSER_ID).await.unwrap();
+    tx.env()
+        .records("hr.employee")
+        .unwrap()
+        .browse([employee])
+        .unwrap()
+        .write(
+            &mut tx,
+            RawVals::new().set_cell("timesheet_reviewer_id", Cell::Null),
+        )
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+    drop(tx);
+    let mut tx = actor(reviewer).await.unwrap();
+    assert!(
+        week(&tx)
+            .call::<_, ()>(&mut tx, "decide", ("approve".to_owned(), String::new()))
+            .await
+            .is_err()
+    );
+    tx.rollback().await.unwrap();
+}
+
+#[test]
+fn weekly_requires_an_employee_for_time_entries_but_not_for_setup() {
+    support::run(|| async {
+        let (db, installed) = support::installed(&["hr_timesheet"], false).await;
+        let mut tx = erp_testkit::begin_audited_fixture(&installed, SUPERUSER_ID)
+            .await
+            .unwrap();
+        let company = xid(&mut tx, "base", "main_company").await;
+        support::ensure_admin(&mut tx, company).await;
+        let internal = xid(&mut tx, "base", "group_user").await;
+        let uid = user(&mut tx, company, "time-onboarding", &[internal]).await;
+        tx.commit().await.unwrap();
+        drop(tx);
+
+        let orm = support::policy_orm(&db, &installed).await;
+        let mut tx = orm.begin(erp_orm::UserId::new(uid).unwrap()).await.unwrap();
+        let weeks = tx.env().records("hr.timesheet.week").unwrap();
+        let Value::Json(setup) = weeks
+            .call(&mut tx, "weekly", (String::new(), 0_i64))
+            .await
+            .unwrap()
+        else {
+            panic!("expected timesheet setup");
+        };
+        assert_eq!(
+            *setup,
+            erp_sdk::serde_json::json!({"state":"employee_required","employee_id":null})
+        );
+        let log = (
+            "2020-02-05".to_owned(),
+            "internal".to_owned(),
+            0_i64,
+            "Onboarding".to_owned(),
+            30_i64,
+            false,
+        );
+        let error = tx
+            .env()
+            .records("hr.timesheet.entry")
+            .unwrap()
+            .call::<_, i64>(&mut tx, "log_work", log)
+            .await
+            .unwrap_err();
+        assert_eq!(error.kind(), ErrorKind::UserError);
+        assert!(error.to_string().contains("active employee"));
+
+        let other_company = tx.env().with_company(company + 1).unwrap();
+        let refused = weeks
+            .with_env(other_company)
+            .call::<_, Value>(&mut tx, "weekly", (String::new(), 0_i64))
+            .await
+            .unwrap_err();
+        assert_eq!(refused.kind(), ErrorKind::Access);
+        tx.rollback().await.unwrap();
+    });
+}
+
 #[test]
 fn ticket_hours_are_reviewed_privately_valued_and_invoiced_once() {
     support::run(|| async {
@@ -154,9 +338,36 @@ fn ticket_hours_are_reviewed_privately_valued_and_invoiced_once() {
             true,
         )
         .await;
-        let mut tx = installed.begin(SUPERUSER_ID).await.unwrap();
+        let mut tx = erp_testkit::begin_audited_fixture(&installed, SUPERUSER_ID)
+            .await
+            .unwrap();
         let c = xid(&mut tx, "base", "main_company").await;
         support::ensure_admin(&mut tx, c).await;
+        {
+            use erp_addon_base::ir_config_setting::{read_values, write_values};
+            use erp_sdk::views::wire::{SettingsScope, WireId};
+            let env = tx.env().with_company(c).unwrap();
+            let scope = || SettingsScope::Company {
+                company_id: WireId::try_from(u64::try_from(c).unwrap()).unwrap(),
+            };
+            let key = "approvals.timesheets";
+            let current = read_values(&env, &mut tx, scope(), vec![key.into()])
+                .await
+                .unwrap();
+            let revision = erp_sdk::serde_json::json!(current)["revision"]
+                .as_str()
+                .unwrap()
+                .to_owned();
+            write_values(
+                &env,
+                &mut tx,
+                scope(),
+                revision,
+                vec![(key.into(), erp_fields::Value::Bool(true))],
+            )
+            .await
+            .unwrap();
+        }
         // Releasing the cost allocation uses the accounting controlling feature.
         let internal = xid(&mut tx, "base", "group_user").await;
         let controlling = xid(&mut tx, "account", "group_cost_center_controlling").await;
@@ -182,6 +393,7 @@ fn ticket_hours_are_reviewed_privately_valued_and_invoiced_once() {
         let representative = xid(&mut tx, "sales_team", "group_sale_salesman").await;
         let other_rep = user(&mut tx, c, "unrelated-sales-rep", &[representative]).await;
         let user_id = user(&mut tx, c, "time-worker", &[project_group, agent_group]).await;
+        let reviewer = user(&mut tx, c, "weekly-reviewer", &[internal]).await;
         let lead_id = user(
             &mut tx,
             c,
@@ -465,6 +677,50 @@ fn ticket_hours_are_reviewed_privately_valued_and_invoiced_once() {
         );
         tx.commit().await.unwrap();
         drop(tx);
+        // HR changes the pending audience without replacing the receipt.
+        let mut maintenance = orm
+            .begin_with(SUPERUSER_ID, Context::new().with_company_id(c))
+            .await
+            .unwrap();
+        let employee = maintenance
+            .env()
+            .records("hr.employee")
+            .unwrap()
+            .browse([worker.int().unwrap()])
+            .unwrap();
+        let mut receipt = None;
+        for (field, assignee, expected) in [
+            ("parent_id", Cell::Null, None),
+            ("parent_id", Cell::Id(lead.int().unwrap()), Some(lead_id)),
+            ("timesheet_reviewer_id", Cell::Id(reviewer), Some(reviewer)),
+        ] {
+            employee
+                .write(&mut maintenance, RawVals::new().set_cell(field, assignee))
+                .await
+                .unwrap();
+            let reviewers = maintenance.query(
+                "SELECT r.id, s.viewer_id FROM ir_approval_request r
+                 LEFT JOIN approval_request_scope s ON s.request_id=r.id AND s.to_review
+                 WHERE r.target_model='hr.timesheet.week' AND r.document_id=$1 AND r.state='pending'",
+                 &[&wid],
+            ).await.unwrap();
+            assert_eq!(reviewers.len(), 1);
+            let current: i64 = reviewers[0].get(0);
+            assert_eq!(*receipt.get_or_insert(current), current);
+            assert_eq!(reviewers[0].get::<_, Option<i64>>(1), expected);
+        }
+        maintenance.commit().await.unwrap();
+        drop(maintenance);
+        assigned_timesheet_review(
+            &orm,
+            worker.int().unwrap(),
+            wid,
+            id,
+            timer_id,
+            reviewer,
+            user_id,
+        )
+        .await;
         let mut tx = orm
             .begin(erp_orm::UserId::new(lead_id).unwrap())
             .await
@@ -528,9 +784,24 @@ fn ticket_hours_are_reviewed_privately_valued_and_invoiced_once() {
             .unwrap()
             .browse([wid])
             .unwrap();
+        assert_eq!(
+            week.cell(&mut tx, "approval_visible").await.unwrap(),
+            Cell::Bool(true)
+        );
         week.call::<_, ()>(&mut tx, "decide", ("approve".to_owned(), String::new()))
             .await
             .unwrap();
+        let signed = tx
+            .query(
+                "SELECT d.reviewer_id FROM ir_approval_request r
+             JOIN ir_approval_decision d ON d.request_id=r.id
+             WHERE r.target_model='hr.timesheet.week' AND r.document_id=$1 AND r.state='approved'",
+                &[&wid],
+            )
+            .await
+            .unwrap();
+        assert_eq!(signed.len(), 1);
+        assert_eq!(signed[0].get::<_, i64>(0), lead_id);
         let entry = tx
             .env()
             .records("hr.timesheet.entry")
@@ -984,7 +1255,9 @@ async fn bill_expense(tx: &mut Transaction, id: i64, order: i64, product: i64) -
 fn historical_time_preserves_signed_hours_without_revaluing_or_billing() {
     support::run(|| async {
         let (db, installed) = support::installed(&["sale_timesheet"], false).await;
-        let mut tx = installed.begin(SUPERUSER_ID).await.unwrap();
+        let mut tx = erp_testkit::begin_audited_fixture(&installed, SUPERUSER_ID)
+            .await
+            .unwrap();
         let company = xid(&mut tx, "base", "main_company").await;
         support::ensure_admin(&mut tx, company).await;
         let staff_group = xid(&mut tx, "base", "group_user").await;

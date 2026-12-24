@@ -30,6 +30,10 @@ import { documentScroller, lockDocumentScroll } from "./scroll-lock.js";
 import { headerMenuSearch, menuSearchResults, typeIntoMenuSearch } from "./header-search.js";
 import { indexMenus, searchMenus, type MenuDestination } from "./menu-search.js";
 import { columnChoices } from "./column-choices.js";
+import { focusListCell, listKeys, listWindow } from "./list-window.js";
+import { rowMenu } from "./list-row-menu.js";
+import { columnFilter } from "./list-filter.js";
+import { editCell, editableColumn } from "./list-edit.js";
 import { resizeColumns } from "./columns.js";
 import { createListTabs, decodeSelectionCounts } from "./list-tabs.js";
 import { buildGroupByCatalogue, decodeGroupableFields } from "./group-by-catalogue.js";
@@ -108,6 +112,7 @@ import { bindScreenActions, screenActions } from "./screen-actions.js";
 import { renderSystray, type SystrayEnvironment } from "./systray.js";
 import { composeUserMenuItems, renderUserMenuItems, type UserMenuEnvironment } from "./user-menu.js";
 import { renderDebugMenu, createDebugCommandProvider, type DebugEnvironment, type DebugItemProvider } from "./debug-menu.js";
+import { fieldTooltip } from "./field-shell.js";
 import { describeTechnicalScreen, technicalInspectorItems, type TechnicalScreen } from "./technical-inspector.js";
 import { createChoiceDropdown } from "./choice-dropdown.js";
 import { attachMenuDropdown } from "./menu-dropdown.js";
@@ -201,6 +206,7 @@ interface Menu {
 const MAX_CLIENT_STATE_BYTES = 16384;
 type ClientResult = Extract<ActionResult, { kind: "client" }>;
 type SourceView = ClientActionEnvironment["sourceView"];
+type FormNavigation = { stack?: boolean; returnTo?: BreadcrumbItem };
 type MountedClient = { key: string; name: string; handle: ClientActionHandle };
 
 /** The `[id, type]` view requests of a window action, in action order. */
@@ -404,7 +410,7 @@ export class HumanApp {
     board?: { left: number; top: number; loaded: [KanbanColumnKey, number][] } };
   /** Display state of the list that opened the current record, scoped by its complete route. */
   private rememberList?: (id?: number) => void;
-  private listResume?: { url: string; offset: number; limit: number; order: string; id?: number;
+  private listResume?: { column?: number; url: string; offset: number; limit: number; order: string; id?: number;
     scroll: number; left: number; top: number; widths: Map<string, number>; wrap: boolean };
   private listContext?: ListContext;
   private disposeWidgets: (() => void)[] = [];
@@ -711,6 +717,32 @@ export class HumanApp {
     if (menu) { menu.classList.remove("open"); menu.parentElement?.querySelector<HTMLElement>(".nav-dropdown-toggle")?.focus(); }
   }
 
+  /** Resolve the group-restricted action and its authorized menu before offering the shortcut. */
+  private viewFieldsProvider(screen: TechnicalScreen | undefined): DebugItemProvider {
+    return async () => {
+      if (!screen || screen !== this.technicalScreen) return [];
+      const context = this.context, options = { signal: this.lifetime.signal };
+      try {
+        if (await this.rpc.call("ir.model.fields", "has_access", { ids: [], operation: "read", context }, options) !== true) return [];
+        const action = object(await this.rpc.call("ir.actions.act_window", "erp_load_web_action_ref",
+          { xml_id: "base.technical_fields_action", context }, options));
+        if (action["wire_major"] !== 1 || action["target"] !== "current" || action["model"] !== "ir.model.fields" ||
+          !actionViews(action).some(([, type]) => type === "list")) return [];
+        const id = integer(action["id"], "Fields action");
+        const menu = [...this.menus.values()].find(entry => entry.kind === "window" && entry.action === id);
+        if (!menu || screen !== this.technicalScreen || this.expired) return [];
+        return [{ id: "erp.view-fields", section: "ui", sequence: 10, description: "View Fields", callback: async () => {
+          if (screen !== this.technicalScreen || this.expired) return;
+          await this.navigate({ action: String(id), menu: String(menu.id), view_type: "list",
+            search_filters: JSON.stringify([{ field: "model", operator: "=", value: screen.model }]) });
+        } }];
+      } catch (error) {
+        if (error instanceof ClientError && error.kind === "permission") return [];
+        throw error;
+      }
+    };
+  }
+
   private debugProviders(): DebugItemProvider[] {
     // Snapshot the displayed view, not an uncommitted navigation or URL-provided model.
     const screen = this.technicalScreen;
@@ -719,7 +751,7 @@ export class HumanApp {
       if (!navigator.clipboard?.writeText) throw new ClientError("unsupported", "Clipboard access is unavailable. Select the technical context in the inspector instead.");
       await navigator.clipboard.writeText(value);
       this.notice("Technical context copied.");
-    }), ...[...debugItemProviders.entries()].map(([, provider]) => provider)];
+    }), this.viewFieldsProvider(screen), ...[...debugItemProviders.entries()].map(([, provider]) => provider)];
   }
 
   public openCommandPalette(options?: { namespace?: string; initialSearch?: string }): void {
@@ -848,12 +880,18 @@ export class HumanApp {
       screenModel: () => this.screenModel,
       screenSelection: () => this.listSelection?.() ?? [],
       screenActions: () => screenActions(this.content, screenActive),
+      hasApp: module => this.rootMenuIds.some(id => this.menus.get(id)?.module === module),
       findMenus: query => !query.trim() ? [] : searchMenus(this.menuDestinations, query).slice(0, 6).map(entry => ({
         label: entry.path,
         open: () => {
           if (screenActive() && this.menuDestinations.includes(entry)) this.run(() => this.navigate(this.menuDestinationRoute(entry)));
         },
       })),
+      open: async (input, options) => {
+        if (this.disposeHeader === headerStops && !this.expired) {
+          await this.openPageAction(input, this.generation, "Workspace", options?.sourceCompanyId);
+        }
+      },
       openRecord: async (model, id) => { if (this.disposeHeader === headerStops) await this.openRelatedRecord(model, id); },
       run: job => this.run(job),
       report: err => this.reportError(err),
@@ -1512,11 +1550,16 @@ export class HumanApp {
     for (const id of serverRoots) walk(id, 0);
     if (visited.size !== menus.size) throw new ClientError("server", "Unreachable menu nodes.");
     this.menus = menus;
+    // The legacy receipt root remains addressable for bookmarked menus and the clock.
+    // It is no longer a launchable app, even in an existing user's saved app order.
+    displayRoots = displayRoots.filter(id => menus.get(id)?.module !== "approvals");
     this.menuDestinations = indexMenus(displayRoots, menus);
     this.rootMenuIds = displayRoots;
     // Settings identity ties follow server order, independent of a personal home-menu reorder.
     this.settingsRootMenuIds = serverRoots;
-    if (refreshHeader || this.approvalsMenu()) this.renderHeader(this.headerBootstrap);
+    if (refreshHeader || this.approvalsMenu() || systrayItems.entries().some(([, item]) => item.requiresApp)) {
+      this.renderHeader(this.headerBootstrap);
+    }
     this.headerMenuSearchReady?.();
   }
 
@@ -1722,7 +1765,7 @@ export class HumanApp {
     const builtin = loadPrintReports(this.rpc, model, { background: true });
     const provider = printLayouts();
     const loading: Promise<PrintableReport[]> = provider
-      ? Promise.all([builtin, provider.reports(this.rpc, this.currentCompanyId, model).catch(error => {
+      ? Promise.all([builtin, provider.reports(this.rpc, this.currentCompanyId, model, this.editorLocale.lang).catch(error => {
         this.reportError(error);
         if (this.printReports.get(model) === loading) this.printReports.delete(model);
         return [];
@@ -2003,6 +2046,7 @@ export class HumanApp {
   private appCategoryFor(moduleName: string | null): { key: string; label: string } {
     switch (moduleName) {
       case "crm":
+      case "erx":
       case "sale":
       case "point_of_sale":
       case "membership":
@@ -2023,6 +2067,8 @@ export class HumanApp {
         return { key: "hr", label: "HR & People" };
       case "mail":
       case "ai_base":
+      case "reporting":
+      case "survey":
       case "documents":
       case "sign":
       case "approvals":
@@ -2748,7 +2794,7 @@ export class HumanApp {
     }
   }
 
-  private async navigate(route: Route, initial = false, fromHistory = false, invocation?: { caller: RecordState; generation: number }, options?: { autosave?: boolean; target?: "current" | "main" | "new"; showRefusedPage?: boolean; stack?: boolean; sourceView?: SourceView }): Promise<void> {
+  private async navigate(route: Route, initial = false, fromHistory = false, invocation?: { caller: RecordState; generation: number }, options?: FormNavigation & { autosave?: boolean; target?: "current" | "main" | "new"; showRefusedPage?: boolean; sourceView?: SourceView }): Promise<void> {
     if(this.debug)route={...route,debug:"1"};
     // The page's companies stay in the address: a route that names none (a menu, a breadcrumb, addon code) keeps
     // them, so a reload or a copied link opens the same companies. A history entry is restored as it was recorded.
@@ -2767,7 +2813,7 @@ export class HumanApp {
     const previousGeneration = this.generation, previousList = this.listContext, previousTrail = [...this.breadcrumbs.items];
     let committed = false;
     let pendingDialog: Extract<ActionResult, { kind: "window" }> | undefined;
-    if (options?.target === "main" || !route.action) {
+    if (options?.target === "main" || options?.returnTo || !route.action) {
       this.breadcrumbs.clear();
     }
     if (route.action !== this.current.action || route.method_action !== this.current.method_action) {
@@ -2945,7 +2991,8 @@ export class HumanApp {
                   if (!action) throw new ClientError("permission", "This Settings menu is unavailable or has no action. Reload Settings or contact your administrator.");
                   await this.navigate({ action: String(action.action), menu: String(action.menu) }, false, false, undefined, { showRefusedPage: false });
                 } else {
-                  await this.navigate({ action: String(target.id), ...(target.res_id === null ? {} : { id: String(target.res_id), view_type: "form" as const }) }, false, false, undefined, { showRefusedPage: false });
+                  const returnTo = { id: crumbId(route), title: actionTitle, route, url: routeUrl(route), isFormView: false };
+                  await this.navigate({ action: String(target.id), ...(target.res_id === null ? {} : { id: String(target.res_id), view_type: "form" as const }) }, false, false, undefined, { showRefusedPage: false, returnTo });
                 }
               }
             }
@@ -3010,7 +3057,7 @@ export class HumanApp {
           } : view;
           nextRecord = new RecordState(this.rpc, model, formViewMeta.fields, context);
           await nextRecord.load(route.id ? rpcId(route.id) : undefined);
-          nextDispose = this.formView(staging, controls, panel, actionTitle, nextRecord, formViewMeta, route, views as [number | null, string][], context, options?.stack === true);
+          nextDispose = this.formView(staging, controls, panel, actionTitle, nextRecord, formViewMeta, route, views as [number | null, string][], context, options);
           stagedDisposers.push(nextDispose);
         }
       }
@@ -3233,6 +3280,7 @@ export class HumanApp {
       breadcrumbs.replaceChildren(title);
     }
     const searchModel = new SearchModel({
+      debug: this.debug, editorLocale: this.editorLocale,
       model: description.model, fields: description.fields, viewFields: view.fields,
       nameSearch: async (relation, name) => array(await this.rpc.call(relation, "web_name_search", { name, specification: { display_name: {} }, limit: 8, context }), "relation search").map(readRelationChoice),
       userId: this.userId, companyId: this.companyId, initialDomain: baseDomain,
@@ -3386,6 +3434,7 @@ export class HumanApp {
       breadcrumbs.replaceChildren(title);
     }
     const searchModel = new SearchModel({
+      debug: this.debug, editorLocale: this.editorLocale,
       model: description.model, fields: description.fields, viewFields: view.fields,
       nameSearch: async (relation, name) => array(await this.rpc.call(relation, "web_name_search", { name, specification: { display_name: {} }, limit: 8, context }), "relation search").map(readRelationChoice),
       userId: this.userId, companyId: this.companyId, initialDomain: baseDomain
@@ -3535,6 +3584,7 @@ export class HumanApp {
       breadcrumbs.replaceChildren(title);
     }
     const searchModel = new SearchModel({
+      debug: this.debug, editorLocale: this.editorLocale,
       model: description.model, fields: description.fields, viewFields: view.fields,
       nameSearch: async (relation, name) => array(await this.rpc.call(relation, "web_name_search", { name, specification: { display_name: {} }, limit: 8, context }), "relation search").map(readRelationChoice),
       userId: this.userId, companyId: this.companyId, initialDomain: baseDomain,
@@ -3690,6 +3740,7 @@ export class HumanApp {
       breadcrumbs.replaceChildren(title);
     }
     const searchModel = new SearchModel({
+      debug: this.debug, editorLocale: this.editorLocale,
       model: description.model, fields: description.fields, viewFields: view.fields,
       nameSearch: async (relation, name) => array(await this.rpc.call(relation, "web_name_search", { name, specification: { display_name: {} }, limit: 8, context }), "relation search").map(readRelationChoice),
       userId: this.userId, companyId: this.companyId, initialDomain: scopedDomain,
@@ -4343,6 +4394,7 @@ export class HumanApp {
       breadcrumbs.replaceChildren(title);
     }
     const searchModel = new SearchModel({
+      debug: this.debug, editorLocale: this.editorLocale,
       model: description.model, fields: description.fields, viewFields: view.fields,
       nameSearch: async (relation, name) => array(await this.rpc.call(relation, "web_name_search", { name, specification: { display_name: {} }, limit: 8, context }), "relation search").map(readRelationChoice),
       userId: this.userId, companyId: this.companyId, initialDomain: baseDomain,
@@ -4495,6 +4547,7 @@ export class HumanApp {
       breadcrumbs.replaceChildren(title);
     }
     const searchModel = new SearchModel({
+      debug: this.debug, editorLocale: this.editorLocale,
       model: description.model, fields: description.fields, viewFields: view.fields,
       nameSearch: async (relation, name) => array(await this.rpc.call(relation, "web_name_search", { name, specification: { display_name: {} }, limit: 8, context }), "relation search").map(readRelationChoice),
       userId: this.userId, companyId: this.companyId, initialDomain: baseDomain,
@@ -4737,7 +4790,7 @@ export class HumanApp {
     if (favorite) {
       try { searchModel.toggleFavorite(favorite.id); return restored; }
       catch (error) {
-        if (!(error instanceof ClientError) || (error.kind !== "validation" && error.kind !== "unsupported")) throw error;
+        if (searchModel.layout || !(error instanceof ClientError) || (error.kind !== "validation" && error.kind !== "unsupported")) throw error;
         if (generation === this.generation && !this.expired) this.messages.notifications.add(`Your default favorite could not be applied: ${error.message}`, { level: "warning" });
       }
     }
@@ -4759,6 +4812,8 @@ export class HumanApp {
     const fieldStops: (() => void)[] = [];
     let groupedModel: ListGroupModel | undefined;
     const currencies = new CurrencyDisplayCache();
+    const form = hasForm && !isFalsy(context["edit"]) ? description.views.get("form") : undefined;
+    let windowed: ReturnType<typeof listWindow> | undefined;
     const resume = this.listResume?.url === routeUrl(listRouteOf(route)) ? this.listResume : undefined;
     let offset = resume?.offset ?? 0, order = resume?.order ?? "id asc", request = 0, pageSize = resume?.limit ?? view.pageLimit ?? 40;
     const officeBlue = officeShell();
@@ -4769,6 +4824,8 @@ export class HumanApp {
     let redrawColumns: (() => void) | undefined;
     const choices = columnChoices(view.fields, JSON.stringify([this.userId, "list", description.model, view.id ?? route.action]),
       this.messages.popovers, () => redrawColumns?.(), error => this.reportError(error));
+    const announcement = el("span", undefined, "visually-hidden");
+    announcement.setAttribute("aria-live", "polite"); panel.append(announcement);
     const columnWidths = resume?.widths ?? new Map<string, number>();
     let settleColumns: (() => void) | undefined;
 
@@ -4837,7 +4894,9 @@ export class HumanApp {
     }
 
     const searchModel = new SearchModel({
+      debug: this.debug, editorLocale: this.editorLocale,
       model: description.model,
+      layout: () => ({ columns: choices.visible().map(field => field.name), sort: order }),
       fields: description.fields,
       viewFields: view.fields,
       nameSearch: async (relation, name) => array(await this.rpc.call(relation, "web_name_search", {
@@ -4847,7 +4906,7 @@ export class HumanApp {
       companyId: this.companyId,
       initialDomain: baseDomain,
       groupBy: { load: () => this.groupByCatalogue(description, context), multiple: true, maxLevels: 32, persist: true, accept: params => {
-        if (!params.has("search_groupby")) return;
+        if (!params.has("search_groupby") && !params.has("search_filters")) return;
         const proposed = { ...route };
         for (const key of ["search", "search_facets", "search_filters", "search_groupby"] as const) { const value = params.get(key); if (value === null) delete proposed[key]; else proposed[key] = value; }
         try { routeUrl(proposed); }
@@ -4909,6 +4968,19 @@ export class HumanApp {
     const keptFilters = urlParams.get("search_filters");
     if (keptFilters === null) delete route.search_filters; else route.search_filters = keptFilters;
     await this.prepareSearch(searchModel, description, context, route, () => urlParams, scope?.searchDefaults ?? new Map(), generation);
+    let appliedLayout: string | undefined;
+    const syncLayout = (): void => {
+      const favorite = searchModel.getFavorites().find(item => item.isActive && (item.columns || item.sort.length));
+      if (favorite?.id === appliedLayout) return;
+      appliedLayout = favorite?.id;
+      choices.applyLayout(favorite?.columns);
+      const saved = favorite?.sort[0];
+      order = saved && view.fields.some(field => !field.invisible && (saved === field.name + " asc" || saved === field.name + " desc"))
+        ? saved : "id asc";
+    };
+    syncLayout();
+    if (resume) order = resume.order;
+    if (searchModel.getGroupBy().length) await searchModel.loadGroupByCatalogue();
     const restoredList = searchModel.getListState();
     if (restoredList) { offset = restoredList.offset;
       if (restoredList.limit !== undefined) {
@@ -4974,6 +5046,7 @@ export class HumanApp {
     if (tabs) categoriesArea.append(tabs.element);
 
     const applySearch = async (): Promise<void> => {
+      syncLayout();
       offset = 0;
       resetGroups();
       updateUrlWithSearch();
@@ -5207,6 +5280,7 @@ export class HumanApp {
     };
 
     const markListUnavailable = (): void => {
+      windowed?.dispose(); windowed = undefined;
       count.textContent = "Results unavailable";
       previous.disabled = true; next.disabled = true; pageNumbers.replaceChildren();
       selectedIds.clear(); dataMenu.updateSelection();
@@ -5356,6 +5430,7 @@ export class HumanApp {
         const visible = choices.visible();
         const table = el("table", undefined, "list-table table-hover"), head = el("thead"), header = el("tr");
         table.setAttribute("aria-label", "Records");
+        if (!groups) table.setAttribute("aria-rowcount", String(rows.length + 1));
         header.append(headerTh);
 
         for (const field of visible) {
@@ -5374,26 +5449,52 @@ export class HumanApp {
             await load();
           }), "sort-button");
           sortBtn.append(el("span", field.label, "sort-label"));
-          sortBtn.title = field.label;
+          sortBtn.title = this.debug ? fieldTooltip(field, field.widget ?? field.kind, true) : field.label;
+          if (this.debug) th.title = sortBtn.title;
+          choices.moveButtons(field, sortBtn, announcement);
           if (isSorted) {
             const arrow = icon("chevron-down"); // ascending rotates it in CSS; aria-sort carries the meaning
             arrow.classList.add("sort-indicator"); sortBtn.append(arrow);
           }
           th.append(sortBtn);
+          const filter = columnFilter(field, searchModel, this.messages.popovers, this.editorLocale, this.numericLocale, () => this.run(applySearch));
+          if (filter) { th.classList.add("list-filterable"); th.append(filter); }
           header.append(th);
         }
         choices.attach(header.cells[header.cells.length - 1]);
         head.append(header);
         table.append(head, body);
-        settleColumns = resizeColumns(table, visible, columnWidths);
+        settleColumns = resizeColumns(table, visible, columnWidths, { selector: 76, actions: false });
 
         return table;
       };
 
+      windowed?.dispose(); windowed = undefined;
       for (const stop of fieldStops.splice(0)) stop();
 
+      const openRecord = (id: number, newTab: boolean): void => {
+        const destination: Route = { ...route, id: String(id), view_type: "form" };
+        if (!newTab) this.run(() => this.navigate(destination));
+        else if (route.method_action) this.notice("This related record is available only in this tab.");
+        else window.open(addressUrl(destination, { action: actionTitle }), "_blank", "noopener,noreferrer");
+      };
+      listKeys(body, {
+        ...(hasForm && { open: openRecord }),
+        ...(!groups && { move: (index: number, column: number) => {
+          if (index >= 0 && index < rows.length) { focusListCell(windowed?.ensure(index), column); return; }
+          if (index < 0 ? previous.disabled : next.disabled) return;
+          this.run(async () => {
+            if (mine !== request) return;
+            offset += index < 0 ? -pageSize : pageSize;
+            await load();
+            if (mine + 1 !== request || !results.isConnected) return;
+            const target = index < 0 ? (this.listContext?.ids.length ?? 0) - 1 : 0;
+            focusListCell(windowed?.ensure(target), column);
+          });
+        } })
+      });
       const openRecordButton = (id: number, value?: HTMLElement): HTMLButtonElement => {
-        const open = button("", () => this.run(() => this.navigate({ ...route, id: String(id), view_type: "form" })), "link");
+        const open = button("", () => openRecord(id, false), "link");
         open.dataset["recordOpen"] = String(id); open.title = `Open record ${id}`;
         if (!value) {
           open.classList.add("list-record-open");
@@ -5401,6 +5502,17 @@ export class HumanApp {
         }
         open.append(value ?? icon("chevron-right"));
         return open;
+      };
+      const commands = {
+        popovers: this.messages.popovers, selected: selectedIds, ...(hasForm && { open: openRecord }),
+        actions: () => this.boundOf(description.model), reports: () => this.reportsOf(description.model),
+        report: (error: unknown) => this.reportError(error),
+        run: (action: BoundAction, ids: number[]) => this.run(() => this.runBound(action, description.model, ids, context, () => load(true))),
+        print: (report: PrintableReport, ids: number[]) => this.run(async () => {
+          await printRecords({
+            rpc: this.rpc, dialogs: this.messages.dialogs, report: error => this.reporter.report("render", error)
+          }, report, description.model, ids);
+        })
       };
       const buildRow = (raw: unknown, stops: (() => void)[]): HTMLTableRowElement => {
         const record = object(raw), id = integer(record["id"], "record id"), row = el("tr");
@@ -5424,7 +5536,7 @@ export class HumanApp {
           event.stopPropagation();
           if (event.target !== rowCheckbox) rowCheckbox.click();
         });
-        selectorTd.append(rowCheckbox);
+        selectorTd.append(rowCheckbox, rowMenu(row, id, commands));
         row.append(selectorTd);
 
         let needsOpen = hasForm;
@@ -5432,6 +5544,7 @@ export class HumanApp {
           const cell = el("td");
           row.append(cell);
           if (conditionalColumns.has(field) && effectiveField(field, view.fields, record).invisible) continue;
+          cell.tabIndex = -1;
           const adapter = resolveFieldWidget(field.widget ?? field.kind, "list");
           const handle = adapter.render({
             field: { ...field, readonly: true }, value: record[field.name], values: record, model: description.model, fields: view.fields.map(field => ({ ...field, readonly: true })), viewContext: "list",
@@ -5461,22 +5574,39 @@ export class HumanApp {
               cell.append(handle.node, openRecordButton(id));
             }
           } else cell.append(handle.node);
+          if (form && editableColumn(view, form, field, record)) {
+            const edit = button("Edit", () => this.run(async () => {
+              edit.disabled = true;
+              try {
+                await editCell(edit, id, view, form, field, {
+                  model: description.model, rpc: this.rpc, context, numericLocale: this.numericLocale, editorLocale: this.editorLocale,
+                  messages: this.messages, run: this.run, report: error => this.reportError(error), signal: this.lifetime.signal
+                }, async () => { if (mine === request && generation === this.generation) await load(true); });
+              } finally { edit.disabled = false; }
+            }), "link list-edit");
+            edit.title = `Edit ${field.label} (F2)`; edit.setAttribute("aria-label", `Edit ${field.label} on record ${id}`);
+            cell.prepend(edit);
+          }
         }
         if (needsOpen) (row.cells[1] ?? selectorTd).append(openRecordButton(id));
 
         if (hasForm) row.addEventListener("click", event => {
-          if ((event.target as HTMLElement).closest("input, button, a")) return;
-          this.run(() => this.navigate({ ...route, id: String(id), view_type: "form" }));
+          if ((event.target as HTMLElement).closest("input, button, a, select, textarea, [contenteditable]")) return;
+          openRecord(id, event.ctrlKey || event.metaKey);
         });
 
         return row;
       };
       let drawRows = (): void => {
         for (const stop of fieldStops.splice(0)) stop();
+        windowed?.dispose();
         body.replaceChildren();
-        for (const raw of rows) body.append(buildRow(raw, fieldStops));
+        windowed = listWindow(results, body, rows.length, choices.visible().length + 1, (index, stops) => buildRow(rows[index], stops));
       };
-      if (!groups) drawRows();
+      if (!groups) {
+        if (mine > 1 && !refreshDashboard) results.scrollTop = 0;
+        drawRows();
+      }
       results.replaceChildren(drawTable());
       redrawColumns = () => {
         const prior = results.querySelector("table");
@@ -5573,6 +5703,8 @@ export class HumanApp {
             }
           } };
           append(model.roots);
+          const first = body.querySelector<HTMLElement>("tr[data-id] > td[tabindex]");
+          if (first) first.tabIndex = 0;
           const shown = new Set(rows.map(row => integer(object(row)["id"], "record id")));
           for (const id of selectedIds) if (!shown.has(id)) selectedIds.delete(id);
           updateSelectionUI();
@@ -5645,14 +5777,16 @@ export class HumanApp {
       await load();
     } catch (error) { disposeHeaders(); listSidebar?.dispose(); disposeActionMenu(); disposeQuickFilters(); disposePageSize(); searchBar.dispose(); dashboard?.dispose(); throw error; }
     const remember = (id?: number): void => {
-      this.listResume = { url: routeUrl(listRouteOf(route)), offset, limit: pageSize, order, id,
+      const focused = document.activeElement;
+      const column = focused instanceof HTMLTableCellElement && results.contains(focused) ? focused.cellIndex : undefined;
+      this.listResume = { column, url: routeUrl(listRouteOf(route)), offset, limit: pageSize, order, id,
         scroll: documentScroller().scrollTop, left: results.scrollLeft, top: results.scrollTop,
         widths: columnWidths, wrap: results.classList.contains("list-wrap") };
     };
     return {
       dispose: () => {
         if (this.rememberList === remember) this.rememberList = undefined;
-        choices.dispose(); for (const stop of fieldStops.splice(0)) stop(); disposeHeaders(); listSidebar?.dispose(); groupedModel?.dispose(); disposeActionMenu(); disposeQuickFilters(); disposePageSize(); searchBar.dispose(); dashboard?.dispose();
+        windowed?.dispose(); choices.dispose(); for (const stop of fieldStops.splice(0)) stop(); disposeHeaders(); listSidebar?.dispose(); groupedModel?.dispose(); disposeActionMenu(); disposeQuickFilters(); disposePageSize(); searchBar.dispose(); dashboard?.dispose();
       },
       selection: () => Array.from(selectedIds),
       settle: () => { this.rememberList = remember; settleColumns?.(); },
@@ -5661,7 +5795,11 @@ export class HumanApp {
         documentScroller().scrollTop = resume.scroll;
         results.scrollLeft = resume.left;
         results.scrollTop = resume.top;
-        if (resume.id !== undefined) results.querySelector<HTMLButtonElement>(`[data-record-open="${resume.id}"]`)?.focus({ preventScroll: true });
+        if (resume.id !== undefined) {
+          const row = windowed?.ensure(this.listContext?.ids.indexOf(resume.id) ?? -1) ??
+            results.querySelector<HTMLTableRowElement>(`tr[data-id="${resume.id}"]`);
+          (resume.column ? row?.cells[resume.column] : row?.querySelector<HTMLButtonElement>("[data-record-open]"))?.focus({ preventScroll: true });
+        }
       }
     };
   }
@@ -5746,6 +5884,12 @@ export class HumanApp {
       ...(sourceView ? { sourceView } : {}),
       restored: this.clientStates.get(key) ?? null,
       open: (input, options) => this.openPageAction(input, generation, result.name, options?.sourceCompanyId),
+      openActivities: async () => {
+        if (this.live(generation) && !this.wizard) await this.openActivities(null);
+      },
+      ...(this.approvalsMenu() ? { openApprovals: async () => {
+        if (this.live(generation) && !this.wizard) await this.openApprovals();
+      } } : {}),
       openWizard: async xmlId => {
         if (!this.live(generation) || this.wizard) return false;
         const action = object(await this.rpc.call("ir.actions.act_window", "erp_load_web_action_ref", { xml_id: xmlId, context: this.context }));
@@ -6213,7 +6357,7 @@ export class HumanApp {
     if(this.live(binding))await this.consumeAction(normalized,state,binding,refresh,source,activeContext);
   }
 
-  private formView(staging: HTMLElement, controls: HTMLElement, panel: HTMLElement, actionTitle: string, state: RecordState, view: View, route: Route, availableViews?: [number | null, string][], context = this.context, stack = false): () => void {
+  private formView(staging: HTMLElement, controls: HTMLElement, panel: HTMLElement, actionTitle: string, state: RecordState, view: View, route: Route, availableViews: [number | null, string][], context = this.context, { stack = false, returnTo }: FormNavigation = {}): () => void {
     const titleField = view.fields.find(f => f.name === "name" && f.kind === "char") || view.fields.find(f => f.kind === "char");
     // Built while its navigation stages, so the current generation is this form's.
     const fieldNavigation = this.pageNavigation(this.generation, route, () => {
@@ -6224,10 +6368,12 @@ export class HumanApp {
     let headingObserver: MutationObserver | undefined;
     let formHotkeys: ReturnType<typeof createHotkeyController> | undefined;
     let scalarChange: Promise<void> | undefined;
+    const lineChanges = new Set<Promise<void>>();
     let queuedAction: (() => Promise<void>) | undefined;
     let createButton: HTMLButtonElement | undefined;
     /** Runs the action queued behind a change, when the form it was queued on is still the one shown. */
     const runQueued = (generation: number): void => {
+      if (lineChanges.size || scalarChange) return;
       if (queuedAction && generation === this.generation && !this.lifetime.signal.aborted && !this.expired) {
         const next = queuedAction;
         queuedAction = undefined;
@@ -6238,7 +6384,7 @@ export class HumanApp {
     };
     const runFormAction = (job: () => Promise<void>): void => {
       if (this.lifetime.signal.aborted || binding !== this.generation || this.expired) return;
-      if (scalarChange) {
+      if (scalarChange || lineChanges.size) {
         queuedAction = job;
         return;
       }
@@ -6259,7 +6405,7 @@ export class HumanApp {
 
     panel.classList.add("control-panel-form");
     const toolsArea = panel.querySelector("[data-control-tools]");
-    if (toolsArea && availableViews && availableViews.length > 1) {
+    if (toolsArea && availableViews.length > 1) {
       const viewSwitcher = el("div", undefined, "view-switcher");
       for (const [, vType] of availableViews) {
         if (switchable(vType)) {
@@ -6288,9 +6434,9 @@ export class HumanApp {
     const statusBadge = el("span", "Saved", "status-badge saved");
     const archivedBadge = el("span", "Archived", "status-badge archived");
     archivedBadge.hidden = true;
-    // Archive is a rare, state-changing command: it lives in the Actions menu, never beside the primary header action.
+    // The generic Archive and Unarchive commands need the current record's active flag.
     const archiveNames = new Set(["action_archive", "action_unarchive"]);
-    const archivable = view.fields.some(field => field.name === "active") || view.nodes.some(node => node.kind === "button" && archiveNames.has(node.name));
+    const archivable = view.fields.some(field => field.name === "active" && field.kind === "boolean");
     const archiveBtn = actionButton("Archive", () => {}, "dropdown-item form-archive-btn");
     archiveBtn.hidden = true;
     const statusActions = el("div", undefined, "status-actions");
@@ -6307,6 +6453,7 @@ export class HumanApp {
     statusIndicator.append(editBtn, statusActions, statusBadge, archivedBadge);
 
     const canEdit = view.canEdit !== false && !isFalsy(context["edit"]);
+    const canArchive = (): boolean => archivable && canEdit && state.id !== undefined;
     const readFirst = view.editMode === "read" && canEdit;
     if (!canEdit) this.lockedRecords.add(state);
     const hasLocalEdit = (): boolean => surface?.hasLocalEdits() === true;
@@ -6330,7 +6477,15 @@ export class HumanApp {
       const archived = state.id !== undefined && state.values["active"] === false;
       archivedBadge.hidden = !archived;
       relabelActionButton(archiveBtn, archived ? "Unarchive" : "Archive");
-      archiveBtn.hidden = !archivable || state.id === undefined || !canEdit;
+      archiveBtn.hidden = !canArchive();
+    };
+
+    // Opening a form-only action without the record id starts a new record. Keep its real caller instead.
+    const overview = defaultViewType(availableViews, undefined) === "form" ? undefined : listRouteOf(route);
+    const leaveForm = (): Promise<void> => {
+      if (availableViews.some(([, type]) => type === "list")) return this.navigate({ ...route, id: undefined, view_type: "list" });
+      const related = route.method_action ? this.methodActions.get(route.method_action) : undefined;
+      return this.navigate(this.breadcrumbs.previous?.route ?? related?.origin ?? overview ?? {});
     };
 
     // Default theme: the record menu sits beside the record name in the breadcrumb (set once it is built below).
@@ -6354,18 +6509,14 @@ export class HumanApp {
       if (returning) this.breadcrumbs.truncateTo(crumb.id);
       // A record opened from a form goes on top of that form, once: later renders (after a save) replace it. Only on the
       // form being left: a form crumb left over under a client screen or a service page is not that page.
-      const oneRecord = stack;
-      const stacked = oneRecord && !returning && this.breadcrumbs.current?.isFormView === true && this.pageCrumb() !== undefined;
+      const stacked = stack && !returning && this.breadcrumbs.current?.isFormView === true && this.pageCrumb() !== undefined;
       stack = false;
       if (stacked) this.breadcrumbs.push(crumb);
       else {
         if (this.breadcrumbs.items.length === 0 || this.breadcrumbs.current?.route.action !== route.action) {
           this.breadcrumbs.clear();
-          // A one-record result that starts the trail gets the action's crumb only when that crumb opens a list (or another
-          // multi-record view), not a blank form.
-          if (!oneRecord || !availableViews || availableViews.some(([, type]) => type === "list") || availableViews[0]?.[1] !== "form") {
-            this.breadcrumbs.push({ id: crumbId(route), title: actionTitle, route: listRouteOf(route), url: routeUrl(listRouteOf(route)), isFormView: false });
-          }
+          if (overview) this.breadcrumbs.push({ id: crumbId(route), title: actionTitle, route: overview, url: routeUrl(overview), isFormView: false });
+          else if (returnTo) this.breadcrumbs.push(returnTo);
         }
         if (this.breadcrumbs.current?.isFormView) this.breadcrumbs.replaceCurrent(crumb);
         else this.breadcrumbs.push(crumb);
@@ -6593,7 +6744,7 @@ export class HumanApp {
 
     const discard = async (): Promise<void> => {
       state.discard();
-      if (!state.id) await this.navigate({ ...route, id: undefined, view_type: "list" });
+      if (!state.id) await leaveForm();
       else {
         const toRead = readMode(true);
         render();
@@ -6616,8 +6767,9 @@ export class HumanApp {
         failure = errorMessage(error);
         if (!brokenButtons.has(node.name)) { brokenButtons.add(node.name); this.reportError(error); }
       }
-      // A declared Archive button is the same command as the Actions menu entry; it is not repeated in the header.
-      if (node.kind === "button" && archiveNames.has(node.name)) return;
+      // Forms that omit active can still declare their own button with a context and confirmation.
+      // Suppress it when the menu already owns the command or the record cannot be changed.
+      if (node.kind === "button" && archiveNames.has(node.name) && (archivable || !canEdit || state.id === undefined)) return;
       const control = viewButton(node,{activate:()=>debounce.run(node,node.details?.debounce_ms??0,()=>runFormAction(()=>clickButton(node))),model:state.model,debug:this.debug,messages:this.messages,report:error=>this.reportError(error),className:`form-header-btn ${node.variant}`});
       control.dataset["focusKey"] = `button:${node.name}`;
       control.disabled = control.disabled || this.uncertainMethod || failure !== undefined;
@@ -6734,6 +6886,7 @@ export class HumanApp {
     actionMenu.append(duplicateBtn);
 
     archiveBtn.onclick = () => runFormAction(async () => {
+      if (!canArchive()) return;
       actionMenu.classList.remove("open");
       refuseUncertain();
       const archiving = state.values["active"] !== false;
@@ -6749,7 +6902,7 @@ export class HumanApp {
       render(); updateStatus();
       this.notice(archiving ? "Record archived." : "Record unarchived.");
     });
-    actionMenu.append(archiveBtn);
+    if (archivable) actionMenu.append(archiveBtn);
 
     const canDelete = view.canDelete !== false && !isFalsy(context["delete"]);
     if (state.id && canDelete) {
@@ -6764,7 +6917,7 @@ export class HumanApp {
         } finally {
           this.busy = false;
         }
-        await this.navigate({ ...route, id: undefined, view_type: "list" });
+        await leaveForm();
       }), "dropdown-item form-delete-btn danger");
       actionMenu.append(deleteBtn);
     }
@@ -6816,6 +6969,7 @@ export class HumanApp {
     });
 
     surface = new RecordForm({
+      debug: this.debug,
       composeEmail: () => runFormAction(() => clickButton({ kind: "button", name: "action_open_external_email", label: "Email", variant: "secondary", confirm: null, invisible: null })),
       numericLocale: this.numericLocale, signal: this.lifetime.signal, form, state, view, headerHost, smartHost, asideHost, chatterHost, rpc: this.rpc, context: context,
       canEdit, recordEvents: true,
@@ -6823,22 +6977,22 @@ export class HumanApp {
       messagingStore: this.getMessagingStore(), uid: this.userId, userName: this.userName,
       run: this.run, report: error => this.reportError(error), messages: this.messages, editorLocale: this.editorLocale,
       notify: message => this.messages.notifications.add(message, { level: "warning" }),
-      // A one2many line's onchange runs before its line reaches the form: a Save clicked meanwhile is queued until
-      // the line change it leads to has landed (that change runs the queued action), or until it settles without one.
+      // A line can start a parent onchange before its own promise settles. Wait for both
+      // independently, and cancel the queued action if either one fails.
       hold: work => {
-        const before = scalarChange;
-        const held: Promise<void> = (async () => { try { await before; } catch {} try { await work; } catch {} })();
-        scalarChange = held;
-        void held.then(() => {
-          if (scalarChange !== held) return;
-          scalarChange = undefined;
+        lineChanges.add(work);
+        void work.then(() => {
+          lineChanges.delete(work);
           runQueued(binding);
+        }, () => {
+          lineChanges.delete(work);
+          queuedAction = undefined;
         });
       },
       // A link clicked while a field's change is still on its way (a line dialog commits its line, then opens the link)
       // opens once that change has landed, so leaving the form asks about it; a change that failed reports itself and opens nothing.
       openRecord: async (model, id) => {
-        if (scalarChange) { try { await scalarChange; } catch { return; } }
+        try { await Promise.all(lineChanges); await scalarChange; } catch { return; }
         await this.openRelatedRecord(model, id);
       }, views: this.viewLoader, button: renderButton, navigation: fieldNavigation,
       changeValues: (changes, focus) => this.run(async () => {
@@ -6868,8 +7022,6 @@ export class HumanApp {
         scalarChange = work;
         return work.finally(() => {
           if (scalarChange === work) scalarChange = undefined;
-          // a change still on its way (a held line onchange) runs the queued action when it lands
-          if (changeOk && scalarChange !== undefined) return;
           if (changeOk) runQueued(changeGeneration);
           else queuedAction = undefined;
         });
@@ -6911,8 +7063,6 @@ export class HumanApp {
         scalarChange = work;
         return work.finally(() => {
           if (scalarChange === work) scalarChange = undefined;
-          // a change still on its way (a held line onchange) runs the queued action when it lands
-          if (changeOk && scalarChange !== undefined) return;
           if (changeOk) runQueued(changeGeneration);
           else queuedAction = undefined;
         });
@@ -6944,11 +7094,13 @@ export class HumanApp {
               try {
                 const active = document.activeElement;
                 if ((active instanceof HTMLInputElement || active instanceof HTMLTextAreaElement || active instanceof HTMLSelectElement) && surface!.controls().includes(active)) {
-                  const before = scalarChange;
+                  const before = scalarChange, pendingLines = lineChanges.size;
                   active.blur(); // Native change runs the existing field/onchange pipeline before Save.
                   // Programmatic DOM fixtures (and controls that do not emit change on blur) need the same explicit commit event.
-                  if (scalarChange === before && active.closest(".field-dirty,.field-invalid")) active.dispatchEvent(new Event("change", { bubbles: true }));
+                  if (scalarChange === before && pendingLines === lineChanges.size && active.closest(".field-dirty,.field-invalid")) active.dispatchEvent(new Event("change", { bubbles: true }));
                 }
+                // Keep the parent change runnable while the line is pending.
+                if (lineChanges.size) { runFormAction(save); return; }
                 // Blur/change preparation is synchronous; own every subsequent await across all UI entry points.
                 this.keyboardPending = "save";
                 if (scalarChange) {

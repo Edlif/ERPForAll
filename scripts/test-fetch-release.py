@@ -5,6 +5,7 @@ import importlib.util
 import io
 import json
 from pathlib import Path
+import sys
 import tarfile
 import tempfile
 import unittest
@@ -40,8 +41,33 @@ def asset(name, data):
     return {"name": name, "size": len(data), "digest": "sha256:" + hashlib.sha256(data).hexdigest()}
 
 
+class PlatformTest(unittest.TestCase):
+    def test_only_matching_native_archive_is_selected(self):
+        targets = {
+            ("Linux", "x86_64"): "linux-amd64",
+            ("Linux", "aarch64"): "linux-arm64",
+            ("Linux", "arm64"): "linux-arm64",
+            ("Darwin", "arm64"): "macos-arm64",
+            ("Darwin", "x86_64"): "macos-amd64",
+        }
+        for (system, machine), target in targets.items():
+            with self.subTest(system=system, machine=machine), patch.object(
+                fetch.platform, "system", return_value=system
+            ), patch.object(fetch.platform, "machine", return_value=machine):
+                for arch in set(targets.values()):
+                    name = f"erpforall-1.2.1-{arch}.tar.gz"
+                    self.assertEqual(bool(fetch.native_asset(name)), arch == target)
+                self.assertFalse(fetch.native_asset("erpforall-1.2.1-linux-amd64.docker.tar.gz"))
+        with patch.object(fetch.platform, "machine", return_value="i686"):
+            with self.assertRaises(ValueError):
+                fetch.native_platform()
+
+
 class ReleaseTest(unittest.TestCase):
     def setUp(self):
+        host = patch.object(fetch, "native_platform", return_value="linux-amd64")
+        host.start()
+        self.addCleanup(host.stop)
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.dest = Path(tmp.name) / "package"
@@ -76,13 +102,47 @@ class ReleaseTest(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "manifest"):
                 fetch.install(self.dest, TAG)
 
-    def test_latest_public_native_includes_prereleases_across_pages(self):
+    def test_dual_platform_release_chooses_the_mac_archive(self):
+        version = "1.0.0"
+        tag = "v" + version
+        prefix = "erpforall-1.0.0-macos-arm64"
+        name = prefix + ".tar.gz"
+        files = dict(FILES, RELEASE_VERSION=version.encode())
+        del files["RELEASE_CANDIDATE"]
+        with patch.object(sys.modules[__name__], "PREFIX", prefix):
+            blob = bundle(files)
+        sums = (hashlib.sha256(blob).hexdigest() + "  " + name + "\n").encode()
+        assets = [asset("erpforall-1.0.0-linux-amd64.tar.gz", b"linux"), asset(name, blob),
+                  asset("SHA256SUMS", sums)]
+        base = "https://github.com/" + fetch.REPO + "/releases/download/" + tag + "/"
+        responses = {base + name: blob, base + "SHA256SUMS": sums}
+        release = {"tag_name": tag, "draft": False, "assets": assets}
+        with patch.object(fetch, "native_platform", return_value="macos-arm64"), \
+                patch.object(fetch, "public_json", return_value=release), \
+                patch.object(fetch, "urlopen", side_effect=lambda req, **kw: io.BytesIO(responses[req.full_url])):
+            self.assertEqual(fetch.install(self.dest, tag)["asset"], name)
+        with self.assertRaises(ValueError):
+            fetch.install(self.dest, tag)
+
+    def test_stable_per_architecture_and_mismatched_tags(self):
+        for arch in ("linux-amd64", "linux-arm64", "macos-arm64", "macos-amd64"):
+            with patch.object(fetch, "native_platform", return_value=arch):
+                name = f"erpforall-1.0.0-{arch}.tar.gz"
+                self.assertEqual(fetch.distribution(name, "v1.0.0"), "1.0.0")
+                with self.assertRaises(ValueError):
+                    fetch.distribution(name.replace("1.0.0", "1.0.0-rc.3"), "v1.0.0")
+                if arch == "macos-arm64":
+                    self.assertFalse(fetch.native_asset(NATIVE))
+
+    def test_stable_preferred_across_pages(self):
         def release(date, filename=NATIVE, draft=False, prerelease=False):
             return {"published_at": date, "assets": [{"name": filename}], "draft": draft, "prerelease": prerelease}
         old = release("2026-01-01")
         newest = release("2026-01-10", prerelease=True)
         pages = [[old] * 100, [release("2026-01-14", draft=True), release("2026-01-13", "source.tar.gz"), newest]]
         with patch.object(fetch, "public_json", side_effect=pages):
+            self.assertEqual(fetch.select_release(None), old)
+        with patch.object(fetch, "public_json", return_value=[newest]):
             self.assertEqual(fetch.select_release(None), newest)
 
     def test_integrity_and_checksum_filename(self):

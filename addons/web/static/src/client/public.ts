@@ -122,9 +122,9 @@ export type { NavbarOverflowOptions, NavbarSectionItem } from "./navbar-overflow
 export { MobileBurgerMenu, isDisplayStandalone } from "./burger-menu.js";
 export type { BurgerUser, BurgerCompany, BurgerUserMenuItem, MobileBurgerMenuOptions } from "./burger-menu.js";
 
-export { activitySystrayItem, renderActivityMenu, parseActivityMenuData, isUnknownActivityModel, getModelIconName } from "./activity-menu.js";
+export { activitySystrayItem, renderActivityMenu, parseActivityMenuData, parseActivityGroupAction, fetchApprovalActivity, isUnknownActivityModel, getModelIconName } from "./activity-menu.js";
 export type { ActivityGroupData, ActivityMenuData, ActivityMenuEnvironment, ActivityMenuHandle } from "./activity-menu.js";
-export { registerTranslations, t, clientLanguage } from "./translate.js";
+export { registerTranslations, t, clientLanguage, languageTag } from "./translate.js";
 export type { TranslationValues } from "./translate.js";
 
 export { createSidebarPanel } from "./search-panel.js";

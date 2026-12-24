@@ -6,6 +6,7 @@ import type { AutocompleteItem, FavoriteItem, FavoriteStore, FilterItem, Groupab
 /** The search view's filters the Filters menu offers, and the ones it leaves out with their reasons. */
 export interface ViewFilters { filters: readonly FilterItem[]; skipped: readonly { description: string; reason: string }[] }
 import { decodeListState, type ListGroupState } from "../list-group-state.js";
+import { customDomain, customOperators, isMembership, operatorLabels, picksRecords } from "./custom-filter.js";
 import { GROUP_INTERVALS } from "./types.js";
 
 const MAX_PARAM = 2048;
@@ -56,8 +57,11 @@ function orDomains(domains: unknown[][]): unknown[] {
  */
 export class SearchModel {
   readonly model: string;
+  readonly debug: boolean;
+  readonly editorLocale: SearchModelOptions["editorLocale"];
   readonly fields: Map<string, Field>;
   readonly viewFields: Field[];
+  readonly layout: SearchModelOptions["layout"];
   readonly userId: number;
   readonly companyId: number;
   private facets: SearchFacet[] = [];
@@ -91,8 +95,11 @@ export class SearchModel {
   constructor(options: SearchModelOptions) {
     this.addDeclaredFilters(options.filters ?? []);
     this.model = options.model;
+    this.debug = options.debug === true;
+    this.editorLocale = options.editorLocale;
     this.fields = options.fields;
     this.viewFields = options.viewFields ?? [...options.fields.values()];
+    this.layout = options.layout;
     this.userId = options.userId ?? 0;
     this.companyId = options.companyId ?? 0;
     this.initialDomain = options.initialDomain ?? [];
@@ -299,6 +306,12 @@ export class SearchModel {
   /** Add one favorite's facet next to the others (an address restores it this way). */
   private addFavoriteFacet(item: FavoriteItem): void {
     if (this.facets.some(facet => facet.favoriteId === item.id)) return;
+    for (const token of item.domain) {
+      if (!Array.isArray(token) || typeof token[0] !== "string") continue;
+      const name = token[0].split(".")[0]!, field = this.fields.get(name);
+      if (name !== "id" && !field) throw new ClientError("unsupported", `The favorite “${item.name}” requires an unavailable filter field. Check the view or your permissions.`);
+      if (token[1] === "=" && token[2] === "@me" && field?.kind === "many2one") this.value(name, "=", "@me");
+    }
     this.checkCapacity();
     this.listState = undefined;
     this.facets.push({ id: `${FAVORITE_PREFIX}${item.id}`, type: "favorite", title: "Favorite", values: [item.name], separator: "or",
@@ -317,10 +330,10 @@ export class SearchModel {
     });
   }
   /** Save the current search (its facets' domain and grouping) as a favorite, then show the search as that favorite. */
-  async saveFavorite(name: string, isDefault: boolean, isShared: boolean): Promise<FavoriteItem> {
+  async saveFavorite(name: string, isDefault: boolean, isShared: boolean, includeLayout = true): Promise<FavoriteItem> {
     const store = this.favoriteStore;
     if (!store) return favoritesUnavailable();
-    const saved = await store.save({ name, domain: this.facetDomain(), groupBy: this.getGroupBy(), isDefault, isShared });
+    const saved = await store.save({ ...(includeLayout && this.layout?.()), name, domain: this.facetDomain(), groupBy: this.getGroupBy(), isDefault, isShared });
     const others = (this.favorites ?? []).filter(item => item.id !== saved.id).map(item => saved.isDefault && item.isOwn ? { ...item, isDefault: false } : item);
     this.favorites = [...others, { ...saved, isActive: false }];
     this.commitMutation(() => { this.resetFacets(); this.addFavoriteFacet(saved); });
@@ -410,12 +423,17 @@ export class SearchModel {
       if (raw === false || raw === "false") return false;
       return invalid(`boolean value for ${field.label}`);
     }
-    if (["integer", "float", "many2one"].includes(field.kind)) {
+    if (field.kind === "many2one" && raw === "@me") {
+      if (field.relation !== "res.users" || operator !== "=" || this.userId < 1) throw new ClientError("validation", "@me requires a user field and a signed-in user.");
+      return raw;
+    }
+    if (["integer", "float", "monetary", "many2one"].includes(field.kind)) {
+      const decimal = field.kind === "float" || field.kind === "monetary";
       if (typeof raw !== "number" && typeof raw !== "string" || String(raw).trim() === "" || String(raw).length > MAX_VALUE) return invalid(`number for ${field.label}`);
       const numeric = String(raw).trim();
-      if (!(field.kind === "float" ? /^-?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$/ : /^-?\d+$/).test(numeric)) return invalid(`number for ${field.label}`);
+      if (!(decimal ? /^-?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$/ : /^-?\d+$/).test(numeric)) return invalid(`number for ${field.label}`);
       const value = Number(raw);
-      if (!Number.isFinite(value) || field.kind !== "float" && !Number.isSafeInteger(value) || field.kind === "many2one" && value <= 0) return invalid(`number for ${field.label}`);
+      if (!Number.isFinite(value) || !decimal && !Number.isSafeInteger(value) || field.kind === "many2one" && value <= 0) return invalid(`number for ${field.label}`);
       return value;
     }
     if (!["char", "text", "selection", "date", "datetime"].includes(field.kind)) {
@@ -548,16 +566,106 @@ export class SearchModel {
       this.notify();
     });
   }
-  addCustomFilter(fieldName: string, operator: string, raw: unknown): void {
+  async customRecords(name: string, query: string): Promise<{ id: number; display_name: string }[]> {
+    const field = this.fields.get(name);
+    if (!field?.relation || !picksRecords(field.kind, "in") || !this.nameSearch) {
+      throw new ClientError("unsupported", "Record lookup is unavailable for this field.");
+    }
+    return this.nameSearch(field.relation, term(query, "search value"));
+  }
+
+  /** Build a condition without mutating search state, including for a developer's live preview. */
+  customCondition(name: string, operator: string, raw: unknown, labels?: string[]): Pick<FilterItem, "domain" | "custom" | "description"> {
+    const field = this.fields.get(name);
+    if (!field) throw new ClientError("validation", `Unknown field '${name}'.`);
+    if (field.options?.password || !customOperators(field.kind).includes(operator)) throw new ClientError("validation", `Unsupported operator '${operator}'.`);
+    if (labels && !picksRecords(field.kind, operator)) return invalid("record labels");
+    const title = `${this.fieldLabel(name)} ${operatorLabels[operator]}`;
+    if (operator === "set" || operator === "unset") {
+      if (raw !== null) return invalid("presence filter");
+      return { domain: [[name, operator === "set" ? "!=" : "=", false]], description: title, custom: { field: name, operator, value: null } };
+    }
+    const list = isMembership(operator);
+    const values = list ? items(raw, "filter values").map(item => {
+      if (picksRecords(field.kind, operator)) {
+        if (typeof item !== "number" || !Number.isSafeInteger(item) || item < 1) return invalid(`record for ${field.label}`);
+        return item;
+      }
+      return this.value(name, "=", item) as string;
+    }) : [this.value(name, operator === "not ilike" ? "ilike" : operator, raw)];
+    if (!values.length || new Set(values).size !== values.length) return invalid(`values for ${field.label}`);
+    if (labels && labels.length !== values.length) return invalid("record labels");
+    const display = values.map((item, index) => {
+      if (labels) return term(labels[index], "record label");
+      if (typeof item === "boolean") return item ? "Yes" : "No";
+      if (picksRecords(field.kind, operator)) return item === "@me" ? "@me" : `#${item}`;
+      return this.valueLabel(name, operator, String(item));
+    });
+    const value = list ? values as (string | number)[] : values[0]!;
+    return { domain: [[name, operator, value]], description: `${title} ${display.join(", ")}`,
+      custom: { field: name, operator, value, ...(labels && { labels: display }) } };
+  }
+
+  private pushCustom({ domain, description, custom }: Pick<FilterItem, "domain" | "custom" | "description">): void {
+    // A repeated submission must still produce a URL the loader accepts.
+    const identity = JSON.stringify(custom);
+    if (this.filters.some(filter => filter.isActive && filter.custom && JSON.stringify(filter.custom) === identity)) return;
+    this.checkCapacity();
+    const id = `custom_${++this.sequence}`;
+    this.filters.push({ id, description, domain, isActive: true, custom });
+    this.facets.push({ id, filterId: id, type: "filter", title: description, values: [description], separator: "or", domain });
+  }
+
+  addCustomFilter(fieldName: string, operator: string, raw: unknown, labels?: string[]): void {
+    this.addCustomFilters(fieldName, [{ operator, value: raw, labels }]);
+  }
+  /** Admit both bounds of a range together. A rejected second bound must not broaden the search. */
+  addCustomFilters(fieldName: string, bounds: readonly { operator: string; value: unknown; labels?: string[] }[]): void {
     this.commitMutation(() => {
-      const value = this.value(fieldName, operator, raw);
-      this.checkCapacity();
-      const id = `custom_${++this.sequence}`, description = `${this.fields.get(fieldName)!.label} ${operator} "${String(value)}"`, domain = [[fieldName, operator, value]];
-      this.filters.push({ id, description, domain, isActive: true, custom: { field: fieldName, operator, value } });
-      this.facets.push({ id, filterId: id, type: "filter", title: description, values: [description], separator: "or", domain }); this.notify();
+      for (const bound of bounds) this.pushCustom(this.customCondition(fieldName, bound.operator, bound.value, bound.labels));
+      this.notify();
     });
   }
-  getDomain(): unknown[] { return [...structuredClone(this.initialDomain), ...this.facetDomain()]; }
+
+  addCustomDomain(source: string): void {
+    if (!source.trim() || source.length > MAX_PARAM) return invalid("domain source");
+    const domain = customDomain(source, (name, operator, raw) => {
+      // The implicit primary key is available even when it isn't a column of the current view.
+      if (name === "id") {
+        const list = isMembership(operator), values = list ? items(raw, "ids") : [raw];
+        if ((!list && !operators.includes(operator)) || operator === "ilike" || !values.length ||
+          values.some(id => typeof id !== "number" || !Number.isSafeInteger(id) || id < 1)) return invalid("id condition");
+        return [name, operator, raw];
+      }
+      const field = this.fields.get(name);
+      const presence = raw === false && field?.kind !== "boolean" && (operator === "=" || operator === "!=");
+      const condition = presence ? this.customCondition(name, operator === "=" ? "unset" : "set", null)
+        : this.customCondition(name, operator, raw);
+      return condition.domain[0] as unknown[];
+    });
+    this.commitMutation(() => {
+      this.pushCustom({ domain, description: source, custom: { source } });
+      this.notify();
+    });
+  }
+  getDomain(): unknown[] {
+    // Bind only for this query. Saving, re-saving and copying the search keep the marker.
+    const domain = this.facetDomain();
+    let mine = false;
+    for (const token of domain) {
+      if (!Array.isArray(token) || token[1] !== "=" || token[2] !== "@me") continue;
+      const field = this.fields.get(token[0]);
+      if (field?.kind !== "many2one") continue;
+      this.value(field.name, "=", token[2]);
+      token[2] = this.userId;
+      mine = true;
+    }
+    if (mine && this.fields.get("company_id")?.relation === "res.company") {
+      if (this.companyId < 1) throw new ClientError("validation", "@me requires an active company.");
+      domain.push(["company_id", "=", this.companyId]);
+    }
+    return [...structuredClone(this.initialDomain), ...domain];
+  }
   /** The domain of the facets alone, without the owner's initial domain: what a favorite saves. */
   private facetDomain(): unknown[] {
     this.refreshDates();
@@ -607,7 +715,7 @@ export class SearchModel {
   loadFromUrlParams(params: URLSearchParams): boolean {
     const keys = ["search_facets", "search_filters", "search_groupby"];
     if (!keys.some(key => params.has(key))) return false;
-    const staging = new SearchModel({ model: this.model, fields: this.fields, viewFields: this.viewFields, initialDomain: this.initialDomain, groupBy: this.groupByLoader, filters: this.declaredFilters });
+    const staging = new SearchModel({ model: this.model, userId: this.userId, companyId: this.companyId, fields: this.fields, viewFields: this.viewFields, initialDomain: this.initialDomain, groupBy: this.groupByLoader, filters: this.declaredFilters });
     staging.catalogue = this.catalogue;
     staging.favoriteStore = this.favoriteStore; staging.favorites = this.favorites;
     for (const key of keys) {
@@ -645,8 +753,15 @@ export class SearchModel {
             else if (parts.length === 2) staging.toggleDateOption(parts[0]!, parts[1]!);
             else invalid(key);
           } else {
-            const entry = record(item, ["field", "operator", "value"], key);
-            staging.addCustomFilter(term(entry["field"], key), term(entry["operator"], key), entry["value"]);
+            if (item && typeof item === "object" && "source" in item) {
+              const source = record(item, ["source"], key)["source"];
+              if (typeof source !== "string") return invalid(key);
+              staging.addCustomDomain(source);
+            } else {
+              const entry = record(item, ["field", "operator", "value", "labels"], key);
+              const labels = entry["labels"] === undefined ? undefined : items(entry["labels"], key).map(label => term(label, key));
+              staging.addCustomFilter(term(entry["field"], key), term(entry["operator"], key), entry["value"], labels);
+            }
           }
         }
       } catch (error) {

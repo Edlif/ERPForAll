@@ -592,6 +592,18 @@ const ENTRY_POINTS: &[(&str, Class)] = &[
              read",
         ),
     ),
+    (
+        "Transaction::with_monthly_point_plans",
+        Unchecked(
+            "checks registered table metadata in pg_class and temporarily changes the transaction's plan_cache_mode for point writes. It reads no business records and the callback retains the caller's access checks",
+        ),
+    ),
+    (
+        "Transaction::with_reporting_schema",
+        Unchecked(
+            "sets and restores a fixed transaction-local search path and JIT mode; the callback uses the transaction's ordinary access checks and SQL guards",
+        ),
+    ),
     ("Transaction::query", Unchecked(RAW_SQL)),
     ("Transaction::query_each", Unchecked(RAW_SQL)),
     ("Transaction::query_typed", Unchecked(RAW_SQL)),
@@ -710,6 +722,12 @@ const ENTRY_POINTS: &[(&str, Class)] = &[
         ),
     ),
     ("Transaction::flush", Unchecked(TX_CONTROL)),
+    (
+        "Transaction::historical_scan_slot",
+        Unchecked(
+            "Waits for a process-local scan permit when writers contend on the primary. It reads no records and grants no access to them.",
+        ),
+    ),
     (
         "Transaction::raw_statements_only",
         Unchecked(
@@ -902,6 +920,28 @@ const ENTRY_POINTS: &[(&str, Class)] = &[
             "operator-only privilege publication on the audit event objects, reads and writes no record of a model; refused to every principal but System with full elevation before any statement (test: system_only_entry_points.rs, grant_audit_reader_role_refuses_a_user_transaction); publication behaviour in audit_reader_roles.rs",
         ),
     ),
+    (
+        "AuditReaderConnection::access_changes",
+        Unchecked(AUDIT_READER),
+    ),
+    (
+        "audit::store::prepare_access_audit",
+        Unchecked(
+            "Checks the audit store before a governed write. Returns readiness only and never returns record data.",
+        ),
+    ),
+    (
+        "governed_account::lock_access_protection",
+        Unchecked(
+            "Serializes checks against the access protection switch before changing credentials or authority. No user records are returned.",
+        ),
+    ),
+    (
+        "governed_account::require_account_authority",
+        Unchecked(
+            "Checks the original actor's steward authority over the target. Returns a denial or unit, never account data.",
+        ),
+    ),
     ("AuditReader::search", Unchecked(AUDIT_READER)),
     ("AuditReader::export", Unchecked(AUDIT_READER)),
     ("AuditReader::read", Unchecked(AUDIT_READER)),
@@ -1091,6 +1131,12 @@ const ENTRY_POINTS: &[(&str, Class)] = &[
             "raw SQL with hand-written checks (group_user may delete only own rows, else Access, as unlink does; a later release); addon ir.access rows and record rules are not seen; moves to search().unlink() when ir.default becomes a model (a later release)",
         ),
     ),
+    (
+        "sequence::standard_next",
+        Unchecked(
+            "read-only inspection of the counter of a sequence or date range after checking record read access, tested in base_sequences.rs",
+        ),
+    ),
     ("sequence::next_by_code", Unchecked(SEQUENCE_DRAW)),
     (
         "sequence::next_by_code_with_clock",
@@ -1161,6 +1207,31 @@ fn stored_value_open_sites_are_listed() {
 /// Every `sudo(true)` call site outside tests (`<crate>/<file>::<function>`, how many): why it may
 /// leave the engine. replaces them with scoped elevation blocks where it can.
 const SUDO_SITES: &[(&str, usize, &str)] = &[
+    (
+        "erx/work/inbox.rs::scan",
+        1,
+        "Maintain internal case history for company documents visible to the caller. Case actions recheck write access and lock the source document.",
+    ),
+    (
+        "erx/lib.rs::append_receipt",
+        1,
+        "Append a server-derived receipt after checking the salesperson, quotation and internal activity under the caller's permissions.",
+    ),
+    (
+        "survey/invite.rs::issue",
+        1,
+        "Only the survey manager can issue a link for a locked, validated questionnaire. The issuer and company come from the authenticated environment.",
+    ),
+    (
+        "survey/invite.rs::action_revoke",
+        1,
+        "Only revokes the invitation after checking manager access to the owning survey and locking both records.",
+    ),
+    (
+        "survey/public.rs::complete",
+        1,
+        "Saves validated answers for the locked survey, consumes only its verified invitation and drops elevation before invoking completion extensions.",
+    ),
     (
         "calendar/conflicts.rs::conflict_choice",
         1,
@@ -1322,9 +1393,9 @@ const SUDO_SITES: &[(&str, usize, &str)] = &[
         "A settlement admitted and locked by the membership and accounting manager selects the participant/operator entities; the posting helper reads only the counterparty company's partner for its journal entry.",
     ),
     (
-        "point_of_sale/checkout.rs::accept_late_v1",
+        "point_of_sale/checkout.rs::settle_late",
         3,
-        "A manager must read the pending receipt and target open shift of its original register. Uses its stored payload and quote and updates the locked receipt's processing state in the same transaction.",
+        "The manager action or inbox verifies the pending receipt, company and open shift of the original register. Reads only its stored payload and pricing, checks the new quote against the original lines and marks the receipt paid after settlement.",
     ),
     (
         "point_of_sale/checkout.rs::receipt_v1",
@@ -1355,6 +1426,11 @@ const SUDO_SITES: &[(&str, usize, &str)] = &[
         "point_of_sale/checkout.rs::settle",
         3,
         "Completes the admitted receipt using the validated register tenders, posting and loyalty references derived from its sale/refund, then updates its state and its shift totals atomically.",
+    ),
+    (
+        "point_of_sale/reviews.rs::mark",
+        1,
+        "Writes only late_review on the receipt submitted by the authorized session or resubmitted by its cashier or manager. A decision requires manager scope and a pending receipt. The workflow supplies the status.",
     ),
     (
         "point_of_sale/finance.rs::close",
@@ -1562,9 +1638,9 @@ const SUDO_SITES: &[(&str, usize, &str)] = &[
         "reads the one declared global base.report_barcode_dpi setting for the renderer and returns the validated module grid",
     ),
     (
-        "sale_stock/delivery.rs::create",
+        "sale_stock/delivery.rs::delivery_env",
         1,
-        "creates and confirms one outgoing transfer and its exact moves from an authorized, locked quotation; caller-side checks admit its complete line set, product and unit chains, and ship-only route before creation. The private company-scoped environment drops default overrides, retains the caller identity, and returns no Stock records or new access rights to the caller",
+        "creates the admitted quotation's outgoing transfer and exact moves, or reduces only the open shipment linked to a writable, row-locked sales line in the same company, product and unit. The private company-scoped environment drops default overrides, retains the caller identity, and returns no Stock records or new access rights to the caller",
     ),
     (
         "account/fiscal/settings.rs::read",
@@ -1670,6 +1746,11 @@ const SUDO_SITES: &[(&str, usize, &str)] = &[
         "base/ir_cron/mod.rs::method_direct_trigger",
         1,
         "after the caller's write access on the scheduled action is checked, the trigger rows and the job row are written as the system: the caller may press the button without access to ir.cron.trigger (a later release)",
+    ),
+    (
+        "base/ir_sequence.rs::check_names",
+        1,
+        "after sequence configuration access and company checks, detect an already issued name on the registered document model, including archived or inaccessible documents. Only a boolean is used",
     ),
     (
         "base/ir_config_parameter.rs::init",
@@ -2362,6 +2443,11 @@ const SUDO_SITES: &[(&str, usize, &str)] = &[
         "reads only `currency_id` of the companies of sales teams the caller can read, so each dashboard card formats amounts in the team company's currency without returning company records",
     ),
     (
+        "purchase/request_rfq.rs::open",
+        1,
+        "Populate the buyer's RFQ wizard with fixed rows derived from readable remaining demand on a locked, approved request.",
+    ),
+    (
         "purchase/request.rs::create",
         1,
         "draws the purchase request number after caller create and company access checks; only the formatted number leaves the managed sequence",
@@ -2397,9 +2483,24 @@ const SUDO_SITES: &[(&str, usize, &str)] = &[
         "records computed request reservations and order commitments on the private ledgers after authorization of the procurement transition, matching its company and checking the net increase against each locked budget line",
     ),
     (
+        "account/invoice/advance.rs::reserve",
+        1,
+        "Record only the internal authorization for a caller-created and validated order advance, deriving its company, currency and source from the locked order.",
+    ),
+    (
         "account/consolidation/engine.rs::action_execute_run",
         1,
         "reads subsidiary posted ledger lines across the consolidation group's member companies after explicitly checking `account.group_account_manager`, `account.group_group_consolidation`, and access to every member company of the group",
+    ),
+    (
+        "account_dividend/resolution.rs::submit",
+        1,
+        "After checking write access and locking the draft resolution, creates only its calculated entitlement lines from the validated effective register, with caller defaults stripped.",
+    ),
+    (
+        "account_dividend/resolution.rs::return_to_draft",
+        1,
+        "After rechecking write access on the locked unposted resolution, removes only its generated entitlement lines in the draft transition. Returning an approved resolution requires an accounting manager.",
     ),
     (
         "account_reporting/migrations.rs::check_definitions",
@@ -2415,6 +2516,11 @@ const SUDO_SITES: &[(&str, usize, &str)] = &[
         "stock/inventory_count.rs::ensure_inventory_location",
         1,
         "creates the virtual inventory-adjustment counterpart location on first adjustment if missing, after checking caller write access and `stock.group_stock_manager`; returns only the location id",
+    ),
+    (
+        "stock/reservation_scheduler/worker.rs::sync",
+        1,
+        "After authorized reservation policy changes, synchronize only the service user's company memberships from the saved operation types.",
     ),
     (
         "stock/orderpoint_ops.rs::company_horizon_days",
@@ -2644,7 +2750,7 @@ const SUDO_SITES: &[(&str, usize, &str)] = &[
     (
         "hr_payroll/approval.rs::advance",
         1,
-        "Private helper that only upserts the per-company, per-employee, per-year payroll revision counter and adds one to it, with defaults stripped. `action_approve` reaches it for the employees of the locked batch after the payroll-manager check; the private `_advance_tax_basis_revision` reaches it for the history addon, which derives company, year and employees from locked historical payslips the reviewer can read.",
+        "Private helper that only upserts the per-company, per-employee, per-year payroll revision counter and adds one to it, with defaults stripped. `_approve_computed` reaches it for the employees of the locked batch after the payroll-manager check; the private `_advance_tax_basis_revision` reaches it for the history addon, which derives company, year and employees from locked historical payslips the reviewer can read.",
     ),
     (
         "hr_payroll/approval.rs::revisions",
@@ -2652,12 +2758,12 @@ const SUDO_SITES: &[(&str, usize, &str)] = &[
         "Reads only `employee_id` and `revision` of the service-owned revision counter for one company, year and employee set chosen by the server: the contracts of the batch being computed, the slips of the batch being approved, or the historical payslips under review. The counter is stamped on the generated slip or review, or compared at approval.",
     ),
     (
-        "hr_payroll/workflow.rs::action_approve",
+        "hr_payroll/workflow.rs::_approve_computed",
         1,
         "After the payroll-manager check, write access and a row lock on the batch, and only from the `computed` state, writes only `state = approved` on the batch's own slips, in one savepoint with the revision claim; the slips' write override is open only during this call.",
     ),
     (
-        "hr_payroll/workflow.rs::action_reset",
+        "hr_payroll/workflow.rs::reset_batch",
         1,
         "After the payroll-user check, write access and a row lock on the batch, and only while it is `computed`, deletes the batch's own generated slips so it can be recalculated; an approved batch is refused.",
     ),
@@ -2679,7 +2785,7 @@ const SUDO_SITES: &[(&str, usize, &str)] = &[
     (
         "l10n_id_hr_payroll_bank/beneficiary.rs::capture_at_approval",
         1,
-        "Runs only inside the `action_approve` override, when the base approval (payroll manager, locked `computed` batch) has just succeeded; reads the name, company and bank destination fields of the employees paid by that batch's approved slips, checks the company, and passes them only to the frozen beneficiary rows. Nothing is returned to the approver.",
+        "Runs only inside the `_approve_computed` override, when the base approval (payroll manager, locked `computed` batch) has just succeeded; reads the name, company and bank destination fields of the employees paid by that batch's approved slips, checks the company, and passes them only to the frozen beneficiary rows. Nothing is returned to the approver.",
     ),
     (
         "l10n_id_hr_payroll_bank/beneficiary.rs::store",
@@ -2747,6 +2853,11 @@ const SUDO_SITES: &[(&str, usize, &str)] = &[
         "After the base create, write or unlink of status updates succeeded for the caller, takes the latest update of each affected project, whoever may read it, and writes only `last_update_status` and `last_update_progress` of that project (`to_define` and 0 when none is left). The project ids come from the caller's own records and values; nothing is returned.",
     ),
     (
+        "purchase/deposit.rs::save_links",
+        1,
+        "Link the validated deposit items to their source order after creating the bill as the caller. The elevated write is limited to the internal item links.",
+    ),
+    (
         "purchase/bill_origins.rs::adopt_locked",
         2,
         "After `adopt` required the Purchase Manager and Accounting Manager groups and write access on the one selected bill, with the bill, its items, the purchase lines and the orders locked and the caller's read and write access on the orders checked. Creates only the private `purchase.direct.bill.line` links and the one `purchase.bill.origin.receipt` of that bill, from the locked rows and the validated pairings. Nothing is returned.",
@@ -2782,6 +2893,26 @@ const SUDO_SITES: &[(&str, usize, &str)] = &[
         "After a transfer was validated, cancelled or deleted under the caller's own write or unlink check and row locks, lowers the demand of the waiting moves of the next generated warehouse stage to what the completed upstream moves supplied and cancels those left with nothing. The moves are found by SQL from the stage links of the moves just settled, so the caller supplies no id or value, and only `product_uom_qty` is written with privileges.",
     ),
     (
+        "hr_recruitment/resume.rs::attach",
+        1,
+        "Attaches the resume to the applicant just created under job and company checks. The parent, field and filename come from the server.",
+    ),
+    (
+        "sale/portal.rs::portal_accept_quotation",
+        1,
+        "Confirms only the signed quotation locked for the caller's partner and company after checking its revision, deadline and state. Replaces the caller context before changing the order.",
+    ),
+    (
+        "trade_history_migration/customer_amendment.rs::restore",
+        1,
+        "The historical restore updates its receipt only after validating the amendment and writing the resolved order under the caller.",
+    ),
+    (
+        "trade_history_migration/service_progress.rs::advance",
+        1,
+        "After the authorized line update, creates the service receipt change from the validated progress delta. No caller-supplied field map is forwarded.",
+    ),
+    (
         "trade_history_migration/acceptance.rs::restore",
         1,
         "Stamps only `acceptance_digest` on the one import receipt that `verified_sale::lock` matched to the sale: the caller passed the migration administrator gate, has write access to the locked order and read access to the locked receipt, and the receipt's company, model, order id, external id and source digest equal the evidence. The digest is a validated SHA-256 written once; a replay must match.",
@@ -2792,9 +2923,19 @@ const SUDO_SITES: &[(&str, usize, &str)] = &[
         "After the migration administrator gate and, as the caller, write access and a lock on the staged receipt resolved from its import identity in the selected company (header matched to the evidence) and write access to its moves and detail lines: the elevated recordset looks up and creates the import receipt of that transfer, and the elevated call runs stock's superuser-only `_complete_original_receipt` on that one transfer, which requires the supplied moves and details to be exactly the transfer's own. Only the receipt id is returned.",
     ),
     (
+        "trade_history_migration/fulfilled_sale.rs::adopt",
+        3,
+        "After the migration administrator gate and the caller's write checks on the selected company's order, lines, transfer, moves, invoices and items, the internal environment verifies or creates the receipt and links the matched delivery and moves. The other two calls refresh delivered quantities on those lines and attach the verified sales sources to those invoice items. Replay checks the existing links and returns only the receipt id.",
+    ),
+    (
         "trade_history_migration/invoiced_sale.rs::adopt",
         1,
         "Looks up and creates the import receipt (company, external id, digest, order id, invoice id) of the sale that `restore` write-checked and locked for a migration administrator in the selected company, after the caller's write access and locks on the original invoice, its items and the order lines were taken and the invoice, quantities and prices matched to the order. An existing receipt is only compared with the evidence and its id returned.",
+    ),
+    (
+        "trade_history_migration/multi_invoiced_sale.rs::adopt",
+        2,
+        "The migration administrator gate and caller's write checks and locks cover the order, lines, delivery, moves, invoices and invoice items. Elevation looks up and records the verified import receipt and creates the delivery and invoice associations for those matched records. Posted invoice data stays unchanged.",
     ),
     (
         "trade_history_migration/lib.rs::restore",
@@ -2810,6 +2951,16 @@ const SUDO_SITES: &[(&str, usize, &str)] = &[
         "trade_history_migration/received_purchase.rs::adopt",
         2,
         "After the migration administrator gate, the caller's write access and locks on the staged purchase order and its lines, and a replay of the completed stock receipt (same company, origin, vendor and warehouse receipt type as the order), creates the receipt link of that order and transfer and one move link per evidenced pair, which must cover exactly the order's lines and the transfer's moves on an unclaimed draft order. The second elevation creates the order's import receipt from the validated values; only its id is returned.",
+    ),
+    (
+        "valuation/adjustment/landed.rs::prepare",
+        1,
+        "After write access on the locked draft landed cost and company, currency and receipt checks, submits only the generated adjustment for review. The stock manager remains the submitter and does not need direct ledger access.",
+    ),
+    (
+        "valuation/adjustment/landed.rs::withdraw",
+        1,
+        "With write access on the landed cost, cancels reviews only for that cost's locked adjustment rows. Each must still be submitted by the caller before the source can return to draft.",
     ),
     (
         "valuation/ledger.rs::post_dimensional_entry",
