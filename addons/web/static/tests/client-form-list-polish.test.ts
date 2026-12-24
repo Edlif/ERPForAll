@@ -251,3 +251,11 @@ test("field help inside an inline-edited sub-list cell is visually hidden instea
   expect(body).toContain("position: absolute");
   expect(body).toContain("clip-path: inset(50%)");
 });
+
+test("every second list row is shaded, and hover, selection and group rows still win", () => {
+  const row = ".list-table tbody tr";
+  expect(last(`${row}:nth-child(even)`)).toMatch(/background:\s*var\(--surface-subtle\)/);
+  // The same specificity each: the later rule wins, so the stripe has to come first.
+  const at = (selector: string) => clientCss.indexOf(`${selector} {`), stripe = at(`${row}:nth-child(even)`);
+  for (const selector of [`${row}:hover`, `${row}.row-selected`, `${row}.list-group-row`]) expect(at(selector)).toBeGreaterThan(stripe);
+});
