@@ -162,8 +162,43 @@ export async function activateDatabaseTheme(
   return parseThemeCatalog(raw);
 }
 
-/** Resolve and apply only this database's active theme from the centralized Themes service.
- * Never persists theme selection in browser storage.
+/** What an addon needs to choose the theme of the signed-in user in the company the page opens with. */
+export interface ThemeChoiceEnvironment {
+  rpc: RpcClient;
+  context: Record<string, unknown>;
+  catalog: ThemeCatalog;
+}
+/** The id of an installed theme (or `default`), or null to keep the theme of the database. */
+export type ThemeChoice = (environment: ThemeChoiceEnvironment) => Promise<string | null>;
+
+let themeChoice: ThemeChoice | undefined;
+
+/** Let one addon choose a theme narrower than the database's, for example per company or per user. It is asked once
+ *  per page, before the first screen is drawn, so no other theme shows first. Returns the function that removes it. */
+export function registerThemeChoice(choose: ThemeChoice): () => void {
+  if (themeChoice) throw new ClientError("validation", "Another addon already chooses the theme of this page.");
+  themeChoice = choose;
+  return () => { if (themeChoice === choose) themeChoice = undefined; };
+}
+
+/** The theme to apply. A cosmetic choice never stops the application: when it fails, or names a theme this database
+ *  does not have installed, the console says why and the theme of the database applies. */
+async function chosenThemeId(environment: ThemeChoiceEnvironment): Promise<string> {
+  const { catalog } = environment;
+  if (!themeChoice) return catalog.active_theme;
+  try {
+    const id = await themeChoice(environment);
+    if (id === null) return catalog.active_theme;
+    if (catalog.themes.some(theme => theme.id === id && theme.state !== "available")) return id;
+    console.warn(`The chosen theme '${id}' is not installed; the theme of the database applies.`);
+  } catch (error) {
+    console.warn("The theme of the database applies:", error instanceof Error ? error.message : error);
+  }
+  return catalog.active_theme;
+}
+
+/** Resolve and apply this page's theme: the database's active theme from the centralized Themes service, unless a
+ * registered addon chooses another installed one. Never persists theme selection in browser storage.
  */
 export async function loadDatabaseTheme(
   rpc: RpcClient,
@@ -176,7 +211,8 @@ export async function loadDatabaseTheme(
   document.getElementById(stylesheetId)?.remove();
 
   const catalog = await fetchThemeCatalog(rpc, registry, context);
-  const chosen = catalog.themes.find(theme => theme.id === catalog.active_theme && theme.state === "active");
+  const id = await chosenThemeId({ rpc, context, catalog });
+  const chosen = catalog.themes.find(theme => theme.id === id && theme.state !== "available");
   if (!chosen) {
     throw new ClientError("server", "Invalid database appearance setting.");
   }
