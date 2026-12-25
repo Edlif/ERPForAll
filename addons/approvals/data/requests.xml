@@ -104,7 +104,7 @@
             </page>
             <page name="technical_details" string="Technical details" invisible="is_document">
               <group>
-                <field name="target_model" string="Target model"/>
+                <field name="target_model" string="Target model" widget="web.model_name"/>
                 <field name="target_method" string="Operation"/>
                 <field name="payload_sha256" string="Payload SHA-256"/>
                 <field name="execution_receipt" string="Execution receipt" invisible="not execution_receipt"/>

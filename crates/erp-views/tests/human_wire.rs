@@ -819,6 +819,20 @@ fn field_presentation_options_roundtrip_enable_formatting_flag() {
 }
 
 #[test]
+fn the_technical_name_pickers_take_a_context_and_the_other_text_widgets_do_not() {
+    use erp_views::wire::{FieldOptionKind, field_option_kind};
+    for widget in ["web.field_name", "web.field_value", "many2one"] {
+        assert!(matches!(
+            field_option_kind(widget, "context"),
+            Some(FieldOptionKind::Expression)
+        ));
+    }
+    for widget in ["web.model_name", "web.signature", "char"] {
+        assert!(field_option_kind(widget, "context").is_none());
+    }
+}
+
+#[test]
 fn enable_formatting_is_admitted_for_integer_and_float_only() {
     use erp_views::wire::{FieldOptionKind, field_option_kind};
     for widget in ["integer", "float"] {

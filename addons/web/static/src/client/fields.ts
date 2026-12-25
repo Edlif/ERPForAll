@@ -17,6 +17,7 @@ import "./menu-icon-picker.js";
 import "./preference-choice.js";
 import "./user-access-rights.js";
 import "./signature-field.js";
+import "./technical-fields.js";
 import "./mcp-connections.js";
 import "./dashboard-card.js";
 import { monetaryControl, type CurrencyDisplayCache } from "./field-currency.js";

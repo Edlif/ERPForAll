@@ -62,6 +62,10 @@ export { createModelFieldSelector } from "./model-field-selector.js";
 export { createSelectMenu } from "./select-menu.js";
 export { createSignaturePad } from "./signature-pad.js";
 export { createAutocomplete } from "./autocomplete.js";
+export { createChoiceInput, filterChoices } from "./choice-input.js";
+export type { Choice, ChoiceInput, ChoiceInputOptions } from "./choice-input.js";
+export { fieldAt, fieldChoices, modelChoices, modelFields } from "./technical-fields.js";
+export type { FieldInfo, FieldInfos } from "./technical-fields.js";
 export { fieldShell } from "./field-shell.js";
 export {
   currencyExchangeRateControl, currencyDatePickerControl, refreshCurrencyRateControl,
