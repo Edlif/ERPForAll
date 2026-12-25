@@ -89,6 +89,7 @@ mod h18_transport_unit;
 pub mod import_batch;
 mod kanban_settings;
 mod metadata;
+mod model_choices;
 pub use metadata::{VIEW_LAYOUTS, ViewLayoutExtension, installed_view};
 pub mod pivot_export;
 pub mod portal;
@@ -109,6 +110,24 @@ static USER_ACCESS_RIGHTS: erp_sdk::views::WidgetDecl =
 #[linkme(crate = erp_sdk::__private::linkme)]
 static SIGNATURE_WIDGET: erp_sdk::views::WidgetDecl =
     erp_sdk::views::WidgetDecl::new("web.signature", &["text"]);
+
+/// `web.model_name`: a text that names a model, picked by the model's name.
+#[erp_sdk::__private::linkme::distributed_slice(erp_sdk::views::FIELD_WIDGETS)]
+#[linkme(crate = erp_sdk::__private::linkme)]
+static MODEL_NAME_WIDGET: erp_sdk::views::WidgetDecl =
+    erp_sdk::views::WidgetDecl::new("web.model_name", &["char"]);
+
+/// `web.field_name`: a text that names a field of the model another field names, picked by its label.
+#[erp_sdk::__private::linkme::distributed_slice(erp_sdk::views::FIELD_WIDGETS)]
+#[linkme(crate = erp_sdk::__private::linkme)]
+static FIELD_NAME_WIDGET: erp_sdk::views::WidgetDecl =
+    erp_sdk::views::WidgetDecl::new("web.field_name", &["char"]);
+
+/// `web.field_value`: a text that holds a value for such a field, with its choices or records suggested.
+#[erp_sdk::__private::linkme::distributed_slice(erp_sdk::views::FIELD_WIDGETS)]
+#[linkme(crate = erp_sdk::__private::linkme)]
+static FIELD_VALUE_WIDGET: erp_sdk::views::WidgetDecl =
+    erp_sdk::views::WidgetDecl::new("web.field_value", &["char"]);
 
 /// `web.menu_icon`: the client's icon picker for a menu's `web_icon` text (`lucide:<name>`).
 #[erp_sdk::__private::linkme::distributed_slice(erp_sdk::views::FIELD_WIDGETS)]

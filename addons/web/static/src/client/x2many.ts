@@ -426,7 +426,7 @@ export function one2manyField(environment: WidgetEnvironment): WidgetHandle {
           // same adapters the main list uses, so a line reads the same in both places.
           if (isEditingRow) cell.classList.add("x2many-cell-readonly");
           const handle = listWidget.render({
-            field: { ...column, readonly: true }, value: line[column.name], values: line, ...(field.relation === null ? {} : { model: field.relation }), fields: readonlyColumns, viewContext: "list",
+            field: { ...column, readonly: true }, value: line[column.name], values: line, ...(field.relation === null ? {} : { model: field.relation }), fields: readonlyColumns, viewContext: "list", parentValues: environment.values,
             rpc: environment.rpc, context: environment.context, currencies: lineCurrencies, numericLocale: environment.numericLocale,
             editorLocale: environment.editorLocale, messages: environment.messages, run, report: environment.report, signal: environment.signal,
             ...(environment.openRecord ? { openRecord: environment.openRecord } : {}),

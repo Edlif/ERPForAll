@@ -2198,7 +2198,9 @@ pub fn field_option_kind(widget: &str, key: &str) -> Option<FieldOptionKind> {
         "icon" | "icon_class" => widget == "boolean_icon",
         "nolabel" => relation,
         "no_open" | "no_create" | "no_quick_create" | "no_create_edit" | "search_threshold"
-        | "create" | "domain" | "context" => relation,
+        | "create" | "domain" => relation,
+        // The pickers of technical names read which model, field and types they offer from a constant context.
+        "context" => relation || matches!(widget, "web.field_name" | "web.field_value"),
         "can_open" | "color_field" | "tag_limit" => matches!(
             widget,
             "many2many" | "many2many_tags" | "many2many_tags_avatar" | "many2many_tags_color_dot"

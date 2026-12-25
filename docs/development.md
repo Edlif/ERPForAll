@@ -185,6 +185,20 @@ read-only and cannot declare read mode. A field widget of the record form receiv
 opens a pad to draw, type a name or upload an image, and every finished stroke is part of the unsaved record. Lists and
 cards only say that there is a signature. It records a picture, not who signed: use the Sign addon for that.
 
+A `char` field that holds a technical name is picked by name instead of typed. `widget="web.model_name"` offers the models
+the user may read. `widget="web.field_name"` offers the fields of a model, and `widget="web.field_value"` the values of
+such a field; both take their settings as constants in the field's `context`:
+
+```xml
+<field name="target_model" widget="web.model_name"/>
+<field name="score_field" widget="web.field_name"
+       context="{'model_field': 'target_model', 'types': ['integer', 'float'], 'only': 'stored'}"/>
+<field name="bank_name" widget="web.field_value" context="{'relation': 'res.bank', 'fill': {'bank_bic': 'bic'}}"/>
+```
+
+The record keeps the technical name (or the typed text), so rules, exports and installed data do not change. The head of
+`addons/web/static/src/client/technical-fields.ts` lists every setting; an unknown one is an error when the form opens.
+
 ### Protecting addon records
 
 Use `protect="1"` on an XML `<record>` with an external ID owned by your addon. For example,

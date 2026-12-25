@@ -60,12 +60,12 @@
     <record id="reporting_report_expression_list" model="ir.ui.view">
         <field name="name">reporting.report.expression.list</field>
         <field name="model">reporting.report.expression</field>
-        <field name="arch" type="xml"><list><field name="label"/><field name="engine"/><field name="model"/><field name="field"/></list></field>
+        <field name="arch" type="xml"><list><field name="label"/><field name="engine"/><field name="model" widget="web.model_name"/><field name="field" widget="web.field_name" context="{'model_field': 'model'}"/></list></field>
     </record>
     <record id="reporting_report_expression_form" model="ir.ui.view">
         <field name="name">reporting.report.expression.form</field>
         <field name="model">reporting.report.expression</field>
-        <field name="arch" type="xml"><form record_mode="record"><group><field name="label"/><field name="engine"/><field name="model"/><field name="domain"/><field name="field"/><field name="formula"/><field name="date_field"/><field name="date_scope"/><field name="zero_division"/></group></form></field>
+        <field name="arch" type="xml"><form record_mode="record"><group><field name="label"/><field name="engine"/><field name="model" widget="web.model_name"/><field name="domain"/><field name="field" widget="web.field_name" context="{'model_field': 'model'}"/><field name="formula"/><field name="date_field" widget="web.field_name" context="{'model_field': 'model', 'types': ['date', 'datetime']}"/><field name="date_scope"/><field name="zero_division"/></group></form></field>
     </record>
     <!-- Lines and expressions as top-level records (menu entries below): they name their report or line, which the
          nested forms above leave out, and a line opened here edits its expressions (a line opened in the dialog of
@@ -87,13 +87,13 @@
         <field name="name">reporting.report.expression.main.list</field>
         <field name="model">reporting.report.expression</field>
         <field name="priority">99</field>
-        <field name="arch" type="xml"><list><field name="line_id"/><field name="label"/><field name="engine"/><field name="model"/><field name="field"/></list></field>
+        <field name="arch" type="xml"><list><field name="line_id"/><field name="label"/><field name="engine"/><field name="model" widget="web.model_name"/><field name="field" widget="web.field_name" context="{'model_field': 'model'}"/></list></field>
     </record>
     <record id="reporting_report_expression_main_form" model="ir.ui.view">
         <field name="name">reporting.report.expression.main.form</field>
         <field name="model">reporting.report.expression</field>
         <field name="priority">99</field>
-        <field name="arch" type="xml"><form record_mode="record"><group><field name="line_id"/><field name="label"/><field name="engine"/><field name="model"/><field name="domain"/><field name="field"/><field name="formula"/><field name="date_field"/><field name="date_scope"/><field name="zero_division"/></group></form></field>
+        <field name="arch" type="xml"><form record_mode="record"><group><field name="line_id"/><field name="label"/><field name="engine"/><field name="model" widget="web.model_name"/><field name="domain"/><field name="field" widget="web.field_name" context="{'model_field': 'model'}"/><field name="formula"/><field name="date_field" widget="web.field_name" context="{'model_field': 'model', 'types': ['date', 'datetime']}"/><field name="date_scope"/><field name="zero_division"/></group></form></field>
     </record>
     <record id="action_reporting_report" model="ir.actions.act_window">
         <field name="name">Dynamic Reports</field>

@@ -51,14 +51,14 @@
   <record id="technical_message_subtypes_list" model="ir.ui.view">
     <field name="name">mail.message.subtype.technical.list</field>
     <field name="model">mail.message.subtype</field>
-    <field name="arch" type="xml"><list><field name="name"/><field name="res_model"/><field name="internal"/><field name="default"/><field name="sequence"/></list></field>
+    <field name="arch" type="xml"><list><field name="name"/><field name="res_model" widget="web.model_name"/><field name="internal"/><field name="default"/><field name="sequence"/></list></field>
   </record>
   <record id="technical_message_subtypes_form" model="ir.ui.view">
     <field name="name">mail.message.subtype.technical.form</field>
     <field name="model">mail.message.subtype</field>
     <field name="arch" type="xml"><form record_mode="record">
       <sheet><div class="oe_title"><h1><field name="name"/></h1></div>
-        <group><field name="res_model"/><field name="parent_id"/><field name="relation_field"/>
+        <group><field name="res_model" widget="web.model_name"/><field name="parent_id"/><field name="relation_field"/>
         <field name="sequence"/><field name="internal"/><field name="default"/><field name="hidden"/>
         <field name="track_recipients"/><field name="description"/></group>
       </sheet>
@@ -138,14 +138,14 @@
   <record id="technical_activity_types_list" model="ir.ui.view">
     <field name="name">mail.activity.type.technical.list</field>
     <field name="model">mail.activity.type</field>
-    <field name="arch" type="xml"><list><field name="name"/><field name="res_model"/><field name="category"/><field name="delay_count"/><field name="delay_unit"/><field name="active"/></list></field>
+    <field name="arch" type="xml"><list><field name="name"/><field name="res_model" widget="web.model_name"/><field name="category"/><field name="delay_count"/><field name="delay_unit"/><field name="active"/></list></field>
   </record>
   <record id="technical_activity_types_form" model="ir.ui.view">
     <field name="name">mail.activity.type.technical.form</field>
     <field name="model">mail.activity.type</field>
     <field name="arch" type="xml"><form record_mode="record">
       <sheet><div class="oe_title"><h1><field name="name"/></h1></div>
-        <group><group string="Activity"><field name="summary"/><field name="res_model"/><field name="category"/>
+        <group><group string="Activity"><field name="summary"/><field name="res_model" widget="web.model_name"/><field name="category"/>
           <field name="icon"/><field name="decoration_type"/><field name="active"/></group>
           <group string="Defaults"><field name="default_user_id"/><field name="delay_count"/>
           <field name="delay_unit"/><field name="delay_from"/><field name="suggested_next_type_id"/></group></group>

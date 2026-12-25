@@ -37,7 +37,11 @@ export function jsonValue(value: ExprValue, depth = 0): unknown {
  *  per row; reads do not apply it yet (pickers do, through `relationQuery`). 
  */
 export function constantRelationContext(field: Field): Record<string, unknown> | undefined {
-  if (!field.relation || !field.options?.context) return undefined;
+  return field.relation ? constantContext(field) : undefined;
+}
+/** The `context` of a field occurrence when it holds constants only. */
+export function constantContext(field: Field): Record<string, unknown> | undefined {
+  if (!field.options?.context) return undefined;
   const ast = decodeAst(parseBoundedJson(JSON.stringify(field.options.context)));
   if (ast.nodes.some(node => node.kind === "name")) return undefined;
   const value = jsonValue(evalAst(ast, createContext({ names: Object.create(null) })));
