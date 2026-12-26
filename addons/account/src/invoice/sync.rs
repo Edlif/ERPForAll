@@ -130,6 +130,8 @@ struct Invoice {
     term: Option<i64>,
     journal: i64,
     partner: Option<i64>,
+    /// The firm of `partner`: it carries the journal items, as it carries the payments.
+    ledger_partner: Option<i64>,
     reversal_account: Option<i64>,
     invoice_date: Option<Date>,
     due: Option<Date>,
@@ -165,6 +167,8 @@ struct Line {
     repartition: Option<i64>,
     analytic: Option<i64>,
     distribution: Option<Arc<erp_sdk::serde_json::Value>>,
+    asset: Option<i64>,
+    stock_tax_base: Option<i64>,
     currency: Option<i64>,
     amount_currency: Decimal,
     balance: Decimal,
@@ -177,7 +181,9 @@ struct Line {
 }
 
 type Allocation = Vec<(Vec<i64>, Decimal)>;
-type InvoiceTaxKey = (i64, i64, Allocation);
+/// Repartition, account, analytic allocation, project and (for a tax included
+/// in inventory cost) the source bill line whose clearing account it follows.
+type InvoiceTaxKey = (i64, i64, Allocation, Option<i64>, Option<i64>);
 
 impl Line {
     fn allocation(&self) -> Result<Allocation> {
@@ -237,6 +243,7 @@ async fn load_invoices(tx: &mut Transaction, env: &Env, move_ids: &[i64]) -> Res
     let terms = moves.cells(tx, "invoice_payment_term_id").await?;
     let journals = moves.cells(tx, "journal_id").await?;
     let partners = moves.cells(tx, "partner_id").await?;
+    let firms = commercial_partners(tx, env, &partners).await?;
     let invoice_dates = moves.cells(tx, "invoice_date").await?;
     let dues = moves.cells(tx, "invoice_date_due").await?;
     let reversal_accounts = moves.cells(tx, "reversal_control_account_id").await?;
@@ -254,6 +261,7 @@ async fn load_invoices(tx: &mut Transaction, env: &Env, move_ids: &[i64]) -> Res
     let mut invoices = Vec::with_capacity(chosen.len());
     for (i, (id, move_type)) in chosen.into_iter().zip(kinds).enumerate() {
         let missing = |field: &str| Error::invariant(format!("draft invoice {id} has no {field}"));
+        let partner = id_cell(Some(nth(&partners, i, "partner_id")?), "partner_id")?;
         invoices.push(Invoice {
             id,
             move_type,
@@ -276,7 +284,8 @@ async fn load_invoices(tx: &mut Transaction, env: &Env, move_ids: &[i64]) -> Res
             )?,
             journal: id_cell(Some(nth(&journals, i, "journal_id")?), "journal_id")?
                 .ok_or_else(|| missing("journal"))?,
-            partner: id_cell(Some(nth(&partners, i, "partner_id")?), "partner_id")?,
+            partner,
+            ledger_partner: partner.map(|id| firms.get(&id).copied().unwrap_or(id)),
             reversal_account: id_cell(
                 Some(nth(&reversal_accounts, i, "reversal control account")?),
                 "reversal_control_account_id",
@@ -302,6 +311,30 @@ async fn load_invoices(tx: &mut Transaction, env: &Env, move_ids: &[i64]) -> Res
         });
     }
     Ok(invoices)
+}
+
+/// The commercial partner of each contact in `partners`.
+async fn commercial_partners(
+    tx: &mut Transaction,
+    env: &Env,
+    partners: &[Cell],
+) -> Result<BTreeMap<i64, i64>> {
+    let ids: BTreeSet<i64> = partners
+        .iter()
+        .filter_map(|partner| id_cell(Some(partner), "partner_id").transpose())
+        .collect::<Result<_>>()?;
+    if ids.is_empty() {
+        return Ok(BTreeMap::new());
+    }
+    let contacts = env.records("res.partner")?.browse(ids)?;
+    let firms = contacts.cells(tx, "commercial_partner_id").await?;
+    let mut out = BTreeMap::new();
+    for (contact, firm) in contacts.ids().into_iter().zip(&firms) {
+        if let Some(firm) = id_cell(Some(firm), "commercial_partner_id")? {
+            out.insert(contact, firm);
+        }
+    }
+    Ok(out)
 }
 
 /// An invoice's journal must be of its kind: sale for customer documents, purchase for vendor
@@ -358,6 +391,101 @@ async fn load_increments(
     Ok(increments)
 }
 
+/// `(product line of a credit note, tax)` to the account that the original document used for this tax.
+///
+/// A tax without an account of its own follows the product line. Posting can move that line to another
+/// account afterwards (goods received, not invoiced), and a credit note copies the new account. The tax
+/// has to leave the account it was booked to. When the original has several, it is the only one without
+/// another line, as long as all other lines kept their account, or else the one that the product gets
+/// on such a document. Without either the tax follows the line, as on any other document.
+async fn reversed_tax_accounts(
+    tx: &mut Transaction,
+    env: &Env,
+    invoices: &[Invoice],
+) -> Result<BTreeMap<(i64, i64), i64>> {
+    fn db(error: impl std::fmt::Display) -> Error {
+        Error::db(format!("A reversed tax account could not be read: {error}"))
+    }
+    let refunds: Vec<i64> = invoices
+        .iter()
+        .filter(|i| is_refund(&i.move_type))
+        .map(|i| i.id)
+        .collect();
+    let mut found = BTreeMap::new();
+    if refunds.is_empty() {
+        return Ok(found);
+    }
+    tx.flush().await?;
+    let rows = tx
+        .query(
+            "SELECT o.line, o.tax, o.used,
+                    ARRAY(SELECT DISTINCT p.account_id FROM account_move_line p
+                          JOIN account_move_line_account_tax_rel x ON x.account_move_line_id = p.id
+                                                                  AND x.account_tax_id = o.tax
+                          WHERE p.move_id = m.id AND p.id <> o.source AND p.display_type = 'product'),
+                    o.product, m.company_id, m.move_type::text, m.journal_id, m.date, m.partner_id
+             FROM (SELECT l.id AS line, r.tax_id AS tax, src.id AS source, src.move_id AS original,
+                          src.product_id AS product, array_agg(DISTINCT t.account_id) AS used
+                   FROM account_move_line l
+                   JOIN account_move_line src ON src.id = l.analytic_reversal_line_id
+                                             AND src.account_id = l.account_id
+                   JOIN account_move_line_account_tax_rel x ON x.account_move_line_id = src.id
+                   JOIN account_tax_repartition_line r ON r.tax_id = x.account_tax_id
+                                                      AND r.account_id IS NULL
+                   JOIN account_move_line t ON t.move_id = src.move_id AND t.display_type = 'tax'
+                                           AND t.tax_repartition_line_id = r.id
+                   WHERE l.move_id = ANY($1) AND l.display_type = 'product'
+                   GROUP BY l.id, r.tax_id, src.id
+                   HAVING NOT bool_or(t.account_id = src.account_id)) o
+             JOIN account_move m ON m.id = o.original",
+            &[&refunds],
+        )
+        .await?;
+    let mut unclear = BTreeMap::<_, Vec<_>>::new();
+    for row in &rows {
+        let key = (row.try_get(0).map_err(db)?, row.try_get(1).map_err(db)?);
+        let used: Vec<i64> = row.try_get(2).map_err(db)?;
+        let others: Vec<i64> = row.try_get(3).map_err(db)?;
+        let mut free = used.iter().filter(|account| !others.contains(account));
+        let certain = match (used.as_slice(), free.next(), free.next()) {
+            ([account], ..) => Some(*account),
+            // Another line that was moved too could have left this account as well.
+            (_, Some(account), None) if others.iter().all(|a| used.contains(a)) => Some(*account),
+            _ => None,
+        };
+        if let Some(account) = certain {
+            found.insert(key, account);
+        } else if let Some(product) = row.try_get::<_, Option<i64>>(4).map_err(db)? {
+            let original = crate::product_accounts::Document {
+                company: row.try_get(5).map_err(db)?,
+                sale: is_sale(row.try_get(6).map_err(db)?),
+                partner: row.try_get(9).map_err(db)?,
+                journal: row.try_get(7).map_err(db)?,
+                date: row.try_get(8).map_err(db)?,
+            };
+            unclear
+                .entry(original)
+                .or_default()
+                .push((key, product, used));
+        }
+    }
+    for (original, lines) in unclear {
+        let accounts = crate::product_accounts::propose(
+            tx,
+            env,
+            original,
+            &lines.iter().map(|(_, product, _)| *product).collect(),
+        )
+        .await?;
+        for (key, product, used) in lines {
+            if let Some(account) = accounts.get(&product).filter(|a| used.contains(a)) {
+                found.insert(key, *account);
+            }
+        }
+    }
+    Ok(found)
+}
+
 /// Every journal item of the invoices.
 async fn load_lines(tx: &mut Transaction, env: &Env, invoices: &[Invoice]) -> Result<Vec<Line>> {
     let move_ids: Vec<i64> = invoices.iter().map(|i| i.id).collect();
@@ -374,10 +502,11 @@ async fn load_lines(tx: &mut Transaction, env: &Env, invoices: &[Invoice]) -> Re
         "quantity",
         "price_unit",
         "discount",
-        "tax_ids",
         "tax_repartition_line_id",
         "analytic_account_id",
         "analytic_distribution",
+        "asset_id",
+        "stock_tax_base_line_id",
         "currency_id",
         "amount_currency",
         "balance",
@@ -390,6 +519,8 @@ async fn load_lines(tx: &mut Transaction, env: &Env, invoices: &[Invoice]) -> Re
     ] {
         columns.insert(field, found.cells(tx, field).await?);
     }
+    // Every linked tax: one the user may not read is refused by `load_taxes`, never left out.
+    columns.insert("tax_ids", found.sudo(true).cells(tx, "tax_ids").await?);
     let cell = |field: &str, i: usize| -> Result<&Cell> {
         columns
             .get(field)
@@ -426,6 +557,8 @@ async fn load_lines(tx: &mut Transaction, env: &Env, invoices: &[Invoice]) -> Re
                     ));
                 }
             },
+            asset: id(cell("asset_id", i)?, "asset_id")?,
+            stock_tax_base: id(cell("stock_tax_base_line_id", i)?, "stock_tax_base_line_id")?,
             currency: id(cell("currency_id", i)?, "currency_id")?,
             amount_currency: amount(cell("amount_currency", i)?, "amount_currency")?,
             balance: amount(cell("balance", i)?, "balance")?,
@@ -660,6 +793,7 @@ pub(super) async fn verify_issued_tax(tx: &mut Transaction, env: &Env, mid: i64)
 type TaxGroups<'a> = BTreeMap<InvoiceTaxKey, (Decimal, Arc<str>, Option<&'a Line>)>;
 
 mod historical_tax;
+mod rest;
 mod tax_rate;
 
 /// A price correction uses the entire line adjustment as its tax base. Keep
@@ -709,6 +843,7 @@ async fn sync(tx: &mut Transaction, env: &Env, move_ids: &[i64], mode: SyncMode)
     check_journals(tx, env, &invoices).await?;
     let increments = load_increments(tx, env, &invoices).await?;
     let lines = load_lines(tx, env, &invoices).await?;
+    let reversed_accounts = reversed_tax_accounts(tx, env, &invoices).await?;
     let foreign_bills: Vec<_> = invoices
         .iter()
         .filter(|i| {
@@ -726,6 +861,7 @@ async fn sync(tx: &mut Transaction, env: &Env, move_ids: &[i64], mode: SyncMode)
         .flat_map(|l| l.taxes.iter().copied())
         .collect();
     let (taxes, repartitions, analytic_taxes) = load_taxes(tx, env, &tax_ids).await?;
+    let inventory_taxes = crate::tax::inventory_taxes(env, tx, &tax_ids).await?;
     // The issued tax checks share the already loaded tax definitions across the batch.
     let issued_repartitions: BTreeMap<_, _> =
         if invoices.iter().any(|invoice| invoice.issued_tax.is_some()) {
@@ -734,15 +870,26 @@ async fn sync(tx: &mut Transaction, env: &Env, move_ids: &[i64], mode: SyncMode)
             BTreeMap::new()
         };
     let mut own_rates = tax_rate::load(tx, env, &invoices, &lines, &repartitions).await?;
+    let rests = rest::load(
+        tx,
+        env,
+        &invoices,
+        &lines,
+        &taxes,
+        &repartitions,
+        &increments,
+    )
+    .await?;
     let items = unchecked(&env.records("account.move.line")?);
     let mut creates = Vec::new();
+    let mut inventory_creates = Vec::new();
     let mut deletes = Vec::new();
     let mut totals = Vec::with_capacity(invoices.len());
     for invoice in &invoices {
         let ledger_partner = issued
             .filter(|(id, _)| *id == invoice.id)
             .and_then(|(_, parent)| parent)
-            .or(invoice.partner);
+            .or(invoice.ledger_partner);
         let sign = direction_sign(&invoice.move_type);
         let refund = is_refund(&invoice.move_type);
         let reconvert = reconverted.contains(&invoice.id);
@@ -756,7 +903,13 @@ async fn sync(tx: &mut Transaction, env: &Env, move_ids: &[i64], mode: SyncMode)
         for line in own.iter().copied().filter(|l| l.kind.as_ref() == "tax") {
             if let (Some(rep), Some(account)) = (line.repartition, line.account) {
                 existing_taxes
-                    .entry((rep, account, line.allocation()?))
+                    .entry((
+                        rep,
+                        account,
+                        line.allocation()?,
+                        line.asset,
+                        line.stock_tax_base,
+                    ))
                     .or_insert(line);
             }
         }
@@ -771,7 +924,7 @@ async fn sync(tx: &mut Transaction, env: &Env, move_ids: &[i64], mode: SyncMode)
                         .ok_or_else(|| Error::invariant(format!("tax {t} was not loaded")))
                 })
                 .collect::<Result<Vec<_>>>()?;
-            let result = compute_line(
+            let mut result = compute_line(
                 invoice.price_only_credit,
                 BaseLine {
                     price_unit: line.price_unit,
@@ -781,6 +934,10 @@ async fn sync(tx: &mut Transaction, env: &Env, move_ids: &[i64], mode: SyncMode)
                     increment,
                 },
             )?;
+            let rest = rests.get(&line.id);
+            if let Some(rest) = rest {
+                result.total_excluded = rest.net;
+            }
             let own_shares = own_rates.line(invoice, line, &defs, &repartitions, &increments)?;
             untaxed = total(untaxed, result.total_excluded)?;
             let base_account = line.account.ok_or_else(|| {
@@ -803,17 +960,33 @@ async fn sync(tx: &mut Transaction, env: &Env, move_ids: &[i64], mode: SyncMode)
                     .iter()
                     .filter(|r| r.tax == tax.tax_id && r.refund == refund);
                 for (rep, part) in distribute(tax.amount, own_reps, increment)? {
+                    let part = rest
+                        .and_then(|rest| rest.taxes.get(&rep.id).copied())
+                        .unwrap_or(part);
                     effective_line_tax = total(effective_line_tax, part)?;
                     let source = (!allocation.is_empty() && analytic_taxes.contains(&tax.tax_id))
                         .then_some(*line);
+                    let account = rep.account.unwrap_or_else(|| {
+                        let reversed = reversed_accounts.get(&(line.id, tax.tax_id));
+                        reversed.copied().unwrap_or(base_account)
+                    });
                     let key = (
                         rep.id,
-                        rep.account.unwrap_or(base_account),
+                        account,
                         if source.is_some() {
                             allocation.clone()
                         } else {
                             Vec::new()
                         },
+                        // tax on the project's own account is cost of the project
+                        line.asset.filter(|_| account == base_account),
+                        (invoice.issued_tax.is_none()
+                            && matches!(
+                                invoice.move_type.as_ref(),
+                                "in_invoice" | "in_refund" | "in_receipt"
+                            )
+                            && inventory_taxes.contains(&tax.tax_id))
+                        .then_some(line.id),
                     );
                     own_rates.add(invoice, &key, part, own_shares.get(&rep.id))?;
                     let slot = by_key
@@ -885,11 +1058,10 @@ async fn sync(tx: &mut Transaction, env: &Env, move_ids: &[i64], mode: SyncMode)
             continue;
         }
         own_rates.give_back(invoice, &increments)?;
-        // Repartition, account and effective analytic allocation identify generated tax items.
         let mut tax_total = Decimal::ZERO;
         let mut kept = BTreeSet::new();
         for (key, (amount, label, dimension_source)) in &by_key {
-            let (rep, account, _) = key;
+            let (rep, account, _, asset, stock_tax_base) = key;
             let own = own_rates.item(invoice, key);
             if amount.is_zero() && own.as_ref().is_none_or(tax_rate::OwnRate::is_zero) {
                 continue;
@@ -927,7 +1099,7 @@ async fn sync(tx: &mut Transaction, env: &Env, move_ids: &[i64], mode: SyncMode)
                     }
                 }
                 None => {
-                    let vals = RawVals::new()
+                    let mut vals = RawVals::new()
                         .set_cell(
                             "analytic_account_id",
                             dimension_source
@@ -944,11 +1116,16 @@ async fn sync(tx: &mut Transaction, env: &Env, move_ids: &[i64], mode: SyncMode)
                         .set_cell("display_type", Cell::Str("tax".into()))
                         .set_cell("name", Cell::Str(label.clone()))
                         .set_cell("account_id", Cell::Id(*account))
+                        .set_cell("asset_id", asset.map_or(Cell::Null, Cell::Id))
                         .set_cell("tax_repartition_line_id", Cell::Id(*rep))
                         .set_cell("partner_id", ledger_partner.map_or(Cell::Null, Cell::Id))
                         .set_cell("amount_currency", Cell::Decimal(amount_currency));
+                    if let Some(source) = stock_tax_base {
+                        vals.insert("stock_tax_base_line_id".into(), Cell::Id(*source));
+                    }
                     match own {
                         Some(own) => own_rates.create(&own, vals, amount_currency),
+                        None if stock_tax_base.is_some() => inventory_creates.push(vals),
                         None => creates.push(vals),
                     }
                 }
@@ -969,6 +1146,10 @@ async fn sync(tx: &mut Transaction, env: &Env, move_ids: &[i64], mode: SyncMode)
     }
     if !creates.is_empty() {
         items.create(tx, std::mem::take(&mut creates)).await?;
+    }
+    if !inventory_creates.is_empty() {
+        // The source is system-managed, as on tax items with their own exchange rate.
+        items.sudo(true).create(tx, inventory_creates).await?;
     }
     own_rates
         .book(tx, env, &invoices, &lines, &reconverted)
@@ -1174,7 +1355,7 @@ async fn sync_terms(
         let existing = terms_by_move
             .get(&invoice.id)
             .and_then(|terms| terms.first())
-            .filter(|term| term.partner == invoice.partner)
+            .filter(|term| term.partner == invoice.ledger_partner)
             .and_then(|term| term.account)
             .filter(|account| types.get(account).and_then(Option::as_deref) == Some(wanted));
         if let Some(account) = invoice.reversal_account.or(existing) {
@@ -1276,13 +1457,16 @@ async fn sync_terms(
                         && term.amount_currency == wanted_line.amount_currency
                         && term.currency == Some(invoice.currency)
                         && term.account == Some(account)
-                        && term.partner == invoice.partner
+                        && term.partner == invoice.ledger_partner
                         && term.maturity == due;
                     if !same {
                         let vals = RawVals::new()
                             .set_cell("currency_id", Cell::Id(invoice.currency))
                             .set_cell("account_id", Cell::Id(account))
-                            .set_cell("partner_id", invoice.partner.map_or(Cell::Null, Cell::Id))
+                            .set_cell(
+                                "partner_id",
+                                invoice.ledger_partner.map_or(Cell::Null, Cell::Id),
+                            )
                             .set_cell("date_maturity", due.map_or(Cell::Null, Cell::Date))
                             .set_cell("balance", Cell::Decimal(wanted_line.balance))
                             .set_cell(
@@ -1297,7 +1481,10 @@ async fn sync_terms(
                         .set_cell("move_id", Cell::Id(invoice.id))
                         .set_cell("display_type", Cell::Str("payment_term".into()))
                         .set_cell("account_id", Cell::Id(account))
-                        .set_cell("partner_id", invoice.partner.map_or(Cell::Null, Cell::Id))
+                        .set_cell(
+                            "partner_id",
+                            invoice.ledger_partner.map_or(Cell::Null, Cell::Id),
+                        )
                         .set_cell("date_maturity", due.map_or(Cell::Null, Cell::Date))
                         .set_cell("balance", Cell::Decimal(wanted_line.balance))
                         .set_cell(
@@ -1387,12 +1574,7 @@ pub(crate) async fn fallback_account(
     company: i64,
     wanted: &'static str,
 ) -> Result<i64> {
-    let path = env
-        .records("res.company")?
-        .browse([company])?
-        .cell(tx, "parent_path")
-        .await?;
-    let companies = company_with_parents(company, text(&path, "parent_path")?.as_deref())?;
+    let companies = company_line(tx, env, company).await?;
     let found = env
         .records("account.account")?
         .search(
@@ -1423,6 +1605,20 @@ pub(crate) async fn fallback_account(
     }
     let configured = settings::configured_code(tx, company, wanted).await?;
     choose_account(wanted, company, &candidates, configured.as_deref())
+}
+
+/// `company` and the companies above it.
+pub(crate) async fn company_line(
+    tx: &mut Transaction,
+    env: &Env,
+    company: i64,
+) -> Result<Vec<i64>> {
+    let path = env
+        .records("res.company")?
+        .browse([company])?
+        .cell(tx, "parent_path")
+        .await?;
+    company_with_parents(company, text(&path, "parent_path")?.as_deref())
 }
 
 /// `company` and its parent companies, from its `parent_path` (`1/4/9/` for company 9 under 4

@@ -33,7 +33,8 @@ For a 100,000,000 order plus 11% tax, 30% creates a 33,300,000 document comprisi
 30,000,000 base and 3,300,000 tax. The ordinary final document applies those amounts and
 leaves 77,700,000 due. Price-included taxes retain their native price convention. At a
 rounding boundary a tax combination may need a second item to represent an exact gross
-amount. Unsupported fixed-per-unit taxes and negative tax groups stop the wizard.
+amount. A discount with other taxes than the goods lowers the share of every tax combination
+alike. Unsupported fixed-per-unit taxes stop the wizard.
 
 Post and settle through the existing invoice or bill workflow. Standard approval and payment
 controls apply. The order shows invoiced or billed advances, settled amounts, deductions and
@@ -58,10 +59,13 @@ bill, up to the document total. An advance whose goods are still to be billed is
 available. The error names the largest possible amount. On a purchase order select
 **Bill goods with deduction** in **Register Deposit** to override the default. Post the advance
 before posting a document that consumes it. If the advance was deleted, cancelled or credited,
-cancel that document and create it again. A fully covered goods bill may have zero due.
-Cancel an edited advance and recreate it from its order. Cancelled advances release
-their order limit and cannot be reset to draft. When tax rounding leaves a residual
-on final settlement, adjust the partial deductions before posting.
+cancel that document and create it again. A fully covered goods document may have zero due; it
+is paid when it is posted. Cancel an edited advance and recreate it from its order. Cancelled
+advances release their order limit and cannot be reset to draft.
+
+The tax is rounded on each document. The deduction that uses the rest of an advance takes
+exactly its open gross and untaxed amounts, so the advance account ends at zero. To reach both
+amounts it can have a few small extra **Advance applied** lines, such as 0.05.
 Order advances do not carry product or receipt quantities. Direct purchase line associations
 remain exclusive to goods, so receipt valuation and matching use only those lines.
 
@@ -123,6 +127,23 @@ Where normal cancellation controls permit it, choose **Cancel and refund** to dr
 note for the open posted balance or **Cancel and keep advance** to retain that balance.
 Pending drafts are cancelled in the same transaction. Posted goods documents and downstream
 fulfilment can still prevent cancellation. Use a credit note to correct a posted advance.
+
+**Give back a part of an advance:** open the advance document, choose **Credit Note** and
+**Partial Refund**, and lower **Unit Price** to the untaxed amount to give back. Repeat it for
+the rest; each new draft proposes what is still open after the posted refunds and deductions, and
+the last one takes the exact rest. **Full Refund** needs an advance of which nothing is used.
+
+**Credit a document that deducted an advance:** the credit note also returns the deduction to
+the advance.
+
+- A credit note from a validated return transfer takes the part of the deduction that belongs to
+  the returned goods. The last one takes the rest of the deduction, up to the value of its goods.
+- **Partial Refund** proposes all remaining goods and the whole remaining deduction. When you
+  lower the quantity of the goods, lower the unit price of the **Advance applied** line in the
+  same proportion: for 1 of 10 units, a tenth of it. A credit note cannot have a negative total.
+- Delete the **Advance applied** line to credit the goods in full to the partner. The advance
+  then stays used.
+- **Price Correction** changes only the goods. The advance stays fully used.
 
 ## Upgrade verification
 

@@ -24,8 +24,16 @@ pub struct Team {
     #[field(boolean, string = "Accept employee tickets", default = false)]
     pub employee_enabled: bool,
     #[field(
+        boolean,
+        string = "Only members see the tickets",
+        default = false,
+        help = "Agents outside the team cannot read or answer its tickets. Helpdesk managers can."
+    )]
+    pub members_only: bool,
+    #[field(
         many2many,
         comodel = "res.users",
+        bypass_search_access,
         relation = "helpdesk_team_user_rel",
         column1 = "team_id",
         column2 = "user_id",
@@ -211,6 +219,10 @@ pub struct Ticket {
         ondelete = "restrict"
     )]
     pub partner_id: Option<RecId>,
+    /// The From address of the email that opened the ticket. It proves nothing; an agent verifies
+    /// it and links the reporter.
+    #[field(char, string = "Sent from (unverified)", readonly = true, copy = false)]
+    pub email_from: Option<Arc<str>>,
     /// Employees who may read and answer the ticket besides its reporter. The chatter's followers
     /// cannot say this: agents follow the tickets they work on.
     #[field(
@@ -224,6 +236,15 @@ pub struct Ticket {
         string = "Shared with"
     )]
     pub shared_partner_ids: Vec<RecId>,
+    /// The reporter's latest message has no public answer yet.
+    #[field(
+        boolean,
+        string = "Customer replied",
+        default = false,
+        readonly = true,
+        copy = false
+    )]
+    pub customer_replied: bool,
     /// Shows the share on the form only where it has an effect.
     #[field(
         boolean,
@@ -240,6 +261,7 @@ pub struct Ticket {
         index = true,
         copy = false,
         readonly = true,
+        tracking = true,
         string = "Reporting organization"
     )]
     pub organization_id: Option<RecId>,

@@ -137,7 +137,7 @@ export class ReportScreen implements ClientActionHandle {
       this.commit({ ...base, ...resolved, ...data.decodeLines(raw) });
     };
     void load().catch((error: unknown) => {
-      if (gen === this.generation && !this.disposed) this.fail(error, () => this.reload(options, renewScope));
+      if (gen === this.generation && !this.disposed) this.fail(error, () => this.reload(options, true));
     });
   }
   private commit(next: Shown): void {
@@ -198,7 +198,7 @@ export class ReportScreen implements ClientActionHandle {
       node.append(text); node.addEventListener("click", run); this.buttons.set(key, node); this.actions.append(node);
     };
     add("refresh", "Refresh", "refresh-cw", () => { if (this.shown) this.reload(this.shown.options, true); else this.failure?.retry(); });
-    this.exports = exportButtons({ env: this.env, report: this.report, options: () => this.shown ? this.requestOptions(this.shown.options) : undefined, changed: () => this.syncControls() });
+    this.exports = exportButtons({ env: this.env, report: this.report, options: () => this.shown ? this.requestOptions(this.shown.options) : undefined, rpcContext: this.rpcContext, changed: () => this.syncControls() });
     for (const [key, node] of this.exports.buttons) { this.buttons.set(key, node); this.actions.append(node); }
     this.syncControls();
   }
@@ -273,6 +273,8 @@ export class ReportScreen implements ClientActionHandle {
     const focused = this.scroller.contains(document.activeElement) ? (document.activeElement as HTMLElement).closest<HTMLElement>("[data-id]")?.dataset["id"] : undefined;
     this.scroller.replaceChildren();
     const s = this.shown;
+    // Without a "Show more" row the plain export already holds every row.
+    this.buttons.get("xlsx-all")!.hidden = !s?.lines.some(line => line.kind === "more");
     if (!s) {
       if (this.failure) {
         const card = make("div", "view-empty-card report-empty-card");

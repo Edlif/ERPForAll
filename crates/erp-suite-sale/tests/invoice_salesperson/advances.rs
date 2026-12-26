@@ -510,6 +510,29 @@ fn a_final_bill_uses_its_own_tax_rate_for_the_deducted_advance() {
 }
 
 #[test]
+fn a_copied_order_has_no_down_payment_of_the_original() {
+    run(async {
+        let f = setup().await;
+        let mut tx = f.installed.begin(SUPERUSER_ID).await.unwrap();
+        let order = confirmed_sale(&mut tx, f.company, f.customer, f.seller, f.desk).await;
+        let first = request(&mut tx, f.company, &order, true, "percentage", 30).await;
+        let _: Value = first
+            .call(&mut tx, "action_create_invoices", ())
+            .await
+            .unwrap();
+        let mut advances = Vec::new();
+        for order in [order.clone(), order.copy(&mut tx, None).await.unwrap()] {
+            amount(&mut tx, &order, "amount_total", 200).await;
+            let lines = order.related(&mut tx, "order_line").await.unwrap();
+            advances.push(lines.cells(&mut tx, "is_downpayment").await.unwrap());
+        }
+        let [product, advance] = [false, true].map(Cell::Bool);
+        assert_eq!(advances, [vec![product.clone(), advance], vec![product]]);
+        tx.rollback().await.unwrap();
+    });
+}
+
+#[test]
 fn customer_deposits_are_liabilities_and_credit_notes_reduce_available_amounts() {
     run(async {
         let f = setup().await;
@@ -697,6 +720,29 @@ fn cancellation_needs_a_disposition_and_creates_a_linked_vendor_credit() {
         tx.rollback().await.unwrap();
         drop(tx);
         f.db.cleanup().await.unwrap();
+    });
+}
+
+#[test]
+fn a_discount_with_other_taxes_leaves_room_for_an_advance() {
+    run(async {
+        let f = setup().await;
+        let mut tx = f.installed.begin(SUPERUSER_ID).await.unwrap();
+        let account = advance_account(&mut tx, f.company, true).await;
+        let tax = vat(&mut tx, f.company, true, account).await;
+        let lines = [(f.desk, 1, 30, Some(tax)), (f.desk, 1, -6, None)];
+        let order = order_of(&f, &mut tx, true, RawVals::new(), &lines).await;
+        let deposit = advance(&f, &mut tx, &order, true, "fixed", 11).await;
+        for (field, expected) in [("amount_untaxed", 10), ("amount_tax", 1)] {
+            amount(&mut tx, &deposit, field, expected).await;
+        }
+        let last = regular(&f, &mut tx, &order, true, None).await.unwrap();
+        // the discount of 6 is the only item without a tax
+        assert_eq!(
+            deducted(&mut tx, &last).await,
+            ["11", "6", "2", "16"].map(dec)
+        );
+        tx.rollback().await.unwrap();
     });
 }
 

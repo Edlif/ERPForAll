@@ -38,7 +38,7 @@ async fn offered(orm: &Orm, uid: i64, person: i64) -> (Value, Value) {
 }
 
 /// Save the dialog as `uid`; `options` are the boxes the person changed.
-async fn wizard(
+pub(super) async fn wizard(
     db: &TestDb,
     orm: &Orm,
     uid: i64,
@@ -60,7 +60,7 @@ async fn wizard(
 }
 
 /// Confirm a saved dialog as `uid` in its own transaction, like the web client: the message.
-async fn confirm(orm: &Orm, uid: i64, wizard: i64) -> erp_fields::Result<String> {
+pub(super) async fn confirm(orm: &Orm, uid: i64, wizard: i64) -> erp_fields::Result<String> {
     orm.run(erp_sdk::UserId::new(uid)?, Context::new(), async |tx| {
         let action: Value = records(tx, WIZARD, wizard)
             .call(tx, "action_register_departure", ())
@@ -178,6 +178,68 @@ fn an_officer_cannot_archive_the_linked_user() {
             "The employee is archived. The linked user is still active."
         );
         assert_eq!(state(&orm, person, worker).await, (false, true, true));
+    });
+}
+
+/// Whether the employee form shows `uid` the Restore Collaboration button for `person`.
+async fn restore_is_offered(orm: &Orm, uid: i64, person: i64) -> bool {
+    use erp_sdk::expr::{EvalContext, eval_ast, wire::ValidatedAst};
+    let mut tx = orm.begin(erp_sdk::UserId::new(uid).unwrap()).await.unwrap();
+    let active = cell(&mut tx, "hr.employee", person, "active").await == Cell::Bool(true);
+    let departure = match cell(&mut tx, "hr.employee", person, "departure_date").await {
+        Cell::Date(day) => day.to_string().into(),
+        _ => false.into(),
+    };
+    let views = erp_addon_web::metadata_test_support::test_get_views(
+        &tx.env(),
+        &mut tx,
+        "hr.employee",
+        vec![Value::list([Value::False, Value::str("form")])],
+        32 * 1024 * 1024,
+    )
+    .await
+    .unwrap();
+    tx.rollback().await.unwrap();
+    let form = serde_json::to_value(views).unwrap();
+    let button = form["views"][0]["nodes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|node| node["name"] == "action_cancel_departure")
+        .unwrap();
+    let hidden = serde_json::to_vec(&button["modifiers"]["invisible"]).unwrap();
+    let hidden = ValidatedAst::from_json(&hidden).unwrap();
+    let record = EvalContext::standard()
+        .with_var("active", active.into())
+        .with_var("departure_date", departure);
+    !eval_ast(hidden.as_expr(), &record).unwrap().is_truthy()
+}
+
+/// An officer withdraws the departure of somebody who still works, and restores an archived
+/// employee, with the button on the form.
+#[test]
+fn restore_collaboration_is_offered_while_a_departure_is_stored() {
+    run(|| async {
+        let (db, orm) = cloned_installed().await;
+        let (_, worker, officer, _, person) = attendance::people(&db, &orm).await;
+        for archive in [false, true] {
+            assert!(!restore_is_offered(&orm, officer, person).await);
+            let options = [("archive_employee", archive)];
+            let saved = wizard(&db, &orm, officer, person, &options).await;
+            confirm(&orm, officer, saved).await.unwrap();
+            assert_eq!(state(&orm, person, worker).await, (!archive, true, true));
+            assert!(restore_is_offered(&orm, officer, person).await);
+
+            let mut tx = orm
+                .begin(erp_sdk::UserId::new(officer).unwrap())
+                .await
+                .unwrap();
+            call(&mut tx, "hr.employee", person, "action_cancel_departure")
+                .await
+                .unwrap();
+            tx.commit().await.unwrap();
+            assert_eq!(state(&orm, person, worker).await, (true, true, false));
+        }
     });
 }
 
@@ -340,5 +402,80 @@ fn an_upgrade_leaves_the_option_off_in_older_dialogs() {
             .unwrap()
             .get(0);
         assert!(!on);
+    });
+}
+
+/// Before 1.11 the dialog left the contract as it was. The upgrade ends the contract of a person
+/// who left that way, archived or not, so payroll stops; restoring the employee brings the old end
+/// date back. The contract of an employee whose end date was kept on purpose stays as it is.
+#[test]
+fn an_upgrade_ends_the_contracts_of_people_who_left() {
+    run(|| async {
+        let (db, orm) = cloned_installed().await;
+        let company = xid(&db, "base", "main_company").await;
+        let left = date(2026, 6, 30);
+        let mut tx = orm.begin(SUPERUSER_ID).await.unwrap();
+        let mut contracts = Vec::new();
+        let december = date(2026, 12, 31);
+        for (name, active, end, contract_end) in [
+            ("Left", false, Some(left), None),
+            ("Kept", false, None, None),
+            ("Working", true, Some(left), Some(december)),
+        ] {
+            let mut vals = employee(name, company, None)
+                .set_cell("active", Cell::Bool(active))
+                .set_cell("departure_date", Cell::Date(left));
+            if let Some(day) = end {
+                vals = vals.set_cell("contract_date_end", Cell::Date(day));
+            }
+            let person = create(&mut tx, "hr.employee", vals).await;
+            let contract = create(
+                &mut tx,
+                "hr.employee.version",
+                named(name)
+                    .set_cell("employee_id", Cell::Id(person))
+                    .set_cell("date_start", Cell::Date(date(2026, 1, 1)))
+                    .set_cell("date_end", contract_end.map_or(Cell::Null, Cell::Date)),
+            )
+            .await;
+            contracts.push((person, contract));
+        }
+        tx.commit().await.unwrap();
+        drop(tx);
+        drop(orm);
+        db.client()
+            .await
+            .unwrap()
+            .execute(
+                "UPDATE ir_module_module SET latest_version = '1.10.0' WHERE name = 'hr'",
+                &[],
+            )
+            .await
+            .unwrap();
+        let system = system_for_pool(db.pool().clone());
+        let module = [ModuleName::new("hr").unwrap()];
+        let outcome =
+            Box::pin(system.button_immediate_upgrade(&system.system_env(Context::new()), &module))
+                .await
+                .unwrap();
+        assert!(outcome.post_commit.is_clean(), "{:?}", outcome.post_commit);
+        let orm = policy_orm(&db).await;
+        let mut tx = orm.begin(SUPERUSER_ID).await.unwrap();
+        let running = Cell::Str("running".into());
+        for ((_, contract), end) in
+            contracts
+                .iter()
+                .zip([Cell::Date(left), Cell::Null, Cell::Date(left)])
+        {
+            assert_eq!(terms(&mut tx, *contract).await, (end, running.clone()));
+        }
+        for (index, before) in [(0, Cell::Null), (2, Cell::Date(december))] {
+            let (person, contract) = contracts[index];
+            call(&mut tx, "hr.employee", person, "action_cancel_departure")
+                .await
+                .unwrap();
+            assert_eq!(terms(&mut tx, contract).await, (before, running.clone()));
+        }
+        tx.rollback().await.unwrap();
     });
 }

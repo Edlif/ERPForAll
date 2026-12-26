@@ -65,6 +65,7 @@ pub struct PurchaseRequest {
         one2many,
         comodel = "purchase.request.line",
         inverse_name = "request_id",
+        copy = true,
         string = "Requested Items"
     )]
     pub line_ids: Vec<RecId>,
@@ -358,7 +359,7 @@ async fn transition(
             }
             erp_addon_account::budget::avc::sync_pre_po_reservations(tx, records.env(), &amounts).await?;
             if target == "approved" {
-                request_exposure::check_reservations(tx, &lines).await?;
+                request_exposure::check_reservations(tx, records.env(), &lines).await?;
             }
         }
         Ok(())

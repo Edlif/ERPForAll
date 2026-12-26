@@ -1,30 +1,36 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 //! Employees without a Helpdesk role use the reporter's screen in the teams that accept them.
 use super::*;
-use erp_addon_mail::{Body, PostRequest, Posted};
+use erp_addon_mail::{Body, PostRequest, PostSubtype, PostType, Posted};
 use erp_orm::{ApiKeyId, MethodAllow, ModelAllow, PrincipalBuilder, Scope};
+use erp_sdk::prelude::Domain;
 use erp_testkit::TestDb;
 use std::collections::BTreeSet;
 
 const NOTE: &str = "Suspected misuse, do not tell the reporter.";
 
-struct World {
+pub(super) struct World {
     _db: TestDb,
-    orm: Orm,
+    pub(super) orm: Orm,
     /// Accepts employees only.
-    desk: i64,
+    pub(super) desk: i64,
     /// Accepts portal accounts only.
     support: i64,
     /// A company of the colleague without any team for employees.
     branch: i64,
-    writer: i64,
+    pub(super) writer: i64,
     colleague: (i64, i64),
-    agent: (i64, i64),
+    pub(super) agent: (i64, i64),
     customer: (i64, i64),
 }
 
 /// A user made as in Settings, and the contact they got.
-async fn employee(tx: &mut Transaction, login: &str, companies: &[i64], group: i64) -> (i64, i64) {
+pub(super) async fn employee(
+    tx: &mut Transaction,
+    login: &str,
+    companies: &[i64],
+    group: i64,
+) -> (i64, i64) {
     let members = companies
         .iter()
         .map(|id| RecId::from_real(*id).unwrap())
@@ -51,7 +57,7 @@ async fn employee(tx: &mut Transaction, login: &str, companies: &[i64], group: i
     (user, contact[0].get(0))
 }
 
-async fn world() -> World {
+pub(super) async fn world() -> World {
     let (db, installed) = common::installed(&["helpdesk"], false).await;
     let mut tx = erp_testkit::begin_audited_fixture(&installed, SUPERUSER_ID)
         .await
@@ -108,7 +114,7 @@ async fn world() -> World {
 
 impl World {
     /// Submit one ticket to the employees' team as the writer.
-    async fn ticket(&self) -> i64 {
+    pub(super) async fn ticket(&self) -> i64 {
         let mut tx = start(&self.orm, self.writer).await;
         let created = submit(&mut tx, self.desk).await.unwrap();
         tx.commit().await.unwrap();
@@ -116,7 +122,7 @@ impl World {
     }
 
     /// Change one record as the superuser.
-    async fn set(&self, model: &str, id: i64, field: &'static str, value: Cell) {
+    pub(super) async fn set(&self, model: &str, id: i64, field: &'static str, value: Cell) {
         let mut tx = erp_testkit::begin_audited_fixture(&self.orm, SUPERUSER_ID)
             .await
             .unwrap();
@@ -138,7 +144,7 @@ async fn unseen(orm: &Orm, uid: i64, ticket: i64) {
     assert_eq!(refused.kind(), ErrorKind::Access);
 }
 
-fn browse(tx: &Transaction, model: &str, id: i64) -> Records {
+pub(super) fn browse(tx: &Transaction, model: &str, id: i64) -> Records {
     tx.env().records(model).unwrap().browse([id]).unwrap()
 }
 
@@ -174,7 +180,7 @@ async fn submit(tx: &mut Transaction, team: i64) -> erp_fields::Result<Json> {
     .await
 }
 
-async fn reply(
+pub(super) async fn reply(
     tx: &mut Transaction,
     method: &str,
     ticket: i64,
@@ -368,6 +374,319 @@ fn an_employee_submits_a_ticket_and_reaches_only_their_own() {
             .unwrap_err();
         assert_eq!(refused.kind(), ErrorKind::UserError, "{refused}");
     });
+}
+
+#[test]
+fn a_manager_opens_the_helpdesk_forms_and_sees_agents_without_reading_their_accounts() {
+    use serde_json::json;
+
+    common::run(|| async {
+        let w = world().await;
+        let mut tx = erp_testkit::begin_audited_fixture(&w.orm, SUPERUSER_ID)
+            .await
+            .unwrap();
+        let company = xid(&mut tx, "base", "main_company").await;
+        let agents = xid(&mut tx, "helpdesk", "group_helpdesk_agent").await;
+        let managers = xid(&mut tx, "helpdesk", "group_helpdesk_manager").await;
+        let (other, _) = employee(&mut tx, "other", &[company], agents).await;
+        let (manager, _) = employee(&mut tx, "manager", &[company], managers).await;
+        let members = [w.agent.0, other].map(|id| RecId::from_real(id).unwrap());
+        browse(&tx, "helpdesk.team", w.desk)
+            .write(
+                &mut tx,
+                RawVals::new().set_commands("member_ids", [Command::Set(members.into())]),
+            )
+            .await
+            .unwrap();
+        tx.commit().await.unwrap();
+        drop(tx);
+
+        let mut tx = start(&w.orm, manager).await;
+        for model in [
+            "helpdesk.team",
+            "helpdesk.ticket",
+            "helpdesk.mailbox",
+            "helpdesk.incoming",
+            "helpdesk.incoming.review",
+            "helpdesk.handover",
+            "helpdesk.staff.change",
+        ] {
+            let mut views = vec![Value::list([Value::False, Value::str("form")])];
+            if model == "helpdesk.incoming" {
+                views.extend(
+                    ["list", "search"].map(|kind| Value::list([Value::False, Value::str(kind)])),
+                );
+            }
+            erp_addon_web::metadata_test_support::test_get_views(
+                &tx.env(),
+                &mut tx,
+                model,
+                views,
+                32 * 1024 * 1024,
+            )
+            .await
+            .unwrap();
+        }
+        let args = erp_orm::ir_default::json_to_value(&json!({
+            "specification": {"member_ids": {"fields": {"display_name": {}}}}
+        }));
+        let shown = browse(&tx, "helpdesk.team", w.desk)
+            .web_call(&mut tx, "web_read", &args)
+            .await
+            .unwrap();
+        let shown = erp_fields::convert::value_to_json(&shown).unwrap();
+        let names = shown[0]["member_ids"].as_array().unwrap();
+        assert_eq!(names.len(), 2);
+        for (id, name) in [(w.agent.0, "agent"), (other, "other")] {
+            assert!(names.contains(&json!({"id": id, "display_name": name})));
+            assert!(
+                !browse(&tx, "res.users", id)
+                    .has_access(&mut tx, Operation::Read)
+                    .await
+                    .unwrap()
+            );
+        }
+    });
+}
+
+#[test]
+fn only_members_and_managers_read_the_tickets_of_a_private_team() {
+    common::run(|| async {
+        let w = world().await;
+        let mut tx = erp_testkit::begin_audited_fixture(&w.orm, SUPERUSER_ID)
+            .await
+            .unwrap();
+        let company = xid(&mut tx, "base", "main_company").await;
+        let agents = xid(&mut tx, "helpdesk", "group_helpdesk_agent").await;
+        let managers = xid(&mut tx, "helpdesk", "group_helpdesk_manager").await;
+        let (member, _) = employee(&mut tx, "member", &[company], agents).await;
+        let (manager, _) = employee(&mut tx, "manager", &[company], managers).await;
+        browse(&tx, "helpdesk.team", w.desk)
+            .write(
+                &mut tx,
+                RawVals::new()
+                    .set_cell("members_only", Cell::Bool(true))
+                    .set_commands(
+                        "member_ids",
+                        [Command::Set(vec![RecId::from_real(member).unwrap()])],
+                    ),
+            )
+            .await
+            .unwrap();
+        tx.commit().await.unwrap();
+        drop(tx);
+        let ticket = w.ticket().await;
+        let id = ("ticket_id", Value::Int(ticket));
+
+        // Its members and the managers read and answer it.
+        for uid in [member, manager] {
+            let mut tx = start(&w.orm, uid).await;
+            assert_eq!(found(&mut tx, "helpdesk.ticket").await, [ticket]);
+            reply(&mut tx, "agent_reply", ticket, "We look into it.")
+                .await
+                .unwrap();
+            tx.commit().await.unwrap();
+        }
+        let mut tx = start(&w.orm, member).await;
+        browse(&tx, "helpdesk.ticket", ticket)
+            .call::<_, ()>(&mut tx, "action_resolve", ())
+            .await
+            .unwrap();
+        assert_eq!(found(&mut tx, "helpdesk.sla.cycle").await.len(), 1);
+        tx.commit().await.unwrap();
+        drop(tx);
+
+        // To an agent of another team it does not exist, nor does its service history.
+        let mut tx = start(&w.orm, w.agent.0).await;
+        assert!(found(&mut tx, "helpdesk.ticket").await.is_empty());
+        assert!(found(&mut tx, "helpdesk.sla.cycle").await.is_empty());
+        for refused in [
+            call(&mut tx, "agent_detail", std::slice::from_ref(&id)).await,
+            call(&mut tx, "portal_detail", std::slice::from_ref(&id)).await,
+            reply(&mut tx, "agent_reply", ticket, "Let me help.").await,
+        ] {
+            assert_eq!(refused.unwrap_err().kind(), ErrorKind::Access);
+        }
+
+        // A dialog must not disclose the title of an inaccessible ticket by its id.
+        for model in ["helpdesk.handover", "helpdesk.staff.change"] {
+            let dialogs = tx.env().records(model).unwrap();
+            let values = RawVals::new()
+                .set_cell("team_id", Cell::Id(w.support))
+                .set_cell("ticket_id", Cell::Id(ticket));
+            let error = tx
+                .savepoint(async |tx| dialogs.create(tx, vec![values]).await)
+                .await
+                .unwrap_err();
+            assert_eq!(error.kind(), ErrorKind::Access, "{model}: {error}");
+            assert!(found(&mut tx, model).await.is_empty());
+        }
+
+        // That agent reports a ticket to the team and follows it as every reporter does.
+        let own_id = submit(&mut tx, w.desk).await.unwrap()["id"]
+            .as_i64()
+            .unwrap();
+        let own = ("ticket_id", Value::Int(own_id));
+        let detail = reply(&mut tx, "portal_reply", own_id, "More about it.")
+            .await
+            .unwrap();
+        let answer = update(&detail, "More about it.");
+        for (method, more) in [
+            ("portal_detail", vec![]),
+            ("public_history", vec![("before_id", &answer["id"])]),
+            ("portal_file", vec![("file_id", &answer["files"][0]["id"])]),
+        ] {
+            let mut args = vec![own.clone()];
+            args.extend(more.iter().map(|(k, v)| (*k, v.as_i64().unwrap().into())));
+            call(&mut tx, method, &args).await.unwrap();
+        }
+        let refused = call(&mut tx, "agent_detail", std::slice::from_ref(&own)).await;
+        assert_eq!(refused.unwrap_err().kind(), ErrorKind::Access);
+
+        // They hand a ticket over to the team and lose sight of it. The dialog ends on the list.
+        let handed = create(
+            &mut tx,
+            "helpdesk.ticket",
+            RawVals::new()
+                .set_cell("team_id", Cell::Id(w.support))
+                .set_cell("name", Cell::Str("Complaint".into())),
+        )
+        .await;
+        comment(&mut tx, handed).await;
+        let end = move_to(&mut tx, handed, w.desk).await;
+        assert_eq!(end["res_model"], "helpdesk.ticket");
+        assert!(found(&mut tx, "helpdesk.ticket").await.is_empty());
+        assert!(found(&mut tx, "helpdesk.handover").await.is_empty());
+        tx.commit().await.unwrap();
+        drop(tx);
+
+        let mut tx = start(&w.orm, member).await;
+        let private = comment(&mut tx, handed).await;
+        assert!(!private.notified_partner_ids.contains(&w.agent.1));
+        tx.commit().await.unwrap();
+        drop(tx);
+        let mut tx = start(&w.orm, w.agent.0).await;
+        assert!(
+            !browse(&tx, "mail.message", private.message_id)
+                .has_access(&mut tx, Operation::Read)
+                .await
+                .unwrap()
+        );
+        drop(tx);
+
+        let mut tx = start(&w.orm, manager).await;
+        let record = browse(&tx, "helpdesk.ticket", handed);
+        assert_eq!(
+            record.cell(&mut tx, "user_id").await.unwrap(),
+            Cell::Id(member)
+        );
+        let end = move_to(&mut tx, handed, w.support).await;
+        assert_eq!(end["type"], "ir.actions.act_window_close");
+        assert_eq!(
+            record.cell(&mut tx, "team_id").await.unwrap(),
+            Cell::Id(w.support)
+        );
+    });
+}
+
+/// A chatter comment subscribes its author and notifies existing followers.
+async fn comment(tx: &mut Transaction, ticket: i64) -> Posted {
+    let mut post = PostRequest::new(Body::Text("Discuss within the team.".into()));
+    post.subtype = PostSubtype::Comment;
+    post.message_type = PostType::Comment;
+    browse(tx, "helpdesk.ticket", ticket)
+        .call(tx, "message_post", (post,))
+        .await
+        .unwrap()
+}
+
+#[test]
+fn making_a_team_private_and_removing_a_member_stop_their_ticket_notifications() {
+    common::run(|| async {
+        let w = world().await;
+        let ticket = w.ticket().await;
+        let mut tx = erp_testkit::begin_audited_fixture(&w.orm, SUPERUSER_ID)
+            .await
+            .unwrap();
+        let company = xid(&mut tx, "base", "main_company").await;
+        let agents = xid(&mut tx, "helpdesk", "group_helpdesk_agent").await;
+        let managers = xid(&mut tx, "helpdesk", "group_helpdesk_manager").await;
+        let member = employee(&mut tx, "member", &[company], agents).await;
+        let manager = employee(&mut tx, "manager", &[company], managers).await;
+        tx.commit().await.unwrap();
+        drop(tx);
+
+        for uid in [w.agent.0, member.0, manager.0] {
+            let mut tx = start(&w.orm, uid).await;
+            let posted = comment(&mut tx, ticket).await;
+            if uid == manager.0 {
+                assert!(posted.notified_partner_ids.contains(&w.agent.1));
+                assert!(posted.notified_partner_ids.contains(&member.1));
+            }
+            tx.commit().await.unwrap();
+        }
+        let mut tx = start(&w.orm, manager.0).await;
+        let team = browse(&tx, "helpdesk.team", w.desk);
+        let uid = RecId::from_real(member.0).unwrap();
+        team.write(
+            &mut tx,
+            RawVals::new()
+                .set_cell("members_only", Cell::Bool(true))
+                .set_commands("member_ids", [Command::link(uid)]),
+        )
+        .await
+        .unwrap();
+        let private = comment(&mut tx, ticket).await;
+        assert!(!private.notified_partner_ids.contains(&w.agent.1));
+        assert!(private.notified_partner_ids.contains(&member.1));
+        tx.commit().await.unwrap();
+        drop(tx);
+
+        let mut tx = start(&w.orm, member.0).await;
+        assert!(
+            comment(&mut tx, ticket)
+                .await
+                .notified_partner_ids
+                .contains(&manager.1)
+        );
+        tx.commit().await.unwrap();
+        drop(tx);
+
+        let mut tx = start(&w.orm, manager.0).await;
+        browse(&tx, "helpdesk.team", w.desk)
+            .write(
+                &mut tx,
+                RawVals::new().set_commands("member_ids", [Command::unlink(uid)]),
+            )
+            .await
+            .unwrap();
+        let posted = comment(&mut tx, ticket).await;
+        assert!(!posted.notified_partner_ids.contains(&member.1));
+        assert!(!posted.notified_partner_ids.contains(&w.agent.1));
+    });
+}
+
+/// The ids of every record of `model` that the caller's rules show.
+pub(super) async fn found(tx: &mut Transaction, model: &str) -> Vec<i64> {
+    let records = tx.env().records(model).unwrap();
+    records.search(tx, &Domain::TRUE).await.unwrap().ids()
+}
+
+/// Move a ticket as its form does: the button opens the dialog, and the dialog applies it.
+async fn move_to(tx: &mut Transaction, ticket: i64, team: i64) -> Json {
+    let record = browse(tx, "helpdesk.ticket", ticket);
+    let dialog = call_on(tx, record, "action_move", &[]).await.unwrap();
+    assert_eq!(dialog["context"]["default_ticket_id"], ticket);
+    let handover = create(
+        tx,
+        "helpdesk.handover",
+        RawVals::new()
+            .set_cell("ticket_id", Cell::Id(ticket))
+            .set_cell("team_id", Cell::Id(team)),
+    )
+    .await;
+    let handover = browse(tx, "helpdesk.handover", handover);
+    call_on(tx, handover, "action_apply", &[]).await.unwrap()
 }
 
 #[test]
