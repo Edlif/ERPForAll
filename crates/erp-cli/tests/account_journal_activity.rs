@@ -458,8 +458,12 @@ async fn profit_loss() {
     let b = books(&mut tx, company).await;
     let equity = account(&mut tx, b.company, "310015", "equity").await;
     posted_entry(&mut tx, &b, b.bank, equity, None, "1000", d(2024, 1, 10)).await;
-    posted_entry(&mut tx, &b, b.bank, b.income, None, "128", d(2024, 2, 1)).await;
-    posted_entry(&mut tx, &b, b.income, b.bank, None, "8", d(2024, 2, 2)).await;
+    posted_entry(&mut tx, &b, b.bank, b.income, None, "50", d(2024, 1, 31)).await;
+    let sale = posted_entry(&mut tx, &b, b.bank, b.income, None, "128", d(2024, 2, 1)).await;
+    let refund = posted_entry(&mut tx, &b, b.income, b.bank, None, "8", d(2024, 2, 2)).await;
+    let mut income_items = items_on(&mut tx, &[&sale, &refund], b.income).await.ids();
+    income_items.sort_unstable();
+    assert_eq!(income_items.len(), 2);
     posted_entry(&mut tx, &b, b.expense, b.bank, None, "40", d(2024, 2, 10)).await;
     let report = xml_id(&mut tx, "account_reporting", "report_profit_loss").await;
     let result_line = xml_id(&mut tx, "account_reporting", "profit_loss_result").await;
@@ -489,11 +493,11 @@ async fn profit_loss() {
             .find(|line| line["name"] == label)
             .unwrap_or_else(|| panic!("no line {label}"))
     };
-    // February only: the January opening equity (1000 on an equity account) is no part of it.
+    // February earnings exclude the January opening equity and the prior month's income.
     for (label, expected, drillable) in [
         ("Income", "120", false),
         ("Gross Profit", "120", false),
-        ("Operating Income", "120", false),
+        ("Operating Income", "120", true),
         ("Expenses", "40", false),
         ("Operating Expenses", "40", true),
         ("Net Profit", "80", false),
@@ -542,13 +546,22 @@ async fn profit_loss() {
     .unwrap();
     let account = &accounts["lines"][0];
     assert_eq!(numbers(account), [num("120")]);
-    assert_eq!(account["cells"][0]["drillable"], false);
+    assert_eq!(account["cells"][0]["drillable"], true);
     assert_eq!(account["caret"], json!(["open"]));
+    // Operating income reverses the sign of a single aggregate. Both levels
+    // must lead to the exact credit and debit that produced the February total.
+    for row in [income, account] {
+        assert_eq!(
+            drilled_ids(&env, &mut tx, &shown["options"], line_id(row), 0).await,
+            income_items
+        );
+    }
+    // Net profit combines two lines and has no single source domain.
     let error = runtime::report_drill(
         &env,
         &mut tx,
         &shown["options"],
-        account["id"].as_str().unwrap(),
+        line_id(line("Net Profit")),
         &json!({"cell": 0}),
     )
     .await
@@ -556,7 +569,7 @@ async fn profit_loss() {
     assert_eq!(error.kind(), erp_sdk::ErrorKind::Validation);
     assert_eq!(
         error.message(),
-        "The amount cell of line OP_INCOME is a formula; no records are behind it."
+        "The amount cell of line RESULT is a formula; no records are behind it."
     );
     tx.rollback().await.unwrap();
     let mut tx = orm.begin(UserId::new(admin).unwrap()).await.unwrap();
