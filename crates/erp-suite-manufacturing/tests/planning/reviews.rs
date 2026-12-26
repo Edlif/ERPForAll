@@ -331,6 +331,24 @@ fn adjustment_inbox_uses_the_real_manager_and_preserves_the_preparer() {
         );
         tx.commit().await.unwrap();
         drop(tx);
+        // The system has no manager role and cannot withdraw this user's submission.
+        let mut tx = orm.begin(SUPERUSER_ID).await.unwrap();
+        let other = tx
+            .env()
+            .with_company(company)
+            .unwrap()
+            .records("stock.cost.adjustment")
+            .unwrap()
+            .browse([id])
+            .unwrap();
+        let denied = other
+            .call::<_, ()>(&mut tx, "action_withdraw", ())
+            .await
+            .unwrap_err();
+        assert_eq!(denied.kind(), erp_fields::ErrorKind::Validation);
+        assert!(denied.to_string().contains("Only the preparer"));
+        tx.rollback().await.unwrap();
+
         let mut tx = orm.begin(UserId::new(manager).unwrap()).await.unwrap();
         let pending = tx
             .env()

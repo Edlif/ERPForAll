@@ -277,9 +277,7 @@ impl Transition {
     async fn action_withdraw(this: &RecordSet<Transition>, tx: &mut Transaction) -> Result<()> {
         let rec = this.ensure_one()?.as_records().clone();
         require_state(&rec, tx, Operation::Write, "submitted").await?;
-        let manager = tx
-            .has_group(rec.env(), "account.group_account_manager")
-            .await?;
+        let manager = crate::reviews::can_withdraw_others(tx, rec.env()).await?;
         tx.savepoint(async |tx| {
         let updated = tx
             .execute(

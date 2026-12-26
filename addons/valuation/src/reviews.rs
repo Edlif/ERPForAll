@@ -2,6 +2,15 @@
 //! The optional inbox records the same manager decision as the source form.
 use erp_sdk::prelude::*;
 
+/// The system can withdraw its own submissions. It has no user groups and cannot
+/// act as an accounting manager on someone else's behalf.
+pub(super) async fn can_withdraw_others(tx: &mut Transaction, env: &Env) -> Result<bool> {
+    if env.principal().kind() == erp_sdk::PrincipalKind::System {
+        return Ok(false);
+    }
+    tx.has_group(env, "account.group_account_manager").await
+}
+
 fn inbox(source: &Records) -> Result<Option<Records>> {
     let env = source.env();
     env.registry()

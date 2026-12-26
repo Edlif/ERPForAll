@@ -133,7 +133,7 @@ pub(super) async fn withdraw(env: &Env, tx: &mut Transaction, id: i64) -> Result
         .check_access(tx, Operation::Write)
         .await?;
     let rows=tx.query("SELECT state,submitted_by,id FROM stock_cost_adjustment WHERE landed_document_id=$1 ORDER BY id FOR UPDATE",&[&id]).await?;
-    let manager = tx.has_group(env, "account.group_account_manager").await?;
+    let manager = crate::reviews::can_withdraw_others(tx, env).await?;
     let mut posted = false;
     let mut pending: Vec<i64> = Vec::new();
     for r in rows {
