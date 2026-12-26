@@ -787,7 +787,23 @@ fn an_order_uses_the_budget_year_of_its_request_and_the_calendar_day_of_the_comp
         let blocked = quote(&mut tx, &requests[2]).await;
         let refused = call(&mut tx, &blocked, "button_confirm").await.unwrap_err();
         assert!(refused.message().contains("approve a new one"), "{refused}");
+        // Reducing the January order left one approved unit at 50. Reopening the
+        // December budget reserves it alongside the other request's 20, exactly once.
+        let source = requests[1].related(&mut tx, "line_ids").await.unwrap();
+        assert_eq!(
+            source.cell(&mut tx, "remaining_qty").await.unwrap(),
+            number(1)
+        );
         call(&mut tx, &old, "action_budget_reopen").await.unwrap();
+        assert_eq!(stages(&mut tx, old_lines[1]).await, amounts(70, 80, 0));
+        call(&mut tx, &old, "action_refresh_practical")
+            .await
+            .unwrap();
+        assert_eq!(stages(&mut tx, old_lines[1]).await, amounts(70, 80, 0));
+        assert_eq!(stages(&mut tx, new_lines[1]).await, amounts(0, 70, 0));
+
+        // Closing that request releases only its unused unit. The existing PO stays committed.
+        call(&mut tx, &requests[1], "action_close").await.unwrap();
         assert_eq!(stages(&mut tx, old_lines[1]).await, amounts(20, 80, 0));
         call(&mut tx, &blocked, "button_confirm").await.unwrap();
         assert_eq!(stages(&mut tx, old_lines[1]).await, amounts(0, 100, 0));
