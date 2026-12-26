@@ -1538,7 +1538,10 @@ async fn budgets() {
         })
         .await
         .unwrap_err();
-    assert!(denied.message().contains("cannot be transferred"), "{denied}");
+    assert!(
+        denied.message().contains("cannot be transferred"),
+        "{denied}"
+    );
     assert_eq!(
         draft_line.cell(&mut tx, "budget_id").await.unwrap(),
         Cell::Id(other.int().unwrap())
