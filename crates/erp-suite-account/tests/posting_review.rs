@@ -1489,12 +1489,19 @@ async fn budgets() {
         .set_cell("date_to", Cell::Date(Date::from_ymd(2024, 12, 31).unwrap()))
         .set_cell("planned_amount", Cell::Decimal(Decimal::from(80)));
     let lines = tx.env().records("account.budget.line").unwrap();
-    let denied = lines
-        .with_context([("default_budget_id", Value::Int(id))])
-        .create(&mut tx, vec![extra.clone()])
+    // The owner check follows the insert. Roll back the whole refused create
+    // before trying the same line on a draft in this transaction.
+    let denied = tx
+        .savepoint(async |tx| {
+            lines
+                .with_context([("default_budget_id", Value::Int(id))])
+                .create(tx, vec![extra.clone()])
+                .await
+        })
         .await
         .unwrap_err();
     assert!(denied.message().contains("approved or closed"), "{denied}");
+    assert!(!tx.is_poisoned());
     assert_eq!(
         active.related(&mut tx, "line_ids").await.unwrap().ids(),
         [line_id]
@@ -1523,13 +1530,15 @@ async fn budgets() {
         )
         .await
         .unwrap();
-    assert!(
-        tx.savepoint(async |tx| draft_line
-            .write(tx, RawVals::new().set_cell("budget_id", Cell::Id(id)))
-            .await)
-            .await
-            .is_err()
-    );
+    let denied = tx
+        .savepoint(async |tx| {
+            draft_line
+                .write(tx, RawVals::new().set_cell("budget_id", Cell::Id(id)))
+                .await
+        })
+        .await
+        .unwrap_err();
+    assert!(denied.message().contains("cannot be transferred"), "{denied}");
     assert_eq!(
         draft_line.cell(&mut tx, "budget_id").await.unwrap(),
         Cell::Id(other.int().unwrap())
