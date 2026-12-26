@@ -296,6 +296,9 @@ fn a_manager_takes_over_the_corrected_organization_of_a_reporter() {
             .await
             .unwrap_err();
         assert_eq!(refused.kind(), ErrorKind::Access, "{refused}");
+        // The refused action locked the ticket. Wait for PostgreSQL to release
+        // that lock before the manager tries to take it with NOWAIT.
+        tx.rollback().await.unwrap();
         drop(tx);
         let mut tx = start(&w.orm, manager).await;
         browse(&tx, "helpdesk.ticket", ticket)
