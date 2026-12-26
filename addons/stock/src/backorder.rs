@@ -265,12 +265,26 @@ pub(super) async fn guard_identity(
     }
     let linked = moves.browse(linked)?;
     for field in fields {
-        if let Some(value) = vals.get(field)
-            && linked
-                .cells(tx, field)
-                .await?
-                .iter()
-                .any(|old| old != value)
+        let Some(value) = vals.get(field) else {
+            continue;
+        };
+        if field == "location_dest_id"
+            && let Some(id) = crate::move_counters::cell_id(value)
+            && crate::header_follow::follows_destination(tx, moves, id)
+        {
+            moves
+                .env()
+                .records("stock.location")?
+                .browse([id])?
+                .check_access(tx, Operation::Read)
+                .await?;
+            continue;
+        }
+        if linked
+            .cells(tx, field)
+            .await?
+            .iter()
+            .any(|old| old != value)
         {
             return Err(Error::validation(
                 "This warehouse demand retains its original product, unit, company, transfer and route.",

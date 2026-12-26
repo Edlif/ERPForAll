@@ -410,6 +410,12 @@ reservations and no link to the returned moves. They name the first move of the 
 that sent the goods first therefore counts them as delivered or received again. Inventory 1.22 adds
 this link to earlier transfers.
 
+On an open replacement, change the destination on the transfer so its moves, reservations and
+putaway suggestions follow the new destination. Choose an active internal bin of the same company
+for a receipt or another active customer location of that company or shared across companies for
+a delivery. The source stays where the return arrived. Backorders and warehouse stages keep their
+original route. No upgrade is needed for this change.
+
 <a id="not-yet"></a>
 ## Not yet available
 

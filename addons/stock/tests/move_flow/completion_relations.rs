@@ -421,6 +421,45 @@ async fn returned(f: &Fixture, tx: &mut Transaction, picking: i64) -> (i64, i64)
 }
 
 #[tokio::test]
+async fn returning_an_internal_return_cannot_send_the_goods_back_to_their_source_bin() {
+    let f = fixture().await;
+    let mut tx = f.h.begin().await.unwrap();
+    let bin = location(&mut tx, "Storage", "internal").await;
+    let kind = create(
+        &mut tx,
+        "stock.picking.type",
+        RawVals::new()
+            .set_cell("name", text("Store"))
+            .set_cell("code", text("internal"))
+            .set_cell("sequence_code", text("INT"))
+            .set_cell("company_id", Cell::Id(f.company))
+            .set_cell("default_location_src_id", Cell::Id(f.l))
+            .set_cell("default_location_dest_id", Cell::Id(bin)),
+    )
+    .await;
+    f.stock(&mut tx, f.p, "2").await;
+    let transfer = f.picking(&mut tx, kind, f.l, bin).await;
+    f.move_in(&mut tx, Some(transfer), f.p, f.l, bin, "2").await;
+    f.validate(&mut tx, transfer).await.unwrap();
+    let (back, _) = returned(&f, &mut tx, transfer).await;
+    f.validate(&mut tx, back).await.unwrap();
+    let (again, _) = returned(&f, &mut tx, back).await;
+    let error = f
+        .write_as(
+            &mut tx,
+            "stock.picking",
+            &[again],
+            RawVals::new().set_cell("location_dest_id", Cell::Id(f.l)),
+            false,
+        )
+        .await
+        .unwrap_err();
+    user_error(&error, "route");
+    f.validate(&mut tx, again).await.unwrap();
+    assert_eq!(on_hand(&mut tx, f.p, bin, None).await, dec("2"));
+}
+
+#[tokio::test]
 async fn returned_goods_go_back_to_the_owner_they_left() {
     let f = fixture().await;
     let mut tx = f.h.begin().await.unwrap();

@@ -722,6 +722,93 @@ async fn missing(tx: &mut Transaction, order: &Records) -> bool {
     order.cell(tx, "receipt_missing").await.unwrap() == Cell::Bool(true)
 }
 
+#[test]
+fn a_vendor_replacement_can_arrive_at_another_bin_without_changing_its_demand() {
+    run(async {
+        let (db, orm, buyer) = installed().await;
+        let fx = fixture(&orm).await;
+        let mut setup = orm.begin(SUPERUSER_ID).await.unwrap();
+        let env = setup.env().with_company(fx.company).unwrap();
+        let bin = create(
+            &mut setup,
+            &env,
+            "stock.location",
+            RawVals::new()
+                .set_cell("name", Cell::Str("Replacement shelf".into()))
+                .set_cell("usage", Cell::Str("internal".into()))
+                .set_cell("company_id", Cell::Id(fx.company)),
+        )
+        .await
+        .ids()[0];
+        setup.commit().await.unwrap();
+        drop(setup);
+
+        let mut tx = orm
+            .begin_with(buyer, Context::new().with_company_id(fx.company))
+            .await
+            .unwrap();
+        let (line, receipt) = confirm_order(&mut tx, &fx, 3).await;
+        finish(&mut tx, &receipt).await;
+        let (returned, moves) = reverse(&mut tx, &receipt, "action_return").await;
+        set_demand(&mut tx, &moves[0], 2).await;
+        finish(&mut tx, &returned).await;
+        let (replacement, moves) = reverse(&mut tx, &returned, "action_exchange").await;
+        let supplier = replacement.cell(&mut tx, "location_id").await.unwrap();
+        let destination = RawVals::new().set_cell("location_dest_id", Cell::Id(bin));
+        for (record, values) in [
+            (
+                &replacement,
+                RawVals::new().set_cell("location_id", Cell::Id(bin)),
+            ),
+            (
+                &replacement,
+                RawVals::new().set_cell("location_dest_id", supplier),
+            ),
+            (
+                &moves[0],
+                RawVals::new().set_cell("is_scrap", Cell::Bool(true)),
+            ),
+            (&moves[0], destination.clone()),
+        ] {
+            let error = tx
+                .savepoint(async |tx| record.write(tx, values).await)
+                .await
+                .unwrap_err();
+            assert!(error.message().contains("route"), "{error}");
+        }
+        for _ in 0..2 {
+            replacement
+                .write(&mut tx, destination.clone())
+                .await
+                .unwrap();
+        }
+        let details = replacement.related(&mut tx, "move_line_ids").await.unwrap();
+        assert_eq!(details.len(), 1);
+        for record in [&replacement, &moves[0], &details] {
+            assert_eq!(
+                record.cell(&mut tx, "location_dest_id").await.unwrap(),
+                Cell::Id(bin)
+            );
+        }
+        finish(&mut tx, &replacement).await;
+        assert_eq!(received(&mut tx, &line).await, Cell::Decimal(3.into()));
+        assert_eq!(
+            tx.query(
+                "SELECT sum(quantity) FROM stock_quant WHERE product_id=$1 AND location_id=$2",
+                &[&fx.bolt, &bin]
+            )
+            .await
+            .unwrap()[0]
+                .get::<_, Decimal>(0),
+            Decimal::from(2)
+        );
+        tx.rollback().await.unwrap();
+        drop(tx);
+        drop(orm);
+        db.cleanup().await.unwrap();
+    });
+}
+
 /// The vendor replaced the goods that went back: the order receives them once only.
 #[test]
 fn a_replaced_vendor_return_is_not_received_a_second_time() {

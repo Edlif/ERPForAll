@@ -50,10 +50,33 @@ const FOLLOWERS: &str = "SELECT m.id, m.company_id, m.state <> 'draft', \
        AND m.is_scrap IS NOT TRUE \
      ORDER BY m.id";
 
-/// Moves of `$1` whose route is fixed: a stage of a staged order, or the rest of earlier work.
-const FIXED_ROUTE: &str = "SELECT 1 FROM stock_move m WHERE m.id = ANY($1) \
-     AND (m.backorder_root_move_id IS NOT NULL OR EXISTS ( \
-       SELECT 1 FROM stock_warehouse_transfer_stage s WHERE s.picking_id = m.picking_id)) LIMIT 1";
+/// A replacement shares the original demand but is free to arrive at another bin or customer
+/// location. Its source is where the return arrived. Stages and actual backorders stay fixed.
+const FIXED_ROUTE: &str = "SELECT 1 FROM stock_move m WHERE m.id = ANY($1)
+     AND (EXISTS (SELECT 1 FROM stock_warehouse_transfer_stage s WHERE s.picking_id = m.picking_id)
+       OR (m.backorder_root_move_id IS NOT NULL AND NOT EXISTS (
+         SELECT 1 FROM stock_picking p
+         JOIN stock_picking returned ON returned.id = p.return_id
+         JOIN stock_location src ON src.id = m.location_id
+         JOIN stock_location old ON old.id = m.location_dest_id
+         JOIN stock_location dest ON dest.id = $3 AND dest.active AND dest.usage = old.usage
+         WHERE p.id = m.picking_id AND p.backorder_id IS NULL AND returned.return_id IS NOT NULL
+           AND m.id = ANY($2) AND m.location_id = returned.location_dest_id
+           AND (src.usage, dest.usage) IN (('supplier', 'internal'), ('internal', 'customer'))
+           AND (dest.company_id = m.company_id OR (dest.usage = 'customer' AND dest.company_id IS NULL))
+       ))) LIMIT 1";
+
+/// Only the header write that checked the route also redirects the detailed operations.
+#[derive(Default)]
+struct HeaderDestination {
+    moves: Vec<i64>,
+    destination: Option<i64>,
+}
+
+pub(super) fn follows_destination(tx: &mut Transaction, moves: &Records, destination: i64) -> bool {
+    let change = tx.extension::<HeaderDestination>();
+    change.destination == Some(destination) && change.moves == moves.ids()
+}
 
 /// Where an open transfer brings the goods of the moves `$1`, when their new source `$2` does not
 /// contain that place: a move finds stock at its source and below it.
@@ -198,9 +221,18 @@ async fn guard_route(
     if moved.is_empty() {
         return Ok(());
     }
-    if !tx.query(FIXED_ROUTE, &[&moved]).await?.is_empty() {
+    let destination_only: Vec<i64> = moves
+        .iter()
+        .filter(|m| m.takes[DESTINATION] && !m.takes[SOURCE] && !m.takes[TYPE])
+        .map(|m| m.id)
+        .collect();
+    if !tx
+        .query(FIXED_ROUTE, &[&moved, &destination_only, &destination])
+        .await?
+        .is_empty()
+    {
         return Err(Error::user(
-            "This transfer is a step of a warehouse route or continues an earlier transfer, so its operation type and locations are fixed. Change the location of each line in Detailed Operations instead.",
+            "This change would break the transfer's route. A replacement receipt or delivery can change only to another destination of the same kind. Change the location of each line in Detailed Operations for a warehouse stage or backorder.",
         ));
     }
     for (moves, target, linked, other) in [
@@ -380,7 +412,19 @@ async fn write_moves(
             // the old type's date; a type that reserves by date sets its own again
             row.insert("reservation_date".into(), Cell::Null);
         }
-        model.browse(ids)?.write(tx, row).await?;
+        let records = model.browse(ids)?;
+        if takes[DESTINATION] {
+            let change = HeaderDestination {
+                moves: records.ids(),
+                destination: row.get("location_dest_id").and_then(cell_id),
+            };
+            let previous = std::mem::replace(tx.extension::<HeaderDestination>(), change);
+            let result = records.write(tx, row).await;
+            *tx.extension::<HeaderDestination>() = previous;
+            result?;
+        } else {
+            records.write(tx, row).await?;
+        }
     }
     tx.flush().await
 }

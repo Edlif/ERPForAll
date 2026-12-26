@@ -505,6 +505,36 @@ fn a_replaced_return_is_not_sent_a_second_time() {
             reversal.related(&mut tx, "return_ids").await.unwrap().ids(),
             [replacement]
         );
+        // The replacement goes to a different customer location. Its reserved lines follow it.
+        let dock = tx
+            .env()
+            .records("stock.location")
+            .unwrap()
+            .create(
+                &mut tx,
+                vec![
+                    RawVals::new()
+                        .set_cell("name", Cell::Str("Customer receiving dock".into()))
+                        .set_cell("usage", Cell::Str("customer".into()))
+                        .set_cell("company_id", Cell::Null),
+                ],
+            )
+            .await
+            .unwrap()
+            .ids()[0];
+        let shipment = sale.record(&tx, "stock.picking", replacement);
+        write(
+            &mut tx,
+            &shipment,
+            RawVals::new().set_cell("location_dest_id", Cell::Id(dock)),
+        )
+        .await
+        .unwrap();
+        let details = shipment.related(&mut tx, "move_line_ids").await.unwrap();
+        assert_eq!(
+            many2one(&mut tx, &details, "location_dest_id").await,
+            Some(dock)
+        );
         tx.commit().await.unwrap();
         drop(tx);
         assert!(!sale.missing().await, "the open replacement sends them");
