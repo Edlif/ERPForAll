@@ -104,7 +104,7 @@
               <group><field name="description"/><field name="next_action" readonly="1"/><field name="next_update_at" readonly="1"/></group>
             </page>
             <page name="public_history" string="Customer history" groups="helpdesk.group_helpdesk_agent" invisible="not id">
-              <field name="reference" readonly="1" widget="helpdesk.customer_history" nolabel="1"/>
+              <field name="reference" readonly="1" widget="helpdesk.customer_history"/>
             </page>
             <page name="portal_contacts" string="Portal access" groups="helpdesk.group_helpdesk_manager">
               <field name="portal_named_only"/>
