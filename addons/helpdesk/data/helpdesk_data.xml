@@ -1,6 +1,12 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- SPDX-License-Identifier: MIT OR Apache-2.0 -->
 <erp noupdate="1">
+  <record id="activity_assignment" model="mail.activity.type">
+    <field name="name">Ticket assignment</field>
+    <field name="summary">Review your assigned ticket</field>
+    <field name="res_model">helpdesk.ticket</field>
+    <field name="sequence" eval="50"/>
+  </record>
   <record id="sequence_ticket" model="ir.sequence">
     <field name="name">Helpdesk tickets</field><field name="code">helpdesk.ticket</field>
     <field name="prefix">HD-</field><field name="padding">6</field>

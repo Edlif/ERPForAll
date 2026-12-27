@@ -93,7 +93,12 @@ pub(crate) async fn company_agents(
     within: Option<Vec<i64>>,
 ) -> Result<Vec<i64>> {
     let company = one(&team.related(tx, "company_id").await?)?;
-    let env = team.env().sudo(true);
+    // Group resolution switches subjects. Never impose the caller's other selected
+    // companies on a member who works only in the ticket's company.
+    let env = team
+        .env()
+        .sudo(true)
+        .with_context([("allowed_company_ids", Value::list([Value::Int(company)]))]);
     let mut domain = Domain::field("active")?.eq(true)
         & Domain::field("share")?.eq(false)
         & Domain::condition("company_ids", Operator::In, vec![company])?;
@@ -119,6 +124,17 @@ pub(crate) async fn company_agents(
 pub(crate) async fn assign(tx: &mut Transaction, ticket: &Records) -> Result<()> {
     let team = ticket.related(tx, "team_id").await?;
     fence_team(tx, &team).await?;
+    if team.cell(tx, "manual_assignment").await? == Cell::Bool(true) {
+        return super::workflow::managed_write(
+            tx,
+            ticket,
+            RawVals::new().set_cell("user_id", Cell::Null).set_cell(
+                "assignment_reason",
+                Cell::Str("Awaiting manual triage.".into()),
+            ),
+        )
+        .await;
+    }
     let tags = ticket.related(tx, "tag_ids").await?;
     let mut candidates = eligible(tx, &team).await?;
     for tag in tags.iter() {
@@ -182,14 +198,14 @@ pub(crate) async fn restrict_followers(tx: &mut Transaction, changed: &Records) 
     let rows = tx.query(
         "SELECT u.id::bigint, f.partner_id::bigint, u.active AND c.user_id IS NOT NULL AS eligible,
                 (m.user_id IS NOT NULL OR t.user_id IS NOT DISTINCT FROM u.id) AS assigned,
-                array_agg(t.id::bigint ORDER BY t.id)
+                array_agg(t.id::bigint ORDER BY t.id), t.company_id::bigint
          FROM helpdesk_ticket t JOIN helpdesk_team team ON team.id = t.team_id
          JOIN mail_followers f ON f.res_model = 'helpdesk.ticket' AND f.res_id = t.id
          JOIN res_users u ON u.partner_id = f.partner_id AND NOT u.share
          LEFT JOIN res_company_users_rel c ON c.cid = t.company_id AND c.user_id = u.id
          LEFT JOIN helpdesk_team_user_rel m ON m.team_id = t.team_id AND m.user_id = u.id
          WHERE team.members_only AND (t.team_id = ANY($1::bigint[]) OR t.id = ANY($2::bigint[]))
-         GROUP BY 1, 2, 3, 4 ORDER BY 1, 2, 3, 4",
+         GROUP BY 1, 2, 3, 4, 6 ORDER BY 1, 2, 3, 4, 6",
         &[&teams, &tickets],
     ).await?;
     let env = changed.env();
@@ -203,7 +219,10 @@ pub(crate) async fn restrict_followers(tx: &mut Transaction, changed: &Records) 
         } else {
             "helpdesk.group_helpdesk_manager"
         };
-        if eligible && tx.user_has_group(env, uid, group).await? {
+        let company: i64 = row.try_get(5).map_err(|_| invalid())?;
+        let scoped =
+            env.with_context([("allowed_company_ids", Value::list([Value::Int(company)]))]);
+        if eligible && tx.user_has_group(&scoped, uid, group).await? {
             continue;
         }
         let partner: i64 = row.try_get(1).map_err(|_| invalid())?;
@@ -244,6 +263,18 @@ impl Team {
     async fn _check_calendar(this: &RecordSet<Team>, tx: &mut Transaction) -> Result<()> {
         for team in this.as_records().iter() {
             Policy::load(tx, &team).await?;
+        }
+        Ok(())
+    }
+
+    #[constrains("waiting_days")]
+    async fn _check_waiting_days(this: &RecordSet<Team>, tx: &mut Transaction) -> Result<()> {
+        for team in this.as_records().iter() {
+            if !(0..=365).contains(&integer(tx, &team, "waiting_days").await?) {
+                return Err(Error::validation(
+                    "Choose from 0 to 365 days before resolving a waiting ticket.",
+                ));
+            }
         }
         Ok(())
     }

@@ -212,6 +212,17 @@ impl StaffChange {
             return Err(Error::validation("Choose the team that owns this record."));
         }
         fence_team(tx, &team).await?;
+        let remove = change.cell(tx, "remove").await? == Cell::Bool(true);
+        if field == "user_id" && remove {
+            // Clear the assignment through the normal ticket workflow. Removing a team
+            // member or specialist still requires a specific, eligible user below.
+            target
+                .write(tx, RawVals::new().set_cell(field, Cell::Null))
+                .await?;
+            return Ok(Value::Json(Arc::new(
+                json!({"type":"ir.actions.act_window_close"}),
+            )));
+        }
         let id = match change.cell(tx, "agent_key").await? {
             Cell::Str(key) => key.parse::<i64>().ok(),
             _ => None,
@@ -227,11 +238,7 @@ impl StaffChange {
             .with_context_replaced(Context::new())
             .sudo(true)
             .with_company(one(&team.related(tx, "company_id").await?)?)?;
-        let remove = change.cell(tx, "remove").await? == Cell::Bool(true);
         if field == "user_id" {
-            if remove {
-                return Err(Error::validation("Choose an agent to assign this ticket."));
-            }
             target
                 .write(tx, RawVals::new().set_cell(field, Cell::Id(id)))
                 .await?;
