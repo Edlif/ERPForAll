@@ -1447,7 +1447,9 @@ async function heldLineForm(widget = "char") {
     return new Response(JSON.stringify(payload), { headers: { "Content-Type": "application/json" } });
   }, () => {});
   const line = { id: 1, title: "First", shelf: "A-1", rare: false, note: "", tag_ids: [], language: "", code: "" };
-  const { node } = fieldWidgets.get("one2many").render({ field: target, value: [line], change, rpc, context: {}, run, messages: relationEnvironment().messages, report: error => { reports.push(error); } });
+  const messages = new MessageServices(document.body, error => { reports.push(error); });
+  onTestFinished(() => messages.dispose());
+  const { node } = fieldWidgets.get("one2many").render({ field: target, value: [line], change, rpc, context: {}, run, messages, report: error => { reports.push(error); } });
   document.body.append(node);
   node.querySelector<HTMLElement>(".x2many-open-form")!.click();
   await Promise.all(jobs);
@@ -1557,7 +1559,7 @@ test("Save & Close waits for the answer to a change made meanwhile", async () =>
 async function probedLineForm() {
   const drawn: WidgetEnvironment[] = [];
   fieldWidgets.add("live_test", { kinds: ["char"], render: env => { drawn.push(env); return { node: document.createElement("span"), dispose() {} }; } });
-  onTestFinished(() => fieldWidgets.remove("live_test"));
+  onTestFinished(() => { fieldWidgets.remove("live_test"); });
   return { ...await heldLineForm("live_test"), drawn };
 }
 
