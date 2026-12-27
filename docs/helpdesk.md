@@ -26,6 +26,38 @@ whatever their stage. The queue also has filters for approaching SLA deadlines a
 updates. **Reporting → Resolution history** preserves previous resolution cycles when a customer
 reopens a ticket.
 
+### Choose manual triage or automatic routing
+
+Enable **Assign tickets manually** on a team to leave incoming requests in **Unassigned**.
+Existing owners stay in place. An agent can take a ticket or choose **Assign agent** and select
+an eligible teammate. Use **Remove this agent** in that dialog to return a ticket to the queue.
+An assignment creates an activity for its owner, due today. Reassigning, clearing or resolving
+the ticket retires that activity. An agent with several companies selected can assign an agent
+who belongs only to the ticket company.
+
+### Resolve requests after waiting
+
+Upgrade the Helpdesk addon, deploy the matching assets and run the job worker. Leave **Resolve
+after waiting (days)** at zero for manual resolution. On a team that uses seven days, enter
+`7`. The hourly job resolves active tickets that have spent at least seven full days waiting.
+Review existing wait times before enabling or shortening the interval. A request already waiting
+long enough can be resolved on the next run. Tickets with no recorded wait start, including old
+imports, stay manual until a new wait begins.
+
+The waiting period runs independently of business hours and the SLA pause. A public customer
+reply reopens the request, a support reply restarts the countdown and a promised update suspends
+automatic resolution until another support reply or wait. Resolution follows the normal stage,
+history and service-cycle workflow.
+
+### Record time on the right project
+
+With Helpdesk Timesheets installed, upgrade `helpdesk_timesheet` along with `helpdesk`. A manager
+with Project access can set **Default timesheet project** and optionally **Default timesheet task**
+on a support team. This applies to new time entries even on existing tickets. A ticket's own
+follow-up task or project takes precedence. The agent must be able to read the selected work.
+Check the customer, company and project access with a sample entry before configuring a client
+queue. Existing entries remain unchanged. Leave the project empty for internal queues.
+
 ### Keep a team's tickets private
 
 Every Helpdesk agent of a company can read and answer the tickets of all its teams. For an HR desk or
@@ -61,7 +93,8 @@ send a reporter the **Customer ticket link** from the customer conversation.
 
 Selecting **Helpdesk** in [Advanced setup](install.md#guided-setup-and-database-manager) installs the ERP application. For the separate customer frontend, follow the [portal integration guide](../integrations/portal/README.md). Verify access with a portal user linked to a contact in the ticket company.
 
-Use the ticket form's customer reply for updates the customer should see. Use the internal chatter
+Open **Customer history** on a saved ticket to review public updates and files. Select **Load
+earlier updates** for older correspondence. Use **Reply to customer** to send a new update. Use the internal chatter
 for agent collaboration. A portal reporter opens **My Support Tickets** to see progress, reply or
 rate the outcome. A public reply can contain a file of up to 512 KiB. The same selected file is included when
 an agent replies by email. Under **Helpdesk →
