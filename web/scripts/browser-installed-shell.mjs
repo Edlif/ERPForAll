@@ -117,6 +117,60 @@ async function checkShell() {
   assert.ok(evidence.timings.at(-1).requests.some(r=>r.path.endsWith("/web_search_read")));
   evidence.scenarios.push(`Paged ${fixture.list_records} seeded contacts in ${size}-row pages`);
   await audit(admin,"desktop contact list",".list-table");
+  phase = "personal-dashboard";
+  await admin.locator(".personal-pin").click();
+  const add = admin.getByRole("dialog").getByRole("button", {name:"Add",exact:true});
+  const savedBoard = admin.waitForResponse(r => r.url().endsWith("/web.personal.dashboard/erp_save_personal_dashboard"));
+  await add.click();
+  assert.equal((await savedBoard).status(), 200);
+  await admin.goto(url(fixture.dashboard));
+  await admin.locator(".personal-card .list-table tbody [data-record-open]").first().waitFor();
+  await admin.getByRole("button",{name:"Edit layout",exact:true}).first().click();
+  await admin.getByRole("button",{name:"Wider",exact:true}).click();
+  const resized = admin.waitForResponse(r => r.url().endsWith("/web.personal.dashboard/erp_save_personal_dashboard"));
+  await admin.getByRole("button",{name:"Save dashboard layout",exact:true}).click();
+  assert.equal((await resized).status(), 200);
+  await admin.reload();
+  const personal = admin.locator(".personal-card");
+  await personal.locator(".list-table tbody [data-record-open]").first().waitFor();
+  assert.equal(await personal.evaluate(node => node.style.getPropertyValue("--card-width")), "7");
+  await audit(admin,"personal dashboard controls",".personal-toolbar");
+  evidence.scenarios.push("Saved a contact list to a private dashboard and restored its resized card");
+  phase = "personal-dashboard-drafts";
+  const work = await admin.context().newPage();
+  await work.goto(url(fixture.contacts,fixture.partner));
+  for (let i = 0; i < 2; i++) {
+    await work.locator(".personal-pin").click();
+    const inserted = work.waitForResponse(r => r.url().endsWith("/web.personal.dashboard/erp_save_personal_dashboard"));
+    await work.getByRole("dialog").getByRole("button",{name:"Add",exact:true}).click();
+    assert.equal((await inserted).status(), 200);
+    await work.getByRole("dialog").waitFor({state:"hidden"});
+  }
+  await work.goto(url(fixture.dashboard));
+  const forms = work.locator(".personal-card").filter({has:work.locator(".record-form")});
+  await forms.nth(1).waitFor();
+  const field = i => forms.nth(i).locator('.record-form input[name="name"]');
+  for (let i = 0; i < 2; i++) {
+    const edit = forms.nth(i).locator(".status-btn-edit");
+    if (await edit.isVisible()) await edit.click();
+    await field(i).fill("Contoh edit " + i);
+    await field(i).press("Tab");
+  }
+  await work.locator(".personal-card.has-draft").nth(1).waitFor();
+  await work.locator(".personal-toolbar").getByRole("button",{name:"Refresh",exact:true}).click();
+  await forms.nth(1).locator(".personal-status").filter({hasText:"Refresh pending"}).waitFor();
+  for (let i = 0; i < 2; i++) {
+    assert.equal(await field(i).inputValue(), "Contoh edit " + i);
+    const response = work.waitForResponse(r => r.url().endsWith("/res.partner/web_save"));
+    await forms.nth(i).locator(".status-btn-save").first().click();
+    const reply = await response;
+    assert.equal(reply.status(), i === 0 ? 200 : 409);
+    if (i === 1) assert.equal((await reply.json()).name, "erp.exceptions.LockError");
+    await forms.nth(0).locator(".personal-status").filter({hasText:"Refresh pending"}).waitFor({state:"hidden"});
+  }
+  assert.equal(await field(1).inputValue(), "Contoh edit 1");
+  await work.close();
+  evidence.scenarios.push("Two independent drafts survived refresh, the first saved and a stale second save was refused");
   phase = "large-form";
   await measure(admin,phase,async()=>{
     await admin.goto(url(fixture.sales,fixture.order));
@@ -148,6 +202,10 @@ async function checkShell() {
   evidence.scenarios.push("Invalid email corrected and preferences saved");
   phase = "reader-login";
   const reader = await signIn("shell-reader","fixture-shell-reader",390);
+  await reader.goto(url(fixture.dashboard));
+  await reader.locator(".personal-placeholder").waitFor();
+  assert.equal(await reader.locator(".personal-card").count(), 0);
+  evidence.scenarios.push("A second user sees an empty personal dashboard");
   await reader.goto(url(fixture.contacts,fixture.partner)); await reader.locator(".record-form").waitFor();
   const attrs = await reader.locator("html").evaluate(el=>[el.lang,el.dir]);
   assert.deepEqual(attrs,["ar-001","rtl"]);
