@@ -2918,6 +2918,11 @@ const SUDO_SITES: &[(&str, usize, &str)] = &[
         "Reached only from `restore_original` and `restore_originals`, which require an HR manager; after read access to the company, employee and leave type (same company, one of the caller's), creates one historical request receipt and its decision rows from the parsed fixed fields. A linked decision maker must be readable by the caller.",
     ),
     (
+        "hr/employee.rs::archive_logins",
+        1,
+        "After checking and locking writable employees, check for other active employments across companies and lock those records. Only linked login IDs still active in this batch are selected. The user write runs with the caller's rights.",
+    ),
+    (
         "hr/employee.rs::write",
         1,
         "After write access to the employee and before a wage or contract date is written on it, reads only whether that employee has a contract that counts, which decides the refusal; nothing about the contract is returned.",

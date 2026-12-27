@@ -51,6 +51,9 @@ pub struct HrDepartureWizard {
         selection = [
             ("archive", "The linked user can be archived."),
             ("shared", "This user also has an active employee record in another company."),
+            ("required", "Archiving the last active employee also archives the login."),
+            ("retained", "This login stays active for another employee record."),
+            ("admin", "Register the departure without archiving, or ask an administrator to archive this employee and login."),
             ("keep", "The linked user stays active; ask an administrator to archive it."),
         ],
         compute = "_compute_linked_user",
@@ -87,12 +90,13 @@ async fn linked_user(
         return Ok(None);
     }
     let user = caller.records("res.users")?.browse([uid])?;
-    if uid == caller.uid()
+    let restricted = uid == caller.uid()
         || !user.has_access(tx, Operation::Write).await?
         || !tx
             .has_field_access(&caller, "res.users", "active", FieldOp::Write)
-            .await?
-    {
+            .await?;
+    let policy = crate::archive_linked_user(tx).await?;
+    if restricted && !policy {
         return Ok(Some("keep"));
     }
     let others = env
@@ -106,10 +110,14 @@ async fn linked_user(
             ]),
         )
         .await?;
-    Ok(Some(if others.is_empty() {
-        "archive"
-    } else {
-        "shared"
+    // Do not expose the identity or company of a second employment to the officer.
+    Ok(Some(match (policy, restricted, others.is_empty()) {
+        (true, true, true) => "admin",
+        (true, true, false) => "keep",
+        (true, false, true) => "required",
+        (true, false, false) => "retained",
+        (false, _, true) => "archive",
+        (false, _, false) => "shared",
     }))
 }
 
@@ -147,10 +155,44 @@ impl HrDepartureWizard {
     ) -> Result<()> {
         let states = this.mapped(tx, HrDepartureWizard::LINKED_USER).await?;
         for (index, state) in states.into_iter().enumerate() {
-            let on = state.as_deref() == Some("archive");
+            let on = matches!(state.as_deref(), Some("archive" | "required"));
             out.set(index, HrDepartureWizard::ARCHIVE_USER, on)?;
         }
         Ok(())
+    }
+
+    /// The normal departure remains available when only a login administrator may archive.
+    #[onchange("employee_id")]
+    async fn _onchange_departing_employee(
+        this: &RecordSet<HrDepartureWizard>,
+        tx: &mut Transaction,
+    ) -> Result<OnchangeResult> {
+        let wizard = this.as_records();
+        if wizard.cell(tx, "linked_user").await? == Cell::Str("admin".into()) {
+            wizard
+                .write_base(
+                    tx,
+                    RawVals::new().set_cell("archive_employee", Cell::Bool(false)),
+                )
+                .await?;
+        }
+        Ok(OnchangeResult::none())
+    }
+
+    /// Restore the required choice after the operator turned archiving off and then back on.
+    #[onchange("archive_employee")]
+    async fn _onchange_archive_employee(
+        this: &RecordSet<HrDepartureWizard>,
+        tx: &mut Transaction,
+    ) -> Result<OnchangeResult> {
+        let wizard = this.as_records();
+        if wizard.cell(tx, "linked_user").await? == Cell::Str("required".into()) {
+            let archive = wizard.cell(tx, "archive_employee").await?;
+            wizard
+                .write_base(tx, RawVals::new().set_cell("archive_user", archive))
+                .await?;
+        }
+        Ok(OnchangeResult::none())
     }
 
     #[method]
@@ -183,12 +225,17 @@ impl HrDepartureWizard {
         employee.check_access(tx, Operation::Write).await?;
 
         if user_active && crate::archive_linked_user(tx).await? {
-            if archive_user && linked == Cell::Str("shared".into()) {
+            if archive_user
+                && matches!(&linked, Cell::Str(state) if matches!(state.as_ref(), "retained" | "shared"))
+            {
                 return Err(Error::validation(
                     "The linked user still has another active employee.",
                 ));
             }
-            if archive && !archive_user && linked == Cell::Str("archive".into()) {
+            if archive
+                && !archive_user
+                && matches!(&linked, Cell::Str(state) if matches!(state.as_ref(), "required" | "archive"))
+            {
                 return Err(Error::validation(
                     "The archive policy requires archiving the linked user with the employee.",
                 ));
@@ -202,7 +249,9 @@ impl HrDepartureWizard {
             && user_active
         {
             // the own account gets the text of the rule on users
-            if linked == Cell::Str("keep".into()) && uid != this.env().uid() {
+            if matches!(&linked, Cell::Str(state) if matches!(state.as_ref(), "keep" | "admin"))
+                && uid != this.env().uid()
+            {
                 return Err(Error::access(
                     "You are not allowed to archive the linked user. Ask an administrator to archive it.",
                 ));

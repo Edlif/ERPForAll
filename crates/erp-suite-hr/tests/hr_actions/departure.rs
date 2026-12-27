@@ -362,6 +362,10 @@ fn a_user_with_an_active_employee_elsewhere_stays_active_by_default() {
             );
         }
         set_parameter(&orm, erp_addon_hr::ARCHIVE_LINKED_USER_KEY, 1).await;
+        assert_eq!(
+            offered(&orm, admin, person).await,
+            (Value::str("retained"), Value::Bool(false))
+        );
         let forced = wizard(&db, &orm, admin, person, &[("archive_user", true)]).await;
         assert!(confirm(&orm, admin, forced).await.is_err());
         assert_eq!(state(&orm, person, worker).await, (true, true, false));
@@ -555,5 +559,111 @@ fn direct_archive_policy_requires_user_rights_and_never_reopens_a_login() {
         }
         archive_direct(&orm, admin, person, true).await.unwrap();
         assert_eq!(state(&orm, person, worker).await, (true, false, false));
+    });
+}
+
+/// Use the same onchange, view and save path as an operator opening the dialog.
+#[test]
+fn the_dialog_applies_the_account_policy_before_confirming() {
+    run(|| async {
+        let (db, orm) = cloned_installed().await;
+        let (_, _, officer, _, person) = attendance::people(&db, &orm).await;
+        let admin = login(&db, "att-admin").await;
+        set_parameter(&orm, erp_addon_hr::ARCHIVE_LINKED_USER_KEY, 1).await;
+        let spec = || {
+            erp_orm::Spec::new()
+                .field("employee_id")
+                .field("archive_employee")
+                .field("linked_user")
+                .field("archive_user")
+        };
+        for (uid, rule, archive) in [(admin, "required", true), (officer, "admin", false)] {
+            let context = Context::new().with("default_employee_id", Value::Int(person));
+            orm.run(erp_sdk::UserId::new(uid).unwrap(), context, async |tx| {
+                let rows = tx.env().records(WIZARD)?;
+                let opened = rows
+                    .onchange(tx, erp_sdk::ValueMap::new(), Vec::new(), spec())
+                    .await?;
+                let value = key(&opened, "value");
+                assert_eq!(key(value, "linked_user"), &Value::str(rule));
+                assert_eq!(key(value, "archive_employee"), &Value::Bool(archive));
+                assert_eq!(key(value, "archive_user"), &Value::Bool(archive));
+                Ok(())
+            })
+            .await
+            .unwrap();
+        }
+        let mut tx = orm
+            .begin(erp_sdk::UserId::new(admin).unwrap())
+            .await
+            .unwrap();
+        let views = erp_addon_web::metadata_test_support::test_get_views(
+            &tx.env(),
+            &mut tx,
+            WIZARD,
+            vec![Value::list([Value::False, Value::str("form")])],
+            32 * 1024 * 1024,
+        )
+        .await
+        .unwrap();
+        let form = serde_json::to_value(views).unwrap();
+        let nodes = form["views"][0]["nodes"].as_array().unwrap();
+        let login = nodes
+            .iter()
+            .find(|n| n["field"]["name"] == "archive_user")
+            .unwrap();
+        for (name, rule, employee, expected) in [
+            ("readonly", "required", true, true),
+            ("readonly", "required", false, false),
+            ("readonly", "archive", true, false),
+            ("invisible", "retained", true, true),
+            ("invisible", "shared", true, false),
+            ("invisible", "admin", false, true),
+        ] {
+            use erp_sdk::expr::{EvalContext, eval_ast, wire::ValidatedAst};
+            let ast = serde_json::to_vec(&login["modifiers"][name]).unwrap();
+            let ast = ValidatedAst::from_json(&ast).unwrap();
+            let record = EvalContext::standard()
+                .with_var("linked_user", rule.into())
+                .with_var("archive_employee", employee.into());
+            assert_eq!(
+                eval_ast(ast.as_expr(), &record).unwrap().is_truthy(),
+                expected,
+                "{rule} {name}"
+            );
+        }
+        for archive in [false, true] {
+            let values = erp_sdk::ValueMap::from([
+                ("employee_id".into(), Value::Int(person)),
+                ("archive_employee".into(), Value::Bool(archive)),
+                ("archive_user".into(), Value::Bool(!archive)),
+            ]);
+            let changed = tx
+                .env()
+                .records(WIZARD)
+                .unwrap()
+                .onchange(&mut tx, values, vec!["archive_employee".into()], spec())
+                .await
+                .unwrap();
+            assert_eq!(
+                key(key(&changed, "value"), "archive_user"),
+                &Value::Bool(archive)
+            );
+        }
+        tx.rollback().await.unwrap();
+        let saved = wizard(
+            &db,
+            &orm,
+            admin,
+            person,
+            &[("archive_employee", true), ("archive_user", true)],
+        )
+        .await;
+        assert!(
+            confirm(&orm, admin, saved)
+                .await
+                .unwrap()
+                .contains("linked user is archived")
+        );
     });
 }
