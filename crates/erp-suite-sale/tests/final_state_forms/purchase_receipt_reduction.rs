@@ -340,9 +340,22 @@ fn reducing_to_the_received_floor_cancels_the_open_backorder() {
             .unwrap();
         let (line, picking) = confirm_order(&mut tx, &fx, 10).await;
         let picking_id = picking.ids()[0];
+        let order = line.related(&mut tx, "order_id").await.unwrap();
+        assert_eq!(
+            order.cell(&mut tx, "receipt_status").await.unwrap(),
+            Cell::Str("pending".into())
+        );
         receive(&mut tx, &picking, 4).await;
+        assert_eq!(
+            order.cell(&mut tx, "receipt_status").await.unwrap(),
+            Cell::Str("partial".into())
+        );
 
         set_ordered(&mut tx, &line, 4).await.unwrap();
+        assert_eq!(
+            order.cell(&mut tx, "receipt_status").await.unwrap(),
+            Cell::Str("full".into())
+        );
         let chain = chain_demand(&mut tx, picking_id).await;
         assert_eq!(chain[0].0, "done");
         assert_eq!(chain[1].0, "cancel");
