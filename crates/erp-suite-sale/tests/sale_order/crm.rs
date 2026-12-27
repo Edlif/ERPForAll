@@ -945,11 +945,20 @@ fn an_upgrade_values_foreign_orders_at_their_whole_exchange_rate() {
                     order.cell(tx, "currency_rate").await.unwrap(),
                     order.cell(tx, "crm_booking_amount").await.unwrap(),
                     line.cell(tx, "purchase_price").await.unwrap(),
+                    line.cell(tx, "price_subtotal_cc").await.unwrap(),
+                    line.cell(tx, "margin_cc").await.unwrap(),
                 ]);
             }
             stored
         };
-        let whole = ["0.000061349693", "163000000.67", "4000"].map(decimal);
+        let whole = [
+            "0.000061349693",
+            "163000000.67",
+            "4000",
+            "163000000.67",
+            "97800000.40",
+        ]
+        .map(decimal);
         assert_eq!(stored(tx).await, [whole.clone(), whole.clone()]);
 
         // as an earlier version stored them; the second rate is no longer in the table
@@ -964,10 +973,18 @@ fn an_upgrade_values_foreign_orders_at_their_whole_exchange_rate() {
             .await
             .unwrap();
         }
-        let from = erp_modules::migrations::parse_migration_folder_version("1.0.1").unwrap();
+        // Schema synchronization filled the report columns at the old rates.
+        tx.execute(
+            "UPDATE sale_order_line l SET price_subtotal_cc = round(l.price_subtotal / o.currency_rate, 2),
+                margin_cc = round(l.margin / o.currency_rate, 2)
+             FROM sale_order o WHERE l.order_id = o.id AND o.id = ANY($1)",
+            &[&orders.iter().map(|(order, _)| order.ids()[0]).collect::<Vec<_>>()],
+        ).await.unwrap();
+        let from = erp_modules::migrations::parse_migration_folder_version("1.23.2").unwrap();
         for _ in 0..2 {
             for (addon, name) in [
                 ("sale", "complete_order_rates"),
+                ("sale", "revalue_foreign_lines"),
                 ("sale_crm", "value_foreign_bookings"),
             ] {
                 let step = erp_modules::MIGRATIONS
@@ -976,8 +993,31 @@ fn an_upgrade_values_foreign_orders_at_their_whole_exchange_rate() {
                     .unwrap();
                 (step.run())(tx, &from).await.unwrap();
             }
-            let recorded = ["0.000058", "172413793.10", "4000"].map(decimal);
+            let recorded = [
+                "0.000058",
+                "172413793.10",
+                "4000",
+                "172413793.10",
+                "103448275.86",
+            ]
+            .map(decimal);
             assert_eq!(stored(tx).await, [whole.clone(), recorded]);
         }
+
+        // A database already on 1.24 will only run the reporting repair.
+        let line = &orders[0].1;
+        tx.execute(
+            "UPDATE sale_order_line SET price_subtotal_cc = 0, margin_cc = 0 WHERE id = $1",
+            &[&line.ids()[0]],
+        )
+        .await
+        .unwrap();
+        let from = erp_modules::migrations::parse_migration_folder_version("1.24.0").unwrap();
+        let repair = erp_modules::MIGRATIONS
+            .iter()
+            .find(|step| step.addon() == "sale" && step.name() == "revalue_foreign_lines")
+            .unwrap();
+        (repair.run())(tx, &from).await.unwrap();
+        assert_eq!(stored(tx).await[0], whole);
     });
 }

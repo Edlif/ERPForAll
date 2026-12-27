@@ -847,6 +847,58 @@ impl SaleOrderLine {
     }
 }
 
+/// Schema synchronization can fill both report columns before the order rate gains
+/// its missing digits. Repair already upgraded databases too. Notifying a change to
+/// the rate itself would also recalculate manually entered purchase prices.
+#[erp_sdk::migration(addon = "sale", version = "1.24.1", stage = post)]
+async fn revalue_foreign_lines(
+    tx: &mut Transaction,
+    _from: &erp_sdk::migrations::SemverVersion,
+) -> Result<()> {
+    tx.flush().await?;
+    let lines = tx.env().records("sale.order.line")?;
+    let mut after = 0_i64;
+    loop {
+        let rows = tx
+            .query(
+                "SELECT l.id FROM sale_order_line l
+             JOIN sale_order o ON o.id = l.order_id
+             JOIN res_company c ON c.id = o.company_id
+             WHERE l.id > $1 AND o.currency_id <> c.currency_id
+             ORDER BY l.id LIMIT 512",
+                &[&after],
+            )
+            .await?;
+        let ids: Vec<i64> = rows
+            .iter()
+            .map(|row| {
+                row.try_get(0)
+                    .map_err(|e| Error::db("Reading foreign sales lines failed.").with_source(e))
+            })
+            .collect::<Result<_>>()?;
+        let Some(last) = ids.last() else { break };
+        after = *last;
+        let batch = lines.browse(ids.iter().copied())?;
+        let subtotals = company_amounts(tx, &batch, "price_subtotal").await?;
+        let margins = company_amounts(tx, &batch, "margin").await?;
+        let updated = tx
+            .execute(
+                "UPDATE sale_order_line l SET price_subtotal_cc = v.subtotal, margin_cc = v.margin
+             FROM unnest($1::bigint[], $2::numeric[], $3::numeric[]) AS v(id, subtotal, margin)
+             WHERE l.id = v.id AND (l.price_subtotal_cc, l.margin_cc)
+                IS DISTINCT FROM (v.subtotal, v.margin)",
+                &[&ids, &subtotals, &margins],
+            )
+            .await?;
+        if updated != 0 {
+            batch
+                .modified_external(tx, &["price_subtotal_cc", "margin_cc"])
+                .await?;
+        }
+    }
+    Ok(())
+}
+
 /// The definition of "Sales by Product" is `noupdate` data. Databases that installed it before get
 /// the order date instead of the day a line was typed, amounts in the company currency and
 /// quantities in the product's unit. A choice an administrator made instead stays.
