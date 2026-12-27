@@ -112,7 +112,7 @@ function evidence(raw: unknown, selection: Selection | undefined, links: Links):
   const table = document.createElement("table");
   const measures = selection?.measures ?? query.aggregates;
   const head = table.createTHead().insertRow();
-  const columns = [t("Group"), t("Measure"), ...(comparison ? [t("Displayed")] : []), t("Latest"), ...(comparison ? [t("Change"), "%"] : [])];
+  const columns = [t("Group"), t("Measure"), ...(comparison ? [t("Displayed")] : []), t("Latest"), ...(comparison ? [t("Difference"), "%"] : [])];
   for (const column of columns) {
     const th = document.createElement("th"); th.scope = "col"; th.textContent = column; head.append(th);
   }
