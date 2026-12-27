@@ -1,4 +1,6 @@
 /*! SPDX-License-Identifier: MIT OR Apache-2.0 */
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { describe, expect, test, vi } from "vitest";
 import { SearchModel } from "../src/client/search/search-model.js";
 import { createSearchMenuPanel } from "../src/client/search/search-menu-panel.js";
@@ -35,6 +37,32 @@ function model(store: FavoriteStore, initialDomain: unknown[] = [["active", "=",
 }
 
 describe("favorites in the search model", () => {
+  test("the Users list can restore an internal-user favorite without showing the share flag", async () => {
+    const xml = readFileSync(resolve(process.cwd(), "..", "addons/base/data/settings_views.xml"), "utf8");
+    const list = new DOMParser().parseFromString(xml, "application/xml")
+      .querySelector('record[id="settings_users_list"] list')!;
+    const users = new Map<string, Field>();
+    for (const entry of list.querySelectorAll("field")) {
+      const name = entry.getAttribute("name")!;
+      users.set(name, field(name, name === "active" || name === "share" ? "boolean" : "char", name));
+    }
+    const domain = ["|", "&", ["active", "=", true], ["share", "=", false],
+      "&", ["active", "=", false], ["id", "in", [17, 23]]];
+    const { store } = memoryStore([item("4", "Internal users", { domain, isDefault: true })]);
+    const search = new SearchModel({ model: "res.users", fields: users });
+    search.declareFavorites(store);
+    await search.loadFavorites();
+    search.toggleFavorite(search.defaultFavorite()!.id);
+    expect(search.getDomain()).toEqual(domain);
+    expect(list.querySelector('field[name="share"]')?.getAttribute("invisible")).toBe("1");
+    // Permission-filtered metadata must still refuse the same domain.
+    users.delete("share");
+    const restricted = new SearchModel({ model: "res.users", fields: users });
+    restricted.declareFavorites(store);
+    await restricted.loadFavorites();
+    expect(() => restricted.toggleFavorite("4")).toThrow(/unavailable filter field/);
+  });
+
   test("applying one replaces the search with its facet, and removing it leaves an empty search", async () => {
     const search = model(memoryStore([item("1", "Paris", { groupBy: ["city"] })]).store);
     await search.loadFavorites();
