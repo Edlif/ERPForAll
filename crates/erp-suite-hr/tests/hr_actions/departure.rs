@@ -261,6 +261,7 @@ fn the_own_account_and_the_last_administrator_stay_active() {
             offered(&orm, admin, person).await,
             (Value::str("keep"), Value::Bool(false))
         );
+        set_parameter(&orm, erp_addon_hr::ARCHIVE_LINKED_USER_KEY, 1).await;
         for (uid, text) in [
             (
                 admin,
@@ -271,6 +272,9 @@ fn the_own_account_and_the_last_administrator_stay_active() {
                 "You must have at least an administrator user.",
             ),
         ] {
+            let direct = archive_direct(&orm, uid, person, false).await.unwrap_err();
+            assert!(direct.to_string().contains(text), "{direct}");
+            assert_eq!(state(&orm, person, admin).await, (true, true, false));
             let forced = wizard(&db, &orm, uid, person, &[("archive_user", true)]).await;
             let error = confirm(&orm, uid, forced).await.unwrap_err();
             assert!(error.to_string().contains(text), "{error}");
@@ -357,6 +361,14 @@ fn a_user_with_an_active_employee_elsewhere_stays_active_by_default() {
                 (Value::str(dialog), Value::Bool(!active))
             );
         }
+        set_parameter(&orm, erp_addon_hr::ARCHIVE_LINKED_USER_KEY, 1).await;
+        let forced = wizard(&db, &orm, admin, person, &[("archive_user", true)]).await;
+        assert!(confirm(&orm, admin, forced).await.is_err());
+        assert_eq!(state(&orm, person, worker).await, (true, true, false));
+        archive_direct(&orm, admin, person, false).await.unwrap();
+        assert_eq!(state(&orm, person, worker).await, (false, true, false));
+        archive_direct(&orm, admin, person, true).await.unwrap();
+        set_parameter(&orm, erp_addon_hr::ARCHIVE_LINKED_USER_KEY, 0).await;
         let saved = wizard(&db, &orm, admin, person, &[]).await;
         assert_eq!(
             confirm(&orm, admin, saved).await.unwrap(),
@@ -477,5 +489,60 @@ fn an_upgrade_ends_the_contracts_of_people_who_left() {
             assert_eq!(terms(&mut tx, contract).await, (before, running.clone()));
         }
         tx.rollback().await.unwrap();
+    });
+}
+
+async fn archive_direct(
+    orm: &Orm,
+    actor: i64,
+    person: i64,
+    active: bool,
+) -> erp_fields::Result<()> {
+    orm.run(erp_sdk::UserId::new(actor)?, Context::new(), async |tx| {
+        records(tx, "hr.employee", person)
+            .write(tx, RawVals::new().set_cell("active", Cell::Bool(active)))
+            .await
+    })
+    .await
+}
+
+#[test]
+fn direct_archive_policy_requires_user_rights_and_never_reopens_a_login() {
+    run(|| async {
+        let (db, orm) = cloned_installed().await;
+        let (_, worker, officer, _, person) = attendance::people(&db, &orm).await;
+        let admin = login(&db, "att-admin").await;
+        archive_direct(&orm, admin, person, false).await.unwrap();
+        assert_eq!(state(&orm, person, worker).await, (false, true, false));
+        archive_direct(&orm, admin, person, true).await.unwrap();
+
+        set_parameter(&orm, erp_addon_hr::ARCHIVE_LINKED_USER_KEY, 1).await;
+        let err = archive_direct(&orm, officer, person, false)
+            .await
+            .unwrap_err();
+        assert_eq!(err.kind(), ErrorKind::Access, "{err}");
+        assert_eq!(state(&orm, person, worker).await, (true, true, false));
+        let mut tx = orm
+            .begin(erp_sdk::UserId::new(admin).unwrap())
+            .await
+            .unwrap();
+        let changed = RawVals::new()
+            .set_cell("active", Cell::Bool(false))
+            .set_cell("user_id", Cell::Null);
+        let error = records(&tx, "hr.employee", person)
+            .write(&mut tx, changed)
+            .await
+            .unwrap_err();
+        assert!(error.to_string().contains("separate steps"), "{error}");
+        tx.rollback().await.unwrap();
+        let refused = wizard(&db, &orm, admin, person, &[("archive_user", false)]).await;
+        assert!(confirm(&orm, admin, refused).await.is_err());
+        assert_eq!(state(&orm, person, worker).await, (true, true, false));
+        for _ in 0..2 {
+            archive_direct(&orm, admin, person, false).await.unwrap();
+            assert_eq!(state(&orm, person, worker).await, (false, false, false));
+        }
+        archive_direct(&orm, admin, person, true).await.unwrap();
+        assert_eq!(state(&orm, person, worker).await, (true, false, false));
     });
 }

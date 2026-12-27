@@ -182,6 +182,19 @@ impl HrDepartureWizard {
         let employee = this.env().records("hr.employee")?.browse([employee_id])?;
         employee.check_access(tx, Operation::Write).await?;
 
+        if user_active && crate::archive_linked_user(tx).await? {
+            if archive_user && linked == Cell::Str("shared".into()) {
+                return Err(Error::validation(
+                    "The linked user still has another active employee.",
+                ));
+            }
+            if archive && !archive_user && linked == Cell::Str("archive".into()) {
+                return Err(Error::validation(
+                    "The archive policy requires archiving the linked user with the employee.",
+                ));
+            }
+        }
+
         // The user first, with the caller's own rights: a refusal leaves the employee untouched.
         let user = employee.cell(tx, "user_id").await?;
         if let Cell::Id(uid) = user

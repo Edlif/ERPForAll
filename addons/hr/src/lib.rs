@@ -44,8 +44,20 @@ pub const ORG_CHART_ROWS_KEY: &str = "hr.max_org_chart_rows";
 /// Most manager or parent-department levels above one record; a deeper chain is refused.
 pub const HIERARCHY_DEPTH_KEY: &str = "hr.max_hierarchy_depth";
 
+/// Archive the login when its last active employee is archived. Off by default.
+pub const ARCHIVE_LINKED_USER_KEY: &str = "hr.archive_linked_user";
+
+pub(crate) async fn archive_linked_user(tx: &mut erp_sdk::Transaction) -> erp_sdk::Result<bool> {
+    erp_sdk::params::get_bool(tx, &ADDON, ARCHIVE_LINKED_USER_KEY).await
+}
+
 fn parameters() -> erp_sdk::Result<Vec<erp_sdk::settings::ParameterDecl>> {
     Ok(vec![
+        erp_sdk::settings::ParameterDecl::boolean(
+            ARCHIVE_LINKED_USER_KEY,
+            "Archive the login with its last active employee",
+            false,
+        )?,
         erp_sdk::settings::ParameterDecl::integer(
             ORG_CHART_ROWS_KEY,
             "Subordinates or sub-departments one org chart shows",
