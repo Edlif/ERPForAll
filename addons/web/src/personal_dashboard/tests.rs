@@ -49,6 +49,34 @@ fn route_preserves_pivot_settings_but_refuses_session_and_method_state() {
 }
 
 #[test]
+fn structured_addresses_validate_before_the_board_is_saved() {
+    for (key, good, bad) in [
+        (
+            "pivot_open",
+            r#"{"r":[[1,{"text":"A%2F%2FB"}]]}"#,
+            r#"{"r":[[{"text":"%ZZ"}]]}"#,
+        ),
+        (
+            "pivot_sort",
+            r#"["__count","asc",["Open"]]"#,
+            r#"["__count","asc",[null]]"#,
+        ),
+        ("search_panel", r#"{"6":[2,"assigned"]}"#, r#"{"6":[2,2]}"#),
+        (
+            "kanban_fold",
+            r#"{"by":"stage_id","f":[false],"o":[4]}"#,
+            r#"{"by":"stage_id","f":[4],"o":[4]}"#,
+        ),
+    ] {
+        let mut card = sample();
+        card["route"][key] = json!(good);
+        assert!(Card::parse(&card).is_ok(), "rejected {key}");
+        card["route"][key] = json!(bad);
+        assert!(Card::parse(&card).is_err(), "accepted malformed {key}");
+    }
+}
+
+#[test]
 fn card_shapes_and_chart_properties_are_closed() {
     let valid = sample();
     for (pointer, value) in [

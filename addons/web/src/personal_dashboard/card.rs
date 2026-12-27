@@ -100,6 +100,104 @@ fn positive(text: &str) -> bool {
             .is_ok_and(|v| (1..=9_007_199_254_740_991).contains(&v))
 }
 
+// A malformed structured parameter would make routeUrl reject the entire
+// dashboard when it reopens, even if the user never opens that card.
+fn address_key(value: &Json, units: usize) -> bool {
+    value.is_boolean()
+        || value
+            .as_i64()
+            .is_some_and(|n| n.unsigned_abs() <= 9_007_199_254_740_991)
+        || value
+            .as_str()
+            .is_some_and(|text| text.encode_utf16().count() <= units)
+}
+
+fn escaped_header(text: &str) -> bool {
+    // The shell uses encodeURIComponent for labels with address delimiters.
+    let plain = |byte: u8| byte.is_ascii_alphanumeric() || b"-_.!~*'()".contains(&byte);
+    let mut bytes = text.bytes();
+    let mut decoded = Vec::new();
+    while let Some(byte) = bytes.next() {
+        if plain(byte) {
+            decoded.push(byte);
+        } else if byte == b'%' {
+            let hex = |digit: u8| match digit {
+                b'0'..=b'9' => Some(digit - b'0'),
+                b'A'..=b'F' => Some(digit - b'A' + 10),
+                _ => None,
+            };
+            let (Some(hi), Some(lo)) = (bytes.next().and_then(hex), bytes.next().and_then(hex))
+            else {
+                return false;
+            };
+            let value = hi * 16 + lo;
+            if plain(value) {
+                return false;
+            }
+            decoded.push(value);
+        } else {
+            return false;
+        }
+    }
+    std::str::from_utf8(&decoded).is_ok_and(|s| s.encode_utf16().count() <= 256)
+}
+
+fn pivot_path(value: &Json) -> bool {
+    value.as_array().is_some_and(|items| {
+        items.len() <= 16
+            && items.iter().all(|key| {
+                address_key(key, 256)
+                    || key.as_object().is_some_and(|map| {
+                        map.len() == 1 && key["text"].as_str().is_some_and(escaped_header)
+                    })
+            })
+    })
+}
+
+fn search_panel(data: &Json) -> bool {
+    data.as_object().is_some_and(|sections| {
+        sections.len() <= 64
+            && sections.iter().all(|(key, values)| {
+                let mut seen = HashSet::new();
+                positive(key)
+                    && key.parse::<u32>().is_ok()
+                    && values.as_array().is_some_and(|values| {
+                        values.len() <= 256
+                            && values.iter().all(|v| {
+                                seen.insert(v)
+                                    && address_key(v, 256)
+                                    && (v.as_i64().is_some_and(|n| n > 0)
+                                        || v.as_str().is_some_and(|s| !s.is_empty()))
+                            })
+                    })
+            })
+    })
+}
+
+fn kanban_fold(value: &str, data: &Json, fields: &mut Vec<(String, Usage)>) -> Result<bool> {
+    let (Some(by), Some(folded), Some(opened)) = (
+        data["by"].as_str(),
+        data["f"].as_array(),
+        data["o"].as_array(),
+    ) else {
+        return Ok(false);
+    };
+    field(fields, by, Usage::Group)?;
+    let mut seen = HashSet::new();
+    Ok(value.encode_utf16().count() <= 1024
+        && folded.len() <= 64
+        && opened.len() <= 64
+        && folded
+            .iter()
+            .chain(opened)
+            .all(|key| address_key(key, 64) && seen.insert(key))
+        && value
+            == format!(
+                r#"{{"by":{},"f":{},"o":{}}}"#,
+                data["by"], data["f"], data["o"]
+            ))
+}
+
 fn field(fields: &mut Vec<(String, Usage)>, spec: &str, usage: Usage) -> Result<()> {
     if matches!(usage, Usage::Measure) && spec == "__count" {
         return Ok(());
@@ -348,9 +446,19 @@ impl Card {
                             sort.is_empty()
                                 || sort.len() == 3
                                     && matches!(sort[1].as_str(), Some("asc" | "desc"))
-                                    && sort[2].is_array()
+                                    && pivot_path(&sort[2])
                         }
-                        _ => data.is_object(),
+                        "pivot_open" => data.as_object().is_some_and(|axes| {
+                            axes.iter().all(|(axis, list)| {
+                                matches!(axis.as_str(), "r" | "c")
+                                    && list
+                                        .as_array()
+                                        .is_some_and(|paths| paths.iter().all(pivot_path))
+                            })
+                        }),
+                        "search_panel" => search_panel(&data),
+                        "kanban_fold" => kanban_fold(value, &data, &mut self.fields)?,
+                        _ => false,
                     }
                 }
                 "search" | "list_tab" => true,
