@@ -7,6 +7,121 @@ erp_sdk::addon!(
 use erp_sdk::{Operation, prelude::*, serde_json::json};
 erp_sdk::model_ref!(Ticket = "helpdesk.ticket");
 erp_sdk::model_ref!(Entry = "hr.timesheet.entry");
+erp_sdk::model_ref!(Team = "helpdesk.team");
+
+#[extend(Team, addon = "helpdesk_timesheet")]
+pub struct TeamTime {
+    #[field(
+        many2one,
+        comodel = "project.project",
+        ondelete = "restrict",
+        groups = "project.group_project_user",
+        string = "Default timesheet project",
+        help = "Use this project for tickets without a follow-up. An unavailable default blocks logging instead of charging internal time."
+    )]
+    pub timesheet_project_id: Option<RecId>,
+    #[field(
+        many2one,
+        comodel = "project.task",
+        ondelete = "restrict",
+        groups = "project.group_project_user",
+        string = "Default timesheet task"
+    )]
+    pub timesheet_task_id: Option<RecId>,
+}
+
+#[methods(Team, addon = "helpdesk_timesheet")]
+impl TeamTime {
+    #[constrains("timesheet_project_id", "timesheet_task_id")]
+    async fn _check_time_defaults(this: &RecordSet<Team>, tx: &mut Transaction) -> Result<()> {
+        for team in this.as_records().iter() {
+            let project = team.related(tx, "timesheet_project_id").await?;
+            let task = team.related(tx, "timesheet_task_id").await?;
+            check_defaults(tx, &team, &project, &task).await?;
+        }
+        Ok(())
+    }
+}
+
+async fn check_defaults(
+    tx: &mut Transaction,
+    team: &Records,
+    project: &Records,
+    task: &Records,
+) -> Result<()> {
+    let company = team.cell(tx, "company_id").await?;
+    for work in [project, task] {
+        if work.is_empty() {
+            continue;
+        }
+        work.check_access(tx, Operation::Read).await?;
+        let owner = work.cell(tx, "company_id").await?;
+        if owner != Cell::Null && owner != company {
+            return Err(Error::validation(
+                "Choose timesheet work in the support team's company.",
+            ));
+        }
+    }
+    if !task.is_empty()
+        && (project.is_empty() || task.cell(tx, "project_id").await? != Cell::Id(project.int()?))
+    {
+        return Err(Error::validation(
+            "Choose a timesheet task on the team's default project.",
+        ));
+    }
+    Ok(())
+}
+
+/// Ticket-specific work takes precedence. On teams that require a project, a missing role
+/// or inaccessible explicit link is a refusal, never permission to book another project.
+async fn time_target(tx: &mut Transaction, ticket: &Records) -> Result<Option<Records>> {
+    let team = ticket.related(tx, "team_id").await?;
+    // Only inspect whether the policy is enabled. All project and task reads use the caller.
+    let configured = matches!(
+        team.sudo(true).cell(tx, "timesheet_project_id").await?,
+        Cell::Id(_)
+    );
+    if !tx
+        .has_group(ticket.env(), "project.group_project_user")
+        .await?
+    {
+        if configured {
+            return Err(Error::access(
+                "Project access is required to log time for this team.",
+            ));
+        }
+        return Ok(None);
+    }
+    for field in ["followup_task_id", "followup_project_id"] {
+        let work = ticket.related(tx, field).await?;
+        if !work.is_empty() && (configured || work.has_access(tx, Operation::Read).await?) {
+            work.check_access(tx, Operation::Read).await?;
+            if configured
+                && field == "followup_task_id"
+                && work.cell(tx, "project_id").await? == Cell::Null
+            {
+                return Err(Error::validation(
+                    "Link the follow-up task to a project before logging time.",
+                ));
+            }
+            return Ok(Some(work));
+        }
+    }
+    if !configured {
+        return Ok(None);
+    }
+    let project = team.related(tx, "timesheet_project_id").await?;
+    let task = team.related(tx, "timesheet_task_id").await?;
+    check_defaults(tx, &team, &project, &task).await?;
+    for work in [&project, &task] {
+        if !work.is_empty() && !work.related(tx, "partner_id").await?.is_empty() {
+            ticket
+                .call::<_, ()>(tx, "_helpdesk_validate_document", (work.clone(),))
+                .await?;
+        }
+    }
+    Ok(Some(if task.is_empty() { project } else { task }))
+}
 
 #[extend(Ticket, addon = "helpdesk_timesheet")]
 pub struct TicketTime {}
@@ -61,20 +176,12 @@ impl TicketEntry {
         if ticket.cell(tx, "company_id").await? != Cell::Id(c) {
             return Err(Error::access("Choose a ticket in the current company."));
         }
-        // The ticket's internal follow-up fields are scoped to Project users. An unassigned agent can
-        // still log internal ticket time; a linked project is used only when the agent may read it.
-        let mut source = RawVals::new();
-        if tx.has_group(env, "project.group_project_user").await? {
-            for field in ["followup_task_id", "followup_project_id"] {
-                let work = ticket.related(tx, field).await?;
-                let work = work.filtered_access(tx, Operation::Read).await?;
-                if !work.is_empty() {
-                    let target = (work.model_name().to_owned(), work.int()?);
-                    source = sup.call(tx, this.as_records(), target).await?;
-                    break;
-                }
-            }
-        }
+        let source: RawVals = if let Some(work) = time_target(tx, &ticket).await? {
+            let target = (work.model_name().to_owned(), work.int()?);
+            sup.call(tx, this.as_records(), target).await?
+        } else {
+            RawVals::new()
+        };
         Ok(source.set_cell("ticket_id", Cell::Id(id)))
     }
     #[method(override)]

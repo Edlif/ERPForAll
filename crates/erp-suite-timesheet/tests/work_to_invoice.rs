@@ -517,6 +517,51 @@ fn ticket_hours_are_reviewed_privately_valued_and_invoiced_once() {
         )
         .await;
         let ticket_id = ticket.int().unwrap();
+        // A ticket without its own follow-up uses the service team's project and task.
+        let default_task = create(
+            &mut tx,
+            "project.task",
+            RawVals::new()
+                .set_cell("name", Cell::Str("Service queue".into()))
+                .set_cell("project_id", Cell::Id(pid)),
+        )
+        .await
+        .int()
+        .unwrap();
+        tx.env()
+            .records("helpdesk.team")
+            .unwrap()
+            .browse([team])
+            .unwrap()
+            .write(
+                &mut tx,
+                RawVals::new()
+                    .set_cell("timesheet_project_id", Cell::Id(pid))
+                    .set_cell("timesheet_task_id", Cell::Id(default_task)),
+            )
+            .await
+            .unwrap();
+        let unlinked = create(
+            &mut tx,
+            "helpdesk.ticket",
+            RawVals::new()
+                .set_cell("name", Cell::Str("Service question".into()))
+                .set_cell("partner_id", Cell::Id(customer))
+                .set_cell("team_id", Cell::Id(team)),
+        )
+        .await
+        .int()
+        .unwrap();
+        let unrelated = create(
+            &mut tx,
+            "helpdesk.ticket",
+            RawVals::new()
+                .set_cell("name", Cell::Str("Another organization".into()))
+                .set_cell("team_id", Cell::Id(team)),
+        )
+        .await
+        .int()
+        .unwrap();
         let template_id = xid(&mut tx, "product", "product_demo_konsultasi").await;
         let template = tx
             .env()
@@ -584,6 +629,26 @@ fn ticket_hours_are_reviewed_privately_valued_and_invoiced_once() {
             form(&mut tx, model, Value::False, "form", control).await;
         }
         let entries = tx.env().records("hr.timesheet.entry").unwrap();
+        let defaults: RawVals = entries
+            .call(
+                &mut tx,
+                "_timesheet_source",
+                ("helpdesk.ticket".to_owned(), unlinked),
+            )
+            .await
+            .unwrap();
+        assert_eq!(defaults.get("project_id"), Some(&Cell::Id(pid)));
+        assert_eq!(defaults.get("task_id"), Some(&Cell::Id(default_task)));
+        assert!(
+            entries
+                .call::<_, RawVals>(
+                    &mut tx,
+                    "_timesheet_source",
+                    ("helpdesk.ticket".to_owned(), unrelated)
+                )
+                .await
+                .is_err()
+        );
         let args = (
             "2020-02-05".to_string(),
             "helpdesk.ticket".to_string(),
