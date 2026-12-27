@@ -198,14 +198,22 @@ impl Card {
         if card.view_type() == "list" {
             if let Some(columns) = card.state.get("columns") {
                 for column in columns.as_array().ok_or_else(invalid)? {
-                    field(&mut card.fields, column.as_str().ok_or_else(invalid)?, Usage::Filter)?;
+                    field(
+                        &mut card.fields,
+                        column.as_str().ok_or_else(invalid)?,
+                        Usage::Filter,
+                    )?;
                 }
             }
             if let Some(order) = card.state.get("order") {
-                let Some((name, "asc" | "desc")) = order.as_str().and_then(|order| order.split_once(' ')) else {
+                let Some((name, "asc" | "desc")) =
+                    order.as_str().and_then(|order| order.split_once(' '))
+                else {
                     return Err(invalid());
                 };
-                if name != "id" { field(&mut card.fields, name, Usage::Filter)?; }
+                if name != "id" {
+                    field(&mut card.fields, name, Usage::Filter)?;
+                }
             }
         }
         card.validate_route()?;

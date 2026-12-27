@@ -309,3 +309,6 @@ impl PersonalDashboard {
         Ok(response(revision + 1, visible))
     }
 }
+
+#[cfg(test)]
+mod tests;
