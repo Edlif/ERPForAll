@@ -72,6 +72,21 @@ async fn check_defaults(
     Ok(())
 }
 
+/// Explicit follow-ups and team defaults are equally subject to the ticket's customer scope.
+/// Recheck when logging because projects, tasks and contact ownership can change.
+async fn validate_time_customer(
+    tx: &mut Transaction,
+    ticket: &Records,
+    work: &Records,
+) -> Result<()> {
+    if !work.is_empty() && !work.related(tx, "partner_id").await?.is_empty() {
+        ticket
+            .call::<_, ()>(tx, "_helpdesk_validate_document", (work.clone(),))
+            .await?;
+    }
+    Ok(())
+}
+
 /// Ticket-specific work takes precedence. On teams that require a project, a missing role
 /// or inaccessible explicit link is a refusal, never permission to book another project.
 async fn time_target(tx: &mut Transaction, ticket: &Records) -> Result<Option<Records>> {
@@ -96,13 +111,29 @@ async fn time_target(tx: &mut Transaction, ticket: &Records) -> Result<Option<Re
         let work = ticket.related(tx, field).await?;
         if !work.is_empty() && (configured || work.has_access(tx, Operation::Read).await?) {
             work.check_access(tx, Operation::Read).await?;
-            if configured
-                && field == "followup_task_id"
-                && work.cell(tx, "project_id").await? == Cell::Null
-            {
-                return Err(Error::validation(
-                    "Link the follow-up task to a project before logging time.",
-                ));
+            validate_time_customer(tx, ticket, &work).await?;
+            if field == "followup_task_id" {
+                let project = work.related(tx, "project_id").await?;
+                if configured && project.is_empty() {
+                    return Err(Error::validation(
+                        "Link the follow-up task to a project before logging time.",
+                    ));
+                }
+                if let Cell::Id(linked) = ticket.cell(tx, "followup_project_id").await?
+                    && work.cell(tx, "project_id").await? != Cell::Id(linked)
+                {
+                    return Err(Error::validation(
+                        "The follow-up task belongs to another project.",
+                    ));
+                }
+                // The time service accepts assigned tasks on private projects. Never
+                // read a hidden project or fall back to a different one.
+                if !project.is_empty()
+                    && (configured || project.has_access(tx, Operation::Read).await?)
+                {
+                    project.check_access(tx, Operation::Read).await?;
+                    validate_time_customer(tx, ticket, &project).await?;
+                }
             }
             return Ok(Some(work));
         }
@@ -113,13 +144,8 @@ async fn time_target(tx: &mut Transaction, ticket: &Records) -> Result<Option<Re
     let project = team.related(tx, "timesheet_project_id").await?;
     let task = team.related(tx, "timesheet_task_id").await?;
     check_defaults(tx, &team, &project, &task).await?;
-    for work in [&project, &task] {
-        if !work.is_empty() && !work.related(tx, "partner_id").await?.is_empty() {
-            ticket
-                .call::<_, ()>(tx, "_helpdesk_validate_document", (work.clone(),))
-                .await?;
-        }
-    }
+    validate_time_customer(tx, ticket, &project).await?;
+    validate_time_customer(tx, ticket, &task).await?;
     Ok(Some(if task.is_empty() { project } else { task }))
 }
 

@@ -562,6 +562,17 @@ fn ticket_hours_are_reviewed_privately_valued_and_invoiced_once() {
         .await
         .int()
         .unwrap();
+        let stale_link = create(
+            &mut tx,
+            "helpdesk.ticket",
+            RawVals::new()
+                .set_cell("name", Cell::Str("Missing customer".into()))
+                .set_cell("team_id", Cell::Id(team))
+                .set_cell("followup_task_id", Cell::Id(default_task)),
+        )
+        .await
+        .int()
+        .unwrap();
         let template_id = xid(&mut tx, "product", "product_demo_konsultasi").await;
         let template = tx
             .env()
@@ -647,16 +658,18 @@ fn ticket_hours_are_reviewed_privately_valued_and_invoiced_once() {
         ] {
             assert_eq!(row.cell(&mut tx, field).await.unwrap(), expected);
         }
-        assert!(
-            entries
-                .call::<_, RawVals>(
-                    &mut tx,
-                    "_timesheet_source",
-                    ("helpdesk.ticket".to_owned(), unrelated)
-                )
-                .await
-                .is_err()
-        );
+        for unverified in [unrelated, stale_link] {
+            assert!(
+                entries
+                    .call::<_, RawVals>(
+                        &mut tx,
+                        "_timesheet_source",
+                        ("helpdesk.ticket".to_owned(), unverified)
+                    )
+                    .await
+                    .is_err()
+            );
+        }
         tx.rollback().await.unwrap();
         drop(tx);
         let mut tx = orm
