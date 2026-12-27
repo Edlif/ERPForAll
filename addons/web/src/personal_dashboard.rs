@@ -113,7 +113,7 @@ impl Sources {
             }
         };
         if source.model != card.model
-            || matches!(source.target, wire::ActionTarget::New)
+            || !matches!(source.target, wire::ActionTarget::Current)
             || !source
                 .views
                 .iter()

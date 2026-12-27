@@ -2,6 +2,7 @@
 import { entryUrl } from "./support/entry-url.js";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { HumanApp } from "../src/client/app.js";
+import { GraphModel } from "../src/client/graph.js";
 import { ClientError } from "../src/client/transport.js";
 import { configureClientTemplates } from "../src/client/registry.js";
 import { describeViews, type View } from "../src/client/metadata.js";
@@ -199,6 +200,54 @@ test("a table with no records says so and reads nothing more", async () => {
 });
 
 // ---- expand and collapse ----
+
+test("a dashboard observes only committed whole-pivot readings and never a header's narrower query", async () => {
+  const { call, requests } = recorder();
+  const observed = vi.fn();
+  let refuse = false;
+  const model = new PivotModel(config(standard()), call, () => [], LIMITS, undefined, () => {
+    if (refuse) throw new ClientError("validation", "Address rejected");
+  }, observed);
+  await model.load();
+  expect(observed).toHaveBeenLastCalledWith({ request: requests[0], result: expect.any(Array) });
+  await model.expand("row", [k("normal")], field("author_id"));
+  expect(requests[1]!.domain).toEqual([["priority", "=", "normal"]]);
+  expect(observed).toHaveBeenLastCalledWith();
+  expect(observed.mock.calls.filter(args => args.length)).toHaveLength(1);
+  await model.load();
+  expect(observed).toHaveBeenLastCalledWith({ request: requests[2], result: expect.any(Array) });
+  await model.toggleMeasure("size");
+  expect(requests).toHaveLength(3);
+  expect(observed).toHaveBeenLastCalledWith();
+  refuse = true;
+  observed.mockClear();
+  await expect(model.load()).rejects.toThrow("Address rejected");
+  expect(observed.mock.calls).toEqual([[]]);
+});
+
+test("a dashboard graph rejects invalid reads and never presents raw values as running totals", async () => {
+  const { call, requests } = recorder();
+  const observed = vi.fn();
+  const { groupable, measures } = config(standard());
+  let malformed = false;
+  const graph = new GraphModel({
+    groupable, measures, groupBy: [field("priority")], measure: "size",
+    mode: "line", cumulated: false, stacked: false, order: null, disableLinking: false,
+  }, request => malformed ? Promise.resolve([[], []]) : call(request), () => [], 50, undefined, observed);
+  await graph.load();
+  expect(observed).toHaveBeenLastCalledWith({ request: requests[0], result: expect.any(Array) });
+  graph.setLocal({ cumulated: true });
+  expect(observed).toHaveBeenLastCalledWith();
+  expect(requests).toHaveLength(1);
+  await graph.load();
+  expect(observed).toHaveBeenLastCalledWith();
+  graph.setLocal({ cumulated: false });
+  await graph.load();
+  expect(observed).toHaveBeenLastCalledWith({ request: requests[2], result: expect.any(Array) });
+  malformed = true;
+  await expect(graph.load()).rejects.toThrow("pivot answer");
+  expect(observed).toHaveBeenLastCalledWith();
+});
 
 /// (expand a header by a field, one grouped read narrowed to that header; collapse reads nothing)
 test("expanding a header reads once, narrowed to it; collapsing and expanding it again reads nothing", async () => {
@@ -1163,6 +1212,46 @@ const query = (): URLSearchParams => entryUrl().searchParams;
 const pivotParams = (): string[] => [...query().keys()].filter(key => key.startsWith("pivot_")).sort();
 const ready = (root: HTMLElement) => vi.waitFor(() => expect(root.querySelector(".pivot-table")).not.toBeNull());
 const choose = (root: HTMLElement, text: string): void => { [...root.querySelectorAll<HTMLElement>(".pivot-field-menu [role=menuitem]")].find(item => item.textContent === text)!.click(); };
+
+test("a dashboard comparison follows the mounted pivot, never the same action's list", async () => {
+  const id = "00000000-0000-4000-8000-000000000004";
+  const personal = { revision: 1, cards: [{ id, title: "Notes", model: "t.note", width: 6, height: 5,
+    route: { action: "20", view_type: "pivot", search: "Alpha" } }] };
+  const listeners = new AbortController();
+  const capture = vi.fn();
+  let read!: (id: string) => Promise<unknown>;
+  document.addEventListener("erp:dashboard-assistant-available", e => e.preventDefault(), { signal: listeners.signal });
+  document.addEventListener("erp:dashboard-capture", e => {
+    e.preventDefault();
+    const detail = (e as CustomEvent).detail;
+    capture(detail.request);
+    detail.accept("fixture-proof");
+  }, { signal: listeners.signal });
+  document.addEventListener("erp:dashboard-assistant", e => {
+    e.preventDefault();
+    read = (e as CustomEvent).detail.read;
+  }, { signal: listeners.signal });
+  try {
+    const { root, of } = await startApp("/erp/action-30", { personal });
+    await ready(root);
+    await vi.waitFor(() => expect(capture).toHaveBeenCalledOnce());
+    const ask = root.querySelector<HTMLButtonElement>(".personal-toolbar .personal-ai")!;
+    ask.click();
+    await expect(read(id)).resolves.toMatchObject({ shown: { proof: "fixture-proof" },
+      request: { domain: [["name", "ilike", "Alpha"]] } });
+    root.querySelector<HTMLButtonElement>('.personal-card .view-btn[aria-label="list view"]')!.click();
+    await vi.waitFor(() => expect(root.querySelector(".personal-card .list-table")).not.toBeNull());
+    const reads = of("formatted_read_grouping_sets").length;
+    ask.click();
+    await expect(read(id)).rejects.toThrow("no comparable saved aggregate");
+    expect(of("formatted_read_grouping_sets")).toHaveLength(reads);
+    root.querySelector<HTMLButtonElement>('.personal-card .view-btn[aria-label="pivot view"]')!.click();
+    await ready(root);
+    await vi.waitFor(() => expect(capture).toHaveBeenCalledTimes(2));
+    ask.click();
+    await expect(read(id)).resolves.toMatchObject({ shown: { proof: "fixture-proof" } });
+  } finally { listeners.abort(); }
+});
 
 test("a pinned filtered pivot becomes a combo without a graph view and opens its records inside the card", async () => {
   const personal = { revision: 0, cards: [] as unknown[] };

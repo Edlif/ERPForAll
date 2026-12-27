@@ -2,6 +2,7 @@
 import { registerTranslations } from "./translate.js";
 
 registerTranslations("id", {
+  "Select one company to compare dashboard figures.": "Pilih satu perusahaan untuk membandingkan angka dasbor.",
   "A group has no {name}. Filter it out before charting amounts.": "Ada kelompok tanpa {name}. Kecualikan kelompok itu sebelum membuat grafik nilai.",
   "A line shows how the measure changes over time.": "Garis menunjukkan perubahan nilai dari waktu ke waktu.",
   "A pie needs one category, one measure and no series breakdown.": "Diagram lingkaran memerlukan satu kategori dan satu ukuran tanpa pembagian seri.",

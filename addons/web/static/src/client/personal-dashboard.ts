@@ -79,7 +79,14 @@ export function pinButton(dialogs: DialogService, store: DashboardStore, capture
       if (!name.value.trim()) throw new ClientError("validation", t("Enter a title."));
       submission ??= store.load().catch(error => { submission = undefined; throw error; });
       const { revision, cards } = await submission;
-      await store.save({ revision, cards: [...cards, { ...card, title: name.value.trim() }] });
+      try {
+        await store.save({ revision, cards: [...cards, { ...card, title: name.value.trim() }] });
+      } catch (error) {
+        // A confirmed revision conflict can be rebased on the next click. An
+        // uncertain write must retry the same revision and request identity.
+        if (error instanceof ClientError && error.kind === "validation" && error.status === 409) submission = undefined;
+        throw error;
+      }
       notice(t("Added to My Dashboard."));
     });
   }, "personal-pin");
@@ -91,7 +98,7 @@ export function pinButton(dialogs: DialogService, store: DashboardStore, capture
 interface Slot {
   article: HTMLElement; view: HTMLElement; status: HTMLElement; title: HTMLElement;
   scope: CardScope; controller?: CardController; token: number; pending: boolean; loaded: boolean;
-  loadedAt?: string;
+  loadedAt?: string; loading?: Promise<void>; settled?: () => void;
   refresh(): void;
 }
 const available = (card: Card): card is PersonalCard => !("unavailable" in card);
@@ -111,7 +118,7 @@ export async function mountPersonalDashboard(env: ClientActionEnvironment, host:
   const chips = el("div", undefined, "personal-actions");
   feedback.setAttribute("role", "status");
   const slots = new Map<string, Slot>(), selected = new Set<string>();
-  let editing = false, writing = false, disposed = false, dragged = "", running = 0;
+  let editing = false, writing = false, disposed = false, dragged = "", running = 0, refreshNumber = 0;
   let filters: GlobalFilter[] = [], analysis = new AbortController();
   const metadata = new MetadataCache();
   const inflight = new Map<string, Promise<unknown>>();
@@ -139,7 +146,18 @@ export async function mountPersonalDashboard(env: ClientActionEnvironment, host:
   const dirty = (s: Slot): boolean => !!s.controller?.dirty();
   const busy = (s: Slot): boolean => !!s.controller?.busy();
   const stop = (slot: Slot): void => {
+    slot.settled?.(); slot.loading = slot.settled = undefined;
     slot.token++; slot.controller?.dispose(); slot.controller = undefined; slot.view.replaceChildren(); slot.loaded = false;
+  };
+  // Redact both the editing copy and Cancel's baseline. A layout conflict must
+  // never bring a revoked title, query or assistant selection back into view.
+  const redact = (ids: Set<string>): void => {
+    if (!ids.size) return;
+    invalidate(); metadata.clear();
+    const hide = (card: Card): Card => ids.has(card.id) ? { id: card.id, unavailable: true } : card;
+    board = { ...board, cards: board.cards.map(hide) };
+    cards = cards.map(hide);
+    render();
   };
   const changed = (source: Slot, model: string): void => {
     if (disposed) return;
@@ -155,10 +173,12 @@ export async function mountPersonalDashboard(env: ClientActionEnvironment, host:
     const token = slot.token, valid = (): boolean => !disposed && slot.token === token;
     slot.pending = false; slot.loadedAt = undefined;
     slot.status.textContent = t("Loading…");
+    slot.loading = new Promise(resolve => { slot.settled = resolve; });
     queue.push(async () => {
       if (!valid()) return;
       try {
         slot.scope.filters = filters;
+        if (slot.scope.card.model === "ir.actions.client") slot.scope.note(bindFilters(filters, [], undefined, env.editorLocale.tz).labels);
         const controller = host.controller(slot.view, slot.scope);
         slot.controller = controller;
         await controller.mount();
@@ -169,9 +189,11 @@ export async function mountPersonalDashboard(env: ClientActionEnvironment, host:
         stop(slot);
         slot.status.textContent = t("Unable to load");
         const denied = error instanceof ClientError && (error.kind === "permission" || error.kind === "session");
-        if (denied) { slot.title.textContent = t("Unavailable"); slot.scope.fields = []; invalidate(); }
-        slot.view.append(el("p", denied ? t("This view is no longer available.") : errorMessage(error)),
+        if (denied) { redact(new Set([slot.scope.card.id])); return; }
+        slot.view.append(el("p", errorMessage(error)),
           button(t("Retry"), () => load(slot)));
+      } finally {
+        if (valid()) slot.settled?.();
       }
     });
     pump();
@@ -191,7 +213,12 @@ export async function mountPersonalDashboard(env: ClientActionEnvironment, host:
     for (const s of slots.values()) {
       if (deferred.has(s.article)) continue;
       const affects = (list: GlobalFilter[]) => bindFilters(list, s.scope.fields, s.scope.card.mapping, env.editorLocale.tz);
-      if (!s.loaded || !same(affects(s.scope.filters), affects(next))) load(s);
+      const before = affects(s.scope.filters), after = affects(next);
+      if (!s.loaded || !same(before.bound, after.bound)) load(s);
+      else {
+        s.scope.filters = next;
+        if (!same(before.labels, after.labels)) s.scope.note(after.labels);
+      }
     }
   };
   const addFilter = (): void => {
@@ -222,7 +249,7 @@ export async function mountPersonalDashboard(env: ClientActionEnvironment, host:
         throw new ClientError("validation", t("Save or discard the draft first.") + " " + s.scope.card.title);
       }
     }
-    writing = true;
+    refreshNumber++; writing = true;
     try {
       const result = await store.save({ revision: board.revision, cards: next }, preview);
       if (preview || disposed) return;
@@ -262,6 +289,10 @@ export async function mountPersonalDashboard(env: ClientActionEnvironment, host:
   const assistant = (): boolean => !document.dispatchEvent(new Event("erp:dashboard-assistant-available", { cancelable: true }));
   const ask = (mode: "analyze" | "design", id?: string): void => {
     if (editing || writing) return;
+    if (mode === "analyze" && env.activeCompanyIds?.length !== 1) {
+      feedback.textContent = t("Select one company to compare dashboard figures.");
+      return;
+    }
     const signal = analysis.signal;
     const chosen = cards.filter(available).filter(c => mode === "design" || (id ? c.id === id : !selected.size || selected.has(c.id)));
     const submit = (proposal: PersonalCard[], preview: boolean): Promise<void> => {
@@ -285,12 +316,16 @@ export async function mountPersonalDashboard(env: ClientActionEnvironment, host:
       },
       fields: async (model: string) => {
         const raw = await env.rpc.call(model, "fields_get", { attributes: ["type", "relation"], context: host.context }, { signal });
-        return Object.entries(raw as Record<string, { type: string; relation?: string }>).map(([name, f]) => ({ name, type: f.type, relation: f.relation ?? undefined }));
+        return Object.entries(raw as Record<string, { type: string; relation?: string }>).map(([name, f]) => ({ name, type: f.type, relation: typeof f.relation === "string" ? f.relation : undefined }));
       },
       preview: (next: PersonalCard[]) => submit(next, true), apply: (next: PersonalCard[]) => submit(next, false),
       read: async (key: string) => {
         const slot = slots.get(key);
-        if (!chosen.some(c => c.id === key) || !slot?.loaded || !slot.controller || signal.aborted || slot.pending)
+        signal.throwIfAborted();
+        if (!chosen.some(c => c.id === key) || !slot) throw new ClientError("validation", t("This view is no longer available."));
+        if (deferred.delete(slot.article)) { near?.unobserve(slot.article); load(slot); }
+        await slot.loading;
+        if (!slot.loaded || !slot.controller || signal.aborted || slot.pending)
           throw new ClientError("validation", t("Refresh the card to compare its saved figures."));
         return slot.controller.compare();
       },
@@ -378,17 +413,21 @@ export async function mountPersonalDashboard(env: ClientActionEnvironment, host:
     s.article.style.setProperty("--card-height", String(s.scope.card.height));
   };
   const refresh = button(t("Refresh"), () => run(async () => {
+    if (writing || editing) return;
+    const current = ++refreshNumber;
     invalidate();
     metadata.clear();
     const fresh = await store.load();
+    if (disposed || current !== refreshNumber) return;
+    invalidate();
     if (fresh.revision !== board.revision && [...slots.values()].some(s => busy(s) || dirty(s))) {
       feedback.textContent = t("Layout changed elsewhere. Review your drafts before reloading.");
-      for (const c of fresh.cards) if (!available(c)) { const slot = slots.get(c.id); if (slot) { stop(slot); slot.article.replaceChildren(el("p", t("Unavailable"))); } }
+      redact(new Set(fresh.cards.filter(c => !available(c)).map(c => c.id)));
       return;
     }
     board = fresh; cards = structuredClone(fresh.cards); render(true);
   }));
-  const arrange = button(t("Edit layout"), () => { editing = true; invalidate(); render(); });
+  const arrange = button(t("Edit layout"), () => { if (!writing) { refreshNumber++; editing = true; invalidate(); render(); } });
   const cancel = button(t("Cancel"), () => { if (!writing) { cards = structuredClone(board.cards); editing = false; render(); } });
   const saveLayout = button(t("Save dashboard layout"), () => run(() => save(cards)), "primary");
   const query = button(t("Ask AI"), () => ask("analyze"), "personal-ai");

@@ -41,7 +41,7 @@ import { resizeColumns } from "./columns.js";
 import { createListTabs, decodeSelectionCounts } from "./list-tabs.js";
 import { buildGroupByCatalogue, decodeGroupableFields } from "./group-by-catalogue.js";
 import { createGroupRow, decodeGroups } from "./list-groups.js";
-import { applyContext, archState, decodePivotFields, paramsState, PIVOT_PARAMS, PIVOT_MAX_LEVELS, PivotModel, readPivotView, resolveSpec, snapshotParams, type PivotGroupItem, type PivotLimits, type PivotParams, type PivotSnapshot } from "./pivot.js";
+import { applyContext, archState, decodePivotFields, paramsState, PIVOT_PARAMS, PIVOT_MAX_LEVELS, PivotModel, readPivotView, resolveSpec, snapshotParams, type AggregateObserver, type PivotGroupItem, type PivotLimits, type PivotParams, type PivotSnapshot } from "./pivot.js";
 import { saveFile } from "./file-save.js";
 import { mountPivot, type PivotCellTarget } from "./pivot-view.js";
 import { CALENDAR_PARAMS, CalendarModel, paramsFromState, readCalendarView, stateFromParams, type CalendarParams } from "./calendar.js";
@@ -435,7 +435,6 @@ export class HumanApp {
   private readonly searches = new WeakMap<Route, SearchModel>();
   private chartSource?: () => Promise<PersonalChartSource>;
   private shownAggregate?: { proof?: string; requested?: boolean; request: Parameters<PersonalChartSource["call"]>[0]; at: string; result: unknown; context: Record<string, unknown>; model: string };
-  private requestNumber = 0;
 
   constructor(private readonly host: HTMLElement, bootstrapValue: unknown, private readonly card?: CardScope) {
     const bootstrap = object(bootstrapValue, "bootstrap");
@@ -2865,7 +2864,17 @@ export class HumanApp {
     const load = async (): Promise<void> => {
       while (ids.length && !this.lifetime.signal.aborted) {
         const id = ids.shift()!;
-        const action = await this.windowAction(id);
+        let action: Record<string, unknown>;
+        try {
+          // Design only needs the action declaration. Do not compile every menu's views.
+          action = object(await this.rpc.call("ir.actions.act_window", "erp_load_web_action",
+            { ids: [id], context: this.context }, { signal: this.lifetime.signal, background: true }));
+        } catch (error) {
+          // A menu retained by the shell may have been revoked since login.
+          if (error instanceof ClientError && (error.kind === "permission" || error.status === 404)) continue;
+          throw error;
+        }
+        if (action["id"] !== id) throw new ClientError("server", "The response did not match the requested action.");
         if (action["target"] !== "current") continue;
         for (const [, kind] of actionViews(action)) if (typeof kind === "string" && switchable(kind) && kind !== "form") {
           actions.push({ action: String(id), model: text(action["model"], "model"), title: text(action["name"], "action"), view_type: kind });
@@ -2901,7 +2910,7 @@ export class HumanApp {
       discard: () => app.discardBeforeLeaving(),
       snapshot: () => {
         source();
-        const { route, state } = app.personalCard(app.current, scope.card.model, scope.card.title, app.current.view_type ?? scope.card.route.view_type);
+        const { route, state } = app.personalCard(app.current, scope.card.model, scope.card.title, app.current.view_type ?? scope.card.route.view_type, !!app.service);
         return { route, state };
       },
       chart: async () => {
@@ -2913,12 +2922,12 @@ export class HumanApp {
       compare: async () => {
         source();
         const shown = app.shownAggregate;
-        if (!shown || shown.model !== scope.card.model || app.record || app.isDirty()) throw new ClientError("validation", "This card has no comparable saved aggregate.");
+        if (!shown || shown.model !== scope.card.model || app.record || app.busy || app.isDirty()) throw new ClientError("validation", "This card has no comparable saved aggregate.");
         const { domain, groupingSets, aggregates } = shown.request;
         const result = await app.rpc.call(shown.model, "formatted_read_grouping_sets", {
           domain, grouping_sets: groupingSets, aggregates, context: shown.context
         }, { signal: app.lifetime.signal });
-        if (app.shownAggregate !== shown || app.lifetime.signal.aborted) throw new ClientError("validation", "The card changed during comparison.");
+        if (app.shownAggregate !== shown || app.busy || app.lifetime.signal.aborted) throw new ClientError("validation", "The card changed during comparison.");
         return structuredClone({ request: shown.request, shown: { at: shown.at, result: shown.result, proof: shown.proof }, latest: { at: new Date().toISOString(), result } });
       },
       dispose: () => app.dispose(),
@@ -2939,16 +2948,15 @@ export class HumanApp {
     shown.requested = !document.dispatchEvent(new CustomEvent("erp:dashboard-capture", { cancelable: true, detail }));
   }
 
-  private async readAggregate(model: string, context: Record<string, unknown>, request: Parameters<PersonalChartSource["call"]>[0], capture = true): Promise<unknown> {
+  private publishAggregate(shown: HumanApp["shownAggregate"]): void {
+    this.shownAggregate = shown;
+    if (shown) requestAnimationFrame(() => { if (this.shownAggregate === shown) this.captureAggregate(); });
+  }
+
+  private readAggregate(model: string, context: Record<string, unknown>, request: Parameters<PersonalChartSource["call"]>[0]): Promise<unknown> {
     const { groupingSets, aggregates, domain } = request;
-    const number = ++this.requestNumber;
     const args = { domain, grouping_sets: groupingSets, aggregates, context };
-    const result = this.card ? await this.card.aggregate(model, args) : await this.rpc.call(model, "formatted_read_grouping_sets", args);
-    if (this.card && capture && number === this.requestNumber && !this.lifetime.signal.aborted) {
-      this.shownAggregate = { request: structuredClone(request), result, at: new Date().toISOString(), model, context };
-      requestAnimationFrame(() => { if (number === this.requestNumber) this.captureAggregate(); });
-    }
-    return result;
+    return this.card ? this.card.aggregate(model, args) : this.rpc.call(model, "formatted_read_grouping_sets", args);
   }
 
   private async chartFor(description: Description, view: View, route: Route, generation: number, title: string, context: Record<string, unknown>,
@@ -2983,10 +2991,9 @@ export class HumanApp {
         onChange: () => {}, report: error => { throw error; } });
       try { effective.push(...sidebar.getDomain()); } finally { sidebar.dispose(); }
     } else if (route.search_panel || route.list_tab) throw new ClientError("unsupported", "Clear the custom search panel selection before charting this list.");
-    const preview = this.shownGeneration === generation;
     return { view, route, context, catalogue, limits, domain: effective, locale: this.numericLocale, units, groupBy: search.getGroupBy(),
       signal: this.lifetime.signal, dialogs: this.messages.dialogs,
-      call: request => this.readAggregate(model, context, request, !preview),
+      call: request => this.readAggregate(model, context, request),
       open: (criteria, labels, details) => this.run(async () => {
         if (this.generation !== generation || this.lifetime.signal.aborted) return;
         const list = description.views.get("list"), form = description.views.get("form");
@@ -3086,6 +3093,8 @@ export class HumanApp {
       let nextSettle: (() => void) | undefined;
       let nextRestore: (() => void) | undefined;
       let nextClient: MountedClient | undefined;
+      let nextChartSource: HumanApp["chartSource"];
+      let nextAggregate: HumanApp["shownAggregate"];
       let panelDispose: (() => void) | undefined;
 
       if (!route.action) {
@@ -3165,9 +3174,24 @@ export class HumanApp {
           this.card.fields = view.type === "form" ? [] : filterFields(description.fields.values());
           this.card.note(bindFilters(this.card.filters, this.card.fields, this.card.card.mapping, this.editorLocale.tz).labels);
         }
+        // A staged page may fail or be superseded. Keep its reading private until it replaces
+        // the mounted page, then accept updates only from that navigation generation.
+        const observe: AggregateObserver | undefined = cardSource ? reading => {
+          if (this.generation !== generation || this.lifetime.signal.aborted) return;
+          const value = reading && { ...reading, at: new Date().toISOString(), model, context };
+          if (committed) this.publishAggregate(value);
+          else nextAggregate = value;
+        } : undefined;
         if (this.card && cardSource && this.card.card.chart) {
-          this.chartSource = () => this.chartFor(description, view, route, generation, actionTitle, context, actionDomain, searchDefaults);
-          const source = await this.chartSource();
+          nextChartSource = () => this.chartFor(description, view, route, generation, actionTitle, context, actionDomain, searchDefaults);
+          const source = await nextChartSource();
+          const read = source.call;
+          // Only this mounted chart contributes. The chart editor gets its own unobserved source.
+          source.call = async request => {
+            const result = await read(request);
+            observe?.({ request, result });
+            return result;
+          };
           nextDispose = await mountPersonalChart(staging, source, this.card.card.chart);
           stagedDisposers.push(nextDispose);
         } else if (view.mode === "service") {
@@ -3240,7 +3264,7 @@ export class HumanApp {
           nextRestore = kanban.restore;
           stagedDisposers.push(nextDispose);
         } else if (view.type === "pivot") {
-          const pivot = await this.pivotView(staging, panel, actionTitle, description, view, route, generation, views as [number | null, string][], {baseDomain: actionDomain, context, searchDefaults});
+          const pivot = await this.pivotView(staging, panel, actionTitle, description, view, route, generation, views as [number | null, string][], {baseDomain: actionDomain, context, searchDefaults, observe});
           nextDispose = pivot.dispose;
           stagedDisposers.push(nextDispose);
         } else if (view.type === "calendar") {
@@ -3249,7 +3273,7 @@ export class HumanApp {
           nextDispose = calendar.dispose;
           stagedDisposers.push(nextDispose);
         } else if (view.type === "graph") {
-          const graph = await this.graphView(staging, panel, actionTitle, description, view, route, generation, views as [number | null, string][], {baseDomain: actionDomain, context, searchDefaults});
+          const graph = await this.graphView(staging, panel, actionTitle, description, view, route, generation, views as [number | null, string][], {baseDomain: actionDomain, context, searchDefaults, observe});
           nextDispose = graph.dispose;
           stagedDisposers.push(nextDispose);
         } else if (view.type === "hierarchy") {
@@ -3282,9 +3306,9 @@ export class HumanApp {
         if (!this.card && !entry && switchable(view.type)) {
           const kind = view.type;
           controls.append(pinButton(this.messages.dialogs, new DashboardStore(this.rpc, this.context),
-            () => this.personalCard(route, model, actionTitle, kind, view.mode === "service"), this.notice));
+            () => this.personalCard(kind === "form" ? this.current : route, model, actionTitle, kind, view.mode === "service"), this.notice));
         } else if (this.card && cardSource && !this.card.card.chart && ["list", "graph", "pivot"].includes(view.type)) {
-          this.chartSource = () => this.chartFor(description, view, route, generation, actionTitle, context, actionDomain, searchDefaults);
+          nextChartSource = () => this.chartFor(description, view, route, generation, actionTitle, context, actionDomain, searchDefaults);
         }
       }
 
@@ -3305,6 +3329,11 @@ export class HumanApp {
       this.service = nextService;
       if (this.listResume && (!nextRecord || this.listResume.url !== routeUrl(listRouteOf(route)))) this.listResume = undefined;
       this.current = route;
+      if (this.card) {
+        this.chartSource = nextChartSource;
+        this.publishAggregate(nextAggregate);
+        nextAggregate = undefined;
+      }
       this.shownGeneration = generation;
       committed = true;
       // The mounted record changed (a form loaded, or a list/service left no record open): the
@@ -3396,6 +3425,10 @@ export class HumanApp {
     this.service = undefined;
     this.breadcrumbs.clear();
     this.current = home;
+    if (this.card) {
+      this.chartSource = undefined;
+      this.publishAggregate(undefined);
+    }
     if (!this.card) this.renderNavigation(home);
     this.content.replaceChildren(page.element);
     this.screenModel = undefined;
@@ -3486,7 +3519,7 @@ export class HumanApp {
   }
 
   /** The pivot view: the search bar's domain, grouped reads narrowed to the header that opens, the table, and its state in the address. */
-  private async pivotView(staging: HTMLElement, panel: HTMLElement, actionTitle: string, description: Description, view: View, route: Route, generation: number, availableViews: [number | null, string][], scope: { baseDomain: unknown[]; context: Record<string, unknown>; searchDefaults?: ReadonlyMap<string, unknown> }): Promise<{ dispose: () => void }> {
+  private async pivotView(staging: HTMLElement, panel: HTMLElement, actionTitle: string, description: Description, view: View, route: Route, generation: number, availableViews: [number | null, string][], scope: { baseDomain: unknown[]; context: Record<string, unknown>; searchDefaults?: ReadonlyMap<string, unknown>; observe?: AggregateObserver }): Promise<{ dispose: () => void }> {
     const { context, baseDomain } = scope;
     if (route.id !== undefined) throw new ClientError("validation", "The pivot view shows a whole table; the address cannot name one record.");
     const [limits, catalogue] = await Promise.all([this.pivotLimits(context), this.pivotCatalogue(description, context)]);
@@ -3542,7 +3575,7 @@ export class HumanApp {
     const pivotSections = await this.sectionsPanelFor(description, view, context, "pivot");
     let pivotSidebar: SearchPanelSidebar | undefined;
     const pivotDomain = (): unknown[] => [...searchModel.getDomain(), ...(pivotSidebar?.getDomain() ?? [])];
-    const model = new PivotModel(config, request => this.readAggregate(description.model, context, request), pivotDomain, limits, initial, accept);
+    const model = new PivotModel(config, request => this.readAggregate(description.model, context, request), pivotDomain, limits, initial, accept, scope.observe);
     if (pivotSections) {
       pivotSidebar = createSearchPanelSidebar({
         model: description.model, panel: pivotSections, rpc: this.rpc, context, selection: route.search_panel,
@@ -3780,7 +3813,7 @@ export class HumanApp {
   }
 
   /** The graph view: the search bar's domain and Group By (two levels), one grouped read per change of what is drawn, the chart, and its state in the address. */
-  private async graphView(staging: HTMLElement, panel: HTMLElement, actionTitle: string, description: Description, view: View, route: Route, generation: number, availableViews: [number | null, string][], scope: { baseDomain: unknown[]; context: Record<string, unknown>; searchDefaults?: ReadonlyMap<string, unknown> }): Promise<{ dispose: () => void }> {
+  private async graphView(staging: HTMLElement, panel: HTMLElement, actionTitle: string, description: Description, view: View, route: Route, generation: number, availableViews: [number | null, string][], scope: { baseDomain: unknown[]; context: Record<string, unknown>; searchDefaults?: ReadonlyMap<string, unknown>; observe?: AggregateObserver }): Promise<{ dispose: () => void }> {
     const { context, baseDomain } = scope;
     if (route.id !== undefined) throw new ClientError("validation", "The graph view draws a whole chart; the address cannot name one record.");
     const [settings, catalogue] = await Promise.all([
@@ -3826,7 +3859,7 @@ export class HumanApp {
     const graphSections = await this.sectionsPanelFor(description, view, context, "graph");
     let graphSidebar: SearchPanelSidebar | undefined;
     const graphDomain = (): unknown[] => [...searchModel.getDomain(), ...(graphSidebar?.getDomain() ?? [])];
-    const model = new GraphModel(config, request => this.readAggregate(description.model, context, request), graphDomain, maxGroups, initial);
+    const model = new GraphModel(config, request => this.readAggregate(description.model, context, request), graphDomain, maxGroups, initial, scope.observe);
     if (graphSections) {
       graphSidebar = createSearchPanelSidebar({
         model: description.model, panel: graphSections, rpc: this.rpc, context, selection: route.search_panel,
