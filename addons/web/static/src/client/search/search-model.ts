@@ -655,6 +655,8 @@ export class SearchModel {
       this.notify();
     });
   }
+  /** A dashboard may override user facets, never the initial action restrictions. */
+  userFilter?: (facets: unknown[]) => unknown[];
   getDomain(): unknown[] {
     // Bind only for this query. Saving, re-saving and copying the search keep the marker.
     const domain = this.facetDomain();
@@ -667,11 +669,12 @@ export class SearchModel {
       token[2] = this.userId;
       mine = true;
     }
+    const effective = this.userFilter?.(domain) ?? domain;
     if (mine && this.fields.get("company_id")?.relation === "res.company") {
       if (this.companyId < 1) throw new ClientError("validation", "@me requires an active company.");
-      domain.push(["company_id", "=", this.companyId]);
+      effective.push(["company_id", "=", this.companyId]);
     }
-    return [...structuredClone(this.initialDomain), ...domain];
+    return [...structuredClone(this.initialDomain), ...effective];
   }
   /** The domain of the facets alone, without the owner's initial domain: what a favorite saves. */
   private facetDomain(): unknown[] {

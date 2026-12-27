@@ -1061,7 +1061,7 @@ const full = {
   ]
 };
 /** The settings the server would answer for the pivot bounds (crates/erp-registry `SettingDecl`, addons/web/src/lib.rs). */
-const settings: Record<string, number> = { "web.pivot_max_groups": 50, "web.pivot_max_open_headers": 20, "web.pivot_max_cells": 400 };
+const settings: Record<string, number> = { "web.pivot_max_groups": 50, "web.pivot_max_open_headers": 20, "web.pivot_max_cells": 400, "web.graph_max_groups": 50 };
 let served: readonly Rec[] = records;
 
 beforeEach(() => {
@@ -1088,12 +1088,25 @@ let dashboardRead: "ok" | "fails" | undefined; // when set, the list declares a 
 afterEach(() => { failReads = false; holdReads = undefined; noSearchView = false; dashboardRead = undefined; });
 const dashboardRevision = "a".repeat(64);
 const withDashboard = (reply: typeof full) => ({ ...reply, views: reply.views.map(view => view.type !== "list" ? view : { ...view, nodes: [{ kind: "list", children: [1, 2] }, view.nodes[1], { kind: "dashboard", version: 1, revision: dashboardRevision, items: [{ kind: "count", name: "high", label: "High priority", domain: null, filter: "high", color: "info" }] }] }) });
-async function startApp(path: string, options: { tolerant?: boolean } = {}) {
+async function startApp(path: string, options: { tolerant?: boolean; personal?: { revision: number; cards: unknown[] } } = {}) {
   history.replaceState(null, "", path);
   const calls: Call[] = [];
   vi.stubGlobal("fetch", vi.fn(async (url: string, init: RequestInit) => {
     const method = url.split("/").pop()!, body = init.body ? JSON.parse(String(init.body)) as Record<string, unknown> : {};
     calls.push({ method, body });
+    const board = options.personal;
+    if (board) {
+      if (method === "erp_load_web_menus") return reply({ wire_major: 1, registry_version: "r1", roots: [10, 11], nodes: [
+        { module: null, id: 10, parent_id: null, label: "Notes", action_id: 20, children: [], icon: null },
+        { module: "web", id: 11, parent_id: null, label: "My Dashboard", action_id: 30, action_kind: "client", children: [], icon: null }
+      ] });
+      if (method === "erp_load_web_client_action") return reply({ wire_major: 1, result: { kind: "client", id: 30, name: "My Dashboard", tag: "web.personal_dashboard", params: {} } });
+      if (method === "erp_load_personal_dashboard") return reply(board);
+      if (method === "erp_save_personal_dashboard") {
+        if (board.revision !== body["expected_revision"] || !Array.isArray(body["cards"])) return reply({ message: "Invalid dashboard revision" }, 409);
+        board.cards = body["cards"]; board.revision++; return reply(board);
+      }
+    }
     if (method === "erp_load_web_menus") return reply({ wire_major: 1, registry_version: "r1", roots: [10], nodes: [{ module: null, id: 10, parent_id: null, label: "Notes", action_id: 20, children: [], icon: null }] });
     if (method === "erp_load_web_action" || method === "erp_load_web_action_views") {
       const action = { wire_major: 1, id: 20, name: "Notes", model: "t.note", target: "current", views: [{ id: 2, type: "list" }, { id: 5, type: "pivot" }], domain: null, context: null };
@@ -1150,6 +1163,65 @@ const query = (): URLSearchParams => entryUrl().searchParams;
 const pivotParams = (): string[] => [...query().keys()].filter(key => key.startsWith("pivot_")).sort();
 const ready = (root: HTMLElement) => vi.waitFor(() => expect(root.querySelector(".pivot-table")).not.toBeNull());
 const choose = (root: HTMLElement, text: string): void => { [...root.querySelectorAll<HTMLElement>(".pivot-field-menu [role=menuitem]")].find(item => item.textContent === text)!.click(); };
+
+test("a pinned filtered pivot becomes a combo without a graph view and opens its records inside the card", async () => {
+  const personal = { revision: 0, cards: [] as unknown[] };
+  const command = (root: ParentNode, label: string) => [...root.querySelectorAll("button")].find(b => b.textContent?.trim() === label)!;
+  const source = await startApp("/erp/action-20?view_type=pivot&search=Alpha&pivot_measures=size%2Cweight", { personal });
+  await ready(source.root);
+  source.root.querySelector<HTMLButtonElement>(".personal-pin")!.click();
+  command(document, "Add").click();
+  await vi.waitFor(() => expect(personal.revision).toBe(1));
+  const route = { action: "20", view_type: "pivot", search: "Alpha", pivot_measures: "size,weight" };
+  expect(personal.cards).toMatchObject([{ route }]);
+  closeApp();
+  const { root, of } = await startApp("/erp/action-30", { personal });
+  await ready(root);
+  const original = entryUrl().href;
+  command(root, "Visualize").click();
+  await vi.waitFor(() => expect(command(document, "Apply chart")?.disabled, root.querySelector(".personal-feedback")?.textContent ?? "").toBe(false));
+  expect(document.querySelector(".pc-preview .pc-area circle title")?.textContent).toContain("1,234.50");
+  command(document, "Apply chart").click();
+  const marker = ".personal-card .pc-area circle";
+  await vi.waitFor(() => expect(root.querySelector(marker), root.querySelector(".personal-view")?.textContent ?? "").not.toBeNull());
+  expect(personal.cards).toMatchObject([{ route, chart: { mode: "plot", groups: ["priority", "state"],
+    series: [{ measure: "size", kind: "bar", axis: "left" }, { measure: "weight", kind: "line", axis: "right" }] } }]);
+  expect(of("erp_read_values").at(-1)?.body["keys"]).toContain("web.graph_max_groups");
+  expect(of("formatted_read_grouping_sets").at(-1)?.body).toMatchObject({
+    grouping_sets: [["priority", "state"]], aggregates: ["__count", "size:sum", "weight:sum"], domain: [["name", "ilike", "Alpha"]]
+  });
+  press(root.querySelector(marker)!, "Enter");
+  await vi.waitFor(() => expect(root.querySelector(".personal-card .list-table tbody")?.textContent).toContain("Alpha"));
+  expect(of("web_search_read").at(-1)?.body["domain"]).toEqual([["name", "ilike", "Alpha"], "&", ["priority", "=", "normal"], ["state", "=", "draft"]]);
+  root.querySelector<HTMLButtonElement>(".personal-card .breadcrumb-origin")!.click();
+  await vi.waitFor(() => expect(root.querySelector(marker)).not.toBeNull());
+  command(root, "Original view").click();
+  await ready(root);
+  expect(personal.cards).toMatchObject([{ route }]);
+  expect(personal.cards[0]).not.toHaveProperty("chart");
+  expect(entryUrl().href).toBe(original);
+});
+
+test("converting a customized pivot inside a card saves the search used in the preview", async () => {
+  const personal = { revision: 2, cards: [{ id: "00000000-0000-4000-8000-000000000002",
+    title: "Priority", width: 6, height: 4, model: "t.note", route: { action: "20", view_type: "pivot" } }] };
+  const { root, of } = await startApp("/erp/action-30", { personal });
+  await ready(root);
+  const command = (label: string) => [...document.querySelectorAll("button")].find(b => b.textContent?.trim() === label)!;
+  root.querySelector<HTMLInputElement>(".personal-card .search-input")!.value = "Normal";
+  root.querySelector<HTMLFormElement>(".personal-card .search-form")!.dispatchEvent(new Event("submit", { cancelable: true }));
+  const domain = [["priority", "=", "normal"]];
+  const latest = () => of("formatted_read_grouping_sets").at(-1)!.body["domain"];
+  await vi.waitFor(() => expect(latest()).toEqual(domain));
+  command("Visualize").click();
+  await vi.waitFor(() => expect(command("Apply chart")?.disabled).toBe(false));
+  expect(latest()).toEqual(domain);
+  command("Apply chart").click();
+  await vi.waitFor(() => expect(root.querySelector(".personal-chart")).not.toBeNull());
+  expect(latest()).toEqual(domain);
+  expect(personal.cards[0]!.route).toHaveProperty("search_facets");
+  expect(root.querySelector(".personal-chart")?.textContent).not.toContain("High");
+});
 
 /// (the pivot reached from the view switcher reads its bounds from Settings, the field list once, and the table with one grouped call)
 test("a model with a declared pivot view is reached from the view switcher: settings, fields and one grouped call", async () => {

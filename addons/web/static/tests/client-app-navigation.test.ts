@@ -716,3 +716,89 @@ test("a period grid opened from its action uses the stored model and warehouse f
   await vi.waitFor(() => expect(root.querySelector(".period-grid-empty p")?.textContent).toBe("Open a warehouse plan to prepare its forecast periods."));
   expect(root.querySelector(".period-grid .pager")).toBeNull();
 });
+
+function dashboardFetch(reads: number[], writes: Record<string, unknown>[], cards: unknown[]) {
+  const fallback = mockNoteFetch(), reply = (value: unknown) => Response.json(value);
+  return vi.fn(async (path: string, init?: RequestInit) => {
+    const args = JSON.parse(String(init?.body ?? "{}"));
+    if (path.endsWith("erp_load_web_menus")) return reply({ wire_major: 1, registry_version: "r1", roots: [10, 11], nodes: [
+      { module: null, id: 10, parent_id: null, label: "Notes", action_id: 20, children: [], icon: null },
+      { module: "web", id: 11, parent_id: null, label: "My Dashboard", action_id: 30, action_kind: "client", children: [], icon: null }
+    ] });
+    if (path.endsWith("erp_load_web_client_action")) return reply({ wire_major: 1, result: { kind: "client", id: 30, name: "My Dashboard", tag: "web.personal_dashboard", params: {} } });
+    if (path.endsWith("erp_load_personal_dashboard")) return reply({ revision: 2, cards });
+    if (path.endsWith("erp_save_personal_dashboard")) { writes.push(args); return reply({ revision: 3, cards: args.cards }); }
+    if (path.endsWith("web_read")) {
+      const id = args.ids[0]; reads.push(id);
+      return reply([{ id, name: "Note " + id, ...(args.with_revision ? { __revision: "revision-" + id } : {}) }]);
+    }
+    if (path.endsWith("web_save")) {
+      writes.push(args); return reply([{ id: args.ids[0], ...args.vals, __revision: "updated" }]);
+    }
+    return fallback(path, init);
+  });
+}
+function dashboardNotes() {
+  return [5, 6].map(id => ({ id: "00000000-0000-4000-8000-00000000000" + id,
+    title: "Note " + id, width: 6, height: 4, model: "test.note", route: { action: "20", view_type: "form", id: String(id) } }));
+}
+function dashCommand(root: ParentNode, label: string): HTMLButtonElement {
+  const command = Array.from(root.querySelectorAll("button")).find(b => b.textContent?.trim() === label);
+  if (!command) throw new Error("Command missing " + label);
+  return command;
+}
+
+test("pinning a customized list saves its search and columns without leaving the source", async () => {
+  history.replaceState(null, "", "/erp/action-20?view_type=list&search=Agenda");
+  const writes: Record<string, unknown>[] = [];
+  vi.stubGlobal("fetch", dashboardFetch([], writes, []));
+  const root = host(); app = new HumanApp(root, bootstrap); await app.start();
+  root.querySelector<HTMLButtonElement>(".personal-pin")!.click();
+  dashCommand(document, "Add").click();
+  await vi.waitFor(() => expect(writes).toHaveLength(1));
+  expect(writes[0]).toMatchObject({ expected_revision: 2, cards: [{ model: "test.note", title: "Notes",
+    route: { action: "20", view_type: "list", search: "Agenda" }, state: { columns: ["name"], order: "id asc" } }] });
+  expect(root.querySelector(".control-panel-list")).not.toBeNull();
+});
+
+test("two embedded forms preserve independent drafts, save conditionally and never take the dashboard address", async () => {
+  history.replaceState(null, "", "/erp/action-30");
+  const reads: number[] = [], writes: Record<string, unknown>[] = [];
+  vi.stubGlobal("fetch", dashboardFetch(reads, writes, dashboardNotes()));
+  const root = host(); app = new HumanApp(root, bootstrap); await app.start();
+  const inputs = () => [...root.querySelectorAll<HTMLInputElement>(".personal-view input[name=name]")];
+  await vi.waitFor(() => expect(inputs(), root.querySelector(".personal-view")?.textContent ?? "No card").toHaveLength(2));
+  for (const [index, field] of inputs().entries()) {
+    field.value = "Draft " + index;
+    field.dispatchEvent(new Event("change", { bubbles: true }));
+  }
+  await vi.waitFor(() => expect(root.querySelectorAll(".has-draft")).toHaveLength(2));
+  dashCommand(root, "Refresh").click();
+  await vi.waitFor(() => expect(root.textContent).toContain("Refresh pending"));
+  expect(reads.sort()).toEqual([5, 6]);
+  expect(inputs().map(i => i.value)).toEqual(["Draft 0", "Draft 1"]);
+  dashCommand(root.querySelector(".personal-card")!, "Save").click();
+  await vi.waitFor(() => expect(writes).toHaveLength(1));
+  expect(writes[0]).toMatchObject({ ids: [5], with_revision: true, expected_revision: "revision-5", vals: { name: "Draft 0" } });
+  await vi.waitFor(() => expect(root.querySelectorAll(".has-draft")).toHaveLength(1));
+  expect(inputs().at(-1)?.value).toBe("Draft 1");
+  expect(entryUrl().pathname).toBe("/erp/action-30");
+});
+
+test("layout edits use the same cards, cancel restores order and resizing does not reread business data", async () => {
+  history.replaceState(null, "", "/erp/action-30");
+  const reads: number[] = [], writes: Record<string, unknown>[] = [];
+  vi.stubGlobal("fetch", dashboardFetch(reads, writes, dashboardNotes()));
+  const root = host(); app = new HumanApp(root, bootstrap); await app.start();
+  await vi.waitFor(() => expect(root.querySelectorAll(".personal-view input[name=name]")).toHaveLength(2));
+  const first = () => root.querySelector(".personal-card")!;
+  dashCommand(root, "Edit layout").click(); dashCommand(first(), "Later").click();
+  expect(first().querySelector("h2")!.textContent).toBe("Note 6");
+  dashCommand(root, "Cancel").click();
+  expect(first().querySelector("h2")!.textContent).toBe("Note 5");
+  dashCommand(root, "Edit layout").click(); dashCommand(first(), "Wider").click();
+  dashCommand(root, "Save dashboard layout").click();
+  await vi.waitFor(() => expect(writes).toHaveLength(1));
+  expect(writes[0]).toMatchObject({ cards: [{ width: 7 }, { width: 6 }] });
+  expect(reads).toHaveLength(2);
+});
