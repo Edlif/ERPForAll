@@ -781,6 +781,34 @@ bootstrap (`GET /erp`) decides them once per load:
 A stored choice never widens access. `get_res_users_settings` and the bootstrap keep only the companies the user is
 still allowed, in the stored order. When none is left, the default companies apply again.
 
+### Personal dashboard compatibility
+
+Install matching server and browser assets. Existing databases need the `web` 1.11.0 module upgrade
+to install the private table and the `web.personal_dashboard` client action and menu. Follow the
+[upgrade procedure](deployment.md#upgrades) with `web` among the changed modules. Rebuild the browser
+with the installed client addons, including reporting and assistant addons where present. Existing
+action dashboards, favorites and local layout preferences remain independent.
+
+Use `web.personal.dashboard.erp_load_personal_dashboard` to obtain the caller's revision and cards.
+Submit the complete ordered card array and `expected_revision` to `erp_save_personal_dashboard`.
+Use `dry_run` for validation and a distinct write identity for applying the result. Retry an uncertain
+write with the same body and idempotency key. A confirmed conflict needs a fresh read. Each internal
+user has one layout per current company, limited to 64 cards and 256 KiB. The first save creates it.
+The service checks the source again on load and save. Keep unavailable placeholders opaque or remove
+them. Never put result rows, draft values, company context, assistant proofs or method actions in a card.
+
+For one existing form, `web_read` accepts `with_revision: true` and returns an opaque `__revision`
+alongside the readable values. Remove it from form data. Pass it back as `expected_revision` to
+`web_save` with the same specification and request `with_revision` for the next token. A create has
+no expected revision. The check locks the source row and compares the readable projection including
+nested lines. Unrequested fields are outside that comparison. Existing calls without these options
+keep their original response shape and write behaviour.
+
+The optional assistant verifies eligible aggregate reads in a short-lived, process-local cache
+(at most 256 entries, ten minutes). Restarting the process or routing a later request to another
+worker can leave only the latest reading. A design preview uses the same validation as a manual edit.
+See [Building My Dashboard](user/configure-your-workspace.md#building-my-dashboard) for the user flow.
+
 ### Navigation from addon code
 
 Systray items, service controllers, client actions and field widgets (in the main form, list cells and kanban cards;

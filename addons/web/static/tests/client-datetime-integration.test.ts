@@ -147,7 +147,7 @@ test("date and datetime edits traverse RecordState onchange/save as ISO and UTC 
     return json(method === "onchange" ? { value: {} } : method === "web_save" ? [{ id: 1, day: "2026-11-02", appointment: "2026-11-02 03:15:00" }] : [{ id: 1, day: "2026-11-01", appointment: "2026-11-01 09:00:00" }]);
   }, () => {});
   const state = new RecordState(rpc, "test.event", targets, context); await state.load(1);
-  const form = document.createElement("form"); document.body.append(form); const jobs: Promise<void>[] = [];
+  const form = document.createElement("form"); document.body.append(form); const jobs: Promise<unknown>[] = [];
   const options = { form, state, view: view(targets), rpc, context, messages, editorLocale: locale, run: () => {}, report, openRecord: async () => {}, change: (name: string, value: unknown) => { state.change(name, value); jobs.push(state.onchange(name)); }, button: () => {} };
   const surface = new RecordForm(options); stops.push(() => surface.dispose()); surface.render();
   const day = form.querySelector<HTMLInputElement>('input[name="day"]')!; expect(day.value).toBe("01/11/2026"); day.value = "02/11/2026"; day.dispatchEvent(new Event("change", { bubbles: true })); await Promise.all(jobs);
@@ -171,7 +171,7 @@ test("new date defaults, initial onchange, create and persisted readback keep th
   const state = new RecordState(rpc, "test.event", targets, context); await state.load();
   expect(calls.slice(0, 2).map(call => call.method)).toEqual(["default_get", "onchange"]);
   expect(calls[1]!.args).toMatchObject({ ids: [], field_names: [], values: { day: "2026-11-01", appointment: "2026-11-01 09:00:00" }, context });
-  const form = document.createElement("form"); document.body.append(form); const jobs: Promise<void>[] = [];
+  const form = document.createElement("form"); document.body.append(form); const jobs: Promise<unknown>[] = [];
   const options = { form, state, view: view(targets), rpc, context, messages, editorLocale: locale, run: () => {}, report, openRecord: async () => {}, change: (name: string, value: unknown) => { state.change(name, value); jobs.push(state.onchange(name)); }, button: () => {} };
   const surface = new RecordForm(options); stops.push(() => surface.dispose()); surface.render();
   const day = form.querySelector<HTMLInputElement>('input[name="day"]')!; day.value = ""; day.dispatchEvent(new Event("change", { bubbles: true })); await Promise.all(jobs);
@@ -197,7 +197,7 @@ test("failed onchange/save retain the accepted date draft and propagate precise 
     return json([{ id: 1, day: "2026-11-01" }]);
   }, () => {});
   const state = new RecordState(rpc, "test.event", [target], context); await state.load(1);
-  const form = document.createElement("form"); document.body.append(form); const jobs: Promise<void>[] = [];
+  const form = document.createElement("form"); document.body.append(form); const jobs: Promise<unknown>[] = [];
   const options = { form, state, view: view([target]), rpc, context, messages, editorLocale: locale, run: () => {}, report, openRecord: async () => {}, change: (name: string, value: unknown) => { state.change(name, value); jobs.push(state.onchange(name).catch(report)); }, button: () => {} };
   const surface = new RecordForm(options); stops.push(() => surface.dispose()); surface.render();
   const input = form.querySelector<HTMLInputElement>("input")!; input.value = "02/11/2026"; input.dispatchEvent(new Event("change", { bubbles: true })); await Promise.all(jobs);

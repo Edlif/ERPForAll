@@ -45,6 +45,21 @@ test("the first opening asks for options, then lines, and shows the table", asyn
   expect(r.env.host.querySelector(".report-name-head")?.textContent).toBe("Contacts by Country");
 });
 
+test("saved companies must remain available both in the shell and when resolving report options", async () => {
+  const saved = { options: wireOptions({ companies: [1, 2] }) };
+  current = rig(standard(), { report: REPORT }, saved);
+  screen = new ReportScreen({ ...current.env, activeCompanyIds: [1] });
+  await settle();
+  expect(current.calls).toHaveLength(0);
+  expect(current.env.host.textContent).toContain("saved report companies");
+  screen.dispose(); current.dispose();
+
+  const changed = mount(standard({ erp_report_options: () => optionsAnswer(wireOptions({ companies: [1] })) }), { report: REPORT }, saved);
+  await settle();
+  expect(changed.calls.map(c => c.method)).toEqual(["erp_report_options"]);
+  expect(changed.env.host.textContent).toContain("saved report companies");
+});
+
 test("report reads and company choices follow the shell selection", async () => {
   const options = wireOptions({ companies: [2] });
   current = rig(standard({ erp_report_options: () => optionsAnswer(options), erp_report_lines: () => linesAnswer([top()], options) }));

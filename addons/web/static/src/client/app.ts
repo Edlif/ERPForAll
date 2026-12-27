@@ -13,6 +13,9 @@ import { BIN_SIZE_CONTEXT, forgetBinaryContent } from "./binary-content.js";
 import { actionHotkeyModifier, createHotkeyController, type HotkeyBinding } from "@erpforall/elang";
 import { reportHotkeyError } from "../../../../../web/src/runtime/hotkeys.js";
 import { dropAbsentDashboardFilters, mountDashboard } from "./dashboard.js";
+import { DASHBOARD, mountPersonalDashboard, pinButton, reportCard, type CardController, type CardScope } from "./personal-dashboard.js";
+import { DashboardStore, bindFilters, effectiveDomain, filterFields, type PersonalCard } from "./personal-data.js";
+import { editPersonalChart, mountPersonalChart, type PersonalChartSource } from "./personal-chart.js";
 import { dashboardKey } from "./dashboard-layout.js";
 import { admitRequestContext } from "./dashboard-card.js";
 import { SearchModel, createSearchBar, readSearchArch, applySearchDefaults, splitSearchDefaults, namesViewFilter, namesFavorite, favoriteStore, SEARCH_DEFAULT_PREFIX, type SearchArch, type FavoriteItem } from "./search/index.js";
@@ -38,7 +41,7 @@ import { resizeColumns } from "./columns.js";
 import { createListTabs, decodeSelectionCounts } from "./list-tabs.js";
 import { buildGroupByCatalogue, decodeGroupableFields } from "./group-by-catalogue.js";
 import { createGroupRow, decodeGroups } from "./list-groups.js";
-import { applyContext, archState, decodePivotFields, paramsState, PIVOT_PARAMS, PIVOT_MAX_LEVELS, PivotModel, readPivotView, resolveSpec, snapshotParams, type PivotGroupItem, type PivotLimits, type PivotParams, type PivotSnapshot } from "./pivot.js";
+import { applyContext, archState, decodePivotFields, paramsState, PIVOT_PARAMS, PIVOT_MAX_LEVELS, PivotModel, readPivotView, resolveSpec, snapshotParams, type AggregateObserver, type PivotGroupItem, type PivotLimits, type PivotParams, type PivotSnapshot } from "./pivot.js";
 import { saveFile } from "./file-save.js";
 import { mountPivot, type PivotCellTarget } from "./pivot-view.js";
 import { CALENDAR_PARAMS, CalendarModel, paramsFromState, readCalendarView, stateFromParams, type CalendarParams } from "./calendar.js";
@@ -428,9 +431,15 @@ export class HumanApp {
   private closeCompanyMenu: (() => void) | undefined;
   private readonly headerBootstrap: Record<string, unknown>;
 
-  constructor(private readonly host: HTMLElement, bootstrapValue: unknown) {
+  private readonly listSettings = new WeakMap<Route, () => Record<string, unknown>>();
+  private readonly searches = new WeakMap<Route, SearchModel>();
+  private chartSource?: () => Promise<PersonalChartSource>;
+  private shownAggregate?: { proof?: string; requested?: boolean; request: Parameters<PersonalChartSource["call"]>[0]; at: string; result: unknown; context: Record<string, unknown>; model: string };
+
+  constructor(private readonly host: HTMLElement, bootstrapValue: unknown, private readonly card?: CardScope) {
     const bootstrap = object(bootstrapValue, "bootstrap");
     this.headerBootstrap = bootstrap;
+    if (card) this.metadata = card.metadata;
     if (bootstrap["wire_major"] !== 1) throw new ClientError("unsupported", "Unsupported application version. Reload the page.");
     this.registry = text(bootstrap["registry_version"], "registry version");
     this.reporter = new ClientErrorReporter(window.fetch.bind(window), text(bootstrap["asset_version"], "asset version"));
@@ -482,23 +491,24 @@ export class HumanApp {
     this.errors = new ErrorDialog(this.messages.dialogs);
     this.navigationStore = new NavigationStore(this.userId, this.breadcrumbs.cap, error =>
       this.messages.notifications.add(`The breadcrumb trail cannot be kept across a reload in this tab: ${errorMessage(error)}`, { level: "warning" }));
-    this.methodActions = new MethodActions({ save: (id, entry) => this.navigationStore.saveAction(id, entry), remove: id => this.navigationStore.removeAction(id) });
-    this.navigation = region("[data-client-navigation]");
-    this.header = region("[data-client-header]");
+    this.methodActions = new MethodActions(card ? undefined : { save: (id, entry) => this.navigationStore.saveAction(id, entry), remove: id => this.navigationStore.removeAction(id) });
+    this.navigation = card ? el("div") : region("[data-client-navigation]");
+    this.header = card ? el("div") : region("[data-client-header]");
     const publishAppBarHeight = (): void => {
       const height = Math.round(this.header.getBoundingClientRect().height || this.header.offsetHeight);
       if (height > 0 && height <= 160) document.documentElement.style.setProperty("--app-bar-height", `${height}px`);
     };
-    const appBarObserver = typeof ResizeObserver === "function" ? new ResizeObserver(publishAppBarHeight) : undefined;
+    const appBarObserver = !card && typeof ResizeObserver === "function" ? new ResizeObserver(publishAppBarHeight) : undefined;
     appBarObserver?.observe(this.header);
     publishAppBarHeight();
     this.lifetime.signal.addEventListener("abort", () => appBarObserver?.disconnect(), { once: true });
     this.loading = requestLoading(host);
-    this.rpc = new RpcClient(window.fetch.bind(window), () => this.expire(), () => this.loading.begin(), model => {
+    this.rpc = new RpcClient(window.fetch.bind(window), () => card ? card.expire() : this.expire(), () => this.loading.begin(), model => {
+      card?.changed(model);
       if (model === printLayouts()?.source) this.printReports.clear();
       if (invalidatesMetadata(model)) { this.metadata.clear(); this.methodActions.clear(); }
       // The write still holds the screen here, so `run` would refuse the refresh.
-      if (model === "res.company" && !this.lifetime.signal.aborted) void this.refreshFeatureNavigation().catch(error => this.hotkeyError(error));
+      if (!card && model === "res.company" && !this.lifetime.signal.aborted) void this.refreshFeatureNavigation().catch(error => this.hotkeyError(error));
       if (model === "approval.request.view") document.dispatchEvent(new Event("erp:activities-changed"));
     }, (event, options) => {
       if (this.expired || this.lifetime.signal.aborted) return;
@@ -506,7 +516,7 @@ export class HumanApp {
       this.messages.network.observe(event, options);
     }, id => waitForApproval(this.messages.dialogs, this.rpc, id, this.lifetime.signal, this.approvalsMenu() !== undefined),
     text(object(bootstrap["csrf"])["logout"], "session token"));
-    this.listenForMenuIntent();
+    if (!card) this.listenForMenuIntent();
     initializeAttachmentPolicy(
       this.rpc,
       bootstrap["attachment_limits"],
@@ -521,6 +531,7 @@ export class HumanApp {
       }
       this.threadReconnect = { company: this.currentCompanyId, csrf: text(object(bootstrap["csrf"])["logout"], "session token"), retry: [retry[0], retry[1]] };
     }
+    if (card) return;
     this.renderHeader(bootstrap);
 
     const pop = (event: PopStateEvent): void => {
@@ -650,6 +661,7 @@ export class HumanApp {
   /** Writes a history entry: the whole route (`url`, a `routeUrl`) goes into its state, the short address into the bar.
    *  Search and view state therefore survive Back, Forward and a reload without being spelled out in the address. */
   private writeHistory(mode: "push" | "replace", index: number, url: string): void {
+    if (this.card) return;
     this.currentAddress = this.addressOf(url);
     const state = { erpIndex: index, route: url };
     if (mode === "push") history.pushState(state, "", this.currentAddress);
@@ -2796,7 +2808,7 @@ export class HumanApp {
 
   /** Keeps the trail on screen for the current history entry. */
   private saveTrail(): void {
-    this.navigationStore.saveTrail(this.historyIndex, this.breadcrumbs.items);
+    if (!this.card) this.navigationStore.saveTrail(this.historyIndex, this.breadcrumbs.items);
   }
 
   /** Opens a trail entry through the normal, server-checked navigation. An entry that cannot be opened again (its record
@@ -2821,8 +2833,184 @@ export class HumanApp {
     }
   }
 
+  private personalCard(route: Route, model: string, title: string, view?: SwitchableView, service = false): PersonalCard {
+    if (route.method_action || !route.action || view === "form" && !route.id && !service) {
+      throw new ClientError("validation", "Open a saved document or a menu view before adding a card.");
+    }
+    const source: Route = { ...route };
+    delete source.cids; delete source.debug;
+    if (source.menu && this.menus.get(rpcId(source.menu))?.action !== rpcId(route.action)) delete source.menu;
+    if (view) source.view_type = view;
+    const search = this.searches.get(route);
+    if (search && !route.search && !route.search_filters && !route.search_facets) {
+      const params = new URLSearchParams();
+      search.serializeToUrlParams(params);
+      for (const key of ["search_filters", "search_facets", "search_groupby"] as const) {
+        if (!source[key] && params.has(key)) source[key] = params.get(key)!;
+      }
+    }
+    routeUrl(source);
+    const state = view === "list" ? this.listSettings.get(route)?.() :
+      !view ? this.clientMounted?.handle.captureState?.() : undefined;
+    return { id: newRequestId(), model, route: source, title, width: view === "form" ? 12 : 6, height: 5,
+      ...(state != null ? { state: structuredClone(object(state, "saved view settings")) } : {}) };
+  }
+
+  private async personalActions(): Promise<{ action: string; model: string; title: string; view_type: string }[]> {
+    const menu = new Map([...this.menus.values()].flatMap(m => m.kind === "window" && m.action ? [[m.action, m] as const] : []));
+    const actions: { action: string; model: string; title: string; view_type: string }[] = [];
+    const ids = [...menu.keys()];
+    // On an explicit design request, keep the number of concurrent metadata reads bounded.
+    const load = async (): Promise<void> => {
+      while (ids.length && !this.lifetime.signal.aborted) {
+        const id = ids.shift()!;
+        let action: Record<string, unknown>;
+        try {
+          // Design only needs the action declaration. Do not compile every menu's views.
+          action = object(await this.rpc.call("ir.actions.act_window", "erp_load_web_action",
+            { ids: [id], context: this.context }, { signal: this.lifetime.signal, background: true }));
+        } catch (error) {
+          // A menu retained by the shell may have been revoked since login.
+          if (error instanceof ClientError && (error.kind === "permission" || error.status === 404)) continue;
+          throw error;
+        }
+        if (action["id"] !== id) throw new ClientError("server", "The response did not match the requested action.");
+        if (action["target"] !== "current") continue;
+        for (const [, kind] of actionViews(action)) if (typeof kind === "string" && switchable(kind) && kind !== "form") {
+          actions.push({ action: String(id), model: text(action["model"], "model"), title: text(action["name"], "action"), view_type: kind });
+        }
+      }
+    };
+    await Promise.all(Array.from({ length: 4 }, load));
+    return actions.sort((a, b) => Number(a.action) - Number(b.action));
+  }
+
+  private cardController(host: HTMLElement, scope: CardScope): CardController {
+    const notice = el("div", undefined, "client-notice"), content = el("section", undefined, "personal-content");
+    notice.dataset["clientNotice"] = ""; content.dataset["clientContent"] = ""; content.tabIndex = -1;
+    host.append(notice, content);
+    const app = new HumanApp(host, this.headerBootstrap, scope);
+    app.menus = this.menus;
+    const source = (): void => {
+      if (app.current.action !== scope.card.route.action || app.current.method_action || app.screenModel && app.screenModel !== scope.card.model)
+        throw new ClientError("validation", "Return to the source view first.");
+    };
+    return {
+      mount: async () => {
+        const route = { ...scope.card.route };
+        routeUrl(route);
+        await app.navigate(route, true, false, undefined, { showRefusedPage: false });
+      },
+      dirty: () => app.isDirty(),
+      busy: () => !!(app.busy || app.actionPending || app.wizard || app.record?.busy || app.service?.busy()),
+      save: async () => {
+        if (app.wizard || app.record && await app.formEdits.get(app.record)?.settled() === false || !await app.saveBeforeLeaving())
+          throw new ClientError("validation", "Review the unsaved changes in " + scope.card.title + ".");
+      },
+      discard: () => app.discardBeforeLeaving(),
+      snapshot: () => {
+        source();
+        const { route, state } = app.personalCard(app.current, scope.card.model, scope.card.title, app.current.view_type ?? scope.card.route.view_type, !!app.service);
+        return { route, state };
+      },
+      chart: async () => {
+        source();
+        if (!app.chartSource) throw new ClientError("unsupported", "Choose a list, pivot or graph first.");
+        return editPersonalChart(await app.chartSource(), scope.card.chart);
+      },
+      capture: () => app.captureAggregate(),
+      compare: async () => {
+        source();
+        const shown = app.shownAggregate;
+        if (!shown || shown.model !== scope.card.model || app.record || app.busy || app.isDirty()) throw new ClientError("validation", "This card has no comparable saved aggregate.");
+        const { domain, groupingSets, aggregates } = shown.request;
+        const result = await app.rpc.call(shown.model, "formatted_read_grouping_sets", {
+          domain, grouping_sets: groupingSets, aggregates, context: shown.context
+        }, { signal: app.lifetime.signal });
+        if (app.shownAggregate !== shown || app.busy || app.lifetime.signal.aborted) throw new ClientError("validation", "The card changed during comparison.");
+        return structuredClone({ request: shown.request, shown: { at: shown.at, result: shown.result, proof: shown.proof }, latest: { at: new Date().toISOString(), result } });
+      },
+      dispose: () => app.dispose(),
+    };
+  }
+
+  /** The optional assistant verifies the rendered grouping against a fresh authorized read.
+   * A discarded card or superseded response cannot contribute to a later comparison. */
+  private captureAggregate(): void {
+    const shown = this.shownAggregate, signal = this.lifetime.signal;
+    if (!this.card || !shown || shown.requested || signal.aborted || shown.model !== this.card.card.model ||
+        this.activeCompanyIds.length !== 1 || document.dispatchEvent(new Event("erp:dashboard-assistant-available", { cancelable: true }))) return;
+    const detail = {
+      company: this.activeCompanyIds[0], card: structuredClone(this.card.card),
+      request: structuredClone(shown.request), shown: { at: shown.at, result: structuredClone(shown.result) }, signal,
+      accept: (proof: string) => { if (!signal.aborted && this.shownAggregate === shown) shown.proof = proof; },
+    };
+    shown.requested = !document.dispatchEvent(new CustomEvent("erp:dashboard-capture", { cancelable: true, detail }));
+  }
+
+  private publishAggregate(shown: HumanApp["shownAggregate"]): void {
+    this.shownAggregate = shown;
+    if (shown) requestAnimationFrame(() => { if (this.shownAggregate === shown) this.captureAggregate(); });
+  }
+
+  private readAggregate(model: string, context: Record<string, unknown>, request: Parameters<PersonalChartSource["call"]>[0]): Promise<unknown> {
+    const { groupingSets, aggregates, domain } = request;
+    const args = { domain, grouping_sets: groupingSets, aggregates, context };
+    return this.card ? this.card.aggregate(model, args) : this.rpc.call(model, "formatted_read_grouping_sets", args);
+  }
+
+  private async chartFor(description: Description, view: View, route: Route, generation: number, title: string, context: Record<string, unknown>,
+    domain: unknown[], defaults: ReadonlyMap<string, unknown>): Promise<PersonalChartSource> {
+    const { model } = description;
+    const [raw, limits] = await Promise.all([
+      this.rpc.call(model, "fields_get", { attributes: ["string", "type", "groupable", "selection", "aggregator", "currency_field"], context }),
+      this.pivotLimits(context, true),
+    ]);
+    const catalogue = decodePivotFields(raw), units = new Map<string, string | null>();
+    for (const [name, item] of Object.entries(object(raw))) {
+      const meta = object(item);
+      if (meta["type"] === "monetary") units.set(name, typeof meta["currency_field"] === "string" ? meta["currency_field"] : null);
+    }
+    let search = this.searches.get(route);
+    if (!search) {
+      search = new SearchModel({ model, fields: description.fields, viewFields: view.fields, editorLocale: this.editorLocale,
+        userId: this.userId, companyId: this.companyId, initialDomain: domain,
+        groupBy: { load: () => this.groupByCatalogue(description, context), multiple: true, persist: true, maxLevels: 32 } });
+      await this.prepareSearch(search, description, context, route,
+        () => this.restoreDashboardFilters(search!, description, route, generation, domain, context), defaults, generation);
+      if (route.search && !route.search_facets) {
+        const searchable = search.getSearchableFields(), field = searchable.find(f => f.name === "name") ?? description.fields.get("name") ?? searchable[0];
+        if (!field) throw new ClientError("validation", "Text search is unavailable.");
+        search.addFieldFacet(field.name, route.search);
+      }
+    }
+    const effective = search.getDomain();
+    const sections = await this.sectionsPanelFor(description, view, context, view.type);
+    if (sections) {
+      const sidebar = createSearchPanelSidebar({ model, panel: sections, rpc: this.rpc, context, selection: route.search_panel,
+        onChange: () => {}, report: error => { throw error; } });
+      try { effective.push(...sidebar.getDomain()); } finally { sidebar.dispose(); }
+    } else if (route.search_panel || route.list_tab) throw new ClientError("unsupported", "Clear the custom search panel selection before charting this list.");
+    return { view, route, context, catalogue, limits, domain: effective, locale: this.numericLocale, units, groupBy: search.getGroupBy(),
+      signal: this.lifetime.signal, dialogs: this.messages.dialogs,
+      call: request => this.readAggregate(model, context, request),
+      open: (criteria, labels, details) => this.run(async () => {
+        if (this.generation !== generation || this.lifetime.signal.aborted) return;
+        const list = description.views.get("list"), form = description.views.get("form");
+        const name = labels.join(" / ").slice(0, 200) || title;
+        const result = actionResult({ wire_major: 1, result: { kind: "current_window", name, model, domain: criteria, context: {},
+          views: [{ id: list?.id ?? null, type: "list" }, ...(form ? [{ id: form.id ?? null, type: "form" }] : [])] } });
+        if (result.kind !== "current_window") throw new ClientError("server", "The chart point did not open as a list.");
+        const id = this.methodActions.add({ result, context, origin: { ...route }, originLabel: title });
+        try { await this.navigate({ action: route.action, menu: route.menu, method_action: id, model, view_type: "list",
+          ...(details.length ? { search_groupby: JSON.stringify(details) } : {}) }); }
+        catch (error) { this.methodActions.remove(id); throw error; }
+      }),
+    };
+  }
+
   private async navigate(route: Route, initial = false, fromHistory = false, invocation?: { caller: RecordState; generation: number }, options?: FormNavigation & { autosave?: boolean; target?: "current" | "main" | "new"; showRefusedPage?: boolean; sourceView?: SourceView }): Promise<void> {
-    if(this.debug)route={...route,debug:"1"};
+    if(this.debug && !this.card)route={...route,debug:"1"};
     // The page's companies stay in the address: a route that names none (a menu, a breadcrumb, addon code) keeps
     // them, so a reload or a copied link opens the same companies. A history entry is restored as it was recorded.
     if (route.cids === undefined && this.current.cids !== undefined && !fromHistory) route = { ...route, cids: [...this.current.cids] };
@@ -2905,6 +3093,8 @@ export class HumanApp {
       let nextSettle: (() => void) | undefined;
       let nextRestore: (() => void) | undefined;
       let nextClient: MountedClient | undefined;
+      let nextChartSource: HumanApp["chartSource"];
+      let nextAggregate: HumanApp["shownAggregate"];
       let panelDispose: (() => void) | undefined;
 
       if (!route.action) {
@@ -2929,6 +3119,7 @@ export class HumanApp {
         if (action["wire_major"] !== 1 || action["id"] !== rpcId(route.action)) {
           throw new ClientError("unsupported", "Unsupported or mismatched window action.");
         }
+        if (this.card && initial && action["target"] !== "current") throw new ClientError("validation", "Only a current window can open in a dashboard.");
         if (action["target"] === "new") {
           if (entry || route.id || route.method_action) {
             throw new ClientError("unsupported", "Unsupported or mismatched window action.");
@@ -2973,12 +3164,37 @@ export class HumanApp {
         if (!entry) this.actionNames.set(route.action, actionTitle);
         const help = action["help"];
         const actionHelp = typeof help === "string" ? help : undefined;
-        const mountedPanel = await mountControlPanel(staging, { title: actionTitle, model }, error => this.reportError(error));
+        const mountedPanel = await mountControlPanel(staging, { title: actionTitle, model }, error => this.reportError(error), this.card ? { scrollingElement: this.host } : undefined);
         const panel = mountedPanel.panel, controls = mountedPanel.actions;
         panelDispose = mountedPanel.dispose;
         stagedDisposers.push(panelDispose);
 
-        if (view.mode === "service") {
+        const cardSource = this.card && !entry && route.action === this.card.card.route.action && view.type === this.card.card.route.view_type;
+        if (this.card && cardSource) {
+          this.card.fields = view.type === "form" ? [] : filterFields(description.fields.values());
+          this.card.note(bindFilters(this.card.filters, this.card.fields, this.card.card.mapping, this.editorLocale.tz).labels);
+        }
+        // A staged page may fail or be superseded. Keep its reading private until it replaces
+        // the mounted page, then accept updates only from that navigation generation.
+        const observe: AggregateObserver | undefined = cardSource ? reading => {
+          if (this.generation !== generation || this.lifetime.signal.aborted) return;
+          const value = reading && { ...reading, at: new Date().toISOString(), model, context };
+          if (committed) this.publishAggregate(value);
+          else nextAggregate = value;
+        } : undefined;
+        if (this.card && cardSource && this.card.card.chart) {
+          nextChartSource = () => this.chartFor(description, view, route, generation, actionTitle, context, actionDomain, searchDefaults);
+          const source = await nextChartSource();
+          const read = source.call;
+          // Only this mounted chart contributes. The chart editor gets its own unobserved source.
+          source.call = async request => {
+            const result = await read(request);
+            observe?.({ request, result });
+            return result;
+          };
+          nextDispose = await mountPersonalChart(staging, source, this.card.card.chart);
+          stagedDisposers.push(nextDispose);
+        } else if (view.mode === "service") {
           if (route.id) throw new ClientError("validation", "A service action cannot open a record ID.");
           const widgets: Extract<Node, { kind: "widget" }>[] = [];
           const visit = (node: Node): void => {
@@ -3048,7 +3264,7 @@ export class HumanApp {
           nextRestore = kanban.restore;
           stagedDisposers.push(nextDispose);
         } else if (view.type === "pivot") {
-          const pivot = await this.pivotView(staging, panel, actionTitle, description, view, route, generation, views as [number | null, string][], {baseDomain: actionDomain, context, searchDefaults});
+          const pivot = await this.pivotView(staging, panel, actionTitle, description, view, route, generation, views as [number | null, string][], {baseDomain: actionDomain, context, searchDefaults, observe});
           nextDispose = pivot.dispose;
           stagedDisposers.push(nextDispose);
         } else if (view.type === "calendar") {
@@ -3057,7 +3273,7 @@ export class HumanApp {
           nextDispose = calendar.dispose;
           stagedDisposers.push(nextDispose);
         } else if (view.type === "graph") {
-          const graph = await this.graphView(staging, panel, actionTitle, description, view, route, generation, views as [number | null, string][], {baseDomain: actionDomain, context, searchDefaults});
+          const graph = await this.graphView(staging, panel, actionTitle, description, view, route, generation, views as [number | null, string][], {baseDomain: actionDomain, context, searchDefaults, observe});
           nextDispose = graph.dispose;
           stagedDisposers.push(nextDispose);
         } else if (view.type === "hierarchy") {
@@ -3082,10 +3298,17 @@ export class HumanApp {
             ...view,
             fields: view.fields.map(f => ({ ...f, readonly: true })),
           } : view;
-          nextRecord = new RecordState(this.rpc, model, formViewMeta.fields, context);
+          nextRecord = new RecordState(this.rpc, model, formViewMeta.fields, context, !!this.card);
           await nextRecord.load(route.id ? rpcId(route.id) : undefined);
           nextDispose = this.formView(staging, controls, panel, actionTitle, nextRecord, formViewMeta, route, views as [number | null, string][], context, options);
           stagedDisposers.push(nextDispose);
+        }
+        if (!this.card && !entry && switchable(view.type)) {
+          const kind = view.type;
+          controls.append(pinButton(this.messages.dialogs, new DashboardStore(this.rpc, this.context),
+            () => this.personalCard(kind === "form" ? this.current : route, model, actionTitle, kind, view.mode === "service"), this.notice));
+        } else if (this.card && cardSource && !this.card.card.chart && ["list", "graph", "pivot"].includes(view.type)) {
+          nextChartSource = () => this.chartFor(description, view, route, generation, actionTitle, context, actionDomain, searchDefaults);
         }
       }
 
@@ -3106,19 +3329,24 @@ export class HumanApp {
       this.service = nextService;
       if (this.listResume && (!nextRecord || this.listResume.url !== routeUrl(listRouteOf(route)))) this.listResume = undefined;
       this.current = route;
+      if (this.card) {
+        this.chartSource = nextChartSource;
+        this.publishAggregate(nextAggregate);
+        nextAggregate = undefined;
+      }
       this.shownGeneration = generation;
       committed = true;
       // The mounted record changed (a form loaded, or a list/service left no record open): the
       // systray context must carry the new open-record identity for the assistant's session panel.
       this.syncSystrayRecord();
 
-      this.renderNavigation(route);
+      if (!this.card) this.renderNavigation(route);
 
       this.content.replaceChildren(...staging.childNodes);
-      document.dispatchEvent(new Event("erp:screen-changed"));
+      if (!this.card) document.dispatchEvent(new Event("erp:screen-changed"));
       nextSettle?.();
       this.currentUrl = routeUrl(route);
-      if (fromHistory && route !== requestedRoute) {
+      if (!this.card && fromHistory && route !== requestedRoute) {
         // The entry a history step landed on keeps its place; one of another page session keeps its state too.
         const index = this.entryIndex(history.state);
         if (index === undefined) history.replaceState(history.state, "", this.currentAddress = this.addressOf(this.currentUrl));
@@ -3134,8 +3362,8 @@ export class HumanApp {
       this.messages.warning(this.record?.warningDetails);
       this.content.setAttribute("data-navigation-focus", "");
       // A new page starts at the top instead.
-      this.content.focus({ preventScroll: true });
-      documentScroller().scrollTop = 0;
+      if (!this.card || !initial) this.content.focus({ preventScroll: true });
+      if (!this.card) documentScroller().scrollTop = 0;
       nextRestore?.();
       }
     } catch (error) {
@@ -3197,12 +3425,16 @@ export class HumanApp {
     this.service = undefined;
     this.breadcrumbs.clear();
     this.current = home;
-    this.renderNavigation(home);
+    if (this.card) {
+      this.chartSource = undefined;
+      this.publishAggregate(undefined);
+    }
+    if (!this.card) this.renderNavigation(home);
     this.content.replaceChildren(page.element);
     this.screenModel = undefined;
     this.listSelection = undefined;
     this.syncSystrayRecord();
-    document.dispatchEvent(new Event("erp:screen-changed"));
+    if (!this.card) document.dispatchEvent(new Event("erp:screen-changed"));
     this.currentUrl = routeUrl(home);
     if (initial || fromHistory) this.writeHistory("replace", this.historyIndex, this.currentUrl);
     else this.writeHistory("push", ++this.historyIndex, this.currentUrl);
@@ -3210,12 +3442,13 @@ export class HumanApp {
     this.notice("");
     this.messages.navigation();
     this.content.setAttribute("data-navigation-focus", "");
-    this.content.focus({ preventScroll: true });
+    if (!this.card) this.content.focus({ preventScroll: true });
   }
 
   /** The bounds of the pivot table, from Settings (`web.pivot_*`): each has a default, a floor and a hard bound declared by the web addon. */
-  private async pivotLimits(context: Record<string, unknown>): Promise<PivotLimits> {
+  private async pivotLimits(context: Record<string, unknown>, chart = false): Promise<PivotLimits> {
     const keys = ["web.pivot_max_groups", "web.pivot_max_open_headers", "web.pivot_max_cells"];
+    if (chart) keys.push("web.graph_max_groups");
     const response = object(await this.rpc.call("ir.config.setting", "erp_read_values", { scope: { kind: "global" }, keys, context }, { signal: this.lifetime.signal }), "pivot settings");
     if (response["wire_major"] !== 1) throw new ClientError("unsupported", "Unsupported settings response. Reload the page.");
     const values = array(response["values"], "pivot settings values").map(value => object(value, "pivot setting"));
@@ -3225,7 +3458,7 @@ export class HumanApp {
       if (typeof value !== "number" || !Number.isSafeInteger(value) || value < 1) throw new ClientError("server", `Invalid pivot setting ${key}.`);
       return value;
     };
-    return { maxGroups: read(keys[0]!), maxOpen: read(keys[1]!), maxCells: read(keys[2]!) };
+    return { maxGroups: chart ? Math.min(read(keys[0]!), read(keys[3]!)) : read(keys[0]!), maxOpen: read(keys[1]!), maxCells: read(keys[2]!) };
   }
 
   /** What a header can be expanded by: the model's groupable fields, its summable fields and the search view's group-by items. */
@@ -3286,7 +3519,7 @@ export class HumanApp {
   }
 
   /** The pivot view: the search bar's domain, grouped reads narrowed to the header that opens, the table, and its state in the address. */
-  private async pivotView(staging: HTMLElement, panel: HTMLElement, actionTitle: string, description: Description, view: View, route: Route, generation: number, availableViews: [number | null, string][], scope: { baseDomain: unknown[]; context: Record<string, unknown>; searchDefaults?: ReadonlyMap<string, unknown> }): Promise<{ dispose: () => void }> {
+  private async pivotView(staging: HTMLElement, panel: HTMLElement, actionTitle: string, description: Description, view: View, route: Route, generation: number, availableViews: [number | null, string][], scope: { baseDomain: unknown[]; context: Record<string, unknown>; searchDefaults?: ReadonlyMap<string, unknown>; observe?: AggregateObserver }): Promise<{ dispose: () => void }> {
     const { context, baseDomain } = scope;
     if (route.id !== undefined) throw new ClientError("validation", "The pivot view shows a whole table; the address cannot name one record.");
     const [limits, catalogue] = await Promise.all([this.pivotLimits(context), this.pivotCatalogue(description, context)]);
@@ -3342,9 +3575,7 @@ export class HumanApp {
     const pivotSections = await this.sectionsPanelFor(description, view, context, "pivot");
     let pivotSidebar: SearchPanelSidebar | undefined;
     const pivotDomain = (): unknown[] => [...searchModel.getDomain(), ...(pivotSidebar?.getDomain() ?? [])];
-    const model = new PivotModel(config, ({ groupingSets, aggregates, domain }) => this.rpc.call(description.model, "formatted_read_grouping_sets", {
-      domain, grouping_sets: groupingSets, aggregates, context
-    }), pivotDomain, limits, initial, accept);
+    const model = new PivotModel(config, request => this.readAggregate(description.model, context, request), pivotDomain, limits, initial, accept, scope.observe);
     if (pivotSections) {
       pivotSidebar = createSearchPanelSidebar({
         model: description.model, panel: pivotSections, rpc: this.rpc, context, selection: route.search_panel,
@@ -3582,7 +3813,7 @@ export class HumanApp {
   }
 
   /** The graph view: the search bar's domain and Group By (two levels), one grouped read per change of what is drawn, the chart, and its state in the address. */
-  private async graphView(staging: HTMLElement, panel: HTMLElement, actionTitle: string, description: Description, view: View, route: Route, generation: number, availableViews: [number | null, string][], scope: { baseDomain: unknown[]; context: Record<string, unknown>; searchDefaults?: ReadonlyMap<string, unknown> }): Promise<{ dispose: () => void }> {
+  private async graphView(staging: HTMLElement, panel: HTMLElement, actionTitle: string, description: Description, view: View, route: Route, generation: number, availableViews: [number | null, string][], scope: { baseDomain: unknown[]; context: Record<string, unknown>; searchDefaults?: ReadonlyMap<string, unknown>; observe?: AggregateObserver }): Promise<{ dispose: () => void }> {
     const { context, baseDomain } = scope;
     if (route.id !== undefined) throw new ClientError("validation", "The graph view draws a whole chart; the address cannot name one record.");
     const [settings, catalogue] = await Promise.all([
@@ -3628,9 +3859,7 @@ export class HumanApp {
     const graphSections = await this.sectionsPanelFor(description, view, context, "graph");
     let graphSidebar: SearchPanelSidebar | undefined;
     const graphDomain = (): unknown[] => [...searchModel.getDomain(), ...(graphSidebar?.getDomain() ?? [])];
-    const model = new GraphModel(config, ({ groupingSets, aggregates, domain }) => this.rpc.call(description.model, "formatted_read_grouping_sets", {
-      domain, grouping_sets: groupingSets, aggregates, context
-    }), graphDomain, maxGroups, initial);
+    const model = new GraphModel(config, request => this.readAggregate(description.model, context, request), graphDomain, maxGroups, initial, scope.observe);
     if (graphSections) {
       graphSidebar = createSearchPanelSidebar({
         model: description.model, panel: graphSections, rpc: this.rpc, context, selection: route.search_panel,
@@ -4793,6 +5022,12 @@ export class HumanApp {
    *  parameters. */
   private async prepareSearch(searchModel: SearchModel, description: Description, context: Record<string, unknown>, route: Route, params: () => Promise<URLSearchParams> | URLSearchParams, defaults: ReadonlyMap<string, unknown>, generation: number): Promise<URLSearchParams> {
     const { model } = description;
+    this.searches.set(route, searchModel);
+    const scope = this.card;
+    if (scope && !route.method_action && route.action === scope.card.route.action && description.model === scope.card.model) {
+      const { bound, labels } = bindFilters(scope.filters, scope.fields, scope.card.mapping, this.editorLocale.tz);
+      searchModel.userFilter = local => effectiveDomain(local, bound, field => scope.note([...labels, field + " · mixed condition, choose Combine or Ignore"]));
+    }
     let arch: Promise<SearchArch> | undefined;
     const readArch = (): Promise<SearchArch> => arch ??= this.searchViewNodes(description, context).then(nodes => readSearchArch(nodes, this.searchExpression(context)), error => { arch = undefined; throw error; });
     searchModel.declareViewFilters(readArch);
@@ -4849,7 +5084,7 @@ export class HumanApp {
     // Groups the user opened (by group key); a new search, grouping or page starts folded again; a sort keeps them unless it moves the page or orders the groups.
     const resetGroups = (): void => { groupedModel?.dispose(); searchModel.clearListState(); };
     let redrawColumns: (() => void) | undefined;
-    const choices = columnChoices(view.fields, JSON.stringify([this.userId, "list", description.model, view.id ?? route.action]),
+    const choices = columnChoices(view.fields, this.card ? undefined : JSON.stringify([this.userId, "list", description.model, view.id ?? route.action]),
       this.messages.popovers, () => redrawColumns?.(), error => this.reportError(error));
     const announcement = el("span", undefined, "visually-hidden");
     announcement.setAttribute("aria-live", "polite"); panel.append(announcement);
@@ -5006,6 +5241,15 @@ export class HumanApp {
         ? saved : "id asc";
     };
     syncLayout();
+    this.listSettings.set(route, () => ({ columns: choices.visible().map(field => field.name), order }));
+    const layout = this.card?.card.state;
+    if (layout && !route.method_action && route.action === this.card?.card.route.action) {
+      const names = layout["columns"], sort = layout["order"];
+      if (!Array.isArray(names) || !names.every(name => view.fields.some(f => !f.invisible && f.name === name)) ||
+          typeof sort !== "string" || sort !== "id asc" && !view.fields.some(f => !f.invisible && [f.name + " asc", f.name + " desc"].includes(sort)))
+        throw new ClientError("validation", "The saved columns or sort order are no longer available.");
+      choices.applyLayout(names); order = sort;
+    }
     if (resume) order = resume.order;
     if (searchModel.getGroupBy().length) await searchModel.loadGroupByCatalogue();
     const restoredList = searchModel.getListState();
@@ -5313,7 +5557,7 @@ export class HumanApp {
       count.textContent = "Results unavailable";
       previous.disabled = true; next.disabled = true; pageNumbers.replaceChildren();
       selectedIds.clear(); dataMenu.updateSelection();
-      if (this.shownGeneration === generation) document.dispatchEvent(new Event("erp:selection-changed"));
+      if (this.shownGeneration === generation) if (!this.card) document.dispatchEvent(new Event("erp:selection-changed"));
       selectionBox.style.display = "none"; selectionCount.textContent = "0 selected";
       if (results.isConnected) this.listContext = undefined;
       const message = el("p", "Unable to load these records. Adjust the search or reload the page.", "list-load-error");
@@ -5361,7 +5605,7 @@ export class HumanApp {
       // A new page, search, sort or reload shows other rows; a selection must never outlive what is on screen.
       if (selectedIds.size) {
         selectedIds.clear();
-        if (this.shownGeneration === generation) document.dispatchEvent(new Event("erp:selection-changed"));
+        if (this.shownGeneration === generation) if (!this.card) document.dispatchEvent(new Event("erp:selection-changed"));
       }
       const readGroups = () => grouping ? decodeGroups(response, grouping, pageSize, { spec: groupName!, aggregates: activeAggregates() }) : undefined;
       let groups: ReturnType<typeof decodeGroups> | undefined, length: number;
@@ -5422,7 +5666,7 @@ export class HumanApp {
       const updateSelectionUI = (): void => {
         dataMenu.updateSelection();
         selectionCount.textContent = `${selectedIds.size} selected`;
-        if (this.shownGeneration === generation) document.dispatchEvent(new Event("erp:selection-changed"));
+        if (this.shownGeneration === generation) if (!this.card) document.dispatchEvent(new Event("erp:selection-changed"));
         selectionBox.style.display = selectedIds.size > 0 ? "inline-flex" : "none";
         headerCheckbox.checked = rows.length > 0 && selectedIds.size === rows.length;
         headerCheckbox.indeterminate = selectedIds.size > 0 && selectedIds.size < rows.length;
@@ -5894,11 +6138,18 @@ export class HumanApp {
     const kept = route.method_action ? this.clientResults.get(route.method_action) : undefined;
     if (route.method_action && !kept) throw new ClientError("validation", "This client action has expired. Open its originating menu again.");
     const result = kept ?? persisted ?? await this.loadClientAction(rpcId(route.action!));
-    if (!clientActions.has(result.tag)) throw new ClientError("unsupported", `Client action '${result.tag}' is declared by the server but not registered by this page. Reload the page.`);
+    if (this.card && !reportCard(result.tag)) throw new ClientError("unsupported", "Only interactive reports can open as dashboard client actions.");
+    if (result.tag !== DASHBOARD && !clientActions.has(result.tag)) throw new ClientError("unsupported", `Client action '${result.tag}' is declared by the server but not registered by this page. Reload the page.`);
     if (sourceView && result.tag !== "view_editor.studio") throw new ClientError("validation", "The View Editor action has changed. Reload this page.");
-    const factory = clientActions.get(result.tag);
+    const factory = result.tag === DASHBOARD ? { create: (env: ClientActionEnvironment) => mountPersonalDashboard(env, {
+      context: this.context,
+      controller: (host, scope) => this.cardController(host, scope),
+      expire: () => this.expire(),
+      open: source => this.navigate({ ...source }, false, false, undefined, { showRefusedPage: false }),
+      resolveActions: () => this.personalActions(),
+    }) } : clientActions.get(result.tag);
     const key = route.method_action ?? `${result.tag}:${result.id}`;
-    const mounted = await mountControlPanel(staging, { title: result.name, model: "" }, error => this.reportError(error));
+    const mounted = await mountControlPanel(staging, { title: result.name, model: "" }, error => this.reportError(error), this.card ? { scrollingElement: this.host } : undefined);
     stagedDisposers.push(mounted.dispose);
     const handle = await factory.create({
       ...this.pageNavigation(generation, route, () => result.name),
@@ -5911,7 +6162,7 @@ export class HumanApp {
       csrfToken: text(object(this.headerBootstrap["csrf"])["logout"], "session token"),
       action: { id: result.id, name: result.name, tag: result.tag, params: result.params },
       ...(sourceView ? { sourceView } : {}),
-      restored: this.clientStates.get(key) ?? null,
+      restored: this.clientStates.get(key) ?? this.card?.card.state ?? null,
       open: (input, options) => this.openPageAction(input, generation, result.name, options?.sourceCompanyId),
       openActivities: async () => {
         if (this.live(generation) && !this.wizard) await this.openActivities(null);
@@ -5941,6 +6192,10 @@ export class HumanApp {
     let disposed = false;
     const dispose = (): void => { if (disposed) return; disposed = true; handle.dispose(); };
     stagedDisposers.push(dispose);
+    if (!this.card && reportCard(result.tag) && !route.method_action) {
+      mounted.actions.append(pinButton(this.messages.dialogs, new DashboardStore(this.rpc, this.context),
+        () => this.personalCard(route, "ir.actions.client", result.name), this.notice));
+    }
     this.pendingClient = { key, name: result.name, handle };
     const service: ServiceController = {
       busy: () => handle.edits?.busy() ?? false,
@@ -6739,7 +6994,7 @@ export class HumanApp {
       this.current = { ...route, id: String(state.id), view_type: "form" };
       this.currentUrl = routeUrl(this.current);
       this.syncSystrayRecord();
-      document.dispatchEvent(new Event("erp:selection-changed"));
+      if (!this.card) document.dispatchEvent(new Event("erp:selection-changed"));
       // The trail first: the record's crumb holds the name its address shows.
       updateBreadcrumbs();
       // A step through the browser's history has already moved the browser to its entry: this one keeps its address.
@@ -7021,7 +7276,7 @@ export class HumanApp {
         enabled: () => surface?.mode !== "read" && (canEdit || !state.id) && !changes.travelling && !state.writeUncertain,
         run: () => { if (surface!.valid()) this.notice("No local field errors found. The form has not been saved."); },
       }]);
-      formHotkeys = createHotkeyController(document.body, {
+      formHotkeys = createHotkeyController(this.card ? this.host : document.body, {
         blocked: () => this.busy || this.actionPending || this.uncertainMethod || state.writeUncertain || this.messages.block.blocked,
         report: error => this.hotkeyError(error),
         bindings: (): HotkeyBinding[] => {

@@ -1277,7 +1277,7 @@ async fn visible_client_actions(
 
 /// Open one client action by id (3): caller read access, a declared tag, `target = current`,
 /// no context, validated parameters.
-async fn load_client_action(
+pub(crate) async fn load_client_action(
     this: &Records,
     tx: &mut Transaction,
     wire_major: u64,
@@ -3617,6 +3617,28 @@ pub(crate) async fn dashboard_description(
     })
 }
 
+/// A dashboard may only restore a menu paired with the same visible action.
+pub(crate) async fn personal_dashboard_menus(
+    env: &Env,
+    tx: &mut Transaction,
+) -> Result<std::collections::HashMap<i64, i64>> {
+    let tree = load_menus(env, tx, &mut ResponseAdmission::new()).await?;
+    Ok(tree
+        .nodes
+        .into_iter()
+        .filter_map(|node| Some((u64::from(node.id) as i64, u64::from(node.action_id?) as i64)))
+        .collect())
+}
+
+/// Load a persisted source under the same rights and view selection as a browser navigation.
+pub(crate) async fn personal_dashboard_source(
+    records: &Records,
+    tx: &mut Transaction,
+) -> Result<wire::WindowAction> {
+    let source = load_action_views(records, tx, 1, None, &mut ResponseAdmission::new()).await?;
+    Ok(source.action)
+}
+
 async fn load_action_views(
     this: &Records,
     tx: &mut Transaction,
@@ -3710,7 +3732,7 @@ struct RecordAction {
 
 /// Whether a candidate action that failed to load is passed over by [`resolve_record_action`]: one the caller may
 /// not open or whose data cannot be described; a database, concurrency or internal failure ends the call.
-fn passable(kind: ErrorKind) -> bool {
+pub(crate) fn passable(kind: ErrorKind) -> bool {
     matches!(
         kind,
         ErrorKind::Access

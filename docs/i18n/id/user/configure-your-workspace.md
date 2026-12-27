@@ -8,7 +8,7 @@ kind: "task"
 module: "base"
 version: "next"
 lang: "id"
-source_hash: "3029c8f1e850042dd5b2cc33de94a7c9a56956c631b7989b4b35d7d95ff0d037"
+source_hash: "bc7efec0827043299291204ecd95a842d073b674e3f7a7f0cf5b2af149676c18"
 models: []
 rpc: []
 spec_ids: []
@@ -75,6 +75,43 @@ Pada database multi-perusahaan, ganti atau gabungkan konteks perusahaan dari poj
 2. Klik langsung nama perusahaan untuk berpindah ke satu perusahaan, atau centang beberapa perusahaan sekaligus untuk melihat data lintas anak perusahaan.
 3. Klik **Confirm** untuk memuat ulang ruang kerja sesuai cakupan perusahaan yang dipilih.
 4. **Pelindung Perubahan Belum Disimpan**: Jika ada suntingan yang belum disimpan di form, sistem menampilkan dialog untuk **Remain** (tetap mengedit) atau **Discard** (batalkan suntingan lalu pindah perusahaan).
+
+<a id="building-my-dashboard"></a>
+## Menyusun Dasbor Saya
+
+Setiap pengguna internal memiliki **Dasbor Saya** yang bersifat pribadi untuk setiap perusahaan aktif. Tata letak mengikuti perusahaan pertama di daftar pilihan. Pilihan perusahaan menentukan dokumen yang dapat Anda lihat. Kartu yang tersimpan bisa dibuka dari perangkat lain.
+
+1. Buka tampilan dari menu, atur pencarian, kelompok, kolom atau ukuran pivot, lalu pilih **Tambahkan ke Dasbor Saya**. Periksa judul dan pilih **Tambah**. Jika formulir masih baru, simpan dokumen terlebih dahulu.
+2. Buka **Dasbor Saya**. Pilih **Simpan tampilan** untuk mengingat perubahan berikutnya. Pilih **Buka sumber** untuk kembali ke layar asal yang tersimpan. Kartu membaca ulang dokumen sesuai hak akses Anda saat ini.
+3. Pilih **Ubah tata letak**. Seret pegangan kartu, gunakan tombol panah pada pegangan, atau pilih **Geser ke awal** atau **Geser ke akhir**. Sesuaikan lebar dan tinggi dengan tombol ukuran. Pilih **Simpan tata letak** atau **Batal** untuk mengembalikan susunan tersimpan. Pada layar sempit, kartu tersusun dalam satu kolom sesuai urutan baca.
+4. Untuk melepas kartu, selesaikan suntingan pada kartu tersebut, pilih **Hapus** saat mengatur tata letak lalu simpan. Dokumen asal tetap ada di ERP.
+
+Anda bisa menyematkan tampilan daftar, formulir, Kanban, pivot, grafik, kalender, Gantt, hierarki, aktivitas, peta dan kisi dari aksi jendela tersimpan. Laporan interaktif dan analisis dimensi juga bisa menyimpan pilihannya sendiri. Hasil aksi sementara, dialog, unduhan dan aksi klien yang belum mendukung dasbor tidak dapat disematkan.
+
+<a id="trying-dashboard-filters"></a>
+### Mencoba filter dan menyunting beberapa dokumen
+
+Pilih **Tambah filter** untuk mencoba periode atau nilai yang sama persis dengan isi kolom. Untuk relasi, masukkan ID dokumen. Rentang tanggal mengikuti zona waktu Anda dan mencakup hari terakhir. Periode berlaku otomatis jika hanya ada satu kolom tanggal yang sesuai. Jika ada tanggal pesanan dan tanggal faktur, pilih salah satunya melalui **Pengaturan**. Filter lain dicocokkan berdasarkan nama, jenis kolom dan model relasi.
+
+Secara bawaan, **Ganti sementara** menggantikan syarat pencarian tersimpan pada kolom yang sama. Lepas filter untuk memulihkan syarat semula. **Gabungkan** mengharuskan kedua syarat terpenuhi. **Abaikan** mengecualikan kartu tersebut. Kondisi campuran seperti tanggal pesanan **atau** cabang tetap utuh dan kartu menampilkan peringatan bila penggantian meragukan. Batasan aksi dan aturan akses selalu berlaku. Pemetaan kolom tersimpan bersama kartu. Nilai filter sementara berlaku selama dasbor terbuka.
+
+Anda dapat menyunting dua kartu secara terpisah. **Menunggu pemuatan ulang** berarti kartu akan diperbarui setelah Anda menyimpan atau membuang drafnya. Saat menyimpan formulir, ERP memeriksa nilai yang dibaca saat Anda mulai menyunting. Jika orang lain mengubahnya, tinjau draf sebelum memuat ulang. Perubahan tata letak di tab lain memiliki peringatan konflik tersendiri. Draf hanya berada di tab peramban saat ini dan hilang jika tab ditutup paksa. Tindakan pada dokumen tetap mengikuti validasi dan alur persetujuan asal.
+
+<a id="turning-a-pivot-into-a-chart"></a>
+### Mengubah pivot menjadi grafik
+
+Pilih **Buat grafik** pada daftar, pivot atau grafik. Tinjau rekomendasi, pilih kategori dan pemecahan seri bila perlu, lalu atur ukuran, label, warna, legenda serta sumbu. Misalnya, gunakan batang untuk nilai pesanan dan garis pada sumbu kedua untuk jumlah pesanan. Hapus pengelompokan untuk menampilkan total. Pisahkan mata uang yang berbeda. Satuan yang tidak diketahui atau skala yang tidak sesuai dapat menghalangi penerapan grafik.
+
+Pilih **Terapkan grafik** dan buka salah satu titik untuk memeriksa dokumen terkait. **Tampilan awal** mengembalikan tampilan beserta filter yang tersimpan.
+
+<a id="asking-about-dashboard-data"></a>
+### Bertanya kepada asisten tentang data dasbor
+
+Jika AI Assistant aktif, pilih satu perusahaan. Gunakan **Tanya AI** pada satu kartu, tandai beberapa kartu, atau kosongkan pilihan untuk menanyakan semua kartu yang memenuhi syarat. Asisten menerima angka per kelompok dan filter. Asisten dapat meminta agregat ERP lain yang berhak Anda baca di perusahaan yang sama. Jawaban menyertakan tautan ke sumber angka. Kartu yang tidak tersedia atau tidak didukung disebutkan terpisah.
+
+Untuk data berkelompok yang memenuhi syarat, ERP membandingkan pembacaan terdahulu yang terverifikasi dengan pembacaan terbaru. Jika bukti lama kedaluwarsa atau tidak dapat diverifikasi lagi, hanya angka terkini yang tersedia. Selisih angka saja belum membuktikan transaksi mana yang menyebabkannya. Periksa dokumen sumber sebelum menarik kesimpulan.
+
+Gunakan **Rancang dengan AI** meskipun dasbor masih kosong. Jelaskan kartu, filter, grafik dan tata letak yang diinginkan. Asisten menerima judul kartu dan pilihan menu. Periksa **Pratinjau**, lalu pilih **Terapkan** untuk menyimpan rancangan. Menutup pratinjau membiarkan susunan awal tetap utuh. Editor manual tetap bisa digunakan ketika asisten tidak tersedia.
 
 <a id="preserve-chat-and-chatter"></a>
 ## Berkolaborasi di Chatter, Aktivitas, Discuss, dan Email Keluar

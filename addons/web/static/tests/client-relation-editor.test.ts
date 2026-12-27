@@ -42,7 +42,9 @@ test("Tab, typing and one click on Save all count while a change is on its way",
   const d = description();
   Object.assign(d.fields[model], { city: { ...field, label: "City", required: false } });
   d.views[0]!.nodes[0]!.children!.push(2);
-  d.views[0]!.nodes.push({ ...d.views[0]!.nodes[1]!, field: { model, name: "city" }, label: "City" });
+  const original = d.views[0]!.nodes[1]!;
+  if (!original.field) throw new Error("The form fixture needs a field.");
+  d.views[0]!.nodes.push({ ...original, field: { model, name: "city" }, label: "City" });
   const held: (() => void)[] = [], writes: unknown[] = [];
   const rpc = new RpcClient(async (url, init) => {
     const method = String(url).split("/").at(-1)!, args = JSON.parse(String(init?.body)) as Record<string, unknown>;

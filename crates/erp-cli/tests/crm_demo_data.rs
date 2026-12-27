@@ -301,6 +301,7 @@ fn crm_and_sale_crm_demo_data_loads_cleanly_and_settings_menu_is_last() {
                 "Contacts",
                 "Catalog",
                 "Report Center",
+                "My Dashboard",
                 "Settings",
             ]
         );

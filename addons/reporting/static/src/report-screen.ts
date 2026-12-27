@@ -22,6 +22,10 @@ function canDrill(cell: Cell): boolean {
 
 interface Shown { name: string; filters: data.Filters; options: Options; lines: Line[]; computedAt: string; hidden: readonly string[] }
 
+class CompanySelectionChanged extends Error {
+  constructor() { super("The saved report companies are no longer selected or available. Review your company selection before reopening this report."); }
+}
+
 function make<K extends keyof HTMLElementTagNameMap>(tag: K, className?: string, text?: string): HTMLElementTagNameMap[K] {
   const node = document.createElement(tag);
   if (className) node.className = className;
@@ -85,10 +89,21 @@ export class ReportScreen implements ClientActionHandle {
     const wire = filters.indexedCells ? { ...options, indexed_cells: true } : options;
     return this.call(page ? "erp_report_expand" : "erp_report_lines", { options: wire, ...page });
   }
-  private async open(previous: Options | false): Promise<void> {
+  private async open(previous: Options | false, restoring = false): Promise<void> {
     const gen = ++this.generation;
+    const selected = restoring && previous ? previous["companies"] : undefined;
+    if (selected !== undefined) {
+      const allowed = this.env.companies.filter(c => !this.env.activeCompanyIds || this.env.activeCompanyIds.includes(c.id));
+      if (!Array.isArray(selected) || !selected.length || new Set(selected).size !== selected.length ||
+          !selected.every(id => allowed.some(c => c.id === id))) throw new CompanySelectionChanged();
+    }
     const resolved = data.decodeOptions(await this.call("erp_report_options", { report: this.report, previous }));
     if (gen !== this.generation || this.disposed) return;
+    // A server may normalize previous options after membership or report settings
+    // changed. Do not run a saved report over a different set of companies.
+    const current = resolved.options["companies"];
+    if (Array.isArray(selected) && (!Array.isArray(current) || current.length !== selected.length ||
+        !selected.every(id => current.includes(id)))) throw new CompanySelectionChanged();
     this.initialOptions = resolved;
     const loaded = data.decodeLines(await this.readLines(this.requestOptions(resolved.options, resolved.filters.currentOnly), resolved.filters));
     if (gen !== this.generation || this.disposed) return;
@@ -101,10 +116,10 @@ export class ReportScreen implements ClientActionHandle {
     const paramOptions = this.env.action.params["options"];
     const initialFromParams = paramOptions && typeof paramOptions === "object" && !Array.isArray(paramOptions) ? paramOptions as Options : false;
     const previous = saved && typeof saved["options"] === "object" && saved["options"] !== null ? saved["options"] as Options : initialFromParams;
-    try { await this.open(previous); }
+    try { await this.open(previous, saved !== null); }
     catch (error) {
       if (this.disposed) return;
-      if (previous === false) { this.fail(error, () => void this.start()); return; }
+      if (previous === false || error instanceof CompanySelectionChanged) { this.fail(error, () => void this.start()); return; }
       this.env.notice(`The previous options of this report could not be restored: ${message(error)} The defaults are shown.`);
       try { await this.open(false); } catch (second) { if (!this.disposed) this.fail(second, () => void this.start()); return; }
     }

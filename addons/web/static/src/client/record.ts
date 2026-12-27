@@ -321,7 +321,15 @@ export class RecordState {
   id: number | undefined;
   warning = "";
   warningDetails: OnchangeWarning | undefined;
-  constructor(private readonly rpc: RpcClient, readonly model: string, readonly fields: readonly Field[], private readonly context: Record<string, unknown>) {}
+  private revision?: string;
+  constructor(private readonly rpc: RpcClient, readonly model: string, readonly fields: readonly Field[], private readonly context: Record<string, unknown>, private readonly guarded = false) {}
+  private acceptRecord(row: Record<string, unknown>): Record<string, unknown> {
+    if (!this.guarded) return row;
+    const { __revision, ...values } = row;
+    if (typeof __revision !== "string" || !__revision) throw new ClientError("unsupported", "Reload the dashboard with a server that supports document revisions.");
+    this.revision = __revision;
+    return values;
+  }
   /** Publish effective occurrence policy atomically before a save; expression failure remains blocking. */
   updatePolicy(fields: readonly Field[], failure?: Error): void {
     if (fields.some(field => !this.fields.some(item => item.name === field.name))) throw new ClientError("server", "Effective policy names an unrequested field.");
@@ -343,6 +351,7 @@ export class RecordState {
     if (this.pending) throw new ClientError("validation", "Wait for the current operation to complete.");
     const previous = {
       id: this.id,
+      revision: this.revision,
       values: this.values,
       initial: this.initial,
       changes: this.changes,
@@ -385,14 +394,14 @@ export class RecordState {
         await this.applyOnchange("");
       } else {
         forgetBinaryContent(this.rpc);
-        const records = array(await this.rpc.call(this.model, "web_read", this.readArgs({ ids: [id], specification: specification(this.fields) })), "records");
+        const records = array(await this.rpc.call(this.model, "web_read", this.readArgs({ ids: [id], specification: specification(this.fields), ...(this.guarded ? { with_revision: true } : {}) })), "records");
         // again on arrival: a widget still on screen may have read the old file while this read travelled
         forgetBinaryContent(this.rpc);
         // No row: the record was deleted, or the user may no longer read it (a refusal, so its breadcrumb drops out).
         if (records.length === 0) throw new ClientError("validation", "This record no longer exists, or you may no longer open it.");
         if (records.length !== 1 || object(records[0])["id"] !== id) throw new ClientError("server", "The response did not match the requested record.");
         this.id = id;
-        this.values = object(records[0]);
+        this.values = this.acceptRecord(object(records[0]));
       }
       this.editorOwner?.admit(this.values);
       this.resetIdentity = {};
@@ -403,6 +412,7 @@ export class RecordState {
       this.editorOwner?.reset();
     } catch (error) {
       this.id = previous.id;
+      this.revision = previous.revision;
       this.values = previous.values;
       this.initial = previous.initial;
       this.changes = previous.changes;
@@ -513,12 +523,13 @@ export class RecordState {
     try {
       owner?.setSaving(true);
       forgetBinaryContent(this.rpc);
-      const response = await this.rpc.call(this.model, "web_save", this.readArgs({ ids: this.id === undefined ? [] : [this.id], vals: this.vals(this.id === undefined), specification: specification(this.fields) }), { write: true });
+      const response = await this.rpc.call(this.model, "web_save", this.readArgs({ ids: this.id === undefined ? [] : [this.id], vals: this.vals(this.id === undefined), specification: specification(this.fields),
+        ...(this.guarded ? { with_revision: true, ...(this.id === undefined ? {} : { expected_revision: this.revision }) } : {}) }), { write: true });
       received = true;
       forgetBinaryContent(this.rpc);
       const rows = array(response, "saved records");
       if (rows.length !== 1) { this.unknownWrite = true; throw new ClientError("ambiguous", "Unexpected save response. Check whether the record was saved before continuing."); }
-      const saved = object(rows[0]), id = integer(saved["id"], "saved record id");
+      const saved = this.acceptRecord(object(rows[0])), id = integer(saved["id"], "saved record id");
       if (!id || this.id !== undefined && id !== this.id) { this.unknownWrite = true; throw new ClientError("ambiguous", "Save response did not match the record. Reload before continuing."); }
       this.editorOwner?.admit(saved);
       this.id = id; this.values = saved; this.initial = structuredClone(saved); this.changes.clear(); this.editorOwner?.reset();

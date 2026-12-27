@@ -1708,10 +1708,10 @@ const openRecords = async (respond: Respond = () => undefined, model = "res.user
 };
 
 test.each([
-  ["offers it when the server lets the user create the wizard", "res.users", () => true, ["Flag", "Reset passwords"]],
-  ["hides it when the server says no", "res.users", () => false, ["Flag"]],
+  ["offers it when the server lets the user create the wizard", "res.users", (): boolean => true, ["Flag", "Reset passwords"]],
+  ["hides it when the server says no", "res.users", (): boolean => false, ["Flag"]],
   ["hides it when the server refuses the question", "res.users", () => refusal(403, "erp.exceptions.AccessError", "No access."), ["Flag"]],
-  ["never offers or asks for it on another model", "test.book", () => true, ["Flag"]],
+  ["never offers or asks for it on another model", "test.book", (): boolean => true, ["Flag"]],
 ] as const)("the list %s: Reset passwords", async (_case, model, allowed, expected) => {
   const { entries, sent } = await openRecords(undefined, model, allowed);
   expect(entries().map(entry => entry.textContent)).toEqual(expected);
