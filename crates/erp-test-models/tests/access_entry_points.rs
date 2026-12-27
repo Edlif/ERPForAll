@@ -1298,6 +1298,16 @@ const SUDO_SITES: &[(&str, usize, &str)] = &[
         "Inserts only the request/document/version link of a request that Sign made under the caller's rights. Both callers, a new request and its duplicate, first check that the caller may write the document.",
     ),
     (
+        "helpdesk/automation.rs::_resolve_waiting",
+        1,
+        "Only the dedicated scheduler can run this private step. It resolves locked, overdue waiting tickets from opted-in teams via the standard action in each ticket's company.",
+    ),
+    (
+        "helpdesk/automation.rs::assignment",
+        1,
+        "After the authorized ticket change, uses a clean ticket-company context for the automated assignment activity and the validated owner's time zone. Personal reminders stay untouched.",
+    ),
+    (
         "helpdesk/bridge.rs::_helpdesk_finish_followup",
         1,
         "Checks ticket and linked-document write access and organization equality before serializing and saving the fixed follow-up association.",
@@ -1361,6 +1371,11 @@ const SUDO_SITES: &[(&str, usize, &str)] = &[
         "helpdesk/workflow.rs::write",
         1,
         "After the caller's checked write on this ticket, which may have moved it to a team whose tickets they do not read, assigns it within its team, removes followers who lost ticket access and records its public status.",
+    ),
+    (
+        "helpdesk_timesheet/lib.rs::time_target",
+        1,
+        "Checks only whether the readable ticket's team requires a project. Project and task access, customer validation and time entry use the caller's rights.",
     ),
     (
         "hr_expense/accounting.rs::publish_actuals",

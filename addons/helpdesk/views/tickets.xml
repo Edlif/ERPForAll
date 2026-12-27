@@ -103,6 +103,9 @@
             <page name="ticket" string="Customer request">
               <group><field name="description"/><field name="next_action" readonly="1"/><field name="next_update_at" readonly="1"/></group>
             </page>
+            <page name="public_history" string="Customer history" groups="helpdesk.group_helpdesk_agent" invisible="not id">
+              <field name="reference" readonly="1" widget="helpdesk.customer_history"/>
+            </page>
             <page name="portal_contacts" string="Portal access" groups="helpdesk.group_helpdesk_manager">
               <field name="portal_named_only"/>
               <field name="portal_contact_ids" invisible="not portal_named_only"
@@ -111,7 +114,7 @@
             <page name="service" string="Service commitments">
               <group>
                 <group><field name="opened_at" readonly="1"/><field name="response_due_at" readonly="1"/><field name="first_response_at" readonly="1"/><field name="first_response_minutes" readonly="1"/><field name="response_met" readonly="1"/></group>
-                <group><field name="resolution_due_at" readonly="1"/><field name="paused_at" readonly="1"/><field name="resolved_at" readonly="1"/><field name="resolution_work_minutes" readonly="1"/><field name="resolution_met" readonly="1"/><field name="rating" readonly="1"/></group>
+                <group><field name="resolution_due_at" readonly="1"/><field name="paused_at" readonly="1"/><field name="waiting_since" readonly="1"/><field name="resolved_at" readonly="1"/><field name="resolution_work_minutes" readonly="1"/><field name="resolution_met" readonly="1"/><field name="rating" readonly="1"/></group>
               </group>
               <field name="cycle_ids" readonly="1"/>
             </page>

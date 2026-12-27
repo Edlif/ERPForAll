@@ -23,6 +23,7 @@ const MANAGED: &[&str] = &[
     "resolved_at",
     "next_update_at",
     "paused_at",
+    "waiting_since",
     "cycle_started_at",
     "next_action",
     "assignment_reason",
@@ -254,6 +255,7 @@ async fn transition(
         _ => None,
     };
     vals.insert("paused_at".into(), Cell::Null);
+    vals.insert("waiting_since".into(), Cell::Null);
     vals.insert("state".into(), Cell::Str(new.into()));
     let due = if old.as_ref() == "resolved" {
         vals.insert("sla_team_id".into(), Cell::Id(one(&team)?));
@@ -295,6 +297,8 @@ async fn transition(
     };
     match new {
         "waiting" => {
+            // Moving a ticket is not a reply to an unanswered customer message.
+            timestamp(vals, "waiting_since", current);
             if policy.pause {
                 timestamp(vals, "paused_at", current);
                 // The customer acts next, so support owes no update.
@@ -423,6 +427,9 @@ pub(crate) async fn public_reply(
     let policy = Policy::load(tx, &team).await?;
     let at = now(tx);
     let mut vals = RawVals::new().set_cell("customer_replied", Cell::Bool(false));
+    if state.as_ref() == "waiting" {
+        timestamp(&mut vals, "waiting_since", at);
+    }
     let paused = state.as_ref() == "waiting" && policy.pause;
     if state.as_ref() != "resolved" && !paused {
         timestamp(
@@ -476,6 +483,8 @@ pub(crate) async fn promise(
         tx,
         ticket,
         RawVals::new()
+            // The agent owes a promised update. Do not resolve while it is pending.
+            .set_cell("waiting_since", Cell::Null)
             .set_cell("next_update_at", Cell::DateTime(at))
             .set_cell("next_action", Cell::Str(next_action.trim().into()))
             .set_cell("customer_replied", Cell::Bool(false)),
@@ -557,6 +566,9 @@ impl Ticket {
                 if ticket.related(tx, "user_id").await?.is_empty() {
                     assign(tx, &ticket).await?;
                 }
+                if matches!(ticket.cell(tx, "user_id").await?, Cell::Id(_)) {
+                    crate::automation::assignment(tx, &ticket).await?;
+                }
             }
             Ok(tickets)
         })
@@ -611,6 +623,11 @@ impl Ticket {
                     if vals.commands("tag_ids").is_none() && !vals.contains("tag_ids") {
                         vals = vals.set_commands("tag_ids", [erp_sdk::Command::clear()]);
                     }
+                    if records.cell(tx, "state").await? == Cell::Str("waiting".into())
+                        && records.cell(tx, "waiting_since").await? != Cell::Null
+                    {
+                        timestamp(&mut vals, "waiting_since", now(tx));
+                    }
                     reroute = as_id(vals.get("user_id")).is_none();
                     if reroute {
                         vals.insert("user_id".into(), Cell::Null);
@@ -660,12 +677,20 @@ impl Ticket {
                 reroute = true;
             }
             let check_followers = reroute || vals.contains("team_id") || vals.contains("user_id");
+            let previous_agent = records.cell(tx, "user_id").await?;
+            let reopening = status.is_some() && records.cell(tx, "state").await? == Cell::Str("resolved".into());
             let (): () = sup.call(tx, records, (vals,)).await?;
             // The caller could write this ticket, and the write may have moved it to a team whose
             // tickets they do not read.
             let written = records.sudo(true);
             if reroute {
                 assign(tx, &written).await?;
+            }
+            if written.cell(tx, "user_id").await? != previous_agent
+                || status.as_deref() == Some("resolved")
+                || reopening
+            {
+                crate::automation::assignment(tx, &written).await?;
             }
             if check_followers {
                 crate::policy::restrict_followers(tx, &written).await?;

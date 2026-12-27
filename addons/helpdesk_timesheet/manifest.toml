@@ -1,7 +1,7 @@
 name = "Helpdesk Timesheets"
 summary = "Track ticket work on the same entries as the follow-up project"
 category = "Services/Timesheets"
-version = "1.0.0"
+version = "1.1.0"
 license = "MIT OR Apache-2.0"
 author = "ERPForAll"
 auto_install = true

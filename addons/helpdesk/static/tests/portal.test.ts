@@ -1,7 +1,7 @@
 /*! SPDX-License-Identifier: MIT OR Apache-2.0 */
 import { expect, test, vi } from "vitest";
-import type { ClientActionEnvironment } from "@erpforall/client";
-import { conversation, tickets } from "../src/portal.js";
+import type { ClientActionEnvironment, WidgetEnvironment } from "@erpforall/client";
+import { conversation, customerHistory, tickets } from "../src/portal.js";
 
 const item = { id: 19, name: "Replacement", reference: "HD-19", state: "open" };
 const detail = { ...item, owner: "Repair Team", next_action: "Collect the parcel", next_update_at: "2025-01-01 10:00:00",
@@ -152,4 +152,63 @@ test("an employee opens the linked ticket and reads that support waits for the r
   expect(facts).toContain("Waiting for reporter");
   expect(facts).toContain("Next to actReporter");
   screen.dispose();
+});
+
+test("the agent form pages through public updates and attachments without showing internal text", async () => {
+  const call = vi.fn(async (_model: string, method: string) => method === "agent_detail" ? {
+    original_history: "Private note", before_event: 7, events: [
+      { body: "Latest", kind: "customer", files: [{ name: "Invoice", attachment_id: 12 }] },
+    ],
+  } : { before_event: 0, events: [{ body: "Earlier", kind: "correspondence", author: "Support" }] });
+  const env = { values: { id: 19 }, rpc: { call }, context: { allowed_company_ids: [3] },
+    run: (f: () => Promise<void>) => void f() } as unknown as WidgetEnvironment;
+  const history = customerHistory(env);
+  try {
+    await vi.waitFor(() => expect(history.node.textContent).toContain("Latest"));
+    expect(history.node.querySelector("a")?.getAttribute("href")).toBe("/erp/content/12?download=true");
+    history.node.querySelector("button")!.click();
+    await vi.waitFor(() => expect(history.node.textContent).toContain("Earlier"));
+    expect(history.node.textContent).not.toContain("Private note");
+    expect(call).toHaveBeenCalledWith("helpdesk.ticket", "public_history", {
+      ticket_id: 19, before_id: 7, context: env.context,
+    }, expect.anything());
+  } finally { history.dispose(); }
+});
+
+test("history retains earlier pages on failure, retries the same cursor and restores keyboard focus", async () => {
+  const call = vi.fn()
+    .mockResolvedValueOnce({ events: [{ body: "First page" }], before_event: 29 })
+    .mockRejectedValueOnce(new Error("Connection lost."))
+    .mockResolvedValueOnce({ events: [{ body: "Older" }, { body: "Oldest" }], before_event: 0 });
+  const env = { values: { id: 19 }, rpc: { call }, run: (job: () => Promise<void>) => void job() } as unknown as WidgetEnvironment;
+  const history = customerHistory(env);
+  document.body.append(history.node);
+  try {
+    await vi.waitFor(() => expect(history.node.querySelector("li")?.textContent).toContain("First page"));
+    const more = history.node.querySelector("button")!;
+    more.focus(); more.click();
+    await vi.waitFor(() => expect(more.textContent).toBe("Retry"));
+    expect(history.node.querySelector("li")?.textContent).toBe("First page");
+    expect(history.node.querySelector('[role="status"]')?.textContent).toContain("Connection lost.");
+    expect(document.activeElement).toBe(more);
+    more.click(); more.click();
+    await vi.waitFor(() => expect(history.node.querySelectorAll("li")).toHaveLength(3));
+    expect(call.mock.calls.slice(1).map(args => args[2].before_id)).toEqual([29, 29]);
+    expect(document.activeElement?.textContent).toBe("Older");
+    expect(more.hidden).toBe(true);
+    expect(history.node.querySelector('[role="status"]')?.textContent).toBe("");
+  } finally { history.dispose(); history.node.remove(); }
+});
+
+test("an unopened history tab does not fetch tickets and releases its observer on disposal", () => {
+  const disconnect = vi.fn(), observe = vi.fn(), call = vi.fn();
+  vi.stubGlobal("IntersectionObserver", class { observe = observe; disconnect = disconnect; });
+  try {
+    const env = { values: { id: 19 }, rpc: { call } } as unknown as WidgetEnvironment;
+    const history = customerHistory(env);
+    expect(observe).toHaveBeenCalledWith(history.node);
+    expect(call).not.toHaveBeenCalled();
+    history.dispose();
+    expect(disconnect).toHaveBeenCalledOnce();
+  } finally { vi.unstubAllGlobals(); }
 });

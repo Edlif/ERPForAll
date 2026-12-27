@@ -31,6 +31,20 @@ pub struct Team {
     )]
     pub members_only: bool,
     #[field(
+        boolean,
+        string = "Assign tickets manually",
+        default = false,
+        help = "Leave the queue unassigned until an agent takes or assigns a ticket. Existing assignments stay in place."
+    )]
+    pub manual_assignment: bool,
+    #[field(
+        integer,
+        string = "Resolve after waiting (days)",
+        default = 0,
+        help = "Zero keeps resolution manual. Count calendar days from entering Waiting for customer or the latest support reply. A customer reply cancels the countdown."
+    )]
+    pub waiting_days: i32,
+    #[field(
         many2many,
         comodel = "res.users",
         bypass_search_access,
@@ -349,6 +363,14 @@ pub struct Ticket {
         string = "Resolution paused at"
     )]
     pub paused_at: Option<DateTime>,
+    #[field(
+        datetime,
+        string = "Waiting since",
+        index = true,
+        readonly = true,
+        copy = false
+    )]
+    pub waiting_since: Option<DateTime>,
     #[field(
         datetime,
         readonly = true,

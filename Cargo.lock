@@ -1787,6 +1787,7 @@ dependencies = [
 name = "erp-addon-helpdesk"
 version = "1.2.1"
 dependencies = [
+ "erp-addon-mail",
  "erp-sdk",
 ]
 

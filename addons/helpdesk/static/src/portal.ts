@@ -1,6 +1,6 @@
 /*! SPDX-License-Identifier: MIT OR Apache-2.0 */
 import {
-  button, ClientError, createDateTimeEditor, el, errorMessage, newRequestId, saveFile, t,
+  button, ClientError, createDateTimeEditor, el, errorMessage, newRequestId, registerFieldWidget, saveFile, t, type WidgetEnvironment,
   type ClientActionEnvironment, type ClientActionHandle, type DateTimeEditorHandle,
 } from "@erpforall/client";
 
@@ -241,28 +241,7 @@ async function screen(env: ClientActionEnvironment, agent: boolean): Promise<Cli
     saveFile(new Blob([bytes], { type: "application/octet-stream" }), string(item["name"]));
   }
   function timeline(title: string, entries: Data[]) {
-    const section = el("section", undefined, "helpdesk-card"); section.append(el("h3", title));
-    const ol = el("ol", undefined, "helpdesk-timeline");
-    for (const entry of entries) {
-      const li = el("li"), at = date(entry["at"]);
-      const author = typeof entry["author"] === "string" ? entry["author"] : entry["kind"] === "customer" ? reporter : entry["kind"] === "agent" ? t("Support") : "";
-      if (author || at) li.append(el("small", [author, at ? fmt.format(at) : ""].filter(Boolean).join(" · ")));
-      li.append(messageBody(entry));
-      if (entry["reference"]) li.append(el("strong", string(entry["reference"]), "helpdesk-ref"));
-      for (const file of list(entry["files"] ?? [])) {
-        const name = string(file["name"]);
-        if (file["attachment_id"] !== undefined) {
-          const link = el("a", name);
-          link.href = `/erp/content/${id(file["attachment_id"])}?download=true`;
-          link.download = "";
-          li.append(link);
-        } else {
-          li.append(action(name, () => download(file)));
-        }
-      }
-      ol.append(li);
-    }
-    section.append(ol); return section;
+    return eventList(title, entries, reporter, fmt, file => action(string(file["name"]), () => download(file)));
   }
   function serviceStatement(data: Data): HTMLElement {
     const section = el("section", undefined, "helpdesk-card helpdesk-work");
@@ -357,3 +336,125 @@ async function screen(env: ClientActionEnvironment, agent: boolean): Promise<Cli
       discard: () => { dirty = false; if (loaded) renderDetail(loaded); else if (draftForm) draftForm.reset(); },
     } };
 }
+
+function eventList(title: string, entries: Data[], reporter: string, fmt: Intl.DateTimeFormat,
+  downloadButton: (item: Data) => HTMLElement) {
+  const section = el("section", undefined, "helpdesk-card"); section.append(el("h3", title));
+  const ol = el("ol", undefined, "helpdesk-timeline");
+  ol.append(eventItems(entries, reporter, fmt, downloadButton));
+  section.append(ol); return section;
+}
+
+function eventItems(entries: Data[], reporter: string, fmt: Intl.DateTimeFormat,
+  downloadButton: (item: Data) => HTMLElement) {
+  const items = document.createDocumentFragment();
+  for (const entry of entries) {
+    const li = el("li"), at = date(entry["at"]);
+    const author = typeof entry["author"] === "string" ? entry["author"] : entry["kind"] === "customer" ? reporter : entry["kind"] === "agent" ? t("Support") : "";
+    if (author || at) li.append(el("small", [author, at ? fmt.format(at) : ""].filter(Boolean).join(" · ")));
+    li.append(messageBody(entry));
+    if (entry["reference"]) li.append(el("strong", string(entry["reference"]), "helpdesk-ref"));
+    for (const file of list(entry["files"] ?? [])) {
+      const name = string(file["name"]);
+      if (file["attachment_id"] !== undefined) {
+        const link = el("a", name);
+        link.href = `/erp/content/${id(file["attachment_id"])}?download=true`;
+        link.download = "";
+        li.append(link);
+      } else {
+        li.append(downloadButton(file));
+      }
+    }
+    items.append(li);
+  }
+  return items;
+}
+// Use the same projection, attachment checks and pagination as the customer conversation.
+// Never expose staff notes or the raw archive on the form.
+export function customerHistory(env: WidgetEnvironment) {
+  const node = el("section", undefined, "helpdesk-page helpdesk-customer-history");
+  node.setAttribute("aria-label", t("Customer history"));
+  const abort = new AbortController();
+  const ticket = env.values?.["id"];
+  const disposed = () => abort.signal.aborted || env.signal?.aborted || env.values?.["id"] !== ticket;
+  let visibility: IntersectionObserver | undefined;
+  const handle = { node, dispose: () => { visibility?.disconnect(); abort.abort(); } };
+  if (!ticket) return handle;
+  const ticketId = id(ticket);
+  const fmt = new Intl.DateTimeFormat(env.editorLocale?.lang.replaceAll("_", "-"), {
+    timeZone: env.editorLocale?.tz ?? "UTC", dateStyle: "medium", timeStyle: "short",
+  });
+  const events = el("ol", undefined, "helpdesk-timeline");
+  const status = el("p", t("Loading…"));
+  status.setAttribute("role", "status");
+  let cursor = 0;
+  const more = button(t("Load earlier updates"), () => env.run(load), "erp-button");
+  more.hidden = true;
+  node.append(events, status, more);
+
+  function read(method: string, args: Data = {}) {
+    return env.rpc.call("helpdesk.ticket", method, { ticket_id: ticketId, ...args, context: env.context },
+      { signal: abort.signal });
+  }
+  function fileButton(file: Data) {
+    return button(string(file["name"]), () => env.run(async () => {
+      const result = await read("portal_file", { file_id: id(file["id"]) });
+      if (disposed()) return;
+      if (typeof result !== "string") throw new Error(t("Invalid attachment response."));
+      const bytes = Uint8Array.from(atob(result), char => char.charCodeAt(0));
+      saveFile(new Blob([bytes], { type: "application/octet-stream" }), string(file["name"]));
+    }), "erp-button");
+  }
+  async function load() {
+    if (disposed() || node.hasAttribute("aria-busy")) return;
+    node.setAttribute("aria-busy", "true");
+    more.setAttribute("aria-disabled", "true");
+    try {
+      const page = row(cursor ? await read("public_history", { before_id: cursor }) : await read("agent_detail"));
+      if (disposed()) return;
+      // Validate the entire page before advancing the cursor or changing visible rows.
+      const next = page["before_event"] === 0 ? 0 : id(page["before_event"]);
+      const items = eventItems(list(page["events"]), t("Customer"), fmt, fileButton);
+      const first = items.firstElementChild;
+      if (next && (!first || next === cursor)) throw new Error(t("Invalid ticket response."));
+      const follow = document.activeElement === more;
+      events.append(items);
+      cursor = next;
+      status.classList.remove("helpdesk-error");
+      status.textContent = events.childElementCount ? "" : t("No customer updates yet.");
+      more.textContent = t("Load earlier updates");
+      more.hidden = !cursor;
+      if (follow) {
+        // Keep keyboard navigation at the start of the newly appended messages.
+        const target = first instanceof HTMLElement ? first : events.lastElementChild ?? status;
+        if (target instanceof HTMLElement) {
+          target.tabIndex = -1;
+          target.focus();
+        }
+      }
+    } catch (err) {
+      if (!disposed()) {
+        status.classList.add("helpdesk-error");
+        status.textContent = errorMessage(err);
+        more.textContent = t("Retry");
+        more.hidden = false;
+      }
+    } finally {
+      more.removeAttribute("aria-disabled");
+      node.removeAttribute("aria-busy");
+    }
+  }
+  // Notebook pages mount together. Wait for this tab to be shown before requesting history.
+  if (typeof IntersectionObserver === "function") {
+    visibility = new IntersectionObserver(changes => {
+      if (!changes.some(change => change.isIntersecting)) return;
+      visibility?.disconnect();
+      void load();
+    });
+    visibility.observe(node);
+  } else {
+    void load();
+  }
+  return handle;
+}
+registerFieldWidget("helpdesk.customer_history", { kinds: ["char"], render: customerHistory });

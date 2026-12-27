@@ -517,6 +517,98 @@ fn ticket_hours_are_reviewed_privately_valued_and_invoiced_once() {
         )
         .await;
         let ticket_id = ticket.int().unwrap();
+        // A ticket without its own follow-up uses the service team's project and task.
+        let default_task = create(
+            &mut tx,
+            "project.task",
+            RawVals::new()
+                .set_cell("name", Cell::Str("Service queue".into()))
+                .set_cell("project_id", Cell::Id(pid)),
+        )
+        .await
+        .int()
+        .unwrap();
+        tx.env()
+            .records("helpdesk.team")
+            .unwrap()
+            .browse([team])
+            .unwrap()
+            .write(
+                &mut tx,
+                RawVals::new()
+                    .set_cell("timesheet_project_id", Cell::Id(pid))
+                    .set_cell("timesheet_task_id", Cell::Id(default_task)),
+            )
+            .await
+            .unwrap();
+        // Clearing the team project must also clear the task in the form. An
+        // inconsistent write from an API is still refused by the team constraint.
+        let queue = tx
+            .env()
+            .records("helpdesk.team")
+            .unwrap()
+            .browse([team])
+            .unwrap();
+        let changed = queue
+            .onchange(
+                &mut tx,
+                erp_fields::ValueMap::from([
+                    ("timesheet_project_id".into(), Value::False),
+                    ("timesheet_task_id".into(), Value::Int(default_task)),
+                ]),
+                vec!["timesheet_project_id".into()],
+                erp_sdk::web::Spec::new()
+                    .field("timesheet_project_id")
+                    .field("timesheet_task_id"),
+            )
+            .await
+            .unwrap();
+        let change = erp_fields::convert::value_to_json(&changed).unwrap();
+        assert_eq!(change["value"]["timesheet_task_id"], false, "{change}");
+        let conflict = tx
+            .savepoint(async |tx| {
+                queue
+                    .write(
+                        tx,
+                        RawVals::new().set_cell("timesheet_project_id", Cell::Null),
+                    )
+                    .await
+            })
+            .await
+            .unwrap_err();
+        assert!(conflict.message().contains("default project"), "{conflict}");
+        let unlinked = create(
+            &mut tx,
+            "helpdesk.ticket",
+            RawVals::new()
+                .set_cell("name", Cell::Str("Service question".into()))
+                .set_cell("partner_id", Cell::Id(customer))
+                .set_cell("team_id", Cell::Id(team)),
+        )
+        .await
+        .int()
+        .unwrap();
+        let unrelated = create(
+            &mut tx,
+            "helpdesk.ticket",
+            RawVals::new()
+                .set_cell("name", Cell::Str("Another organization".into()))
+                .set_cell("team_id", Cell::Id(team)),
+        )
+        .await
+        .int()
+        .unwrap();
+        let stale_link = create(
+            &mut tx,
+            "helpdesk.ticket",
+            RawVals::new()
+                .set_cell("name", Cell::Str("Missing customer".into()))
+                .set_cell("team_id", Cell::Id(team))
+                .set_cell("followup_task_id", Cell::Id(default_task)),
+        )
+        .await
+        .int()
+        .unwrap();
         let template_id = xid(&mut tx, "product", "product_demo_konsultasi").await;
         let template = tx
             .env()
@@ -583,6 +675,43 @@ fn ticket_hours_are_reviewed_privately_valued_and_invoiced_once() {
         ] {
             form(&mut tx, model, Value::False, "form", control).await;
         }
+        let entries = tx.env().records("hr.timesheet.entry").unwrap();
+        let trial = (
+            "2020-02-05".to_owned(),
+            "helpdesk.ticket".to_owned(),
+            unlinked,
+            "Check the service queue".to_owned(),
+            15_i64,
+            false,
+        );
+        let posted: i64 = entries.call(&mut tx, "log_work", trial).await.unwrap();
+        let row = entries.browse([posted]).unwrap();
+        for (field, expected) in [
+            ("project_id", Cell::Id(pid)),
+            ("task_id", Cell::Id(default_task)),
+            ("ticket_id", Cell::Id(unlinked)),
+            ("minutes", Cell::Int(15)),
+        ] {
+            assert_eq!(row.cell(&mut tx, field).await.unwrap(), expected);
+        }
+        for unverified in [unrelated, stale_link] {
+            assert!(
+                entries
+                    .call::<_, RawVals>(
+                        &mut tx,
+                        "_timesheet_source",
+                        ("helpdesk.ticket".to_owned(), unverified)
+                    )
+                    .await
+                    .is_err()
+            );
+        }
+        tx.rollback().await.unwrap();
+        drop(tx);
+        let mut tx = orm
+            .begin(erp_orm::UserId::new(user_id).unwrap())
+            .await
+            .unwrap();
         let entries = tx.env().records("hr.timesheet.entry").unwrap();
         let args = (
             "2020-02-05".to_string(),

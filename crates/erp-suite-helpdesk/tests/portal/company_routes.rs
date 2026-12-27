@@ -489,3 +489,69 @@ fn revoking_a_second_company_denies_its_portal_paths() {
         drop(tx);
     });
 }
+
+#[test]
+fn routing_checks_an_agent_in_the_ticket_company_alone() {
+    common::run(|| async {
+        let (db, installed) = common::installed(&["helpdesk"], false).await;
+        let mut tx = erp_testkit::begin_audited_fixture(&installed, SUPERUSER_ID)
+            .await
+            .unwrap();
+        let main = xid(&mut tx, "base", "main_company").await;
+        common::ensure_admin(&mut tx, main).await;
+        let currency = xid(&mut tx, "base", "USD").await;
+        let second = create(
+            &mut tx,
+            "res.company",
+            RawVals::new()
+                .set_cell("name", Cell::Str("Second site".into()))
+                .set_cell("currency_id", Cell::Id(currency)),
+        )
+        .await;
+        let group = xid(&mut tx, "helpdesk", "group_helpdesk_agent").await;
+        let (assignee, _) = employees::employee(&mut tx, "local-agent", &[main], group).await;
+        let (operator, _) = employees::employee(&mut tx, "two-sites", &[main, second], group).await;
+        let (other, _) = employees::employee(&mut tx, "other-site", &[second], group).await;
+        let team = xid(&mut tx, "helpdesk", "team_support").await;
+        employees::browse(&tx, "helpdesk.team", team)
+            .write(
+                &mut tx,
+                RawVals::new().set_commands(
+                    "member_ids",
+                    [Command::link(RecId::from_real(assignee).unwrap())],
+                ),
+            )
+            .await
+            .unwrap();
+        tx.commit().await.unwrap();
+        drop(tx);
+        let orm = common::policy_orm(&db, &installed).await;
+        for selected in [&[main, second][..], &[main][..]] {
+            let mut tx = start_in(&orm, operator, selected).await;
+            let id = create(
+                &mut tx,
+                "helpdesk.ticket",
+                RawVals::new()
+                    .set_cell("name", Cell::Str("Queue routing".into()))
+                    .set_cell("team_id", Cell::Id(team)),
+            )
+            .await;
+            let ticket = employees::browse(&tx, "helpdesk.ticket", id);
+            assert_eq!(
+                ticket.cell(&mut tx, "user_id").await.unwrap(),
+                Cell::Id(assignee)
+            );
+            tx.flush().await.unwrap();
+            let rows = tx.query("SELECT user_id FROM mail_activity WHERE res_model='helpdesk.ticket' AND res_id=$1 AND automated AND active",&[&id]).await.unwrap();
+            assert_eq!(rows.len(), 1);
+            assert_eq!(rows[0].get::<_, i64>(0), assignee);
+            assert!(
+                ticket
+                    .write(&mut tx, RawVals::new().set_cell("user_id", Cell::Id(other)))
+                    .await
+                    .is_err()
+            );
+            tx.rollback().await.unwrap();
+        }
+    });
+}

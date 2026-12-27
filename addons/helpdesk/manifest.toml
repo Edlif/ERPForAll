@@ -1,6 +1,6 @@
 name = "Helpdesk"
 summary = "Support teams, customer tickets, service commitments and after-sales follow-up"
-version = "1.10.0"
+version = "1.11.0"
 license = "MIT OR Apache-2.0"
 author = "ERPForAll"
 category = "Services"
@@ -13,6 +13,8 @@ data = [
     "security/ir.access.csv",
     "security/ir.access-portal.csv",
     "security/ir.access-mailbox.csv",
+    "data/res.partner.csv",
+    "data/res.users.csv",
     "data/helpdesk_data.xml",
     "views/configuration.xml",
     "views/tickets.xml",

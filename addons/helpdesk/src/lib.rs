@@ -7,6 +7,8 @@ erp_sdk::sequence_documents!(
     ("helpdesk.ticket", "helpdesk.ticket", "reference"),
 );
 
+mod automation;
+pub use automation::job_kinds;
 mod bridge;
 pub use bridge::BRIDGE_SQL;
 mod calendar;
