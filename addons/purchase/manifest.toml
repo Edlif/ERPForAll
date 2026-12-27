@@ -3,9 +3,11 @@ summary = "Requests for quotation and purchase orders"
 category = "Supply Chain/Purchase"
 author = "ERPForAll"
 license = "MIT OR Apache-2.0"
-version = "1.23.0"
+version = "1.23.1"
 required_migrations = [
     "migrations/1.22/post-name_advance_sources.sql",
+    "migrations/1.23/pre-prepare_line_report_columns.sql",
+    "migrations/1.23/post-fill_line_report_columns.sql",
     "migrations/1.23/post-drop_replaced_taxes.sql",
     "migrations/1.23/post-correct_purchases_by_product.sql",
     "migrations/1.23/post-keep_agreed_prices.sql",

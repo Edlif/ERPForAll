@@ -822,6 +822,79 @@ impl PurchaseOrderLine {
     }
 }
 
+/// Schema sync stamps the user and time when it computes a new stored field.
+/// Prepare the columns here so a report upgrade leaves the line's last edit intact.
+#[erp_sdk::migration(addon = "purchase", version = "1.23", stage = pre)]
+async fn prepare_line_report_columns(
+    tx: &mut Transaction,
+    _from: &erp_sdk::migrations::SemverVersion,
+) -> Result<()> {
+    tx.execute(
+        "ALTER TABLE purchase_order_line
+         ADD COLUMN IF NOT EXISTS product_qty_received numeric,
+         ADD COLUMN IF NOT EXISTS product_qty_invoiced numeric,
+         ADD COLUMN IF NOT EXISTS price_subtotal_cc numeric",
+        &[],
+    )
+    .await?;
+    Ok(())
+}
+
+/// Use the normal conversions on the upgraded schema, writing only report fields.
+#[erp_sdk::migration(addon = "purchase", version = "1.23", stage = post)]
+async fn fill_line_report_columns(
+    tx: &mut Transaction,
+    _from: &erp_sdk::migrations::SemverVersion,
+) -> Result<()> {
+    use erp_addon_product::packaging::product_quantities;
+
+    tx.flush().await?;
+    let lines = tx.env().records("purchase.order.line")?;
+    let mut after = 0_i64;
+    loop {
+        let rows = tx
+            .query(
+                "SELECT id FROM purchase_order_line WHERE id > $1 AND
+                 (product_qty_received IS NULL OR product_qty_invoiced IS NULL OR price_subtotal_cc IS NULL)
+                 ORDER BY id LIMIT 512",
+                &[&after],
+            )
+            .await?;
+        let ids: Vec<i64> = rows
+            .iter()
+            .map(|row| {
+                row.try_get(0)
+                    .map_err(|e| Error::db("Reading purchase report lines failed.").with_source(e))
+            })
+            .collect::<Result<_>>()?;
+        let Some(last) = ids.last() else { break };
+        after = *last;
+        let batch = lines.browse(ids.iter().copied())?;
+        let received = product_quantities(tx, &batch, "uom_id", "qty_received").await?;
+        let billed = product_quantities(tx, &batch, "uom_id", "qty_invoiced").await?;
+        let subtotals = company_amounts(tx, &batch, "price_subtotal").await?;
+        tx.execute(
+            "UPDATE purchase_order_line l SET product_qty_received = v.received,
+                product_qty_invoiced = v.billed, price_subtotal_cc = v.subtotal
+             FROM unnest($1::bigint[], $2::numeric[], $3::numeric[], $4::numeric[])
+                AS v(id, received, billed, subtotal) WHERE l.id = v.id",
+            &[&ids, &received, &billed, &subtotals],
+        )
+        .await?;
+        batch
+            .modified_external(
+                tx,
+                &[
+                    "product_qty_received",
+                    "product_qty_invoiced",
+                    "price_subtotal_cc",
+                ],
+            )
+            .await?;
+    }
+    Ok(())
+}
+
 /// "Purchases by Product" of databases that installed it before counted orders that wait for
 /// approval, amounts in the order currency and quantities in the unit of each line. A choice an
 /// administrator made instead stays.

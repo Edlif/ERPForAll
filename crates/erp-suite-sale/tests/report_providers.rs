@@ -1533,6 +1533,125 @@ fn the_analysis_views_open_with_amounts_in_the_company_currency() {
     });
 }
 
+/// Adding stored report measures must not make the upgrader the last editor of every order line.
+#[test]
+fn backfilling_report_measures_preserves_the_original_order_lines() {
+    async fn original_fields(db: &TestDb) -> String {
+        let client = db.client().await.unwrap();
+        client
+            .query_one(
+                "SELECT jsonb_build_array(
+                    (SELECT jsonb_agg(to_jsonb(l) - ARRAY[
+                        'product_qty', 'price_subtotal_cc', 'margin_cc'] ORDER BY l.id)
+                     FROM sale_order_line l),
+                    (SELECT jsonb_agg(to_jsonb(l) - ARRAY[
+                        'product_qty_received', 'product_qty_invoiced', 'price_subtotal_cc']
+                        ORDER BY l.id) FROM purchase_order_line l))::text",
+                &[],
+            )
+            .await
+            .unwrap()
+            .get(0)
+    }
+
+    run(async {
+        let f = setup().await;
+        let mut tx = f.installed.begin(SUPERUSER_ID).await.unwrap();
+        let dozen = xmlid(&mut tx, "uom", "product_uom_dozen").await;
+        // Two foreign orders in dozens, with historical prices and different last editors.
+        let foreign: i64 = tx
+            .query(
+                "SELECT id::int8 FROM res_currency
+                 WHERE id <> (SELECT currency_id FROM res_company WHERE id=$1) ORDER BY id LIMIT 1",
+                &[&f.company],
+            )
+            .await
+            .unwrap()[0]
+            .get(0);
+        for (sql, order) in [
+            (
+                "UPDATE sale_order SET currency_id=$1, currency_rate=0.5 WHERE id=$2",
+                f.o_own,
+            ),
+            (
+                "UPDATE purchase_order SET currency_id=$1, currency_rate=0.5 WHERE id=$2",
+                f.po_late,
+            ),
+        ] {
+            assert_eq!(tx.execute(sql, &[&foreign, &order]).await.unwrap(), 1);
+        }
+        tx.execute(
+            "UPDATE sale_order_line SET product_uom_id=$1, write_uid=$2,
+                 write_date='2026-03-11 12:34:56' WHERE order_id=$3",
+            &[&dozen, &f.seller, &f.o_own],
+        )
+        .await
+        .unwrap();
+        tx.execute(
+            "UPDATE purchase_order_line SET uom_id=$1, qty_received=2, qty_invoiced=1,
+                 write_uid=$2, write_date='2026-03-12 12:34:56' WHERE order_id=$3",
+            &[&dozen, &f.buyer, &f.po_late],
+        )
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+        drop(tx);
+        let client = f.db.client().await.unwrap();
+        client
+            .batch_execute(
+                "ALTER TABLE sale_order_line DROP COLUMN product_qty,
+                     DROP COLUMN price_subtotal_cc, DROP COLUMN margin_cc;
+                 ALTER TABLE purchase_order_line DROP COLUMN product_qty_received,
+                     DROP COLUMN product_qty_invoiced, DROP COLUMN price_subtotal_cc;",
+            )
+            .await
+            .unwrap();
+        drop(client);
+        let before = original_fields(&f.db).await;
+        let modules = ["sale", "purchase"].map(|name| ModuleName::new(name).unwrap());
+        for _ in 0..2 {
+            // Replay the steps even on the second pass, when the columns already exist.
+            let client = f.db.client().await.unwrap();
+            client
+                .batch_execute(
+                    "UPDATE ir_module_module SET latest_version='1.23.2' WHERE name='sale';
+                     UPDATE ir_module_module SET latest_version='1.21.1' WHERE name='purchase';",
+                )
+                .await
+                .unwrap();
+            drop(client);
+            let system = system_for_pool(f.db.pool().clone());
+            let upgraded = Box::pin(
+                system.button_immediate_upgrade(&system.system_env(Context::new()), &modules),
+            )
+            .await
+            .unwrap();
+            assert!(upgraded.post_commit.is_clean());
+            assert!(
+                original_fields(&f.db).await == before,
+                "an original line field changed"
+            );
+            let client = f.db.client().await.unwrap();
+            let row = client
+                .query_one(
+                    "SELECT (SELECT (product_qty, price_subtotal_cc, margin_cc) = (24, 400, 160)
+                             FROM sale_order_line WHERE order_id=$1),
+                            (SELECT (product_qty_received, product_qty_invoiced, price_subtotal_cc)
+                                    = (24, 12, 100) FROM purchase_order_line WHERE order_id=$2)",
+                    &[&f.o_own, &f.po_late],
+                )
+                .await
+                .unwrap();
+            assert!(
+                row.get::<_, bool>(0),
+                "sales quantities, subtotal and margin"
+            );
+            assert!(row.get::<_, bool>(1), "purchase quantities and subtotal");
+        }
+        f.db.cleanup().await.unwrap();
+    });
+}
+
 /// Databases that installed the reports by product before get the corrected definitions, and what an
 /// administrator chose instead stays.
 #[test]
