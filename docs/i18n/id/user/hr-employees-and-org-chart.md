@@ -61,6 +61,8 @@ Aplikasi **Employees** menyatukan direktori tenaga kerja, hierarki organisasi, d
 
 **Restore Collaboration** mengaktifkan kembali karyawan yang diarsipkan, menghapus catatan keluar, dan membuka kembali kontrak yang diakhiri saat karyawan keluar. Jika karyawan tidak memiliki kontrak di **Contract History**, tindakan ini mengosongkan **Contract End Date** yang diisi saat pencatatan keluar. Masukkan kembali tanggal akhir yang disepakati, jika ada. Tindakan ini juga tersedia sebelum tanggal keluar, misalnya ketika karyawan menarik pengunduran diri. Mengosongkan **Departure Date** memberi hasil yang sama. Administrator mengaktifkan kembali akun pengguna secara terpisah.
 
+**Kebijakan akun opsional.** Administrator dapat mengaktifkan parameter sistem `hr.archive_linked_user` setelah memperbarui modul Employees. Setelan awalnya nonaktif. Pilihan di atas berlaku pada setelan awal. Saat kebijakan aktif, dialog mengunci pilihan arsip akun ketika karyawan aktif terakhir diarsipkan dan menyembunyikannya untuk akun bersama. Jika Anda tidak berwenang mengarsipkan akun yang diwajibkan, dialog tetap mengizinkan pencatatan keluar tanpa pengarsipan. Minta administrator melakukan pengarsipan. Jika diaktifkan, mengarsipkan karyawan aktif terakhir yang terhubung ke suatu akun juga mengarsipkan akun itu, termasuk lewat tindakan Archive biasa. Pengguna yang belum berwenang melakukan keduanya perlu meminta bantuan administrator. Akun tetap aktif selama ada karyawan aktif lain yang terhubung. Tinjau karyawan yang sudah diarsipkan sebelumnya secara terpisah. Pemulihan karyawan tidak mengaktifkan akun.
+
 <a id="departments-and-configuration"></a>
 ## Mengatur Departemen, Jabatan, dan Lokasi Kerja
 

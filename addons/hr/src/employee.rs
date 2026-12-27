@@ -637,6 +637,71 @@ pub async fn fence_review_contacts(tx: &mut Transaction, employee: i64) -> Resul
     Ok(())
 }
 
+/// Apply the archive policy to the entire batch. Only the check for other active
+/// employees and the login's current state may read outside the caller's companies.
+/// The normal user write enforces field rights, protects self and ends sessions.
+async fn archive_logins(tx: &mut Transaction, employees: &Records, vals: &RawVals) -> Result<()> {
+    employees.check_access(tx, Operation::Write).await?;
+    employees.lock_for_update(tx, true).await?;
+    let mut users = BTreeSet::new();
+    for employee in employees.iter() {
+        if employee.cell(tx, "active").await? != Cell::Bool(true) {
+            continue;
+        }
+        let linked = employee.cell(tx, "user_id").await?;
+        if vals.get("user_id").is_some_and(|new| *new != linked) {
+            return Err(Error::validation(
+                "Change the linked user and archive the employee in separate steps.",
+            ));
+        }
+        if let Cell::Id(uid) = linked {
+            users.insert(uid);
+        }
+    }
+    if users.is_empty() {
+        return Ok(());
+    }
+    let env = employees.env();
+    let check = env.sudo(true);
+    let others = check
+        .records("hr.employee")?
+        .search(
+            tx,
+            &Domain::and([
+                Domain::field("user_id")?.in_(erp_sdk::domain::Value::set(users.iter().copied())),
+                Domain::field("id")?.not_in(employees.ids()),
+                Domain::condition("active", Operator::Eq, true)?,
+            ]),
+        )
+        .await?;
+    // If two companies archive at once, let the caller retry instead of both
+    // concluding that the other employment will keep the login in use.
+    others.lock_for_update(tx, true).await?;
+    for other in others.iter() {
+        if let Cell::Id(uid) = other.cell(tx, "user_id").await? {
+            users.remove(&uid);
+        }
+    }
+    if users.is_empty() {
+        return Ok(());
+    }
+    let archive = check
+        .records("res.users")?
+        .search(
+            tx,
+            &(Domain::field("id")?.in_(erp_sdk::domain::Value::set(users))
+                & Domain::condition("active", Operator::Eq, true)?),
+        )
+        .await?;
+    if !archive.is_empty() {
+        env.records("res.users")?
+            .browse(archive.ids())?
+            .write(tx, RawVals::new().set_cell("active", Cell::Bool(false)))
+            .await?;
+    }
+    Ok(())
+}
+
 #[methods(HrEmployee, addon = "hr")]
 impl HrEmployee {
     #[method(override)]
@@ -694,6 +759,12 @@ impl HrEmployee {
             }
         }
         let saved = employees.rec_ids().iter().all(|id| !id.is_new());
+        if saved
+            && matches!(vals.get("active"), Some(Cell::Bool(false) | Cell::Null))
+            && crate::archive_linked_user(tx).await?
+        {
+            archive_logins(tx, employees, &vals).await?;
+        }
         let stays = saved && vals.get("departure_date") == Some(&Cell::Null);
         let mut ended = Vec::new();
         if stays && !vals.contains("contract_date_end") {
