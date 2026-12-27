@@ -687,3 +687,8 @@ async fn readable_ticket(tx: &mut Transaction, env: &Env, id: i64) -> Result<Rec
         found => found,
     }
 }
+
+#[erp_sdk::__private::linkme::distributed_slice(erp_sdk::views::FIELD_WIDGETS)]
+#[linkme(crate = erp_sdk::__private::linkme)]
+static TICKET_HISTORY: erp_sdk::views::WidgetDecl =
+    erp_sdk::views::WidgetDecl::new("helpdesk.customer_history", &["char"]);

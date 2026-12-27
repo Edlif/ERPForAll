@@ -1,7 +1,7 @@
 /*! SPDX-License-Identifier: MIT OR Apache-2.0 */
 import { expect, test, vi } from "vitest";
-import type { ClientActionEnvironment } from "@erpforall/client";
-import { conversation, tickets } from "../src/portal.js";
+import type { ClientActionEnvironment, WidgetEnvironment } from "@erpforall/client";
+import { conversation, customerHistory, tickets } from "../src/portal.js";
 
 const item = { id: 19, name: "Replacement", reference: "HD-19", state: "open" };
 const detail = { ...item, owner: "Repair Team", next_action: "Collect the parcel", next_update_at: "2025-01-01 10:00:00",
@@ -152,4 +152,25 @@ test("an employee opens the linked ticket and reads that support waits for the r
   expect(facts).toContain("Waiting for reporter");
   expect(facts).toContain("Next to actReporter");
   screen.dispose();
+});
+
+test("the agent form pages through public updates and attachments without showing internal text", async () => {
+  const call = vi.fn(async (_model: string, method: string) => method === "agent_detail" ? {
+    original_history: "Private note", before_event: 7, events: [
+      { body: "Latest", kind: "customer", files: [{ name: "Invoice", attachment_id: 12 }] },
+    ],
+  } : { before_event: 0, events: [{ body: "Earlier", kind: "correspondence", author: "Support" }] });
+  const env = { values: { id: 19 }, rpc: { call }, context: { allowed_company_ids: [3] },
+    run: (f: () => Promise<void>) => void f() } as unknown as WidgetEnvironment;
+  const history = customerHistory(env);
+  try {
+    await vi.waitFor(() => expect(history.node.textContent).toContain("Latest"));
+    expect(history.node.querySelector("a")?.getAttribute("href")).toBe("/erp/content/12?download=true");
+    history.node.querySelector("button")!.click();
+    await vi.waitFor(() => expect(history.node.textContent).toContain("Earlier"));
+    expect(history.node.textContent).not.toContain("Private note");
+    expect(call).toHaveBeenCalledWith("helpdesk.ticket", "public_history", {
+      ticket_id: 19, before_id: 7, context: env.context,
+    }, expect.anything());
+  } finally { history.dispose(); }
 });

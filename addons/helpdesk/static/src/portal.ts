@@ -1,6 +1,6 @@
 /*! SPDX-License-Identifier: MIT OR Apache-2.0 */
 import {
-  button, ClientError, createDateTimeEditor, el, errorMessage, newRequestId, saveFile, t,
+  button, ClientError, createDateTimeEditor, el, errorMessage, newRequestId, registerFieldWidget, saveFile, t, type WidgetEnvironment,
   type ClientActionEnvironment, type ClientActionHandle, type DateTimeEditorHandle,
 } from "@erpforall/client";
 
@@ -241,28 +241,7 @@ async function screen(env: ClientActionEnvironment, agent: boolean): Promise<Cli
     saveFile(new Blob([bytes], { type: "application/octet-stream" }), string(item["name"]));
   }
   function timeline(title: string, entries: Data[]) {
-    const section = el("section", undefined, "helpdesk-card"); section.append(el("h3", title));
-    const ol = el("ol", undefined, "helpdesk-timeline");
-    for (const entry of entries) {
-      const li = el("li"), at = date(entry["at"]);
-      const author = typeof entry["author"] === "string" ? entry["author"] : entry["kind"] === "customer" ? reporter : entry["kind"] === "agent" ? t("Support") : "";
-      if (author || at) li.append(el("small", [author, at ? fmt.format(at) : ""].filter(Boolean).join(" · ")));
-      li.append(messageBody(entry));
-      if (entry["reference"]) li.append(el("strong", string(entry["reference"]), "helpdesk-ref"));
-      for (const file of list(entry["files"] ?? [])) {
-        const name = string(file["name"]);
-        if (file["attachment_id"] !== undefined) {
-          const link = el("a", name);
-          link.href = `/erp/content/${id(file["attachment_id"])}?download=true`;
-          link.download = "";
-          li.append(link);
-        } else {
-          li.append(action(name, () => download(file)));
-        }
-      }
-      ol.append(li);
-    }
-    section.append(ol); return section;
+    return eventList(title, entries, reporter, fmt, file => action(string(file["name"]), () => download(file)));
   }
   function serviceStatement(data: Data): HTMLElement {
     const section = el("section", undefined, "helpdesk-card helpdesk-work");
@@ -357,3 +336,83 @@ async function screen(env: ClientActionEnvironment, agent: boolean): Promise<Cli
       discard: () => { dirty = false; if (loaded) renderDetail(loaded); else if (draftForm) draftForm.reset(); },
     } };
 }
+
+function eventList(title: string, entries: Data[], reporter: string, fmt: Intl.DateTimeFormat,
+  downloadButton: (item: Data) => HTMLElement) {
+  const section = el("section", undefined, "helpdesk-card"); section.append(el("h3", title));
+  const ol = el("ol", undefined, "helpdesk-timeline");
+  for (const entry of entries) {
+    const li = el("li"), at = date(entry["at"]);
+    const author = typeof entry["author"] === "string" ? entry["author"] : entry["kind"] === "customer" ? reporter : entry["kind"] === "agent" ? t("Support") : "";
+    if (author || at) li.append(el("small", [author, at ? fmt.format(at) : ""].filter(Boolean).join(" · ")));
+    li.append(messageBody(entry));
+    if (entry["reference"]) li.append(el("strong", string(entry["reference"]), "helpdesk-ref"));
+    for (const file of list(entry["files"] ?? [])) {
+      const name = string(file["name"]);
+      if (file["attachment_id"] !== undefined) {
+        const link = el("a", name);
+        link.href = `/erp/content/${id(file["attachment_id"])}?download=true`;
+        link.download = "";
+        li.append(link);
+      } else {
+        li.append(downloadButton(file));
+      }
+    }
+    ol.append(li);
+  }
+  section.append(ol); return section;
+}
+// Use the same projection, attachment checks and pagination as the customer conversation.
+// Never expose staff notes or the raw archive on the form.
+export function customerHistory(env: WidgetEnvironment) {
+  const node = el("section", undefined, "helpdesk-page");
+  const abort = new AbortController();
+  const ticket = env.values?.["id"];
+  const disposed = () => abort.signal.aborted || env.signal?.aborted || env.values?.["id"] !== ticket;
+  const handle = { node, dispose: () => abort.abort() };
+  if (!ticket) return handle;
+  const ticketId = id(ticket);
+  const fmt = new Intl.DateTimeFormat(env.editorLocale?.lang.replaceAll("_", "-"), {
+    timeZone: env.editorLocale?.tz ?? "UTC", dateStyle: "medium", timeStyle: "short",
+  });
+  const entries: Data[] = [];
+  function read(method: string, args: Data = {}) {
+    return env.rpc.call("helpdesk.ticket", method, { ticket_id: ticketId, ...args, context: env.context },
+      { signal: abort.signal });
+  }
+  function fileButton(file: Data) {
+    return button(string(file["name"]), () => env.run(async () => {
+      const result = await read("portal_file", { file_id: id(file["id"]) });
+      if (disposed()) return;
+      if (typeof result !== "string") throw new Error(t("Invalid attachment response."));
+      const bytes = Uint8Array.from(atob(result), char => char.charCodeAt(0));
+      saveFile(new Blob([bytes], { type: "application/octet-stream" }), string(file["name"]));
+    }), "erp-button");
+  }
+  async function load(cursor: number) {
+    if (disposed() || node.hasAttribute("aria-busy")) return;
+    node.setAttribute("aria-busy", "true");
+    try {
+      const page = row(cursor ? await read("public_history", { before_id: cursor }) : await read("agent_detail"));
+      if (disposed()) return;
+      entries.push(...list(page["events"]));
+      node.replaceChildren(entries.length ? eventList(t("Customer history"), entries, t("Customer"), fmt, fileButton)
+        : el("p", t("No customer updates yet.")));
+      if (Number(page["before_event"]) > 0) {
+        const next = id(page["before_event"]);
+        node.append(button(t("Load earlier updates"), () => env.run(() => load(next)), "erp-button"));
+      }
+    } catch (err) {
+      if (!disposed()) {
+        entries.length = 0;
+        node.replaceChildren(el("p", errorMessage(err), "helpdesk-error"),
+          button(t("Retry"), () => env.run(() => load(0)), "erp-button"));
+      }
+    } finally {
+      node.removeAttribute("aria-busy");
+    }
+  }
+  void load(0);
+  return handle;
+}
+registerFieldWidget("helpdesk.customer_history", { kinds: ["char"], render: customerHistory });
