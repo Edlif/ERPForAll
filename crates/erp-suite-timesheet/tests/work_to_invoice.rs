@@ -629,16 +629,24 @@ fn ticket_hours_are_reviewed_privately_valued_and_invoiced_once() {
             form(&mut tx, model, Value::False, "form", control).await;
         }
         let entries = tx.env().records("hr.timesheet.entry").unwrap();
-        let defaults: RawVals = entries
-            .call(
-                &mut tx,
-                "_timesheet_source",
-                ("helpdesk.ticket".to_owned(), unlinked),
-            )
-            .await
-            .unwrap();
-        assert_eq!(defaults.get("project_id"), Some(&Cell::Id(pid)));
-        assert_eq!(defaults.get("task_id"), Some(&Cell::Id(default_task)));
+        let trial = (
+            "2020-02-05".to_owned(),
+            "helpdesk.ticket".to_owned(),
+            unlinked,
+            "Check the service queue".to_owned(),
+            15_i64,
+            false,
+        );
+        let posted: i64 = entries.call(&mut tx, "log_work", trial).await.unwrap();
+        let row = entries.browse([posted]).unwrap();
+        for (field, expected) in [
+            ("project_id", Cell::Id(pid)),
+            ("task_id", Cell::Id(default_task)),
+            ("ticket_id", Cell::Id(unlinked)),
+            ("minutes", Cell::Int(15)),
+        ] {
+            assert_eq!(row.cell(&mut tx, field).await.unwrap(), expected);
+        }
         assert!(
             entries
                 .call::<_, RawVals>(
@@ -649,6 +657,13 @@ fn ticket_hours_are_reviewed_privately_valued_and_invoiced_once() {
                 .await
                 .is_err()
         );
+        tx.rollback().await.unwrap();
+        drop(tx);
+        let mut tx = orm
+            .begin(erp_orm::UserId::new(user_id).unwrap())
+            .await
+            .unwrap();
+        let entries = tx.env().records("hr.timesheet.entry").unwrap();
         let args = (
             "2020-02-05".to_string(),
             "helpdesk.ticket".to_string(),

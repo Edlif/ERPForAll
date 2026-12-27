@@ -297,8 +297,8 @@ async fn transition(
     };
     match new {
         "waiting" => {
+            // Moving a ticket is not a reply to an unanswered customer message.
             timestamp(vals, "waiting_since", current);
-            vals.insert("customer_replied".into(), Cell::Bool(false));
             if policy.pause {
                 timestamp(vals, "paused_at", current);
                 // The customer acts next, so support owes no update.

@@ -339,7 +339,9 @@ fn automatic_resolution_is_opt_in_cancellable_and_replay_safe() {
         let due = w.ticket().await;
         let fresh = w.ticket().await;
         let answered = w.ticket().await;
-        for id in [due, fresh, answered] {
+        let needs_reply = w.ticket().await;
+        say(&w, "portal_reply", needs_reply).await;
+        for id in [due, fresh, answered, needs_reply] {
             stage(&w, id, "stage_waiting").await;
             assert!(matches!(
                 cell(&w, id, "waiting_since").await,
@@ -350,7 +352,11 @@ fn automatic_resolution_is_opt_in_cancellable_and_replay_safe() {
             .await
             .unwrap();
         let worker = xid(&mut tx, "helpdesk", "user_waiting").await;
-        tx.execute("UPDATE helpdesk_ticket SET waiting_since=(CURRENT_TIMESTAMP AT TIME ZONE 'UTC')-interval '8 days' WHERE id IN ($1,$2)", &[&due, &answered]).await.unwrap();
+        tx.execute(
+            "UPDATE helpdesk_ticket SET waiting_since=(CURRENT_TIMESTAMP AT TIME ZONE 'UTC')-interval '8 days'
+             WHERE id IN ($1,$2,$3)",
+            &[&due, &answered, &needs_reply],
+        ).await.unwrap();
         tx.commit().await.unwrap();
         drop(tx);
         say(&w, "portal_reply", answered).await;
@@ -392,7 +398,12 @@ fn automatic_resolution_is_opt_in_cancellable_and_replay_safe() {
         }
         tx.commit().await.unwrap();
         drop(tx);
-        for (id, state) in [(due, "resolved"), (fresh, "waiting"), (answered, "open")] {
+        for (id, state) in [
+            (due, "resolved"),
+            (fresh, "waiting"),
+            (answered, "open"),
+            (needs_reply, "waiting"),
+        ] {
             assert_eq!(cell(&w, id, "state").await, Cell::Str(state.into()));
         }
         let mut tx = start(&w.orm, w.agent.0).await;
