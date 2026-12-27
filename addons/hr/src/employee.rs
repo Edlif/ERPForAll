@@ -760,7 +760,7 @@ impl HrEmployee {
         }
         let saved = employees.rec_ids().iter().all(|id| !id.is_new());
         if saved
-            && vals.get("active") == Some(&Cell::Bool(false))
+            && matches!(vals.get("active"), Some(Cell::Bool(false) | Cell::Null))
             && crate::archive_linked_user(tx).await?
         {
             archive_logins(tx, employees, &vals).await?;

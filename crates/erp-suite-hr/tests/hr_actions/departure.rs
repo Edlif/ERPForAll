@@ -523,6 +523,17 @@ fn direct_archive_policy_requires_user_rights_and_never_reopens_a_login() {
         assert_eq!(err.kind(), ErrorKind::Access, "{err}");
         assert_eq!(state(&orm, person, worker).await, (true, true, false));
         let mut tx = orm
+            .begin(erp_sdk::UserId::new(officer).unwrap())
+            .await
+            .unwrap();
+        let null = RawVals::new().set_cell("active", Cell::Null);
+        let err = records(&tx, "hr.employee", person)
+            .write(&mut tx, null)
+            .await
+            .unwrap_err();
+        assert_eq!(err.kind(), ErrorKind::Access, "{err}");
+        tx.rollback().await.unwrap();
+        let mut tx = orm
             .begin(erp_sdk::UserId::new(admin).unwrap())
             .await
             .unwrap();
