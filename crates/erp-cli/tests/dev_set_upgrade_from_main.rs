@@ -518,7 +518,9 @@ fn personal_dashboard_upgrade_recreates_the_web_table_and_action_once() {
         let sys = system(&db);
         let modules = [ModuleName::new("web").unwrap()];
         for _ in 0..2 {
-            sys.load_before_operation().await.unwrap();
+            let loaded = sys.load_before_operation().await.unwrap();
+            assert!(loaded.post_commit_pending.is_empty());
+            drop(loaded);
             let upgraded =
                 Box::pin(sys.button_immediate_upgrade(&sys.system_env(Context::new()), &modules))
                     .await
@@ -541,7 +543,9 @@ fn personal_dashboard_upgrade_recreates_the_web_table_and_action_once() {
                 "SELECT count(*) FROM ir_ui_menu m JOIN ir_model_data d ON d.res_id=m.id
                  WHERE d.module='web' AND d.name='menu_personal_dashboard' AND d.model='ir.ui.menu'", &[]).await, 1);
         }
-        sys.load().await.unwrap();
+        let loaded = sys.load().await.unwrap();
+        assert!(loaded.post_commit_pending.is_empty());
+        drop(loaded);
         drop(sys);
         drop(client);
         db.cleanup().await.unwrap();
