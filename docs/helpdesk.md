@@ -31,8 +31,10 @@ reopens a ticket.
 Enable **Assign tickets manually** on a team to leave incoming requests in **Unassigned**.
 Existing owners stay in place. An agent can take a ticket or choose **Assign agent** and select
 an eligible teammate. Use **Remove this agent** in that dialog to return a ticket to the queue.
-An assignment creates an activity for its owner, due today. Reassigning, clearing or resolving
-the ticket retires that activity. An agent with several companies selected can assign an agent
+An assignment creates an activity due today in the assignee's time zone. Reassigning or clearing
+the ticket cancels the previous automated reminder. Resolving the ticket completes it. Personal
+reminders are unchanged. If the owner changes while the dialog is open, open **Assign agent**
+again to review the new owner. An agent with several companies selected can assign an agent
 who belongs only to the ticket company.
 
 ### Resolve requests after waiting
@@ -53,7 +55,8 @@ history and service-cycle workflow.
 
 With Helpdesk Timesheets installed, upgrade `helpdesk_timesheet` along with `helpdesk`. A manager
 with Project access can set **Default timesheet project** and optionally **Default timesheet task**
-on a support team. This applies to new time entries even on existing tickets. A ticket's own
+on a support team. Choose the project first. Changing or clearing it removes an incompatible
+task from the form. The defaults apply to new time entries even on existing tickets. A ticket's own
 follow-up task or project takes precedence. The agent must be able to read the selected work.
 Check the customer, company and project access with a sample entry before configuring a client
 queue. Existing entries remain unchanged. Leave the project empty for internal queues.

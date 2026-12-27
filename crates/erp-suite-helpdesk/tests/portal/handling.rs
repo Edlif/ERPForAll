@@ -468,6 +468,15 @@ fn manual_triage_can_assign_retry_and_clear_without_duplicate_activities() {
         let alerts = tx.query(sql, &[&id]).await.unwrap();
         assert_eq!(alerts.len(), 1);
         assert_eq!(alerts[0].get::<_, i64>(0), w.agent.0);
+        // Removing an assignment is a separate visit to the dialog.
+        let picker = call_on(&mut tx, ticket.clone(), "action_staff", &[])
+            .await
+            .unwrap();
+        let dialog = browse(
+            &tx,
+            "helpdesk.staff.change",
+            picker["res_id"].as_i64().unwrap(),
+        );
         dialog
             .write(
                 &mut tx,
@@ -484,5 +493,74 @@ fn manual_triage_can_assign_retry_and_clear_without_duplicate_activities() {
         assert_eq!(ticket.cell(&mut tx, "user_id").await.unwrap(), Cell::Null);
         tx.flush().await.unwrap();
         assert!(tx.query(sql, &[&id]).await.unwrap().is_empty());
+        // Cancellation is not completion.
+        assert!(tx.query(
+            "SELECT id FROM mail_activity WHERE res_model='helpdesk.ticket' AND res_id=$1 AND automated",
+            &[&id],
+        ).await.unwrap().is_empty());
+    });
+}
+
+#[test]
+fn an_old_assignment_dialog_cannot_clear_a_replacement_owner() {
+    common::run(|| async {
+        let w = world().await;
+        let mut tx = erp_testkit::begin_audited_fixture(&w.orm, SUPERUSER_ID)
+            .await
+            .unwrap();
+        let company = xid(&mut tx, "base", "main_company").await;
+        let agents = xid(&mut tx, "helpdesk", "group_helpdesk_agent").await;
+        let (next, _) = employee(&mut tx, "next-owner", &[company], agents).await;
+        tx.commit().await.unwrap();
+        drop(tx);
+        staff(&w, &[w.agent.0]).await;
+        let id = w.ticket().await;
+        assert_eq!(cell(&w, id, "user_id").await, Cell::Id(w.agent.0));
+        staff(&w, &[w.agent.0, next]).await;
+        let mut tx = start(&w.orm, w.agent.0).await;
+        let ticket = browse(&tx, "helpdesk.ticket", id);
+        let dialog = call_on(&mut tx, ticket, "action_staff", &[]).await.unwrap();
+        let wizard = dialog["res_id"].as_i64().unwrap();
+        tx.commit().await.unwrap();
+        drop(tx);
+
+        // A colleague changes the assignee while this wizard is open.
+        let mut tx = start(&w.orm, next).await;
+        browse(&tx, "helpdesk.ticket", id)
+            .write(&mut tx, RawVals::new().set_cell("user_id", Cell::Id(next)))
+            .await
+            .unwrap();
+        tx.commit().await.unwrap();
+        drop(tx);
+
+        let mut tx = start(&w.orm, w.agent.0).await;
+        let stale = browse(&tx, "helpdesk.staff.change", wizard);
+        stale
+            .write(&mut tx, RawVals::new().set_cell("remove", Cell::Bool(true)))
+            .await
+            .unwrap();
+        let error = stale
+            .call::<_, Value>(&mut tx, "action_apply", ())
+            .await
+            .unwrap_err();
+        assert!(error.message().contains("assignee changed"), "{error}");
+        tx.rollback().await.unwrap();
+        drop(tx);
+        assert_eq!(cell(&w, id, "user_id").await, Cell::Id(next));
+
+        let sql = "SELECT user_id::bigint,active,date_done IS NOT NULL FROM mail_activity
+                   WHERE res_model='helpdesk.ticket' AND res_id=$1 AND automated";
+        for resolved in [false, true] {
+            if resolved {
+                stage(&w, id, "stage_resolved").await;
+            }
+            let mut tx = start(&w.orm, next).await;
+            let entries = tx.query(sql, &[&id]).await.unwrap();
+            assert_eq!(entries.len(), 1);
+            assert_eq!(entries[0].get::<_, i64>(0), next);
+            assert_eq!(entries[0].get::<_, bool>(1), !resolved);
+            assert_eq!(entries[0].get::<_, bool>(2), resolved);
+            tx.rollback().await.unwrap();
+        }
     });
 }

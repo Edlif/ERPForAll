@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 //! Follow up on assignment and resolve unanswered requests for teams that opt in.
 use crate::models::Ticket;
+use erp_addon_mail::ScheduleRequest;
 use erp_sdk::{
     jobs::{HandlerRef, JobKindDecl, JobKindRequirement, Schedule, StepArgs, StepOutcome},
     prelude::*,
@@ -11,6 +12,7 @@ use std::time::Duration;
 const WORKER: &str = "helpdesk.user_waiting";
 const KIND: &str = "helpdesk.resolve_waiting";
 const BATCH: i64 = 100;
+const ASSIGNMENT: &str = "helpdesk.activity_assignment";
 
 erp_sdk::jobs::register_job_kind!(
     RESOLVE_WAITING,
@@ -41,47 +43,53 @@ async fn configured(tx: &mut Transaction, env: &Env, xmlid: &str, model: &str) -
         .int()
 }
 
-/// The caller has locked the ticket and validated its final assignee. Archive only the
-/// automated assignment activity. An agent's own reminders are independent.
+// Match mail.activity's local-day calculation, including its UTC fallback for an unset zone.
+fn assignment_date(zone: &Cell, at: DateTime) -> Result<Date> {
+    let tz = match zone {
+        Cell::Str(zone) if !zone.is_empty() => zone.as_ref(),
+        _ => "UTC",
+    };
+    Date::context_today_at(tz, at)
+}
+
+/// The caller has locked the ticket and validated its final assignee. Only the
+/// automated assignment follows the owner. An agent's own reminders are independent.
 pub(crate) async fn assignment(tx: &mut Transaction, ticket: &Records) -> Result<()> {
     let company = ticket.related(tx, "company_id").await?.int()?;
     let mut context = erp_sdk::Context::new();
     context.set("allowed_company_ids", Value::list([Value::Int(company)]));
     let env = ticket.env().sudo(true).with_context_replaced(context);
-    let kind = configured(
-        tx,
-        &env,
-        "helpdesk.activity_assignment",
-        "mail.activity.type",
-    )
-    .await?;
-    let activities = env.records("mail.activity")?;
-    let existing = activities
-        .search(
-            tx,
-            &(Domain::field("res_model")?.eq("helpdesk.ticket")
-                & Domain::field("res_id")?.eq(ticket.int()?)
-                & Domain::field("activity_type_id")?.eq(kind)
-                & Domain::field("automated")?.eq(true)
-                & Domain::field("active")?.eq(true)),
-        )
-        .await?;
-    if !existing.is_empty() {
-        existing
-            .write(tx, RawVals::new().set_cell("active", Cell::Bool(false)))
+    let ticket = ticket.with_env(env);
+    let kinds = vec![ASSIGNMENT.to_owned()];
+    if ticket.cell(tx, "state").await? == Cell::Str("resolved".into()) {
+        ticket
+            .call::<_, bool>(
+                tx,
+                "activity_feedback",
+                (kinds, None::<i64>, None::<String>, Vec::<i64>::new(), true),
+            )
             .await?;
+        return Ok(());
     }
-    if let Cell::Id(uid) = ticket.cell(tx, "user_id").await?
-        && ticket.cell(tx, "state").await? != Cell::Str("resolved".into())
-    {
-        let vals = RawVals::new()
-            .set_cell("res_model", Cell::Str("helpdesk.ticket".into()))
-            .set_cell("res_id", Cell::Id(ticket.int()?))
-            .set_cell("user_id", Cell::Id(uid))
-            .set_cell("activity_type_id", Cell::Id(kind))
-            .set_cell("automated", Cell::Bool(true))
-            .set_cell("date_deadline", Cell::Date(env.context_today()?));
-        activities.create(tx, vec![vals]).await?;
+    // A transfer cancels the old reminder. Marking it done would credit the former owner.
+    ticket
+        .call::<_, bool>(tx, "activity_unlink", (kinds, None::<i64>, true))
+        .await?;
+    if let Cell::Id(uid) = ticket.cell(tx, "user_id").await? {
+        let owner = ticket.env().records("res.users")?.browse([uid])?;
+        let zone = owner.cell(tx, "tz").await?;
+        let mut follow_up = ScheduleRequest::new();
+        follow_up.activity_type_id =
+            Some(configured(tx, ticket.env(), ASSIGNMENT, "mail.activity.type").await?);
+        follow_up.user_id = Some(uid);
+        follow_up.date_deadline = Some(assignment_date(
+            &zone,
+            tx.now().unwrap_or_else(DateTime::now),
+        )?);
+        ticket
+            .call::<_, Option<Records>>(tx, "activity_schedule", (follow_up,))
+            .await?
+            .ok_or_else(|| Error::invariant("The ticket assignment could not be scheduled."))?;
     }
     Ok(())
 }
@@ -133,5 +141,22 @@ impl Ticket {
         } else {
             StepOutcome::done(progress, processed)
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn due_today_follows_the_assignee_across_midnight() -> Result<()> {
+        let at = DateTime::parse_odoo("2026-12-26 18:00:00")
+            .ok_or_else(|| Error::invariant("Invalid test date."))?;
+        assert_eq!(
+            assignment_date(&Cell::Str("Asia/Jakarta".into()), at)?.to_string(),
+            "2026-12-27"
+        );
+        assert_eq!(assignment_date(&Cell::Null, at)?.to_string(), "2026-12-26");
+        Ok(())
     }
 }

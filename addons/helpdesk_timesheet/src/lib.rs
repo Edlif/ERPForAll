@@ -32,6 +32,22 @@ pub struct TeamTime {
 
 #[methods(Team, addon = "helpdesk_timesheet")]
 impl TeamTime {
+    #[onchange("timesheet_project_id")]
+    async fn _onchange_timesheet_project(
+        this: &RecordSet<Team>,
+        tx: &mut Transaction,
+    ) -> Result<OnchangeResult> {
+        let team = this.as_records();
+        let task = team.related(tx, "timesheet_task_id").await?;
+        if !task.is_empty() {
+            let project = team.cell(tx, "timesheet_project_id").await?;
+            if project == Cell::Null || task.cell(tx, "project_id").await? != project {
+                return Ok(OnchangeResult::none().value("timesheet_task_id", Value::False));
+            }
+        }
+        Ok(OnchangeResult::none())
+    }
+
     #[constrains("timesheet_project_id", "timesheet_task_id")]
     async fn _check_time_defaults(this: &RecordSet<Team>, tx: &mut Transaction) -> Result<()> {
         for team in this.as_records().iter() {

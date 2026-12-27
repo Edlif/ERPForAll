@@ -22,6 +22,10 @@ pub struct StaffChange {
     pub ticket_id: Option<RecId>,
     #[field(char, string = "Agent")]
     pub agent_key: Option<Arc<str>>,
+    // Compare the selected ticket's owner again under lock. Do not expose a relation
+    // to res.users on a wizard designed for agents without user-directory access.
+    #[field(char, readonly = true, copy = false)]
+    pub original_agent_key: Option<Arc<str>>,
     #[field(text, readonly = true)]
     pub directory: Option<Arc<str>>,
     #[field(text, string = "Current agents", readonly = true)]
@@ -104,6 +108,11 @@ async fn picker(tx: &mut Transaction, target: &Records, field: &str) -> Result<V
     let title = match target.model_name() {
         "helpdesk.ticket" => {
             vals = vals.set_cell("ticket_id", Cell::Id(one(target)?));
+            if let Cell::Id(uid) = target.cell(tx, "user_id").await? {
+                vals = vals.set_cell("original_agent_key", Cell::Str(uid.to_string().into()));
+            } else {
+                vals = vals.set_cell("original_agent_key", Cell::Null);
+            }
             "Assign ticket"
         }
         "helpdesk.tag" => {
@@ -213,36 +222,47 @@ impl StaffChange {
         }
         fence_team(tx, &team).await?;
         let remove = change.cell(tx, "remove").await? == Cell::Bool(true);
-        if field == "user_id" && remove {
-            // Clear the assignment through the normal ticket workflow. Removing a team
-            // member or specialist still requires a specific, eligible user below.
-            target
-                .write(tx, RawVals::new().set_cell(field, Cell::Null))
-                .await?;
-            return Ok(Value::Json(Arc::new(
-                json!({"type":"ir.actions.act_window_close"}),
-            )));
-        }
-        let id = match change.cell(tx, "agent_key").await? {
-            Cell::Str(key) => key.parse::<i64>().ok(),
-            _ => None,
-        }
-        .ok_or_else(|| Error::validation("Choose a Helpdesk agent."))?;
-        if !choices(tx, target, &team).await?.contains(&id) {
-            return Err(Error::validation(
-                "Choose an active Helpdesk agent in this team and company.",
-            ));
-        }
-        let env = change
-            .env()
-            .with_context_replaced(Context::new())
-            .sudo(true)
-            .with_company(one(&team.related(tx, "company_id").await?)?)?;
-        if field == "user_id" {
-            target
-                .write(tx, RawVals::new().set_cell(field, Cell::Id(id)))
-                .await?;
+        // Only a ticket can be cleared without naming an agent. Team and tag changes
+        // always add or remove one specific eligible user.
+        let selected = if field == "user_id" && remove {
+            None
         } else {
+            let id = match change.cell(tx, "agent_key").await? {
+                Cell::Str(key) => key.parse::<i64>().ok(),
+                _ => None,
+            }
+            .ok_or_else(|| Error::validation("Choose a Helpdesk agent."))?;
+            if !choices(tx, target, &team).await?.contains(&id) {
+                return Err(Error::validation(
+                    "Choose an active Helpdesk agent in this team and company.",
+                ));
+            }
+            Some(id)
+        };
+        if field == "user_id" {
+            let requested = selected.map_or(Cell::Null, Cell::Id);
+            let current = target.cell(tx, "user_id").await?;
+            if current != requested {
+                let key = match current {
+                    Cell::Id(id) => Cell::Str(id.to_string().into()),
+                    _ => Cell::Null,
+                };
+                if key != change.cell(tx, "original_agent_key").await? {
+                    return Err(Error::lock(
+                        "The ticket assignee changed. Reopen Assign agent to review the current owner.",
+                    ));
+                }
+                target
+                    .write(tx, RawVals::new().set_cell(field, requested))
+                    .await?;
+            }
+        } else {
+            let id = selected.ok_or_else(|| Error::invariant("Missing team agent."))?;
+            let env = change
+                .env()
+                .with_context_replaced(Context::new())
+                .sudo(true)
+                .with_company(one(&team.related(tx, "company_id").await?)?)?;
             let uid = RecId::from_real(id)
                 .ok_or_else(|| Error::invariant("Invalid Helpdesk user identity."))?;
             let command = if remove {

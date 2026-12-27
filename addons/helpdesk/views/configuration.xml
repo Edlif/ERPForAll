@@ -135,7 +135,7 @@
     <field name="arch" type="xml"><form><sheet><group>
       <field name="team_id" readonly="1"/><field name="ticket_id" invisible="1"/><field name="tag_id" invisible="1"/>
       <field name="directory" invisible="1" readonly="1"/><field name="current_staff" readonly="1"/>
-      <field name="remove"/>
+      <field name="remove" invisible="ticket_id and not current_staff"/>
       <field name="agent_key" widget="helpdesk.agent_picker" invisible="ticket_id and remove"/>
     </group></sheet><footer><button type="object" name="action_apply" string="Apply" class="btn-primary"/>
       <button special="cancel" string="Cancel"/></footer></form></field>

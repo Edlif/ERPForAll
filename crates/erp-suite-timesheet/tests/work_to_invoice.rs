@@ -541,6 +541,42 @@ fn ticket_hours_are_reviewed_privately_valued_and_invoiced_once() {
             )
             .await
             .unwrap();
+        // Clearing the team project must also clear the task in the form. An
+        // inconsistent write from an API is still refused by the team constraint.
+        let queue = tx
+            .env()
+            .records("helpdesk.team")
+            .unwrap()
+            .browse([team])
+            .unwrap();
+        let changed = queue
+            .onchange(
+                &mut tx,
+                erp_fields::ValueMap::from([
+                    ("timesheet_project_id".into(), Value::False),
+                    ("timesheet_task_id".into(), Value::Int(default_task)),
+                ]),
+                vec!["timesheet_project_id".into()],
+                erp_sdk::web::Spec::new()
+                    .field("timesheet_project_id")
+                    .field("timesheet_task_id"),
+            )
+            .await
+            .unwrap();
+        let change = erp_fields::convert::value_to_json(&changed).unwrap();
+        assert_eq!(change["value"]["timesheet_task_id"], false, "{change}");
+        let conflict = tx
+            .savepoint(async |tx| {
+                queue
+                    .write(
+                        tx,
+                        RawVals::new().set_cell("timesheet_project_id", Cell::Null),
+                    )
+                    .await
+            })
+            .await
+            .unwrap_err();
+        assert!(conflict.message().contains("default project"), "{conflict}");
         let unlinked = create(
             &mut tx,
             "helpdesk.ticket",

@@ -341,6 +341,13 @@ function eventList(title: string, entries: Data[], reporter: string, fmt: Intl.D
   downloadButton: (item: Data) => HTMLElement) {
   const section = el("section", undefined, "helpdesk-card"); section.append(el("h3", title));
   const ol = el("ol", undefined, "helpdesk-timeline");
+  ol.append(eventItems(entries, reporter, fmt, downloadButton));
+  section.append(ol); return section;
+}
+
+function eventItems(entries: Data[], reporter: string, fmt: Intl.DateTimeFormat,
+  downloadButton: (item: Data) => HTMLElement) {
+  const items = document.createDocumentFragment();
   for (const entry of entries) {
     const li = el("li"), at = date(entry["at"]);
     const author = typeof entry["author"] === "string" ? entry["author"] : entry["kind"] === "customer" ? reporter : entry["kind"] === "agent" ? t("Support") : "";
@@ -358,24 +365,33 @@ function eventList(title: string, entries: Data[], reporter: string, fmt: Intl.D
         li.append(downloadButton(file));
       }
     }
-    ol.append(li);
+    items.append(li);
   }
-  section.append(ol); return section;
+  return items;
 }
 // Use the same projection, attachment checks and pagination as the customer conversation.
 // Never expose staff notes or the raw archive on the form.
 export function customerHistory(env: WidgetEnvironment) {
-  const node = el("section", undefined, "helpdesk-page");
+  const node = el("section", undefined, "helpdesk-page helpdesk-customer-history");
+  node.setAttribute("aria-label", t("Customer history"));
   const abort = new AbortController();
   const ticket = env.values?.["id"];
   const disposed = () => abort.signal.aborted || env.signal?.aborted || env.values?.["id"] !== ticket;
-  const handle = { node, dispose: () => abort.abort() };
+  let visibility: IntersectionObserver | undefined;
+  const handle = { node, dispose: () => { visibility?.disconnect(); abort.abort(); } };
   if (!ticket) return handle;
   const ticketId = id(ticket);
   const fmt = new Intl.DateTimeFormat(env.editorLocale?.lang.replaceAll("_", "-"), {
     timeZone: env.editorLocale?.tz ?? "UTC", dateStyle: "medium", timeStyle: "short",
   });
-  const entries: Data[] = [];
+  const events = el("ol", undefined, "helpdesk-timeline");
+  const status = el("p", t("Loading…"));
+  status.setAttribute("role", "status");
+  let cursor = 0;
+  const more = button(t("Load earlier updates"), () => env.run(load), "erp-button");
+  more.hidden = true;
+  node.append(events, status, more);
+
   function read(method: string, args: Data = {}) {
     return env.rpc.call("helpdesk.ticket", method, { ticket_id: ticketId, ...args, context: env.context },
       { signal: abort.signal });
@@ -389,30 +405,56 @@ export function customerHistory(env: WidgetEnvironment) {
       saveFile(new Blob([bytes], { type: "application/octet-stream" }), string(file["name"]));
     }), "erp-button");
   }
-  async function load(cursor: number) {
+  async function load() {
     if (disposed() || node.hasAttribute("aria-busy")) return;
     node.setAttribute("aria-busy", "true");
+    more.setAttribute("aria-disabled", "true");
     try {
       const page = row(cursor ? await read("public_history", { before_id: cursor }) : await read("agent_detail"));
       if (disposed()) return;
-      entries.push(...list(page["events"]));
-      node.replaceChildren(entries.length ? eventList(t("Customer history"), entries, t("Customer"), fmt, fileButton)
-        : el("p", t("No customer updates yet.")));
-      if (Number(page["before_event"]) > 0) {
-        const next = id(page["before_event"]);
-        node.append(button(t("Load earlier updates"), () => env.run(() => load(next)), "erp-button"));
+      // Validate the entire page before advancing the cursor or changing visible rows.
+      const next = page["before_event"] === 0 ? 0 : id(page["before_event"]);
+      const items = eventItems(list(page["events"]), t("Customer"), fmt, fileButton);
+      const first = items.firstElementChild;
+      if (next && (!first || next === cursor)) throw new Error(t("Invalid ticket response."));
+      const follow = document.activeElement === more;
+      events.append(items);
+      cursor = next;
+      status.classList.remove("helpdesk-error");
+      status.textContent = events.childElementCount ? "" : t("No customer updates yet.");
+      more.textContent = t("Load earlier updates");
+      more.hidden = !cursor;
+      if (follow) {
+        // Keep keyboard navigation at the start of the newly appended messages.
+        const target = first instanceof HTMLElement ? first : events.lastElementChild ?? status;
+        if (target instanceof HTMLElement) {
+          target.tabIndex = -1;
+          target.focus();
+        }
       }
     } catch (err) {
       if (!disposed()) {
-        entries.length = 0;
-        node.replaceChildren(el("p", errorMessage(err), "helpdesk-error"),
-          button(t("Retry"), () => env.run(() => load(0)), "erp-button"));
+        status.classList.add("helpdesk-error");
+        status.textContent = errorMessage(err);
+        more.textContent = t("Retry");
+        more.hidden = false;
       }
     } finally {
+      more.removeAttribute("aria-disabled");
       node.removeAttribute("aria-busy");
     }
   }
-  void load(0);
+  // Notebook pages mount together. Wait for this tab to be shown before requesting history.
+  if (typeof IntersectionObserver === "function") {
+    visibility = new IntersectionObserver(changes => {
+      if (!changes.some(change => change.isIntersecting)) return;
+      visibility?.disconnect();
+      void load();
+    });
+    visibility.observe(node);
+  } else {
+    void load();
+  }
   return handle;
 }
 registerFieldWidget("helpdesk.customer_history", { kinds: ["char"], render: customerHistory });

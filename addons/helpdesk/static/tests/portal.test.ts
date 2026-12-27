@@ -174,3 +174,41 @@ test("the agent form pages through public updates and attachments without showin
     }, expect.anything());
   } finally { history.dispose(); }
 });
+
+test("history retains earlier pages on failure, retries the same cursor and restores keyboard focus", async () => {
+  const call = vi.fn()
+    .mockResolvedValueOnce({ events: [{ body: "First page" }], before_event: 29 })
+    .mockRejectedValueOnce(new Error("Connection lost."))
+    .mockResolvedValueOnce({ events: [{ body: "Older" }, { body: "Oldest" }], before_event: 0 });
+  const env = { values: { id: 19 }, rpc: { call }, run: (job: () => Promise<void>) => void job() } as unknown as WidgetEnvironment;
+  const history = customerHistory(env);
+  document.body.append(history.node);
+  try {
+    await vi.waitFor(() => expect(history.node.querySelector("li")?.textContent).toContain("First page"));
+    const more = history.node.querySelector("button")!;
+    more.focus(); more.click();
+    await vi.waitFor(() => expect(more.textContent).toBe("Retry"));
+    expect(history.node.querySelector("li")?.textContent).toBe("First page");
+    expect(history.node.querySelector('[role="status"]')?.textContent).toContain("Connection lost.");
+    expect(document.activeElement).toBe(more);
+    more.click(); more.click();
+    await vi.waitFor(() => expect(history.node.querySelectorAll("li")).toHaveLength(3));
+    expect(call.mock.calls.slice(1).map(args => args[2].before_id)).toEqual([29, 29]);
+    expect(document.activeElement?.textContent).toBe("Older");
+    expect(more.hidden).toBe(true);
+    expect(history.node.querySelector('[role="status"]')?.textContent).toBe("");
+  } finally { history.dispose(); history.node.remove(); }
+});
+
+test("an unopened history tab does not fetch tickets and releases its observer on disposal", () => {
+  const disconnect = vi.fn(), observe = vi.fn(), call = vi.fn();
+  vi.stubGlobal("IntersectionObserver", class { observe = observe; disconnect = disconnect; });
+  try {
+    const env = { values: { id: 19 }, rpc: { call } } as unknown as WidgetEnvironment;
+    const history = customerHistory(env);
+    expect(observe).toHaveBeenCalledWith(history.node);
+    expect(call).not.toHaveBeenCalled();
+    history.dispose();
+    expect(disconnect).toHaveBeenCalledOnce();
+  } finally { vi.unstubAllGlobals(); }
+});
