@@ -75,6 +75,43 @@ In multi-company databases, switch or combine companies from the top-right compa
 3. Click **Confirm** to reload the workspace with the chosen company scope.
 4. **Unsaved-Edit Guard**: If you have unsaved edits on a form or settings page, switching companies prompts you to **Remain** (keep editing) or **Discard** (abandon edits and switch).
 
+<a id="building-my-dashboard"></a>
+## Building My Dashboard
+
+Each internal user has a private **My Dashboard** for each current company. The first company in the switcher owns the layout. Changing the selected companies changes which records you can see. Your saved cards follow you to another device.
+
+1. Open a menu view, set the search, groups, columns or pivot measures, and choose **Add to My Dashboard**. Check the title and choose **Add**. For a new form, save the record first.
+2. Open **My Dashboard**. Use **Keep view** to remember subsequent view changes. Use **Open source** for the original saved screen. Cards read records again under your current access rights.
+3. Select **Edit layout**. Drag a handle, use its arrow keys, or choose **Earlier** or **Later**. Change the width and height with the size buttons. **Save dashboard layout** keeps the arrangement. **Cancel** restores the saved one. Narrow screens stack the cards in reading order.
+4. To remove a card, finish any edits on it, choose **Remove** in layout mode and save. The underlying document stays in the ERP.
+
+You can pin list, form, Kanban, pivot, graph, calendar, Gantt, hierarchy, activity, map and grid views from saved window actions. Interactive reports and dimension analysis can also save their own options. Temporary action results, dialogs, downloads and client actions without a dashboard adapter cannot be pinned.
+
+<a id="trying-dashboard-filters"></a>
+### Trying filters and editing several records
+
+Use **Add filter** to try a period or an exact field value. For a relation, enter its record ID. Dates use your time zone and include the last selected day. Periods apply automatically when there is one eligible date field. For example, if a card has both order and invoice dates, select the right one in **Settings**. Other filters match by name, field type and related model.
+
+The default **Temporarily replace** takes the place of a saved search condition on the same field. Removing the chip restores the condition. **Combine** requires both conditions. **Ignore** exempts that card. A mixed condition such as an order date **or** a branch stays intact and the card warns you when replacement is ambiguous. Fixed action restrictions and access rules always apply. Field mappings persist with the card. Filter chips last only while the dashboard is open.
+
+You can edit two cards independently. **Refresh pending** means the card will update after you save or discard its draft. A form save checks the values read when editing began. If another person changed them, review your draft before reloading. A separate conflict warning protects layout changes made in another tab. Drafts live in the current browser tab and cannot be recovered after a forced close. Document actions still use the original validation and approval process.
+
+<a id="turning-a-pivot-into-a-chart"></a>
+### Turning a pivot into a chart
+
+Choose **Visualize** on a list, pivot or graph. Preview a recommendation, select a category and optional breakdown, then adjust measures, labels, colors, legend and axis assignments. For example, use bars for order totals and a line on the other axis for order counts. Remove the groups to show totals. Keep different currencies separate. A missing unit or incompatible scale can prevent a chart from being applied.
+
+Choose **Apply chart** and open a point to inspect its records. **Original view** returns to the saved view and its filters.
+
+<a id="asking-about-dashboard-data"></a>
+### Asking the assistant about dashboard data
+
+With the AI Assistant enabled, select a single company. Choose **Ask AI** on a card, select several cards, or leave the selection empty to ask about all eligible cards. The assistant receives grouped figures and filters. It can request other readable ERP aggregates in the same company. The answer links to the data behind the figures. Unavailable or unsupported cards are identified separately.
+
+For eligible grouped data the ERP compares a verified earlier reading with a fresh reading. If the earlier reading has expired or can no longer be verified, only current figures are available. A difference alone does not identify which transaction caused it. Inspect the source records before drawing conclusions.
+
+Use **Design with AI** even on an empty dashboard. Describe the cards, filters, charts and layout you want. The assistant receives card titles and a menu selection. Review **Preview**, then choose **Apply** to save the design. Closing the preview leaves the dashboard unchanged. You can still use the manual editor if the assistant is unavailable.
+
 <a id="preserve-chat-and-chatter"></a>
 ## Collaborating in Chatter, Activities, Discuss, and Outbound Email
 
