@@ -2703,9 +2703,9 @@ const SUDO_SITES: &[(&str, usize, &str)] = &[
         "creates the virtual inventory-adjustment counterpart location on first adjustment if missing, after checking caller write access and `stock.group_stock_manager`; returns only the location id",
     ),
     (
-        "stock/reservation_scheduler/worker.rs::sync",
+        "stock/reservation_scheduler/worker.rs::write_companies",
         1,
-        "After authorized changes of reservation policies or replenishment rules, synchronize only the service user's company memberships from the saved operation types and rules.",
+        "During system provisioning or after authorized policy and replenishment changes, update only the verified reservation worker's companies from saved operation types and rules.",
     ),
     (
         "stock/orderpoint_ops.rs::company_horizon_days",
