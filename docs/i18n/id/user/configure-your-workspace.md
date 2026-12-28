@@ -8,7 +8,7 @@ kind: "task"
 module: "base"
 version: "next"
 lang: "id"
-source_hash: "0512312c2558e8a21a126acafd53d985b28f3e2c2498e20c535f064e2d09a409"
+source_hash: "92d407ccc917d58e7b09da041a6dd3681507cb89d0a184ac7eb305f1af404414"
 models: []
 rpc: []
 spec_ids: []
@@ -53,6 +53,7 @@ Dari menu atas **Settings**, buka **Users & Companies**:
 3. **Groups** (**Settings → Users & Companies → Groups**): Meninjau grup fitur seperti Pelacakan Lot & Nomor Seri, Budgeting & AVC, atau Konsolidasi Grup.
 4. **Preferensi Pribadi, Konfirmasi Identitas & Ubah Kata Sandi**:
    * Klik nama profil Anda di pojok kanan atas lalu pilih **My preferences** untuk mengganti bahasa antarmuka, tema terang/gelap/sistem, preferensi notifikasi, zona waktu (di halaman **Calendar**), atau kata sandi.
+   * Untuk integrasi, buka **Account Security → Kelola kunci API JSON-2 → Kunci API baru**. Isi nama integrasi dan kata sandi saat ini, lalu pilih **Buat kunci API**. Kunci mengikuti hak akses Anda. Salin ke tempat aman sebelum menutup panel. **Detail koneksi** menampilkan cara memakainya. Untuk menghentikan akses, cari nama kuncinya dan pilih **Cabut → Cabut kunci**.
    * Untuk menghubungkan klien AI, buka **Account Security → Manage MCP connections → New MCP connection**. Koneksi **Read only** memerlukan nama dan kata sandi ERP Anda. Koneksi **Read and write** dibuat dalam dua langkah:
      1. **Review access**: isi nama, lalu tulis model dan metode yang boleh dipakai klien. Tombol **Read only**, **Read, create and write**, dan **All standard methods** mengisi daftar metode, dan daftarnya tetap dapat Anda ubah. Hasil tinjauan menampilkan setiap operasi; hapus yang bertanda **Unavailable**.
      2. **Create connection**: periksa daftar yang sudah ditinjau, masukkan kata sandi ERP Anda, lalu salin token yang hanya ditampilkan sekali.

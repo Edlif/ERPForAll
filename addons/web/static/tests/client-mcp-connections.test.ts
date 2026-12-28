@@ -237,3 +237,27 @@ test("the starting points fill the methods with what the server knows, and only 
   expect(v.node.textContent).toContain("Step 1 of 2"); expect(v.node.textContent).not.toContain("Approval required");
   v.dispose();
 });
+
+test("a malformed issuance reply is never displayed and triggers an inventory check without replay", async () => {
+  const v = fixture(), sensitive = crypto.randomUUID();
+  const exchange = vi.fn(async () => new Response(sensitive));
+  vi.stubGlobal("fetch", exchange);
+  v.click("Manage MCP connections"); await vi.waitFor(() => expect(v.node.textContent).toContain("No MCP connections."));
+  v.click("New MCP connection"); v.type("Connection name", "Test"); v.type("Confirm your ERP password", "fixture-only");
+  v.click("Create connection");
+  await vi.waitFor(() => expect(v.node.textContent).toContain("Connection result is unknown"));
+  expect(v.node.textContent!.includes(sensitive)).toBe(false);
+  expect(exchange).toHaveBeenCalledTimes(1);
+  expect(v.call.mock.calls.filter(c => c[1] === "erp_mcp_connections")).toHaveLength(2);
+  v.dispose();
+});
+
+test("a refused expiry identifies its field without reflecting the submitted response text", async () => {
+  const v = fixture(), sensitive = crypto.randomUUID();
+  vi.stubGlobal("fetch", async () => Response.json({ error: "You cannot exceed " + sensitive }, { status: 403 }));
+  v.click("Manage MCP connections"); await vi.waitFor(() => expect(v.node.textContent).toContain("No MCP connections."));
+  v.click("New MCP connection"); v.type("Connection name", "Test"); v.type("Confirm your ERP password", "fixture-only");
+  v.click("Create connection");
+  await vi.waitFor(() => expectBlamed(v, "Choose a future expiry within your account limit.", "Expires at (local time)"));
+  expect(v.node.textContent!.includes(sensitive)).toBe(false); v.dispose();
+});

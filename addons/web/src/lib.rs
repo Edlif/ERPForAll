@@ -123,7 +123,13 @@ static PREFERENCE_CHOICE_WIDGET: erp_sdk::views::WidgetDecl =
 static STATUSBAR_WIDGET: erp_sdk::views::WidgetDecl =
     erp_sdk::views::WidgetDecl::new("statusbar", &["selection"]);
 
-/// My Preferences control for delegations owned by the authenticated user.
+/// My Preferences groups personal API keys and assistant connections under one account.
+#[erp_sdk::__private::linkme::distributed_slice(erp_sdk::views::FIELD_WIDGETS)]
+#[linkme(crate = erp_sdk::__private::linkme)]
+static ACCOUNT_SECURITY_WIDGET: erp_sdk::views::WidgetDecl =
+    erp_sdk::views::WidgetDecl::new("web.account_security", &["char"]);
+
+/// Standalone assistant connections remain available to existing views.
 #[erp_sdk::__private::linkme::distributed_slice(erp_sdk::views::FIELD_WIDGETS)]
 #[linkme(crate = erp_sdk::__private::linkme)]
 static MCP_CONNECTIONS_WIDGET: erp_sdk::views::WidgetDecl =

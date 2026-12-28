@@ -322,7 +322,7 @@ pub fn require_connection_owner(tx: &Transaction) -> Result<()> {
         || env.su()
     {
         return Err(Error::access(
-            "Manage MCP connections from your signed-in user session.",
+            "Manage connections from your signed-in user session.",
         ));
     }
     Ok(())
@@ -338,7 +338,7 @@ pub async fn connection_expiry(tx: &mut Transaction) -> Result<DateTime> {
         .await?;
     let row = rows
         .first()
-        .ok_or_else(|| Error::db("Missing MCP connection policy"))?;
+        .ok_or_else(|| Error::db("Missing connection policy"))?;
     super::apikey_store::policy_maximum(DateTime::from_micros(column(row, 5)?), column(row, 3)?)
 }
 
@@ -353,6 +353,86 @@ pub async fn revoke_mcp_connection(tx: &mut Transaction, id: i64) -> Result<bool
         return Err(Error::access("MCP connection is unavailable."));
     }
     delete_audited(tx, id, true).await
+}
+
+// Use the same boundary for discovery and revocation. Bounded integrations,
+// intake forms and delegated credentials have separate lifecycles.
+const OWN_RPC_KEY: &str = "k.user_id=$1 AND k.kind='user' AND k.scope='rpc'
+    AND k.capabilities='subject' AND k.read_only IS FALSE
+    AND k.models IS NULL AND k.methods IS NULL AND k.intake_policy IS NULL
+    AND k.digest IS NOT NULL AND k.legacy_hash IS NULL";
+
+/// Metadata for the current account's ordinary RPC keys, including expired keys.
+/// Only the label, id and dates leave the store. The login is the subject of the
+/// existing password exchange, and the expiry preview never authorizes issuance.
+pub async fn rpc_key_metadata(
+    tx: &mut Transaction,
+    before: Option<i64>,
+) -> Result<serde_json::Value> {
+    let expires = connection_expiry(tx).await?;
+    let uid = tx.env().user_id().get();
+    if before.is_some_and(|id| id <= 0) {
+        return Err(Error::validation("Invalid RPC key cursor."));
+    }
+    let account = tx.query(
+        r#"SELECT current_database()::text, login::text, to_char($2::timestamp,'YYYY-MM-DD"T"HH24:MI:SS"Z"')
+           FROM res_users WHERE id=$1 AND active"#,
+        &[&uid, &expires],
+    ).await?;
+    let account = account
+        .first()
+        .ok_or_else(|| Error::access("A signed-in account is required."))?;
+    let rows = tx
+        .query(
+            &format!(
+                r#"SELECT jsonb_build_object('id',k.id,'name',k.name,
+                  'created_at',to_char(k.create_date,'YYYY-MM-DD"T"HH24:MI:SS"Z"'),
+                  'expires_at',to_char(k.expiration_date,'YYYY-MM-DD"T"HH24:MI:SS"Z"'),
+                  'last_used_at',to_char(k.last_used_at,'YYYY-MM-DD"T"HH24:MI:SS"Z"'),
+                  'expired',coalesce(k.expiration_date < now() AT TIME ZONE 'UTC',false))
+           FROM res_users_apikeys k WHERE {OWN_RPC_KEY} AND ($2::bigint IS NULL OR k.id<$2)
+           ORDER BY k.id DESC LIMIT 51"#
+            ),
+            &[&uid, &before],
+        )
+        .await?;
+    let items = rows
+        .iter()
+        .take(50)
+        .map(|row| column::<serde_json::Value>(row, 0))
+        .collect::<Result<Vec<_>>>()?;
+    let next = if rows.len() > 50 {
+        items.last().and_then(|item| item["id"].as_i64())
+    } else {
+        None
+    };
+    Ok(serde_json::json!({
+        "db": column::<String>(account, 0)?,
+        "uid": uid,
+        "login": column::<String>(account, 1)?,
+        "expires_at": column::<String>(account, 2)?,
+        "items": items,
+        "next": next,
+    }))
+}
+
+/// Owners can revoke a lost device even when new issuance has been disabled.
+/// Foreign, restricted, missing and already revoked ids receive the same refusal.
+pub async fn revoke_rpc_key(tx: &mut Transaction, id: i64) -> Result<bool> {
+    require_connection_owner(tx)?;
+    let uid = tx.env().user_id().get();
+    let rows = tx
+        .query(
+            &format!(
+                "SELECT k.id FROM res_users_apikeys k WHERE {OWN_RPC_KEY} AND k.id=$2 FOR UPDATE"
+            ),
+            &[&uid, &id],
+        )
+        .await?;
+    if rows.is_empty() {
+        return Err(Error::access("RPC key is unavailable."));
+    }
+    delete_audited(tx, id, false).await
 }
 
 async fn delete_audited(tx: &mut Transaction, id: i64, mcp: bool) -> Result<bool> {

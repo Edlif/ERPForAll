@@ -7168,6 +7168,35 @@ select.styled-select::picker-icon { display: none; }
   .settings-blocks { grid-template-columns: minmax(0, 1fr); }
 }
 
+/* Account Security uses the same controls as the parent preferences dialog. */
+.form-tab-panel > .account-security { grid-column: 1 / -1; }
+.account-security, .rpc-keys, .rpc-key-body { min-width: 0; overflow-wrap: anywhere; }
+.account-security-actions, .rpc-key-actions, .rpc-key-header, .rpc-key-list li {
+  display: flex; align-items: center; flex-wrap: wrap; gap: 8px;
+}
+.account-security-actions button { display: inline-flex; align-items: center; justify-content: center; gap: 6px; }
+.account-security-actions button[aria-expanded="true"] {
+  background: var(--selected); border-color: var(--selected-line); color: var(--selected-text);
+}
+.account-security .mcp-panel:not([hidden]), .rpc-keys { margin-block-start: 12px; padding-block-start: 12px; border-block-start: 1px solid var(--line); }
+.rpc-key-body, .rpc-key-fields { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; }
+.rpc-keys p, .rpc-key-list { margin: 0; }
+.rpc-key-body small, .rpc-key-list span { color: var(--muted); font-size: .875em; }
+.rpc-key-header, .rpc-key-list li { justify-content: space-between; }
+.rpc-key-list { list-style: none; padding: 0; }
+.rpc-key-list li { padding-block: 8px; border-block-end: 1px solid var(--line); }
+.rpc-key-list li > div { display: grid; gap: 3px; min-width: 0; flex: 1 1 14rem; }
+.rpc-keys input { min-width: 0; }
+.rpc-keys summary { cursor: pointer; color: var(--label); }
+.rpc-keys pre { white-space: pre-wrap; overflow-wrap: anywhere; font-size: .875em; margin: 8px 0 0; }
+.rpc-key-status:empty { display: none; }
+.rpc-keys .rpc-key-status:not(:empty) { margin-block-start: 8px; }
+.rpc-key-actions button.danger { color: var(--danger); border-color: var(--danger-line); background: var(--danger-bg); }
+@media (max-width: 540px) {
+  .account-security-actions button { width: 100%; }
+  .rpc-key-list li > div { flex-basis: 10rem; }
+}
+
 .mcp-connections { display: grid; gap: 8px; min-width: 0; }
 .mcp-connections [hidden] { display: none; }
 .mcp-panel, .mcp-editor label, .mcp-receipt label { display: grid; gap: 6px; }

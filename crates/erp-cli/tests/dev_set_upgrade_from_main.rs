@@ -493,6 +493,62 @@ fn assert_unavailable_link(result: Result<erp_modules::LoadOutcome, erp_modules:
     }
 }
 
+/// Existing preferences must gain both managers on upgrade without duplicating the account field.
+#[test]
+fn account_security_upgrades_the_mcp_only_preferences_view_and_replays() {
+    run(async {
+        let db = TestDb::create().await.unwrap();
+        let sys = system(&db);
+        let installed = Box::pin(sys.initialize(InitOptions::new())).await.unwrap();
+        assert!(installed.post_commit.is_clean());
+        drop(installed);
+        drop(sys);
+        let client = db.client().await.unwrap();
+        let previous = client.execute(
+            "UPDATE ir_ui_view SET arch_db = replace(arch_db, 'web.account_security', 'web.mcp_connections')
+             WHERE id=(SELECT res_id FROM ir_model_data WHERE module='base' AND name='users_preferences_form')
+             AND arch_db LIKE '%web.account_security%'", &[]).await.unwrap();
+        assert_eq!(previous, 1);
+        client
+            .batch_execute(
+                "UPDATE ir_module_module SET latest_version='1.40.1' WHERE name='base';
+             UPDATE ir_module_module SET latest_version='1.11.2' WHERE name='web'",
+            )
+            .await
+            .unwrap();
+        let sys = system(&db);
+        let modules = [
+            ModuleName::new("base").unwrap(),
+            ModuleName::new("web").unwrap(),
+        ];
+        for _ in 0..2 {
+            let loaded = sys.load_before_operation().await.unwrap();
+            assert!(loaded.post_commit_pending.is_empty());
+            drop(loaded);
+            let upgraded =
+                Box::pin(sys.button_immediate_upgrade(&sys.system_env(Context::new()), &modules))
+                    .await
+                    .unwrap();
+            assert!(upgraded.post_commit.is_clean());
+            assert_eq!(
+                count(
+                    &client,
+                    "SELECT count(*) FROM ir_ui_view v JOIN ir_model_data d ON d.res_id=v.id
+                 WHERE d.module='base' AND d.name='users_preferences_form' AND d.model='ir.ui.view'
+                   AND regexp_count(v.arch_db, 'web[.]account_security')=1
+                   AND position('web.mcp_connections' IN v.arch_db)=0",
+                    &[]
+                )
+                .await,
+                1
+            );
+        }
+        drop(sys);
+        drop(client);
+        db.cleanup().await.unwrap();
+    });
+}
+
 /// Rewind only the new web schema and menu data, then exercise both the upgrade and its replay.
 #[test]
 fn personal_dashboard_upgrade_recreates_the_web_table_and_action_once() {

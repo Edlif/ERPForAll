@@ -153,9 +153,30 @@ inline content and binary fields. Scoped links and public reads stream through E
 or use the internal proxy so their grant checks apply on every external request.
 This release rejects encryption and non-off scanner modes at startup.
 
+### Personal JSON-2 API keys
+
+Upgrade Base and Web together and publish the matching web assets. Existing assistant-only views
+can still use `web.mcp_connections`. My Preferences uses `web.account_security`.
+
+Open **My Preferences → Account Security → Manage JSON-2 API keys → New API key**. Choose a
+recognizable name, confirm your password and store the key securely before choosing **Done**.
+The password exchange enforces the programmatic key policy, per-user limit and group lifetime.
+It cannot complete a second sign-in step. The key inherits your current permissions, including
+write access. Use a dedicated account with the permissions required by the integration.
+
+**Connection details** shows the database and endpoint format. Send the key using
+`Authorization: Bearer <API_KEY>` with `Content-Type: application/json` and
+`X-ERP-Database: <database>`. For a read-only check, POST `{"domain":[]}` to
+`/erp/json/2/res.partner/search_count` using an account that can read contacts.
+
+If creation is interrupted, check the list before trying again. Revoke any new key you could
+not save. For a lost key, choose **Revoke → Revoke key** next to its name. The integration
+loses access on the next authenticated request. Revocation does not require the secret.
+The list covers personal JSON-2 keys. Manage MCP connections and scoped form credentials separately.
+
 ### Assistant connections
 
-Open **My Preferences → Account Security → Connect AI → Manage MCP connections** to name a
+Open **My Preferences → Account Security → Manage MCP connections** to name a
 connection and copy its bearer token once. The default is read only. A connection
 may have exact model and method allowlists and an earlier expiry. An omitted expiry
 uses the maximum lifetime configured for the user's groups. Issuance uses the password

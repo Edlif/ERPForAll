@@ -52,6 +52,7 @@ From the **Settings** top menu, open **Users & Companies**:
 3. **Groups** (**Settings → Users & Companies → Groups**): Review or audit feature-level permission groups (such as Lot and Serial Tracking, Budgeting & AVC, or Group Consolidation).
 4. **Personal Preferences, Identity Confirmation & Password Changes**:
    * Click your profile name in the top-right corner and choose **My preferences** to change your interface language, light/dark/system theme, notification preference, time zone (on the **Calendar** page), or password.
+   * For integrations, open **Account Security → Manage JSON-2 API keys → New API key**. Name the integration, enter your current password and select **Create API key**. The key has your permissions. Copy it to a secure location before leaving the panel. **Connection details** shows how to use it. To stop access, select the key by name and choose **Revoke → Revoke key**.
    * To connect an AI client, open **Account Security → Manage MCP connections → New MCP connection**. A **Read only** connection needs a name and your ERP password. A **Read and write** connection takes two steps:
      1. **Review access**: enter a name and list the models and methods the client may use. The buttons **Read only**, **Read, create and write** and **All standard methods** fill in the methods, and you can edit the list afterwards. The review shows every operation; remove the ones marked **Unavailable**.
      2. **Create connection**: check the reviewed list, enter your ERP password and copy the token, which is shown only once.

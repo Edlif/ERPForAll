@@ -16,7 +16,7 @@ import type { EditorEnvironment } from "./editor-types.js";
 import "./menu-icon-picker.js";
 import "./preference-choice.js";
 import "./user-access-rights.js";
-import "./mcp-connections.js";
+import "./account-security.js";
 import "./dashboard-card.js";
 import { monetaryControl, type CurrencyDisplayCache } from "./field-currency.js";
 import { relationQuery } from "./field-relations.js";

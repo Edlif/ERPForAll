@@ -1,6 +1,7 @@
 /*! SPDX-License-Identifier: MIT OR Apache-2.0 */
 import { button, el, errorMessage } from "./dom.js";
-import { registerFieldWidget, type WidgetEnvironment, type WidgetHandle } from "./registry.js";
+import { t } from "./translate.js";
+import { registerFieldWidget, type WidgetEnvironment } from "./registry.js";
 
 interface Activity { at: string; tool: string; company: number | null; outcome: string; reference: string | null }
 interface Connection {
@@ -44,16 +45,21 @@ const STARTS: readonly (readonly [string, readonly string[]])[] = [["Read only",
   ["All standard methods", [...READING, "default_get", "onchange", "create", "write", "copy", "unlink"]]];
 let identity = 0;
 /** The bearer is displayed in this widget exactly once. It never enters record state or a replayable RPC. */
-export function mcpConnections(env: Pick<WidgetEnvironment, "rpc" | "context">): WidgetHandle {
+export function mcpConnections(env: Pick<WidgetEnvironment, "rpc" | "context">) {
   const root = el("section", undefined, "mcp-connections");
   root.setAttribute("aria-label", "MCP connections");
   const status = el("p", undefined, "mcp-status");
   status.setAttribute("role", "status");
   const panel = el("div", undefined, "mcp-panel");
   panel.hidden = true;
-  const toggle = button("Manage MCP connections", () => {
+  function close() {
+    panel.hidden = true; toggle.setAttribute("aria-expanded", "false"); hideEditor(); clearSecret();
+    sequence++; account = undefined; add.disabled = true;
+    cursors.splice(1); list.replaceChildren(); pagination.replaceChildren(); status.textContent = "";
+  }
+  const toggle = button(t("Manage MCP connections"), () => {
     if (panel.hidden) { panel.hidden = false; toggle.setAttribute("aria-expanded", "true"); void load(null); }
-    else { panel.hidden = true; toggle.setAttribute("aria-expanded", "false"); hideEditor(); clearSecret(); }
+    else close();
   });
   toggle.setAttribute("aria-expanded", "false");
   const list = el("ul", undefined, "mcp-list");
@@ -285,6 +291,7 @@ export function mcpConnections(env: Pick<WidgetEnvironment, "rpc" | "context">):
       return;
     }
     if (!password.value) return refuse("Confirm your password.", password);
+    const owner = account;
     minting = true; issue.disabled = true; cancelEdit.disabled = true; toggle.disabled = true;
     try {
       const body = JSON.stringify({ db: account.db, login: account.login, password: password.value, device_name: name.value.trim(), audience: "mcp",
@@ -295,26 +302,36 @@ export function mcpConnections(env: Pick<WidgetEnvironment, "rpc" | "context">):
       password.value = "";
       const response = await fetch("/erp/session/api-key", { method: "POST", credentials: "omit", redirect: "error", cache: "no-store",
         headers: { "Content-Type": "application/json", Accept: "application/json" }, body, signal: controller.signal });
-      if (!active) return;
-      if (!response.ok) {
-        if (response.status === 429) throw new Error("Too many attempts. Wait for the server rate limit to reset, then retry.");
+      if (!active || account !== owner) return;
+      if (response.status >= 400 && response.status < 500) {
+        if (response.status === 429) return refuse("Too many attempts. Wait for the server rate limit to reset, then retry.");
+        if (response.status === 401) return refuse("Wrong login/password", password);
         const detail = await response.json().catch(() => null) as { error?: unknown } | null;
-        const message = typeof detail?.error === "string" && response.status < 500 ? detail.error : "Unable to create the connection.";
-        if (response.status === 401 && active) return refuse(message, password);
-        throw new Error(message);
+        if (!active || account !== owner) return;
+        const reason = typeof detail?.error === "string" ? detail.error : "";
+        if (reason.startsWith("Limit of ")) return refuse(t("API key limit reached. Revoke an unused key first."));
+        if (reason.startsWith("This account requires a second")) return refuse(t("This account requires a second sign-in step. Password-based key creation is unavailable."));
+        if (reason === "Programmatic API keys are not enabled") return refuse(t("API key creation was refused. Check the account policy with your administrator."));
+        if (reason.startsWith("You cannot exceed ") || reason.startsWith("You cannot set an expiration")) {
+          return refuse("Choose a future expiry within your account limit.", expiry);
+        }
+        if (reason.startsWith("Companies changed.")) return refuse("Reload connections and review company access again.");
+        return refuse("Not allowed.");
       }
+      if (!response.ok) throw new Error();
       const data = await response.json() as { api_key?: unknown; expires_at?: unknown };
-      if (!active) return;
-      if (typeof data.api_key !== "string" || typeof data.expires_at !== "string") throw new Error("Invalid connection response. Check your connections before retrying.");
+      if (!active || account !== owner) return;
+      if (typeof data.api_key !== "string" || !data.api_key || typeof data.expires_at !== "string" || !Number.isFinite(Date.parse(data.expires_at))) throw new Error();
       hideEditor(); status.textContent = "Connection created.";
       if (!panel.hidden) reveal(data.api_key, data.expires_at);
       cursors.splice(0, cursors.length, null); await load(null);
-    } catch (error) {
-      if (!active) return;
-      refuse(error instanceof TypeError ? "Connection result is unknown. Check your connection list before retrying." : errorMessage(error));
-      if (error instanceof TypeError) await load(null);
+    } catch {
+      if (!active || account !== owner) return;
+      hideEditor(); add.disabled = true;
+      status.textContent = "Connection result is unknown. Check your connection list before retrying.";
+      cursors.splice(1); await load(null);
     } finally { minting = false; issue.disabled = false; cancelEdit.disabled = false; toggle.disabled = false; }
   }
-  return { node: root, dispose() { active = false; controller.abort(); password.value = ""; clearSecret(); root.remove(); } };
+  return { node: root, toggle, close, dispose() { active = false; controller.abort(); password.value = ""; clearSecret(); root.remove(); } };
 }
 registerFieldWidget("web.mcp_connections", { kinds: ["char"], render: mcpConnections });
