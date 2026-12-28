@@ -150,6 +150,25 @@ test("a URL attachment shows our own content route as its thumbnail and does not
   chatter.dispose();
 });
 
+test("chatter opens XLSX in the shared viewer and keeps ordinary ZIP files download-only", async () => {
+  const openFiles = vi.fn();
+  const chatter = mount(new RpcClient(async () => threadAnswer([], [
+    { id: 41, name: "invoice.pdf", mimetype: "application/pdf" },
+    { id: 42, name: "schedule.xlsx", mimetype: "application/zip" },
+    { id: 43, name: "archive.zip", mimetype: "application/zip" },
+  ]), () => {}), { openFiles });
+  await settle();
+  const links = host.querySelectorAll<HTMLAnchorElement>(".erp-mail-chatter-file-name");
+  expect(links[2]!.hasAttribute("download")).toBe(true);
+  expect(links[1]!.getAttribute("aria-haspopup")).toBe("dialog");
+  links[1]!.click();
+  expect(openFiles).toHaveBeenCalledWith([
+    expect.objectContaining({ kind: "pdf", url: "/erp/content/41" }),
+    expect.objectContaining({ kind: "xlsx", url: "/erp/content/42" }),
+  ], 1);
+  chatter.dispose();
+});
+
 test("a file without a preview shows a file icon and a failed image preview becomes one, never a broken image", async () => {
   const { chatter } = attachmentChatter([
     { id: 41, name: "notes.txt", mimetype: "text/plain", checksum: "c1" },

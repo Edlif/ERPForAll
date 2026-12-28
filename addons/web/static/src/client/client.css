@@ -6411,6 +6411,18 @@ button.statusbar-step.is-passed:hover, button.statusbar-step:not(.is-current):ho
 .document-viewer-stage:focus-visible { outline-offset: -3px; }
 .document-viewer-pages { display: flex; flex-direction: column; align-items: center; gap: 12px; width: max-content; min-width: 100%; min-height: 100%; padding: 16px; }
 .document-viewer-pages[hidden] { display: none; }
+.document-viewer .document-viewer-btn[hidden], .document-viewer-sheets[hidden], .document-viewer-problem [hidden] { display: none; }
+.document-viewer-sheets { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; padding: 8px 16px; background: var(--surface); border-bottom: 1px solid var(--line); }
+.document-viewer-sheets label { display: flex; align-items: center; gap: 10px; font-weight: 600; }
+.document-viewer-sheets select { width: auto; max-width: min(70vw, 20rem); min-height: 44px; }
+.document-viewer-sheets span { flex: 1 1 20rem; color: var(--muted); font-size: 13px; }
+.document-viewer-sheet { width: auto; border-spacing: 0; border-collapse: separate; background: var(--surface); font-size: 14px; font-variant-numeric: tabular-nums; }
+.document-viewer-sheet :is(td, th) { padding: 7px 10px; text-align: start; border-bottom: 1px solid var(--line); border-inline-end: 1px solid var(--line); }
+.document-viewer-sheet td { min-width: 7rem; max-width: 22rem; white-space: pre-wrap; overflow-wrap: anywhere; vertical-align: top; }
+.document-viewer-sheet th { position: sticky; background: var(--surface-subtle); font-weight: 600; text-align: center; }
+.document-viewer-sheet thead th { top: 0; z-index: 1; }
+.document-viewer-sheet tr th:first-child { inset-inline-start: 0; }
+.document-viewer-sheet thead th:first-child { z-index: 2; }
 .document-viewer-page { position: relative; flex: none; background: var(--surface); border: 1px solid var(--line); box-shadow: var(--shadow-sm); box-sizing: content-box; }
 .document-viewer-page > canvas { display: block; width: 100%; height: 100%; }
 .document-viewer-page-problem { margin: 0; padding: 16px; color: var(--danger); font-size: 13px; }

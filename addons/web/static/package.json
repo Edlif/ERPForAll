@@ -11,7 +11,8 @@
     "@erpforall/mail-thread-view": "workspace:*",
     "ace-builds": "1.45.0",
     "luxon": "3.7.2",
-    "pdfjs-dist": "6.5.438"
+    "pdfjs-dist": "6.5.438",
+    "saxes": "6.0.0"
   },
   "devDependencies": {
     "@types/luxon": "3.7.6",

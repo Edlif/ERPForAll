@@ -281,6 +281,37 @@ and opens the bytes). There is no entry that returns bytes by id without the che
 route yet: `/web/image`, model/id/field paths, `access_token` and public files, URL-attachment
 redirects.
 
+### Preview a spreadsheet
+
+Open a stored XLSX from the chatter attachment panel or **Preview** in Documents. The document
+viewer lists visible worksheets. Use **Sheet** to switch, scroll the table on narrow screens and
+choose **Download** for the original. Close or Escape returns focus to the opener. Shift with a
+left or right arrow moves between files while the document area has focus.
+
+The preview displays plain text, raw numbers (including date serials) and saved formula results,
+which can be stale. A formula without a saved result is labelled. The viewer never calculates,
+follows links, loads remote resources or executes macros. It omits formatting, charts and images.
+Only rows 1–100, columns A–Z and up to 512 UTF-16 units per cell are displayed. The viewer flags
+truncation. Hidden rows and columns inside a visible sheet are included. Hiding data in a workbook
+does not restrict access to the original file.
+
+Each open, sheet selection or retry reads the attachment again through the authenticated content
+route above. No business records are written and no workbook data is saved in browser storage.
+Switching files or closing the dialog cancels pending work. The server still serves XLSX as a
+download. A worker reads the bytes locally, including a file named `.xlsx` detected as ZIP or
+generic binary, only after validating the package structure. No separate preview service or
+database migration is needed. Rebuild the client assets to upgrade.
+
+The reader accepts ordinary UTF-8 XLSX parts in a single ZIP archive using stored or DEFLATE entries.
+It allows 8 MiB compressed, 32 MiB expanded, 12 MiB per part, 256 entries and 32 worksheets.
+The selected sheet may have up to 100,000 row records and 250,000 cells. The shared string table
+may have 100,000 entries. Each input string is limited to 32,768 UTF-16 units. A five-second worker
+deadline bounds parsing. For invalid, protected, unsupported or oversized files the viewer explains
+the failure and offers the original download where permitted. A refused or missing attachment
+shows no workbook contents. To exercise the viewer with synthetic files under the shell policy,
+run `CLIENT_BROWSER_OUTPUT="$(mktemp -d)" node scripts/browser-document-viewer.mjs` inside `web/`
+with the web toolchain enabled.
+
 <a id="move-copy-and-unlink"></a>
 ## Move, copy and unlink by record
 

@@ -85,7 +85,7 @@ export interface ChatterOptions {
   /** Asks the user to confirm a deletion; resolves true to go on. Deleting attachments fails loudly without it. */
   readonly confirm?: (message: string) => Promise<boolean>;
   /**
-   * Shows the record's PDF documents and pictures in the document viewer, starting with `files[index]`. Without it
+   * Shows the record's previewable attachments in the document viewer, starting with `files[index]`. Without it
    * a file name downloads the file, as every other file type does.
    */
   readonly openFiles?: (files: readonly ViewerFile[], index: number) => void;
@@ -555,7 +555,7 @@ export class Chatter {
       }
       const groups = Array.from(groupMap.values());
       selectFilesBtn.hidden = groups.length <= 1;
-      // The files the viewer shows (PDF documents and pictures), in the order of the panel: it moves between them.
+      // The viewer moves between files in the order of the panel.
       const viewable = new Map<number, ViewerFile>();
       // A row without a usable id still lists and downloads; it is only left out of the viewer.
       if (options.openFiles) for (const group of groups) {
@@ -623,7 +623,7 @@ export class Chatter {
         const link = el("a", primary.name, "erp-mail-chatter-file-name");
         link.setAttribute("href", `/erp/content/${primary.id}?download=true`);
         link.setAttribute("download", primary.name);
-        // A PDF or a picture opens in the viewer (which offers the download); the address stays for "open in a new tab".
+        // Previewable files open in the viewer. The download address stays available in the context menu.
         if (viewable.has(primary.id)) { link.removeAttribute("download"); link.setAttribute("aria-haspopup", "dialog"); link.addEventListener("click", view(primary.id)); }
         groupEl.append(link);
 
