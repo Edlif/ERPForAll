@@ -201,7 +201,7 @@ checksum = "00d174d5400e5e8fd687ad1049e2f578285fa914201b1af7e8b112a4546bd826"
 
 [[package]]
 name = "erp-expr"
-version = "1.2.1"
+version = "1.2.2"
 dependencies = [
  "indexmap",
  "serde",
@@ -212,7 +212,7 @@ dependencies = [
 
 [[package]]
 name = "erp-fields"
-version = "1.2.1"
+version = "1.2.2"
 dependencies = [
  "erp-html",
  "indexmap",
@@ -224,14 +224,14 @@ dependencies = [
 
 [[package]]
 name = "erp-html"
-version = "1.2.1"
+version = "1.2.2"
 dependencies = [
  "html5ever",
 ]
 
 [[package]]
 name = "erp-registry"
-version = "1.2.1"
+version = "1.2.2"
 dependencies = [
  "erp-expr",
  "erp-fields",
@@ -241,7 +241,7 @@ dependencies = [
 
 [[package]]
 name = "erp-ui-compiler"
-version = "1.2.1"
+version = "1.2.2"
 dependencies = [
  "erp-views",
  "oxc_allocator",
@@ -256,7 +256,7 @@ dependencies = [
 
 [[package]]
 name = "erp-ui-compiler-cli"
-version = "1.2.1"
+version = "1.2.2"
 dependencies = [
  "erp-ui-compiler",
  "roxmltree",
@@ -276,7 +276,7 @@ dependencies = [
 
 [[package]]
 name = "erp-views"
-version = "1.2.1"
+version = "1.2.2"
 dependencies = [
  "erp-expr",
  "erp-registry",
