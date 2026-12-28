@@ -1406,3 +1406,32 @@ async fn exclude_earnings_transfers(tx: &mut Transaction, _from: &SemverVersion)
     }
     check_definitions(tx).await
 }
+
+/// The noupdate data adds two new optional columns. Never replace a site's own
+/// definition with the same label or attach the column to a different provider.
+#[erp_sdk::migration(addon = "account_reporting", version = "1.28", stage = pre)]
+async fn protect_draft_payment_columns(tx: &mut Transaction, _from: &SemverVersion) -> Result<()> {
+    for (kind, side) in [("receivable", "ar"), ("payable", "ap")] {
+        let report = format!("report_aged_{kind}");
+        let Some(id) = builtin(tx, REPORT, &report).await? else {
+            continue;
+        };
+        let column = format!("aged_{side}_col_drafts");
+        let existing = builtin(tx, COLUMN, &column).await?;
+        let rows = tx
+            .query(
+                "SELECT provider FROM reporting_report r WHERE r.id = $1
+             AND (r.provider <> $2 OR EXISTS (SELECT 1 FROM reporting_report_column c
+                 WHERE c.report_id = r.id AND c.label = 'draft_payments'
+                 AND c.id IS DISTINCT FROM $3::bigint))",
+                &[&id, &format!("account_reporting.aged_{kind}"), &existing],
+            )
+            .await?;
+        if !rows.is_empty() {
+            return Err(Error::validation(format!(
+                "Review the custom provider or draft_payments column on account_reporting.{report} before upgrading."
+            )));
+        }
+    }
+    Ok(())
+}

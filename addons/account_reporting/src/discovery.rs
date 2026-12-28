@@ -47,7 +47,7 @@ pub(super) static RECEIVABLE: ReportGuide = ReportGuide {
     metrics: &[
         amount(
             "total",
-            "Total outstanding receivables across all aging buckets.",
+            "Total outstanding receivables across all aging buckets. Unposted drafts are excluded.",
             ITEMS,
         ),
         amount("not_due", "Amounts due on the cutoff or later.", ITEMS),

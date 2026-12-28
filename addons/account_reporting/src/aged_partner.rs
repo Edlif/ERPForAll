@@ -8,6 +8,8 @@
 
 use std::collections::BTreeMap;
 
+pub(super) mod planning;
+
 use erp_addon_reporting::{
     definition::ReportDef,
     line::{
@@ -49,13 +51,13 @@ pub(crate) struct Aged {
 }
 
 pub(crate) static AGED_RECEIVABLE: Aged = Aged {
-    spec: ProviderSpec::new("account_reporting.aged_receivable", 2)
+    spec: ProviderSpec::new("account_reporting.aged_receivable", 3)
         .guide(&crate::discovery::RECEIVABLE),
     account_type: "asset_receivable",
     negate: false,
 };
 pub(crate) static AGED_PAYABLE: Aged = Aged {
-    spec: ProviderSpec::new("account_reporting.aged_payable", 2),
+    spec: ProviderSpec::new("account_reporting.aged_payable", 3),
     account_type: "liability_payable",
     negate: true,
 };
@@ -201,6 +203,7 @@ fn partner_domain(partner: i64) -> Result<Domain> {
 /// What every call of one report shares: the scope, the layout and the currency.
 struct Scope<'r> {
     report: &'r ReportDef,
+    company: i64,
     as_of: Date,
     width: i32,
     base: Domain,
@@ -222,7 +225,9 @@ impl Aged {
         for column in &report.columns {
             let ok = match column.label.as_str() {
                 "due_date" => column.kind == CellKind::Date,
-                label if BUCKETS.contains(&label) => column.kind == CellKind::Monetary,
+                label if BUCKETS.contains(&label) || label == planning::COLUMN => {
+                    column.kind == CellKind::Monetary
+                }
                 _ => false,
             };
             if !ok {
@@ -302,6 +307,7 @@ impl Aged {
             .map_err(|_| invalid(format!("The {name} currency precision is invalid.")))?;
         Ok(Scope {
             report,
+            company: *company,
             as_of,
             width,
             base,
@@ -332,7 +338,7 @@ impl Scope<'_> {
                         ReportCell::monetary(Some(amounts[index]), self.scale, Some(self.currency))
                             .with_drillable(drillable)
                     }
-                    // due_date, the only other label `scope` admits
+                    None if column.label == planning::COLUMN => ReportCell::empty(),
                     None => due.map_or_else(ReportCell::empty, |d| {
                         ReportCell::date(d).with_danger(d < self.as_of)
                     }),
@@ -464,6 +470,35 @@ fn locate(report: &ReportDef, id: &LineId) -> Result<Located> {
     }
 }
 
+async fn partner_names(
+    cx: &mut ReportCx<'_>,
+    real: Vec<i64>,
+    name: &str,
+) -> Result<BTreeMap<i64, String>> {
+    let env = cx.env().clone();
+    let mut names: BTreeMap<i64, String> = BTreeMap::new();
+    if !real.is_empty() {
+        let what = format!("{name} partners");
+        let visible = env
+            .records("res.partner")?
+            .browse(real)?
+            .filtered_access(cx.tx(), Operation::Read)
+            .await?;
+        // Do not prefetch denied partners while computing visible display names.
+        let rows = visible
+            .browse_ids(visible.rec_ids().iter().copied())
+            .read_rows(cx.tx(), &["id", "display_name"], Load::Raw)
+            .await?;
+        for row in rows.iter().map(Value::Row) {
+            names.insert(
+                int_of(&row, "id", &what)?,
+                text_of(&row, "display_name", &what)?,
+            );
+        }
+    }
+    Ok(names)
+}
+
 async fn top_lines(scope: &Scope<'_>, cx: &mut ReportCx<'_>) -> Result<Expansion> {
     let name = &scope.report.name;
     let env = cx.env().clone();
@@ -499,23 +534,7 @@ async fn top_lines(scope: &Scope<'_>, cx: &mut ReportCx<'_>) -> Result<Expansion
         }
     }
     let real: Vec<i64> = by_partner.keys().copied().filter(|p| *p > 0).collect();
-    let mut names: BTreeMap<i64, String> = BTreeMap::new();
-    if !real.is_empty() {
-        let what = format!("{name} partners");
-        let rows = env
-            .records("res.partner")?
-            .browse(real)?
-            .filtered_access(cx.tx(), Operation::Read)
-            .await?
-            .read_rows(cx.tx(), &["id", "display_name"], Load::Raw)
-            .await?;
-        for row in rows.iter().map(Value::Row) {
-            names.insert(
-                int_of(&row, "id", &what)?,
-                text_of(&row, "display_name", &what)?,
-            );
-        }
-    }
+    let names = partner_names(cx, real, name).await?;
     let mut ordered: Vec<(bool, String, i64, [Decimal; 7])> = by_partner
         .into_iter()
         .map(|(pid, sums)| {
@@ -564,6 +583,7 @@ async fn top_lines(scope: &Scope<'_>, cx: &mut ReportCx<'_>) -> Result<Expansion
         LineKind::Total,
         scope.cells(None, &grand, false),
     ));
+    planning::append(scope, cx, &mut lines).await?;
     Ok(Expansion::new(lines))
 }
 
@@ -774,6 +794,9 @@ impl ReportProvider for Aged {
         target: &'a DrillTarget,
     ) -> BoxFuture<'a, Result<Json>> {
         Box::pin(async move {
+            if let Some(key) = planning::locate(report, line, target)? {
+                return planning::drill(self, cx, options, key).await;
+            }
             locate(report, line)?;
             let scope = self
                 .scope(cx, report, options, std::slice::from_ref(line))

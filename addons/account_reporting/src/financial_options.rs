@@ -27,6 +27,14 @@ fn init<'a>(
     filters: Option<&'a mut Json>,
 ) -> BoxFuture<'a, Result<()>> {
     Box::pin(async move {
+        let mut filters = filters;
+        if matches!(
+            report.provider.as_str(),
+            "account_reporting.aged_receivable" | "account_reporting.aged_payable"
+        ) {
+            crate::aged_partner::planning::configure(cx, report, options, filters.as_deref_mut())
+                .await?;
+        }
         let [company] = options.companies.as_slice() else {
             return Ok(());
         };
@@ -61,7 +69,6 @@ fn init<'a>(
                 | ("report_balance_sheet", "account_reporting.balance_sheet")
                 | ("report_profit_loss", "reporting.definition")
         );
-        let mut filters = filters;
         if let Some(bar) = filters.as_deref_mut() {
             bar["fiscal_year"] = Json::Bool(true);
         }

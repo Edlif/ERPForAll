@@ -8,7 +8,7 @@ kind: "task"
 module: "account_reporting"
 version: "next"
 lang: "id"
-source_hash: "842251cb51e819f282b10d0b40cd60e47a5009f244fd832ee26003eb8f28acd2"
+source_hash: "6b3003597e2645a585b2d410e78ef1de8ac42831f91dbf809a6a4d8649c7a178"
 models: []
 rpc: []
 spec_ids: []
@@ -67,6 +67,15 @@ Gunakan bilah filter di bagian atas laporan untuk menyaring tampilan:
 ![Membuka akun di General Ledger menampilkan setiap baris jurnal terposting dengan akses drill-down satu klik.](../../../assets/user-manual/accounting/general-ledger.webp)
 
 ![Laporan Aged Receivable mengelompokkan piutang pelanggan terbuka berdasarkan rentang keterlambatan.](../../../assets/user-manual/accounting/aged-receivable.webp)
+
+<a id="checking-payments-in-preparation"></a>
+### Memeriksa pembayaran yang sedang disiapkan
+
+Di **Aged Receivable** atau **Aged Payable**, pilih **Today**, lalu buka **Options → Show unposted, unallocated draft payments (today only)**. Rencana pembayaran muncul di bawah total resmi dengan subtotal terpisah per mata uang. Klik nominal mitra pada kolom **Unposted drafts** untuk melihat pembayaran sesuai hak akses Anda.
+
+Misalnya, pelanggan memiliki tagihan jatuh tempo Rp100 juta dan Anda menyiapkan draf penerimaan Rp30 juta. Faktur dan saldo jatuh tempo tetap menunjukkan Rp100 juta. Bagian rencana pembayaran menampilkan Rp30 juta untuk pelanggan tersebut. Jika ada draf lain dalam USD, subtotalnya terpisah. Laporan tidak mengalokasikan draf ke faktur.
+
+Muat ulang laporan setelah pembayaran diposting, dibatalkan, atau ditolak. Pembayaran tersebut akan hilang dari rencana. Saldo resmi mengikuti jurnal yang sudah diposting dan hasil rekonsiliasi. PDF dan XLSX memuat rencana yang sama saat opsi diaktifkan. Jika memilih tanggal lampau, laporan menyembunyikan rencana karena draf saat ini tidak menunjukkan status pada tanggal tersebut.
 
 <a id="cash-flow-classification"></a>
 ## Memahami Laporan Arus Kas

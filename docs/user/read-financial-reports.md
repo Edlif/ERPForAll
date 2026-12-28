@@ -67,6 +67,15 @@ Use the top filter bar to refine any report:
 
 ![Aged Receivable buckets open customer invoices by overdue interval for credit control.](../assets/user-manual/accounting/aged-receivable.webp)
 
+<a id="checking-payments-in-preparation"></a>
+### Checking payments in preparation
+
+In **Aged Receivable** or **Aged Payable**, choose **Today** and open **Options → Show unposted, unallocated draft payments (today only)**. The report adds payment planning below the posted total. Each currency has its own subtotal. Select a partner's amount under **Unposted drafts** to open the payments you can read.
+
+For example, when a customer owes IDR 100 million and you prepare an IDR 30 million receipt, the invoice and the overdue balance still show IDR 100 million. The separate planning section shows IDR 30 million for that customer. A second draft in USD has its own subtotal. The report never assigns a draft to an invoice.
+
+Refresh after posting, cancelling or rejecting a payment. It leaves the planning section. Posted items and their matches determine the official balances. PDF and XLSX include the same planning section when enabled. Choosing a past cutoff hides it because current drafts cannot establish what was in preparation on that date.
+
 <a id="cash-flow-classification"></a>
 ## Understanding the Cash Flow Statement
 

@@ -17,6 +17,7 @@ export interface Filters {
   readonly indexedCells: boolean;
   readonly partnerLedger: boolean;
   readonly generalLedger: boolean;
+  readonly draftPayments?: boolean;
   readonly fiscalYear?: boolean;
   readonly ledgers?: readonly { id: number; name: string }[];
   readonly serverSearch: boolean;
@@ -133,14 +134,20 @@ export function filters(raw: unknown): Filters {
     if (!Number.isSafeInteger(id) || id < 1) throw new Error("The ledger id is invalid.");
     return { id, name: str(ledger["name"], "the ledger name") };
   });
-  return { indexedCells, fiscalYear, ledgers, dateMode: mode, partnerLedger: provider === "account_reporting.partner_ledger", generalLedger: provider === "account_reporting.general_ledger", serverSearch: f["server_search"] === undefined ? false : bool(f["server_search"], "the provider search option"), currentOnly, maxSearchChars, hideZero: hide, comparison: bool(f["comparison"], "the filters"), multiCompany: bool(f["multi_company"], "the filters"),
+  const draftPayments = (provider === "account_reporting.aged_receivable" || provider === "account_reporting.aged_payable")
+    && f["draft_payments"] !== undefined && bool(f["draft_payments"], "the draft payments filter");
+  return { indexedCells, fiscalYear, ledgers, draftPayments, dateMode: mode, partnerLedger: provider === "account_reporting.partner_ledger", generalLedger: provider === "account_reporting.general_ledger", serverSearch: f["server_search"] === undefined ? false : bool(f["server_search"], "the provider search option"), currentOnly, maxSearchChars, hideZero: hide, comparison: bool(f["comparison"], "the filters"), multiCompany: bool(f["multi_company"], "the filters"),
     unfoldAll: bool(f["unfold_all"], "the filters"), searchBar: bool(f["search_bar"], "the filters"), totalsBelow: bool(f["totals_below"], "the filters") };
 }
-/** Only the accounting Partner Ledger owns the reconciliation control. */
+/** Validate only options advertised for this report and reader. */
 export function validateProviderOptions(options: Options, filters: Filters): void {
   if (filters.ledgers?.length) {
     const selected = obj(options["provider"], "the report provider options")["ledger_id"];
     if (selected != null && !filters.ledgers.some(item => item.id === selected)) throw new Error("The selected ledger is unavailable.");
+  }
+  if (filters.draftPayments) {
+    const provider = obj(options["provider"], "the aging options");
+    if ("draft_payments" in provider) bool(provider["draft_payments"], "the draft payments option");
   }
   if (filters.generalLedger) {
     const provider = obj(options["provider"], "the General Ledger options");

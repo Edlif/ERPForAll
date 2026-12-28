@@ -270,6 +270,18 @@ async fn discovery() {
     let scoped = find(&tx.env(), &mut tx, "", "").await;
     assert_eq!(scoped["reports"], ui["reports"]);
     assert_eq!(scoped["areas"], json!(["Accounting"]));
+    let scoped_options = runtime::report_options(&tx.env(), &mut tx, aged, &json!({}))
+        .await
+        .unwrap();
+    assert!(scoped_options["filters"].get("draft_payments").is_none());
+    let payment_plan = json!({"report":aged,"provider":{"draft_payments":true}});
+    assert!(
+        runtime::report_lines(&tx.env(), &mut tx, &payment_plan)
+            .await
+            .unwrap_err()
+            .to_string()
+            .contains("Draft payment planning is unavailable")
+    );
     tx.rollback().await.unwrap();
     let mut tx = delegate(&orm, viewer, &[MODEL]).await;
     let empty = find(&tx.env(), &mut tx, "", "").await;

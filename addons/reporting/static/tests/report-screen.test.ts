@@ -916,3 +916,73 @@ test("assistant controls respect the report filters, use the normal patch path a
   await settle();
   expect(r.calls.at(-1)?.args["options"]).toMatchObject({unfold_all:true, hide_zero:true});
 });
+
+test.each(["aged_receivable", "aged_payable"])("%s keeps draft planning separate in the grid, drill and export", async report => {
+  const filters = wireFilters({ provider: "account_reporting." + report, date_mode: "single", draft_payments: true });
+  const date = { mode: "single", preset: "today", from: null, to: "2026-11-19" };
+  const period = { from: null, to: date.to };
+  const total = { group: 0, name: "Total", label: "total", kind: "monetary", sortable: false };
+  const draft = { ...total, name: "Unposted drafts", label: "draft_payments" };
+  const defaults = wireOptions({ date, column_groups: [period], columns: [total], provider: { interval_days: 7 } });
+  const group = groupId("root~reporting.report~7", "currency_id", "res.currency", 4);
+  const item = groupId(group, "partner_id", "res.partner", 2);
+  const action = { type: "ir.actions.act_window", res_model: "account.payment" };
+  const r = mount(standard({
+    erp_report_options: args => {
+      const previous = (args["previous"] || defaults) as Record<string, unknown>;
+      const enabled = (previous["provider"] as Record<string, unknown>)["draft_payments"];
+      return optionsAnswer({ ...previous, columns: enabled ? [total, draft] : [total] }, filters);
+    },
+    erp_report_lines: args => {
+      const options = args["options"] as Record<string, unknown>;
+      const plan = (options["provider"] as Record<string, unknown>)["draft_payments"];
+      const blank = cell(null, "empty");
+      const posted = cell("100000000", "monetary");
+      const pending = cell("30000000", "monetary");
+      return linesAnswer([
+        wireLine(root, "Total", { kind: "total", cells: plan ? [posted, blank] : [posted] }),
+        ...(plan ? [
+          wireLine(group, "Unposted, unallocated drafts · IDR total", { cells: [blank, { ...pending, drillable: false }] }),
+          wireLine(item, "Contoh · IDR", { kind: "detail", cells: [blank, { ...pending, drillable: true }] })
+        ] : [])
+      ], options);
+    },
+    erp_report_drill: () => action
+  }));
+  await settle();
+  expect(names(r)).toEqual(["Total"]);
+  const toggle = async (): Promise<void> => {
+    click(r.env.host.querySelector("[data-filter=options] .report-filter-button"));
+    const input = r.env.host.querySelector<HTMLInputElement>("input[name=draft_payments]")!;
+    expect(input.labels?.[0]?.textContent).toBe("Show unposted, unallocated draft payments (today only)");
+    input.click();
+    await settle();
+  };
+  await toggle();
+  expect(names(r)).toEqual(["Total", "Unposted, unallocated drafts · IDR total", "Contoh · IDR"]);
+  expect(rows(r)[0]?.textContent).toContain("100,000,000");
+  const source = rows(r)[2]?.querySelector('[data-drill="true"]');
+  expect(source?.textContent).toContain("30,000,000");
+  expect(rows(r)[1]?.querySelector("[data-drill]")).toBeNull();
+  click(source);
+  await settle();
+  const provider = { interval_days: 7, draft_payments: true };
+  expect(r.calls.at(-1)).toMatchObject({ method: "erp_report_drill", args: { line_id: item, target: { cell: 1 }, options: { provider } } });
+  expect(r.open).toHaveBeenCalledWith(action);
+  r.postFile.mockRejectedValue(new Error("stop after inspecting the export request"));
+  for (const format of ["xlsx", "pdf"]) {
+    click(r.env.host.querySelector("[data-action=" + format + "]")); await settle();
+    expect(r.postFile.mock.calls.at(-1)?.[1]).toMatchObject({ format, options: { provider } });
+  }
+  await toggle();
+  expect(names(r)).toEqual(["Total"]);
+  expect(screen!.captureState()).toMatchObject({ options: { provider: { interval_days: 7, draft_payments: false } } });
+});
+
+test("historical aging and readers without payment access have no draft option", async () => {
+  const filters = wireFilters({ provider: "account_reporting.aged_receivable", date_mode: "single" });
+  const r = mount(standard({ erp_report_options: () => optionsAnswer(wireOptions(), filters) }));
+  await settle();
+  click(r.env.host.querySelector("[data-filter=options] .report-filter-button"));
+  expect(r.env.host.querySelector("input[name=draft_payments]")).toBeNull();
+});

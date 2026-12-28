@@ -7,6 +7,14 @@ Open Report Center and search by report title, a question such as “Which custo
 
 The report's computation time and the source's last refresh are different. Both guides explain where the data comes from. Neither source supplies a reliable refresh timestamp, so the center shows it as unknown.
 
+## Payment planning in aging
+
+The optional `provider.draft_payments` boolean applies to Aged Receivable and Aged Payable for Today or an explicit cutoff equal to the caller's current date. The report advertises `filters.draft_payments` when the option is available. Omit the option to keep the original columns and values. The [report screen](user/read-financial-reports.md#checking-payments-in-preparation), PDF and XLSX use the same provider.
+
+The measure sums each readable positive draft once by its recorded partner and original currency in the selected company. Receivables use inbound customer payments and payables use outbound vendor payments. A payment needs a readable partner and no journal entry. The date on a scheduled draft does not determine eligibility. Batch membership does not add another amount. The section has no converted grand total and contributes nothing to posted balances, invoice allocations or reminders. Its partner cells open eligible `account.payment` records. Access and eligibility are checked again at drill time.
+
+Upgrade `account_reporting` to 1.28.0 and refresh browser assets to install both optional columns. The upgrade preserves existing labels and stops on a conflicting custom provider or reserved `draft_payments` column so an administrator can review the definition.
+
 ## Assistant and MCP
 
 Find the read-only action `reporting.report.discover_reports` in the existing assistant action registry. The browser and the action call the same method. Pass strings for `query` and `area`, using an empty string to omit either filter. The response contains `company_id`, permitted `areas` and `reports`. Each result includes the installed report ID, supported period presets, a guide with metric definitions and units when available, and a nullable `last_refresh`. The response contains no amounts.

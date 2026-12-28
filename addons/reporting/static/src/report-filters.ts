@@ -187,6 +187,15 @@ function ledgerChip(ctx: FilterContext, provider: Options, ledgers: NonNullable<
 function optionsChip(ctx: FilterContext, provider: Options): Chip {
   const { options, filters } = ctx;
   return chip("options", "Options", "sliders-horizontal", (panel, close) => {
+    if (filters.draftPayments) {
+      const row = checkbox("draft_payments", "Show unposted, unallocated draft payments (today only)", provider["draft_payments"] === true);
+      const input = row.querySelector("input")!;
+      input.addEventListener("change", () => {
+        close();
+        ctx.apply({ provider: { ...provider, draft_payments: input.checked } });
+      });
+      panel.append(row);
+    }
     if (filters.partnerLedger) {
       const row = checkbox("unreconciled", "Unreconciled at period end", provider["unreconciled"] === true);
       const input = row.querySelector("input")!;
@@ -235,10 +244,10 @@ export function buildFilters(ctx: FilterContext): { node: HTMLElement; dispose()
   if (ctx.filters.comparison) chips.push(comparisonChip(ctx));
   const companies = ctx.env.companies.filter(company => !ctx.env.activeCompanyIds || ctx.env.activeCompanyIds.includes(company.id));
   if (ctx.filters.multiCompany && companies.length > 1) chips.push(companiesChip(ctx, companies));
-  const provider = ctx.filters.partnerLedger || ctx.filters.generalLedger || ctx.filters.ledgers?.length
+  const provider = ctx.filters.draftPayments || ctx.filters.partnerLedger || ctx.filters.generalLedger || ctx.filters.ledgers?.length
     ? obj(ctx.options["provider"], "the report provider options") : {};
   if (ctx.filters.ledgers?.length) chips.push(ledgerChip(ctx, provider, ctx.filters.ledgers));
-  if (ctx.filters.unfoldAll || ctx.filters.hideZero !== "never" || ctx.filters.partnerLedger || (ctx.filters.generalLedger && "fiscal_opening" in provider)) {
+  if (ctx.filters.unfoldAll || ctx.filters.hideZero !== "never" || ctx.filters.draftPayments || ctx.filters.partnerLedger || (ctx.filters.generalLedger && "fiscal_opening" in provider)) {
     chips.push(optionsChip(ctx, provider));
   }
   node.append(...chips.map(c => c.node));
