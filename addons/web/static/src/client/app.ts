@@ -2107,6 +2107,7 @@ export class HumanApp {
       case "mail":
       case "ai_base":
       case "reporting":
+      case "web":
       case "survey":
       case "documents":
       case "sign":

@@ -539,9 +539,17 @@ fn personal_dashboard_upgrade_recreates_the_web_table_and_action_once() {
                 .await,
                 1
             );
-            assert_eq!(count(&client,
-                "SELECT count(*) FROM ir_ui_menu m JOIN ir_model_data d ON d.res_id=m.id
-                 WHERE d.module='web' AND d.name='menu_personal_dashboard' AND d.model='ir.ui.menu'", &[]).await, 1);
+            assert_eq!(
+                count(
+                    &client,
+                    "SELECT count(*) FROM ir_ui_menu m JOIN ir_model_data d ON d.res_id=m.id
+                 WHERE d.module='web' AND d.name='menu_personal_dashboard' AND d.model='ir.ui.menu'
+                   AND m.web_icon='base,static/description/icons/personal_dashboard.svg'",
+                    &[]
+                )
+                .await,
+                1
+            );
         }
         let loaded = sys.load().await.unwrap();
         assert!(loaded.post_commit_pending.is_empty());

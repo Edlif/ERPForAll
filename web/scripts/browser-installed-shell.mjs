@@ -103,6 +103,15 @@ async function checkShell() {
   phase = "admin-login";
   const admin = await signIn("fixture-admin","fixture-administrator-password",1440);
   evidence.scenarios.push("Administrator signed in with keyboard");
+  phase = "dashboard-app-icon";
+  await admin.goto(fixture.origin + "/erp");
+  const dashboard = admin.locator(".home-grid .app-tile").filter({hasText:"My Dashboard"});
+  const tileIcon = dashboard.locator(".app-icon img");
+  await tileIcon.waitFor();
+  assert.equal(await tileIcon.getAttribute("src"), "/base/static/description/icons/personal_dashboard.svg");
+  await tileIcon.evaluate(image => image.decode());
+  assert.equal(await dashboard.locator(".app-icon-fallback").count(), 0);
+  evidence.scenarios.push("My Dashboard loaded its published app icon in the launcher");
   phase = "long-list";
   await measure(admin,phase,async()=>{
     await admin.goto(url(fixture.contacts)); await admin.locator(".list-table tbody [data-record-open]").first().waitFor();
