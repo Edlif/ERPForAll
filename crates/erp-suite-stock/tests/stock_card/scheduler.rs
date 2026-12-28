@@ -16,6 +16,17 @@ async fn allowed(tx: &mut Transaction, worker: i64) -> Vec<i64> {
     .collect()
 }
 
+async fn scheduler_audit(tx: &mut Transaction, worker: i64) -> Json {
+    tx.flush().await.unwrap();
+    tx.query(
+        "SELECT jsonb_build_array(company_id, write_uid, write_date) FROM res_users WHERE id=$1",
+        &[&worker],
+    )
+    .await
+    .unwrap()[0]
+        .get(0)
+}
+
 async fn policy(tx: &mut Transaction, company: i64, method: &str) {
     let operation: i64 = tx
         .query(
@@ -131,6 +142,8 @@ fn upgrading_open_transfers_restores_dates_and_keeps_one_reservation_job() {
         ensure_admin(&mut tx, main).await;
         policy(&mut tx, main, "by_date").await;
         let movement = due_delivery(&mut tx, main).await;
+        let worker = xmlid(&mut tx, "stock", "user_reservation").await;
+        let original = scheduler_audit(&mut tx, worker).await;
         tx.flush().await.unwrap();
         tx.execute(
             "UPDATE stock_move SET reservation_date=NULL WHERE id=$1",
@@ -156,6 +169,8 @@ fn upgrading_open_transfers_restores_dates_and_keeps_one_reservation_job() {
         .unwrap();
         assert!(upgraded.post_commit.is_clean());
         let mut tx = upgraded.orm.begin(SUPERUSER_ID).await.unwrap();
+        assert_eq!(scheduler_audit(&mut tx, worker).await, original);
+        assert_eq!(allowed(&mut tx, worker).await, [main]);
         let rows = tx
             .query(
                 "SELECT 1 FROM stock_move m CROSS JOIN erp_job j
@@ -165,6 +180,82 @@ fn upgrading_open_transfers_restores_dates_and_keeps_one_reservation_job() {
             .await
             .unwrap();
         assert_eq!(rows.len(), 1);
+    });
+}
+
+async fn other_company(tx: &mut Transaction, main: i64) -> i64 {
+    let currency = tx
+        .env()
+        .records("res.company")
+        .unwrap()
+        .browse([main])
+        .unwrap()
+        .cell(tx, "currency_id")
+        .await
+        .unwrap();
+    create(
+        tx,
+        main,
+        "res.company",
+        RawVals::new()
+            .set_cell("name", text("Scheduled warehouse"))
+            .set_cell("currency_id", currency),
+    )
+    .await
+}
+
+#[test]
+fn upgrading_web_repairs_extra_scheduler_memberships_once() {
+    run(async {
+        let (db, orm) = installed().await;
+        let mut tx = erp_testkit::begin_audited_fixture(&orm, SUPERUSER_ID)
+            .await
+            .unwrap();
+        let main = xmlid(&mut tx, "base", "main_company").await;
+        ensure_admin(&mut tx, main).await;
+        let worker = xmlid(&mut tx, "stock", "user_reservation").await;
+        let second = other_company(&mut tx, main).await;
+        policy(&mut tx, main, "by_date").await;
+        // Simulate an old extra membership without changing the default.
+        tx.env()
+            .records("res.users")
+            .unwrap()
+            .browse([worker])
+            .unwrap()
+            .write(
+                &mut tx,
+                RawVals::new().set_commands(
+                    "company_ids",
+                    [Command::link(RecId::from_real(second).unwrap())],
+                ),
+            )
+            .await
+            .unwrap();
+        assert_eq!(allowed(&mut tx, worker).await, [main, second]);
+        tx.commit().await.unwrap();
+        drop(tx);
+        drop(orm);
+
+        // Web brings Inventory through Reporting. Replaying that path must
+        // still repair a stale scope, then leave the repair's audit intact.
+        let system = system_for_pool(db.pool().clone());
+        let mut repaired = None;
+        for _ in 0..2 {
+            let upgraded = Box::pin(system.button_immediate_upgrade(
+                &system.system_env(Context::new()),
+                &[ModuleName::new("web").unwrap()],
+            ))
+            .await
+            .unwrap();
+            assert!(upgraded.post_commit.is_clean());
+            let mut tx = upgraded.orm.begin(SUPERUSER_ID).await.unwrap();
+            assert_eq!(allowed(&mut tx, worker).await, [main]);
+            let audit = scheduler_audit(&mut tx, worker).await;
+            if let Some(previous) = repaired.replace(audit.clone()) {
+                assert_eq!(audit, previous);
+            }
+            tx.rollback().await.unwrap();
+        }
     });
 }
 
@@ -202,24 +293,7 @@ fn service_account_follows_only_the_companies_using_date_reservations() {
             .await
             .unwrap();
         assert_eq!(scheduled.len(), 2);
-        let currency = tx
-            .env()
-            .records("res.company")
-            .unwrap()
-            .browse([main])
-            .unwrap()
-            .cell(&mut tx, "currency_id")
-            .await
-            .unwrap();
-        let second = create(
-            &mut tx,
-            main,
-            "res.company",
-            RawVals::new()
-                .set_cell("name", text("Scheduled warehouse"))
-                .set_cell("currency_id", currency),
-        )
-        .await;
+        let second = other_company(&mut tx, main).await;
         assert_eq!(allowed(&mut tx, worker).await, [main]);
         policy(&mut tx, second, "by_date").await;
         assert_eq!(allowed(&mut tx, worker).await, [second]);

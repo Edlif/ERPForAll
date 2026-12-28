@@ -42,7 +42,7 @@ fn record(id: i64) -> Result<RecId> {
 
 /// An active internal user must have exactly one default among its allowed companies. When
 /// nothing opts in it retains only a required home and the job cannot select any moves.
-async fn memberships(tx: &mut Transaction) -> Result<RawVals> {
+async fn memberships(tx: &mut Transaction) -> Result<Vec<i64>> {
     let rows = tx
         .query(
             "WITH enabled AS (
@@ -57,15 +57,22 @@ async fn memberships(tx: &mut Transaction) -> Result<RawVals> {
             &[],
         )
         .await?;
-    let default = rows
+    rows.iter()
+        .map(|row| row.try_get(0).map_err(decode))
+        .collect()
+}
+
+fn company_values(companies: &[i64]) -> Result<RawVals> {
+    let default = companies
         .first()
         .ok_or_else(|| Error::user("The reservation scheduler needs an active company."))?;
-    let allowed = rows
+    let allowed = companies
         .iter()
-        .map(|row| record(row.try_get(0).map_err(decode)?))
+        .copied()
+        .map(record)
         .collect::<Result<Vec<_>>>()?;
     Ok(RawVals::new()
-        .set_cell("company_id", Cell::Id(default.try_get(0).map_err(decode)?))
+        .set_cell("company_id", Cell::Id(*default))
         .set_commands("company_ids", [Command::set(allowed)]))
 }
 
@@ -103,12 +110,21 @@ pub(crate) async fn sync(tx: &mut Transaction, env: &Env) -> Result<()> {
             "Upgrade Inventory to restore the automatic reservation scheduler.",
         ));
     };
-    let vals = memberships(tx).await?;
+    let companies = memberships(tx).await?;
+    write_companies(tx, env, uid, &companies).await
+}
+
+async fn write_companies(
+    tx: &mut Transaction,
+    env: &Env,
+    uid: i64,
+    companies: &[i64],
+) -> Result<()> {
     env.sudo(true)
         .without_default_overrides()
         .records("res.users")?
         .browse([uid])?
-        .write(tx, vals)
+        .write(tx, company_values(companies)?)
         .await
 }
 
@@ -143,7 +159,20 @@ pub(crate) async fn provision(tx: &mut Transaction, env: &Env) -> Result<()> {
     }
     tx.flush().await?;
     let uid = if let Some(uid) = identity(tx).await? {
-        sync(tx, env).await?;
+        // Installation replays this step on every upgrade. Preserve the user's
+        // audit fields when both its home and all memberships are already right.
+        // Live policy changes still serialize on the user write in sync().
+        let companies = memberships(tx).await?;
+        let unchanged = tx
+            .query(
+                "SELECT 1 FROM res_users u WHERE u.id=$1 AND u.company_id=($2::bigint[])[1]
+               AND ARRAY(SELECT cid FROM res_company_users_rel WHERE user_id=u.id ORDER BY cid)=$2",
+                &[&uid, &companies],
+            )
+            .await?;
+        if unchanged.is_empty() {
+            write_companies(tx, env, uid, &companies).await?;
+        }
         uid
     } else {
         let rows = tx
@@ -163,8 +192,7 @@ pub(crate) async fn provision(tx: &mut Transaction, env: &Env) -> Result<()> {
         };
         let contact = row.try_get(0).map_err(decode)?;
         let group = record(row.try_get(1).map_err(decode)?)?;
-        let vals = memberships(tx)
-            .await?
+        let vals = company_values(&memberships(tx).await?)?
             .set_cell("name", Cell::Str("Stock Reservation Scheduler".into()))
             .set_cell("login", Cell::Str(LOGIN.into()))
             .set_cell("partner_id", Cell::Id(contact))
