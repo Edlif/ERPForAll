@@ -785,11 +785,11 @@ fn badge_codes_are_random_and_unique_per_company() {
             let Cell::Str(code) = cell(&mut tx, "hr.employee", id, "barcode").await else {
                 panic!("no badge code");
             };
-            assert_eq!(code.len(), 12, "{code}");
-            assert!(code.bytes().all(|b| b.is_ascii_digit()), "{code}");
+            assert_eq!(code.len(), 12);
+            assert!(code.bytes().all(|b| b.is_ascii_digit()));
             codes.push(code);
         }
-        assert_ne!(codes[0], codes[1]);
+        assert!(codes[0] != codes[1], "generated badges must be distinct");
 
         let taken = RawVals::new().set_cell("barcode", Cell::Str(codes[0].clone()));
         let rec = records(&tx, "hr.employee", second);
@@ -802,12 +802,11 @@ fn badge_codes_are_random_and_unique_per_company() {
             .await
             .unwrap_err()
         };
-        assert_eq!(duplicate.kind(), ErrorKind::Validation, "{duplicate}");
+        assert_eq!(duplicate.kind(), ErrorKind::Validation);
         assert!(
             duplicate
                 .message()
-                .contains("This Badge ID is already used by another employee of this company."),
-            "{duplicate}"
+                .contains("This Badge ID is already used by another employee of this company.")
         );
         records(&tx, "hr.employee", abroad)
             .write(&mut tx, taken)
@@ -1157,8 +1156,8 @@ fn officer_fields_and_default_time_zone() {
             };
             expected.push((uid, zone));
         }
-        assert_ne!(
-            expected[0].1, company_tz,
+        assert!(
+            expected[0].1 != company_tz,
             "the officer has a zone of its own"
         );
         tx.commit().await.unwrap();
@@ -1178,8 +1177,10 @@ fn officer_fields_and_default_time_zone() {
             "current_version_id",
             "employee_type_id",
         ] {
-            let error = rec.read(&mut tx, &[field]).await.unwrap_err();
-            assert_eq!(error.kind(), ErrorKind::Access, "{field}: {error}");
+            let Err(error) = rec.read(&mut tx, &[field]).await else {
+                panic!("the reader could access the protected employee field {field}");
+            };
+            assert_eq!(error.kind(), ErrorKind::Access, "{field}");
         }
         let lines = tx
             .env()
@@ -1190,18 +1191,19 @@ fn officer_fields_and_default_time_zone() {
             .unwrap();
         assert_eq!(lines.ids().len(), 1);
         for field in ["certificate_file", "certificate_filename"] {
-            let error = lines.read(&mut tx, &[field]).await.unwrap_err();
-            assert_eq!(error.kind(), ErrorKind::Access, "{field}: {error}");
+            let Err(error) = lines.read(&mut tx, &[field]).await else {
+                panic!("the reader could access the protected certificate field {field}");
+            };
+            assert_eq!(error.kind(), ErrorKind::Access, "{field}");
         }
         tx.rollback().await.unwrap();
 
         for (uid, zone) in expected {
             let mut tx = orm.begin(erp_sdk::UserId::new(uid).unwrap()).await.unwrap();
             let hired = create(&mut tx, "hr.employee", employee("Hired", company, None)).await;
-            assert_eq!(
-                cell(&mut tx, "hr.employee", hired, "tz").await,
-                zone,
-                "user {uid}"
+            assert!(
+                cell(&mut tx, "hr.employee", hired, "tz").await == zone,
+                "a new employee must inherit the officer's time zone or the company default"
             );
             // the officer links a colleague's account by name, in the form and on saving, without
             // reading the account: its email address is not copied to the employee
@@ -1221,7 +1223,10 @@ fn officer_fields_and_default_time_zone() {
                 .await
                 .unwrap();
             let changed = erp_fields::convert::value_to_json(&changed).unwrap();
-            assert_eq!(changed["value"].get("work_email"), None, "{changed}");
+            assert!(
+                changed["value"].get("work_email").is_none(),
+                "linking a colleague must not disclose their email"
+            );
             records(&tx, "hr.employee", hired)
                 .write(
                     &mut tx,
@@ -1229,9 +1234,9 @@ fn officer_fields_and_default_time_zone() {
                 )
                 .await
                 .unwrap();
-            assert_eq!(
-                cell(&mut tx, "hr.employee", hired, "user_id").await,
-                Cell::Id(reader)
+            assert!(
+                cell(&mut tx, "hr.employee", hired, "user_id").await == Cell::Id(reader),
+                "saving the employee must preserve the selected colleague"
             );
             tx.rollback().await.unwrap();
         }

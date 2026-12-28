@@ -64,7 +64,7 @@ async fn number(tx: &mut Transaction, rec: &Records, field: &'static str) -> Dec
         Cell::Decimal(value) => value,
         Cell::Int(value) => value.into(),
         Cell::Null => Decimal::ZERO,
-        other => panic!("{field} is {other:?}"),
+        _ => panic!("expected a numeric value for {field}"),
     }
 }
 /// The records of a model with this reference, oldest first.
@@ -249,7 +249,7 @@ fn an_unused_redemption_is_delivered_again_or_given_back_once() {
             .await
             .unwrap();
         let refused = refusal(&mut tx, &used, "action_cancel_redemption").await;
-        assert!(refused.message().contains("unused voucher"), "{refused}");
+        assert!(refused.message().contains("unused voucher"));
         voucher
             .call::<_, i64>(
                 &mut tx,
@@ -259,7 +259,7 @@ fn an_unused_redemption_is_delivered_again_or_given_back_once() {
             .await
             .unwrap();
         let refused = refusal(&mut tx, &used, "action_cancel_redemption").await;
-        assert!(refused.message().contains("unused voucher"), "{refused}");
+        assert!(refused.message().contains("unused voucher"));
 
         // Neither do coupons in a draw or a gift that was handed over return.
         for (reference, reward, reason) in [
@@ -331,7 +331,10 @@ fn an_unused_redemption_is_delivered_again_or_given_back_once() {
                 }
             }
             let account = support::xid(&db, "membership", account).await;
-            assert_eq!(accounts[&account], Decimal::ZERO, "{accounts:?}");
+            assert!(
+                accounts.get(&account) == Some(&Decimal::ZERO),
+                "the cancelled gift must leave a posted zero balance for {side}"
+            );
         }
         tx.rollback().await.unwrap();
     });

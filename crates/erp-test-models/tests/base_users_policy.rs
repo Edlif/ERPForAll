@@ -610,7 +610,7 @@ async fn only_who_may_manage_a_protected_account_reaches_the_address_of_its_cont
             .write_values(&mut tx, &map(&[("email", s("taken@example.test"))]))
             .await;
         let Err(err) = changed else {
-            panic!("user {who} gave user {user} another address");
+            panic!("an unauthorized edit changed a protected contact's address");
         };
         assert_error(
             &err,
