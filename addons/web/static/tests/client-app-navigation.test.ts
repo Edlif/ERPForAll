@@ -899,6 +899,61 @@ test("layout edits use the same cards, cancel restores order and resizing does n
   expect(reads).toHaveLength(2);
 });
 
+test("drag handles preview, cancel and commit grid steps and card order without rereading records", async () => {
+  history.replaceState(null, "", "/erp/action-30");
+  const reads: number[] = [], writes: Record<string, unknown>[] = [];
+  vi.stubGlobal("fetch", dashboardFetch(reads, writes, dashboardNotes()));
+  const root = host(); app = new HumanApp(root, bootstrap); await app.start();
+  await vi.waitFor(() => expect(root.querySelectorAll(".personal-view input[name=name]")).toHaveLength(2));
+  const grid = root.querySelector<HTMLElement>(".personal-grid")!;
+  const first = grid.children[0] as HTMLElement, second = grid.children[1] as HTMLElement;
+  const grip = first.querySelector<HTMLElement>(".personal-grip")!, corner = first.querySelector<HTMLElement>(".personal-resize")!;
+  grid.style.cssText = "grid-template-columns: 100px 100px; grid-auto-rows: 96px; row-gap:12px; column-gap:12px";
+  vi.spyOn(grid, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 0, 1188, 720));
+  const point = (el: HTMLElement, type: string, x = 0, y = 0, id = 1) => {
+    const event = new MouseEvent(type, { bubbles: true, clientX: x, clientY: y });
+    Object.defineProperties(event, { pointerId: { value: id }, isPrimary: { value: true } });
+    el.dispatchEvent(event);
+  };
+  const dims = () => ["width", "height"].map(k => first.style.getPropertyValue("--card-" + k));
+  const previous = Object.getOwnPropertyDescriptor(document, "elementFromPoint");
+  Object.defineProperty(document, "elementFromPoint", { configurable: true, value: (x: number) => x > 600 ? second.querySelector("h2") : first });
+  for (const el of [corner, grip]) Object.assign(el, { setPointerCapture: vi.fn(), hasPointerCapture: () => true, releasePointerCapture: vi.fn() });
+  try {
+    point(corner, "pointerdown");
+    expect(corner.setPointerCapture).not.toHaveBeenCalled();
+    dashCommand(root, "Edit layout").click();
+    point(corner, "pointerdown");
+    point(corner, "pointermove", 100, 108, 2);
+    expect(dims()).toEqual(["6", "4"]);
+    point(corner, "pointermove", 5000, -3000);
+    expect(dims()).toEqual(["12", "1"]);
+    point(corner, "pointercancel");
+    expect(dims()).toEqual(["6", "4"]);
+    point(grip, "pointerdown");
+    point(grip, "pointermove", 750);
+    expect(second.classList.contains("personal-drop")).toBe(true);
+    document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
+    expect(grid.firstElementChild).toBe(first);
+    expect(second.classList.contains("personal-drop")).toBe(false);
+    point(corner, "pointerdown");
+    point(corner, "pointerup", -200, 110);
+    expect(dims()).toEqual(["4", "5"]);
+    point(grip, "pointerdown");
+    point(grip, "pointerup", 700);
+    expect(grid.firstElementChild).toBe(second);
+    expect(document.querySelector(".personal-drag-hint")).toBeNull();
+    expect(writes).toHaveLength(0);
+    dashCommand(root, "Save dashboard layout").click();
+    await vi.waitFor(() => expect(writes).toHaveLength(1));
+    expect(writes[0]).toMatchObject({ cards: [{ title: "Note 6" }, { title: "Note 5", width: 4, height: 5 }] });
+    expect(reads).toHaveLength(2);
+  } finally {
+    if (previous) Object.defineProperty(document, "elementFromPoint", previous);
+    else Reflect.deleteProperty(document, "elementFromPoint");
+  }
+});
+
 /** Exercise actual action resolution and mounting on both sides of a pin, including views with no graph or pivot. */
 function personalViewFixture(kind: string) {
   const field = (name: string) => ({ model: "test.note", name });

@@ -5,6 +5,7 @@ import type { ClientActionEnvironment, ClientActionHandle } from "./registry.js"
 import type { DialogService } from "./dialog-service.js";
 import type { Route } from "./route.js";
 import { bindFilters, choicesFor, DashboardStore, isDate, type Card, type FilterField, type GlobalFilter, type Mapping, type PersonalCard } from "./personal-data.js";
+import { layoutGesture, span } from "./personal-layout.js";
 import type { PersonalChart } from "./personal-chart.js";
 import { MetadataCache } from "./metadata-cache.js";
 import { icon } from "./icons.js";
@@ -118,7 +119,8 @@ export async function mountPersonalDashboard(env: ClientActionEnvironment, host:
   const chips = el("div", undefined, "personal-actions");
   feedback.setAttribute("role", "status");
   const slots = new Map<string, Slot>(), selected = new Set<string>();
-  let editing = false, writing = false, disposed = false, dragged = "", running = 0, refreshNumber = 0;
+  let editing = false, writing = false, disposed = false, running = 0, refreshNumber = 0;
+  let cancelDrag: (() => void) | undefined;
   let filters: GlobalFilter[] = [], analysis = new AbortController();
   const metadata = new MetadataCache();
   const inflight = new Map<string, Promise<unknown>>();
@@ -249,6 +251,7 @@ export async function mountPersonalDashboard(env: ClientActionEnvironment, host:
         throw new ClientError("validation", t("Save or discard the draft first.") + " " + s.scope.card.title);
       }
     }
+    cancelDrag?.();
     refreshNumber++; writing = true;
     try {
       const result = await store.save({ revision: board.revision, cards: next }, preview);
@@ -365,19 +368,29 @@ export async function mountPersonalDashboard(env: ClientActionEnvironment, host:
     const onEdit = (): void => queueMicrotask(s.refresh);
     view.addEventListener("input", onEdit); view.addEventListener("change", onEdit); view.addEventListener("click", onEdit);
     const grip = button("⠿", () => grip.focus(), "personal-grip");
-    grip.draggable = true; grip.title = t("Move card"); grip.setAttribute("aria-label", grip.title);
-    grip.ondragstart = e => { dragged = card.id; e.dataTransfer?.setData("text/plain", card.id); };
-    grip.ondragend = () => { dragged = ""; };
-    article.ondragover = e => { if (editing && dragged) e.preventDefault(); };
-    article.ondrop = e => { if (editing && dragged) { e.preventDefault(); move(dragged, cards.findIndex(c => c.id === card.id)); dragged = ""; } };
+    grip.title = t("Move card"); grip.setAttribute("aria-label", grip.title);
+    const corner = button("◢", () => corner.focus(), "personal-resize");
+    corner.title = t("Resize card"); corner.setAttribute("aria-label", corner.title);
+    const begin = (e: PointerEvent): void => {
+      if (!editing || writing || disposed || cancelDrag || e.button !== 0 || !e.isPrimary) return;
+      cancelDrag = layoutGesture(grid, article, e, s.scope.card, e.currentTarget === corner,
+        index => move(card.id, index), () => { cancelDrag = undefined; });
+    };
+    grip.onpointerdown = corner.onpointerdown = begin;
     const shift = (delta: number): void => move(card.id, cards.findIndex(c => c.id === card.id) + delta);
     grip.onkeydown = e => {
       if (["ArrowUp", "ArrowLeft", "ArrowDown", "ArrowRight"].includes(e.key)) { e.preventDefault(); shift(["ArrowUp", "ArrowLeft"].includes(e.key) ? -1 : 1); }
     };
     const resize = (key: "width" | "height", delta: number): void => {
-      if (writing) return;
+      if (!editing || writing || cancelDrag) return;
       const current = s.scope.card;
-      current[key] = Math.min(12, Math.max(1, current[key] + delta)); size(s);
+      current[key] = span(current[key] + delta); size(s);
+    };
+    corner.onkeydown = e => {
+      if (!["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"].includes(e.key)) return;
+      e.preventDefault();
+      if (e.key === "ArrowUp" || e.key === "ArrowDown") resize("height", e.key === "ArrowUp" ? -1 : 1);
+      else resize("width", (e.key === "ArrowRight") === (getComputedStyle(grid).direction !== "rtl") ? 1 : -1);
     };
     layout.append(grip, button(t("Earlier"), () => shift(-1)), button(t("Later"), () => shift(1)),
       button(t("Narrower"), () => resize("width", -1)), button(t("Wider"), () => resize("width", 1)),
@@ -405,7 +418,7 @@ export async function mountPersonalDashboard(env: ClientActionEnvironment, host:
       keep, chart, reset, button(t("Settings"), () => settings(s)), askCard);
     check.className = "personal-ai";
     bar.append(check, title, status, controls, layout);
-    article.append(bar, note, view);
+    article.append(bar, note, view, corner);
     return s;
   };
   const size = (s: Slot): void => {
@@ -440,6 +453,7 @@ export async function mountPersonalDashboard(env: ClientActionEnvironment, host:
     if (active) for (const s of slots.values()) s.controller?.capture();
   };
   function render(reload = false): void {
+    cancelDrag?.();
     root.classList.toggle("is-arranging", editing);
     arrange.hidden = refresh.hidden = editing; cancel.hidden = saveLayout.hidden = !editing;
     query.disabled = design.disabled = editing;
@@ -492,6 +506,7 @@ export async function mountPersonalDashboard(env: ClientActionEnvironment, host:
       discard: () => { for (const s of slots.values()) if (dirty(s)) s.controller!.discard(); },
     },
     dispose: () => {
+      cancelDrag?.();
       disposed = true; cancelAnimationFrame(firstFrame); analysis.abort(); changes.disconnect(); near?.disconnect(); deferred.clear(); inflight.clear(); queue.length = 0;
       document.removeEventListener("erp:dashboard-assistant-ready", ready);
       for (const s of slots.values()) stop(s);

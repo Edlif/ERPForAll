@@ -82,7 +82,7 @@ Each internal user has a private **My Dashboard** for each current company. The 
 
 1. Open a menu view, set the search, groups, columns or pivot measures, and choose **Add to My Dashboard**. Check the title and choose **Add**. For a new form, save the record first.
 2. Open **My Dashboard**. Use **Keep view** to remember subsequent view changes. Use **Open source** for the original saved screen. Cards read records again under your current access rights.
-3. Select **Edit layout**. Drag a handle, use its arrow keys, or choose **Earlier** or **Later**. Change the width and height with the size buttons. **Save dashboard layout** keeps the arrangement. **Cancel** restores the saved one. Narrow screens stack the cards in reading order.
+3. Select **Edit layout**. Drag **Move card** onto another card to change their order. Drag the bottom corner to resize in grid steps. Press Escape to cancel a drag. Both handles support the arrow keys. You can also use **Earlier**, **Later** and the size buttons. **Save dashboard layout** keeps the arrangement. **Cancel** restores the saved one. Narrow screens stack the cards in reading order.
 4. To remove a card, finish any edits on it, choose **Remove** in layout mode and save. The underlying document stays in the ERP.
 
 You can pin list, form, Kanban, pivot, graph, calendar, Gantt, hierarchy, activity, map and grid views from saved window actions. Interactive reports and dimension analysis can also save their own options. Temporary action results, dialogs, downloads and client actions without a dashboard adapter cannot be pinned.

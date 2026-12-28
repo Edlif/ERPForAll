@@ -8,7 +8,7 @@ kind: "task"
 module: "base"
 version: "next"
 lang: "id"
-source_hash: "bc7efec0827043299291204ecd95a842d073b674e3f7a7f0cf5b2af149676c18"
+source_hash: "0512312c2558e8a21a126acafd53d985b28f3e2c2498e20c535f064e2d09a409"
 models: []
 rpc: []
 spec_ids: []
@@ -83,7 +83,7 @@ Setiap pengguna internal memiliki **Dasbor Saya** yang bersifat pribadi untuk se
 
 1. Buka tampilan dari menu, atur pencarian, kelompok, kolom atau ukuran pivot, lalu pilih **Tambahkan ke Dasbor Saya**. Periksa judul dan pilih **Tambah**. Jika formulir masih baru, simpan dokumen terlebih dahulu.
 2. Buka **Dasbor Saya**. Pilih **Simpan tampilan** untuk mengingat perubahan berikutnya. Pilih **Buka sumber** untuk kembali ke layar asal yang tersimpan. Kartu membaca ulang dokumen sesuai hak akses Anda saat ini.
-3. Pilih **Ubah tata letak**. Seret pegangan kartu, gunakan tombol panah pada pegangan, atau pilih **Geser ke awal** atau **Geser ke akhir**. Sesuaikan lebar dan tinggi dengan tombol ukuran. Pilih **Simpan tata letak** atau **Batal** untuk mengembalikan susunan tersimpan. Pada layar sempit, kartu tersusun dalam satu kolom sesuai urutan baca.
+3. Pilih **Ubah tata letak**. Seret pegangan **Pindahkan kartu** ke kartu tujuan untuk mengubah urutan. Seret sudut bawah kartu untuk mengubah ukuran mengikuti kisi. Tekan Esc untuk membatalkan gerakan. Kedua pegangan juga mendukung tombol panah. Anda tetap bisa memakai tombol pemindahan dan ukuran. Pilih **Simpan tata letak** untuk menyimpan perubahan atau **Batal** untuk mengembalikan susunan sebelumnya. Pada layar sempit, kartu tersusun dalam satu kolom sesuai urutan baca.
 4. Untuk melepas kartu, selesaikan suntingan pada kartu tersebut, pilih **Hapus** saat mengatur tata letak lalu simpan. Dokumen asal tetap ada di ERP.
 
 Anda bisa menyematkan tampilan daftar, formulir, Kanban, pivot, grafik, kalender, Gantt, hierarki, aktivitas, peta dan kisi dari aksi jendela tersimpan. Laporan interaktif dan analisis dimensi juga bisa menyimpan pilihannya sendiri. Hasil aksi sementara, dialog, unduhan dan aksi klien yang belum mendukung dasbor tidak dapat disematkan.

@@ -126,7 +126,15 @@ async function checkShell() {
   await admin.goto(url(fixture.dashboard));
   await admin.locator(".personal-card .list-table tbody [data-record-open]").first().waitFor();
   await admin.getByRole("button",{name:"Edit layout",exact:true}).first().click();
-  await admin.getByRole("button",{name:"Wider",exact:true}).click();
+  const corner = admin.getByRole("button",{name:"Resize card",exact:true});
+  await corner.scrollIntoViewIfNeeded();
+  const box = await corner.boundingBox();
+  const step = await admin.locator(".personal-grid").evaluate(grid =>
+    (grid.getBoundingClientRect().width + parseFloat(getComputedStyle(grid).columnGap)) / 12);
+  await admin.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+  await admin.mouse.down();
+  await admin.mouse.move(box.x + box.width / 2 + step, box.y + box.height / 2 - 108, {steps:6});
+  await admin.mouse.up();
   const resized = admin.waitForResponse(r => r.url().endsWith("/web.personal.dashboard/erp_save_personal_dashboard"));
   await admin.getByRole("button",{name:"Save dashboard layout",exact:true}).click();
   assert.equal((await resized).status(), 200);
@@ -134,6 +142,7 @@ async function checkShell() {
   const personal = admin.locator(".personal-card");
   await personal.locator(".list-table tbody [data-record-open]").first().waitFor();
   assert.equal(await personal.evaluate(node => node.style.getPropertyValue("--card-width")), "7");
+  assert.equal(await personal.evaluate(node => node.style.getPropertyValue("--card-height")), "4");
   await audit(admin,"personal dashboard controls",".personal-toolbar");
   evidence.scenarios.push("Saved a contact list to a private dashboard and restored its resized card");
   phase = "personal-dashboard-drafts";
@@ -149,6 +158,20 @@ async function checkShell() {
   await work.goto(url(fixture.dashboard));
   const forms = work.locator(".personal-card").filter({has:work.locator(".record-form")});
   await forms.nth(1).waitFor();
+  await work.getByRole("button",{name:"Edit layout",exact:true}).click();
+  const tiles = work.locator(".personal-card");
+  const handle = tiles.nth(0).getByRole("button",{name:"Move card"});
+  const destination = tiles.nth(1).locator(".personal-bar");
+  await handle.scrollIntoViewIfNeeded();
+  const source = await handle.boundingBox(), drop = await destination.boundingBox();
+  await work.mouse.move(source.x + 10, source.y + 10);
+  await work.mouse.down();
+  await work.mouse.move(drop.x + 80, drop.y + 10, {steps:10});
+  await work.mouse.up();
+  await tiles.nth(1).locator(".list-table").waitFor();
+  await work.locator(".personal-toolbar").getByRole("button",{name:"Cancel",exact:true}).click();
+  await tiles.nth(0).locator(".list-table").waitFor();
+  evidence.scenarios.push("Reordered cards by dragging and cancelled the layout draft without changing records");
   const field = i => forms.nth(i).locator('.record-form input[name="name"]');
   for (let i = 0; i < 2; i++) {
     const edit = forms.nth(i).locator(".status-btn-edit");

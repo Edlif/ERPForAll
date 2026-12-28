@@ -76,6 +76,7 @@ registerTranslations("id", {
   "Month": "Bulan",
   "More than 32 series. Narrow the filters or remove the series breakdown.": "Ada lebih dari 32 seri. Persempit filter atau hapus pembagian seri.",
   "More than two scales. Separate charts keep every measure legible.": "Ada lebih dari dua skala. Pisahkan grafik agar setiap ukuran mudah dibaca.",
+  "Resize card": "Ubah ukuran kartu",
   "Move card": "Pindahkan kartu",
   "Move down": "Turunkan",
   "Move up": "Naikkan",

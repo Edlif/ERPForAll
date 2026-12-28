@@ -32,8 +32,16 @@
 .personal-content .control-panel [data-control-search] { flex: 1 1 220px; }
 .personal-content .control-panel [data-control-tools] { flex-wrap: wrap; }
 .personal-content .list-results { max-height: none; }
+.personal-grip, .personal-resize { touch-action: none; user-select: none; }
 .personal-grip { cursor: grab; }
-.personal-dashboard.is-arranging .personal-card { border-color: var(--accent); }
+.personal-grip:active { cursor: grabbing; }
+.personal-resize { position: absolute; z-index: 2; inset-inline-end: 0; bottom: 0; width: 32px; height: 32px; padding: 0; cursor: nwse-resize; color: var(--accent); background: var(--surface); border: 0; border-radius: 8px; font-size: 20px; line-height: 1; }
+.personal-resize:dir(rtl) { transform: scaleX(-1); cursor: nesw-resize; }
+.personal-dashboard:not(.is-arranging) .personal-resize { display: none; }
+.personal-dragging, .personal-drop { outline: 3px solid var(--accent); outline-offset: -3px; }
+.personal-drop { outline-style: dashed; }
+.personal-drag-hint { position: fixed; z-index: 1000; pointer-events: none; padding: 5px 10px; border-radius: 6px; color: var(--selected-text); background: var(--selected); border: 1px solid var(--selected-line); white-space: nowrap; max-width: min(240px, 80vw); overflow: hidden; text-overflow: ellipsis; }
+.personal-dashboard.is-arranging .personal-card { position: relative; border-color: var(--accent); }
 .personal-dashboard:not(.is-arranging) .personal-layout, .personal-dashboard.is-arranging .personal-bar > .personal-actions:not(.personal-layout),
 .personal-dashboard:not(.has-assistant) .personal-ai, .personal-dashboard [hidden] { display: none; }
 @media (max-width: 1100px) { .personal-pin span { display: none; } }
