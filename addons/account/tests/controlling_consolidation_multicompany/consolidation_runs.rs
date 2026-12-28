@@ -1100,6 +1100,15 @@ async fn a_run_includes_the_branches_of_its_entities() {
         refusal.contains("Plant Surabaya, a branch of Plant"),
         "{refusal}"
     );
+    tx.execute("UPDATE res_company SET active=false WHERE id=$1", &[&id])
+        .await
+        .unwrap();
+    let refusal = refused(&mut tx, &run.with_user(447755), "action_execute_run").await;
+    assert!(refusal.contains("archived branch"));
+    assert_eq!(text_of(&mut tx, &run, "state").await, "draft");
+    tx.execute("UPDATE res_company SET active=true WHERE id=$1", &[&id])
+        .await
+        .unwrap();
     call(&mut tx, &run, "action_execute_run").await;
     let expected = [("1100", "1400"), ("1250", "0"), ("4100", "-1400")];
     assert_items(&mut tx, &run, &expected).await;

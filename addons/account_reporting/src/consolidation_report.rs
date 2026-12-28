@@ -174,8 +174,12 @@ async fn consolidation_run(cx: &mut ReportCx<'_>, options: &Options) -> Result<O
     if options.date_mode == DateMode::Range {
         domain.push(json!(["date_from", ">=", start]));
     }
+    // A run can include former units and branches. Apply its access rules to
+    // the report selection, which can be narrower than the company switcher.
+    let selected = Value::list(options.companies.iter().copied().map(Value::Int));
     let rows = cx
         .env()
+        .with_context([("allowed_company_ids", selected)])
         .records("account.consolidation.run")?
         .search_with(
             cx.tx(),

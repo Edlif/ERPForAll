@@ -9,9 +9,10 @@ use accounting::*;
 use erp_addon_reporting::runtime;
 use erp_addon_web::metadata_test_support::test_get_views;
 use erp_modules::{InitOptions, ModuleName};
+use erp_orm::ReadGroup;
 use erp_sdk::prelude::*;
 use erp_sdk::serde_json::{Value as Json, json};
-use erp_sdk::{Command, Context, Orm, SUPERUSER_ID, UserId};
+use erp_sdk::{Command, Context, ErrorKind, Load, Orm, SUPERUSER_ID, UserId};
 use erp_testkit::TestDb;
 
 const MODELS: [&str; 4] = [
@@ -155,7 +156,7 @@ async fn group(env: &Env, tx: &mut Transaction, companies: &[i64], code: &str) -
     group.ids()[0]
 }
 
-async fn executed(
+async fn draft_run(
     env: &Env,
     tx: &mut Transaction,
     group: i64,
@@ -167,16 +168,60 @@ async fn executed(
         .set_cell("group_id", Cell::Id(group))
         .set_cell("date_from", Cell::Date(from))
         .set_cell("date_to", Cell::Date(to));
-    let run = env
-        .records("account.consolidation.run")
+    env.records("account.consolidation.run")
         .unwrap()
         .create(tx, vec![vals])
         .await
-        .unwrap();
+        .unwrap()
+}
+
+async fn executed(
+    env: &Env,
+    tx: &mut Transaction,
+    group: i64,
+    name: &str,
+    period: (Date, Date),
+) -> Records {
+    let run = draft_run(env, tx, group, name, period).await;
     run.call::<(), ()>(tx, "action_execute_run", ())
         .await
         .unwrap();
     run
+}
+
+async fn adjustment(run: &Records, tx: &mut Transaction, entity: Option<i64>) -> Records {
+    let mut lines = Vec::new();
+    let group = run.related(tx, "group_id").await.unwrap().ids()[0];
+    for (code, amount) in [("5100", "10"), ("1300", "-10")] {
+        let domain =
+            Domain::from_json(&json!([["group_id", "=", group], ["code", "=", code]])).unwrap();
+        let item = run
+            .env()
+            .records("account.consolidation.account")
+            .unwrap()
+            .search(tx, &domain)
+            .await
+            .unwrap()
+            .ids()[0];
+        let mut line = RawVals::new()
+            .set_cell("consolidation_account_id", Cell::Id(item))
+            .set_cell("amount", Cell::Decimal(num(amount)));
+        if let Some(company) = entity {
+            line = line.set_cell("company_id", Cell::Id(company));
+        }
+        lines.push(Command::create(line));
+    }
+    let vals = RawVals::new()
+        .set_cell("name", text("Unrealised profit"))
+        .set_cell("run_id", Cell::Id(run.ids()[0]))
+        .set_cell("date", Cell::Date(d(2024, 6, 30)))
+        .set_commands("line_ids", lines);
+    run.env()
+        .records("account.consolidation.adjustment")
+        .unwrap()
+        .create(tx, vec![vals])
+        .await
+        .unwrap()
 }
 
 /// The lines of a consolidated report for a period; a balance sheet and the matrix use its end.
@@ -216,6 +261,324 @@ async fn readable(env: &Env, tx: &mut Transaction) -> Vec<i64> {
         counts.push(records.search_count(tx, &Domain::TRUE, None).await.unwrap() as i64);
     }
     counts
+}
+
+async fn remove_unit(env: &Env, tx: &mut Transaction, company: i64) {
+    let domain = Domain::from_json(&json!([["company_id", "=", company]])).unwrap();
+    let units = env
+        .records("account.consolidation.unit")
+        .unwrap()
+        .search(tx, &domain)
+        .await
+        .unwrap();
+    assert_eq!(units.len(), 1);
+    units.unlink(tx).await.unwrap();
+}
+
+/// Check all paths with the same transaction and cache as the authorized reads.
+async fn hidden_outputs(tx: &mut Transaction, full: &Env, partial: &Env) {
+    assert_eq!(readable(partial, tx).await, [0; 4]);
+    for (model, key) in MODELS
+        .into_iter()
+        .zip(["state", "posting_level", "state", "adjustment_id"])
+    {
+        let rows = full
+            .records(model)
+            .unwrap()
+            .search(tx, &Domain::TRUE)
+            .await
+            .unwrap();
+        assert!(!rows.is_empty(), "{model}");
+        rows.read_rows(tx, &[key], Load::Raw).await.unwrap();
+        let denied = rows
+            .with_env(partial.clone())
+            .read_rows(tx, &[key], Load::Raw)
+            .await;
+        assert_eq!(
+            denied.map(drop).unwrap_err().kind(),
+            ErrorKind::Access,
+            "{model}"
+        );
+        let totals = partial
+            .records(model)
+            .unwrap()
+            ._read_group(tx, ReadGroup::new(Domain::TRUE).groupby([key]))
+            .await
+            .unwrap();
+        assert!(totals.is_empty(), "{model}");
+    }
+}
+
+#[test]
+fn draft_adjustments_keep_their_entity_scope_after_a_unit_leaves() {
+    big_stack(|| async {
+        let f = fixture().await;
+        let mut tx = f.orm.begin(f.controller).await.unwrap();
+        let full = active(&tx.env(), &[f.other.company, f.main.company]);
+        let partial = active(&tx.env(), &[f.other.company]);
+        let group = group(&full, &mut tx, &[f.other.company, f.main.company], "DRAFT").await;
+        let period = (d(2024, 1, 1), d(2024, 6, 30));
+        let run = draft_run(&full, &mut tx, group, "First half", period).await;
+        adjustment(&run, &mut tx, Some(f.main.company)).await;
+        remove_unit(&full, &mut tx, f.main.company).await;
+        assert_eq!(readable(&full, &mut tx).await, [1, 0, 1, 2]);
+        assert_eq!(readable(&partial, &mut tx).await, [0; 4]);
+        tx.rollback().await.unwrap();
+        drop(tx);
+        drop(f.orm);
+        f.db.cleanup().await.unwrap();
+    });
+}
+
+#[test]
+fn locked_runs_and_carry_forward_keep_the_original_company_and_branch_scope() {
+    big_stack(locked_sources);
+}
+
+async fn locked_sources() {
+    let f = fixture().await;
+    let (parent, member) = (f.other.company, f.main.company);
+    let mut tx = erp_testkit::begin_audited_fixture(&f.orm, SUPERUSER_ID)
+        .await
+        .unwrap();
+    let branch = tx
+        .env()
+        .records("res.company")
+        .unwrap()
+        .create(
+            &mut tx,
+            vec![
+                RawVals::new()
+                    .set_cell("name", text("Member branch"))
+                    .set_cell("parent_id", Cell::Id(member)),
+            ],
+        )
+        .await
+        .unwrap()
+        .ids()[0];
+    tx.env()
+        .records("res.users")
+        .unwrap()
+        .browse([f.controller.get()])
+        .unwrap()
+        .write(
+            &mut tx,
+            RawVals::new().set_commands("company_ids", [Command::link(rec(branch))]),
+        )
+        .await
+        .unwrap();
+    posted_entry(
+        &mut tx,
+        &f.main,
+        f.main.bank,
+        f.main.income,
+        None,
+        "50",
+        d(2024, 3, 1),
+    )
+    .await;
+    tx.commit().await.unwrap();
+    drop(tx);
+
+    let mut tx = f.orm.begin(f.controller).await.unwrap();
+    let all = [parent, member, branch];
+    let full = active(&tx.env(), &all);
+    let no_branch = active(&tx.env(), &all[..2]);
+    let group = group(&full, &mut tx, &all[..2], "HISTORY").await;
+    let period = (d(2024, 1, 1), d(2024, 6, 30));
+    let run = draft_run(&full, &mut tx, group, "First half", period).await;
+    // The adjustment is group-wide. Its lines alone cannot tell the scope of its source.
+    let entry = adjustment(&run, &mut tx, None).await;
+    try_call(&entry, &mut tx, "action_post_adjustment")
+        .await
+        .unwrap();
+    try_call(&run, &mut tx, "action_execute_run").await.unwrap();
+    for vals in [
+        RawVals::new().set_commands("source_company_ids", [Command::clear()]),
+        RawVals::new().set_cell("source_unverified", Cell::Bool(false)),
+    ] {
+        let saved = run.clone();
+        let error = tx
+            .savepoint(async move |tx| saved.write(tx, vals).await)
+            .await
+            .unwrap_err();
+        assert!(matches!(
+            error.kind(),
+            ErrorKind::Access | ErrorKind::Validation
+        ));
+    }
+    hidden_outputs(&mut tx, &full, &no_branch).await;
+    try_call(&run, &mut tx, "action_lock_run").await.unwrap();
+    remove_unit(&full, &mut tx, member).await;
+    hidden_outputs(&mut tx, &full, &no_branch).await;
+    let dates = ("2024-01-01", "2024-06-30");
+    let reports = [
+        "report_consolidated_pl",
+        "report_consolidated_bs",
+        "report_ic_reconciliation",
+    ];
+    // Keep every company active. Only change the selection inside each report.
+    for name in reports {
+        assert!(
+            !report(&full, &mut tx, name, &all, dates).await.is_empty(),
+            "{name}"
+        );
+        for selection in [&all[..1], &all[..2]] {
+            assert!(
+                report(&full, &mut tx, name, selection, dates)
+                    .await
+                    .is_empty(),
+                "{name}"
+            );
+        }
+    }
+    tx.commit().await.unwrap();
+    drop(tx);
+
+    let mut tx = f.orm.begin(f.reader).await.unwrap();
+    let reader = tx.env();
+    assert_eq!(readable(&reader, &mut tx).await, [0; 4]);
+    for name in reports {
+        assert!(
+            report(&reader, &mut tx, name, &[parent], dates)
+                .await
+                .is_empty(),
+            "{name}"
+        );
+    }
+    tx.rollback().await.unwrap();
+    drop(tx);
+
+    let mut tx = f.orm.begin(f.controller).await.unwrap();
+    let partial = active(&tx.env(), &[parent]);
+    let full = active(&tx.env(), &all);
+    let period = (d(2024, 7, 1), d(2024, 12, 31));
+    let next = draft_run(&partial, &mut tx, group, "Second half", period).await;
+    let carry = "action_carry_adjustments";
+    let denied = try_call(&next, &mut tx, carry).await.unwrap_err();
+    assert_eq!(denied.kind(), ErrorKind::Access);
+    assert_eq!(readable(&partial, &mut tx).await, [1, 0, 0, 0]);
+    let next = next.with_env(full.clone());
+    try_call(&next, &mut tx, carry).await.unwrap();
+    assert!(try_call(&next, &mut tx, carry).await.is_err());
+    assert_eq!(&readable(&full, &mut tx).await[2..], [2, 4]);
+    assert_eq!(readable(&partial, &mut tx).await, [0; 4]);
+    tx.commit().await.unwrap();
+    drop(tx);
+    legacy_sources(&f, all).await;
+    upgrade_legacy_schema(&f, all).await;
+    drop(f.orm);
+    f.db.cleanup().await.unwrap();
+}
+
+/// Exercise registry installation and migration order with the 1.51 storage layout.
+async fn upgrade_legacy_schema(f: &Fixture, companies: [i64; 3]) {
+    let mut tx = erp_testkit::begin_audited_fixture(&f.orm, SUPERUSER_ID)
+        .await
+        .unwrap();
+    let hash = format!("addon-v1:{:064}", 151);
+    for sql in [
+        "DROP TABLE account_consolidation_run_source_rel",
+        "ALTER TABLE account_consolidation_run DROP COLUMN source_unverified",
+        "UPDATE account_consolidation_run SET review_notes=NULL",
+        "UPDATE ir_module_module SET latest_version='1.51.0' WHERE name='account'",
+    ] {
+        tx.execute(sql, &[]).await.unwrap();
+    }
+    tx.execute(
+        "UPDATE installed_addon_identity SET content_hash=$1 WHERE name='account'",
+        &[&hash],
+    )
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+    let mut previous = identities();
+    let module = ModuleName::new("account").unwrap();
+    previous.insert(module.clone(), hash);
+    let target = system(&f.db, Some(previous));
+    let upgraded =
+        Box::pin(target.button_immediate_upgrade(&target.system_env(Context::new()), &[module]))
+            .await
+            .unwrap();
+    assert!(upgraded.post_commit.is_clean());
+    let secured = policy_orm(&f.db, &upgraded.orm).await;
+    let mut tx = secured.begin(f.controller).await.unwrap();
+    let full = active(&tx.env(), &companies);
+    let partial = active(&tx.env(), &companies[..2]);
+    assert_eq!(readable(&full, &mut tx).await[0], 2);
+    hidden_outputs(&mut tx, &full, &partial).await;
+    tx.rollback().await.unwrap();
+}
+
+/// Recreate the pre-upgrade shape of both periods. Only the member's translated
+/// lines can now establish which branch contributed to the locked period.
+async fn legacy_sources(f: &Fixture, companies: [i64; 3]) {
+    let previous = erp_sdk::migrations::SemverVersion::new(1, 51, 0);
+    for notes in [None, Some("Legacy review")] {
+        let mut tx = erp_testkit::begin_audited_fixture(&f.orm, SUPERUSER_ID)
+            .await
+            .unwrap();
+        tx.execute("DELETE FROM account_consolidation_run_source_rel", &[])
+            .await
+            .unwrap();
+        tx.execute(
+            "UPDATE account_consolidation_run SET review_notes = $1 WHERE state = 'locked'",
+            &[&notes],
+        )
+        .await
+        .unwrap();
+        let audit = "SELECT jsonb_agg(to_jsonb(r) - 'source_unverified' ORDER BY id)::text
+                     FROM account_consolidation_run r";
+        let before: String = tx.query(audit, &[]).await.unwrap()[0].get(0);
+        for _ in 0..2 {
+            erp_addon_account::consolidation::engine::backfill_run_sources(&mut tx, &previous)
+                .await
+                .unwrap();
+        }
+        let after: String = tx.query(audit, &[]).await.unwrap()[0].get(0);
+        assert!(before == after, "backfill changed historical run data");
+        tx.commit().await.unwrap();
+        drop(tx);
+
+        let mut tx = f.orm.begin(f.controller).await.unwrap();
+        let full = active(&tx.env(), &companies);
+        if notes.is_some() {
+            // A free-text source cannot be reconstructed even for a current group member.
+            assert_eq!(readable(&full, &mut tx).await, [0; 4]);
+        } else {
+            let partial = active(&tx.env(), &companies[..2]);
+            assert_eq!(readable(&full, &mut tx).await[0], 2);
+            hidden_outputs(&mut tx, &full, &partial).await;
+        }
+        tx.rollback().await.unwrap();
+        if notes.is_none() {
+            // A legacy carry may have been linked before its source was posted.
+            // Executing as a privileged user must not make the result public.
+            let mut tx = erp_testkit::begin_audited_fixture(&f.orm, SUPERUSER_ID)
+                .await
+                .unwrap();
+            tx.execute(
+                "UPDATE account_consolidation_adjustment SET state='draft' WHERE carried_from_id IS NULL",
+                &[],
+            )
+            .await
+            .unwrap();
+            erp_addon_account::consolidation::engine::backfill_run_sources(&mut tx, &previous)
+                .await
+                .unwrap();
+            let id: i64 = tx.query(
+                "SELECT id::int8 FROM account_consolidation_run WHERE state='draft' AND source_unverified",
+                &[],
+            ).await.unwrap()[0].get(0);
+            let run = tx.env().records(MODELS[0]).unwrap().browse([id]).unwrap();
+            try_call(&run, &mut tx, "action_execute_run").await.unwrap();
+            assert_eq!(
+                run.cell(&mut tx, "source_unverified").await.unwrap(),
+                Cell::Bool(true)
+            );
+            tx.rollback().await.unwrap();
+        }
+    }
 }
 
 #[test]
@@ -285,32 +648,7 @@ async fn differences_and_readers() {
         )),
         "{message}"
     );
-    let item = |code: &'static str| Domain::from_json(&json!([["code", "=", code]])).unwrap();
-    let mut lines = Vec::new();
-    for (code, amount) in [("5100", "10"), ("1300", "-10")] {
-        let item = env
-            .records("account.consolidation.account")
-            .unwrap()
-            .search(&mut tx, &item(code))
-            .await
-            .unwrap()
-            .ids()[0];
-        lines.push(Command::create(
-            RawVals::new()
-                .set_cell("consolidation_account_id", Cell::Id(item))
-                .set_cell("amount", Cell::Decimal(num(amount))),
-        ));
-    }
-    let adjustment = RawVals::new()
-        .set_cell("name", text("Unrealised profit"))
-        .set_cell("run_id", Cell::Id(run.ids()[0]))
-        .set_cell("date", Cell::Date(d(2024, 6, 30)))
-        .set_commands("line_ids", lines);
-    env.records("account.consolidation.adjustment")
-        .unwrap()
-        .create(&mut tx, vec![adjustment])
-        .await
-        .unwrap();
+    adjustment(&run, &mut tx, None).await;
     let seen = readable(&env, &mut tx).await;
     assert!(seen[0] == 1 && seen[1] > 0, "{seen:?}");
     assert_eq!(&seen[2..], [1, 2]);

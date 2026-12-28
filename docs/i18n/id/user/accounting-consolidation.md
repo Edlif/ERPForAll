@@ -8,7 +8,7 @@ kind: "task"
 module: "account"
 version: "next"
 lang: "id"
-source_hash: "d0188d97f3f84771d2c328632786753d28691f5e4ed15913f4249d6f637dda5a"
+source_hash: "59dea87644bc852d4c470f87fe2310e8d4445a92be61d56d764ea64d47f0c978"
 models: []
 rpc: []
 spec_ids: []
@@ -77,6 +77,10 @@ Bila organisasi Anda menjalankan perusahaan induk beserta satu atau beberapa ana
 
 <a id="review-consolidated-statements"></a>
 ## Meninjau Laporan Konsolidasian dan Matriks IC
+
+Pilih semua perusahaan anggota grup saat ini serta setiap perusahaan dan cabang yang datanya masuk ke hasil konsolidasi, termasuk yang sudah keluar dari grup. Pilih semuanya di pemilih perusahaan dan filter laporan. Penyesuaian yang dibawa ke periode berikutnya juga memerlukan akses ke perusahaan dalam konsolidasi asalnya.
+
+Accounting 1.52 menelusuri sumber konsolidasi lama dari entri yang tersimpan. Jika sumbernya belum bisa dipastikan, hanya superuser yang dapat meninjau hasilnya. Setelah memeriksa grup dan periode, superuser dapat menjalankan ulang konsolidasi yang belum terkunci. Hasil yang terkunci beserta riwayat auditnya tetap utuh.
 
 Buka **Accounting → More → Consolidation**. Baris pertama setiap laporan menyebut proses konsolidasi beserta grup, periode dan statusnya. Jika beberapa proses memenuhi periode pilihan, laporan mengutamakan tanggal akhir paling baru, lalu durasi terpanjang, kemudian status terkunci sebelum status dalam peninjauan. Jika dua grup mencakup perusahaan yang persis sama, sistem memilih satu hasil dari keduanya. Jika setara, hasil terbaru yang tampil.
 

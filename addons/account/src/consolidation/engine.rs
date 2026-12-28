@@ -99,7 +99,7 @@ pub fn pair_ic_balances_inc(
 }
 
 /// The figures of a run that only an execution writes.
-const RUN_RESULTS: [&str; 8] = [
+const RUN_RESULTS: [&str; 10] = [
     "total_assets",
     "total_liabilities_equity",
     "balance_check_diff",
@@ -108,10 +108,14 @@ const RUN_RESULTS: [&str; 8] = [
     "total_nci_profit",
     "group_net_profit",
     "review_notes",
+    "source_company_ids",
+    "source_unverified",
 ];
 
 fn ensure_no_results(vals: &RawVals) -> Result<()> {
-    if RUN_RESULTS.iter().any(|name| vals.contains(name)) {
+    if RUN_RESULTS.iter().any(|name| vals.contains(name))
+        || vals.commands("source_company_ids").is_some()
+    {
         return Err(Error::validation(
             "The totals of a consolidation run are calculated by Execute Consolidation and cannot be entered.",
         ));
@@ -271,6 +275,89 @@ async fn open_ic_differences(
     )))
 }
 
+/// Replace the evidence together with the results, never when the group or period changes.
+/// A later carry can skip a company when its adjustment lines net to zero. Keep the complete
+/// source of the locked period, including any earlier carries, even in that case.
+async fn replace_run_sources(
+    tx: &mut Transaction,
+    run_id: i64,
+    sources: BTreeSet<i64>,
+) -> Result<()> {
+    tx.execute(
+        "DELETE FROM account_consolidation_run_source_rel WHERE run_id = $1",
+        &[&run_id],
+    )
+    .await?;
+    tx.execute(
+        "INSERT INTO account_consolidation_run_source_rel (run_id, company_id) \
+         SELECT $1::int8, unnest($2::int8[]) \
+         UNION SELECT $1, rel.company_id \
+         FROM account_consolidation_adjustment c \
+         JOIN account_consolidation_adjustment a ON a.id = c.carried_from_id \
+         JOIN account_consolidation_run_source_rel rel ON rel.run_id = a.run_id \
+         WHERE c.run_id = $1",
+        &[&run_id, &sources.into_iter().collect::<Vec<_>>()],
+    )
+    .await?;
+    Ok(())
+}
+
+/// Older runs folded branches into their entities. Company parentage is immutable, so the
+/// descendants of the units on the surviving entries are a conservative bound. A free-text
+/// review or totals without source entries cannot establish such a bound. Keep those results
+/// private until a privileged re-execution. Never rewrite accounting entries or audit fields.
+#[erp_sdk::migration(addon = "account", version = "1.52", stage = post)]
+pub async fn backfill_run_sources(
+    tx: &mut Transaction,
+    _from: &erp_sdk::migrations::SemverVersion,
+) -> Result<()> {
+    tx.execute(
+        "UPDATE account_consolidation_run r SET source_unverified = true \
+         WHERE NOT EXISTS (SELECT 1 FROM account_consolidation_run_source_rel s WHERE s.run_id = r.id) \
+           AND (NULLIF(r.review_notes, '') IS NOT NULL OR \
+             EXISTS (SELECT 1 FROM account_consolidation_line l WHERE l.run_id = r.id \
+                     AND l.posting_level <> '10_manual_adjustment' AND l.company_id IS NULL) OR \
+             ((r.state <> 'draft' OR EXISTS (SELECT 1 FROM account_consolidation_line l WHERE l.run_id = r.id) \
+                OR 0 <> ANY(ARRAY[r.total_assets, r.total_liabilities_equity, r.balance_check_diff, \
+                                  r.total_cta, r.total_nci_equity, r.total_nci_profit, r.group_net_profit])) \
+              AND NOT EXISTS (SELECT 1 FROM account_consolidation_line l \
+                              WHERE l.run_id = r.id AND l.posting_level = '00_translated' AND l.company_id IS NOT NULL)))",
+        &[],
+    ).await?;
+    tx.execute(
+        "WITH RECURSIVE sources(run_id, company_id) AS ( \
+            SELECT l.run_id, src.id FROM account_consolidation_line l \
+            CROSS JOIN LATERAL (VALUES (l.company_id), (l.trading_partner_company_id)) src(id) \
+            WHERE src.id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM account_consolidation_run_source_rel s WHERE s.run_id = l.run_id) \
+            UNION SELECT s.run_id, c.id FROM sources s JOIN res_company c ON c.parent_id = s.company_id \
+         ) INSERT INTO account_consolidation_run_source_rel (run_id, company_id) \
+         SELECT run_id, company_id FROM sources \
+         UNION SELECT a.run_id, l.company_id FROM account_consolidation_adjustment_line l \
+         JOIN account_consolidation_adjustment a ON a.id = l.adjustment_id \
+         WHERE a.state = 'posted' AND l.company_id IS NOT NULL \
+           AND NOT EXISTS (SELECT 1 FROM account_consolidation_run_source_rel s WHERE s.run_id = a.run_id) \
+         ON CONFLICT DO NOTHING",
+        &[],
+    ).await?;
+    tx.execute(
+        "WITH RECURSIVE carries(target, source, posted) AS ( \
+            SELECT c.run_id, a.run_id, a.state = 'posted' FROM account_consolidation_adjustment c \
+            JOIN account_consolidation_adjustment a ON a.id = c.carried_from_id \
+            UNION SELECT p.target, a.run_id, a.state = 'posted' FROM carries p \
+            JOIN account_consolidation_adjustment c ON c.run_id = p.source \
+            JOIN account_consolidation_adjustment a ON a.id = c.carried_from_id \
+         ), copied AS ( \
+            INSERT INTO account_consolidation_run_source_rel (run_id, company_id) \
+            SELECT p.target, s.company_id FROM carries p \
+            JOIN account_consolidation_run_source_rel s ON s.run_id = p.source ON CONFLICT DO NOTHING \
+         ) UPDATE account_consolidation_run r SET source_unverified = true FROM carries p \
+           JOIN account_consolidation_run s ON s.id = p.source \
+           WHERE r.id = p.target AND (NOT p.posted OR s.source_unverified OR s.state <> 'locked' OR r.group_id <> s.group_id)",
+        &[],
+    ).await?;
+    Ok(())
+}
+
 /// 1.51 calculates a run in another way: with the rates of each month and day, investments at every
 /// level, and the adjustments that were posted after the execution. An executed run would be locked
 /// with the figures of the old way, so it has to be executed again. Locked runs stay as they are.
@@ -296,6 +383,22 @@ pub async fn reopen_executed_runs(
     order = "date_to desc, id desc"
 )]
 pub struct AccountConsolidationRun {
+    /// Sources of the last execution, including branches folded into a unit and carried entries.
+    #[field(
+        many2many,
+        comodel = "res.company",
+        relation = "account_consolidation_run_source_rel",
+        column1 = "run_id",
+        column2 = "company_id",
+        ondelete = "restrict",
+        groups = ".",
+        readonly = true,
+        copy = false
+    )]
+    pub source_company_ids: Vec<RecId>,
+    /// A legacy result whose sources could not be recovered safely.
+    #[field(boolean, groups = ".", readonly = true, copy = false, default = false)]
+    pub source_unverified: bool,
     /// Run name (e.g. "FY2026 Consolidated Financial Statements").
     #[field(char, required = true, string = "Run Name")]
     pub name: Option<Arc<str>>,
@@ -485,6 +588,7 @@ impl AccountConsolidationRun {
         sup: Super,
     ) -> Result<()> {
         if !this.env().su() {
+            this.as_records().check_access(tx, Operation::Write).await?;
             ensure_no_results(&vals)?;
             if vals.contains("state") {
                 return Err(Error::validation(
@@ -548,6 +652,9 @@ impl AccountConsolidationRun {
         sup: Super,
     ) -> Result<()> {
         if !this.env().su() {
+            this.as_records()
+                .check_access(tx, Operation::Unlink)
+                .await?;
             let ids: Vec<i64> = this.as_records().ids().to_vec();
             if !ids.is_empty() {
                 tx.flush().await?;
@@ -726,6 +833,7 @@ impl AccountConsolidationRun {
         // company above it that is an entity.
         let mut entity_of: BTreeMap<i64, i64> =
             units.iter().map(|u| (u.company_id, u.company_id)).collect();
+        let mut sources: BTreeSet<i64> = entity_of.keys().copied().collect();
         let branches = tx
             .query(
                 "SELECT c.id::int8, c.name::text, COALESCE(c.active, true), e.company_id::int8 \
@@ -743,14 +851,20 @@ impl AccountConsolidationRun {
             let branch: i64 = row.try_get(0).map_err(db)?;
             let active: bool = row.try_get(2).map_err(db)?;
             let entity: i64 = row.try_get(3).map_err(db)?;
-            // Nobody can work in an archived branch, and its entries still belong to the entity.
-            if active
-                && !run.env().su()
-                && !allowed_companies.contains(&branch)
-                && units
-                    .iter()
-                    .any(|u| u.company_id == entity && u.method != "equity")
-            {
+            // Archived branches still contribute. Refuse before replacing results that
+            // the caller could no longer read with the resulting company scope.
+            let included = units
+                .iter()
+                .any(|u| u.company_id == entity && u.method != "equity");
+            if included {
+                sources.insert(branch);
+            }
+            if included && !run.env().su() && !allowed_companies.contains(&branch) {
+                if !active {
+                    return Err(Error::access(
+                        "This run includes an archived branch. Ask an administrator to review its access before consolidating.",
+                    ));
+                }
                 return Err(Error::access(format!(
                     "The run includes the entries of {}, a branch of {}. Select this branch in the company switcher too, or ask for access to it.",
                     row.try_get::<_, String>(1).map_err(db)?,
@@ -1821,6 +1935,7 @@ impl AccountConsolidationRun {
         for arow in adj_rows {
             let fs_id: i64 = arow.try_get(1).map_err(db)?;
             let co_id: Option<i64> = arow.try_get(2).map_err(db)?;
+            sources.extend(co_id);
             let amt = quantize_inc(arow.try_get(3).map_err(db)?, group_inc)?;
             let lbl: String = arow.try_get(4).map_err(db)?;
             if amt.is_zero() {
@@ -2041,6 +2156,12 @@ impl AccountConsolidationRun {
             .execute(
                 "UPDATE account_consolidation_run \
                  SET state = 'executed', total_assets = $2, total_liabilities_equity = $3, \
+                     source_unverified = EXISTS ( \
+                         SELECT 1 FROM account_consolidation_adjustment c \
+                         JOIN account_consolidation_adjustment a ON a.id = c.carried_from_id \
+                         JOIN account_consolidation_run s ON s.id = a.run_id \
+                         WHERE c.run_id = $1 AND (s.source_unverified OR a.state <> 'posted' \
+                            OR s.state <> 'locked' OR s.group_id <> account_consolidation_run.group_id)), \
                      balance_check_diff = $4, total_cta = $5, total_nci_equity = $6, \
                      total_nci_profit = $7, group_net_profit = $8, review_notes = $10, \
                      write_uid = $9, write_date = now() AT TIME ZONE 'UTC' \
@@ -2064,6 +2185,7 @@ impl AccountConsolidationRun {
                 "Consolidation run was locked concurrently and cannot be re-executed.",
             ));
         }
+        replace_run_sources(tx, run_id, sources).await?;
         tx.invalidate_records(
             run.as_records(),
             Some(&[&["state", "line_ids"], &RUN_RESULTS[..]].concat()),
@@ -2122,6 +2244,10 @@ impl AccountConsolidationRun {
             ));
         };
         let source: i64 = row.try_get(0).map_err(db)?;
+        run.as_records()
+            .browse([source])?
+            .check_access(tx, Operation::Read)
+            .await?;
         let source_name: String = row.try_get(1).map_err(db)?;
         let earlier: bool = row.try_get(2).map_err(db)?;
         let rows = tx
@@ -2345,6 +2471,43 @@ pub struct AccountConsolidationAdjustment {
 
 #[methods(AccountConsolidationAdjustment, addon = "account")]
 impl AccountConsolidationAdjustment {
+    /// A carry can only refer to a readable, final source in this group.
+    #[constrains("run_id", "carried_from_id")]
+    async fn _check_carry_source(
+        this: &RecordSet<AccountConsolidationAdjustment>,
+        tx: &mut Transaction,
+    ) -> Result<()> {
+        tx.flush().await?;
+        let rows = tx.query(
+            "SELECT a.id::int8, a.state = 'posted' AND s.state = 'locked' AND s.group_id = t.group_id \
+             FROM account_consolidation_adjustment c \
+             JOIN account_consolidation_adjustment a ON a.id = c.carried_from_id \
+             JOIN account_consolidation_run s ON s.id = a.run_id \
+             JOIN account_consolidation_run t ON t.id = c.run_id \
+             WHERE c.id = ANY($1::int8[])",
+            &[&this.as_records().ids()],
+        ).await?;
+        if rows.is_empty() {
+            return Ok(());
+        }
+        let sources = rows
+            .iter()
+            .map(|r| r.try_get::<_, i64>(0).map_err(db))
+            .collect::<Result<Vec<_>>>()?;
+        this.as_records()
+            .browse(sources)?
+            .check_access(tx, Operation::Read)
+            .await?;
+        for row in rows {
+            if !row.try_get::<_, bool>(1).map_err(db)? {
+                return Err(Error::validation(
+                    "Carry a posted adjustment from a locked run of the same group.",
+                ));
+            }
+        }
+        Ok(())
+    }
+
     #[method(override)]
     async fn default_get(
         this: &RecordSet<AccountConsolidationAdjustment>,
@@ -2384,6 +2547,11 @@ impl AccountConsolidationAdjustment {
             }
             if !run_ids.is_empty() {
                 let ids: Vec<i64> = run_ids.into_iter().collect();
+                this.env()
+                    .records("account.consolidation.run")?
+                    .browse(ids.iter().copied())?
+                    .check_access(tx, Operation::Read)
+                    .await?;
                 let rows = tx
                     .query(
                         "SELECT group_id::int8, state::text FROM account_consolidation_run WHERE id = ANY($1::int8[])",
@@ -2413,6 +2581,12 @@ impl AccountConsolidationAdjustment {
         sup: Super,
     ) -> Result<()> {
         if !this.env().su() {
+            this.as_records().check_access(tx, Operation::Write).await?;
+            if vals.contains("carried_from_id") {
+                return Err(Error::validation(
+                    "An adjustment's carry source cannot be changed.",
+                ));
+            }
             if vals.contains("state") {
                 return Err(Error::validation(
                     "Consolidation adjustment status must be changed through the Post action.",
@@ -2425,6 +2599,13 @@ impl AccountConsolidationAdjustment {
                     Some(Cell::Id(run)) => Some(*run),
                     _ => None,
                 };
+                if let Some(id) = target {
+                    this.env()
+                        .records("account.consolidation.run")?
+                        .browse([id])?
+                        .check_access(tx, Operation::Read)
+                        .await?;
+                }
                 let rows = tx
                     .query(
                         "SELECT a.state::text, r.group_id::int8, r.state::text, \
@@ -2474,6 +2655,9 @@ impl AccountConsolidationAdjustment {
         sup: Super,
     ) -> Result<()> {
         if !this.env().su() {
+            this.as_records()
+                .check_access(tx, Operation::Unlink)
+                .await?;
             let ids: Vec<i64> = this.as_records().ids().to_vec();
             if !ids.is_empty() {
                 tx.flush().await?;
@@ -2652,7 +2836,7 @@ pub struct AccountConsolidationAdjustmentLine {
 
 #[methods(AccountConsolidationAdjustmentLine, addon = "account")]
 impl AccountConsolidationAdjustmentLine {
-    #[constrains("adjustment_id", "consolidation_account_id")]
+    #[constrains("adjustment_id", "consolidation_account_id", "company_id")]
     async fn _check_line_group(
         this: &RecordSet<AccountConsolidationAdjustmentLine>,
         tx: &mut Transaction,
@@ -2662,6 +2846,8 @@ impl AccountConsolidationAdjustmentLine {
         if ids.is_empty() {
             return Ok(());
         }
+        // A newly attributed line must not move its run outside the editor's scope.
+        this.as_records().check_access(tx, Operation::Read).await?;
         let bad = tx
             .query(
                 "SELECT l.id::int8 \
@@ -2698,6 +2884,11 @@ impl AccountConsolidationAdjustmentLine {
             }
             if !adj_ids.is_empty() {
                 let ids: Vec<i64> = adj_ids.into_iter().collect();
+                this.env()
+                    .records("account.consolidation.adjustment")?
+                    .browse(ids.iter().copied())?
+                    .check_access(tx, Operation::Read)
+                    .await?;
                 let rows = tx
                     .query(
                         "SELECT a.state::text, r.group_id::int8, r.state::text \
@@ -2731,6 +2922,7 @@ impl AccountConsolidationAdjustmentLine {
         sup: Super,
     ) -> Result<()> {
         if !this.env().su() {
+            this.as_records().check_access(tx, Operation::Write).await?;
             let ids: Vec<i64> = this.as_records().ids().to_vec();
             if !ids.is_empty() {
                 tx.flush().await?;
@@ -2774,6 +2966,9 @@ impl AccountConsolidationAdjustmentLine {
         sup: Super,
     ) -> Result<()> {
         if !this.env().su() {
+            this.as_records()
+                .check_access(tx, Operation::Unlink)
+                .await?;
             let ids: Vec<i64> = this.as_records().ids().to_vec();
             if !ids.is_empty() {
                 tx.flush().await?;

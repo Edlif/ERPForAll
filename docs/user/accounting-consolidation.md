@@ -81,6 +81,10 @@ When your organization operates a holding company and one or more subsidiaries�
 <a id="review-consolidated-statements"></a>
 ## Reviewing Consolidated Reports and the IC Matrix
 
+Select the current group companies and every company and branch that contributed to the run, including those that have since left the group. Include them in both the company switcher and the report filter. A carried adjustment also requires access to the companies of its original run.
+
+Accounting 1.52 reconstructs the sources of older runs from their entries. If the sources cannot be verified, only the superuser can review the run. A superuser can execute an unlocked run again after checking the group and period. Locked results and their audit history stay intact.
+
 Open **Accounting → More → Consolidation** to review group-level outputs. The first line of each report names the run that it shows, with its group, period and status. Of several runs that fit the chosen period, the report takes the one that ends last, then the longest, and a locked run before one in review. When two groups have exactly the same companies, their runs count together and only one of them is shown, on a tie the newest.
 
 * **Consolidated Balance Sheet**: Presents group financial position after FX translation, IC eliminations, and NCI allocation.
