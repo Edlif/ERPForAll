@@ -518,6 +518,29 @@ async fn membership(tx: &mut Transaction, seller: i64) -> i64 {
         .get(0)
 }
 
+/// Compare each shipped definition and its last edit separately, in stable XML ID order.
+async fn crm_report_definitions(tx: &mut Transaction) -> Vec<(String, String)> {
+    let rows = tx
+        .query(
+            "SELECT (data - 'write_uid' - 'write_date')::text,
+                    jsonb_build_array(data->'write_uid', data->'write_date')::text
+             FROM (
+                 SELECT d.name, to_jsonb(r) AS data FROM reporting_report r
+                 JOIN ir_model_data d ON d.model='reporting.report' AND d.res_id=r.id
+                 WHERE d.module='crm'
+                 UNION ALL
+                 SELECT d.name, to_jsonb(c) FROM reporting_report_column c
+                 JOIN ir_model_data d ON d.model='reporting.report.column' AND d.res_id=c.id
+                 WHERE d.module='crm'
+             ) definitions ORDER BY name",
+            &[],
+        )
+        .await
+        .unwrap();
+    assert_eq!(rows.len(), 7, "two CRM reports and five columns");
+    rows.iter().map(|row| (row.get(0), row.get(1))).collect()
+}
+
 #[test]
 fn upgrading_crm_twice_keeps_bookings_and_checks_existing_custom_expressions() {
     run(async {
@@ -535,6 +558,36 @@ fn upgrading_crm_twice_keeps_bookings_and_checks_existing_custom_expressions() {
         let mut tx = installed.orm.begin(SUPERUSER_ID).await.unwrap();
         let line = xmlid(&mut tx, "sale_crm", "forecast_bookings").await;
         let shipped = xmlid(&mut tx, "sale_crm", "forecast_booking_amount").await;
+        // Two older labels need a real update. The other definitions must retain
+        // their audit fields on both passes, and the repaired ones on the second.
+        let expected = crm_report_definitions(&mut tx).await;
+        for (model, name) in [
+            ("reporting.report", "forecast_report"),
+            ("reporting.report.column", "forecast_report_col_deals"),
+        ] {
+            let id = xmlid(&mut tx, "crm", name).await;
+            tx.env()
+                .records(model)
+                .unwrap()
+                .browse([id])
+                .unwrap()
+                .write(
+                    &mut tx,
+                    RawVals::new().set_cell("name", Cell::Str("Previous label".into())),
+                )
+                .await
+                .unwrap();
+        }
+        tx.flush().await.unwrap();
+        let mut before = crm_report_definitions(&mut tx).await;
+        assert_eq!(
+            before
+                .iter()
+                .zip(&expected)
+                .filter(|(a, b)| a.0 != b.0)
+                .count(),
+            2
+        );
         // Aggregates on a grouped line must select the same orders.
         let domain = tx
             .env()
@@ -581,6 +634,19 @@ fn upgrading_crm_twice_keeps_bookings_and_checks_existing_custom_expressions() {
             let order = upgraded.orm.registry().model("sale.order").unwrap();
             assert!(order.field("crm_booking_amount").is_some());
             let mut tx = upgraded.orm.begin(SUPERUSER_ID).await.unwrap();
+            let after = crm_report_definitions(&mut tx).await;
+            for ((old, new), original) in before.iter().zip(&after).zip(&expected) {
+                assert!(
+                    new.0 == original.0,
+                    "CRM must restore the shipped definition"
+                );
+                assert_eq!(
+                    old.0 == new.0,
+                    old.1 == new.1,
+                    "audit must follow real edits"
+                );
+            }
+            before = after;
             assert_eq!(xmlid(&mut tx, "sale_crm", "forecast_bookings").await, line);
             assert_eq!(
                 xmlid(&mut tx, "sale_crm", "forecast_booking_amount").await,
