@@ -783,12 +783,20 @@ impl WebApp {
         let path = canonical_path(request.uri().path());
         let content_route = path.starts_with(content::CONTENT_PREFIX);
         let secret_route = path == vault::PATH || session_secret::target(&path).is_some();
+        let requires_https = self.config.proxy().requires_https();
         let mut response = Box::pin(self.handle_identified(peer, request)).await;
         if content_route {
             content::apply_attachment_class(&mut response);
         }
         if secret_route {
             session_secret::protect(&mut response);
+        }
+        // Cover redirects and error pages too. Only the configured transport can opt a host in.
+        if requires_https {
+            response.headers_mut().insert(
+                header::STRICT_TRANSPORT_SECURITY,
+                HeaderValue::from_static("max-age=86400"),
+            );
         }
         response
     }

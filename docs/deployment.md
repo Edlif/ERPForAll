@@ -659,9 +659,33 @@ proxy_token_file = 'proxy-token'
 
 Create the token with `openssl rand -hex 32 > proxy-token` (mode 600). `public_origin` must use `https`. The server
 accepts a request only from a listed proxy address that sends the token in exactly one `X-Erp-Proxy-Token` header, and
-it rejects requests that carry the standardised `Forwarded` header (the example clears it). An nginx example (not run; adapt names and certificates):
+it rejects requests that carry the standardised `Forwarded` header (the example clears it).
+
+In authenticated proxy mode the application sends `Strict-Transport-Security: max-age=86400` on
+responses, including redirects and errors. Browsers remember HTTPS for this host across **all ports**
+for one day after each HTTPS response. Check other services on the host before upgrading. The default
+leaves subdomains and preload out. Direct loopback mode does not enable HSTS.
+
+If your TLS proxy already manages HSTS, keep its existing policy and suppress the upstream field
+with `proxy_hide_header Strict-Transport-Security` in nginx. Return exactly one HSTS field on HTTPS
+responses, including errors generated at the proxy. Keep HTTP redirects free of HSTS.
+See [RFC 6797 §7](https://www.rfc-editor.org/rfc/rfc6797.html#section-7).
+
+The example below forwards [WebSocket upgrades](https://nginx.org/en/docs/http/websocket.html)
+only for the bus endpoint. Keep the browser's original `Origin` header so the application can check
+it against `public_origin`. Adapt the names and certificates and validate the example with `nginx -t`
+before reloading. Place both maps in the `http` block.
 
 ```nginx
+map "$uri:$http_upgrade" $erp_upgrade {
+    default "";
+    ~^/erp/bus/websocket:(?i:websocket)$ websocket;
+}
+map $erp_upgrade $erp_connection {
+    default "";
+    websocket upgrade;
+}
+
 server {
     listen 443 ssl;
     server_name erp.example.com;
@@ -670,8 +694,12 @@ server {
 
     location / {
         proxy_pass http://127.0.0.1:8069;
+        proxy_http_version 1.1;
+        proxy_set_header Upgrade $erp_upgrade;
+        proxy_set_header Connection $erp_connection;
         proxy_set_header Host $host;
         proxy_set_header X-Forwarded-For $remote_addr;
+        proxy_set_header X-Forwarded-Host "";
         proxy_set_header X-Forwarded-Proto https;
         proxy_set_header Forwarded "";
         proxy_set_header X-Erp-Proxy-Token "the-64-hex-characters-from-proxy-token";
