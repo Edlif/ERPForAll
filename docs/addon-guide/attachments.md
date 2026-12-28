@@ -281,6 +281,7 @@ and opens the bytes). There is no entry that returns bytes by id without the che
 route yet: `/web/image`, model/id/field paths, `access_token` and public files, URL-attachment
 redirects.
 
+<a id="preview-a-spreadsheet"></a>
 ### Preview a spreadsheet
 
 Open a stored XLSX from the chatter attachment panel or **Preview** in Documents. The document
