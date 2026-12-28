@@ -8,7 +8,7 @@ kind: "task"
 module: "quality_control"
 version: "next"
 lang: "id"
-source_hash: "2cffae52e341939692679ba4265e12e7142b7051c7125108b52235ecf049ce79"
+source_hash: "2ab0f2d5316b65f48b76ef9be05e254a8ec362241445f6ad4234b915865e55b5"
 models: []
 rpc: []
 spec_ids: []
@@ -43,6 +43,19 @@ Penjualan dan pengembalian di kasir, posting produksi serta paket produk membuat
 3. Untuk pemeriksaan *Measure*, masukkan hasil ukur lalu klik **Check Measurement**. Nilai toleransi menentukan hasil sehingga tombol **Pass** tidak tersedia. Hanya manajer persediaan yang boleh mengubah jenis atau toleransi dari titik kontrol.
 
 ![Daftar Quality Checks menampilkan seluruh inspeksi gudang terjadwal maupun selesai beserta produk, tim, dan statusnya.](../../../assets/user-manual/inventory/quality-checks.webp)
+
+<a id="release-a-failed-transfer-inspection"></a>
+### Melepas penahanan transfer setelah pemeriksaan gagal
+
+Jika pemeriksaan gagal, sistem menahan transfer. Manajer persediaan mencatat tindakan perbaikan di **Release Justification**, lalu memilih **Release Quality Hold**. Secara bawaan, sistem langsung mencatat manajer dan waktu pelepasan. Transfer tetap harus lolos validasi seperti biasa.
+
+Untuk mewajibkan persetujuan orang kedua, administrator memilih **Inventory → More → Configuration → Settings → Quality hold reviews → Install My approvals**. Di **General Settings → Send new submissions to My approvals**, aktifkan **Failed transfer inspection releases** untuk perusahaan yang dituju. Tetapkan manajer persediaan lain di perusahaan itu. Petugas pemeriksa dan manajer yang mengajukan pelepasan tidak boleh menyetujuinya.
+
+1. Manajer mengajukan pelepasan beserta alasannya. Status **Hold** berubah menjadi **Pending review**. Barang tetap ditahan.
+2. Manajer persediaan lain memeriksa hasil inspeksi, transfer, produk, lot dan usulan perbaikan. Pilih **Approve Release** di formulir pemeriksaan atau buka **Activities → My approvals**. Gunakan **Open document** untuk memeriksa bukti sebelum memilih **Approve** atau **Decline**. Penolakan wajib disertai alasan.
+3. **Release History** menampilkan riwayat pengajuan dan keputusan. Manajer yang berwenang dapat menarik pengajuan melalui **Withdraw Release**. Setelah penarikan atau penolakan, perbaiki alasan pelepasan lalu ajukan kembali. Riwayat setiap pengajuan tetap tersimpan.
+
+Tingkatkan `quality_control` ke versi 1.4 bersamaan dengan `approvals` ke versi 1.7 jika terpasang. Pengaturan baru ini awalnya nonaktif. Pelepasan terdahulu dan inspeksi produksi tetap berlaku seperti semula. Jika Anda menonaktifkan tinjauan, perubahan hanya berlaku untuk pengajuan baru. Selesaikan atau tarik pengajuan yang tertunda sebelum menghapus layanan persetujuan.
 
 <a id="quality-alerts"></a>
 ### Peringatan Kualitas (Quality Alerts)

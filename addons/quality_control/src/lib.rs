@@ -3,6 +3,8 @@
 //! automatic transfer quality check creation on confirm, validation gate blocking transfers
 //! with incomplete checks, exact-decimal measurement tolerance evaluation, and quality alerts.
 
+mod release;
+
 use std::collections::BTreeMap;
 
 use erp_addon_stock::StockPicking;
@@ -272,6 +274,28 @@ pub struct QualityCheck {
         string = "Status"
     )]
     pub quality_state: Option<Arc<str>>,
+    /// Release state is derived from the actual release and the viewer's receipt.
+    #[field(selection, selection=[("held", "On hold"), ("pending", "Pending review"),
+        ("denied", "Declined"), ("cancelled", "Withdrawn"), ("released", "Released")],
+        compute = "_approval_visible", compute_sudo = false, readonly, copy = false, string = "Hold")]
+    pub release_status: Option<Arc<str>>,
+    /// The visible cycle guards form actions from a stale tab after resubmission.
+    #[field(
+        char,
+        compute = "_approval_visible",
+        compute_sudo = false,
+        readonly,
+        copy = false
+    )]
+    pub release_cycle: Option<Arc<str>>,
+    #[field(
+        boolean,
+        compute = "_approval_visible",
+        compute_sudo = false,
+        readonly,
+        copy = false
+    )]
+    pub can_review_release: bool,
     /// Manager's documented disposition for a failed inspection.
     #[field(text, copy = false, string = "Release Justification")]
     pub release_note: Option<Arc<str>>,
@@ -605,29 +629,24 @@ impl QualityCheck {
                 "Use the quality hold release action to record its disposition.",
             ));
         }
-        if !ids.is_empty()
-            && [
-                "release_note",
-                "picking_id",
-                "product_id",
-                "lot_id",
-                "company_id",
-                "point_id",
-            ]
-            .iter()
-            .any(|field| vals.contains(field))
-        {
+        let changes_identity = [
+            "picking_id",
+            "product_id",
+            "lot_id",
+            "company_id",
+            "point_id",
+        ]
+        .iter()
+        .any(|field| vals.contains(field));
+        let changes_evidence = !guarded && release::changes_evidence(&vals);
+        if !ids.is_empty() && (changes_identity || changes_evidence) {
             this.as_records().lock_for_update(tx, true).await?;
-            let release_only = vals.contains("release_note")
-                && ![
-                    "picking_id",
-                    "product_id",
-                    "lot_id",
-                    "company_id",
-                    "point_id",
-                ]
-                .iter()
-                .any(|field| vals.contains(field));
+            if changes_evidence {
+                release::ensure_editable(tx, &ids).await?;
+            }
+        }
+        if !ids.is_empty() && (changes_identity || vals.contains("release_note")) {
+            let release_only = !changes_identity;
             let immutable = tx.query("SELECT 1 FROM quality_check WHERE id=ANY($1) AND (released_at IS NOT NULL OR (quality_state='fail' AND NOT $2)) LIMIT 1", &[&ids,&release_only]).await?;
             if !immutable.is_empty() {
                 return Err(Error::validation(
@@ -840,28 +859,7 @@ impl QualityCheck {
         this: &RecordSet<QualityCheck>,
         tx: &mut Transaction,
     ) -> Result<()> {
-        let records = this.as_records();
-        records.check_access(tx, Operation::Write).await?;
-        if !tx
-            .has_group(records.env(), "stock.group_stock_manager")
-            .await?
-        {
-            return Err(Error::access(
-                "Only inventory managers can release a quality hold.",
-            ));
-        }
-        let id = records.ensure_one()?.int()?;
-        records.lock_for_update(tx, true).await?;
-        let state = records.cell(tx, "quality_state").await?;
-        let reason = records.cell(tx, "release_note").await?;
-        validate_disposition(&state, &reason)?;
-        if records.cell(tx, "released_at").await? != Cell::Null {
-            return Ok(());
-        }
-        let mut vals = RawVals::new();
-        vals.insert("released_by".into(), Cell::Id(records.env().uid()));
-        vals.insert("released_at".into(), Cell::DateTime(DateTime::now()));
-        write_inspection_fields(records, tx, id, vals).await
+        release::request(this.as_records(), tx).await
     }
 
     /// Create and open a `quality.alert` linked to this failed check.

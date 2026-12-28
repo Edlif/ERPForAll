@@ -43,6 +43,19 @@ Point of sale receipts and refunds, production postings and bundles create and c
 
 ![Quality Checks lists every scheduled and completed warehouse inspection together with its product, team, and status.](../assets/user-manual/inventory/quality-checks.webp)
 
+<a id="release-a-failed-transfer-inspection"></a>
+### Release a failed transfer inspection
+
+A failed check holds the transfer. An inventory manager records the correction in **Release Justification** and chooses **Release Quality Hold**. By default this records the manager and time immediately. The transfer must still pass normal validation.
+
+To require a second person, a Settings administrator selects **Inventory → More → Configuration → Settings → Quality hold reviews → Install My approvals**. In **General Settings → Send new submissions to My approvals**, select **Failed transfer inspection releases** for the intended company. Assign another inventory manager in that company. The inspector and the manager who submits the correction cannot approve it.
+
+1. The manager submits the justification as above. The **Hold** badge changes to **Pending review**. The goods stay on hold.
+2. An independent inventory manager checks the failed result, transfer, product, lot and proposed correction. Choose **Approve Release** on the check or open **Activities → My approvals** and use **Open document** to inspect the evidence before choosing **Approve** or **Decline**. Declining requires a reason.
+3. **Release History** opens the shared requests and their decisions. A manager with access can **Withdraw Release** to correct a pending submission. After withdrawal or decline, change the justification and submit again. Each cycle keeps its own history.
+
+Upgrade `quality_control` to 1.4 and, where installed, `approvals` to 1.7 together. The new setting starts off. Existing releases and manufacturing inspections keep their original behavior. Disabling reviews applies to new submissions. Complete or withdraw pending reviews before uninstalling the service.
+
 <a id="quality-alerts"></a>
 ### Quality Alerts
 When a defect, supplier non-conformance, or packaging damage is discovered:

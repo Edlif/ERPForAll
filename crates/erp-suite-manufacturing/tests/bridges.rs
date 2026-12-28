@@ -7,6 +7,8 @@
     reason = "Disposable manufacturing acceptance fixtures"
 )]
 mod common;
+#[path = "bridges/quality.rs"]
+mod quality;
 use common::{ensure_admin, installed, policy_orm, xid};
 use erp_addon_stock::{QuantChange, QuantKey, apply_quant_changes};
 use erp_fields::{Cell, Date, DateTime, Decimal, Value};

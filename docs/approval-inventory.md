@@ -29,6 +29,7 @@ The addon link opens the reviewed implementation or manifest. **Test** links ide
 [305]: https://github.com/IndoERP/ERPForAll/issues/305
 [331]: https://github.com/IndoERP/ERPForAll/issues/331
 [337]: https://github.com/IndoERP/ERPForAll/issues/337
+[392]: https://github.com/IndoERP/ERPForAll/issues/392
 
 ## Shared services and administration
 
@@ -186,7 +187,8 @@ The addon link opens the reviewed implementation or manifest. **Test** links ide
 | [stock_mail](../addons/stock_mail/src/lib.rs) | Follow transfers | Chatter | Notify subscribers | None | [#296][296] | Source |
 | [delivery](../addons/delivery/src/lib.rs) | Calculate freight | Carrier rules | Select an eligible shipping rate | None | [#296][296] | Source |
 | [quality_control](../addons/quality_control/src/lib.rs) | Pass or fail a quality check | Inspection and measurement | Keep the inspector's recorded result | Control | [#296][296] | Source |
-| [quality_control](../addons/quality_control/src/lib.rs) | Release a hold | Quality disposition | Require the quality action before goods move | Control | [#296][296] | Source |
+| [quality_control](../addons/quality_control/src/lib.rs) | Release a hold | Quality disposition | Require a failed check, a manager and a recorded disposition | Control | [#296][296] | [Test](../crates/erp-suite-manufacturing/tests/bridges.rs) |
+| [quality_control](../addons/quality_control/src/release.rs) | Request, approve or withdraw release of a failed transfer inspection | Inventory manager | When enabled, bind one shared review to the inspection and correction. Exclude the inspector and submitting manager. Keep the transfer held until approval. | Optional | [#392][392] | [Test](../crates/erp-suite-manufacturing/tests/bridges/quality.rs) |
 | [quality_control](../addons/quality_control/src/lib.rs) | Validate a transfer with checks | Pending inspection block | Require completion before final transfer validation | Control | [#296][296] | Source |
 | [mrp](../addons/mrp/src/engineering.rs) | Publish a revision | Engineering validation | Retain revision and publication checks | Control | [#296][296] | [Test](../crates/erp-suite-manufacturing/tests/production.rs) |
 | [mrp](../addons/mrp/src/orders.rs) | Release a production order | Production planning rules | Keep material and operation checks | Control | [#296][296] | [Test](../crates/erp-suite-manufacturing/tests/production.rs) |

@@ -8,7 +8,7 @@ kind: "task"
 module: "approvals"
 version: "next"
 lang: "id"
-source_hash: "6830f525c98e415f8c352c0f86d4f331579a7b517f69b4a95e3eee66aca20697"
+source_hash: "ccae12e077360f699cd113c9671ae72c496af402f2a20c713ac5455fefab129a"
 models: []
 rpc: []
 spec_ids: []
@@ -29,6 +29,7 @@ Administrator **Settings** cukup memasang integrasi yang diperlukan sekali untuk
 | Pembelian | Pilih **Enable approvals** di pengaturan Purchase. | Terbitkan alur persetujuan pesanan pembelian. Untuk permintaan pembelian, aktifkan **Review purchase requests in My approvals** secara terpisah. |
 | Penjualan | Pilih **Enable approvals** di pengaturan Sales. | Terbitkan alur persetujuan penawaran. Anda dapat membatasinya berdasarkan nilai atau diskon. Pelanggan tidak dapat memulai tinjauan internal dengan menandatangani penawaran di portal. |
 | Akuntansi | Pilih **Enable posting approvals** di pengaturan Accounting. | Terbitkan alur persetujuan posting. Atur **Review budgets and amendments in My approvals** secara terpisah untuk setiap perusahaan. |
+| [Transfer yang tertahan karena pemeriksaan gagal](inventory-quality-and-delivery.md#release-a-failed-transfer-inspection) | Pilih **Install My approvals** di pengaturan Inventory, lalu aktifkan **Failed transfer inspection releases** di **General Settings** untuk perusahaan yang dituju. | Manajer persediaan lain meninjau hasil pemeriksaan dan usulan perbaikan. Petugas pemeriksa dan pengaju tidak boleh menyetujuinya. |
 | Akuntansi persediaan | Pilih **Install My approvals** di bagian **Inventory accounting**. | Pilih penyesuaian biaya atau perubahan metode biaya di pengaturan perusahaan. Biaya perolehan tambahan (*landed costs*) mengikuti alur penyesuaian biaya. |
 | Cuti dan penggantian biaya karyawan | Modul terkait sudah menyertakan layanan persetujuan bersama. | Ajukan permintaan dari formulir cuti atau klaim biaya. Menu tim menyaring isi kotak masuk yang sama. Perusahaan dapat mewajibkan persetujuan terpisah sebelum membayar penggantian biaya. |
 | Tinjauan lain dengan tahapan tetap | Pasang layanan bersama melalui integrasi aplikasi atau pasang modul `approvals`. | Di **General Settings**, gunakan **Send new submissions to My approvals** untuk memilih tindakan yang tersedia. Pilihannya mencakup proses penggajian, lembar waktu mingguan, keputusan pembagian dividen, struk kasir yang terlambat diterima, dan usulan pasokan. |

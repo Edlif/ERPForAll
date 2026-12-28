@@ -125,6 +125,20 @@ pub async fn submit(
     title: &str,
     stages: &[Stage],
 ) -> Result<i64> {
+    submit_bound(tx, source, company, requester, title, stages, None).await
+}
+
+/// A fixed-stage adapter may bind a review to the precise source revision.
+/// Other reviews keep the random per-cycle payload.
+pub(crate) async fn submit_bound(
+    tx: &mut Transaction,
+    source: &Records,
+    company: i64,
+    requester: i64,
+    title: &str,
+    stages: &[Stage],
+    fingerprint: Option<&str>,
+) -> Result<i64> {
     let submitter =
         (source.env().principal().kind() != PrincipalKind::System).then(|| source.env().uid());
     publish(
@@ -134,6 +148,7 @@ pub async fn submit(
         Origin {
             requester,
             submitter,
+            fingerprint,
         },
         title,
         stages,
@@ -159,6 +174,7 @@ pub async fn restore(
         Origin {
             requester,
             submitter: None,
+            fingerprint: None,
         },
         title,
         stages,
@@ -167,16 +183,17 @@ pub async fn restore(
     .await
 }
 
-struct Origin {
+struct Origin<'a> {
     requester: i64,
     submitter: Option<i64>,
+    fingerprint: Option<&'a str>,
 }
 
 async fn publish(
     tx: &mut Transaction,
     source: &Records,
     company: i64,
-    origin: Origin,
+    origin: Origin<'_>,
     title: &str,
     stages: &[Stage],
     completed: &[(i64, i64)],
@@ -207,14 +224,13 @@ async fn publish(
         let steps = Json::Array(stages_json(tx, stages).await?);
         let position = i32::try_from(completed.len() + 1).map_err(db)?;
         let inserted = tx.query(
-            "WITH seed AS (SELECT gen_random_uuid()::text AS token)
-             INSERT INTO ir_approval_request(
+            "INSERT INTO ir_approval_request(
                 requester_id,document_owner_id,document_id,document_company_id,document_title,
                 document_stages,payload,target_model,target_method,companies,excluded,current_step,state,document_submitter_id)
-             SELECT $1,$1,$2,$3,$4,$5,encode(sha256(convert_to(token,'UTF8')),'hex'),
+             VALUES ($1,$1,$2,$3,$4,$5,coalesce($9::text,encode(sha256(convert_to(gen_random_uuid()::text,'UTF8')),'hex')),
                 $6,'_approval_apply',jsonb_build_array($3::bigint),'[]',$7,'pending',$8
-               FROM seed RETURNING id",
-            &[&owner, &id, &company, &title, &steps, &model, &position, &origin.submitter],
+             ) RETURNING id",
+            &[&owner, &id, &company, &title, &steps, &model, &position, &origin.submitter, &origin.fingerprint],
         ).await?;
         let request: i64 = inserted[0].try_get(0).map_err(db)?;
         let mut signers = std::collections::BTreeSet::new();

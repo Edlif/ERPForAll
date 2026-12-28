@@ -17,7 +17,7 @@ struct Adapter {
     key: &'static str,
     label: &'static str,
     stage: &'static str,
-    action: &'static str,
+    actions: &'static [&'static str],
 }
 
 impl Adapter {
@@ -36,49 +36,60 @@ const ADAPTERS: &[Adapter] = &[
         key: "approvals.payroll",
         label: "Computed payroll batches",
         stage: "Payroll manager",
-        action: "action_approve",
+        actions: &["action_approve"],
     },
     Adapter {
         model: "hr.timesheet.week",
         key: "approvals.timesheets",
         label: "Weekly timesheets",
         stage: "Timesheet reviewer",
-        action: "decide",
+        actions: &["decide"],
     },
     Adapter {
         model: "account.dividend",
         key: "approvals.dividends",
         label: "Dividend resolutions",
         stage: "Accounting manager",
-        action: "action_approve",
+        actions: &["action_approve"],
     },
     Adapter {
         model: "stock.cost.adjustment",
         key: "approvals.cost_adjustments",
         label: "Inventory cost adjustments",
         stage: "Accounting manager",
-        action: "action_approve",
+        actions: &["action_approve"],
     },
     Adapter {
         model: "stock.posting.transition",
         key: "approvals.cost_transitions",
         label: "Inventory cost method changes",
         stage: "Accounting manager",
-        action: "action_approve",
+        actions: &["action_approve"],
     },
     Adapter {
         model: "pos.order",
         key: "approvals.late_receipts",
         label: "Late point-of-sale receipts",
         stage: "Retail manager",
-        action: "accept_late_v1",
+        actions: &["accept_late_v1"],
+    },
+    Adapter {
+        model: "quality.check",
+        key: "approvals.quality_releases",
+        label: "Failed transfer inspection releases",
+        stage: "Independent inventory manager",
+        actions: &[
+            "action_release_hold",
+            "action_approve_release",
+            "action_withdraw_release",
+        ],
     },
     Adapter {
         model: "mrp.supply.proposal",
         key: "approvals.supply_proposals",
         label: "Supply proposals",
         stage: "Manufacturing approval",
-        action: "action_approve",
+        actions: &["action_approve"],
     },
 ];
 
@@ -146,11 +157,7 @@ fn protected_actions() -> impl Iterator<Item = (&'static str, &'static str, &'st
     DOCUMENT_ACTIONS
         .iter()
         .map(|a| (a.model, a.setting, a.methods))
-        .chain(
-            ADAPTERS
-                .iter()
-                .map(|a| (a.model, a.key, std::slice::from_ref(&a.action))),
-        )
+        .chain(ADAPTERS.iter().map(|a| (a.model, a.key, a.actions)))
 }
 
 // Check both activation orders. Installing an addon alone never rewrites a previous policy.
@@ -262,6 +269,56 @@ async fn latest(tx: &mut Transaction, record: &Records) -> Result<Option<String>
     Ok(Some(row.try_get(0).map_err(|e| Error::db(e.to_string()))?))
 }
 
+async fn submit(
+    tx: &mut Transaction,
+    record: &Records,
+    group: &str,
+    user: i64,
+    title: &str,
+    binding: Option<(i64, &str)>,
+) -> Result<bool> {
+    let model = record.model_name();
+    let adapter = adapter(model)?;
+    let company = record.related(tx, "company_id").await?.int()?;
+    let env = record.env();
+    if company_field_default(env, tx, company, &adapter.setting()?).await? != Value::Bool(true) {
+        return Ok(false);
+    }
+    ensure_no_overlap(tx, model, company).await?;
+    let stage = match (group.is_empty(), user) {
+        (true, id) if id > 0 => Stage::user(adapter.stage, id),
+        (false, 0) => Stage::group(adapter.stage, group),
+        _ => {
+            return Err(Error::validation(
+                "Choose one reviewer or one reviewer group.",
+            ));
+        }
+    };
+    let (owner, digest) = match binding {
+        Some((preparer, digest)) => {
+            if preparer <= 0 || env.principal().kind() != erp_sdk::PrincipalKind::User || env.su() {
+                return Err(Error::access(
+                    "A review requires a preparer and an individual submitter.",
+                ));
+            }
+            (preparer, Some(digest))
+        }
+        None => (env.uid(), None),
+    };
+    tx.savepoint(async |tx| {
+        if latest(tx, record).await?.as_deref() == Some("pending") {
+            return Err(Error::validation(
+                "Finish or withdraw the pending review before submitting again.",
+            ));
+        }
+        let request =
+            documents::submit_bound(tx, record, company, owner, title, &[stage], digest).await?;
+        ensure_reviewer(tx, request, adapter.stage).await?;
+        Ok(true)
+    })
+    .await
+}
+
 #[methods(Request, addon = "approvals")]
 impl RequestWindow {
     #[method]
@@ -274,35 +331,32 @@ impl RequestWindow {
         group: String,
         user: i64,
     ) -> Result<bool> {
-        let adapter = adapter(&model)?;
         let record = source(this.env(), tx, &model, id).await?;
-        let company = record.related(tx, "company_id").await?.int()?;
-        if company_field_default(this.env(), tx, company, &adapter.setting()?).await?
-            != Value::Bool(true)
-        {
-            return Ok(false);
-        }
-        ensure_no_overlap(tx, &model, company).await?;
-        let stage = match (group.is_empty(), user) {
-            (true, id) if id > 0 => Stage::user(adapter.stage, id),
-            (false, 0) => Stage::group(adapter.stage, &group),
-            _ => {
-                return Err(Error::validation(
-                    "Choose one reviewer or one reviewer group.",
-                ));
-            }
-        };
-        tx.savepoint(async |tx| {
-            if latest(tx, &record).await?.as_deref() == Some("pending") {
-                return Err(Error::validation(
-                    "Finish or withdraw the pending review before submitting again.",
-                ));
-            }
-            let request =
-                documents::submit(tx, &record, company, this.env().uid(), &title, &[stage]).await?;
-            ensure_reviewer(tx, request, adapter.stage).await?;
-            Ok(true)
-        })
+        submit(tx, &record, &group, user, &title, None).await
+    }
+
+    // A fixed stage can protect the precise version of a source prepared by a
+    // different person. Both the preparer and the actual submitter are excluded.
+    #[method]
+    async fn _native_submit_bound(
+        this: &RecordSet<Request>,
+        tx: &mut Transaction,
+        model: String,
+        id: i64,
+        group: String,
+        preparer: i64,
+        fingerprint: String,
+    ) -> Result<bool> {
+        let record = source(this.env(), tx, &model, id).await?;
+        let title = format!("{} #{id}", adapter(&model)?.label);
+        submit(
+            tx,
+            &record,
+            &group,
+            0,
+            &title,
+            Some((preparer, &fingerprint)),
+        )
         .await
     }
 
