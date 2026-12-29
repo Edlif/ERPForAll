@@ -5,7 +5,8 @@
 //! People hold no right to write findings. Each method checks the group and that its caller may
 //! read the finding, and then writes by SQL ([`store::review`]). "No action needed" teaches the
 //! check, which looks up the findings that are in that state when it runs. For a changed bank
-//! account it says that the account was verified, which the person who changed it cannot say.
+//! account it says that the account was verified, which the person who changed it cannot say; while
+//! the change waits, nobody can say that it was corrected ([`banks::held`]).
 
 use erp_addon_base::ir_actions::IrActionsServer;
 use erp_addon_base::server_action::{ActionResult, RunnerCtx};
@@ -70,25 +71,21 @@ async fn decide_chosen(mut ctx: RunnerCtx<'_>, step: Step) -> Result<Option<Acti
     let chosen = ctx.records();
     only_accounting_users(ctx.tx(), chosen.env(), "review exceptions").await?;
     let readable = chosen.filtered_access(ctx.tx(), Operation::Read).await?;
-    let own = if step == Step::NoAction {
-        banks::own_changes(ctx.tx(), &readable).await?
-    } else {
-        Vec::new()
-    };
-    let decidable = readable.ids().into_iter().filter(|id| !own.contains(id));
+    let held = banks::held(ctx.tx(), &readable, step).await?;
+    let decidable = readable.ids().into_iter().filter(|id| !held.contains(id));
     let decidable = readable.browse(decidable)?;
     let done = store::review(ctx.tx(), &decidable, step, None).await?;
     let number =
         |len: usize| i64::try_from(len).map_err(|_| Error::invariant("Too many exceptions."));
-    let own = number(own.len())?;
+    let held = number(held.len())?;
     if done == 0 {
-        return Err(if own > 0 {
-            Error::access(banks::OWN_CHANGE)
+        return Err(if held > 0 {
+            banks::refusal(step)
         } else {
             Error::user("None of the chosen exceptions waits for a review.")
         });
     }
-    let skipped = number(chosen.len())? - done - own;
+    let skipped = number(chosen.len())? - done - held;
     let mut message = counted(done, "exception", "exceptions");
     message.push_str(match step {
         Step::NoAction => {
@@ -97,11 +94,18 @@ async fn decide_chosen(mut ctx: RunnerCtx<'_>, step: Step) -> Result<Option<Acti
         }
         _ => " marked as corrected.",
     });
-    if own > 0 {
-        message.push_str(&format!(
-            " {own} left out: you changed the bank account yourself, so another accountant must \
-             confirm it with the vendor."
-        ));
+    if held > 0 {
+        message.push_str(&format!(" {held} left out: "));
+        message.push_str(match step {
+            Step::NoAction => {
+                "you changed the bank account yourself, so another accountant must confirm it with \
+                 the vendor."
+            }
+            _ => {
+                "the bank account still has values that nobody verified. Put the verified values \
+                 back, or let another accountant confirm the new ones with No action needed."
+            }
+        });
     }
     if skipped > 0 {
         message.push_str(&format!(
@@ -139,8 +143,8 @@ async fn take(
     {
         return Err(Error::user(reason));
     }
-    if step == Step::NoAction && !banks::own_changes(tx, exception).await?.is_empty() {
-        return Err(Error::access(banks::OWN_CHANGE));
+    if !banks::held(tx, exception, step).await?.is_empty() {
+        return Err(banks::refusal(step));
     }
     if store::review(tx, exception, step, note).await? == 0 {
         return Err(Error::user(refusal));

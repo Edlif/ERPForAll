@@ -11,8 +11,8 @@ mod installed;
 use erp_sdk::prelude::*;
 use erp_sdk::{Command, ErrorKind, SUPERUSER_ID};
 use exception_fixture::{
-    Shop, answer, begin, bulk, change, day, events, exceptions, facts, hide, install, leg, named,
-    next, num, one, person, reopen, reverse, shop, sold,
+    Shop, answer, begin, bulk, change, day, events, exceptions, facts, finding, hide, install, leg,
+    named, next, num, one, person, reopen, reverse, shop, sold,
 };
 use installed::{big_stack, policy_orm, rec, text, xml_id};
 
@@ -145,6 +145,16 @@ async fn finding_of(tx: &mut Transaction, entry: i64, state: &str) -> i64 {
         .unwrap();
     assert_eq!(rows.len(), 1, "{state}");
     rows[0].get(0)
+}
+
+/// "Mark as corrected" in the form.
+async fn correct(tx: &mut Transaction, id: i64) -> Result<()> {
+    tx.savepoint(async |tx| {
+        exceptions(tx, &[id])
+            .call(tx, "action_mark_corrected", (None::<String>,))
+            .await
+    })
+    .await
 }
 
 async fn states(tx: &mut Transaction, entries: &[i64]) -> Vec<String> {
@@ -555,15 +565,6 @@ async fn stale_body() {
     assert_eq!(states(&mut tx, &[second]).await, ["closed", "open"]);
     assert_eq!(s.check(&mut tx).await, 0);
     let now = finding_of(&mut tx, second, "open").await;
-    // a wrong account is corrected: the other bill still pays to it
-    exceptions(&tx, &[now])
-        .call::<_, ()>(&mut tx, "action_mark_corrected", (None::<String>,))
-        .await
-        .unwrap();
-    assert_eq!(s.check(&mut tx).await, 0);
-    assert_eq!(states(&mut tx, &[first]).await, ["valid", "open"]);
-    // that one can be taken back, and then decided the other way
-    reopen(&mut tx, now).await.unwrap();
     answer(&mut tx, now, "action_no_action", "Called the vendor.")
         .await
         .unwrap();
@@ -708,15 +709,14 @@ async fn returned_body() {
     let mut tx = next(&orm, &mut tx, ME).await;
     set(&mut tx, account, "account_number", text("222")).await;
     assert_eq!(s.check(&mut tx).await, 1);
-    let wrong = finding_of(&mut tx, entry, "open").await;
-    exceptions(&tx, &[wrong])
-        .call::<_, ()>(&mut tx, "action_mark_corrected", (None::<String>,))
-        .await
-        .unwrap();
-    // the known number again, and the same wrong one while the bill still waits to be paid
+    // the known number again: no change waits, so its exception can be opened and decided
     let mut tx = next(&orm, &mut tx, ME).await;
     set(&mut tx, account, "account_number", text("111")).await;
     assert_eq!(s.check(&mut tx).await, 0);
+    let wrong = finding_of(&mut tx, entry, "closed").await;
+    reopen(&mut tx, wrong).await.unwrap();
+    correct(&mut tx, wrong).await.unwrap();
+    // and the same wrong one while the bill still waits to be paid
     let mut tx = next(&orm, &mut tx, ME).await;
     set(&mut tx, account, "account_number", text("222")).await;
     assert_eq!(s.check(&mut tx).await, 1);
@@ -790,22 +790,79 @@ async fn own_change_body() {
          changed the bank account yourself, so another accountant must confirm it with the vendor."
     );
     assert_eq!(states(&mut tx, &bills).await, ["open", "open", "valid"]);
-    // a note and a correction verify nothing
+    // a note verifies nothing
     answer(&mut tx, ids[0], "action_add_note", "Asked a colleague.")
-        .await
-        .unwrap();
-    exceptions(&tx, &[ids[1]])
-        .call::<_, ()>(&mut tx, "action_mark_corrected", (None::<String>,))
         .await
         .unwrap();
     let mut tx = next(&people, &mut tx, accountant).await;
     answer(&mut tx, ids[0], "action_no_action", "Called the vendor.")
         .await
         .unwrap();
-    assert_eq!(
-        states(&mut tx, &bills).await,
-        ["valid", "corrected", "valid"]
-    );
+    assert_eq!(states(&mut tx, &bills).await, ["valid", "valid", "valid"]);
+    tx.rollback().await.unwrap();
+}
+
+#[test]
+fn nobody_marks_a_change_as_corrected_while_it_waits() {
+    big_stack(uncorrected_body);
+}
+
+async fn uncorrected_body() {
+    let (db, orm) = install().await;
+    let mut tx = begin(&orm, ME).await;
+    let s = shop(&mut tx, "Contoh Retail").await;
+    let clerk = person(&mut tx, s.company, "group_account_user", "clerk").await;
+    let accountant = person(&mut tx, s.company, "group_account_user", "accountant").await;
+    let vendor = named(&mut tx, "res.partner", "Contoh Supplier").await;
+    let account = bank(&mut tx, vendor, "111").await;
+    let bills = [
+        bill(&mut tx, &s, vendor, "100", None).await,
+        bill(&mut tx, &s, vendor, "200", None).await,
+    ];
+    assert_eq!(s.check(&mut tx).await, 0);
+    tx.commit().await.unwrap();
+    let people = policy_orm(&db, &orm).await;
+    let mut tx = begin(&people, clerk).await;
+    set(&mut tx, account, "account_number", text("222")).await;
+    let mut tx = next(&orm, &mut tx, ME).await;
+    assert_eq!(s.check(&mut tx).await, 2);
+    let mut ids = Vec::new();
+    for entry in bills {
+        ids.push(finding_of(&mut tx, entry, "open").await);
+    }
+
+    let waits = "This bank account still has values that nobody verified. Put the verified values \
+                 back and the exception closes by itself, or let another accountant confirm the \
+                 new ones with No action needed.";
+    let refused = correct(&mut tx, ids[0]).await.unwrap_err();
+    assert_eq!(refused.message(), waits, "an administrator");
+    for (who, signature) in [(clerk, "'a:1'"), (accountant, "'a:2'")] {
+        let mut admin = next(&orm, &mut tx, ME).await;
+        let other = finding(&mut admin, s.company, bills[0], &[("signature", signature)]).await;
+        tx = next(&people, &mut admin, who).await;
+        for refused in [
+            correct(&mut tx, ids[0]).await.unwrap_err(),
+            bulk(&mut tx, "action_mark_corrected", &ids)
+                .await
+                .unwrap_err(),
+        ] {
+            assert_eq!(refused.kind(), ErrorKind::UserError);
+            assert_eq!(refused.message(), waits);
+        }
+        // another exception is decided, those of the change are left out
+        assert_eq!(
+            bulk(&mut tx, "action_mark_corrected", &[ids[0], other, ids[1]])
+                .await
+                .unwrap(),
+            "1 exception marked as corrected. 2 left out: the bank account still has values that \
+             nobody verified. Put the verified values back, or let another accountant confirm the \
+             new ones with No action needed."
+        );
+        for id in &ids {
+            let state = exceptions(&tx, &[*id]).cell(&mut tx, "state").await;
+            assert_eq!(state.unwrap(), text("open"));
+        }
+    }
     tx.rollback().await.unwrap();
 }
 

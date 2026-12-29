@@ -8,7 +8,7 @@ kind: "task"
 module: "account_exceptions"
 version: "next"
 lang: "id"
-source_hash: "7f755f3a3114b59de94dc07eaa2277dc70b8e0e35db2efba7e99572a1e8957c1"
+source_hash: "7589405241c799eea99c1a2797019ffbb82bb33c9deb1d36d9d3f8914127e708"
 models: []
 rpc: []
 spec_ids: []
@@ -144,7 +144,7 @@ Jika aplikasi ERX terpasang, **My work** menampilkan kelompok **Exceptions to re
 1. Hubungi pemasok melalui kontak yang sudah Anda kenal. Jangan memakai nomor telepon atau alamat dari pesan yang memberitahukan perubahan itu.
 2. Bandingkan nomor yang diberikan pemasok dengan **New Account Number** dan **Previous Account Number** pada anomali. Nomor sebelumnya kosong jika rekening baru ditambahkan atau berubah sebelum pertama kali dibaca sistem.
 3. Jika rekeningnya benar, klik **No action needed** dan tuliskan cara Anda mengonfirmasinya. Rekening itu kini terverifikasi untuk perusahaan tersebut dan anomali lain dari perubahan yang sama ikut selesai. Keputusan ini tidak bisa dibuka kembali. Perubahan berikutnya menimbulkan anomali baru.
-4. Jika rekeningnya salah, jangan membayar. Pulihkan data sebelumnya, atau kembalikan tagihan ke draf lalu pilih **Recipient Bank** lain. Anomalinya kemudian ditutup otomatis. Koreksi lain pada rekening itu dianggap perubahan baru yang juga harus dikonfirmasi.
+4. Jika rekeningnya salah, jangan membayar. Pulihkan data sebelumnya, atau kembalikan tagihan ke draf lalu pilih **Recipient Bank** lain. Anomalinya kemudian ditutup otomatis. Koreksi lain pada rekening itu dianggap perubahan baru yang juga harus dikonfirmasi. **Mark as corrected** ditolak selama data barunya menunggu konfirmasi, karena data itu masih tercatat pada rekening.
 
 Pengguna yang mengubah rekening bank tidak bisa mengonfirmasinya sendiri. Akuntan lain harus melakukannya. Selama belum dikonfirmasi, setiap tagihan lain yang Anda posting untuk rekening itu juga dilaporkan.
 
@@ -188,3 +188,4 @@ Daftar yang kosong tidak membuktikan bahwa pembukuan sudah benar. Kasus berikut 
 * **Check now menyebutkan entri yang masih menunggu**: Sistem membaca hingga 300 entri sekaligus. Entri yang diposting dalam 15 menit terakhir juga masih menunggu.
 * **Pemeriksaan pertama menemukan terlalu banyak**: Pilih **Fewer**, naikkan **Ignore below**, atau tambahkan jurnal berisi entri otomatis ke **Journals not checked**. Setelah itu, nonaktifkan **Check entries**, simpan, lalu aktifkan lagi. Pemeriksaan berikutnya membaca ulang entri dan menutup anomali yang tidak lagi dilaporkan menurut pengaturan baru, kecuali anomali rekening bank. Dari sisanya, pilih yang memang benar lalu klik **Actions → No action needed**.
 * **"You changed this bank account yourself."**: Minta akuntan lain mengonfirmasi rekening itu kepada pemasok.
+* **"This bank account still has values that nobody verified."**: Anomali seperti ini tidak dapat ditandai sebagai dikoreksi. Pulihkan data sebelumnya, atau minta akuntan lain [mengonfirmasi data barunya](#confirm-bank-account).

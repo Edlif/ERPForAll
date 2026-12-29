@@ -143,7 +143,7 @@ With the ERX app installed, **My work** shows the group **Exceptions to review**
 1. Call or write to the vendor through a contact you already know. Do not use the phone number or address in the message that announced the change.
 2. Compare the number the vendor gives you with **New Account Number** and **Previous Account Number** on the exception. The previous number is empty if the account is new or was changed before the check first read it.
 3. If the account is right, click **No action needed** and write how you confirmed it. This verifies the account for the company and settles the other exceptions of the same change. It cannot be reopened. A later change raises a new exception.
-4. If the account is wrong, do not pay. Put the previous values back, or reset the bill to draft and choose another **Recipient Bank**. The exceptions then close automatically. Any other correction of the account is a new change that somebody has to confirm.
+4. If the account is wrong, do not pay. Put the previous values back, or reset the bill to draft and choose another **Recipient Bank**. The exceptions then close automatically. Any other correction of the account is a new change that somebody has to confirm. **Mark as corrected** is refused while the new values wait to be confirmed, because they are still on the account.
 
 The user who changed the bank account cannot confirm it. Another accountant must do that. Until somebody does, each further bill that you post for the account is reported too.
 
@@ -187,3 +187,4 @@ An empty list does not prove that the books are right. These cases are not repor
 * **Check now says that entries are still waiting**: It reads up to 300 entries at a time. Entries posted in the last 15 minutes also wait.
 * **The first check finds too much**: Choose **Fewer**, raise **Ignore below**, or add journals with generated entries to **Journals not checked**. Then turn **Check entries** off, save, and turn it on again. The next checks read the entries again and close the exceptions that the new settings no longer report, except those about changed bank accounts. Of the rest, select those that are right and choose **Actions → No action needed**.
 * **"You changed this bank account yourself."**: Ask another accountant to confirm the account with the vendor.
+* **"This bank account still has values that nobody verified."**: You cannot mark such an exception as corrected. Put the previous values back, or let another accountant [confirm the new ones](#confirm-bank-account).

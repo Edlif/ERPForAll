@@ -11,7 +11,7 @@ use erp_sdk::serde_json::{Value as Json, json};
 
 use crate::rules::confidence;
 use crate::scan::Company;
-use crate::store::{self, NOW};
+use crate::store::{self, NOW, Step};
 use crate::{db, detect};
 
 /// The documents that are paid to a bank account of the vendor. A statement that goes from an
@@ -26,9 +26,21 @@ const SIGNATURE: &str = "'bank:' || s.bank_id || ':' || m.id || ':' || \
      md5(concat(s.pending_number, '|', s.pending_holder, '|', s.pending_partner_id, '|', \
                 extract(epoch FROM s.changed_on)))";
 
-/// Why a person cannot say that a bank account is right: another one has to look at the change.
-pub(crate) const OWN_CHANGE: &str = "You changed this bank account yourself. Another accountant \
-                                     must confirm it with the vendor.";
+/// Why nobody takes `step` on a finding whose change waits ([`held`]).
+pub(crate) fn refusal(step: Step) -> Error {
+    if step == Step::NoAction {
+        Error::access(
+            "You changed this bank account yourself. Another accountant must confirm it with the \
+             vendor.",
+        )
+    } else {
+        Error::user(
+            "This bank account still has values that nobody verified. Put the verified values back \
+             and the exception closes by itself, or let another accountant confirm the new ones \
+             with No action needed.",
+        )
+    }
+}
 
 /// Adds the bank accounts that the company does not know yet. The values they have are the
 /// verified ones for an account that nobody wrote since the checks start, when the rule runs for
@@ -199,21 +211,28 @@ pub(crate) async fn changed(
     store::store(tx, company, found).await
 }
 
-/// Those of the open `exceptions` whose change the caller made. Who changed a bank account cannot
-/// also verify it.
-pub(crate) async fn own_changes(tx: &mut Transaction, exceptions: &Records) -> Result<Vec<i64>> {
-    if exceptions.env().su() {
-        return Ok(Vec::new());
-    }
+/// Those of the open `exceptions` on which the caller cannot take `step` because their change still
+/// waits. Who changed a bank account cannot also verify it. Nobody marks the change as corrected:
+/// a correction brings the verified values back, and then the check closes the finding itself.
+pub(crate) async fn held(
+    tx: &mut Transaction,
+    exceptions: &Records,
+    step: Step,
+) -> Result<Vec<i64>> {
+    let everybody = match step {
+        Step::Corrected => true,
+        Step::NoAction if !exceptions.env().su() => false,
+        Step::NoAction | Step::Reopened | Step::Note => return Ok(Vec::new()),
+    };
     tx.query(
         &format!(
             "SELECT e.id::int8 FROM account_exception e JOIN account_move m ON m.id = e.move_id \
              JOIN account_exception_bank s \
                ON s.company_id = e.company_id AND s.bank_id = e.partner_bank_id \
              WHERE e.id = ANY($1::int8[]) AND e.kind = 'bank' AND e.state = 'open' \
-               AND s.changed_by = $2 AND e.signature = {SIGNATURE}"
+               AND ($3 OR s.changed_by = $2) AND e.signature = {SIGNATURE}"
         ),
-        &[&exceptions.ids(), &exceptions.env().uid()],
+        &[&exceptions.ids(), &exceptions.env().uid(), &everybody],
     )
     .await?
     .iter()
