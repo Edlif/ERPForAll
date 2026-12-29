@@ -2005,6 +2005,13 @@ fn lost_deals_are_grouped_by_the_reason_chosen_in_the_dialog() {
         )
         .await
         .unwrap();
+        let again: erp_fields::Result<Value> =
+            deals[0].call(&mut tx, "action_open_lose_wizard", ()).await;
+        refused(
+            again.map(drop),
+            ErrorKind::UserError,
+            "Only an open lead or opportunity",
+        );
         lose_in_dialog(&mut tx, &deals[1], Some(price), "  ")
             .await
             .unwrap();
@@ -2209,6 +2216,20 @@ fn an_integration_marks_a_deal_lost_only_with_an_active_reason_of_the_list() {
         .await
         .unwrap();
         assert_eq!(text(&mut tx, &deal, "state").await, "lost");
+        // The retry of a call that succeeded stays a success when the reason is archived meanwhile.
+        let reasons = tx.env().records("crm.loss.reason").unwrap().sudo(true);
+        reasons
+            .browse([price])
+            .unwrap()
+            .write(
+                &mut tx,
+                RawVals::new().set_cell("active", Cell::Bool(false)),
+            )
+            .await
+            .unwrap();
+        lose_by_rpc(&mut tx, &deal, &[("lost_reason_id", Value::Int(price))])
+            .await
+            .unwrap();
         assert_eq!(
             text(&mut tx, &deal, "close_reason").await,
             "Price: Chose a used machine"

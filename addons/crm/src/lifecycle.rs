@@ -832,6 +832,8 @@ impl CrmLead {
     }
 
     /// `lost_reason_id` is an active record of `crm.loss.reason`, `note` an optional explanation.
+    /// Repeating the call with the same reason changes nothing, also when that reason is archived
+    /// by then, and keeps the first note: only `action_reopen` makes way for another one.
     #[method]
     #[rpc(effect = write)]
     async fn action_lose(
@@ -848,7 +850,10 @@ impl CrmLead {
         let Cell::Str(name) = reason.cell(tx, "name").await? else {
             return Err(Error::invariant("A loss reason needs a name."));
         };
-        if reason.cell(tx, "active").await? != Cell::Bool(true) {
+        let lead = this.as_records();
+        if reason.cell(tx, "active").await? != Cell::Bool(true)
+            && lead.cell(tx, "state").await? == Cell::Str("open".into())
+        {
             return Err(Error::validation(format!(
                 "The loss reason \"{name}\" is archived. Choose an active one."
             )));
@@ -862,7 +867,7 @@ impl CrmLead {
         } else {
             format!("{name}: {note}")
         };
-        close(tx, this.as_records(), Outcome::Lost(lost_reason_id), &text).await
+        close(tx, lead, Outcome::Lost(lost_reason_id), &text).await
     }
 
     #[method]
