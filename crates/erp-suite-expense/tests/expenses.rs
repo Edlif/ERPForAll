@@ -1442,10 +1442,7 @@ async fn verify_separate_roles(
         .unwrap()
         .browse([id])
         .unwrap();
-    claim
-        .call::<_, Value>(&mut tx, "action_post", ())
-        .await
-        .unwrap();
+    opens_entry(&mut tx, &claim, "action_post", "move_id").await;
     let item = claim.related(&mut tx, "payable_line_id").await.unwrap();
     assert_eq!(
         item.cell(&mut tx, "partner_id").await.unwrap(),

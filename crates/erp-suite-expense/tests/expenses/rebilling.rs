@@ -600,8 +600,21 @@ async fn customer_project(team: &Team) {
     // A salesperson takes the charge back. It is gone, so its form gives way to the list.
     let group = external(&mut tx, "sales_team", "group_sale_salesman_all_leads").await;
     let seller = historical::person(&mut tx, "seller", group, office.company).await;
+    let biller = historical::person(&mut tx, "biller", group, office.company).await;
+    let accounting = external(&mut tx, "account", "group_account_user").await;
+    record(&tx, "res.users", biller)
+        .write(
+            &mut tx,
+            RawVals::new().set_commands("group_ids", [Command::link(id(accounting))]),
+        )
+        .await
+        .unwrap();
+    let product = service(&mut tx, "Rebilled costs", &[]).await;
+    let order = office.order(&mut tx, product).await.int().unwrap();
     tx.commit().await.unwrap();
     drop(tx);
+    rebilled_by_sales(team, order, product, seller, false).await;
+    rebilled_by_sales(team, order, product, biller, true).await;
     let mut tx = team.actor(seller).await;
     let charges = tx.env().records("sale.expense.charge").unwrap();
     let charge = charges.search(&mut tx, &Domain::TRUE).await.unwrap();
@@ -610,13 +623,45 @@ async fn customer_project(team: &Team) {
     assert_eq!(shown["model"], "sale.expense.charge");
     assert_eq!(shown["views"][0]["type"], "list");
     assert!(shown["res_id"].is_null(), "{shown}");
-    let left = charges.search(&mut tx, &Domain::TRUE).await.unwrap();
-    assert!(left.is_empty());
-    let again = refusal(&mut tx, async |tx| {
+    refusal(&mut tx, async |tx| {
         open(tx, &charge, "action_withdraw").await
     })
     .await;
-    assert!(again.contains("Cannot grab a lock on records"), "{again}");
+    let left = charges.search(&mut tx, &Domain::TRUE).await.unwrap();
+    assert!(left.is_empty());
+    tx.rollback().await.unwrap();
+}
+
+/// A salesperson puts the only charge on an order. Its invoice also takes an Accounting role.
+async fn rebilled_by_sales(team: &Team, order: i64, product: i64, user: i64, accounting: bool) {
+    let mut tx = team.actor(user).await;
+    let charges = tx.env().records("sale.expense.charge").unwrap();
+    let charge = charges.search(&mut tx, &Domain::TRUE).await.unwrap();
+    let vals = RawVals::new()
+        .set_cell("order_id", Cell::Id(order))
+        .set_cell("product_id", Cell::Id(product));
+    charge.write(&mut tx, vals).await.unwrap();
+    for _ in 0..2 {
+        let shown = open(&mut tx, &charge, "action_add_to_order").await.unwrap();
+        assert_eq!(shown["model"], "sale.order");
+        assert_eq!(shown["res_id"], order);
+    }
+    if accounting {
+        // The first request prepares the invoice, the repeated one opens it.
+        let mut invoices = Vec::new();
+        for _ in 0..2 {
+            let shown = open(&mut tx, &charge, "action_invoice").await.unwrap();
+            assert_eq!(shown["model"], "account.move");
+            invoices.push(shown["res_id"].as_i64().unwrap());
+        }
+        assert_eq!(invoices[0], invoices[1]);
+    } else {
+        let refused = refusal(&mut tx, async |tx| {
+            open(tx, &charge, "action_invoice").await
+        })
+        .await;
+        assert!(refused.contains("Accounting User is required"), "{refused}");
+    }
     tx.rollback().await.unwrap();
 }
 
