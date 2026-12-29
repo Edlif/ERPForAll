@@ -218,7 +218,7 @@ impl Seller {
         self.b.submit(tx, &request).await;
         // Cost 20 · Inventory 10.00 · COGS 10.00 · Delivered interim 0.00 · Other 0.00
         let Cell::Str(estimate) = request.cell(tx, "current_estimate").await.unwrap() else {
-            panic!("a submitted request has an estimate")
+            unreachable!("a submitted request has an estimate")
         };
         let parts: Vec<Decimal> = estimate
             .split(" · ")
