@@ -80,13 +80,15 @@ The draft has a section per order. If one order is incompatible, the whole selec
 
 For a single sales order, follow these steps.
 
-1. Open the confirmed Sales Order and click **Create Invoice** (requires Accounting access).
+1. Open the confirmed Sales Order and click **Create Invoice** (requires Accounting access, or the setting described below).
 2. In the **Create Invoice** wizard, select your billing option (clicking either the radio circle or its label):
    * **Regular Invoice**: Invoices all unbilled ordered or delivered quantities (according to each product's Invoicing Policy).
    * **Down Payment (percentage)**: Bills a percentage deposit (for example, `30%`) ahead of delivery; later deducted automatically on the final regular invoice.
    * **Down Payment (fixed amount)**: Bills a fixed advance amount.
 3. Click **Create Draft Invoice**, review the generated Customer Invoice (`INV/...`), click **Confirm** to post, optionally email it via **Send by Email** (with **Preview PDF**), and click **Register Payment** when funds arrive.
 4. If the customer returned part of the shipment, open the posted invoice, click **Credit Note**, enter the return reason, adjust the refunded line quantity (for example, `1` returned unit), and post the partial Credit Note (`RINV/...`).
+
+Salespeople cannot create invoices by default. To let them, a system administrator turns on **Salespeople create draft invoices** under **Sales → Configuration → Settings → Invoicing**. The setting applies to all companies. A salesperson then sees **Create Invoice** on the confirmed orders they may edit and can draft a regular invoice or a down payment. The draft goes to Accounting: the salesperson gets a confirmation instead of the invoice, and an Accounting User reviews and posts it. A draft down payment already counts towards the advances of the order.
 
 When you agree to leave part of a confirmed order unbilled, choose **Close Invoicing**. Existing invoices stay unchanged. Use **Reopen Invoicing** to bill again. Setting a cancelled order back to a quotation reopens invoicing and clears the earlier signature.
 

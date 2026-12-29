@@ -197,6 +197,8 @@ The total with taxes and
           <button name="action_open_coupon_wizard" type="object" string="Coupon" invisible="state not in ('draft', 'sent') or locked"/>
           <button name="action_open_invoice_wizard" type="object" string="Create Invoice" class="btn-primary"
                   groups="account.group_account_user" invisible="state != 'sale' or invoicing_closed"/>
+          <button name="action_open_invoice_wizard" feature_setting="sale.salesperson_draft_invoices" type="object" string="Create Invoice" class="btn-primary"
+                  groups="sales_team.group_sale_salesman,!account.group_account_user" invisible="state != 'sale' or invoicing_closed"/>
           <button name="action_close_invoicing" type="object" string="Close Invoicing"
                   invisible="state != 'sale' or invoicing_closed or invoice_status == 'invoiced'"
                   confirm="Stop invoicing this order? Existing invoices will stay unchanged."/>

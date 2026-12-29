@@ -30,6 +30,7 @@ The addon link opens the reviewed implementation or manifest. **Test** links ide
 [331]: https://github.com/IndoERP/ERPForAll/issues/331
 [337]: https://github.com/IndoERP/ERPForAll/issues/337
 [392]: https://github.com/IndoERP/ERPForAll/issues/392
+[404]: https://github.com/IndoERP/ERPForAll/issues/404
 
 ## Shared services and administration
 
@@ -128,6 +129,7 @@ The addon link opens the reviewed implementation or manifest. **Test** links ide
 | [sale](../addons/sale/src/send.rs) | Sign and confirm internally | Sales signature wizard | Roll back the signature if confirmation still needs review | Linked | [#296][296] | [Test](../crates/erp-suite-sale/tests/sale_order/portal.rs) |
 | [sale](../addons/sale/src/portal.rs) | Accept a quotation online (`sale.order.portal_accept_quotation`) | Customer consent on a sent offer | An eligible customer can finish an unchanged internally approved offer | Linked | [#296][296] | [Test](../crates/erp-suite-sale/tests/sale_order/portal.rs) |
 | [sale](../addons/sale/src/order_status.rs) | Close invoicing | Invoicing state and quantity | Keep the billing controls | Control | [#296][296] | Source |
+| [sale](../addons/sale/src/downpayment.rs) | Draft an invoice or down payment from an order (`sale.advance.payment.inv.action_create_invoices`) | Accounting access, or a salesperson with write access while the Sales setting is on | Create a draft only. Accounting reviews it at posting | Control | [#404][404] | [Test](../crates/erp-suite-sale/tests/invoice_salesperson/salesperson_drafts.rs) |
 | [sale](../addons/sale/src/invoice_lineage.rs) | Post a sales invoice | Sales line integrity | Retain the Accounting posting checks | Linked | [#296][296] | [Test](../crates/erp-suite-sale/tests/sale_payment_status_orders.rs) |
 | [sale_approvals](../addons/sale_approvals/src/automation/mod.rs) | Submit and approve a follow-up revision (`sale.quotation.automation.action_submit`, `action_approve`) | Independent sales manager | Freeze the script, execution account and company for one document decision | Optional | [#337][337] | [Test](../crates/erp-suite-sale/tests/sale_order/automation.rs) |
 | [sale_approvals](../addons/sale_approvals/src/automation/run.rs) | Schedule an activity on a sent quotation | Reviewed manual or scheduled action | Recheck the authorization and the execution account before each attempt | Control | [#337][337] | [Test](../crates/erp-suite-sale/tests/sale_order/automation.rs) |

@@ -30,6 +30,8 @@ mod credit_limits;
 mod credit_races;
 #[path = "invoice_salesperson/purchase_billing.rs"]
 mod purchase_billing;
+#[path = "invoice_salesperson/salesperson_drafts.rs"]
+mod salesperson_drafts;
 #[path = "invoice_salesperson/tax_changes.rs"]
 mod tax_changes;
 

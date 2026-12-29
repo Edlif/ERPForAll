@@ -179,7 +179,8 @@ pub struct SaleAdvancePaymentInv {
 
 #[methods(SaleAdvancePaymentInv, addon = "sale")]
 impl SaleAdvancePaymentInv {
-    /// Executes the chosen invoicing method and opens the created draft customer invoice.
+    /// Executes the chosen invoicing method and opens the created draft customer invoice. A
+    /// salesperson, who may not read it, gets a notification.
     #[method]
     #[rpc(effect = write)]
     pub async fn action_create_invoices(
@@ -213,9 +214,24 @@ impl SaleAdvancePaymentInv {
         let confirmed = wizard
             .get(tx, SaleAdvancePaymentInv::CONFIRM_EXCESS)
             .await?;
-        let clean_env = strip_default_context(wizard.env());
-        let order_raw = clean_env.records("sale.order")?.browse([order_id])?;
-        crate::create_invoice::authorize_billing(tx, &order_raw).await?;
+        let order_raw = strip_default_context(wizard.env())
+            .records("sale.order")?
+            .browse([order_id])?;
+        let order_raw = crate::create_invoice::billing_order(tx, &order_raw).await?;
+        let clean_env = order_raw.env();
+        // A salesperson may not read the invoice that this drafts for Accounting.
+        let drafted = (clean_env.su() && !wizard.env().su()).then(|| {
+            Value::Json(Arc::new(json!({
+                "type": "ir.actions.client",
+                "tag": "display_notification",
+                "source_record": {"res_model": "sale.order", "res_id": order_id},
+                "params": {
+                    "message": "Draft created. Accounting reviews and posts it.",
+                    "type": "success",
+                    "next": {"type": "ir.actions.act_window_close"},
+                },
+            })))
+        });
 
         if method.as_ref() == "delivered" {
             let requested = if wizard
@@ -226,7 +242,7 @@ impl SaleAdvancePaymentInv {
             } else {
                 None
             };
-            return tx
+            let action = tx
                 .savepoint(async |tx| {
                     wizard.as_records().unlink(tx).await?;
                     if requested.is_some() {
@@ -236,7 +252,8 @@ impl SaleAdvancePaymentInv {
                         order_raw.call(tx, "action_create_draft_invoice", ()).await
                     }
                 })
-                .await;
+                .await?;
+            return Ok(drafted.unwrap_or(action));
         }
 
         let inv_id = tx
@@ -258,7 +275,7 @@ impl SaleAdvancePaymentInv {
                 };
                 if !clean_env.su()
                     && !tx
-                        .companies(&clean_env)
+                        .companies(clean_env)
                         .await?
                         .iter()
                         .any(|c| c.get() == company_id)
@@ -331,8 +348,8 @@ impl SaleAdvancePaymentInv {
                     format!("Down payment ({order_name})")
                 };
 
-                // Only the fixed, zero-quantity tracking rows and the temporary lock
-                // toggle use Sales authority. All invoice operations retain the caller.
+                // For Accounting, only the fixed, zero-quantity tracking rows and the temporary
+                // lock toggle use Sales authority. Its invoice operations retain the caller.
                 let tracking=env.without_default_overrides().sudo(true);
                 let source=order_raw.with_env(tracking.clone());
                 if was_locked {
@@ -394,6 +411,9 @@ impl SaleAdvancePaymentInv {
                 Ok(inv_id)
             })
             .await?;
+        if let Some(action) = drafted {
+            return Ok(action);
+        }
 
         let views = tx
             .query(
@@ -436,7 +456,7 @@ impl SaleOrder {
         tx: &mut Transaction,
     ) -> Result<Value> {
         let rec = this.ensure_one()?;
-        crate::create_invoice::authorize_billing(tx, rec.as_records()).await?;
+        crate::create_invoice::billing_order(tx, rec.as_records()).await?;
         let oid = rec.as_records().ids()[0];
         Ok(Value::Json(Arc::new(json!({
             "type": "ir.actions.act_window",

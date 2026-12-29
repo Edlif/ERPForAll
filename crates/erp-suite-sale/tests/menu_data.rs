@@ -272,6 +272,10 @@ fn sale_order_form_exposes_each_optional_control_only_under_its_feature()
         ),
         ("action_open_sign_wizard", "sale.portal_confirmation_sign"),
         ("require_payment", "sale.portal_confirmation_pay"),
+        (
+            "action_open_invoice_wizard",
+            "sale.salesperson_draft_invoices",
+        ),
         ("margin", "sale.display_margins"),
     ] {
         assert!(

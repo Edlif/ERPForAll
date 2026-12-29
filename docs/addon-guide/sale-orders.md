@@ -170,8 +170,11 @@ Seams of the line (override, call `sup` once):
 | `_check_line_unlink` | `Records`: the lines that may not be deleted |
 
 The public write action `sale.order.action_create_draft_invoice()` accepts one confirmed
-order. It requires Sales write rights on the order and its linked lines and ordinary invoice
-creation rights in Accounting. The admitted company is applied to a new clean context before
+order. It requires read access to the order and its lines and the Accounting User group. Only
+the wizard `sale.advance.payment.inv` also drafts for a salesperson, while the setting
+`sale.salesperson_draft_invoices` is on: after the caller's own write check on the order and its
+company, the draft is created with elevated rights and a notification is returned instead of the
+invoice. The admitted company is applied to a new clean context before
 creating a draft. The web action normalizer accepts a single-record form dialog (`target=new`) bound to
 `account.view_invoice_form` and the created invoice ID.
 The setting `sale.max_invoice_source_rows` bounds each source-line and tax-association scan
@@ -289,6 +292,7 @@ screen does and does not do yet: `docs/design/sale-orders-views-matrix.md`.
 | Order number prefix, padding, next number, step | fields of the `sale.order` sequence record; a record per company may be added | `S`, 5, 1, 1 |
 | Default invoicing policy | field `sale_invoice_policy` of the company, on its form; per product `invoice_policy` | ordered quantities |
 | Lock confirmed sales | declared setting `sale.lock_confirmed_sales`, global, read by internal users, written by the system administrator | off |
+| Salespeople create draft invoices | declared setting `sale.salesperson_draft_invoices`, global, read by internal users, written by the system administrator | off |
 
 <a id="access"></a>
 ## Access

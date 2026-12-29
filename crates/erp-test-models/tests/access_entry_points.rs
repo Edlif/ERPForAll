@@ -1693,9 +1693,14 @@ const SUDO_SITES: &[(&str, usize, &str)] = &[
         "creates a private channel and its memberships for the internal caller and active internal peers in the current company after checking partner read access; clears caller defaults and requires current membership to reuse an existing direct channel",
     ),
     (
+        "sale/create_invoice.rs::billing_order",
+        1,
+        "while the Sales setting `sale.salesperson_draft_invoices` is on, lets the wizard draft one invoice or down payment for a salesperson after checking the Sales group, write access on the order and its company as the caller, and discards context overrides; the draft is not returned, and accountants keep their own rights",
+    ),
+    (
         "sale/downpayment.rs::action_create_invoices",
         1,
-        "after checking billing rights on the selected order, records only zero-quantity down-payment lines and temporarily unlocks that order in the same savepoint, with defaults cleared. Invoice creation retains the caller's access",
+        "after checking billing rights on the selected order, records only zero-quantity down-payment lines and temporarily unlocks that order in the same savepoint, with defaults cleared. An accountant's invoice creation retains the caller's access; a salesperson's runs on the order `billing_order` admitted",
     ),
     (
         "sale/invoice_lineage.rs::assign_sources",
@@ -2590,7 +2595,7 @@ const SUDO_SITES: &[(&str, usize, &str)] = &[
     (
         "sale/order_ops.rs::action_confirm",
         1,
-        "After the seller confirms a writable order, create only the automatic draft enabled by company settings. Check the selected company as the caller and discard context overrides. Manual invoicing still checks Accounting access.",
+        "After the seller confirms a writable order, create only the automatic draft enabled by company settings. Check the selected company as the caller and discard context overrides. Manual invoicing has its own checks (`billing_order`, `authorize_billing`).",
     ),
     (
         "sale/settings.rs::quotation_validity_days",

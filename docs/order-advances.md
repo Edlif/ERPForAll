@@ -25,6 +25,9 @@ The new policy requires a deposit account and cannot reclassify the original rev
 Use **Create Invoice** on a confirmed sales order or **Register Deposit** on an approved
 purchase order. Choose a percentage of the order total or a fixed amount. Both include tax.
 Amounts are rounded in the order currency. A second advance uses the same process.
+An Accounting User creates the draft. A salesperson can do so for a sales order they may edit
+only while **Salespeople create draft invoices** is on in the Sales settings; Accounting then
+reviews and posts it.
 An explicit confirmation is required if total advances exceed the order value. Reusing a
 consumed request cannot generate another document.
 

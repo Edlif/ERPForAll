@@ -16,6 +16,7 @@ use crate::invoice_lineage::readable_fields;
 mod combined;
 
 const LIMIT_KEY: &str = "sale.max_invoice_source_rows";
+const ACCOUNTANT: &str = "account.group_account_user";
 
 fn parameters() -> Result<Vec<ParameterDecl>> {
     Ok(vec![ParameterDecl::integer(
@@ -57,16 +58,34 @@ impl SaleOrder {
 /// Issuing an invoice requires accounting authority and access to the confirmed terms.
 pub(super) async fn authorize_billing(tx: &mut Transaction, orders: &Records) -> Result<()> {
     orders.check_access(tx, Operation::Read).await?;
-    if !orders.env().su()
-        && !tx
-            .has_group(orders.env(), "account.group_account_user")
-            .await?
-    {
+    if !orders.env().su() && !tx.has_group(orders.env(), ACCOUNTANT).await? {
         return Err(Error::access(
             "An Accounting User is required to invoice a sales order.",
         ));
     }
     Ok(())
+}
+
+/// The order as the wizard bills it. While Settings allows it, a salesperson drafts for
+/// Accounting: only after the caller's own checks does the order continue with elevated rights.
+pub(super) async fn billing_order(tx: &mut Transaction, order: &Records) -> Result<Records> {
+    let caller = order.env();
+    if caller.su()
+        || tx.has_group(caller, ACCOUNTANT).await?
+        || !tx
+            .has_group(caller, "sales_team.group_sale_salesman")
+            .await?
+        || !crate::settings::salesperson_drafts(tx).await?
+    {
+        authorize_billing(tx, order).await?;
+        return Ok(order.clone());
+    }
+    order.check_access(tx, Operation::Write).await?;
+    let company = admitted_company(tx, order).await?;
+    let env = caller
+        .with_context_replaced(Context::new().with_company_id(company))
+        .sudo(true);
+    Ok(order.with_env(env))
 }
 
 /// Check the selected company on the original caller, including for an automatic draft.

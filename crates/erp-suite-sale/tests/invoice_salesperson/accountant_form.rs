@@ -12,6 +12,35 @@ fn map<const N: usize>(items: [(&str, Value); N]) -> Value {
     ))
 }
 
+/// The nodes of one compiled view as this user gets it.
+pub(super) async fn compiled_nodes(
+    tx: &mut Transaction,
+    env: &Env,
+    module: &str,
+    (model, view, kind): (&str, &str, &str),
+) -> Vec<erp_sdk::serde_json::Value> {
+    let view = xmlid(tx, module, view).await;
+    let requested = vec![Value::list([Value::Int(view), Value::str(kind)])];
+    let Value::Json(compiled) = env
+        .records(model)
+        .unwrap()
+        .call(
+            tx,
+            "get_views",
+            (requested, 1_u64, None::<erp_fields::ValueMap>),
+        )
+        .await
+        .unwrap()
+    else {
+        panic!("expected compiled views");
+    };
+    let views = compiled["views"].as_array().unwrap();
+    let nodes = views
+        .iter()
+        .flat_map(|view| view["nodes"].as_array().unwrap());
+    nodes.cloned().collect()
+}
+
 /// The fields the compiled views show this user, as (model, field).
 async fn shown_fields(
     tx: &mut Transaction,
@@ -20,30 +49,13 @@ async fn shown_fields(
     views: &[(&str, &str, &str)],
 ) -> BTreeSet<(String, String)> {
     let mut shown = BTreeSet::new();
-    for &(model, view, kind) in views {
-        let view = xmlid(tx, module, view).await;
-        let requested = vec![Value::list([Value::Int(view), Value::str(kind)])];
-        let Value::Json(compiled) = env
-            .records(model)
-            .unwrap()
-            .call(
-                tx,
-                "get_views",
-                (requested, 1_u64, None::<erp_fields::ValueMap>),
-            )
-            .await
-            .unwrap()
-        else {
-            panic!("expected compiled views");
-        };
-        for view in compiled["views"].as_array().unwrap() {
-            for node in view["nodes"].as_array().unwrap() {
-                if node["kind"] == "field" {
-                    shown.insert((
-                        node["field"]["model"].as_str().unwrap().to_owned(),
-                        node["field"]["name"].as_str().unwrap().to_owned(),
-                    ));
-                }
+    for &view in views {
+        for node in compiled_nodes(tx, env, module, view).await {
+            if node["kind"] == "field" {
+                shown.insert((
+                    node["field"]["model"].as_str().unwrap().to_owned(),
+                    node["field"]["name"].as_str().unwrap().to_owned(),
+                ));
             }
         }
     }

@@ -8,7 +8,7 @@ kind: "task"
 module: "sale"
 version: "next"
 lang: "id"
-source_hash: "7a57267034cca907fafbc4028466a2bdb8c9830cf364defc49b0b98c94fc4a96"
+source_hash: "3f6a54b20dcf4ce9928e9bb26a92bc38060de6f1274fd8a263e84a017c58944a"
 models: []
 rpc: []
 spec_ids: []
@@ -81,13 +81,15 @@ Draf faktur memuat satu bagian untuk setiap pesanan. Jika ada pesanan yang tidak
 
 Untuk menagih satu pesanan, ikuti langkah berikut.
 
-1. Buka Pesanan Penjualan terkonfirmasi lalu klik **Create Invoice** (membutuhkan hak akses Accounting).
+1. Buka Pesanan Penjualan terkonfirmasi lalu klik **Create Invoice** (membutuhkan hak akses Accounting, atau pengaturan yang dijelaskan di bawah).
 2. Pada wizard **Create Invoice**, pilih metode penagihan (dengan mengklik lingkaran radio maupun labelnya):
    * **Regular Invoice**: Menagih seluruh kuantitas dipesan atau terkirim yang belum difakturkan (sesuai Invoicing Policy produk).
    * **Down Payment (percentage)**: Menagih uang muka persentase (misalnya `30%`) sebelum pengiriman; otomatis diperhitungkan sebagai pengurang pada faktur reguler akhir.
    * **Down Payment (fixed amount)**: Menagih uang muka nominal tetap.
 3. Klik **Create Draft Invoice**, tinjau Faktur Pelanggan (`INV/...`), klik **Confirm** untuk memposting, kirimkan ke pelanggan lewat **Send by Email** (dengan **Preview PDF**) bila perlu, lalu klik **Register Payment** saat pembayaran diterima.
 4. Bila pelanggan meretur sebagian kiriman, buka faktur terposting, klik **Credit Note**, isi alasan retur, sesuaikan kuantitas baris retur (misalnya `1` unit), lalu posting Nota Kredit parsial (`RINV/...`).
+
+Secara bawaan, tenaga penjual tidak dapat membuat faktur. Untuk mengizinkannya, administrator sistem mengaktifkan **Salespeople create draft invoices** di **Sales → Configuration → Settings → Invoicing**. Pengaturan ini berlaku untuk semua perusahaan. Tenaga penjual kemudian melihat **Create Invoice** pada pesanan terkonfirmasi yang boleh ia ubah, dan dapat membuat draf faktur reguler atau uang muka. Draf itu diteruskan ke Accounting: tenaga penjual menerima konfirmasi, bukan fakturnya, lalu Accounting User meninjau dan mempostingnya. Draf uang muka sudah dihitung sebagai uang muka pesanan.
 
 Jika Anda sepakat untuk tidak menagih sebagian pesanan yang sudah dikonfirmasi, pilih **Close Invoicing**. Faktur yang sudah ada tetap berlaku. Pilih **Reopen Invoicing** untuk menagih lagi. Saat pesanan yang dibatalkan diubah kembali menjadi penawaran, penagihan dibuka kembali dan tanda tangan lama dihapus.
 
