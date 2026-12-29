@@ -51,6 +51,7 @@ Each
             <field name="login" string="Login / Email" invisible="login != email"/>
             <field name="login" string="Login" invisible="login == email"/>
             <field name="email" invisible="login == email"/>
+            <field name="partner_id" string="Contact" help="For a portal account, choose the customer's existing contact. A new user without one gets a new contact."/>
           </group>
           <group>
             <field name="active"/>

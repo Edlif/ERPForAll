@@ -1564,6 +1564,38 @@ async fn spec_sec_032_light_onchange_keeps_the_default_groups() {
     h.cleanup().await.unwrap();
 }
 
+/// The form proposes a login that is an email address as the email address, and nothing else.
+#[tokio::test]
+async fn a_login_that_is_an_address_is_proposed_as_the_email() {
+    let h = harness().await;
+    let mut tx = h.begin().await.unwrap();
+    let users = tx.env().records("res.users").unwrap();
+    let spec = erp_orm::Spec::from_value(&to_value(json!({"login": {}, "email": {}}))).unwrap();
+    for (login, email, proposed) in [
+        ("Budi@Example.test", Value::False, Some("Budi@Example.test")),
+        ("budi@example.test", s("office@example.test"), None),
+        ("budi", Value::False, None),
+        ("budi@example", Value::False, None),
+        ("Budi <budi@example.test>", Value::False, None),
+        ("budi@example.test, ann@example.test", Value::False, None),
+    ] {
+        let form = vmap(&[("name", s("Budi")), ("login", s(login)), ("email", email)]);
+        let result = users
+            .onchange(&mut tx, form, vec!["login".to_owned()], spec.clone())
+            .await
+            .unwrap();
+        let Value::Map(result) = result else {
+            panic!("{result:?}")
+        };
+        let Some(Value::Map(value)) = result.get("value") else {
+            panic!("{result:?}")
+        };
+        assert_eq!(value.get("email"), proposed.map(s).as_ref(), "{login}");
+    }
+    drop(tx);
+    h.cleanup().await.unwrap();
+}
+
 async fn users_harness(policy: FieldPolicy) -> Harness {
     let h = Harness::builder([&erp_addon_base::ADDON, &erp_data::model_data::ADDON])
         .identify_transactions()

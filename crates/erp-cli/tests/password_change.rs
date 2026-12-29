@@ -116,7 +116,14 @@ async fn installed_admin_reset_uses_actor_identity_and_never_target_old_password
                 (&["user_login", "new_passwd"], None)
             }
             "settings_users_form" => (
-                &["name", "login", "email", "tz", "password_is_own"],
+                &[
+                    "name",
+                    "login",
+                    "email",
+                    "partner_id",
+                    "tz",
+                    "password_is_own",
+                ],
                 Some("preference_change_password"),
             ),
             _ => panic!("unknown fixture view"),

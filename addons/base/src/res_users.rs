@@ -1152,6 +1152,27 @@ impl ResUsersAccess {
         Ok(OnchangeResult::none())
     }
 
+    /// While the user has no email address, the form proposes a login that is one.
+    #[method(sealed)]
+    #[onchange("login")]
+    async fn _onchange_login(
+        this: &RecordSet<ResUsers>,
+        tx: &mut Transaction,
+    ) -> Result<OnchangeResult> {
+        let user = this.as_records();
+        let held = user.cell(tx, "email").await?;
+        let Cell::Str(login) = user.cell(tx, "login").await? else {
+            return Ok(OnchangeResult::none());
+        };
+        let (_, address) = crate::partner_email::parse_contact(&login)?;
+        // a name or a second address beside the address makes the login something else
+        let is_address = address.is_some_and(|address| address == login.to_lowercase());
+        if !is_address || matches!(held, Cell::Str(email) if !email.trim().is_empty()) {
+            return Ok(OnchangeResult::none());
+        }
+        Ok(OnchangeResult::none().value("email", Value::Str(login)))
+    }
+
     /// The exemption therefore follows the ACL: exempting
     /// `group_erp_manager` would let an Access Rights member, who has no user-management row,
     /// write `password`, `login`, `partner_id` or `group_ids` on their own record through the

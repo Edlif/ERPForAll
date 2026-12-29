@@ -8,7 +8,7 @@ kind: "task"
 module: "base"
 version: "next"
 lang: "id"
-source_hash: "8c09b6ea6525e057a9fe16c59965fc23d33dadcb350a369f33fc25f42fbd6aad"
+source_hash: "6e35fec3df25927af84292b86323a043700e4ea6906561235813e9ca3347e4a7"
 models: []
 rpc: []
 spec_ids: []
@@ -48,7 +48,7 @@ Anda dapat membuka pengaturan dari aplikasi **Settings** atau langsung lewat **C
 
 Dari menu atas **Settings**, buka **Users & Companies**:
 
-1. **Users** (**Settings → Users & Companies → Users**): Membuat akun pengguna internal, menetapkan perusahaan yang diizinkan, perusahaan bawaan, serta peran akses per aplikasi (misalnya Accounting Read-Only vs Accountant, Purchase User vs Administrator, HR User vs Officer). Setiap pengguna baru juga mendapat kontak dengan nama dan alamat emailnya, yang tampil sebagai penulis pesannya. **Time Zone** menentukan zona waktu untuk membaca dan memasukkan tanggal serta waktu. Pengguna baru mengikuti zona perusahaan bawaan. Daftar pengguna menampilkan zona masing-masing. Jika kosong, sistem memakai UTC. Atur zona yang sesuai. Jika zona waktu perangkat memiliki selisih UTC yang berbeda dari zona pengguna, muncul pemberitahuan dengan pilihan **Pakai** untuk menyimpan zona perangkat pada pengguna atau **Tetap pakai** untuk mempertahankan zona saat ini. Pengguna portal perlu meminta administrator. Waktu yang sudah tersimpan tetap menunjuk saat yang sama dan tampil dalam zona baru.
+1. **Users** (**Settings → Users & Companies → Users**): Membuat akun pengguna internal, menetapkan perusahaan yang diizinkan, perusahaan bawaan, serta peran akses per aplikasi (misalnya Accounting Read-Only vs Accountant, Purchase User vs Administrator, HR User vs Officer). Setiap pengguna baru tanpa **Contact** juga mendapat kontak dengan nama dan alamat emailnya, yang tampil sebagai penulis pesannya. **Time Zone** menentukan zona waktu untuk membaca dan memasukkan tanggal serta waktu. Pengguna baru mengikuti zona perusahaan bawaan. Daftar pengguna menampilkan zona masing-masing. Jika kosong, sistem memakai UTC. Atur zona yang sesuai. Jika zona waktu perangkat memiliki selisih UTC yang berbeda dari zona pengguna, muncul pemberitahuan dengan pilihan **Pakai** untuk menyimpan zona perangkat pada pengguna atau **Tetap pakai** untuk mempertahankan zona saat ini. Pengguna portal perlu meminta administrator. Waktu yang sudah tersimpan tetap menunjuk saat yang sama dan tampil dalam zona baru.
 2. **Companies** (**Settings → Users & Companies → Companies**): Mengelola nama hukum, mata uang utama, alamat, NPWP/Tax ID, logo, dan hierarki induk/anak untuk struktur multi-perusahaan. Perubahan nama perusahaan juga memperbarui nama kontak yang tercetak pada alamat dokumen. Periksa mata uang sebelum transaksi pertama. Setelah perusahaan atau cabangnya memiliki entri jurnal, termasuk draf, mata uang tidak bisa diubah. Buat perusahaan baru untuk pembukuan dalam mata uang lain.
 3. **Groups** (**Settings → Users & Companies → Groups**): Meninjau grup fitur seperti Pelacakan Lot & Nomor Seri, Budgeting & AVC, atau Konsolidasi Grup.
 4. **Preferensi Pribadi, Konfirmasi Identitas & Ubah Kata Sandi**:
@@ -66,6 +66,29 @@ Dari menu atas **Settings**, buka **Users & Companies**:
 5. **Penyedia Identitas SSO & Koneksi MCP**: Administrator pengaturan dapat mengonfigurasi penyedia single sign-on **OpenID Connect (OIDC)** (lengkap dengan diagnostik bawaan), mengaudit sesi pengguna aktif, dan meninjau **MCP Connections** terdelegasi di **Settings → Technical**.
 
 ![Daftar Users menampilkan seluruh akun aktif, identitas login, dan cakupan perusahaan masing-masing.](../../../assets/user-manual/getting-started/users-list.webp)
+
+<a id="give-a-customer-portal-access"></a>
+### Memberi pelanggan akses portal
+
+Akun portal melihat dokumen milik satu kontak, misalnya penawaran yang dikirim kepadanya untuk ditandatangani secara online dan tiket dukungannya. Hubungkan akun ke kontak pelanggan yang sudah ada. Dengan kontak baru, pelanggan tidak menemukan satu pun dokumen itu.
+
+1. Buka pelanggan di **Contacts** dan periksa **Email**-nya. Kabar tiket dikirim ke alamat itu, dan pembuatan akun tidak mengisinya pada kontak yang sudah ada.
+2. Buka **Settings → Users & Companies → Users**, lalu buat pengguna dengan nama pelanggan dan sebuah login. Login yang berupa alamat email diusulkan sebagai alamat email akun.
+3. Pada **Contact**, pilih kontak yang tercantum di penawaran dan tiket. Jika dikosongkan, sistem membuat kontak baru.
+4. Di bagian **Access Rights**, pilih perusahaannya. Pada **Groups**, hapus centang **Internal User** dan grup lain yang terpilih, lalu centang **Portal**. Simpan.
+5. Atur kata sandi lewat **Change password** dan sampaikan secara pribadi bersama alamat ERP Anda.
+
+Beberapa akun boleh memakai kontak yang sama dan akan melihat dokumen yang sama. Jika Anda memilih kontak lain pada sebuah akun, akun itu beralih melihat dokumen kontak tersebut.
+
+Untuk banyak akun:
+
+1. Impor kontak beserta alamat emailnya, seperti dijelaskan di [Impor Data Terpandu](data-import-and-export.md#guided-import).
+2. Di daftar **Users**, impor akunnya dengan kolom `name`, `login`, `email`, `partner_id` (kontak), `company_id`, `company_ids`, dan `group_ids` (`Portal`). Jika ada beberapa kontak bernama sama, pakai `partner_id/id` berisi External ID kontaknya.
+3. Pilih hingga 100 pengguna baru, pilih **Actions → Reset passwords**, lalu gunakan **Generate passwords**. Ambil daftarnya dan sampaikan setiap kata sandi secara pribadi. Ulangi untuk pengguna berikutnya.
+
+Jika semua akun memakai satu domain email, operator server dapat mengaktifkan pembuatan akun otomatis pada single sign-on sebagai gantinya. Orang dengan alamat terverifikasi di domain itu mendapat akun portal di satu perusahaan saat pertama kali masuk. Akun tersebut memakai kontak baru, jadi pilih kontak pelanggannya setelah itu.
+
+ERPForAll tidak mengirim email undangan dan tidak menyediakan pemulihan kata sandi mandiri. Pelanggan yang lupa kata sandi meminta yang baru kepada Anda. Dengan single sign-on, kata sandi ditangani penyedia identitas.
 
 <a id="switch-active-company"></a>
 ## Berpindah Perusahaan dan Menjaga Suntingan

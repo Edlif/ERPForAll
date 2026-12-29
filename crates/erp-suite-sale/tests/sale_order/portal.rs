@@ -323,6 +323,93 @@ fn portal_customer_reviews_and_signs_only_their_sent_quotation_once() {
     });
 }
 
+/// An administrator chooses the customer's contact in the users form, so the new account sees the
+/// quotations of that contact.
+#[test]
+fn a_portal_account_made_in_the_users_form_sees_the_quotations_of_its_contact() {
+    use erp_addon_web::metadata_test_support::test_get_views;
+    use erp_orm::ir_default::json_to_value;
+    use erp_sdk::serde_json::json;
+    run(async {
+        let (db, installed) = cloned_sale().await;
+        let mut setup = erp_testkit::begin_audited_fixture(&installed, SUPERUSER_ID)
+            .await
+            .unwrap();
+        let buyer = world(&mut setup).await;
+        let office = report_access::admin(&mut setup, buyer.company).await;
+        let signed_offer = RawVals::new().set_cell("require_signature", Cell::Bool(true));
+        let quote = order(&mut setup, &buyer, signed_offer).await;
+        act(&mut setup, &quote, "action_quotation_sent")
+            .await
+            .unwrap();
+        let portal = xmlid(&mut setup, "base", "group_portal").await;
+        let form = xmlid(&mut setup, "base", "settings_users_form").await;
+        setup.commit().await.unwrap();
+        drop(setup);
+
+        let orm = policy_orm(&db, &installed).await;
+        let mut tx = erp_testkit::begin_audited_fixture(&orm, UserId::new(office).unwrap())
+            .await
+            .unwrap();
+        let env = tx.env().with_company(buyer.company).unwrap();
+        let form = vec![Value::list([Value::Int(form), Value::str("form")])];
+        let form = test_get_views(&env, &mut tx, "res.users", form, 32 << 20)
+            .await
+            .unwrap();
+        let nodes = json!(form.views[0].nodes);
+        let nodes = nodes.as_array().unwrap();
+        let contact = nodes
+            .iter()
+            .find(|node| node["field"]["name"] == "partner_id")
+            .expect("the users form offers the contact");
+        assert_eq!(contact["label"], "Contact");
+
+        let users = env.records("res.users").unwrap();
+        let mut vals = json!({
+            "name": "Demo Buyer",
+            "login": "buyer@example.test",
+            "email": false,
+            "partner_id": buyer.customer,
+            "company_ids": [[6, 0, [buyer.company]]],
+            "company_id": buyer.company,
+            "group_ids": [[6, 0, [portal]]],
+        });
+        let spec = json!({"login": {}, "email": {}, "partner_id": {}});
+        let changed = json!({"values": vals, "field_names": ["login"], "fields_spec": spec});
+        let changed = users
+            .web_call(&mut tx, "onchange", &json_to_value(&changed))
+            .await
+            .unwrap();
+        let changed = erp_fields::convert::value_to_json(&changed).unwrap();
+        assert_eq!(changed["value"], json!({"email": "buyer@example.test"}));
+        vals["email"] = changed["value"]["email"].clone();
+        let save = json!({"vals": vals, "specification": spec});
+        let saved = users
+            .web_call(&mut tx, "web_save", &json_to_value(&save))
+            .await
+            .unwrap();
+        let saved = erp_fields::convert::value_to_json(&saved).unwrap();
+        assert_eq!(saved[0]["partner_id"], buyer.customer);
+        assert_eq!(saved[0]["email"], "buyer@example.test");
+        tx.commit().await.unwrap();
+        drop(tx);
+
+        let account = UserId::new(saved[0]["id"].as_i64().unwrap()).unwrap();
+        let mut tx = orm.begin(account).await.unwrap();
+        let env = tx.env().with_company(buyer.company).unwrap();
+        let orders = env.records("sale.order").unwrap();
+        let Value::Json(index) = orders
+            .call::<_, Value>(&mut tx, "portal_quotations", (0i64,))
+            .await
+            .unwrap()
+        else {
+            panic!("expected list")
+        };
+        assert_eq!(index["items"].as_array().unwrap().len(), 1);
+        assert_eq!(index["items"][0]["id"], quote.int().unwrap());
+    });
+}
+
 #[test]
 fn sale_approvals_guard_portal_signature_without_creating_a_customer_review() {
     quotation_workflow(false, false);

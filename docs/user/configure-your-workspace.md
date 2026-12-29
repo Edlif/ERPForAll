@@ -47,7 +47,7 @@ You can open configuration settings from the **Settings** app or directly via **
 
 From the **Settings** top menu, open **Users & Companies**:
 
-1. **Users** (**Settings → Users & Companies → Users**): Create internal users, assign allowed companies, set default company, and configure per-application access roles (for example, Accounting Read-Only vs Accountant, Purchase User vs Administrator, HR User vs Officer). **Time Zone** decides how the user reads and enters dates and times: a new user starts in the zone of the default company. The list shows the zone of every user. A user without one works in UTC, so set it. When the time zone of the device has another UTC offset than the user's zone, a notice offers **Use** to store the zone of the device on the user, or **Keep** to stay with the current one; a portal user asks an administrator. Times that were entered earlier keep their moment and are then shown in the new zone. Each new user also gets a contact with their name and email address, which is shown as the author of their messages.
+1. **Users** (**Settings → Users & Companies → Users**): Create internal users, assign allowed companies, set default company, and configure per-application access roles (for example, Accounting Read-Only vs Accountant, Purchase User vs Administrator, HR User vs Officer). **Time Zone** decides how the user reads and enters dates and times: a new user starts in the zone of the default company. The list shows the zone of every user. A user without one works in UTC, so set it. When the time zone of the device has another UTC offset than the user's zone, a notice offers **Use** to store the zone of the device on the user, or **Keep** to stay with the current one; a portal user asks an administrator. Times that were entered earlier keep their moment and are then shown in the new zone. Each new user without a **Contact** also gets one with their name and email address, which is shown as the author of their messages.
 2. **Companies** (**Settings → Users & Companies → Companies**): Maintain legal name, currency, address, tax ID, logo, and parent/subsidiary hierarchy for multi-company setups. A new name also goes to the company's contact, which documents print as the address. Check the currency before the first transaction: it cannot change once the company or one of its branches has a journal entry, drafts included. For books in another currency, create a new company.
 3. **Groups** (**Settings → Users & Companies → Groups**): Review or audit feature-level permission groups (such as Lot and Serial Tracking, Budgeting & AVC, or Group Consolidation).
 4. **Personal Preferences, Identity Confirmation & Password Changes**:
@@ -65,6 +65,29 @@ From the **Settings** top menu, open **Users & Companies**:
 5. **SSO Identity Providers & MCP Connections**: Settings administrators can configure **OpenID Connect (OIDC)** single sign-on providers (with built-in diagnostics), audit active user sessions, and review delegated **MCP Connections** under **Settings → Technical**.
 
 ![The Users list shows every active account, login identifier, and assigned company scope.](../assets/user-manual/getting-started/users-list.webp)
+
+<a id="give-a-customer-portal-access"></a>
+### Give a customer portal access
+
+A portal account sees the documents of one contact, such as the quotations sent to it for an online signature and its support tickets. Link the account to the customer's existing contact. With a new contact the customer finds none of them.
+
+1. Open the customer in **Contacts** and check the **Email**. Ticket updates go to that address, and creating the account does not fill it in on an existing contact.
+2. Open **Settings → Users & Companies → Users** and create a user with the customer's name and a login. A login that is an email address is proposed as the email address of the account.
+3. In **Contact**, choose the contact that the quotations and tickets name. If you leave it empty, a new contact is created.
+4. Under **Access Rights**, choose the companies. In **Groups**, clear **Internal User** and any other selected group, then select **Portal**. Save.
+5. Set a password with **Change password** and hand it over privately, together with the address of your ERP.
+
+Several accounts can use the same contact and then see the same documents. When you choose another contact on an account, it sees the documents of that contact instead.
+
+For many accounts:
+
+1. Import the contacts with their email addresses, as described in [Guided Data Import](data-import-and-export.md#guided-import).
+2. In the **Users** list, import the accounts with the columns `name`, `login`, `email`, `partner_id` (the contact), `company_id`, `company_ids` and `group_ids` (`Portal`). When several contacts have the same name, use `partner_id/id` with the External ID of the contact.
+3. Select up to 100 of the new users, choose **Actions → Reset passwords** and use **Generate passwords**. Take the list and hand each password over privately. Repeat this for the next users.
+
+When the accounts share one email domain, the server operator can turn on provisioning for single sign-on instead. A person with a verified address of that domain then gets a portal account in one company at the first sign-in. That account has a new contact, so choose the customer's contact on it afterwards.
+
+ERPForAll does not send an invitation email, and there is no self-service password recovery. A customer who forgot the password asks you for a new one. With single sign-on, the identity provider handles the password.
 
 <a id="switch-active-company"></a>
 ## Switching Companies and Preserving Edits
