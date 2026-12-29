@@ -35,7 +35,8 @@ async fn qualify_business_twice(tx: &mut Transaction, env: &erp_sdk::Env) {
             "contact_name",
             Cell::Str("Purchasing representative".into()),
         )
-        .set_cell("email", Cell::Str("Purchasing@Example.test".into()));
+        .set_cell("email", Cell::Str("Purchasing@Example.test".into()))
+        .set_cell("phone", Cell::Str("+62 21 555 0100".into()));
     let first = leads.create(tx, vec![initial]).await.unwrap();
     let action: Value = first.call(tx, "action_qualify", ()).await.unwrap();
     let wizard = wizards.browse([action_record(&action)]).unwrap();
@@ -61,7 +62,35 @@ async fn qualify_business_twice(tx: &mut Transaction, env: &erp_sdk::Env) {
         contact.cell(tx, "parent_id").await.unwrap(),
         Cell::Id(account.int().unwrap())
     );
+    assert_eq!(
+        account.cell(tx, "is_company").await.unwrap(),
+        Cell::Bool(true)
+    );
+    for partner in [&account, &contact] {
+        assert_eq!(text(tx, partner, "email").await, "Purchasing@Example.test");
+        assert_eq!(text(tx, partner, "phone").await, "+62 21 555 0100");
+    }
+    let action: Value = first.call(tx, "action_create_quotation", ()).await.unwrap();
+    let quote = env
+        .records("sale.order")
+        .unwrap()
+        .browse([action_record(&action)])
+        .unwrap();
+    let action: Value = quote
+        .call(tx, "action_prepare_quotation_email", ())
+        .await
+        .unwrap();
+    let dialog = env
+        .records("sale.quotation.send")
+        .unwrap()
+        .browse([action_record(&action)])
+        .unwrap();
+    assert_eq!(
+        text(tx, &dialog, "email_to").await,
+        "Purchasing@Example.test"
+    );
 
+    // The account and its contact both match now; the contact wrote the enquiry.
     let repeat = leads
         .create(
             tx,

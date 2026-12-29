@@ -8,7 +8,7 @@ kind: "task"
 module: "crm"
 version: "next"
 lang: "id"
-source_hash: "fed71770f1331a67d071f0b8a7c1d3f70bd049ca254041d3965793497e8075b8"
+source_hash: "15eb9c356a795d516fd098179ead546be83de940606856f924be973cc315dbc8"
 models: []
 rpc: []
 spec_ids: []
@@ -41,7 +41,7 @@ Mengklik **CRM** di bilah samping langsung membuka **CRM Overview** (`CRM → Ov
 <a id="pipeline-and-opportunities"></a>
 ## Mengkualifikasi Prospek dan Mengelola Pipeline
 
-1. Buka **CRM → Leads** untuk menyaring pertanyaan masuk berdasarkan **Lead Score**, **Source**, **Sales Team**, dan **Next Activity**. Ubah prospek terkualifikasi menjadi peluang agar masuk ke pipeline penjualan. Daftar dibuka dengan filter **Open**. Pilih **Lost** untuk menemukan dan membuka kembali prospek yang kalah.
+1. Buka **CRM → Leads** untuk menyaring pertanyaan masuk berdasarkan **Lead Score**, **Source**, **Sales Team**, dan **Next Activity**. Ubah prospek terkualifikasi menjadi peluang agar masuk ke pipeline penjualan. **Create Business Customer** membuat data perusahaan beserta narahubungnya. Keduanya memakai email dan telepon dari prospek sehingga penawaran untuk perusahaan sudah memiliki penerima. Daftar dibuka dengan filter **Open**. Pilih **Lost** untuk menemukan dan membuka kembali prospek yang kalah.
 2. Buka **CRM → Pipeline** (atau **CRM → All Opportunities**) untuk mengelola kesepakatan aktif melalui tampilan **Kanban**, **List**, **Pivot**, dan **Graph**:
    * Pantau **Expected Revenue**, **Probability**, **Stage** (misalnya *Prospecting*, *Qualification*, *Proposal*, *Negotiation*), **Expected Close**, dan **Salesperson**.
    * Tautkan setiap kesepakatan ke **Business Account** (**CRM → Business Accounts**) dan **Contacts** (**CRM → Contacts**) agar penawaran dan faktur berbagi data master yang rapi.

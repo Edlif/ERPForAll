@@ -40,7 +40,7 @@ Clicking **CRM** in the sidebar opens **CRM Overview** (`CRM → Overview`), giv
 <a id="pipeline-and-opportunities"></a>
 ## Qualifying Leads and Managing the Pipeline
 
-1. Open **CRM → Leads** to triage incoming enquiries by **Lead Score**, **Source**, **Sales Team**, and **Next Activity**. Convert a qualified enquiry into an opportunity so it enters the sales funnel. The list opens with the **Open** filter; choose **Lost** to find a lost lead and reopen it.
+1. Open **CRM → Leads** to triage incoming enquiries by **Lead Score**, **Source**, **Sales Team**, and **Next Activity**. Convert a qualified enquiry into an opportunity so it enters the sales funnel. **Create Business Customer** creates the company and its contact person, both with the email and phone of the lead, so a quotation to the company has a recipient. The list opens with the **Open** filter; choose **Lost** to find a lost lead and reopen it.
 2. Open **CRM → Pipeline** (or **CRM → All Opportunities**) to manage active deals across **Kanban**, **List**, **Pivot**, and **Graph** views:
    * Track **Expected Revenue**, **Probability**, **Stage** (for example, *Prospecting*, *Qualification*, *Proposal*, *Negotiation*), **Expected Close**, and **Salesperson**.
    * Link each deal to a **Business Account** (**CRM → Business Accounts**) and individual **Contacts** (**CRM → Contacts**) so every quotation and invoice shares clean master data.

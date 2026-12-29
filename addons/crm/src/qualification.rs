@@ -282,8 +282,23 @@ impl CrmLead {
         let chosen = match lead.cell(tx, "partner_id").await? {
             Cell::Id(id) => Some(id),
             _ => match candidates.as_slice() {
+                [] => None,
                 [id] => Some(*id),
-                _ => None,
+                ids => {
+                    // An account and its contact share an address: the contact wrote the enquiry.
+                    let accounts = lead
+                        .env()
+                        .records("res.partner")?
+                        .browse(ids.iter().copied())?
+                        .related(tx, "commercial_partner_id")
+                        .await?
+                        .ids();
+                    let mut people = ids.iter().filter(|id| !accounts.contains(id));
+                    match (accounts.len(), people.next(), people.next()) {
+                        (1, Some(person), None) => Some(*person),
+                        _ => None,
+                    }
+                }
             },
         };
         let business = lead.cell(tx, "company_name").await?;
@@ -378,7 +393,7 @@ impl QualifyWizard {
             let contacts = env.records("res.partner")?;
             let choice = this.get(tx, Self::CHOICE).await?;
             let person = RawVals::new()
-                .set_cell("company_id", company.clone())
+                .set_cell("company_id", company)
                 .set_cell("email", lead.cell(tx, "email").await?)
                 .set_cell("phone", lead.cell(tx, "phone").await?);
             let (account, contact_role) = match choice.as_deref() {
@@ -397,17 +412,15 @@ impl QualifyWizard {
                     let company_name =
                         nonblank(wiz.cell(tx, "company_name").await?, "company name")?;
                     let contact = wiz.cell(tx, "contact_name").await?;
-                    let header = if contact.is_null() {
-                        person.clone()
-                    } else {
-                        RawVals::new().set_cell("company_id", company)
-                    };
                     let account = contacts
                         .create(
                             tx,
                             vec![
-                                header
+                                // Quotations and invoices go to the account, so it needs the address too.
+                                person
+                                    .clone()
                                     .set_cell("name", company_name)
+                                    .set_cell("is_company", Cell::Bool(true))
                                     .set_cell("crm_is_business", Cell::Bool(true)),
                             ],
                         )
