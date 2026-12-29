@@ -42,13 +42,13 @@
           <count name="bank" string="Vendor bank account changed" domain="[('state', '=', 'open'), ('kind', '=', 'bank')]" color="warning"/>
         </dashboard>
         <field name="move_id"/>
-        <field name="kind" widget="badge" width="[130px]"/>
-        <field name="confidence" widget="badge" options="{'tone_danger': ['high'], 'tone_warning': ['medium'], 'tone_muted': ['low']}"/>
+        <field name="kind" widget="badge" width="[235px]"/>
+        <field name="confidence" widget="badge" width="[115px]" options="{'tone_danger': ['high'], 'tone_warning': ['medium'], 'tone_muted': ['low']}"/>
         <field name="currency_id" invisible="1"/>
-        <field name="impact"/>
-        <field name="partner_id"/>
+        <field name="impact" string="Impact"/>
+        <field name="partner_id" width="[130px]"/>
         <field name="date"/>
-        <field name="reason"/>
+        <field name="reason" width="[180px]"/>
         <field name="period" optional="hide"/>
         <field name="amount" optional="hide"/>
         <field name="journal_id" optional="hide"/>
