@@ -426,9 +426,11 @@ the records with the default subtypes and receives a personal notification about
 subject "Assigned to you: " and the record's name. It appears in the user's notifications. The chatter
 does not repeat it, because a tracked field already shows the change there. Users who assign
 themselves follow without a notification, and so do the assignees of an imported file (context
-`import_file`). Data files (`install_mode`), writes with `tracking_disable` and archived users are
-skipped. Call it only when the user really changed. `unfollow` a former user who may no longer read
-the record, because followers keep receiving its new comments:
+`import_file`) and of a call that assigns more than 4096 records, the most that one transaction may
+announce. Code that calls the method for one record at a time puts the number of records in the context
+key `mail_assigned_count`. Data files (`install_mode`), writes with `tracking_disable` and archived
+users are skipped. Call it only when the user really changed. `unfollow` a former user who may no
+longer read the record, because followers keep receiving its new comments:
 
 ```rust,ignore
 lead.sudo(true).call::<_, ()>(tx, "_notify_assigned", (user_id,)).await?;

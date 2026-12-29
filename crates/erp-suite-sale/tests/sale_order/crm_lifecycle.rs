@@ -2493,13 +2493,40 @@ fn a_new_salesperson_follows_the_lead_and_is_notified_in_place_of_the_former_one
             followed_and_notified(&mut tx, &assigned).await,
             (vec![first], vec![first, second, first])
         );
-        // Whoever may read every lead keeps following it.
+        // A lead that goes back to the queue loses its salesperson as a follower.
+        let released = RawVals::new().set_cell("user_id", Cell::Null);
+        assigned.write(&mut tx, released).await.unwrap();
+        assert_eq!(
+            followed_and_notified(&mut tx, &assigned).await,
+            (vec![], vec![first, second, first])
+        );
+        // One call for several leads tells about each of them. It counts its own leads, whatever
+        // number the context of the caller holds.
         let to = |user| RawVals::new().set_cell("user_id", Cell::Id(user));
+        leads
+            .browse([queue[0], queue[2]])
+            .unwrap()
+            .with_context([("mail_assigned_count", Value::Int(4097))])
+            .write(&mut tx, to(first))
+            .await
+            .unwrap();
+        assert_eq!(
+            followed_and_notified(&mut tx, &assigned).await,
+            (vec![first], vec![first, second, first, first])
+        );
+        assert_eq!(
+            followed_and_notified(&mut tx, &kept).await,
+            (vec![first], vec![first])
+        );
+        // Whoever may read every lead keeps following it.
         kept.write(&mut tx, to(manager)).await.unwrap();
         kept.write(&mut tx, to(first)).await.unwrap();
         assert_eq!(
             followed_and_notified(&mut tx, &kept).await,
-            (vec![manager.min(first), manager.max(first)], vec![first])
+            (
+                vec![manager.min(first), manager.max(first)],
+                vec![first, first]
+            )
         );
         // The credit of a win moves like any other assignment.
         won.write(&mut tx, to(manager)).await.unwrap();
@@ -2576,6 +2603,8 @@ fn a_new_lead_tells_the_salesperson_it_is_routed_to_but_an_import_does_not() {
                     ("crm_personal_form", Value::Bool(false)),
                     ("default_name", Value::str(name)),
                     ("import_file", Value::Bool(import)),
+                    // the call counts its own leads
+                    ("mail_assigned_count", Value::Int(4097)),
                 ])
                 .create(
                     &mut tx,

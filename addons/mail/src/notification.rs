@@ -51,15 +51,18 @@ pub struct MailDeliveryRequest {
     pub message_id: Option<RecId>,
 }
 
+/// The most messages that one transaction may announce.
+pub(crate) const MAX_FAN_OUT: usize = 4096;
+
 #[derive(Default)]
 struct Posted(std::collections::BTreeSet<i64>);
 
 pub(crate) fn posted(tx: &mut Transaction, id: i64) -> Result<()> {
     let pending = &mut tx.extension::<Posted>().0;
-    if pending.len() >= 4096 && !pending.contains(&id) {
+    if pending.len() >= MAX_FAN_OUT && !pending.contains(&id) {
         return Err(Error::new(
             erp_sdk::ErrorKind::ResourceExhausted,
-            "A transaction may fan out up to 4096 messages.",
+            format!("A transaction may fan out up to {MAX_FAN_OUT} messages."),
         ));
     }
     pending.insert(id);

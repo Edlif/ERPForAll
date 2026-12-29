@@ -514,8 +514,10 @@ impl MailThread {
 
     /// `user_id` is now responsible for the records: their contact follows them with the default
     /// subtypes and receives a personal notification about each, unless the user made the change.
-    /// The rows of an imported file (`import_file`) notify nobody, and data files (`install_mode`)
-    /// and quiet writes (`tracking_disable`) do nothing here, nor does an archived user or contact.
+    /// The rows of an imported file (`import_file`) notify nobody, nor does a call that assigns more
+    /// records than one transaction may announce: code that calls this for one record at a time puts
+    /// their number in the context key `mail_assigned_count`. Data files (`install_mode`) and quiet
+    /// writes (`tracking_disable`) do nothing here, nor does an archived user or contact.
     /// Private (not callable by RPC) and without access checks: the caller has checked access.
     #[method]
     async fn _notify_assigned(
@@ -555,7 +557,14 @@ impl MailThread {
             ExistingPolicy::Skip,
         )
         .await?;
-        if user_id == env.uid() || set("import_file") {
+        let together = match env.context().get("mail_assigned_count") {
+            Some(Value::Int(count)) => usize::try_from(count).unwrap_or(0),
+            _ => 0,
+        };
+        if user_id == env.uid()
+            || set("import_file")
+            || records.len().max(together) > crate::notification::MAX_FAN_OUT
+        {
             return Ok(());
         }
         for record in records.iter() {

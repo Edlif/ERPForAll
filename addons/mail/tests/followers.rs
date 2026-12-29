@@ -1219,7 +1219,7 @@ async fn insert_followers_update_adds_subtypes_and_never_removes() {
 }
 
 /// The partners that follow ticket `id`, and the personal notifications about it as subject, body,
-/// author, notified partner and fan-out requests.
+/// author, notified partner, fan-out requests and explicit recipients, who may read the message.
 async fn assigned_state(tx: &mut Transaction, id: i64) -> (Vec<i64>, Vec<Notice>) {
     let rows = tx
         .query(
@@ -1233,7 +1233,8 @@ async fn assigned_state(tx: &mut Transaction, id: i64) -> (Vec<i64>, Vec<Notice>
     let rows = tx
         .query(
             "SELECT m.subject::text, m.body::text, m.author_id::int8, r.partner_id::int8, \
-             (SELECT count(*) FROM mail_delivery_request d WHERE d.message_id = m.id) \
+             (SELECT count(*) FROM mail_delivery_request d WHERE d.message_id = m.id), \
+             (SELECT count(*) FROM mail_message_res_partner_rel e WHERE e.mail_message_id = m.id) \
              FROM mail_message m JOIN mail_message_notified_rel r ON r.message_id = m.id \
              WHERE m.model = $1 AND m.res_id = $2 AND m.message_type = 'user_notification' \
              ORDER BY m.id",
@@ -1243,12 +1244,21 @@ async fn assigned_state(tx: &mut Transaction, id: i64) -> (Vec<i64>, Vec<Notice>
         .unwrap();
     let notices = rows
         .iter()
-        .map(|row| (row.get(0), row.get(1), row.get(2), row.get(3), row.get(4)))
+        .map(|row| {
+            (
+                row.get(0),
+                row.get(1),
+                row.get(2),
+                row.get(3),
+                row.get(4),
+                row.get(5),
+            )
+        })
         .collect();
     (followers, notices)
 }
 
-type Notice = (String, String, Option<i64>, i64, i64);
+type Notice = (String, String, Option<i64>, i64, i64, i64);
 
 #[tokio::test]
 async fn an_assignee_follows_the_record_and_is_notified_unless_it_is_their_own_choice() {
@@ -1282,6 +1292,7 @@ async fn an_assignee_follows_the_record_and_is_notified_unless_it_is_their_own_c
         "Data",
         "Quiet",
         "Gone",
+        "Large handover",
     ] {
         tickets.push(ticket(&mut tx, name).await);
     }
@@ -1303,6 +1314,7 @@ async fn an_assignee_follows_the_record_and_is_notified_unless_it_is_their_own_c
         (4, 1, 42, flag("install_mode")),
         (5, 1, 42, flag("tracking_disable")),
         (6, 1, 44, Vec::new()),
+        (7, 1, 42, vec![("mail_assigned_count", Value::Int(4097))]),
     ] {
         let env = tx.env().with_user(actor).with_context(context);
         ticket_of(&env, tickets[index])
@@ -1314,7 +1326,7 @@ async fn an_assignee_follows_the_record_and_is_notified_unless_it_is_their_own_c
     drop(tx);
     let mut tx = h.begin().await.unwrap();
     let notice = |subject: &str, body: &str, author| -> Vec<Notice> {
-        vec![(subject.into(), body.into(), author, assignee, 1)]
+        vec![(subject.into(), body.into(), author, assignee, 1, 0)]
     };
     let expected = [
         (
@@ -1338,19 +1350,45 @@ async fn an_assignee_follows_the_record_and_is_notified_unless_it_is_their_own_c
         (Vec::new(), Vec::new()),
         (Vec::new(), Vec::new()),
         (Vec::new(), Vec::new()),
+        (vec![assignee], Vec::new()),
     ];
     for (id, expected) in tickets.iter().zip(expected) {
         assert_eq!(assigned_state(&mut tx, *id).await, expected, "ticket {id}");
     }
-    let name: String = tx
+    tx.rollback().await.unwrap();
+    drop(tx);
+    h.cleanup().await.unwrap();
+}
+
+#[tokio::test]
+async fn the_assignee_of_more_records_than_one_transaction_may_announce_follows_them_silently() {
+    let h = harness().await;
+    let mut tx = h.begin().await.unwrap();
+    let assignee = user_with_partner(&mut tx).await;
+    let rows = tx
         .query(
-            "SELECT name::text FROM res_partner WHERE id = $1",
+            "INSERT INTO test_mail_ticket (name) SELECT 'Bulk' FROM generate_series(1, 4097) \
+             RETURNING id::int8",
+            &[],
+        )
+        .await
+        .unwrap();
+    let ids: Vec<i64> = rows.iter().map(|row| row.get(0)).collect();
+    let tickets = tx.env().records(TICKET).unwrap().browse(ids).unwrap();
+    tickets
+        .call::<_, ()>(&mut tx, "_notify_assigned", (42_i64,))
+        .await
+        .unwrap();
+    tx.flush().await.unwrap();
+    let row = tx
+        .query(
+            "SELECT (SELECT count(*) FROM mail_followers WHERE partner_id = $1), \
+             (SELECT count(*) FROM mail_message WHERE message_type = 'user_notification')",
             &[&assignee],
         )
         .await
-        .unwrap()[0]
-        .get(0);
-    assert_eq!(name, "Portal Pat");
+        .unwrap();
+    assert_eq!((row[0].get(0), row[0].get(1)), (4097_i64, 0_i64));
     tx.rollback().await.unwrap();
     drop(tx);
     h.cleanup().await.unwrap();

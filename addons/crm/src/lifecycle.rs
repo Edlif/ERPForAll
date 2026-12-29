@@ -202,6 +202,13 @@ async fn credit_win(tx: &mut Transaction, lead: &Records, vals: &mut RawVals) ->
     Ok(())
 }
 
+/// The leads of one call are saved one at a time. Their number goes along, because a call for more
+/// leads than one transaction may announce tells nobody about each of them.
+fn counted(leads: &Records) -> Records {
+    let count = i64::try_from(leads.len()).unwrap_or(i64::MAX);
+    leads.with_context([("mail_assigned_count", Value::Int(count))])
+}
+
 /// Called after a change of `lead`, whose salesperson was `former`. A new salesperson follows the
 /// lead and is told about it. The former one stops following unless they may read every lead:
 /// followers also receive the comments on a lead that they may no longer open.
@@ -622,7 +629,7 @@ impl CrmLead {
                 reporting::prepare_amounts(tx, env, None, vals).await?;
             }
             let rows: Records = sup.call(tx, this.as_records(), (vals_list,)).await?;
-            for lead in rows.iter() {
+            for lead in counted(&rows).iter() {
                 // Own-document users can submit a lead routed to a colleague. Only extract
                 // the just-created CRM row with elevation; linked records use the caller's rights.
                 let created = lead.sudo(true);
@@ -654,7 +661,7 @@ impl CrmLead {
             if leads.len() > 1 {
                 leads.check_access(tx, Operation::Write).await?;
                 leads.lock_for_update(tx, true).await?;
-                for lead in leads.iter() {
+                for lead in counted(leads).iter() {
                     lead.write(tx, vals.clone()).await?;
                 }
                 return Ok(());
