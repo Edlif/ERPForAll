@@ -54,7 +54,8 @@ pub struct ProjectProject {
         string = "Customer"
     )]
     pub partner_id: Option<RecId>,
-    /// The person responsible for the project.
+    /// The person responsible for the project. A new project gets its creator, unless the creator
+    /// is the superuser.
     #[field(
         many2one,
         comodel = "res.users",

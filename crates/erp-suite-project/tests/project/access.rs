@@ -549,6 +549,12 @@ fn a_new_project_belongs_to_the_active_company_and_its_creator() {
         );
         tx.rollback().await.unwrap();
         drop(tx);
+        // without an active company its project is shared by every company
+        let mut tx = installed.begin(SUPERUSER_ID).await.unwrap();
+        let project = create(&mut tx, "project.project", named("By a system job")).await;
+        assert_eq!(owner(&mut tx, project).await, (Cell::Null, Cell::Null));
+        tx.rollback().await.unwrap();
+        drop(tx);
 
         drop(orm);
         drop(installed);
