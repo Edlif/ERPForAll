@@ -20,9 +20,10 @@ const NEAR: &str = "0.0953105";
 /// The comparable lines among those that meet `condition`, one row for each line a person entered:
 /// a vendor bill line that posting divided over dimensions counts once, with the amount of its
 /// parts. Left out are corrections (reversals, price-only credits, lines against the direction of
-/// their document), closing entries, payments and what belongs to an asset. `units` is the
-/// quantity in the reference unit less the discount, so that the balance divided by it is a price
-/// before discount; it is 1 for a line that is compared by its amount.
+/// their document), closing entries and payments. The marks a person sets on a line (storno, the
+/// asset it belongs to) leave nothing out: they would turn the check off. `units` is the quantity
+/// in the reference unit less the discount, so that the balance divided by it is a price before
+/// discount; it is 1 for a line that is compared by its amount.
 fn comparable(condition: &str) -> String {
     format!(
         "SELECT l.id AS line, l.move_id, l.date, m.move_type, l.journal_id, \
@@ -44,7 +45,7 @@ fn comparable(condition: &str) -> String {
                       WHERE g.bill_source_line_id = l.id AND g.date = l.date) \
                 ELSE l.balance END AS balance) b \
          WHERE l.company_id = $1 AND l.parent_state = 'posted' AND l.display_type = 'product' \
-           AND l.is_storno IS NOT TRUE AND l.asset_id IS NULL AND l.journal_id <> ALL($5::int8[]) \
+           AND l.journal_id <> ALL($5::int8[]) \
            AND NOT m.is_closing_entry AND NOT m.price_only_credit \
            AND m.full_reversal_of_id IS NULL \
            AND (m.move_type <> 'entry' OR j.type = 'general' AND m.origin_payment_id IS NULL) \

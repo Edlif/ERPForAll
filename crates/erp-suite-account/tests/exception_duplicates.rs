@@ -326,13 +326,7 @@ async fn both_body() {
     let (_db, orm) = install().await;
     let mut tx = begin(&orm, SUPERUSER_ID.get()).await;
     let s = shop(&mut tx, "Contoh Retail").await;
-    tx.execute(
-        "UPDATE res_company SET allow_posted_reset = true WHERE id = $1",
-        &[&s.company],
-    )
-    .await
-    .unwrap();
-    tx.invalidate_model("res.company", None).await.unwrap();
+    s.allow_reset(&mut tx).await;
     let vendor = named(&mut tx, "res.partner", "Contoh Supplier").await;
     // a draft that waited, posted after the bill was entered once more
     let line = vec![sold(None, s.expense, "1", "100")];

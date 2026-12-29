@@ -206,12 +206,11 @@ async fn amount_body() {
     .await
     .unwrap();
     // what is no entry of the ordinary kind is not compared: a corrected price, a closing entry,
-    // an amount kept on its side, and an entry of another journal than a general one
+    // and an entry of another journal than a general one
     price_credit(&mut tx, &s, rents[0], "15").await;
-    let others = history(&mut tx, &s, "entry", None, &["7", "7", "7"], fee).await;
+    let others = history(&mut tx, &s, "entry", None, &["7", "7"], fee).await;
     for (entry, change) in others.iter().zip([
         "UPDATE account_move SET is_closing_entry = true WHERE id = $1 AND $2::int8 > 0",
-        "UPDATE account_move_line SET is_storno = true WHERE move_id = $1 AND $2::int8 > 0",
         "UPDATE account_move_line SET journal_id = $2 WHERE move_id = $1",
     ]) {
         tx.execute(change, &[entry, &s.bills]).await.unwrap();
@@ -524,7 +523,7 @@ async fn account_body() {
             "high",
             "product",
             "73",
-            &format!("account:{}:{}", bills[0], s.other_expense),
+            &format!("account:{}:{}:15000", bills[0], s.other_expense),
         ]]
     );
 
@@ -578,6 +577,124 @@ async fn account_body() {
     decide(&mut tx, &[rented, next], "valid").await;
     one(&mut tx, &s, "in_invoice", Some(landlord), rent(&s)).await;
     assert_eq!(s.check(&mut tx).await, 0);
+    tx.rollback().await.unwrap();
+}
+
+#[test]
+fn a_mark_on_a_line_does_not_take_it_out_of_the_check() {
+    big_stack(marks_body);
+}
+
+async fn marks_body() {
+    let (_db, orm) = install().await;
+    let mut tx = begin(&orm, SUPERUSER_ID.get()).await;
+    let s = shop(&mut tx, "Contoh Retail").await;
+    let accrual = |amount: &str| {
+        vec![
+            leg(s.expense, None, amount),
+            leg(s.accrued, None, &format!("-{amount}")),
+        ]
+    };
+    // as few entries as say what is usual, so each of them has to count
+    let past = history(&mut tx, &s, "entry", None, &PRICES, accrual).await;
+    let mut wrong = Vec::new();
+    for _ in 0..2 {
+        wrong.push(one(&mut tx, &s, "entry", None, accrual("1000")).await);
+    }
+    // the person who enters a line can keep it on its side, or name the asset it belongs to
+    let project: i64 = tx
+        .query(
+            "INSERT INTO account_asset (name, asset_type, company_id, state, acquisition_date, \
+                    method, method_number, method_period, journal_id, account_asset_id) \
+             VALUES ('Warehouse', 'cip', $1, 'draft', now(), 'linear', 5, 12, $2, $3) \
+             RETURNING id::int8",
+            &[&s.company, &s.general, &s.expense],
+        )
+        .await
+        .unwrap()[0]
+        .get(0);
+    for (entries, change) in [
+        ([past[0], wrong[0]], "is_storno = $2::int8 > 0"),
+        ([past[1], wrong[1]], "asset_id = $2::int8"),
+    ] {
+        tx.execute(
+            &format!("UPDATE account_move_line SET {change} WHERE move_id = ANY($1::int8[])"),
+            &[&entries.to_vec(), &project],
+        )
+        .await
+        .unwrap();
+    }
+    assert_eq!(s.check(&mut tx).await, 2);
+    assert_eq!(
+        facts(&mut tx, &wrong, "kind amount basis_count").await,
+        [["amount", "1000.00", "9"], ["amount", "1000.00", "9"]]
+    );
+    tx.rollback().await.unwrap();
+}
+
+#[test]
+fn a_decision_on_an_account_covers_the_amount_that_was_reviewed() {
+    big_stack(covered_body);
+}
+
+async fn covered_body() {
+    let (_db, orm) = install().await;
+    let mut tx = begin(&orm, SUPERUSER_ID.get()).await;
+    let s = shop(&mut tx, "Contoh Retail").await;
+    no_copies(&mut tx, &s).await;
+    s.allow_reset(&mut tx).await;
+    let landlord = named(&mut tx, "res.partner", "Contoh Properti").await;
+    let rent = |price: &str| vec![sold(None, s.expense, "1", price)];
+    history(&mut tx, &s, "in_invoice", Some(landlord), &["100"; 8], rent).await;
+    let line = vec![sold(None, s.other_expense, "1", "100")];
+    let bill = one(&mut tx, &s, "in_invoice", Some(landlord), line).await;
+    assert_eq!(s.check(&mut tx).await, 1);
+    let entry = s.entries(&tx, &[bill]);
+    let correct = async |tx: &mut Transaction, price: &str| {
+        entry.call::<_, ()>(tx, "button_draft", ()).await.unwrap();
+        entry
+            .related(tx, "invoice_line_ids")
+            .await
+            .unwrap()
+            .write(
+                tx,
+                RawVals::new().set_cell("price_unit", Cell::Decimal(num(price))),
+            )
+            .await
+            .unwrap();
+        entry.call::<_, ()>(tx, "action_post", ()).await.unwrap();
+        s.settle(tx).await;
+        s.restart(tx).await;
+        s.check(tx).await
+    };
+    // it waited for a review with the old amount, which is closed
+    assert_eq!(correct(&mut tx, "110").await, 1);
+    let shown = "state amount";
+    assert_eq!(
+        facts(&mut tx, &[bill], shown).await,
+        [["closed", "100.00"], ["open", "110.00"]]
+    );
+    // it was decided: the decision stays, and the larger amount waits for one of its own
+    for state in ["valid", "corrected"] {
+        tx.execute(
+            "UPDATE account_exception SET state = $2 WHERE move_id = $1 AND state <> 'closed'",
+            &[&bill, &state],
+        )
+        .await
+        .unwrap();
+        assert_eq!(correct(&mut tx, "110").await, 0, "{state}");
+        assert_eq!(correct(&mut tx, "9000").await, 1, "{state}");
+        assert_eq!(
+            facts(&mut tx, &[bill], shown).await[1..],
+            [[state, "110.00"], ["open", "9000.00"]]
+        );
+        tx.execute(
+            "DELETE FROM account_exception WHERE move_id = $1 AND state = 'open'",
+            &[&bill],
+        )
+        .await
+        .unwrap();
+    }
     tx.rollback().await.unwrap();
 }
 
@@ -748,13 +865,7 @@ async fn lifecycle_body() {
     let mut tx = begin(&orm, SUPERUSER_ID.get()).await;
     let s = shop(&mut tx, "Contoh Retail").await;
     no_copies(&mut tx, &s).await;
-    tx.execute(
-        "UPDATE res_company SET allow_posted_reset = true WHERE id = $1",
-        &[&s.company],
-    )
-    .await
-    .unwrap();
-    tx.invalidate_model("res.company", None).await.unwrap();
+    s.allow_reset(&mut tx).await;
     let landlord = named(&mut tx, "res.partner", "Contoh Properti").await;
     let rent = |price: &str| vec![sold(None, s.expense, "1", price)];
     history(&mut tx, &s, "in_invoice", Some(landlord), &MANY, rent).await;

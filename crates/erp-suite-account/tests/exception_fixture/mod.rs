@@ -233,6 +233,17 @@ impl Shop {
             .unwrap()
     }
 
+    /// Lets posted entries of the company go back to draft.
+    pub async fn allow_reset(&self, tx: &mut Transaction) {
+        tx.execute(
+            "UPDATE res_company SET allow_posted_reset = true WHERE id = $1",
+            &[&self.company],
+        )
+        .await
+        .unwrap();
+        tx.invalidate_model("res.company", None).await.unwrap();
+    }
+
     /// Lets the postings of this test pass for an hour old.
     pub async fn settle(&self, tx: &mut Transaction) {
         tx.execute(

@@ -47,14 +47,13 @@ fn amounts(company: &Company, lines: &[Line], since: Date) -> Vec<Json> {
         let Some(score) = unusual_amount(facts, &company.limits, company.min_impact) else {
             continue;
         };
-        let cents = (line.amount * Decimal::ONE_HUNDRED).round().normalize();
         let finding = finding(
             line,
             score,
             since,
             json!({
                 "kind": "amount",
-                "signature": format!("amount:{}:{}:{cents}", line.id, line.account_id),
+                "signature": format!("amount:{}:{}:{}", line.id, line.account_id, cents(line.amount)),
                 "amount": line.amount.to_string(),
                 "expected_amount": usual.amount.to_string(),
                 "impact": facts.impact.to_string(),
@@ -80,7 +79,8 @@ fn amounts(company: &Company, lines: &[Line], since: Date) -> Vec<Json> {
 }
 
 /// One finding for the lines of an entry on the same unusual account: it describes the first of
-/// them and adds up their amounts.
+/// them and adds up their amounts. The sum is part of its signature, so that a decision covers no
+/// more than was reviewed.
 fn accounts(company: &Company, lines: &[Line], since: Date) -> Vec<Json> {
     let mut found: BTreeMap<(i64, i64), (Decimal, i32, &Line)> = BTreeMap::new();
     for line in lines {
@@ -108,7 +108,8 @@ fn accounts(company: &Company, lines: &[Line], since: Date) -> Vec<Json> {
                 since,
                 json!({
                     "kind": "account",
-                    "signature": format!("account:{}:{}", line.move_id, line.account_id),
+                    "signature":
+                        format!("account:{}:{}:{}", line.move_id, line.account_id, cents(amount)),
                     "amount": amount.to_string(),
                     "impact": amount.to_string(),
                     "expected_account_id": usual.account_id,
@@ -118,6 +119,11 @@ fn accounts(company: &Company, lines: &[Line], since: Date) -> Vec<Json> {
             ))
         })
         .collect()
+}
+
+/// An amount as it stands in a signature.
+fn cents(amount: Decimal) -> Decimal {
+    (amount * Decimal::ONE_HUNDRED).round().normalize()
 }
 
 /// `evidence` with what every finding says about its line.
