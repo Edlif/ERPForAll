@@ -420,6 +420,20 @@ access check; the caller checks) is Odoo's `_insert_followers`: `policy` is `ski
 that another transaction starts following at the same moment makes one of the two fail on the
 unique key (`Validation`, "A partner can follow a document only once.").
 
+When a record gets another responsible user, call the private method `_notify_assigned(user_id)`
+after the write (not reachable by RPC, no access check; the caller checks). The user's contact follows
+the records with the default subtypes and receives a personal notification about each one, with the
+subject "Assigned to you: " and the record's name. It appears in the user's notifications. The chatter
+does not repeat it, because a tracked field already shows the change there. Users who assign
+themselves follow without a notification, and so do the assignees of an imported file (context
+`import_file`). Data files (`install_mode`), writes with `tracking_disable` and archived users are
+skipped. Call it only when the user really changed. `unfollow` a former user who may no longer read
+the record, because followers keep receiving its new comments:
+
+```rust,ignore
+lead.sudo(true).call::<_, ()>(tx, "_notify_assigned", (user_id,)).await?;
+```
+
 Why these methods cost more than the budget of three statements today (a performance target,
 `DEFERRED_PERFORMANCE` under ADR 0065, lowered at milestone end), and what would bring them down,
 is in `docs/design/m4-mail-core-a1-store.md` ("Assumptions and stops").

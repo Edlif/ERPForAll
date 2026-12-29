@@ -1764,10 +1764,13 @@ fn a_sales_manager_deletes_wrong_leads_but_no_win_and_no_quoted_deal() {
         tx.rollback().await.unwrap();
         drop(tx);
 
-        let mut tx = orm
-            .begin_with(erp_orm::UserId::new(manager).unwrap(), context)
-            .await
-            .unwrap();
+        // The notification that comes with the assignment is deleted under a recorded operation.
+        let mut tx = erp_testkit::begin_audited_fixture_with(
+            &orm,
+            erp_orm::BeginOptions::new(erp_orm::UserId::new(manager).unwrap()).context(context),
+        )
+        .await
+        .unwrap();
         let leads = tx.env().records("crm.lead").unwrap();
         // What Sales Conversion counts as received.
         let received = erp_sdk::Domain::field("originated_as_lead")
@@ -2221,6 +2224,272 @@ fn a_sales_manager_maintains_the_loss_reasons_that_salespeople_only_choose() {
             ErrorKind::Access,
             "",
         );
+        tx.rollback().await.unwrap();
+    });
+}
+
+/// The users who follow `lead`, and who was personally notified of it, in order.
+async fn followed_and_notified(tx: &mut Transaction, lead: &Records) -> (Vec<i64>, Vec<i64>) {
+    tx.flush().await.unwrap();
+    let id = lead.int().unwrap();
+    let mut users = Vec::new();
+    for sql in [
+        "SELECT u.id::int8 FROM mail_followers f JOIN res_users u ON u.partner_id = f.partner_id
+         WHERE f.res_model = 'crm.lead' AND f.res_id = $1 ORDER BY 1",
+        "SELECT u.id::int8 FROM mail_message m
+         JOIN mail_message_notified_rel r ON r.message_id = m.id
+         JOIN res_users u ON u.partner_id = r.partner_id
+         WHERE m.model = 'crm.lead' AND m.res_id = $1 ORDER BY m.id, 1",
+    ] {
+        let rows = tx.query(sql, &[&id]).await.unwrap();
+        users.push(rows.iter().map(|row| row.get(0)).collect());
+    }
+    let notified = users.pop().unwrap();
+    (users.pop().unwrap(), notified)
+}
+
+#[test]
+fn a_new_salesperson_follows_the_lead_and_is_notified_in_place_of_the_former_one() {
+    run(async {
+        let (db, installed) = install_crm().await;
+        let mut setup = erp_testkit::begin_audited_fixture(&installed, SUPERUSER_ID)
+            .await
+            .unwrap();
+        let w = world(&mut setup).await;
+        admin(&mut setup).await;
+        let manager = user(&mut setup, "assign.manager", "group_sale_manager").await;
+        let first = user(&mut setup, "assign.first", "group_sale_salesman").await;
+        let second = user(&mut setup, "assign.second", "group_sale_salesman").await;
+        let team_id = team(&mut setup, "Assignments", first).await;
+        let env = setup.env().with_company(w.company).unwrap();
+        let members = env.records("crm.team.member").unwrap();
+        let second_member = members
+            .create(
+                &mut setup,
+                vec![
+                    RawVals::new()
+                        .set_cell("crm_team_id", Cell::Id(team_id))
+                        .set_cell("user_id", Cell::Id(second)),
+                ],
+            )
+            .await
+            .unwrap()
+            .int()
+            .unwrap();
+        let of_first = erp_sdk::Domain::field("user_id").unwrap().eq(first);
+        let first_member = members
+            .search(&mut setup, &of_first)
+            .await
+            .unwrap()
+            .int()
+            .unwrap();
+        let queue = ["Assigned", "Claimed", "Kept", "Won", "Ordered"]
+            .into_iter()
+            .map(|name| {
+                RawVals::new()
+                    .set_cell("name", Cell::Str(name.into()))
+                    .set_cell("kind", Cell::Str("opportunity".into()))
+                    .set_cell("partner_id", Cell::Id(w.customer))
+                    .set_cell("user_id", Cell::Null)
+                    .set_cell("team_id", Cell::Id(team_id))
+            })
+            .collect();
+        let queue = env
+            .records("crm.lead")
+            .unwrap()
+            .create(&mut setup, queue)
+            .await
+            .unwrap()
+            .ids();
+        // A data file assigns without telling anybody, also when an upgrade changes its value.
+        let loader = env.with_context([("install_mode", Value::Bool(true))]);
+        let loaded = RawVals::new()
+            .set_cell("name", Cell::Str("From a data file".into()))
+            .set_cell("user_id", Cell::Id(first));
+        let loaded = loader
+            .records("crm.lead")
+            .unwrap()
+            .create(&mut setup, vec![loaded])
+            .await
+            .unwrap();
+        loaded
+            .write(
+                &mut setup,
+                RawVals::new().set_cell("user_id", Cell::Id(second)),
+            )
+            .await
+            .unwrap();
+        assert_eq!(
+            followed_and_notified(&mut setup, &loaded).await,
+            (vec![], vec![])
+        );
+        setup.commit().await.unwrap();
+        drop(setup);
+        let orm = policy_orm(&db, &installed).await;
+        let context = Context::new().with_company_id(w.company);
+
+        let mut tx = orm
+            .begin_with(erp_orm::UserId::new(first).unwrap(), context.clone())
+            .await
+            .unwrap();
+        let claimed = tx.env().records("crm.lead").unwrap();
+        let claimed = claimed.browse([queue[1]]).unwrap();
+        let _: () = claimed.call(&mut tx, "action_claim", ()).await.unwrap();
+        assert_eq!(
+            followed_and_notified(&mut tx, &claimed).await,
+            (vec![first], vec![]),
+            "nobody is told about their own claim"
+        );
+        tx.commit().await.unwrap();
+        drop(tx);
+
+        let mut tx = orm
+            .begin_with(erp_orm::UserId::new(manager).unwrap(), context)
+            .await
+            .unwrap();
+        let leads = tx.env().records("crm.lead").unwrap();
+        let [assigned, _, kept, won, ordered] =
+            [0, 1, 2, 3, 4].map(|index| leads.browse([queue[index]]).unwrap());
+        let member = |id| RawVals::new().set_cell("salesperson_member_id", Cell::Id(id));
+        // Saving the same choice again is no new assignment.
+        for _ in 0..2 {
+            assigned.write(&mut tx, member(first_member)).await.unwrap();
+            assert_eq!(
+                followed_and_notified(&mut tx, &assigned).await,
+                (vec![first], vec![first])
+            );
+        }
+        let rows = tx
+            .query(
+                "SELECT m.message_type::text, m.subject::text, u.id::int8 FROM mail_message m
+                 JOIN res_users u ON u.partner_id = m.author_id
+                 WHERE m.model = 'crm.lead' AND m.res_id = $1",
+                &[&queue[0]],
+            )
+            .await
+            .unwrap();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].get::<_, String>(0), "user_notification");
+        assert_eq!(rows[0].get::<_, String>(1), "Assigned to you: Assigned");
+        assert_eq!(rows[0].get::<_, i64>(2), manager);
+        // The former salesperson may no longer open the lead, so its comments stop reaching them.
+        assigned
+            .write(&mut tx, member(second_member))
+            .await
+            .unwrap();
+        assert_eq!(
+            followed_and_notified(&mut tx, &assigned).await,
+            (vec![second], vec![first, second])
+        );
+        // The lead of someone who left the company.
+        tx.execute(
+            "UPDATE res_users SET active = false WHERE id = $1",
+            &[&second],
+        )
+        .await
+        .unwrap();
+        tx.invalidate_all().await.unwrap();
+        assigned.write(&mut tx, member(first_member)).await.unwrap();
+        assert_eq!(
+            followed_and_notified(&mut tx, &assigned).await,
+            (vec![first], vec![first, second, first])
+        );
+        // Whoever may read every lead keeps following it.
+        let to = |user| RawVals::new().set_cell("user_id", Cell::Id(user));
+        kept.write(&mut tx, to(manager)).await.unwrap();
+        kept.write(&mut tx, to(first)).await.unwrap();
+        assert_eq!(
+            followed_and_notified(&mut tx, &kept).await,
+            (vec![manager.min(first), manager.max(first)], vec![first])
+        );
+        // The credit of a win moves like any other assignment.
+        won.write(&mut tx, to(manager)).await.unwrap();
+        let _: () = won
+            .call(&mut tx, "action_win", ("Signed".to_owned(),))
+            .await
+            .unwrap();
+        won.write(&mut tx, to(first)).await.unwrap();
+        assert_eq!(followed_and_notified(&mut tx, &won).await.1, vec![first]);
+        // An order gives a deal without a salesperson its own.
+        let _: () = ordered
+            .call(
+                &mut tx,
+                "_win_from_order",
+                ("S00001".to_owned(), Some(first)),
+            )
+            .await
+            .unwrap();
+        assert_eq!(
+            followed_and_notified(&mut tx, &ordered).await,
+            (vec![first], vec![first])
+        );
+        tx.rollback().await.unwrap();
+    });
+}
+
+#[test]
+fn a_new_lead_tells_the_salesperson_it_is_routed_to_but_an_import_does_not() {
+    run(async {
+        let (db, installed) = install_crm().await;
+        let mut setup = erp_testkit::begin_audited_fixture(&installed, SUPERUSER_ID)
+            .await
+            .unwrap();
+        let w = world(&mut setup).await;
+        admin(&mut setup).await;
+        let submitter = user(&mut setup, "route.submitter", "group_sale_salesman").await;
+        let seller = user(&mut setup, "route.seller", "group_sale_salesman").await;
+        let team_id = team(&mut setup, "Web team", seller).await;
+        setup
+            .env()
+            .with_company(w.company)
+            .unwrap()
+            .records("crm.rule")
+            .unwrap()
+            .create(
+                &mut setup,
+                vec![
+                    RawVals::new()
+                        .set_cell("name", Cell::Str("Web enquiries".into()))
+                        .set_cell("source", Cell::Str("Web".into()))
+                        .set_cell("team_id", Cell::Id(team_id))
+                        .set_cell("company_id", Cell::Id(w.company)),
+                ],
+            )
+            .await
+            .unwrap();
+        setup.commit().await.unwrap();
+        drop(setup);
+        let orm = policy_orm(&db, &installed).await;
+        let mut tx = orm
+            .begin_with(
+                erp_orm::UserId::new(submitter).unwrap(),
+                Context::new().with_company_id(w.company),
+            )
+            .await
+            .unwrap();
+        let leads = tx.env().records("crm.lead").unwrap();
+        for (name, import, notified) in [
+            ("Typed enquiry", false, vec![seller]),
+            ("Imported enquiry", true, vec![]),
+        ] {
+            let lead = leads
+                .with_context([
+                    ("crm_personal_form", Value::Bool(false)),
+                    ("default_name", Value::str(name)),
+                    ("import_file", Value::Bool(import)),
+                ])
+                .create(
+                    &mut tx,
+                    vec![RawVals::new().set_cell("source", Cell::Str("Web".into()))],
+                )
+                .await
+                .unwrap();
+            assert_eq!(
+                followed_and_notified(&mut tx, &lead).await,
+                (vec![seller], notified),
+                "{name}"
+            );
+        }
         tx.rollback().await.unwrap();
     });
 }

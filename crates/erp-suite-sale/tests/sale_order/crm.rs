@@ -361,14 +361,6 @@ fn a_salesperson_finishes_quotations_after_their_deals_moved_to_a_colleague() {
         let (booked, booking) = &deals[2];
         act(&mut setup, booking, "action_confirm").await.unwrap();
         let _: () = booked.call(&mut setup, "action_reopen", ()).await.unwrap();
-        for (lead, _) in &deals {
-            lead.write(
-                &mut setup,
-                RawVals::new().set_cell("user_id", Cell::Id(owner)),
-            )
-            .await
-            .unwrap();
-        }
         let deals: Vec<(i64, i64)> = deals
             .iter()
             .map(|(lead, order)| (lead.int().unwrap(), order.int().unwrap()))
@@ -385,6 +377,21 @@ fn a_salesperson_finishes_quotations_after_their_deals_moved_to_a_colleague() {
         drop(setup);
 
         let policy = policy_orm(&db, &installed).await;
+        let mut handover = policy.begin(SUPERUSER_ID).await.unwrap();
+        let moved = handover.env().with_company(world.company).unwrap();
+        moved
+            .records("crm.lead")
+            .unwrap()
+            .browse(deals.iter().map(|(lead, _)| *lead))
+            .unwrap()
+            .write(
+                &mut handover,
+                RawVals::new().set_cell("user_id", Cell::Id(owner)),
+            )
+            .await
+            .unwrap();
+        handover.commit().await.unwrap();
+        drop(handover);
         let mut tx = policy
             .begin_with(
                 erp_orm::UserId::new(previous).unwrap(),

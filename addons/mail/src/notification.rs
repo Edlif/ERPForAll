@@ -66,6 +66,47 @@ pub(crate) fn posted(tx: &mut Transaction, id: i64) -> Result<()> {
     Ok(())
 }
 
+/// Tell `partners` about `record` in a notification of their own, which is not part of its chatter.
+/// The caller has checked access to the record and chosen who is told.
+pub(crate) async fn notify(
+    tx: &mut Transaction,
+    record: &Records,
+    partners: &[i64],
+    author: Option<i64>,
+    subject: &str,
+) -> Result<()> {
+    let rows = tx
+        .query(
+            "SELECT gen_random_uuid()::text, current_database()::text",
+            &[],
+        )
+        .await?;
+    let row = rows
+        .first()
+        .ok_or_else(|| Error::invariant("a message key query returned no row"))?;
+    let text = |error| Error::db(format!("the key of a notification: {error}"));
+    let uuid: String = row.try_get(0).map_err(text)?;
+    let database: String = row.try_get(1).map_err(text)?;
+    let (model, id) = (record.model_name(), record.int()?);
+    let key = crate::post::message_id(&uuid, id, model, &database);
+    let mut body = String::new();
+    crate::post::escape_into(&mut body, subject);
+    let vals = RawVals::new()
+        .set_cell("model", Cell::Str(model.into()))
+        .set_cell("res_id", Cell::Id(id))
+        .set_cell("message_type", Cell::Str("user_notification".into()))
+        .set_cell("message_id", Cell::Str(key.into()))
+        .set_cell("author_id", author.map_or(Cell::Null, Cell::Id))
+        .set_cell("subject", Cell::Str(subject.into()))
+        .set_cell("body", Cell::Str(body.into()))
+        .set_commands(
+            "notified_partner_ids",
+            [Command::set(crate::post::rec_ids(partners, "partner")?)],
+        );
+    let message = crate::post::create_message(tx, record.env(), vals).await?;
+    posted(tx, message)
+}
+
 /// Register on every runtime that delivers notifications from chatter or scheduled posts.
 pub const DELIVERY_HOOK: erp_sdk::PrecommitHook =
     erp_sdk::PrecommitHook::new("mail.delivery", persist_requests);

@@ -44,37 +44,6 @@ impl CronNotices {
         if contacts.is_empty() {
             return Ok(());
         }
-        let cron = this.as_records().int()?;
-        let rows = tx
-            .query(
-                "SELECT gen_random_uuid()::text, current_database()::text",
-                &[],
-            )
-            .await?;
-        let row = rows
-            .first()
-            .ok_or_else(|| Error::invariant("a message key query returned no row"))?;
-        let uuid: String = row.try_get(0).map_err(text)?;
-        let database: String = row.try_get(1).map_err(text)?;
-        let key = crate::post::message_id(&uuid, cron, "ir.cron", &database);
-        let mut body = String::new();
-        crate::post::escape_into(&mut body, &message);
-        let vals = RawVals::new()
-            .set_cell("model", Cell::Str("ir.cron".into()))
-            .set_cell("res_id", Cell::Id(cron))
-            .set_cell("message_type", Cell::Str("user_notification".into()))
-            .set_cell("message_id", Cell::Str(key.into()))
-            .set_cell("subject", Cell::Str(message.into()))
-            .set_cell("body", Cell::Str(body.into()))
-            .set_commands(
-                "notified_partner_ids",
-                [Command::set(crate::post::rec_ids(&contacts, "partner")?)],
-            );
-        let sent = this
-            .env()
-            .records("mail.message")?
-            .create(tx, vec![vals])
-            .await?;
-        crate::notification::posted(tx, sent.int()?)
+        crate::notification::notify(tx, this.as_records(), &contacts, None, &message).await
     }
 }

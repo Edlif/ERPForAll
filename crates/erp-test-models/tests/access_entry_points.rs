@@ -1268,6 +1268,11 @@ const SUDO_SITES: &[(&str, usize, &str)] = &[
         "Reads the freshly created lead to capture its routing result; checks linked objects in the caller's environment before recording the initial stage.",
     ),
     (
+        "crm/lifecycle.rs::salesperson_changed",
+        1,
+        "After the caller's own create, write or win of the lead: reads its new salesperson, who can be a colleague whose leads the caller may not read, makes that salesperson a follower with a personal notification, and removes the former one as a follower. Nothing is returned to the caller.",
+    ),
+    (
         "crm/reporting.rs::track_changes",
         1,
         "Appends the fixed before/after reporting snapshot derived from an authorized lead mutation, without allowing a client to supply history rows.",
@@ -2400,7 +2405,7 @@ const SUDO_SITES: &[(&str, usize, &str)] = &[
     (
         "mail/post.rs::create_message",
         1,
-        "creates the one `mail.message` row of `message_post` after the caller's `_mail_post_access` check on the record; `mail.message` is writable by system users only until message access lands, and every value comes from the validated request, the context statement and the recipient statement (model, record id, author and subtype are never taken from the caller unchecked)",
+        "creates the one `mail.message` row of `message_post` after the caller's `_mail_post_access` check on the record, or of a personal notification (`notification::notify`), whose server-side callers decide on the record and the recipients; `mail.message` is writable by system users only until message access lands, and every value comes from the validated request, the context statement and the recipient statement (model, record id, author and subtype are never taken from the caller unchecked)",
     ),
     (
         "mail/post.rs::subscribe_author",

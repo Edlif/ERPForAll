@@ -784,9 +784,9 @@ pub(crate) fn rec_ids(ids: &[i64], what: &str) -> Result<Vec<RecId>> {
         .collect()
 }
 
-/// The message row of a post. Privileged: `mail.message` is not writable by every user who may
-/// post (message access is a later slice); the caller has checked access to the record.
-async fn create_message(tx: &mut Transaction, env: &Env, vals: RawVals) -> Result<i64> {
+/// The message row of a post or a notification. Privileged: `mail.message` is not writable by every
+/// user who may post (message access is a later slice); the caller has checked access to the record.
+pub(crate) async fn create_message(tx: &mut Transaction, env: &Env, vals: RawVals) -> Result<i64> {
     let created = env
         .records("mail.message")?
         .sudo(true)

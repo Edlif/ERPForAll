@@ -2,7 +2,7 @@
 //! The same lifecycle guards cover native forms, board moves, imports and JSON-2.
 use crate::{CrmLead, history, pipeline, reporting, routing};
 use erp_sdk::prelude::*;
-use erp_sdk::{Operation, ValueMap};
+use erp_sdk::{Operation, UserId, ValueMap};
 
 const MANAGED: &[&str] = &[
     "state",
@@ -192,6 +192,39 @@ async fn credit_win(tx: &mut Transaction, lead: &Records, vals: &mut RawVals) ->
         if let Some(value) = vals.get(current).cloned() {
             vals.insert(credited.into(), value);
         }
+    }
+    Ok(())
+}
+
+/// Called after a change of `lead`, whose salesperson was `former`. A new salesperson follows the
+/// lead and is told about it. The former one stops following unless they may read every lead:
+/// followers also receive the comments on a lead that they may no longer open.
+async fn salesperson_changed(tx: &mut Transaction, lead: &Records, former: Cell) -> Result<()> {
+    // A salesperson can submit a lead that is routed to a colleague, and then cannot read it.
+    let lead = lead.sudo(true);
+    let current = lead.cell(tx, "user_id").await?;
+    // Data files tell nobody, and nobody's groups can be asked for while addons are installed.
+    let loading = lead.env().context().get("install_mode");
+    if current == former || loading.is_some_and(|value| value.is_truthy()) {
+        return Ok(());
+    }
+    if let Cell::Id(id) = former {
+        let user = lead.env().records("res.users")?.browse([id])?;
+        // Groups can only be asked of an active user.
+        let reads_all = user.cell(tx, "active").await? == Cell::Bool(true)
+            && tx
+                .user_has_group(
+                    lead.env(),
+                    UserId::new(id)?,
+                    "sales_team.group_sale_salesman_all_leads",
+                )
+                .await?;
+        if !reads_all && let Cell::Id(contact) = user.cell(tx, "partner_id").await? {
+            lead.call::<_, ()>(tx, "unfollow", (vec![contact],)).await?;
+        }
+    }
+    if let Cell::Id(user) = current {
+        lead.call::<_, ()>(tx, "_notify_assigned", (user,)).await?;
     }
     Ok(())
 }
@@ -590,6 +623,7 @@ impl CrmLead {
                 validate_lead_as(tx, &created, env).await?;
                 let stage = as_id(created.cell(tx, "stage_id").await?, "stage")?;
                 history::open(tx, &lead, stage, now).await?;
+                salesperson_changed(tx, &lead, Cell::Null).await?;
             }
             Ok(rows)
         })
@@ -632,6 +666,7 @@ impl CrmLead {
             if vals.is_empty() {
                 return Ok(());
             }
+            let salesperson = leads.cell(tx, "user_id").await?;
             let state = leads.cell(tx, "state").await?;
             if state != Cell::Str("open".into()) {
                 let credit = changes(tx, leads, &vals, CREDIT).await?;
@@ -647,6 +682,7 @@ impl CrmLead {
                 }
                 sup.call(tx, leads, (vals,)).await?;
                 return if credit {
+                    salesperson_changed(tx, leads, salesperson).await?;
                     invalidate_quota_totals(tx).await
                 } else {
                     Ok(())
@@ -706,7 +742,7 @@ impl CrmLead {
                 tx.flush().await?;
                 history::open(tx, leads, id, now).await?;
             }
-            Ok(())
+            salesperson_changed(tx, leads, salesperson).await
         })
         .await
     }
@@ -942,7 +978,9 @@ async fn close(tx: &mut Transaction, lead: &Records, outcome: Outcome, reason: &
             reporting::snapshot_rate(tx, lead, &mut vals).await?;
         }
         history::close(tx, lead, DateTime::now(), Some(&vals)).await?;
+        let salesperson = lead.cell(tx, "user_id").await?;
         lead.write_base(tx, vals).await?;
+        salesperson_changed(tx, lead, salesperson).await?;
         if won {
             invalidate_quota_totals(tx).await?;
         }

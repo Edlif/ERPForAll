@@ -512,6 +512,63 @@ impl MailThread {
         insert_followers(tx, records, &partner_ids, &choice, policy).await
     }
 
+    /// `user_id` is now responsible for the records: their contact follows them with the default
+    /// subtypes and receives a personal notification about each, unless the user made the change.
+    /// The rows of an imported file (`import_file`) notify nobody, and data files (`install_mode`)
+    /// and quiet writes (`tracking_disable`) do nothing here, nor does an archived user or contact.
+    /// Private (not callable by RPC) and without access checks: the caller has checked access.
+    #[method]
+    async fn _notify_assigned(
+        this: &RecordSet<MailThread>,
+        tx: &mut Transaction,
+        user_id: i64,
+    ) -> Result<()> {
+        // `default_*` values of the caller's screen are not meant for followers and messages
+        let records = this
+            .as_records()
+            .with_env(this.env().without_default_overrides());
+        let env = records.env();
+        let set = |key| env.context().get(key).is_some_and(|v| v.is_truthy());
+        if records.is_empty() || set("install_mode") || set("tracking_disable") {
+            return Ok(());
+        }
+        tx.flush().await?;
+        let rows = tx
+            .query(
+                "SELECT p.id::int8, (SELECT a.partner_id::int8 FROM res_users a WHERE a.id = $2::int8) \
+                 FROM res_users u JOIN res_partner p ON p.id = u.partner_id AND p.active \
+                 WHERE u.id = $1::int8 AND u.active",
+                &[&user_id, &env.uid()],
+            )
+            .await?;
+        let Some(row) = rows.first() else {
+            return Ok(());
+        };
+        let contact = |error| Error::db(format!("the contact of an assignee: {error}"));
+        let assignee: i64 = row.try_get(0).map_err(contact)?;
+        let author: Option<i64> = row.try_get(1).map_err(contact)?;
+        insert_followers(
+            tx,
+            &records,
+            &[assignee],
+            &SubtypeChoice::Defaults,
+            ExistingPolicy::Skip,
+        )
+        .await?;
+        if user_id == env.uid() || set("import_file") {
+            return Ok(());
+        }
+        for record in records.iter() {
+            let name = match record.cell(tx, "display_name").await? {
+                Cell::Str(name) => name.to_string(),
+                _ => format!("{} {}", record.spec().description, record.int()?),
+            };
+            let subject = format!("Assigned to you: {name}");
+            crate::notification::notify(tx, &record, &[assignee], author, &subject).await?;
+        }
+        Ok(())
+    }
+
     /// Removing another partner needs write access to the records; a user removing only their own
     /// partner needs none when internal and read access otherwise.
     ///

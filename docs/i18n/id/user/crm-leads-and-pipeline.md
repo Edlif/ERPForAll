@@ -8,7 +8,7 @@ kind: "task"
 module: "crm"
 version: "next"
 lang: "id"
-source_hash: "228d0934a98969d8d679d6afc95d83cdcee64165d0870cd8152d8f4866bde7d9"
+source_hash: "4c3d8297e5f61b8eaf3d9757ac69d74e5802fb5c22780cf880f847323f765cc4"
 models: []
 rpc: []
 spec_ids: []
@@ -49,6 +49,7 @@ Mengklik **CRM** di bilah samping langsung membuka **CRM Overview** (`CRM → Ov
    * Pantau **Expected Revenue**, **Probability**, **Stage** (misalnya *Prospecting*, *Qualification*, *Proposal*, *Negotiation*), **Expected Close**, dan **Salesperson**.
    * Tautkan setiap kesepakatan ke **Business Account** (**CRM → Business Accounts**) dan **Contacts** (**CRM → Contacts**) agar penawaran dan faktur berbagi data master yang rapi.
    * Simpan teks pertanyaan dan hasil penggalian kebutuhan di **Internal Notes**, tab pertama pada prospek maupun peluang. Catatan tetap ada setelah prospek dikualifikasi. Penawaran tidak menyalinnya sehingga pelanggan tidak melihatnya.
+   * Tenaga penjual yang diberi prospek atau peluang otomatis menjadi pengikutnya dan menerima notifikasi *Assigned to you* beserta namanya, kecuali jika ia mengambilnya sendiri. Hal yang sama berlaku untuk prospek yang diberikan oleh aturan penugasan. Prospek dari berkas impor mendapat pengikut tanpa notifikasi untuk setiap baris. Tenaga penjual sebelumnya berhenti mengikuti, kecuali jika ia boleh melihat semua prospek.
    * Gunakan **Chatter** dan **Activities** pada prospek atau peluang untuk mencatat hasil panggilan, menjadwalkan tindak lanjut, serta melampirkan proposal (mendukung unggah HTTP streaming hingga 128 MiB).
    * Gunakan **Actions → Duplicate** untuk menyiapkan transaksi serupa. Salinan berada di tahap pertama dan terbuka dengan pelanggan, kontak, nilai, dan catatan internal yang sama, tanpa hasil akhir peluang semula.
    * **Mark Won** dan **Mark Lost** membiarkan peluang di tahap tempat hasilnya diputuskan. Hasil akhir dicatat terpisah dari tahap, jadi tidak ada tahap khusus untuk peluang yang menang. **Pipeline** dibuka dengan filter **Open** yang menyembunyikan peluang yang sudah ditutup. Pilih **Won** untuk ikut menampilkan peluang yang menang di tahap kemenangannya, lalu hapus **Open** jika hanya ingin melihat yang menang. Untuk melihat satu kolom per hasil akhir, hapus filternya lalu pakai **Group By → Outcome**. Favorit yang disimpan sebagai pencarian bawaan menggantikan filter **Open**. Sertakan **Open** di dalamnya agar peluang yang sudah ditutup tetap tersembunyi.
