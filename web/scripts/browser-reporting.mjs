@@ -145,7 +145,7 @@ const result = { status: "FAIL", scope: "compiled client assets with explicit HT
 let activePage;
 const rowNames = page => page.locator("tr.report-line .report-label").allTextContents();
 try {
-  const page = await browser.newPage({ acceptDownloads: true }); activePage = page;
+  const page = await browser.newPage({ acceptDownloads: true, timezoneId: "UTC" }); activePage = page;
   page.on("pageerror", error => errors.push(error.message));
   page.on("console", message => { if (message.type() === "error") errors.push(message.text()); });
   // A provider with historical open items can offer its checkbox without other Options controls.

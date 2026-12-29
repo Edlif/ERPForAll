@@ -70,7 +70,7 @@ const origin = `http://127.0.0.1:${server.address().port}`;
 const browser = await chromium.launch({ executablePath: process.env.CHROME_BIN ?? "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome", headless: true });
 const result = { status: "FAIL", scope: "compiled client assets with explicit HTTP fixtures; not backend/auth/database acceptance", host: hostname(), time_utc: new Date().toISOString(), node: process.version, source_revision: (await readFile(path.join(root, "REVISION"), "utf8")).trim(), browser: browser.version(), assets: manifest.assets, checks, screenshots };
 try {
-  const page = await browser.newPage(); page.on("pageerror", error => errors.push(error.message));
+  const page = await browser.newPage({ timezoneId: "UTC" }); page.on("pageerror", error => errors.push(error.message));
   for (const width of [1440, 820, 390]) {
     await page.setViewportSize({ width, height: 900 });
     await page.goto(origin + "/erp/action-20?view_type=list");

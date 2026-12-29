@@ -105,6 +105,7 @@ import { MessagingStore } from "@erpforall/mail-store";
 import { ClientError, RpcClient, newRequestId, type CallOptions } from "./transport.js";
 import { attachSubviews } from "./x2many.js";
 import { loadDatabaseTheme, loadUserColorScheme, officeShell } from "./theme.js";
+import { showZoneNotice } from "./zone-notice.js";
 import { MetadataCache, invalidatesMetadata } from "./metadata-cache.js";
 import { ExpiredMethodAction, MethodActions, type MethodAction } from "./method-actions.js";
 import { BreadcrumbTrail, renderBreadcrumbs, type BreadcrumbItem } from "./navigation.js";
@@ -1599,6 +1600,7 @@ export class HumanApp {
       // A cosmetic choice never stops the application from starting: a failed read is reported and the device preference stays.
       await this.applyUserColorScheme();
       if (this.lifetime.signal.aborted) return;
+      showZoneNotice(this.messages.notifications, this.userId, this.editorLocale.tz, zone => this.useTimeZone(zone));
     }
     await this.loadNavigation(resolveTheme);
     if (this.lifetime.signal.aborted) return;
@@ -6610,6 +6612,13 @@ export class HumanApp {
 
   private async applyUserColorScheme(): Promise<void> {
     try { await loadUserColorScheme(this.rpc, this.userId, this.context); } catch (error) { this.reportError(error); }
+  }
+
+  /** Store `tz` as the user's own time zone, once the page may be left: the reload shows every time in it. */
+  private async useTimeZone(tz: string): Promise<void> {
+    if (!await this.canLeave()) return;
+    await this.rpc.call("res.users", "write", { ids: [this.userId], vals: { tz }, context: this.context }, { write: true });
+    this.reloadPage();
   }
 
   /** Reload the page so the session context (language, time zone, user name) is read again;

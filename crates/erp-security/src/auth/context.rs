@@ -94,7 +94,8 @@ pub async fn user_context(tx: &mut Transaction, uid: UserId) -> Result<Option<Us
     Ok(Some(UserContext::new(
         uid,
         context_lang(lang.as_deref(), &installed),
-        tz,
+        // a cleared field may hold an empty text
+        tz.filter(|zone| !zone.is_empty()),
     )))
 }
 

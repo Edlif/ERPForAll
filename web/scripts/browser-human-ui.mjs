@@ -732,6 +732,8 @@ try {
   const target = await call("Target.createTarget", { url: "about:blank" }, false);
   session = (await call("Target.attachToTarget", { targetId: target.targetId, flatten: true }, false)).sessionId;
   await call("Page.enable"); await call("Runtime.enable");
+  // The fixture user's zone: a host in another one would get the time zone notice over the page.
+  await call("Emulation.setTimezoneOverride", { timezoneId: "UTC" });
   await call("Emulation.setEmulatedMedia", { features: [{ name: "prefers-color-scheme", value: theme === "auto-light" || theme === "dark" ? "light" : "dark" }, { name: "prefers-reduced-motion", value: "reduce" }] });
   const evaluate = browserEvaluator(call, details => new Error(details.exception?.description ?? details.text));
   const wait = expression => waitForReadiness(evaluate, expression, async () =>

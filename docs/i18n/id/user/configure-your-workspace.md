@@ -8,7 +8,7 @@ kind: "task"
 module: "base"
 version: "next"
 lang: "id"
-source_hash: "12e193cddb3b64064959b57e1ed432d5614f617ff54eadc385a97b8d9843dc8b"
+source_hash: "87cbab0868cd5532b99caa999434d40525276a23f5272a4177a3fbc85be66a90"
 models: []
 rpc: []
 spec_ids: []
@@ -48,7 +48,7 @@ Anda dapat membuka pengaturan dari aplikasi **Settings** atau langsung lewat **C
 
 Dari menu atas **Settings**, buka **Users & Companies**:
 
-1. **Users** (**Settings → Users & Companies → Users**): Membuat akun pengguna internal, menetapkan perusahaan yang diizinkan, perusahaan bawaan, serta peran akses per aplikasi (misalnya Accounting Read-Only vs Accountant, Purchase User vs Administrator, HR User vs Officer). Setiap pengguna baru juga mendapat kontak dengan nama dan alamat emailnya, yang tampil sebagai penulis pesannya. **Time Zone** menentukan zona waktu untuk membaca dan memasukkan tanggal serta waktu. Pengguna baru mengikuti zona perusahaan bawaan. Daftar pengguna menampilkan zona masing-masing. Jika kosong, sistem memakai UTC. Atur zona yang sesuai. Waktu yang sudah tersimpan tetap menunjuk saat yang sama dan tampil dalam zona baru.
+1. **Users** (**Settings → Users & Companies → Users**): Membuat akun pengguna internal, menetapkan perusahaan yang diizinkan, perusahaan bawaan, serta peran akses per aplikasi (misalnya Accounting Read-Only vs Accountant, Purchase User vs Administrator, HR User vs Officer). Setiap pengguna baru juga mendapat kontak dengan nama dan alamat emailnya, yang tampil sebagai penulis pesannya. **Time Zone** menentukan zona waktu untuk membaca dan memasukkan tanggal serta waktu. Pengguna baru mengikuti zona perusahaan bawaan. Daftar pengguna menampilkan zona masing-masing. Jika kosong, sistem memakai UTC. Atur zona yang sesuai. Jika jam perangkat berbeda dengan zona pengguna, muncul pemberitahuan dengan pilihan **Pakai** untuk menyimpan zona perangkat pada pengguna atau **Tetap pakai** untuk mempertahankan zona saat ini. Pengguna portal perlu meminta administrator. Waktu yang sudah tersimpan tetap menunjuk saat yang sama dan tampil dalam zona baru.
 2. **Companies** (**Settings → Users & Companies → Companies**): Mengelola nama hukum, mata uang utama, alamat, NPWP/Tax ID, logo, dan hierarki induk/anak untuk struktur multi-perusahaan. Perubahan nama perusahaan juga memperbarui nama kontak yang tercetak pada alamat dokumen. Periksa mata uang sebelum transaksi pertama. Setelah perusahaan atau cabangnya memiliki entri jurnal, termasuk draf, mata uang tidak bisa diubah. Buat perusahaan baru untuk pembukuan dalam mata uang lain.
 3. **Groups** (**Settings → Users & Companies → Groups**): Meninjau grup fitur seperti Pelacakan Lot & Nomor Seri, Budgeting & AVC, atau Konsolidasi Grup.
 4. **Preferensi Pribadi, Konfirmasi Identitas & Ubah Kata Sandi**:

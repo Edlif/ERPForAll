@@ -1184,6 +1184,35 @@ test("the saved colour scheme is applied at start, and a failed read is reported
   await vi.waitFor(() => expect(presented.some(error => (error as Error).message === "Invalid colour scheme.")).toBe(true));
 });
 
+test("a session zone behind the device's is warned about, and Use stores the device zone on the own user", async () => {
+  vi.spyOn(Intl.DateTimeFormat.prototype, "resolvedOptions").mockReturnValue({ timeZone: "Asia/Jakarta" } as Intl.ResolvedDateTimeFormatOptions);
+  const profile = profileFixtures("dark");
+  const { root, calls, started } = launch((path, body) => path.endsWith("res.users/write") ? new Response("true", { headers: { "Content-Type": "application/json" } }) : profile(path, body), true);
+  const reload = vi.fn(); app!.reloadPage = reload;
+  await started;
+  await vi.waitFor(() => expect(root.querySelector(".form-header")).not.toBeNull());
+  const writes = () => calls.filter(call => call.path.endsWith("res.users/write")).map(call => call.body);
+  const button = (label: string) => [...root.querySelectorAll<HTMLButtonElement>(".client-notification-actions button")].find(node => node.textContent === label)!;
+  expect(root.querySelector(".client-notification-message")!.textContent).toBe("Times are shown in UTC, but this device is set to Asia/Jakarta.");
+  // The page never takes the device zone by itself.
+  expect(calls.find(call => call.path.endsWith("erp_load_web_menus"))!.body["context"]).toMatchObject({ tz: "UTC" });
+
+  const name = root.querySelector<HTMLInputElement>("input[name=name]")!;
+  name.focus(); type(" Messiah");
+  click(name, button("Use Asia/Jakarta"));
+  await vi.waitFor(() => expect(document.querySelector("dialog[open]")?.textContent).toContain("Unsaved changes"));
+  choice("Cancel");
+  await vi.waitFor(() => expect(button("Use Asia/Jakarta").disabled).toBe(false));
+  expect(writes()).toEqual([]);
+  expect(reload).not.toHaveBeenCalled();
+
+  button("Use Asia/Jakarta").click();
+  await vi.waitFor(() => expect(document.querySelector("dialog[open]")?.textContent).toContain("Unsaved changes"));
+  choice("Discard");
+  await vi.waitFor(() => expect(reload).toHaveBeenCalledTimes(1));
+  expect(writes()).toEqual([expect.objectContaining({ ids: [2], vals: { tz: "Asia/Jakarta" } })]);
+});
+
 /// (partial: mounted client; a refused e-mail keeps its message visible in the profile header)
 test("an invalid e-mail in the profile header shows its message, not only a red border", async () => {
   vi.spyOn(HTMLInputElement.prototype, "validationMessage", "get").mockReturnValue("Enter a valid e-mail address.");

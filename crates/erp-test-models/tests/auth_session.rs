@@ -106,6 +106,16 @@ async fn context_get() {
     assert_eq!(context.get("lang"), Some(&Value::str("en_US")));
     assert_eq!(context.get("tz"), Some(&Value::False));
     assert_eq!(context.get("uid"), Some(&Value::Int(bob)));
+    // a zone cleared with an empty text is no zone either
+    users
+        .browse([bob])
+        .unwrap()
+        .write_values(&mut tx, &map(&[("tz", s(""))]))
+        .await
+        .unwrap();
+    tx.flush().await.unwrap();
+    let context: ValueMap = users.call(&mut tx, "context_get", ()).await.unwrap();
+    assert_eq!(context.get("tz"), Some(&Value::False));
     tx.rollback().await.unwrap();
 }
 
