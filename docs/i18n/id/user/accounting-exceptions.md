@@ -8,7 +8,7 @@ kind: "task"
 module: "account_exceptions"
 version: "next"
 lang: "id"
-source_hash: "7589405241c799eea99c1a2797019ffbb82bb33c9deb1d36d9d3f8914127e708"
+source_hash: "74984a31a842e2275bfe62662e4447c1a8c400856ba2c67e52a362146531ed95"
 models: []
 rpc: []
 spec_ids: []
@@ -44,7 +44,7 @@ Anda hanya melihat anomali dari entri yang boleh Anda baca.
 | **Unusual amount** (jumlah tidak biasa) | Harga atau jumlah suatu baris jauh dari yang biasa. Baris dengan produk dinilai dari harga per unit sebelum diskon baris. Baris lain dinilai dari jumlahnya. | Selisih antara baris itu dan jumlah yang biasa untuk kuantitas dan diskonnya |
 | **Unusual account** (akun tidak biasa) | Baris diposting ke akun yang berbeda dari baris serupa, dan mitra ini belum pernah memakai akun tersebut. | Jumlah yang diposting ke akun itu |
 | **Possible duplicate** (kemungkinan duplikat) | Tagihan pemasok, struk pembelian, atau nota kredit pemasok memiliki pemasok, mata uang, dan total yang sama dengan dokumen yang dicatat sebelumnya. Selisih tanggal keduanya paling lama 31 hari. | Total dokumen yang dicatat belakangan |
-| **Vendor bank account changed** (rekening bank pemasok berubah) | Tagihan pemasok atau struk pembelian terposting yang belum lunas akan dibayar ke rekening yang nomor, nama pemilik, atau mitranya berubah. Ini juga berlaku untuk rekening yang baru ditambahkan bagi pemasok yang sudah pernah mengirim tagihan. | Sisa yang harus dibayar pada tagihan |
+| **Vendor bank account changed** (rekening bank pemasok berubah) | Ada tagihan pemasok atau struk pembelian terposting yang belum lunas, sedangkan nomor, nama pemilik, atau mitra salah satu rekening bank pemasoknya berubah. Ini juga berlaku untuk rekening yang baru ditambahkan bagi pemasok yang sudah pernah mengirim tagihan. | Sisa yang harus dibayar pada tagihan |
 
 **Potential Impact** ditampilkan dalam mata uang perusahaan. Artinya berbeda untuk setiap jenis, jadi jumlahkan hanya dalam satu jenis yang sama. Satu kesalahan juga dapat muncul pada dua jenis.
 
@@ -121,7 +121,7 @@ Status anomali menjadi **Closed automatically** jika tidak ada lagi yang perlu d
 * Dokumen dikembalikan ke draf atau dibatalkan. Ini juga berlaku bila dokumen dikoreksi, diposting lagi, dan sudah tidak menyimpang.
 * Faktur atau tagihan dikreditkan seluruhnya, atau entri jurnal dibalik seluruhnya pada bulan yang sama. Jika akrual dibalik pada bulan berikutnya, anomalinya tetap terbuka karena bulan pertama masih salah.
 * Dokumen lain dari kemungkinan duplikat sudah ditarik.
-* Nomor, nama pemilik, dan mitra rekening bank kembali seperti yang sudah diverifikasi, atau tagihan dibayar ke rekening lain.
+* Nomor, nama pemilik, dan mitra rekening bank kembali seperti yang sudah diverifikasi.
 
 **Accounting → More → Exceptions → All Exceptions** menampilkan anomali tersebut beserta yang sudah Anda putuskan. Gunakan filter **To review**, **Corrected**, **No action needed**, **Closed automatically**, dan **With note**.
 
@@ -144,9 +144,11 @@ Jika aplikasi ERX terpasang, **My work** menampilkan kelompok **Exceptions to re
 1. Hubungi pemasok melalui kontak yang sudah Anda kenal. Jangan memakai nomor telepon atau alamat dari pesan yang memberitahukan perubahan itu.
 2. Bandingkan nomor yang diberikan pemasok dengan **New Account Number** dan **Previous Account Number** pada anomali. Nomor sebelumnya kosong jika rekening baru ditambahkan atau berubah sebelum pertama kali dibaca sistem.
 3. Jika rekeningnya benar, klik **No action needed** dan tuliskan cara Anda mengonfirmasinya. Rekening itu kini terverifikasi untuk perusahaan tersebut dan anomali lain dari perubahan yang sama ikut selesai. Keputusan ini tidak bisa dibuka kembali. Perubahan berikutnya menimbulkan anomali baru.
-4. Jika rekeningnya salah, jangan membayar. Pulihkan data sebelumnya, atau kembalikan tagihan ke draf lalu pilih **Recipient Bank** lain. Anomalinya kemudian ditutup otomatis. Koreksi lain pada rekening itu dianggap perubahan baru yang juga harus dikonfirmasi. **Mark as corrected** ditolak selama data barunya menunggu konfirmasi, karena data itu masih tercatat pada rekening.
+4. Jika rekeningnya salah, jangan membayar ke sana. Pulihkan data sebelumnya, maka anomalinya ditutup otomatis. Koreksi lain pada rekening itu dianggap perubahan baru yang juga harus dikonfirmasi. Rekening yang baru ditambahkan tidak memiliki data sebelumnya, jadi perbaiki lalu minta konfirmasi. **Mark as corrected** ditolak selama data barunya menunggu konfirmasi, karena data itu masih tercatat pada rekening.
 
-Pengguna yang mengubah rekening bank tidak bisa mengonfirmasinya sendiri. Akuntan lain harus melakukannya. Selama belum dikonfirmasi, setiap tagihan lain yang Anda posting untuk rekening itu juga dilaporkan.
+Pengguna yang mengubah rekening bank tidak bisa mengonfirmasinya sendiri. Akuntan lain harus melakukannya.
+
+Perubahan dilaporkan pada setiap tagihan dan struk pembelian terposting dari pemasok itu yang belum lunas, karena saat mencatat pembayaran Anda dapat memilih rekening mana pun milik pemasok. Ringkasannya menyebutkan apakah dokumen itu mencantumkan rekening yang berubah. Keyakinannya lebih rendah jika dokumen mencantumkan rekening aktif lain. Karena itu, memilih **Recipient Bank** lain pada tagihan tidak menutup anomalinya. Selama belum dikonfirmasi, setiap tagihan lain dari pemasok ini juga dilaporkan.
 
 <a id="what-it-learns"></a>
 ## Yang Dipelajari Sistem dari "No Action Needed"
@@ -176,7 +178,7 @@ Daftar yang kosong tidak membuktikan bahwa pembukuan sudah benar. Kasus berikut 
 * **Koreksi dan pajak**: Pembalikan penuh, entri yang sudah ditarik seluruhnya, nota kredit yang hanya mengoreksi harga, baris retur pada faktur, dan baris pajak tidak dibandingkan.
 * **Akun pada entri jurnal tanpa mitra**: Jumlahnya diperiksa, akunnya tidak.
 * **Sebagian duplikat**: Dokumen pelanggan tidak diperiksa duplikatnya. Dokumen pemasok dengan pemasok, mata uang, atau total berbeda, atau berselisih tanggal lebih dari 31 hari, tidak dikenali. Begitu pula salinan kedua yang datang pada saat biaya berikutnya memang diharapkan.
-* **Sebagian rekening bank**: Rekening pertama pemasok baru yang ditambahkan sebelum tagihan pertamanya dianggap sudah dikenal. Begitu juga rekening yang terakhir diubah sebelum **Check entries from**. Semua rekening bank dipantau, termasuk milik perusahaan Anda sendiri dan karyawannya, tetapi perubahannya hanya tampak pada tagihan pemasok dan struk pembelian terposting yang belum lunas untuk rekening tersebut. Perubahan pada rekening penerima pembayaran pelanggan tidak dilaporkan sampai ada dokumen seperti itu yang dibayar ke sana.
+* **Sebagian rekening bank**: Rekening pertama pemasok baru yang ditambahkan sebelum tagihan pertamanya dianggap sudah dikenal. Begitu juga rekening yang terakhir diubah sebelum **Check entries from**. Semua rekening bank dipantau, termasuk milik perusahaan Anda sendiri dan karyawannya, tetapi perubahannya hanya tampak pada tagihan pemasok dan struk pembelian terposting yang belum lunas dan yang mencantumkan rekening itu atau berasal dari mitra pemiliknya. Perubahan pada rekening penerima pembayaran pelanggan tidak dilaporkan sampai ada dokumen seperti itu.
 * **Dokumen lain**: Draf, pesanan, dan transfer stok tidak diperiksa.
 
 <a id="troubleshooting"></a>

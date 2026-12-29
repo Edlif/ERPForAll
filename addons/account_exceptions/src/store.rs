@@ -12,7 +12,7 @@ use crate::scan::Company;
 use crate::{banks, db};
 
 /// What the check writes on a finding.
-const EVIDENCE: [&str; 30] = [
+const EVIDENCE: [&str; 31] = [
     "kind",
     "signature",
     "confidence",
@@ -32,6 +32,7 @@ const EVIDENCE: [&str; 30] = [
     "expected_account_id",
     "related_move_id",
     "partner_bank_id",
+    "bank_named",
     "bank_number",
     "bank_previous",
     "changed_on",

@@ -43,7 +43,7 @@ You see an exception only if you may read the entry it is about.
 | **Unusual amount** | The price or amount of a line is far from what is usual. A line with a product is judged by its price for one unit, before the line discount. Any other line is judged by its amount. | The difference between the line and the usual amount for its quantity and discount |
 | **Unusual account** | A line is posted to another account than similar lines, and this partner has not used that account before. | The amount posted to that account |
 | **Possible duplicate** | A vendor bill, purchase receipt or vendor credit note has the same vendor, currency and total as one entered earlier, and the two are dated at most 31 days apart. | The total of the later document |
-| **Vendor bank account changed** | A posted vendor bill or purchase receipt that is not fully paid pays to a bank account whose number, holder name or partner changed, or that was added for a vendor who had already sent a bill. | What is still to pay on the bill |
+| **Vendor bank account changed** | A posted vendor bill or purchase receipt is not fully paid, and a bank account of its vendor has another number, holder name or partner, or was added after the vendor had already sent a bill. | What is still to pay on the bill |
 
 **Potential Impact** is an amount in the company currency. It means something different for each type, so add it up within one type only. One mistake can also appear under two types.
 
@@ -120,7 +120,7 @@ An exception gets the state **Closed automatically** when there is nothing left 
 * The document was reset to draft or canceled, or it was corrected, posted again and is no longer unusual.
 * An invoice or bill was credited in full. A journal entry was reversed in full in the same month. If you reverse an accrual in the next month, its exception stays open because the first month is still wrong.
 * The other document of a possible duplicate was taken back.
-* The bank account has its verified number, holder name and partner again, or the bill pays to another account.
+* The bank account has its verified number, holder name and partner again.
 
 **Accounting → More → Exceptions → All Exceptions** lists these and the ones you decided on. Use the filters **To review**, **Corrected**, **No action needed**, **Closed automatically** and **With note**.
 
@@ -143,9 +143,11 @@ With the ERX app installed, **My work** shows the group **Exceptions to review**
 1. Call or write to the vendor through a contact you already know. Do not use the phone number or address in the message that announced the change.
 2. Compare the number the vendor gives you with **New Account Number** and **Previous Account Number** on the exception. The previous number is empty if the account is new or was changed before the check first read it.
 3. If the account is right, click **No action needed** and write how you confirmed it. This verifies the account for the company and settles the other exceptions of the same change. It cannot be reopened. A later change raises a new exception.
-4. If the account is wrong, do not pay. Put the previous values back, or reset the bill to draft and choose another **Recipient Bank**. The exceptions then close automatically. Any other correction of the account is a new change that somebody has to confirm. **Mark as corrected** is refused while the new values wait to be confirmed, because they are still on the account.
+4. If the account is wrong, do not pay to it. Put the previous values back, and the exceptions close automatically. Any other correction of the account is a new change that somebody has to confirm. An account that was added has no previous values, so correct it and have it confirmed. **Mark as corrected** is refused while the new values wait to be confirmed, because they are still on the account.
 
-The user who changed the bank account cannot confirm it. Another accountant must do that. Until somebody does, each further bill that you post for the account is reported too.
+The user who changed the bank account cannot confirm it. Another accountant must do that.
+
+The change is reported on every posted bill and purchase receipt of the vendor that is still to be paid, because you can choose any account of the vendor when you register a payment. The summary says whether the document names the changed account. The confidence is lower if the document names another active account. Choosing another **Recipient Bank** on the bill therefore does not close the exception. Until somebody confirms the change, each further bill of this vendor is reported too.
 
 <a id="what-it-learns"></a>
 ## What "No Action Needed" Teaches the Check
@@ -175,7 +177,7 @@ An empty list does not prove that the books are right. These cases are not repor
 * **Corrections and taxes**: Full reversals, entries that were taken back in full, credit notes that only correct a price, returned lines on an invoice, and tax lines are not compared.
 * **An account in a journal entry without a partner**: Its amount is checked, its account is not.
 * **Some duplicates**: Customer documents are not checked for duplicates. A vendor document with another vendor, currency or total, or dated more than 31 days apart, is not recognized. Neither is a second copy that comes as late as the next charge would.
-* **Some bank accounts**: The first account of a new vendor, added before its first bill, is taken as known. So is an account that was last changed before **Check entries from**. Every bank account is watched, also those of your own company and its employees, but a change shows only on the posted, unpaid vendor bills and purchase receipts that pay to the account. A change of the account your customers pay to is not reported until such a document pays to it.
+* **Some bank accounts**: The first account of a new vendor, added before its first bill, is taken as known. So is an account that was last changed before **Check entries from**. Every bank account is watched, also those of your own company and its employees, but a change shows only on the posted, unpaid vendor bills and purchase receipts that name the account or come from the partner it belongs to. A change of the account your customers pay to is not reported until there is such a document.
 * **Other documents**: Drafts, orders and stock transfers are not checked.
 
 <a id="troubleshooting"></a>

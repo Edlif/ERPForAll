@@ -1,8 +1,12 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
-//! Vendor bank accounts that changed while bills pay to them. Nothing keeps the history of a bank
-//! account, so the check keeps the values it knows as verified (`account.exception.bank`) and
+//! Vendor bank accounts that changed while bills wait to be paid. Nothing keeps the history of a
+//! bank account, so the check keeps the values it knows as verified (`account.exception.bank`) and
 //! compares each account that was written since its last run with them. A change waits there until
 //! a reviewer verifies it or the known values come back.
+//!
+//! While it waits, every posted vendor bill or receipt that is still to be paid and could be paid
+//! to the account has an open finding: those that name the account, and those of the vendor it
+//! belongs to, because a payment chooses its own bank account.
 
 use std::sync::LazyLock;
 
@@ -90,8 +94,8 @@ static ADDED: LazyLock<String> = LazyLock::new(|| {
 /// and the user of the write, and drops the change when the verified values are back. A write that
 /// leaves number, holder and owner alone (its order, the bank's name, archiving) changes nothing.
 ///
-/// A change that no bill pays to, such as one of the account customers pay to, waits here without
-/// a finding until a bill does or the verified values are back.
+/// A change that no bill can be paid to, such as one of the account customers pay to, waits here
+/// without a finding until there is such a bill or the verified values are back.
 ///
 /// Accounts have no index on the time they were written. They are read one after the other: a
 /// small table, once in a run. Parameters: company, user, the time up to which accounts were read.
@@ -117,9 +121,29 @@ static CHANGED: LazyLock<String> = LazyLock::new(|| {
     )
 });
 
-/// The posted bills with something to pay that pay to an account with a change, as rows of
-/// `account.exception`, and whether the account had verified values before. Amounts are texts,
-/// because a number of a JSON value is read as a binary one.
+/// Snapshot rows `s` with the vendor documents `m` that could be paid to their account while a
+/// change waits: those that name the account (`named`), and all others of the vendor it belongs to
+/// now, because a payment can choose another account than its document.
+///
+/// shortcut: reads all vendor documents of a changed account or vendor, paid ones too; narrow it
+/// when one vendor has very many
+static REACHED: LazyLock<String> = LazyLock::new(|| {
+    format!(
+        "account_exception_bank s JOIN res_partner w ON w.id = s.pending_partner_id \
+         CROSS JOIN LATERAL ( \
+           SELECT m.*, true AS named FROM account_move m \
+           WHERE m.partner_bank_id = s.bank_id AND m.move_type IN {BILLS} \
+           UNION ALL \
+           SELECT m.*, false FROM res_partner v JOIN account_move m ON m.partner_id = v.id \
+           WHERE v.commercial_partner_id = w.commercial_partner_id AND m.move_type IN {BILLS} \
+             AND m.partner_bank_id IS DISTINCT FROM s.bank_id) m"
+    )
+});
+
+/// The posted bills with something to pay that an account with a change reaches, as rows of
+/// `account.exception`, each with its date, whether the account had verified values before, and
+/// whether the bill names another account that is active. Amounts are texts, because a number of a
+/// JSON value is read as a binary one.
 ///
 /// Parameters: company, journals left out, least amount.
 static BILLS_TO_PAY: LazyLock<String> = LazyLock::new(|| {
@@ -129,35 +153,36 @@ static BILLS_TO_PAY: LazyLock<String> = LazyLock::new(|| {
                   'move_id', m.id, 'move_type', m.move_type, 'journal_id', m.journal_id, \
                   'date', m.date, 'partner_id', p.commercial_partner_id, \
                   'amount', d.total::text, 'impact', d.due::text, 'partner_bank_id', s.bank_id, \
-                  'bank_number', s.pending_number, 'bank_previous', s.number, \
+                  'bank_named', m.named, 'bank_number', s.pending_number, \
+                  'bank_previous', s.number, \
                   'changed_on', s.changed_on, 'changed_by', s.changed_by), \
-                m.date, s.number IS NOT NULL \
-         FROM account_exception_bank s \
-         JOIN account_move m ON m.partner_bank_id = s.bank_id AND m.company_id = s.company_id \
-         JOIN res_partner p ON p.id = m.partner_id \
+                m.date, s.number IS NOT NULL, NOT m.named AND b.active IS TRUE \
+         FROM {} JOIN res_partner p ON p.id = m.partner_id \
+         LEFT JOIN res_partner_bank b ON b.id = m.partner_bank_id \
          CROSS JOIN LATERAL ( \
            SELECT abs(sum(l.balance)) AS total, \
                   abs(sum(CASE WHEN l.full_reconcile_id IS NULL \
                                THEN COALESCE(o.amount_residual, l.balance) ELSE 0 END)) AS due \
            FROM account_move_line l LEFT JOIN account_open_item o ON o.line_id = l.id \
            WHERE l.move_id = m.id AND l.date = m.date AND l.display_type = 'payment_term') d \
-         WHERE s.company_id = $1 AND s.changed_on IS NOT NULL AND m.state = 'posted' \
-           AND m.move_type IN {BILLS} \
+         WHERE s.company_id = $1 AND s.changed_on IS NOT NULL \
+           AND m.company_id = s.company_id AND m.state = 'posted' \
            AND m.payment_state IN ('not_paid', 'partial', 'blocked') \
            AND m.journal_id <> ALL($2::int8[]) AND d.due >= $3 \
            AND NOT EXISTS (SELECT 1 FROM account_move r \
                            WHERE r.full_reversal_of_id = m.id AND r.state = 'posted') \
-         ORDER BY m.id"
+         ORDER BY m.id",
+        *REACHED
     )
 });
 
 /// Compares the bank accounts written since `mark` with their verified values, keeps a finding on
-/// each bill that pays to a changed one and closes the findings of changes that are gone. The
-/// first time, when there is no `mark` yet, it looks back to the day the checks start from.
-/// Returns how many findings are new.
+/// each bill that could be paid to a changed one ([`BILLS_TO_PAY`]) and closes the findings of
+/// changes that are gone, or that cannot reach the bill any more. The first time, when there is no
+/// `mark` yet, it looks back to the day the checks start from. Returns how many findings are new.
 ///
-/// A finding stays open when its bill is paid before anybody looked: the money went to an account
-/// that nobody verified.
+/// A finding stays open when its bill is paid before anybody looked: the money may have gone to an
+/// account that nobody verified.
 pub(crate) async fn changed(
     tx: &mut Transaction,
     company: &Company,
@@ -183,9 +208,10 @@ pub(crate) async fn changed(
     tx.invalidate_model("account.exception.bank", None).await?;
     let gone = format!(
         "e.kind = 'bank' AND NOT EXISTS ( \
-           SELECT 1 FROM account_exception_bank s JOIN account_move m ON m.partner_bank_id = s.bank_id \
-           WHERE s.company_id = e.company_id AND s.changed_on IS NOT NULL \
-             AND m.id = e.move_id AND m.move_type IN {BILLS} AND e.signature = {SIGNATURE})"
+           SELECT 1 FROM {} \
+           WHERE s.company_id = e.company_id AND s.bank_id = e.partner_bank_id \
+             AND s.changed_on IS NOT NULL AND m.id = e.move_id AND e.signature = {SIGNATURE})",
+        *REACHED
     );
     let closed = tx
         .execute(&store::closing(&gone), &[&company.id, &uid])
@@ -201,7 +227,11 @@ pub(crate) async fn changed(
         .map(|row| {
             let mut finding: Json = row.try_get(0).map_err(db)?;
             let known: bool = row.try_get(2).map_err(db)?;
-            let score = if known { 90 } else { 70 };
+            let another: bool = row.try_get(3).map_err(db)?;
+            let mut score = if known { 90 } else { 70 };
+            if another {
+                score -= 20;
+            }
             finding["period"] = json!(detect::period(row.try_get(1).map_err(db)?));
             finding["score"] = json!(score);
             finding["confidence"] = json!(confidence(score));

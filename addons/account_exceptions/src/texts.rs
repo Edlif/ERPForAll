@@ -13,7 +13,7 @@ use erp_sdk::prelude::*;
 use crate::db;
 use crate::finding::Exception;
 
-const FACTS: [&str; 19] = [
+const FACTS: [&str; 20] = [
     "kind",
     "currency_id",
     "move_id",
@@ -29,6 +29,7 @@ const FACTS: [&str; 19] = [
     "ratio",
     "basis_level",
     "basis_count",
+    "bank_named",
     "bank_number",
     "bank_previous",
     "changed_on",
@@ -288,11 +289,16 @@ fn sentences(
                 "" => String::new(),
                 name => format!(" by {name}"),
             };
+            let document = if matches!(facts.0.get("bank_named"), Some(Value::Bool(true))) {
+                "This document names it as the recipient bank."
+            } else {
+                "This document does not name the account, but a payment can still choose it."
+            };
             (
                 reason,
                 format!(
-                    "The bank account of {}{bank} {event}{on}{by}. {detail} Confirm the account \
-                     with the vendor through a known contact before you pay.",
+                    "The bank account of {}{bank} {event}{on}{by}. {detail} {document} Confirm the \
+                     account with the vendor through a known contact before you pay.",
                     facts.name("partner_id", "the vendor"),
                 ),
             )
@@ -332,8 +338,8 @@ impl Exception {
     #[compute(depends = [
         "kind", "currency_id", "move_id", "move_line_id", "move_type", "partner_id", "account_id",
         "expected_account_id", "related_move_id", "partner_bank_id", "amount", "expected_amount",
-        "ratio", "basis_level", "basis_count", "bank_number", "bank_previous", "changed_on",
-        "changed_by"
+        "ratio", "basis_level", "basis_count", "bank_named", "bank_number", "bank_previous",
+        "changed_on", "changed_by"
     ], depends_context = ["lang", "tz", "uid", "allowed_company_ids"])]
     async fn _compute_texts(
         this: &RecordSet<Exception>,

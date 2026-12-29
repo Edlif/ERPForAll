@@ -162,7 +162,7 @@ async fn states(tx: &mut Transaction, entries: &[i64]) -> Vec<String> {
 }
 
 #[test]
-fn a_changed_number_is_told_on_each_bill_that_still_pays_to_the_account() {
+fn a_changed_number_is_told_on_each_bill_that_is_still_to_be_paid() {
     big_stack(changed_body);
 }
 
@@ -178,7 +178,7 @@ async fn changed_body() {
     let paid = bill(&mut tx, &s, vendor, "300", None).await;
     pay(&mut tx, &s, vendor, paid, "300").await;
     let elsewhere = bank(&mut tx, vendor, "999").await;
-    let unchanged = bill(&mut tx, &s, vendor, "400", Some(elsewhere)).await;
+    let other = bill(&mut tx, &s, vendor, "400", Some(elsewhere)).await;
     let line = vec![sold(None, s.expense, "1", "500")];
     let draft = s
         .document(&mut tx, "in_invoice", Some(vendor), 1, line)
@@ -218,22 +218,23 @@ async fn changed_body() {
         .unwrap()[0]
         .get(0);
     let mut tx = next(&orm, &mut tx, ME).await;
-    assert_eq!(s.check(&mut tx).await, 2);
+    assert_eq!(s.check(&mut tx).await, 3);
     let evidence = "kind state confidence score move_type journal_id partner_id partner_bank_id \
-                    amount impact bank_number bank_previous changed_on changed_by period";
+                    bank_named amount impact bank_number bank_previous changed_on changed_by period";
     let period = facts(&mut tx, &[first], "to_char(date,'YYYY/MM')")
         .await
         .concat();
-    let expected = |amount: &str| {
+    let expected = |confidence: &str, score: &str, names: bool, amount: &str| {
         vec![
             "bank".to_owned(),
             "open".to_owned(),
-            "high".to_owned(),
-            "90".to_owned(),
+            confidence.to_owned(),
+            score.to_owned(),
             "in_invoice".to_owned(),
             s.bills.to_string(),
             vendor.to_string(),
             account.to_string(),
+            names.to_string(),
             amount.to_owned(),
             amount.to_owned(),
             "1234565678".to_owned(),
@@ -243,14 +244,16 @@ async fn changed_body() {
             period[0].clone(),
         ]
     };
+    // a payment of the last one could still choose the changed account
     assert_eq!(
-        facts(&mut tx, &[first, second], evidence).await,
-        [expected("100.00"), expected("200.00")]
+        facts(&mut tx, &[first, second, other], evidence).await,
+        [
+            expected("high", "90", true, "100.00"),
+            expected("high", "90", true, "200.00"),
+            expected("medium", "70", false, "400.00")
+        ]
     );
-    assert!(
-        facts(&mut tx, &[paid, unchanged], "id").await.is_empty(),
-        "a paid bill and one that pays to another account"
-    );
+    assert!(facts(&mut tx, &[paid], "id").await.is_empty());
 
     // the change is known by now: a new order does not tell it again, under another name
     let mut tx = next(&orm, &mut tx, ME).await;
@@ -284,14 +287,14 @@ async fn changed_body() {
     set(&mut tx, account, "account_number", text("1234561111")).await;
     assert_eq!(s.check(&mut tx).await, 0);
     assert_eq!(
-        facts(&mut tx, &[first, second, late], "state reviewed_by").await,
-        [["closed", ""], ["closed", ""], ["closed", ""]]
+        facts(&mut tx, &[first, second, other, late], "state reviewed_by").await,
+        [["closed", ""]; 4]
     );
     tx.rollback().await.unwrap();
 }
 
 #[test]
-fn another_account_of_a_known_vendor_is_told_on_the_bill_that_uses_it() {
+fn another_account_of_a_known_vendor_is_told_on_its_bills() {
     big_stack(added_body);
 }
 
@@ -303,14 +306,14 @@ async fn added_body() {
     let vendor = named(&mut tx, "res.partner", "Contoh Supplier").await;
     let contact = contact(&mut tx, vendor).await;
     let old = bank(&mut tx, vendor, "111").await;
-    bill(&mut tx, &s, vendor, "100", None).await;
+    let earlier = bill(&mut tx, &s, vendor, "100", None).await;
     // one bill, still unpaid, of a vendor with one account; a vendor paid in cash so far; one
     // with an account and no bill yet; and a new one, whose first bill waits as a draft
     let single = named(&mut tx, "res.partner", "Contoh Impor").await;
     bank(&mut tx, single, "222").await;
     let only = bill(&mut tx, &s, single, "110", None).await;
     let cash = named(&mut tx, "res.partner", "Contoh Kurir").await;
-    bill(&mut tx, &s, cash, "120", None).await;
+    let by_cash = bill(&mut tx, &s, cash, "120", None).await;
     let later = named(&mut tx, "res.partner", "Contoh Properti").await;
     let known = bank(&mut tx, later, "333").await;
     let fresh = named(&mut tx, "res.partner", "Contoh Taman").await;
@@ -325,26 +328,24 @@ async fn added_body() {
         .unwrap();
     assert_eq!(s.check(&mut tx).await, 0);
 
-    // an account that no bill pays to is no reason to look at a bill
     let mut tx = next(&orm, &mut tx, ME).await;
     let added = bank(&mut tx, contact, "444").await;
-    assert_eq!(s.check(&mut tx).await, 0);
-    bill(&mut tx, &s, vendor, "101", Some(old)).await;
-    let uses = bill(&mut tx, &s, vendor, "102", Some(added)).await;
     assert_eq!(s.check(&mut tx).await, 1);
+    let keeps = bill(&mut tx, &s, vendor, "101", Some(old)).await;
+    let uses = bill(&mut tx, &s, vendor, "102", Some(added)).await;
+    assert_eq!(s.check(&mut tx).await, 2);
     let evidence = "kind confidence score bank_number bank_previous impact partner_id";
-    assert_eq!(
-        facts(&mut tx, &[uses], evidence).await,
-        [[
-            "bank",
-            "medium",
-            "70",
-            "444",
-            "",
-            "102.00",
-            &vendor.to_string()
-        ]]
-    );
+    let expected = |confidence, score, impact| {
+        ["bank", confidence, score, "444", "", impact].map(str::to_owned)
+    };
+    for (entry, expected) in [
+        (earlier, expected("low", "50", "100.00")),
+        (keeps, expected("low", "50", "101.00")),
+        (uses, expected("medium", "70", "102.00")),
+    ] {
+        let expected = [&expected[..], &[vendor.to_string()]].concat();
+        assert_eq!(facts(&mut tx, &[entry], evidence).await, [expected]);
+    }
 
     // the bill goes back to draft to pay to the new account, and is posted again
     let moved = bank(&mut tx, single, "555").await;
@@ -371,11 +372,14 @@ async fn added_body() {
         [["70", "555"]]
     );
 
-    // the first account of a vendor we have bought from
+    // the first account of a vendor we have bought from, also on the bill without an account
     let given = bank(&mut tx, cash, "666").await;
     let transfer = bill(&mut tx, &s, cash, "121", Some(given)).await;
-    assert_eq!(s.check(&mut tx).await, 1);
-    assert_eq!(facts(&mut tx, &[transfer], "score").await, [["70"]]);
+    assert_eq!(s.check(&mut tx).await, 2);
+    assert_eq!(
+        facts(&mut tx, &[by_cash, transfer], "score").await,
+        [["70"], ["70"]]
+    );
 
     // a new vendor is known with what was entered first
     let first = bank(&mut tx, fresh, "777").await;
@@ -409,6 +413,87 @@ async fn added_body() {
             facts(&mut tx, &[entry], "score bank_number bank_previous").await,
             [["90", "000", before]]
         );
+    }
+    tx.rollback().await.unwrap();
+}
+
+#[test]
+fn a_new_account_is_told_on_the_open_bills_of_its_vendor() {
+    big_stack(vendor_body);
+}
+
+async fn vendor_body() {
+    let (_db, orm) = install().await;
+    let mut tx = begin(&orm, ME).await;
+    let s = shop(&mut tx, "Contoh Retail").await;
+    let vendor = named(&mut tx, "res.partner", "Contoh Supplier").await;
+    let contact = contact(&mut tx, vendor).await;
+    let stranger = named(&mut tx, "res.partner", "Contoh Impor").await;
+    let old = bank(&mut tx, vendor, "111").await;
+    let kept = bank(&mut tx, vendor, "333").await;
+    bank(&mut tx, stranger, "999").await;
+    let before = bill(&mut tx, &s, contact, "100", Some(old)).await;
+    let line = vec![sold(None, s.expense, "1", "110")];
+    let mut without = s
+        .document(&mut tx, "in_receipt", Some(vendor), 1, line)
+        .await;
+    without.insert("partner_bank_id".into(), Cell::Null);
+    let without = s.post(&mut tx, vec![without]).await[0];
+    let elsewhere = bill(&mut tx, &s, vendor, "120", Some(kept)).await;
+    let paid = bill(&mut tx, &s, vendor, "130", Some(old)).await;
+    pay(&mut tx, &s, vendor, paid, "130").await;
+    let theirs = bill(&mut tx, &s, stranger, "140", None).await;
+    // what the vendor owes, or is owed as a customer, is not paid to it
+    let line = |amount: &str| vec![sold(None, s.expense, "1", amount)];
+    let owed = [
+        one(&mut tx, &s, "in_refund", Some(vendor), line("150")).await,
+        one(&mut tx, &s, "out_invoice", Some(vendor), line("160")).await,
+    ];
+    assert_eq!(s.check(&mut tx).await, 0);
+
+    // the known account is archived and another one takes its place
+    let mut tx = next(&orm, &mut tx, ME).await;
+    set(&mut tx, old, "active", Cell::Bool(false)).await;
+    let added = bank(&mut tx, vendor, "222").await;
+    assert_eq!(s.check(&mut tx).await, 3);
+    let bills = [before, without, elsewhere];
+    assert_eq!(
+        facts(
+            &mut tx,
+            &bills,
+            "state confidence score bank_named bank_number impact"
+        )
+        .await,
+        [
+            ["open", "medium", "70", "false", "222", "100.00"],
+            ["open", "medium", "70", "false", "222", "110.00"],
+            ["open", "low", "50", "false", "222", "120.00"],
+        ]
+    );
+    let rest = [paid, theirs, owed[0], owed[1]];
+    assert!(facts(&mut tx, &rest, "id").await.is_empty());
+    assert_eq!(s.check(&mut tx).await, 0);
+    assert_eq!(events(&mut tx, &bills).await.len(), 3);
+
+    // whoever verifies the account has answered for all of them
+    let one = finding_of(&mut tx, elsewhere, "open").await;
+    answer(&mut tx, one, "action_no_action", "Called the vendor.")
+        .await
+        .unwrap();
+    assert_eq!(states(&mut tx, &bills).await, ["valid"; 3]);
+    assert_eq!(s.check(&mut tx).await, 0);
+    // a change of the account that is known now
+    let mut tx = next(&orm, &mut tx, ME).await;
+    set(&mut tx, added, "account_number", text("444")).await;
+    assert_eq!(s.check(&mut tx).await, 3);
+    for (entry, score) in [(before, "90"), (without, "90"), (elsewhere, "70")] {
+        let last = facts(&mut tx, &[entry], "state score").await.pop().unwrap();
+        assert_eq!(last, ["open", score]);
+    }
+    set(&mut tx, added, "account_number", text("222")).await;
+    assert_eq!(s.check(&mut tx).await, 0);
+    for entry in bills {
+        assert_eq!(states(&mut tx, &[entry]).await, ["valid", "closed"]);
     }
     tx.rollback().await.unwrap();
 }
@@ -579,7 +664,7 @@ async fn stale_body() {
 }
 
 #[test]
-fn a_bill_that_is_corrected_or_taken_back_has_no_bank_account_to_review() {
+fn a_bill_is_told_until_it_is_taken_back_whatever_account_it_names() {
     big_stack(corrected_body);
 }
 
@@ -601,7 +686,7 @@ async fn corrected_body() {
     assert_eq!(s.check(&mut tx).await, 0);
     set(&mut tx, account, "account_number", text("222")).await;
     assert_eq!(s.check(&mut tx).await, 3);
-    // between two checks: one bill pays to the other account now, one is credited in full
+    // between two checks: one bill names the other account now, one is credited in full
     let entry = s.entries(&tx, &[moved]);
     entry
         .call::<_, ()>(&mut tx, "button_draft", ())
@@ -629,9 +714,17 @@ async fn corrected_body() {
         .call::<_, ()>(&mut tx, "remove_move_reconcile", ())
         .await
         .unwrap();
+    // the vendor of the first one still has the changed account, which a payment can choose
     for _ in 0..2 {
         assert_eq!(s.check(&mut tx).await, 0);
-        assert_eq!(states(&mut tx, &bill).await, ["closed", "closed", "open"]);
+        assert_eq!(
+            facts(&mut tx, &bill, "state score bank_named").await,
+            [
+                ["open", "70", "false"],
+                ["closed", "90", "true"],
+                ["open", "90", "true"]
+            ]
+        );
     }
     tx.rollback().await.unwrap();
 }
@@ -1067,5 +1160,22 @@ async fn index_body() {
     };
     assert!(predicate.contains("move_type"), "{index}");
     assert_eq!(types(predicate), types(erp_addon_account_exceptions::BILLS));
+    // the changes that wait, among all the accounts that are watched
+    let waiting: Vec<String> = tx
+        .query(
+            "SELECT indexdef FROM pg_indexes WHERE tablename = 'account_exception_bank' \
+               AND indexname = 'account_exception_bank_waiting'",
+            &[],
+        )
+        .await
+        .unwrap()
+        .iter()
+        .map(|row| row.get(0))
+        .collect();
+    assert!(
+        waiting.len() == 1
+            && waiting[0].ends_with("(company_id, bank_id) WHERE (changed_on IS NOT NULL)"),
+        "{waiting:?}"
+    );
     tx.rollback().await.unwrap();
 }

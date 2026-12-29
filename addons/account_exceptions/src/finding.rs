@@ -205,6 +205,9 @@ pub struct Exception {
         string = "Bank Account"
     )]
     pub partner_bank_id: Option<RecId>,
+    /// Whether the document names the bank account. If not, a payment of it can still choose it.
+    #[field(boolean, readonly = true, string = "Recipient Bank of the Document")]
+    pub bank_named: bool,
     #[field(char, readonly = true, string = "New Account Number")]
     pub bank_number: Option<Arc<str>>,
     /// Empty for an account that was added, or that changed before the check first read it.
@@ -340,6 +343,8 @@ pub struct Event {
     description = "Verified Vendor Bank Account",
     rec_name = "bank_id",
     company_access = direct(field = "company_id", branch = "exact", empty = "deny"),
+    // the changes that wait, few among all the accounts
+    indexes = [("_waiting", "(company_id, bank_id) WHERE changed_on IS NOT NULL")],
     constraints = [("_bank", "UNIQUE (company_id, bank_id)", "A bank account has one verified value in a company.")]
 )]
 pub struct VerifiedBank {

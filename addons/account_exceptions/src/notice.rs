@@ -15,7 +15,7 @@ use crate::counted;
 #[linkme(crate = erp_sdk::__private::linkme)]
 static NOTICE_WIDGET: WidgetDecl = WidgetDecl::new("account_exceptions.notice", &["text"]);
 
-/// The index serves the search for the bills that pay to a changed bank account (`banks`). The one
+/// The index serves the search for the bills that name a changed bank account (`banks`). The one
 /// `account` has on the field also leads to every customer invoice that names the account. Its
 /// types are those of `banks::BILLS`.
 #[extend(

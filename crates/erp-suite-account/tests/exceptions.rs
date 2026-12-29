@@ -822,6 +822,7 @@ async fn texts_body() {
                 ("kind", "'bank'"),
                 ("partner_id", &vendor),
                 ("partner_bank_id", &bank),
+                ("bank_named", "true"),
                 ("bank_number", "'1234565678'"),
                 ("bank_previous", "'1234561111'"),
                 ("changed_on", "'2024-03-14 05:00:00'"),
@@ -830,8 +831,9 @@ async fn texts_body() {
             "Vendor bank account changed",
             "Number ends in 5678, before in 1111",
             "The bank account of Contoh Supplier at Bank Contoh changed on 2024-03-14 by \
-             Exception check (automatic). The number ends in 5678, before it ended in 1111. \
-             Confirm the account with the vendor through a known contact before you pay.",
+             Exception check (automatic). The number ends in 5678, before it ended in 1111. This \
+             document names it as the recipient bank. Confirm the account with the vendor through \
+             a known contact before you pay.",
         ),
         (
             &[
@@ -843,8 +845,9 @@ async fn texts_body() {
             "Vendor bank account changed",
             "New or changed account ending in 5678",
             "The bank account of Contoh Supplier was added or changed. It ends in 5678, and no \
-             earlier number is known. Confirm the account with the vendor through a known contact \
-             before you pay.",
+             earlier number is known. This document does not name the account, but a payment can \
+             still choose it. Confirm the account with the vendor through a known contact before \
+             you pay.",
         ),
         (
             &[
@@ -853,11 +856,13 @@ async fn texts_body() {
                 ("partner_id", &vendor),
                 ("bank_number", "'1234565678'"),
                 ("bank_previous", "'1234565678'"),
+                ("bank_named", "true"),
             ],
             "Vendor bank account changed",
             "Other holder, account ending in 5678",
             "The bank account of Contoh Supplier has another holder since a change. It ends in \
-             5678. Confirm the account with the vendor through a known contact before you pay.",
+             5678. This document names it as the recipient bank. Confirm the account with the \
+             vendor through a known contact before you pay.",
         ),
     ];
     for (index, (facts, kind, reason, summary)) in cases.into_iter().enumerate() {
