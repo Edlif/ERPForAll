@@ -6,6 +6,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { hostname, homedir } from "node:os";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import path from "node:path";
+import "./browser-utc.mjs";
 
 const root = fileURLToPath(new URL("../../", import.meta.url));
 const contractPath = process.argv[2];

@@ -3,6 +3,7 @@
 import assert from "node:assert/strict";
 import { join } from "node:path";
 import { chromium } from "playwright";
+import "./browser-utc.mjs";
 let input = "";
 for await (const part of process.stdin) input += part;
 const { origin, purchaseAction, purchaseMenu, order, requester, reviewer, password, finalReviewer, finalPassword, configurationAction, configurationMenu, legacyRequestAction, legacyConfigurationAction } = JSON.parse(input);

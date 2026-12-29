@@ -4,6 +4,7 @@
 import assert from "node:assert/strict";
 import { randomBytes, randomUUID } from "node:crypto";
 import { chromium } from "playwright";
+import "./browser-utc.mjs";
 
 let input = "";
 for await (const part of process.stdin) input += part;
@@ -58,7 +59,7 @@ async function account(admin, company, org, group, role) {
   const name = "hd-" + role + "-" + suffix;
   const contact = await create(admin, "res.partner", {name,parent_id:org,company_id:company});
   const uid = await create(admin, "res.users", {name,login:name,password:userSecret,company_id:company,
-    company_ids:[[6,0,[company]]],group_ids:[[6,0,[group]]],partner_id:contact,lang:"en_US",tz:"Asia/Jakarta"});
+    company_ids:[[6,0,[company]]],group_ids:[[6,0,[group]]],partner_id:contact,lang:"en_US",tz:"UTC"});
   return { name, contact, uid };
 }
 const button = (page, name) => page.getByRole("button",{name,exact:true});

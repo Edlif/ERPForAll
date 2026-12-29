@@ -3,6 +3,7 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { chromium } from "playwright";
+import "./browser-utc.mjs";
 let input = "";
 for await (const chunk of process.stdin) input += chunk;
 const { origin, login, password } = JSON.parse(input);

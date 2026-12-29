@@ -5,6 +5,7 @@ import { readFile, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import { performance } from "node:perf_hooks";
 import { chromium } from "playwright";
+import "./browser-utc.mjs";
 
 const path = process.argv[2];
 assert.ok(path, "Usage: node web/scripts/benchmark-document-portals.mjs <fixture.json>");

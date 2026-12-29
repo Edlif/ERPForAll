@@ -9,6 +9,7 @@ import { createHash } from "node:crypto";
 import { homedir, hostname } from "node:os";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import "./browser-utc.mjs";
 
 const configPath = process.argv[2];
 if (process.argv.length !== 3 || !configPath) throw new Error("Supply one private fixture configuration path.");

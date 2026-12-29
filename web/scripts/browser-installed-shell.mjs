@@ -6,6 +6,7 @@ import path from "node:path";
 import { performance } from "node:perf_hooks";
 import { chromium } from "playwright";
 import axe from "axe-core";
+import "./browser-utc.mjs";
 
 let input = "";
 for await (const chunk of process.stdin) input += chunk;
@@ -21,8 +22,8 @@ const evidence = { browser: browser.version(), profile: fixture.profile, records
 let phase = "start";
 const serverFailures = [];
 const url = (action, id) => `${fixture.origin}/erp/action-${action}${id ? `?id=${id}&view_type=form` : ""}`;
-async function signIn(login, password, width) {
-  const context = await browser.newContext({viewport:{width,height:900}});
+async function signIn(login, password, width, timezoneId) {
+  const context = await browser.newContext({viewport:{width,height:900},timezoneId});
   // Install the audit observer via the browser tooling. The served application keeps its own CSP.
   await context.addInitScript({content:axe.source});
   const page = await context.newPage();
@@ -233,7 +234,7 @@ async function checkShell() {
   await admin.locator(".user-button").waitFor();
   evidence.scenarios.push("Invalid email corrected and preferences saved");
   phase = "reader-login";
-  const reader = await signIn("shell-reader","fixture-shell-reader",390);
+  const reader = await signIn("shell-reader","fixture-shell-reader",390,"Asia/Jakarta"); // the zone of this user
   await reader.goto(url(fixture.dashboard));
   await reader.locator(".personal-placeholder").waitFor();
   assert.equal(await reader.locator(".personal-card").count(), 0);
