@@ -443,6 +443,16 @@ fn a_new_quotation_of_a_deal_is_stored_and_numbered_only_when_it_is_saved() {
             .browse([deals[2]])
             .unwrap();
         crm_lifecycle::lose(&mut setup, &gone).await;
+        // Here only sales managers create quotations.
+        let rule = xmlid(&mut setup, "sale", "sale_order_personal_rule").await;
+        let rules = setup.env().records("ir.access").unwrap();
+        write(
+            &mut setup,
+            &rules.browse([rule]).unwrap(),
+            RawVals::new().set_cell("operation", Cell::Str("ru".into())),
+        )
+        .await
+        .unwrap();
         setup.commit().await.unwrap();
         drop(setup);
 
@@ -552,20 +562,19 @@ fn a_new_quotation_of_a_deal_is_stored_and_numbered_only_when_it_is_saved() {
         tx.rollback().await.unwrap();
         drop(tx);
 
-        let mut tx = policy
-            .begin(erp_orm::UserId::new(outsider).unwrap())
-            .await
-            .unwrap();
-        let hidden = tx
-            .env()
-            .records("crm.lead")
-            .unwrap()
-            .browse([deals[0]])
-            .unwrap();
-        let error = new_quotation(&mut tx, &hidden).await.unwrap_err();
-        assert_eq!(error.kind().http_status(), 403);
-        tx.rollback().await.unwrap();
-        drop(tx);
+        // The outsider may not change the deal, its salesperson may not create a quotation.
+        for (user, model) in [(outsider, "crm.lead"), (seller, "sale.order")] {
+            let mut tx = policy
+                .begin(erp_orm::UserId::new(user).unwrap())
+                .await
+                .unwrap();
+            let leads = tx.env().records("crm.lead").unwrap();
+            let deal = leads.browse([deals[0]]).unwrap();
+            let error = new_quotation(&mut tx, &deal).await.unwrap_err();
+            assert_eq!(error.kind().http_status(), 403);
+            assert!(error.message().contains(model), "{model}: {error}");
+            tx.rollback().await.unwrap();
+        }
         drop(policy);
         drop(installed);
         db.cleanup().await.unwrap();

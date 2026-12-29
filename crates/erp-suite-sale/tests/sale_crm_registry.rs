@@ -373,6 +373,14 @@ fn crm_combined_layouts_render_with_the_native_view_contract()
     Ok(())
 }
 
+/// `action_create_quotation` stores a draft at once, also for a user who then leaves the form.
+#[test]
+fn the_button_of_a_deal_opens_a_quotation_without_storing_it() {
+    let views = include_str!("../../../addons/sale_crm/views/sale_crm_views.xml");
+    assert!(views.contains("<button name=\"action_new_quotation\""));
+    assert!(!views.contains("action_create_quotation"));
+}
+
 #[test]
 fn assistant_offers_the_native_quotation_workflow_without_customer_signature() {
     let registry = std::sync::Arc::new(crm_and_sales(true).build().expect("CRM/Sales composition"));
