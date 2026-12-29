@@ -94,6 +94,29 @@ async fn login_makes_a_session_the_check_accepts() {
     begun.tx.commit().await.unwrap();
 }
 
+/// A zone cleared with an empty text is no zone for a login either: not in its answer and not on
+/// the session row.
+#[tokio::test]
+async fn a_login_with_a_cleared_zone_has_no_zone() {
+    let w = world().await;
+    let bob = user_with_password(&w.h, "bob", "pw").await;
+    sql(
+        &w,
+        &format!("UPDATE res_users SET tz = '' WHERE id = {bob}"),
+    )
+    .await;
+    let ok = login(&w.auth, "bob", "pw").await.unwrap();
+    assert_eq!(ok.context().tz(), None);
+    assert_eq!(
+        count(
+            &w.h,
+            &format!("erp_session WHERE user_id = {bob} AND context->'tz' = 'null'::jsonb")
+        )
+        .await,
+        1
+    );
+}
+
 /// `res.users.context_get` (design note §14.9; `crates/erp-rpc/src/pending.rs` entry removed):
 /// the calling user's `lang`, `tz` and `uid`.
 #[tokio::test]

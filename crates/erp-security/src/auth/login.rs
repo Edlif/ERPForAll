@@ -907,13 +907,13 @@ struct LoginUser {
     token_extra: TokenValues,
 }
 
-/// A session about to be written: its cookie secret, id, token, key id and the context's language.
+/// A session about to be written: its cookie secret, id, token, key id and the user's context.
 struct Prepared {
     secret: SessionSecret,
     id: SessionId,
     token: [u8; 32],
     kid: i16,
-    lang: String,
+    context: UserContext,
 }
 
 /// The keys of a client address: its own and the (address, login) pair's.
@@ -3446,7 +3446,7 @@ impl Verdict {
     }
 
     /// The new session of `user` (its secret, id and token; the password the token covers is the
-    /// rehash when there is one) and the context's language.
+    /// rehash when there is one) and the user's context.
     fn new_session(&self, user: &LoginUser, rehash: Option<&str>) -> Result<Prepared> {
         let lang = self.attempt.languages.context_lang(user.lang.as_deref());
         let secret = SessionSecret::generate()?;
@@ -3476,7 +3476,7 @@ impl Verdict {
             id,
             token,
             kid,
-            lang,
+            context: UserContext::new(user.uid, lang, user.tz.clone()),
         })
     }
 
@@ -3500,9 +3500,11 @@ impl Verdict {
         };
         let before: i64 = col(row, 0)?;
         let Prepared {
-            secret, id, lang, ..
+            secret,
+            id,
+            context,
+            ..
         } = prepared;
-        let context = UserContext::new(user.uid, lang, user.tz.clone());
         if let Some(policy) = self.post_login {
             let tx = selection_tx
                 .ok_or_else(|| Error::programming("Session hook requires a transaction"))?;
@@ -3586,6 +3588,7 @@ impl Verdict {
             None
         };
         let token_values = user.token_extra.as_array();
+        let (lang, tz) = (prepared.context.lang(), prepared.context.tz());
         let (low_key, high_key) = (low.as_slice(), high.as_slice());
         let (p_low_key, p_high_key) = (p_low.as_slice(), p_high.as_slice());
         let principal_trusted_key = principal_trusted.as_ref().map(|p| p.as_slice());
@@ -3601,8 +3604,8 @@ impl Verdict {
             (&lifetime_secs, Type::FLOAT8),
             (&address, Type::TEXT),
             (&self.user_agent, Type::TEXT),
-            (&prepared.lang, Type::TEXT),
-            (&user.tz, Type::TEXT),
+            (&lang, Type::TEXT),
+            (&tz, Type::TEXT),
             (&stored_param, Type::TEXT),
             (&high_key, Type::BYTEA),
             (&keep, Type::INT8),

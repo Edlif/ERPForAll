@@ -45,7 +45,12 @@ pub struct UserContext {
 
 impl UserContext {
     pub(crate) fn new(uid: UserId, lang: String, tz: Option<String>) -> Self {
-        Self { uid, lang, tz }
+        Self {
+            uid,
+            lang,
+            // a cleared field may hold an empty text
+            tz: tz.filter(|zone| !zone.is_empty()),
+        }
     }
 
     /// The user.
@@ -94,8 +99,7 @@ pub async fn user_context(tx: &mut Transaction, uid: UserId) -> Result<Option<Us
     Ok(Some(UserContext::new(
         uid,
         context_lang(lang.as_deref(), &installed),
-        // a cleared field may hold an empty text
-        tz.filter(|zone| !zone.is_empty()),
+        tz,
     )))
 }
 

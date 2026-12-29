@@ -94,6 +94,8 @@ cdp.on("Runtime.executionContextCreated",({context})=>worlds.set(context.id,cont
 cdp.on("Runtime.executionContextDestroyed",({executionContextId})=>worlds.delete(executionContextId));
 cdp.on("Runtime.executionContextsCleared",()=>worlds.clear());
 await cdp.send("Runtime.enable");
+// The fixture user's zone: a host in another one would get the time zone notice over the page.
+await cdp.send("Emulation.setTimezoneOverride",{timezoneId:"UTC"});
 const geometryExpression=`(()=>{const n=document.querySelector('.form-header-btn');if(!n)return {missing:true};const r=n.getBoundingClientRect(),s=getComputedStyle(n);return {connected:n.isConnected,rect:{x:r.x,y:r.y,width:r.width,height:r.height},rects:Array.from(n.getClientRects()).map(v=>({x:v.x,y:v.y,width:v.width,height:v.height})),disabled:n.disabled,display:s.display,visibility:s.visibility,opacity:s.opacity,checkVisibility:typeof n.checkVisibility==='function'?n.checkVisibility():'unsupported',playwrightVisibility:typeof n.checkVisibility==='function'?n.checkVisibility({contentVisibilityAuto:true,opacityProperty:false,visibilityProperty:false}):'unsupported',hit:document.elementFromPoint(r.x+r.width/2,r.y+r.height/2)?.outerHTML.slice(0,300)}})()`;
 const diagnose=async label=>{
   const frame=await cdp.send("Page.getFrameTree");

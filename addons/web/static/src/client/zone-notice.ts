@@ -17,9 +17,9 @@ registerTranslations("id", {
  */
 export function showZoneNotice(notifications: NotificationService, userId: number, zone: string, use?: (device: string) => Promise<void>): void {
   const device = Intl.DateTimeFormat().resolvedOptions().timeZone;
-  const now = Date.now(), offset = IANAZone.create(device).offset(now);
-  // NaN: the device names no zone this browser knows, so there is nothing to compare or offer.
-  if (Number.isNaN(offset) || offset === IANAZone.create(zone).offset(now)) return;
+  const now = Date.now(), offset = IANAZone.create(device).offset(now), session = IANAZone.create(zone).offset(now);
+  // NaN: this browser does not know the zone of the device or of the session, so there is nothing to compare or offer.
+  if (Number.isNaN(offset) || Number.isNaN(session) || offset === session) return;
   const key = `erp.zone-notice.kept.${userId}`, pair = `${zone} ${device}`;
   try { if (window.localStorage.getItem(key) === pair) return; }
   catch (error) { console.warn("Could not read the time zone choice.", error); }

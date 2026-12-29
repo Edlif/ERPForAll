@@ -46,9 +46,11 @@ test("zones with the same UTC offset now need no notice, whatever their names an
   expect(load("UTC", use)).toHaveLength(1);
 });
 
-test("a device that names no usable zone gets no notice", () => {
+test("a zone this browser does not know, of the device or of the session, gets no notice", () => {
   device("Etc/Unknown");
   expect(load("Asia/Jakarta", use)).toEqual([]);
+  device("Asia/Jakarta");
+  expect(load("Etc/Unknown", use)).toEqual([]);
 });
 
 test("Keep is remembered for this pair of zones only", async () => {
