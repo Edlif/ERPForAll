@@ -95,6 +95,14 @@ fn a_sent_quotation_answers_with_a_success_notice_the_dialog_accepts() {
 
         // The web client passes the button's answer to the normalizer as it is.
         let sent: Value = dialog.call(&mut tx, "action_send_mail", ()).await.unwrap();
+        let Value::Json(answer) = &sent else {
+            panic!("expected a notice")
+        };
+        assert_eq!(
+            answer["source_record"],
+            serde_json::json!({"res_model": "sale.order", "res_id": quote.int().unwrap()}),
+            "the Assistant links the sent email to the quotation by this record"
+        );
         let shown: Value = env
             .records("sale.quotation.send")
             .unwrap()
