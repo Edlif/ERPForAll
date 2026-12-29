@@ -3,7 +3,7 @@ import { afterEach, expect, test, vi } from "vitest";
 import { MessageServices } from "@erpforall/client";
 import { assistantChat } from "../src/assistant-chat.js";
 import { choices, proposal, type Card } from "../src/dashboard-design.js";
-import { select, analysis } from "../src/dashboard-evidence.js";
+import { select, analysis, type Comparison } from "../src/dashboard-evidence.js";
 
 const card: Card = {
   id: "20000000-0000-4000-8000-000000000001", title: "Orders", model: "sale.order",
@@ -34,7 +34,7 @@ function board() {
   return {
     open: vi.fn(async (_id: string) => {}), details: vi.fn(async (_model: string, _domain: unknown[]) => {}),
     company: 7, cards: [card], filters: [{ id: "period", title: "Period" }],
-    resolveActions: vi.fn(async () => [choice]), read: vi.fn(async (_id: string) => reading),
+    resolveActions: vi.fn(async () => [choice]), read: vi.fn(async (_id: string): Promise<Comparison> => reading),
     fields: vi.fn(async () => [{ name: "date", type: "date" }]),
     preview: vi.fn(async (_cards: Card[]) => {}), apply: vi.fn(async (_cards: Card[]) => {}),
   };
@@ -88,6 +88,18 @@ test("only current queries travel to the server and deltas use the matching disp
   chat.dispose();
   expect(available()).toBe(false);
   expect(document.querySelector(".ai-dashboard-assistant")).toBeNull();
+});
+
+test("a filter the aggregate API cannot represent excludes only that card and never submits a broader query", async () => {
+  const { host, request, send } = await mount("analyze", { text: "Review orders.", sources: [confirmed] });
+  host.cards.push({ ...card, id: "20000000-0000-4000-8000-000000000003", title: "Drafts" });
+  host.read.mockResolvedValueOnce(reading).mockResolvedValueOnce({
+    ...reading, request: { ...reading.request, domain: [["state", "in", ["draft", "sent"]]] }
+  });
+  send.click();
+  await vi.waitFor(() => expect(document.querySelectorAll(".ai-dashboard-assistant table")).toHaveLength(1));
+  expect(document.body.textContent).toContain("Excluded cards · Drafts");
+  expect(JSON.parse(String(request.mock.calls[1]![1]?.body)).task.queries).toEqual([{ ...query, proof }]);
 });
 
 test("the preview is server checked and the exact proposed layout is applied once by hand", async () => {

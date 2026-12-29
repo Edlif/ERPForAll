@@ -43,10 +43,17 @@ function comparisonDomain(domain: unknown[]): unknown[] {
     if (term === "&") continue;
     if (!Array.isArray(term) || term.length !== 3) stale();
     const [field, operator, value] = term;
+    if (typeof field !== "string" || !/^[a-z_][a-z0-9_]{0,62}$/.test(field)) stale();
     if (operator === "not in") {
       if (!Array.isArray(value) || !value.length || !value.every(v => typeof v === "string" && v.length)) stale();
       for (const item of value) conditions.push([field, "!=", item]);
-    } else conditions.push(term);
+    } else {
+      // Match the scalar aggregate contract. An unsupported card is listed as
+      // excluded by the dialog instead of failing the whole request.
+      if (!["=", "!=", ">", "<", ">=", "<=", "ilike"].includes(operator) ||
+          !(typeof value === "string" || operator !== "ilike" && (typeof value === "boolean" || Number.isFinite(value)))) stale();
+      conditions.push(term);
+    }
   }
   return conditions;
 }
