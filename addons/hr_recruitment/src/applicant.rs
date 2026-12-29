@@ -147,6 +147,7 @@ const STAGE_FIELDS: &[&str] = &["state", "employee_id", "reject_reason_id", "rej
 
 pub(super) struct Rejection {
     pub(super) reason: i64,
+    pub(super) archived: bool,
     pub(super) note: Option<Arc<str>>,
 }
 
@@ -161,6 +162,7 @@ pub(super) async fn advance(
     require_hr(tx, row.env()).await?;
     lock_for_write(tx, row, STAGE_FIELDS).await?;
     let current = state(tx, row).await?;
+    let archived = rejection.as_ref().is_some_and(|r| r.archived);
     let (reason, note) = rejection.map_or((Cell::Null, None), |r| (Cell::Id(r.reason), r.note));
     if current.as_ref() == target {
         // A repeated call changes nothing. Another rejection reason is a new decision.
@@ -184,6 +186,11 @@ pub(super) async fn advance(
         return Err(Error::validation(format!(
             "An applicant cannot move from {current} to {target}."
         )));
+    }
+    if archived {
+        return Err(Error::validation(
+            "This rejection reason is archived. Choose an active one.",
+        ));
     }
     // One savepoint also protects callers that catch a failed action and continue their transaction.
     let row = row.clone();

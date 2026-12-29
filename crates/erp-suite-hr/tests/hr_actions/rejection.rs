@@ -214,6 +214,13 @@ fn rejected_applications_are_grouped_by_the_reason_chosen_in_the_dialog() {
             .await
             .unwrap_err();
         assert_eq!(error.kind(), ErrorKind::Access);
+        // The answer does not tell which reasons exist.
+        for reason in [silent, 987_654_321] {
+            let error = reject(&mut tx, second, &[("reject_reason_id", Value::Int(reason))])
+                .await
+                .unwrap_err();
+            assert!(error.contains("Only HR staff"), "{error}");
+        }
         tx.rollback().await.unwrap();
         drop(tx);
 
@@ -332,17 +339,36 @@ fn an_integration_rejects_only_with_an_active_reason_of_the_list() {
             reason(Value::Int(skills)),
             ("note", Value::str("Lacks the licence")),
         ];
+        let rejected = [
+            text("rejected"),
+            Cell::Id(skills),
+            text("Lacks the licence"),
+        ];
         for _ in 0..2 {
             reject(&mut tx, application, &args).await.unwrap();
-            assert_eq!(
-                outcome(&mut tx, application).await,
-                [
-                    text("rejected"),
-                    Cell::Id(skills),
-                    text("Lacks the licence")
-                ]
-            );
+            assert_eq!(outcome(&mut tx, application).await, rejected);
         }
+        tx.commit().await.unwrap();
+        drop(tx);
+
+        // The retry of a call that succeeded stays a success when the reason is archived meanwhile.
+        let mut tx = begin(&h.orm, h.manager).await;
+        records(&tx, REASON, skills)
+            .write(
+                &mut tx,
+                RawVals::new().set_cell("active", Cell::Bool(false)),
+            )
+            .await
+            .unwrap();
+        tx.commit().await.unwrap();
+        drop(tx);
+        let mut tx = begin(&h.orm, h.officer).await;
+        reject(&mut tx, application, &args).await.unwrap();
+        let error = reject(&mut tx, application, &[reason(Value::Int(archived))])
+            .await
+            .unwrap_err();
+        assert!(error.contains("Reopen it first"), "{error}");
+        assert_eq!(outcome(&mut tx, application).await, rejected);
         tx.rollback().await.unwrap();
     });
 }

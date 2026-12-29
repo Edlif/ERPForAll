@@ -81,6 +81,8 @@ fn position_applicant_subviews_load_with_role_scoped_cv_download() {
                 let nodes = serde_json::to_string(&view.nodes).unwrap();
                 assert_eq!(nodes.contains("reject_reason_id"), can_download, "{nodes}");
             }
+            let form = serde_json::to_string(&described.views[1].nodes).unwrap();
+            assert_eq!(form.contains("reject_note"), can_download, "{form}");
             let has_cv = described.views.iter().flat_map(|view| &view.nodes).any(|node|
                 matches!(node, ViewNode::Button { name, .. } if name == "action_download_cv")
             );

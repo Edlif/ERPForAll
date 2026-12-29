@@ -77,7 +77,8 @@ impl Applicant {
     }
 
     /// `reject_reason_id` is an active record of `hr.applicant.reject.reason`, `note` an optional
-    /// explanation.
+    /// explanation. Repeating the call with the same reason changes nothing, also when that reason
+    /// is archived by then, and keeps the first note.
     #[method]
     #[rpc(effect=write)]
     async fn action_reject(
@@ -86,16 +87,13 @@ impl Applicant {
         reject_reason_id: i64,
         note: Option<String>,
     ) -> Result<()> {
+        require_hr(tx, this.env()).await?;
         let reason = this
             .env()
             .records("hr.applicant.reject.reason")?
             .browse([reject_reason_id])?;
         reason.check_access(tx, Operation::Read).await?;
-        if reason.cell(tx, "active").await? != Cell::Bool(true) {
-            return Err(Error::validation(
-                "This rejection reason is archived. Choose an active one.",
-            ));
-        }
+        let archived = reason.cell(tx, "active").await? != Cell::Bool(true);
         let note = note.as_deref().unwrap_or_default().trim();
         if note.chars().count() > 500 {
             return Err(Error::validation("Shorten the note to 500 characters."));
@@ -103,6 +101,7 @@ impl Applicant {
         let note = (!note.is_empty()).then(|| note.into());
         let rejection = Rejection {
             reason: reject_reason_id,
+            archived,
             note,
         };
         advance(tx, this.as_records(), "rejected", Some(rejection)).await
