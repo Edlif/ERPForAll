@@ -8,7 +8,7 @@ kind: "task"
 module: "base"
 version: "next"
 lang: "id"
-source_hash: "92d407ccc917d58e7b09da041a6dd3681507cb89d0a184ac7eb305f1af404414"
+source_hash: "12e193cddb3b64064959b57e1ed432d5614f617ff54eadc385a97b8d9843dc8b"
 models: []
 rpc: []
 spec_ids: []
@@ -94,7 +94,7 @@ Anda bisa menyematkan tampilan daftar, formulir, Kanban, pivot, grafik, kalender
 
 Pilih **Tambah filter** untuk mencoba periode atau nilai yang sama persis dengan isi kolom. Untuk relasi, masukkan ID dokumen. Rentang tanggal mengikuti zona waktu Anda dan mencakup hari terakhir. Periode berlaku otomatis jika hanya ada satu kolom tanggal yang sesuai. Jika ada tanggal pesanan dan tanggal faktur, pilih salah satunya melalui **Pengaturan**. Filter lain dicocokkan berdasarkan nama, jenis kolom dan model relasi.
 
-Secara bawaan, **Ganti sementara** menggantikan syarat pencarian tersimpan pada kolom yang sama. Lepas filter untuk memulihkan syarat semula. **Gabungkan** mengharuskan kedua syarat terpenuhi. **Abaikan** mengecualikan kartu tersebut. Kondisi campuran seperti tanggal pesanan **atau** cabang tetap utuh dan kartu menampilkan peringatan bila penggantian meragukan. Batasan aksi dan aturan akses selalu berlaku. Pemetaan kolom tersimpan bersama kartu. Nilai filter sementara berlaku selama dasbor terbuka.
+Secara bawaan, **Ganti sementara** menggantikan syarat pencarian tersimpan pada kolom yang sama. Lepas filter untuk memulihkan syarat semula. **Gabungkan** mengharuskan kedua syarat terpenuhi. **Abaikan** mengecualikan kartu tersebut. Kondisi campuran seperti tanggal pesanan **atau** cabang tetap utuh dan kartu menampilkan peringatan bila penggantian meragukan. Batasan aksi dan aturan akses selalu berlaku. Pemetaan kolom tersimpan bersama kartu. Filter sementara tetap ada saat Anda membuka dokumen sumber di tab yang sama dan terhapus saat halaman dimuat ulang. Laporan bertanda **Periode · tidak berlaku** memakai tanggal laporannya sendiri.
 
 Anda dapat menyunting dua kartu secara terpisah. **Menunggu pemuatan ulang** berarti kartu akan diperbarui setelah Anda menyimpan atau membuang drafnya. Saat menyimpan formulir, ERP memeriksa nilai yang dibaca saat Anda mulai menyunting. Jika orang lain mengubahnya, tinjau draf sebelum memuat ulang. Perubahan tata letak di tab lain memiliki peringatan konflik tersendiri. Draf hanya berada di tab peramban saat ini dan hilang jika tab ditutup paksa. Tindakan pada dokumen tetap mengikuti validasi dan alur persetujuan asal.
 
@@ -103,7 +103,7 @@ Anda dapat menyunting dua kartu secara terpisah. **Menunggu pemuatan ulang** ber
 
 Pilih **Buat grafik** pada daftar, pivot atau grafik. Tinjau rekomendasi, pilih kategori dan pemecahan seri bila perlu, lalu atur ukuran, label, warna, legenda serta sumbu. Misalnya, gunakan batang untuk nilai pesanan dan garis pada sumbu kedua untuk jumlah pesanan. Hapus pengelompokan untuk menampilkan total. Pisahkan mata uang yang berbeda. Satuan yang tidak diketahui atau skala yang tidak sesuai dapat menghalangi penerapan grafik.
 
-Pilih **Terapkan grafik** dan buka salah satu titik untuk memeriksa dokumen terkait. **Tampilan awal** mengembalikan tampilan beserta filter yang tersimpan.
+Pilih **Terapkan grafik**. Pilih nilai KPI, titik grafik, atau sel pivot untuk membuka dokumen yang sesuai di jendela utama. Daftar itu mengikuti filter kartu, filter dasbor yang berlaku, dan kelompok yang dipilih. Pakai jejak navigasi **Dasbor Saya** untuk kembali. **Tampilan awal** mengembalikan kartu ke tampilan tersimpan beserta filternya.
 
 <a id="asking-about-dashboard-data"></a>
 ### Bertanya kepada asisten tentang data dasbor
