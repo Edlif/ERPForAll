@@ -2,6 +2,7 @@
 //! An approved slip changes the year-to-date basis of other unapproved slips for that employee.
 //! The revision increment is transactional. Concurrent approvals of the same employee serialize
 //! on the business key, including when neither has published a slip before.
+use crate::workflow::{listed, names_by_id};
 use erp_sdk::{Load, UpsertCall, prelude::*, serde_json::json};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -121,13 +122,19 @@ pub(crate) async fn approve(
     let people = expected.keys().copied().collect();
     advance(tx, env, company, year, &people).await?;
     let actual = revisions(tx, env, company, year, &people).await?;
-    if expected
+    let changed: BTreeSet<i64> = expected
         .iter()
-        .any(|(employee, rev)| actual.get(employee).map(|v| i64::from(*v)) != Some(rev + 1))
-    {
-        return Err(Error::validation(
-            "The prior tax basis for this employee and year has changed since computation. Return the batch to draft and recompute its tax basis.",
-        ));
+        .filter(|(employee, rev)| actual.get(employee).map(|v| i64::from(*v)) != Some(*rev + 1))
+        .map(|(employee, _)| *employee)
+        .collect();
+    if !changed.is_empty() {
+        let names = names_by_id(tx, env, changed).await?;
+        let mut names: Vec<String> = names.into_values().collect();
+        names.sort_unstable();
+        return Err(Error::validation(format!(
+            "The prior tax basis for {year} has changed since computation for these employees: {}. Return the batch to draft and recompute its tax basis.",
+            listed(&names)
+        )));
     }
     Ok(())
 }

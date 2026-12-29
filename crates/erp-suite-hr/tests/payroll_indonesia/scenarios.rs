@@ -279,7 +279,7 @@ async fn companies(count: usize) -> (TestDb, Orm, Vec<i64>) {
     (db, orm, companies)
 }
 
-/// Two employees miss the same setting and one misses another: one message names all three.
+/// Two employees miss the same setting: one message names both.
 async fn a_setup_error_names_its_employees(mut office: Office) {
     for (name, vals) in [
         ("Complete", RawVals::new()),
@@ -298,10 +298,105 @@ async fn a_setup_error_names_its_employees(mut office: Office) {
     let march = office.month(3, &[]).await;
     let error = office.refused(&march).await;
     assert!(
-        error.contains("First in JKN, Second in JKN: Set the regional minimum wage")
+        error.contains(
+            "First in JKN (Contract 2026-01-01), Second in JKN (Contract 2026-01-01): Set the regional minimum wage"
+        )
             && !error.contains("Complete"),
         "{error}"
     );
+    // eleven people with the same problem: ten names and the number of the others
+    for number in 1..=9 {
+        let person = office.employee(&format!("Another in JKN {number}")).await;
+        let insured = RawVals::new().set_cell("id_jkn", Cell::Bool(true));
+        office.contract(person, day(2026, 1, 1), insured).await;
+    }
+    let error = office.refused(&march).await;
+    assert!(
+        error.contains("First in JKN (Contract 2026-01-01) and 1 more: Set the regional")
+            && !error.contains("Second in JKN"),
+        "{error}"
+    );
+}
+
+/// One attempt names every setting that the contracts of March lack, with its employee and
+/// contract. The rules ask nothing of those who do not need the setting: a freelancer needs no PTKP
+/// status, and somebody without a reported BPJS wage needs no JKK risk class.
+async fn every_missing_setting_is_reported_at_once(mut office: Office) {
+    let text = |value: &str| Cell::Str(value.into());
+    let mut people = Vec::new();
+    let mut contracts = Vec::new();
+    for (name, vals) in [
+        (
+            "No risk class",
+            RawVals::new()
+                .set_cell("id_jkk_risk", Cell::Null)
+                .set_cell("id_ptkp", Cell::Null),
+        ),
+        (
+            "No minimum wage",
+            RawVals::new().set_cell("id_jkn", Cell::Bool(true)),
+        ),
+        ("Fixed term", RawVals::new()),
+        (
+            "Freelancer",
+            RawVals::new()
+                .set_cell("id_tax_recipient", text("professional"))
+                .set_cell("id_ptkp", Cell::Null),
+        ),
+        (
+            "No reported wage",
+            RawVals::new().set_cell("id_jkk_risk", Cell::Null),
+        ),
+    ] {
+        let person = office.employee(name).await;
+        contracts.push(office.contract(person, day(2026, 1, 1), vals).await);
+        people.push(person);
+    }
+    let inputs = [
+        (people[2], "ID_PKWT_DUE", 1),
+        (people[2], "ID_PKWT_TAX_TREATMENT", 1),
+        (people[4], "ID_BPJS_WAGE", 0),
+    ];
+    let march = office.month(3, &inputs).await;
+    let missing = [
+        "No risk class (Contract 2026-01-01): Select the JKK risk class on the contract. \
+         Choose Not enrolled for an employee without JKK.",
+        "No risk class (Contract 2026-01-01): Select the PTKP status on the contract.",
+        "Fixed term (Contract 2026-01-01): Set the current fixed-term agreement start date for PKWT.",
+        "No minimum wage (Contract 2026-01-01): Set the regional minimum wage on the contract for JKN.",
+    ];
+    for _ in 0..2 {
+        assert_eq!(office.refused(&march).await, missing.join("\n"));
+    }
+    // a holiday allowance collects no BPJS, so it needs neither the risk class nor the minimum wage
+    let (from, to) = (day(2026, 3, 1), day(2026, 3, 20));
+    let allowance = office.batch("thr", from, to, &[]).await;
+    assert_eq!(office.refused(&allowance).await, missing[1]);
+
+    for (contract, field, value) in [
+        (0, "id_jkk_risk", text("very_low")),
+        (0, "id_ptkp", text("TK/0")),
+        (1, "id_minimum_wage", rupiah(5_000_000)),
+        (2, "id_pkwt_start", Cell::Date(day(2026, 1, 1))),
+    ] {
+        let vals = RawVals::new().set_cell(field, value);
+        contracts[contract]
+            .write(&mut office.tx, vals)
+            .await
+            .unwrap();
+    }
+    office.compute(&march).await;
+    // of 10,000,000 a month: 0.24% JKK, 1% JKN, and three of twelve months of compensation
+    for (person, code, amount) in [
+        (0, "ID_JKK", 24_000),
+        (1, "ID_JKN_EE", -100_000),
+        (2, "ID_PKWT", 2_500_000),
+        (4, "ID_JKK", 0),
+    ] {
+        let amounts = office.amounts(&march, people[person], code).await;
+        assert_eq!(amounts, [amount], "{code}");
+    }
+    office.compute(&allowance).await;
 }
 
 /// A bonus dated 28 March joins the salary that was approved for the whole of March: 9% of
@@ -449,7 +544,7 @@ async fn december_needs_the_pay_of_the_whole_year(mut office: Office) {
     let december = office.month(12, &[]).await;
     let error = office.refused(&december).await;
     assert!(
-        error.contains("Paid elsewhere until June: ")
+        error.contains("Paid elsewhere until June (Contract 2026-01-01): ")
             && error.contains("January, February, March, April, May, June, November 2026"),
         "{error}"
     );
@@ -501,11 +596,22 @@ async fn pay_on_another_structure_is_entered_once(mut office: Office) {
         batch.write(&mut office.tx, other).await.unwrap();
         office.approve(&batch).await;
     }
+    let everybody = office.month(11, &[]).await;
+    let all = RawVals::new().set_cell("structure_id", Cell::Null);
+    everybody.write(&mut office.tx, all).await.unwrap();
+    let error = office.refused(&everybody).await;
+    assert!(
+        error.contains(
+            "Trainee until November (Contract 2026-10-01), Trainee until November (Contract 2026-11-16): The salary structure changed"
+        ),
+        "{error}"
+    );
 
     let november = office.month(11, &[]).await;
     let error = office.refused(&november).await;
     assert!(
-        error.contains("Trainee until November: Earlier pay of November 2026")
+        error
+            .contains("Trainee until November (Contract 2026-11-16): Earlier pay of November 2026")
             && error.contains("ID_MTD_GROSS"),
         "{error}"
     );
@@ -548,7 +654,10 @@ async fn pay_on_another_structure_is_entered_once(mut office: Office) {
     let inputs = earlier_pay(freelancer, YTD, [0; 3]);
     let batch = office.batch("adjustment", from, to, &inputs).await;
     let error = office.refused(&batch).await;
-    assert!(error.contains("Freelancer: Remove ID_YTD_GROSS"), "{error}");
+    assert!(
+        error.contains("Freelancer (Contract 2026-12-01): Remove ID_YTD_GROSS"),
+        "{error}"
+    );
 }
 
 /// A company's own bonus of 10,000,000 stops the batch until its rule says whether it is taxable:
@@ -637,7 +746,7 @@ async fn a_mixed_batch_can_be_declared(mut office: Office) {
     for (channel, message, contract, field, value, expected) in [
         (
             "bp21",
-            "Freelancer: Enter the PTKP status",
+            "Freelancer (Contract 2026-01-01): Enter the PTKP status",
             &fees,
             "id_ptkp",
             "TK/0",
@@ -645,7 +754,7 @@ async fn a_mixed_batch_can_be_declared(mut office: Office) {
         ),
         (
             "sipp",
-            "Insured employee: Enter the participant registration number",
+            "Insured employee (Contract 2026-01-01): Enter the participant registration number",
             &insured,
             "id_payroll_kpj",
             "00000123456",
@@ -753,16 +862,18 @@ async fn contract_dates_that_contradict_stop_the_batch(mut office: Office) {
     let june = office.month(6, &[]).await;
     let error = office.refused(&june).await;
     for message in [
-        "Leaver: The contract ends on 2026-06-15, before the end of the month.",
-        "Renewed: End of employment for final tax is 2026-06-15, but another contract follows",
-        "Still open: End of employment for final tax is 2026-06-15, but the contract goes on",
+        "Leaver (Contract 2025-06-16): The contract ends on 2026-06-15, before the end of the month.",
+        "Renewed (Contract 2025-06-16): End of employment for final tax is 2026-06-15, but another contract follows",
+        "Still open (Contract 2026-01-01): End of employment for final tax is 2026-06-15, but the contract goes on",
     ] {
         assert!(error.contains(message), "{error}");
     }
     let july = office.month(7, &[]).await;
     let error = office.refused(&july).await;
     assert!(
-        error.contains("Still open: ") && !error.contains("Leaver") && !error.contains("Renewed"),
+        error.contains("Still open (Contract 2026-01-01): ")
+            && !error.contains("Leaver")
+            && !error.contains("Renewed"),
         "{error}"
     );
 
@@ -821,7 +932,7 @@ async fn an_earlier_contract_needs_the_start_of_the_service(mut office: Office) 
     let allowance = office.batch("thr", from, to, &[]).await;
     let error = office.refused(&allowance).await;
     assert!(
-        error.contains("Raised in January: Set Continuous employment start"),
+        error.contains("Raised in January (Contract 2026-01-01): Set Continuous employment start"),
         "{error}"
     );
     let march = office.month(3, &[]).await;
@@ -857,7 +968,10 @@ async fn a_daily_worker_without_pay_needs_no_days(mut office: Office) {
     let (from, to) = (day(2026, 3, 1), day(2026, 3, 20));
     let allowance = office.batch("thr", from, to, &[]).await;
     let error = office.refused(&allowance).await;
-    assert!(error.contains("One year: Set ID_PAY_DAYS"), "{error}");
+    assert!(
+        error.contains("One year (Contract 2025-01-01): Set ID_PAY_DAYS"),
+        "{error}"
+    );
     office
         .input(&allowance, people[0], None, "ID_PAY_DAYS", 25)
         .await;
@@ -879,10 +993,11 @@ async fn a_daily_worker_without_pay_needs_no_days(mut office: Office) {
 }
 
 async fn entitlements() {
-    let (_db, orm, companies) = companies(5).await;
+    let (_db, orm, companies) = companies(6).await;
     let mut open = companies.into_iter();
     let mut office = async || Office::open(&orm, open.next().unwrap()).await;
     a_setup_error_names_its_employees(office().await).await;
+    every_missing_setting_is_reported_at_once(office().await).await;
     the_holiday_allowance_is_paid_once_a_year(office().await).await;
     contract_dates_that_contradict_stop_the_batch(office().await).await;
     an_earlier_contract_needs_the_start_of_the_service(office().await).await;

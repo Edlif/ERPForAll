@@ -343,12 +343,75 @@ async fn employee_names(tx: &mut Transaction, env: &Env, domain: Json) -> Result
         .collect::<Result<Vec<_>>>()?;
     Ok((!names.is_empty()).then(|| listed(&names)))
 }
-fn listed(names: &[String]) -> String {
+/// The names of the employees with a note after each, the first ten.
+async fn noted_names(
+    tx: &mut Transaction,
+    env: &Env,
+    notes: &BTreeMap<i64, String>,
+) -> Result<String> {
+    let names = names_by_id(tx, env, notes.keys().copied().collect()).await?;
+    let mut names: Vec<String> = notes
+        .iter()
+        .map(|(employee, note)| format!("{} ({note})", names[employee]))
+        .collect();
+    names.sort_unstable();
+    Ok(listed(&names))
+}
+pub(crate) fn listed(names: &[String]) -> String {
     let mut text = names[..names.len().min(10)].join(", ");
     if names.len() > 10 {
         text.push_str(&format!(" and {} more", names.len() - 10));
     }
     text
+}
+/// The name of each employee for a message, or the ID of one whom the user cannot open.
+pub(crate) async fn names_by_id(
+    tx: &mut Transaction,
+    env: &Env,
+    employees: BTreeSet<i64>,
+) -> Result<BTreeMap<i64, String>> {
+    let domain = json!([["id", "in", employees], ["active", "in", [true, false]]]);
+    let mut names: BTreeMap<i64, String> = employees
+        .into_iter()
+        .map(|employee| (employee, format!("employee {employee}")))
+        .collect();
+    for row in rows(tx, env, "hr.employee", domain, &["id", "name"]).await? {
+        names.insert(id(&row, "id")?, text(&row, "name")?.to_owned());
+    }
+    Ok(names)
+}
+/// Each message to the payroll staff, with the contracts that it concerns.
+type Problems = BTreeMap<String, BTreeSet<i64>>;
+/// Stop with every problem, after the names and contracts of its employees, the first ten.
+async fn refuse(tx: &mut Transaction, env: &Env, problems: Problems) -> Result<()> {
+    if problems.is_empty() {
+        return Ok(());
+    }
+    let contracts: BTreeSet<i64> = problems.values().flatten().copied().collect();
+    let contracts = env
+        .records("hr.employee.version")?
+        .browse(contracts)?
+        .read_with(tx, &["id", "employee_id", "name"], Load::Raw)
+        .await?;
+    let employees = contracts
+        .iter()
+        .map(|row| id(row, "employee_id"))
+        .collect::<Result<_>>()?;
+    let names = names_by_id(tx, env, employees).await?;
+    let mut labels = BTreeMap::new();
+    for row in &contracts {
+        let name = &names[&id(row, "employee_id")?];
+        labels.insert(id(row, "id")?, format!("{name} ({})", text(row, "name")?));
+    }
+    let messages = problems.into_iter().map(|(message, contracts)| {
+        let mut who: Vec<String> = contracts
+            .iter()
+            .filter_map(|contract| labels.get(contract).cloned())
+            .collect();
+        who.sort_unstable();
+        format!("{}: {message}", listed(&who))
+    });
+    Err(Error::validation(messages.collect::<Vec<_>>().join("\n")))
 }
 fn narrow(domain: &mut Json, condition: Json) -> Result<()> {
     domain
@@ -558,13 +621,16 @@ async fn load_contracts(
         )));
     }
     pay.sort_by_key(|p| (p.employee, p.start, p.contract));
+    let mut problems = Problems::new();
     for pair in pay.windows(2) {
         if pair[0].employee == pair[1].employee && pair[0].end >= pair[1].start {
-            return Err(Error::validation(
-                "Payroll contracts overlap for an employee. Correct the effective dates.",
-            ));
+            problems
+                .entry("Payroll contracts overlap. Correct the effective dates.".to_owned())
+                .or_default()
+                .extend(pair.iter().map(|p| p.contract));
         }
     }
+    refuse(tx, run.env(), std::mem::take(&mut problems)).await?;
     let ids = pay.iter().map(|p| p.contract).collect::<Vec<_>>();
     let by_contract = pay
         .iter()
@@ -614,21 +680,9 @@ async fn load_contracts(
         ctx.unpaid_leave_hours = row.try_get(7).map_err(err)?;
     }
     if !forgotten.is_empty() {
-        let who = json!([
-            ["id", "in", forgotten.keys().collect::<Vec<_>>()],
-            ["active", "in", [true, false]]
-        ]);
-        let names = rows(tx, run.env(), "hr.employee", who, &["id", "name"])
-            .await?
-            .iter()
-            .map(|row| {
-                let since = forgotten.get(&id(row, "id")?).map_or("", String::as_str);
-                Ok(format!("{} ({since})", text(row, "name")?))
-            })
-            .collect::<Result<Vec<_>>>()?;
+        let names = noted_names(tx, run.env(), &forgotten).await?;
         return Err(Error::validation(format!(
-            "The check-out is missing on the attendance of these employees: {}. Correct it in Attendance Records before computing payroll.",
-            listed(&names)
+            "The check-out is missing on the attendance of these employees: {names}. Correct it in Attendance Records before computing payroll."
         )));
     }
     let mut by_employee = BTreeMap::<i64, Vec<usize>>::new();
@@ -638,41 +692,57 @@ async fn load_contracts(
             .or_default()
             .push(index);
     }
+    let mut without_contract = BTreeMap::<i64, String>::new();
     for row in inputs {
         let employee = id(&row, "employee_id")?;
-        let employee_contracts = by_employee.get(&employee).ok_or_else(|| {
-            Error::validation("A payroll input has no eligible contract in this batch.")
-        })?;
+        let code = text(&row, "code")?;
+        let Some(employee_contracts) = by_employee.get(&employee) else {
+            without_contract
+                .entry(employee)
+                .and_modify(|codes| codes.push_str(&format!(", {code}")))
+                .or_insert_with(|| code.to_owned());
+            continue;
+        };
         let index = match (
             optional_id(&row, "contract_id"),
             employee_contracts.as_slice(),
         ) {
-            (Some(contract), _) => *by_contract
+            (Some(contract), _) => by_contract
                 .get(&contract)
-                .filter(|index| pay[**index].employee == employee)
-                .ok_or_else(|| {
-                    Error::validation(
-                        "Select a payroll input contract belonging to its employee and batch.",
-                    )
-                })?,
-            (None, [only]) => *only,
-            _ => {
-                return Err(Error::validation(
-                    "Specify the contract for this input because the employee changed contract during this period.",
-                ));
-            }
+                .copied()
+                .filter(|index| pay[*index].employee == employee)
+                .ok_or("Select a contract of this employee and batch for the payroll input"),
+            (None, [only]) => Ok(*only),
+            _ => Err(
+                "The employee changed contract during this period. Specify the contract for the payroll input",
+            ),
         };
-        if pay[index]
-            .ctx
-            .inputs
-            .insert(text(&row, "code")?.to_owned(), number(&row, "amount")?)
-            .is_some()
-        {
-            return Err(Error::validation(
-                "A payroll input code was supplied twice for this contract.",
-            ));
-        }
+        let (problem, concerned) = match index {
+            Ok(index) => {
+                let amount = number(&row, "amount")?;
+                let inputs = &mut pay[index].ctx.inputs;
+                if inputs.insert(code.to_owned(), amount).is_none() {
+                    continue;
+                }
+                (
+                    "Keep only one payroll input for this contract with the code",
+                    vec![index],
+                )
+            }
+            Err(problem) => (problem, employee_contracts.clone()),
+        };
+        problems
+            .entry(format!("{problem} {code}."))
+            .or_default()
+            .extend(concerned.into_iter().map(|index| pay[index].contract));
     }
+    if !without_contract.is_empty() {
+        let names = noted_names(tx, run.env(), &without_contract).await?;
+        return Err(Error::validation(format!(
+            "These employees have a payroll input but no eligible contract in this batch: {names}. Check their contracts in Contract History, or remove the input."
+        )));
+    }
+    refuse(tx, run.env(), problems).await?;
     if adjustment {
         pay.retain(|contract| !contract.ctx.inputs.is_empty());
     }
@@ -864,6 +934,50 @@ async fn calculate(
             );
         }
     }
+    let ruled = rules
+        .iter()
+        .filter_map(|rule| optional_id(rule, "structure_id"))
+        .collect::<BTreeSet<_>>();
+    let empty = structures.difference(&ruled).copied().collect::<Vec<_>>();
+    if !empty.is_empty() {
+        let names = run
+            .env()
+            .records("hr.payroll.structure")?
+            .browse(empty)?
+            .read_with(tx, &["name"], Load::Raw)
+            .await?
+            .iter()
+            .map(|row| text(row, "name").map(str::to_owned))
+            .collect::<Result<Vec<_>>>()?;
+        return Err(Error::validation(format!(
+            "Every assigned salary structure must have at least one rule. These have none on {at}: {}.",
+            listed(&names)
+        )));
+    }
+    // Every missing input at once, before the first rule runs.
+    let mut problems = Problems::new();
+    for rule in &rules {
+        if !regular
+            || text(rule, "kind")? != "input"
+            || rule.get("required_input") != Some(&Value::Bool(true))
+        {
+            continue;
+        }
+        let code = text(rule, "code")?;
+        let missing: Vec<i64> = pay
+            .iter()
+            .filter(|p| Some(p.structure) == optional_id(rule, "structure_id"))
+            .filter(|p| !p.ctx.inputs.contains_key(code))
+            .map(|p| p.contract)
+            .collect();
+        if !missing.is_empty() {
+            problems
+                .entry(format!("Missing required payroll input {code}."))
+                .or_default()
+                .extend(missing);
+        }
+    }
+    refuse(tx, run.env(), problems).await?;
     for structure in structures {
         let mut members = pay
             .iter_mut()
@@ -897,10 +1011,8 @@ async fn calculate(
             }
             Some(rows)
         };
-        let mut count = 0;
         let mut earlier = BTreeSet::new();
         for rule in structure_rules {
-            count += 1;
             let code = text(rule, "code")?;
             let kind = text(rule, "kind")?;
             let base_code = optional_text(rule, "base_code");
@@ -992,8 +1104,23 @@ async fn calculate(
                     person.ctx.parameters.clone_from(&parameter_values);
                 }
                 let contexts = members.iter().map(|p| &p.ctx).collect::<Vec<_>>();
-                formula_batch(source, &contexts)
-                    .map_err(|e| Error::validation(format!("Salary rule {code}: {e}")))?
+                let outcomes = formula_batch(source, &contexts)
+                    .map_err(|e| Error::validation(format!("Salary rule {code}: {e}")))?;
+                let mut amounts = Vec::with_capacity(outcomes.len());
+                let mut problems = Problems::new();
+                for (person, outcome) in members.iter().zip(outcomes) {
+                    match outcome {
+                        Ok(amount) => amounts.push(amount),
+                        Err(cause) => {
+                            problems
+                                .entry(format!("Salary rule {code}: {cause}"))
+                                .or_default()
+                                .insert(person.contract);
+                        }
+                    }
+                }
+                refuse(tx, run.env(), problems).await?;
+                amounts
             } else {
                 Vec::new()
             };
@@ -1006,15 +1133,8 @@ async fn calculate(
                 let raw = match kind {
                     "wage" => contract_wage,
                     "fixed" => fixed,
-                    "input" => match person.ctx.inputs.get(code) {
-                        Some(amount) => *amount,
-                        None if !required => Decimal::ZERO,
-                        None => {
-                            return Err(Error::validation(format!(
-                                "Missing required payroll input {code}."
-                            )));
-                        }
-                    },
+                    // a required input was checked before the first rule
+                    "input" => person.ctx.inputs.get(code).copied().unwrap_or_default(),
                     "luau" => formula_amounts[index],
                     "percentage" => {
                         let base = if base_code.is_empty() {
@@ -1087,11 +1207,6 @@ async fn calculate(
                         .set_cell("calculation", Cell::Str(snapshot)),
                 );
             }
-        }
-        if count == 0 {
-            return Err(Error::validation(
-                "Every assigned salary structure must have at least one rule.",
-            ));
         }
     }
     Ok(())
@@ -1248,6 +1363,19 @@ impl Run {
         Err(Error::validation(format!(
             "No localization supports payroll rule {code}."
         )))
+    }
+    /// Stop with each message, after the names of the employees whose contracts are at the same
+    /// position in `contracts`.
+    #[method]
+    async fn _refuse_payroll(
+        this: &RecordSet<Run>,
+        tx: &mut Transaction,
+        messages: Vec<String>,
+        contracts: Vec<Vec<i64>>,
+    ) -> Result<()> {
+        let contracts = contracts.into_iter().map(BTreeSet::from_iter);
+        let problems = messages.into_iter().zip(contracts).collect();
+        refuse(tx, this.env(), problems).await
     }
     #[method(override)]
     async fn create(

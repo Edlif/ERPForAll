@@ -621,7 +621,9 @@ impl Declaration {
         let business = if draft {
             ""
         } else {
-            digits(text_of(form.get("business_id"))?, 22, "Employer NITKU")?
+            let business = text_of(form.get("business_id"))
+                .map_err(|_| Error::validation("Enter the Place of business ID (22 digits)."))?;
+            digits(business, 22, "Employer NITKU")?
         };
         let mut count = 0;
         let mut problems = Problems::new();
@@ -704,10 +706,10 @@ impl Declaration {
                 Ok(())
             };
             if let Err(error) = declare() {
-                note(&mut problems, *employee, error)?;
+                note(&mut problems, contracts[row].1, error)?;
             }
         }
-        refuse(tx, this.env(), problems).await?;
+        refuse(tx, &run, problems).await?;
         if count == 0 {
             return Err(Error::validation(
                 "No eligible recipients in this payroll batch for the selected declaration.",
@@ -716,10 +718,9 @@ impl Declaration {
         let (suffix, contents) = if draft {
             ("draft.csv", csv)
         } else {
-            (
-                "xml",
-                xml(channel, text_of(form.get("taxpayer_id"))?, &xml_rows)?,
-            )
+            let taxpayer = text_of(form.get("taxpayer_id"))
+                .map_err(|_| Error::validation("Enter the Employer TIN (16 digits)."))?;
+            ("xml", xml(channel, taxpayer, &xml_rows)?)
         };
         let name = format!("{channel}-{period}-{run_id}-{count}.{suffix}");
         let file = attachments::store(

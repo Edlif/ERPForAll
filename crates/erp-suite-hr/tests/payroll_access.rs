@@ -649,7 +649,11 @@ async fn check() {
         .call::<_, ()>(&mut tx, "action_approve", ())
         .await
         .unwrap_err();
-    assert!(err.to_string().contains("since computation"), "{err}");
+    assert!(
+        err.to_string()
+            .contains("since computation for these employees: My colleague, My employee."),
+        "{err}"
+    );
     tx.commit().await.unwrap();
     drop(tx);
     let revision: i32 = client

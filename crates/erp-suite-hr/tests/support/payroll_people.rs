@@ -248,6 +248,8 @@ pub async fn check(db: &TestDb, orm: &Orm, currency: i64) {
             .await;
     }
     an_adjustment_pays_only_its_inputs(tx, &office, &leaver, &colleague).await;
+    a_missing_value_names_the_employee_the_contract_and_the_code(tx, &office).await;
+    contract_and_input_errors_name_the_employee(tx, &office).await;
     departed_employees_are_paid_until_the_last_day(tx, &office, &leaver, &colleague).await;
     a_new_contract_stays_on_the_payroll(tx, &office).await;
     a_late_joiner_gets_a_regular_batch_of_their_own(tx, &office).await;
@@ -399,6 +401,183 @@ async fn an_adjustment_pays_only_its_inputs(
     assert_eq!(
         paid(tx, &correction, second).await,
         [Decimal::from(500_000)]
+    );
+}
+
+/// A draft of August that pays only `people`.
+async fn august(tx: &mut Transaction, office: &Office, kind: &str, people: &[&Records]) -> Records {
+    let batch = office.batch(tx, kind, day(8, 1), day(8, 31)).await;
+    let only = people
+        .iter()
+        .map(|person| RecId::from_real(person.int().unwrap()).unwrap())
+        .collect();
+    let vals = RawVals::new().set_commands("employee_ids", [Command::Set(only)]);
+    batch.write(tx, vals).await.unwrap();
+    batch
+}
+
+/// A formula of August reads a contract value that two of three employees do not have, and two inputs
+/// are required. Each attempt names everybody concerned, with the contract and the code, and no
+/// amount. With the values entered the batch pays 9,000,000 and the position less 250,000.
+async fn a_missing_value_names_the_employee_the_contract_and_the_code(
+    tx: &mut Transaction,
+    office: &Office,
+) {
+    let (company, structure) = (office.company, office.structure);
+    let in_august = |vals: RawVals| {
+        vals.set_cell("effective_from", Cell::Date(day(8, 1)))
+            .set_cell("effective_to", Cell::Date(day(8, 31)))
+    };
+    for code in ["MEALS", "SHIFT"] {
+        let required = in_august(RawVals::new().set_cell("required_input", Cell::Bool(true)));
+        rule(tx, company, structure, code, "input", required).await;
+    }
+    let formula = Cell::Str(r#"return money.sub(contract_values.POSITION, "250000")"#.into());
+    let vals = in_august(RawVals::new().set_cell("formula", formula));
+    let position = rule(tx, company, structure, "POSITION_PAY", "luau", vals).await;
+    let mut people = Vec::new();
+    let mut contracts = Vec::new();
+    for name in ["Analyst", "Assistant", "Supervisor"] {
+        let person = office.person(tx, name).await;
+        let contract = office
+            .contract(tx, &person, day(8, 1), Some(day(8, 31)), 9_000_000)
+            .await;
+        people.push(person);
+        contracts.push(contract);
+    }
+    let batch = august(tx, office, "regular", &people.iter().collect::<Vec<_>>()).await;
+    office.input(tx, &batch, &people[2], "MEALS", 0).await;
+    for person in &people[1..] {
+        office.input(tx, &batch, person, "SHIFT", 0).await;
+    }
+    assert_eq!(
+        refused(tx, &batch).await,
+        "Analyst (Contract 2026-08-01), Assistant (Contract 2026-08-01): \
+         Missing required payroll input MEALS.\n\
+         Analyst (Contract 2026-08-01): Missing required payroll input SHIFT."
+    );
+    for person in &people[..2] {
+        office.input(tx, &batch, person, "MEALS", 0).await;
+    }
+    office.input(tx, &batch, &people[0], "SHIFT", 0).await;
+
+    let set = async |tx: &mut Transaction, contract: &Records, amount: i64| {
+        let vals = RawVals::new()
+            .set_cell("company_id", Cell::Id(company))
+            .set_cell("contract_id", Cell::Id(contract.int().unwrap()))
+            .set_cell("code", Cell::Str("POSITION".into()))
+            .set_cell("amount", Cell::Decimal(Decimal::from(amount)));
+        create(tx, "hr.payroll.contract.parameter", vals).await;
+    };
+    set(tx, &contracts[2], 1_000_000).await;
+    for _ in 0..2 {
+        assert_eq!(
+            refused(tx, &batch).await,
+            "Analyst (Contract 2026-08-01), Assistant (Contract 2026-08-01): \
+             Salary rule POSITION_PAY: Payroll formula failed: money.sub: \
+             A value that is not set (nil) was used as an amount. \
+             Not set: contract_values.POSITION. \
+             Enter contract values under Contract payroll values on the contract."
+        );
+        assert!(batch.related(tx, "slip_ids").await.unwrap().is_empty());
+    }
+    set(tx, &contracts[0], 250_000).await;
+    set(tx, &contracts[1], 500_000).await;
+    // the second request finds the batch computed and changes nothing
+    for _ in 0..2 {
+        compute(tx, &batch).await;
+        for (person, net) in people.iter().zip([9_000_000, 9_250_000, 9_750_000]) {
+            assert_eq!(paid(tx, &batch, person).await, [Decimal::from(net)]);
+        }
+    }
+
+    // pay in the text of an error stays out of the message
+    batch.call::<_, ()>(tx, "action_reset", ()).await.unwrap();
+    let formula = Cell::Str(r#"error("Check the wage Rp" .. wage)"#.into());
+    position
+        .write(tx, RawVals::new().set_cell("formula", formula))
+        .await
+        .unwrap();
+    let error = refused(tx, &batch).await;
+    assert!(
+        error.contains("Supervisor (Contract 2026-08-01): Salary rule POSITION_PAY")
+            && error.contains("line 1: Check the wage Rp#")
+            && !error.contains("9000000"),
+        "{error}"
+    );
+}
+
+/// Contracts and inputs of August that do not fit together, and a structure without a rule. Each
+/// message names the employee, the contract and the code.
+async fn contract_and_input_errors_name_the_employee(tx: &mut Transaction, office: &Office) {
+    let moved = office.person(tx, "Moved in August").await;
+    let first = office
+        .contract(tx, &moved, day(8, 1), Some(day(8, 15)), 9_000_000)
+        .await;
+    office
+        .contract(tx, &moved, day(8, 16), Some(day(8, 31)), 9_000_000)
+        .await;
+    let steady = office.person(tx, "Steady in August").await;
+    let steady_contract = office
+        .contract(tx, &steady, day(8, 1), Some(day(8, 31)), 9_000_000)
+        .await;
+    let outsider = office.person(tx, "Outsider").await;
+
+    // two contracts and no choice between them, a contract of somebody else, and one code twice
+    let batch = august(tx, office, "adjustment", &[]).await;
+    let for_contract = async |tx: &mut Transaction, contract: &Records, code: &str| {
+        let vals = RawVals::new()
+            .set_cell("company_id", Cell::Id(office.company))
+            .set_cell("run_id", Cell::Id(batch.int().unwrap()))
+            .set_cell("employee_id", Cell::Id(steady.int().unwrap()))
+            .set_cell("contract_id", Cell::Id(contract.int().unwrap()))
+            .set_cell("code", Cell::Str(code.into()))
+            .set_cell("amount", Cell::Decimal(Decimal::ONE));
+        create(tx, "hr.payslip.input", vals).await
+    };
+    office.input(tx, &batch, &moved, "BONUS", 1).await;
+    let foreign = for_contract(tx, &first, "MEALS").await;
+    office.input(tx, &batch, &steady, "SHIFT", 1).await;
+    let twice = for_contract(tx, &steady_contract, "SHIFT").await;
+    assert_eq!(
+        refused(tx, &batch).await,
+        "Steady in August (Contract 2026-08-01): \
+         Keep only one payroll input for this contract with the code SHIFT.\n\
+         Steady in August (Contract 2026-08-01): \
+         Select a contract of this employee and batch for the payroll input MEALS.\n\
+         Moved in August (Contract 2026-08-01), Moved in August (Contract 2026-08-16): \
+         The employee changed contract during this period. \
+         Specify the contract for the payroll input BONUS."
+    );
+    foreign.unlink(tx).await.unwrap();
+    twice.unlink(tx).await.unwrap();
+    for code in ["BONUS", "MEALS"] {
+        office.input(tx, &batch, &outsider, code, 1).await;
+    }
+    let error = refused(tx, &batch).await;
+    assert!(
+        error.contains("no eligible contract in this batch: Outsider (BONUS, MEALS)."),
+        "{error}"
+    );
+
+    let vals = RawVals::new().set_cell("date_end", Cell::Date(day(8, 20)));
+    first.write(tx, vals).await.unwrap();
+    let batch = august(tx, office, "regular", &[&moved]).await;
+    assert_eq!(
+        refused(tx, &batch).await,
+        "Moved in August (Contract 2026-08-01), Moved in August (Contract 2026-08-16): \
+         Payroll contracts overlap. Correct the effective dates."
+    );
+
+    let empty = named("Without rules", office.company);
+    let empty = create(tx, "hr.payroll.structure", empty).await;
+    let vals = RawVals::new().set_cell("payroll_structure_id", Cell::Id(empty.int().unwrap()));
+    steady_contract.write(tx, vals).await.unwrap();
+    let batch = august(tx, office, "regular", &[&steady]).await;
+    let error = refused(tx, &batch).await;
+    assert!(
+        error.contains("These have none on 2026-08-31: Without rules."),
+        "{error}"
     );
 }
 

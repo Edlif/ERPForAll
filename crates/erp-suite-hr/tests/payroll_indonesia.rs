@@ -407,7 +407,12 @@ async fn check() {
             .call::<_, Value>(&mut tx, "action_download", ())
             .await
             .unwrap_err();
-        assert!(missing.to_string().contains("missing"), "{missing}");
+        assert!(
+            missing
+                .to_string()
+                .contains("Enter the Place of business ID (22 digits)."),
+            "{missing}"
+        );
         let supplement = serde_json::json!({ employee.to_string(): {
             "Position": "Staff & analyst", "SalaryPensionJhtTht": 120_000_000,
             "OtherBenefit": 0, "IncomeTaxBenefit": 0, "Honorarium": 0, "InsurancePaidByEmployer": 0,
@@ -417,11 +422,24 @@ async fn check() {
             &mut tx,
             RawVals::new()
                 .set_cell("supplements", Cell::Str(supplement.to_string().into()))
-                .set_cell("business_id", Cell::Str("0000000000000001000000".into()))
-                .set_cell("taxpayer_id", Cell::Str("0000000000000001".into())),
+                .set_cell("business_id", Cell::Str("0000000000000001000000".into())),
         )
         .await
         .unwrap();
+        let missing = exp
+            .call::<_, Value>(&mut tx, "action_download", ())
+            .await
+            .unwrap_err();
+        assert!(
+            missing
+                .to_string()
+                .contains("Enter the Employer TIN (16 digits)."),
+            "{missing}"
+        );
+        let taxpayer = Cell::Str("0000000000000001".into());
+        exp.write(&mut tx, RawVals::new().set_cell("taxpayer_id", taxpayer))
+            .await
+            .unwrap();
         let action = exp
             .call::<_, Value>(&mut tx, "action_download", ())
             .await

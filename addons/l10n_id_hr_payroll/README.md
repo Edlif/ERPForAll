@@ -6,6 +6,8 @@ Start with the [payroll workflow](../../docs/payroll.md) and check the company l
 
 Install `l10n_id_hr_payroll`, select an IDR company, create an empty salary structure, and choose **Install Indonesian salary rules**. On each employee contract select the structure, tax recipient, PTKP at the start of the tax year, continuous employment start, fixed allowance, BPJS enrolments and JKK risk class. Set the applicable UMK or UMP for each JKN participant.
 
+A batch checks these settings before its first rule. When some are blank, one message lists every missing setting with the employees and their contracts, so that you can complete all of them before the next attempt. A setting that the batch does not need can stay blank, for example the JKK risk class in a holiday allowance batch or the PTKP status of a professional.
+
 The dates of the contract decide what a batch pays, so a batch stops and names the employees whose dates contradict each other:
 
 - **Continuous employment start** may stay blank on the first contract. After a raise or renewal with a new dated contract, enter the first day of the whole service there; the holiday allowance and the yearly income tax depend on it.
