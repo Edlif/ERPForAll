@@ -688,7 +688,7 @@ impl CrmLead {
             if state != Cell::Str("open".into()) {
                 if changes(tx, leads, &vals, DECIDED).await? {
                     return Err(Error::user(
-                        "Reopen the opportunity before changing its customer, pipeline, stage, amount, forecast, expected close or salesperson.",
+                        "Reopen the opportunity before changing its customer, pipeline, stage, amount, forecast or expected close.",
                     ));
                 }
                 let credit = changes(tx, leads, &vals, CREDIT).await?;

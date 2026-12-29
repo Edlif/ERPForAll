@@ -728,7 +728,7 @@ fn a_closed_deal_accepts_follow_up_changes_and_keeps_its_outcome() {
                     ("user_id" | "team_id", _) => {
                         "Reopen the opportunity before changing its sales team"
                     }
-                    _ => "Reopen the opportunity",
+                    _ => "pipeline, stage, amount, forecast or expected close.",
                 };
                 refused(
                     write(
