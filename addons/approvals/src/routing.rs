@@ -636,10 +636,12 @@ async fn check_locked(
              jsonb_build_array($1::bigint),$9,$10,$11,$12,CASE WHEN $12::jsonb<>'{}' THEN clock_timestamp() END) RETURNING id",
             &[&user,&document,&review.company,&title,&stages,&review.fingerprint,&model,&review.method,&position,&state,&plan.revision,&plan.skipped]).await?;
         documents::invalidate(tx).await?;
+        let id = created[0].try_get(0).map_err(db)?;
         if current.is_some() {
+            erp_addon_base::approval_request::announce(tx, id).await?;
             return Ok(Outcome::Pending);
         }
-        created[0].try_get(0).map_err(db)?
+        id
     };
     let operation = source
         .env()

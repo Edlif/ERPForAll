@@ -710,8 +710,11 @@ fn quotation_workflow(automatic: bool, price_reduction: bool) {
             .unwrap()
             .is_empty()
         );
-        act(&mut tx, &quote, "action_confirm").await.unwrap();
-        assert_eq!(text(&mut tx, &quote, "state").await, "sent");
+        // The seller repeats the confirmation while it waits for the review.
+        for _ in 0..2 {
+            act(&mut tx, &quote, "action_confirm").await.unwrap();
+            assert_eq!(text(&mut tx, &quote, "state").await, "sent");
+        }
         tx.commit().await.unwrap();
         drop(tx);
 
@@ -771,6 +774,29 @@ fn quotation_workflow(automatic: bool, price_reduction: bool) {
         );
         assert_eq!(tx.query("SELECT id FROM ir_approval_request WHERE target_model='sale.order' AND state='executed'
             AND document_id=$1 AND requester_id=$2",&[&guarded,&seller]).await.unwrap().len(),1);
+        // The review was announced once to the reviewer, and its result to the seller.
+        let rows = tx
+            .query(
+                "SELECT split_part(m.subject,':',1), array_agg(u.id::bigint)
+                   FROM mail_message m JOIN ir_approval_request r ON r.id=m.res_id
+                   JOIN mail_message_notified_rel n ON n.message_id=m.id
+                   JOIN res_users u ON u.partner_id=n.partner_id
+                  WHERE m.model='approval.request.view' AND r.target_model='sale.order'
+                    AND r.document_id=$1 AND m.subject LIKE '%: ' || r.document_title
+                  GROUP BY m.id ORDER BY m.id",
+                &[&guarded],
+            )
+            .await
+            .unwrap();
+        let notices: Vec<(String, Vec<i64>)> =
+            rows.iter().map(|row| (row.get(0), row.get(1))).collect();
+        assert_eq!(
+            notices,
+            [
+                ("To review".to_owned(), vec![reviewer]),
+                ("Approved".to_owned(), vec![seller]),
+            ]
+        );
         tx.rollback().await.unwrap();
         drop(tx);
 

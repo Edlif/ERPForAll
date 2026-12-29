@@ -200,6 +200,264 @@ fn manager_in_another_company_leaves_review_to_hr_on_form_and_inbox() {
     });
 }
 
+/// The personal notices about the approval request with this title, oldest first: the subject,
+/// the author and who is told.
+async fn notices(tx: &mut Transaction, title: &str) -> Vec<(String, i64, Vec<i64>)> {
+    let subject = format!("%: {title}");
+    tx.query(
+        "SELECT m.subject::text, a.id::bigint, array_agg(u.id::bigint ORDER BY u.id)
+           FROM mail_message m JOIN ir_approval_request r ON r.id=m.res_id
+           JOIN res_users a ON a.partner_id=m.author_id
+           JOIN mail_message_notified_rel n ON n.message_id=m.id
+           JOIN res_users u ON u.partner_id=n.partner_id
+          WHERE m.model='approval.request.view' AND m.message_type='user_notification'
+            AND m.subject LIKE $1 GROUP BY m.id, a.id ORDER BY m.id",
+        &[&subject],
+    )
+    .await
+    .unwrap()
+    .iter()
+    .map(|row| (row.get(0), row.get(1), row.get(2)))
+    .collect()
+}
+
+#[test]
+fn reviewers_hear_of_a_leave_request_and_the_employee_hears_the_decision() {
+    run(|| async {
+        let (db, orm) = installed("erp-suite-hr:hr_leave:v1", "hr_leave").await;
+        let (company, worker, officer, reviewer, person) = attendance::people(&db, &orm).await;
+        let schedule = xid(&db, "hr_leave", "office_schedule").await;
+        let group = xid(&db, "hr", "group_hr_user").await;
+        let model = "hr.leave.request";
+        let mut tx = erp_testkit::begin_audited_fixture(&orm, SUPERUSER_ID)
+            .await
+            .unwrap();
+        let colleague = create(
+            &mut tx,
+            "res.users",
+            named("Second officer")
+                .set_cell("login", Cell::Str("second-officer".into()))
+                .set_cell("company_id", Cell::Id(company))
+                .set_commands(
+                    "company_ids",
+                    [Command::Set(vec![RecId::from_real(company).unwrap()])],
+                )
+                .set_commands(
+                    "group_ids",
+                    [Command::Set(vec![RecId::from_real(group).unwrap()])],
+                ),
+        )
+        .await;
+        records(&tx, "hr.employee", person)
+            .write(
+                &mut tx,
+                RawVals::new()
+                    .set_cell("work_schedule_id", Cell::Id(schedule))
+                    .set_cell("leave_reviewer_id", Cell::Id(reviewer)),
+            )
+            .await
+            .unwrap();
+        let kind = create(
+            &mut tx,
+            "hr.leave.type",
+            named("Two reviews")
+                .set_cell("company_id", Cell::Id(company))
+                .set_cell("needs_balance", Cell::Bool(false))
+                .set_cell("needs_hr", Cell::Bool(true)),
+        )
+        .await;
+        tx.commit().await.unwrap();
+        drop(tx);
+
+        let title = |id: i64| format!("Leave request #{id}");
+        let begin = async |uid| orm.begin(erp_sdk::UserId::new(uid).unwrap()).await.unwrap();
+        let mut tx = begin(worker).await;
+        let mut requests = Vec::new();
+        for day in [14, 15] {
+            let values = named("Family leave")
+                .set_cell("employee_id", Cell::Id(person))
+                .set_cell("type_id", Cell::Id(kind))
+                .set_cell("start_on", Cell::Date(date(2037, 1, day)))
+                .set_cell("end_on", Cell::Date(date(2037, 1, day)));
+            let id = create(&mut tx, model, values).await;
+            assert!(
+                notices(&mut tx, &title(id)).await.is_empty(),
+                "a draft tells nobody"
+            );
+            call(&mut tx, model, id, "action_submit").await.unwrap();
+            // A second click finds the request submitted.
+            let _ = call(&mut tx, model, id, "action_submit").await;
+            requests.push(id);
+        }
+        let [granted, refused] = requests[..] else {
+            unreachable!("two requests")
+        };
+        let notice = |event: &str, id: i64, author: i64, told: &[i64]| {
+            (format!("{event}: {}", title(id)), author, told.to_vec())
+        };
+        let mut expected = vec![notice("To review", granted, worker, &[reviewer])];
+        assert_eq!(notices(&mut tx, &title(granted)).await, expected);
+        tx.commit().await.unwrap();
+        drop(tx);
+
+        // Everybody who can take the second step is told, but not the one who signed the first.
+        let mut tx = begin(reviewer).await;
+        let (_, receipt) = approval_receipt(&mut tx, granted).await;
+        for first in [true, false] {
+            // The first reviewer can no longer open the leave request after the first signature.
+            let answer = receipt.call::<_, ()>(&mut tx, "action_approve", ()).await;
+            assert!(answer.is_ok() || !first, "{answer:?}");
+        }
+        // An administrator is an HR officer too.
+        let administrator: i64 = tx
+            .query(
+                "SELECT id::bigint FROM res_users WHERE login='att-admin'",
+                &[],
+            )
+            .await
+            .unwrap()[0]
+            .get(0);
+        let mut officers = [administrator, officer, colleague];
+        officers.sort_unstable();
+        expected.push(notice("To review", granted, reviewer, &officers));
+        assert_eq!(notices(&mut tx, &title(granted)).await, expected);
+        let (_, receipt) = approval_receipt(&mut tx, refused).await;
+        for first in [true, false] {
+            let reason = ("Reschedule".to_owned(),);
+            let answer = receipt
+                .call::<_, ()>(&mut tx, "action_deny_document", reason)
+                .await;
+            assert!(answer.is_ok() || !first, "{answer:?}");
+        }
+        assert_eq!(
+            notices(&mut tx, &title(refused)).await,
+            [
+                notice("To review", refused, worker, &[reviewer]),
+                notice("Declined", refused, reviewer, &[worker]),
+            ]
+        );
+        tx.commit().await.unwrap();
+        drop(tx);
+
+        let mut tx = begin(officer).await;
+        let (_, receipt) = approval_receipt(&mut tx, granted).await;
+        for first in [true, false] {
+            // The first reviewer can no longer open the leave request after the first signature.
+            let answer = receipt.call::<_, ()>(&mut tx, "action_approve", ()).await;
+            assert!(answer.is_ok() || !first, "{answer:?}");
+        }
+        expected.push(notice("Approved", granted, officer, &[worker]));
+        assert_eq!(notices(&mut tx, &title(granted)).await, expected);
+        tx.commit().await.unwrap();
+        drop(tx);
+
+        // Whoever is told can open the request that the notice names.
+        let mut tx = begin(worker).await;
+        let receipt: i64 = tx
+            .query(
+                "SELECT max(res_id)::bigint FROM mail_message WHERE subject=$1",
+                &[&format!("Approved: Leave request #{granted}")],
+            )
+            .await
+            .unwrap()[0]
+            .get(0);
+        assert_eq!(
+            cell(&mut tx, "approval.request.view", receipt, "state").await,
+            Cell::Str("approved".into())
+        );
+        tx.rollback().await.unwrap();
+    });
+}
+
+#[test]
+fn people_hear_of_an_operation_that_an_approval_policy_holds_back() {
+    use erp_addon_base::approval_request::{Admission, Call, admit};
+    run(|| async {
+        let (db, orm) = installed("erp-suite-hr:hr_leave:v1", "hr_leave").await;
+        let (_, worker, officer, reviewer, _) = attendance::people(&db, &orm).await;
+        let mut tx = erp_testkit::begin_audited_fixture(&orm, SUPERUSER_ID)
+            .await
+            .unwrap();
+        create(
+            &mut tx,
+            "ir.approval.policy",
+            named("Contact changes")
+                .set_cell("principal_kind", Cell::Str("user".into()))
+                .set_cell("effect", Cell::Str("write".into()))
+                .set_cell("outcome", Cell::Str("approve".into()))
+                .set_cell("model", Cell::Str("res.partner".into()))
+                .set_cell("method", Cell::Str("write".into()))
+                .set_commands(
+                    "approver_user_ids",
+                    [Command::Set(
+                        [officer, reviewer]
+                            .map(|id| RecId::from_real(id).unwrap())
+                            .to_vec(),
+                    )],
+                ),
+        )
+        .await;
+        tx.commit().await.unwrap();
+        drop(tx);
+        let mut told = [officer, reviewer];
+        told.sort_unstable();
+        for (key, approve, decision) in [("first", true, "Approved"), ("second", false, "Declined")]
+        {
+            let mut tx = orm
+                .begin(erp_sdk::UserId::new(worker).unwrap())
+                .await
+                .unwrap();
+            // The caller repeats the call while it waits.
+            for _ in 0..2 {
+                let call = Call {
+                    model: "res.partner",
+                    method: "write",
+                    effect: erp_sdk::rpc::Effect::Write,
+                    key: Some(key),
+                    payload: Some(&[4; 32]),
+                    binding: Some(&[5; 32]),
+                };
+                let admission = admit(&mut tx, call).await.unwrap();
+                assert!(matches!(admission, Admission::Defer(_)), "{admission:?}");
+            }
+            let id: i64 = tx
+                .query(
+                    "SELECT id::bigint FROM ir_approval_request WHERE request_key=$1",
+                    &[&key],
+                )
+                .await
+                .unwrap()[0]
+                .get(0);
+            tx.commit().await.unwrap();
+            drop(tx);
+            let mut tx = orm
+                .begin(erp_sdk::UserId::new(officer).unwrap())
+                .await
+                .unwrap();
+            for _ in 0..2 {
+                let requests = tx.env().records("ir.approval.request").unwrap();
+                requests
+                    .call::<_, Value>(
+                        &mut tx,
+                        "erp_decide",
+                        (id, approve, None::<String>, None::<i64>),
+                    )
+                    .await
+                    .unwrap();
+            }
+            let title = format!("Request #{id}");
+            assert_eq!(
+                notices(&mut tx, &title).await,
+                [
+                    (format!("To review: {title}"), worker, told.to_vec()),
+                    (format!("{decision}: {title}"), officer, vec![worker]),
+                ]
+            );
+            tx.commit().await.unwrap();
+        }
+    });
+}
+
 #[test]
 fn leave_of_a_team_goes_to_hr_when_the_manager_or_their_user_leaves() {
     run(|| async {

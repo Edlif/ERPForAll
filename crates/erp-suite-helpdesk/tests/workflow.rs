@@ -36,6 +36,23 @@ async fn new_ticket(tx: &mut Transaction, team: i64, title: &str, tag: Option<i6
         .await
         .unwrap()
 }
+/// Who was personally told that `ticket` is assigned to them, in order.
+async fn assigned(tx: &mut Transaction, ticket: &Records) -> Vec<i64> {
+    tx.query(
+        "SELECT u.id::int8 FROM mail_message m
+         JOIN mail_message_notified_rel r ON r.message_id = m.id
+         JOIN res_users u ON u.partner_id = r.partner_id
+         WHERE m.model = 'helpdesk.ticket' AND m.res_id = $1
+           AND m.message_type = 'user_notification' AND m.subject LIKE 'Assigned to you: %'
+         ORDER BY m.id",
+        &[&ticket.int().unwrap()],
+    )
+    .await
+    .unwrap()
+    .iter()
+    .map(|row| row.get(0))
+    .collect()
+}
 fn links(ids: &[i64]) -> [Command; 1] {
     [Command::set(
         ids.iter().map(|n| RecId::from_real(*n).unwrap()),
@@ -258,6 +275,22 @@ fn routes_eligible_agents_and_retains_the_completed_cycle_on_reopen() {
             Cell::DateTime(_)
         ));
         assert_eq!(a.cell(&mut tx, "resolved_at").await.unwrap(), Cell::Null);
+        // The agent of a ticket is told once, and not about their own choice.
+        assert!(assigned(&mut tx, &a).await.is_empty(), "their own ticket");
+        assert_eq!(assigned(&mut tx, &b).await, [agents[1]]);
+        b.call::<(), ()>(&mut tx, "action_resolve", ())
+            .await
+            .unwrap();
+        b.call::<(), ()>(&mut tx, "action_reopen", ())
+            .await
+            .unwrap();
+        let to = |agent| RawVals::new().set_cell("user_id", Cell::Id(agent));
+        b.write(&mut tx, to(agents[1])).await.unwrap();
+        assert_eq!(assigned(&mut tx, &b).await, [agents[1]]);
+        b.write(&mut tx, to(agents[0])).await.unwrap();
+        assert_eq!(assigned(&mut tx, &b).await, [agents[1]]);
+        b.write(&mut tx, to(agents[1])).await.unwrap();
+        assert_eq!(assigned(&mut tx, &b).await, [agents[1], agents[1]]);
         let unassigned_id = unassigned.int().unwrap();
         tx.commit().await.unwrap();
         drop(tx);

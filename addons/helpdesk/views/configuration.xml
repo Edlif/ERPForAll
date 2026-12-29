@@ -24,6 +24,7 @@
         <field name="company_id"/>
         <field name="portal_enabled"/>
         <field name="employee_enabled"/>
+        <field name="email_opened"/>
         <field name="members_only"/>
         <field name="active"/>
         <field name="member_ids" widget="many2many_tags" readonly="1"/>

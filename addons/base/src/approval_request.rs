@@ -307,6 +307,40 @@ pub async fn assistant_visible(
     }
 }
 
+/// Tell the people whom request `id` now concerns: those who can sign its current step or, after
+/// the decision, those who asked for it. They can all open the request, and the notice carries no
+/// more than its title. Call this once per event, after the request has its new state.
+///
+/// # Errors
+/// Propagates database errors and those of the notification.
+pub async fn announce(tx: &mut Transaction, id: i64) -> Result<()> {
+    let rows = tx
+        .query(
+            "SELECT v.state, v.name, ARRAY(SELECT s.viewer_id FROM approval_request_scope s
+                 WHERE s.request_id=$1 AND CASE WHEN v.state='pending' THEN s.to_review ELSE s.is_mine END
+                 ORDER BY s.viewer_id)
+             FROM approval_request_view v WHERE v.id=$1 AND v.state IN ('pending','approved','denied')",
+            &[&id],
+        )
+        .await?;
+    let Some(row) = rows.first() else {
+        return Ok(());
+    };
+    let event = match row.try_get::<_, &str>(0).map_err(|_| shape())? {
+        "pending" => "To review",
+        "approved" => "Approved",
+        _ => "Declined",
+    };
+    let title: &str = row.try_get(1).map_err(|_| shape())?;
+    let users: Vec<i64> = row.try_get(2).map_err(|_| shape())?;
+    let subject = format!("{event}: {title}");
+    let request = tx.env().sudo(true).records("approval.request.view")?;
+    request
+        .browse([id])?
+        .call::<_, ()>(tx, "_notify_users", (users, subject))
+        .await
+}
+
 /// Admit a user or agent RPC in its authenticated transaction.
 pub async fn admit(tx: &mut Transaction, call: Call<'_>) -> Result<Admission> {
     let env = tx.env();
@@ -402,9 +436,9 @@ pub async fn admit(tx: &mut Transaction, call: Call<'_>) -> Result<Admission> {
         if first.is_none() {
             return Ok(Admission::Dispatch);
         }
-        return Ok(Admission::Defer(pending(
-            row.try_get(0).map_err(|_| shape())?,
-        )));
+        let id = row.try_get(0).map_err(|_| shape())?;
+        announce(tx, id).await?;
+        return Ok(Admission::Defer(pending(id)));
     }
     let rows = tx
         .query(
@@ -622,7 +656,7 @@ async fn review(
     };
     // The audit insert draws from the guarded update. A conflict or failed insert rolls back
     // the advance, and a deadline passed while waiting produces no signature.
-    tx.execute(
+    let advanced = tx.execute(
         "WITH advanced AS (
              UPDATE ir_approval_request SET state=$2, current_step=$3, decider_id=$4
              WHERE id=$1 AND state='pending' AND current_step=$5 AND expires_at>clock_timestamp() RETURNING id
@@ -630,6 +664,9 @@ async fn review(
            SELECT id,$5,$6,$7,clock_timestamp() FROM advanced",
         &[&id,&state,&next,&decider,&stage.position,&subject.get(),&approve],
     ).await?;
+    if advanced == 1 {
+        announce(tx, id).await?;
+    }
     Review::load(tx, id, false).await?.receipt(subject, direct)
 }
 

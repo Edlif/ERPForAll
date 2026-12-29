@@ -33,6 +33,174 @@ async fn waiting(tx: &mut Transaction) -> Vec<String> {
 }
 
 #[test]
+fn a_team_can_email_the_customer_when_an_agent_opens_a_ticket_for_them() {
+    common::run(|| async {
+        let (db, installed) = common::installed(&["helpdesk"], false).await;
+        let mut tx = erp_testkit::begin_audited_fixture(&installed, SUPERUSER_ID)
+            .await
+            .unwrap();
+        let ids = tx
+            .query(
+                "SELECT t.id::bigint,t.company_id::bigint,x.res_id::bigint FROM helpdesk_team t, ir_model_data x
+                 WHERE x.module='helpdesk' AND x.name='group_helpdesk_agent' ORDER BY t.id LIMIT 1",
+                &[],
+            )
+            .await
+            .unwrap();
+        let (team, company, group): (i64, i64, i64) = (ids[0].get(0), ids[0].get(1), ids[0].get(2));
+        common::ensure_admin(&mut tx, company).await;
+        let mut contacts = Vec::new();
+        for (name, address) in [
+            ("Agent", Cell::Str("agent@example.org".into())),
+            ("Customer", Cell::Str("customer@example.org".into())),
+            ("Without address", Cell::Null),
+            ("With a wrong address", Cell::Str("ask at the desk".into())),
+        ] {
+            let contact = RawVals::new()
+                .set_cell("name", Cell::Str(name.into()))
+                .set_cell("email", address);
+            contacts.push(create(&mut tx, "res.partner", contact).await);
+        }
+        let link = |id| [Command::link(RecId::from_real(id).unwrap())];
+        let agent = RawVals::new()
+            .set_cell("login", Cell::Str("opening-agent".into()))
+            .set_cell("name", Cell::Str("Agent".into()))
+            .set_cell("partner_id", Cell::Id(contacts[0]))
+            .set_cell("company_id", Cell::Id(company))
+            .set_commands("company_ids", link(company))
+            .set_commands("group_ids", link(group));
+        let agent = create(&mut tx, "res.users", agent).await;
+        let mailbox = RawVals::new()
+            .set_cell("name", Cell::Str("support@example.org".into()))
+            .set_cell("team_id", Cell::Id(team))
+            .set_cell("user_id", Cell::Id(agent));
+        create(&mut tx, "helpdesk.mailbox", mailbox).await;
+        let desk = tx.env().records("helpdesk.team").unwrap();
+        desk.browse([team])
+            .unwrap()
+            .write(
+                &mut tx,
+                RawVals::new().set_cell("employee_enabled", Cell::Bool(true)),
+            )
+            .await
+            .unwrap();
+        tx.commit().await.unwrap();
+        drop(tx);
+
+        let orm = common::policy_orm(&db, &installed).await;
+        let begin = async |uid| {
+            let mut context = Context::new();
+            context.set(
+                "allowed_company_ids",
+                Value::List(vec![Value::Int(company)].into()),
+            );
+            orm.begin_opts(
+                BeginOptions::new(uid)
+                    .context(context)
+                    .operation_identity(OperationIdentity::generate().unwrap()),
+            )
+            .await
+            .unwrap()
+        };
+        let request = |contact: i64| {
+            RawVals::new()
+                .set_cell("name", Cell::Str("Printer jams".into()))
+                .set_cell("team_id", Cell::Id(team))
+                .set_cell("partner_id", Cell::Id(contact))
+        };
+        let mails = async |tx: &mut Transaction| -> i64 {
+            tx.query("SELECT count(*)::bigint FROM mail_outgoing", &[])
+                .await
+                .unwrap()[0]
+                .get(0)
+        };
+        let agent = UserId::new(agent).unwrap();
+        let mut tx = begin(agent).await;
+        create(&mut tx, "helpdesk.ticket", request(contacts[1])).await;
+        assert_eq!(mails(&mut tx).await, 0, "the setting starts switched off");
+        tx.commit().await.unwrap();
+        drop(tx);
+        let mut tx = begin(SUPERUSER_ID).await;
+        let desk = tx.env().records("helpdesk.team").unwrap();
+        desk.browse([team])
+            .unwrap()
+            .write(
+                &mut tx,
+                RawVals::new().set_cell("email_opened", Cell::Bool(true)),
+            )
+            .await
+            .unwrap();
+        // Work done by the system is not an agent opening a ticket.
+        create(&mut tx, "helpdesk.ticket", request(contacts[1])).await;
+        tx.commit().await.unwrap();
+        drop(tx);
+
+        let mut tx = begin(agent).await;
+        // A contact that cannot be reached, the agent's own request and an imported file.
+        for contact in [contacts[2], contacts[3], contacts[0]] {
+            create(&mut tx, "helpdesk.ticket", request(contact)).await;
+        }
+        let env = tx.env().with_context([("import_file", Value::Bool(true))]);
+        env.records("helpdesk.ticket")
+            .unwrap()
+            .create(&mut tx, vec![request(contacts[1])])
+            .await
+            .unwrap();
+        // A request that its reporter submits themselves is confirmed on their screen.
+        tx.env()
+            .records("helpdesk.ticket")
+            .unwrap()
+            .call::<_, Value>(
+                &mut tx,
+                "portal_create",
+                (team, "My chair".to_owned(), "It broke.".to_owned()),
+            )
+            .await
+            .unwrap();
+        assert_eq!(mails(&mut tx).await, 0);
+        let ticket = create(&mut tx, "helpdesk.ticket", request(contacts[1])).await;
+        let ticket = tx
+            .env()
+            .records("helpdesk.ticket")
+            .unwrap()
+            .browse([ticket])
+            .unwrap();
+        // The customer is told once, whatever happens to the ticket next.
+        ticket
+            .write(
+                &mut tx,
+                RawVals::new().set_cell("partner_id", Cell::Id(contacts[1])),
+            )
+            .await
+            .unwrap();
+        for action in ["action_resolve", "action_reopen"] {
+            ticket.call::<_, ()>(&mut tx, action, ()).await.unwrap();
+        }
+        let sent = tx
+            .query(
+                "SELECT recipient::text,subject::text,body::text,reply_to::text,source_id::bigint FROM mail_outgoing",
+                &[],
+            )
+            .await
+            .unwrap();
+        assert_eq!(sent.len(), 1);
+        let Cell::Str(reference) = ticket.cell(&mut tx, "reference").await.unwrap() else {
+            unreachable!("a ticket has a reference")
+        };
+        assert_eq!(sent[0].get::<_, String>(0), "customer@example.org");
+        assert_eq!(
+            sent[0].get::<_, String>(1),
+            format!("[{reference}] We received your request")
+        );
+        let body: String = sent[0].get(2);
+        assert!(body.contains("Printer jams"), "{body}");
+        assert_eq!(sent[0].get::<_, String>(3), "support@example.org");
+        assert_eq!(sent[0].get::<_, i64>(4), ticket.int().unwrap());
+        tx.rollback().await.unwrap();
+    });
+}
+
+#[test]
 fn incoming_mail_is_scoped_deduplicated_and_threaded_to_its_recipient() {
     common::run(|| async {
         let (db, orm) = common::installed(&["helpdesk"], false).await;

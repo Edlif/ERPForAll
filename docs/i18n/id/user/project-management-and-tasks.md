@@ -8,7 +8,7 @@ kind: "task"
 module: "project"
 version: "next"
 lang: "id"
-source_hash: "8b688e4f7079d4842a40c356e0997fcb1b3f588d50c367e765dcbc62c6d1cf39"
+source_hash: "25dcbddddcfadfcaa82dfa6a64a2601f1c726810d7a37c647e1a061de5f3f6fa"
 models: []
 rpc: []
 spec_ids: []
@@ -74,6 +74,7 @@ Tugas proyek yang diarsipkan tidak muncul di ikhtisar, **Tasks**, **My Tasks** a
 
 * **Kalender Tenggat**: Beralih ke tampilan **Calendar** dari **Project → Tasks** untuk memantau jadwal tenggat tugas dalam rentang harian, mingguan, maupun bulanan.
 * **Percakapan & Aktivitas**: Proyek maupun tugas dilengkapi panel percakapan untuk pesan tim, pengikut, jadwal aktivitas tindak lanjut, lampiran berkas, dan catatan perubahan otomatis (mencatat perubahan pada proyek, tahap, penanggung jawab, pelanggan, prioritas, status, dan tenggat waktu).
+* **Penerima tugas**. Setiap orang di **Assignees** otomatis mengikuti tugasnya dan menerima notifikasi *Assigned to you* beserta nama tugas, kecuali jika ia menugaskan dirinya sendiri. Orang yang dihapus dari **Assignees** berhenti mengikuti tugas itu. Tugas dari berkas impor, serta tugas dalam satu perubahan yang membuat lebih dari 4096 penugasan, mendapat pengikut tanpa notifikasi untuk masing-masing tugas.
 * **Proyek terbatas**. Jika **Visibility** diatur ke **Invited followers**, hanya pengikut dan manajer proyek yang dapat membuka proyek. Tambahkan **Project Manager** yang ditunjuk dan setiap orang yang memperbarui tugas sebagai pengikut. Penerima tugas yang tidak mengikuti proyek bisa membaca tugasnya dan mencatat waktu, tetapi tidak bisa mengubah tugas.
 * **Visibilitas Multi-Perusahaan**:
   * Proyek atau tugas tanpa **Company** dapat dilihat lintas seluruh perusahaan. Untuk membagikan proyek baru dengan cara ini, kosongkan kolom **Company**.

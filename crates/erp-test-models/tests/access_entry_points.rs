@@ -1313,6 +1313,11 @@ const SUDO_SITES: &[(&str, usize, &str)] = &[
         "After the authorized ticket change, uses a clean ticket-company context for the automated assignment activity and the validated owner's time zone. Personal reminders stay untouched.",
     ),
     (
+        "helpdesk/automation.rs::tell_agent",
+        1,
+        "After the authorized create or write of the ticket: makes its new agent, who passed the routing check, a follower with a personal notification, also when a portal contact opened the ticket or a transfer ended the caller's access. Nothing is returned to the caller.",
+    ),
+    (
         "helpdesk/bridge.rs::_helpdesk_finish_followup",
         1,
         "Checks ticket and linked-document write access and organization equality before serializing and saving the fixed follow-up association.",
@@ -1851,6 +1856,11 @@ const SUDO_SITES: &[(&str, usize, &str)] = &[
         "erp-security/auth/login.rs::check_credentials",
         1,
         "dispatches `res.users._check_credentials` as the user logging in, in superuser mode, before any session exists (the reference ERP `res_users.py:866-867`)",
+    ),
+    (
+        "base/approval_request.rs::announce",
+        1,
+        "after a request was submitted, reassigned or decided through its own checks, passes the title of the request and the users who may open it (its current reviewers, or its requester and submitter) to the notification hook, which `mail` overrides to write their messages; nothing is returned to the caller (erp-suite-hr leave.rs)",
     ),
     (
         "base/ir_cron/kind.rs::settle",
@@ -2501,6 +2511,11 @@ const SUDO_SITES: &[(&str, usize, &str)] = &[
         "project/project.rs::write",
         2,
         "after the base write checked the caller's write right on the projects (record rules included), searches every task of those projects, archived ones and ones a record rule hides from the caller included, and writes only their `company_id` to the project's new company: a task of a project has its project's company (`_check_company_project`), so a task left behind would stay visible in the old company only and break that rule; the project rows are fenced first, reads no task field and returns nothing; a second elevated search does the same for every milestone and status update of those projects, writing only their `company_id` (test: access.rs, a_project_move_takes_the_tasks_its_manager_cannot_see)",
+    ),
+    (
+        "project/task.rs::assignees_changed",
+        1,
+        "after the caller's own create or write of the tasks: makes each new assignee a follower with a personal notification and removes each removed assignee as a follower, also when the same change ended the caller's access to a task; reads only the contacts of those users and returns nothing (test: access.rs, an_assignee_is_told_about_the_task_and_follows_it_until_somebody_removes_them)",
     ),
     (
         "project/settings.rs::read_setting",

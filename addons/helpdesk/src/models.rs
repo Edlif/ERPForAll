@@ -25,6 +25,13 @@ pub struct Team {
     pub employee_enabled: bool,
     #[field(
         boolean,
+        string = "Email the customer about a new ticket",
+        default = false,
+        help = "Sends a confirmation when an agent opens a ticket for a linked customer who has an email address."
+    )]
+    pub email_opened: bool,
+    #[field(
+        boolean,
         string = "Only members see the tickets",
         default = false,
         help = "Agents outside the team cannot read or answer its tickets. Helpdesk managers can."

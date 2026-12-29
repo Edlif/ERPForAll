@@ -31,11 +31,26 @@ reopens a ticket.
 Enable **Assign tickets manually** on a team to leave incoming requests in **Unassigned**.
 Existing owners stay in place. An agent can take a ticket or choose **Assign agent** and select
 an eligible teammate. Use **Remove this agent** in that dialog to return a ticket to the queue.
-An assignment creates an activity due today in the assignee's time zone. Reassigning or clearing
+An assignment creates an activity due today in the assignee's time zone. The new agent also gets the
+notification *Assigned to you* with the ticket, unless they took it themselves. Imported tickets, and
+the tickets of one change to more than 4096 tickets, are not announced one by one. Reassigning or clearing
 the ticket cancels the previous automated reminder. Resolving the ticket completes it. Personal
 reminders are unchanged. If the owner changes while the dialog is open, open **Assign agent**
 again to review the new owner. An agent with several companies selected can assign an agent
 who belongs only to the ticket company.
+
+### Confirm a ticket to its customer
+
+Enable **Email the customer about a new ticket** on a team to send a confirmation when an agent opens
+a ticket for a linked customer, for example during a phone call. The email names the ticket and its
+reference, leaves through the company's [SMTP relay](deployment.md#company-smtp-relays) and carries the
+team's support mailbox as its reply address. The setting starts switched off, because it writes to
+people outside the company.
+
+Nothing is sent when the customer has no usable email address, when only named portal contacts may see
+the ticket, or when the agent may not edit the ticket, as in a team that only shows tickets to its
+members. Requests from the portal, from employees or from incoming email, imported tickets and restored
+cases get no confirmation either. A customer who is linked later hears from the next public answer.
 
 ### Classify tickets by type
 

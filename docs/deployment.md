@@ -885,9 +885,9 @@ checks membership again at delivery and when the recipient opens it.
 Set `mail_delivery_dir = "/var/lib/erpforall/outgoing-maildir"` in the server configuration to
 deliver e-mail notices to a local Maildir. Grant the server account write access to that private
 directory and configure the same shared directory on each node that performs handoff. The notices
-contain a sign-in prompt. The database keeps addressed e-mail pending until a Maildir is
-configured, and marks recipients without a usable address as failed. Relaying Maildir messages to
-external mail systems is an operator transport choice.
+contain a sign-in prompt and do not go through a company's SMTP relay. The database keeps addressed
+e-mail pending until a Maildir is configured, and marks recipients without a usable address as failed.
+Relaying Maildir messages to external mail systems is an operator transport choice.
 
 ### Dedicating a server job runner
 

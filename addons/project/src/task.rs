@@ -25,6 +25,9 @@ const MANAGED: &[&str] = &["date_last_stage_update"];
 /// through: there the key is absent unless the caller set it, and then only fences more rows.
 const HIERARCHY_FENCE: &str = "__project_task_hierarchy_fence";
 
+/// The context key in which `mail` takes the number of assignments that one call announces.
+const ASSIGNED_COUNT: &str = "mail_assigned_count";
+
 /// The ordered lock-and-update statement of [`crate::project::fence`], on `project_task`.
 const TASK_FENCE: &str = "WITH locked AS (SELECT id FROM project_task \
      WHERE id = ANY($1::int8[]) ORDER BY id FOR NO KEY UPDATE) \
@@ -436,6 +439,64 @@ async fn complete_new_task(
     Ok(())
 }
 
+/// The (task, user) pairs of who is assigned to `tasks` now.
+async fn assignments(tx: &mut Transaction, tasks: &Records) -> Result<BTreeSet<(i64, i64)>> {
+    tx.flush().await?;
+    let invalid = |error| Error::db(format!("the assignees of a task: {error}"));
+    tx.query(
+        "SELECT task_id::int8, user_id::int8 FROM project_task_user_rel WHERE task_id = ANY($1::int8[])",
+        &[&tasks.ids()],
+    )
+    .await?
+    .iter()
+    .map(|row| Ok((row.try_get(0).map_err(invalid)?, row.try_get(1).map_err(invalid)?)))
+    .collect()
+}
+
+/// Called after a change of `tasks`, whose assignments were `former`. A new assignee follows the
+/// task and is told about it. A removed one stops following, because a follower reads the task of
+/// a restricted project.
+async fn assignees_changed(
+    tx: &mut Transaction,
+    tasks: &Records,
+    former: &BTreeSet<(i64, i64)>,
+) -> Result<()> {
+    // whoever assigns a task may lose access to it with the same change
+    let tasks = tasks.sudo(true);
+    let current = assignments(tx, &tasks).await?;
+    let by_user = |pairs: &mut dyn Iterator<Item = &(i64, i64)>| {
+        let mut users: BTreeMap<i64, Vec<i64>> = BTreeMap::new();
+        for (task, user) in pairs {
+            users.entry(*user).or_default().push(*task);
+        }
+        users
+    };
+    for (user, ids) in by_user(&mut former.difference(&current)) {
+        let user = tasks.env().records("res.users")?.browse([user])?;
+        if let Some(contact) = field_id(tx, &user, "partner_id").await? {
+            tasks
+                .browse(ids)?
+                .call::<_, ()>(tx, "unfollow", (vec![contact],))
+                .await?;
+        }
+    }
+    // Tasks that one call writes one by one carry their number (see `write`). Every user of a task
+    // gets a message of their own, and a transaction may announce only so many.
+    let together = match tasks.env().context().get(ASSIGNED_COUNT) {
+        Some(Value::Int(count)) => count,
+        _ => 1,
+    };
+    let added = i64::try_from(current.difference(former).count()).unwrap_or(i64::MAX);
+    let tasks = tasks.with_context([(ASSIGNED_COUNT, Value::Int(together.saturating_mul(added)))]);
+    for (user, ids) in by_user(&mut current.difference(former)) {
+        tasks
+            .browse(ids)?
+            .call::<_, ()>(tx, "_notify_assigned", (user,))
+            .await?;
+    }
+    Ok(())
+}
+
 #[methods(ProjectTask, addon = "project")]
 impl ProjectTask {
     #[compute(depends = [
@@ -529,7 +590,9 @@ impl ProjectTask {
         let projects: Vec<i64> = cache.facts.keys().copied().collect();
         fence(tx, &projects).await?;
         // the private key stays inside this call
-        Ok(created.with_env(env.clone()))
+        let created = created.with_env(env.clone());
+        assignees_changed(tx, &created, &BTreeSet::new()).await?;
+        Ok(created)
     }
 
     /// Write the tasks. A move to another project without a stage, or with an empty one (as on
@@ -553,14 +616,22 @@ impl ProjectTask {
         let operation =
             this.with_context([(HIERARCHY_FENCE, Value::Bool(vals.contains("parent_id")))]);
         let tasks = operation.as_records();
+        let assigns = vals.contains("user_ids") || vals.commands("user_ids").is_some();
         if tasks.is_empty() || !(vals.contains("stage_id") || vals.contains("project_id")) {
-            return sup.call(tx, tasks, (vals,)).await;
+            if !assigns {
+                return sup.call(tx, tasks, (vals,)).await;
+            }
+            let former = assignments(tx, tasks).await?;
+            let (): () = sup.call(tx, tasks, (vals,)).await?;
+            return assignees_changed(tx, this.as_records(), &former).await;
         }
         let env = operation.env();
         tx.savepoint(async move |tx| {
             if tasks.len() > 1 {
                 // each task has its own project and stage: move them one by one, all or none
-                for task in tasks.iter() {
+                let count = i64::try_from(tasks.len()).unwrap_or(i64::MAX);
+                let counted = tasks.with_context([(ASSIGNED_COUNT, Value::Int(count))]);
+                for task in counted.iter() {
                     task.write(tx, vals.clone()).await?;
                 }
                 return Ok(());
@@ -612,11 +683,19 @@ impl ProjectTask {
                     }
                 }
             }
-            sup.call(tx, tasks, (vals,)).await?;
+            let former = if assigns {
+                Some(assignments(tx, tasks).await?)
+            } else {
+                None
+            };
+            let (): () = sup.call(tx, tasks, (vals,)).await?;
             if let Some(project) = entered {
                 fence(tx, &[project]).await?;
             }
-            Ok(())
+            match former {
+                Some(former) => assignees_changed(tx, this.as_records(), &former).await,
+                None => Ok(()),
+            }
         })
         .await
     }

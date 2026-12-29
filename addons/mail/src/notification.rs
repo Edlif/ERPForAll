@@ -69,6 +69,11 @@ pub(crate) fn posted(tx: &mut Transaction, id: i64) -> Result<()> {
     Ok(())
 }
 
+/// Whether this transaction may announce another message.
+pub(crate) fn has_room(tx: &mut Transaction) -> bool {
+    tx.extension::<Posted>().0.len() < MAX_FAN_OUT
+}
+
 /// Tell `partners` about `record` in a notification of their own, which is not part of its chatter.
 /// The caller has checked access to the record and chosen who is told.
 pub(crate) async fn notify(

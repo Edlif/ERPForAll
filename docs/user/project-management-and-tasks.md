@@ -73,6 +73,7 @@ Tasks of an archived project leave the Overview, **Tasks**, **My Tasks** and **P
 
 * **Deadline Calendar**: Switch to the **Calendar** view from **Project → Tasks** to review upcoming task deadlines across days, weeks, or months.
 * **Chatter & Activities**: Both projects and tasks include a chatter pane for team messages, followers, scheduled follow-up activities, file attachments, and automatic field-change history (tracking changes to project, stage, assignees, customer, priority, status, and deadline).
+* **Assignees**: Whoever is assigned to a task follows it from then on and gets the notification *Assigned to you* with its name, unless they assigned themselves. A person who is removed from **Assignees** stops following the task. Tasks from an imported file, and the tasks of one change that makes more than 4096 assignments, get their followers without a notification for each one.
 * **Restricted Projects**: A project whose **Visibility** is **Invited followers** opens only for its followers and for Project Managers. Add the person named as **Project Manager**, and everybody who updates its tasks, as followers. An assignee who does not follow the project can read the assigned task and log time on it, but not change it.
 * **Multi-Company Visibility**:
   * A project or task with no **Company** set is visible across all companies. To share a new project this way, clear its **Company**.

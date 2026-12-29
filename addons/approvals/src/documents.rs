@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 //! Business documents use the native approval receipt, stage signatures and inbox. Source
 //! adapters validate their own transition before applying it in the review transaction.
+use erp_addon_base::approval_request::announce;
 use erp_sdk::{
     Operation, PrincipalKind, SUPERUSER_ID, ValueMap,
     prelude::*,
@@ -117,6 +118,7 @@ async fn user_identity(tx: &mut Transaction, id: i64) -> Result<Option<i64>> {
 }
 
 /// Publish the source's current submitted cycle; callers authorize the submission on the source.
+/// The reviewers of the first stage are told when a person submits.
 pub async fn submit(
     tx: &mut Transaction,
     source: &Records,
@@ -245,6 +247,9 @@ async fn publish(
             ).await?;
         }
         invalidate(tx).await?;
+        if origin.submitter.is_some() {
+            announce(tx, request).await?;
+        }
         Ok(request)
     }).await
 }
@@ -277,6 +282,7 @@ pub async fn refresh(
             return Err(Error::invariant("Invalid current approval stage."));
         }
         next[..signed].clone_from_slice(&old[..signed]);
+        let reassigned = next[signed] != old[signed];
         let owner = user_identity(tx, owner.unwrap_or_default()).await?;
         tx.execute(
             "UPDATE ir_approval_request SET document_stages=$2,document_owner_id=$3 WHERE id=$1",
@@ -284,6 +290,9 @@ pub async fn refresh(
         )
         .await?;
         invalidate(tx).await?;
+        if reassigned {
+            announce(tx, req).await?;
+        }
     }
     Ok(())
 }
@@ -532,7 +541,8 @@ pub(crate) async fn decide_request(
         if revision.is_some() && next_state != "pending" {
             erp_addon_base::approval_request::automation::schedule(tx, id).await?;
         }
-        invalidate(tx).await
+        invalidate(tx).await?;
+        announce(tx, id).await
     }).await
 }
 

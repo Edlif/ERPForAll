@@ -94,6 +94,19 @@ pub(crate) async fn assignment(tx: &mut Transaction, ticket: &Records) -> Result
     Ok(())
 }
 
+/// Tell the new agent of `ticket` about it, after the caller's authorized change. This keeps the
+/// caller's context, which says when an assignment is silent.
+pub(crate) async fn tell_agent(tx: &mut Transaction, ticket: &Records) -> Result<()> {
+    // a customer opens tickets that they cannot read as records, and a transfer can end access
+    let ticket = ticket.sudo(true);
+    if let Cell::Id(agent) = ticket.cell(tx, "user_id").await? {
+        ticket
+            .call::<_, ()>(tx, "_notify_assigned", (agent,))
+            .await?;
+    }
+    Ok(())
+}
+
 #[methods(Ticket, addon = "helpdesk")]
 impl Ticket {
     /// Only the scheduled worker selects tickets. It accepts no caller-provided IDs.

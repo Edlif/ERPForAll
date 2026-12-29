@@ -366,6 +366,153 @@ fn follower_projects_follow_the_current_partner_without_opening_other_threads() 
     });
 }
 
+/// The users who follow `task`, and who was personally told that it is assigned to them, in order.
+async fn followed_and_notified(tx: &mut Transaction, task: i64) -> (Vec<i64>, Vec<i64>) {
+    tx.flush().await.unwrap();
+    let mut users = Vec::new();
+    for sql in [
+        "SELECT u.id::int8 FROM mail_followers f JOIN res_users u ON u.partner_id = f.partner_id
+         WHERE f.res_model = 'project.task' AND f.res_id = $1 ORDER BY 1",
+        "SELECT u.id::int8 FROM mail_message m
+         JOIN mail_message_notified_rel r ON r.message_id = m.id
+         JOIN res_users u ON u.partner_id = r.partner_id
+         WHERE m.model = 'project.task' AND m.res_id = $1
+           AND m.message_type = 'user_notification' AND m.subject LIKE 'Assigned to you: %'
+         ORDER BY m.id, 1",
+    ] {
+        let rows = tx.query(sql, &[&task]).await.unwrap();
+        users.push(rows.iter().map(|row| row.get(0)).collect());
+    }
+    let notified = users.pop().unwrap();
+    (users.pop().unwrap(), notified)
+}
+
+#[test]
+fn an_assignee_is_told_about_the_task_and_follows_it_until_somebody_removes_them() {
+    run(|| async {
+        let (db, installed) = cloned_installed().await;
+        let client = db.client().await.unwrap();
+        let seed = seed(&client, &installed).await;
+        let stages = stage_ids(&client, Some(seed.own_project)).await;
+        drop(client);
+        let mut setup = installed.begin(SUPERUSER_ID).await.unwrap();
+        records(&setup, "project.project", seed.own_project)
+            .write(
+                &mut setup,
+                RawVals::new().set_cell("privacy_visibility", Cell::Str("followers".into())),
+            )
+            .await
+            .unwrap();
+        setup.commit().await.unwrap();
+        drop(setup);
+        let orm = policy_orm(&db, &installed).await;
+        let (manager, worker) = (seed.manager, seed.project_user);
+        let assign = |users: &[i64]| {
+            RawVals::new()
+                .set_commands("user_ids", [Command::set(users.iter().map(|id| real(*id)))])
+        };
+        let mut both = [manager, worker];
+        both.sort_unstable();
+
+        let mut tx = begin(&orm, manager).await;
+        let task = create(
+            &mut tx,
+            "project.task",
+            assign(&both)
+                .set_cell("name", Cell::Str("Pack the server room".into()))
+                .set_cell("project_id", Cell::Id(seed.own_project)),
+        )
+        .await;
+        // The manager also assigned themselves and is not told about their own choice.
+        let expected = (both.to_vec(), vec![worker]);
+        assert_eq!(followed_and_notified(&mut tx, task).await, expected);
+        // Saving the same people again, or anything else, is no new assignment.
+        for values in [assign(&both), named("Pack both server rooms")] {
+            records(&tx, "project.task", task)
+                .write(&mut tx, values)
+                .await
+                .unwrap();
+            assert_eq!(followed_and_notified(&mut tx, task).await, expected);
+        }
+        tx.commit().await.unwrap();
+        drop(tx);
+
+        // Following a task opens it in a restricted project, so this must end with the assignment.
+        let mut tx = begin(&orm, worker).await;
+        assert_eq!(search(&mut tx, "project.task", &[task]).await, [task]);
+        tx.rollback().await.unwrap();
+        drop(tx);
+        let mut tx = begin(&orm, manager).await;
+        records(&tx, "project.task", task)
+            .write(&mut tx, assign(&[manager]))
+            .await
+            .unwrap();
+        assert_eq!(
+            followed_and_notified(&mut tx, task).await,
+            (vec![manager], vec![worker])
+        );
+        tx.commit().await.unwrap();
+        drop(tx);
+        let mut tx = begin(&orm, worker).await;
+        assert!(search(&mut tx, "project.task", &[task]).await.is_empty());
+        tx.rollback().await.unwrap();
+        drop(tx);
+
+        // Several tasks at once, also when the same write moves them to another stage.
+        let mut tx = begin(&orm, manager).await;
+        let tasks = [task, seed.own_task];
+        records(&tx, "project.task", task)
+            .env()
+            .records("project.task")
+            .unwrap()
+            .browse(tasks)
+            .unwrap()
+            .write(
+                &mut tx,
+                assign(&[worker]).set_cell("stage_id", Cell::Id(stages[1])),
+            )
+            .await
+            .unwrap();
+        assert_eq!(
+            followed_and_notified(&mut tx, task).await,
+            (vec![worker], vec![worker, worker])
+        );
+        let (_, notified) = followed_and_notified(&mut tx, seed.own_task).await;
+        assert_eq!(notified, [worker]);
+        // The rows of an imported file get their follower without a notice for each.
+        let imported = tx
+            .env()
+            .with_context([("import_file", Value::Bool(true))])
+            .records("project.task")
+            .unwrap()
+            .create(
+                &mut tx,
+                vec![
+                    assign(&[worker])
+                        .set_cell("name", Cell::Str("From a file".into()))
+                        .set_cell("project_id", Cell::Id(seed.own_project)),
+                ],
+            )
+            .await
+            .unwrap()
+            .ids()[0];
+        let (followers, notified) = followed_and_notified(&mut tx, imported).await;
+        assert!(followers.contains(&worker), "{followers:?}");
+        assert!(notified.is_empty(), "{notified:?}");
+        // So do the tasks of one call that would announce more than a transaction may: 4096 tasks
+        // with one new assignee each are possible, with two they are not.
+        for (count, users) in [(1_i64, vec![]), (4096, both.to_vec())] {
+            records(&tx, "project.task", imported)
+                .with_context([("mail_assigned_count", Value::Int(count))])
+                .write(&mut tx, assign(&users))
+                .await
+                .unwrap();
+        }
+        assert!(followed_and_notified(&mut tx, imported).await.1.is_empty());
+        tx.rollback().await.unwrap();
+    });
+}
+
 #[test]
 fn a_project_user_works_on_tasks_and_a_manager_configures_projects() {
     run(|| async {

@@ -408,7 +408,7 @@ async fn reply(
         attach_public(tx, ticket, id, filename, content).await?;
         if agent {
             let upload = (!filename.is_empty()).then_some(id);
-            crate::inbound::notify_customer(tx, ticket, body, upload).await?;
+            crate::inbound::notify_customer(tx, ticket, "Support update", body, upload).await?;
         }
         detail(tx, ticket, permissions, agent).await
     })
@@ -593,7 +593,7 @@ impl Ticket {
         workflow::promise(tx, &ticket, at, &next_action).await?;
         let body = format!("Next update {at} UTC. {next_action}\n{reason}");
         append_public(tx, &ticket, "promise", &body, None).await?;
-        crate::inbound::notify_customer(tx, &ticket, &body, None).await?;
+        crate::inbound::notify_customer(tx, &ticket, "Support update", &body, None).await?;
         detail(tx, &ticket, Permissions::REPORTER, true).await
     }
 

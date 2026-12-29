@@ -8,7 +8,7 @@ kind: "task"
 module: "approvals"
 version: "next"
 lang: "id"
-source_hash: "ccae12e077360f699cd113c9671ae72c496af402f2a20c713ac5455fefab129a"
+source_hash: "264447fb83d5412bca14a0421124362c7855725557229674168a3a969a6e6217"
 models: []
 rpc: []
 spec_ids: []
@@ -122,6 +122,8 @@ Menonaktifkan alur opsional bertahap tetap hanya memengaruhi pengajuan baru. Dok
 5. Jika pemohon berhalangan, rekan kerja tidak dapat menggunakan tanda tangan dari pengajuan tersebut. Administrator aplikasi dapat menarik pengajuan atas namanya melalui **Withdraw review** pada entri jurnal (Accounting Administrator) atau **Withdraw Approval** pada pesanan pembelian (Purchase / Administrator) atau penawaran (Sales / Administrator). Riwayat mencantumkan administrator tersebut. Rekan kerja lalu mengajukan dokumen sebagai pemohon baru. Jika orang lain membuat dokumen, judul pengajuan mencantumkan nama pembuatnya.
 
 Ikon jam **Activities** menampilkan jumlah tahap yang menunggu keputusan Anda. Tahap tersebut hilang dari daftar tugas saat peninjau lain menyetujui atau menolaknya, pemohon menarik pengajuan, atau hak akses Anda berubah. Klik ikon jam untuk melihat penugasan dan keputusan terbaru. Selama aplikasi terbuka, Anda menerima pemberitahuan jika ada perubahan. Klik salah satu entri untuk membuka bukti persetujuannya.
+
+Jika Messaging terpasang, setiap orang yang dapat menyetujui tahap berjalan juga menerima notifikasi *To review* beserta judul permintaannya. Untuk tahap yang ditugaskan ke grup, setiap anggota yang memenuhi syarat menerimanya. Setelah persetujuan akhir atau penolakan, pemohon menerima *Approved* atau *Declined*, begitu juga orang yang mengajukan permintaan untuknya. Klik notifikasi untuk membuka permintaan dan membaca alasannya. Tidak ada notifikasi untuk tindakan sendiri, penarikan pengajuan, atau dokumen yang sudah disetujui lalu dikembalikan. Permintaan yang sudah menunggu sebelum pemutakhiran tidak diumumkan kemudian. Jika satu operasi membuat lebih dari 4096 notifikasi seperti ini, sisanya tidak dikirim. Permintaannya tetap ada di **My approvals**.
 
 Pada pesanan pembelian, **To Review** menampilkan dokumen yang menunggu keputusan Anda. **To Approve** menampilkan pesanan yang menunggu persetujuan standar dan menjadi dasar hitungan **Awaiting Approval** di Purchase Overview. Pada permintaan pembelian, pesanan penjualan, dan entri jurnal, gunakan **To Approve** untuk melihat dokumen yang menunggu keputusan Anda. Gunakan **Waiting Approval** untuk melihat semua pengajuan yang masih menunggu persetujuan dan dapat Anda akses. Hapus dahulu filter status lain jika filter tersebut menyembunyikan draf.
 

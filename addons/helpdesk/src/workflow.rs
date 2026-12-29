@@ -509,6 +509,13 @@ pub(crate) async fn rate(tx: &mut Transaction, ticket: &Records, stars: i32) -> 
     .await
 }
 
+/// The tickets of one call are assigned one at a time. Their number goes along, because a call for
+/// more tickets than one transaction may announce tells nobody about each of them.
+fn counted(tickets: &Records) -> Records {
+    let count = i64::try_from(tickets.len()).unwrap_or(i64::MAX);
+    tickets.with_context([("mail_assigned_count", Value::Int(count))])
+}
+
 #[methods(Ticket, addon = "helpdesk")]
 impl Ticket {
     #[method(override)]
@@ -560,7 +567,7 @@ impl Ticket {
                 initial(tx, model, vals).await?;
             }
             let tickets: Records = sup.call(tx, model, (rows,)).await?;
-            for ticket in tickets.iter() {
+            for ticket in counted(&tickets).iter() {
                 let initial_status = string(tx, &ticket, "state").await?;
                 crate::portal::record_status(tx, &ticket, &initial_status).await?;
                 if ticket.related(tx, "user_id").await?.is_empty() {
@@ -568,7 +575,9 @@ impl Ticket {
                 }
                 if matches!(ticket.cell(tx, "user_id").await?, Cell::Id(_)) {
                     crate::automation::assignment(tx, &ticket).await?;
+                    crate::automation::tell_agent(tx, &ticket).await?;
                 }
+                crate::inbound::confirm_opened(tx, &ticket).await?;
             }
             Ok(tickets)
         })
@@ -590,7 +599,7 @@ impl Ticket {
         records.check_access(tx, Operation::Write).await?;
         tx.savepoint(async move |tx| {
             if records.len() != 1 {
-                for ticket in records.iter() {
+                for ticket in counted(records).iter() {
                     ticket.write(tx, vals.clone()).await?;
                 }
                 return Ok(());
@@ -686,11 +695,15 @@ impl Ticket {
             if reroute {
                 assign(tx, &written).await?;
             }
-            if written.cell(tx, "user_id").await? != previous_agent
+            let reassigned = written.cell(tx, "user_id").await? != previous_agent;
+            if reassigned
                 || status.as_deref() == Some("resolved")
                 || reopening
             {
                 crate::automation::assignment(tx, &written).await?;
+            }
+            if reassigned {
+                crate::automation::tell_agent(tx, &written).await?;
             }
             if check_followers {
                 crate::policy::restrict_followers(tx, &written).await?;

@@ -1394,6 +1394,48 @@ async fn the_assignee_of_more_records_than_one_transaction_may_announce_follows_
     h.cleanup().await.unwrap();
 }
 
+/// A call may submit more approval requests than one transaction may announce. The requests are
+/// saved and the notices above the limit are left out.
+#[tokio::test]
+async fn approval_requests_above_the_limit_of_one_transaction_are_not_announced() {
+    let h = Harness::builder([
+        &erp_addon_base::ADDON,
+        &erp_addon_mail::ADDON,
+        &support::ADDON,
+    ])
+    .precommit_hook(erp_addon_mail::notification::DELIVERY_HOOK)
+    .build()
+    .await
+    .unwrap();
+    let mut tx = h.begin_audited().await.unwrap();
+    tx.install_event_schema().await.unwrap();
+    user_with_partner(&mut tx).await;
+    tx.flush().await.unwrap();
+    let requests = tx.env().records("approval.request.view").unwrap();
+    for id in 1..=4097_i64 {
+        requests
+            .browse([id])
+            .unwrap()
+            .call::<_, ()>(
+                &mut tx,
+                "_notify_users",
+                (vec![42_i64], format!("To review: {id}")),
+            )
+            .await
+            .unwrap();
+    }
+    tx.commit().await.unwrap();
+    let told: i64 = tx
+        .query("SELECT count(*) FROM mail_delivery_request", &[])
+        .await
+        .unwrap()[0]
+        .get(0);
+    assert_eq!(told, 4096);
+    tx.rollback().await.unwrap();
+    drop(tx);
+    h.cleanup().await.unwrap();
+}
+
 #[tokio::test]
 async fn writing_message_partner_ids_follows_and_unfollows() {
     let h = harness().await;

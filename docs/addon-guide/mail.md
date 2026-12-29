@@ -428,13 +428,19 @@ does not repeat it, because a tracked field already shows the change there. User
 themselves follow without a notification, and so do the assignees of an imported file (context
 `import_file`) and of a call for more than 4096 records, the most that one transaction may
 announce. Code that calls the method for one record at a time puts the number of records in the context
-key `mail_assigned_count`. Data files (`install_mode`), writes with `tracking_disable` and archived
-users are skipped. Call it only when the user really changed. `unfollow` a former user who may no
-longer read the record, because followers keep receiving its new comments:
+key `mail_assigned_count`, multiplied by the number of users when a record gets several. Data files
+(`install_mode`), writes with `tracking_disable` and archived users are skipped. Call it only when the
+user really changed. `unfollow` a former user who may no longer read the record, because followers
+keep receiving its new comments:
 
 ```rust,ignore
 lead.sudo(true).call::<_, ()>(tx, "_notify_assigned", (user_id,)).await?;
 ```
+
+Approval requests are announced by the shared service, not by the document. `base` calls the private
+method `_notify_users(user_ids, subject)` of `approval.request.view`, which does nothing there, and `mail`
+overrides it with a personal notification on the request. An addon that submits its documents for
+approval therefore needs no code and no dependency on `mail` for it.
 
 Why these methods cost more than the budget of three statements today (a performance target,
 `DEFERRED_PERFORMANCE` under ADR 0065, lowered at milestone end), and what would bring them down,

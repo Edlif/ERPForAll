@@ -1427,6 +1427,34 @@ async fn verify_separate_roles(
         claim.cell(&mut tx, "approved_by").await.unwrap(),
         Cell::Id(people.manager)
     );
+    let notices = tx
+        .query(
+            "SELECT split_part(m.subject,':',1), array_agg(u.id::bigint) FROM mail_message m
+               JOIN mail_message_notified_rel n ON n.message_id=m.id
+               JOIN res_users u ON u.partner_id=n.partner_id
+              WHERE m.model='approval.request.view' AND m.subject LIKE $1
+              GROUP BY m.id ORDER BY m.id",
+            &[&format!("%: Expense #{id}")],
+        )
+        .await
+        .unwrap();
+    let notices: Vec<(String, Vec<i64>)> =
+        notices.iter().map(|row| (row.get(0), row.get(1))).collect();
+    let to = |event: &str, user: i64| (event.to_owned(), vec![user]);
+    assert_eq!(
+        notices,
+        [
+            // Submitted, withdrawn and submitted again. The upgrade that restored it was silent.
+            to("To review", people.manager),
+            to("To review", people.manager),
+            // Redirected to another reviewer and back.
+            to("To review", people.reviewer),
+            to("To review", people.manager),
+            to("Declined", people.claimant),
+            to("To review", people.manager),
+            to("Approved", people.claimant),
+        ]
+    );
     assert!(
         claim
             .call::<_, Value>(&mut tx, "action_post", ())
