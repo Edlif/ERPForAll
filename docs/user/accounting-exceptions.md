@@ -133,7 +133,7 @@ A posted invoice, bill or journal entry shows a notice above its title while an 
 
 If there are several, the notice describes the most certain one. **View details** opens the list. The **Exceptions** button at the top of the form counts all exceptions of the document, including the ones that were decided or closed.
 
-**Accounting → More → Exceptions → Overview** has a card for each company with the number and potential impact of each type. Click a figure to open the list. Click the card to open the settings and **Last checked**.
+**Accounting → More → Exceptions → Overview** has a card for each company with the number and potential impact of each type. It also says when the company was last checked and, if the last check failed, why, so that you do not take an empty list for a good result. Click a figure to open the list. Click the card to open the settings and **Last checked**.
 
 With the ERX app installed, **My work** shows the group **Exceptions to review**. It counts exceptions, and a document can have several.
 

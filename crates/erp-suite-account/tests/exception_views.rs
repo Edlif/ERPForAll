@@ -19,7 +19,7 @@ use erp_sdk::prelude::*;
 use erp_sdk::serde_json::{Value as Json, json, to_value, to_vec};
 use erp_sdk::{ErrorKind, SUPERUSER_ID};
 use exception_fixture::{
-    CONFIG, Shop, answer, begin, bulk, exceptions, finding, install, leg, one, person, shop,
+    CONFIG, Shop, answer, begin, bulk, exceptions, finding, install, leg, one, person, shop, step,
 };
 use installed::{big_stack, policy_orm, rec, text, user, xml_id};
 
@@ -218,6 +218,84 @@ async fn menus_body() {
             };
             assert_eq!(buttons, expected, "{action}");
         }
+        tx.rollback().await.unwrap();
+    }
+}
+
+#[test]
+fn the_overview_tells_when_a_company_was_checked_and_that_its_check_failed() {
+    big_stack(overview_body);
+}
+
+async fn overview_body() {
+    let (db, orm) = install().await;
+    let mut tx = begin(&orm, SUPERUSER_ID.get()).await;
+    let s = shop(&mut tx, "Contoh Retail").await;
+    let reader = person(&mut tx, s.company, "group_account_readonly", "reader").await;
+    tx.commit().await.unwrap();
+    let people = policy_orm(&db, &orm).await;
+    let unknown = Some("Unknown company time zone 'Nowhere/Land'.");
+
+    for (zone, status, error) in [
+        (None, "Not checked yet.", None),
+        (
+            Some("Nowhere/Land"),
+            "The last check failed. Not checked yet.",
+            unknown,
+        ),
+        (Some("Asia/Jakarta"), "Last checked 2026-12-30 00:40.", None),
+        (
+            Some("Nowhere/Land"),
+            "The last check failed. Last good check: 2026-12-30 00:40.",
+            unknown,
+        ),
+    ] {
+        if let Some(zone) = zone {
+            let mut tx = begin(&orm, SUPERUSER_ID.get()).await;
+            tx.execute(
+                "UPDATE res_company SET tz = $2 WHERE id = $1",
+                &[&s.company, &zone],
+            )
+            .await
+            .unwrap();
+            assert!(step(&mut tx, None).await.finished);
+            tx.execute(
+                "UPDATE account_exception_scan SET last_scan = '2026-12-29 17:40:59' \
+                 WHERE last_scan IS NOT NULL",
+                &[],
+            )
+            .await
+            .unwrap();
+            tx.commit().await.unwrap();
+        }
+        // who may only read has the same card, and reads the time in the own time zone
+        let mut tx = begin(&people, reader).await;
+        let screen = open(&mut tx, "action_exception_overview").await;
+        let card: Vec<&str> = nodes(&screen, "kanban")
+            .iter()
+            .filter(|node| node["kind"] == "field")
+            .map(|node| node["field"]["name"].as_str().unwrap())
+            .collect();
+        assert_eq!(
+            card,
+            [
+                "display_name",
+                "check_status",
+                "last_error",
+                "dashboard_card"
+            ]
+        );
+        let env = tx.env().with_context([("tz", Value::str("Asia/Jakarta"))]);
+        let settings = env.records(CONFIG).unwrap().browse(s.settings.ids());
+        let settings = settings.unwrap();
+        assert_eq!(
+            settings.cell(&mut tx, "check_status").await.unwrap(),
+            text(status)
+        );
+        assert_eq!(
+            settings.cell(&mut tx, "last_error").await.unwrap(),
+            error.map_or(Cell::Null, text)
+        );
         tx.rollback().await.unwrap();
     }
 }

@@ -8,7 +8,7 @@ kind: "task"
 module: "account_exceptions"
 version: "next"
 lang: "id"
-source_hash: "90b0af8c099bcfb9799bf7630fade944625d18d28a0c8cc5ab1bd1c0ab2e7564"
+source_hash: "7f755f3a3114b59de94dc07eaa2277dc70b8e0e35db2efba7e99572a1e8957c1"
 models: []
 rpc: []
 spec_ids: []
@@ -134,7 +134,7 @@ Faktur, tagihan, atau entri jurnal terposting menampilkan pemberitahuan di atas 
 
 Pada contoh ini, baris "Cleaning" bernilai 13 kali dari biasanya untuk pemasok tersebut, dibandingkan dengan 16 entri. Jika ada beberapa anomali, pemberitahuan menjelaskan yang keyakinannya tertinggi. **View details** membuka daftarnya. Tombol **Exceptions** di bagian atas formulir menghitung semua anomali dokumen itu, termasuk yang sudah diputuskan atau ditutup.
 
-**Accounting → More → Exceptions → Overview** menampilkan satu kartu per perusahaan dengan banyaknya anomali dan potensi dampak setiap jenis. Klik angkanya untuk membuka daftar. Klik kartunya untuk melihat pengaturan dan **Last checked**.
+**Accounting → More → Exceptions → Overview** menampilkan satu kartu per perusahaan dengan banyaknya anomali dan potensi dampak setiap jenis. Kartu itu juga menunjukkan kapan perusahaan terakhir diperiksa dan, jika pemeriksaan terakhir gagal, apa penyebabnya, sehingga daftar yang kosong tidak disangka hasil yang baik. Klik angkanya untuk membuka daftar. Klik kartunya untuk melihat pengaturan dan **Last checked**.
 
 Jika aplikasi ERX terpasang, **My work** menampilkan kelompok **Exceptions to review** (Anomali yang perlu ditinjau). Angkanya menghitung anomali, dan satu dokumen bisa memiliki beberapa anomali.
 

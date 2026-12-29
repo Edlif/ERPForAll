@@ -82,8 +82,13 @@ pub struct Config {
     pub excluded_journal_ids: Vec<RecId>,
     #[field(datetime, compute = "_compute_progress", string = "Last checked")]
     pub last_scan: Option<DateTime>,
+    /// Shown to everybody who reads the settings. It names what failed, such as a table or a time
+    /// zone; the values of a row are in the details of a database error, which are left out.
     #[field(text, compute = "_compute_progress", string = "Last error")]
     pub last_error: Option<Arc<str>>,
+    /// The last check in words, for the overview.
+    #[field(text, compute = "_compute_progress", string = "Last check")]
+    pub check_status: Option<Arc<str>>,
     /// The card of the overview: contract v1 of the `dashboard_card` widget.
     #[field(text, compute = "_compute_dashboard_card", string = "Exceptions")]
     pub dashboard_card: Option<Arc<str>>,
@@ -116,6 +121,27 @@ async fn business_date(tx: &mut Transaction, env: &Env, company: i64) -> Result<
 
 fn days_before(date: Date, days: i32) -> Date {
     Date::from_days(date.days() - days)
+}
+
+/// The sentence about the last check, with the time in the zone `tz`. A check that fails does not
+/// move `last`.
+fn check_status(last: Option<DateTime>, failed: bool, tz: &str) -> Result<String> {
+    let last = match last {
+        Some(at) => {
+            let at = at
+                .to_timezone(tz)
+                .ok_or_else(|| Error::validation(format!("Unknown time zone '{tz}'.")))?;
+            let (hour, minute, ..) = at.time();
+            Some(format!("{} {hour:02}:{minute:02}", at.date()))
+        }
+        None => None,
+    };
+    Ok(match (last, failed) {
+        (Some(at), false) => format!("Last checked {at}."),
+        (Some(at), true) => format!("The last check failed. Last good check: {at}."),
+        (None, false) => "Not checked yet.".to_owned(),
+        (None, true) => "The last check failed. Not checked yet.".to_owned(),
+    })
 }
 
 /// `(company, enabled, scan_from)` of each record: what decides whether older entries are due.
@@ -233,7 +259,7 @@ impl Config {
     }
 
     /// The job writes the position of a company by SQL and drops these values when it does.
-    #[compute(depends = ["company_id"], depends_context = ["uid", "allowed_company_ids"])]
+    #[compute(depends = ["company_id"], depends_context = ["uid", "allowed_company_ids", "tz"])]
     async fn _compute_progress(
         this: &RecordSet<Config>,
         tx: &mut Transaction,
@@ -250,12 +276,12 @@ impl Config {
         let errors = scans.mapped(tx, Scan::LAST_ERROR).await?;
         for (index, company) in companies.iter().enumerate() {
             let scan = company.and_then(|id| checked.iter().position(|c| *c == Some(id)));
-            out.set(index, Config::LAST_SCAN, scan.and_then(|i| last[i]))?;
-            out.set(
-                index,
-                Config::LAST_ERROR,
-                scan.and_then(|i| errors[i].clone()),
-            )?;
+            let last = scan.and_then(|i| last[i]);
+            let error = scan.and_then(|i| errors[i].clone());
+            let status = check_status(last, error.is_some(), this.env().tz())?;
+            out.set(index, Config::LAST_SCAN, last)?;
+            out.set(index, Config::LAST_ERROR, error)?;
+            out.set(index, Config::CHECK_STATUS, Some(Arc::<str>::from(status)))?;
         }
         Ok(())
     }

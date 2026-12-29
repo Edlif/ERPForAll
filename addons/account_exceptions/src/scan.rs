@@ -298,7 +298,7 @@ async fn written(tx: &mut Transaction) -> Result<()> {
     tx.invalidate_model("account.exception.scan", None).await?;
     tx.invalidate_model(
         "account.exception.config",
-        Some(&["last_scan", "last_error"]),
+        Some(&["last_scan", "last_error", "check_status"]),
     )
     .await
 }

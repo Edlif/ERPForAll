@@ -185,6 +185,8 @@
           <t t-name="card">
             <main>
               <field name="display_name" string="Company"/>
+              <field name="check_status"/>
+              <field name="last_error"/>
               <field name="dashboard_card" widget="dashboard_card"/>
             </main>
           </t>
