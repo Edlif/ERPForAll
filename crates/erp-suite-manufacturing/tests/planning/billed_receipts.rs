@@ -26,7 +26,11 @@ fn whole(amount: i64) -> Decimal {
 
 impl Buyer {
     async fn setup() -> (erp_testkit::TestDb, Self, Transaction) {
-        let (db, f, orm, [operator, reviewer]) = stock_users().await;
+        Self::using(&["valuation", "purchase_stock"]).await
+    }
+
+    async fn using(modules: &[&str]) -> (erp_testkit::TestDb, Self, Transaction) {
+        let (db, f, orm, [operator, reviewer]) = stock_users_of(modules).await;
         let mut tx = session(&orm, operator, f.company).await;
         account(&mut tx, f.company, "211000", "liability_payable").await;
         let expense = account(&mut tx, f.company, "600000", "expense").await;
@@ -1206,3 +1210,5 @@ fn goods_brought_back_to_another_warehouse_enter_it_at_their_original_cost() {
 
 #[path = "inventory_tax.rs"]
 mod inventory_tax;
+#[path = "returned_sales.rs"]
+mod returned_sales;

@@ -70,7 +70,7 @@ impl Buyer {
         close
     }
 
-    async fn draft(
+    pub(super) async fn draft(
         &self,
         tx: &mut Transaction,
         kind: &str,
@@ -94,7 +94,7 @@ impl Buyer {
         .await
     }
 
-    async fn submit(&self, tx: &mut Transaction, request: &Records) {
+    pub(super) async fn submit(&self, tx: &mut Transaction, request: &Records) {
         request
             .call::<_, ()>(tx, "action_submit", ())
             .await

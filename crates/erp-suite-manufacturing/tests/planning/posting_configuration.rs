@@ -471,7 +471,11 @@ async fn stock_fixture() -> (erp_testkit::TestDb, Config, Transaction) {
 
 /// One stock item, a user who does the daily work and an accounting manager who approves it.
 async fn stock_users() -> (erp_testkit::TestDb, Config, erp_orm::Orm, [i64; 2]) {
-    let (db, initial) = installed(&["valuation", "purchase_stock"], false).await;
+    stock_users_of(&["valuation", "purchase_stock"]).await
+}
+
+async fn stock_users_of(modules: &[&str]) -> (erp_testkit::TestDb, Config, erp_orm::Orm, [i64; 2]) {
+    let (db, initial) = installed(modules, false).await;
     let mut tx = erp_testkit::begin_audited_fixture(&initial, SUPERUSER_ID)
         .await
         .unwrap();

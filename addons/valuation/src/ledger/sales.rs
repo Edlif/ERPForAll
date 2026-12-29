@@ -12,6 +12,7 @@ mod settlement;
 
 pub(super) use credit::on_return;
 pub(crate) use documents::invoice;
+pub(crate) use settlement::billed_shares;
 pub(super) use settlement::{match_delivery, restate};
 
 #[derive(Copy, Clone)]

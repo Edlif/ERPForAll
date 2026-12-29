@@ -335,9 +335,7 @@ pub(super) async fn estimate(
     let mut interim = Decimal::ZERO;
     for row in tx
         .query(
-            "SELECT d.id, to_jsonb(d)->>'delivered_cogs_id' IS NOT NULL,
-                -d.quantity-coalesce((SELECT sum(a.quantity) FROM stock_cost_allocation a
-                    WHERE a.source_id=d.id AND a.kind='return'),0)
+            "SELECT d.id, to_jsonb(d)->>'delivered_cogs_id' IS NOT NULL
              FROM stock_cost_distribution d WHERE d.id=ANY($1) AND d.event='delivery'",
             &[&ids],
         )
@@ -350,18 +348,11 @@ pub(super) async fn estimate(
             continue;
         }
         // The optional sales bridge records this marker only for interim deliveries.
-        // Take billed portions in settlement order to preserve per-line rounding.
-        let mut retained: Decimal = row.try_get(2).map_err(db)?;
+        // The posting takes the same shares.
         let mut pending = amount;
-        for r in tx.query("SELECT sum(quantity) FROM stock_cost_sale_clearing
-            WHERE distribution_id=$1 AND NOT retired GROUP BY coalesce(original_line_id,invoice_line_id)
-            HAVING sum(quantity)>0 ORDER BY min(id)", &[&id]).await? {
-            if retained <= Decimal::ZERO { break; }
-            let taken = retained.min(r.try_get(0).map_err(db)?);
-            let part = costing::cost_adjustment(retained,taken,pending,inc)?.inventory_value;
-            retained = super::posting::add(retained,-taken)?;
-            pending = super::posting::add(pending,-part)?;
-            cogs = super::posting::add(cogs,part)?;
+        for (_, _, share) in crate::ledger::sales::billed_shares(tx, id, amount, inc).await? {
+            cogs = super::posting::add(cogs, share)?;
+            pending = super::posting::add(pending, -share)?;
         }
         interim = super::posting::add(interim, pending)?;
     }

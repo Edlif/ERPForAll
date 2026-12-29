@@ -88,6 +88,43 @@ pub(in crate::ledger) async fn match_delivery(
     Ok(())
 }
 
+/// The parts of a cost correction of this delivery that follow the billed units which the customer
+/// kept, as invoice, invoice item and amount. The rest belongs to units that are not billed.
+pub(crate) async fn billed_shares(
+    tx: &mut Transaction,
+    delivery: i64,
+    amount: Decimal,
+    inc: Decimal,
+) -> Result<Vec<(i64, i64, Decimal)>> {
+    let rows = tx
+        .query(include_str!("billed_shares.sql"), &[&delivery])
+        .await?;
+    let Some(first) = rows.first() else {
+        return Ok(Vec::new());
+    };
+    let mut delta = Part {
+        delivery: Some(delivery),
+        lot: None,
+        qty: first.try_get(3).map_err(decode)?,
+        value: amount,
+    };
+    let mut kept: Decimal = first.try_get(4).map_err(decode)?;
+    let mut shares = Vec::new();
+    for row in &rows {
+        let qty = kept.min(row.try_get(2).map_err(decode)?);
+        if qty.is_zero() {
+            break;
+        }
+        kept = kept.checked_sub(qty).ok_or_else(arithmetic)?;
+        shares.push((
+            row.try_get(0).map_err(decode)?,
+            row.try_get(1).map_err(decode)?,
+            delta.take(qty, inc)?.value,
+        ));
+    }
+    Ok(shares)
+}
+
 /// An adjustment has already charged the original delivery counterpart (interim).
 /// Transfer the billed part to its original expense account on the adjustment date.
 /// Unbilled units retain the balance and take the adjusted cost when they are billed.
@@ -101,9 +138,7 @@ pub(in crate::ledger) async fn restate(
     let issues = tx
         .query(
             "SELECT d.id,d.product_id,d.book_id,d.sale_line_id,d.sale_root_move_id,d.lot_id,
-                d.journal_id,d.counterpart_account_id,d.delivered_cogs_id,d.analytic_account_id,
-                -d.quantity-COALESCE((SELECT sum(a.quantity) FROM stock_cost_allocation a
-                    WHERE a.source_id=d.id AND a.kind='return'),0),s.amount
+                d.journal_id,d.counterpart_account_id,d.delivered_cogs_id,d.analytic_account_id,s.amount
          FROM stock_cost_issue_restatement s
          JOIN stock_cost_distribution d ON d.id=s.distribution_id AND d.company_id=s.company_id
          WHERE s.company_id=$1 AND s.adjustment_id=$2 AND d.delivered_cogs_id IS NOT NULL
@@ -127,35 +162,25 @@ pub(in crate::ledger) async fn restate(
             cogs: row.try_get(8).map_err(decode)?,
             center: row.try_get(9).map_err(decode)?,
         };
-        let mut delta = Part {
-            delivery: Some(id),
-            lot: row.try_get(5).map_err(decode)?,
-            qty: row.try_get(10).map_err(decode)?,
-            value: row.try_get(11).map_err(decode)?,
-        };
+        let lot = row.try_get(5).map_err(decode)?;
+        let amount = row.try_get(10).map_err(decode)?;
         let (_, inc) = store::currency(tx, company).await?;
-        for billed in tx.query(
-            "SELECT max(invoice_id) FILTER (WHERE original_line_id IS NULL),
-                    COALESCE(original_line_id,invoice_line_id),sum(quantity)
-             FROM stock_cost_sale_clearing WHERE company_id=$1 AND distribution_id=$2 AND NOT retired
-             GROUP BY COALESCE(original_line_id,invoice_line_id) HAVING sum(quantity)>0
-             ORDER BY min(id)",
-            &[&company,&id],
-        ).await? {
-            if delta.qty <= Decimal::ZERO {
-                break;
+        for (invoice, line, value) in billed_shares(tx, id, amount, inc).await? {
+            if value.is_zero() {
+                continue;
             }
             let item = Item {
-                invoice: billed.try_get(0).map_err(decode)?,
-                line: billed.try_get(1).map_err(decode)?,
+                invoice,
+                line,
                 original: None,
             };
-            let qty = delta.qty.min(billed.try_get(2).map_err(decode)?);
-            let mut change = delta.take(qty, inc)?;
-            change.qty = Decimal::ZERO;
-            if !change.value.is_zero() {
-                sale.post(env, tx, item, accounts, date, change).await?;
-            }
+            let change = Part {
+                delivery: Some(id),
+                lot,
+                qty: Decimal::ZERO,
+                value,
+            };
+            sale.post(env, tx, item, accounts, date, change).await?;
         }
     }
     Ok(())
