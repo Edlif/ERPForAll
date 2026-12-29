@@ -88,8 +88,16 @@ pub(in crate::assistant_turn) fn observations(raw: &str, order_count: bool) -> S
             || line.contains(['|', '`', '<', '>', '[', ']'])
             || plain.ends_with(':');
         if skip || bullet.is_some() {
-            for sentence in paragraph.split_inclusive(['.', '!', '?']) {
-                let sentence = sentence.trim();
+            // A dot inside a model name or decimal does not end the claim. Vet
+            // the whole sentence so a rejected suffix never leaves a fragment.
+            let mut start = 0;
+            for (offset, mark) in paragraph.match_indices(['.', '!', '?']) {
+                let end = offset + mark.len();
+                if end < paragraph.len() && !paragraph[end..].starts_with(char::is_whitespace) {
+                    continue;
+                }
+                let sentence = paragraph[start..end].trim();
+                start = end;
                 if safe(sentence, order_count) && !kept.iter().any(|s| s == sentence) {
                     kept.push(sentence.to_owned());
                     if kept.len() == 3 {
