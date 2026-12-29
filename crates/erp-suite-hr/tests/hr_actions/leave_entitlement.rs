@@ -641,11 +641,12 @@ fn the_form_of_a_request_does_not_show_the_balance_of_a_colleague() {
             .set_cell("company_id", Cell::Id(leave.company))
             .set_cell("type_id", Cell::Id(leave.annual));
         create(&mut tx, "hr.leave.allocation", grant).await;
+        let day = date(2027, 8, 2);
+        let theirs = request(&mut tx, colleague, leave.annual, day, day).await;
         tx.commit().await.unwrap();
         drop(tx);
 
         let mut tx = leave.begin(leave.worker).await;
-        let day = date(2027, 8, 2);
         let own = request(&mut tx, leave.person, leave.annual, day, day).await;
         tx.commit().await.unwrap();
         drop(tx);
@@ -664,6 +665,13 @@ fn the_form_of_a_request_does_not_show_the_balance_of_a_colleague() {
             let answer = edit(&mut tx, id, form.clone(), &["employee_id"]).await;
             assert_eq!(shown(&answer), "", "{id:?}");
         }
+        // Code that reads the draft with system rights gets the text, as it does after submission.
+        let draft = records(&tx, "hr.leave.request", theirs).sudo(true);
+        let text = draft.cell(&mut tx, "summary").await.unwrap();
+        assert!(
+            matches!(&text, Cell::Str(text) if text.contains(balance)),
+            "{text:?}"
+        );
         tx.rollback().await.unwrap();
         drop(tx);
         // HR and the line manager may read the allocation, so the form tells them.

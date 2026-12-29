@@ -213,7 +213,7 @@ async fn draft_summary(tx: &mut Transaction, rec: &Records) -> Result<Option<Arc
     }
     let who = actor(tx, rec.env(), person).await?;
     // A form that is not saved can name any employee, and the balance of a colleague is private.
-    if !(who.owns || who.hr || who.manages) {
+    if !(rec.env().su() || who.owns || who.hr || who.manages) {
         return Ok(None);
     }
     match evaluate(tx, rec, &who, person, true).await {

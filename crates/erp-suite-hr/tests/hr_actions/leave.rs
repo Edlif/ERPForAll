@@ -29,11 +29,15 @@ pub(super) async fn ui_views(tx: &mut Transaction, model: &str, kinds: &[&str]) 
             .find(|view| view["type"] == "form")
             .unwrap();
         let nodes = form["nodes"].as_array().unwrap();
-        let history = nodes
-            .iter()
-            .find(|node| node["field"]["name"] == "audit")
-            .unwrap();
-        assert_eq!(history["modifiers"]["invisible"]["schema"], 1);
+        let hidden = |name: &str| {
+            let node = nodes.iter().find(|node| node["field"]["name"] == name);
+            let when = &node.unwrap()["modifiers"]["invisible"];
+            assert_eq!(when["schema"], 1, "{name}");
+            when
+        };
+        // A draft has no history and no recorded minutes, but it shows what it asks for.
+        assert_eq!(hidden("minutes"), hidden("audit"));
+        assert_ne!(hidden("summary"), hidden("audit"));
         assert!(nodes.iter().any(|node| node["name"] == "action_submit"));
         // Every object button saves the form first, so a preview must not be one.
         assert!(nodes.iter().all(|node| node["name"] != "action_preview"));
