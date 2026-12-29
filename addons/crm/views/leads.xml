@@ -126,6 +126,7 @@
         <field name="city"/><field name="country_id"/>
         <field name="source_id"/><field name="medium_id"/><field name="campaign_id"/><field name="lost_reason_id"/>
         <filter name="open" string="Open" domain="[('state','=','open')]"/>
+        <filter name="won" string="Won" domain="[('state','=','won')]"/>
         <filter name="lost" string="Lost" domain="[('state','=','lost')]"/>
         <separator/>
         <filter name="mine" string="My Pipeline" domain="[('user_id','=',uid)]"/>
@@ -144,6 +145,7 @@
           <filter name="by_team" string="Sales Team" context="{'group_by':'team_id'}"/>
           <filter name="by_owner" string="Salesperson" context="{'group_by':'user_id'}"/>
           <filter name="by_stage" string="Stage" context="{'group_by':'stage_id'}"/>
+          <filter name="by_outcome" string="Outcome" context="{'group_by':'state'}"/>
           <filter name="by_loss_reason" string="Loss Reason" context="{'group_by':'lost_reason_id'}"/>
           <filter name="by_priority" string="Priority" context="{'group_by':'priority'}"/>
           <filter name="by_country" string="Country" context="{'group_by':'country_id'}"/>
@@ -154,7 +156,7 @@
   <record id="pipeline_window" model="ir.actions.act_window">
     <field name="name">Pipeline</field><field name="res_model">crm.lead</field><field name="view_mode">kanban,list,form,activity,pivot,graph</field>
     <field name="view_id" ref="lead_board"/><field name="search_view_id" ref="lead_search"/>
-    <field name="domain">[('kind','=','opportunity'),('state','=','open')]</field><field name="context">{'default_kind':'opportunity'}</field>
+    <field name="domain">[('kind','=','opportunity')]</field><field name="context">{'default_kind':'opportunity','search_default_open':1}</field>
   </record>
   <record id="lead_window_pivot" model="ir.ui.view">
     <field name="name">crm.lead.window.pivot</field>

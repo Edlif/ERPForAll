@@ -168,9 +168,10 @@ fn quota_report_binds_both_readonly_views() -> Result<(), Box<dyn std::error::Er
     Ok(())
 }
 
-/// A lost lead has a Reopen button, so the Leads screen must be able to list it.
+/// A closed record keeps its stage and has a Reopen button, so Leads and Pipeline must be able to
+/// show it: their open filter is a default of the search, not a part of the action.
 #[test]
-fn the_leads_screen_opens_with_open_leads_and_can_show_lost_ones()
+fn leads_and_pipeline_open_with_open_records_and_can_show_closed_ones()
 -> Result<(), Box<dyn std::error::Error>> {
     use erp_data::{DataOperation, FieldValue, parse_xml_str};
     let source = include_str!("../../../addons/crm/views/leads.xml");
@@ -191,8 +192,18 @@ fn the_leads_screen_opens_with_open_leads_and_can_show_lost_ones()
                     "{'default_kind':'lead','search_default_open':1}"
                 );
             }
+            Some("pipeline_window") => {
+                assert_eq!(text("domain"), "[('kind','=','opportunity')]");
+                assert_eq!(
+                    text("context"),
+                    "{'default_kind':'opportunity','search_default_open':1}"
+                );
+            }
             Some("lead_search") => {
-                for state in ["open", "lost"] {
+                assert!(text("arch").contains(
+                    "<filter name=\"by_outcome\" string=\"Outcome\" context=\"{'group_by':'state'}\"/>"
+                ));
+                for state in ["open", "won", "lost"] {
                     assert!(
                         text("arch").contains(&format!("domain=\"[('state','=','{state}')]\""))
                     );
@@ -203,7 +214,7 @@ fn the_leads_screen_opens_with_open_leads_and_can_show_lost_ones()
         }
         found += 1;
     }
-    assert_eq!(found, 2);
+    assert_eq!(found, 3);
     Ok(())
 }
 

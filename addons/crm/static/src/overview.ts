@@ -36,8 +36,7 @@ export async function overview(env: ClientActionEnvironment): Promise<ClientActi
   const openWizard = env.openWizard, openAction = env.openAction;
   if (!company || !uid || !openWizard || !openAction) throw new Error("CRM Overview requires an active salesperson, company and navigation services.");
   const context = { allowed_company_ids: [company], lang: env.editorLocale.lang, tz: env.editorLocale.tz };
-  const companyDomain: Domain = [["company_id", "=", company]];
-  const open = [...companyDomain, ["state", "=", "open"]];
+  const open: Domain = [["company_id", "=", company], ["state", "=", "open"]];
   const opportunities = [...open, ["kind", "=", "opportunity"]];
   const due = [...open, ["user_id", "=", uid], ["next_activity_date", "!=", false], ["next_activity_date", "<=", "today"]];
   const locale = env.editorLocale.lang.replaceAll("_", "-");
@@ -70,7 +69,7 @@ export async function overview(env: ClientActionEnvironment): Promise<ClientActi
     xmlId: "crm.lead_window", viewMode: "list", domain: open, context: {},
   }));
   const showOpportunities = (stage?: number) => env.run(() => openAction({
-    xmlId: "crm.pipeline_window", viewMode: "list", domain: stage === undefined ? companyDomain : [...companyDomain, ["stage_id", "=", stage]], context: {},
+    xmlId: "crm.pipeline_window", viewMode: "list", domain: stage === undefined ? open : [...open, ["stage_id", "=", stage]], context: {},
   }));
   const showFollowUps = () => env.run(() => env.open({
     type: "ir.actions.act_window", name: "Follow-ups due", res_model: "crm.lead", views: [[false, "list"], [false, "form"]], domain: due, target: "current",

@@ -396,6 +396,11 @@ fn qualification_preserves_the_deal_and_enforces_stage_requirements_on_write() {
             lead.cell(&mut tx, "won_amount").await.unwrap(),
             Cell::Decimal(amount)
         );
+        // The outcome is separate from the stage: a win stays where it was decided.
+        assert_eq!(
+            lead.cell(&mut tx, "stage_id").await.unwrap(),
+            Cell::Id(stage)
+        );
         let _: () = lead
             .call(&mut tx, "action_win", ("Retry".to_owned(),))
             .await

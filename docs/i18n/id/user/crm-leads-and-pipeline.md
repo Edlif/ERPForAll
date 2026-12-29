@@ -8,7 +8,7 @@ kind: "task"
 module: "crm"
 version: "next"
 lang: "id"
-source_hash: "2e82b3edbb37432d34f28b0a7a943ae55bad034ec327ca00c102e9e2cbc6d9d4"
+source_hash: "228d0934a98969d8d679d6afc95d83cdcee64165d0870cd8152d8f4866bde7d9"
 models: []
 rpc: []
 spec_ids: []
@@ -51,6 +51,8 @@ Mengklik **CRM** di bilah samping langsung membuka **CRM Overview** (`CRM → Ov
    * Simpan teks pertanyaan dan hasil penggalian kebutuhan di **Internal Notes**, tab pertama pada prospek maupun peluang. Catatan tetap ada setelah prospek dikualifikasi. Penawaran tidak menyalinnya sehingga pelanggan tidak melihatnya.
    * Gunakan **Chatter** dan **Activities** pada prospek atau peluang untuk mencatat hasil panggilan, menjadwalkan tindak lanjut, serta melampirkan proposal (mendukung unggah HTTP streaming hingga 128 MiB).
    * Gunakan **Actions → Duplicate** untuk menyiapkan transaksi serupa. Salinan berada di tahap pertama dan terbuka dengan pelanggan, kontak, nilai, dan catatan internal yang sama, tanpa hasil akhir peluang semula.
+   * **Mark Won** dan **Mark Lost** membiarkan peluang di tahap tempat hasilnya diputuskan. Hasil akhir dicatat terpisah dari tahap, jadi tidak ada tahap khusus untuk peluang yang menang. **Pipeline** dibuka dengan filter **Open** yang menyembunyikan peluang yang sudah ditutup. Pilih **Won** untuk ikut menampilkan peluang yang menang di tahap kemenangannya, lalu hapus **Open** jika hanya ingin melihat yang menang. Untuk melihat satu kolom per hasil akhir, hapus filternya lalu pakai **Group By → Outcome**. Favorit yang disimpan sebagai pencarian bawaan menggantikan filter **Open**. Sertakan **Open** di dalamnya agar peluang yang sudah ditutup tetap tersembunyi.
+   * **CRM → Reporting → Pipeline Analysis** menghitung peluang yang terbuka, menang, dan kalah per tahap sehingga terlihat di tahap mana peluang diputuskan.
 3. Minta **Sales Manager** menghapus data duplikat, uji coba atau spam agar tidak memengaruhi tingkat konversi dan kemenangan. Buka kembali peluang yang sudah dimenangkan sebelum menghapusnya. Jika sudah tertaut ke penawaran atau pesanan, tandai **Lost** karena peluang tidak bisa dihapus.
 4. **Mark Lost** membuka dialog. Pilih **Loss Reason** dari daftar, lalu tambahkan catatan jika perlu penjelasan. Tab **Outcome** kemudian menampilkan **Loss Reason**, yang bisa dicari dan dikelompokkan, serta **Closing Reason**, yaitu teks alasan dan catatan pada saat itu. Untuk mengoreksi alasan, pilih **Reopen** lalu tandai kalah sekali lagi. Tanggal penutupannya menjadi tanggal yang baru. Peluang yang kalah sebelum daftar ini tersedia tetap menyimpan teksnya, tanpa **Loss Reason**.
 5. Peluang yang menang atau kalah mempertahankan dasar keputusannya: pelanggan, pipeline, tahap, mata uang dan nilai transaksi, perkiraan pendapatan, probabilitas, kategori prakiraan, serta **Expected Close**. Data lain tetap bisa diubah, misalnya **Next Step**, **Internal Notes**, peran kontak, tag, dan kolom dari aplikasi lain. Tanggal penutupan tidak bergeser. Pada peluang yang menang, **Sales Manager** juga bisa mengoreksi **Sales Team** dan tenaga penjual yang berhak atas hasilnya. Tanggal penutupan dan nilai kemenangan tetap sama. Untuk koreksi lain, pilih **Reopen**. Kemenangan berikutnya akan dihitung pada tanggal yang baru.
