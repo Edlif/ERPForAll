@@ -690,17 +690,11 @@ fn a_salesperson_finishes_quotations_after_their_deals_moved_to_a_colleague() {
         );
 
         // The orders of both deals open; only the deal the salesperson may read is counted.
-        for (order, count) in orders
-            .browse([deals[0].1, kept])
-            .unwrap()
-            .iter()
-            .zip([0, 1])
-        {
-            assert_eq!(
-                order.cell(&mut tx, "opportunity_count").await.unwrap(),
-                Cell::Int(count)
-            );
-        }
+        let both = orders.browse([deals[0].1, kept]).unwrap();
+        assert_eq!(
+            both.cells(&mut tx, "opportunity_count").await.unwrap(),
+            [Cell::Int(0), Cell::Int(1)]
+        );
 
         let signed = orders.browse([deals[0].1]).unwrap();
         act(&mut tx, &signed, "action_confirm").await.unwrap();
