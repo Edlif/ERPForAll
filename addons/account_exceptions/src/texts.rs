@@ -264,9 +264,9 @@ fn sentences(
             let number = ending(facts.text("bank_number").unwrap_or_default());
             let (event, reason, detail) = match facts.text("bank_previous") {
                 None => (
-                    "was added",
-                    format!("New account ending in {number}"),
-                    format!("It ends in {number}."),
+                    "was added or changed",
+                    format!("New or changed account ending in {number}"),
+                    format!("It ends in {number}, and no earlier number is known."),
                 ),
                 Some(before) if Some(before) == facts.text("bank_number") => (
                     "has another holder since a change",

@@ -18,19 +18,27 @@ use crate::{db, detect};
 const BILLS: &str = "('in_invoice', 'in_receipt')";
 
 /// The signature of the finding on bill `m` for the change that waits in `s`. It holds every value
-/// that a reviewer verifies, so a decision never covers another change.
+/// that a reviewer verifies, and the time of the change: a decision covers neither another change
+/// nor the same one made again.
 const SIGNATURE: &str = "'bank:' || s.bank_id || ':' || m.id || ':' || \
-     md5(concat(s.pending_number, '|', s.pending_holder, '|', s.pending_partner_id))";
+     md5(concat(s.pending_number, '|', s.pending_holder, '|', s.pending_partner_id, '|', \
+                extract(epoch FROM s.changed_on)))";
 
-/// Adds the bank accounts that the company does not know yet, with the values they have as the
-/// verified ones: every account when the rule runs for the first time, and later the accounts of
-/// new vendors. An account added for a vendor that already sent a bill stays without verified
-/// values, which makes it a change.
+/// Why a person cannot say that a bank account is right: another one has to look at the change.
+pub(crate) const OWN_CHANGE: &str = "You changed this bank account yourself. Another accountant \
+                                     must confirm it with the vendor.";
+
+/// Adds the bank accounts that the company does not know yet. The values they have are the
+/// verified ones for an account that nobody wrote since the checks start, when the rule runs for
+/// the first time, and for the account of a new vendor. An account that was added for a vendor
+/// that already sent a bill, or was written again after a bill was entered, stays without verified
+/// values, which makes it a change: what it was before is not known.
 ///
 /// Items carry the time of the last posting only. A bill that went back to draft to pay to the
 /// new account is therefore known by the day it was entered, when the vendor had an account then.
 ///
-/// Parameters: company, user, the time up to which accounts were read; empty for the first time.
+/// Parameters: company, user, the time up to which accounts were read, whether this is the first
+/// time.
 static ADDED: LazyLock<String> = LazyLock::new(|| {
     format!(
         "INSERT INTO account_exception_bank (company_id, bank_id, partner_id, number, holder, \
@@ -40,19 +48,22 @@ static ADDED: LazyLock<String> = LazyLock::new(|| {
          LEFT JOIN LATERAL ( \
            SELECT b.partner_id, b.sanitized_account_number AS number, \
                   NULLIF(b.holder_name, '') AS holder \
-           WHERE $3::timestamp IS NULL OR NOT EXISTS ( \
+           WHERE b.write_date < $3::timestamp OR NOT EXISTS ( \
              SELECT 1 FROM account_move m JOIN res_partner f ON f.id = m.partner_id \
              WHERE f.commercial_partner_id = p.commercial_partner_id AND m.company_id = $1 \
-               AND m.move_type IN {BILLS} AND m.create_date < b.create_date \
-               AND (EXISTS (SELECT 1 FROM res_partner_bank o JOIN res_partner h ON h.id = o.partner_id \
-                            WHERE h.commercial_partner_id = p.commercial_partner_id \
-                              AND o.create_date < b.create_date) \
-                    OR m.state = 'posted' \
-                       AND EXISTS (SELECT 1 FROM account_move_line l \
-                                   WHERE l.move_id = m.id AND l.date = m.date \
-                                     AND l.write_date < b.create_date))) \
+               AND m.move_type IN {BILLS} \
+               AND (b.write_date > b.create_date AND m.create_date < b.write_date \
+                    OR m.create_date < b.create_date \
+                       AND (EXISTS (SELECT 1 FROM res_partner_bank o \
+                                    JOIN res_partner h ON h.id = o.partner_id \
+                                    WHERE h.commercial_partner_id = p.commercial_partner_id \
+                                      AND o.create_date < b.create_date) \
+                            OR m.state = 'posted' \
+                               AND EXISTS (SELECT 1 FROM account_move_line l \
+                                           WHERE l.move_id = m.id AND l.date = m.date \
+                                             AND l.write_date < b.create_date)))) \
          ) v ON true \
-         WHERE ($3::timestamp IS NULL OR b.write_date >= $3::timestamp) \
+         WHERE ($4 OR b.write_date >= $3::timestamp) \
            AND NOT EXISTS (SELECT 1 FROM account_exception_bank s \
                            WHERE s.company_id = $1 AND s.bank_id = b.id)"
     )
@@ -63,7 +74,7 @@ static ADDED: LazyLock<String> = LazyLock::new(|| {
 /// leaves number, holder and owner alone (its order, the bank's name, archiving) changes nothing.
 ///
 /// Accounts have no index on the time they were written. They are read one after the other: a
-/// small table, once in a run. Parameters: as above; the first time, no account has changed.
+/// small table, once in a run. Parameters: company, user, the time up to which accounts were read.
 static CHANGED: LazyLock<String> = LazyLock::new(|| {
     let differs = |values: &str| {
         format!("ROW(b.number, b.holder, b.partner_id) IS DISTINCT FROM ROW({values})")
@@ -121,8 +132,9 @@ static BILLS_TO_PAY: LazyLock<String> = LazyLock::new(|| {
 });
 
 /// Compares the bank accounts written since `mark` with their verified values, keeps a finding on
-/// each bill that pays to a changed one and closes the findings of changes that are gone. Returns
-/// how many findings are new.
+/// each bill that pays to a changed one and closes the findings of changes that are gone. The
+/// first time, when there is no `mark` yet, it looks back to the day the checks start from.
+/// Returns how many findings are new.
 ///
 /// A finding stays open when its bill is paid before anybody looked: the money went to an account
 /// that nobody verified.
@@ -132,9 +144,22 @@ pub(crate) async fn changed(
     mark: Option<DateTime>,
 ) -> Result<i64> {
     let uid = tx.env().uid();
-    for statement in [&ADDED, &CHANGED] {
-        tx.execute(statement, &[&company.id, &uid, &mark]).await?;
-    }
+    let since: DateTime = match mark {
+        Some(mark) => mark,
+        None => tx
+            .query(
+                "SELECT $1::date::timestamp AT TIME ZONE $2::text AT TIME ZONE 'UTC'",
+                &[&company.scan_from, &company.time_zone],
+            )
+            .await?
+            .first()
+            .ok_or_else(|| Error::invariant("A date returned no row."))?
+            .try_get(0)
+            .map_err(db)?,
+    };
+    tx.execute(&ADDED, &[&company.id, &uid, &since, &mark.is_none()])
+        .await?;
+    tx.execute(&CHANGED, &[&company.id, &uid, &since]).await?;
     tx.invalidate_model("account.exception.bank", None).await?;
     let gone = format!(
         "e.kind = 'bank' AND NOT EXISTS ( \
@@ -164,6 +189,28 @@ pub(crate) async fn changed(
         })
         .collect::<Result<Vec<Json>>>()?;
     store::store(tx, company, found).await
+}
+
+/// Those of the open `exceptions` whose change the caller made. Who changed a bank account cannot
+/// also verify it.
+pub(crate) async fn own_changes(tx: &mut Transaction, exceptions: &Records) -> Result<Vec<i64>> {
+    if exceptions.env().su() {
+        return Ok(Vec::new());
+    }
+    tx.query(
+        &format!(
+            "SELECT e.id::int8 FROM account_exception e JOIN account_move m ON m.id = e.move_id \
+             JOIN account_exception_bank s \
+               ON s.company_id = e.company_id AND s.bank_id = e.partner_bank_id \
+             WHERE e.id = ANY($1::int8[]) AND e.kind = 'bank' AND e.state = 'open' \
+               AND s.changed_by = $2 AND e.signature = {SIGNATURE}"
+        ),
+        &[&exceptions.ids(), &exceptions.env().uid()],
+    )
+    .await?
+    .iter()
+    .map(|row| row.try_get(0).map_err(db))
+    .collect()
 }
 
 /// What "No action needed" on the findings `decided` means for the bank accounts they are about:

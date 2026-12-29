@@ -207,7 +207,7 @@ pub struct Exception {
     pub partner_bank_id: Option<RecId>,
     #[field(char, readonly = true, string = "New Account Number")]
     pub bank_number: Option<Arc<str>>,
-    /// Empty for an account that was added.
+    /// Empty for an account that was added, or that changed before the check first read it.
     #[field(char, readonly = true, string = "Previous Account Number")]
     pub bank_previous: Option<Arc<str>>,
     #[field(datetime, readonly = true, string = "Changed On")]

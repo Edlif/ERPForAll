@@ -61,8 +61,8 @@ pub struct Scan {
 /// A company to check, as [`companies`] reads it.
 pub(crate) struct Company {
     pub(crate) id: i64,
-    scan_from: Date,
-    time_zone: String,
+    pub(crate) scan_from: Date,
+    pub(crate) time_zone: String,
     now: DateTime,
     pub(crate) currency_id: i64,
     pub(crate) decimals: i32,

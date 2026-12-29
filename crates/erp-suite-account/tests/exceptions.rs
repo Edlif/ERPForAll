@@ -841,9 +841,10 @@ async fn texts_body() {
                 ("bank_number", "'1234565678'"),
             ],
             "Vendor bank account changed",
-            "New account ending in 5678",
-            "The bank account of Contoh Supplier was added. It ends in 5678. Confirm the account \
-             with the vendor through a known contact before you pay.",
+            "New or changed account ending in 5678",
+            "The bank account of Contoh Supplier was added or changed. It ends in 5678, and no \
+             earlier number is known. Confirm the account with the vendor through a known contact \
+             before you pay.",
         ),
         (
             &[

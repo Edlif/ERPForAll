@@ -5,7 +5,7 @@
 //! People hold no right to write findings. Each method checks the group and that its caller may
 //! read the finding, and then writes by SQL ([`store::review`]). "No action needed" teaches the
 //! check, which looks up the findings that are in that state when it runs. For a changed bank
-//! account it says that the account was verified.
+//! account it says that the account was verified, which the person who changed it cannot say.
 
 use erp_addon_base::ir_actions::IrActionsServer;
 use erp_addon_base::server_action::{ActionResult, RunnerCtx};
@@ -16,7 +16,7 @@ use erp_sdk::{BoxFuture, Operation};
 use crate::finding::Exception;
 use crate::store::{self, Step};
 use crate::texts::Facts;
-use crate::{counted, db, notification, only_accounting_users};
+use crate::{banks, counted, db, notification, only_accounting_users};
 
 /// Longest note, as the prompts of the form allow it.
 const NOTE_CHARS: usize = 2000;
@@ -70,14 +70,25 @@ async fn decide_chosen(mut ctx: RunnerCtx<'_>, step: Step) -> Result<Option<Acti
     let chosen = ctx.records();
     only_accounting_users(ctx.tx(), chosen.env(), "review exceptions").await?;
     let readable = chosen.filtered_access(ctx.tx(), Operation::Read).await?;
-    let done = store::review(ctx.tx(), &readable, step, None).await?;
+    let own = if step == Step::NoAction {
+        banks::own_changes(ctx.tx(), &readable).await?
+    } else {
+        Vec::new()
+    };
+    let decidable = readable.ids().into_iter().filter(|id| !own.contains(id));
+    let decidable = readable.browse(decidable)?;
+    let done = store::review(ctx.tx(), &decidable, step, None).await?;
+    let number =
+        |len: usize| i64::try_from(len).map_err(|_| Error::invariant("Too many exceptions."));
+    let own = number(own.len())?;
     if done == 0 {
-        return Err(Error::user(
-            "None of the chosen exceptions waits for a review.",
-        ));
+        return Err(if own > 0 {
+            Error::access(banks::OWN_CHANGE)
+        } else {
+            Error::user("None of the chosen exceptions waits for a review.")
+        });
     }
-    let skipped =
-        i64::try_from(chosen.len()).map_err(|_| Error::invariant("Too many exceptions."))? - done;
+    let skipped = number(chosen.len())? - done - own;
     let mut message = counted(done, "exception", "exceptions");
     message.push_str(match step {
         Step::NoAction => {
@@ -86,6 +97,12 @@ async fn decide_chosen(mut ctx: RunnerCtx<'_>, step: Step) -> Result<Option<Acti
         }
         _ => " marked as corrected.",
     });
+    if own > 0 {
+        message.push_str(&format!(
+            " {own} left out: you changed the bank account yourself, so another accountant must \
+             confirm it with the vendor."
+        ));
+    }
     if skipped > 0 {
         message.push_str(&format!(
             " {skipped} skipped: only an exception to review can be decided."
@@ -121,6 +138,9 @@ async fn take(
         && let Some(reason) = store::stays_decided(tx, exception.int()?).await?
     {
         return Err(Error::user(reason));
+    }
+    if step == Step::NoAction && !banks::own_changes(tx, exception).await?.is_empty() {
+        return Err(Error::access(banks::OWN_CHANGE));
     }
     if store::review(tx, exception, step, note).await? == 0 {
         return Err(Error::user(refusal));
