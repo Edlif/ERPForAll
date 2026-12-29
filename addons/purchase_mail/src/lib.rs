@@ -179,9 +179,15 @@ impl PurchaseOrderThread {
             ));
         };
         let language = external_compose::partner_language(tx, Some(vendor)).await?;
-        let (subject, body) =
-            external_compose::document_text(tx, "receipt_reminder", language.as_deref(), &name, "")
-                .await?;
+        let (subject, body) = external_compose::document_text(
+            tx,
+            "receipt_reminder",
+            language.as_deref(),
+            order.as_records(),
+            &name,
+            "",
+        )
+        .await?;
         external_compose::send(
             tx,
             order.as_records(),

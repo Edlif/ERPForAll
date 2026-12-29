@@ -295,6 +295,10 @@ impl World {
     /// Email a contact from its chatter while the first company is current.
     /// Returns the delivery.
     async fn email(&self, contact: i64, subject: &str) -> i64 {
+        self.email_text(contact, subject, "See our offer.").await
+    }
+
+    async fn email_text(&self, contact: i64, subject: &str, body: &str) -> i64 {
         let mut tx = self.office(&[self.company, self.second]).await;
         let draft = create(
             &mut tx,
@@ -304,7 +308,7 @@ impl World {
                 ("res_id", Cell::Id(contact)),
                 ("email_to", Cell::Str("customer@example.test".into())),
                 ("subject", Cell::Str(subject.into())),
-                ("body", Cell::Str("See our offer.".into())),
+                ("body", Cell::Str(body.into())),
             ])],
         )
         .await[0];
@@ -1583,6 +1587,36 @@ fn a_notification_does_not_mix_with_the_email_of_its_document() {
         drop(tx);
         assert_eq!(world.receipt(lost[0]).await.0, "failed");
         assert_eq!(world.told(email, contact).await.1, vec![]);
+        world.db.cleanup().await.unwrap();
+    });
+}
+
+#[test]
+fn the_html_of_a_document_email_says_what_its_approved_text_says() {
+    run(async {
+        let world = World::new().await;
+        world.relay(Mode::Accept);
+        let contact = world.customer(world.company).await;
+        let own = "https://erp.example.test/erp/action-1?cids=1&active_id=2";
+        let body = format!(
+            "Hi <b>Rina</b>,\nsee {own}.\nNot https://erp.example.test.other.test/x or https://other.test/"
+        );
+        world.email_text(contact, "Offer 7", &body).await;
+        world.work().await;
+        let sent = world.sent();
+        assert_eq!(sent.len(), 1);
+        assert_eq!(sent[0].body, body);
+        let own = own.replace('&', "&amp;");
+        assert_eq!(
+            sent[0].html.as_deref(),
+            Some(
+                format!(
+                    "<div>Hi &lt;b&gt;Rina&lt;/b&gt;,<br>see <a href=\"{own}\">{own}</a>.<br>\
+                     Not https://erp.example.test.other.test/x or https://other.test/</div>"
+                )
+                .as_str()
+            )
+        );
         world.db.cleanup().await.unwrap();
     });
 }

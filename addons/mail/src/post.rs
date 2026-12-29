@@ -382,7 +382,7 @@ pub(crate) fn escape_into(out: &mut String, text: &str) {
 
 /// `text` escaped, with each line break (`\r\n`, `\r` or `\n`, one break each) written as `<br>`:
 /// the text segments of a body, never the text of a mention anchor.
-fn escape_text_into(out: &mut String, text: &str) {
+pub(crate) fn escape_text_into(out: &mut String, text: &str) {
     let mut chars = text.chars().peekable();
     let mut run = String::new();
     while let Some(c) = chars.next() {

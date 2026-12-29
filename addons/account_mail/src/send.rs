@@ -91,7 +91,8 @@ impl AccountMoveThread {
         let total =
             external_compose::money_text(tx, record, "amount_total", lang.as_deref()).await?;
         let (subject, body) =
-            external_compose::document_text(tx, template, lang.as_deref(), &name, &total).await?;
+            external_compose::document_text(tx, template, lang.as_deref(), record, &name, &total)
+                .await?;
         Ok(Value::Json(Arc::new(
             json!({"type":"ir.actions.act_window","name":title,"res_model":"account.invoice.email","target":"new","views":[[false,"form"]],"context":{"default_move_id":record.ids()[0],"default_email_to":email,"default_subject":subject,"default_body":body}}),
         )))

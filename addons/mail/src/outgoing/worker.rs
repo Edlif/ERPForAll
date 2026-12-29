@@ -2,11 +2,12 @@
 //! A fenced database chunk reserves the delivery; the relay runs outside the transaction.
 
 use super::{KIND, OutgoingAttachment, invalid_row};
+use crate::post::escape_text_into;
 use erp_sdk::jobs::{
     ChunkResult, HandlerRef, JobContext, JobError, JobHandler, JobKindDecl, RunOutcome,
 };
 use erp_sdk::prelude::*;
-use erp_sdk::{BoxFuture, Operation};
+use erp_sdk::{BoxFuture, Operation, PublicOrigin};
 use std::sync::Mutex;
 use std::time::Duration;
 
@@ -134,7 +135,7 @@ async fn reserve(tx: &mut Transaction, id: i64, job: &str) -> Result<Reservation
                 refusal = "The source record is unavailable or the sender lost write access.";
                 let source = env.records(&model)?.browse([record])?;
                 source.check_access(tx, Operation::Write).await?;
-                let prepared = if tx.has_method(source.model_id(), "_outgoing_email_prepare") {
+                let mut prepared = if tx.has_method(source.model_id(), "_outgoing_email_prepare") {
                     refusal = "The source document no longer permits this delivery.";
                     source
                         .call::<_, Prepared>(
@@ -146,7 +147,13 @@ async fn reserve(tx: &mut Transaction, id: i64, job: &str) -> Result<Reservation
                 } else {
                     Prepared::default()
                 };
-                (content(2)?, content(3)?, prepared)
+                let body = content(3)?;
+                if prepared.html.is_none() {
+                    let origin = env.optional_generation_attachment::<PublicOrigin>()?;
+                    let origin = origin.as_ref().map(|origin| origin.0.as_str());
+                    prepared.html = Some(html(&body, origin));
+                }
+                (content(2)?, body, prepared)
             };
             refusal = "No outbound mail transport is installed on this server.";
             let transport = env.generation_attachment::<TransportService>()?;
@@ -206,6 +213,28 @@ async fn reserve(tx: &mut Transaction, id: i64, job: &str) -> Result<Reservation
         attachments,
     };
     Ok(Reservation::Send(relay, Box::new(envelope), attempt))
+}
+
+/// The approved plain text as HTML. Nothing of the text can open a tag, and only an address on our
+/// own `origin` becomes a link.
+fn html(text: &str, origin: Option<&str>) -> String {
+    let own = origin.map(|origin| format!("{}/", origin.trim_end_matches('/')));
+    let mut out = String::from("<div>");
+    for word in text.split_inclusive(char::is_whitespace) {
+        let mut rest = word;
+        if own.as_ref().is_some_and(|own| word.starts_with(own)) {
+            // The full stop or bracket after an address belongs to the sentence.
+            let address = word
+                .trim_end()
+                .trim_end_matches(['.', ',', ';', ':', '!', '?', ')', '"', '\'']);
+            let mut link = String::new();
+            escape_text_into(&mut link, address);
+            out.push_str(&format!("<a href=\"{link}\">{link}</a>"));
+            rest = &word[address.len()..];
+        }
+        escape_text_into(&mut out, rest);
+    }
+    out + "</div>"
 }
 
 async fn record_result(

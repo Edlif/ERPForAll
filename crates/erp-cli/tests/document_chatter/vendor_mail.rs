@@ -287,6 +287,8 @@ fn a_vendor_is_emailed_the_request_the_order_and_one_reminder() {
             .unwrap()[0]
             .get(0);
         assert!(sent[2].2.contains(&expected), "{sent:?}");
+        assert!(!sent[2].2.contains('{'), "{sent:?}");
+        assert!(!sent[2].2.ends_with("Best regards,"), "{sent:?}");
         assert_eq!(sent[2].4, Vec::<String>::new());
         let reminded = "mail_reminder_confirmed";
         assert_eq!(value(&mut tx, &order, reminded).await, Cell::Bool(true));

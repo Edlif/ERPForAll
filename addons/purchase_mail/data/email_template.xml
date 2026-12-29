@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <erp><data noupdate="1">
-  <!-- {date} is the expected arrival; a reminder has no total -->
+  <!-- {date} is the expected arrival; a reminder has no total. A scheduled job sends it too, so the company signs it -->
   <record id="email_template_receipt_reminder" model="mail.document.template">
     <field name="name">Receipt reminder</field><field name="code">receipt_reminder</field>
     <field name="subject">Delivery of purchase order {document}</field>
@@ -8,6 +8,7 @@
 
 We expect the goods of our purchase order {document} on {date}. Please tell us in good time if this date changes.
 
-Best regards,</field>
+Best regards,
+{company}</field>
   </record>
 </data></erp>

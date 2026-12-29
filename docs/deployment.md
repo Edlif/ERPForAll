@@ -924,7 +924,9 @@ password_file = "credentials/sales-smtp"
 
 The password file must be a regular mode-600 file, relative to the server configuration or
 absolute. In **Technical → Messaging → Outgoing Mail Servers**, create a route for the
-company, enter its profile name, sender address and optional Reply-To address. A shared
+company, enter its profile name, sender address and optional Reply-To address. **Sender name** is
+the name that recipients see next to the sender address on every email of the route, test emails
+and notifications included; without one they see the name of the company. A shared
 deployment profile such as `default` requires an explicit route in each authorized company.
 
 Use **Test connection** to check the handshake and authentication. To verify delivery, enter a test
@@ -961,3 +963,8 @@ jobs, the age of the oldest due email, and its most recent delivery error. Worke
 to the server handling the request. The **Outgoing Email** form links a recipient's delivery
 to the source document, job, and individual attempts. Before enabling a second company, send a
 quotation and a posted invoice to a test mailbox and verify the sender, document, and PDF.
+
+The email of a document has the approved plain text and an HTML version of the same text. The HTML
+is made when the email leaves: it adds no wording, and only addresses that start with
+`public_origin` become links. Emails that were queued before an upgrade leave with both as well.
+There is no HTML editor for these texts.

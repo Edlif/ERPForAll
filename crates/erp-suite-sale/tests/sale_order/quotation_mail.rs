@@ -90,6 +90,17 @@ fn a_sent_quotation_answers_with_a_success_notice_the_dialog_accepts() {
             .unwrap()
             .browse([dialog["res_id"].as_i64().unwrap()])
             .unwrap();
+        let body = text(&mut tx, &dialog, "body").await;
+        let company = env
+            .records("res.company")
+            .unwrap()
+            .browse([world.company])
+            .unwrap();
+        let company = text(&mut tx, &company, "name").await;
+        assert!(
+            body.contains(&format!("\n\nBest regards,\nseller\n{company}")),
+            "{body}"
+        );
         let recipient = RawVals::new().set_cell("email_to", Cell::Str("buyer@example.test".into()));
         dialog.write(&mut tx, recipient).await.unwrap();
 

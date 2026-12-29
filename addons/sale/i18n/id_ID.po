@@ -9,5 +9,5 @@ msgid "Quotation {document}"
 msgstr "Penawaran {document}"
 
 #: model:mail.document.template,body:sale.email_template_quotation
-msgid "Hello,\n\nPlease find attached your quotation {document} totaling {total}.\n\nBest regards,"
-msgstr "Halo,\n\nTerlampir penawaran {document} dengan total {total}.\n\nSalam,"
+msgid "Hello,\n\nPlease find attached your quotation {document} totaling {total}.\n\nBest regards,\n{sender}\n{company}"
+msgstr "Halo,\n\nTerlampir penawaran {document} dengan total {total}.\n\nSalam,\n{sender}\n{company}"

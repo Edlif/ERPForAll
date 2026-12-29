@@ -29,6 +29,7 @@ impl RelayConfig {
 }
 pub(crate) struct Relay {
     profile: Arc<SmtpProfile>,
+    name: String,
     sender: Address,
     reply: Option<Address>,
 }
@@ -76,8 +77,9 @@ pub(crate) async fn resolve(
 ) -> Result<Relay> {
     let rows = tx
         .query(
-            "SELECT profile::text, sender::text, reply_to::text
-         FROM mail_smtp_relay WHERE company_id = $1::bigint
+            "SELECT r.profile::text, r.sender::text, r.reply_to::text,
+                COALESCE(NULLIF(btrim(r.sender_name), ''), c.name)::text
+         FROM mail_smtp_relay r JOIN res_company c ON c.id = r.company_id WHERE r.company_id = $1::bigint
            AND NOT EXISTS (SELECT 1 FROM ir_config_parameter
                             WHERE key = 'database.neutralized' AND value = 'true')",
             &[&company],
@@ -100,6 +102,7 @@ pub(crate) async fn resolve(
         .transpose()?;
     Ok(Relay {
         profile,
+        name: row.try_get(3).map_err(invalid)?,
         sender,
         reply,
     })
@@ -127,7 +130,7 @@ fn message(relay: &Relay, msg: Message, to: Address) -> Result<Vec<u8>> {
         return Err(invalid());
     }
     let mut builder = lettre::Message::builder()
-        .from(Mailbox::new(None, relay.sender.clone()))
+        .from(Mailbox::new(Some(relay.name.clone()), relay.sender.clone()))
         .to(Mailbox::new(None, to))
         .message_id(Some(format!("<{}>", msg.message_id)))
         .subject(msg.subject);

@@ -84,7 +84,7 @@ async fn two_workers_submit_each_frozen_document_once_via_its_company_relay() {
         .await
         .unwrap();
     let mut routes = Vec::new();
-    let mut deliveries: Vec<(i64, i64, &str, JoinHandle<String>)> = Vec::new();
+    let mut deliveries: Vec<(i64, i64, &str, String, JoinHandle<String>)> = Vec::new();
     let cases = [
         ("250 OK\r\n", Some("250 queued\r\n"), "accepted"),
         ("250 OK\r\n", Some("250 queued\r\n"), "accepted"),
@@ -94,11 +94,17 @@ async fn two_workers_submit_each_frozen_document_once_via_its_company_relay() {
     ];
     for (number, (rcpt, ack, outcome)) in cases.into_iter().enumerate() {
         let company:i64=setup.query("INSERT INTO res_company(tz,name,currency_id,active) VALUES ('UTC',$1::text,$2::bigint,true) RETURNING id::bigint",&[&format!("Mail company {number}"),&currency]).await.unwrap()[0].get(0);
-        setup.execute("INSERT INTO mail_smtp_relay(name,company_id,profile,sender) VALUES ('Test relay',$1::bigint,$2::text,$3::text)",&[&company,&format!("relay{company}"),&format!("sender{company}@example.test")]).await.unwrap();
+        setup.execute("INSERT INTO mail_smtp_relay(name,company_id,profile,sender,sender_name) VALUES ('Test relay',$1::bigint,$2::text,$3::text,$4::text)",&[&company,&format!("relay{company}"),&format!("sender{company}@example.test"),&(number==0).then_some("Sales desk")]).await.unwrap();
         let message:i64=setup.query("INSERT INTO mail_message(model,res_id,message_type,message_id,is_internal) VALUES ('res.company',$1::bigint,'email_outgoing',$2::text,false) RETURNING id::bigint",&[&company,&format!("<document-{company}@example.test>")]).await.unwrap()[0].get(0);
         let (port, server) = smtp::tests::listen(rcpt, ack).await;
         routes.push((company, port));
-        deliveries.push((company, message, outcome, server));
+        // Without a sender name the company signs its emails.
+        let from = if number == 0 {
+            "Sales desk".to_owned()
+        } else {
+            format!("Mail company {number}")
+        };
+        deliveries.push((company, message, outcome, from, server));
     }
     setup.commit().await.unwrap();
     let orm = h
@@ -116,7 +122,7 @@ async fn two_workers_submit_each_frozen_document_once_via_its_company_relay() {
         .unwrap();
     let runner = JobRunner::builder(orm.clone(), Resolver).build().unwrap();
     let other = JobRunner::builder(orm.clone(), Resolver).build().unwrap();
-    for (company, message, _, _) in &deliveries {
+    for (company, message, _, _, _) in &deliveries {
         let mut tx = orm
             .begin_opts(BeginOptions::for_principal(principal(
                 CompanyId::new(*company).unwrap(),
@@ -133,7 +139,7 @@ async fn two_workers_submit_each_frozen_document_once_via_its_company_relay() {
             company_id: *company,
             message_id: *message,
             subject: "Your document",
-            body: "See attached PDF.",
+            body: "See <b>the</b> PDF & more.",
             recipients: &recipients,
             attachments: &files,
         };
@@ -167,7 +173,7 @@ async fn two_workers_submit_each_frozen_document_once_via_its_company_relay() {
     }
     assert_eq!(claimed, cases.len() as u32);
     let mut tx = h.begin().await.unwrap();
-    for (company, message, expected, server) in deliveries {
+    for (company, message, expected, from, server) in deliveries {
         let state: String = tx
             .query(
                 "SELECT state::text FROM mail_outgoing WHERE message_id=$1::bigint",
@@ -185,6 +191,18 @@ async fn two_workers_submit_each_frozen_document_once_via_its_company_relay() {
         assert!(content.contains(&format!("RCPT TO:<customer{company}@example.test>")));
         if matches!(expected, "accepted" | "uncertain") {
             assert!(content.contains(&format!("Document-{company}.pdf")));
+            assert!(
+                content.contains(&format!(
+                    "From: \"{from}\" <sender{company}@example.test>\r\n"
+                )),
+                "{content}"
+            );
+            assert!(content.contains("See <b>the</b> PDF & more."), "{content}");
+            assert!(
+                content.contains("See &lt;b&gt;the&lt;/b&gt; PDF &amp; more."),
+                "{content}"
+            );
+            assert!(content.contains("multipart/alternative"), "{content}");
             assert!(content.contains("application/pdf"));
             assert!(
                 content.contains(

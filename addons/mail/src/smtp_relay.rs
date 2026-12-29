@@ -20,6 +20,12 @@ pub struct MailSmtpRelay {
     pub profile: Option<Arc<str>>,
     #[field(char, required = true)]
     pub sender: Option<Arc<str>>,
+    #[field(
+        char,
+        string = "Sender name",
+        help = "Shown as the sender of every email. Without it, the name of the company is shown."
+    )]
+    pub sender_name: Option<Arc<str>>,
     #[field(char)]
     pub reply_to: Option<Arc<str>>,
     #[field(char)]

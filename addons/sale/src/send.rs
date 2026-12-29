@@ -135,6 +135,7 @@ impl SaleQuotationSend {
                     tx,
                     "quotation",
                     lang.as_deref(),
+                    &order,
                     &oname,
                     &total,
                 )

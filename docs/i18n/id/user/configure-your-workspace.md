@@ -8,7 +8,7 @@ kind: "task"
 module: "base"
 version: "next"
 lang: "id"
-source_hash: "7b41ba431d08858fe0e9c0f66923eb48ff5f7d3530ced84c83576c6cbd55b42c"
+source_hash: "93b90ca04f543e8880bb70ac54a5a0ef8e639d46225cb6b6d16bb43addc6a756"
 models: []
 rpc: []
 spec_ids: []
@@ -169,8 +169,9 @@ Klik **Discuss** pada bilah navigasi atas (atau buka **Discuss** dari App Switch
 * **Email Eksternal dari Chatter**: Pengguna dengan hak tulis pada dokumen dapat mengklik **Email…** di Chatter, memilih kontak penerima atau mengetik alamat email, melampirkan berkas dari dokumen tersebut, lalu mengklik **Queue email**.
 * **Kirim Penawaran & Faktur via Email**: **Quotations** (draf/terkonfirmasi) dan **Customer Invoices** terposting menyediakan **Send by Email** yang otomatis melampirkan PDF dokumen terformat. Gunakan **Preview PDF** untuk memeriksa PDF persis sebelum masuk antrean kirim (jika dokumen diubah setelah pratinjau, buang draf lalu buka ulang agar PDF diperbarui).
 * **Mengirim RFQ dan pesanan pembelian**. Klik **Send by Email** pada RFQ atau pesanan yang sudah dikonfirmasi untuk mengirim dokumen beserta PDF kepada pemasok. RFQ berstatus **RFQ Sent** begitu email masuk antrean.
-* **Templat email, relay SMTP dan antrean**. Administrator dapat mengatur relay SMTP per perusahaan, menyunting **Document Email Templates** dalam bahasa penerima dengan `{document}` dan `{total}` (total beserta mata uangnya), memantau pengiriman atau mencoba ulang lewat **Settings → Technical → Messaging → Outgoing Email / Outgoing Mail Queue**.
+* **Templat email, relay SMTP dan antrean**. Administrator dapat mengatur relay SMTP per perusahaan, menyunting **Document Email Templates** dalam bahasa penerima dengan `{document}`, `{total}` (total beserta mata uangnya), `{sender}` (pengguna yang mengirim), dan `{company}` (nama perusahaan), memantau pengiriman atau mencoba ulang lewat **Settings → Technical → Messaging → Outgoing Email / Outgoing Mail Queue**.
 * **Notifikasi lewat email**. Pilih cara menerima kabar pesan baru di **My Preferences → Notifications**. Setelah administrator mengaktifkan **Send notifications by email** di **Settings → Technical → Messaging → Outgoing Mail Servers**, pengguna perusahaan itu yang memilih email menerima nama penulis, nama dokumen, isi pesan, dan tautannya. Untuk percakapan pribadi, email hanya memuat nama penulis dan tautan. Sistem tidak mengirim apa pun tentang dokumen yang tidak boleh lagi Anda baca. Balas pesan di ERPForAll, karena balasan email tidak masuk ke dokumen.
+* **Nama pengirim dan tampilan email**. Penerima melihat **Sender name** dari relay, atau nama perusahaan Anda jika kolom itu kosong. Setiap email dokumen memuat teks yang disetujui sebagai teks biasa dan HTML sederhana. Belum ada pengaturan perusahaan untuk gaya tata letak, teks kepala, warna, dan huruf pada PDF lampiran.
 * **Email yang belum tiba**. Periksa status setiap alamat di bawah pesan Anda dalam Chatter untuk mengetahui apakah email terkirim, tertunda, atau gagal. Setelah penolakan sementara, sistem mencoba lagi selama sekitar lima jam. Jika pesan gagal dikirim atau ada kemungkinan tidak sampai, Anda menerima aktivitas pada dokumen terkait dengan alasan dan langkah berikutnya.
 
 <a id="ai-workspace-safe-drafts"></a>

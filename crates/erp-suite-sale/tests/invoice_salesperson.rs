@@ -836,6 +836,11 @@ fn posted_credit_notes_use_their_own_email_template() {
                     .unwrap()
                     .contains(&format!("your {} {number}", label.to_lowercase()))
             );
+            // The sender and the company sign below the closing words.
+            let signed = defaults["default_body"].as_str().unwrap();
+            let signature = signed.split_once("Best regards,\n").unwrap().1;
+            assert_eq!(signature.lines().count(), 2, "{signed}");
+            assert!(!signed.contains('{'), "{signed}");
         }
         let (_, bill) = vendor_bill(&f, &mut tx, RawVals::new()).await;
         let error = bill.call::<(), Value>(&mut tx, open, ()).await.unwrap_err();

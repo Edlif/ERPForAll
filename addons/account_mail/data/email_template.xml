@@ -7,7 +7,9 @@
 
 Please find attached your invoice {document} totaling {total}.
 
-Best regards,</field>
+Best regards,
+{sender}
+{company}</field>
   </record>
   <record id="email_template_credit_note" model="mail.document.template">
     <field name="name">Customer credit note</field><field name="code">customer_credit_note</field>
@@ -16,6 +18,8 @@ Best regards,</field>
 
 Please find attached your credit note {document} totaling {total}.
 
-Best regards,</field>
+Best regards,
+{sender}
+{company}</field>
   </record>
 </data></erp>

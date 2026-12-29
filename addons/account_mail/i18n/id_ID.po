@@ -9,13 +9,13 @@ msgid "Invoice {document}"
 msgstr "Faktur {document}"
 
 #: model:mail.document.template,body:account_mail.email_template_invoice
-msgid "Hello,\n\nPlease find attached your invoice {document} totaling {total}.\n\nBest regards,"
-msgstr "Halo,\n\nTerlampir faktur {document} dengan total {total}.\n\nSalam,"
+msgid "Hello,\n\nPlease find attached your invoice {document} totaling {total}.\n\nBest regards,\n{sender}\n{company}"
+msgstr "Halo,\n\nTerlampir faktur {document} dengan total {total}.\n\nSalam,\n{sender}\n{company}"
 
 #: model:mail.document.template,subject:account_mail.email_template_credit_note
 msgid "Credit note {document}"
 msgstr "Nota kredit {document}"
 
 #: model:mail.document.template,body:account_mail.email_template_credit_note
-msgid "Hello,\n\nPlease find attached your credit note {document} totaling {total}.\n\nBest regards,"
-msgstr "Halo,\n\nTerlampir nota kredit {document} dengan total {total}.\n\nSalam,"
+msgid "Hello,\n\nPlease find attached your credit note {document} totaling {total}.\n\nBest regards,\n{sender}\n{company}"
+msgstr "Halo,\n\nTerlampir nota kredit {document} dengan total {total}.\n\nSalam,\n{sender}\n{company}"

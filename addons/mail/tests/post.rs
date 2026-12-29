@@ -1383,21 +1383,64 @@ async fn document_email_templates_keep_document_names_literal_and_fields_editabl
             .set_cell("code", text("test_invoice"))
             .set_cell("name", text("Invoice"))
             .set_cell("subject", text("Invoice {document}"))
-            .set_cell("body", text("{total} for {document}")),
+            .set_cell(
+                "body",
+                text("{total} for {document}\n{sender}, {company} {other}"),
+            ),
     )
     .await;
-    let result = document_text(&mut tx, "test_invoice", None, "INV/{total}", "9.50")
+    let currency = erp_testkit::fixtures::seed_currency_in(&mut tx)
         .await
         .unwrap();
+    let company: i64 = tx
+        .query(
+            "INSERT INTO res_company (tz, name, currency_id) VALUES ('UTC', 'PT {sender}', $1) \
+             RETURNING id::int8",
+            &[&currency],
+        )
+        .await
+        .unwrap()[0]
+        .get(0);
+    tx.execute(
+        "INSERT INTO res_users (id, name, login, active) VALUES (1, 'Ann {document}', 'ann', true) \
+         ON CONFLICT (id) DO UPDATE SET name = excluded.name",
+        &[],
+    )
+    .await
+    .unwrap();
+    let customer = create(
+        &mut tx,
+        "res.partner",
+        RawVals::new()
+            .set_cell("name", text("Customer"))
+            .set_cell("company_id", Cell::Id(company)),
+    )
+    .await;
+    let customer = tx
+        .env()
+        .records("res.partner")
+        .unwrap()
+        .browse([customer])
+        .unwrap();
+    let result = document_text(
+        &mut tx,
+        "test_invoice",
+        None,
+        &customer,
+        "INV/{total}",
+        "9.50",
+    )
+    .await
+    .unwrap();
     assert_eq!(
         result,
         (
             "Invoice INV/{total}".to_owned(),
-            "9.50 for INV/{total}".to_owned()
+            "9.50 for INV/{total}\nAnn {document}, PT {sender} {other}".to_owned()
         )
     );
     assert!(
-        document_text(&mut tx, "missing", None, "sample", "0")
+        document_text(&mut tx, "missing", None, &customer, "sample", "0")
             .await
             .is_err()
     );
