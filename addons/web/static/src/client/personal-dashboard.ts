@@ -500,7 +500,8 @@ export async function mountPersonalDashboard(env: ClientActionEnvironment, host:
   return {
     captureState: () => filters,
     edits: {
-      busy: () => writing || [...slots.values()].some(busy),
+      // Scrolling mounts more cards. Their first read can be disposed on navigation.
+      busy: () => writing || [...slots.values()].some(s => s.loaded && busy(s)),
       dirty: () => editing && !same(cards, board.cards) || [...slots.values()].some(dirty),
       save: async () => {
         for (const s of slots.values()) if (dirty(s)) await s.controller!.save();

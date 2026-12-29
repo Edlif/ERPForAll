@@ -1282,6 +1282,35 @@ test("a dashboard KPI opens a full-page list and restores the temporary filter o
   expect(of("erp_save_personal_dashboard")).toHaveLength(0);
 });
 
+test("a chart click still opens its records while scrolling starts another card's first read", async () => {
+  let reveal!: () => void;
+  vi.stubGlobal("IntersectionObserver", class {
+    constructor(private readonly callback: (entries: { target: Element; isIntersecting: boolean }[]) => void) {}
+    observe(target: Element) { reveal = () => this.callback([{ target, isIntersecting: true }]); }
+    unobserve() {}
+    disconnect() {}
+  });
+  const cards = Array.from({ length: 5 }, (_, n) => ({
+    id: `00000000-0000-4000-8000-00000000000${n + 1}`, title: "Notes", model: "t.note",
+    width: 3, height: 3, route: { action: "20", view_type: "pivot" },
+    chart: { mode: "plot", groups: ["priority"], details: [], legend: "none", order: "default",
+      series: [{ measure: "__count", kind: "bar", axis: "left", digits: 0, label: "", color: "#123456" }] }
+  }));
+  const { root, of } = await startApp("/erp/action-30", { personal: { revision: 1, cards } });
+  await vi.waitFor(() => expect(root.querySelectorAll(".pc-area")).toHaveLength(4));
+  const reads = of("formatted_read_grouping_sets").length;
+  let finish!: () => void;
+  holdReads = new Promise<void>(resolve => { finish = resolve; });
+  try {
+    reveal();
+    await vi.waitFor(() => expect(of("formatted_read_grouping_sets")).toHaveLength(reads + 1));
+    root.querySelector('.pc-area rect[aria-label*="High"]')!.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+    await vi.waitFor(() => expect(root.querySelector(".list-table")).not.toBeNull());
+    expect(root.querySelector(".personal-dashboard")).toBeNull();
+    expect(of("web_search_read").at(-1)?.body["domain"]).toEqual([["priority", "=", "high"]]);
+  } finally { finish(); }
+});
+
 test("a dashboard pivot cell opens the matching rows in the main window", async () => {
   const personal = { revision: 1, cards: [{ id: "00000000-0000-4000-8000-000000000007",
     title: "Notes", model: "t.note", width: 6, height: 5, route: { action: "20", view_type: "pivot" } }] };
