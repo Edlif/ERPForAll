@@ -51,7 +51,7 @@ fn sales_and_hr_manager_can_open_order_line_delivery_history() {
         )
         .await;
         for kind in ["list", "form"] {
-            form(
+            let shown = form(
                 &mut tx,
                 "sale.timesheet.history.delivery",
                 Value::False,
@@ -59,23 +59,31 @@ fn sales_and_hr_manager_can_open_order_line_delivery_history() {
                 "quantity",
             )
             .await;
+            assert!(!shown.to_string().contains("time_invoice_refs"), "{kind}");
         }
         tx.rollback().await.unwrap();
         drop(tx);
 
-        // An accountant also sees the original invoice references, a JSON document.
+        // Only an accountant also sees the original invoice references, a JSON document.
         let mut tx = orm
             .begin(erp_orm::UserId::new(accountant).unwrap())
             .await
             .unwrap();
-        form(
+        let shown = form(
             &mut tx,
             "sale.timesheet.history.delivery",
             Value::False,
             "form",
-            r#""widget":"json""#,
+            "time_invoice_refs",
         )
         .await;
+        let references = shown["views"][0]["nodes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|node| node["field"]["name"] == "time_invoice_refs")
+            .unwrap();
+        assert_eq!(references["widget"], "json");
         tx.rollback().await.unwrap();
         db.cleanup().await.unwrap();
     });

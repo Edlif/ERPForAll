@@ -91,8 +91,15 @@ async fn create(tx: &mut Transaction, model: &str, vals: RawVals) -> Records {
         .await
         .unwrap()
 }
-/// Compile each view with the human web contract and its real user's access rules.
-async fn form(tx: &mut Transaction, model: &str, view: Value, kind: &str, control: &str) {
+/// Compile each view with the human web contract and its real user's access rules, check that it holds `control` and
+/// return its description.
+async fn form(
+    tx: &mut Transaction,
+    model: &str,
+    view: Value,
+    kind: &str,
+    control: &str,
+) -> std::sync::Arc<erp_sdk::serde_json::Value> {
     let r = tx.env().records(model).unwrap();
     let views = vec![Value::list([view, Value::str(kind)])];
     let Value::Json(result) = r
@@ -110,6 +117,7 @@ async fn form(tx: &mut Transaction, model: &str, view: Value, kind: &str, contro
         result.to_string().contains(control),
         "{model} {kind} has no {control}"
     );
+    result
 }
 async fn user(tx: &mut Transaction, company: i64, name: &str, roles: &[i64]) -> i64 {
     let contact = create(

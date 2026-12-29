@@ -357,6 +357,17 @@ fn widget<'a>(
         None if matches!(field.ty, FieldType::Json) => "json",
         None => kind,
     };
+    if matches!(field.ty, FieldType::Json)
+        && matches!(
+            key,
+            "char" | "text" | "password" | "code" | "CopyClipboardText"
+        )
+    {
+        return Err(invalid(format!(
+            "Widget '{key}' holds text only and cannot render JSON field '{}.{}'.",
+            spec.name, field.name
+        )));
+    }
     let built_in = matches!(
         key,
         "char"
@@ -3853,24 +3864,37 @@ mod tests {
         );
     }
 
-    /// A JSON field without a widget gets the read-only `json` widget, which draws objects and lists; a widget the view
-    /// names stays, and a text field keeps its text box.
+    /// A JSON field without a widget gets the read-only `json` widget, which draws objects and lists; a widget that
+    /// holds text only is refused, and a text field keeps its text box.
     #[test]
-    fn json_field_defaults_to_json_widget() {
-        for (field, attrs, expected) in [
-            ("source", "", "json"),
-            ("source", r#"widget="code""#, "code"),
-            ("note", "", "text"),
-        ] {
-            for kind in ["form", "list"] {
-                let value = fixture_model(
-                    "h18.documents",
-                    &format!(r#"<{kind}><field name="{field}" {attrs}/></{kind}>"#),
-                    kind,
-                    &DescriptionBudget::new(),
-                )
-                .unwrap();
+    fn json_field_is_drawn_by_the_json_widget_and_never_by_a_text_box() {
+        let documents = |kind: &str, field: &str| {
+            fixture_model(
+                "h18.documents",
+                &format!("<{kind}><field {field}/></{kind}>"),
+                kind,
+                &DescriptionBudget::new(),
+            )
+        };
+        for kind in ["form", "list"] {
+            for (field, expected) in [
+                (r#"name="source""#, "json"),
+                (r#"name="source" widget="json""#, "json"),
+                (r#"name="note""#, "text"),
+                (r#"name="note" widget="code""#, "code"),
+            ] {
+                let value = documents(kind, field).unwrap();
                 assert_eq!(value["nodes"][1]["widget"], expected, "{kind} {field}");
+            }
+            for widget in ["char", "text", "password", "code", "CopyClipboardText"] {
+                let error =
+                    documents(kind, &format!(r#"name="source" widget="{widget}""#)).unwrap_err();
+                assert!(
+                    matches!(&error, ViewError::InvalidDescription(message) if *message == format!(
+                        "Widget '{widget}' holds text only and cannot render JSON field 'h18.documents.source'."
+                    )),
+                    "{kind} {widget}: {error:?}"
+                );
             }
         }
     }

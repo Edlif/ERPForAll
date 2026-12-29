@@ -29,7 +29,13 @@ export function recordExpressionValue(field: Field, value: unknown): ExprValue {
     return listVal(value.map(item => lineId(field, item)));
   }
   // A JSON field arrives as kind text with an object or a list.
-  if (field.kind === "text" && typeof value === "object") return jsonExpressionValue(value);
+  if (field.kind === "text" && typeof value === "object") {
+    try { return jsonExpressionValue(value, 0, undefined, false); }
+    catch (error) {
+      if (!(error instanceof ClientError)) throw error;
+      throw new ClientError(error.kind, `Field ${field.name} is too large or too deeply nested to be used in a condition.`);
+    }
+  }
   throw new ClientError("unsupported", `Field ${field.name} cannot be used in a button expression.`);
 }
 

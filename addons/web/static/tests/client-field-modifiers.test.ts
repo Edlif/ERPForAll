@@ -32,8 +32,11 @@ test("a condition tests whether a JSON field holds something", () => {
   const document: Field = {...field, name: "document", kind: "text"};
   const empty = decodeAst(parseBoundedJson(JSON.stringify({schema: 1, nodes: [{kind: "name", name: "document"}, {kind: "unary", op: "not", operand: 0}]})));
   const hidden = (value: unknown): boolean => effectiveField({...field, modifiers: {readonly: null, required: null, invisible: empty}}, [field, document], {document: value}).invisible === true;
-  for (const filled of [{lines: [{date: "2025-01-31", amount: "10.00"}]}, [{id: 7}], {"4": 100}]) expect(hidden(filled)).toBe(false);
+  // An `id` inside a document is a value like any other, not a link to a record.
+  for (const filled of [{lines: [{date: "2025-01-31", amount: "10.00"}]}, [{id: 7}], {"4": 100}, {id: 0, state: "draft"}]) expect(hidden(filled)).toBe(false);
   for (const nothing of [false, null, undefined, {}, []]) expect(hidden(nothing)).toBe(true);
+  let deep: unknown = []; for (let level = 0; level < 17; level++) deep = [deep];
+  for (const large of [deep, Array(4096).fill(1)]) expect(() => hidden(large)).toThrowError(expect.objectContaining({kind: "validation", message: "Cannot evaluate invisible for Name: Field document is too large or too deeply nested to be used in a condition."}));
 });
 
 test("scalar operands keep server readonly restrictions", () => {

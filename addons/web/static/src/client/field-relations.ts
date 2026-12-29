@@ -3,7 +3,8 @@ import { createContext, decodeAst, evalAst, parseBoundedJson, FALSE, NONE, boolV
 import type { Field } from "./metadata.js";
 import { ClientError } from "./transport.js";
 export interface ConversionBudget { nodes: number; bytes: number }
-export function expressionValue(value: unknown, depth = 0, budget: ConversionBudget = { nodes: 0, bytes: 0 }): ExprValue {
+/** `links` reads an object with a numeric `id` as that id, the form of a linked record; a JSON document holds none. */
+export function expressionValue(value: unknown, depth = 0, budget: ConversionBudget = { nodes: 0, bytes: 0 }, links = true): ExprValue {
   budget.nodes++;
   if (typeof value === "string") budget.bytes += new TextEncoder().encode(value).length;
   if (budget.nodes > 4096 || budget.bytes > 262144) throw new ClientError("validation", "Relation expression inputs exceed 4096 nodes or 262144 bytes.");
@@ -13,10 +14,10 @@ export function expressionValue(value: unknown, depth = 0, budget: ConversionBud
   if (typeof value === "boolean") return boolVal(value);
   if (typeof value === "string") return strVal(value);
   if (typeof value === "number" && Number.isFinite(value)) return Number.isSafeInteger(value) ? intVal(value) : floatVal(value);
-  if (Array.isArray(value) && value.length <= 4096) return listVal(value.map(item => expressionValue(item, depth + 1, budget)));
+  if (Array.isArray(value) && value.length <= 4096) return listVal(value.map(item => expressionValue(item, depth + 1, budget, links)));
   if (typeof value === "object" && value !== null && Object.keys(value).length <= 4096) {
-    if ("id" in value && typeof value.id === "number" && Number.isSafeInteger(value.id)) return intVal(value.id);
-    return dictVal(Object.entries(value).map(([key, item]) => { budget.bytes += new TextEncoder().encode(key).length; return [strVal(key), expressionValue(item, depth + 1, budget)] as const; }));
+    if (links && "id" in value && typeof value.id === "number" && Number.isSafeInteger(value.id)) return intVal(value.id);
+    return dictVal(Object.entries(value).map(([key, item]) => { budget.bytes += new TextEncoder().encode(key).length; return [strVal(key), expressionValue(item, depth + 1, budget, links)] as const; }));
   }
   throw new ClientError("validation", "Unsupported relation expression value.");
 }
