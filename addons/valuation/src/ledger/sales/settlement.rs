@@ -138,7 +138,8 @@ pub(in crate::ledger) async fn restate(
     let issues = tx
         .query(
             "SELECT d.id,d.product_id,d.book_id,d.sale_line_id,d.sale_root_move_id,d.lot_id,
-                d.journal_id,d.counterpart_account_id,d.delivered_cogs_id,d.analytic_account_id,s.amount
+                d.journal_id,d.counterpart_account_id,d.delivered_cogs_id,d.analytic_account_id,
+                s.amount-COALESCE(s.returned_amount,0)
          FROM stock_cost_issue_restatement s
          JOIN stock_cost_distribution d ON d.id=s.distribution_id AND d.company_id=s.company_id
          WHERE s.company_id=$1 AND s.adjustment_id=$2 AND d.delivered_cogs_id IS NOT NULL

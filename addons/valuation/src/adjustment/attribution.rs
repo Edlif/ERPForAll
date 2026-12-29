@@ -42,6 +42,13 @@ pub(crate) struct IssueRestatement {
     account_id: Option<RecId>,
     #[field(float, digits = 0, required = true)]
     amount: Decimal,
+    /// The part of `amount` that is posted to the cost of sales and never waits in interim.
+    #[field(
+        float,
+        digits = 0,
+        string = "Share of units returned to another warehouse"
+    )]
+    returned_amount: Decimal,
 }
 pub(super) async fn restate(
     tx: &mut Transaction,
@@ -50,11 +57,38 @@ pub(super) async fn restate(
     issue: i64,
     account: i64,
     amount: Decimal,
+    returned: Decimal,
 ) -> Result<()> {
     if !amount.is_zero() {
-        tx.execute("INSERT INTO stock_cost_issue_restatement (company_id,adjustment_id,distribution_id,account_id,amount) VALUES ($1,$2,$3,$4,$5)",&[&company,&doc,&issue,&account,&amount]).await?;
+        tx.execute("INSERT INTO stock_cost_issue_restatement (company_id,adjustment_id,distribution_id,account_id,amount,returned_amount) VALUES ($1,$2,$3,$4,$5,$6)",&[&company,&doc,&issue,&account,&amount,&returned]).await?;
     }
     Ok(())
+}
+
+/// Of a correction of these units of an issue, the share of the units that came back to another
+/// warehouse. They keep the cost they returned at, so their share is a cost of sales. Also returns
+/// the account for it when the issue itself was not posted to the cost of sales.
+pub(super) async fn returned_share(
+    tx: &mut Transaction,
+    issue: i64,
+    qty: Decimal,
+    amount: Decimal,
+    inc: Decimal,
+) -> Result<(Decimal, Option<i64>)> {
+    let rows = tx
+        .query(
+            "SELECT -d.quantity-COALESCE((SELECT SUM(a.quantity) FROM stock_cost_allocation a
+                 WHERE a.source_id=d.id AND a.kind='return'),0),d.delivered_cogs_id::bigint
+             FROM stock_cost_distribution d WHERE d.id=$1",
+            &[&issue],
+        )
+        .await?;
+    let row = rows
+        .first()
+        .ok_or_else(|| Error::invariant("Missing issue for inventory cost propagation."))?;
+    let elsewhere = super::posting::add(qty, -row.try_get::<_, Decimal>(0).map_err(db)?)?;
+    let share = costing::cost_adjustment(qty, elsewhere, amount, inc)?.inventory_value;
+    Ok((share, row.try_get(1).map_err(db)?))
 }
 
 #[derive(Default, Copy, Clone)]
@@ -342,15 +376,20 @@ pub(super) async fn estimate(
         .await?
     {
         let id: i64 = row.try_get(0).map_err(db)?;
-        let amount = state.issues[&id].1.value;
+        let Portion { qty, value: amount } = state.issues[&id].1;
+        if amount.is_zero() {
+            continue;
+        }
         if !row.try_get::<_, bool>(1).map_err(db)? {
             cogs = super::posting::add(cogs, amount)?;
             continue;
         }
         // The optional sales bridge records this marker only for interim deliveries.
         // The posting takes the same shares.
-        let mut pending = amount;
-        for (_, _, share) in crate::ledger::sales::billed_shares(tx, id, amount, inc).await? {
+        let (returned, _) = returned_share(tx, id, qty, amount, inc).await?;
+        cogs = super::posting::add(cogs, returned)?;
+        let mut pending = super::posting::add(amount, -returned)?;
+        for (_, _, share) in crate::ledger::sales::billed_shares(tx, id, pending, inc).await? {
             cogs = super::posting::add(cogs, share)?;
             pending = super::posting::add(pending, -share)?;
         }
@@ -398,8 +437,6 @@ pub(super) async fn propagate(
         if part.value.is_zero() {
             continue;
         }
-        // shortcut: goods that came back to another warehouse keep the cost they returned at, and the
-        // correction of these units stays with the issue. Carry it on like a transfer when needed.
         let current=tx.query("SELECT abs(d.value)+coalesce((SELECT SUM(s.amount) FROM stock_cost_issue_restatement s WHERE s.distribution_id=d.id),0)-coalesce((SELECT SUM(a.value) FROM stock_cost_allocation a JOIN stock_cost_distribution r ON r.id=a.distribution_id AND r.cost_site_id IS NOT DISTINCT FROM d.cost_site_id WHERE a.source_id=d.id AND a.kind='return'),0) FROM stock_cost_distribution d WHERE d.id=$1",&[&id]).await?;
         let base: Decimal = current[0].try_get(0).map_err(db)?;
         if super::posting::add(base, part.value)? < Decimal::ZERO {
@@ -419,8 +456,12 @@ pub(super) async fn propagate(
             inc,
         )
         .await?;
-        restate(tx, u.company, doc, id, account, part.value).await?;
-        balances.push((account, part.value));
+        // shortcut: goods that came back to another warehouse keep the cost they returned at, and the
+        // correction of these units is a cost of sales. Carry it on like a transfer when needed.
+        let (returned, cogs) = returned_share(tx, id, part.qty, part.value, inc).await?;
+        restate(tx, u.company, doc, id, account, part.value, returned).await?;
+        balances.push((account, super::posting::add(part.value, -returned)?));
+        balances.push((cogs.unwrap_or(account), returned));
         assigned = super::posting::add(assigned, part.value)?;
     }
     if assigned != delta {

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
-//! The cost of a receipt changes between a customer return and its credit note.
+//! The cost of a receipt changes after a customer return, before or after its credit note.
 use super::*;
 
 /// A company that recognizes the cost of sales on the invoice date.
@@ -7,6 +7,7 @@ struct Seller {
     b: Buyer,
     customer: i64,
     interim: i64,
+    warehouse: i64,
     /// Balances before the goods of the present case were bought.
     before: [Decimal; 3],
 }
@@ -57,6 +58,14 @@ impl Seller {
         .await
         .unwrap();
         tx.invalidate_all().await.unwrap();
+        let warehouse = tx
+            .query(
+                "SELECT id FROM stock_warehouse WHERE company_id=$1",
+                &[&company],
+            )
+            .await
+            .unwrap()[0]
+            .get(0);
         let customer = create(
             &mut tx,
             "res.partner",
@@ -69,6 +78,7 @@ impl Seller {
             b,
             customer,
             interim,
+            warehouse,
             before: [Decimal::ZERO; 3],
         };
         (db, seller, tx)
@@ -90,6 +100,36 @@ impl Seller {
         assert_eq!(change, expected, "{step}: inventory, COGS, interim");
     }
 
+    async fn buy(&self, tx: &mut Transaction, units: i64, price: i64) {
+        let details = RawVals::new().set_cell("warehouse_id", Cell::Id(self.warehouse));
+        let (_, incoming) = self.b.f.buy(tx, units, price, details).await;
+        incoming
+            .call::<_, ()>(tx, "button_validate", ())
+            .await
+            .unwrap();
+    }
+
+    /// Value each warehouse on its own and open a second one. Returns its stock location.
+    async fn branch(&self, tx: &mut Transaction) -> Cell {
+        tx.execute(
+            "UPDATE stock_posting_book SET cost_scope='site' WHERE id=$1",
+            &[&self.b.f.book],
+        )
+        .await
+        .unwrap();
+        tx.invalidate_all().await.unwrap();
+        let branch = create(
+            tx,
+            "stock.warehouse",
+            RawVals::new()
+                .set_cell("name", text("Second store"))
+                .set_cell("code", text("WH2"))
+                .set_cell("company_id", Cell::Id(self.b.f.company)),
+        )
+        .await;
+        branch.cell(tx, "lot_stock_id").await.unwrap()
+    }
+
     /// Buy a new product at 100 for each unit and deliver all of it to the customer.
     async fn sell(&mut self, tx: &mut Transaction, units: i64) -> Sale {
         self.before = self.balances(tx).await;
@@ -105,11 +145,7 @@ impl Seller {
         .await
         .int()
         .unwrap();
-        let (_, incoming) = self.b.f.buy(tx, units, 100, RawVals::new()).await;
-        incoming
-            .call::<_, ()>(tx, "button_validate", ())
-            .await
-            .unwrap();
+        self.buy(tx, units, 100).await;
         let receipt = tx
             .query(
                 "SELECT id FROM stock_cost_distribution WHERE product_id=$1 AND event='receipt'",
@@ -124,6 +160,7 @@ impl Seller {
             RawVals::new()
                 .set_cell("company_id", Cell::Id(self.b.f.company))
                 .set_cell("partner_id", Cell::Id(self.customer))
+                .set_cell("warehouse_id", Cell::Id(self.warehouse))
                 .set_commands(
                     "order_line",
                     [Command::Create(
@@ -152,6 +189,37 @@ impl Seller {
         let returned = self.b.give_back(tx, &sale.delivery, units).await;
         self.b.hand_over(tx, self.b.operator).await;
         returned
+    }
+
+    /// The customer brings the goods to this location of another warehouse.
+    async fn give_back_to(
+        &self,
+        tx: &mut Transaction,
+        sale: &Sale,
+        units: i64,
+        shelf: &Cell,
+    ) -> Records {
+        let back = document(tx, &sale.delivery, "action_return", "stock.picking").await;
+        back.write(
+            tx,
+            RawVals::new().set_cell("location_dest_id", shelf.clone()),
+        )
+        .await
+        .unwrap();
+        back.related(tx, "move_ids")
+            .await
+            .unwrap()
+            .write(
+                tx,
+                RawVals::new().set_cell("product_uom_qty", Cell::Decimal(whole(units))),
+            )
+            .await
+            .unwrap();
+        for step in ["action_assign", "button_validate"] {
+            back.call::<_, ()>(tx, step, ()).await.unwrap();
+        }
+        self.b.hand_over(tx, self.b.operator).await;
+        back
     }
 
     async fn post(&self, tx: &mut Transaction, draft: &Records, units: i64) {
@@ -211,7 +279,9 @@ impl Seller {
         request
             .write(
                 tx,
-                RawVals::new().set_cell("receipt_id", Cell::Id(sale.receipt)),
+                RawVals::new()
+                    .set_cell("site_id", Cell::Id(self.warehouse))
+                    .set_cell("receipt_id", Cell::Id(sale.receipt)),
             )
             .await
             .unwrap();
@@ -234,6 +304,35 @@ impl Seller {
         for _ in 0..2 {
             self.b.approve(tx, &request).await;
         }
+    }
+
+    /// Close the period of the product in the first warehouse, or take such a close back.
+    async fn period(&self, tx: &mut Transaction, kind: &str, reverses: Cell) -> Records {
+        let request = self.b.draft(tx, kind, self.b.f.today, 0, 0).await;
+        request
+            .write(
+                tx,
+                RawVals::new()
+                    .set_cell("site_id", Cell::Id(self.warehouse))
+                    .set_cell("reverses_id", reverses),
+            )
+            .await
+            .unwrap();
+        self.b.submit(tx, &request).await;
+        self.b.approve(tx, &request).await;
+        request
+    }
+
+    /// The delivered balance on the book shows no amount for any order.
+    async fn reconciled(&self, tx: &mut Transaction, step: &str) {
+        let book = self.b.f.ledger(tx);
+        let Cell::Str(balance) = book.cell(tx, "delivered_balance").await.unwrap() else {
+            unreachable!("the book shows its delivered balance")
+        };
+        assert!(
+            balance.starts_with("Total ") && balance.ends_with(" Balance 0"),
+            "{step}: {balance}"
+        );
     }
 }
 
@@ -355,5 +454,299 @@ fn a_correction_stays_in_interim_for_a_kept_unit_that_is_not_invoiced() {
             s.invoice(&mut tx, &sale, 1).await;
             s.check(&mut tx, &case, [left, left, "0"]).await;
         }
+    });
+}
+
+#[test]
+fn a_correction_after_a_full_return_to_another_warehouse_goes_to_the_cost_of_sales() {
+    run(|| async {
+        let (_db, mut s, mut tx) = Seller::setup().await;
+        let shelf = s.branch(&mut tx).await;
+        for correction in [10, -10] {
+            let own = correction.to_string();
+            let own = own.as_str();
+            let left = (100 + correction).to_string();
+            let left = left.as_str();
+
+            // The correction comes after the credit note, and then before it.
+            for credit_first in [true, false] {
+                let case = format!("correction {correction}, credit first {credit_first}");
+                let sale = s.sell(&mut tx, 1).await;
+                s.invoice(&mut tx, &sale, 1).await;
+                let returned = s.give_back_to(&mut tx, &sale, 1, &shelf).await;
+                s.check(&mut tx, &case, ["100", "100", "-100"]).await;
+                if credit_first {
+                    s.credit(&mut tx, &returned, 1).await;
+                    s.check(&mut tx, &case, ["100", "0", "0"]).await;
+                }
+                s.correct(&mut tx, &sale, correction, [0, correction, 0])
+                    .await;
+                if !credit_first {
+                    s.check(&mut tx, &case, ["100", left, "-100"]).await;
+                    s.credit(&mut tx, &returned, 1).await;
+                }
+                s.check(&mut tx, &case, ["100", own, "0"]).await;
+                s.reconciled(&mut tx, &case).await;
+            }
+
+            let case = format!("correction {correction}, never invoiced");
+            let sale = s.sell(&mut tx, 1).await;
+            s.give_back_to(&mut tx, &sale, 1, &shelf).await;
+            s.check(&mut tx, &case, ["100", "0", "0"]).await;
+            s.correct(&mut tx, &sale, correction, [0, correction, 0])
+                .await;
+            s.check(&mut tx, &case, ["100", own, "0"]).await;
+            s.reconciled(&mut tx, &case).await;
+
+            let case = format!("correction {correction}, back to the first warehouse");
+            let sale = s.sell(&mut tx, 1).await;
+            s.invoice(&mut tx, &sale, 1).await;
+            let returned = s.give_back(&mut tx, &sale, 1).await;
+            s.credit(&mut tx, &returned, 1).await;
+            s.correct(&mut tx, &sale, correction, [correction, 0, 0])
+                .await;
+            s.check(&mut tx, &case, [left, "0", "0"]).await;
+            s.reconciled(&mut tx, &case).await;
+
+            let case = format!("correction {correction}, delivered and not invoiced");
+            let sale = s.sell(&mut tx, 1).await;
+            s.correct(&mut tx, &sale, correction, [0, 0, correction])
+                .await;
+            s.check(&mut tx, &case, ["0", "0", left]).await;
+            s.invoice(&mut tx, &sale, 1).await;
+            s.check(&mut tx, &case, ["0", left, "0"]).await;
+            s.reconciled(&mut tx, &case).await;
+        }
+    });
+}
+
+#[test]
+fn goods_that_follow_a_return_to_another_warehouse_carry_only_their_own_correction() {
+    run(|| async {
+        let (_db, mut s, mut tx) = Seller::setup().await;
+        let shelf = s.branch(&mut tx).await;
+        // The second unit was invoiced before the first one came back, or it is invoiced later.
+        for (correction, invoiced, step, both, cost) in [
+            (20, true, ["100", "120", "0"], "210", "10"),
+            (20, false, ["100", "10", "110"], "210", "10"),
+            (-20, true, ["100", "80", "0"], "190", "-10"),
+            (-20, false, ["100", "-10", "90"], "190", "-10"),
+        ] {
+            let case = format!("correction {correction}, invoiced {invoiced}");
+            let half = correction / 2;
+            let sale = s.sell(&mut tx, 2).await;
+            if invoiced {
+                s.invoice(&mut tx, &sale, 2).await;
+            }
+            let returned = s.give_back_to(&mut tx, &sale, 1, &shelf).await;
+            if invoiced {
+                s.correct(&mut tx, &sale, correction, [0, correction, 0])
+                    .await;
+                s.credit(&mut tx, &returned, 1).await;
+            } else {
+                s.correct(&mut tx, &sale, correction, [0, half, half]).await;
+            }
+            s.check(&mut tx, &case, step).await;
+            if !invoiced {
+                s.invoice(&mut tx, &sale, 1).await;
+                s.check(
+                    &mut tx,
+                    &case,
+                    [step[0], if half > 0 { "120" } else { "80" }, "0"],
+                )
+                .await;
+            }
+            // The other unit enters the first warehouse at its own corrected cost.
+            let other = s.give_back(&mut tx, &sale, 1).await;
+            s.credit(&mut tx, &other, 1).await;
+            s.check(&mut tx, &case, [both, cost, "0"]).await;
+            s.reconciled(&mut tx, &case).await;
+        }
+
+        // The same goods when the cost of sales is recognized with the delivery.
+        tx.execute(
+            "UPDATE stock_posting_book SET delivered_interim_id=NULL,delivered_interim_from=NULL WHERE id=$1",
+            &[&s.b.f.book],
+        )
+        .await
+        .unwrap();
+        tx.invalidate_all().await.unwrap();
+        let sale = s.sell(&mut tx, 2).await;
+        s.check(&mut tx, "delivered", ["0", "200", "0"]).await;
+        s.give_back_to(&mut tx, &sale, 1, &shelf).await;
+        s.correct(&mut tx, &sale, 20, [0, 20, 0]).await;
+        s.check(&mut tx, "corrected", ["100", "120", "0"]).await;
+        s.give_back(&mut tx, &sale, 1).await;
+        s.check(&mut tx, "all returned", ["210", "10", "0"]).await;
+    });
+}
+
+#[test]
+fn a_period_close_leaves_out_the_correction_of_goods_in_another_warehouse() {
+    run(|| async {
+        let (_db, mut s, mut tx) = Seller::setup().await;
+        let shelf = s.branch(&mut tx).await;
+        tx.execute(
+            "UPDATE stock_posting_book SET method='periodic_average' WHERE id=$1",
+            &[&s.b.f.book],
+        )
+        .await
+        .unwrap();
+        tx.invalidate_all().await.unwrap();
+        let sale = s.sell(&mut tx, 2).await;
+        s.invoice(&mut tx, &sale, 2).await;
+        let returned = s.give_back_to(&mut tx, &sale, 1, &shelf).await;
+        s.credit(&mut tx, &returned, 1).await;
+        s.correct(&mut tx, &sale, 20, [0, 20, 0]).await;
+        s.check(&mut tx, "corrected", ["100", "120", "0"]).await;
+
+        // The kept unit at 110 and a new one at 130 cost 120 on average.
+        s.buy(&mut tx, 1, 130).await;
+        let close = s.period(&mut tx, "period_close", Cell::Null).await;
+        s.check(&mut tx, "closed", ["220", "130", "0"]).await;
+
+        // The kept unit comes back at 120. Taking the close back does not change that cost.
+        let other = s.give_back_to(&mut tx, &sale, 1, &shelf).await;
+        s.credit(&mut tx, &other, 1).await;
+        s.check(&mut tx, "returned", ["340", "10", "0"]).await;
+        let close = Cell::Id(close.int().unwrap());
+        s.period(&mut tx, "period_reopen", close).await;
+        s.check(&mut tx, "reopened", ["350", "0", "0"]).await;
+        s.reconciled(&mut tx, "reopened").await;
+    });
+}
+
+#[test]
+fn a_correction_for_another_warehouse_keeps_the_cost_center_of_the_sale() {
+    run(|| async {
+        let (_db, mut s, mut tx) = Seller::setup().await;
+        let shelf = s.branch(&mut tx).await;
+        let internal = xid(&mut tx, "base", "group_user").await;
+        let controlling = xid(&mut tx, "account", "group_cost_center_controlling").await;
+        tx.env()
+            .records("res.groups")
+            .unwrap()
+            .browse([internal])
+            .unwrap()
+            .write(
+                &mut tx,
+                RawVals::new().set_commands(
+                    "implied_ids",
+                    [Command::link(RecId::from_real(controlling).unwrap())],
+                ),
+            )
+            .await
+            .unwrap();
+        s.b.hand_over(&mut tx, s.b.operator).await;
+        let plan = create(
+            &mut tx,
+            "account.analytic.plan",
+            RawVals::new().set_cell("name", text("Departments")),
+        )
+        .await;
+        let mut centers = Vec::new();
+        for name in ["Shop", "Web"] {
+            let center = create(
+                &mut tx,
+                "account.analytic.account",
+                RawVals::new()
+                    .set_cell("name", text(name))
+                    .set_cell("plan_id", Cell::Id(plan.int().unwrap()))
+                    .set_cell("company_id", Cell::Id(s.b.f.company)),
+            )
+            .await;
+            centers.push(center.int().unwrap());
+        }
+        let assign = "UPDATE stock_posting_book SET analytic_account_id=$2 WHERE id=$1";
+        tx.execute(assign, &[&s.b.f.book, &centers[0]])
+            .await
+            .unwrap();
+        tx.invalidate_all().await.unwrap();
+        let sale = s.sell(&mut tx, 1).await;
+        s.give_back_to(&mut tx, &sale, 1, &shelf).await;
+        // The book moves to another cost center before the correction.
+        tx.execute(assign, &[&s.b.f.book, &centers[1]])
+            .await
+            .unwrap();
+        tx.invalidate_all().await.unwrap();
+        s.correct(&mut tx, &sale, 10, [0, 10, 0]).await;
+        s.check(&mut tx, "corrected", ["100", "10", "0"]).await;
+        let lines = tx
+            .query(
+                "SELECT analytic_account_id,balance FROM account_move_line
+                 WHERE account_id=$1 AND parent_state='posted'",
+                &[&s.b.cost],
+            )
+            .await
+            .unwrap();
+        assert_eq!(lines.len(), 1);
+        assert_eq!(lines[0].get::<_, Option<i64>>(0), Some(centers[0]));
+        assert_eq!(lines[0].get::<_, Decimal>(1), whole(10));
+    });
+}
+
+#[test]
+fn an_upgrade_keeps_the_corrections_posted_before_it() {
+    run(|| async {
+        let (db, mut s, mut tx) = Seller::setup().await;
+        let shelf = s.branch(&mut tx).await;
+        let sale = s.sell(&mut tx, 1).await;
+        s.invoice(&mut tx, &sale, 1).await;
+        s.correct(&mut tx, &sale, 10, [0, 10, 0]).await;
+        // The earlier version had no share of goods in another warehouse.
+        tx.execute(
+            "ALTER TABLE stock_cost_issue_restatement DROP COLUMN returned_amount",
+            &[],
+        )
+        .await
+        .unwrap();
+        tx.execute(
+            "UPDATE ir_module_module SET latest_version='1.11.0' WHERE name='valuation'",
+            &[],
+        )
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+        drop(tx);
+        let system = crate::common::module_system(&db);
+        let upgraded = Box::pin(system.button_immediate_upgrade(
+            &system.system_env(Context::new()),
+            &[erp_modules::ModuleName::new("valuation").unwrap()],
+        ))
+        .await
+        .unwrap();
+        assert!(upgraded.post_commit.is_clean());
+        s.b.orm = policy_orm(&db, &upgraded.orm).await;
+        let mut tx = session(&s.b.orm, s.b.operator, s.b.f.company).await;
+        let old = tx
+            .query(
+                "SELECT amount,returned_amount FROM stock_cost_issue_restatement",
+                &[],
+            )
+            .await
+            .unwrap();
+        assert_eq!(old.len(), 1);
+        assert_eq!(old[0].get::<_, Decimal>(0), whole(10));
+        assert_eq!(old[0].get::<_, Option<Decimal>>(1), None);
+
+        // The goods come back with the old correction. A new one goes to the cost of sales.
+        let again = |record: &Records| {
+            tx.env()
+                .records(record.model_name())
+                .unwrap()
+                .browse(record.ids())
+                .unwrap()
+        };
+        let sale = Sale {
+            receipt: sale.receipt,
+            order: again(&sale.order),
+            delivery: again(&sale.delivery),
+        };
+        let returned = s.give_back_to(&mut tx, &sale, 1, &shelf).await;
+        s.credit(&mut tx, &returned, 1).await;
+        s.check(&mut tx, "returned", ["110", "0", "0"]).await;
+        s.correct(&mut tx, &sale, 10, [0, 10, 0]).await;
+        s.check(&mut tx, "corrected", ["110", "10", "0"]).await;
+        s.reconciled(&mut tx, "corrected").await;
     });
 }

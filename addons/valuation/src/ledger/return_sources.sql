@@ -1,7 +1,8 @@
 -- Use the original delivery's settled expense. For GRNI use the original purchase accrual at the
 -- billed price: a posted price difference moved GRNI for these units, so the return moves it back.
 -- Subtract every prior partial return in the currency and unit of its original document.
--- A customer may bring goods back to another warehouse than the one that sold them. Goods for a
+-- A customer may bring goods back to another warehouse than the one that sold them. A later
+-- correction keeps the share of those goods apart from the units still to return. Goods for a
 -- vendor leave the warehouse that received them.
 SELECT d.id,
        abs(d.quantity) - COALESCE(ret.quantity, 0) AS available,
@@ -14,7 +15,7 @@ SELECT d.id,
        d.transaction_amount - COALESCE(ret.transaction_amount, 0) AS remaining_document_amount
   FROM stock_cost_distribution d
   LEFT JOIN LATERAL (
-      SELECT SUM(s.amount) AS amount
+      SELECT SUM(s.amount - COALESCE(s.returned_amount, 0)) AS amount
         FROM stock_cost_issue_restatement s
        WHERE s.distribution_id = d.id AND d.event = 'delivery'
   ) revised ON TRUE

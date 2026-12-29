@@ -592,7 +592,9 @@ async fn close(
             inc,
         )
         .await?;
-        super::attribution::restate(tx, u.company, d.id, issue, account, diff).await?;
+        // `kept` leaves out the units that came back, so none of this is a share of theirs.
+        super::attribution::restate(tx, u.company, d.id, issue, account, diff, Decimal::ZERO)
+            .await?;
         entries.push((account, diff));
     }
     Ok((Decimal::ZERO, plan.delta, entries))
@@ -734,13 +736,20 @@ async fn reopen(
     p.asset_id = row.try_get(2).map_err(db)?;
     p.journal_id = row.try_get(3).map_err(db)?;
     let mut entries = vec![(p.asset_id, -value)];
-    for r in tx.query("SELECT distribution_id::bigint,account_id::bigint,amount FROM stock_cost_issue_restatement WHERE adjustment_id=$1 ORDER BY distribution_id",&[&source]).await?{
+    // The close corrected the units that were still out. Some may be in another warehouse since.
+    for r in tx.query("SELECT s.distribution_id::bigint,s.account_id::bigint,s.amount,
+            -d.quantity-COALESCE((SELECT SUM(a.quantity) FROM stock_cost_allocation a WHERE a.source_id=d.id AND a.kind='return' AND a.distribution_id<v.id),0)
+        FROM stock_cost_issue_restatement s JOIN stock_cost_distribution d ON d.id=s.distribution_id
+        JOIN stock_cost_distribution v ON v.adjustment_id=s.adjustment_id
+        WHERE s.adjustment_id=$1 ORDER BY s.distribution_id",&[&source]).await?{
         let issue:i64=r.try_get(0).map_err(db)?;
         let account:i64=r.try_get(1).map_err(db)?;
         let amount:Decimal=r.try_get(2).map_err(db)?;
         let account=super::downstream::carry(env,tx,d.id,issue,d.date,-amount,Some(account),account,inc).await?;
-        super::attribution::restate(tx,u.company,d.id,issue,account,-amount).await?;
-        entries.push((account,-amount));
+        let (returned,cogs)=super::attribution::returned_share(tx,issue,r.try_get(3).map_err(db)?,-amount,inc).await?;
+        super::attribution::restate(tx,u.company,d.id,issue,account,-amount,returned).await?;
+        entries.push((account,add(-amount,-returned)?));
+        entries.push((cogs.unwrap_or(account),returned));
     }
     Ok((Decimal::ZERO, -value, entries))
 }
