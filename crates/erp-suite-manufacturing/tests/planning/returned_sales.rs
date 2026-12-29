@@ -237,7 +237,7 @@ impl Seller {
         draft.call::<_, ()>(tx, "action_post", ()).await.unwrap();
     }
 
-    async fn invoice(&self, tx: &mut Transaction, sale: &Sale, units: i64) {
+    async fn invoice(&self, tx: &mut Transaction, sale: &Sale, units: i64) -> Records {
         let draft = document(
             tx,
             &sale.order,
@@ -246,6 +246,7 @@ impl Seller {
         )
         .await;
         self.post(tx, &draft, units).await;
+        draft
     }
 
     async fn credit(&self, tx: &mut Transaction, returned: &Records, units: i64) -> Records {
@@ -304,6 +305,31 @@ impl Seller {
         for _ in 0..2 {
             self.b.approve(tx, &request).await;
         }
+    }
+
+    /// The invoices that the cost corrections of the product name, on the allocation and in the
+    /// journal, with their amounts.
+    async fn corrected(&self, tx: &mut Transaction) -> Vec<(i64, Decimal)> {
+        let rows = tx
+            .query(
+                "SELECT c.invoice_id,c.value,c.invoice_line_id,m.ref FROM stock_cost_sale_clearing c
+                 JOIN account_move m ON m.id=c.account_move_id
+                 WHERE c.product_id=$1 AND c.quantity=0 AND NOT c.retired ORDER BY c.id",
+                &[&self.b.f.item],
+            )
+            .await
+            .unwrap();
+        rows.iter()
+            .map(|row| {
+                let (invoice, item): (i64, i64) = (row.get(0), row.get(2));
+                let label: String = row.get(3);
+                assert_eq!(
+                    label,
+                    format!("Sales cost · invoice #{invoice} · item #{item}")
+                );
+                (invoice, row.get(1))
+            })
+            .collect()
     }
 
     /// Close the period of the product in the first warehouse, or take such a close back.
@@ -415,6 +441,41 @@ fn split_credit_notes_clear_the_whole_cost_of_one_return() {
             s.credit(&mut tx, &returned, 1).await;
             s.credit(&mut tx, &returned, 1).await;
             s.check(&mut tx, &case, [inventory, remaining, "0"]).await;
+            s.credited(&mut tx, &returned).await;
+        }
+    });
+}
+
+#[test]
+fn a_correction_names_the_invoices_that_keep_their_goods() {
+    run(|| async {
+        let (_db, mut s, mut tx) = Seller::setup().await;
+        // The first invoice waits for the credit note of one unit. It has no other unit, or one.
+        for (first, amount, inventory, cost) in [(1, 20, "110", "110"), (2, 30, "110", "220")] {
+            let case = format!("{first} units on the first invoice");
+            s.b.f.today = s.b.travel(&mut tx, "Pacific/Pago_Pago").await;
+            let sale = s.sell(&mut tx, first + 1).await;
+            let older = s.invoice(&mut tx, &sale, first).await.int().unwrap();
+            let newer = s.invoice(&mut tx, &sale, 1).await.int().unwrap();
+            let returned = s.give_back(&mut tx, &sale, 1).await;
+
+            let day = s.b.f.today;
+            s.b.f.today = s.b.travel(&mut tx, "Pacific/Kiritimati").await;
+            assert!(day < s.b.f.today);
+            s.correct(&mut tx, &sale, amount, [10, amount - 10, 0])
+                .await;
+            let mut named = vec![(older, whole(10)), (newer, whole(10))];
+            if first == 1 {
+                named.remove(0);
+            }
+            assert_eq!(s.corrected(&mut tx).await, named, "{case}");
+
+            // The first invoice has no later cost, so its credit note can keep the return date.
+            if first == 1 {
+                s.b.f.today = day;
+            }
+            s.credit(&mut tx, &returned, 1).await;
+            s.check(&mut tx, &case, [inventory, cost, "0"]).await;
             s.credited(&mut tx, &returned).await;
         }
     });

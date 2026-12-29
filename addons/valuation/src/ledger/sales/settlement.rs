@@ -108,14 +108,9 @@ pub(crate) async fn billed_shares(
         qty: first.try_get(3).map_err(decode)?,
         value: amount,
     };
-    let mut kept: Decimal = first.try_get(4).map_err(decode)?;
     let mut shares = Vec::new();
     for row in &rows {
-        let qty = kept.min(row.try_get(2).map_err(decode)?);
-        if qty.is_zero() {
-            break;
-        }
-        kept = kept.checked_sub(qty).ok_or_else(arithmetic)?;
+        let qty = row.try_get(2).map_err(decode)?;
         shares.push((
             row.try_get(0).map_err(decode)?,
             row.try_get(1).map_err(decode)?,
