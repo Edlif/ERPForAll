@@ -60,7 +60,7 @@ Amounts and accounts are compared with the posted lines of the same company from
 
 An unusual account is judged by the lines of the same product. Lines without a product are judged by the lines of the same partner, for a journal entry within the same journal.
 
-A value that occurred several times before, such as the price of a second price list, is not reported. An entry that waits for a review or was marked as corrected does not count as an example of what is usual.
+A value that occurred several times before, such as the price of a second price list, is not reported. An entry that waits for a review, was marked as corrected or was taken back in full does not count as an example of what is usual. An accrual that is reversed in a later month does count.
 
 A vendor charge that comes back is not a duplicate. Once a vendor has two documents of the same amount in the last six months, another one is reported only if it comes clearly sooner than they did. The second document of a new monthly charge is therefore reported once.
 
@@ -98,7 +98,7 @@ Changed settings apply to entries checked afterwards. To read the entries from t
 ## Reviewing Exceptions
 
 1. Open **Accounting → More → Exceptions → To Review**. The most certain exceptions come first, and **Why** gives the reason in a few words. The counters above the list show those with a high confidence, the possible duplicates and the changed bank accounts.
-2. Open an exception and read the summary and the evidence. **Open document** opens the invoice, bill or journal entry. **Open other document** opens the earlier document of a possible duplicate. **Similar entries** lists the journal items that were compared.
+2. Open an exception and read the summary and the evidence. **Open document** opens the invoice, bill or journal entry. **Open other document** opens the earlier document of a possible duplicate. **Similar entries** lists the journal items that were compared, together with similar ones that do not count, such as those of a bill that was credited in full.
 3. Decide with one of the buttons:
 
    | Button | When to use it | What it does |
@@ -172,7 +172,7 @@ An empty list does not prove that the books are right. These cases are not repor
 * **A mistake that is already usual**: A wrong price that occurred several times before, or a wrong account that similar lines used before, for example before you set the check up. If the same wrong price is posted on many documents, only the first ones are reported. **Similar entries** also shows the others.
 * **Older entries**: An entry dated before **Check entries from**, or more than 92 days ago, is not checked even if you post it today.
 * **Other journals**: Entries in **Journals not checked**, and journal entries outside journals of the type **Miscellaneous**. Payments, bank entries and closing entries are not checked.
-* **Corrections and taxes**: Full reversals, credit notes that only correct a price, returned lines on an invoice, and tax lines are not compared.
+* **Corrections and taxes**: Full reversals, entries that were taken back in full, credit notes that only correct a price, returned lines on an invoice, and tax lines are not compared.
 * **An account in a journal entry without a partner**: Its amount is checked, its account is not.
 * **Some duplicates**: Customer documents are not checked for duplicates. A vendor document with another vendor, currency or total, or dated more than 31 days apart, is not recognized. Neither is a second copy that comes as late as the next charge would.
 * **Some bank accounts**: The first account of a new vendor, added before its first bill, is taken as known. So is an account that was last changed before **Check entries from**. A change is reported only when a posted, unpaid bill pays to the account.

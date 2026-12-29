@@ -786,8 +786,8 @@ async fn own_change_body() {
     assert_eq!(
         bulk(&mut tx, chosen, &ids).await.unwrap(),
         "1 exception marked as no action needed. The same patterns will not be flagged again. \
-         Reopen an exception to undo this. 2 left out: you changed the bank account yourself, so \
-         another accountant must confirm it with the vendor."
+         Reopen an exception to undo this, unless it verified a bank account. 2 left out: you \
+         changed the bank account yourself, so another accountant must confirm it with the vendor."
     );
     assert_eq!(states(&mut tx, &bills).await, ["open", "open", "valid"]);
     // a note and a correction verify nothing
@@ -871,6 +871,66 @@ async fn unseen_body() {
     assert_eq!(
         facts(&mut tx, &[entry], evidence).await,
         [["bank", "medium", "70", "444", ""]]
+    );
+    tx.rollback().await.unwrap();
+}
+
+#[test]
+fn a_bank_account_of_the_company_itself_waits_for_nobody() {
+    big_stack(own_account_body);
+}
+
+async fn own_account_body() {
+    let (_db, orm) = install().await;
+    let mut tx = begin(&orm, ME).await;
+    let s = shop(&mut tx, "Contoh Retail").await;
+    let owner: i64 = tx
+        .query(
+            "SELECT partner_id::int8 FROM res_company WHERE id = $1",
+            &[&s.company],
+        )
+        .await
+        .unwrap()[0]
+        .get(0);
+    let vendor = named(&mut tx, "res.partner", "Contoh Supplier").await;
+    let receiving = bank(&mut tx, owner, "111").await;
+    let spare = bank(&mut tx, owner, "222").await;
+    bill(&mut tx, &s, vendor, "100", None).await;
+    let line = vec![sold(None, s.income, "1", "500")];
+    let sale = one(&mut tx, &s, "out_invoice", Some(vendor), line).await;
+    let pays_to: i64 = tx
+        .query(
+            "SELECT partner_bank_id::int8 FROM account_move WHERE id = $1",
+            &[&sale],
+        )
+        .await
+        .unwrap()[0]
+        .get(0);
+    assert_eq!(pays_to, receiving);
+    assert_eq!(s.check(&mut tx).await, 0);
+
+    // No vendor bill pays to it, so nobody could ever verify a change. One that waits would have
+    // every check read the invoices of all customers.
+    let mut tx = next(&orm, &mut tx, ME).await;
+    set(&mut tx, receiving, "holder_name", text("Contoh Holding")).await;
+    assert_eq!(s.check(&mut tx).await, 0);
+    let kept: i64 = tx
+        .query(
+            "SELECT count(*) FROM account_exception_bank WHERE bank_id = ANY($1::int8[])",
+            &[&vec![receiving, spare]],
+        )
+        .await
+        .unwrap()[0]
+        .get(0);
+    assert_eq!(kept, 0);
+
+    // given to a vendor who has sent a bill, it is an account like any other new one
+    set(&mut tx, spare, "partner_id", Cell::Id(vendor)).await;
+    let uses = bill(&mut tx, &s, vendor, "102", Some(spare)).await;
+    assert_eq!(s.check(&mut tx).await, 1);
+    assert_eq!(
+        facts(&mut tx, &[uses], "kind score bank_number bank_previous").await,
+        [["bank", "70", "222", ""]]
     );
     tx.rollback().await.unwrap();
 }

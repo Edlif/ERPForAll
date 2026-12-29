@@ -8,7 +8,7 @@ kind: "task"
 module: "account_exceptions"
 version: "next"
 lang: "id"
-source_hash: "f6a8acf49a4e78fb3eace5c55221205e4212d3e3e30df79a8666af5059793d34"
+source_hash: "fb0b936ac833ff69da07f2f99b7f30e3ff76c03f4940ba7c82006d9cdcac5467"
 models: []
 rpc: []
 spec_ids: []
@@ -61,7 +61,7 @@ Jumlah dan akun dibandingkan dengan baris terposting di perusahaan yang sama sel
 
 Akun yang tidak biasa dinilai dari baris dengan produk yang sama. Baris tanpa produk dinilai dari baris mitra yang sama. Untuk entri jurnal, jurnalnya juga harus sama.
 
-Nilai yang sudah beberapa kali muncul, misalnya harga dari daftar harga kedua, tidak dilaporkan. Entri yang masih menunggu tinjauan atau sudah ditandai sebagai dikoreksi tidak dipakai sebagai contoh yang biasa.
+Nilai yang sudah beberapa kali muncul, misalnya harga dari daftar harga kedua, tidak dilaporkan. Entri yang masih menunggu tinjauan, sudah ditandai sebagai dikoreksi, atau sudah ditarik seluruhnya tidak dipakai sebagai contoh yang biasa. Akrual yang dibalik pada bulan berikutnya tetap dipakai.
 
 Biaya rutin dari pemasok bukan duplikat. Jika pemasok sudah memiliki dua dokumen dengan total yang sama dalam enam bulan terakhir, dokumen berikutnya hanya dilaporkan bila datang jauh lebih cepat daripada jarak biasanya. Karena itu, dokumen kedua dari biaya bulanan yang baru akan dilaporkan satu kali.
 
@@ -99,7 +99,7 @@ Perubahan pengaturan berlaku untuk entri yang diperiksa setelahnya. Agar entri d
 ## Meninjau Anomali
 
 1. Buka **Accounting → More → Exceptions → To Review**. Anomali dengan keyakinan tertinggi muncul paling atas, dan **Why** menjelaskan alasannya secara singkat. Penghitung di atas daftar menunjukkan anomali dengan keyakinan tinggi, kemungkinan duplikat, dan rekening bank yang berubah.
-2. Buka satu anomali lalu baca ringkasan dan buktinya. **Open document** membuka faktur, tagihan, atau entri jurnal. **Open other document** membuka dokumen sebelumnya dari kemungkinan duplikat. **Similar entries** menampilkan baris jurnal yang dipakai sebagai pembanding.
+2. Buka satu anomali lalu baca ringkasan dan buktinya. **Open document** membuka faktur, tagihan, atau entri jurnal. **Open other document** membuka dokumen sebelumnya dari kemungkinan duplikat. **Similar entries** menampilkan baris jurnal yang dipakai sebagai pembanding, beserta baris serupa yang tidak ikut dihitung, misalnya dari tagihan yang sudah dikreditkan seluruhnya.
 3. Ambil keputusan dengan salah satu tombol:
 
    | Tombol | Kapan dipakai | Yang terjadi |
@@ -173,7 +173,7 @@ Daftar yang kosong tidak membuktikan bahwa pembukuan sudah benar. Kasus berikut 
 * **Kesalahan yang sudah menjadi kebiasaan**: Harga keliru yang sudah beberapa kali muncul atau akun keliru yang pernah dipakai baris serupa, misalnya sebelum Anda mengatur pemeriksaan ini. Jika harga keliru yang sama diposting pada banyak dokumen, hanya beberapa yang pertama dilaporkan. **Similar entries** juga menampilkan yang lain.
 * **Entri lama**: Entri bertanggal sebelum **Check entries from** atau lebih dari 92 hari yang lalu tidak diperiksa, walaupun baru diposting hari ini.
 * **Jurnal lain**: Entri di **Journals not checked** dan entri jurnal di luar jurnal berjenis **Miscellaneous**. Pembayaran, entri bank, dan entri penutup tidak diperiksa.
-* **Koreksi dan pajak**: Pembalikan penuh, nota kredit yang hanya mengoreksi harga, baris retur pada faktur, dan baris pajak tidak dibandingkan.
+* **Koreksi dan pajak**: Pembalikan penuh, entri yang sudah ditarik seluruhnya, nota kredit yang hanya mengoreksi harga, baris retur pada faktur, dan baris pajak tidak dibandingkan.
 * **Akun pada entri jurnal tanpa mitra**: Jumlahnya diperiksa, akunnya tidak.
 * **Sebagian duplikat**: Dokumen pelanggan tidak diperiksa duplikatnya. Dokumen pemasok dengan pemasok, mata uang, atau total berbeda, atau berselisih tanggal lebih dari 31 hari, tidak dikenali. Begitu pula salinan kedua yang datang pada saat biaya berikutnya memang diharapkan.
 * **Sebagian rekening bank**: Rekening pertama pemasok baru yang ditambahkan sebelum tagihan pertamanya dianggap sudah dikenal. Begitu juga rekening yang terakhir diubah sebelum **Check entries from**. Perubahan hanya dilaporkan bila ada tagihan terposting yang belum lunas untuk rekening tersebut.

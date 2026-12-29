@@ -34,6 +34,9 @@ pub(crate) const OWN_CHANGE: &str = "You changed this bank account yourself. Ano
 /// that already sent a bill, or was written again after a bill was entered, stays without verified
 /// values, which makes it a change: what it was before is not known.
 ///
+/// The company's own accounts are left out. Customers pay to them and no vendor bill does, so
+/// nobody could verify a change; one that waits would have every run read all customer invoices.
+///
 /// Items carry the time of the last posting only. A bill that went back to draft to pay to the
 /// new account is therefore known by the day it was entered, when the vendor had an account then.
 ///
@@ -64,6 +67,9 @@ static ADDED: LazyLock<String> = LazyLock::new(|| {
                                              AND l.write_date < b.create_date)))) \
          ) v ON true \
          WHERE ($4 OR b.write_date >= $3::timestamp) \
+           AND p.commercial_partner_id IS DISTINCT FROM ( \
+             SELECT o.commercial_partner_id FROM res_company c \
+             JOIN res_partner o ON o.id = c.partner_id WHERE c.id = $1) \
            AND NOT EXISTS (SELECT 1 FROM account_exception_bank s \
                            WHERE s.company_id = $1 AND s.bank_id = b.id)"
     )

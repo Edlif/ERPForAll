@@ -47,6 +47,12 @@ const EVIDENCE: [&str; 30] = [
 
 pub(crate) const NOW: &str = "now() AT TIME ZONE 'UTC'";
 
+/// Whether the entry `m` was taken back in full. The reversal of a plain entry takes it back only
+/// within its month: an accrual that is reversed the month after leaves its own month wrong.
+pub(crate) const TAKEN_BACK: &str = "EXISTS (SELECT 1 FROM account_move r \
+     WHERE r.full_reversal_of_id = m.id AND r.state = 'posted' \
+       AND (m.move_type <> 'entry' OR date_trunc('month', r.date) = date_trunc('month', m.date)))";
+
 /// Adds the history row of each finding of `rows` (`id`, `action`), with the SQL value `note`.
 pub(crate) fn told(rows: &str, note: &str) -> String {
     format!(
@@ -131,18 +137,13 @@ pub(crate) async fn close_missing(
 }
 
 /// Closes the open findings of entries that are no longer posted or were taken back in full, and
-/// of copies whose original is. The reversal of a plain entry takes it back only within its month:
-/// an accrual that is reversed the month after leaves its own month wrong.
+/// of copies whose original is.
 pub(crate) async fn close_undone(tx: &mut Transaction, company: &Company) -> Result<()> {
     let uid = tx.env().uid();
     let stands = |entry: &str| {
         format!(
             "EXISTS (SELECT 1 FROM account_move m \
-               WHERE m.id = e.{entry} AND m.state = 'posted' \
-                 AND NOT EXISTS (SELECT 1 FROM account_move r \
-                   WHERE r.full_reversal_of_id = m.id AND r.state = 'posted' \
-                     AND (m.move_type <> 'entry' \
-                          OR date_trunc('month', r.date) = date_trunc('month', m.date))))"
+               WHERE m.id = e.{entry} AND m.state = 'posted' AND NOT {TAKEN_BACK})"
         )
     };
     let closed = tx

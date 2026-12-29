@@ -10,6 +10,7 @@ use erp_sdk::prelude::*;
 use crate::db;
 use crate::rules::{AccountFacts, AmountFacts, MIN_HISTORY, Match};
 use crate::scan::Company;
+use crate::store::TAKEN_BACK;
 
 /// How far back lines count as history: a year, and the entry that comes once a year.
 const HISTORY_DAYS: i32 = 400;
@@ -20,10 +21,12 @@ const NEAR: &str = "0.0953105";
 /// The comparable lines among those that meet `condition`, one row for each line a person entered:
 /// a vendor bill line that posting divided over dimensions counts once, with the amount of its
 /// parts. Left out are corrections (reversals, price-only credits, lines against the direction of
-/// their document), closing entries and payments. The marks a person sets on a line (storno, the
-/// asset it belongs to) leave nothing out: they would turn the check off. `units` is the quantity
-/// in the reference unit less the discount, so that the balance divided by it is a price before
-/// discount; it is 1 for a line that is compared by its amount.
+/// their document), closing entries and payments. So are entries that were taken back in full: a
+/// mistake that somebody undid must not make the next one look usual, whether the check had found
+/// it or not. The marks a person sets on a line (storno, the asset it belongs to) leave nothing
+/// out: they would turn the check off. `units` is the quantity in the reference unit less the
+/// discount, so that the balance divided by it is a price before discount; it is 1 for a line that
+/// is compared by its amount.
 fn comparable(condition: &str) -> String {
     format!(
         "SELECT l.id AS line, l.move_id, l.date, m.move_type, l.journal_id, \
@@ -47,7 +50,7 @@ fn comparable(condition: &str) -> String {
          WHERE l.company_id = $1 AND l.parent_state = 'posted' AND l.display_type = 'product' \
            AND l.journal_id <> ALL($5::int8[]) \
            AND NOT m.is_closing_entry AND NOT m.price_only_credit \
-           AND m.full_reversal_of_id IS NULL \
+           AND m.full_reversal_of_id IS NULL AND m.id NOT IN (SELECT id FROM undone) \
            AND (m.move_type <> 'entry' OR j.type = 'general' AND m.origin_payment_id IS NULL) \
            AND CASE WHEN m.move_type = 'entry' THEN b.balance <> 0 \
                     WHEN m.move_type IN ('out_invoice', 'in_refund', 'out_receipt') \
@@ -109,6 +112,8 @@ pub(crate) fn firms(source: &str) -> String {
 }
 
 /// The facts of each line of the entries. The steps:
+/// - `undone`: the entries that were taken back in full, read once for all lines. The table may be
+///   divided by month, and a lookup for each line would then search every month.
 /// - `checked`: the lines of the entries, with `own`, the values their entry adds to the group.
 /// - `past`: the history of all of them, each part read from an index: by product, by the partner
 ///   of the document, and by account or journal for plain entries.
@@ -160,7 +165,10 @@ static FACTS: LazyLock<String> = LazyLock::new(|| {
         ranked("s.away", "o.away", "(b.n + 2) / 2"),
     );
     format!(
-        "WITH checked AS MATERIALIZED ( \
+        "WITH undone AS MATERIALIZED ( \
+           SELECT m.id FROM account_move m \
+           WHERE m.company_id = $1 AND m.date >= $3 AND {TAKEN_BACK}), \
+         checked AS MATERIALIZED ( \
            SELECT *, COALESCE(array_agg(value) \
                        FILTER (WHERE date BETWEEN $3 AND $4 AND NOT doubtful AND value IS NOT NULL) \
                        OVER (PARTITION BY move_id, alike ORDER BY value \

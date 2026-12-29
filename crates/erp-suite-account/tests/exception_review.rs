@@ -13,8 +13,8 @@ use erp_sdk::prelude::*;
 use erp_sdk::serde_json::{Value as Json, json};
 use erp_sdk::{Command, ErrorKind, SUPERUSER_ID};
 use exception_fixture::{
-    MANY, PRICES, Shop, answer, begin, bulk, events, exceptions, facts, finding, hide, history,
-    install, leg, named, next, one, person, reopen, shop, sold,
+    MANY, PRICES, Shop, answer, begin, bulk, day, events, exceptions, facts, finding, hide,
+    history, install, leg, named, next, one, person, reopen, reverse, shop, sold,
 };
 use installed::{big_stack, policy_orm, rec, text, xml_id};
 
@@ -342,7 +342,8 @@ async fn bulk_body() {
             .await
             .unwrap(),
         "1 exception marked as no action needed. The same patterns will not be flagged again. \
-         Reopen an exception to undo this. 4 skipped: only an exception to review can be decided."
+         Reopen an exception to undo this, unless it verified a bank account. 4 skipped: only an \
+         exception to review can be decided."
     );
     let who = accountant.to_string();
     let decided = [
@@ -483,8 +484,8 @@ async fn open_body() {
     history(&mut tx, &s, "in_invoice", Some(vendor), &PRICES, price).await;
     history(&mut tx, &s, "in_invoice", Some(landlord), &PRICES, rent).await;
     history(&mut tx, &s, "entry", None, &PRICES, wages).await;
-    // what is not compared: the same lines on the side of the customers, and the other side of an
-    // account
+    // what is not compared: the same lines on the side of the customers, the other side of an
+    // account, an entry with a partner, and a credit note with the bill it takes back
     let back = |_: &str| {
         vec![
             leg(s.accrued, None, "100"),
@@ -492,6 +493,16 @@ async fn open_body() {
         ]
     };
     history(&mut tx, &s, "entry", None, &["100"], back).await;
+    let commission = |amount: &str| {
+        vec![
+            leg(s.other_expense, Some(vendor), amount),
+            leg(s.accrued, Some(vendor), &format!("-{amount}")),
+        ]
+    };
+    history(&mut tx, &s, "entry", None, &["100"], commission).await;
+    let double = one(&mut tx, &s, "in_invoice", Some(landlord), rent("100")).await;
+    let today = day(&mut tx, s.company, 0).await;
+    reverse(&mut tx, &s, double, "cancel", today).await;
     for partner in [vendor, landlord] {
         one(&mut tx, &s, "out_invoice", Some(partner), price("100")).await;
         one(&mut tx, &s, "out_invoice", Some(partner), rent("100")).await;
@@ -567,8 +578,9 @@ async fn open_body() {
             .unwrap();
         let documents = items.cells(&mut tx, "move_id").await.unwrap();
         assert!(documents.contains(&Cell::Id(*document)), "{n}");
-        // the second one is listed with the unusual price before it, which was not compared
-        let more = if n == 1 { 2 } else { 1 };
+        // Not compared but listed too: before the second one the unusual price of the first, and
+        // for the landlord the bill that was taken back.
+        let more = if matches!(n, 1 | 2 | 5) { 2 } else { 1 };
         assert_eq!(items.len(), count + more, "{n}");
     }
     let refused = opened(&mut tx, found[0].1, "action_open_related")

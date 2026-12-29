@@ -93,7 +93,7 @@ async fn decide_chosen(mut ctx: RunnerCtx<'_>, step: Step) -> Result<Option<Acti
     message.push_str(match step {
         Step::NoAction => {
             " marked as no action needed. The same patterns will not be flagged again. Reopen an \
-             exception to undo this."
+             exception to undo this, unless it verified a bank account."
         }
         _ => " marked as corrected.",
     });
@@ -302,6 +302,7 @@ impl Exception {
             json!(["display_type", "=", "product"]),
             json!(["date", ">=", since.to_string()]),
             json!(["move_id.move_type", "in", family]),
+            json!(["move_id.full_reversal_of_id", "=", false]),
         ];
         let level = facts.text("basis_level").unwrap_or_default();
         if !by_account {
@@ -325,6 +326,7 @@ impl Exception {
                 .text("accept_key")
                 .is_some_and(|key| key.ends_with(":-1"));
             items.push(json!(["balance", if credit { "<" } else { ">" }, 0]));
+            items.push(json!(["partner_id", "=", false]));
         }
         let list = shipped_view(tx, "account_exceptions", "similar_list").await?;
         let item = shipped_view(tx, "account", "view_move_line_readonly_form").await?;

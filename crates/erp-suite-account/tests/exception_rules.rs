@@ -394,7 +394,7 @@ async fn past_body() {
         )
         .await;
     s.post(&mut tx, vec![divided, old, returned]).await;
-    // a credit note for the whole bill, and one for the price only
+    // a bill that is credited in full, which counts no more, and one whose price is corrected
     let date = day(&mut tx, s.company, 30).await;
     reverse(&mut tx, &s, known[0], "cancel", date).await;
     price_credit(&mut tx, &s, known[1], "15").await;
@@ -404,23 +404,23 @@ async fn past_body() {
     let basis = "basis_count expected_amount ratio sigma";
     assert_eq!(
         facts(&mut tx, &[bill], basis).await,
-        [["16", "200.00", "4.0000", "0.195244"]]
+        [["15", "210.00", "3.8095", "0.197845"]]
     );
     // What waits for a review or was confirmed as wrong does not count, what was found right does.
     // The same price comes back: twice it is told, then it is known.
     let again = one(&mut tx, &s, "in_invoice", Some(vendor), price("400")).await;
     let third = one(&mut tx, &s, "in_invoice", Some(vendor), price("400")).await;
     assert_eq!(s.check(&mut tx).await, 1);
-    assert_eq!(facts(&mut tx, &[again], "basis_count").await, [["17"]]);
+    assert_eq!(facts(&mut tx, &[again], "basis_count").await, [["16"]]);
     assert!(facts(&mut tx, &[third], "id").await.is_empty());
     decide(&mut tx, &[bill, again], "corrected").await;
     let fourth = one(&mut tx, &s, "in_invoice", Some(vendor), price("400")).await;
     assert_eq!(s.check(&mut tx).await, 1);
-    assert_eq!(facts(&mut tx, &[fourth], "basis_count").await, [["17"]]);
+    assert_eq!(facts(&mut tx, &[fourth], "basis_count").await, [["16"]]);
     decide(&mut tx, &[bill, again], "valid").await;
     let fifth = one(&mut tx, &s, "in_invoice", Some(vendor), price("1000")).await;
     assert_eq!(s.check(&mut tx).await, 1);
-    assert_eq!(facts(&mut tx, &[fifth], "basis_count").await, [["19"]]);
+    assert_eq!(facts(&mut tx, &[fifth], "basis_count").await, [["18"]]);
     tx.rollback().await.unwrap();
 }
 
@@ -1045,10 +1045,72 @@ async fn reversal_body() {
     // the reversals are no findings themselves
     assert_eq!(s.check(&mut tx).await, 0);
     let mut states = Vec::new();
-    for entry in entries {
-        states.extend(facts(&mut tx, &[entry], "state").await.concat());
+    for entry in &entries {
+        states.extend(facts(&mut tx, &[*entry], "state").await.concat());
     }
     assert_eq!(states, ["open", "closed", "closed", "open"]);
+    // Found right, the accrual that stood in its month says what is usual. The other one does not.
+    decide(&mut tx, &entries[..1], "valid").await;
+    let next = one(&mut tx, &s, "entry", None, accrual("9000")).await;
+    assert_eq!(s.check(&mut tx).await, 1);
+    assert_eq!(facts(&mut tx, &[next], "basis_count").await, [["17"]]);
+    tx.rollback().await.unwrap();
+}
+
+#[test]
+fn a_mistake_that_was_taken_back_is_found_when_it_is_made_again() {
+    big_stack(repeated_body);
+}
+
+async fn repeated_body() {
+    let (_db, orm) = install().await;
+    let mut tx = begin(&orm, SUPERUSER_ID.get()).await;
+    let s = shop(&mut tx, "Contoh Retail").await;
+    no_copies(&mut tx, &s).await;
+    let vendor = named(&mut tx, "res.partner", "Contoh Supplier").await;
+    let product = named(&mut tx, "product.product", "Server rack").await;
+    let line = |account: i64, price: &str| vec![sold(Some(product), account, "1", price)];
+    history(&mut tx, &s, "in_invoice", Some(vendor), &MANY, |price| {
+        line(s.expense, price)
+    })
+    .await;
+    let today = day(&mut tx, s.company, 0).await;
+    let mut mistakes = Vec::new();
+    // Nobody marks an exception: the credit note closes it. The second time it comes before the
+    // check has read the bill.
+    for (round, found) in [2, 0, 2, 2].into_iter().enumerate() {
+        let dear = one(
+            &mut tx,
+            &s,
+            "in_invoice",
+            Some(vendor),
+            line(s.expense, "1000"),
+        )
+        .await;
+        let moved = line(s.other_expense, "100");
+        let moved = one(&mut tx, &s, "in_invoice", Some(vendor), moved).await;
+        if found > 0 {
+            assert_eq!(s.check(&mut tx).await, found, "{round}");
+            for (entry, kind) in [(dear, "amount"), (moved, "account")] {
+                assert_eq!(
+                    facts(&mut tx, &[entry], "kind state").await,
+                    [[kind, "open"]]
+                );
+            }
+        }
+        for entry in [dear, moved] {
+            reverse(&mut tx, &s, entry, "cancel", today).await;
+            mistakes.push(entry);
+        }
+        assert_eq!(s.check(&mut tx).await, 0, "{round}");
+    }
+    // read once more from the start, they are no new exceptions
+    s.restart(&mut tx).await;
+    assert_eq!(s.check(&mut tx).await, 0);
+    assert_eq!(
+        facts(&mut tx, &mistakes, "state").await.concat(),
+        ["closed"; 6]
+    );
     tx.rollback().await.unwrap();
 }
 
