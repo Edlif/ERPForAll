@@ -43,7 +43,7 @@ You see an exception only if you may read the entry it is about.
 | **Unusual amount** | The price or amount of a line is far from what is usual. A line with a product is judged by its price for one unit, before the line discount. Any other line is judged by its amount. | The difference between the line and the usual amount for its quantity and discount |
 | **Unusual account** | A line is posted to another account than similar lines, and this partner has not used that account before. | The amount posted to that account |
 | **Possible duplicate** | A vendor bill, purchase receipt or vendor credit note has the same vendor, currency and total as one entered earlier, and the two are dated at most 31 days apart. | The total of the later document |
-| **Vendor bank account changed** | A posted bill that is not fully paid pays to a bank account whose number, holder name or partner changed, or that was added for a vendor who had already sent a bill. | What is still to pay on the bill |
+| **Vendor bank account changed** | A posted vendor bill or purchase receipt that is not fully paid pays to a bank account whose number, holder name or partner changed, or that was added for a vendor who had already sent a bill. | What is still to pay on the bill |
 
 **Potential Impact** is an amount in the company currency. It means something different for each type, so add it up within one type only. One mistake can also appear under two types.
 
@@ -175,7 +175,7 @@ An empty list does not prove that the books are right. These cases are not repor
 * **Corrections and taxes**: Full reversals, entries that were taken back in full, credit notes that only correct a price, returned lines on an invoice, and tax lines are not compared.
 * **An account in a journal entry without a partner**: Its amount is checked, its account is not.
 * **Some duplicates**: Customer documents are not checked for duplicates. A vendor document with another vendor, currency or total, or dated more than 31 days apart, is not recognized. Neither is a second copy that comes as late as the next charge would.
-* **Some bank accounts**: The first account of a new vendor, added before its first bill, is taken as known. So is an account that was last changed before **Check entries from**. A change is reported only when a posted, unpaid bill pays to the account.
+* **Some bank accounts**: The first account of a new vendor, added before its first bill, is taken as known. So is an account that was last changed before **Check entries from**. Every bank account is watched, also those of your own company and its employees, but a change shows only on the posted, unpaid vendor bills and purchase receipts that pay to the account. A change of the account your customers pay to is not reported until such a document pays to it.
 * **Other documents**: Drafts, orders and stock transfers are not checked.
 
 <a id="troubleshooting"></a>

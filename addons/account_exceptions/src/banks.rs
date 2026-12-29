@@ -14,8 +14,10 @@ use crate::scan::Company;
 use crate::store::{self, NOW};
 use crate::{db, detect};
 
-/// The documents that are paid to a bank account of the vendor.
-const BILLS: &str = "('in_invoice', 'in_receipt')";
+/// The documents that are paid to a bank account of the vendor. A statement that goes from an
+/// account to its documents names them: the index for that (`notice`) holds these types only, and
+/// another one leads to every customer invoice as well.
+pub const BILLS: &str = "('in_invoice', 'in_receipt')";
 
 /// The signature of the finding on bill `m` for the change that waits in `s`. It holds every value
 /// that a reviewer verifies, and the time of the change: a decision covers neither another change
@@ -34,8 +36,8 @@ pub(crate) const OWN_CHANGE: &str = "You changed this bank account yourself. Ano
 /// that already sent a bill, or was written again after a bill was entered, stays without verified
 /// values, which makes it a change: what it was before is not known.
 ///
-/// The company's own accounts are left out. Customers pay to them and no vendor bill does, so
-/// nobody could verify a change; one that waits would have every run read all customer invoices.
+/// It does not matter who owns the account: a bill can also pay to an employee or a branch filed
+/// under the company's own contact.
 ///
 /// Items carry the time of the last posting only. A bill that went back to draft to pay to the
 /// new account is therefore known by the day it was entered, when the vendor had an account then.
@@ -67,9 +69,6 @@ static ADDED: LazyLock<String> = LazyLock::new(|| {
                                              AND l.write_date < b.create_date)))) \
          ) v ON true \
          WHERE ($4 OR b.write_date >= $3::timestamp) \
-           AND p.commercial_partner_id IS DISTINCT FROM ( \
-             SELECT o.commercial_partner_id FROM res_company c \
-             JOIN res_partner o ON o.id = c.partner_id WHERE c.id = $1) \
            AND NOT EXISTS (SELECT 1 FROM account_exception_bank s \
                            WHERE s.company_id = $1 AND s.bank_id = b.id)"
     )
@@ -78,6 +77,9 @@ static ADDED: LazyLock<String> = LazyLock::new(|| {
 /// Keeps the values of an account that differ from the verified ones as a change, with the time
 /// and the user of the write, and drops the change when the verified values are back. A write that
 /// leaves number, holder and owner alone (its order, the bank's name, archiving) changes nothing.
+///
+/// A change that no bill pays to, such as one of the account customers pay to, waits here without
+/// a finding until a bill does or the verified values are back.
 ///
 /// Accounts have no index on the time they were written. They are read one after the other: a
 /// small table, once in a run. Parameters: company, user, the time up to which accounts were read.
@@ -171,7 +173,7 @@ pub(crate) async fn changed(
         "e.kind = 'bank' AND NOT EXISTS ( \
            SELECT 1 FROM account_exception_bank s JOIN account_move m ON m.partner_bank_id = s.bank_id \
            WHERE s.company_id = e.company_id AND s.changed_on IS NOT NULL \
-             AND m.id = e.move_id AND e.signature = {SIGNATURE})"
+             AND m.id = e.move_id AND m.move_type IN {BILLS} AND e.signature = {SIGNATURE})"
     );
     let closed = tx
         .execute(&store::closing(&gone), &[&company.id, &uid])

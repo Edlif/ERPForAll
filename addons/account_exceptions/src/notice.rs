@@ -15,7 +15,17 @@ use crate::counted;
 #[linkme(crate = erp_sdk::__private::linkme)]
 static NOTICE_WIDGET: WidgetDecl = WidgetDecl::new("account_exceptions.notice", &["text"]);
 
-#[extend(AccountMove, addon = "account_exceptions")]
+/// The index serves the search for the bills that pay to a changed bank account (`banks`). The one
+/// `account` has on the field also leads to every customer invoice that names the account. Its
+/// types are those of `banks::BILLS`.
+#[extend(
+    AccountMove,
+    addon = "account_exceptions",
+    indexes = [(
+        "_exception_bill_bank",
+        "(partner_bank_id) WHERE move_type IN ('in_invoice', 'in_receipt')"
+    )]
+)]
 pub struct DocumentExceptions {
     /// What waits for a review, in words; empty when nothing does.
     #[field(

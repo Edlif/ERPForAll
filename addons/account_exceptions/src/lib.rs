@@ -31,6 +31,8 @@ mod scan;
 mod store;
 mod texts;
 
+pub use banks::BILLS;
+
 const KIND: &str = "account_exceptions.scan";
 /// The internal user the job runs as (`data/res.users.csv`).
 const WORKER: &str = "account_exceptions.user_checker";

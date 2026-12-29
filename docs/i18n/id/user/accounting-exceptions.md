@@ -8,7 +8,7 @@ kind: "task"
 module: "account_exceptions"
 version: "next"
 lang: "id"
-source_hash: "fb0b936ac833ff69da07f2f99b7f30e3ff76c03f4940ba7c82006d9cdcac5467"
+source_hash: "90b0af8c099bcfb9799bf7630fade944625d18d28a0c8cc5ab1bd1c0ab2e7564"
 models: []
 rpc: []
 spec_ids: []
@@ -44,7 +44,7 @@ Anda hanya melihat anomali dari entri yang boleh Anda baca.
 | **Unusual amount** (jumlah tidak biasa) | Harga atau jumlah suatu baris jauh dari yang biasa. Baris dengan produk dinilai dari harga per unit sebelum diskon baris. Baris lain dinilai dari jumlahnya. | Selisih antara baris itu dan jumlah yang biasa untuk kuantitas dan diskonnya |
 | **Unusual account** (akun tidak biasa) | Baris diposting ke akun yang berbeda dari baris serupa, dan mitra ini belum pernah memakai akun tersebut. | Jumlah yang diposting ke akun itu |
 | **Possible duplicate** (kemungkinan duplikat) | Tagihan pemasok, struk pembelian, atau nota kredit pemasok memiliki pemasok, mata uang, dan total yang sama dengan dokumen yang dicatat sebelumnya. Selisih tanggal keduanya paling lama 31 hari. | Total dokumen yang dicatat belakangan |
-| **Vendor bank account changed** (rekening bank pemasok berubah) | Tagihan terposting yang belum lunas akan dibayar ke rekening yang nomor, nama pemilik, atau mitranya berubah. Ini juga berlaku untuk rekening yang baru ditambahkan bagi pemasok yang sudah pernah mengirim tagihan. | Sisa yang harus dibayar pada tagihan |
+| **Vendor bank account changed** (rekening bank pemasok berubah) | Tagihan pemasok atau struk pembelian terposting yang belum lunas akan dibayar ke rekening yang nomor, nama pemilik, atau mitranya berubah. Ini juga berlaku untuk rekening yang baru ditambahkan bagi pemasok yang sudah pernah mengirim tagihan. | Sisa yang harus dibayar pada tagihan |
 
 **Potential Impact** ditampilkan dalam mata uang perusahaan. Artinya berbeda untuk setiap jenis, jadi jumlahkan hanya dalam satu jenis yang sama. Satu kesalahan juga dapat muncul pada dua jenis.
 
@@ -176,7 +176,7 @@ Daftar yang kosong tidak membuktikan bahwa pembukuan sudah benar. Kasus berikut 
 * **Koreksi dan pajak**: Pembalikan penuh, entri yang sudah ditarik seluruhnya, nota kredit yang hanya mengoreksi harga, baris retur pada faktur, dan baris pajak tidak dibandingkan.
 * **Akun pada entri jurnal tanpa mitra**: Jumlahnya diperiksa, akunnya tidak.
 * **Sebagian duplikat**: Dokumen pelanggan tidak diperiksa duplikatnya. Dokumen pemasok dengan pemasok, mata uang, atau total berbeda, atau berselisih tanggal lebih dari 31 hari, tidak dikenali. Begitu pula salinan kedua yang datang pada saat biaya berikutnya memang diharapkan.
-* **Sebagian rekening bank**: Rekening pertama pemasok baru yang ditambahkan sebelum tagihan pertamanya dianggap sudah dikenal. Begitu juga rekening yang terakhir diubah sebelum **Check entries from**. Perubahan hanya dilaporkan bila ada tagihan terposting yang belum lunas untuk rekening tersebut.
+* **Sebagian rekening bank**: Rekening pertama pemasok baru yang ditambahkan sebelum tagihan pertamanya dianggap sudah dikenal. Begitu juga rekening yang terakhir diubah sebelum **Check entries from**. Semua rekening bank dipantau, termasuk milik perusahaan Anda sendiri dan karyawannya, tetapi perubahannya hanya tampak pada tagihan pemasok dan struk pembelian terposting yang belum lunas untuk rekening tersebut. Perubahan pada rekening penerima pembayaran pelanggan tidak dilaporkan sampai ada dokumen seperti itu yang dibayar ke sana.
 * **Dokumen lain**: Draf, pesanan, dan transfer stok tidak diperiksa.
 
 <a id="troubleshooting"></a>

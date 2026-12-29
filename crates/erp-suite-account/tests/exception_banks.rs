@@ -875,62 +875,140 @@ async fn unseen_body() {
     tx.rollback().await.unwrap();
 }
 
-#[test]
-fn a_bank_account_of_the_company_itself_waits_for_nobody() {
-    big_stack(own_account_body);
+/// The company's own contact.
+async fn own_contact(tx: &mut Transaction, company: i64) -> i64 {
+    tx.query(
+        "SELECT partner_id::int8 FROM res_company WHERE id = $1",
+        &[&company],
+    )
+    .await
+    .unwrap()[0]
+        .get(0)
 }
 
-async fn own_account_body() {
+#[test]
+fn the_account_of_a_contact_filed_under_the_company_is_watched_like_a_vendors() {
+    big_stack(employee_body);
+}
+
+async fn employee_body() {
+    let (db, orm) = install().await;
+    let mut tx = begin(&orm, ME).await;
+    let s = shop(&mut tx, "Contoh Retail").await;
+    let clerk = person(&mut tx, s.company, "group_account_user", "clerk").await;
+    let accountant = person(&mut tx, s.company, "group_account_user", "accountant").await;
+    let own = own_contact(&mut tx, s.company).await;
+    let employee = contact(&mut tx, own).await;
+    let account = bank(&mut tx, employee, "111").await;
+    let entry = bill(&mut tx, &s, employee, "100", Some(account)).await;
+    assert_eq!(s.check(&mut tx).await, 0);
+    tx.commit().await.unwrap();
+
+    let people = policy_orm(&db, &orm).await;
+    let mut tx = begin(&people, clerk).await;
+    set(&mut tx, account, "account_number", text("222")).await;
+    let mut tx = next(&orm, &mut tx, ME).await;
+    assert_eq!(s.check(&mut tx).await, 1);
+    let evidence = "kind state score bank_number bank_previous changed_by";
+    assert_eq!(
+        facts(&mut tx, &[entry], evidence).await,
+        [["bank", "open", "90", "222", "111", &clerk.to_string()]]
+    );
+    let id = finding_of(&mut tx, entry, "open").await;
+
+    let mut tx = next(&people, &mut tx, clerk).await;
+    let refused = answer(&mut tx, id, "action_no_action", "It is mine.")
+        .await
+        .unwrap_err();
+    assert_eq!(refused.kind(), ErrorKind::Access);
+    assert_eq!(states(&mut tx, &[entry]).await, ["open"]);
+    let mut tx = next(&people, &mut tx, accountant).await;
+    answer(&mut tx, id, "action_no_action", "Asked her.")
+        .await
+        .unwrap();
+    assert_eq!(states(&mut tx, &[entry]).await, ["valid"]);
+    tx.rollback().await.unwrap();
+}
+
+#[test]
+fn a_change_of_the_account_customers_pay_to_is_told_once_a_bill_pays_to_it() {
+    big_stack(receiving_body);
+}
+
+async fn receiving_body() {
     let (_db, orm) = install().await;
     let mut tx = begin(&orm, ME).await;
     let s = shop(&mut tx, "Contoh Retail").await;
-    let owner: i64 = tx
+    let own = own_contact(&mut tx, s.company).await;
+    let customer = named(&mut tx, "res.partner", "Contoh Pelanggan").await;
+    let receiving = bank(&mut tx, own, "111").await;
+    let mut sales = Vec::new();
+    for amount in ["500", "600"] {
+        let line = vec![sold(None, s.income, "1", amount)];
+        sales.push(one(&mut tx, &s, "out_invoice", Some(customer), line).await);
+    }
+    let paid_to: Vec<Option<i64>> = tx
         .query(
-            "SELECT partner_id::int8 FROM res_company WHERE id = $1",
-            &[&s.company],
+            "SELECT partner_bank_id::int8 FROM account_move WHERE id = ANY($1::int8[])",
+            &[&sales],
         )
         .await
-        .unwrap()[0]
-        .get(0);
-    let vendor = named(&mut tx, "res.partner", "Contoh Supplier").await;
-    let receiving = bank(&mut tx, owner, "111").await;
-    let spare = bank(&mut tx, owner, "222").await;
-    bill(&mut tx, &s, vendor, "100", None).await;
-    let line = vec![sold(None, s.income, "1", "500")];
-    let sale = one(&mut tx, &s, "out_invoice", Some(vendor), line).await;
-    let pays_to: i64 = tx
-        .query(
-            "SELECT partner_bank_id::int8 FROM account_move WHERE id = $1",
-            &[&sale],
-        )
-        .await
-        .unwrap()[0]
-        .get(0);
-    assert_eq!(pays_to, receiving);
+        .unwrap()
+        .iter()
+        .map(|row| row.get(0))
+        .collect();
+    assert_eq!(paid_to, [Some(receiving); 2]);
     assert_eq!(s.check(&mut tx).await, 0);
 
-    // No vendor bill pays to it, so nobody could ever verify a change. One that waits would have
-    // every check read the invoices of all customers.
+    // it waits without an exception: customers pay to it, and nobody pays from the books
     let mut tx = next(&orm, &mut tx, ME).await;
-    set(&mut tx, receiving, "holder_name", text("Contoh Holding")).await;
-    assert_eq!(s.check(&mut tx).await, 0);
-    let kept: i64 = tx
-        .query(
-            "SELECT count(*) FROM account_exception_bank WHERE bank_id = ANY($1::int8[])",
-            &[&vec![receiving, spare]],
-        )
-        .await
-        .unwrap()[0]
-        .get(0);
-    assert_eq!(kept, 0);
+    set(&mut tx, receiving, "account_number", text("222")).await;
+    for _ in 0..2 {
+        assert_eq!(s.check(&mut tx).await, 0);
+        assert!(facts(&mut tx, &sales, "id").await.is_empty());
+    }
 
-    // given to a vendor who has sent a bill, it is an account like any other new one
-    set(&mut tx, spare, "partner_id", Cell::Id(vendor)).await;
-    let uses = bill(&mut tx, &s, vendor, "102", Some(spare)).await;
+    // and is not forgotten: a vendor document that pays to it later tells it
+    let line = vec![sold(None, s.expense, "1", "100")];
+    let mut receipt = s.document(&mut tx, "in_receipt", Some(own), 1, line).await;
+    receipt.insert("partner_bank_id".into(), Cell::Id(receiving));
+    let receipt = s.post(&mut tx, vec![receipt]).await[0];
     assert_eq!(s.check(&mut tx).await, 1);
     assert_eq!(
-        facts(&mut tx, &[uses], "kind score bank_number bank_previous").await,
-        [["bank", "70", "222", ""]]
+        facts(&mut tx, &[receipt], "kind score bank_number bank_previous").await,
+        [["bank", "90", "222", "111"]]
     );
+    assert!(facts(&mut tx, &sales, "id").await.is_empty());
+    tx.rollback().await.unwrap();
+}
+
+#[test]
+fn the_bills_that_pay_to_an_account_are_found_without_reading_customer_invoices() {
+    big_stack(index_body);
+}
+
+async fn index_body() {
+    let (_db, orm) = install().await;
+    let mut tx = begin(&orm, ME).await;
+    let rows = tx
+        .query(
+            "SELECT indexdef FROM pg_indexes WHERE tablename = 'account_move' \
+               AND indexname = 'account_move_exception_bill_bank'",
+            &[],
+        )
+        .await
+        .unwrap();
+    assert_eq!(rows.len(), 1);
+    let index: String = rows[0].get(0);
+    let (keys, predicate) = index.split_once(" WHERE ").unwrap();
+    assert!(keys.ends_with("USING btree (partner_bank_id)"), "{index}");
+    // The planner takes it only for a condition that implies its own, so it has to hold what the
+    // check asks for; every other type would have the check read documents it throws away.
+    let types = |sql: &str| -> Vec<String> {
+        let quoted = sql.split('\'').skip(1).step_by(2);
+        quoted.map(str::to_owned).collect()
+    };
+    assert!(predicate.contains("move_type"), "{index}");
+    assert_eq!(types(predicate), types(erp_addon_account_exceptions::BILLS));
     tx.rollback().await.unwrap();
 }
