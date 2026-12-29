@@ -301,7 +301,8 @@ impl CrmLead {
                 [id] => Some(*id),
                 ids => {
                     // An account and its contact share an address: the contact wrote the enquiry.
-                    // An invoice or delivery address of the account is not a person.
+                    // An invoice or delivery address of the account is not a person; a match without
+                    // a type, which an import can leave empty, is.
                     let partners = lead
                         .env()
                         .records("res.partner")?
@@ -309,7 +310,8 @@ impl CrmLead {
                     let accounts = partners.related(tx, "commercial_partner_id").await?.ids();
                     let types = partners.cells(tx, "type").await?;
                     let mut people = ids.iter().zip(types).filter(|(id, kind)| {
-                        !accounts.contains(id) && *kind == Cell::Str("contact".into())
+                        !accounts.contains(id)
+                            && (kind.is_null() || *kind == Cell::Str("contact".into()))
                     });
                     match (accounts.len(), people.next(), people.next()) {
                         (1, Some((person, _)), None) => Some(*person),

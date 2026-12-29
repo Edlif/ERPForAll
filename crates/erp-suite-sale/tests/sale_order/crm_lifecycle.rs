@@ -140,7 +140,8 @@ async fn qualify_business_twice(tx: &mut Transaction, env: &erp_sdk::Env) {
 }
 
 /// Several contacts share the email of each enquiry. The first is an individual account; the
-/// others are its contacts or addresses, or an account of their own (no type).
+/// others are its contacts or addresses (an import can empty the type), or an account of their own
+/// (`None`).
 async fn qualify_proposes_only_the_one_person_of_an_account(
     tx: &mut Transaction,
     env: &erp_sdk::Env,
@@ -148,6 +149,7 @@ async fn qualify_proposes_only_the_one_person_of_an_account(
     for (case, others, proposed) in [
         ("address", vec![Some("delivery")], None),
         ("person", vec![Some("delivery"), Some("contact")], Some(1)),
+        ("untyped", vec![Some("delivery"), Some("")], Some(1)),
         ("people", vec![Some("contact"), Some("contact")], None),
         ("accounts", vec![Some("contact"), None], None),
     ] {
@@ -160,9 +162,14 @@ async fn qualify_proposes_only_the_one_person_of_an_account(
         let mut matching = Vec::new();
         for kind in others {
             let vals = match kind {
-                Some(kind) => named()
-                    .set_cell("parent_id", Cell::Id(account))
-                    .set_cell("type", Cell::Str(kind.into())),
+                Some(kind) => named().set_cell("parent_id", Cell::Id(account)).set_cell(
+                    "type",
+                    if kind.is_empty() {
+                        Cell::Null
+                    } else {
+                        Cell::Str(kind.into())
+                    },
+                ),
                 None => named(),
             };
             matching.push(partner(tx, vals).await);

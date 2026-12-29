@@ -8,7 +8,7 @@ kind: "task"
 module: "crm"
 version: "next"
 lang: "id"
-source_hash: "d20935d4d709d86aae6f6c8d9161ba5abae6b69dabe7d631a1b4ce2ef123aa36"
+source_hash: "8a2fcf5a6b79a0667fafc84e8492233b4f608dcb00a2817740303af727facca9"
 models: []
 rpc: []
 spec_ids: []
@@ -43,7 +43,7 @@ Mengklik **CRM** di bilah samping langsung membuka **CRM Overview** (`CRM → Ov
 
 1. Buka **CRM → Leads** untuk menyaring pertanyaan masuk berdasarkan **Lead Score**, **Source**, **Sales Team**, dan **Next Activity**. Ubah prospek terkualifikasi menjadi peluang agar masuk ke pipeline penjualan. Daftar dibuka dengan filter **Open**. Pilih **Lost** untuk menemukan dan membuka kembali prospek yang kalah.
    * Catat data calon pelanggan sebelum kontaknya dibuat: **Mobile** di dekat **Phone**, serta alamat, **Salutation**, **Job Title**, dan **Website** di tab **Contact Details**. **Priority** menandai mana yang perlu didahulukan. Nilainya tidak mengubah **Lead Score** maupun penugasan. Filter **High Priority** menampilkan prospek dengan prioritas High atau Urgent.
-   * **Qualify** menyalin data tersebut ke pelanggan baru. **Create Business Customer** membuat data perusahaan dan, jika nama kontak diisi, narahubungnya. Keduanya memakai email, telepon, dan alamat dari prospek sehingga penawaran untuk perusahaan sudah memiliki penerima. Situs web disimpan pada perusahaan, sedangkan nomor ponsel, jabatan, dan sapaan disimpan pada narahubung. Tanpa narahubung, nomor ponsel disimpan pada perusahaan, sedangkan jabatan dan sapaan tetap tersimpan di peluang. **Use Existing Customer** tidak pernah mengubah kontak yang sudah ada. Datanya tetap tersimpan di peluang. Perubahan berikutnya di tab **Contact Details** tidak mengubah data pelanggan.
+   * **Qualify** menyalin data tersebut ke pelanggan baru. **Create Business Customer** membuat data perusahaan dan, jika nama kontak diisi, narahubungnya. Perusahaan, serta narahubungnya jika ada, memakai email, telepon, dan alamat dari prospek sehingga penawaran untuk perusahaan sudah memiliki penerima. Situs web disimpan pada perusahaan, sedangkan nomor ponsel, jabatan, dan sapaan disimpan pada narahubung. Tanpa narahubung, nomor ponsel disimpan pada perusahaan, sedangkan jabatan dan sapaan tetap tersimpan di peluang. **Use Existing Customer** tidak pernah mengubah kontak yang sudah ada. Datanya tetap tersimpan di peluang. Perubahan berikutnya di tab **Contact Details** tidak mengubah data pelanggan.
    * **Qualify** mengusulkan kontak yang sudah ada jika email, nomor telepon, atau nomor ponselnya sama dengan data prospek.
 2. Buka **CRM → Pipeline** (atau **CRM → All Opportunities**) untuk mengelola kesepakatan aktif melalui tampilan **Kanban**, **List**, **Pivot**, dan **Graph**:
    * Pantau **Expected Revenue**, **Probability**, **Stage** (misalnya *Prospecting*, *Qualification*, *Proposal*, *Negotiation*), **Expected Close**, dan **Salesperson**.
