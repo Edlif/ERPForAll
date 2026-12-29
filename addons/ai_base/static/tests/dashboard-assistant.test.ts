@@ -132,6 +132,20 @@ test("unrecognized fields, injected navigation, invalid dimensions, duplicate an
   expect(host.preview).not.toHaveBeenCalled();
 });
 
+test("dashboard evidence keeps every exclusion alongside the local deadline and global period", () => {
+  const task = { ...card, model: "project.task" };
+  const deadline = ["date_deadline", "<", "today"], start = ["date_deadline", ">=", "2026-01-01"];
+  const excluded = ["state", "not in", ["done", "cancelled"]];
+  const read = (domain: unknown[]) => select(task, { ...reading, request: { ...reading.request, domain } });
+  const domain = ["&", deadline, excluded, start];
+  const result = read(domain);
+  expect(result.query.domain).toEqual([deadline, ["state", "!=", "done"], ["state", "!=", "cancelled"], start]);
+  expect(domain).toEqual(["&", deadline, excluded, start]);
+  for (const unsafe of [["|", deadline, excluded], ["!", excluded], [["state", "not in", []]], [["state", "not in", ["done", false]]]]) {
+    expect(() => read(unsafe)).toThrow();
+  }
+});
+
 test("a stale query is refused, missing groups are not zero, and unverified values are never compared", () => {
   const single = select(card, { ...reading, shown: { ...reading.shown, result: [[], [{ ...group, status: "No longer visible" }]] } });
   const result = document.createElement("div"), links = { open: vi.fn(), details: vi.fn() };

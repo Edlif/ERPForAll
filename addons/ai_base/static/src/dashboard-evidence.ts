@@ -34,6 +34,23 @@ function rows(value: unknown, groups: string[]): Map<string, Row> {
   return map;
 }
 
+/** The assistant reads conjunctions of scalar predicates. A status exclusion on a
+ * dashboard (e.g. unfinished tasks) is the conjunction of all its inequalities.
+ * Never distribute a list through OR/NOT or silently widen an unsupported filter. */
+function comparisonDomain(domain: unknown[]): unknown[] {
+  const conditions: unknown[] = [];
+  for (const term of domain) {
+    if (term === "&") continue;
+    if (!Array.isArray(term) || term.length !== 3) stale();
+    const [field, operator, value] = term;
+    if (operator === "not in") {
+      if (!Array.isArray(value) || !value.length || !value.every(v => typeof v === "string" && v.length)) stale();
+      for (const item of value) conditions.push([field, "!=", item]);
+    } else conditions.push(term);
+  }
+  return conditions;
+}
+
 export function select(card: Card, { shown, latest, request }: Comparison): Selection {
   const { groupingSets, aggregates, domain } = request;
   // Pivot subtotals must not be added to their own children. Compare the most detailed
@@ -48,7 +65,7 @@ export function select(card: Card, { shown, latest, request }: Comparison): Sele
   if (!aggregates.includes("__count") || !Number.isFinite(Date.parse(shown.at)) ||
       !Number.isFinite(Date.parse(latest.at)) || Date.parse(shown.at) > Date.parse(latest.at)) stale();
   const fields = aggregates.filter(field => field !== "__count");
-  const query = { model: card.model, groupby, aggregates: fields.length ? fields : ["id:count"], domain: domain.filter(d => d !== "&") };
+  const query = { model: card.model, groupby, aggregates: fields.length ? fields : ["id:count"], domain: comparisonDomain(domain) };
   return { card, query, proof: shown.proof, measures: aggregates, at: shown.at, previous: level(shown.result), latest: level(latest.result) };
 }
 
