@@ -133,6 +133,8 @@
               <field name="subordinate_count" widget="statinfo" string="Team"/>
             </button>
           </div>
+          <!-- the ribbon reads it for every user; the editable one is on the HR-only Settings page -->
+          <field name="active" invisible="1"/>
           <widget name="web_ribbon" title="Archived" bg_color="bg-danger" invisible="active"/>
           <div class="oe_title">
             <field name="image_1920" widget="image"/>

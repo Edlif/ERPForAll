@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
-//! What HR writes about an employee stays with HR and the people it names.
+//! What HR writes about an employee stays with HR and the people it names; every colleague opens
+//! the directory without the private fields.
 use super::*;
 use erp_addon_base::attachments::content::{ContentLookup, lookup_route};
 use erp_addon_mail::{Body, PostRequest, Posted, ScheduleRequest};
@@ -149,5 +150,66 @@ fn personnel_notes_files_and_activities_stay_with_hr_and_the_people_they_name() 
         assert!(opens(&mut tx, handover).await);
         assert!(opens(&mut tx, photo).await);
         tx.rollback().await.unwrap();
+    });
+}
+
+/// The Directory menu is offered to every internal user, so each view its action opens must load
+/// without an HR role too.
+#[test]
+fn colleagues_open_the_directory_without_private_fields() {
+    use erp_addon_web::metadata_test_support::{test_get_views, test_load_action_views};
+    use erp_views::wire::ViewNode;
+    run(|| async {
+        let (db, orm) = cloned_installed().await;
+        let (_, worker, officer, _, _) = attendance::people(&db, &orm).await;
+        let action = xid(&db, "hr", "hr_employee_directory_action").await;
+        for (user, sees_private) in [(worker, false), (officer, true)] {
+            let mut tx = orm.begin(UserId::new(user).unwrap()).await.unwrap();
+            let env = tx.env();
+            let opened = test_load_action_views(&env, &mut tx, action, 32 * 1024 * 1024)
+                .await
+                .unwrap_or_else(|e| panic!("the directory, HR officer: {sees_private}: {e}"))
+                .views;
+            let kinds: Vec<_> = opened.views.iter().map(|v| v.view_type.as_str()).collect();
+            assert_eq!(kinds, ["kanban", "list", "hierarchy", "form"]);
+            let search = vec![Value::list([Value::False, Value::str("search")])];
+            let search = test_get_views(&env, &mut tx, "hr.employee", search, 32 * 1024 * 1024)
+                .await
+                .unwrap();
+
+            let form = &opened.views[3].nodes;
+            assert!(form.iter().any(|node| matches!(
+                node,
+                ViewNode::Ribbon { text, invisible: Some(_), .. } if text == "Archived"
+            )));
+            // HR also edits `active`, under Settings.
+            let active = form.iter().filter(
+                |node| matches!(node, ViewNode::Field { field, .. } if field.name == "active"),
+            );
+            assert_eq!(active.count(), if sees_private { 2 } else { 1 });
+
+            for shown in [&opened, &search] {
+                assert!(shown.fields["hr.employee"].contains_key("name"));
+            }
+            for private in [
+                "private_email",
+                "birthday",
+                "identification_id",
+                "pin",
+                "contract_period_label",
+            ] {
+                assert_eq!(
+                    opened.fields["hr.employee"].contains_key(private),
+                    sees_private,
+                    "{private}"
+                );
+                assert!(sees_private || !search.fields["hr.employee"].contains_key(private));
+            }
+            // Pay is for the compensation group, which neither of the two holds.
+            for pay in ["wage", "bank_account_number"] {
+                assert!(!opened.fields["hr.employee"].contains_key(pay), "{pay}");
+            }
+            tx.rollback().await.unwrap();
+        }
     });
 }
