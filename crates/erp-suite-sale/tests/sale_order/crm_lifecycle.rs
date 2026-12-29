@@ -953,6 +953,7 @@ fn a_duplicate_is_an_open_deal_without_the_outcome_of_the_original() {
                             .set_cell("team_id", Cell::Id(team_id))
                             .set_cell("partner_id", Cell::Id(w.customer))
                             .set_cell("phone", Cell::Str("+62 812 3456 7890".into()))
+                            .set_cell("description", Cell::Str("<p>Wants two visits</p>".into()))
                             .set_cell("date_deadline", Cell::Date(erp_fields::Date::today()))
                             .set_cell("deal_amount", Cell::Decimal(120_000_000.into())),
                     ],
@@ -997,6 +998,7 @@ fn a_duplicate_is_an_open_deal_without_the_outcome_of_the_original() {
                 "kind",
                 "partner_id",
                 "phone",
+                "description",
                 "deal_amount",
                 "deal_currency_id",
                 "expected_revenue",
@@ -1379,6 +1381,100 @@ fn a_submitted_lead_finds_its_customer_and_its_campaign_source() {
                 Some(customer)
             );
         }
+        tx.rollback().await.unwrap();
+    });
+}
+
+#[test]
+fn the_text_of_an_enquiry_stays_in_the_internal_notes_and_off_the_quotation() {
+    run(async {
+        let (db, installed) = install_crm().await;
+        let mut setup = erp_testkit::begin_audited_fixture(&installed, SUPERUSER_ID)
+            .await
+            .unwrap();
+        let w = world(&mut setup).await;
+        admin(&mut setup).await;
+        let seller = user(&mut setup, "crm.notes", "group_sale_salesman").await;
+        team(&mut setup, "Enquiries", seller).await;
+        let dialog = xmlid(&mut setup, "crm", "submit_lead_form").await;
+        setup.commit().await.unwrap();
+        drop(setup);
+        let orm = policy_orm(&db, &installed).await;
+        let mut tx = orm
+            .begin_with(
+                erp_orm::UserId::new(seller).unwrap(),
+                Context::new().with_company_id(w.company),
+            )
+            .await
+            .unwrap();
+        let env = tx.env();
+        let form = erp_addon_web::metadata_test_support::test_form_readonly(
+            &env,
+            &mut tx,
+            "crm.submit.wizard",
+            Some(dialog),
+            &[],
+        )
+        .await
+        .unwrap();
+        assert_eq!(form.get("description"), Some(&false));
+        let wizard = env
+            .records("crm.submit.wizard")
+            .unwrap()
+            .create(
+                &mut tx,
+                vec![
+                    RawVals::new()
+                        .set_cell("name", Cell::Str("Enquiry with a text".into()))
+                        .set_cell("company_name", Cell::Str("Toko Makmur".into()))
+                        .set_cell(
+                            "description",
+                            Cell::Str(
+                                "<p>Needs <strong>20 units</strong></p><script>alert(1)</script>"
+                                    .into(),
+                            ),
+                        ),
+                ],
+            )
+            .await
+            .unwrap();
+        let _: Value = wizard.call(&mut tx, "action_submit", ()).await.unwrap();
+        let lead = env
+            .records("crm.lead")
+            .unwrap()
+            .search(
+                &mut tx,
+                &erp_sdk::Domain::field("name")
+                    .unwrap()
+                    .eq("Enquiry with a text"),
+            )
+            .await
+            .unwrap();
+        assert_eq!(lead.len(), 1);
+        let notes = "<p>Needs <strong>20 units</strong></p>";
+        assert_eq!(text(&mut tx, &lead, "description").await, notes);
+        let action: Value = lead.call(&mut tx, "action_qualify", ()).await.unwrap();
+        let _: Value = env
+            .records("crm.qualify.wizard")
+            .unwrap()
+            .browse([action_record(&action)])
+            .unwrap()
+            .call(&mut tx, "action_convert", ())
+            .await
+            .unwrap();
+        assert_eq!(text(&mut tx, &lead, "kind").await, "opportunity");
+        assert_eq!(text(&mut tx, &lead, "description").await, notes);
+        let action: Value = lead
+            .call(&mut tx, "action_create_quotation", ())
+            .await
+            .unwrap();
+        let quote = env
+            .records("sale.order")
+            .unwrap()
+            .browse([action_record(&action)])
+            .unwrap();
+        let terms = quote.cell(&mut tx, "note").await.unwrap();
+        assert!(!format!("{terms:?}").contains("20 units"), "{terms:?}");
         tx.rollback().await.unwrap();
     });
 }

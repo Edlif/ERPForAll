@@ -32,7 +32,7 @@ Clicking **CRM** in the sidebar opens **CRM Overview** (`CRM → Overview`), giv
 1. Review live summary cards for **Open leads**, **Open opportunities**, and **Follow-ups due**, alongside **Pipeline by stage** counts per sales pipeline and **My follow-ups**.
 2. Click **+ Submit Lead** directly in the **CRM Overview** header to open the **Submit Lead** modal wizard without leaving the dashboard:
    * Enter **Enquiry or lead name**, optional **Business Name**, **Contact Name**, **Email**, and **Phone**.
-   * Verify **Company**, choose **Source**, **Region**, and **Next Step**, then click **Submit Lead**.
+   * Verify **Company**, choose **Source**, **Region**, and **Next Step**, and put the text of the enquiry in **Internal Notes**. Then click **Submit Lead**.
 3. ERPForAll creates the lead immediately, evaluates active **Assignment and Scoring Rules** to calculate its **Lead Score** and assign the right **Sales Team**, and updates the dashboard counters. A **Source** that has the name of an existing campaign source also counts under it in **Campaign Attribution**.
 
 ![CRM Overview brings together open lead and opportunity counters, pipeline stage summaries, personal follow-ups, and one-click lead submission.](../assets/user-manual/sales/crm-overview.webp)
@@ -44,10 +44,11 @@ Clicking **CRM** in the sidebar opens **CRM Overview** (`CRM → Overview`), giv
 2. Open **CRM → Pipeline** (or **CRM → All Opportunities**) to manage active deals across **Kanban**, **List**, **Pivot**, and **Graph** views:
    * Track **Expected Revenue**, **Probability**, **Stage** (for example, *Prospecting*, *Qualification*, *Proposal*, *Negotiation*), **Expected Close**, and **Salesperson**.
    * Link each deal to a **Business Account** (**CRM → Business Accounts**) and individual **Contacts** (**CRM → Contacts**) so every quotation and invoice shares clean master data.
+   * Keep the enquiry text and what you learned about the need in **Internal Notes**, the first tab of a lead and of an opportunity. The notes stay with the record when a lead is qualified. A quotation does not copy them, so the customer does not see them.
    * Use **Chatter** and **Activities** on any lead or opportunity to log call notes, schedule follow-ups, and attach proposals (supporting streaming HTTP uploads up to 128 MiB).
-   * Use **Actions → Duplicate** to prepare a similar deal. The copy is open in the first stage of the pipeline and has the same customer, contacts and deal amount, without the outcome of the original.
+   * Use **Actions → Duplicate** to prepare a similar deal. The copy is open in the first stage of the pipeline and has the same customer, contacts, deal amount and internal notes, without the outcome of the original.
 3. Ask a **Sales Manager** to delete duplicate, test or spam records, so that they do not count in the conversion and win rates. A won opportunity must be reopened first, and one with quotations or orders cannot be deleted: mark it **Lost**.
-4. A won or lost opportunity keeps what it was decided on: customer, pipeline, stage, deal currency and amount, expected revenue, probability, forecast category and **Expected Close**. Everything else stays editable, such as **Next Step**, contact roles, tags and fields added by other apps, and the closing date does not move. A **Sales Manager** can also correct the **Sales Team** and salesperson of a won opportunity: the credit moves to them, and the closing date and won amount stay. Any other correction needs **Reopen**, which makes the next win count on its own date.
+4. A won or lost opportunity keeps what it was decided on: customer, pipeline, stage, deal currency and amount, expected revenue, probability, forecast category and **Expected Close**. Everything else stays editable, such as **Next Step**, **Internal Notes**, contact roles, tags and fields added by other apps, and the closing date does not move. A **Sales Manager** can also correct the **Sales Team** and salesperson of a won opportunity: the credit moves to them, and the closing date and won amount stay. Any other correction needs **Reopen**, which makes the next win count on its own date.
 
 ![The CRM Pipeline tracks open deals, customers, stages, expected revenue, closing dates, and deal state across list and kanban views.](../assets/user-manual/sales/crm-pipeline.webp)
 

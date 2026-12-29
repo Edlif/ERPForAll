@@ -40,6 +40,7 @@ fn registry_composes_crm_with_its_real_sales_and_mail_parents() {
         "stage_id",
         "won_amount",
         "next_activity_date",
+        "description",
         "score",
         "source_id",
         "medium_id",

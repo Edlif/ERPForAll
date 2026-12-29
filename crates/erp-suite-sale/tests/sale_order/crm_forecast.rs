@@ -660,6 +660,7 @@ fn a_closed_deal_accepts_follow_up_changes_and_keeps_its_outcome() {
                 named("Closed deal, delivered")
                     .set_cell("next_step", Cell::Str("Ask for a reference".into()))
                     .set_cell("region", Cell::Str("West".into()))
+                    .set_cell("description", Cell::Str("<p>Delivered in May</p>".into()))
                     .set_cell("user_id", Cell::Id(seller))
                     .set_cell("partner_id", Cell::Id(world.customer))
                     .set_cell("deal_amount", Cell::Decimal(500.into()))
@@ -679,6 +680,10 @@ fn a_closed_deal_accepts_follow_up_changes_and_keeps_its_outcome() {
                 "Ask for a reference"
             );
             assert_eq!(text(&mut tx, &deal, "region").await, "West");
+            assert_eq!(
+                text(&mut tx, &deal, "description").await,
+                "<p>Delivered in May</p>"
+            );
             for field in ["tag_ids", "contact_role_ids"] {
                 assert_eq!(deal.related(&mut tx, field).await.unwrap().len(), 1);
             }
@@ -817,6 +822,7 @@ fn the_opportunity_form_locks_only_what_the_decision_fixed() {
             for field in [
                 "name",
                 "next_step",
+                "description",
                 "contact_role_ids",
                 "source_id",
                 "tag_ids",

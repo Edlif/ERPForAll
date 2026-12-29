@@ -8,7 +8,7 @@ kind: "task"
 module: "crm"
 version: "next"
 lang: "id"
-source_hash: "f62e51fbdc44110e25aa3f9ec3ccb4e0db25d4dc6ad6fb3b586d523632b8fd4a"
+source_hash: "3e723b186b9524528b08739f8246b66241c03efc208bfaf9a9ce0d7cf44a25a8"
 models: []
 rpc: []
 spec_ids: []
@@ -33,7 +33,7 @@ Mengklik **CRM** di bilah samping langsung membuka **CRM Overview** (`CRM → Ov
 1. Tinjau kartu ringkasan langsung **Open leads**, **Open opportunities**, dan **Follow-ups due**, berdampingan dengan ringkasan **Pipeline by stage** per pipeline dan daftar **My follow-ups**.
 2. Klik **+ Submit Lead** langsung di header **CRM Overview** untuk membuka dialog wizard **Submit Lead** tanpa meninggalkan dasbor:
    * Isi **Enquiry or lead name**, serta opsional **Business Name**, **Contact Name**, **Email**, dan **Phone**.
-   * Pastikan **Company**, pilih **Source**, **Region**, dan **Next Step**, lalu klik **Submit Lead**.
+   * Pastikan **Company**, pilih **Source**, **Region**, dan **Next Step**, lalu isi teks pertanyaan pelanggan di **Internal Notes**. Setelah itu klik **Submit Lead**.
 3. ERPForAll langsung mencatat prospek tersebut, menjalankan **Assignment and Scoring Rules** aktif untuk menghitung **Lead Score** serta menetapkan **Sales Team**, lalu memperbarui angka dasbor. **Source** dengan nama yang sama dengan sumber kampanye yang sudah ada ikut dihitung di **Campaign Attribution**.
 
 ![CRM Overview menyatukan penghitung prospek dan peluang terbuka, ringkasan tahap pipeline, tindak lanjut pribadi, serta tombol Submit Lead satu klik.](../../../assets/user-manual/sales/crm-overview.webp)
@@ -45,10 +45,11 @@ Mengklik **CRM** di bilah samping langsung membuka **CRM Overview** (`CRM → Ov
 2. Buka **CRM → Pipeline** (atau **CRM → All Opportunities**) untuk mengelola kesepakatan aktif melalui tampilan **Kanban**, **List**, **Pivot**, dan **Graph**:
    * Pantau **Expected Revenue**, **Probability**, **Stage** (misalnya *Prospecting*, *Qualification*, *Proposal*, *Negotiation*), **Expected Close**, dan **Salesperson**.
    * Tautkan setiap kesepakatan ke **Business Account** (**CRM → Business Accounts**) dan **Contacts** (**CRM → Contacts**) agar penawaran dan faktur berbagi data master yang rapi.
+   * Simpan teks pertanyaan dan hasil penggalian kebutuhan di **Internal Notes**, tab pertama pada prospek maupun peluang. Catatan tetap ada setelah prospek dikualifikasi. Penawaran tidak menyalinnya sehingga pelanggan tidak melihatnya.
    * Gunakan **Chatter** dan **Activities** pada prospek atau peluang untuk mencatat hasil panggilan, menjadwalkan tindak lanjut, serta melampirkan proposal (mendukung unggah HTTP streaming hingga 128 MiB).
-   * Gunakan **Actions → Duplicate** untuk menyiapkan transaksi serupa. Salinan berada di tahap pertama dan terbuka dengan pelanggan, kontak serta nilai yang sama, tanpa hasil akhir peluang semula.
+   * Gunakan **Actions → Duplicate** untuk menyiapkan transaksi serupa. Salinan berada di tahap pertama dan terbuka dengan pelanggan, kontak, nilai, dan catatan internal yang sama, tanpa hasil akhir peluang semula.
 3. Minta **Sales Manager** menghapus data duplikat, uji coba atau spam agar tidak memengaruhi tingkat konversi dan kemenangan. Buka kembali peluang yang sudah dimenangkan sebelum menghapusnya. Jika sudah tertaut ke penawaran atau pesanan, tandai **Lost** karena peluang tidak bisa dihapus.
-4. Peluang yang menang atau kalah mempertahankan dasar keputusannya: pelanggan, pipeline, tahap, mata uang dan nilai transaksi, perkiraan pendapatan, probabilitas, kategori prakiraan, serta **Expected Close**. Data lain tetap bisa diubah, misalnya **Next Step**, peran kontak, tag, dan kolom dari aplikasi lain. Tanggal penutupan tidak bergeser. Pada peluang yang menang, **Sales Manager** juga bisa mengoreksi **Sales Team** dan tenaga penjual yang berhak atas hasilnya. Tanggal penutupan dan nilai kemenangan tetap sama. Untuk koreksi lain, pilih **Reopen**. Kemenangan berikutnya akan dihitung pada tanggal yang baru.
+4. Peluang yang menang atau kalah mempertahankan dasar keputusannya: pelanggan, pipeline, tahap, mata uang dan nilai transaksi, perkiraan pendapatan, probabilitas, kategori prakiraan, serta **Expected Close**. Data lain tetap bisa diubah, misalnya **Next Step**, **Internal Notes**, peran kontak, tag, dan kolom dari aplikasi lain. Tanggal penutupan tidak bergeser. Pada peluang yang menang, **Sales Manager** juga bisa mengoreksi **Sales Team** dan tenaga penjual yang berhak atas hasilnya. Tanggal penutupan dan nilai kemenangan tetap sama. Untuk koreksi lain, pilih **Reopen**. Kemenangan berikutnya akan dihitung pada tanggal yang baru.
 
 ![CRM Pipeline melacak peluang terbuka, pelanggan, tahap, perkiraan pendapatan, tanggal penutupan, dan status kesepakatan pada tampilan daftar maupun kanban.](../../../assets/user-manual/sales/crm-pipeline.webp)
 

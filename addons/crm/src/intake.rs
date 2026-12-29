@@ -31,6 +31,8 @@ pub struct SubmitLead {
     pub region: Option<Arc<str>>,
     #[field(char, size = 512)]
     pub next_step: Option<Arc<str>>,
+    #[field(html, string = "Internal Notes")]
+    pub description: Option<Arc<str>>,
     #[field(boolean, readonly = true)]
     pub submitted: bool,
 }
@@ -112,6 +114,7 @@ impl SubmitLead {
                     "source",
                     "region",
                     "next_step",
+                    "description",
                 ] {
                     let value = wizard.cell(tx, field).await?;
                     if !value.is_null() {

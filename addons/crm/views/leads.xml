@@ -72,6 +72,7 @@
             </group>
           </group>
           <notebook>
+            <page name="notes" string="Internal Notes"><field name="description" widget="html"/></page>
             <page name="forecast" string="Forecast">
               <group>
                 <group string="Forecast"><field name="forecast_category" readonly="state != 'open'"/><field name="probability" readonly="state != 'open'"/>

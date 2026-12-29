@@ -31,6 +31,7 @@
         <group string="Assignment"><field name="company_id"/><field name="source"/><field name="region"/></group>
       </group>
       <group><field name="next_step"/></group>
+      <group string="Internal Notes"><field name="description" widget="html"/></group>
     </sheet><footer>
       <button name="action_submit" type="object" string="Submit Lead" class="btn-primary"/>
       <button string="Cancel" data-hotkey="x" special="cancel"/>

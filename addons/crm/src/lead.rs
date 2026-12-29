@@ -167,6 +167,9 @@ pub struct CrmLead {
     pub date_deadline: Option<Date>,
     #[field(char, size = 512, string = "Next Step", tracking = true)]
     pub next_step: Option<Arc<str>>,
+    /// Enquiry text and qualification results. Quotations do not copy it.
+    #[field(html, string = "Internal Notes")]
+    pub description: Option<Arc<str>>,
     #[field(
         date,
         compute = "_compute_next_activity_date",
