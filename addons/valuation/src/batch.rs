@@ -43,6 +43,27 @@ fn db(err: impl std::fmt::Display) -> Error {
     Error::db(format!("Reading selected inventory adjustments: {err}"))
 }
 
+/// The first ten failures and the count of the rest. Each line is cut at 380 bytes, because the web
+/// client's result check refuses a message over 4096 bytes after the other records were processed.
+fn report(processed: usize, failures: &[String]) -> String {
+    let mut lines: Vec<String> = failures
+        .iter()
+        .take(10)
+        .map(|line| match line.floor_char_boundary(380) {
+            cut if cut < line.len() => format!("{}...", &line[..cut]),
+            _ => line.clone(),
+        })
+        .collect();
+    if failures.len() > 10 {
+        lines.push(format!("and {} more", failures.len() - 10));
+    }
+    format!(
+        "Processed {processed}. Failed {}. {}",
+        failures.len(),
+        lines.join("\n")
+    )
+}
+
 async fn review(mut ctx: RunnerCtx<'_>, method: &'static str) -> Result<Option<ActionResult>> {
     let selected = ctx.records();
     if selected.model_name() != "stock.cost.adjustment" || selected.ids().is_empty() {
@@ -91,7 +112,7 @@ async fn review(mut ctx: RunnerCtx<'_>, method: &'static str) -> Result<Option<A
     Ok(Some(ActionResult::new(json!({
         "type":"ir.actions.client","tag":"display_notification","params":{
             "title":"Inventory openings and closes",
-            "message":format!("Processed {processed}. Failed {}. {}",failures.len(),failures.join("\n")),
+            "message":report(processed, &failures),
             "type":if failures.is_empty() {"success"} else {"warning"},
             "sticky":!failures.is_empty()
         }
@@ -173,4 +194,43 @@ fn prepare(mut ctx: RunnerCtx<'_>) -> BoxFuture<'_, Result<Option<ActionResult>>
             }
         }))?))
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_long_list_of_failures_fits_the_notification() {
+        let lines = |count: usize, reason: &str| -> Vec<String> {
+            (1..=count).map(|n| format!("P{n}: {reason}")).collect()
+        };
+        assert_eq!(report(3, &[]), "Processed 3. Failed 0. ");
+        assert_eq!(
+            report(1, &lines(2, "no.")),
+            "Processed 1. Failed 2. P1: no.\nP2: no."
+        );
+        let ten = report(0, &lines(10, "no."));
+        assert!(ten.ends_with("\nP10: no."), "{ten}");
+
+        let many = report(
+            4,
+            &lines(
+                60,
+                "Choose an open fiscal period and a stock account before you submit.",
+            ),
+        );
+        assert!(many.starts_with("Processed 4. Failed 60. P1: "), "{many}");
+        assert!(many.ends_with("submit.\nand 50 more"), "{many}");
+        assert!(
+            many.contains("\nP10: ") && !many.contains("P11: "),
+            "{many}"
+        );
+        assert!(many.len() <= 4096, "{} bytes", many.len());
+
+        // Names and reasons have no length limit of their own; a cut never splits a character.
+        let long = report(4, &lines(1000, &"\u{e9}".repeat(3000)));
+        assert!(long.len() <= 4096, "{} bytes", long.len());
+        assert!(long.contains("\u{e9}...\nP10: ") && long.ends_with("\nand 990 more"));
+    }
 }

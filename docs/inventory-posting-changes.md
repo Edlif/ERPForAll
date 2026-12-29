@@ -26,7 +26,7 @@ On activation, keep the links between open purchase orders and their receipts. S
 
 Upgrade Inventory Accounting to 1.11 with Purchase Stock. Compare previously posted bills for pre-activation receipts to the opening and clearing accounts before entering further bills. The upgrade preserves prior entries and does not reclassify them retroactively.
 
-To review several products, select the openings or period closes in **Inventory Cost Adjustments** and choose **Submit Openings and Closes** under **Actions**. A different Accounting Manager selects the submitted documents and chooses **Approve Openings and Closes**. A failed product is named in the result and stays at its previous step. Refresh the list before correcting and retrying those documents.
+To review several products, select the openings or period closes in **Inventory Cost Adjustments** and choose **Submit Openings and Closes** under **Actions**. A different Accounting Manager selects the submitted documents and chooses **Approve Openings and Closes**. The result names the first ten failed products and counts the rest; every failed product stays at its previous step. Refresh the list before correcting and retrying those documents.
 
 The opening stock of a product can be entered after its first standard price and still have the first day of the book as its date. The stock is valued at the standard price, and the difference to the opening amount goes to the cost variance account. An opening that is imported from the general ledger keeps the amount of the ledger: post **New standard cost** again to move its difference. A product with an opening or a movement in the book takes no further opening.
 
