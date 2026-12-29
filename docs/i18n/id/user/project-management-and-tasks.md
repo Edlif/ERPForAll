@@ -8,7 +8,7 @@ kind: "task"
 module: "project"
 version: "next"
 lang: "id"
-source_hash: "23a14fb72abe51ab09f589c065366542df23ed9fb0c80fbd9b02510db47f9397"
+source_hash: "8b688e4f7079d4842a40c356e0997fcb1b3f588d50c367e765dcbc62c6d1cf39"
 models: []
 rpc: []
 spec_ids: []
@@ -44,6 +44,7 @@ Tugas proyek yang diarsipkan tidak muncul di ikhtisar, **Tasks**, **My Tasks** a
 1. Buka **Project → Projects** untuk melihat daftar proyek aktif dalam tampilan **Kanban** atau **List**, yang masing-masing menampilkan pelanggan, tanggal mulai dan selesai, tag, jumlah tugas terbuka, serta total tugas.
 2. Klik **+ New** (khusus Manajer Proyek) untuk membuat proyek baru:
    * Isi **Name**, serta opsional **Customer**, **Project Manager**, **Start Date**, **End Date**, **Tags**, **Color**, **Company**, dan **Description**.
+   * **Company** langsung terisi perusahaan aktif Anda dan **Project Manager** terisi nama Anda. Ubah atau kosongkan keduanya sebelum menyimpan jika perlu.
    * Apabila proyek disimpan tanpa tahap khusus, ERPForAll otomatis menyalin tahap baku (**New**, **In Progress**, **Done**, dan **Cancelled**, dengan dua tahap terakhir bertanda dilipat) sehingga setiap proyek memiliki urutan tahap tersendiri secara mandiri.
 3. Buka **Project → Configuration → Stages** untuk menyusun tahap templat (tahap tanpa proyek) atau menyesuaikan tahap dan urutan kolom pada proyek tertentu. Buka **Project → Configuration → Tags** untuk mengelola tag unik bagi proyek dan tugas (seperti *Design*, *Operations*, atau *Customer Review*).
 4. Pada formulir proyek mana pun, klik tombol pintar **Tasks** untuk membuka seluruh tugas milik proyek tersebut.
@@ -75,7 +76,7 @@ Tugas proyek yang diarsipkan tidak muncul di ikhtisar, **Tasks**, **My Tasks** a
 * **Percakapan & Aktivitas**: Proyek maupun tugas dilengkapi panel percakapan untuk pesan tim, pengikut, jadwal aktivitas tindak lanjut, lampiran berkas, dan catatan perubahan otomatis (mencatat perubahan pada proyek, tahap, penanggung jawab, pelanggan, prioritas, status, dan tenggat waktu).
 * **Proyek terbatas**. Jika **Visibility** diatur ke **Invited followers**, hanya pengikut dan manajer proyek yang dapat membuka proyek. Tambahkan **Project Manager** yang ditunjuk dan setiap orang yang memperbarui tugas sebagai pengikut. Penerima tugas yang tidak mengikuti proyek bisa membaca tugasnya dan mencatat waktu, tetapi tidak bisa mengubah tugas.
 * **Visibilitas Multi-Perusahaan**:
-  * Proyek atau tugas tanpa **Company** dapat dilihat lintas seluruh perusahaan.
+  * Proyek atau tugas tanpa **Company** dapat dilihat lintas seluruh perusahaan. Untuk membagikan proyek baru dengan cara ini, kosongkan kolom **Company**.
   * Proyek yang memiliki **Company**—beserta seluruh tugas di bawahnya—hanya tampil pada perusahaan tersebut. Mengubah perusahaan suatu proyek otomatis menyelaraskan seluruh tugas di dalamnya ke perusahaan yang sama.
 
 <a id="troubleshooting"></a>

@@ -8,7 +8,7 @@
 //! create grant whose domain reads `task_ids` is decided with the project's first tasks in place.
 
 use erp_fields::{Cell, ErrorKind, Value};
-use erp_orm::{Command, Orm, RawVals, SUPERUSER_ID, Transaction, UserId};
+use erp_orm::{Command, Context, Orm, RawVals, SUPERUSER_ID, Transaction, UserId};
 use erp_sdk::{BeginOptions, Domain, OperationIdentity, Operator};
 use serde_json::json;
 
@@ -48,7 +48,12 @@ async fn seed(client: &tokio_postgres::Client, orm: &Orm) -> Seed {
         named("Own Project").set_cell("company_id", Cell::Id(company)),
     )
     .await;
-    let shared_project = create(&mut tx, "project.project", named("Shared Project")).await;
+    let shared_project = create(
+        &mut tx,
+        "project.project",
+        named("Shared Project").set_cell("company_id", Cell::Null),
+    )
+    .await;
     let task = |name: &str, project: i64| named(name).set_cell("project_id", Cell::Id(project));
     let own_task = create(&mut tx, "project.task", task("Own Task", own_project)).await;
     let shared_task = create(&mut tx, "project.task", task("Shared Task", shared_project)).await;
@@ -452,6 +457,98 @@ fn a_project_user_works_on_tasks_and_a_manager_configures_projects() {
             .unwrap()
             .get(0);
         assert_eq!(left, 0, "the manager deleted the task");
+
+        drop(orm);
+        drop(installed);
+        drop(client);
+        db.cleanup().await.unwrap();
+    });
+}
+
+/// Company and Project Manager of a project.
+async fn owner(tx: &mut Transaction, project: i64) -> (Cell, Cell) {
+    (
+        cell(tx, "project.project", project, "company_id").await,
+        cell(tx, "project.project", project, "user_id").await,
+    )
+}
+
+#[test]
+fn a_new_project_belongs_to_the_active_company_and_its_creator() {
+    run(|| async {
+        let (db, installed) = cloned_installed().await;
+        let client = db.client().await.unwrap();
+        let seed = seed(&client, &installed).await;
+        let company = xid(&client, "base", "main_company").await;
+        let mut setup = installed.begin(SUPERUSER_ID).await.unwrap();
+        let customer = create(
+            &mut setup,
+            "res.partner",
+            named("Customer of the main company").set_cell("company_id", Cell::Id(company)),
+        )
+        .await;
+        setup.commit().await.unwrap();
+        drop(setup);
+        let orm = policy_orm(&db, &installed).await;
+
+        // the new form
+        let mut tx = begin(&orm, seed.manager).await;
+        let projects = tx.env().records("project.project").unwrap();
+        let fields = ["company_id", "user_id"];
+        let proposed = projects.default_get(&mut tx, &fields).await.unwrap();
+        assert_eq!(proposed.get("company_id"), Some(&Value::Int(company)));
+        assert_eq!(proposed.get("user_id"), Some(&Value::Int(seed.manager)));
+        // a default of the action wins
+        let proposed = projects
+            .with_context([
+                ("default_company_id", Value::False),
+                ("default_user_id", Value::Int(seed.project_user)),
+            ])
+            .default_get(&mut tx, &fields)
+            .await
+            .unwrap();
+        assert_eq!(proposed.get("company_id"), Some(&Value::False));
+        assert_eq!(
+            proposed.get("user_id"),
+            Some(&Value::Int(seed.project_user))
+        );
+
+        // a create that names neither, for a customer of the active company
+        let project = create(
+            &mut tx,
+            "project.project",
+            named("For a customer").set_cell("partner_id", Cell::Id(customer)),
+        )
+        .await;
+        assert_eq!(
+            owner(&mut tx, project).await,
+            (Cell::Id(company), Cell::Id(seed.manager))
+        );
+        // both cleared: shared by every company and without a manager
+        let project = create(
+            &mut tx,
+            "project.project",
+            named("Cleared")
+                .set_cell("company_id", Cell::Null)
+                .set_cell("user_id", Cell::Null),
+        )
+        .await;
+        assert_eq!(owner(&mut tx, project).await, (Cell::Null, Cell::Null));
+        tx.rollback().await.unwrap();
+        drop(tx);
+
+        // the superuser manages no project
+        let mut tx = installed
+            .begin_with(SUPERUSER_ID, Context::new().with_company_id(company))
+            .await
+            .unwrap();
+        let project = create(&mut tx, "project.project", named("By the system")).await;
+        assert_eq!(
+            owner(&mut tx, project).await,
+            (Cell::Id(company), Cell::Null)
+        );
+        tx.rollback().await.unwrap();
+        drop(tx);
 
         drop(orm);
         drop(installed);

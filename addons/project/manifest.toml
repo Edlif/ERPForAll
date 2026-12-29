@@ -37,9 +37,11 @@ administrators are managers. Stages are readable with their project.
 - Default data: the template stages New, In Progress, Done and Cancelled (the last two folded).
 
 A project or task without a company is visible in every company; a project or task with a company is \
-visible only in that company. A task of a project always has the project's company, also after the \
-task moves or the project changes company (the project's tasks the user cannot see included); a \
-task without a project gets the user's current company unless another company, or none, is given. \
+visible only in that company. A new project gets the user's current company, and the user as its \
+project manager, unless others, or none, are given; the superuser manages no project. A task of a \
+project always has the project's company, also after the task moves or the project changes company \
+(the project's tasks the user cannot see included); a task without a project gets the user's current \
+company unless another company, or none, is given. \
 A task created in or moved into a project while the project changes company makes one of the two \
 transactions fail with a serialization failure or a deadlock, both retried, so the task never keeps \
 the old company; two concurrent subtask changes never close a cycle the same way. The checks lock \

@@ -73,7 +73,8 @@ pub struct ProjectProject {
     /// Planned end.
     #[field(date, string = "End Date")]
     pub date: Option<Date>,
-    /// Empty: the project is shared by every company.
+    /// A new project gets the creator's current company. Empty: the project is shared by every
+    /// company.
     #[field(many2one, comodel = "res.company", index = true, string = "Company")]
     pub company_id: Option<RecId>,
     /// The project's own stages, copied from the template stages when the project is created. A
@@ -419,6 +420,32 @@ pub(crate) async fn publish_row_versions(
 
 #[methods(ProjectProject, addon = "project")]
 impl ProjectProject {
+    /// A new project belongs to the user's current company and is managed by the user, unless
+    /// given. The superuser (data files, system jobs) manages no project.
+    #[method(override)]
+    async fn default_get(
+        this: &RecordSet<ProjectProject>,
+        tx: &mut Transaction,
+        fields: Vec<String>,
+        sup: Super,
+    ) -> Result<ValueMap> {
+        let mut vals: ValueMap = sup.call(tx, this.as_records(), (fields.clone(),)).await?;
+        let env = this.env();
+        if fields.iter().any(|field| field == "company_id")
+            && !vals.contains_key("company_id")
+            && let Some(company) = env.company_id()?
+        {
+            vals.insert("company_id".into(), Value::Int(company));
+        }
+        if fields.iter().any(|field| field == "user_id")
+            && !vals.contains_key("user_id")
+            && env.uid() != erp_sdk::SUPERUSER_ID.get()
+        {
+            vals.insert("user_id".into(), Value::Int(env.uid()));
+        }
+        Ok(vals)
+    }
+
     /// Create the projects with their stages and first tasks in one base create, so the
     /// project's constraints and its create access check see both.
     ///

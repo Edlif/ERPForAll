@@ -43,6 +43,7 @@ Tasks of an archived project leave the Overview, **Tasks**, **My Tasks** and **P
 1. Open **Project → Projects** to browse active projects in **Kanban** or **List** view, each displaying its customer, planned start and end dates, tags, open task count, and total task count.
 2. Click **+ New** (Project Managers only) to create a project:
    * Enter the project **Name**, optional **Customer**, **Project Manager**, **Start Date**, **End Date**, **Tags**, **Color**, **Company**, and rich-text **Description**.
+   * **Company** starts as your active company, and **Project Manager** starts as your own user. Change or clear either one before you save.
    * When saved without custom stages, ERPForAll automatically copies the template stages (**New**, **In Progress**, **Done**, and **Cancelled**, with the last two marked folded) so every project owns its own stage sequence independently.
 3. Open **Project → Configuration → Stages** to adjust template stages (stages without a project) or customize a specific project's stages and sort order. Open **Project → Configuration → Tags** to manage unique project and task tags (such as *Design*, *Operations*, or *Customer Review*).
 4. On any project form, click the **Tasks** smart button to inspect all tasks belonging to that project.
@@ -74,7 +75,7 @@ Tasks of an archived project leave the Overview, **Tasks**, **My Tasks** and **P
 * **Chatter & Activities**: Both projects and tasks include a chatter pane for team messages, followers, scheduled follow-up activities, file attachments, and automatic field-change history (tracking changes to project, stage, assignees, customer, priority, status, and deadline).
 * **Restricted Projects**: A project whose **Visibility** is **Invited followers** opens only for its followers and for Project Managers. Add the person named as **Project Manager**, and everybody who updates its tasks, as followers. An assignee who does not follow the project can read the assigned task and log time on it, but not change it.
 * **Multi-Company Visibility**:
-  * A project or task with no **Company** set is visible across all companies.
+  * A project or task with no **Company** set is visible across all companies. To share a new project this way, clear its **Company**.
   * A project with a **Company** set—and every task belonging to that project—is visible only within that company. Changing a project's company keeps all of its tasks synchronized to the same company.
 
 <a id="troubleshooting"></a>

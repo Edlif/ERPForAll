@@ -283,7 +283,11 @@ fn customer_sees_only_their_own_released_followups_and_retries_reopen_the_same_d
             .unwrap()
             .create(
                 &mut tx,
-                vec![RawVals::new().set_cell("name", Cell::Str("Shared repairs".into()))],
+                vec![
+                    RawVals::new()
+                        .set_cell("name", Cell::Str("Shared repairs".into()))
+                        .set_cell("company_id", Cell::Null),
+                ],
             )
             .await
             .unwrap();
