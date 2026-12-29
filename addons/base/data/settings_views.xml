@@ -136,6 +136,13 @@ Each
               </group>
             </group>
           </page>
+          <page name="document_layout" string="Document Layout">
+            <group>
+              <field name="document_style"/>
+              <field name="document_header"/>
+              <field name="document_color" widget="color"/>
+            </group>
+          </page>
           <page name="branches" string="Branches">
             <field name="child_ids" nolabel="1" context="{'default_parent_id': id}"/>
           </page>

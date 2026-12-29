@@ -144,6 +144,29 @@ pub struct ResCompany {
         string = "Paper format"
     )]
     pub paperformat_id: Option<RecId>,
+    /// The look of the title and the tables of the company's printed documents; empty: standard.
+    #[field(
+        selection,
+        selection = [("shaded", "Shaded title"), ("bordered", "Bordered tables")],
+        string = "Layout Style",
+        help = "Shaded title puts the title on a light grey band. Bordered tables draws a line around every cell. Leave empty for the standard layout."
+    )]
+    pub document_style: Option<Arc<str>>,
+    /// A line printed under the company's name and address on every page.
+    #[field(
+        char,
+        size = 100,
+        string = "Header Text",
+        help = "One line of up to 100 characters under the company name and address on every page."
+    )]
+    pub document_header: Option<Arc<str>>,
+    /// The accent colour of printed documents as `#rrggbb`; empty: the standard colour.
+    #[field(
+        char,
+        string = "Brand Colour",
+        help = "Colour of the document title and the total. Leave empty for the standard colour."
+    )]
+    pub document_color: Option<Arc<str>>,
 }
 
 // `logo` mirrors the partner's picture the same way and declares `compute_sudo = true` for the same
@@ -527,6 +550,32 @@ impl ResCompany {
                 }
                 Cell::Bool(true) => {}
                 _ => return Err(Error::validation("Company active must be a boolean.")),
+            }
+        }
+        Ok(())
+    }
+
+    /// The colour goes into the style of a printed document and the header text has one line there.
+    #[constrains("document_color", "document_header")]
+    async fn _check_document_layout(
+        this: &RecordSet<ResCompany>,
+        tx: &mut Transaction,
+    ) -> Result<()> {
+        for color in this.mapped(tx, ResCompany::DOCUMENT_COLOR).await? {
+            let Some(color) = color.filter(|color| !color.is_empty()) else {
+                continue;
+            };
+            let hex = color.strip_prefix('#').unwrap_or_default();
+            if hex.len() != 6 || !hex.bytes().all(|c| c.is_ascii_hexdigit()) {
+                return Err(Error::validation(format!(
+                    "Brand Colour: \"{color}\" is not a colour. Write # and six hexadecimal \
+                     digits, for example #086d71."
+                )));
+            }
+        }
+        for header in this.mapped(tx, ResCompany::DOCUMENT_HEADER).await? {
+            if header.is_some_and(|header| header.contains(char::is_control)) {
+                return Err(Error::validation("Header Text must be one line of text."));
             }
         }
         Ok(())

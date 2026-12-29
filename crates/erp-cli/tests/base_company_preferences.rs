@@ -428,6 +428,87 @@ async fn partner_input_bounds_apply_to_company_edits() {
     harness.cleanup().await.unwrap();
 }
 
+/// The document layout settings: empty on a new company, stored as entered, and a colour that is
+/// not one, a header text that is not one short line and an unknown choice are refused.
+#[tokio::test]
+async fn the_document_layout_refuses_what_a_document_cannot_print() {
+    let harness = Harness::builder([&erp_addon_base::ADDON])
+        .build()
+        .await
+        .unwrap();
+    let mut tx = harness.begin().await.unwrap();
+    let currency = currency(&mut tx).await;
+    let named = |name: &str| {
+        RawVals::new()
+            .set_cell("name", text(name))
+            .set_cell("currency_id", Cell::Id(currency))
+    };
+    let company = create(&mut tx, "res.company", named("Layout Company")).await;
+    let companies = tx.env().records("res.company").unwrap();
+    let record = companies.browse([company]).unwrap();
+    for (field, value) in [
+        ("document_style", "shaded"),
+        ("document_header", "Licensed supplier since 1998"),
+        ("document_color", "#C0392b"),
+    ] {
+        assert_eq!(
+            cell(&mut tx, "res.company", company, field).await,
+            Cell::Null
+        );
+        for stored in [text(value), Cell::Null] {
+            record
+                .write(&mut tx, RawVals::new().set_cell(field, stored.clone()))
+                .await
+                .unwrap();
+            assert_eq!(cell(&mut tx, "res.company", company, field).await, stored);
+        }
+    }
+    // The colour field of the form clears with an empty text.
+    record
+        .write(&mut tx, RawVals::new().set_cell("document_color", text("")))
+        .await
+        .unwrap();
+    let long = "x".repeat(101);
+    for (field, value, message) in [
+        ("document_color", "teal", "\"teal\" is not a colour"),
+        ("document_color", "#12345", "\"#12345\" is not a colour"),
+        ("document_color", "#12345g", "\"#12345g\" is not a colour"),
+        ("document_color", "#0000ff;", "\"#0000ff;\" is not a colour"),
+        ("document_header", "two\nlines", "one line"),
+        ("document_header", long.as_str(), "100"),
+        ("document_style", "waves", "waves"),
+    ] {
+        let refused = RawVals::new().set_cell(field, text(value));
+        let error = tx
+            .savepoint(async |tx| {
+                record.write(tx, refused).await?;
+                tx.flush().await
+            })
+            .await
+            .unwrap_err();
+        assert_eq!(error.kind(), ErrorKind::Validation, "{value}: {error:?}");
+        assert!(error.message().contains(message), "{}", error.message());
+    }
+    let error = tx
+        .savepoint(async |tx| {
+            companies
+                .create(
+                    tx,
+                    vec![named("Bad Colour").set_cell("document_color", text("red"))],
+                )
+                .await
+        })
+        .await
+        .unwrap_err();
+    assert!(
+        error.message().contains("is not a colour"),
+        "{}",
+        error.message()
+    );
+    tx.rollback().await.unwrap();
+    harness.cleanup().await.unwrap();
+}
+
 fn user_command(ids: &[i64]) -> Command {
     Command::set(ids.iter().map(|id| RecId::from_real(*id).unwrap()))
 }
@@ -598,6 +679,9 @@ async fn installed() {
         "currency_id",
         "tz",
         "parent_id",
+        "document_style",
+        "document_header",
+        "document_color",
     ] {
         assert!(fields.contains_key(field), "field catalogue lacks {field}");
         assert!(
@@ -715,7 +799,14 @@ async fn installed() {
         .unwrap()
         .browse([company])
         .unwrap();
-    for field in ["street", "name", "email"] {
+    for field in [
+        "street",
+        "name",
+        "email",
+        "document_style",
+        "document_header",
+        "document_color",
+    ] {
         let error = ordinary_tx
             .savepoint(async |tx| {
                 companies

@@ -242,6 +242,17 @@ fn the_sales_documents_print_a_quotation_an_order_and_a_pro_forma() {
             "{}",
             pages[0]
         );
+        // The document layout of the company shows on its quotation, and is gone once cleared.
+        crate::document_layout::check(&html, None);
+        for style in ["shaded", "bordered"] {
+            crate::document_layout::set(&mut tx, world.company, Some(style)).await;
+            let name = format!("quotation-{style}");
+            let (styled, _) = print(&mut tx, "sale.report_saleorder", &[q], &name).await;
+            crate::document_layout::check(&styled, Some(style));
+        }
+        crate::document_layout::set(&mut tx, world.company, None).await;
+        let (cleared, _) = print(&mut tx, "sale.report_saleorder", &[q], "quotation").await;
+        assert_eq!(cleared, html);
         // Terms typed with `&` and `<`, a paragraph with an attribute, bold text, a line break and
         // a non-breaking space print as plain text; an emptied editor value prints no terms block.
         let typed = order(

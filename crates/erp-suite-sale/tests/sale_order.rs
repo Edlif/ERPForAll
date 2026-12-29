@@ -50,6 +50,8 @@ mod quotation_mail;
 #[path = "sale_order/saved_edits.rs"]
 mod saved_edits;
 
+#[path = "../../erp-cli/tests/support/document_layout.rs"]
+mod document_layout;
 #[path = "support/report_access.rs"]
 mod report_access;
 #[path = "support/report_frame.rs"]

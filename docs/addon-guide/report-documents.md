@@ -170,5 +170,8 @@ The parts use only the print profile of the report library. These of its rules e
 - A comprehension, `sum` or `join` iterates a recordset record by record:
   `sum([line.price_subtotal for line in o.order_line if not line.display_type])`.
 
-The accent colour (`#086d71`) is the one colour these parts add; an addon or a database that wants another inherits
-`web.document_title` and `web.document_total_grand`. A company setting for document colours does not exist yet.
+The accent colour is the one colour these parts add. It is the `document_color` of the document's company, else
+`#086d71`. The company's `document_style` shades the title (`shaded`) or draws the borders of the lines and totals tables
+(`bordered`), and `web.external_layout` prints its `document_header` under the letterhead. Administrators edit the three
+fields on the page **Document Layout** of the company form. A report that calls the parts follows them without code of its
+own. With the fields empty, a document prints the standard layout.

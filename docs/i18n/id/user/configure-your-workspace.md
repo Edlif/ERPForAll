@@ -8,7 +8,7 @@ kind: "task"
 module: "base"
 version: "next"
 lang: "id"
-source_hash: "93b90ca04f543e8880bb70ac54a5a0ef8e639d46225cb6b6d16bb43addc6a756"
+source_hash: "bb91f8354cba647fb9b1f424fc4fd66b2abea8dd4ff4991ca98161a21d4dc193"
 models: []
 rpc: []
 spec_ids: []
@@ -50,6 +50,10 @@ Dari menu atas **Settings**, buka **Users & Companies**:
 
 1. **Users** (**Settings → Users & Companies → Users**): Membuat akun pengguna internal, menetapkan perusahaan yang diizinkan, perusahaan bawaan, serta peran akses per aplikasi (misalnya Accounting Read-Only vs Accountant, Purchase User vs Administrator, HR User vs Officer). Setiap pengguna baru tanpa **Contact** juga mendapat kontak dengan nama dan alamat emailnya, yang tampil sebagai penulis pesannya. **Time Zone** menentukan zona waktu untuk membaca dan memasukkan tanggal serta waktu. Pengguna baru mengikuti zona perusahaan bawaan. Daftar pengguna menampilkan zona masing-masing. Jika kosong, sistem memakai UTC. Atur zona yang sesuai. Jika zona waktu perangkat memiliki selisih UTC yang berbeda dari zona pengguna, muncul pemberitahuan dengan pilihan **Pakai** untuk menyimpan zona perangkat pada pengguna atau **Tetap pakai** untuk mempertahankan zona saat ini. Pengguna portal perlu meminta administrator. Waktu yang sudah tersimpan tetap menunjuk saat yang sama dan tampil dalam zona baru.
 2. **Companies** (**Settings → Users & Companies → Companies**): Mengelola nama hukum, mata uang utama, alamat, NPWP/Tax ID, logo, dan hierarki induk/anak untuk struktur multi-perusahaan. Perubahan nama perusahaan juga memperbarui nama kontak yang tercetak pada alamat dokumen. Periksa mata uang sebelum transaksi pertama. Setelah perusahaan atau cabangnya memiliki entri jurnal, termasuk draf, mata uang tidak bisa diubah. Buat perusahaan baru untuk pembukuan dalam mata uang lain.
+   Halaman **Document Layout** pada formulir perusahaan mengatur tampilan dokumen cetak, seperti penawaran, pesanan penjualan, faktur, dan pesanan pembelian, termasuk PDF yang dilampirkan pada email. Hanya administrator yang bisa mengubahnya, dan setiap perusahaan memiliki nilai sendiri. Kolom yang kosong memakai tampilan standar.
+   * **Layout Style**: **Shaded title** memberi latar abu-abu muda pada judul dokumen. **Bordered tables** memberi garis di sekeliling setiap sel pada tabel baris dan total.
+   * **Header Text**: Satu baris, paling banyak 100 karakter, di bawah nama dan alamat perusahaan pada setiap halaman, misalnya slogan atau nomor izin.
+   * **Brand Colour**: Warna judul dokumen dan total. Pilih warna gelap karena keduanya dicetak di atas latar terang.
 3. **Groups** (**Settings → Users & Companies → Groups**): Meninjau grup fitur seperti Pelacakan Lot & Nomor Seri, Budgeting & AVC, atau Konsolidasi Grup.
 4. **Preferensi Pribadi, Konfirmasi Identitas & Ubah Kata Sandi**:
    * Klik nama profil Anda di pojok kanan atas lalu pilih **My preferences** untuk mengganti bahasa antarmuka, tema terang/gelap/sistem, preferensi notifikasi, zona waktu (di halaman **Calendar**), atau kata sandi.
@@ -171,7 +175,7 @@ Klik **Discuss** pada bilah navigasi atas (atau buka **Discuss** dari App Switch
 * **Mengirim RFQ dan pesanan pembelian**. Klik **Send by Email** pada RFQ atau pesanan yang sudah dikonfirmasi untuk mengirim dokumen beserta PDF kepada pemasok. RFQ berstatus **RFQ Sent** begitu email masuk antrean.
 * **Templat email, relay SMTP dan antrean**. Administrator dapat mengatur relay SMTP per perusahaan, menyunting **Document Email Templates** dalam bahasa penerima dengan `{document}`, `{total}` (total beserta mata uangnya), `{sender}` (pengguna yang mengirim), dan `{company}` (nama perusahaan), memantau pengiriman atau mencoba ulang lewat **Settings → Technical → Messaging → Outgoing Email / Outgoing Mail Queue**.
 * **Notifikasi lewat email**. Pilih cara menerima kabar pesan baru di **My Preferences → Notifications**. Setelah administrator mengaktifkan **Send notifications by email** di **Settings → Technical → Messaging → Outgoing Mail Servers**, pengguna perusahaan itu yang memilih email menerima nama penulis, nama dokumen, isi pesan, dan tautannya. Untuk percakapan pribadi, email hanya memuat nama penulis dan tautan. Sistem tidak mengirim apa pun tentang dokumen yang tidak boleh lagi Anda baca. Balas pesan di ERPForAll, karena balasan email tidak masuk ke dokumen.
-* **Nama pengirim dan tampilan email**. Penerima melihat **Sender name** dari relay, atau nama perusahaan Anda jika kolom itu kosong. Setiap email dokumen memuat teks yang disetujui sebagai teks biasa dan HTML sederhana. Belum ada pengaturan perusahaan untuk gaya tata letak, teks kepala, warna, dan huruf pada PDF lampiran.
+* **Nama pengirim dan tampilan email**. Penerima melihat **Sender name** dari relay, atau nama perusahaan Anda jika kolom itu kosong. Setiap email dokumen memuat teks yang disetujui sebagai teks biasa dan HTML sederhana. Gaya tata letak, teks kepala, dan warna PDF lampiran mengikuti halaman **Document Layout** pada formulir perusahaan. Jenis hurufnya tidak dapat diubah.
 * **Email yang belum tiba**. Periksa status setiap alamat di bawah pesan Anda dalam Chatter untuk mengetahui apakah email terkirim, tertunda, atau gagal. Setelah penolakan sementara, sistem mencoba lagi selama sekitar lima jam. Jika pesan gagal dikirim atau ada kemungkinan tidak sampai, Anda menerima aktivitas pada dokumen terkait dengan alasan dan langkah berikutnya.
 
 <a id="ai-workspace-safe-drafts"></a>
