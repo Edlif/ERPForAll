@@ -11,7 +11,8 @@ use erp_sdk::prelude::*;
 use erp_sdk::serde_json::json;
 use erp_sdk::{BigInt, ErrorKind};
 
-use crate::db;
+use crate::rules::Limits;
+use crate::{db, detect, store};
 
 /// How many days before the business date an entry may be dated to be checked.
 pub(crate) const WINDOW_DAYS: i32 = 92;
@@ -55,10 +56,17 @@ pub struct Scan {
 
 /// A company to check, as [`companies`] reads it.
 pub(crate) struct Company {
-    id: i64,
+    pub(crate) id: i64,
     scan_from: Date,
     time_zone: String,
     now: DateTime,
+    pub(crate) currency_id: i64,
+    pub(crate) decimals: i32,
+    pub(crate) limits: Limits,
+    pub(crate) min_impact: Decimal,
+    pub(crate) check_amount: bool,
+    pub(crate) check_account: bool,
+    pub(crate) excluded_journals: Vec<i64>,
 }
 
 /// Where the reading of a company goes on.
@@ -84,8 +92,14 @@ pub(crate) async fn companies(
     tx.query(
         &format!(
             "SELECT c.company_id::int8, c.scan_from, r.tz::text, \
-                    transaction_timestamp() AT TIME ZONE 'UTC' \
+                    transaction_timestamp() AT TIME ZONE 'UTC', r.currency_id::int8, \
+                    COALESCE(y.decimal_places, 2)::int4, c.sensitivity::text, \
+                    COALESCE(c.min_impact, 0), c.check_amount IS TRUE, c.check_account IS TRUE, \
+                    ARRAY(SELECT x.account_journal_id::int8 \
+                          FROM account_exception_config_account_journal_rel x \
+                          WHERE x.account_exception_config_id = c.id) \
              FROM account_exception_config c JOIN res_company r ON r.id = c.company_id \
+             JOIN res_currency y ON y.id = r.currency_id \
              WHERE {condition} ORDER BY c.company_id"
         ),
         &[&id],
@@ -98,6 +112,13 @@ pub(crate) async fn companies(
             scan_from: row.try_get(1).map_err(db)?,
             time_zone: row.try_get(2).map_err(db)?,
             now: row.try_get(3).map_err(db)?,
+            currency_id: row.try_get(4).map_err(db)?,
+            decimals: row.try_get(5).map_err(db)?,
+            limits: Limits::of(row.try_get(6).map_err(db)?)?,
+            min_impact: row.try_get(7).map_err(db)?,
+            check_amount: row.try_get(8).map_err(db)?,
+            check_account: row.try_get(9).map_err(db)?,
+            excluded_journals: row.try_get(10).map_err(db)?,
         })
     })
     .collect()
@@ -146,7 +167,8 @@ const POSTED_SINCE: &str = "SELECT l.move_id AS id, max(l.write_date) AS stamp \
      HAVING $3::timestamp IS NULL OR (max(l.write_date), l.move_id) > ($3::timestamp, $4::int8)";
 
 /// Reads the next `limit` entries of a company whose position the caller holds ([`lock`]) and
-/// moves the position behind them.
+/// moves the position behind them: compares them with the history of the company, keeps what is
+/// unusual and closes what is no longer.
 pub(crate) async fn chunk(
     tx: &mut Transaction,
     company: &Company,
@@ -170,9 +192,30 @@ pub(crate) async fn chunk(
             &[&company.id, &from, &cursor.mark, &cursor.after, &limit],
         )
         .await?;
-    // The rules go here: they compare these entries with the company's history, store what they
-    // find and count what is new.
-    let found = 0;
+    let ids: Vec<i64> = entries
+        .iter()
+        .map(|row| row.try_get(0).map_err(db))
+        .collect::<Result<_>>()?;
+    let checked =
+        i64::try_from(ids.len()).map_err(|_| Error::invariant("Too many entries in one step."))?;
+    let found = if ids.is_empty() {
+        0
+    } else {
+        let kinds: Vec<&str> = [
+            ("amount", company.check_amount),
+            ("account", company.check_account),
+        ]
+        .into_iter()
+        .filter_map(|(kind, on)| on.then_some(kind))
+        .collect();
+        let findings = detect::unusual(tx, company, today, &ids).await?;
+        store::close_missing(tx, company, &ids, &kinds, &findings).await?;
+        store::store(tx, company, findings).await?
+    };
+    if checked < limit {
+        // the last step of the company in this run
+        store::close_undone(tx, company).await?;
+    }
     let next = match entries.last() {
         Some(row) => Cursor {
             after: Some(row.try_get(0).map_err(db)?),
@@ -194,8 +237,7 @@ pub(crate) async fn chunk(
     .await?;
     written(tx).await?;
     Ok(Chunk {
-        checked: i64::try_from(entries.len())
-            .map_err(|_| Error::invariant("Too many entries in one step."))?,
+        checked,
         found,
         from,
         next,

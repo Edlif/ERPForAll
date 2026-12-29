@@ -1,54 +1,20 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 //! Accounting Exceptions on a full install: the settings of a company, who may see and do what,
 //! and which posted entries the hourly check reads, in which order and how often.
+#![recursion_limit = "256"]
 #![allow(clippy::unwrap_used, clippy::panic, reason = "tests")]
 
+#[allow(dead_code, reason = "shared fixture of the exception suites")]
+mod exception_fixture;
 #[allow(dead_code, reason = "shared installation fixture")]
 mod installed;
-use erp_sdk::jobs::{StepArgs, StepOutcome};
 use erp_sdk::prelude::*;
 use erp_sdk::serde_json::{Value as Json, json};
-use erp_sdk::{Command, ErrorKind, Orm, SUPERUSER_ID, UserId};
-use erp_testkit::TestDb;
-use installed::{account, big_stack, company, journal, policy_orm, text, user, xml_id};
-
-const KIND: &str = "account_exceptions.scan";
-const CONFIG: &str = "account.exception.config";
-
-async fn install() -> (TestDb, Orm) {
-    assert_eq!(erp_addon_account_exceptions::job_kinds().len(), 1);
-    installed::install("account_exceptions").await
-}
-
-struct Books {
-    company: i64,
-    journal: i64,
-    debit: i64,
-    credit: i64,
-}
-
-async fn books(tx: &mut Transaction, name: &str) -> Books {
-    let main = xml_id(tx, "base", "main_company").await;
-    let company = company(tx, main, name).await;
-    Books {
-        company,
-        journal: journal(tx, company, "GEN").await,
-        debit: account(tx, company, "600000", "expense").await,
-        credit: account(tx, company, "210000", "liability_current").await,
-    }
-}
-
-/// The company's business date, `days` ago.
-async fn day(tx: &mut Transaction, company: i64, days: i32) -> Date {
-    tx.query(
-        "SELECT (transaction_timestamp() AT TIME ZONE tz)::date - $2::int4 \
-         FROM res_company WHERE id = $1",
-        &[&company, &days],
-    )
-    .await
-    .unwrap()[0]
-        .get(0)
-}
+use erp_sdk::{Command, ErrorKind, SUPERUSER_ID};
+use exception_fixture::{
+    Books, CONFIG, KIND, begin, books, change, check_now, configure, day, install, step,
+};
+use installed::{big_stack, policy_orm, text, user, xml_id};
 
 /// An entry posted `minutes` ago with an accounting date `days` ago.
 async fn posted(tx: &mut Transaction, b: &Books, days: i32, minutes: i32) -> i64 {
@@ -102,28 +68,6 @@ async fn posted(tx: &mut Transaction, b: &Books, days: i32, minutes: i32) -> i64
     id
 }
 
-async fn configure(tx: &mut Transaction, company: i64, vals: RawVals) -> Result<Records> {
-    tx.savepoint(async |tx| {
-        tx.env()
-            .with_company(company)?
-            .records(CONFIG)?
-            .create(tx, vec![vals])
-            .await
-    })
-    .await
-}
-
-async fn change(
-    tx: &mut Transaction,
-    config: &Records,
-    field: &'static str,
-    value: Cell,
-) -> Result<()> {
-    let config = config.with_env(tx.env().with_company(config.env().company_id()?.unwrap())?);
-    let vals = RawVals::new().set_cell(field, value);
-    tx.savepoint(async |tx| config.write(tx, vals).await).await
-}
-
 /// `(last entry read, checked at least once, last error)` of the company.
 async fn position(tx: &mut Transaction, company: i64) -> (Option<i64>, bool, Option<String>) {
     let rows = tx
@@ -137,41 +81,6 @@ async fn position(tx: &mut Transaction, company: i64) -> (Option<i64>, bool, Opt
     rows.first().map_or((None, false, None), |row| {
         (row.get(0), row.get(1), row.get(2))
     })
-}
-
-/// One step of the job, continuing from `progress`.
-async fn step(tx: &mut Transaction, progress: Option<Json>) -> StepOutcome {
-    let args = StepArgs {
-        payload: Json::Null,
-        progress,
-        attempt: 1,
-    };
-    tx.env()
-        .records("account.exception.scan")
-        .unwrap()
-        .call(tx, "_scan", (args,))
-        .await
-        .unwrap()
-}
-
-async fn begin(orm: &Orm, user: i64) -> Transaction {
-    erp_testkit::begin_audited_fixture(orm, UserId::new(user).unwrap())
-        .await
-        .unwrap()
-}
-
-async fn check_now(tx: &mut Transaction, config: i64) -> Result<String> {
-    let action: Value = tx
-        .env()
-        .records(CONFIG)?
-        .browse([config])?
-        .call(tx, "action_check_now", ())
-        .await?;
-    let Value::Json(action) = action else {
-        panic!("a notification was expected, not {action:?}");
-    };
-    assert_eq!(action["tag"], "display_notification");
-    Ok(action["params"]["message"].as_str().unwrap().to_owned())
 }
 
 /// Columns of a finding and their SQL values.

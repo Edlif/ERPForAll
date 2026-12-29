@@ -18,8 +18,12 @@ erp_sdk::addon!(
 );
 
 mod config;
+mod detect;
 mod finding;
+mod history;
+pub mod rules;
 mod scan;
+mod store;
 mod texts;
 
 const KIND: &str = "account_exceptions.scan";
