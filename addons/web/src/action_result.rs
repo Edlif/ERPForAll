@@ -495,6 +495,12 @@ fn current_window(
     // One form without a record: a new record, stored only when the user saves it. Its defaults
     // pass the same admission as those of a list; its create right is checked by the save.
     if let Some(view) = only_form(members.get("views"))? {
+        // An empty res_id is a method that found no record to open, not one that wants a new one.
+        if members.contains_key("res_id") {
+            return Err(fail(
+                "A current window that opens a new record names no res_id.",
+            ));
+        }
         if members
             .get("domain")
             .is_some_and(|domain| domain.as_array().is_none_or(|terms| !terms.is_empty()))
@@ -1194,7 +1200,10 @@ mod tests {
         let mut declared = new.clone();
         declared["domain"] = json!([]);
         assert_eq!(serde_json::to_value(run(declared).unwrap()).unwrap(), value);
+        let names_none = "A current window that opens a new record names no res_id.";
         for (key, bad, expected) in [
+            ("res_id", json!(null), names_none),
+            ("res_id", json!(false), names_none),
             (
                 "domain",
                 json!([["book_id", "=", 7]]),
