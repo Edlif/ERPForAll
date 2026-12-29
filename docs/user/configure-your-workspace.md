@@ -73,11 +73,11 @@ A portal account sees the documents of one contact, such as the quotations sent 
 
 1. Open the customer in **Contacts** and check the **Email**. Ticket updates go to that address, and creating the account does not fill it in on an existing contact.
 2. Open **Settings → Users & Companies → Users** and create a user with the customer's name and a login. A login that is an email address is proposed as the email address of the account.
-3. In **Contact**, choose the contact that the quotations and tickets name. If you leave it empty, a new contact is created.
+3. In **Contact**, choose the contact that the quotations and tickets name. On a new user, an empty field creates a new contact. Do not clear the field on an existing account: the account then has no contact and cannot post messages or tickets until you choose one again.
 4. Under **Access Rights**, choose the companies. In **Groups**, clear **Internal User** and any other selected group, then select **Portal**. Save.
 5. Set a password with **Change password** and hand it over privately, together with the address of your ERP.
 
-Several accounts can use the same contact and then see the same documents. When you choose another contact on an account, it sees the documents of that contact instead.
+Several accounts can use the same contact and then see the same documents. When you choose another contact on an account, it sees the documents of that contact instead. While the name or email address of the account is the same as the contact's, changing it on the account also changes the contact.
 
 For many accounts:
 

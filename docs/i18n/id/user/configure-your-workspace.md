@@ -8,7 +8,7 @@ kind: "task"
 module: "base"
 version: "next"
 lang: "id"
-source_hash: "6e35fec3df25927af84292b86323a043700e4ea6906561235813e9ca3347e4a7"
+source_hash: "650813e3c680eac4c7467814a4df919e7c83baa23d9dbdc2a68d19275e2ced7a"
 models: []
 rpc: []
 spec_ids: []
@@ -74,11 +74,11 @@ Akun portal melihat dokumen milik satu kontak, misalnya penawaran yang dikirim k
 
 1. Buka pelanggan di **Contacts** dan periksa **Email**-nya. Kabar tiket dikirim ke alamat itu, dan pembuatan akun tidak mengisinya pada kontak yang sudah ada.
 2. Buka **Settings → Users & Companies → Users**, lalu buat pengguna dengan nama pelanggan dan sebuah login. Login yang berupa alamat email diusulkan sebagai alamat email akun.
-3. Pada **Contact**, pilih kontak yang tercantum di penawaran dan tiket. Jika dikosongkan, sistem membuat kontak baru.
+3. Pada **Contact**, pilih kontak yang tercantum di penawaran dan tiket. Pada pengguna baru, isian yang kosong membuat kontak baru. Jangan mengosongkannya pada akun yang sudah ada: akun itu menjadi tanpa kontak dan tidak dapat mengirim pesan atau tiket sampai Anda memilih kontak lagi.
 4. Di bagian **Access Rights**, pilih perusahaannya. Pada **Groups**, hapus centang **Internal User** dan grup lain yang terpilih, lalu centang **Portal**. Simpan.
 5. Atur kata sandi lewat **Change password** dan sampaikan secara pribadi bersama alamat ERP Anda.
 
-Beberapa akun boleh memakai kontak yang sama dan akan melihat dokumen yang sama. Jika Anda memilih kontak lain pada sebuah akun, akun itu beralih melihat dokumen kontak tersebut.
+Beberapa akun boleh memakai kontak yang sama dan akan melihat dokumen yang sama. Jika Anda memilih kontak lain pada sebuah akun, akun itu beralih melihat dokumen kontak tersebut. Selama nama atau alamat email akun sama dengan milik kontaknya, mengubahnya pada akun juga mengubah kontak itu.
 
 Untuk banyak akun:
 
