@@ -32,6 +32,8 @@
 .personal-content .control-panel [data-control-search] { flex: 1 1 220px; }
 .personal-content .control-panel [data-control-tools] { flex-wrap: wrap; }
 .personal-content .list-results { max-height: none; }
+/* A card has no sticky bars to subtract, so its windowed list keeps a cap of its own. */
+:root .personal-content .table-scroll.list-results.list-window { max-height: min(70dvh, 760px); }
 .personal-grip, .personal-resize { touch-action: none; user-select: none; }
 .personal-grip { cursor: grab; }
 .personal-grip:active { cursor: grabbing; }

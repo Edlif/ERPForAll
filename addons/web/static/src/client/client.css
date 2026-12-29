@@ -11340,8 +11340,10 @@ select.styled-select::picker-icon { display: none; }
 }
 
 /* The current server page is also the accessible fallback for small result sets. */
-:root .table-scroll.list-results.list-window { max-height: min(70dvh, 760px); overflow: auto; overflow-anchor: none; scroll-padding-block-start: 52px; }
+/* Windowing needs a bounded box: the window below the sticky bars less the box's own margins, never under 70dvh. */
+:root .table-scroll.list-results.list-window { max-height: max(70dvh, calc(100dvh - var(--app-bar-height) - var(--control-panel-height, 61px) - 48px)); overflow: auto; overflow-anchor: none; scroll-padding-block-start: 52px; }
 :root .list-results.list-window .list-table thead th { top: 0; }
+.search-panel-main:has(> .list-window) { padding-bottom: 0; }
 .list-table .list-spacer td { padding: 0; border: 0; }
 .list-table td[tabindex]:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 .list-table th.list-filterable > .sort-button { width: calc(100% - var(--column-touch-size, 28px)); vertical-align: middle; }
