@@ -686,13 +686,14 @@ impl Settlement {
     }
 }
 
-/// Read only the residual identified by this already-authorized claim. Employees need not read journals.
+/// The residual on the journal item of one claim or advance. The fields that call this compute
+/// elevated, since employees may not read journal items; the reader's right to the claim or the
+/// advance is checked before the compute.
 async fn residual(tx: &mut Transaction, r: &Records, field: &str) -> Result<Decimal> {
     if r.rec_ids().iter().any(|id| id.is_new()) {
         return Ok(Decimal::ZERO);
     }
-    r.check_access(tx, Operation::Read).await?;
-    let line = r.with_env(r.env().sudo(true)).related(tx, field).await?;
+    let line = r.related(tx, field).await?;
     if line.is_empty() {
         return Ok(Decimal::ZERO);
     }
@@ -700,7 +701,7 @@ async fn residual(tx: &mut Transaction, r: &Records, field: &str) -> Result<Deci
 }
 #[methods(Expense, addon = "hr_expense")]
 impl Expense {
-    #[compute(depends=["state","has_approval","employee_id","employee_id.user_id","employee_id.parent_id.user_id"],depends_context=["uid","allowed_company_ids"])]
+    #[compute(depends=["state","has_approval","employee_id","employee_id.user_id","employee_id.parent_id"],depends_context=["uid","allowed_company_ids"])]
     async fn _review_roles(
         this: &RecordSet<Expense>,
         tx: &mut Transaction,

@@ -1388,11 +1388,6 @@ const SUDO_SITES: &[(&str, usize, &str)] = &[
         "After Finance posts or reverses the locked claim, links only its own generated expense ledger items to that claim and department with defaults stripped.",
     ),
     (
-        "hr_expense/workflow.rs::residual",
-        1,
-        "Reads the residual on the service-maintained payable or advance asset journal item of a readable claim or advance and returns only the outstanding amount.",
-    ),
-    (
         "hr_expense/workflow.rs::update",
         1,
         "Private mutation after the submitter, approver or Finance actor, company, state and locked source checks; each caller supplies only its transition's fixed managed fields.",

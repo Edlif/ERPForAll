@@ -1607,6 +1607,10 @@ impl Book {
   environment that changed the dependencies; rows written only by such a recompute get that
   environment's user as `write_uid`. Computes triggered by a read run in the reader's
   environment. `compute_sudo` fields always compute as superuser, keeping the uid.
+  Dotted dependencies are read before the method runs, in the environment of the compute. A many2one
+  step to a record the reader may not read therefore refuses the whole read, whatever the method
+  does with `sudo(true)`. Declare `compute_sudo = true` on such a field. When the value may count or
+  name only what the reader can see, read those records through `this.env().sudo(false)`.
 - Dependencies may include `display_name`; it follows the model's rec-name field.
 - `precompute = false` on a stored computed field keeps it out of the `INSERT`; a compute that
   reads (or depends on) a field computed after the `INSERT` is computed after it too.

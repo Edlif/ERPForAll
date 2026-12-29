@@ -155,6 +155,35 @@ async fn opens_entry(tx: &mut Transaction, on: &Records, action: &'static str, f
     }
     assert_eq!(entries[0], entries[1], "{action}");
 }
+/// Read every field that the list and the form show this user, as the web client does.
+async fn read_views(tx: &mut Transaction, on: &Records) {
+    let model = on.model_name();
+    let views = ["list", "form"].map(|kind| Value::list([Value::False, Value::str(kind)]));
+    let shown = erp_addon_web::metadata_test_support::test_get_views(
+        &tx.env(),
+        tx,
+        model,
+        views.to_vec(),
+        32 * 1024 * 1024,
+    )
+    .await
+    .unwrap();
+    let fields: serde_json::Map<_, _> = shown.fields[model]
+        .keys()
+        .map(|name| (name.clone(), serde_json::json!({})))
+        .collect();
+    let args = erp_orm::ir_default::json_to_value(&serde_json::json!({ "specification": fields }));
+    on.web_call(tx, "web_read", &args).await.unwrap();
+}
+/// Without Accounting rights the journal item behind an amount stays closed.
+async fn journal_item_refused(tx: &mut Transaction, on: &Records, field: &str) {
+    let item = on.related(tx, field).await.unwrap();
+    assert_eq!(item.len(), 1);
+    for column in ["amount_residual", "name"] {
+        let refused = item.cell(tx, column).await.unwrap_err();
+        assert_eq!(refused.kind(), erp_fields::ErrorKind::Access, "{refused}");
+    }
+}
 #[test]
 fn flat_reconciliation_matrix_never_offers_unfold_on_install_or_upgrade() {
     run(|| async {
@@ -1114,19 +1143,39 @@ async fn verify_separate_roles(
     tx.commit().await.unwrap();
     drop(tx);
     let mut tx = actor(people.claimant).await.unwrap();
-    let claim = create(
-        &mut tx,
-        "hr.expense",
+    let advance = tx
+        .env()
+        .records("hr.expense.advance")
+        .unwrap()
+        .browse([advance_id])
+        .unwrap();
+    read_views(&mut tx, &advance).await;
+    assert_eq!(
+        advance.cell(&mut tx, "available_balance").await.unwrap(),
+        amount(20)
+    );
+    let Cell::Date(issued) = date else {
+        unreachable!("the date of the advance")
+    };
+    let today = tx.env().context_today().unwrap();
+    assert_eq!(
+        advance.cell(&mut tx, "age_days").await.unwrap(),
+        Cell::Int((today.days() - issued.days()).max(0))
+    );
+    journal_item_refused(&mut tx, &advance, "asset_line_id").await;
+    let receipt = |name: &str| {
         RawVals::new()
-            .set_cell("name", Cell::Str("Real claimant supplies".into()))
+            .set_cell("name", Cell::Str(name.into()))
             .set_cell("employee_id", Cell::Id(people.employee))
             .set_cell("date", date.clone())
             .set_cell("advance_id", Cell::Id(advance_id))
             .set_cell("category_id", Cell::Id(category))
             .set_cell("currency_id", Cell::Id(currency))
-            .set_cell("amount_total", amount(50)),
-    )
-    .await;
+            .set_cell("amount_total", amount(50))
+    };
+    let draft = create(&mut tx, "hr.expense", receipt("Next trip")).await;
+    let draft = draft.int().unwrap();
+    let claim = create(&mut tx, "hr.expense", receipt("Real claimant supplies")).await;
     let id = claim.int().unwrap();
     claim
         .call::<_, ()>(&mut tx, "action_submit", ())
@@ -1406,6 +1455,36 @@ async fn verify_separate_roles(
         claim.cell(&mut tx, "outstanding").await.unwrap(),
         amount(30)
     );
+    tx.commit().await.unwrap();
+    drop(tx);
+    // The claimant and the line manager have no Accounting rights. Their lists hold a draft and
+    // the posted claim.
+    for reader in [people.claimant, people.manager] {
+        let mut tx = actor(reader).await.unwrap();
+        let claims = tx
+            .env()
+            .records("hr.expense")
+            .unwrap()
+            .browse([draft, id])
+            .unwrap();
+        read_views(&mut tx, &claims).await;
+        for (claim, left) in claims.iter().zip([0, 30]) {
+            assert_eq!(
+                claim.cell(&mut tx, "outstanding").await.unwrap(),
+                amount(left)
+            );
+        }
+        let posted = claims.browse([id]).unwrap();
+        journal_item_refused(&mut tx, &posted, "payable_line_id").await;
+        tx.rollback().await.unwrap();
+    }
+    let mut tx = actor(people.accountant).await.unwrap();
+    let claim = tx
+        .env()
+        .records("hr.expense")
+        .unwrap()
+        .browse([id])
+        .unwrap();
     let settlement = create(
         &mut tx,
         "hr.expense.settlement",
@@ -1435,6 +1514,16 @@ async fn verify_separate_roles(
             .is_err()
     );
     tx.commit().await.unwrap();
+    drop(tx);
+    let mut tx = actor(people.claimant).await.unwrap();
+    let claim = tx
+        .env()
+        .records("hr.expense")
+        .unwrap()
+        .browse([id])
+        .unwrap();
+    assert_eq!(claim.cell(&mut tx, "outstanding").await.unwrap(), amount(0));
+    tx.rollback().await.unwrap();
 }
 
 #[path = "expenses/dimensional_performance.rs"]

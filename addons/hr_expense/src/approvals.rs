@@ -126,7 +126,7 @@ async fn restore_pending_approvals(
 use crate::models::Expense;
 #[methods(Expense, addon = "hr_expense")]
 impl Expense {
-    #[compute(depends=["has_approval","state","employee_id.user_id","employee_id.parent_id.user_id"],depends_context=["uid","allowed_company_ids"])]
+    #[compute(depends=["has_approval","state","employee_id.user_id","employee_id.parent_id"],depends_context=["uid","allowed_company_ids"])]
     async fn _approval_visible(
         this: &RecordSet<Expense>,
         tx: &mut Transaction,

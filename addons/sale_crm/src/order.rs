@@ -18,9 +18,12 @@ pub struct SalesOpportunity {
         string = "Opportunity"
     )]
     pub opportunity_id: Option<RecId>,
+    /// Computed elevated, then limited to the deals the caller's own rights can read: a colleague's
+    /// deal counts as none.
     #[field(
         integer,
         compute = "_compute_readable_opportunity",
+        compute_sudo = true,
         string = "Opportunity"
     )]
     pub opportunity_count: i32,
@@ -37,6 +40,7 @@ impl SalesOpportunity {
         let links = this.mapped(tx, Self::OPPORTUNITY_ID).await?;
         let visible = this
             .env()
+            .sudo(false)
             .records("crm.lead")?
             .browse_ids(links.iter().flatten().copied())
             .filtered_access(tx, Operation::Read)

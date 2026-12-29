@@ -632,6 +632,8 @@ fn a_salesperson_finishes_quotations_after_their_deals_moved_to_a_colleague() {
         for name in ["Signed", "Unlinked", "Cancelled"] {
             deals.push(quoted_deal(&mut setup, &world, name, previous, team).await);
         }
+        let (_, kept) = quoted_deal(&mut setup, &world, "Kept", previous, team).await;
+        let kept = kept.int().unwrap();
         let (booked, booking) = &deals[2];
         act(&mut setup, booking, "action_confirm").await.unwrap();
         let _: () = booked.call(&mut setup, "action_reopen", ()).await.unwrap();
@@ -686,6 +688,19 @@ fn a_salesperson_finishes_quotations_after_their_deals_moved_to_a_colleague() {
                 .http_status(),
             403
         );
+
+        // The orders of both deals open; only the deal the salesperson may read is counted.
+        for (order, count) in orders
+            .browse([deals[0].1, kept])
+            .unwrap()
+            .iter()
+            .zip([0, 1])
+        {
+            assert_eq!(
+                order.cell(&mut tx, "opportunity_count").await.unwrap(),
+                Cell::Int(count)
+            );
+        }
 
         let signed = orders.browse([deals[0].1]).unwrap();
         act(&mut tx, &signed, "action_confirm").await.unwrap();
