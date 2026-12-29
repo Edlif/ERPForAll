@@ -12,7 +12,8 @@ use erp_sdk::prelude::*;
 use erp_sdk::serde_json::{Value as Json, json};
 use erp_sdk::{Command, ErrorKind, SUPERUSER_ID};
 use exception_fixture::{
-    Books, CONFIG, KIND, begin, books, change, check_now, configure, day, install, step,
+    Books, CONFIG, Columns, KIND, begin, books, change, check_now, configure, day, finding,
+    install, step,
 };
 use installed::{big_stack, policy_orm, text, user, xml_id};
 
@@ -81,43 +82,6 @@ async fn position(tx: &mut Transaction, company: i64) -> (Option<i64>, bool, Opt
     rows.first().map_or((None, false, None), |row| {
         (row.get(0), row.get(1), row.get(2))
     })
-}
-
-/// Columns of a finding and their SQL values.
-type Columns<'a> = &'a [(&'a str, &'a str)];
-
-/// A stored finding on `entry`; the check that writes them has its own tests.
-async fn finding(tx: &mut Transaction, b: &Books, entry: i64, extra: Columns<'_>) -> i64 {
-    let mut vals = vec![
-        ("kind", "'amount'"),
-        ("state", "'open'"),
-        ("confidence", "'high'"),
-        ("impact", "50"),
-        ("signature", "'a:1'"),
-    ];
-    for (column, value) in extra {
-        vals.retain(|(name, _)| name != column);
-        vals.push((column, value));
-    }
-    let (columns, values): (Vec<&str>, Vec<&str>) = vals.into_iter().unzip();
-    let id = tx
-        .query(
-            &format!(
-                "INSERT INTO account_exception (company_id, currency_id, move_id, {}) \
-                 SELECT c.id, c.currency_id, $2, {} FROM res_company c WHERE c.id = $1 \
-                 RETURNING id::int8",
-                columns.join(", "),
-                values.join(", ")
-            ),
-            &[&b.company, &entry],
-        )
-        .await
-        .unwrap()[0]
-        .get(0);
-    tx.invalidate_model("account.exception", None)
-        .await
-        .unwrap();
-    id
 }
 
 #[test]
@@ -549,8 +513,8 @@ async fn access_body() {
     };
     let open = posted(&mut tx, &b, 1, 60).await;
     let hidden = posted(&mut tx, &b, 1, 60).await;
-    let shown = finding(&mut tx, &b, open, &[]).await;
-    let secret = finding(&mut tx, &b, hidden, &[("signature", "'a:2'")]).await;
+    let shown = finding(&mut tx, b.company, open, &[]).await;
+    let secret = finding(&mut tx, b.company, hidden, &[("signature", "'a:2'")]).await;
     for exception in [shown, secret] {
         tx.execute(
             "INSERT INTO account_exception_event (exception_id, action, user_id, date) \
@@ -886,7 +850,7 @@ async fn texts_body() {
         let signature = format!("'case:{index}'");
         let mut facts = facts.to_vec();
         facts.push(("signature", &signature));
-        let id = finding(&mut tx, &b, entry, &facts).await;
+        let id = finding(&mut tx, b.company, entry, &facts).await;
         let exception = tx
             .env()
             .with_company(b.company)
@@ -927,8 +891,8 @@ async fn signature_body() {
         .unwrap();
     let b = books(&mut tx, "Contoh Retail").await;
     let entry = posted(&mut tx, &b, 1, 60).await;
-    finding(&mut tx, &b, entry, &[("state", "'closed'")]).await;
-    finding(&mut tx, &b, entry, &[("state", "'corrected'")]).await;
+    finding(&mut tx, b.company, entry, &[("state", "'closed'")]).await;
+    finding(&mut tx, b.company, entry, &[("state", "'corrected'")]).await;
     let again = tx
         .savepoint(async |tx| {
             tx.execute(

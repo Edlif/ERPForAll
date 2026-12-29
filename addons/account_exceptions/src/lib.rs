@@ -9,6 +9,7 @@ use std::time::Duration;
 
 use erp_sdk::jobs::{HandlerRef, JobKindDecl, JobKindRequirement, Schedule};
 use erp_sdk::prelude::*;
+use erp_sdk::serde_json::{Value as Json, json};
 use erp_sdk::settings::ParameterDecl;
 
 erp_sdk::addon!(
@@ -18,9 +19,11 @@ erp_sdk::addon!(
 );
 
 mod config;
+mod copies;
 mod detect;
 mod finding;
 mod history;
+mod review;
 pub mod rules;
 mod scan;
 mod store;
@@ -68,4 +71,24 @@ erp_sdk::system_parameters!(parameters);
 
 fn db(err: impl std::fmt::Display) -> Error {
     Error::db(format!("Accounting exceptions query failed: {err}"))
+}
+
+async fn only_accounting_users(tx: &mut Transaction, env: &Env, what: &str) -> Result<()> {
+    if env.su() || tx.has_group(env, "account.group_account_user").await? {
+        return Ok(());
+    }
+    Err(Error::access(format!("Only accounting users can {what}.")))
+}
+
+/// The action that shows `message` to the user.
+fn notification(message: &str) -> Json {
+    json!({
+        "type": "ir.actions.client",
+        "tag": "display_notification",
+        "params": {"message": message, "type": "success"},
+    })
+}
+
+fn counted(count: i64, one: &str, many: &str) -> String {
+    format!("{count} {}", if count == 1 { one } else { many })
 }

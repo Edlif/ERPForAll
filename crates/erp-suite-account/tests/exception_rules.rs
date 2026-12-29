@@ -12,48 +12,10 @@ use erp_sdk::prelude::*;
 use erp_sdk::serde_json::{Value as Json, json};
 use erp_sdk::{Command, SUPERUSER_ID};
 use exception_fixture::{
-    Shop, begin, change, check_now, day, events, facts, install, leg, named, num, shop, sold,
+    MANY, PRICES, Shop, begin, change, check_now, day, events, facts, history, install, leg, named,
+    num, one, reverse, shop, sold,
 };
 use installed::{big_stack, rec, text, xml_id};
-
-/// Eight prices with the median 100; the spread of their logarithms is 0.24173.
-const PRICES: [&str; 8] = ["80", "90", "95", "100", "105", "110", "120", "130"];
-/// Enough of them that one more price does not widen the spread much.
-const MANY: [&str; 16] = [
-    "80", "90", "95", "100", "105", "110", "120", "130", "80", "90", "95", "100", "105", "110",
-    "120", "130",
-];
-
-/// Posts one document for each price, dated from 300 to 20 days ago.
-async fn history(
-    tx: &mut Transaction,
-    s: &Shop,
-    kind: &str,
-    partner: Option<i64>,
-    prices: &[&str],
-    line: impl Fn(&str) -> Vec<RawVals>,
-) -> Vec<i64> {
-    let mut documents = Vec::new();
-    let gap = 280 / i32::try_from(prices.len()).unwrap();
-    for (n, price) in (0..).zip(prices) {
-        documents.push(
-            s.document(tx, kind, partner, 300 - gap * n, line(price))
-                .await,
-        );
-    }
-    s.post(tx, documents).await
-}
-
-async fn one(
-    tx: &mut Transaction,
-    s: &Shop,
-    kind: &str,
-    partner: Option<i64>,
-    lines: Vec<RawVals>,
-) -> i64 {
-    let document = s.document(tx, kind, partner, 1, lines).await;
-    s.post(tx, vec![document]).await[0]
-}
 
 /// The bill, invoice or entry lines, in their order.
 async fn lines(tx: &mut Transaction, entry: i64) -> Vec<i64> {
@@ -320,6 +282,13 @@ async fn amount_body() {
     tx.rollback().await.unwrap();
 }
 
+/// Leaves out the copies: the bills of these tests repeat on purpose.
+async fn no_copies(tx: &mut Transaction, s: &Shop) {
+    change(tx, &s.settings, "check_duplicate", Cell::Bool(false))
+        .await
+        .unwrap();
+}
+
 /// Has a reviewer decide on the findings of `entries`; the review itself has its own tests.
 async fn decide(tx: &mut Transaction, entries: &[i64], state: &str) {
     tx.execute(
@@ -328,36 +297,6 @@ async fn decide(tx: &mut Transaction, entries: &[i64], state: &str) {
     )
     .await
     .unwrap();
-}
-
-/// The reversal that the credit note window makes of `entry`, dated `date`.
-async fn reverse(tx: &mut Transaction, s: &Shop, entry: i64, method: &str, date: Date) -> Records {
-    let wizard = s
-        .entries(tx, &[])
-        .env()
-        .records("account.move.reversal")
-        .unwrap()
-        .create(
-            tx,
-            vec![
-                RawVals::new()
-                    .set_cell("move_id", Cell::Id(entry))
-                    .set_cell("date", Cell::Date(date))
-                    .set_cell("refund_method", text(method)),
-            ],
-        )
-        .await
-        .unwrap();
-    let Value::Json(action) = wizard
-        .call::<_, Value>(tx, "reverse_moves", ())
-        .await
-        .unwrap()
-    else {
-        panic!("the reversal opens");
-    };
-    let reversal = s.entries(tx, &[action["res_id"].as_i64().unwrap()]);
-    s.settle(tx).await;
-    reversal
 }
 
 /// Posts a credit note that takes `amount` off the price of the bill, dated 30 days ago.
@@ -428,6 +367,7 @@ async fn past_body() {
     let (_db, orm) = install().await;
     let mut tx = begin(&orm, SUPERUSER_ID.get()).await;
     let s = shop(&mut tx, "Contoh Retail").await;
+    no_copies(&mut tx, &s).await;
     let centers = dimensions(&mut tx, &s).await;
     let vendor = named(&mut tx, "res.partner", "Contoh Supplier").await;
     let product = named(&mut tx, "product.product", "Server rack").await;
@@ -526,6 +466,7 @@ async fn account_body() {
     let (_db, orm) = install().await;
     let mut tx = begin(&orm, SUPERUSER_ID.get()).await;
     let s = shop(&mut tx, "Contoh Retail").await;
+    no_copies(&mut tx, &s).await;
     let mut vendors = Vec::new();
     for name in [
         "Contoh Supplier",
@@ -742,7 +683,7 @@ async fn ordinary_body() {
         .await
         .unwrap();
     // the mistakes: a price with a zero too many, on a line that is divided as well, a bill on
-    // another account, and an accrual with a zero too many
+    // another account, the bill of the week once more, and an accrual with a zero too many
     let mut mistakes = Vec::new();
     for (kind, partner, lines) in [
         ("out_invoice", Some(passer), soaps("50")),
@@ -754,14 +695,15 @@ async fn ordinary_body() {
         (
             "in_invoice",
             Some(vendor),
-            vec![sold(Some(cleaning), s.other_expense, "1", "1000000")],
+            vec![sold(Some(cleaning), s.other_expense, "1", "990000")],
         ),
+        ("in_invoice", Some(vendor), cleaned("1000000")),
         ("entry", None, accrual("120000000")),
     ] {
         mistakes.push(s.document(&mut tx, kind, partner, 1, lines).await);
     }
     let mistakes = s.post(&mut tx, mistakes).await;
-    assert_eq!(s.check(&mut tx).await, 4);
+    assert_eq!(s.check(&mut tx).await, 5);
     let mut found = Vec::new();
     for entry in &mistakes {
         let mut one = facts(&mut tx, &[*entry], "kind confidence amount impact").await;
@@ -773,7 +715,8 @@ async fn ordinary_body() {
         [
             ["amount", "high", "1200.00", "1080.00"],
             ["amount", "high", "10000000.00", "9000000.00"],
-            ["account", "medium", "1000000.00", "1000000.00"],
+            ["account", "medium", "990000.00", "990000.00"],
+            ["duplicate", "medium", "1000000.00", "1000000.00"],
             ["amount", "high", "120000000.00", "108000000.00"],
         ]
     );
@@ -791,7 +734,7 @@ async fn ordinary_body() {
         .await
         .unwrap()[0]
         .get(0);
-    assert_eq!(all, 4);
+    assert_eq!(all, 5);
     tx.rollback().await.unwrap();
 }
 
@@ -804,6 +747,7 @@ async fn lifecycle_body() {
     let (_db, orm) = install().await;
     let mut tx = begin(&orm, SUPERUSER_ID.get()).await;
     let s = shop(&mut tx, "Contoh Retail").await;
+    no_copies(&mut tx, &s).await;
     tx.execute(
         "UPDATE res_company SET allow_posted_reset = true WHERE id = $1",
         &[&s.company],

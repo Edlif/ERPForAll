@@ -3,7 +3,8 @@
 #![allow(clippy::unwrap_used, reason = "tests")]
 
 use erp_addon_account_exceptions::rules::{
-    AccountFacts, AmountFacts, Limits, Match, confidence, unusual_account, unusual_amount,
+    AccountFacts, AmountFacts, CopyFacts, Limits, Match, confidence, possible_copy,
+    unusual_account, unusual_amount,
 };
 use erp_sdk::prelude::*;
 
@@ -191,4 +192,69 @@ fn an_account_is_unusual_when_another_one_holds_the_history() {
         ..facts(100, 100, 0)
     };
     assert_eq!(score(known, "more"), None);
+}
+
+/// The later document, `days` from the earlier one, with the same lines.
+fn copy(days: i32, rhythm: Option<i32>) -> CopyFacts<'static> {
+    CopyFacts {
+        days,
+        rhythm,
+        same_lines: true,
+        references: ["", ""],
+    }
+}
+
+#[test]
+fn a_charge_that_comes_back_in_its_rhythm_is_no_copy() {
+    // the vendor never charged this amount twice before
+    assert_eq!(possible_copy(&copy(31, None)), Some(70));
+    // the shortest distance so far, and the distance of this one
+    for (rhythm, days, recurring) in [
+        (31, 31, true),
+        // a month of 28 days between months of 31
+        (31, 28, true),
+        (31, 27, false),
+        (30, 27, true),
+        (7, 7, true),
+        (7, 6, false),
+        (1, 1, true),
+        (1, 0, false),
+        (0, 0, true),
+        (0, 5, true),
+    ] {
+        let score = possible_copy(&copy(days, Some(rhythm)));
+        assert_eq!(score.is_none(), recurring, "{days} days after {rhythm}");
+    }
+}
+
+#[test]
+fn a_copy_is_as_sure_as_its_lines_its_date_and_its_number() {
+    let score = |days: i32, same_lines: bool, references: [&str; 2]| {
+        let facts = CopyFacts {
+            days,
+            rhythm: None,
+            same_lines,
+            references,
+        };
+        possible_copy(&facts).map(|score| (score, confidence(score)))
+    };
+    assert_eq!(score(0, true, ["", ""]), Some((90, "high")));
+    assert_eq!(score(1, true, ["7", "7"]), Some((70, "medium")));
+    for (references, alike) in [
+        (["INV/77", "inv 77"], true),
+        (["77", "INV-77"], true),
+        (["INV-77-A", "INV77"], true),
+        (["INV-77", "INV-78"], false),
+        (["", ""], false),
+        (["-", "INV-77"], false),
+    ] {
+        let expected = if alike { (70, "medium") } else { (50, "low") };
+        assert_eq!(
+            score(0, false, references),
+            Some(expected),
+            "{references:?}"
+        );
+        // a number says nothing on another day
+        assert_eq!(score(1, false, references), Some((50, "low")));
+    }
 }

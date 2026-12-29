@@ -9,7 +9,7 @@ use erp_sdk::serde_json::json;
 use erp_sdk::{Operation, ValueMap};
 
 use crate::scan::{self, Scan, WINDOW_DAYS};
-use crate::{SCAN_BATCH, db};
+use crate::{SCAN_BATCH, counted, db, notification, only_accounting_users};
 
 /// How many days back the checks of a company start when nobody chose a date.
 const FIRST_DAYS: i32 = 14;
@@ -356,13 +356,7 @@ impl Config {
     #[rpc(effect = write)]
     async fn action_check_now(this: &RecordSet<Config>, tx: &mut Transaction) -> Result<Value> {
         let config = this.ensure_one()?;
-        if !this.env().su()
-            && !tx
-                .has_group(this.env(), "account.group_account_user")
-                .await?
-        {
-            return Err(Error::access("Only accounting users can check entries."));
-        }
+        only_accounting_users(tx, this.env(), "check entries").await?;
         config
             .as_records()
             .check_access(tx, Operation::Read)
@@ -392,11 +386,7 @@ impl Config {
                 counted(waiting, "entry is", "entries are"),
             ));
         }
-        Ok(Value::Json(Arc::new(json!({
-            "type": "ir.actions.client",
-            "tag": "display_notification",
-            "params": {"message": message, "type": "success"},
-        }))))
+        Ok(Value::Json(Arc::new(notification(&message))))
     }
 }
 
@@ -411,8 +401,4 @@ fn real_ids(records: &[Option<RecId>]) -> Vec<i64> {
 
 fn unexpected(what: &str, value: &GroupValue) -> Error {
     Error::invariant(format!("The {what} of a group of exceptions is {value:?}."))
-}
-
-fn counted(count: i64, one: &str, many: &str) -> String {
-    format!("{count} {}", if count == 1 { one } else { many })
 }

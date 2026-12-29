@@ -55,8 +55,8 @@ fn comparable(condition: &str) -> String {
     )
 }
 
-/// The entries with a finding of `kind` that says their lines are not usual ones.
-fn doubted(kind: &str, states: &str) -> String {
+/// The entries with a finding of `kind` in one of the `states`.
+pub(crate) fn doubted(kind: &str, states: &str) -> String {
     format!(
         "(SELECT e.move_id FROM account_exception e \
           WHERE e.company_id = $1 AND e.kind = '{kind}' AND e.state IN ({states}))"
@@ -99,8 +99,8 @@ fn ranked(values: &str, own: &str, rank: &str) -> String {
     )
 }
 
-/// The partners of the lines of `source`, and their contacts.
-fn firms(source: &str) -> String {
+/// The partners of `source`, and their contacts.
+pub(crate) fn firms(source: &str) -> String {
     format!(
         "ANY(ARRAY(SELECT r.id FROM res_partner r \
              WHERE r.commercial_partner_id = ANY(ARRAY(SELECT partner_id FROM {source}))))"

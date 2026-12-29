@@ -122,14 +122,13 @@ fn accounts(company: &Company, lines: &[Line], since: Date) -> Vec<Json> {
 
 /// `evidence` with what every finding says about its line.
 fn finding(line: &Line, score: i32, since: Date, mut evidence: Json) -> Json {
-    let (year, month, _) = line.date.ymd();
     for (field, value) in [
         ("move_id", json!(line.move_id)),
         ("move_line_id", json!(line.id)),
         ("move_type", json!(line.move_type)),
         ("journal_id", json!(line.journal_id)),
         ("date", json!(line.date.to_string())),
-        ("period", json!(format!("{year:04}/{month:02}"))),
+        ("period", json!(period(line.date))),
         ("partner_id", json!(line.partner_id)),
         ("account_id", json!(line.account_id)),
         ("product_id", json!(line.product_id)),
@@ -140,4 +139,10 @@ fn finding(line: &Line, score: i32, since: Date, mut evidence: Json) -> Json {
         evidence[field] = value;
     }
     evidence
+}
+
+/// The month of a date, as findings are grouped by it.
+pub(crate) fn period(date: Date) -> String {
+    let (year, month, _) = date.ymd();
+    format!("{year:04}/{month:02}")
 }

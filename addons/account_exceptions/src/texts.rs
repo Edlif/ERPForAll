@@ -36,17 +36,17 @@ const FACTS: [&str; 19] = [
 ];
 
 /// The stored facts of one finding; a link reads as its target's id and name.
-struct Facts(BTreeMap<String, Value>);
+pub(crate) struct Facts(pub(crate) BTreeMap<String, Value>);
 
 impl Facts {
-    fn text(&self, field: &str) -> Option<&str> {
+    pub(crate) fn text(&self, field: &str) -> Option<&str> {
         match self.0.get(field) {
             Some(Value::Str(text)) if !text.is_empty() => Some(text),
             _ => None,
         }
     }
 
-    fn id(&self, field: &str) -> Option<i64> {
+    pub(crate) fn id(&self, field: &str) -> Option<i64> {
         match self.0.get(field) {
             Some(Value::List(link)) => match link.first() {
                 Some(Value::Int(id)) => Some(*id),

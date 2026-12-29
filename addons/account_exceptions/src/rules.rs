@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
-//! What counts as unusual, and how sure the check is of it. Pure functions of the facts that
-//! `history` reads: a finding can be calculated again from what is stored with it.
+//! What counts as unusual or as a copy, and how sure the check is of it. Pure functions of the
+//! facts that `history` and `copies` read.
 
 use erp_sdk::prelude::*;
 
@@ -161,6 +161,47 @@ pub fn unusual_account(facts: &AccountFacts, limits: &Limits) -> Option<i32> {
     }
     let chance = Decimal::from(facts.uses + 1) / Decimal::from(facts.count + 2);
     points(Decimal::ONE_HUNDRED - Decimal::from(400) * chance)
+}
+
+/// A vendor document next to an earlier one of the same vendor and total.
+#[derive(Clone, Copy, Debug)]
+pub struct CopyFacts<'a> {
+    /// Days between the dates of the two.
+    pub days: i32,
+    /// The fewest days between two charges of this amount before.
+    pub rhythm: Option<i32>,
+    /// Both have the same products, quantities and prices.
+    pub same_lines: bool,
+    /// The numbers of the vendor; empty for none.
+    pub references: [&'a str; 2],
+}
+
+/// The score of a document that may be a second copy of the earlier one.
+pub fn possible_copy(facts: &CopyFacts<'_>) -> Option<i32> {
+    // A charge that comes back is no copy. The tenth less lets a month have 28 days after one of
+    // 31.
+    if facts.rhythm.is_some_and(|days| 10 * facts.days >= 9 * days) {
+        return None;
+    }
+    let same_day = facts.days == 0;
+    Some(if facts.same_lines && same_day {
+        90
+    } else if facts.same_lines || same_day && alike(facts.references) {
+        70
+    } else {
+        50
+    })
+}
+
+/// The letters and digits of one number are in the other one.
+fn alike(references: [&str; 2]) -> bool {
+    let [one, other] = references.map(|text| {
+        text.chars()
+            .filter(|c| c.is_alphanumeric())
+            .flat_map(char::to_lowercase)
+            .collect::<String>()
+    });
+    !one.is_empty() && !other.is_empty() && (one.contains(&other) || other.contains(&one))
 }
 
 /// From 0 to 100, half a point rounded up.

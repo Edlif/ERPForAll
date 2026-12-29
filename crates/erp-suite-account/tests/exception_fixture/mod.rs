@@ -308,3 +308,115 @@ pub async fn events(tx: &mut Transaction, entries: &[i64]) -> Vec<(String, i64)>
     .map(|row| (row.get(0), row.get(1)))
     .collect()
 }
+
+/// Eight prices with the median 100; the spread of their logarithms is 0.24173.
+pub const PRICES: [&str; 8] = ["80", "90", "95", "100", "105", "110", "120", "130"];
+/// Enough of them that one more price does not widen the spread much.
+pub const MANY: [&str; 16] = [
+    "80", "90", "95", "100", "105", "110", "120", "130", "80", "90", "95", "100", "105", "110",
+    "120", "130",
+];
+
+/// Posts one document for each price, dated from 300 to 20 days ago.
+pub async fn history(
+    tx: &mut Transaction,
+    s: &Shop,
+    kind: &str,
+    partner: Option<i64>,
+    prices: &[&str],
+    line: impl Fn(&str) -> Vec<RawVals>,
+) -> Vec<i64> {
+    let mut documents = Vec::new();
+    let gap = 280 / i32::try_from(prices.len()).unwrap();
+    for (n, price) in (0..).zip(prices) {
+        documents.push(
+            s.document(tx, kind, partner, 300 - gap * n, line(price))
+                .await,
+        );
+    }
+    s.post(tx, documents).await
+}
+
+pub async fn one(
+    tx: &mut Transaction,
+    s: &Shop,
+    kind: &str,
+    partner: Option<i64>,
+    lines: Vec<RawVals>,
+) -> i64 {
+    let document = s.document(tx, kind, partner, 1, lines).await;
+    s.post(tx, vec![document]).await[0]
+}
+
+/// The reversal that the credit note window makes of `entry`, dated `date`.
+pub async fn reverse(
+    tx: &mut Transaction,
+    s: &Shop,
+    entry: i64,
+    method: &str,
+    date: Date,
+) -> Records {
+    let wizard = s
+        .entries(tx, &[])
+        .env()
+        .records("account.move.reversal")
+        .unwrap()
+        .create(
+            tx,
+            vec![
+                RawVals::new()
+                    .set_cell("move_id", Cell::Id(entry))
+                    .set_cell("date", Cell::Date(date))
+                    .set_cell("refund_method", text(method)),
+            ],
+        )
+        .await
+        .unwrap();
+    let Value::Json(action) = wizard
+        .call::<_, Value>(tx, "reverse_moves", ())
+        .await
+        .unwrap()
+    else {
+        panic!("the reversal opens");
+    };
+    let reversal = s.entries(tx, &[action["res_id"].as_i64().unwrap()]);
+    s.settle(tx).await;
+    reversal
+}
+
+/// Columns of a finding and their SQL values.
+pub type Columns<'a> = &'a [(&'a str, &'a str)];
+
+/// A stored finding on `entry`; the check that writes them has its own tests.
+pub async fn finding(tx: &mut Transaction, company: i64, entry: i64, extra: Columns<'_>) -> i64 {
+    let mut vals = vec![
+        ("kind", "'amount'"),
+        ("state", "'open'"),
+        ("confidence", "'high'"),
+        ("impact", "50"),
+        ("signature", "'a:1'"),
+    ];
+    for (column, value) in extra {
+        vals.retain(|(name, _)| name != column);
+        vals.push((column, value));
+    }
+    let (columns, values): (Vec<&str>, Vec<&str>) = vals.into_iter().unzip();
+    let id = tx
+        .query(
+            &format!(
+                "INSERT INTO account_exception (company_id, currency_id, move_id, {}) \
+                 SELECT c.id, c.currency_id, $2, {} FROM res_company c WHERE c.id = $1 \
+                 RETURNING id::int8",
+                columns.join(", "),
+                values.join(", ")
+            ),
+            &[&company, &entry],
+        )
+        .await
+        .unwrap()[0]
+        .get(0);
+    tx.invalidate_model("account.exception", None)
+        .await
+        .unwrap();
+    id
+}

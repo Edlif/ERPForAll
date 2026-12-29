@@ -12,7 +12,7 @@ use erp_sdk::serde_json::json;
 use erp_sdk::{BigInt, ErrorKind};
 
 use crate::rules::Limits;
-use crate::{db, detect, store};
+use crate::{copies, db, detect, store};
 
 /// How many days before the business date an entry may be dated to be checked.
 pub(crate) const WINDOW_DAYS: i32 = 92;
@@ -66,6 +66,7 @@ pub(crate) struct Company {
     pub(crate) min_impact: Decimal,
     pub(crate) check_amount: bool,
     pub(crate) check_account: bool,
+    check_duplicate: bool,
     pub(crate) excluded_journals: Vec<i64>,
 }
 
@@ -95,6 +96,7 @@ pub(crate) async fn companies(
                     transaction_timestamp() AT TIME ZONE 'UTC', r.currency_id::int8, \
                     COALESCE(y.decimal_places, 2)::int4, c.sensitivity::text, \
                     COALESCE(c.min_impact, 0), c.check_amount IS TRUE, c.check_account IS TRUE, \
+                    c.check_duplicate IS TRUE, \
                     ARRAY(SELECT x.account_journal_id::int8 \
                           FROM account_exception_config_account_journal_rel x \
                           WHERE x.account_exception_config_id = c.id) \
@@ -118,7 +120,8 @@ pub(crate) async fn companies(
             min_impact: row.try_get(7).map_err(db)?,
             check_amount: row.try_get(8).map_err(db)?,
             check_account: row.try_get(9).map_err(db)?,
-            excluded_journals: row.try_get(10).map_err(db)?,
+            check_duplicate: row.try_get(10).map_err(db)?,
+            excluded_journals: row.try_get(11).map_err(db)?,
         })
     })
     .collect()
@@ -167,8 +170,8 @@ const POSTED_SINCE: &str = "SELECT l.move_id AS id, max(l.write_date) AS stamp \
      HAVING $3::timestamp IS NULL OR (max(l.write_date), l.move_id) > ($3::timestamp, $4::int8)";
 
 /// Reads the next `limit` entries of a company whose position the caller holds ([`lock`]) and
-/// moves the position behind them: compares them with the history of the company, keeps what is
-/// unusual and closes what is no longer.
+/// moves the position behind them: compares them with the history of the company, keeps what looks
+/// wrong and closes what no longer does.
 pub(crate) async fn chunk(
     tx: &mut Transaction,
     company: &Company,
@@ -204,11 +207,15 @@ pub(crate) async fn chunk(
         let kinds: Vec<&str> = [
             ("amount", company.check_amount),
             ("account", company.check_account),
+            ("duplicate", company.check_duplicate),
         ]
         .into_iter()
         .filter_map(|(kind, on)| on.then_some(kind))
         .collect();
-        let findings = detect::unusual(tx, company, today, &ids).await?;
+        let mut findings = detect::unusual(tx, company, today, &ids).await?;
+        if company.check_duplicate {
+            findings.extend(copies::copies(tx, company, &ids).await?);
+        }
         store::close_missing(tx, company, &ids, &kinds, &findings).await?;
         store::store(tx, company, findings).await?
     };

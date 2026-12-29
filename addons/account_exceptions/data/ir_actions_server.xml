@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: MIT OR Apache-2.0 -->
+<!-- The Actions menu of chosen exceptions. -->
+<erp>
+  <record id="action_mark_corrected" model="ir.actions.server">
+    <field name="name">Mark as corrected</field>
+    <field name="model_id" ref="model_account_exception"/>
+    <field name="binding_model_id" ref="model_account_exception"/>
+    <field name="binding_view_types">list</field>
+    <field name="group_ids" eval="[Command.link(ref('account.group_account_user'))]"/>
+    <field name="state">exception_corrected</field>
+  </record>
+  <record id="action_no_action_needed" model="ir.actions.server">
+    <field name="name">No action needed</field>
+    <field name="model_id" ref="model_account_exception"/>
+    <field name="binding_model_id" ref="model_account_exception"/>
+    <field name="binding_view_types">list</field>
+    <field name="group_ids" eval="[Command.link(ref('account.group_account_user'))]"/>
+    <field name="state">exception_no_action</field>
+  </record>
+</erp>
