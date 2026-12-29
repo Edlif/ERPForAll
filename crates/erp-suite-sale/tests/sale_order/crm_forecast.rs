@@ -390,7 +390,7 @@ fn a_sales_manager_corrects_who_gets_the_credit_in_the_month_of_the_win() {
         refused(
             write(&mut tx, &own, correction.clone()).await,
             ErrorKind::UserError,
-            "Reopen the opportunity",
+            "Ask a sales manager to correct the sales team or salesperson",
         );
         tx.rollback().await.unwrap();
         drop(tx);
@@ -619,6 +619,16 @@ fn a_closed_deal_accepts_follow_up_changes_and_keeps_its_outcome() {
                 )
                 .await
                 .unwrap();
+            refused(
+                write(
+                    &mut setup,
+                    &deal,
+                    RawVals::new().set_cell("forecast_category", Cell::Str("closed_won".into())),
+                )
+                .await,
+                ErrorKind::Validation,
+                "Use Win",
+            );
             if won {
                 let _: () = deal
                     .call(&mut setup, "action_win", ("Decided".to_owned(),))
@@ -658,11 +668,15 @@ fn a_closed_deal_accepts_follow_up_changes_and_keeps_its_outcome() {
         for deal in &deals {
             let deal = leads.browse([*deal]).unwrap();
             let kept = outcome(&mut tx, &deal).await;
+            let category = deal.cell(&mut tx, "forecast_category").await.unwrap();
+            let probability = deal.cell(&mut tx, "probability").await.unwrap();
             // The form and imports also send values that stay as they are.
             write(
                 &mut tx,
                 &deal,
                 named("Closed deal, delivered")
+                    .set_cell("forecast_category", category)
+                    .set_cell("probability", probability)
                     .set_cell("next_step", Cell::Str("Ask for a reference".into()))
                     .set_cell("region", Cell::Str("West".into()))
                     .set_cell("description", Cell::Str("<p>Delivered in May</p>".into()))
@@ -706,6 +720,16 @@ fn a_closed_deal_accepts_follow_up_changes_and_keeps_its_outcome() {
                 ("user_id", Cell::Id(colleague)),
                 ("team_id", Cell::Id(other)),
             ] {
+                // Reopening a win to correct its credit would move the closed date.
+                let message = match (field, text(&mut tx, &deal, "state").await.as_str()) {
+                    ("user_id" | "team_id", "won") => {
+                        "Ask a sales manager to correct the sales team or salesperson"
+                    }
+                    ("user_id" | "team_id", _) => {
+                        "Reopen the opportunity before changing its sales team"
+                    }
+                    _ => "Reopen the opportunity",
+                };
                 refused(
                     write(
                         &mut tx,
@@ -716,7 +740,7 @@ fn a_closed_deal_accepts_follow_up_changes_and_keeps_its_outcome() {
                     )
                     .await,
                     ErrorKind::UserError,
-                    "Reopen the opportunity",
+                    message,
                 );
             }
             refused(
@@ -751,21 +775,37 @@ fn a_closed_deal_accepts_follow_up_changes_and_keeps_its_outcome() {
             .set_cell("team_id", Cell::Id(other))
             .set_cell("salesperson_member_id", Cell::Null)
             .set_cell("next_step", Cell::Str("Hand over to delivery".into()));
-        write(&mut tx, &won, correction.clone()).await.unwrap();
-        assert_eq!(many2one(&mut tx, &won, "won_team_id").await, Some(other));
-        assert_eq!(many2one(&mut tx, &won, "won_user_id").await, Some(seller));
-        assert_eq!(
-            text(&mut tx, &won, "next_step").await,
-            "Hand over to delivery"
-        );
-        assert_eq!(
-            won.cell(&mut tx, "closed_date").await.unwrap(),
-            Cell::Date(decided)
-        );
+        // A repeated save finds the credit already corrected and leaves the outcome alone.
+        for _ in 0..2 {
+            write(&mut tx, &won, correction.clone()).await.unwrap();
+            assert_eq!(many2one(&mut tx, &won, "won_team_id").await, Some(other));
+            assert_eq!(many2one(&mut tx, &won, "won_user_id").await, Some(seller));
+            assert_eq!(
+                text(&mut tx, &won, "next_step").await,
+                "Hand over to delivery"
+            );
+            assert_eq!(
+                won.cell(&mut tx, "closed_date").await.unwrap(),
+                Cell::Date(decided)
+            );
+        }
         refused(
             write(&mut tx, &lost, correction).await,
             ErrorKind::UserError,
-            "Reopen the opportunity",
+            "Reopen the opportunity before changing its sales team",
+        );
+        let both = leads.browse(deals).unwrap();
+        let next_step = Cell::Str("Plan the yearly review".into());
+        write(
+            &mut tx,
+            &both,
+            RawVals::new().set_cell("next_step", next_step.clone()),
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            both.cells(&mut tx, "next_step").await.unwrap(),
+            [next_step.clone(), next_step]
         );
         tx.commit().await.unwrap();
     });

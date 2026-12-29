@@ -69,15 +69,21 @@ fn refuse_managed(env: &Env, values: &RawVals, creating: bool) -> Result<()> {
             )));
         }
     }
-    if values.get("forecast_category") == Some(&Cell::Str("closed_won".into()))
-        || (creating
-            && env.context().get("default_forecast_category") == Some(Value::str("closed_won")))
+    if creating
+        && (closed_won(values)
+            || env.context().get("default_forecast_category") == Some(Value::str("closed_won")))
     {
-        return Err(Error::validation(
-            "Use Win to record a closed-won opportunity.",
-        ));
+        return Err(use_win());
     }
     Ok(())
+}
+
+fn closed_won(values: &RawVals) -> bool {
+    values.get("forecast_category") == Some(&Cell::Str("closed_won".into()))
+}
+
+fn use_win() -> Error {
+    Error::validation("Use Win to record a closed-won opportunity.")
 }
 
 fn context_id(env: &Env, field: &str) -> Option<i64> {
@@ -668,14 +674,23 @@ impl CrmLead {
             }
             let salesperson = leads.cell(tx, "user_id").await?;
             let state = leads.cell(tx, "state").await?;
+            // Only a won deal holds this value, and an import of it sends the value along.
+            if closed_won(&vals) && changes(tx, leads, &vals, &["forecast_category"]).await? {
+                return Err(use_win());
+            }
             if state != Cell::Str("open".into()) {
-                let credit = changes(tx, leads, &vals, CREDIT).await?;
-                if changes(tx, leads, &vals, DECIDED).await?
-                    || (credit && !may_correct_credit(tx, this.env(), &state).await?)
-                {
+                if changes(tx, leads, &vals, DECIDED).await? {
                     return Err(Error::user(
                         "Reopen the opportunity before changing its customer, pipeline, stage, amount, forecast, expected close or salesperson.",
                     ));
+                }
+                let credit = changes(tx, leads, &vals, CREDIT).await?;
+                if credit && !may_correct_credit(tx, this.env(), &state).await? {
+                    return Err(Error::user(if state == Cell::Str("won".into()) {
+                        "Ask a sales manager to correct the sales team or salesperson of a won opportunity."
+                    } else {
+                        "Reopen the opportunity before changing its sales team or salesperson."
+                    }));
                 }
                 if credit {
                     credit_win(tx, leads, &mut vals).await?;
