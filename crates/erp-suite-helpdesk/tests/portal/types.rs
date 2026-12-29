@@ -18,7 +18,7 @@ async fn manager(w: &World) -> i64 {
     manager
 }
 
-fn kind(name: &str, sequence: i32) -> RawVals {
+pub(super) fn kind(name: &str, sequence: i32) -> RawVals {
     RawVals::new()
         .set_cell("name", Cell::Str(name.into()))
         .set_cell("sequence", Cell::Int(sequence))
@@ -80,7 +80,12 @@ fn a_manager_maintains_the_ticket_types_that_agents_only_read() {
         )
         .await
         .unwrap_err();
-        assert!(twice.message().contains("already exists"), "{twice:?}");
+        // The list hides archived types, so the refusal says where to look.
+        assert!(
+            twice.message().contains("already exists")
+                && twice.message().contains("use the Archived filter"),
+            "{twice:?}"
+        );
         set(
             &mut tx,
             "helpdesk.type",
@@ -161,6 +166,13 @@ fn an_agent_classifies_tickets_without_changing_who_handles_them() {
             .unwrap();
         let question = create(&mut tx, "helpdesk.type", kind("Question", 10)).await;
         let problem = create(&mut tx, "helpdesk.type", kind("Problem", 20)).await;
+        tx.execute(
+            "INSERT INTO ir_model_data (module, name, model, res_id)
+             VALUES ('earlier_desk', 'type_problem', 'helpdesk.type', $1)",
+            &[&problem],
+        )
+        .await
+        .unwrap();
         browse(&tx, "helpdesk.team", w.desk)
             .write(
                 &mut tx,
@@ -228,10 +240,15 @@ fn an_agent_classifies_tickets_without_changing_who_handles_them() {
             Cell::Id(problem)
         );
 
-        // One import by the type's database ID, one by its name, one without a type.
+        // One import by the type's database ID, one by its external ID, one by its name, one
+        // without a type.
         let team = w.desk.to_string();
         for (fields, value) in [
             (["name", "team_id/.id", "type_id/.id"], problem.to_string()),
+            (
+                ["name", "team_id/.id", "type_id/id"],
+                "earlier_desk.type_problem".into(),
+            ),
             (["name", "team_id/.id", "type_id"], "Question".into()),
             (["name", "team_id/.id", "type_id"], String::new()),
         ] {
@@ -261,7 +278,7 @@ fn an_agent_classifies_tickets_without_changing_who_handles_them() {
             counts,
             [
                 (json!([question, "Question"]), json!(1)),
-                (json!([problem, "Problem"]), json!(2)),
+                (json!([problem, "Problem"]), json!(3)),
                 (json!(false), json!(1)),
             ]
         );
@@ -313,10 +330,12 @@ fn an_agent_classifies_tickets_without_changing_who_handles_them() {
             kept.cell(&mut tx, "name").await.unwrap(),
             Cell::Str("Problem".into())
         );
-        // An archived type is no longer offered by name, but old cases can still be given its ID.
+        // An archived type is no longer offered by name, but old cases can still be given its
+        // database or external ID.
         for (field, value, accepted) in [
             ("type_id", "Problem".to_owned(), false),
             ("type_id/.id", problem.to_string(), true),
+            ("type_id/id", "earlier_desk.type_problem".to_owned(), true),
         ] {
             let answer = load(
                 &mut tx,

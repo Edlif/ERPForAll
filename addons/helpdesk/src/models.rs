@@ -119,7 +119,7 @@ pub struct Stage {
     name = "helpdesk.type",
     description = "Ticket Type",
     order = "sequence, id",
-    constraints = [("_name_unique", "unique(name)", "This ticket type already exists.")]
+    constraints = [("_name_unique", "unique(name)", "This ticket type already exists. It may be archived: use the Archived filter to find it.")]
 )]
 pub struct Type {
     #[field(char, string = "Type", required = true)]

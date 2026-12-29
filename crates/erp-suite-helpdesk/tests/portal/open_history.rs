@@ -36,12 +36,13 @@ fn restored_open_cases_keep_their_original_clocks_until_a_real_service_action() 
         let (agent, _) = user(&mut tx, "restore-agent", company, org, agent_group).await;
         let (customer, contact) = user(&mut tx, "service-contact", company, org, portal).await;
         let (outsider, _) = user(&mut tx, "other-contact", company, org, portal).await;
+        let kind = create(&mut tx, "helpdesk.type", types::kind("Problem", 10)).await;
         tx.commit().await.unwrap();
         let orm = common::policy_orm(&db, &installed).await;
         let input = serde_json::json!({
             "source": "prior desk", "key": "case-17", "reference": "SRC-17", "name": "Awaiting support",
             "company_id": company, "team_id": team, "stage_id": open, "original_stage": "Work started",
-            "priority": "2", "partner_id": contact, "organization_id": org,
+            "priority": "2", "type_id": kind, "partner_id": contact, "organization_id": org,
             "opened_at": "2024-03-04 09:00:00", "response_due_at": "2024-03-05 12:00:00",
             "resolution_due_at": "2024-03-08 16:00:00",
             "service_clock": {
@@ -111,6 +112,7 @@ fn restored_open_cases_keep_their_original_clocks_until_a_real_service_action() 
             );
         }
         assert_eq!(row.cell(&mut tx, "user_id").await.unwrap(), Cell::Null);
+        assert_eq!(row.cell(&mut tx, "type_id").await.unwrap(), Cell::Id(kind));
         let mut pending = input.clone();
         pending["key"] = "case-18".into();
         pending["reference"] = "SRC-18".into();

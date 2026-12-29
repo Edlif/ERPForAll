@@ -42,15 +42,16 @@ who belongs only to the ticket company.
 A type records what kind of request a ticket is, for example a question, a problem or a change request.
 A Helpdesk manager keeps the list under **Helpdesk → Configuration → Ticket types**. It starts empty, and
 all teams and companies share it. The lowest sequence comes first. Archive a type that agents should no
-longer choose: its tickets keep it. A type that a ticket uses cannot be deleted.
+longer choose: its tickets keep it. A type that a ticket uses cannot be deleted. When a name is refused
+because the type already exists, it may be archived: use the **Archived** filter to find it.
 
 Agents choose the **Type** on the ticket. It is optional, and a new request from a customer or an email
 starts without one. The type does not affect routing or service commitments, it stays when the ticket
 moves to another team, and the ticket's history records each change. Customers do not see it.
 
 Search tickets by type, or choose **Group By → Type** in the list, board, pivot and graph. The
-ticket reports under **Reporting** offer the same grouping. A ticket has at most one type, so the counts
-add up; a ticket can carry several routing tags.
+**Backlog**, **First response**, **Resolution** and **Customer ratings** reports offer the same grouping.
+A ticket has at most one type, so the counts add up; a ticket can carry several routing tags.
 
 To keep the classification of an earlier system, create the types first and include a type column in the
 ticket import. A column with the type's name finds active types only. For an archived type, use its
