@@ -45,8 +45,8 @@ Contact views (partner part).
               <field name="phone" widget="phone"/>
               <field name="mobile" widget="phone"/>
               <field name="website" widget="url"/>
-              <field name="salutation" placeholder="e.g. Mr., Mrs., Dr."/>
-              <field name="job_title"/>
+              <field name="salutation" placeholder="e.g. Mr., Mrs., Dr." invisible="is_company"/>
+              <field name="job_title" invisible="is_company"/>
             </group>
           </group>
           <notebook>

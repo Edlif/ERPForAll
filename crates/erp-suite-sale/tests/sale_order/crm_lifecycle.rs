@@ -1600,6 +1600,55 @@ fn qualify_carries_the_address_and_personal_details_of_a_lead_to_new_contacts_on
 }
 
 #[test]
+fn the_contact_form_asks_for_salutation_and_job_title_of_a_person_only() {
+    use erp_sdk::expr::{EvalContext, ExprValue, eval_ast, wire::ValidatedAst};
+    use erp_sdk::serde_json;
+    run(async {
+        let (db, installed) = cloned_sale().await;
+        let mut setup = erp_testkit::begin_audited_fixture(&installed, SUPERUSER_ID)
+            .await
+            .unwrap();
+        admin(&mut setup).await;
+        let seller = user(&mut setup, "contact.form", "group_sale_salesman").await;
+        setup.commit().await.unwrap();
+        drop(setup);
+        let orm = policy_orm(&db, &installed).await;
+        let mut tx = orm
+            .begin(erp_orm::UserId::new(seller).unwrap())
+            .await
+            .unwrap();
+        let env = tx.env();
+        let form = vec![Value::list([Value::False, Value::str("form")])];
+        let form = erp_addon_web::metadata_test_support::test_get_views(
+            &env,
+            &mut tx,
+            "res.partner",
+            form,
+            32 << 20,
+        )
+        .await
+        .unwrap();
+        let form = serde_json::to_value(form).unwrap();
+        let nodes = form["views"][0]["nodes"].as_array().unwrap();
+        for name in ["salutation", "job_title"] {
+            let field = nodes
+                .iter()
+                .find(|node| node["field"]["name"] == name)
+                .unwrap();
+            let hidden = serde_json::to_vec(&field["modifiers"]["invisible"]).unwrap();
+            let hidden = ValidatedAst::from_json(&hidden).expect("an invisible expression");
+            for company in [true, false] {
+                let record =
+                    EvalContext::standard().with_var("is_company", ExprValue::Bool(company));
+                let hidden = eval_ast(hidden.as_expr(), &record).unwrap().is_truthy();
+                assert_eq!(hidden, company, "{name}");
+            }
+        }
+        tx.rollback().await.unwrap();
+    });
+}
+
+#[test]
 fn the_text_of_an_enquiry_stays_in_the_internal_notes_and_off_the_quotation() {
     run(async {
         let (db, installed) = install_crm().await;
