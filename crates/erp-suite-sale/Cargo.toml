@@ -13,6 +13,7 @@ erp-addon-hr.workspace = true
 erp-addon-web-gantt.workspace = true
 erp-addon-account = { workspace = true }
 erp-addon-account-approvals.workspace = true
+erp-addon-account-exceptions.workspace = true
 erp-addon-account-mail = { workspace = true }
 erp-addon-analytic = { workspace = true }
 erp-addon-barcodes = { workspace = true }

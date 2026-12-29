@@ -165,6 +165,7 @@ fn system_for_pool(pool: erp_testkit::deadpool_postgres::Pool, stock: bool) -> M
                 &erp_addon_sales_team::ADDON,
                 &erp_addon_sale::ADDON,
                 &erp_addon_erx::ADDON,
+                &erp_addon_account_exceptions::ADDON,
                 &erp_addon_utm::ADDON,
                 &erp_addon_link_tracker::ADDON,
                 &erp_addon_mass_mailing::ADDON,

@@ -3680,6 +3680,7 @@ version = "1.2.2"
 dependencies = [
  "erp-addon-account",
  "erp-addon-account-approvals",
+ "erp-addon-account-exceptions",
  "erp-addon-account-mail",
  "erp-addon-analytic",
  "erp-addon-approvals",

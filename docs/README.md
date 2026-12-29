@@ -28,7 +28,7 @@ These guides follow `main`. For a released version, check the instructions at it
 | Retail | [Registers, shifts and returns](../addons/point_of_sale/README.md) · [Product bundles](product-bundles.md) |
 | Purchasing | [Orders and taxes](operating-procedures.md#purchasing) · [Budget reservations](purchase-budget-reservations.md) · [Payment status](purchase-payment-status.md) |
 | Inventory and production | [Transfers, routes and counts](operating-procedures.md#inventory) · [Manufacturing and supply planning](manufacturing.md) · [Valuation journal coverage](valuation-journal-coverage.md) |
-| Accounting | [Accounting procedures](operating-procedures.md#accounting) · [Analytic dimensions](analytic-dimensions.md) · [Deferrals](feature-settings.md#deferrals) · [Financial reports](workspace.md#check-a-financial-report) |
+| Accounting | [Accounting procedures](operating-procedures.md#accounting) · [Analytic dimensions](analytic-dimensions.md) · [Deferrals](feature-settings.md#deferrals) · [Exceptions in posted entries](user/accounting-exceptions.md) · [Financial reports](workspace.md#check-a-financial-report) |
 | HR and project teams | [Workforce and calendars](workforce.md) · [Attendance](hr-attendance.md) · [Leave](../addons/hr_leave/README.md) · [Timesheets](timesheets.md) · [Expenses](expenses.md) |
 | Payroll | [Structures, batches and posting](payroll.md) · [Indonesian payroll](../addons/l10n_id_hr_payroll/README.md) |
 | Document operations | [Documents and Sign](documents-and-sign.md) · [Document worker](../integrations/documents-worker/README.md) · [Report fonts](../addons/report_fonts/README.md) · [Optional CJK fonts](../optional-assets/report_fonts_cjk/README.md) |

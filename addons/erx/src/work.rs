@@ -456,6 +456,19 @@ fn rules(window: &Window, user: i64, now: DateTime) -> Result<Vec<Rule>> {
             filter: state.eq("sale") & Domain::field("invoice_status")?.eq("to invoice"),
         },
         Rule {
+            key: "finance_exceptions",
+            model: "account.exception",
+            area: ("Finance", "Keuangan"),
+            name: ("Exceptions to review", "Anomali yang perlu ditinjau"),
+            hint: (
+                "One per finding; a document can have several.",
+                "Dihitung per temuan; satu dokumen bisa memiliki beberapa temuan.",
+            ),
+            priority: "ready",
+            order: "score desc, impact desc, id desc",
+            filter: state.eq("open"),
+        },
+        Rule {
             key: "purchase_review",
             model: "purchase.order",
             area: ("Purchasing", "Pembelian"),

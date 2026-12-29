@@ -8,7 +8,7 @@ kind: "reference"
 module: "account"
 version: "next"
 lang: "id"
-source_hash: "55a0600244a6c6749e8ae12c7679b08e6d0787b6a1fb025c4c5fd166f61eb795"
+source_hash: "55b8e34baab2fd2fe8c72c304ee0a3a4e6b050a801dcd03e3bfd97d3207327c3"
 models: []
 rpc: []
 spec_ids: []
@@ -55,6 +55,17 @@ Referensi ini mendokumentasikan **seluruh menu, perangkat buku besar, tabel konf
 | **Recurring & Deferred** | Akuntansi Inti | Mengelola template jurnal berulang, amortisasi biaya dibayar di muka, dan pengakuan pendapatan tangguhan |
 
 ![Cost Allocation Run yang sudah diposting mendistribusikan overhead IT Shared Services ($5,250.00) ke Manufacturing Plant A dan Commercial Sales berdasarkan pemicu SKF.](../../../assets/user-manual/accounting/cost-allocation-run.webp)
+
+<a id="exceptions-menus"></a>
+## Anomali (`Accounting → More → Exceptions`)
+
+Tersedia jika addon **Accounting Exceptions** terpasang. Lihat [Anomali Akuntansi](accounting-exceptions.md) untuk jenis anomali dan cara meninjaunya.
+
+| Jalur Menu | Fungsi |
+| --- | --- |
+| **To Review** | Entri terposting yang mungkin salah dan menunggu keputusan: jumlah dan akun yang tidak biasa, kemungkinan duplikat dokumen pemasok, serta rekening bank pemasok yang berubah |
+| **Overview** | Satu kartu per perusahaan dengan banyaknya anomali terbuka dan potensi dampaknya |
+| **All Exceptions** | Semua anomali beserta statusnya, termasuk yang sudah dikoreksi, tidak memerlukan tindakan, atau ditutup otomatis |
 
 <a id="all-17-reports"></a>
 ## Seluruh 17 Laporan Akuntansi (`Accounting → More → Reporting`)
@@ -122,6 +133,7 @@ Tersedia saat **Group Consolidation** aktif pada Pengaturan Akuntansi:
 | **Chart of Accounts** | Mengatur kode akun buku besar, tipe akun, mata uang, dan tanda rekonsiliasi |
 | **Account Tags** | Memberi tag akun untuk klasifikasi Arus Kas, grid pajak, atau rumus laporan dinamis |
 | **Journals** | Mengatur jurnal Sales, Purchase, Bank, Cash, dan Miscellaneous beserta akun bawaan dan nomor urut |
+| **Exception Detection** | Jika **Accounting Exceptions** terpasang: mengaktifkan pemeriksaan entri terposting setiap jam untuk tiap perusahaan dan memilih yang dilaporkan. Menu ini hanya terlihat oleh Accounting Administrator |
 | **Fiscal Periods** | Meninjau periode akuntansi per tahun buku dan apakah sudah ditutup oleh tanggal kunci |
 | **Ledgers** | Mengatur buku besar wajib dan buku pelaporan manajemen paralel, misalnya `Management Reporting`. Pilih buku besar jurnal sebelum entri pertama. Jurnal yang memiliki entri terposting tetap di buku besarnya |
 | **Taxes** & **Tax groups** | Mengelola aturan PPN/PPh persentase atau nominal tetap beserta pengelompokannya di faktur |
