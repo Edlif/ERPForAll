@@ -485,6 +485,8 @@ export async function mountPersonalDashboard(env: ClientActionEnvironment, host:
     }
   }
   root.append(toolbar, feedback, grid); env.host.append(root);
+  // Returning from a source list restores the temporary filters, never a saved layout or data.
+  if (Array.isArray(env.restored)) updateFilters(env.restored);
   // Controllers need a connected popover host. Navigation first builds this action off screen.
   const firstFrame = requestAnimationFrame(() => {
     if (!disposed) { render(); ready(); }
@@ -496,6 +498,7 @@ export async function mountPersonalDashboard(env: ClientActionEnvironment, host:
   });
   changes.observe(grid, { childList: true, subtree: true, attributes: true, attributeFilter: ["class", "disabled"] });
   return {
+    captureState: () => filters,
     edits: {
       busy: () => writing || [...slots.values()].some(busy),
       dirty: () => editing && !same(cards, board.cards) || [...slots.values()].some(dirty),

@@ -1253,7 +1253,48 @@ test("a dashboard comparison follows the mounted pivot, never the same action's 
   } finally { listeners.abort(); }
 });
 
-test("a pinned filtered pivot becomes a combo without a graph view and opens its records inside the card", async () => {
+test("a dashboard KPI opens a full-page list and restores the temporary filter on return", async () => {
+  const personal = { revision: 1, cards: [{ id: "00000000-0000-4000-8000-000000000006",
+    title: "Notes", model: "t.note", width: 3, height: 3, route: { action: "20", view_type: "pivot" },
+    chart: { mode: "kpi", groups: [], details: [], legend: "none", order: "default",
+      series: [{ measure: "__count", kind: "bar", axis: "left", digits: 0, label: "Notes", color: "#123456" }] } }] };
+  const { root, of } = await startApp("/erp/action-30", { personal });
+  const total = ".personal-card .pc-totals button";
+  await vi.waitFor(() => expect(root.querySelector(total)).not.toBeNull());
+  const command = (label: string) => [...document.querySelectorAll("button")].find(b => b.textContent?.trim() === label)!;
+  command("Add filter").click();
+  const form = document.querySelector(".personal-fields")!;
+  const field = form.querySelector("select")!;
+  field.value = "priority";
+  field.dispatchEvent(new Event("change"));
+  form.querySelector("input")!.value = "high";
+  command("Apply").click();
+  await vi.waitFor(() => expect(of("formatted_read_grouping_sets").at(-1)?.body["domain"]).toEqual([["priority", "=", "high"]]));
+  await vi.waitFor(() => expect(root.querySelector(total)).not.toBeNull());
+  root.querySelector<HTMLButtonElement>(total)!.click();
+  await vi.waitFor(() => expect(root.querySelector(".list-table")).not.toBeNull());
+  expect(root.querySelector(".personal-dashboard")).toBeNull();
+  expect(of("web_search_read").at(-1)?.body["domain"]).toEqual([["priority", "=", "high"]]);
+  root.querySelector<HTMLButtonElement>(".breadcrumb-origin")!.click();
+  await vi.waitFor(() => expect(root.querySelector(total)).not.toBeNull());
+  expect(root.querySelector(".personal-chip")?.textContent).toContain("high");
+  expect(of("formatted_read_grouping_sets").at(-1)?.body["domain"]).toEqual([["priority", "=", "high"]]);
+  expect(of("erp_save_personal_dashboard")).toHaveLength(0);
+});
+
+test("a dashboard pivot cell opens the matching rows in the main window", async () => {
+  const personal = { revision: 1, cards: [{ id: "00000000-0000-4000-8000-000000000007",
+    title: "Notes", model: "t.note", width: 6, height: 5, route: { action: "20", view_type: "pivot" } }] };
+  const { root, of } = await startApp("/erp/action-30", { personal });
+  await ready(root);
+  root.querySelector<HTMLButtonElement>(".personal-card tbody tr:nth-child(2) td:nth-child(2) .pivot-cell-link")!.click();
+  await vi.waitFor(() => expect(root.querySelector(".list-table")).not.toBeNull());
+  expect(root.querySelector(".personal-dashboard")).toBeNull();
+  expect(of("web_search_read").at(-1)?.body["domain"]).toEqual([["priority", "=", "normal"], ["state", "=", "draft"]]);
+  expect(root.querySelector(".breadcrumb-origin")?.textContent).toBe("My Dashboard");
+});
+
+test("a pinned filtered pivot becomes a combo and opens its records in the main window", async () => {
   const personal = { revision: 0, cards: [] as unknown[] };
   const command = (root: ParentNode, label: string) => [...root.querySelectorAll("button")].find(b => b.textContent?.trim() === label)!;
   const source = await startApp("/erp/action-20?view_type=pivot&search=Alpha&pivot_measures=size%2Cweight", { personal });
@@ -1280,9 +1321,10 @@ test("a pinned filtered pivot becomes a combo without a graph view and opens its
     grouping_sets: [["priority", "state"]], aggregates: ["__count", "size:sum", "weight:sum"], domain: [["name", "ilike", "Alpha"]]
   });
   press(root.querySelector(marker)!, "Enter");
-  await vi.waitFor(() => expect(root.querySelector(".personal-card .list-table tbody")?.textContent).toContain("Alpha"));
+  await vi.waitFor(() => expect(root.querySelector(".list-table tbody")?.textContent).toContain("Alpha"));
+  expect(root.querySelector(".personal-dashboard")).toBeNull();
   expect(of("web_search_read").at(-1)?.body["domain"]).toEqual([["name", "ilike", "Alpha"], "&", ["priority", "=", "normal"], ["state", "=", "draft"]]);
-  root.querySelector<HTMLButtonElement>(".personal-card .breadcrumb-origin")!.click();
+  root.querySelector<HTMLButtonElement>(".breadcrumb-origin")!.click();
   await vi.waitFor(() => expect(root.querySelector(marker)).not.toBeNull());
   command(root, "Original view").click();
   await ready(root);

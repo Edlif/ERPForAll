@@ -93,7 +93,7 @@ You can pin list, form, Kanban, pivot, graph, calendar, Gantt, hierarchy, activi
 
 Use **Add filter** to try a period or an exact field value. For a relation, enter its record ID. Dates use your time zone and include the last selected day. Periods apply automatically when there is one eligible date field. For example, if a card has both order and invoice dates, select the right one in **Settings**. Other filters match by name, field type and related model.
 
-The default **Temporarily replace** takes the place of a saved search condition on the same field. Removing the chip restores the condition. **Combine** requires both conditions. **Ignore** exempts that card. A mixed condition such as an order date **or** a branch stays intact and the card warns you when replacement is ambiguous. Fixed action restrictions and access rules always apply. Field mappings persist with the card. Filter chips last only while the dashboard is open.
+The default **Temporarily replace** takes the place of a saved search condition on the same field. Removing the chip restores the condition. **Combine** requires both conditions. **Ignore** exempts that card. A mixed condition such as an order date **or** a branch stays intact and the card warns you when replacement is ambiguous. Fixed action restrictions and access rules always apply. Field mappings persist with the card. Filter chips survive a trip to the source records in the same tab and clear on page reload. Reports marked **Period · not applicable** use their own report dates.
 
 You can edit two cards independently. **Refresh pending** means the card will update after you save or discard its draft. A form save checks the values read when editing began. If another person changed them, review your draft before reloading. A separate conflict warning protects layout changes made in another tab. Drafts live in the current browser tab and cannot be recovered after a forced close. Document actions still use the original validation and approval process.
 
@@ -102,7 +102,7 @@ You can edit two cards independently. **Refresh pending** means the card will up
 
 Choose **Visualize** on a list, pivot or graph. Preview a recommendation, select a category and optional breakdown, then adjust measures, labels, colors, legend and axis assignments. For example, use bars for order totals and a line on the other axis for order counts. Remove the groups to show totals. Keep different currencies separate. A missing unit or incompatible scale can prevent a chart from being applied.
 
-Choose **Apply chart** and open a point to inspect its records. **Original view** returns to the saved view and its filters.
+Choose **Apply chart**. Select a KPI value, chart point or pivot cell to open its matching records in the main window. The list respects the card's filters, any applicable dashboard filters and the selected group. Use the **My Dashboard** breadcrumb to return. **Original view** switches the card back to the saved view and its filters.
 
 <a id="asking-about-dashboard-data"></a>
 ### Asking the assistant about dashboard data

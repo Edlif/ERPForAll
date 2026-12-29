@@ -311,6 +311,7 @@ export class HumanApp {
   private officeSidebarHidden?: boolean;
   private headerMenuSearchReady: (() => void) | undefined;
   private current: Route = {};
+  private dashboard?: HumanApp;
   private technicalScreen: TechnicalScreen | undefined;
   private screenModel: string | undefined;
   private listSelection: (() => number[]) | undefined;
@@ -2891,6 +2892,7 @@ export class HumanApp {
     notice.dataset["clientNotice"] = ""; content.dataset["clientContent"] = ""; content.tabIndex = -1;
     host.append(notice, content);
     const app = new HumanApp(host, this.headerBootstrap, scope);
+    app.dashboard = this;
     app.menus = this.menus;
     const source = (): void => {
       if (app.current.action !== scope.card.route.action || app.current.method_action || app.screenModel && app.screenModel !== scope.card.model)
@@ -3002,12 +3004,26 @@ export class HumanApp {
         const result = actionResult({ wire_major: 1, result: { kind: "current_window", name, model, domain: criteria, context: {},
           views: [{ id: list?.id ?? null, type: "list" }, ...(form ? [{ id: form.id ?? null, type: "form" }] : [])] } });
         if (result.kind !== "current_window") throw new ClientError("server", "The chart point did not open as a list.");
-        const id = this.methodActions.add({ result, context, origin: { ...route }, originLabel: title });
-        try { await this.navigate({ action: route.action, menu: route.menu, method_action: id, model, view_type: "list",
-          ...(details.length ? { search_groupby: JSON.stringify(details) } : {}) }); }
-        catch (error) { this.methodActions.remove(id); throw error; }
+        await this.openAggregateList(result, context, route, title, details);
       }),
     };
+  }
+
+  /** A dashboard owns its history and leave guards. Keep the cell's exact domain, but open
+   * its rows in the main window so the breadcrumb leads back to the entire dashboard. */
+  private async openAggregateList(result: MethodAction["result"], context: Record<string, unknown>,
+    route: Route, title: string, details: readonly string[] = []): Promise<void> {
+    if (this.lifetime.signal.aborted) return;
+    const owner = this.dashboard ?? this;
+    const origin = { ...(this.dashboard ? owner.current : route) };
+    const originLabel = this.dashboard ? owner.clientMounted?.name ?? t("My Dashboard") : title;
+    const id = owner.methodActions.add({ result, context, origin, originLabel });
+    try {
+      await owner.navigate({ action: origin.action, menu: origin.menu, cids: origin.cids, method_action: id,
+        model: result.model, view_type: "list", ...(details.length ? { search_groupby: JSON.stringify(details) } : {}) });
+    } finally {
+      if (owner.current.method_action !== id) owner.methodActions.remove(id);
+    }
   }
 
   private async navigate(route: Route, initial = false, fromHistory = false, invocation?: { caller: RecordState; generation: number }, options?: FormNavigation & { autosave?: boolean; target?: "current" | "main" | "new"; showRefusedPage?: boolean; sourceView?: SourceView }): Promise<void> {
@@ -3601,9 +3617,7 @@ export class HumanApp {
         views: [{ id: list?.[0] ?? null, type: "list" }, ...(form ? [{ id: form[0], type: "form" }] : [])] } });
       if (result.kind !== "current_window") throw new ClientError("server", "The pivot cell did not open as a list.");
       const listContext = Object.fromEntries(Object.entries(context).filter(([key]) => !key.startsWith("pivot_")));
-      const id = this.methodActions.add({ result, context: listContext, origin: { ...route }, originLabel: actionTitle });
-      try { await this.navigate({ action: route.action, menu: route.menu, cids: route.cids, method_action: id, model: description.model, view_type: "list" }); }
-      catch (error) { this.methodActions.remove(id); throw error; }
+      await this.openAggregateList(result, listContext, route, actionTitle);
     };
     const pivot = mountPivot({ model, variant: view.nodes[0]?.kind === "pivot" ? view.nodes[0].variant : undefined, locale: this.numericLocale, title: actionTitle, run: job => this.run(job), openCell, changed: writeAddress,
       download: { model: description.model, send: async posted => { const { blob, fileName } = await this.rpc.postFile("/erp/pivot/export", posted); saveFile(blob, fileName); } } });
@@ -3888,9 +3902,7 @@ export class HumanApp {
         views: [{ id: list?.[0] ?? null, type: "list" }, ...(form ? [{ id: form[0], type: "form" }] : [])] } });
       if (result.kind !== "current_window") throw new ClientError("server", "The chart did not open its records as a list.");
       const listContext = Object.fromEntries(Object.entries(context).filter(([key]) => !key.startsWith("graph_")));
-      const id = this.methodActions.add({ result, context: listContext, origin: { ...route }, originLabel: actionTitle });
-      try { await this.navigate({ action: route.action, menu: route.menu, cids: route.cids, method_action: id, model: description.model, view_type: "list" }); }
-      catch (error) { this.methodActions.remove(id); throw error; }
+      await this.openAggregateList(result, listContext, route, actionTitle);
     };
     const graph = mountGraph({ model, download: blob => saveFile(blob, `${description.model}-chart.svg`), locale: this.numericLocale, run: job => this.run(job), open, changed: writeAddress });
 
