@@ -417,7 +417,14 @@ export async function mountPersonalDashboard(env: ClientActionEnvironment, host:
     controls.append(button(t("Open source"), () => run(() => host.open(s.scope.card.route))),
       keep, chart, reset, button(t("Settings"), () => settings(s)), askCard);
     check.className = "personal-ai";
-    bar.append(check, title, status, controls, layout);
+    const more = button("", () => {
+      more.setAttribute("aria-expanded", String(article.classList.toggle("show-actions")));
+    }, "personal-more");
+    more.append(icon("chevron-down"));
+    more.title = t("Card actions");
+    more.setAttribute("aria-label", more.title);
+    more.setAttribute("aria-expanded", "false");
+    bar.append(check, title, more, status, controls, layout);
     article.append(bar, note, view, corner);
     return s;
   };
@@ -474,6 +481,7 @@ export async function mountPersonalDashboard(env: ClientActionEnvironment, host:
       const loadNow = !old || reload || sourceChanged(slot.scope.card, card);
       slots.set(card.id, slot);
       slot.scope.card = card; slot.title.textContent = card.title;
+      slot.article.classList.toggle("is-number", card.chart?.mode === "number");
       slot.article.querySelector<HTMLElement>(".personal-original")!.hidden = !card.chart;
       slot.article.querySelector<HTMLElement>(".personal-keep")!.hidden = !!card.chart;
       size(slot); grid.append(slot.article);

@@ -122,6 +122,18 @@ test("the preview is server checked and the exact proposed layout is applied onc
   expect(host.apply).toHaveBeenCalledWith(cards);
 });
 
+test("a number proposal uses one aggregate and cannot invent its value or combine groups", async () => {
+  const host = board();
+  const chart = { mode: "number", groups: [], series: [{ measure: "__count", kind: "bar" }] };
+  const propose = (change: object) => proposal(JSON.stringify({ layout: [{ card: 0, chart: { ...chart, ...change } }] }),
+    host, [], new AbortController().signal);
+  await expect(propose({ value: 42 })).rejects.toThrow();
+  await expect(propose({ groups: ["date:month"] })).rejects.toThrow();
+  expect(host.preview).not.toHaveBeenCalled();
+  expect((await propose({}))[0]?.chart).toMatchObject({ ...chart, number: { format: "grouped", size: "auto", prefix: "", suffix: "" } });
+  expect(host.apply).not.toHaveBeenCalled();
+});
+
 test("failed previews and invalidated dashboards cannot be applied", async () => {
   const { host, send, apply, scope } = await mount("design", { text: JSON.stringify({ layout: [{ card: 0 }] }) });
   host.preview.mockRejectedValueOnce(new Error("Access changed"));

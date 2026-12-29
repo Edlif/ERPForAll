@@ -63,6 +63,18 @@
 .pc-totals { flex: 1; display: grid; gap: .7rem; grid-template-columns: repeat(auto-fit, minmax(min(9rem, 100%), 1fr)); }
 .pc-totals > * { flex-wrap: wrap; justify-content: center; align-content: center; text-align: center; white-space: normal; min-width: 0; }
 .pc-totals strong { width: 100%; font-size: 1.7rem; }
+.pc-number { container-type: size; --number-size: 42cqh; }
+.pc-number-small { --number-size: 28cqh; }
+.pc-number-large { --number-size: 60cqh; }
+.pc-number > :is(button,div) {
+  display: flex; flex: 1; flex-direction: column; align-items: center; justify-content: center;
+  width: 100%; gap: 4px; background: transparent; color: var(--text); border: 0; padding: 0;
+  text-align: center; white-space: normal; overflow-wrap: anywhere;
+}
+.pc-number > button:hover { background: var(--canvas); color: var(--accent); }
+.pc-number > button:focus-visible { outline-offset: -2px; }
+.pc-number strong { font-size: clamp(1rem, min(var(--number-size), 24cqw, 135cqw / var(--number-width)), 7rem); line-height: 1.1; }
+.pc-number span { color: var(--muted); font-size: .85rem; }
 @media (max-width: 760px) {
   .pc-editor { grid-template-columns: minmax(0, 1fr); }
   .pc-pane { position: static; }

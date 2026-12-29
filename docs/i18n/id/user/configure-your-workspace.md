@@ -130,6 +130,8 @@ Pilih **Buat grafik** pada daftar, pivot atau grafik. Tinjau rekomendasi, pilih 
 
 Pilih **Terapkan grafik**. Pilih nilai KPI, titik grafik, atau sel pivot untuk membuka dokumen yang sesuai di jendela utama. Daftar itu mengikuti filter kartu, filter dasbor yang berlaku, dan kelompok yang dipilih. Pakai jejak navigasi **Dasbor Saya** untuk kembali. **Tampilan awal** mengembalikan kartu ke tampilan tersimpan beserta filternya.
 
+Untuk menampilkan satu angka, pilih **Buat grafik** dan ubah **Presentasi** ke **Kartu angka**. Pilih hitungan atau penjumlahan, format angka, ukuran teks, serta awalan atau akhiran bila perlu. Pratinjau mengikuti filter kartu. Untuk nilai uang atau kuantitas, pilih satu mata uang atau satuan lewat filter. Jika tidak ada dokumen yang cocok, hitungan tampil sebagai nol. Pilih panah di sebelah judul untuk mengatur kartu atau kembali ke tampilan awal. Ubah ukuran kartu lewat **Ubah tata letak**.
+
 <a id="asking-about-dashboard-data"></a>
 ### Bertanya kepada asisten tentang data dasbor
 

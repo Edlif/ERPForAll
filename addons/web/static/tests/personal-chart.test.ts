@@ -99,6 +99,50 @@ test("graph mode and ordering survive, non-linkable charts never open records, a
   await expect(readChart({ ...source, call }, chart)).rejects.toThrow(/negative/);
 });
 
+test("number cards keep one live measure, drill-down groups and local formatting through the editor", async () => {
+  const { source, requests } = make({ view: pivot, route: { pivot_rows: "state", pivot_measures: "weight,size" },
+    locale: { decimal_point: ",", thousands_sep: ".", grouping: [3, 0] }, open: vi.fn() });
+  const original = chartFromView(source), pending = editPersonalChart(source, original);
+  set("Presentation", "number");
+  const amount = () => document.querySelector(".pc-preview .pc-number strong")?.textContent;
+  await vi.waitFor(() => expect(amount()).toBe("1.237,75"));
+  expect(document.querySelector(".pc-preview svg")).toBeNull();
+  expect(document.querySelectorAll(".pc-series")).toHaveLength(1);
+  const reads = requests.length;
+  set("Number format", "plain");
+  await vi.waitFor(() => expect(amount()).toBe("1237,75"));
+  set("Decimal places", "1"); set("Number format", "compact");
+  set("Prefix", "≈"); set("Suffix", "kg"); set("Text size", "large");
+  await vi.waitFor(() => expect(amount()).toBe("≈ 1,2K kg"));
+  expect(requests).toHaveLength(reads);
+  control("Apply chart").click();
+  const saved = (await pending)!;
+  expect(saved).toMatchObject({ mode: "number", groups: [], details: ["state"], number: { format: "compact", size: "large" } });
+  expect(original.series).toHaveLength(2);
+  const root = host(), dispose = await mountPersonalChart(root, source, saved);
+  const tile = root.querySelector<HTMLButtonElement>(".pc-number-large button")!;
+  expect(tile.textContent).toBe("≈ 1,2K kg");
+  tile.click();
+  expect(source.open).toHaveBeenCalledWith([], ["Weight", "Total"], ["state"]);
+  expect((await auditComponent(root)).violations.map(v => v.id)).toEqual([]);
+  dispose();
+});
+
+test("a number card shows a verified zero count and rejects invalid settings before the read", async () => {
+  const { source } = make({ call: vi.fn(async () => [[{ __count: 0, __extra_domain: [] }]]) });
+  const chart = chartFromView(source);
+  chart.mode = "number";
+  chart.number = { format: "grouped", size: "auto", prefix: "", suffix: "" };
+  for (const change of [{ groups: ["state"] }, { series: [...chart.series, ...chart.series] },
+    { number: { ...chart.number, prefix: "x".repeat(17) } }, { number: { ...chart.number, value: 123 } }]) {
+    await expect(readChart(source, { ...chart, ...change })).rejects.toThrow("valid number format");
+  }
+  expect(source.call).not.toHaveBeenCalled();
+  const root = host(), dispose = await mountPersonalChart(root, source, chart);
+  expect(root.querySelector(".pc-number strong")?.textContent).toBe("0");
+  dispose();
+});
+
 test("monetary totals are partitioned by currency ID, with missing or unknown currency refused", async () => {
   const currency = (id: number, name: string, value: number) => ({
     currency_id: [id, name], "weight:sum": value, __count: 1, __extra_domain: [["currency_id", "=", id]]
@@ -107,6 +151,8 @@ test("monetary totals are partitioned by currency ID, with missing or unknown cu
   const { source } = make({ call, view: pivot, route: { pivot_measures: "weight" }, units: new Map([["weight", "currency_id"]]) });
   const chart = chartFromView(source);
   const plots = await readChart(source, chart);
+  await expect(readChart(source, { ...chart, mode: "number", number: { format: "plain", size: "auto", prefix: "", suffix: "" } }))
+    .rejects.toThrow("Filter to one currency");
   expect(call).toHaveBeenCalledWith({ groupingSets: [["currency_id"]], aggregates: ["__count", "weight:sum"], domain: [] });
   expect(plots.map(p => [p.title, p.lines[0]?.points[0]?.display])).toEqual([["IDR", "12,000.00"], ["USD", "1.00"]]);
   await expect(readChart({ ...source, units: new Map([["weight", null]]) }, chart)).rejects.toThrow("without its unit field");

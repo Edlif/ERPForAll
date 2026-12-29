@@ -3,7 +3,7 @@ import { t } from "./translate.js";
 import { button, el } from "./dom.js";
 import { svg } from "./graph-view.js";
 import { formatNumeric, type NumericLocale } from "./numeric-values.js";
-import { palette, type Line, type PersonalChart, type PersonalChartSource, type Plot, type Point } from "./personal-chart-data.js";
+import { measuresOf, palette, type Line, type PersonalChart, type PersonalChartSource, type Plot, type Point } from "./personal-chart-data.js";
 
 type Open = (line: Line, point: Point) => void;
 const title = (line: Line, point: Point): string => [line.name, point.label, point.display].join(" · ");
@@ -55,12 +55,13 @@ function pie(line: Line, open?: Open): SVGSVGElement {
   return chart;
 }
 
-function tickLabel(value: number, locale: NumericLocale): string {
+function compactValue(value: number, locale: NumericLocale, digits?: number): string {
   const abs = Math.abs(value);
-  if (abs && abs < 0.001) return value.toExponential(1).replace(".", locale.decimal_point);
+  if (digits === undefined && abs && abs < 0.001) return value.toExponential(1).replace(".", locale.decimal_point);
   const scale = abs >= 1e12 ? 1e12 : abs >= 1e9 ? 1e9 : abs >= 1e6 ? 1e6 : abs >= 1e3 ? 1e3 : 1;
   const suffix = scale === 1 ? "" : scale === 1e3 ? "K" : scale === 1e6 ? "M" : scale === 1e9 ? "B" : "T";
-  return formatNumeric(Number((value / scale).toPrecision(3)), "float", locale) + suffix;
+  const scaled = value / scale;
+  return formatNumeric(digits === undefined ? Number(scaled.toPrecision(3)) : scaled, "float", locale, digits) + suffix;
 }
 
 function cartesian(plot: Plot, width: number, height: number, locale: NumericLocale, open?: Open): SVGSVGElement {
@@ -96,7 +97,7 @@ function cartesian(plot: Plot, width: number, height: number, locale: NumericLoc
       for (let i = 0; i <= steps; i++) {
         const y = top + (bottom - top) * i / steps;
         const fraction = (zero - y) / Math.max(zero - top, bottom - zero);
-        text(tickLabel(fraction * bound, locale), isLeft ? margin - 6 : margin + span + 6, y + 4, isLeft ? "end" : "start");
+        text(compactValue(fraction * bound, locale), isLeft ? margin - 6 : margin + span + 6, y + 4, isLeft ? "end" : "start");
       }
     }
     return (value: number) => zero - value / bound * Math.max(zero - top, bottom - zero);
@@ -158,7 +159,26 @@ export function drawChart(host: HTMLElement, source: PersonalChartSource, chart:
     if (!disposed && !source.signal?.aborted) source.open?.([...source.domain, ...point.extraDomain], [line.name, point.label], chart.details);
   } : undefined;
   const painters = new Map<HTMLElement, () => void>();
+  if (chart.number) root.classList.add("pc-number", "pc-number-" + chart.number.size);
   for (const plot of plots) {
+    if (chart.number) {
+      const { format, prefix, suffix } = chart.number;
+      const line = plot.lines[0]!, point = line.points[0]!;
+      const tile = open ? button("", () => open(line, point)) : el("div");
+      const value = format === "compact" && Math.abs(point.value) >= 1000
+        ? compactValue(point.value, source.locale, measuresOf(source).get(line.series.measure)?.kind === "integer" ? undefined : line.series.digits)
+        : format === "plain" && source.locale.thousands_sep ? point.display.replaceAll(source.locale.thousands_sep, "") : point.display;
+      const display = [prefix, value, suffix].filter(Boolean).join(" ");
+      const caption = [line.series.label, plot.title].filter(Boolean).join(" · ");
+      tile.title = [line.name, plot.title, point.display].filter(Boolean).join(" · ");
+      if (open) tile.setAttribute("aria-label", [display, caption, tile.title].filter(Boolean).join(" · "));
+      const amount = el("strong", display);
+      amount.style.setProperty("--number-width", String(Math.max(1, [...display].length)));
+      tile.append(amount);
+      if (caption) tile.append(el("span", caption));
+      root.append(tile);
+      continue;
+    }
     const figure = el("figure");
     if (plot.title) figure.append(el("figcaption", plot.title));
     root.append(figure);

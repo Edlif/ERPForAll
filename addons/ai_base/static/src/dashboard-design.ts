@@ -5,7 +5,8 @@ import { object } from "./surface-data.js";
 
 type Mapping = { field: string; mode: "replace" | "and" | "ignore" };
 type Series = { measure: string; kind: "bar" | "line"; axis: string; label: string; color: string; digits: number };
-type Chart = { mode: string; groups: string[]; series: Series[]; legend: string; order: string; details: string[] };
+type Chart = { mode: string; groups: string[]; series: Series[]; legend: string; order: string; details: string[];
+  number?: { format: string; size: string; prefix: string; suffix: string } };
 export interface Card {
   id: string; model: string; title: string; route: Record<string, string>; width: number; height: number;
   chart?: Chart; mapping?: Record<string, Mapping>;
@@ -38,10 +39,11 @@ function ref<T>(items: T[], index: unknown): T {
 
 function chartOf(raw: unknown, fields: Map<string, Field>, existing?: Chart): Chart {
   const { mode, groups, series } = checked(raw, ["mode", "groups", "series"]);
-  if ((mode !== "plot" && mode !== "pie" && mode !== "kpi" && mode !== "split") ||
+  if ((mode !== "plot" && mode !== "pie" && mode !== "kpi" && mode !== "split" && mode !== "number") ||
     !Array.isArray(groups) || groups.length > 2 || new Set(groups).size !== groups.length ||
     !Array.isArray(series) || !series.length || series.length > 16 ||
-    (mode === "pie" && (groups.length !== 1 || series.length !== 1)) || (mode === "kpi" && groups.length)) invalid();
+    (mode === "pie" && (groups.length !== 1 || series.length !== 1)) || (mode === "kpi" && groups.length) ||
+    (mode === "number" && (groups.length || series.length !== 1))) invalid();
   for (const group of groups) {
     if (typeof group !== "string") invalid();
     const [field, unit, ...rest] = group.split(":");
@@ -58,9 +60,13 @@ function chartOf(raw: unknown, fields: Map<string, Field>, existing?: Chart): Ch
     const current = existing?.series.find(s => s.measure === measure);
     if (current) return { ...current, kind };
     const colors = ["#0a7377", "#c35328", "#6553ba", "#2e77b7"];
-    return { measure, kind, label: "", axis: "left", digits: measure === "__count" ? 0 : 2, color: colors[index % colors.length]! };
+    const integer = measure === "__count" || ["integer", "bigint"].includes(fields.get(measure)?.type ?? "");
+    return { measure, kind, label: "", axis: "left", digits: integer ? 0 : 2, color: colors[index % colors.length]! };
   });
-  return { mode, groups, series: lines, details: existing?.details ?? [], legend: existing?.legend ?? "bottom", order: existing?.order ?? "default" };
+  const chart: Chart = { mode, groups, series: lines, details: existing?.details ?? [], legend: existing?.legend ?? "bottom", order: existing?.order ?? "default" };
+  if (mode === "number") chart.number = existing?.number && existing.series[0]?.measure === lines[0]?.measure
+    ? existing.number : { format: "grouped", size: "auto", prefix: "", suffix: "" };
+  return chart;
 }
 
 // The provider receives no routes. Even a forged reply can only refer to the snapshot's own

@@ -129,6 +129,8 @@ Choose **Visualize** on a list, pivot or graph. Preview a recommendation, select
 
 Choose **Apply chart**. Select a KPI value, chart point or pivot cell to open its matching records in the main window. The list respects the card's filters, any applicable dashboard filters and the selected group. Use the **My Dashboard** breadcrumb to return. **Original view** switches the card back to the saved view and its filters.
 
+To display one figure, choose **Visualize** and set **Presentation** to **Number card**. Pick a count or sum, number format, text size and optional prefix or suffix. The preview uses the filters already on the card. For amounts, filter to one currency or unit. The card shows a zero count when no records match. Select the arrow next to the title to change settings or return to the original view. Resize the card in **Edit layout**.
+
 <a id="asking-about-dashboard-data"></a>
 ### Asking the assistant about dashboard data
 

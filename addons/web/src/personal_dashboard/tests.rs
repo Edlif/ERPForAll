@@ -18,6 +18,34 @@ fn sample() -> Value {
 }
 
 #[test]
+fn number_cards_store_one_measure_and_only_declarative_formatting() {
+    let mut card = sample();
+    card["chart"]["mode"] = json!("number");
+    card["chart"]["groups"] = json!([]);
+    assert!(Card::parse(&card).is_err());
+    card["chart"]["number"] = json!({
+        "format":"compact","size":"auto","prefix":"Rp","suffix":"IDR"
+    });
+    Card::parse(&card).unwrap();
+    let series = &card["chart"]["series"][0];
+    for (key, value) in [
+        ("/chart/mode", json!("kpi")),
+        ("/chart/series", json!([series, series])),
+        ("/chart/groups", json!(["partner_id"])),
+        ("/chart/number/format", json!("formula")),
+        ("/chart/number/size", json!("12px")),
+        ("/chart/number/prefix", json!("a\nb")),
+        ("/chart/number/suffix", json!("12345678901234567")),
+    ] {
+        let mut bad = card.clone();
+        *bad.pointer_mut(key).unwrap() = value;
+        assert!(Card::parse(&bad).is_err(), "{key}");
+    }
+    card["chart"]["number"]["value"] = json!(42);
+    assert!(Card::parse(&card).is_err());
+}
+
+#[test]
 fn route_preserves_pivot_settings_but_refuses_session_and_method_state() {
     let valid = sample();
     let card = Card::parse(&valid).unwrap();

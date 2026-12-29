@@ -20,7 +20,8 @@ export interface PersonalSeries {
   label: string; color: string; digits: number;
 }
 export interface PersonalChart {
-  mode: "plot" | "kpi" | "pie" | "split";
+  mode: "plot" | "kpi" | "pie" | "split" | "number";
+  number?: { format: "grouped" | "plain" | "compact"; size: "auto" | "small" | "large"; prefix: string; suffix: string };
   /** Category, then optional breakdown. Further dimensions remain available in the underlying records. */
   groups: string[]; details: string[];
   series: PersonalSeries[];
@@ -66,7 +67,9 @@ export function recommend(source: PersonalChartSource, chart: PersonalChart): { 
     mode === "split" ? t("More than two scales. Separate charts keep every measure legible.") :
     axis.size === 2 ? t("Compare two scales with bars on the left and a line on the right.") :
     temporal ? t("A line shows how the measure changes over time.") : t("Bars make categories easy to compare.");
-  return { chart: { ...chart, series, mode }, reason };
+  const suggested: PersonalChart = { ...chart, series, mode };
+  delete suggested.number;
+  return { chart: suggested, reason };
 }
 
 /** Keep the complete source route untouched so switching back restores expanded groups and subtotals. */
@@ -115,13 +118,22 @@ function exact(value: unknown, fields: string[]): boolean {
 /** Validate the persisted descriptor against today's readable fields before making an aggregate request. */
 function checked(source: PersonalChartSource, chart: PersonalChart) {
   if (source.view.mode !== "record" || !["list", "graph", "pivot"].includes(source.view.type)) refuse(t("Choose a list, pivot or graph to create a chart."));
-  if (!exact(chart, ["mode", "groups", "details", "series", "legend", "order"]) ||
-      !["plot", "split", "pie", "kpi"].includes(chart.mode) || !["top", "bottom", "none"].includes(chart.legend) ||
+  const number = chart?.mode === "number";
+  if (!exact(chart, ["mode", "groups", "details", "series", "legend", "order", ...(number ? ["number"] : [])]) ||
+      !["plot", "split", "pie", "kpi", "number"].includes(chart.mode) || !["top", "bottom", "none"].includes(chart.legend) ||
       !["default", "asc", "desc"].includes(chart.order) || !Array.isArray(chart.groups) || chart.groups.length > 2 ||
       !Array.isArray(chart.details) || chart.details.length > 12 || !Array.isArray(chart.series) || !chart.series.length ||
       chart.series.length > PIVOT_MAX_MEASURES) refuse(t("Invalid chart settings. Choose up to two dimensions and 1–16 measures."));
   if (chart.mode === "pie" && (chart.groups.length !== 1 || chart.series.length !== 1)) refuse(t("A pie needs one category, one measure and no series breakdown."));
   if (chart.mode === "kpi" && chart.groups.length) refuse(t("Remove the grouping to show a total, or choose a chart."));
+  if (number) {
+    const style = chart.number;
+    if (!style || chart.groups.length || chart.series.length !== 1 || !exact(style, ["format", "size", "prefix", "suffix"]) ||
+        !["grouped", "plain", "compact"].includes(style.format) || !["auto", "small", "large"].includes(style.size) ||
+        [style.prefix, style.suffix].some(text => typeof text !== "string" || [...text].length > 16 || (text && !text.trim()) || /[\x00-\x1f\x7f-\x9f]/.test(text))) {
+      refuse(t("Choose one measure and a valid number format."));
+    }
+  }
   const { groupable } = source.catalogue;
   const groups = chart.groups.map(spec => resolveSpec(spec, groupable));
   const dimensions = [...groups, ...chart.details.map(spec => resolveSpec(spec, groupable))].map(groupingKey);
@@ -172,11 +184,13 @@ export async function readChart(source: PersonalChartSource, chart: PersonalChar
   }
   decodePivotAnswer(raw, [{ r: fields.length, c: 0 }], [fields, []], aggregates, source.limits);
   const rows = (raw as [Record<string, unknown>[]])[0];
+  if (chart.mode === "number" && rows.length > 1) refuse(t("Filter to one currency or unit to show a single number."));
   if (rows.length * active.length > source.limits.maxCells) refuse(t("Too many chart values. Narrow the filters or choose fewer measures."));
   const plots = new Map<string, { plot: Plot; lines: Map<string, Line> }>();
   const [category, breakdown] = groups;
   for (const row of rows) {
-    if (row[COUNT.spec] === 0) continue;
+    // An empty count is a real zero. An absent amount is not.
+    if (row[COUNT.spec] === 0 && !(chart.mode === "number" && active[0]!.measure.id === COUNT.id)) continue;
     const ids = units.map(f => key(row[f.name]));
     const unitLabels = units.map(f => {
       if (row[f.name] === false) refuse(t("A group has no {name}. Filter it out before charting amounts.", { name: f.label }));

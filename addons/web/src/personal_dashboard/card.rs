@@ -40,8 +40,18 @@ struct Series {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
+struct NumberStyle {
+    format: String,
+    size: String,
+    prefix: String,
+    suffix: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
 struct Chart {
     mode: String,
+    number: Option<NumberStyle>,
     groups: Vec<String>,
     details: Vec<String>,
     series: Vec<Series>,
@@ -228,6 +238,7 @@ impl Chart {
     fn validate(&self, fields: &mut Vec<(String, Usage)>) -> Result<()> {
         if self.groups.len() > 2
             || self.details.len() > 12
+            || self.number.is_some() != (self.mode == "number")
             || !(1..=16).contains(&self.series.len())
             || !matches!(self.legend.as_str(), "top" | "bottom" | "none")
             || !matches!(self.order.as_str(), "default" | "asc" | "desc")
@@ -235,6 +246,17 @@ impl Chart {
             return Err(invalid());
         }
         match self.mode.as_str() {
+            "number" if self.groups.is_empty() && self.series.len() == 1 => {
+                let style = self.number.as_ref().ok_or_else(invalid)?;
+                if !matches!(style.format.as_str(), "grouped" | "plain" | "compact")
+                    || !matches!(style.size.as_str(), "auto" | "small" | "large")
+                    || [&style.prefix, &style.suffix]
+                        .iter()
+                        .any(|s| !s.is_empty() && !label(s, 16))
+                {
+                    return Err(invalid());
+                }
+            }
             "pie" if self.groups.len() == 1 && self.series.len() == 1 => {}
             "kpi" if self.groups.is_empty() => {}
             "plot" | "split" => {}
@@ -275,6 +297,7 @@ impl Card {
             || card.model.len() > 128
             || card.mapping.len() > 64
             || value.get("chart").is_some_and(Json::is_null)
+            || value["chart"].get("number").is_some_and(Json::is_null)
             || !card.state.iter().all(|(k, v)| safe_key(k) && safe_state(v))
         {
             return Err(invalid());

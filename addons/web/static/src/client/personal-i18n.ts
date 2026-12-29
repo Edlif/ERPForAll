@@ -2,6 +2,20 @@
 import { registerTranslations } from "./translate.js";
 
 registerTranslations("id", {
+  "Card actions": "Tindakan kartu",
+  "Number card": "Kartu angka",
+  "Number format": "Format angka",
+  "Grouped": "Dengan pemisah ribuan",
+  "Plain": "Tanpa pemisah ribuan",
+  "Compact (K, M, B, T)": "Ringkas (K, M, B, T)",
+  "Text size": "Ukuran teks",
+  "Small": "Kecil",
+  "Large": "Besar",
+  "Prefix": "Awalan",
+  "Suffix": "Akhiran",
+  "Show a single total. Select the number to open its records.": "Tampilkan satu total. Pilih angkanya untuk membuka dokumen terkait.",
+  "Choose one measure and a valid number format.": "Pilih satu ukuran dan format angka yang valid.",
+  "Filter to one currency or unit to show a single number.": "Pilih satu mata uang atau satuan lewat filter untuk menampilkan satu angka.",
   "Select one company to compare dashboard figures.": "Pilih satu perusahaan untuk membandingkan angka dasbor.",
   "A group has no {name}. Filter it out before charting amounts.": "Ada kelompok tanpa {name}. Kecualikan kelompok itu sebelum membuat grafik nilai.",
   "A line shows how the measure changes over time.": "Garis menunjukkan perubahan nilai dari waktu ke waktu.",

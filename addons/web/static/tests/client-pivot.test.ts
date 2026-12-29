@@ -1311,6 +1311,36 @@ test("a chart click still opens its records while scrolling starts another card'
   } finally { finish(); }
 });
 
+test("a number card keeps its format and size after saving, refreshing and opening its source", async () => {
+  const chart = { mode: "number", groups: [], details: [], legend: "none", order: "default",
+    number: { format: "grouped", size: "large", prefix: "", suffix: "notes" },
+    series: [{ measure: "__count", kind: "bar", axis: "left", digits: 0, label: "", color: "#123456" }] };
+  const personal = { revision: 1, cards: [{ id: "00000000-0000-4000-8000-000000000009",
+    title: "Notes", model: "t.note", width: 3, height: 3, route: { action: "20", view_type: "pivot" }, chart }] };
+  const { root, of } = await startApp("/erp/action-30", { personal });
+  const amount = () => root.querySelector<HTMLButtonElement>(".is-number .pc-number-large button");
+  const command = (name: string) => [...root.querySelectorAll<HTMLButtonElement>(".personal-toolbar button")].find(b => b.textContent === name)!;
+  await vi.waitFor(() => expect(amount()?.textContent).toBe("5 notes"));
+  const more = root.querySelector<HTMLButtonElement>(".personal-more")!;
+  more.click();
+  expect(more.getAttribute("aria-expanded")).toBe("true");
+  more.click();
+  command("Edit layout").click();
+  const resize = root.querySelector(".personal-resize")!;
+  for (const key of ["ArrowRight", "ArrowUp"]) resize.dispatchEvent(new KeyboardEvent("keydown", { key }));
+  command("Save dashboard layout").click();
+  await vi.waitFor(() => expect(root.querySelector(".is-arranging")).toBeNull());
+  expect(personal.cards[0]).toMatchObject({ width: 4, height: 2, chart });
+  expect(of("formatted_read_grouping_sets")).toHaveLength(1);
+  command("Refresh").click();
+  await vi.waitFor(() => expect(of("formatted_read_grouping_sets")).toHaveLength(2));
+  await vi.waitFor(() => expect(amount()?.textContent).toBe("5 notes"));
+  expect(root.querySelector<HTMLElement>(".personal-card")!.style.getPropertyValue("--card-height")).toBe("2");
+  amount()!.click();
+  await vi.waitFor(() => expect(root.querySelector(".list-table")).not.toBeNull());
+  expect(root.querySelector(".personal-dashboard")).toBeNull();
+});
+
 test("a dashboard pivot cell opens the matching rows in the main window", async () => {
   const personal = { revision: 1, cards: [{ id: "00000000-0000-4000-8000-000000000007",
     title: "Notes", model: "t.note", width: 6, height: 5, route: { action: "20", view_type: "pivot" } }] };

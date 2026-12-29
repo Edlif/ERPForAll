@@ -23,6 +23,21 @@
 .personal-filter-note:not(:empty) { display: block; padding: 2px 14px 10px; }
 .has-draft .personal-status { color: var(--warning); background: var(--warning-bg); padding: 3px 6px; border-radius: 6px; }
 .personal-view { border-top: 1px solid var(--line); flex: 1 0 160px; overflow: auto; position: relative; }
+.personal-more { display: none; }
+.is-number .personal-view { border-top: 0; flex-basis: 44px; }
+.is-number .personal-bar { padding: 6px 10px 0; }
+.is-number .personal-bar h2 { font-size: 14px; }
+.is-number .personal-filter-note:not(:empty) { padding: 2px 10px; }
+.personal-dashboard .is-number .personal-more {
+  display: inline-flex; align-items: center; justify-content: center;
+  width: 28px; min-height: 28px; padding: 0; border: 0; background: transparent; color: var(--muted);
+}
+.personal-more svg { width: 16px; height: 16px; }
+.personal-more[aria-expanded="true"] svg { transform: rotate(180deg); }
+.is-number:not(.show-actions) .personal-bar > :is(.personal-status,.personal-actions:not(.personal-layout)),
+.is-number:not(.show-actions) .personal-layout > :not(.personal-grip) { display: none; }
+.is-number:not(.show-actions) .personal-bar > .personal-layout { width: auto; }
+.is-number .personal-content:has(> .pc-number) { padding: 0 10px 6px; }
 .personal-view > p { padding: 12px; }
 .personal-content { min-width: 0; --app-bar-height: 0px; --control-panel-height: 0px; }
 .personal-content .control-panel-host { position: static; top: auto; }

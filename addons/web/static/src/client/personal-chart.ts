@@ -26,6 +26,7 @@ function choose<T extends string>(name: string, value: T, choices: [T, string][]
 export async function editPersonalChart(source: PersonalChartSource, chart?: PersonalChart): Promise<PersonalChart | undefined> {
   if (source.signal?.aborted) return undefined;
   let draft = chart ? structuredClone(chart) : chartFromView(source);
+  let beforeNumber: PersonalChart | undefined;
   const measures = measuresOf(source), groupable = source.catalogue.groupable;
   const original = new Set([...draft.groups, ...draft.details]);
   const periods = { day: t("Day"), week: t("Week"), month: t("Month"), quarter: t("Quarter"), year: t("Year") };
@@ -91,14 +92,29 @@ export async function editPersonalChart(source: PersonalChartSource, chart?: Per
         if (draft.groups.length && draft.mode === "kpi") draft = recommend(source, draft).chart;
         update();
       });
-    dimensions.append(dimension(0));
-    if (draft.groups.length) dimensions.append(dimension(1));
-    dimensions.append(
-      choose(t("Presentation"), draft.mode, [["plot", t("Bars and lines")], ["split", t("Separate charts")], ["pie", t("Pie")], ["kpi", t("Totals (KPI)")]],
-        mode => { draft.mode = mode; update(); }),
-      choose(t("Legend"), draft.legend, [["top", t("Top")], ["bottom", t("Bottom")], ["none", t("Hidden")]], legend => { draft.legend = legend; refresh(); }),
-      choose(t("Order by first series"), draft.order, [["default", t("Group order")], ["asc", t("Ascending")], ["desc", t("Descending")]], order => { draft.order = order; refresh(); })
-    );
+    dimensions.append(choose(t("Presentation"), draft.mode, [["number", t("Number card")], ["plot", t("Bars and lines")],
+      ["split", t("Separate charts")], ["pie", t("Pie")], ["kpi", t("Totals (KPI)")]], mode => {
+      if (mode === "number") {
+        beforeNumber = draft;
+        draft = { ...draft, groups: [], details: [...draft.groups, ...draft.details], series: [{ ...draft.series[0]! }],
+          number: { format: "grouped", size: "auto", prefix: "", suffix: "" } };
+      } else if (draft.number) {
+        if (beforeNumber) draft = beforeNumber;
+        delete draft.number;
+      }
+      draft.mode = mode;
+      update();
+    }));
+    if (!draft.number) {
+      dimensions.append(dimension(0));
+      if (draft.groups.length) dimensions.append(dimension(1));
+      dimensions.append(
+        choose(t("Legend"), draft.legend, [["top", t("Top")], ["bottom", t("Bottom")], ["none", t("Hidden")]], legend => { draft.legend = legend; refresh(); }),
+        choose(t("Order by first series"), draft.order, [["default", t("Group order")], ["asc", t("Ascending")], ["desc", t("Descending")]], order => { draft.order = order; refresh(); })
+      );
+    } else {
+      hint.replaceChildren(el("p", t("Show a single total. Select the number to open its records.")), jump);
+    }
     controls.replaceChildren(hint, dimensions);
     if (draft.details.length) {
       const details = el("div", undefined, "pc-order");
@@ -130,12 +146,26 @@ export async function editPersonalChart(source: PersonalChartSource, chart?: Per
         choose(t("Style"), series.kind, [["bar", t("Bar")], ["line", t("Line")]], kind => { series.kind = kind; refresh(); }),
         choose(t("Axis"), series.axis, [["left", t("Left")], ["right", t("Right")]], axis => { series.axis = axis; refresh(); })
       );
-      grid.append(labelled(t("Color"), color));
+      const style = draft.number;
+      if (style) {
+        const affix = (key: "prefix" | "suffix", label: string) => {
+          const input = el("input"); input.value = style[key]; input.maxLength = 16;
+          input.addEventListener("input", () => { style[key] = input.value; refresh(); });
+          return labelled(label, input);
+        };
+        grid.append(
+          choose(t("Number format"), style.format, [["grouped", t("Grouped")], ["plain", t("Plain")], ["compact", t("Compact (K, M, B, T)")]],
+            value => { style.format = value; refresh(); }),
+          choose(t("Text size"), style.size, [["auto", t("Automatic")], ["small", t("Small")], ["large", t("Large")]],
+            value => { style.size = value; refresh(); }),
+          affix("prefix", t("Prefix")), affix("suffix", t("Suffix"))
+        );
+      } else grid.append(labelled(t("Color"), color));
       if (measures.get(series.measure)?.kind === "float") {
         grid.append(choose(t("Decimal places"), String(series.digits), Array.from({ length: 7 }, (_, n) => [String(n), String(n)]),
           digits => { series.digits = Number(digits); refresh(); }));
       }
-      set.append(el("legend", t("Series") + " " + (index + 1)), grid);
+      set.append(el("legend", style ? t("Number card") : t("Series") + " " + (index + 1)), grid);
       if (draft.series.length > 1) {
         const order = el("div", undefined, "pc-order");
         const move = (to: number) => { draft.series.splice(index, 1); draft.series.splice(to, 0, series); update(); };
@@ -146,7 +176,7 @@ export async function editPersonalChart(source: PersonalChartSource, chart?: Per
       }
       controls.append(set);
     });
-    if (available.length && draft.series.length < PIVOT_MAX_MEASURES) {
+    if (!draft.number && available.length && draft.series.length < PIVOT_MAX_MEASURES) {
       controls.append(button(t("Add series"), () => {
         const next = newSeries(available[0]!, draft.series.length);
         draft.series.push(next);
