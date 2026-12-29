@@ -192,7 +192,10 @@ fn the_deferral_scheduler_extends_the_company_and_schedule_views()
 fn accounting_views_name_icons_the_web_client_ships() {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let mut seen = 0;
-    for entry in std::fs::read_dir(root.join("addons/account/views")).unwrap() {
+    let views = ["account", "account_exceptions"]
+        .into_iter()
+        .flat_map(|addon| std::fs::read_dir(root.join(format!("addons/{addon}/views"))).unwrap());
+    for entry in views {
         let path = entry.unwrap().path();
         let xml = std::fs::read_to_string(&path).unwrap();
         for part in xml.split("lucide:").skip(1) {

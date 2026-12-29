@@ -13,7 +13,7 @@ use erp_sdk::serde_json::{Value as Json, json};
 use erp_sdk::{Command, ErrorKind, SUPERUSER_ID};
 use exception_fixture::{
     Books, CONFIG, Columns, KIND, begin, books, change, check_now, configure, day, finding,
-    install, step,
+    install, leg, named, sold, step,
 };
 use installed::{big_stack, policy_orm, text, user, xml_id};
 
@@ -920,4 +920,78 @@ async fn signature_body() {
         .unwrap_err();
     assert_eq!(again.sqlstate(), Some("23505"), "{again}");
     tx.rollback().await.unwrap();
+}
+
+/// How many statements it takes to post an entry and a bill after the first ones, in a database
+/// with `module`.
+async fn posting_statements(module: &'static str) -> [u64; 2] {
+    let (_db, orm) = installed::install(module).await;
+    let mut tx = begin(&orm, SUPERUSER_ID.get()).await;
+    let b = books(&mut tx, "Contoh Retail").await;
+    installed::account(&mut tx, b.company, "211000", "liability_payable").await;
+    let bills = installed::journal(&mut tx, b.company, "BILL").await;
+    tx.execute(
+        "UPDATE account_journal SET type = 'purchase' WHERE id = $1",
+        &[&bills],
+    )
+    .await
+    .unwrap();
+    tx.invalidate_model("account.journal", None).await.unwrap();
+    let vendor = named(&mut tx, "res.partner", "Contoh Pemasok").await;
+    if module == "account_exceptions" {
+        configure(&mut tx, b.company, RawVals::new()).await.unwrap();
+    }
+    let date = Cell::Date(day(&mut tx, b.company, 1).await);
+    let entries = tx
+        .env()
+        .with_company(b.company)
+        .unwrap()
+        .records("account.move")
+        .unwrap();
+    let mut counts = [0; 2];
+    for _ in 0..2 {
+        let vals = |kind: &str, journal: i64| {
+            RawVals::new()
+                .set_cell("move_type", text(kind))
+                .set_cell("company_id", Cell::Id(b.company))
+                .set_cell("journal_id", Cell::Id(journal))
+                .set_cell("date", date.clone())
+        };
+        let accrual = vals("entry", b.journal).set_commands(
+            "line_ids",
+            [("100", b.debit), ("-100", b.credit)]
+                .map(|(amount, account)| Command::create(leg(account, None, amount))),
+        );
+        let bill = vals("in_invoice", bills)
+            .set_cell("invoice_date", date.clone())
+            .set_cell("partner_id", Cell::Id(vendor))
+            .set_commands(
+                "invoice_line_ids",
+                [Command::create(sold(None, b.debit, "2", "50"))],
+            );
+        for (at, vals) in [accrual, bill].into_iter().enumerate() {
+            let entry = entries.create(&mut tx, vec![vals]).await.unwrap();
+            tx.flush().await.unwrap();
+            let before = tx.query_count();
+            entry
+                .call::<_, ()>(&mut tx, "action_post", ())
+                .await
+                .unwrap();
+            tx.flush().await.unwrap();
+            counts[at] = tx.query_count() - before;
+        }
+    }
+    tx.rollback().await.unwrap();
+    counts
+}
+
+#[test]
+fn posting_takes_no_statement_more_where_entries_are_checked() {
+    big_stack(posting_body);
+}
+
+async fn posting_body() {
+    let plain = posting_statements("account").await;
+    assert!(plain.iter().all(|count| *count > 0), "{plain:?}");
+    assert_eq!(posting_statements("account_exceptions").await, plain);
 }

@@ -267,6 +267,15 @@ pub struct Exception {
     pub reviewed_by: Option<RecId>,
     #[field(datetime, readonly = true, string = "Reviewed On")]
     pub reviewed_on: Option<DateTime>,
+    #[field(
+        one2many,
+        comodel = "account.exception.event",
+        inverse_name = "exception_id",
+        readonly = true,
+        copy = false,
+        string = "History"
+    )]
+    pub event_ids: Vec<RecId>,
 
     /// The finding in a few words, for a list.
     #[field(char, compute = "_compute_texts", string = "Why")]
