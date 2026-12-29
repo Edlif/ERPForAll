@@ -9,6 +9,10 @@
 //! to the account has an open finding: those that name the account, and those of the entity it
 //! belongs to, because a payment chooses its own bank account. Nobody takes such a finding off a
 //! bill alone ([`held`]).
+//!
+//! The accounts are read once an hour, and only the last write of each is known. What happens in
+//! between and is undone or paid before the next run is not seen, and no payment is looked at. The
+//! user guide names these limits ("What the Check Does Not Find").
 
 use std::sync::LazyLock;
 
@@ -35,7 +39,7 @@ const SIGNATURE: &str = "'bank:' || s.bank_id || ':' || m.id || ':' || \
 /// The table of `writer_ids`: who wrote an account or moved its owner while a change waits.
 const WRITERS: &str = "account_exception_bank_res_users_rel";
 
-/// Why nobody takes `step` on a finding whose change waits ([`held`]).
+/// Why the caller cannot take `step` on a finding whose change waits ([`held`]).
 pub(crate) fn refusal(step: Step) -> Error {
     if step == Step::NoAction {
         Error::access(
@@ -61,7 +65,10 @@ pub(crate) fn refusal(step: Step) -> Error {
 /// under the company's own contact.
 ///
 /// Items carry the time of the last posting only. A bill that went back to draft to pay to the
-/// new account is therefore known by the day it was entered, when the vendor had an account then.
+/// new account is therefore known by the day it was entered, when the vendor had an account then,
+/// and else by the number that it keeps while it is a draft. Nothing on it says so any more once
+/// it is posted again: the first account of a vendor is trusted when all of that happens between
+/// two checks.
 ///
 /// Parameters: company, user, the time up to which accounts were read, whether this is the first
 /// time.
@@ -84,6 +91,7 @@ static ADDED: LazyLock<String> = LazyLock::new(|| {
                                     JOIN res_partner h ON h.id = o.partner_id \
                                     WHERE h.commercial_partner_id = p.commercial_partner_id \
                                       AND o.create_date < b.create_date) \
+                            OR m.state <> 'posted' AND m.name IS NOT NULL \
                             OR m.state = 'posted' \
                                AND EXISTS (SELECT 1 FROM account_move_line l \
                                            WHERE l.move_id = m.id AND l.date = m.date \

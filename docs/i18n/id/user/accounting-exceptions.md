@@ -8,7 +8,7 @@ kind: "task"
 module: "account_exceptions"
 version: "next"
 lang: "id"
-source_hash: "ef0e6071a953634d8cd75ed02d26ae5bb82d91129d8afbb6c5bc9718b5d22d7c"
+source_hash: "b1441f1b9d565c419df02f54e4089e1d1b626337cbd3d602d5fe94f3f4521c2f"
 models: []
 rpc: []
 spec_ids: []
@@ -178,7 +178,9 @@ Daftar yang kosong tidak membuktikan bahwa pembukuan sudah benar. Kasus berikut 
 * **Koreksi dan pajak**: Pembalikan penuh, entri yang sudah ditarik seluruhnya, nota kredit yang hanya mengoreksi harga, baris retur pada faktur, dan baris pajak tidak dibandingkan.
 * **Akun pada entri jurnal tanpa mitra**: Jumlahnya diperiksa, akunnya tidak.
 * **Sebagian duplikat**: Dokumen pelanggan tidak diperiksa duplikatnya. Dokumen pemasok dengan pemasok, mata uang, atau total berbeda, atau berselisih tanggal lebih dari 31 hari, tidak dikenali. Begitu pula salinan kedua yang datang pada saat biaya berikutnya memang diharapkan.
-* **Sebagian rekening bank**: Rekening pertama pemasok baru yang ditambahkan sebelum tagihan pertamanya dianggap sudah dikenal. Begitu juga rekening yang terakhir diubah sebelum **Check entries from**. Semua rekening bank dipantau, termasuk milik perusahaan Anda sendiri dan karyawannya, tetapi perubahannya hanya tampak pada tagihan pemasok dan struk pembelian terposting yang belum lunas dan yang mencantumkan rekening itu atau berasal dari mitra pemiliknya. Perubahan pada rekening penerima pembayaran pelanggan tidak dilaporkan sampai ada dokumen seperti itu.
+* **Sebagian rekening bank**: Rekening pertama pemasok baru yang ditambahkan sebelum tagihan pertamanya dianggap sudah dikenal. Begitu juga rekening yang terakhir diubah sebelum **Check entries from**, atau yang kontaknya sudah dipindahkan ke bawah pemasok sebelum rekening itu pertama kali dibaca sistem. Rekening pertama suatu pemasok juga dianggap sudah dikenal jika tagihan lamanya dikembalikan ke draf dan diposting lagi dengan rekening itu di antara dua pemeriksaan. Semua rekening bank dipantau, termasuk milik perusahaan Anda sendiri dan karyawannya, tetapi perubahannya hanya tampak pada tagihan pemasok dan struk pembelian terposting yang belum lunas dan yang mencantumkan rekening itu atau berasal dari mitra pemiliknya. Perubahan pada rekening penerima pembayaran pelanggan tidak dilaporkan sampai ada dokumen seperti itu.
+* **Yang terjadi di antara dua pemeriksaan**: Rekening bank dibaca satu kali setiap jam. Tagihan yang dibayar sebelum pemeriksaan berikutnya tidak dilaporkan, begitu pula perubahan yang dibatalkan sebelumnya. Jika dua orang menulis pada rekening bank yang sama atau kontaknya dalam jam itu, sistem hanya mengenal yang terakhir dan tidak mencegah yang lain mengonfirmasi perubahannya.
+* **Pembayaran**: Pemeriksaan memperingatkan Anda sebelum tagihan dibayar. Pembayarannya sendiri tidak diperiksa saat dicatat. Nota kredit pelanggan yang dananya dikembalikan ke rekening bank pelanggan tidak dipantau.
 * **Dokumen lain**: Draf, pesanan, dan transfer stok tidak diperiksa.
 
 <a id="troubleshooting"></a>

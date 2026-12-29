@@ -430,6 +430,53 @@ async fn added_body() {
 }
 
 #[test]
+fn the_first_account_of_a_vendor_whose_bill_was_reset_has_to_be_confirmed() {
+    big_stack(reset_body);
+}
+
+async fn reset_body() {
+    let (_db, orm) = install().await;
+    let mut tx = begin(&orm, ME).await;
+    let s = shop(&mut tx, "Contoh Retail").await;
+    s.allow_reset(&mut tx).await;
+    let vendor = named(&mut tx, "res.partner", "Contoh Kurir").await;
+    let entry = bill(&mut tx, &s, vendor, "100", None).await;
+    assert_eq!(s.check(&mut tx).await, 0);
+
+    // the check finds the bill as a draft, which keeps the number it was posted with
+    let mut tx = next(&orm, &mut tx, ME).await;
+    let document = s.entries(&tx, &[entry]);
+    document
+        .call::<_, ()>(&mut tx, "button_draft", ())
+        .await
+        .unwrap();
+    let given = bank(&mut tx, vendor, "222").await;
+    assert_eq!(s.check(&mut tx).await, 0);
+    document
+        .write(
+            &mut tx,
+            RawVals::new().set_cell("partner_bank_id", Cell::Id(given)),
+        )
+        .await
+        .unwrap();
+    document
+        .call::<_, ()>(&mut tx, "action_post", ())
+        .await
+        .unwrap();
+    assert_eq!(s.check(&mut tx).await, 1);
+    assert_eq!(
+        facts(
+            &mut tx,
+            &[entry],
+            "score bank_named bank_number bank_previous"
+        )
+        .await,
+        [["70", "true", "222", ""]]
+    );
+    tx.rollback().await.unwrap();
+}
+
+#[test]
 fn a_new_account_is_told_on_the_open_bills_of_its_vendor() {
     big_stack(vendor_body);
 }
