@@ -69,7 +69,7 @@ This worked walkthrough follows a single real-world customer order across **Sale
 <a id="step-4-create-invoice"></a>
 ## Step 4: Invoice the Sales Order (`INV/2026/00026`)
 
-1. On `S00021`, click **Create Invoice**.
+1. On `S00021`, click **Create Invoice** (for an Accounting User, or for a salesperson while **Salespeople create draft invoices** is on in the Sales settings).
 2. In the **Create Invoice** wizard, review the billing modes:
    * **Regular Invoice** (selected for this example — bills all `3` delivered units for `$1,282.50`).
    * **Down Payment (percentage)** or **Down Payment (fixed amount)** (useful when collecting an upfront deposit before shipping).

@@ -27,7 +27,8 @@ purchase order. Choose a percentage of the order total or a fixed amount. Both i
 Amounts are rounded in the order currency. A second advance uses the same process.
 An Accounting User creates the draft. A salesperson can do so for a sales order they may edit
 only while **Salespeople create draft invoices** is on in the Sales settings; Accounting then
-reviews and posts it.
+reviews and posts it. For a sales order, only an Accounting User can allow advances above the
+order total or change the proportional deduction.
 An explicit confirmation is required if total advances exceed the order value. Reusing a
 consumed request cannot generate another document.
 

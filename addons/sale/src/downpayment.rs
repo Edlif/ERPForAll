@@ -177,8 +177,46 @@ pub struct SaleAdvancePaymentInv {
     pub deduction: Decimal,
 }
 
+/// A request names only an order that its author may read.
+async fn check_order(tx: &mut Transaction, requests: &Records) -> Result<()> {
+    requests
+        .related(tx, "sale_order_id")
+        .await?
+        .check_access(tx, Operation::Read)
+        .await
+}
+
 #[methods(SaleAdvancePaymentInv, addon = "sale")]
 impl SaleAdvancePaymentInv {
+    #[method(override)]
+    async fn create(
+        this: &RecordSet<SaleAdvancePaymentInv>,
+        tx: &mut Transaction,
+        vals_list: Vec<RawVals>,
+        sup: Super,
+    ) -> Result<Records> {
+        tx.savepoint(async |tx| {
+            let requests: Records = sup.call(tx, this.as_records(), (vals_list,)).await?;
+            check_order(tx, &requests).await?;
+            Ok(requests)
+        })
+        .await
+    }
+
+    #[method(override)]
+    async fn write(
+        this: &RecordSet<SaleAdvancePaymentInv>,
+        tx: &mut Transaction,
+        vals: RawVals,
+        sup: Super,
+    ) -> Result<()> {
+        tx.savepoint(async |tx| {
+            sup.call(tx, this.as_records(), (vals,)).await?;
+            check_order(tx, this.as_records()).await
+        })
+        .await
+    }
+
     /// Executes the chosen invoicing method and opens the created draft customer invoice. A
     /// salesperson, who may not read it, gets a notification.
     #[method]
@@ -214,6 +252,9 @@ impl SaleAdvancePaymentInv {
         let confirmed = wizard
             .get(tx, SaleAdvancePaymentInv::CONFIRM_EXCESS)
             .await?;
+        let overridden = wizard
+            .get(tx, SaleAdvancePaymentInv::OVERRIDE_DEDUCTION)
+            .await?;
         let order_raw = strip_default_context(wizard.env())
             .records("sale.order")?
             .browse([order_id])?;
@@ -232,12 +273,14 @@ impl SaleAdvancePaymentInv {
                 },
             })))
         });
+        if drafted.is_some() && (confirmed || overridden) {
+            return Err(Error::access(
+                "Only an Accounting User can allow advances above the order total or change the proportional deduction.",
+            ));
+        }
 
         if method.as_ref() == "delivered" {
-            let requested = if wizard
-                .get(tx, SaleAdvancePaymentInv::OVERRIDE_DEDUCTION)
-                .await?
-            {
+            let requested = if overridden {
                 Some(wizard.get(tx, SaleAdvancePaymentInv::DEDUCTION).await?)
             } else {
                 None

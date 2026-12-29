@@ -8,7 +8,7 @@ kind: "tutorial"
 module: "sale"
 version: "next"
 lang: "id"
-source_hash: "1ed5166185f8b723f19154d3f1554e2c29a2aed5f8aab1930837d6d446698147"
+source_hash: "b103bfc01da704d739c36c7718d8dabe06cc2c47e244b448cc262246288aef03"
 models: []
 rpc: []
 spec_ids: []
@@ -70,7 +70,7 @@ Studi kasus ini menelusuri satu pesanan pelanggan nyata lintas modul **Sales**, 
 <a id="step-4-create-invoice"></a>
 ## Langkah 4: Menerbitkan Faktur Penjualan (`INV/2026/00026`)
 
-1. Pada `S00021`, klik **Create Invoice**.
+1. Pada `S00021`, klik **Create Invoice** (untuk Accounting User, atau tenaga penjual selama **Salespeople create draft invoices** aktif di pengaturan Sales).
 2. Pada wizard **Create Invoice**, tinjau opsi penagihan:
    * **Regular Invoice** (dipilih pada contoh ini — menagih seluruh `3` unit terkirim sebesar `$1,282.50`).
    * **Down Payment (percentage)** atau **Down Payment (fixed amount)** (berguna bila menagih uang muka sebelum pengiriman).
