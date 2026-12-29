@@ -47,8 +47,7 @@
           <button name="action_claim" type="object" string="Assign to Me" invisible="user_id or state != 'open'"/>
           <button name="action_win" type="object" string="Mark Won" invisible="kind != 'opportunity' or state != 'open'"
                   prompt="text" prompt-label="Contract or reason for winning" prompt-required="1" prompt-max="500"/>
-          <button name="action_lose" type="object" string="Mark Lost" invisible="state != 'open'"
-                  prompt="text" prompt-label="Reason for losing" prompt-required="1" prompt-max="500"/>
+          <button name="action_open_lose_wizard" type="object" string="Mark Lost" invisible="state != 'open'"/>
           <button name="action_reopen" type="object" string="Reopen" invisible="state == 'open'" confirm="Return this record to the open pipeline?"/>
           <field name="state" widget="statusbar"/>
         </header>
@@ -94,7 +93,8 @@
             </page>
             <page name="outcome" string="Outcome" invisible="state == 'open'">
               <group>
-                <group string="Resolution"><field name="closed_date" readonly="1"/><field name="close_reason" readonly="1"/></group>
+                <group string="Resolution"><field name="closed_date" readonly="1"/>
+                  <field name="lost_reason_id" readonly="1" invisible="state != 'lost'"/><field name="close_reason" readonly="1"/></group>
                 <group><field name="won_amount" invisible="state != 'won'" readonly="1"/><field name="won_currency_id" invisible="1"/>
                   <field name="won_rate" invisible="state != 'won'" readonly="1"/></group>
               </group>
@@ -124,7 +124,7 @@
       <search>
         <field name="name"/><field name="partner_id"/><field name="team_id"/><field name="user_id"/><field name="source"/>
         <field name="city"/><field name="country_id"/>
-        <field name="source_id"/><field name="medium_id"/><field name="campaign_id"/>
+        <field name="source_id"/><field name="medium_id"/><field name="campaign_id"/><field name="lost_reason_id"/>
         <filter name="open" string="Open" domain="[('state','=','open')]"/>
         <filter name="lost" string="Lost" domain="[('state','=','lost')]"/>
         <separator/>
@@ -144,6 +144,7 @@
           <filter name="by_team" string="Sales Team" context="{'group_by':'team_id'}"/>
           <filter name="by_owner" string="Salesperson" context="{'group_by':'user_id'}"/>
           <filter name="by_stage" string="Stage" context="{'group_by':'stage_id'}"/>
+          <filter name="by_loss_reason" string="Loss Reason" context="{'group_by':'lost_reason_id'}"/>
           <filter name="by_priority" string="Priority" context="{'group_by':'priority'}"/>
           <filter name="by_country" string="Country" context="{'group_by':'country_id'}"/>
         </group>
@@ -284,7 +285,7 @@
     <field name="name">crm.lead.lost.list</field><field name="model">crm.lead</field><field name="priority" eval="40"/>
     <field name="arch" type="xml"><list string="Lost Opportunities" create="0">
       <field name="name"/><field name="partner_id"/><field name="closed_date"/><field name="stage_id"/>
-      <field name="close_reason"/><field name="user_id"/>
+      <field name="lost_reason_id"/><field name="close_reason"/><field name="user_id"/>
     </list></field>
   </record>
   <record id="loss_window_pivot" model="ir.ui.view">
@@ -293,6 +294,7 @@
     <field name="model">crm.lead</field>
     <field name="arch" type="xml">
       <pivot string="Lost Opportunities" display_quantity="1">
+        <field name="lost_reason_id" type="row"/>
         <field name="closed_date" type="row" interval="month"/>
         <field name="team_id" type="col"/>
       </pivot>
@@ -304,7 +306,7 @@
     <field name="model">crm.lead</field>
     <field name="arch" type="xml">
       <graph string="Lost Opportunities" type="bar">
-        <field name="closed_date" interval="month"/>
+        <field name="lost_reason_id"/>
         <field name="team_id"/>
       </graph>
     </field>

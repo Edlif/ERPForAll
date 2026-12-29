@@ -8,7 +8,7 @@ kind: "task"
 module: "crm"
 version: "next"
 lang: "id"
-source_hash: "f798e50673a82628542283baa95715f2d63fdc009c3b5a042a5a0d47f88e5d1d"
+source_hash: "2e82b3edbb37432d34f28b0a7a943ae55bad034ec327ca00c102e9e2cbc6d9d4"
 models: []
 rpc: []
 spec_ids: []
@@ -23,7 +23,7 @@ Aplikasi **CRM** (`crm` dan `sale_crm`) mengelola corong pra-penjualan dari pert
 ## Prasyarat dan Peran
 
 * **Salesperson (`sales_team.group_sale_salesman`)**: Membuka **CRM Overview**, mengirim prospek baru, mengelola prospek dan peluang pada tahap pipeline, menautkan **Business Accounts** dan **Contacts**, serta membuat penawaran dari peluang.
-* **Sales Manager (`sales_team.group_sale_manager`)**: Mengatur **Pipelines**, **Stages**, **Sales Teams**, **Assignment and Scoring Rules**, dan **Sales Quotas** di **CRM → Configuration**, serta meninjau laporan prakiraan dan konversi tim.
+* **Sales Manager (`sales_team.group_sale_manager`)**: Mengatur **Pipelines**, **Stages**, **Sales Teams**, **Loss Reasons**, **Assignment and Scoring Rules**, dan **Sales Quotas** di **CRM → Configuration**, serta meninjau laporan prakiraan dan konversi tim.
 
 <a id="crm-overview-and-submit-lead"></a>
 ## Memulai dari CRM Overview dan Mengirim Prospek
@@ -52,7 +52,8 @@ Mengklik **CRM** di bilah samping langsung membuka **CRM Overview** (`CRM → Ov
    * Gunakan **Chatter** dan **Activities** pada prospek atau peluang untuk mencatat hasil panggilan, menjadwalkan tindak lanjut, serta melampirkan proposal (mendukung unggah HTTP streaming hingga 128 MiB).
    * Gunakan **Actions → Duplicate** untuk menyiapkan transaksi serupa. Salinan berada di tahap pertama dan terbuka dengan pelanggan, kontak, nilai, dan catatan internal yang sama, tanpa hasil akhir peluang semula.
 3. Minta **Sales Manager** menghapus data duplikat, uji coba atau spam agar tidak memengaruhi tingkat konversi dan kemenangan. Buka kembali peluang yang sudah dimenangkan sebelum menghapusnya. Jika sudah tertaut ke penawaran atau pesanan, tandai **Lost** karena peluang tidak bisa dihapus.
-4. Peluang yang menang atau kalah mempertahankan dasar keputusannya: pelanggan, pipeline, tahap, mata uang dan nilai transaksi, perkiraan pendapatan, probabilitas, kategori prakiraan, serta **Expected Close**. Data lain tetap bisa diubah, misalnya **Next Step**, **Internal Notes**, peran kontak, tag, dan kolom dari aplikasi lain. Tanggal penutupan tidak bergeser. Pada peluang yang menang, **Sales Manager** juga bisa mengoreksi **Sales Team** dan tenaga penjual yang berhak atas hasilnya. Tanggal penutupan dan nilai kemenangan tetap sama. Untuk koreksi lain, pilih **Reopen**. Kemenangan berikutnya akan dihitung pada tanggal yang baru.
+4. **Mark Lost** membuka dialog. Pilih **Loss Reason** dari daftar, lalu tambahkan catatan jika perlu penjelasan. Tab **Outcome** kemudian menampilkan **Loss Reason**, yang bisa dicari dan dikelompokkan, serta **Closing Reason**, yaitu teks alasan dan catatan pada saat itu. Untuk mengoreksi alasan, pilih **Reopen** lalu tandai kalah sekali lagi. Tanggal penutupannya menjadi tanggal yang baru. Peluang yang kalah sebelum daftar ini tersedia tetap menyimpan teksnya, tanpa **Loss Reason**.
+5. Peluang yang menang atau kalah mempertahankan dasar keputusannya: pelanggan, pipeline, tahap, mata uang dan nilai transaksi, perkiraan pendapatan, probabilitas, kategori prakiraan, serta **Expected Close**. Data lain tetap bisa diubah, misalnya **Next Step**, **Internal Notes**, peran kontak, tag, dan kolom dari aplikasi lain. Tanggal penutupan tidak bergeser. Pada peluang yang menang, **Sales Manager** juga bisa mengoreksi **Sales Team** dan tenaga penjual yang berhak atas hasilnya. Tanggal penutupan dan nilai kemenangan tetap sama. Untuk koreksi lain, pilih **Reopen**. Kemenangan berikutnya akan dihitung pada tanggal yang baru.
 
 ![CRM Pipeline melacak peluang terbuka, pelanggan, tahap, perkiraan pendapatan, tanggal penutupan, dan status kesepakatan pada tampilan daftar maupun kanban.](../../../assets/user-manual/sales/crm-pipeline.webp)
 
@@ -64,7 +65,7 @@ Saat `sale_crm` terpasang, tenaga penjual dapat mengubah peluang aktif langsung 
 1. Buka peluang di **CRM → Pipeline** (atau **All Opportunities**) lalu klik **New Quotation**.
 2. ERPForAll membuka draf **Sales Quotation** yang otomatis terisi pelanggan, tim penjualan, dan tenaga penjual dari peluang terkait.
 3. Tambahkan baris produk, terapkan daftar harga atau template penawaran, lalu konfirmasi pesanan saat disepakati (lihat [Penawaran Penjualan, Pengiriman, Penagihan Faktur, dan Retur](work-with-customers.md)).
-4. Kembali ke peluang kapan saja untuk memantau penawaran tertaut melalui tombol pintarnya, lalu tandai **Won** saat menang atau catat alasan kekalahan terstruktur saat **Lost**. Konfirmasi penawaran tertaut mengubah status peluang menjadi **Won**, termasuk jika sebelumnya **Lost**.
+4. Kembali ke peluang kapan saja untuk memantau penawaran tertaut melalui tombol pintarnya, lalu tandai **Won** saat menang, atau **Lost** dengan **Loss Reason** saat kalah. Konfirmasi penawaran tertaut mengubah status peluang menjadi **Won**, termasuk jika sebelumnya **Lost**.
 5. Penugasan ulang peluang tidak mengubah tenaga penjual yang tercantum pada penawaran. Ubah juga **Salesperson** pada penawaran jika pemilik baru perlu melanjutkannya. Sebelum itu, tenaga penjual lama masih dapat mengonfirmasi atau membatalkan penawaran sehingga status peluang ikut berubah.
 
 <a id="rules-and-reporting"></a>
@@ -72,7 +73,8 @@ Saat `sale_crm` terpasang, tenaga penjual dapat mengubah peluang aktif langsung 
 
 * **Assignment and Scoring Rules** (**CRM → Configuration → Assignment and Scoring Rules**): Tetapkan aturan berurutan berdasarkan **Lead Source** dan **Region** untuk menugaskan prospek secara otomatis ke **Sales Team** dan menambahkan **Score Points**. Aturan berlaku untuk prospek tanpa tim dan tenaga penjual. Jika prospek sudah menyebut tim, hanya aturan tim tersebut yang dapat menugaskannya.
 * **Pipelines, Stages & Quotas** (**CRM → Configuration**): Sesuaikan **Pipelines**, **Stages**, **Sales Teams**, dan **Sales Quotas** berkala.
-* **CRM Reporting** (**CRM → Reporting**): Pantau kinerja komersial melalui **Sales Forecast**, **Quota Attainment**, **Pipeline Analysis**, **Sales Conversion**, **Lost Opportunities**, **Time in Stage**, dan **Forecast Changes**.
+* **Loss Reasons** (**CRM → Configuration → Loss Reasons**): Kelola daftar alasan yang dipilih tenaga penjual saat peluang kalah. Daftar ini berlaku untuk semua perusahaan dan awalnya berisi *Price*, *Competitor chosen*, *No budget*, *No response*, *Requirements not met*, dan *Postponed*. Tambahkan, ubah nama, dan urutkan alasan sesuai kebutuhan. Pembaruan aplikasi tidak mengembalikannya ke isi awal. Alasan tidak bisa dihapus. Arsipkan alasan yang tidak dipakai lagi, dan peluang yang kalah karena alasan itu tetap menyimpannya.
+* **CRM Reporting** (**CRM → Reporting**): Pantau kinerja komersial melalui **Sales Forecast**, **Quota Attainment**, **Pipeline Analysis**, **Sales Conversion**, **Lost Opportunities**, **Time in Stage**, dan **Forecast Changes**. Pivot dan grafik **Lost Opportunities** menghitung kekalahan per **Loss Reason**. Pada daftar prospek dan peluang lainnya, gunakan **Group By → Loss Reason**.
 
 ![Assignment and Scoring Rules merutekan prospek masuk ke tim penjualan secara otomatis sekaligus menghitung skor prospek berdasarkan sumber dan wilayah.](../../../assets/user-manual/sales/crm-lead-rules.webp)
 

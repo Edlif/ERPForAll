@@ -228,6 +228,17 @@ pub struct CrmLead {
         tracking = true
     )]
     pub close_reason: Option<Arc<str>>,
+    /// Groups the losses. `close_reason` keeps its text and the note as they were at the time.
+    #[field(
+        many2one,
+        comodel = "crm.loss.reason",
+        readonly = true,
+        index = true,
+        copy = false,
+        string = "Loss Reason",
+        ondelete = "restrict"
+    )]
+    pub lost_reason_id: Option<RecId>,
     #[field(
         many2one,
         comodel = "res.currency",

@@ -133,7 +133,7 @@ class AnalysisViews(unittest.TestCase):
             ("crm/views/leads.xml", {
                 "attribution_window": "source_id kind",
                 "lead_window": "team_id source_id",
-                "loss_window": "closed_date team_id",
+                "loss_window": "lost_reason_id team_id",
             }),
             ("helpdesk/views/tickets.xml", {
                 "action_backlog": "team_id state",

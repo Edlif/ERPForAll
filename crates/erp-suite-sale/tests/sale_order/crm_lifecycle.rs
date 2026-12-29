@@ -25,6 +25,15 @@ fn action_record(action: &Value) -> i64 {
     }
 }
 
+/// Mark `deal` as lost for a shipped reason, without a note.
+pub(super) async fn lose(tx: &mut Transaction, deal: &Records) {
+    let reason = xmlid(tx, "crm", "loss_no_response").await;
+    let _: () = deal
+        .call(tx, "action_lose", (reason, None::<String>))
+        .await
+        .unwrap();
+}
+
 async fn qualify_business_twice(tx: &mut Transaction, env: &erp_sdk::Env) {
     let leads = env.records("crm.lead").unwrap();
     let wizards = env.records("crm.qualify.wizard").unwrap();
@@ -937,8 +946,8 @@ fn a_duplicate_is_an_open_deal_without_the_outcome_of_the_original() {
         for (kind, outcome) in [
             ("lead", None),
             ("opportunity", None),
-            ("opportunity", Some("action_win")),
-            ("opportunity", Some("action_lose")),
+            ("opportunity", Some("won")),
+            ("opportunity", Some("lost")),
         ] {
             let original = env
                 .records("crm.lead")
@@ -986,11 +995,13 @@ fn a_duplicate_is_an_open_deal_without_the_outcome_of_the_original() {
                     "{kind} {outcome:?} {field}"
                 );
             }
-            if let Some(action) = outcome {
-                let _: () = original
-                    .call(&mut tx, action, ("Decided".to_owned(),))
+            match outcome {
+                Some("won") => original
+                    .call::<_, ()>(&mut tx, "action_win", ("Decided".to_owned(),))
                     .await
-                    .unwrap();
+                    .unwrap(),
+                Some(_) => lose(&mut tx, &original).await,
+                None => {}
             }
             let copy = original.copy(&mut tx, None).await.unwrap();
             assert_ne!(copy.ids(), original.ids());
@@ -1022,6 +1033,7 @@ fn a_duplicate_is_an_open_deal_without_the_outcome_of_the_original() {
                 ("originated_as_lead", Cell::Bool(kind == "lead")),
                 ("closed_date", Cell::Null),
                 ("close_reason", Cell::Null),
+                ("lost_reason_id", Cell::Null),
                 ("won_user_id", Cell::Null),
                 ("won_team_id", Cell::Null),
                 ("won_currency_id", Cell::Null),
@@ -1785,5 +1797,425 @@ fn a_sales_manager_deletes_wrong_leads_but_no_win_and_no_quoted_deal() {
         let _: () = mistaken.call(&mut tx, "action_reopen", ()).await.unwrap();
         delete(&mut tx, vec![won]).await.unwrap();
         tx.commit().await.unwrap();
+    });
+}
+
+/// A CRM database with a manager and a salesperson, and open deals of the salesperson.
+async fn deals_to_lose(names: &[&str]) -> (TestDb, Orm, i64, [i64; 2], Vec<i64>) {
+    let (db, installed) = install_crm().await;
+    let mut setup = erp_testkit::begin_audited_fixture(&installed, SUPERUSER_ID)
+        .await
+        .unwrap();
+    let w = world(&mut setup).await;
+    admin(&mut setup).await;
+    let manager = user(&mut setup, "crm.loss.manager", "group_sale_manager").await;
+    let seller = user(&mut setup, "crm.loss.seller", "group_sale_salesman").await;
+    team(&mut setup, "Losses", seller).await;
+    let deals = names
+        .iter()
+        .map(|name| {
+            RawVals::new()
+                .set_cell("name", Cell::Str((*name).into()))
+                .set_cell("kind", Cell::Str("opportunity".into()))
+                .set_cell("user_id", Cell::Id(seller))
+                .set_cell("partner_id", Cell::Id(w.customer))
+        })
+        .collect();
+    let deals = setup
+        .env()
+        .with_company(w.company)
+        .unwrap()
+        .records("crm.lead")
+        .unwrap()
+        .create(&mut setup, deals)
+        .await
+        .unwrap()
+        .ids();
+    setup.commit().await.unwrap();
+    drop(setup);
+    let orm = policy_orm(&db, &installed).await;
+    (db, orm, w.company, [manager, seller], deals)
+}
+
+/// Mark Lost as the form does it: open the dialog, save the choice, confirm.
+async fn lose_in_dialog(
+    tx: &mut Transaction,
+    deal: &Records,
+    reason: Option<i64>,
+    note: &str,
+) -> erp_fields::Result<Records> {
+    let action: Value = deal.call(tx, "action_open_lose_wizard", ()).await?;
+    let env = deal.env().clone();
+    let shown =
+        erp_addon_web::metadata_test_support::test_normalize_action_result(&env, tx, action)
+            .await?;
+    let shown = erp_sdk::serde_json::to_value(&shown).unwrap().to_string();
+    assert!(shown.contains("crm.lose.wizard"), "{shown}");
+    let mut values = RawVals::new().set_cell("note", Cell::Str(note.into()));
+    if let Some(reason) = reason {
+        values.insert("lost_reason_id".into(), Cell::Id(reason));
+    }
+    let wizards = env
+        .records("crm.lose.wizard")?
+        .with_context([("default_lead_id", Value::Int(deal.int()?))]);
+    tx.savepoint(async move |tx| {
+        let wizard = wizards.create(tx, vec![values]).await?;
+        tx.flush().await?;
+        let _: () = wizard.call(tx, "action_confirm", ()).await?;
+        Ok(wizard)
+    })
+    .await
+}
+
+#[test]
+fn lost_deals_are_grouped_by_the_reason_chosen_in_the_dialog() {
+    use erp_addon_web::metadata_test_support::test_get_views;
+    use erp_sdk::serde_json::json;
+    run(async {
+        let (_db, orm, company, [_, seller], ids) =
+            deals_to_lose(&["Fleet", "Printers", "Desks"]).await;
+        let mut tx = orm
+            .begin_with(
+                erp_orm::UserId::new(seller).unwrap(),
+                Context::new().with_company_id(company),
+            )
+            .await
+            .unwrap();
+        let price = xmlid(&mut tx, "crm", "loss_price").await;
+        let silent = xmlid(&mut tx, "crm", "loss_no_response").await;
+        let leads = tx.env().records("crm.lead").unwrap();
+        let deals: Vec<Records> = ids.iter().map(|id| leads.browse([*id]).unwrap()).collect();
+
+        let unchosen = lose_in_dialog(&mut tx, &deals[0], None, "").await;
+        assert!(unchosen.is_err(), "the reason is required");
+        assert_eq!(text(&mut tx, &deals[0], "state").await, "open");
+
+        let wizard = lose_in_dialog(
+            &mut tx,
+            &deals[0],
+            Some(price),
+            " 10% above the other offer ",
+        )
+        .await
+        .unwrap();
+        lose_in_dialog(&mut tx, &deals[1], Some(price), "  ")
+            .await
+            .unwrap();
+        lose_in_dialog(&mut tx, &deals[2], Some(silent), "")
+            .await
+            .unwrap();
+        for (deal, reason, readable) in [
+            (&deals[0], price, "Price: 10% above the other offer"),
+            (&deals[1], price, "Price"),
+            (&deals[2], silent, "No response"),
+        ] {
+            assert_eq!(text(&mut tx, deal, "state").await, "lost");
+            assert_eq!(
+                many2one(&mut tx, deal, "lost_reason_id").await,
+                Some(reason)
+            );
+            assert_eq!(text(&mut tx, deal, "close_reason").await, readable);
+        }
+
+        let lost = erp_sdk::Domain::field("state").unwrap().eq("lost");
+        let groups = leads
+            .web_read_group(
+                &mut tx,
+                erp_orm::WebReadGroup::new(lost, ["lost_reason_id"]),
+            )
+            .await
+            .unwrap();
+        let groups = erp_fields::convert::value_to_json(&groups).unwrap();
+        let counts: Vec<_> = groups["groups"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|group| (group["lost_reason_id"].clone(), group["__count"].clone()))
+            .collect();
+        assert_eq!(
+            counts,
+            [
+                (json!([price, "Price"]), json!(2)),
+                (json!([silent, "No response"]), json!(1)),
+            ]
+        );
+        let env = tx.env();
+        let views = ["search", "form", "list", "pivot", "graph"]
+            .map(|kind| Value::list([Value::False, Value::str(kind)]));
+        let shown = test_get_views(&env, &mut tx, "crm.lead", views.to_vec(), 32 << 20)
+            .await
+            .unwrap();
+        let search = json!(shown.views[0].nodes);
+        let search = search.as_array().unwrap();
+        assert!(search.iter().any(
+            |node| node["kind"] == "search_field" && node["field"]["name"] == "lost_reason_id"
+        ));
+        assert!(search.iter().any(|node| node["name"] == "by_loss_reason"
+            && node["context"]["nodes"][1]["value"]["value"] == "lost_reason_id"));
+
+        // A repeated confirm is the same decision. Another reason is a new one.
+        let _: () = wizard.call(&mut tx, "action_confirm", ()).await.unwrap();
+        assert_eq!(
+            text(&mut tx, &deals[0], "close_reason").await,
+            "Price: 10% above the other offer"
+        );
+        let other = deals[0].clone();
+        refused(
+            tx.savepoint(async move |tx| {
+                other
+                    .call(tx, "action_lose", (silent, None::<String>))
+                    .await
+            })
+            .await,
+            ErrorKind::UserError,
+            "Reopen the deal",
+        );
+        let _: () = deals[0].call(&mut tx, "action_reopen", ()).await.unwrap();
+        holds(
+            &mut tx,
+            &deals[0],
+            &[
+                ("state", Cell::Str("open".into())),
+                ("lost_reason_id", Cell::Null),
+                ("close_reason", Cell::Null),
+            ],
+        )
+        .await;
+        // The loss stays readable in the stage history.
+        let visits = deals[0].related(&mut tx, "history_ids").await.unwrap();
+        assert!(
+            visits
+                .cells(&mut tx, "closing_reason")
+                .await
+                .unwrap()
+                .contains(&Cell::Str("Price: 10% above the other offer".into()))
+        );
+        tx.rollback().await.unwrap();
+    });
+}
+
+/// What an integration sends to the lose action over JSON-2.
+async fn lose_by_rpc(
+    tx: &mut Transaction,
+    deal: &Records,
+    args: &[(&str, Value)],
+) -> Result<(), String> {
+    use erp_orm::rpc::{Exposure, RpcArgs};
+    let exposure = tx.exposure().get(deal.model_id(), "action_lose").cloned();
+    let Some(Exposure::Exposed(lose)) = exposure else {
+        panic!("action_lose is exposed")
+    };
+    let args = args.iter().map(|(k, v)| ((*k).to_owned(), v.clone()));
+    let args = RpcArgs::new(args.collect());
+    let deal = deal.clone();
+    let mut answer = Ok(());
+    let kept = tx
+        .savepoint(async |tx| {
+            lose.call(tx, deal, args).await.map(drop).map_err(|error| {
+                answer = Err(error.to_string());
+                erp_fields::Error::user("refused")
+            })
+        })
+        .await;
+    assert_eq!(kept.is_ok(), answer.is_ok());
+    answer
+}
+
+#[test]
+fn an_integration_marks_a_deal_lost_only_with_an_active_reason_of_the_list() {
+    run(async {
+        let (_db, orm, company, [manager, seller], ids) = deals_to_lose(&["Fleet"]).await;
+        let context = Context::new().with_company_id(company);
+        let mut tx = orm
+            .begin_with(erp_orm::UserId::new(manager).unwrap(), context.clone())
+            .await
+            .unwrap();
+        let price = xmlid(&mut tx, "crm", "loss_price").await;
+        let archived = xmlid(&mut tx, "crm", "loss_postponed").await;
+        tx.env()
+            .records("crm.loss.reason")
+            .unwrap()
+            .browse([archived])
+            .unwrap()
+            .write(
+                &mut tx,
+                RawVals::new().set_cell("active", Cell::Bool(false)),
+            )
+            .await
+            .unwrap();
+        tx.commit().await.unwrap();
+        drop(tx);
+
+        let mut tx = orm
+            .begin_with(erp_orm::UserId::new(seller).unwrap(), context)
+            .await
+            .unwrap();
+        let deal = tx
+            .env()
+            .records("crm.lead")
+            .unwrap()
+            .browse([ids[0]])
+            .unwrap();
+        for (args, message) in [
+            (vec![], "missing a required argument: 'lost_reason_id'"),
+            (
+                vec![("lost_reason_id", Value::str("No answer"))],
+                "argument 'lost_reason_id': expected an integer",
+            ),
+            (
+                vec![("lost_reason_id", Value::Int(987_654_321))],
+                "does not exist",
+            ),
+            (vec![("lost_reason_id", Value::Int(archived))], "archived"),
+            (
+                vec![
+                    ("lost_reason_id", Value::Int(price)),
+                    ("note", Value::str("a".repeat(501))),
+                ],
+                "500 characters",
+            ),
+        ] {
+            let error = lose_by_rpc(&mut tx, &deal, &args).await.unwrap_err();
+            assert!(error.contains(message), "expected {message:?} in {error:?}");
+        }
+        refused(
+            write(
+                &mut tx,
+                &deal,
+                RawVals::new().set_cell("lost_reason_id", Cell::Id(price)),
+            )
+            .await,
+            ErrorKind::Validation,
+            "lifecycle actions",
+        );
+        assert_eq!(text(&mut tx, &deal, "state").await, "open");
+        assert_eq!(many2one(&mut tx, &deal, "lost_reason_id").await, None);
+
+        lose_by_rpc(
+            &mut tx,
+            &deal,
+            &[
+                ("lost_reason_id", Value::Int(price)),
+                ("note", Value::str("Chose a used machine")),
+            ],
+        )
+        .await
+        .unwrap();
+        assert_eq!(text(&mut tx, &deal, "state").await, "lost");
+        assert_eq!(
+            text(&mut tx, &deal, "close_reason").await,
+            "Price: Chose a used machine"
+        );
+        tx.rollback().await.unwrap();
+    });
+}
+
+#[test]
+fn a_sales_manager_maintains_the_loss_reasons_that_salespeople_only_choose() {
+    run(async {
+        let (_db, orm, company, [manager, seller], _) = deals_to_lose(&[]).await;
+        let context = Context::new().with_company_id(company);
+        let named = |name: &str| vec![RawVals::new().set_cell("name", Cell::Str(name.into()))];
+        let add = async |tx: &mut Transaction, vals: Vec<RawVals>| {
+            let reasons = tx.env().records("crm.loss.reason").unwrap();
+            tx.savepoint(async move |tx| {
+                let reason = reasons.create(tx, vals).await?;
+                tx.flush().await?;
+                Ok(reason)
+            })
+            .await
+        };
+        let mut tx = orm
+            .begin_with(erp_orm::UserId::new(manager).unwrap(), context.clone())
+            .await
+            .unwrap();
+        let shipped = tx
+            .env()
+            .records("crm.loss.reason")
+            .unwrap()
+            .search(&mut tx, &erp_sdk::Domain::TRUE)
+            .await
+            .unwrap();
+        assert_eq!(
+            shipped.cells(&mut tx, "name").await.unwrap(),
+            [
+                "Price",
+                "Competitor chosen",
+                "No budget",
+                "No response",
+                "Requirements not met",
+                "Postponed",
+            ]
+            .map(|name| Cell::Str(name.into()))
+        );
+        let reason = add(&mut tx, named("Tender cancelled")).await.unwrap();
+        write(
+            &mut tx,
+            &reason,
+            RawVals::new().set_cell("name", Cell::Str("Tender withdrawn".into())),
+        )
+        .await
+        .unwrap();
+        // Other spellings of one reason would split the report again.
+        for (name, message) in [
+            ("  PRICE ", "already exists"),
+            ("  ", "Enter a reason name"),
+        ] {
+            let error = add(&mut tx, named(name)).await.unwrap_err();
+            assert!(error.message().contains(message), "{name:?}: {error:?}");
+        }
+        // The next upgrade would bring a deleted starter reason back.
+        let unwanted = shipped.clone();
+        let deleted = tx
+            .savepoint(async move |tx| unwanted.unlink(tx).await)
+            .await;
+        refused(deleted, ErrorKind::Access, "");
+        write(
+            &mut tx,
+            &reason,
+            RawVals::new().set_cell("active", Cell::Bool(false)),
+        )
+        .await
+        .unwrap();
+        let env = tx.env();
+        for (model, kinds) in [
+            ("crm.loss.reason", &["list", "form", "search"][..]),
+            ("crm.lose.wizard", &["form"]),
+        ] {
+            let views = kinds
+                .iter()
+                .map(|kind| Value::list([Value::False, Value::str(*kind)]))
+                .collect();
+            erp_addon_web::metadata_test_support::test_get_views(
+                &env,
+                &mut tx,
+                model,
+                views,
+                32 << 20,
+            )
+            .await
+            .unwrap();
+        }
+        tx.commit().await.unwrap();
+        drop(tx);
+
+        let mut tx = orm
+            .begin_with(erp_orm::UserId::new(seller).unwrap(), context)
+            .await
+            .unwrap();
+        let error = add(&mut tx, named("My own reason")).await.unwrap_err();
+        assert_eq!(error.kind(), ErrorKind::Access);
+        let shipped = shipped.with_env(tx.env());
+        refused(
+            write(
+                &mut tx,
+                &shipped,
+                RawVals::new().set_cell("active", Cell::Bool(false)),
+            )
+            .await,
+            ErrorKind::Access,
+            "",
+        );
+        tx.rollback().await.unwrap();
     });
 }

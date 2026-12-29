@@ -302,6 +302,8 @@ fn crm_combined_layouts_render_with_the_native_view_contract()
         "crm.lead_list",
         "crm.lead_form",
         "crm.qualify_lead_form",
+        "crm.lose_form",
+        "crm.loss_reason_form",
         "crm.quota_attainment_list",
         "crm.quota_attainment_form",
         "crm.partner_opportunity_button",

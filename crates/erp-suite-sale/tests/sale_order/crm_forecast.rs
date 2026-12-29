@@ -515,6 +515,7 @@ async fn outcome(tx: &mut Transaction, deal: &Records) -> Vec<(&'static str, Cel
         "state",
         "closed_date",
         "close_reason",
+        "lost_reason_id",
         "won_amount",
         "won_rate",
         "won_count",
@@ -598,7 +599,7 @@ fn a_closed_deal_accepts_follow_up_changes_and_keeps_its_outcome() {
         let today = env.context_today().unwrap();
         let decided = Date::from_days(today.days() - 40);
         let mut deals = Vec::new();
-        for action in ["action_win", "action_lose"] {
+        for won in [true, false] {
             let deal = env
                 .records("crm.lead")
                 .unwrap()
@@ -618,10 +619,14 @@ fn a_closed_deal_accepts_follow_up_changes_and_keeps_its_outcome() {
                 )
                 .await
                 .unwrap();
-            let _: () = deal
-                .call(&mut setup, action, ("Decided".to_string(),))
-                .await
-                .unwrap();
+            if won {
+                let _: () = deal
+                    .call(&mut setup, "action_win", ("Decided".to_owned(),))
+                    .await
+                    .unwrap();
+            } else {
+                crm_lifecycle::lose(&mut setup, &deal).await;
+            }
             deals.push(deal.int().unwrap());
         }
         setup.flush().await.unwrap();
@@ -956,6 +961,21 @@ fn upgrading_crm_twice_keeps_bookings_and_checks_existing_custom_expressions() {
             .unwrap()
             .int()
             .unwrap();
+        // The company renamed one shipped loss reason and archived another.
+        for (name, field, value) in [
+            ("loss_price", "name", Cell::Str("Too expensive".into())),
+            ("loss_no_budget", "active", Cell::Bool(false)),
+        ] {
+            let reason = xmlid(&mut tx, "crm", name).await;
+            tx.env()
+                .records("crm.loss.reason")
+                .unwrap()
+                .browse([reason])
+                .unwrap()
+                .write(&mut tx, RawVals::new().set_cell(field, value))
+                .await
+                .unwrap();
+        }
         tx.commit().await.unwrap();
         drop(installed);
 
@@ -984,6 +1004,22 @@ fn upgrading_crm_twice_keeps_bookings_and_checks_existing_custom_expressions() {
                 );
             }
             before = after;
+            let reasons = tx.env().records("crm.loss.reason").unwrap();
+            let offered = reasons
+                .search(&mut tx, &erp_sdk::Domain::TRUE)
+                .await
+                .unwrap();
+            assert_eq!(
+                offered.cells(&mut tx, "name").await.unwrap(),
+                [
+                    "Too expensive",
+                    "Competitor chosen",
+                    "No response",
+                    "Requirements not met",
+                    "Postponed",
+                ]
+                .map(|name| Cell::Str(name.into()))
+            );
             assert_eq!(xmlid(&mut tx, "sale_crm", "forecast_bookings").await, line);
             assert_eq!(
                 xmlid(&mut tx, "sale_crm", "forecast_booking_amount").await,

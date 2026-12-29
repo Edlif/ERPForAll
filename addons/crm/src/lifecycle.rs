@@ -10,6 +10,7 @@ const MANAGED: &[&str] = &[
     "stage_since",
     "closed_date",
     "close_reason",
+    "lost_reason_id",
     "won_amount",
     "won_currency_id",
     "won_user_id",
@@ -772,14 +773,38 @@ impl CrmLead {
         close(tx, this.as_records(), Outcome::Won, reason(&prompt_value)?).await
     }
 
+    /// `lost_reason_id` is an active record of `crm.loss.reason`, `note` an optional explanation.
     #[method]
     #[rpc(effect = write)]
     async fn action_lose(
         this: &RecordSet<CrmLead>,
         tx: &mut Transaction,
-        prompt_value: String,
+        lost_reason_id: i64,
+        note: Option<String>,
     ) -> Result<()> {
-        close(tx, this.as_records(), Outcome::Lost, reason(&prompt_value)?).await
+        let reason = this
+            .env()
+            .records("crm.loss.reason")?
+            .browse([lost_reason_id])?;
+        reason.check_access(tx, Operation::Read).await?;
+        let Cell::Str(name) = reason.cell(tx, "name").await? else {
+            return Err(Error::invariant("A loss reason needs a name."));
+        };
+        if reason.cell(tx, "active").await? != Cell::Bool(true) {
+            return Err(Error::validation(format!(
+                "The loss reason \"{name}\" is archived. Choose an active one."
+            )));
+        }
+        let note = note.as_deref().unwrap_or_default().trim();
+        if note.chars().count() > 500 {
+            return Err(Error::validation("Shorten the note to 500 characters."));
+        }
+        let text = if note.is_empty() {
+            name.to_string()
+        } else {
+            format!("{name}: {note}")
+        };
+        close(tx, this.as_records(), Outcome::Lost(lost_reason_id), &text).await
     }
 
     #[method]
@@ -816,6 +841,7 @@ impl CrmLead {
             for field in [
                 "closed_date",
                 "close_reason",
+                "lost_reason_id",
                 "won_currency_id",
                 "won_user_id",
                 "won_team_id",
@@ -838,7 +864,7 @@ impl CrmLead {
 
 enum Outcome {
     Won,
-    Lost,
+    Lost(i64),
     Order(Option<i64>),
 }
 
@@ -848,13 +874,19 @@ async fn invalidate_quota_totals(tx: &mut Transaction) -> Result<()> {
 }
 
 async fn close(tx: &mut Transaction, lead: &Records, outcome: Outcome, reason: &str) -> Result<()> {
-    let won = !matches!(outcome, Outcome::Lost);
+    let won = !matches!(outcome, Outcome::Lost(_));
     let from_order = matches!(outcome, Outcome::Order(_));
     tx.savepoint(async |tx| {
         locked(tx, lead).await?;
         let target = if won { "won" } else { "lost" };
         let state = lead.cell(tx, "state").await?;
-        if state == Cell::Str(target.into()) {
+        // A repeated call changes nothing. Another loss reason is a new decision, refused below.
+        if state == Cell::Str(target.into())
+            && match outcome {
+                Outcome::Lost(id) => lead.cell(tx, "lost_reason_id").await? == Cell::Id(id),
+                Outcome::Won | Outcome::Order(_) => true,
+            }
+        {
             return Ok(());
         }
         if from_order && state == Cell::Str("lost".into()) {
@@ -880,6 +912,9 @@ async fn close(tx: &mut Transaction, lead: &Records, outcome: Outcome, reason: &
                 Cell::Str(if won { "closed_won" } else { "omitted" }.into()),
             )
             .set_cell("probability", Cell::Int(if won { 100 } else { 0 }));
+        if let Outcome::Lost(id) = outcome {
+            vals.insert("lost_reason_id".into(), Cell::Id(id));
+        }
         if won {
             for (dest, src) in [
                 ("won_currency_id", "currency_id"),

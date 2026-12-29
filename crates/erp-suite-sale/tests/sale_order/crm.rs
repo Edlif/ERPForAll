@@ -374,10 +374,7 @@ fn a_salesperson_finishes_quotations_after_their_deals_moved_to_a_colleague() {
             .map(|(lead, order)| (lead.int().unwrap(), order.int().unwrap()))
             .collect();
         let (lead, _) = quoted_deal(&mut setup, &world, "Lost", owner, team).await;
-        let _: () = lead
-            .call(&mut setup, "action_lose", ("No answer".to_owned(),))
-            .await
-            .unwrap();
+        crm_lifecycle::lose(&mut setup, &lead).await;
         let lost = lead.int().unwrap();
         let prospect = partner(
             &mut setup,
@@ -509,11 +506,9 @@ fn confirming_the_quotation_of_a_lost_deal_records_the_win() {
             .await
             .unwrap();
         let (lead, order) = quoted_deal(&mut tx, &world, "Silent buyer", seller, team).await;
-        let _: () = lead
-            .call(&mut tx, "action_lose", ("No answer".to_owned(),))
-            .await
-            .unwrap();
+        crm_lifecycle::lose(&mut tx, &lead).await;
         assert_eq!(text(&mut tx, &lead, "state").await, "lost");
+        assert!(many2one(&mut tx, &lead, "lost_reason_id").await.is_some());
         assert_eq!(
             quota.cell(&mut tx, "achieved_amount").await.unwrap(),
             Cell::Decimal(0.into())
@@ -537,6 +532,7 @@ fn confirming_the_quotation_of_a_lost_deal_records_the_win() {
                 .await
                 .contains(&order_name)
         );
+        assert_eq!(many2one(&mut tx, &lead, "lost_reason_id").await, None);
         assert_eq!(
             quota.cell(&mut tx, "achieved_amount").await.unwrap(),
             Cell::Decimal(300.into())

@@ -54,6 +54,7 @@ fn registry_composes_crm_with_its_real_sales_and_mail_parents() {
         "originated_as_lead",
         "stage_since",
         "close_reason",
+        "lost_reason_id",
         "closed_date",
         "won_amount",
         "won_count",
@@ -96,6 +97,8 @@ fn registry_composes_crm_with_its_real_sales_and_mail_parents() {
         "crm.quota",
         "crm.qualify.wizard",
         "crm.submit.wizard",
+        "crm.loss.reason",
+        "crm.lose.wizard",
     ] {
         assert!(registry.model(model).is_some(), "missing {model}");
     }
