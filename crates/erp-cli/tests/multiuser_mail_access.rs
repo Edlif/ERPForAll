@@ -37,6 +37,13 @@ fn request_orm_checks_job_admin_for_queue_monitoring_after_module_install() {
                     "views": [[null, "list"], [null, "form"]], "wire_major": 1
                 }),
             ),
+            (
+                "mail.smtp.relay",
+                "get_views",
+                json!({
+                    "views": [[null, "list"], [null, "form"]], "wire_major": 1
+                }),
+            ),
         ];
         for (model, method, body) in calls {
             success(&fixture.rpc(Subject::Admin, model, method, body.clone()));
