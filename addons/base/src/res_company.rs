@@ -152,6 +152,14 @@ pub struct ResCompany {
         help = "Shaded title puts the title on a light grey band. Bordered tables draws a line around every cell. Leave empty for the standard layout."
     )]
     pub document_style: Option<Arc<str>>,
+    /// The font of the company's printed documents; empty: the standard sans-serif font.
+    #[field(
+        selection,
+        selection = [("serif", "Serif")],
+        string = "Font",
+        help = "Serif prints the documents in Noto Serif. Leave empty for the standard font, Noto Sans."
+    )]
+    pub document_font: Option<Arc<str>>,
     /// A line printed under the company's name and address on every page.
     #[field(
         char,

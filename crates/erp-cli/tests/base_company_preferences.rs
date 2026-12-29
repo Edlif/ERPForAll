@@ -448,6 +448,7 @@ async fn the_document_layout_refuses_what_a_document_cannot_print() {
     let record = companies.browse([company]).unwrap();
     for (field, value) in [
         ("document_style", "shaded"),
+        ("document_font", "serif"),
         ("document_header", "Licensed supplier since 1998"),
         ("document_color", "#C0392b"),
     ] {
@@ -477,6 +478,7 @@ async fn the_document_layout_refuses_what_a_document_cannot_print() {
         ("document_header", "two\nlines", "one line"),
         ("document_header", long.as_str(), "100"),
         ("document_style", "waves", "waves"),
+        ("document_font", "comic", "comic"),
     ] {
         let refused = RawVals::new().set_cell(field, text(value));
         let error = tx
@@ -680,6 +682,7 @@ async fn installed() {
         "tz",
         "parent_id",
         "document_style",
+        "document_font",
         "document_header",
         "document_color",
     ] {
@@ -804,6 +807,7 @@ async fn installed() {
         "name",
         "email",
         "document_style",
+        "document_font",
         "document_header",
         "document_color",
     ] {

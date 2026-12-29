@@ -19,6 +19,7 @@ pub async fn set(tx: &mut Transaction, company: i64, style: Option<&str>) {
             tx,
             RawVals::new()
                 .set_cell("document_style", value(style.unwrap_or_default()))
+                .set_cell("document_font", value("serif"))
                 .set_cell("document_header", value(HEADER))
                 .set_cell("document_color", value("#c0392b")),
         )
@@ -34,6 +35,7 @@ pub fn check(html: &str, style: Option<&str>) {
         ("the standard accent colour", "color:rgb(8,109,113)", !set),
         ("the brand colour", "color:rgb(192,57,43)", set),
         ("the header text", HEADER, set),
+        ("the serif font", "'Noto Serif','Noto Sans'", set),
         (
             "the shaded title",
             "background:rgb(241,243,245)",

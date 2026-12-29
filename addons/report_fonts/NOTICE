@@ -6,6 +6,7 @@ Their complete, unmodified copyright and licence notices are retained separately
 
 Amiri Regular: licenses/amiri-OFL.txt
 Noto Sans: licenses/notosans-OFL.txt
+Noto Serif: licenses/notoserif-OFL.txt
 Noto Sans Arabic: licenses/notosansarabic-OFL.txt
 Noto Naskh Arabic: licenses/notonaskharabic-OFL.txt
 Noto Sans Hebrew: licenses/notosanshebrew-OFL.txt
@@ -15,7 +16,8 @@ Noto Sans Devanagari: licenses/notosansdevanagari-OFL.txt
 Source repository: https://github.com/google/fonts
 Source commit: cc39c4c2c304bc368c9b7c311ea2bcc6013299fe
 Source directories: ofl/notosans, ofl/notosansarabic, ofl/notosanshebrew,
-ofl/notosansthai, ofl/notosansdevanagari, ofl/notonaskharabic, ofl/amiri.
+ofl/notosansthai, ofl/notosansdevanagari, ofl/notonaskharabic, ofl/amiri,
+ofl/notoserif.
 
 Noto Sans SC, TC, JP and KR are not in this package. They and their notices
 are in optional-assets/report_fonts_cjk (see its NOTICE).

@@ -1923,6 +1923,11 @@ const SUDO_SITES: &[(&str, usize, &str)] = &[
         "the print job rows (`report.job`): users have read access to their own rows only and never write them; `erp_print` creates the row for the caller (`user_id` from `tx.env().uid()`, after the report runtime checked the caller may read every record) and the job's `run_chunk`, running as that user and refusing a row of another user, records progress, failures and the result; the records themselves are rendered with the caller's rights (a later release)",
     ),
     (
+        "base/report_print.rs::fonts_of",
+        1,
+        "reads the one field `document_font` of the document's company (`res.company`, configuration of that company's printed documents, not data of the caller); the company is the one of the printed records or the caller's own, never request input, the value only chooses between two shipped font families, and the records are rendered with the caller's rights",
+    ),
+    (
         "base/report_print.rs::page_of",
         1,
         "reads the six page-size and margin fields of the report's paper format (`report.paperformat`, configuration of the report, not data of the caller); the format id comes from the report or the caller's company, never from request input, and the records are rendered with the caller's rights",

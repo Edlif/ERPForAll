@@ -139,6 +139,7 @@ Each
           <page name="document_layout" string="Document Layout">
             <group>
               <field name="document_style"/>
+              <field name="document_font"/>
               <field name="document_header"/>
               <field name="document_color" widget="color"/>
             </group>

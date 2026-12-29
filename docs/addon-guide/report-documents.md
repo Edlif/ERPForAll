@@ -172,6 +172,7 @@ The parts use only the print profile of the report library. These of its rules e
 
 The accent colour is the one colour these parts add. It is the `document_color` of the document's company, else
 `#086d71`. The company's `document_style` shades the title (`shaded`) or draws the borders of the lines and totals tables
-(`bordered`), and `web.external_layout` prints its `document_header` under the letterhead. Administrators edit the three
-fields on the page **Document Layout** of the company form. A report that calls the parts follows them without code of its
-own. With the fields empty, a document prints the standard layout.
+(`bordered`), and `web.external_layout` prints its `document_header` under the letterhead. The company's `document_font`
+is not read by a template: with `serif` the whole document prints in Noto Serif, and Noto Sans supplies the characters
+Noto Serif lacks. Administrators edit the four fields on the page **Document Layout** of the company form. A report that
+calls the parts follows them without code of its own. With the fields empty, a document prints the standard layout.
