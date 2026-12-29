@@ -880,10 +880,11 @@ receipts, and the way back from an invoice, a bill or a transfer to its order) o
 exactly one document, and the list otherwise.
 
 The same action without `res_id` opens a new record: exactly one form view, the starting values as `default_<field>` in
-the context, and no domain (an empty one is accepted). It passes the same model, view and default checks. The client
-opens the unsaved form on top of the page the button is on, and a reload opens it again with those defaults. The record
-exists only after Save; Discard goes back to the page the button is on. Use it when a person fills in the record, as
-**New Quotation** on an opportunity does, instead of a method that creates the record and opens it.
+the context, and no domain (an empty one is accepted). Leave the `res_id` key out: an empty one (`false` or `null`) is
+refused. It passes the same model, view and default checks. The client opens the unsaved form on top of the page the
+button is on, and a reload opens it again with those defaults. The record exists only after Save; Discard goes back to
+the page the button is on. Use it when a person fills in the record, as **New Quotation** on an opportunity does,
+instead of a method that creates the record and opens it.
 
 A current-window result from a button inside a dialog closes the dialog first, then opens on the main page, on top of
 the page under the dialog.

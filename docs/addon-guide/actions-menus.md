@@ -385,7 +385,8 @@ Only literal domains, list optionally followed by form, and `default_<field>` va
 naming real target fields are supported. Exactly one form view (`[[false, "form"]]`)
 opens one record instead: the record that `res_id` names, or without `res_id` a new,
 unsaved record with the given defaults, which is stored only when the user saves it.
-Neither takes a domain. A current-window result may also carry the
+Neither takes a domain. For a new record leave the `res_id` key out: an empty one
+(`false` or `null`) is refused. A current-window result may also carry the
 booleans `active_test` and `create`; `create: False` hides New in the opened list, as
 Odoo does. The opened list's breadcrumb leads back to the record whose button opened it. Company/user/locale/server context,
 expressions, services and `view_mode` aliases are refused. Integral numeric literals must fit the browser's safe integer range;
