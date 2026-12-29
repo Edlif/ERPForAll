@@ -8,7 +8,7 @@ kind: "task"
 module: "crm"
 version: "next"
 lang: "id"
-source_hash: "8a2fcf5a6b79a0667fafc84e8492233b4f608dcb00a2817740303af727facca9"
+source_hash: "7cfd0cff19f4a22b92f88e19f7c59c1e3b486e5d1d7d87e5a514d2fa767582c8"
 models: []
 rpc: []
 spec_ids: []
@@ -49,7 +49,7 @@ Mengklik **CRM** di bilah samping langsung membuka **CRM Overview** (`CRM → Ov
    * Pantau **Expected Revenue**, **Probability**, **Stage** (misalnya *Prospecting*, *Qualification*, *Proposal*, *Negotiation*), **Expected Close**, dan **Salesperson**.
    * Tautkan setiap kesepakatan ke **Business Account** (**CRM → Business Accounts**) dan **Contacts** (**CRM → Contacts**) agar penawaran dan faktur berbagi data master yang rapi.
    * Simpan teks pertanyaan dan hasil penggalian kebutuhan di **Internal Notes**, tab pertama pada prospek maupun peluang. Catatan tetap ada setelah prospek dikualifikasi. Penawaran tidak menyalinnya sehingga pelanggan tidak melihatnya.
-   * Tenaga penjual yang diberi prospek atau peluang otomatis menjadi pengikutnya dan menerima notifikasi *Assigned to you* beserta namanya, kecuali jika ia mengambilnya sendiri. Hal yang sama berlaku untuk prospek yang diberikan oleh aturan penugasan. Prospek dari berkas impor mendapat pengikut tanpa notifikasi untuk setiap baris. Tenaga penjual sebelumnya berhenti mengikuti, kecuali jika ia boleh melihat semua prospek.
+   * Tenaga penjual yang diberi prospek atau peluang otomatis menjadi pengikutnya dan menerima notifikasi *Assigned to you* beserta namanya, kecuali jika ia mengambilnya sendiri. Hal yang sama berlaku untuk prospek yang diberikan oleh aturan penugasan. Prospek dari berkas impor, serta prospek dalam satu perubahan untuk lebih dari 4096 prospek sekaligus, mendapat pengikut tanpa notifikasi untuk masing-masing prospek. Tenaga penjual sebelumnya berhenti mengikuti, kecuali jika ia boleh melihat semua prospek.
    * Gunakan **Chatter** dan **Activities** pada prospek atau peluang untuk mencatat hasil panggilan, menjadwalkan tindak lanjut, serta melampirkan proposal (mendukung unggah HTTP streaming hingga 128 MiB).
    * Gunakan **Actions → Duplicate** untuk menyiapkan transaksi serupa. Salinan berada di tahap pertama dan terbuka dengan pelanggan, kontak, nilai, dan catatan internal yang sama, tanpa hasil akhir peluang semula.
    * **Mark Won** dan **Mark Lost** membiarkan peluang di tahap tempat hasilnya diputuskan. Hasil akhir dicatat terpisah dari tahap, jadi tidak ada tahap khusus untuk peluang yang menang. **Pipeline** dibuka dengan filter **Open** yang menyembunyikan peluang yang sudah ditutup. Pilih **Won** untuk ikut menampilkan peluang yang menang di tahap kemenangannya, lalu hapus **Open** jika hanya ingin melihat yang menang. Peluang yang sudah ditutup tidak bisa digeser ke tahap lain. Pilih **Reopen** terlebih dahulu. Untuk melihat satu kolom per hasil akhir, hapus filternya lalu pakai **Group By → Outcome**. Favorit yang disimpan sebagai pencarian bawaan menggantikan filter **Open**. Sertakan **Open** di dalamnya agar peluang yang sudah ditutup tetap tersembunyi.

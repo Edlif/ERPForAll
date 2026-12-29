@@ -2528,8 +2528,8 @@ fn a_new_salesperson_follows_the_lead_and_is_notified_in_place_of_the_former_one
             followed_and_notified(&mut tx, &assigned).await,
             (vec![], vec![first, second, first])
         );
-        // One call for several leads tells about each of them. It counts its own leads, whatever
-        // number the context of the caller holds.
+        // One call for several leads tells about each of them. Such a write counts its own leads, as
+        // a create does, whatever number the context of the caller holds.
         let to = |user| RawVals::new().set_cell("user_id", Cell::Id(user));
         leads
             .browse([queue[0], queue[2]])
