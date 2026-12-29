@@ -99,13 +99,14 @@ async fn login_makes_a_session_the_check_accepts() {
 #[tokio::test]
 async fn a_login_with_a_cleared_zone_has_no_zone() {
     let w = world().await;
-    let bob = user_with_password(&w.h, "bob", "pw").await;
+    let password = erp_testkit::fixtures::password();
+    let bob = user_with_password(&w.h, "bob", &password).await;
     sql(
         &w,
         &format!("UPDATE res_users SET tz = '' WHERE id = {bob}"),
     )
     .await;
-    let ok = login(&w.auth, "bob", "pw").await.unwrap();
+    let ok = login(&w.auth, "bob", &password).await.unwrap();
     assert_eq!(ok.context().tz(), None);
     assert_eq!(
         count(
