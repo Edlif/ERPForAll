@@ -254,8 +254,12 @@ The search is not narrowed, and only the save decides, when:
   `company_id`, name the path in the field's own `depends` (`depends = ["employee_id", "employee_id.company_id"]`):
   the dependencies of the compute method are not looked at.
 
-An `#[onchange]` or a `create` that copies the company of the picked record is not seen either: there the picker
-offers records of the company the form shows, and the user changes the company, or switches to it, first.
+The code of an `#[onchange]`, a `create` or a `write` is not looked at either. When it takes the company from the
+picked record, say so on the stored `company_id`: a manufacturing order has `depends = ["bom_id.company_id"]`,
+because its bill of materials decides the company. Without a `compute` nothing is recalculated from it, and it only
+lets the picker offer every record. Without the `depends` the picker offers records of the company the form shows,
+and a form that shows it read-only leaves the user no way to the others. Declare it only when the company always
+follows the choice: a choice that the save compares with a company set elsewhere needs the narrowed search.
 
 <a id="4-messages-and-cost"></a>
 ## 4. Messages and cost

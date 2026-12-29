@@ -99,9 +99,12 @@ fn a_branch_keeps_the_locations_of_its_parent_company_in_the_picker() {
         let policy = policy_orm(&db, &orm).await;
         let mut tx = policy.begin(UserId::new(keeper).unwrap()).await.unwrap();
         let env = active(&tx.env(), &[branch, main, other]);
-        for (model, field) in [
-            ("stock.location", "location_id"),
-            ("stock.scrap", "location_id"),
+        let parents = json!({"field": "company_id", "parents": true, "current": false});
+        for (model, field, rule) in [
+            ("stock.location", "location_id", &parents),
+            ("stock.scrap", "location_id", &parents),
+            // the operation type decides the company of a transfer: every type stays a choice
+            ("stock.picking", "picking_type_id", &Json::Null),
         ] {
             let views = vec![Value::list([Value::False, Value::str("form")])];
             let described = erp_addon_web::metadata_test_support::test_get_views(
@@ -113,11 +116,9 @@ fn a_branch_keeps_the_locations_of_its_parent_company_in_the_picker() {
             )
             .await
             .unwrap();
-            assert_eq!(
-                json!(described)["fields"][model][field]["company_rule"],
-                json!({"field": "company_id", "parents": true, "current": false}),
-                "{model}.{field}"
-            );
+            let described = &json!(described)["fields"][model][field];
+            assert_ne!(*described, Json::Null, "{model}.{field}");
+            assert_eq!(described["company_rule"], *rule, "{model}.{field}");
         }
         // what the web client sends for a document of the branch: its company first, the others kept
         let domain = json!([

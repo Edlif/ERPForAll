@@ -1994,8 +1994,9 @@ pub(crate) fn field_kind<'a>(model: &str, field: &'a FieldSpec) -> Result<FieldW
 /// What the company check of a save asks of the records `field` links, as the registry resolved it,
 /// after the related model and its company field. `None` when nothing is checked, and when the check
 /// gives a picker no company to compare with: the record is a company or lists its companies, or its
-/// own company is read from the picked record (a batch payment has the company of its journal), so every
-/// choice fits.
+/// own company is the one of the picked record, so every choice fits. `related` says so (a batch payment
+/// has the company of its journal), or `depends` of the company field, also without a compute (a
+/// manufacturing order takes the company of its definition).
 fn company_rule<'a>(
     env: &'a Env,
     spec: &ModelSpec,

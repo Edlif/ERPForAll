@@ -76,6 +76,8 @@ fn position_applicant_subviews_load_with_role_scoped_cv_download() {
             .await
             .unwrap();
             assert_eq!(described.views.len(), 6);
+            // The position decides the company, so a position of any active company stays a choice.
+            assert!(described.fields[APP]["job_id"].company_rule.is_none());
             // Why HR rejected somebody is for HR: the list, the form and the search offer it there.
             for view in &described.views[..3] {
                 let nodes = serde_json::to_string(&view.nodes).unwrap();

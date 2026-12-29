@@ -633,7 +633,14 @@ pub struct ResPartner {
     #[field(many2one, comodel = "res.partner.industry")]
     pub industry_id: Option<RecId>,
     /// Owning company.
-    #[field(many2one, comodel = "res.company", ondelete = "restrict", index = true)]
+    #[field(
+        many2one,
+        comodel = "res.company",
+        // the form takes the company of the chosen parent: its picker offers every active company's
+        depends = ["parent_id.company_id"],
+        ondelete = "restrict",
+        index = true
+    )]
     pub company_id: Option<RecId>,
     /// Color index.
     #[field(integer, default = 0)]

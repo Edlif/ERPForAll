@@ -1236,7 +1236,7 @@ fn a_released_order_that_will_not_be_made_is_cancelled_once_its_postings_are_rev
         assert!(refused.contains("already cancelled"), "{refused}");
         let env = tx.env();
         for model in ["mrp.production", "mrp.workorder"] {
-            erp_addon_web::metadata_test_support::test_get_views(
+            let described = erp_addon_web::metadata_test_support::test_get_views(
                 &env,
                 &mut tx,
                 model,
@@ -1248,6 +1248,11 @@ fn a_released_order_that_will_not_be_made_is_cancelled_once_its_postings_are_rev
             )
             .await
             .unwrap();
+            // The definition decides the company, which the form shows read-only: a definition of
+            // any active company stays a choice.
+            if model == "mrp.production" {
+                assert!(described.fields[model]["bom_id"].company_rule.is_none());
+            }
         }
     });
 }

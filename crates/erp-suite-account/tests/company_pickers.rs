@@ -319,6 +319,9 @@ fn a_picker_that_the_check_does_not_bind_to_the_record_says_so() {
             partner["property_account_payable_id"]["company_rule"],
             json!({"field": "company_ids", "parents": true, "current": true})
         );
+        // the form moves a contact to the company of the parent it chooses
+        assert_ne!(partner["parent_id"], Json::Null);
+        assert_eq!(partner["parent_id"]["company_rule"], Json::Null);
         // a search over a company field the user may not read would be refused, so no rule names it,
         // and a form does not read that field of its own record either
         let line = fields(&env, &mut tx, "account.budget.line").await;

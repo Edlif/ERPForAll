@@ -99,7 +99,7 @@ In multi-company databases, switch or combine companies from the top-right compa
 3. Click **Confirm** to reload the workspace with the chosen company scope.
 4. **Unsaved-Edit Guard**: If you have unsaved edits on a form or settings page, switching companies prompts you to **Remain** (keep editing) or **Discard** (abandon edits and switch).
 
-A document belongs to one company, also while you view several. Its fields offer only the records that this company can use: its own, those shared by a parent company, and those of no company. For example, the **Account** field of a bill line does not list accounts of another company. To use records of another company, switch to that company before you create the document.
+A document belongs to one company, also while you view several. Its fields offer only the records that this company can use: its own, those shared by a parent company, and those of no company. For example, the **Account** field of a bill line does not list accounts of another company. A field that decides the company, such as the project of a task, lists the records of every company you view, and the document follows your choice. To use records of another company, switch to that company before you create the document.
 
 <a id="building-my-dashboard"></a>
 ## Building My Dashboard

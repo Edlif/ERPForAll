@@ -261,6 +261,8 @@ pub struct StockPicking {
     #[field(
         many2one,
         comodel = "res.company",
+        // the operation type decides the company: its picker offers those of every active company
+        depends = ["picking_type_id.company_id"],
         required = true,
         ondelete = "restrict",
         index = false,

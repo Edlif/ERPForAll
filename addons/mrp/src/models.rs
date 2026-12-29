@@ -234,6 +234,8 @@ pub struct Production {
     #[field(
         many2one,
         comodel = "res.company",
+        // the definition decides the company: its picker offers those of every active company
+        depends = ["bom_id.company_id"],
         index = true,
         ondelete = "restrict",
         required = true

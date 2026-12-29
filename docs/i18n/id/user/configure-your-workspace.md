@@ -8,7 +8,7 @@ kind: "task"
 module: "base"
 version: "next"
 lang: "id"
-source_hash: "2f78ad5df23d1bc477cb23a6d027a41a5bbe3c78dba9fa70cfbc6b413e6c7a7f"
+source_hash: "cefb9fe634b80803d8cfc52cd7b3bc3d0d80097cfcead8f86d394b3bf2738ec7"
 models: []
 rpc: []
 spec_ids: []
@@ -100,7 +100,7 @@ Pada database multi-perusahaan, ganti atau gabungkan konteks perusahaan dari poj
 3. Klik **Confirm** untuk memuat ulang ruang kerja sesuai cakupan perusahaan yang dipilih.
 4. **Pelindung Perubahan Belum Disimpan**: Jika ada suntingan yang belum disimpan di form, sistem menampilkan dialog untuk **Remain** (tetap mengedit) atau **Discard** (batalkan suntingan lalu pindah perusahaan).
 
-Satu dokumen selalu milik satu perusahaan, juga saat Anda melihat beberapa perusahaan sekaligus. Isian pada dokumen hanya menawarkan data yang dapat dipakai perusahaan itu: miliknya sendiri, milik perusahaan induk yang dibagikan, dan data tanpa perusahaan. Misalnya, isian **Account** pada baris tagihan tidak menampilkan akun perusahaan lain. Untuk memakai data perusahaan lain, pindah dulu ke perusahaan itu sebelum membuat dokumen.
+Satu dokumen selalu milik satu perusahaan, juga saat Anda melihat beberapa perusahaan sekaligus. Isian pada dokumen hanya menawarkan data yang dapat dipakai perusahaan itu: miliknya sendiri, milik perusahaan induk yang dibagikan, dan data tanpa perusahaan. Misalnya, isian **Account** pada baris tagihan tidak menampilkan akun perusahaan lain. Isian yang menentukan perusahaan, seperti proyek pada tugas, menampilkan data semua perusahaan yang sedang Anda lihat, dan dokumen mengikuti pilihan itu. Untuk memakai data perusahaan lain, pindah dulu ke perusahaan itu sebelum membuat dokumen.
 
 <a id="building-my-dashboard"></a>
 ## Menyusun Dasbor Saya

@@ -683,6 +683,14 @@ fn ticket_hours_are_reviewed_privately_valued_and_invoiced_once() {
         ] {
             form(&mut tx, model, Value::False, "form", control).await;
         }
+        // These records take the company of their project, and their forms show it read-only: a
+        // project of any active company stays a choice.
+        for model in ["project.task", "project.milestone", "project.update"] {
+            let shown = form(&mut tx, model, Value::False, "form", "project_id").await;
+            let project = &shown["fields"][model]["project_id"];
+            assert_eq!(project["relation"], "project.project", "{model}");
+            assert!(project["company_rule"].is_null(), "{model}: {project}");
+        }
         let entries = tx.env().records("hr.timesheet.entry").unwrap();
         let trial = (
             "2020-02-05".to_owned(),

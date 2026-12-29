@@ -28,6 +28,8 @@ pub struct Applicant {
     #[field(
         many2one,
         comodel = "res.company",
+        // the position decides the company: its picker offers those of every active company
+        depends = ["job_id.company_id"],
         required,
         index,
         ondelete = "restrict"

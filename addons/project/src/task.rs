@@ -195,7 +195,14 @@ pub struct ProjectTask {
     /// on create, when the task moves to another project and when the project changes company);
     /// a task without a project gets the creating user's current company. Empty: the task is
     /// shared by every company.
-    #[field(many2one, comodel = "res.company", index = true, string = "Company")]
+    #[field(
+        many2one,
+        comodel = "res.company",
+        // the project decides the company: its picker offers those of every active company
+        depends = ["project_id.company_id"],
+        index = true,
+        string = "Company"
+    )]
     pub company_id: Option<RecId>,
     /// When the task entered its current stage. Set by the server on create and on every stage
     /// move.

@@ -43,6 +43,8 @@ pub struct ProjectMilestone {
     #[field(
         many2one,
         comodel = "res.company",
+        // the project decides the company: its picker offers those of every active company
+        depends = ["project_id.company_id"],
         index = true,
         readonly = true,
         string = "Company"
