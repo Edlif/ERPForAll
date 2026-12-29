@@ -282,7 +282,8 @@ async fn own_deliveries(
             "SELECT o.message_id::bigint,
                     jsonb_agg(jsonb_build_object('recipient',o.recipient,'state',o.state,'reason',o.last_error) ORDER BY o.recipient,o.id)::text
                FROM mail_outgoing o JOIN mail_message m ON m.id=o.message_id
-              WHERE o.message_id=ANY($1::bigint[]) AND m.create_uid=$2::bigint GROUP BY o.message_id",
+              WHERE o.message_id=ANY($1::bigint[]) AND m.create_uid=$2::bigint AND o.notification_id IS NULL
+              GROUP BY o.message_id",
             &[&messages, &reader.uid()],
         )
         .await?;

@@ -214,7 +214,7 @@ async fn route(
             "SELECT t.id::bigint FROM helpdesk_ticket t JOIN res_partner p ON p.id=t.partner_id
              WHERE t.company_id=$1 AND t.active AND NOT COALESCE(t.portal_named_only,false) AND lower(p.email)=lower($3::text)
              AND EXISTS (SELECT FROM mail_outgoing m WHERE m.source_model='helpdesk.ticket'
-                 AND m.source_id=t.id AND m.company_id=$1 AND m.state='accepted'
+                 AND m.source_id=t.id AND m.company_id=$1 AND m.state='accepted' AND m.notification_id IS NULL
                  AND m.smtp_message_id=ANY($2::text[]) AND lower(m.recipient)=lower($3::text))
              ORDER BY t.id LIMIT 2 FOR UPDATE OF t FOR SHARE OF p",
             &[&company, &d.references, &d.sender],

@@ -885,9 +885,10 @@ checks membership again at delivery and when the recipient opens it.
 Set `mail_delivery_dir = "/var/lib/erpforall/outgoing-maildir"` in the server configuration to
 deliver e-mail notices to a local Maildir. Grant the server account write access to that private
 directory and configure the same shared directory on each node that performs handoff. The notices
-contain a sign-in prompt and do not go through a company's SMTP relay. The database keeps addressed
-e-mail pending until a Maildir is configured, and marks recipients without a usable address as failed.
-Relaying Maildir messages to external mail systems is an operator transport choice.
+contain a sign-in prompt. The database keeps addressed e-mail pending until a Maildir is
+configured, and marks recipients without a usable address as failed. Relaying Maildir messages to
+external mail systems is an operator transport choice. A company can instead send the notifications
+of its users over its SMTP relay, see "Notifications over the relay" below; those skip the Maildir.
 
 ### Dedicating a server job runner
 
@@ -931,6 +932,29 @@ recipient, save the route, then use **Send test email**. Follow the job in **Job
 For document messages, SMTP acceptance records the relay's final successful response. When the
 connection closes after submission and that response is lost, check the relay log for the
 message ID before choosing to resend. Neutralized database copies disable outbound mail.
+
+#### Notifications over the relay
+
+**Send notifications by email** on the company's route is off by default. Switch it on to send
+chatter notifications to the active internal users whose home company it is and who receive
+notifications by email, which is the default choice of every user. Check `public_origin` first: the
+links in these emails start with it. Notifications that were already waiting are not sent.
+
+The email comes from the sender address of the route. The author and the name of the record make
+the subject. The text has the message as plain text and a link to the record. A private
+conversation sends only the author and a link. Attachments stay behind the link, the text around
+the message is in English, and a reply to the email does not reach the record. Two users with the
+same address get one email for a message.
+
+A notification is written when it leaves, with the access rights of its recipient at that moment.
+Nothing is sent when the recipient may no longer read the message or its record, has another
+address, or when the option was switched off meanwhile: the receipt is then **Revoked** and the
+delivery in **Outgoing Email** says why. Emails to customers go before waiting notifications. A
+temporary refusal is tried again as for documents; a failed or uncertain notification cannot be
+sent again by hand, because its recipient reads the message in ERPForAll. **Outgoing Email** does
+not show the emails of private conversations.
+
+Contacts without an internal user get no message text. Their notices wait for the Maildir as before.
 
 In **Settings → Technical → Messaging → Outgoing Mail Queue**, select a company to see its waiting
 jobs, the age of the oldest due email, and its most recent delivery error. Worker status refers

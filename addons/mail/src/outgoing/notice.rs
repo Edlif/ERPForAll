@@ -37,7 +37,9 @@ pub async fn recover_stopped(tx: &mut Transaction) -> Result<()> {
         )
         .await?;
     for row in &stopped {
-        tell_sender(tx, row.try_get(0).map_err(|_| invalid_row())?).await?;
+        let id = row.try_get(0).map_err(|_| invalid_row())?;
+        super::notification::settle(tx, id, "failed").await?;
+        tell_sender(tx, id).await?;
     }
     Ok(())
 }
@@ -75,7 +77,7 @@ async fn note(tx: &mut Transaction, id: i64) -> Result<()> {
                     o.state::text,COALESCE(o.last_error,'')::text,u.id::bigint
                FROM mail_outgoing o JOIN mail_message m ON m.id=o.message_id
                JOIN res_users u ON u.id=m.create_uid
-              WHERE o.id=$1::bigint AND u.active AND NOT COALESCE(u.share,false) AND u.id<>$2::bigint",
+              WHERE o.id=$1::bigint AND o.notification_id IS NULL AND u.active AND NOT COALESCE(u.share,false) AND u.id<>$2::bigint",
             &[&id, &erp_sdk::SUPERUSER_ID.get()],
         )
         .await?;

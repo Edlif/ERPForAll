@@ -2,8 +2,11 @@
 //! Explicitly authorized external email. Each frozen message has one durable job per recipient.
 
 mod notice;
+mod notification;
 mod worker;
 pub use notice::recover_stopped;
+pub(crate) use notification::plain_text;
+pub use notification::queue_notifications;
 pub(crate) use worker::link_kind;
 pub use worker::{Delivery, Envelope, Prepared, PreparedSender, Transport, TransportService};
 
@@ -47,6 +50,15 @@ pub struct MailOutgoing {
     pub source_id: erp_sdk::BigInt,
     #[field(selection, selection = [("pending","Pending"),("sending","Submitting to relay"),("accepted","Accepted by relay"),("failed","Failed"),("uncertain","Outcome uncertain")], required = true)]
     pub state: Option<Arc<str>>,
+    /// The receipt of a chatter notification, which is written when it is sent; empty for a document.
+    #[field(
+        many2one,
+        comodel = "mail.notification",
+        ondelete = "cascade",
+        index = "btree_not_null",
+        readonly = true
+    )]
+    pub notification_id: Option<RecId>,
     #[field(integer)]
     pub attempts: i32,
     #[field(char, index = true)]
@@ -127,6 +139,7 @@ pub async fn own_delivery_status(tx: &mut Transaction, source: &erp_sdk::Records
             "SELECT o.state::text,count(*)::bigint FROM mail_outgoing o
         JOIN mail_message m ON m.id=o.message_id JOIN res_users u ON u.partner_id=m.author_id
         WHERE o.company_id=$1 AND o.source_model=$2 AND o.source_id=$3 AND u.id=$4
+          AND o.notification_id IS NULL
         GROUP BY o.state ORDER BY o.state",
             &[&company, &model, &id, &uid],
         )
@@ -277,7 +290,7 @@ async fn enqueue_message(
         .check_access(tx, Operation::Write)
         .await?;
     let existing = tx.query(
-        "SELECT id::bigint, recipient::text FROM mail_outgoing WHERE message_id=$1::bigint ORDER BY id",
+        "SELECT id::bigint, recipient::text FROM mail_outgoing WHERE message_id=$1::bigint AND notification_id IS NULL ORDER BY id",
         &[&request.message_id],
     ).await?;
     if !existing.is_empty() {
@@ -335,16 +348,27 @@ async fn arm(tx: &mut Transaction, env: &Env, ids: &[i64]) -> Result<()> {
             .iter()
             .map(|id| EnqueueRequest::new(KIND).payload(&json!({"id":id})))
             .collect::<Result<Vec<_>>>()?;
-        let jobs = tx.enqueue_many(&env, requests).await?;
-        let uuids = jobs
-            .iter()
-            .map(|j| j.job().uuid().to_string())
-            .collect::<Vec<_>>();
-        tx.execute(
-            "UPDATE mail_outgoing m SET job_uuid=p.job_uuid FROM unnest($1::bigint[],$2::text[]) p(id,job_uuid) WHERE m.id=p.id",
-            &[&ids,&uuids],
-        ).await?;
+        start(tx, &env, &ids, requests).await?;
     }
+    Ok(())
+}
+
+/// Enqueue the `requests` of the deliveries `ids`, in the same order.
+async fn start(
+    tx: &mut Transaction,
+    env: &Env,
+    ids: &[i64],
+    requests: Vec<EnqueueRequest>,
+) -> Result<()> {
+    let jobs = tx.enqueue_many(env, requests).await?;
+    let uuids = jobs
+        .iter()
+        .map(|j| j.job().uuid().to_string())
+        .collect::<Vec<_>>();
+    tx.execute(
+        "UPDATE mail_outgoing m SET job_uuid=p.job_uuid FROM unnest($1::bigint[],$2::text[]) p(id,job_uuid) WHERE m.id=p.id",
+        &[&ids,&uuids],
+    ).await?;
     Ok(())
 }
 
@@ -436,6 +460,18 @@ impl MailOutgoing {
             ));
         }
         this.as_records().check_access(tx, Operation::Read).await?;
+        // It is written with the rights of its recipient, and this job would run as the caller.
+        let notices = tx
+            .query(
+                "SELECT 1 FROM mail_outgoing WHERE id=ANY($1::bigint[]) AND notification_id IS NOT NULL LIMIT 1",
+                &[&this.as_records().ids()],
+            )
+            .await?;
+        if !notices.is_empty() {
+            return Err(Error::user(
+                "A notification is not sent again. Its recipient reads the message in ERPForAll.",
+            ));
+        }
         for id in this.as_records().ids() {
             let rows=tx.query("UPDATE mail_outgoing m SET state='pending',last_error=NULL,attempts=0 WHERE id=$1::bigint AND (state IN ('pending','sending','uncertain','failed') AND NOT EXISTS (SELECT FROM erp_job j WHERE j.job_uuid=m.job_uuid::uuid AND j.state IN ('running','ready','held'))) RETURNING id",&[&id]).await?;
             if rows.is_empty() {

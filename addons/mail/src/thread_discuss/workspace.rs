@@ -38,28 +38,8 @@ pub(super) async fn readable(
 }
 /// Convert a bounded prefix of sanitized chatter HTML to plain text for a list row.
 fn preview(html: &str) -> String {
-    let mut text = String::new();
-    let mut tag = false;
-    for ch in html.chars() {
-        match ch {
-            '<' => {
-                tag = true;
-                text.push(' ');
-            }
-            '>' => tag = false,
-            _ if !tag => text.push(ch),
-            _ => {}
-        }
-    }
-    let text = text
-        .replace("&lt;", "<")
-        .replace("&gt;", ">")
-        .replace("&quot;", "\"")
-        .replace("&#34;", "\"")
-        .replace("&#39;", "'")
-        .replace("&nbsp;", " ")
-        .replace("&amp;", "&");
-    text.split_whitespace()
+    crate::outgoing::plain_text(html)
+        .split_whitespace()
         .collect::<Vec<_>>()
         .join(" ")
         .chars()

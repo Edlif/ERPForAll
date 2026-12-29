@@ -1280,59 +1280,7 @@ fn conversation_membership_installed_email_and_scheduled_lifecycle() {
             }
             let new = f.native.dir.path().join("test-maildir/new");
             // Exercise M3's owner recovery path while the live mail consumer is running.
-            let outbox = |args: &[&str]| {
-                let timeout = Instant::now() + Duration::from_secs(15);
-                loop {
-                    let result = std::process::Command::new(env!("CARGO_BIN_EXE_erp"))
-                        .arg("outbox")
-                        .args(args)
-                        .arg("--config")
-                        .arg(f.native.dir.path().join("server.toml"))
-                        .output()
-                        .unwrap();
-                    if result.status.success() {
-                        break String::from_utf8(result.stdout).unwrap();
-                    }
-                    let error = String::from_utf8_lossy(&result.stderr);
-                    assert!(
-                        error.contains("delivery or retention in progress")
-                            && Instant::now() < timeout,
-                        "outbox recovery failed: {error}"
-                    );
-                    std::thread::sleep(Duration::from_millis(150));
-                }
-            };
-            let cursor = || {
-                outbox(&["status", "--consumer", "mail.notifications"])
-                    .split_once("Consumer mail.notifications at ")
-                    .unwrap()
-                    .1
-                    .split('.')
-                    .next()
-                    .unwrap()
-                    .to_owned()
-            };
-            outbox(&["hold"]);
-            let before = cursor();
-            assert!(before.starts_with("xid ") && before != "xid 0, id 0");
-            outbox(&[
-                "restore",
-                "--consumer",
-                "mail.notifications",
-                "--xid",
-                "0",
-                "--id",
-                "0",
-            ]);
-            let timeout = Instant::now() + Duration::from_secs(30);
-            while cursor() != before {
-                assert!(
-                    Instant::now() < timeout,
-                    "the mail consumer did not replay the restored cursor"
-                );
-                std::thread::sleep(Duration::from_millis(250));
-            }
-            outbox(&["release-hold"]);
+            replay_mail_events(f);
             let receipts = success(&admin.rpc_on(
                 port,
                 "mail.notification",
@@ -1349,6 +1297,269 @@ fn conversation_membership_installed_email_and_scheduled_lifecycle() {
             assert!(mail[0].contains("Subject: New ERPForAll message"));
         },
     );
+}
+
+/// A mail server on this machine that accepts everything and keeps what it was sent.
+fn mail_server() -> (u16, std::sync::Arc<std::sync::Mutex<Vec<String>>>) {
+    use std::io::{BufRead as _, BufReader, Write as _};
+    let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let sent = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let kept = std::sync::Arc::clone(&sent);
+    std::thread::spawn(move || {
+        for socket in listener.incoming() {
+            let mut reader = BufReader::new(socket.unwrap());
+            reader.get_mut().write_all(b"220 test ESMTP\r\n").unwrap();
+            let (mut mail, mut line, mut content) = (String::new(), String::new(), false);
+            while reader.read_line(&mut line).unwrap_or(0) > 0 {
+                mail.push_str(&line);
+                let reply: &[u8] = match line.as_str() {
+                    ".\r\n" => {
+                        content = false;
+                        // quoted-printable: soft line breaks and the equals sign
+                        let text = mail.replace("=\r\n", "").replace("=3D", "=");
+                        kept.lock().unwrap().push(text);
+                        mail.clear();
+                        b"250 queued\r\n"
+                    }
+                    _ if content => b"",
+                    "DATA\r\n" => {
+                        content = true;
+                        b"354 go\r\n"
+                    }
+                    _ => b"250 OK\r\n",
+                };
+                line.clear();
+                if reader.get_mut().write_all(reply).is_err() {
+                    break;
+                }
+            }
+        }
+    });
+    (port, sent)
+}
+
+/// Make the running server read every message event again, as after a restored cursor.
+fn replay_mail_events(f: &multiuser_fixture::MultiuserFixture<'_>) {
+    use std::time::{Duration, Instant};
+    let outbox = |args: &[&str]| {
+        let timeout = Instant::now() + Duration::from_secs(15);
+        loop {
+            let result = std::process::Command::new(env!("CARGO_BIN_EXE_erp"))
+                .arg("outbox")
+                .args(args)
+                .arg("--config")
+                .arg(f.native.dir.path().join("server.toml"))
+                .output()
+                .unwrap();
+            if result.status.success() {
+                break String::from_utf8(result.stdout).unwrap();
+            }
+            let error = String::from_utf8_lossy(&result.stderr);
+            assert!(
+                error.contains("delivery or retention in progress") && Instant::now() < timeout,
+                "outbox recovery failed: {error}"
+            );
+            std::thread::sleep(Duration::from_millis(150));
+        }
+    };
+    let cursor = || {
+        outbox(&["status", "--consumer", "mail.notifications"])
+            .split_once("Consumer mail.notifications at ")
+            .unwrap()
+            .1
+            .split('.')
+            .next()
+            .unwrap()
+            .to_owned()
+    };
+    outbox(&["hold"]);
+    let before = cursor();
+    assert!(before.starts_with("xid ") && before != "xid 0, id 0");
+    outbox(&[
+        "restore",
+        "--consumer",
+        "mail.notifications",
+        "--xid",
+        "0",
+        "--id",
+        "0",
+    ]);
+    let timeout = Instant::now() + Duration::from_secs(30);
+    while cursor() != before {
+        assert!(
+            Instant::now() < timeout,
+            "the mail consumer did not replay the restored cursor"
+        );
+        std::thread::sleep(Duration::from_millis(250));
+    }
+    outbox(&["release-hold"]);
+}
+
+#[test]
+fn notifications_leave_through_the_company_relay_once_it_is_switched_on() {
+    use std::time::{Duration, Instant};
+    let (relay_port, sent) = mail_server();
+    let config = format!(
+        "mail_delivery_dir='test-maildir'\njobs_run_in_app=true\n[smtp_profiles.office]\nhost='127.0.0.1'\nport={relay_port}\ntls='loopback'\ncompanies=[1,2,3,4,5,6,7,8,9]\n"
+    );
+    multiuser_fixture::run_with_config(Box::leak(config.into_boxed_str()), move |f| {
+        let m = Mail::new(f);
+        let port = f.native.port;
+        let a = f.user(Subject::A);
+        let writer = f.provision(multiuser_fixture::UserSpec {
+            login: "relay-writer",
+            company: a.company,
+            companies: vec![a.company],
+            groups: vec![f.group("group_user")],
+        });
+        m.write(
+            Subject::Admin,
+            "res.partner",
+            &[m.partner_a],
+            json!({"email":"a@example.test"}),
+        );
+        let outsider = m.create(
+            "res.partner",
+            json!({"name":"Outsider","email":"outsider@example.test"}),
+        );
+        m.create(
+            "mail.smtp.relay",
+            json!({"name":"Office","company_id":a.company,"profile":"office",
+                "sender":"office@example.test","send_notifications":true}),
+        );
+        let post =
+            |user: &multiuser_fixture::User, model: &str, id: i64, body: &str, to: &[i64]| {
+                success(&user.rpc_on(
+                    port,
+                    model,
+                    "thread_post",
+                    json!({"ids":[id],"post":{"body":body,"partner_ids":to}}),
+                ))["message_id"]
+                    .as_i64()
+                    .unwrap()
+            };
+        let receipts = |message: i64, state: &str, wanted: usize| {
+            // Delivery waits for every older transaction of the cluster, also those of other tests.
+            let until = Instant::now() + Duration::from_secs(120);
+            loop {
+                let rows = success(&f.rpc(
+                    Subject::Admin,
+                    "mail.notification",
+                    "search_read",
+                    json!({"domain":[["message_id","=",message],["transport","=","email"],
+                        ["state","=",state]],"fields":["partner_id"]}),
+                ));
+                if rows.as_array().unwrap().len() == wanted {
+                    break;
+                }
+                assert!(Instant::now() < until, "no {state} receipts: {rows}");
+                std::thread::sleep(Duration::from_millis(150));
+            }
+        };
+
+        let shared = post(
+            &writer,
+            "product.template",
+            m.shared,
+            "Please check\nthe weight",
+            &[m.partner_a, outsider],
+        );
+        receipts(shared, "delivered", 2);
+        let mail = sent.lock().unwrap()[0].clone();
+        assert!(mail.contains("MAIL FROM:<office@example.test>"), "{mail}");
+        assert!(mail.contains("RCPT TO:<a@example.test>"), "{mail}");
+        assert!(
+            mail.contains("Subject: relay-writer: MAIL shared product\r\n"),
+            "{mail}"
+        );
+        assert!(mail.contains("Please check\r\nthe weight\r\n"), "{mail}");
+        let path = mail
+            .split_once(&format!("http://127.0.0.1:{port}"))
+            .expect("a link to the record")
+            .1
+            .split_whitespace()
+            .next()
+            .unwrap();
+        assert!(path.starts_with("/erp/action-"), "{path}");
+        assert!(path.contains(&format!("?id={}&view_type=form", m.shared)));
+        assert_eq!(a.page_on(port, path).status, 200);
+        // The contact without a user still gets the notice of the Maildir, and only the contact.
+        let notices = || -> Vec<String> {
+            std::fs::read_dir(f.native.dir.path().join("test-maildir/new"))
+                .unwrap()
+                .map(|file| std::fs::read_to_string(file.unwrap().path()).unwrap())
+                .collect()
+        };
+        assert_eq!(notices().len(), 1);
+        assert!(notices()[0].contains("To: outsider@example.test\r\n"));
+
+        // Named on a record of another company, the user may read the message but not the record.
+        let closed = post(
+            f.user(Subject::Admin),
+            "product.template",
+            m.b,
+            "Closed price",
+            &[m.partner_a],
+        );
+        receipts(closed, "revoked", 1);
+
+        // A private conversation names its author and nothing else, also to an administrator.
+        let channel = "discuss.channel";
+        let id = success(&writer.rpc_on(
+            port,
+            channel,
+            "conversation_create",
+            json!({"name":"Hidden topic"}),
+        ))
+        .as_i64()
+        .unwrap();
+        success(&writer.rpc_on(
+            port,
+            channel,
+            "conversation_invite",
+            json!({"ids":[id],"user_id":a.id}),
+        ));
+        post(&writer, channel, id, "Hidden words", &[]);
+        let until = Instant::now() + Duration::from_secs(120);
+        while sent.lock().unwrap().len() < 2 {
+            assert!(Instant::now() < until, "no email of the conversation");
+            std::thread::sleep(Duration::from_millis(150));
+        }
+        let private = sent.lock().unwrap()[1].clone();
+        assert!(
+            private.contains("Subject: relay-writer sent you a private message\r\n"),
+            "{private}"
+        );
+        assert!(!private.contains("Hidden"), "{private}");
+        assert!(
+            private.contains(&format!("http://127.0.0.1:{port}/erp/action-")),
+            "{private}"
+        );
+        for (model, field) in [
+            ("mail.outgoing", "source_model"),
+            ("mail.outgoing.attempt", "outgoing_id.source_model"),
+        ] {
+            let of = |model_name: &str| {
+                success(&f.rpc(
+                    Subject::Admin,
+                    model,
+                    "search",
+                    json!({"domain":[[field,"=",model_name]]}),
+                ))
+                .as_array()
+                .unwrap()
+                .len()
+            };
+            assert_eq!(of(channel), 0, "{model}");
+            assert_eq!(of("product.template"), 2, "{model}");
+        }
+
+        replay_mail_events(f);
+        std::thread::sleep(Duration::from_secs(3));
+        assert_eq!(sent.lock().unwrap().len(), 2, "nothing is sent twice");
+        assert_eq!(notices().len(), 1);
+    });
 }
 
 #[test]

@@ -24,6 +24,13 @@ pub struct MailSmtpRelay {
     pub reply_to: Option<Arc<str>>,
     #[field(char)]
     pub test_recipient: Option<Arc<str>>,
+    /// Send this company's users their chatter notifications over this relay.
+    #[field(
+        boolean,
+        string = "Send notifications by email",
+        help = "Users of this company who receive notifications by email get the author, the record, the message and a link. A private conversation sends only the author and the link."
+    )]
+    pub send_notifications: bool,
 }
 
 #[methods(MailSmtpRelay, addon = "mail")]

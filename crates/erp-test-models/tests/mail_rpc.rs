@@ -3473,10 +3473,24 @@ async fn only_the_sender_reads_what_became_of_an_email() {
                 .await
                 .unwrap();
         }
+        // A follower was told of the email in a notification, which is not one of its addresses.
+        w.client
+            .execute(
+                "WITH receipt AS (INSERT INTO mail_notification (message_id, partner_id, transport, state) \
+                 VALUES ($1, $2, 'email', 'delivered') RETURNING id) \
+                 INSERT INTO mail_outgoing (message_id, company_id, recipient, subject, state, \
+                 attempts, smtp_message_id, notification_id) SELECT $1, c.id, 'otto@example.test', \
+                 'Notification', 'accepted', 1, 'notice', receipt.id FROM receipt, res_company c \
+                 ORDER BY c.id LIMIT 1",
+                &[&id, &w.otto.partner],
+            )
+            .await
+            .unwrap();
         sent.push(id);
     }
     let topics = thread_messages(DOC_A, w.doc_shared, json!({}));
     let page = fetch_ok(&w, w.ivy, topics.clone()).await.to_string();
+    assert!(!page.contains("otto@example.test"), "{page}");
     assert_eq!(page.matches("a@example.test").count(), 2, "{page}");
     assert_eq!(page.matches("SMTP 550").count(), 2, "{page}");
     let page = fetch_ok(&w, w.otto, topics.clone()).await;

@@ -17,7 +17,11 @@ mod report_frame;
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 
-use erp_addon_mail::outgoing::{Delivery, Envelope, PreparedSender, Transport, TransportService};
+use erp_addon_mail::outgoing::{
+    Delivery, Envelope, PreparedSender, Transport, TransportService, own_delivery_status,
+    queue_notifications,
+};
+use erp_addon_mail::{Body, PostRequest, Posted};
 use erp_modules::{AddonIndex, InitOptions, ModuleName, ModuleSystem};
 use erp_orm::jobs::{JobRunner, StepArgs, StepOutcome};
 use erp_orm::{
@@ -337,6 +341,81 @@ impl World {
             .collect();
         tx.rollback().await.unwrap();
         (state, notes)
+    }
+
+    /// Post `body` on a contact as the author and hand its receipts for `partners` to the queue,
+    /// as the server's fan-out does. Returns the message and the receipts.
+    async fn post(&self, contact: i64, body: &str, partners: &[i64]) -> (i64, Vec<i64>) {
+        let mut tx = self.begin(self.author).await;
+        let mut post = PostRequest::new(Body::Text(body.into()));
+        post.partner_ids = partners.to_vec();
+        let posted: Posted = open(&tx, "res.partner", contact)
+            .call(&mut tx, "message_post", (post,))
+            .await
+            .unwrap();
+        tx.commit().await.unwrap();
+        drop(tx);
+        (
+            posted.message_id,
+            self.receipts(posted.message_id, partners).await,
+        )
+    }
+
+    async fn receipts(&self, message: i64, partners: &[i64]) -> Vec<i64> {
+        let mut tx = self.server().await;
+        let receipts: Vec<i64> = tx
+            .query(
+                "INSERT INTO mail_notification(message_id,partner_id,transport,state)
+                 SELECT $1::bigint,p,'email','pending' FROM unnest($2::bigint[]) p RETURNING id::bigint",
+                &[&message, &partners],
+            )
+            .await
+            .unwrap()
+            .iter()
+            .map(|row| row.get(0))
+            .collect();
+        queue_notifications(&mut tx, &receipts).await.unwrap();
+        tx.commit().await.unwrap();
+        receipts
+    }
+
+    async fn server(&self) -> Transaction {
+        erp_testkit::begin_audited_fixture(&self.orm, SUPERUSER_ID)
+            .await
+            .unwrap()
+    }
+
+    async fn sql(&self, sql: &str) {
+        let mut tx = self.server().await;
+        tx.batch(sql).await.unwrap();
+        tx.commit().await.unwrap();
+    }
+
+    async fn contact_of(&self, user: i64, email: &str) -> i64 {
+        self.sql(&format!(
+            "UPDATE res_partner SET email='{email}' WHERE id=(SELECT partner_id FROM res_users WHERE id={user})"
+        ))
+        .await;
+        self.count(
+            "SELECT partner_id::bigint FROM res_users WHERE id=$1::bigint",
+            user,
+        )
+        .await
+    }
+
+    /// The state of a receipt, and the state and refusal of its email.
+    async fn receipt(&self, id: i64) -> (String, Option<String>, Option<String>) {
+        let mut tx = self.begin(self.author).await;
+        let rows = tx
+            .query(
+                "SELECT n.state::text,o.state::text,o.last_error::text FROM mail_notification n
+                   LEFT JOIN mail_outgoing o ON o.notification_id=n.id WHERE n.id=$1::bigint",
+                &[&id],
+            )
+            .await
+            .unwrap();
+        tx.rollback().await.unwrap();
+        (rows[0].get(0), rows[0].get(1), rows[0].get(2))
     }
 
     fn runner(&self) -> JobRunner {
@@ -1278,5 +1357,232 @@ fn the_sender_of_a_document_email_hears_that_it_did_not_arrive() {
         const FOLLOWERS: &str = "SELECT count(*) FROM mail_followers WHERE res_model='res.partner' AND res_id=$1::bigint";
         assert_eq!(world.count(FOLLOWERS, closed).await, 0);
         assert!(world.sent().is_empty());
+    });
+}
+
+#[test]
+fn a_notification_is_written_with_the_rights_of_its_recipient_when_it_is_sent() {
+    run(async {
+        let world = World::new().await;
+        world.relay(Mode::Accept);
+        let contact = world.customer(world.company).await;
+        let colleague = world
+            .contact_of(world.colleague, "colleague@example.test")
+            .await;
+        let pending = ("pending".to_owned(), None, None);
+
+        // Nothing changes without the option, and what waited is not sent once it is on.
+        let (_, early) = world.post(contact, "Before the relay", &[colleague]).await;
+        world
+            .sql(&format!(
+                "INSERT INTO mail_smtp_relay(name,company_id,profile,sender)
+                 VALUES ('Office',{},'office','office@example.test')",
+                world.company
+            ))
+            .await;
+        let (_, off) = world.post(contact, "Before the option", &[colleague]).await;
+        world
+            .sql("UPDATE mail_smtp_relay SET send_notifications=true")
+            .await;
+        world.work().await;
+        assert_eq!(world.receipt(early[0]).await, pending);
+        assert_eq!(world.receipt(off[0]).await, pending);
+        assert!(world.sent().is_empty());
+
+        // A contact without a user is never sent the text of a message.
+        let customer = world.customer(world.company).await;
+        world
+            .sql(&format!(
+                "UPDATE res_partner SET email='customer@example.test' WHERE id={customer}"
+            ))
+            .await;
+        let (message, receipts) = world
+            .post(
+                contact,
+                "Price is <b>5</b> & more\nSecond line",
+                &[colleague, customer],
+            )
+            .await;
+        let kept = world
+            .count(
+                "SELECT count(*) FROM mail_outgoing WHERE message_id=$1::bigint
+                    AND body IS NULL AND subject='Notification'",
+                message,
+            )
+            .await;
+        assert_eq!(kept, 1, "the queue holds no text");
+        world.work().await;
+        let sent = world.sent();
+        assert_eq!(sent.len(), 1);
+        assert_eq!(sent[0].recipient, "colleague@example.test");
+        assert_eq!(sent[0].subject, "author: Customer");
+        let body = &sent[0].body;
+        assert!(body.starts_with("author wrote on Customer:\n\n"), "{body}");
+        assert!(
+            body.contains("\n\nPrice is <b>5</b> & more\nSecond line\n\n"),
+            "{body}"
+        );
+        assert!(body.contains("https://erp.example.test/erp"), "{body}");
+        assert!(sent[0].html.is_none());
+        let accepted = ("delivered".to_owned(), Some("accepted".to_owned()), None);
+        assert_eq!(world.receipt(receipts[0]).await, accepted);
+        assert_eq!(world.receipt(receipts[1]).await, pending);
+
+        // The same receipts again are the same delivery.
+        let mut tx = world.server().await;
+        queue_notifications(&mut tx, &receipts).await.unwrap();
+        tx.commit().await.unwrap();
+        drop(tx);
+        world.work().await;
+        assert!(world.sent().is_empty());
+
+        // Two users of one mailbox get one email.
+        let author = world
+            .contact_of(world.author, "colleague@example.test")
+            .await;
+        let (_, shared) = world.post(contact, "Shared", &[colleague, author]).await;
+        world.work().await;
+        assert_eq!(world.sent().len(), 1);
+        for receipt in shared {
+            assert_eq!(world.receipt(receipt).await.0, "delivered");
+        }
+
+        // The recipient lost the record, the address or the option before the email left.
+        for (change, undo) in [
+            (
+                format!(
+                    "UPDATE res_partner SET company_id={} WHERE id={contact}",
+                    world.second
+                ),
+                format!(
+                    "UPDATE res_partner SET company_id={} WHERE id={contact}",
+                    world.company
+                ),
+            ),
+            (
+                format!("UPDATE res_partner SET email='new@example.test' WHERE id={colleague}"),
+                format!(
+                    "UPDATE res_partner SET email='colleague@example.test' WHERE id={colleague}"
+                ),
+            ),
+            (
+                "UPDATE mail_smtp_relay SET send_notifications=false".to_owned(),
+                "UPDATE mail_smtp_relay SET send_notifications=true".to_owned(),
+            ),
+        ] {
+            let (_, receipts) = world.post(contact, "Secret price", &[colleague]).await;
+            world.sql(&change).await;
+            world.work().await;
+            assert!(world.sent().is_empty(), "{change}");
+            assert_eq!(
+                world.receipt(receipts[0]).await,
+                (
+                    "revoked".to_owned(),
+                    Some("failed".to_owned()),
+                    Some("The recipient may not read this message by email any more.".to_owned())
+                ),
+                "{change}"
+            );
+            world.sql(&undo).await;
+        }
+        world.db.cleanup().await.unwrap();
+    });
+}
+
+#[test]
+fn a_notification_does_not_mix_with_the_email_of_its_document() {
+    run(async {
+        let world = World::new().await;
+        world.relay(Mode::Accept);
+        world
+            .sql(&format!(
+                "INSERT INTO mail_smtp_relay(name,company_id,profile,sender,send_notifications)
+                 VALUES ('Office',{},'office','office@example.test',true)",
+                world.company
+            ))
+            .await;
+        let contact = world.customer(world.company).await;
+        let colleague = world
+            .contact_of(world.colleague, "colleague@example.test")
+            .await;
+
+        // A follower hears of the email to the customer without receiving its files.
+        let offer = world.email(contact, "Offer 7").await;
+        world
+            .sql(&format!(
+                "INSERT INTO mail_outgoing_attachment(outgoing_id,filename,mime_type,content)
+                 VALUES ({offer},'Offer.pdf','application/pdf','%PDF'::bytea)"
+            ))
+            .await;
+        let message = world
+            .count(
+                "SELECT message_id::bigint FROM mail_outgoing WHERE id=$1::bigint",
+                offer,
+            )
+            .await;
+        world.receipts(message, &[colleague]).await;
+        world.work().await;
+        let sent = world.sent();
+        assert_eq!(sent.len(), 2);
+        for email in &sent {
+            let document = email.recipient == "customer@example.test";
+            assert_eq!(email.attachments.len(), usize::from(document));
+        }
+        let mut tx = world.office(&[world.company]).await;
+        let source = open(&tx, "res.partner", contact);
+        let Value::Json(own) = own_delivery_status(&mut tx, &source).await.unwrap() else {
+            panic!("a summary")
+        };
+        assert_eq!(*own, json!({"states":{"accepted":1}}));
+        tx.rollback().await.unwrap();
+        drop(tx);
+
+        // The relay did not confirm: no second submission, and no activity for the author.
+        world.relay(Mode::Silent);
+        let (_, silent) = world.post(contact, "Silent", &[colleague]).await;
+        world.work().await;
+        world.relay(Mode::Accept);
+        world.work().await;
+        assert!(world.sent().is_empty());
+        let (receipt, state, _) = world.receipt(silent[0]).await;
+        assert_eq!(
+            (receipt.as_str(), state.as_deref()),
+            ("failed", Some("uncertain"))
+        );
+        let email = world
+            .count(
+                "SELECT id::bigint FROM mail_outgoing WHERE notification_id=$1::bigint",
+                silent[0],
+            )
+            .await;
+        let mut tx = world.office(&[world.company]).await;
+        refused(
+            open(&tx, "mail.outgoing", email)
+                .call::<(), bool>(&mut tx, "action_retry", ())
+                .await
+                .map(drop),
+            "A notification is not sent again.",
+        );
+        tx.rollback().await.unwrap();
+        drop(tx);
+
+        // A job that is gone settles the receipt.
+        let (_, lost) = world.post(contact, "Lost", &[colleague]).await;
+        world
+            .sql(&format!(
+                "DELETE FROM erp_job j USING mail_outgoing m
+                  WHERE m.notification_id={} AND j.job_uuid=m.job_uuid::uuid",
+                lost[0]
+            ))
+            .await;
+        let mut tx = world.server().await;
+        erp_addon_mail::outgoing::recover_stopped(&mut tx)
+            .await
+            .unwrap();
+        tx.commit().await.unwrap();
+        drop(tx);
+        assert_eq!(world.receipt(lost[0]).await.0, "failed");
+        assert_eq!(world.told(email, contact).await.1, vec![]);
+        world.db.cleanup().await.unwrap();
     });
 }

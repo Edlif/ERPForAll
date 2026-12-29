@@ -12,6 +12,7 @@
       <button name="action_send_test" type="object" string="Send test email"/>
     </header><sheet><group><field name="name"/><field name="company_id"/><field name="profile"/>
       <field name="sender"/><field name="reply_to"/><field name="test_recipient"/>
+      <field name="send_notifications"/>
     </group></sheet></form></field>
   </record>
   <record id="smtp_relay_action" model="ir.actions.act_window">
