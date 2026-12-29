@@ -174,9 +174,11 @@ order. It requires read access to the order and its lines and the Accounting Use
 the wizard `sale.advance.payment.inv` also drafts for a salesperson, while the setting
 `sale.salesperson_draft_invoices` is on: after the caller's own write check on the order and its
 company, the draft is created with elevated rights and a notification is returned instead of the
-invoice. The admitted company is applied to a new clean context before
-creating a draft. The web action normalizer accepts a single-record form dialog (`target=new`) bound to
-`account.view_invoice_form` and the created invoice ID.
+invoice. A request can name only an order that its author may read, and a salesperson's request that
+sets `confirm_excess` or `override_deduction` is refused with an access error. The admitted company
+is applied to a new clean context before creating a draft. The web action normalizer accepts a
+single-record form dialog (`target=new`) bound to `account.view_invoice_form` and the created
+invoice ID.
 The setting `sale.max_invoice_source_rows` bounds each source-line and tax-association scan
 (default 10,000, range 1–100,000). A tax hidden by a record rule refuses the invoice. Select
 **Technical → System Parameters** to change the bound. Quantity rounding uses Product Unit

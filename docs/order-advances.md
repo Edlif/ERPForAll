@@ -57,7 +57,8 @@ and shows no tax. The 33.00 with tax waits for the taxed goods.
 When all goods with the taxes of an advance are billed and part of that advance is still
 open, the next document first deducts what its own goods can take. It stops only if an amount
 is still due after that, and names the open amount. Credit that advance, or enter the amount
-to deduct. **Change proportional deduction** accepts a gross override, including zero. It uses
+to deduct. For a sales order an Accounting User does either.
+**Change proportional deduction** accepts a gross override, including zero. It uses
 the advance with the same taxes as the goods first, then advances that have no goods left to
 bill, up to the document total. An advance whose goods are still to be billed is not
 available. The error names the largest possible amount. On a purchase order select

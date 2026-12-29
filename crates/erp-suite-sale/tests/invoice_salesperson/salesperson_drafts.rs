@@ -307,6 +307,8 @@ fn a_salesperson_leaves_the_order_limit_and_the_deduction_to_accounting() {
                 }
                 let denied = result.unwrap_err();
                 assert_eq!(denied.kind(), ErrorKind::Access, "{denied}");
+                let message = "Only an Accounting User can allow";
+                assert!(denied.to_string().contains(message), "{denied}");
                 assert!(drafts(&mut tx, &order.ids()).await.is_empty());
             }
             tx.rollback().await.unwrap();
