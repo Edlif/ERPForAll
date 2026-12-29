@@ -1,0 +1,11 @@
+name = "Accounting Exceptions"
+summary = "Checks posted journal entries for amounts, accounts, copies and bank changes that look wrong"
+description = "An hourly job reads the entries posted in the companies that are set up for it, as the internal user this addon ships. Each finding is stored with its evidence for an accountant to review. The check never changes or blocks a document."
+version = "1.0.0"
+license = "MIT OR Apache-2.0"
+author = "ERPForAll"
+category = "Accounting"
+depends = ["base", "web", "account"]
+exact_only = true
+icon = "lucide:shield-check"
+data = ["security/ir.access.csv", "data/res.partner.csv", "data/res.users.csv"]

@@ -96,6 +96,7 @@ For example, choose **CRM** and **Period Grid** to compare sales quotas. With bo
 | Accounting Approvals | [`account_approvals`](account_approvals/manifest.toml) | — | `account`, `approvals` | — |
 | Accounting Reports | [`account_reporting`](account_reporting/manifest.toml) | Accounting & Reports | `account`, `analytic`, `reporting` | — |
 | [Shareholders & Dividends](account_dividend/README.md) | [`account_dividend`](account_dividend/manifest.toml) | — | `account`, `reporting`, `web` | — |
+| Accounting Exceptions | [`account_exceptions`](account_exceptions/manifest.toml) | — | `account`, `web` | — |
 | Deferral Scheduler | [`account_deferral_scheduler`](account_deferral_scheduler/manifest.toml) | — | `account` | — |
 | Customer and Vendor Maps | [`account_map`](account_map/manifest.toml) | — | `account`, `web_map` | Yes |
 | Analytic Accounting | [`analytic`](analytic/manifest.toml) | — | — | — |

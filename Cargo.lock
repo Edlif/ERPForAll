@@ -1588,6 +1588,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "erp-addon-account-exceptions"
+version = "1.2.2"
+dependencies = [
+ "erp-addon-base",
+ "erp-sdk",
+ "toml 0.8.23",
+]
+
+[[package]]
 name = "erp-addon-account-htap"
 version = "1.2.2"
 dependencies = [
@@ -2738,6 +2747,7 @@ dependencies = [
  "erp-addon-account-approvals",
  "erp-addon-account-deferral-scheduler",
  "erp-addon-account-dividend",
+ "erp-addon-account-exceptions",
  "erp-addon-account-htap",
  "erp-addon-account-mail",
  "erp-addon-account-reporting",
@@ -3335,6 +3345,7 @@ dependencies = [
  "erp-addon-account-approvals",
  "erp-addon-account-deferral-scheduler",
  "erp-addon-account-dividend",
+ "erp-addon-account-exceptions",
  "erp-addon-account-htap",
  "erp-addon-account-reporting",
  "erp-addon-analytic",

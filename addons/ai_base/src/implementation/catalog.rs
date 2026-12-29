@@ -306,6 +306,12 @@ pub fn coverage(addon: &str) -> Coverage {
             "Choose on the company accounting form which companies have their due recognition periods posted automatically.",
             "Start a test deferral schedule with a due period and verify that the hourly job posts it, or records its reason on the schedule.",
         ),
+        "account_exceptions" => (
+            "Accounting exceptions",
+            "account.exception.config",
+            "Choose for each company the date to check entries from, the number of findings, the amount to ignore and the journals to leave out.",
+            "Post a test entry in the company and verify that Last checked moves with the next hourly check.",
+        ),
         "purchase_mail" => (
             "Purchase collaboration",
             "purchase.order",

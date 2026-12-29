@@ -62,6 +62,8 @@ erp-addon-account-mail.workspace = true
 # hourly posting of due deferral periods (opt-in, ships its scheduler user)
 erp-addon-account-deferral-scheduler.workspace = true
 erp-addon-account-dividend.workspace = true
+# hourly check of posted entries (ships the user it runs as)
+erp-addon-account-exceptions.workspace = true
 erp-addon-purchase-mail.workspace = true
 erp-addon-purchase-payment-status.workspace = true
 erp-addon-purchase-three-way-match.workspace = true

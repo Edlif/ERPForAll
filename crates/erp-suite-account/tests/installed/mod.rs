@@ -63,6 +63,7 @@ pub(super) fn system(pool: erp_testkit::deadpool_postgres::Pool) -> ModuleSystem
             &erp_addon_account_deferral_scheduler::ADDON,
             &erp_addon_reporting::ADDON,
             &erp_addon_account_dividend::ADDON,
+            &erp_addon_account_exceptions::ADDON,
         ])
         .require_sql_objects([&erp_addon_account::reconcile::history_guard::MANIFEST])
         .require_sql_uninstall_guards([&erp_addon_account::reconcile::history_guard::UNINSTALL])
