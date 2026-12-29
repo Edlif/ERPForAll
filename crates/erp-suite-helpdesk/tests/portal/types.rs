@@ -344,6 +344,15 @@ fn an_agent_classifies_tickets_without_changing_who_handles_them() {
             )
             .await;
             assert_eq!(answer["messages"] == json!([]), accepted, "{answer}");
+            if accepted {
+                let imported = answer["ids"][0].as_i64().unwrap();
+                let imported = browse(&tx, "helpdesk.ticket", imported);
+                assert_eq!(
+                    imported.cell(&mut tx, "type_id").await.unwrap(),
+                    Cell::Id(problem),
+                    "{field}"
+                );
+            }
         }
     });
 }
