@@ -4,7 +4,8 @@
 //!
 //! People hold no right to write findings. Each method checks the group and that its caller may
 //! read the finding, and then writes by SQL ([`store::review`]). "No action needed" teaches the
-//! check, which looks up the findings that are in that state when it runs.
+//! check, which looks up the findings that are in that state when it runs. For a changed bank
+//! account it says that the account was verified.
 
 use erp_addon_base::ir_actions::IrActionsServer;
 use erp_addon_base::server_action::{ActionResult, RunnerCtx};
@@ -75,7 +76,6 @@ async fn decide_chosen(mut ctx: RunnerCtx<'_>, step: Step) -> Result<Option<Acti
             "None of the chosen exceptions waits for a review.",
         ));
     }
-    let done = i64::try_from(done).map_err(|_| Error::invariant("Too many exceptions."))?;
     let skipped =
         i64::try_from(chosen.len()).map_err(|_| Error::invariant("Too many exceptions."))? - done;
     let mut message = counted(done, "exception", "exceptions");
@@ -117,10 +117,10 @@ async fn take(
     let exception = this.ensure_one()?.as_records();
     only_accounting_users(tx, this.env(), "review exceptions").await?;
     exception.check_access(tx, Operation::Read).await?;
-    if step == Step::Reopened && store::found_again(tx, exception.int()?).await? {
-        return Err(Error::user(
-            "This was found again after it was closed. Review the newer exception.",
-        ));
+    if step == Step::Reopened
+        && let Some(reason) = store::stays_decided(tx, exception.int()?).await?
+    {
+        return Err(Error::user(reason));
     }
     if store::review(tx, exception, step, note).await? == 0 {
         return Err(Error::user(refusal));

@@ -775,7 +775,7 @@ async fn texts_body() {
             .to_string(),
     );
     let bill = ("move_type", "'in_invoice'");
-    let cases: [(Columns, &str, &str, &str); 5] = [
+    let cases: [(Columns, &str, &str, &str); 6] = [
         (
             &[
                 bill,
@@ -844,6 +844,19 @@ async fn texts_body() {
             "New account ending in 5678",
             "The bank account of Contoh Supplier was added. It ends in 5678. Confirm the account \
              with the vendor through a known contact before you pay.",
+        ),
+        (
+            &[
+                bill,
+                ("kind", "'bank'"),
+                ("partner_id", &vendor),
+                ("bank_number", "'1234565678'"),
+                ("bank_previous", "'1234565678'"),
+            ],
+            "Vendor bank account changed",
+            "Other holder, account ending in 5678",
+            "The bank account of Contoh Supplier has another holder since a change. It ends in \
+             5678. Confirm the account with the vendor through a known contact before you pay.",
         ),
     ];
     for (index, (facts, kind, reason, summary)) in cases.into_iter().enumerate() {

@@ -12,10 +12,14 @@ use erp_sdk::serde_json::json;
 use erp_sdk::{BigInt, ErrorKind};
 
 use crate::rules::Limits;
-use crate::{copies, db, detect, store};
+use crate::{banks, copies, db, detect, store};
 
 /// How many days before the business date an entry may be dated to be checked.
 pub(crate) const WINDOW_DAYS: i32 = 92;
+/// A write becomes visible when its transaction commits, but carries the time that one started.
+/// The 15 minutes let it commit before the check reads past that time: no transaction that posts
+/// an entry or changes a bank account is expected to live longer.
+const SETTLED: &str = "now() AT TIME ZONE 'UTC' - interval '15 minutes'";
 /// Longest error kept on a company.
 const ERROR_CHARS: usize = 2000;
 
@@ -67,13 +71,17 @@ pub(crate) struct Company {
     pub(crate) check_amount: bool,
     pub(crate) check_account: bool,
     check_duplicate: bool,
+    check_bank: bool,
     pub(crate) excluded_journals: Vec<i64>,
 }
 
 /// Where the reading of a company goes on.
+#[derive(Clone, Copy)]
 pub(crate) struct Cursor {
     mark: Option<DateTime>,
     after: Option<i64>,
+    /// Bank accounts written before it were compared; empty when none ever was.
+    bank_mark: Option<DateTime>,
 }
 
 /// What one chunk of a company did.
@@ -96,7 +104,7 @@ pub(crate) async fn companies(
                     transaction_timestamp() AT TIME ZONE 'UTC', r.currency_id::int8, \
                     COALESCE(y.decimal_places, 2)::int4, c.sensitivity::text, \
                     COALESCE(c.min_impact, 0), c.check_amount IS TRUE, c.check_account IS TRUE, \
-                    c.check_duplicate IS TRUE, \
+                    c.check_duplicate IS TRUE, c.check_bank IS TRUE, \
                     ARRAY(SELECT x.account_journal_id::int8 \
                           FROM account_exception_config_account_journal_rel x \
                           WHERE x.account_exception_config_id = c.id) \
@@ -121,7 +129,8 @@ pub(crate) async fn companies(
             check_amount: row.try_get(8).map_err(db)?,
             check_account: row.try_get(9).map_err(db)?,
             check_duplicate: row.try_get(10).map_err(db)?,
-            excluded_journals: row.try_get(11).map_err(db)?,
+            check_bank: row.try_get(11).map_err(db)?,
+            excluded_journals: row.try_get(12).map_err(db)?,
         })
     })
     .collect()
@@ -142,7 +151,7 @@ pub(crate) async fn lock(tx: &mut Transaction, company: &Company) -> Result<Opti
     .await?;
     let rows = tx
         .query(
-            "SELECT mark, after_id FROM account_exception_scan WHERE company_id = $1 \
+            "SELECT mark, after_id, bank_mark FROM account_exception_scan WHERE company_id = $1 \
              FOR NO KEY UPDATE SKIP LOCKED",
             &[&company.id],
         )
@@ -152,6 +161,7 @@ pub(crate) async fn lock(tx: &mut Transaction, company: &Company) -> Result<Opti
             Ok(Cursor {
                 mark: row.try_get(0).map_err(db)?,
                 after: row.try_get(1).map_err(db)?,
+                bank_mark: row.try_get(2).map_err(db)?,
             })
         })
         .transpose()
@@ -182,14 +192,11 @@ pub(crate) async fn chunk(
     let from = company
         .scan_from
         .max(Date::from_days(today.days() - WINDOW_DAYS));
-    // An entry becomes visible when its posting commits, but carries the time its transaction
-    // started. The 15 minutes let it commit before the cursor passes that time: no transaction
-    // that posts is expected to live longer.
     let entries = tx
         .query(
             &format!(
                 "SELECT id::int8, stamp FROM ({POSTED_SINCE}) e \
-                 WHERE stamp <= now() AT TIME ZONE 'UTC' - interval '15 minutes' \
+                 WHERE stamp <= {SETTLED} \
                  ORDER BY stamp, id LIMIT $5"
             ),
             &[&company.id, &from, &cursor.mark, &cursor.after, &limit],
@@ -201,7 +208,7 @@ pub(crate) async fn chunk(
         .collect::<Result<_>>()?;
     let checked =
         i64::try_from(ids.len()).map_err(|_| Error::invariant("Too many entries in one step."))?;
-    let found = if ids.is_empty() {
+    let mut found = if ids.is_empty() {
         0
     } else {
         let kinds: Vec<&str> = [
@@ -219,27 +226,30 @@ pub(crate) async fn chunk(
         store::close_missing(tx, company, &ids, &kinds, &findings).await?;
         store::store(tx, company, findings).await?
     };
-    if checked < limit {
-        // the last step of the company in this run
+    // the last step of the company in this run
+    let last = checked < limit;
+    let banks_read = last && company.check_bank;
+    if last {
         store::close_undone(tx, company).await?;
     }
-    let next = match entries.last() {
-        Some(row) => Cursor {
-            after: Some(row.try_get(0).map_err(db)?),
-            mark: Some(row.try_get(1).map_err(db)?),
-        },
-        None => Cursor {
-            mark: cursor.mark,
-            after: cursor.after,
-        },
-    };
+    if banks_read {
+        found += banks::changed(tx, company, cursor.bank_mark).await?;
+    }
+    let mut next = *cursor;
+    if let Some(row) = entries.last() {
+        next.after = Some(row.try_get(0).map_err(db)?);
+        next.mark = Some(row.try_get(1).map_err(db)?);
+    }
     let uid = tx.env().uid();
     tx.execute(
-        "UPDATE account_exception_scan SET mark = $2, after_id = $3, last_error = NULL, \
-                last_scan = now() AT TIME ZONE 'UTC', \
-                write_uid = $4, write_date = now() AT TIME ZONE 'UTC' \
-         WHERE company_id = $1",
-        &[&company.id, &next.mark, &next.after, &uid],
+        &format!(
+            "UPDATE account_exception_scan SET mark = $2, after_id = $3, last_error = NULL, \
+                    bank_mark = CASE WHEN $5 THEN {SETTLED} ELSE bank_mark END, \
+                    last_scan = now() AT TIME ZONE 'UTC', \
+                    write_uid = $4, write_date = now() AT TIME ZONE 'UTC' \
+             WHERE company_id = $1"
+        ),
+        &[&company.id, &next.mark, &next.after, &uid, &banks_read],
     )
     .await?;
     written(tx).await?;

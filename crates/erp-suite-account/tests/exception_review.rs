@@ -8,26 +8,17 @@
 mod exception_fixture;
 #[allow(dead_code, reason = "shared installation fixture")]
 mod installed;
-use erp_addon_base::ir_actions::{ActionId, get_bindings};
-use erp_addon_base::server_action::{RunRequest, run_server_action};
+use erp_addon_base::ir_actions::get_bindings;
 use erp_sdk::prelude::*;
 use erp_sdk::serde_json::{Value as Json, json};
-use erp_sdk::{Command, ErrorKind, Orm, RealId, SUPERUSER_ID};
+use erp_sdk::{Command, ErrorKind, SUPERUSER_ID};
 use exception_fixture::{
-    MANY, PRICES, Shop, begin, events, facts, finding, history, install, leg, named, one, shop,
-    sold,
+    MANY, PRICES, Shop, answer, begin, bulk, events, exceptions, facts, finding, hide, history,
+    install, leg, named, next, one, person, reopen, shop, sold,
 };
-use installed::{big_stack, policy_orm, rec, text, user, xml_id};
+use installed::{big_stack, policy_orm, rec, text, xml_id};
 
 const DECISION: &str = "state reviewed_by note";
-
-fn exceptions(tx: &Transaction, ids: &[i64]) -> Records {
-    tx.env()
-        .records("account.exception")
-        .unwrap()
-        .browse(ids.iter().copied())
-        .unwrap()
-}
 
 async fn correct(tx: &mut Transaction, id: i64, note: Option<&str>) -> Result<()> {
     let note = note.map(str::to_owned);
@@ -37,21 +28,6 @@ async fn correct(tx: &mut Transaction, id: i64, note: Option<&str>) -> Result<()
             .await
     })
     .await
-}
-
-/// `method` with the answer of its prompt.
-async fn answer(tx: &mut Transaction, id: i64, method: &'static str, note: &str) -> Result<()> {
-    tx.savepoint(async |tx| {
-        exceptions(tx, &[id])
-            .call(tx, method, (note.to_owned(),))
-            .await
-    })
-    .await
-}
-
-async fn reopen(tx: &mut Transaction, id: i64) -> Result<()> {
-    tx.savepoint(async |tx| exceptions(tx, &[id]).call(tx, "action_reopen", ()).await)
-        .await
 }
 
 /// What `method` opens, as the web client gets it.
@@ -70,28 +46,6 @@ async fn opened(tx: &mut Transaction, id: i64, method: &'static str) -> Result<J
         panic!("an action was expected, not {action:?}");
     };
     Ok(Json::clone(&action))
-}
-
-/// Runs the bound action `name` on `ids` and returns what it says.
-async fn bulk(tx: &mut Transaction, name: &str, ids: &[i64]) -> Result<String> {
-    let action = ActionId::new(xml_id(tx, "account_exceptions", name).await).unwrap();
-    let ids: Vec<RealId> = ids.iter().map(|id| RealId::new(*id).unwrap()).collect();
-    let result = tx
-        .savepoint(async |tx| {
-            let env = tx.env();
-            let request = RunRequest::new(action, "account.exception", &ids);
-            run_server_action(tx, &env, &request).await
-        })
-        .await?;
-    let result = result.unwrap().into_value();
-    assert_eq!(result["tag"], "display_notification");
-    Ok(result["params"]["message"].as_str().unwrap().to_owned())
-}
-
-/// A user of `company` in an accounting group.
-async fn person(tx: &mut Transaction, company: i64, group: &str, name: &str) -> i64 {
-    let group = xml_id(tx, "account", group).await;
-    user(tx, company, group, name).await
 }
 
 async fn entry(tx: &mut Transaction, s: &Shop) -> i64 {
@@ -286,29 +240,7 @@ async fn access_body() {
     let id = finding(&mut tx, s.company, shown, &duplicate).await;
     let secret = finding(&mut tx, s.company, hidden, &[]).await;
     // the second entry is confidential
-    let model: i64 = tx
-        .query(
-            "SELECT id::int8 FROM ir_model WHERE model = 'account.move'",
-            &[],
-        )
-        .await
-        .unwrap()[0]
-        .get(0);
-    tx.env()
-        .records("ir.access")
-        .unwrap()
-        .create(
-            &mut tx,
-            vec![
-                RawVals::new()
-                    .set_cell("name", text("A confidential entry"))
-                    .set_cell("model_id", Cell::Id(model))
-                    .set_cell("operation", text("r"))
-                    .set_cell("domain", text(&format!("[('id', '!=', {hidden})]"))),
-            ],
-        )
-        .await
-        .unwrap();
+    hide(&mut tx, hidden).await;
     // an administrator offers one of the bound actions to the readers, who still decide nothing
     let action = xml_id(&mut tx, "account_exceptions", "action_mark_corrected").await;
     let readers = xml_id(&mut tx, "account", "group_account_readonly").await;
@@ -463,12 +395,6 @@ async fn twice_body() {
     assert_eq!(refused.kind(), ErrorKind::UserError);
     assert_eq!(events(&mut again, &[accrual]).await.len(), 1);
     again.rollback().await.unwrap();
-}
-
-/// Commits, and starts the next request of `user`.
-async fn next(orm: &Orm, tx: &mut Transaction, user: i64) -> Transaction {
-    tx.commit().await.unwrap();
-    begin(orm, user).await
 }
 
 #[test]

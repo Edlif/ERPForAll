@@ -1,12 +1,14 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 //! An installation with Accounting Exceptions, the books of a company, and the check itself.
+use erp_addon_base::ir_actions::ActionId;
+use erp_addon_base::server_action::{RunRequest, run_server_action};
 use erp_sdk::jobs::{StepArgs, StepOutcome};
 use erp_sdk::prelude::*;
 use erp_sdk::serde_json::Value as Json;
-use erp_sdk::{Command, Orm, UserId};
+use erp_sdk::{Command, Orm, RealId, UserId};
 use erp_testkit::TestDb;
 
-use super::installed::{self, account, company, journal, text, xml_id};
+use super::installed::{self, account, company, journal, text, user, xml_id};
 
 pub const KIND: &str = "account_exceptions.scan";
 pub const CONFIG: &str = "account.exception.config";
@@ -430,4 +432,78 @@ pub async fn finding(tx: &mut Transaction, company: i64, entry: i64, extra: Colu
         .await
         .unwrap();
     id
+}
+
+pub fn exceptions(tx: &Transaction, ids: &[i64]) -> Records {
+    tx.env()
+        .records("account.exception")
+        .unwrap()
+        .browse(ids.iter().copied())
+        .unwrap()
+}
+
+/// `method` with the answer of its prompt.
+pub async fn answer(tx: &mut Transaction, id: i64, method: &'static str, note: &str) -> Result<()> {
+    tx.savepoint(async |tx| {
+        exceptions(tx, &[id])
+            .call(tx, method, (note.to_owned(),))
+            .await
+    })
+    .await
+}
+
+pub async fn reopen(tx: &mut Transaction, id: i64) -> Result<()> {
+    tx.savepoint(async |tx| exceptions(tx, &[id]).call(tx, "action_reopen", ()).await)
+        .await
+}
+
+/// Runs the bound action `name` on `ids` and returns what it says.
+pub async fn bulk(tx: &mut Transaction, name: &str, ids: &[i64]) -> Result<String> {
+    let action = ActionId::new(xml_id(tx, "account_exceptions", name).await).unwrap();
+    let ids: Vec<RealId> = ids.iter().map(|id| RealId::new(*id).unwrap()).collect();
+    let result = tx
+        .savepoint(async |tx| {
+            let env = tx.env();
+            let request = RunRequest::new(action, "account.exception", &ids);
+            run_server_action(tx, &env, &request).await
+        })
+        .await?;
+    let result = result.unwrap().into_value();
+    assert_eq!(result["tag"], "display_notification");
+    Ok(result["params"]["message"].as_str().unwrap().to_owned())
+}
+
+/// A user of `company` in an accounting group.
+pub async fn person(tx: &mut Transaction, company: i64, group: &str, name: &str) -> i64 {
+    let group = xml_id(tx, "account", group).await;
+    user(tx, company, group, name).await
+}
+
+/// Commits, and starts the next request of `user`.
+pub async fn next(orm: &Orm, tx: &mut Transaction, user: i64) -> Transaction {
+    tx.commit().await.unwrap();
+    begin(orm, user).await
+}
+
+/// Makes `entry` a confidential one, which nobody but the superuser reads.
+pub async fn hide(tx: &mut Transaction, entry: i64) {
+    let model: i64 = tx
+        .query(
+            "SELECT id::int8 FROM ir_model WHERE model = 'account.move'",
+            &[],
+        )
+        .await
+        .unwrap()[0]
+        .get(0);
+    let rule = RawVals::new()
+        .set_cell("name", text("A confidential entry"))
+        .set_cell("model_id", Cell::Id(model))
+        .set_cell("operation", text("r"))
+        .set_cell("domain", text(&format!("[('id', '!=', {entry})]")));
+    tx.env()
+        .records("ir.access")
+        .unwrap()
+        .create(tx, vec![rule])
+        .await
+        .unwrap();
 }

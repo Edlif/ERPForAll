@@ -324,7 +324,7 @@ pub struct Event {
     pub note: Option<Arc<str>>,
 }
 
-/// The verified number and holder of a vendor bank account, and a change nobody verified yet. No
+/// The verified number, holder and owner of a bank account, and a change nobody verified yet. No
 /// access row: only the check and the review use it.
 #[model(
     name = "account.exception.bank",
@@ -361,7 +361,7 @@ pub struct VerifiedBank {
         string = "Partner"
     )]
     pub partner_id: Option<RecId>,
-    /// Without separators, in capitals.
+    /// Without separators, in capitals. Empty for an account that was never verified.
     #[field(char, readonly = true, string = "Account Number")]
     pub number: Option<Arc<str>>,
     #[field(char, readonly = true, string = "Holder Name")]
@@ -370,6 +370,15 @@ pub struct VerifiedBank {
     pub pending_number: Option<Arc<str>>,
     #[field(char, readonly = true, string = "Unverified Holder Name")]
     pub pending_holder: Option<Arc<str>>,
+    #[field(
+        many2one,
+        comodel = "res.partner",
+        readonly = true,
+        index = false,
+        string = "Unverified Partner"
+    )]
+    pub pending_partner_id: Option<RecId>,
+    /// Empty when nothing waits to be verified.
     #[field(datetime, readonly = true, string = "Changed On")]
     pub changed_on: Option<DateTime>,
     #[field(

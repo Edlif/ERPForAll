@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 //! Exceptions in posted journal entries. An hourly job, run as the internal user this addon
 //! ships, reads the entries posted since its last run in each company that is set up for it
-//! (`account.exception.config`) and keeps what it finds, with the evidence, for an accountant to
-//! review (`account.exception`). It never changes or blocks a document, and nothing of it runs
-//! while an entry is posted.
+//! (`account.exception.config`), and the vendor bank accounts that changed since, and keeps what it
+//! finds, with the evidence, for an accountant to review (`account.exception`). It never changes or
+//! blocks a document, and nothing of it runs while an entry is posted.
 
 use std::time::Duration;
 
@@ -18,6 +18,7 @@ erp_sdk::addon!(
     depends = ["base", "web", "account"]
 );
 
+mod banks;
 mod config;
 mod copies;
 mod detect;

@@ -8,11 +8,11 @@ use std::sync::LazyLock;
 use erp_sdk::prelude::*;
 use erp_sdk::serde_json::Value as Json;
 
-use crate::db;
 use crate::scan::Company;
+use crate::{banks, db};
 
 /// What the check writes on a finding.
-const EVIDENCE: [&str; 25] = [
+const EVIDENCE: [&str; 30] = [
     "kind",
     "signature",
     "confidence",
@@ -31,6 +31,11 @@ const EVIDENCE: [&str; 25] = [
     "impact",
     "expected_account_id",
     "related_move_id",
+    "partner_bank_id",
+    "bank_number",
+    "bank_previous",
+    "changed_on",
+    "changed_by",
     "basis_level",
     "basis_count",
     "basis_from",
@@ -40,10 +45,10 @@ const EVIDENCE: [&str; 25] = [
     "accept_key",
 ];
 
-const NOW: &str = "now() AT TIME ZONE 'UTC'";
+pub(crate) const NOW: &str = "now() AT TIME ZONE 'UTC'";
 
 /// Adds the history row of each finding of `rows` (`id`, `action`), with the SQL value `note`.
-fn told(rows: &str, note: &str) -> String {
+pub(crate) fn told(rows: &str, note: &str) -> String {
     format!(
         "INSERT INTO account_exception_event \
            (exception_id, action, note, user_id, date, \
@@ -153,7 +158,8 @@ pub(crate) async fn close_undone(tx: &mut Transaction, company: &Company) -> Res
     after_closing(tx, closed).await
 }
 
-fn closing(condition: &str) -> String {
+/// Closes the open findings `e` of company `$1` that meet the condition, as user `$2`.
+pub(crate) fn closing(condition: &str) -> String {
     format!(
         "WITH closed AS ( \
            UPDATE account_exception e SET state = 'closed', write_uid = $2, write_date = {NOW} \
@@ -163,7 +169,7 @@ fn closing(condition: &str) -> String {
     )
 }
 
-async fn after_closing(tx: &mut Transaction, closed: u64) -> Result<()> {
+pub(crate) async fn after_closing(tx: &mut Transaction, closed: u64) -> Result<()> {
     if closed == 0 {
         return Ok(());
     }
@@ -181,13 +187,14 @@ pub(crate) enum Step {
 
 /// Takes the step on those of the `exceptions` that are in a state for it, adds it to their
 /// history and returns how many they were. The caller has checked who asks. A step that was taken
-/// already is not taken again, so a repeated request changes nothing.
+/// already is not taken again, so a repeated request changes nothing. "No action needed" on a
+/// changed bank account verifies the account ([`banks::verify`]).
 pub(crate) async fn review(
     tx: &mut Transaction,
     exceptions: &Records,
     step: Step,
     note: Option<&str>,
-) -> Result<u64> {
+) -> Result<i64> {
     let decided = |state: &str| {
         format!(
             "state = '{state}', reviewed_by = $2, reviewed_on = {NOW}, note = COALESCE($3, e.note)"
@@ -204,36 +211,57 @@ pub(crate) async fn review(
         Step::Note => ("note = $3".to_owned(), "e.note IS DISTINCT FROM $3", "note"),
     };
     tx.flush().await?;
-    let done = tx
-        .execute(
+    let done: Vec<i64> = tx
+        .query(
             &format!(
                 "WITH reviewed AS ( \
                    UPDATE account_exception e SET {change}, write_uid = $2, write_date = {NOW} \
                    WHERE e.id = ANY($1::int8[]) AND {when} \
-                   RETURNING e.id, '{action}' AS action) {}",
+                   RETURNING e.id, '{action}' AS action) {} RETURNING exception_id::int8",
                 told("reviewed", "$3::text")
             ),
             &[&exceptions.ids(), &exceptions.env().uid(), &note],
         )
-        .await?;
-    if done > 0 {
-        changed(tx).await?;
+        .await?
+        .iter()
+        .map(|row| row.try_get(0).map_err(db))
+        .collect::<Result<_>>()?;
+    if done.is_empty() {
+        return Ok(0);
     }
-    Ok(done)
+    if step == Step::NoAction {
+        banks::verify(tx, &done).await?;
+    }
+    changed(tx).await?;
+    i64::try_from(done.len()).map_err(|_| Error::invariant("Too many exceptions."))
 }
 
-/// Whether the mistake of a closed finding is recorded once more, which the check does when it
-/// comes back.
-pub(crate) async fn found_again(tx: &mut Transaction, exception: i64) -> Result<bool> {
+/// Why a finding cannot be opened again, whatever its caller may do: its mistake was recorded once
+/// more after it was closed, or it verified a bank account, which later checks rely on.
+pub(crate) async fn stays_decided(
+    tx: &mut Transaction,
+    exception: i64,
+) -> Result<Option<&'static str>> {
     let rows = tx
         .query(
-            "SELECT 1 FROM account_exception e JOIN account_exception o \
-               ON o.company_id = e.company_id AND o.signature = e.signature AND o.id <> e.id \
-             WHERE e.id = $1 AND e.state = 'closed' AND o.state <> 'closed'",
+            "SELECT e.state::text FROM account_exception e \
+             WHERE e.id = $1 AND (e.state = 'valid' AND e.kind = 'bank' \
+                OR e.state = 'closed' AND EXISTS (SELECT 1 FROM account_exception o \
+                     WHERE o.company_id = e.company_id AND o.signature = e.signature \
+                       AND o.id <> e.id AND o.state <> 'closed'))",
             &[&exception],
         )
         .await?;
-    Ok(!rows.is_empty())
+    let Some(row) = rows.first() else {
+        return Ok(None);
+    };
+    let state: &str = row.try_get(0).map_err(db)?;
+    Ok(Some(if state == "valid" {
+        "The bank account was verified, so this exception stays as it is. A later change raises a \
+         new one."
+    } else {
+        "This was found again after it was closed. Review the newer exception."
+    }))
 }
 
 /// Drops the cached findings, and what the settings show of them.
