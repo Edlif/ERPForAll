@@ -1059,6 +1059,45 @@ fn consent_keeps_the_latest_decision_and_events_count_on_the_company_day() {
 }
 
 #[test]
+fn the_administrator_opens_the_document_and_the_job_of_an_outgoing_email() {
+    run(async {
+        let world = World::new().await;
+        world.relay(Mode::Accept);
+        let contact = world.customer(world.company).await;
+        let email = world.email(contact, "Offer 7").await;
+        // The job waits in the queue; once it has run, only its history is left.
+        for job in ["ir.job", "ir.job.run"] {
+            let mut tx = world.office(&[world.company]).await;
+            let row = open(&tx, "mail.outgoing", email);
+            for (button, name, model) in [
+                ("action_open_document", "Source document", "res.partner"),
+                ("action_open_job", "Job history", job),
+            ] {
+                let answer: Value = row.call(&mut tx, button, ()).await.unwrap();
+                let shown: Value = row
+                    .call(&mut tx, "erp_normalize_action_result", (1_u64, answer))
+                    .await
+                    .unwrap();
+                let Value::Json(shown) = shown else {
+                    panic!("a web action envelope")
+                };
+                let shown = &shown["result"];
+                assert_eq!(shown["kind"], "current_window", "{shown}");
+                assert_eq!(shown["name"], name);
+                assert_eq!(shown["model"], model);
+                assert_eq!(shown["views"][0]["type"], "form");
+                if button == "action_open_document" {
+                    assert_eq!(shown["res_id"], contact);
+                }
+            }
+            tx.rollback().await.unwrap();
+            drop(tx);
+            world.work().await;
+        }
+    });
+}
+
+#[test]
 fn the_sender_of_a_document_email_hears_that_it_did_not_arrive() {
     run(async {
         let world = World::new().await;

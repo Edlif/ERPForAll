@@ -188,7 +188,8 @@ impl Handover {
                 json!({"type":"ir.actions.act_window_close"})
             } else {
                 json!({"type":"ir.actions.act_window","name":"Support tickets",
-                "res_model":"helpdesk.ticket","views":[[false,"list"],[false,"form"]],"target":"current"})
+                "res_model":"helpdesk.ticket","views":[[false,"list"],[false,"form"]],"domain":[],
+                "target":"current"})
             },
         )))
     }

@@ -321,7 +321,7 @@ fn completed_expense_evidence_binds_existing_books_and_keeps_the_receipt_private
     })
 }
 
-async fn person(tx: &mut Transaction, name: &str, group: i64, company: i64) -> i64 {
+pub(super) async fn person(tx: &mut Transaction, name: &str, group: i64, company: i64) -> i64 {
     create(
         tx,
         "res.users",

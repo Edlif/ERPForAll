@@ -128,6 +128,33 @@ async fn create(tx: &mut Transaction, model: &str, values: RawVals) -> Records {
         .await
         .unwrap()
 }
+/// Press a button and pass its answer through the check of the web client, as a form does.
+async fn open(
+    tx: &mut Transaction,
+    on: &Records,
+    action: &'static str,
+) -> erp_fields::Result<serde_json::Value> {
+    let answer: Value = on.call(tx, action, ()).await?;
+    let model = on.env().records(on.model_name())?;
+    let shown: Value = model
+        .call(tx, "erp_normalize_action_result", (1_u64, answer))
+        .await?;
+    Ok(erp_fields::convert::value_to_json(&shown)?["result"].take())
+}
+/// Press an accounting button twice, as a repeated request does. Both times it opens the entry
+/// that the document keeps in `field`.
+async fn opens_entry(tx: &mut Transaction, on: &Records, action: &'static str, field: &str) {
+    let mut entries = Vec::new();
+    for _ in 0..2 {
+        let shown = open(tx, on, action).await.unwrap();
+        assert_eq!(shown["kind"], "current_window", "{action}: {shown}");
+        assert_eq!(shown["model"], "account.move", "{action}: {shown}");
+        let entry = on.related(tx, field).await.unwrap().int().unwrap();
+        assert_eq!(shown["res_id"], entry, "{action}: {shown}");
+        entries.push(entry);
+    }
+    assert_eq!(entries[0], entries[1], "{action}");
+}
 #[test]
 fn flat_reconciliation_matrix_never_offers_unfold_on_install_or_upgrade() {
     run(|| async {
@@ -325,7 +352,7 @@ fn million_advance_eight_hundred_thousand_claim_and_cash_return_clear_the_ledger
                 .set_cell("liquidity_id", Cell::Id(bank)),
         )
         .await;
-        let _: Value = advance.call(&mut tx, "action_issue", ()).await.unwrap();
+        opens_entry(&mut tx, &advance, "action_issue", "move_id").await;
         let claim = create(
             &mut tx,
             "hr.expense",
@@ -347,12 +374,7 @@ fn million_advance_eight_hundred_thousand_claim_and_cash_return_clear_the_ledger
             .call::<_, ()>(&mut tx, "action_approve", ())
             .await
             .unwrap();
-        for _ in 0..2 {
-            claim
-                .call::<_, Value>(&mut tx, "action_post", ())
-                .await
-                .unwrap();
-        }
+        opens_entry(&mut tx, &claim, "action_post", "move_id").await;
         assert_eq!(
             advance.cell(&mut tx, "available_balance").await.unwrap(),
             amount(200000)
@@ -370,12 +392,7 @@ fn million_advance_eight_hundred_thousand_claim_and_cash_return_clear_the_ledger
                 .set_cell("liquidity_id", Cell::Id(bank)),
         )
         .await;
-        for _ in 0..2 {
-            settlement
-                .call::<_, Value>(&mut tx, "action_post", ())
-                .await
-                .unwrap();
-        }
+        opens_entry(&mut tx, &settlement, "action_post", "move_id").await;
         assert_eq!(
             advance.cell(&mut tx, "available_balance").await.unwrap(),
             amount(0)
@@ -408,18 +425,12 @@ fn million_advance_eight_hundred_thousand_claim_and_cash_return_clear_the_ledger
                 .await
                 .is_err()
         );
-        settlement
-            .call::<_, Value>(&mut tx, "action_reverse", ())
-            .await
-            .unwrap();
+        opens_entry(&mut tx, &settlement, "action_reverse", "reversal_id").await;
         assert_eq!(
             advance.cell(&mut tx, "available_balance").await.unwrap(),
             amount(200000)
         );
-        claim
-            .call::<_, Value>(&mut tx, "action_reverse", ())
-            .await
-            .unwrap();
+        opens_entry(&mut tx, &claim, "action_reverse", "reversal_id").await;
         assert_eq!(
             advance.cell(&mut tx, "available_balance").await.unwrap(),
             amount(1000000)
@@ -433,10 +444,7 @@ fn million_advance_eight_hundred_thousand_claim_and_cash_return_clear_the_ledger
             .unwrap()[0]
             .get(0);
         assert_eq!(after, Decimal::ZERO);
-        advance
-            .call::<_, Value>(&mut tx, "action_reverse", ())
-            .await
-            .unwrap();
+        opens_entry(&mut tx, &advance, "action_reverse", "reversal_id").await;
         assert_eq!(
             advance.cell(&mut tx, "available_balance").await.unwrap(),
             amount(0)

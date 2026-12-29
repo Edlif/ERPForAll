@@ -107,16 +107,18 @@ pub struct Charge {
 #[derive(Default)]
 struct Publishing(bool);
 
-fn form(model: &str, id: i64) -> Value {
+fn form(name: &str, model: &str, id: i64) -> Value {
     Value::Map(
         ValueMap::from([
             ("type".into(), Value::str("ir.actions.act_window")),
+            ("name".into(), Value::str(name)),
             ("res_model".into(), Value::str(model)),
             ("res_id".into(), Value::Int(id)),
             (
                 "views".into(),
                 Value::list([Value::list([Value::False, Value::str("form")])]),
             ),
+            ("target".into(), Value::str("current")),
         ])
         .into(),
     )
@@ -179,7 +181,11 @@ impl Rebilling {
         }
         let charge = existing(tx, r).await?;
         if !charge.is_empty() {
-            return Ok(form("sale.expense.charge", charge.int()?));
+            return Ok(form(
+                "Billable project expense",
+                "sale.expense.charge",
+                charge.int()?,
+            ));
         }
         // The accountant bills a project that only its followers may open.
         let elevated = r.env().without_default_overrides().sudo(true);
@@ -207,7 +213,11 @@ impl Rebilling {
         tx.extension::<Publishing>().0 = true;
         let created = target.create(tx, vec![vals]).await;
         tx.extension::<Publishing>().0 = false;
-        Ok(form("sale.expense.charge", created?.int()?))
+        Ok(form(
+            "Billable project expense",
+            "sale.expense.charge",
+            created?.int()?,
+        ))
     }
     #[method(override)]
     async fn action_reverse(
@@ -285,6 +295,7 @@ impl Charge {
         tx.savepoint(async |tx| {
             let line = sale_line(tx, this.as_records()).await?;
             Ok(form(
+                "Sales order",
                 "sale.order",
                 line.related(tx, "order_id").await?.int()?,
             ))
@@ -304,7 +315,7 @@ impl Charge {
             if let Some(row)=rows.first(){
                 let id:i64=row.try_get(0).map_err(|err| Error::db(format!("Could not read expense billing reference: {err}")))?;
                 this.env().records("account.move")?.browse([id])?.check_access(tx,Operation::Read).await?;
-                return Ok(form("account.move",id));
+                return Ok(form("Customer invoice","account.move",id));
             }
             line.related(tx, "order_id")
                 .await?
@@ -361,8 +372,22 @@ async fn withdraw(tx: &mut Transaction, record: &Records) -> Result<Value> {
         take_back(tx, &line).await?;
     }
     r.with_env(r.env().sudo(true)).unlink(tx).await?;
+    // The button is on the form of the charge that is now gone: go on with the list.
     Ok(Value::Map(
-        ValueMap::from([("type".into(), Value::str("ir.actions.act_window_close"))]).into(),
+        ValueMap::from([
+            ("type".into(), Value::str("ir.actions.act_window")),
+            ("name".into(), Value::str("Billable project expenses")),
+            ("res_model".into(), Value::str("sale.expense.charge")),
+            (
+                "views".into(),
+                Value::list(
+                    ["list", "form"].map(|view| Value::list([Value::False, Value::str(view)])),
+                ),
+            ),
+            ("domain".into(), Value::list([])),
+            ("target".into(), Value::str("current")),
+        ])
+        .into(),
     ))
 }
 async fn sale_line(tx: &mut Transaction, charge: &Records) -> Result<Records> {

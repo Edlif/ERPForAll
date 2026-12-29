@@ -38,9 +38,6 @@ async fn refusal<T>(
     let result = tx.savepoint(call).await.map(|_| ());
     result.unwrap_err().to_string()
 }
-async fn open(tx: &mut Transaction, on: &Records, action: &'static str) -> Result<Value> {
-    on.call(tx, action, ()).await
-}
 async fn step(tx: &mut Transaction, on: &Records, action: &'static str) -> Result<()> {
     on.call(tx, action, ()).await
 }
@@ -186,8 +183,10 @@ impl Office {
         order: &Records,
         product: i64,
     ) -> (Records, Records) {
-        open(tx, claim, "action_release_to_sales").await.unwrap();
+        let shown = open(tx, claim, "action_release_to_sales").await.unwrap();
         let charge = claim.related(tx, "charge_ids").await.unwrap();
+        assert_eq!(shown["model"], "sale.expense.charge");
+        assert_eq!(shown["res_id"], charge.int().unwrap());
         charge
             .write(
                 tx,
@@ -197,7 +196,12 @@ impl Office {
             )
             .await
             .unwrap();
-        open(tx, &charge, "action_add_to_order").await.unwrap();
+        // A repeated request opens the order again and adds nothing.
+        for _ in 0..2 {
+            let shown = open(tx, &charge, "action_add_to_order").await.unwrap();
+            assert_eq!(shown["model"], "sale.order");
+            assert_eq!(shown["res_id"], order.int().unwrap());
+        }
         let line = charge.related(tx, "sale_line_id").await.unwrap();
         (
             charge.with_env(tx.env().with_user(self.person).sudo(true)),
@@ -268,7 +272,6 @@ async fn credit(tx: &mut Transaction, invoice: &Records, method: &str) -> Record
     )
     .await;
     let action = open(tx, &wizard, "reverse_moves").await.unwrap();
-    let action = erp_fields::convert::value_to_json(&action).unwrap();
     record(tx, "account.move", action["res_id"].as_i64().unwrap())
 }
 
@@ -314,7 +317,13 @@ async fn invoiced_charge(tx: &mut Transaction, office: &Office, product: i64) {
         )
         .await
         .unwrap();
+    assert_eq!(rows.len(), 1);
     let invoice = record(tx, "account.move", rows[0].get(0));
+    // The button opens the invoice that it prepared.
+    let shown = open(tx, &charge, "action_invoice").await.unwrap();
+    assert_eq!(shown["kind"], "current_window");
+    assert_eq!(shown["model"], "account.move");
+    assert_eq!(shown["res_id"], invoice.int().unwrap());
     let still_billed = async |tx: &mut Transaction, when: &str| {
         let refused = refusal(tx, async |tx| open(tx, &charge, "action_withdraw").await).await;
         assert!(refused.contains("post a credit note"), "{when}: {refused}");
@@ -587,6 +596,27 @@ async fn customer_project(team: &Team) {
     assert_eq!(charged[0].get::<_, i64>(0), office.customer);
     assert_eq!(charged[0].get::<_, i64>(1), private);
     assert_eq!(charged[0].get::<_, Decimal>(2), Decimal::from(40));
+
+    // A salesperson takes the charge back. It is gone, so its form gives way to the list.
+    let group = external(&mut tx, "sales_team", "group_sale_salesman_all_leads").await;
+    let seller = historical::person(&mut tx, "seller", group, office.company).await;
+    tx.commit().await.unwrap();
+    drop(tx);
+    let mut tx = team.actor(seller).await;
+    let charges = tx.env().records("sale.expense.charge").unwrap();
+    let charge = charges.search(&mut tx, &Domain::TRUE).await.unwrap();
+    let shown = open(&mut tx, &charge, "action_withdraw").await.unwrap();
+    assert_eq!(shown["kind"], "current_window");
+    assert_eq!(shown["model"], "sale.expense.charge");
+    assert_eq!(shown["views"][0]["type"], "list");
+    assert!(shown["res_id"].is_null(), "{shown}");
+    let left = charges.search(&mut tx, &Domain::TRUE).await.unwrap();
+    assert!(left.is_empty());
+    let again = refusal(&mut tx, async |tx| {
+        open(tx, &charge, "action_withdraw").await
+    })
+    .await;
+    assert!(again.contains("Cannot grab a lock on records"), "{again}");
     tx.rollback().await.unwrap();
 }
 

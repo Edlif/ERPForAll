@@ -554,7 +554,8 @@ fn only_members_and_managers_read_the_tickets_of_a_private_team() {
         .await;
         comment(&mut tx, handed).await;
         let end = move_to(&mut tx, handed, w.desk).await;
-        assert_eq!(end["res_model"], "helpdesk.ticket");
+        assert_eq!(end["kind"], "current_window");
+        assert_eq!(end["model"], "helpdesk.ticket");
         assert!(found(&mut tx, "helpdesk.ticket").await.is_empty());
         assert!(found(&mut tx, "helpdesk.handover").await.is_empty());
         tx.commit().await.unwrap();
@@ -581,7 +582,7 @@ fn only_members_and_managers_read_the_tickets_of_a_private_team() {
             Cell::Id(member)
         );
         let end = move_to(&mut tx, handed, w.support).await;
-        assert_eq!(end["type"], "ir.actions.act_window_close");
+        assert_eq!(end["kind"], "close");
         assert_eq!(
             record.cell(&mut tx, "team_id").await.unwrap(),
             Cell::Id(w.support)
@@ -672,7 +673,8 @@ pub(super) async fn found(tx: &mut Transaction, model: &str) -> Vec<i64> {
     records.search(tx, &Domain::TRUE).await.unwrap().ids()
 }
 
-/// Move a ticket as its form does: the button opens the dialog, and the dialog applies it.
+/// Move a ticket as its form does: the button opens the dialog, and the dialog applies it. Returns
+/// the answer as the web client takes it.
 async fn move_to(tx: &mut Transaction, ticket: i64, team: i64) -> Json {
     let record = browse(tx, "helpdesk.ticket", ticket);
     let dialog = call_on(tx, record, "action_move", &[]).await.unwrap();
@@ -686,7 +688,16 @@ async fn move_to(tx: &mut Transaction, ticket: i64, team: i64) -> Json {
     )
     .await;
     let handover = browse(tx, "helpdesk.handover", handover);
-    call_on(tx, handover, "action_apply", &[]).await.unwrap()
+    let answer = call_on(tx, handover, "action_apply", &[]).await.unwrap();
+    let args = [
+        ("wire_major", Value::Int(1)),
+        ("result", Value::Json(answer.into())),
+    ];
+    let dialogs = tx.env().records("helpdesk.handover").unwrap();
+    let mut shown = call_on(tx, dialogs, "erp_normalize_action_result", &args)
+        .await
+        .unwrap();
+    shown["result"].take()
 }
 
 #[test]

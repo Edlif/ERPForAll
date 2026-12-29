@@ -389,7 +389,7 @@ impl MailOutgoing {
         let Cell::BigInt(id) = id else {
             return Err(invalid_row());
         };
-        open_form(tx, this.env(), &model, id.get()).await
+        open_form(tx, this.env(), "Source document", &model, id.get()).await
     }
 
     #[method]
@@ -415,6 +415,7 @@ impl MailOutgoing {
         open_form(
             tx,
             this.env(),
+            "Job history",
             row.try_get(0).map_err(|_| invalid_row())?,
             row.try_get(1).map_err(|_| invalid_row())?,
         )
@@ -448,13 +449,19 @@ impl MailOutgoing {
     }
 }
 
-async fn open_form(tx: &mut Transaction, env: &Env, model: &str, id: i64) -> Result<Value> {
+async fn open_form(
+    tx: &mut Transaction,
+    env: &Env,
+    name: &str,
+    model: &str,
+    id: i64,
+) -> Result<Value> {
     env.records(model)?
         .browse([id])?
         .check_access(tx, Operation::Read)
         .await?;
     Ok(Value::Json(Arc::new(
-        json!({"type":"ir.actions.act_window","res_model":model,"res_id":id,"view_mode":"form","views":[[false,"form"]]}),
+        json!({"type":"ir.actions.act_window","name":name,"res_model":model,"res_id":id,"views":[[false,"form"]],"target":"current"}),
     )))
 }
 

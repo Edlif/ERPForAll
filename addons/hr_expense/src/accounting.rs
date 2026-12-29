@@ -69,11 +69,12 @@ async fn account(
     }
     item.int()
 }
-pub(crate) fn form(model: &str, id: i64) -> Value {
+fn journal_entry(id: i64) -> Value {
     Value::Map(
         ValueMap::from([
             ("type".into(), Value::str("ir.actions.act_window")),
-            ("res_model".into(), Value::str(model)),
+            ("name".into(), Value::str("Journal entry")),
+            ("res_model".into(), Value::str("account.move")),
             ("res_id".into(), Value::Int(id)),
             (
                 "views".into(),
@@ -294,7 +295,7 @@ pub(crate) async fn expense(tx: &mut Transaction, claim: &Records, post: bool) -
     finance(tx, claim.env()).await?;
     let state = get_state(tx, claim).await?;
     if state.as_ref() == "posted" {
-        return Ok(form("account.move", id(tx, claim, "move_id").await?));
+        return Ok(journal_entry(id(tx, claim, "move_id").await?));
     }
     if state.as_ref() != "approved" {
         return Err(Error::user(
@@ -492,7 +493,7 @@ pub(crate) async fn expense(tx: &mut Transaction, claim: &Records, post: bool) -
         );
     }
     update(tx, claim, vals).await?;
-    Ok(form("account.move", entry.int()?))
+    Ok(journal_entry(entry.int()?))
 }
 fn liquidity(kind: &str) -> bool {
     matches!(
@@ -504,7 +505,7 @@ pub(crate) async fn issue(tx: &mut Transaction, advance: &Records) -> Result<Val
     locked(tx, advance).await?;
     finance(tx, advance.env()).await?;
     match get_state(tx, advance).await?.as_ref() {
-        "issued" => return Ok(form("account.move", id(tx, advance, "move_id").await?)),
+        "issued" => return Ok(journal_entry(id(tx, advance, "move_id").await?)),
         "draft" => (),
         _ => {
             return Err(Error::user(
@@ -555,7 +556,7 @@ pub(crate) async fn issue(tx: &mut Transaction, advance: &Records) -> Result<Val
             .set_cell("asset_line_id", Cell::Id(item.int()?)),
     )
     .await?;
-    Ok(form("account.move", entry.int()?))
+    Ok(journal_entry(entry.int()?))
 }
 pub(crate) async fn settle(
     tx: &mut Transaction,
@@ -565,7 +566,7 @@ pub(crate) async fn settle(
     locked(tx, payment).await?;
     finance(tx, payment.env()).await?;
     match (get_state(tx, payment).await?.as_ref(), reviewed) {
-        ("posted", false) => return Ok(form("account.move", id(tx, payment, "move_id").await?)),
+        ("posted", false) => return Ok(journal_entry(id(tx, payment, "move_id").await?)),
         ("submitted", false) => return erp_addon_approvals::documents::open(tx, payment).await,
         ("draft", false) | ("submitted", true) => (),
         _ => {
@@ -652,7 +653,7 @@ pub(crate) async fn settle(
             .set_cell("move_id", Cell::Id(entry.int()?)),
     )
     .await?;
-    Ok(form("account.move", entry.int()?))
+    Ok(journal_entry(entry.int()?))
 }
 /// Reverse cash movements and reopen the affected open item. A used advance must first be cleared of applications.
 pub(crate) async fn reverse_cash(
@@ -663,7 +664,7 @@ pub(crate) async fn reverse_cash(
     locked(tx, source).await?;
     finance(tx, source.env()).await?;
     match get_state(tx, source).await?.as_ref() {
-        "reversed" => return Ok(form("account.move", id(tx, source, "reversal_id").await?)),
+        "reversed" => return Ok(journal_entry(id(tx, source, "reversal_id").await?)),
         "posted" | "issued" => (),
         _ => {
             return Err(Error::user(
@@ -712,14 +713,14 @@ pub(crate) async fn reverse_cash(
             .set_cell("reversal_id", Cell::Id(reversal.int()?)),
     )
     .await?;
-    Ok(form("account.move", reversal.int()?))
+    Ok(journal_entry(reversal.int()?))
 }
 
 pub(crate) async fn reverse(tx: &mut Transaction, claim: &Records) -> Result<Value> {
     locked(tx, claim).await?;
     finance(tx, claim.env()).await?;
     if get_state(tx, claim).await?.as_ref() == "reversed" {
-        return Ok(form("account.move", id(tx, claim, "reversal_id").await?));
+        return Ok(journal_entry(id(tx, claim, "reversal_id").await?));
     }
     if get_state(tx, claim).await?.as_ref() != "posted" {
         return Err(Error::user("Only posted expenses can be reversed."));
@@ -796,7 +797,7 @@ pub(crate) async fn reverse(tx: &mut Transaction, claim: &Records) -> Result<Val
             .set_cell("reversal_id", Cell::Id(reversed.int()?)),
     )
     .await?;
-    Ok(form("account.move", reversed.int()?))
+    Ok(journal_entry(reversed.int()?))
 }
 
 async fn publish_actuals(
