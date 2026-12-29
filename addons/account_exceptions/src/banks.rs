@@ -110,7 +110,9 @@ static ADDED: LazyLock<String> = LazyLock::new(|| {
 ///
 /// The entity changes without a write of the account when its owner, or a contact above it, is
 /// filed elsewhere. That stamps the owner as written by the same user, so the change then has the
-/// time and the user of the later write of the two, the account or its owner.
+/// time and the user of the later write of the two, the account or its owner. When the account has
+/// another owner now, only the writer of the account counts: the new owner may have been written for
+/// any other reason.
 ///
 /// Everybody who is seen writing the account while a change waits, or moving its owner, is kept
 /// until the change is verified or dropped. The check sees the last writer of each hour only, and
@@ -141,7 +143,8 @@ static CHANGED: LazyLock<String> = LazyLock::new(|| {
            JOIN res_partner p ON p.id = b.partner_id \
            LEFT JOIN LATERAL ( \
              SELECT p.write_date AS moved_on, p.write_uid AS moved_by \
-             WHERE p.commercial_partner_id <> COALESCE(s.pending_entity_id, s.entity_id)) o ON true \
+             WHERE p.commercial_partner_id <> COALESCE(s.pending_entity_id, s.entity_id) \
+               AND b.partner_id = COALESCE(s.pending_partner_id, s.partner_id)) o ON true \
            WHERE s.company_id = $1 AND (s.changed_on IS NOT NULL OR {unverified})), \
          kept AS ( \
            UPDATE account_exception_bank s \
@@ -182,7 +185,8 @@ static REACHED: LazyLock<String> = LazyLock::new(|| {
     )
 });
 
-/// The posted bills with something to pay that an account with a change reaches, as rows of
+/// The posted bills with something to pay that an account with a change reaches, also one whose
+/// credit note is not matched with it, because it can be paid again. They come as rows of
 /// `account.exception`, each with its date, whether the account had verified values before, and
 /// whether the bill names another account that is active. Amounts are texts, because a number of a
 /// JSON value is read as a binary one.
@@ -211,8 +215,6 @@ static BILLS_TO_PAY: LazyLock<String> = LazyLock::new(|| {
            AND m.company_id = s.company_id AND m.state = 'posted' \
            AND m.payment_state IN ('not_paid', 'partial', 'blocked') \
            AND m.journal_id <> ALL($2::int8[]) AND d.due >= $3 \
-           AND NOT EXISTS (SELECT 1 FROM account_move r \
-                           WHERE r.full_reversal_of_id = m.id AND r.state = 'posted') \
          ORDER BY m.id",
         *REACHED
     )

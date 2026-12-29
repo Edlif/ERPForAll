@@ -138,13 +138,16 @@ pub(crate) async fn close_missing(
 }
 
 /// Closes the open findings of entries that are no longer posted or were taken back in full, and
-/// of copies whose original is.
+/// of copies whose original is. A credit note takes a bill off a changed bank account only while it
+/// is matched with it: without the match the bill can be paid again.
 pub(crate) async fn close_undone(tx: &mut Transaction, company: &Company) -> Result<()> {
     let uid = tx.env().uid();
     let stands = |entry: &str| {
         format!(
             "EXISTS (SELECT 1 FROM account_move m \
-               WHERE m.id = e.{entry} AND m.state = 'posted' AND NOT {TAKEN_BACK})"
+               WHERE m.id = e.{entry} AND m.state = 'posted' \
+                 AND NOT ({TAKEN_BACK} \
+                          AND (e.kind <> 'bank' OR m.payment_state = 'reversed')))"
         )
     };
     let closed = tx

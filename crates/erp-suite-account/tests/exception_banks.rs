@@ -131,6 +131,17 @@ async fn pay(tx: &mut Transaction, s: &Shop, vendor: i64, bill: i64, amount: &st
         .unwrap();
 }
 
+/// Takes the credit note off the bill it is matched with.
+async fn unmatch(tx: &mut Transaction, credit: &Records) {
+    credit
+        .related(tx, "line_ids")
+        .await
+        .unwrap()
+        .call::<_, ()>(tx, "remove_move_reconcile", ())
+        .await
+        .unwrap();
+}
+
 /// What the history of the findings of `entries` says about each step.
 async fn told(tx: &mut Transaction, entries: &[i64]) -> Vec<[String; 2]> {
     tx.query(
@@ -738,14 +749,15 @@ async fn corrected_body() {
     let moved = bill(&mut tx, &s, vendor, "100", Some(account)).await;
     let credited = bill(&mut tx, &s, vendor, "200", Some(account)).await;
     let blocked = bill(&mut tx, &s, vendor, "300", Some(account)).await;
+    let apart = bill(&mut tx, &s, vendor, "400", Some(account)).await;
     s.entries(&tx, &[blocked])
         .call::<_, ()>(&mut tx, "action_block_payment", ())
         .await
         .unwrap();
     assert_eq!(s.check(&mut tx).await, 0);
     set(&mut tx, account, "account_number", text("222")).await;
-    assert_eq!(s.check(&mut tx).await, 3);
-    // between two checks: one bill names the other account now, one is credited in full
+    assert_eq!(s.check(&mut tx).await, 4);
+    // between two checks: one bill names the other account now, two are credited in full
     let entry = s.entries(&tx, &[moved]);
     entry
         .call::<_, ()>(&mut tx, "button_draft", ())
@@ -764,25 +776,30 @@ async fn corrected_body() {
         .unwrap();
     let today = day(&mut tx, s.company, 0).await;
     let credit = reverse(&mut tx, &s, credited, "cancel", today).await;
-    let bill = [moved, credited, blocked];
-    // a credit note that is not matched with its bill takes it back all the same
-    credit
-        .related(&mut tx, "line_ids")
-        .await
-        .unwrap()
-        .call::<_, ()>(&mut tx, "remove_move_reconcile", ())
-        .await
-        .unwrap();
+    let loose = reverse(&mut tx, &s, apart, "cancel", today).await;
+    // a bill whose credit note is not matched with it can be paid again
+    unmatch(&mut tx, &loose).await;
+    let bills = [moved, credited, blocked, apart];
     // the vendor of the first one still has the changed account, which a payment can choose
     for _ in 0..2 {
         assert_eq!(s.check(&mut tx).await, 0);
         assert_eq!(
-            facts(&mut tx, &bill, "state score bank_named").await,
+            facts(&mut tx, &bills, "state score bank_named").await,
             [
                 ["open", "70", "false"],
                 ["closed", "90", "true"],
+                ["open", "90", "true"],
                 ["open", "90", "true"]
             ]
+        );
+    }
+    // also when the check closed its exception while the two were matched
+    unmatch(&mut tx, &credit).await;
+    for found in [1, 0] {
+        assert_eq!(s.check(&mut tx).await, found);
+        assert_eq!(
+            facts(&mut tx, &[credited], "state impact").await,
+            [["closed", "200.00"], ["open", "200.00"]]
         );
     }
     tx.rollback().await.unwrap();
@@ -1236,6 +1253,28 @@ async fn writers_body() {
     let id = finding_of(&mut tx, entry, "open").await;
     tx = refused(&people, &mut tx, clerk, id).await;
     tx = next(&people, &mut tx, accountant).await;
+    answer(&mut tx, id, "action_no_action", "Called the vendor.")
+        .await
+        .unwrap();
+
+    // another firm's account is given to the vendor, which somebody else edits before the check runs
+    tx = next(&orm, &mut tx, ME).await;
+    let other = named(&mut tx, "res.partner", "Contoh Impor").await;
+    let given = bank(&mut tx, other, "555").await;
+    assert_eq!(s.check(&mut tx).await, 0);
+    tx = next(&people, &mut tx, clerk).await;
+    set(&mut tx, given, "partner_id", Cell::Id(vendor)).await;
+    tx = next(&people, &mut tx, colleague).await;
+    edit(&mut tx, vendor, "phone", text("021 556")).await;
+    tx = next(&orm, &mut tx, ME).await;
+    assert_eq!(s.check(&mut tx).await, 1);
+    let id = finding_of(&mut tx, entry, "open").await;
+    assert_eq!(
+        facts(&mut tx, &[entry], last).await.last().unwrap(),
+        &["open", "555", &clerk.to_string()]
+    );
+    tx = refused(&people, &mut tx, clerk, id).await;
+    tx = next(&people, &mut tx, colleague).await;
     answer(&mut tx, id, "action_no_action", "Called the vendor.")
         .await
         .unwrap();
