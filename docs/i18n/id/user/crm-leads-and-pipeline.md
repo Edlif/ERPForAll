@@ -8,7 +8,7 @@ kind: "task"
 module: "crm"
 version: "next"
 lang: "id"
-source_hash: "99d55f2a4524261cf913512450f098aea9e0e6548fa41615dd513ca04118b8b8"
+source_hash: "a91c336a8e95f48211a9607e8b879e6a8706adfedc331cb90a1e5e17272f5c38"
 models: []
 rpc: []
 spec_ids: []
@@ -52,7 +52,7 @@ Mengklik **CRM** di bilah samping langsung membuka **CRM Overview** (`CRM → Ov
    * Tenaga penjual yang diberi prospek atau peluang otomatis menjadi pengikutnya dan menerima notifikasi *Assigned to you* beserta namanya, kecuali jika ia mengambilnya sendiri. Hal yang sama berlaku untuk prospek yang diberikan oleh aturan penugasan. Prospek dari berkas impor mendapat pengikut tanpa notifikasi untuk setiap baris. Tenaga penjual sebelumnya berhenti mengikuti, kecuali jika ia boleh melihat semua prospek.
    * Gunakan **Chatter** dan **Activities** pada prospek atau peluang untuk mencatat hasil panggilan, menjadwalkan tindak lanjut, serta melampirkan proposal (mendukung unggah HTTP streaming hingga 128 MiB).
    * Gunakan **Actions → Duplicate** untuk menyiapkan transaksi serupa. Salinan berada di tahap pertama dan terbuka dengan pelanggan, kontak, nilai, dan catatan internal yang sama, tanpa hasil akhir peluang semula.
-   * **Mark Won** dan **Mark Lost** membiarkan peluang di tahap tempat hasilnya diputuskan. Hasil akhir dicatat terpisah dari tahap, jadi tidak ada tahap khusus untuk peluang yang menang. **Pipeline** dibuka dengan filter **Open** yang menyembunyikan peluang yang sudah ditutup. Pilih **Won** untuk ikut menampilkan peluang yang menang di tahap kemenangannya, lalu hapus **Open** jika hanya ingin melihat yang menang. Untuk melihat satu kolom per hasil akhir, hapus filternya lalu pakai **Group By → Outcome**. Favorit yang disimpan sebagai pencarian bawaan menggantikan filter **Open**. Sertakan **Open** di dalamnya agar peluang yang sudah ditutup tetap tersembunyi.
+   * **Mark Won** dan **Mark Lost** membiarkan peluang di tahap tempat hasilnya diputuskan. Hasil akhir dicatat terpisah dari tahap, jadi tidak ada tahap khusus untuk peluang yang menang. **Pipeline** dibuka dengan filter **Open** yang menyembunyikan peluang yang sudah ditutup. Pilih **Won** untuk ikut menampilkan peluang yang menang di tahap kemenangannya, lalu hapus **Open** jika hanya ingin melihat yang menang. Peluang yang sudah ditutup tidak bisa digeser ke tahap lain. Pilih **Reopen** terlebih dahulu. Untuk melihat satu kolom per hasil akhir, hapus filternya lalu pakai **Group By → Outcome**. Favorit yang disimpan sebagai pencarian bawaan menggantikan filter **Open**. Sertakan **Open** di dalamnya agar peluang yang sudah ditutup tetap tersembunyi.
    * **CRM → Reporting → Pipeline Analysis** menghitung peluang yang terbuka, menang, dan kalah per tahap sehingga terlihat di tahap mana peluang diputuskan.
 3. Minta **Sales Manager** menghapus data duplikat, uji coba atau spam agar tidak memengaruhi tingkat konversi dan kemenangan. Buka kembali peluang yang sudah dimenangkan sebelum menghapusnya. Jika sudah tertaut ke penawaran atau pesanan, tandai **Lost** karena peluang tidak bisa dihapus.
 4. **Mark Lost** membuka dialog. Pilih **Loss Reason** dari daftar, lalu tambahkan catatan jika perlu penjelasan. Tab **Outcome** kemudian menampilkan **Loss Reason**, yang bisa dicari dan dikelompokkan, serta **Closing Reason**, yaitu teks alasan dan catatan pada saat itu. Untuk mengoreksi alasan, pilih **Reopen** lalu tandai kalah sekali lagi. Tanggal penutupannya menjadi tanggal yang baru. Peluang yang kalah sebelum daftar ini tersedia tetap menyimpan teksnya, tanpa **Loss Reason**.
