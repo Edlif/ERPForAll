@@ -24,6 +24,34 @@ pub struct OpportunityOrders {
     pub quotation_count: i32,
 }
 
+/// What a quotation takes from its opportunity, which must be open or won.
+async fn quotation_values(tx: &mut Transaction, lead: &Records) -> Result<RawVals> {
+    if lead.cell(tx, "kind").await? != Cell::Str("opportunity".into())
+        || lead.cell(tx, "state").await? == Cell::Str("lost".into())
+    {
+        return Err(Error::user(
+            "Create a quotation from an open or won opportunity.",
+        ));
+    }
+    let mut vals = RawVals::new()
+        .set_cell("opportunity_id", Cell::Id(one_id(lead)?))
+        .set_cell(
+            "company_id",
+            Cell::Id(required_id(tx, lead, "company_id").await?),
+        )
+        .set_cell(
+            "partner_id",
+            Cell::Id(required_id(tx, lead, "partner_id").await?),
+        )
+        .set_cell("origin", lead.cell(tx, "name").await?);
+    for field in ["user_id", "team_id"] {
+        if let Some(value) = optional_id(tx, lead, field).await? {
+            vals = vals.set_cell(field, Cell::Id(value));
+        }
+    }
+    Ok(vals)
+}
+
 fn refuse_reverse_link(values: &RawVals, context: &erp_sdk::Context) -> Result<()> {
     if values.contains("order_ids")
         || values.commands("order_ids").is_some()
@@ -119,6 +147,45 @@ impl OpportunityOrders {
         ]))))
     }
 
+    /// The form of a new quotation with the values of the opportunity. Nothing is stored and no
+    /// number is used until the user saves it; `action_create_quotation` stores the draft at once.
+    #[method]
+    #[rpc(effect = read)]
+    async fn action_new_quotation(
+        this: &RecordSet<CrmLead>,
+        tx: &mut Transaction,
+    ) -> Result<Value> {
+        let lead = this.as_records();
+        one_id(lead)?;
+        // The rights that saving the linked quotation needs.
+        lead.check_access(tx, Operation::Write).await?;
+        this.env()
+            .records("sale.order")?
+            .check_access(tx, Operation::Create)
+            .await?;
+        let mut defaults = ValueMap::new();
+        for (field, cell) in quotation_values(tx, lead).await?.iter() {
+            let value = match cell {
+                Cell::Id(id) => Value::Int(*id),
+                Cell::Str(text) => Value::Str(text.clone()),
+                _ => return Err(Error::invariant(format!("Unexpected value of {field}."))),
+            };
+            defaults.insert(format!("default_{field}"), value);
+        }
+        Ok(Value::Map(Arc::new(ValueMap::from([
+            ("type".into(), Value::str("ir.actions.act_window")),
+            ("name".into(), Value::str("New Quotation")),
+            ("res_model".into(), Value::str("sale.order")),
+            ("target".into(), Value::str("current")),
+            (
+                "views".into(),
+                Value::list([Value::list([Value::False, Value::str("form")])]),
+            ),
+            ("context".into(), Value::Map(Arc::new(defaults))),
+        ]))))
+    }
+
+    /// Stores a draft quotation of the opportunity and opens it, for callers without a form.
     #[method]
     #[rpc(effect = write, assistant = offer)]
     async fn action_create_quotation(
@@ -126,30 +193,11 @@ impl OpportunityOrders {
         tx: &mut Transaction,
     ) -> Result<Value> {
         let lead = this.as_records();
-        let id = one_id(lead)?;
+        one_id(lead)?;
         lead.check_access(tx, Operation::Write).await?;
         lead.lock_for_update(tx, true).await?;
-        if lead.cell(tx, "kind").await? != Cell::Str("opportunity".into())
-            || lead.cell(tx, "state").await? == Cell::Str("lost".into())
-        {
-            return Err(Error::user(
-                "Create a quotation from an open or won opportunity.",
-            ));
-        }
+        let vals = quotation_values(tx, lead).await?;
         let company = required_id(tx, lead, "company_id").await?;
-        let mut vals = RawVals::new()
-            .set_cell("opportunity_id", Cell::Id(id))
-            .set_cell("company_id", Cell::Id(company))
-            .set_cell(
-                "partner_id",
-                Cell::Id(required_id(tx, lead, "partner_id").await?),
-            )
-            .set_cell("origin", lead.cell(tx, "name").await?);
-        for field in ["user_id", "team_id"] {
-            if let Some(value) = optional_id(tx, lead, field).await? {
-                vals = vals.set_cell(field, Cell::Id(value));
-            }
-        }
         let env = this
             .env()
             .with_company(company)?

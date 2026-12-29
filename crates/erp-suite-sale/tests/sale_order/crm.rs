@@ -307,6 +307,271 @@ fn confirming_and_cancelling_multiple_linked_orders_updates_the_deal_once() {
     });
 }
 
+/// The page that **New Quotation** of `deal` opens, as the web client receives it.
+async fn new_quotation(
+    tx: &mut Transaction,
+    deal: &Records,
+) -> erp_sdk::Result<erp_sdk::serde_json::Value> {
+    let action: Value = deal.call(tx, "action_new_quotation", ()).await?;
+    let page: Value = deal
+        .call(tx, "erp_normalize_action_result", (1_u64, action))
+        .await?;
+    let Value::Json(page) = page else {
+        panic!("a web action envelope")
+    };
+    Ok(page["result"].clone())
+}
+
+/// Save the form of that page as the web client does: the defaults, the first onchange, then
+/// every value of the form.
+async fn save_new_quotation(tx: &mut Transaction, page: &erp_sdk::serde_json::Value) -> Records {
+    use erp_orm::ir_default::json_to_value;
+    use erp_sdk::serde_json::{Map, json};
+    let context = page["context"].as_object().unwrap();
+    let orders = tx.env().records("sale.order").unwrap().with_context(
+        context
+            .iter()
+            .map(|(key, value)| (key.as_str(), json_to_value(value))),
+    );
+    let fields = [
+        "partner_id",
+        "company_id",
+        "opportunity_id",
+        "user_id",
+        "team_id",
+        "origin",
+        "pricelist_id",
+        "validity_date",
+    ];
+    let form: Map<_, _> = fields
+        .map(|field| (field.to_owned(), json!({})))
+        .into_iter()
+        .collect();
+    let defaults = orders.default_get(tx, &fields).await.unwrap();
+    // A field without a default is not sent, so the first onchange computes it.
+    let mut values: Map<_, _> = defaults
+        .iter()
+        .map(|(field, value)| {
+            let value = erp_fields::convert::value_to_json(value).unwrap();
+            (field.clone(), value)
+        })
+        .collect();
+    let mut send = async |method: &str, args| {
+        let answer = orders
+            .web_call(tx, method, &json_to_value(&args))
+            .await
+            .unwrap();
+        erp_fields::convert::value_to_json(&answer).unwrap()
+    };
+    let first = send(
+        "onchange",
+        json!({"values": values, "field_names": [], "fields_spec": form}),
+    )
+    .await;
+    values.extend(first["value"].as_object().unwrap().clone());
+    let saved = send("web_save", json!({"vals": values, "specification": form})).await;
+    orders.browse([saved[0]["id"].as_i64().unwrap()]).unwrap()
+}
+
+#[test]
+fn a_new_quotation_of_a_deal_is_stored_and_numbered_only_when_it_is_saved() {
+    use erp_sdk::serde_json::json;
+    run(async {
+        let (db, installed) = crm_lifecycle::install_crm().await;
+        let mut setup = erp_testkit::begin_audited_fixture(&installed, SUPERUSER_ID)
+            .await
+            .unwrap();
+        let world = world(&mut setup).await;
+        admin(&mut setup).await;
+        let seller = user(&mut setup, "crm.quote.seller", "group_sale_salesman").await;
+        let outsider = user(&mut setup, "crm.quote.outsider", "group_sale_salesman").await;
+        let manager = user(&mut setup, "crm.quote.manager", "group_sale_manager").await;
+        let direct = team(&mut setup, "Direct", seller).await;
+        let managed = team(&mut setup, "Managed", manager).await;
+        let create = async |tx: &mut Transaction, company: i64, model: &str, vals: RawVals| {
+            let env = tx.env().with_company(company).unwrap();
+            let model = env.records(model).unwrap();
+            model.create(tx, vec![vals]).await.unwrap()
+        };
+        let companies = setup.env().records("res.company").unwrap();
+        let currency = companies
+            .browse([world.company])
+            .unwrap()
+            .cell(&mut setup, "currency_id")
+            .await
+            .unwrap();
+        let branch = RawVals::new()
+            .set_cell("name", Cell::Str("Second company".into()))
+            .set_cell("currency_id", currency);
+        let branch = create(&mut setup, world.company, "res.company", branch)
+            .await
+            .ids()[0];
+        setup
+            .env()
+            .records("res.users")
+            .unwrap()
+            .browse([manager])
+            .unwrap()
+            .write(
+                &mut setup,
+                RawVals::new().set_commands("company_ids", [Command::link(id(branch))]),
+            )
+            .await
+            .unwrap();
+        let mut deals = Vec::new();
+        for (name, company, owner) in [
+            ("Expansion", world.company, Some(seller)),
+            ("Branch deal", branch, None),
+            ("Gone", world.company, Some(seller)),
+        ] {
+            let mut deal = RawVals::new()
+                .set_cell("name", Cell::Str(name.into()))
+                .set_cell("kind", Cell::Str("opportunity".into()))
+                .set_cell("company_id", Cell::Id(company))
+                .set_cell("partner_id", Cell::Id(world.customer));
+            if let Some(owner) = owner {
+                deal = deal
+                    .set_cell("user_id", Cell::Id(owner))
+                    .set_cell("team_id", Cell::Id(direct));
+            }
+            deals.push(create(&mut setup, company, "crm.lead", deal).await.ids()[0]);
+        }
+        let gone = setup
+            .env()
+            .records("crm.lead")
+            .unwrap()
+            .browse([deals[2]])
+            .unwrap();
+        crm_lifecycle::lose(&mut setup, &gone).await;
+        setup.commit().await.unwrap();
+        drop(setup);
+
+        let policy = policy_orm(&db, &installed).await;
+        let mut both = Context::new();
+        both.set(
+            "allowed_company_ids",
+            Value::list([Value::Int(world.company), Value::Int(branch)]),
+        );
+        let mut tx = policy
+            .begin_with(erp_orm::UserId::new(manager).unwrap(), both)
+            .await
+            .unwrap();
+        let env = tx.env().clone();
+        let leads = env.records("crm.lead").unwrap();
+        let number = async |tx: &mut Transaction, order: &Records| {
+            let name = text(tx, order, "name").await;
+            name.trim_start_matches(|c: char| !c.is_ascii_digit())
+                .rsplit('/')
+                .next()
+                .unwrap()
+                .parse::<i64>()
+                .unwrap()
+        };
+        let earlier = new_order(&mut tx, &world).await;
+        let earlier = number(&mut tx, &earlier).await;
+
+        // Opening the form, also again after leaving it, stores nothing.
+        let own = leads.browse([deals[0]]).unwrap();
+        let mut page = json!(null);
+        for _ in 0..3 {
+            page = new_quotation(&mut tx, &own).await.unwrap();
+        }
+        assert_eq!(
+            page,
+            json!({
+                "kind": "current_window",
+                "name": "New Quotation",
+                "model": "sale.order",
+                "views": [{"id": null, "type": "form"}],
+                "domain": [],
+                "context": {
+                    "default_opportunity_id": deals[0],
+                    "default_company_id": world.company,
+                    "default_partner_id": world.customer,
+                    "default_origin": "Expansion",
+                    "default_user_id": seller,
+                    "default_team_id": direct,
+                },
+            })
+        );
+        assert_eq!(
+            own.cell(&mut tx, "quotation_count").await.unwrap(),
+            Cell::Int(0)
+        );
+
+        // Saving stores one quotation of the deal, with the number after the earlier order: the
+        // salesperson and team are those of the deal, not those of the manager who clicked.
+        let order = save_new_quotation(&mut tx, &page).await;
+        for (field, expected) in [
+            ("opportunity_id", deals[0]),
+            ("partner_id", world.customer),
+            ("company_id", world.company),
+            ("user_id", seller),
+            ("team_id", direct),
+        ] {
+            assert_eq!(
+                order.cell(&mut tx, field).await.unwrap(),
+                Cell::Id(expected),
+                "{field}"
+            );
+        }
+        assert_eq!(text(&mut tx, &order, "origin").await, "Expansion");
+        assert_eq!(text(&mut tx, &order, "state").await, "draft");
+        assert_eq!(number(&mut tx, &order).await, earlier + 1);
+        assert_eq!(
+            own.cell(&mut tx, "quotation_count").await.unwrap(),
+            Cell::Int(1)
+        );
+
+        // A deal of the second active company gives its company; without a salesperson the
+        // quotation takes the ones a new quotation takes.
+        let other = leads.browse([deals[1]]).unwrap();
+        let page = new_quotation(&mut tx, &other).await.unwrap();
+        assert_eq!(page["context"]["default_company_id"], json!(branch));
+        assert!(page["context"].get("default_user_id").is_none());
+        let order = save_new_quotation(&mut tx, &page).await;
+        for (field, expected) in [
+            ("opportunity_id", deals[1]),
+            ("company_id", branch),
+            ("user_id", manager),
+            ("team_id", managed),
+        ] {
+            assert_eq!(
+                order.cell(&mut tx, field).await.unwrap(),
+                Cell::Id(expected),
+                "{field}"
+            );
+        }
+
+        let lost = leads.browse([deals[2]]).unwrap();
+        let error = new_quotation(&mut tx, &lost).await.unwrap_err();
+        assert_eq!(
+            error.message(),
+            "Create a quotation from an open or won opportunity."
+        );
+        tx.rollback().await.unwrap();
+        drop(tx);
+
+        let mut tx = policy
+            .begin(erp_orm::UserId::new(outsider).unwrap())
+            .await
+            .unwrap();
+        let hidden = tx
+            .env()
+            .records("crm.lead")
+            .unwrap()
+            .browse([deals[0]])
+            .unwrap();
+        let error = new_quotation(&mut tx, &hidden).await.unwrap_err();
+        assert_eq!(error.kind().http_status(), 403);
+        tx.rollback().await.unwrap();
+        drop(tx);
+        drop(policy);
+        drop(installed);
+        db.cleanup().await.unwrap();
+    });
+}
+
 /// An opportunity of `seller` over 300 for the customer of `world`, with a draft quotation.
 async fn quoted_deal(
     tx: &mut Transaction,

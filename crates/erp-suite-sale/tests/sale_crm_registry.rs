@@ -386,6 +386,8 @@ fn assistant_offers_the_native_quotation_workflow_without_customer_signature() {
         orm.exposure().assistant_offered(id, method).is_ok()
     };
     assert!(offered("crm.lead", "action_create_quotation"));
+    // The button's form is for a person to fill in: the assistant stores the draft it goes on with.
+    assert!(!offered("crm.lead", "action_new_quotation"));
     assert!(offered("sale.order", "action_draft_quotation"));
     assert!(offered("sale.order", "action_add_quotation_product"));
     assert!(offered("sale.order", "action_prepare_quotation_email"));

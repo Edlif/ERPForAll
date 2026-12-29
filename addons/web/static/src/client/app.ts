@@ -107,7 +107,7 @@ import { attachSubviews } from "./x2many.js";
 import { loadDatabaseTheme, loadUserColorScheme, officeShell } from "./theme.js";
 import { showZoneNotice } from "./zone-notice.js";
 import { MetadataCache, invalidatesMetadata } from "./metadata-cache.js";
-import { ExpiredMethodAction, MethodActions, type MethodAction } from "./method-actions.js";
+import { ExpiredMethodAction, MethodActions, type CurrentWindow, type MethodAction } from "./method-actions.js";
 import { BreadcrumbTrail, renderBreadcrumbs, type BreadcrumbItem } from "./navigation.js";
 import { NavigationStore } from "./navigation-store.js";
 import { commandProviders, commandCategories, commandSetups, systrayItems, userMenuItems, debugSections, debugItemProviders } from "./registry.js";
@@ -152,6 +152,12 @@ function listRouteOf(route: Route): Route {
 function crumbId(route: Route, id?: number | string): string {
   const via = route.method_action ? `-via-${route.method_action}` : "";
   return `action-${route.action}${via}-${id === undefined ? "list" : `form-${id}`}`;
+}
+
+/** The view a current-window result opens in, its first one. A form alone is one record or a new one: it goes on top of the page. */
+function resultView(result: CurrentWindow): "list" | "form" | "grid" {
+  const type = result.views[0]?.type;
+  return type === "form" || type === "grid" ? type : "list";
 }
 
 /** Gives the drawn current crumb the element `tag` (the `h1` that names the page, or a `span` where the page has its own). */
@@ -6259,8 +6265,8 @@ export class HumanApp {
         ...(sourceCompanyId === undefined ? {} : { sourceCompanyId }) });
       try {
         await this.navigate({ action: origin.action, menu: origin.menu, cids: origin.cids, method_action: id, model: normalized.model,
-          ...normalized.res_id === undefined ? { view_type: normalized.views[0]?.type === "grid" ? "grid" : "list" } : { id: String(normalized.res_id), view_type: "form" } },
-          false, false, undefined, normalized.res_id === undefined ? undefined : { stack: true });
+          ...normalized.res_id === undefined ? {} : { id: String(normalized.res_id) }, view_type: resultView(normalized) },
+          false, false, undefined, { stack: resultView(normalized) === "form" });
       } catch (error) { this.methodActions.remove(id); throw error; }
       if (this.current.method_action !== id) this.methodActions.remove(id);
       return;
@@ -6479,10 +6485,10 @@ export class HumanApp {
         : this.pageCrumb()?.title ?? this.clientMounted?.name ?? "Previous page";
       const id = this.methodActions.add({ result, context, origin, originLabel });
       try {
-        // One record opens straight in its form, on top of the page the button is on.
+        // One record, or a new one, opens straight in its form, on top of the page the button is on.
         await this.navigate({ action: origin.action, menu: origin.menu, cids: origin.cids, method_action: id, model: result.model,
-          ...result.res_id === undefined ? { view_type: result.views[0]?.type === "grid" ? "grid" : "list" } : { id: String(result.res_id), view_type: "form" } },
-          false, false, invocation, result.res_id === undefined ? undefined : { stack: true });
+          ...result.res_id === undefined ? {} : { id: String(result.res_id) }, view_type: resultView(result) },
+          false, false, invocation, { stack: resultView(result) === "form" });
       } catch (error) {
         this.methodActions.remove(id);
         // The method already completed. Refresh the originating page without repeating it.

@@ -8,7 +8,7 @@ kind: "task"
 module: "crm"
 version: "next"
 lang: "id"
-source_hash: "4c3d8297e5f61b8eaf3d9757ac69d74e5802fb5c22780cf880f847323f765cc4"
+source_hash: "81e9ff495dfc17396c90f9adebd2e8ba4ecbc1a6a9dfd82dd168224b0669cb7b"
 models: []
 rpc: []
 spec_ids: []
@@ -66,7 +66,7 @@ Mengklik **CRM** di bilah samping langsung membuka **CRM Overview** (`CRM → Ov
 Saat `sale_crm` terpasang, tenaga penjual dapat mengubah peluang aktif langsung menjadi penawaran komersial:
 
 1. Buka peluang di **CRM → Pipeline** (atau **All Opportunities**) lalu klik **New Quotation**.
-2. ERPForAll membuka draf **Sales Quotation** yang otomatis terisi pelanggan, tim penjualan, dan tenaga penjual dari peluang terkait.
+2. ERPForAll membuka **Sales Quotation** baru yang sudah terisi pelanggan, perusahaan, tim penjualan, dan tenaga penjual dari peluang tersebut. Penawaran baru tersimpan, mendapat nomor, dan muncul di peluang setelah Anda memilih **Save**. Jika Anda meninggalkan halaman atau memilih **Discard**, tidak ada yang tersimpan.
 3. Tambahkan baris produk, terapkan daftar harga atau template penawaran, lalu konfirmasi pesanan saat disepakati (lihat [Penawaran Penjualan, Pengiriman, Penagihan Faktur, dan Retur](work-with-customers.md)).
 4. Kembali ke peluang kapan saja untuk memantau penawaran tertaut melalui tombol pintarnya, lalu tandai **Won** saat menang, atau **Lost** dengan **Loss Reason** saat kalah. Konfirmasi penawaran tertaut mengubah status peluang menjadi **Won**, termasuk jika sebelumnya **Lost**.
 5. Penugasan ulang peluang tidak mengubah tenaga penjual yang tercantum pada penawaran. Ubah juga **Salesperson** pada penawaran jika pemilik baru perlu melanjutkannya. Sebelum itu, tenaga penjual lama masih dapat mengonfirmasi atau membatalkan penawaran sehingga status peluang ikut berubah.

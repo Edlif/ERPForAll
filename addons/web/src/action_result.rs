@@ -412,6 +412,21 @@ fn single_form() -> Error {
     )
 }
 
+/// The view of a window of exactly one `[id|false, 'form']`; `None` for any other `views`.
+fn only_form(views: Option<&Json>) -> Result<Option<wire::ActionView>> {
+    let Some([Json::Array(pair)]) = views.and_then(Json::as_array).map(Vec::as_slice) else {
+        return Ok(None);
+    };
+    let id = match pair.as_slice() {
+        [Json::Null | Json::Bool(false), Json::String(kind)] if kind == "form" => None,
+        [id, Json::String(kind)] if kind == "form" => {
+            Some(positive_id(id, "Current-window view identity")?)
+        }
+        _ => return Ok(None),
+    };
+    Ok(Some(wire::ActionView::new(id, wire::ViewType::Form)))
+}
+
 fn current_window(
     members: &Map<String, Json>,
     lookup: &dyn ModelLookup,
@@ -468,25 +483,32 @@ fn current_window(
                 "A current window that opens one record (res_id) takes no domain.",
             ));
         }
-        let view = match members.get("views") {
-            Some(Json::Array(entries)) => match entries.as_slice() {
-                [Json::Array(pair)] => match pair.as_slice() {
-                    [Json::Null | Json::Bool(false), Json::String(kind)] if kind == "form" => None,
-                    [id, Json::String(kind)] if kind == "form" => {
-                        Some(positive_id(id, "Current-window view identity")?)
-                    }
-                    _ => return Err(single_form()),
-                },
-                _ => return Err(single_form()),
-            },
-            _ => return Err(single_form()),
-        };
         return Ok(wire::ActionResult::CurrentWindow {
             name: name.to_owned(),
             model: model.to_owned(),
-            views: vec![wire::ActionView::new(view, wire::ViewType::Form)],
+            views: vec![only_form(members.get("views"))?.ok_or_else(single_form)?],
             domain: vec![serde_json::json!(["id", "=", u64::from(res_id)])],
             res_id: Some(res_id),
+            context: context(members.get("context"), model, lookup, true)?,
+        });
+    }
+    // One form without a record: a new record, stored only when the user saves it. Its defaults
+    // pass the same admission as those of a list; its create right is checked by the save.
+    if let Some(view) = only_form(members.get("views"))? {
+        if members
+            .get("domain")
+            .is_some_and(|domain| domain.as_array().is_none_or(|terms| !terms.is_empty()))
+        {
+            return Err(fail(
+                "A current window that opens a new record (one form, no res_id) takes no domain.",
+            ));
+        }
+        return Ok(wire::ActionResult::CurrentWindow {
+            name: name.to_owned(),
+            model: model.to_owned(),
+            views: vec![view],
+            domain: Vec::new(),
+            res_id: None,
             context: context(members.get("context"), model, lookup, true)?,
         });
     }
@@ -1159,6 +1181,50 @@ mod tests {
     }
 
     #[test]
+    fn current_window_opens_a_new_record_as_one_form_with_its_defaults() {
+        let new = json!({"type": ACT_WINDOW, "name": "Lend", "res_model": "library.loan",
+            "target": "current", "views": [[12, "form"]], "context": {"default_book_id": 7}});
+        let value = serde_json::to_value(run(new.clone()).unwrap()).unwrap();
+        assert_eq!(
+            value,
+            json!({"kind": "current_window", "name": "Lend", "model": "library.loan",
+                "views": [{"id": 12, "type": "form"}], "domain": [], "context": {"default_book_id": 7}})
+        );
+        // An empty domain filters nothing: a declared button action always sends one.
+        let mut declared = new.clone();
+        declared["domain"] = json!([]);
+        assert_eq!(serde_json::to_value(run(declared).unwrap()).unwrap(), value);
+        for (key, bad, expected) in [
+            (
+                "domain",
+                json!([["book_id", "=", 7]]),
+                "A current window that opens a new record (one form, no res_id) takes no domain.",
+            ),
+            (
+                "domain",
+                json!("[]"),
+                "A current window that opens a new record (one form, no res_id) takes no domain.",
+            ),
+            (
+                "views",
+                json!([[0, "form"]]),
+                "Current-window view identity must be a positive JSON-safe integer.",
+            ),
+            (
+                "context",
+                json!({"default_missing": 1}),
+                "Context key 'default_missing' names no field of 'library.loan'.",
+            ),
+        ] {
+            let mut value = new.clone();
+            value[key] = bad;
+            let error = run(value).unwrap_err();
+            assert_eq!(error.kind(), erp_sdk::ErrorKind::Validation, "{key}");
+            assert_eq!(error.message(), expected, "{key}");
+        }
+    }
+
+    #[test]
     fn scoped_period_grid_preserves_its_domain_and_view_order() {
         let raw = json!({"type":ACT_WINDOW,"name":"Forecasts","res_model":"library.loan","target":"current","views":[[false,"grid"],[false,"list"],[false,"form"]],"domain":[["id","=",42]]});
         let result = serde_json::to_value(run(raw).unwrap()).unwrap();
@@ -1173,7 +1239,7 @@ mod tests {
         for (key, value, expected) in [
             (
                 "views",
-                json!([[false, "form"]]),
+                json!([[false, "form"], [false, "list"]]),
                 "A current window requires list, optionally followed by form.",
             ),
             (

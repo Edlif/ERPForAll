@@ -1519,18 +1519,18 @@ name: string,
  */
 model: string,
 /**
- * List, optionally followed by form; service views are not admitted. With `res_id`,
- * exactly one form.
+ * List, optionally followed by form; service views are not admitted. Exactly one form
+ * opens one record: the one of `res_id`, else a new one.
  */
 views: Array<ActionView>,
 /**
  * Literal base domain. Later ORM requests still apply caller access rules. With
- * `res_id`, exactly `[["id", "=", res_id]]`.
+ * `res_id`, exactly `[["id", "=", res_id]]`; for a new record, empty.
  */
 domain: unknown[],
 /**
  * The one record to open as a form, readable by the caller when admitted; absent for a
- * list.
+ * list and for a new record.
  */
 res_id?: WireId,
 /**

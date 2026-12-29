@@ -65,7 +65,7 @@ Clicking **CRM** in the sidebar opens **CRM Overview** (`CRM → Overview`), giv
 When `sale_crm` is installed, salespeople convert active opportunities directly into commercial quotes:
 
 1. Open an opportunity in **CRM → Pipeline** (or **All Opportunities**) and click **New Quotation**.
-2. ERPForAll opens a pre-filled **Sales Quotation** linked to the opportunity's customer, sales team, and salesperson.
+2. ERPForAll opens a new **Sales Quotation** with the opportunity's customer, company, sales team, and salesperson filled in. It is stored, gets its number, and appears on the opportunity when you **Save** it. If you leave or choose **Discard** instead, nothing is stored.
 3. Add product lines, apply pricelists or quotation templates, and confirm the order when won (see [Sales Quotations, Order Fulfillment, Invoicing, and Returns](work-with-customers.md)).
 4. Return to the opportunity at any time to monitor linked quotations via its smart button and mark the deal **Won**, or **Lost** with a **Loss Reason**. Confirming a linked quotation marks the deal **Won**, also when it was **Lost** before.
 5. A quotation keeps its salesperson when the opportunity is assigned to somebody else. Change the **Salesperson** on the quotation too if the new owner should continue with it; until then the previous one can still confirm or cancel it, and the deal follows.

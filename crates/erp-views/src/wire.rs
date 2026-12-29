@@ -1438,21 +1438,21 @@ choice!(NotificationLevel {
 pub enum ActionResult {
     /// The method returned null/true/false: nothing to dispatch.
     None {},
-    /// Open a caller-scoped related list in the main action stack.
+    /// Open a caller-scoped related list, one record or a new record in the main action stack.
     CurrentWindow {
         /// Action title, displayed as text.
         name: String,
         /// Authorized registered target model.
         model: String,
-        /// List, optionally followed by form; service views are not admitted. With `res_id`,
-        /// exactly one form.
+        /// List, optionally followed by form; service views are not admitted. Exactly one form
+        /// opens one record: the one of `res_id`, else a new one.
         views: Vec<ActionView>,
         /// Literal base domain. Later ORM requests still apply caller access rules. With
-        /// `res_id`, exactly `[["id", "=", res_id]]`.
+        /// `res_id`, exactly `[["id", "=", res_id]]`; for a new record, empty.
         #[cfg_attr(feature = "schema-gen", ts(type = "unknown[]"))]
         domain: Vec<serde_json::Value>,
         /// The one record to open as a form, readable by the caller when admitted; absent for a
-        /// list.
+        /// list and for a new record.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         #[cfg_attr(feature = "schema-gen", ts(optional))]
         res_id: Option<WireId>,
