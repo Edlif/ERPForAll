@@ -8,7 +8,7 @@ kind: "task"
 module: "crm"
 version: "next"
 lang: "id"
-source_hash: "15eb9c356a795d516fd098179ead546be83de940606856f924be973cc315dbc8"
+source_hash: "f62e51fbdc44110e25aa3f9ec3ccb4e0db25d4dc6ad6fb3b586d523632b8fd4a"
 models: []
 rpc: []
 spec_ids: []
@@ -48,7 +48,7 @@ Mengklik **CRM** di bilah samping langsung membuka **CRM Overview** (`CRM → Ov
    * Gunakan **Chatter** dan **Activities** pada prospek atau peluang untuk mencatat hasil panggilan, menjadwalkan tindak lanjut, serta melampirkan proposal (mendukung unggah HTTP streaming hingga 128 MiB).
    * Gunakan **Actions → Duplicate** untuk menyiapkan transaksi serupa. Salinan berada di tahap pertama dan terbuka dengan pelanggan, kontak serta nilai yang sama, tanpa hasil akhir peluang semula.
 3. Minta **Sales Manager** menghapus data duplikat, uji coba atau spam agar tidak memengaruhi tingkat konversi dan kemenangan. Buka kembali peluang yang sudah dimenangkan sebelum menghapusnya. Jika sudah tertaut ke penawaran atau pesanan, tandai **Lost** karena peluang tidak bisa dihapus.
-4. Peluang yang menang terkunci. **Sales Manager** masih bisa mengoreksi **Sales Team** dan tenaga penjual yang berhak atas hasilnya. Tanggal penutupan dan nilai kemenangan tetap sama. Untuk koreksi lain, pilih **Reopen**. Kemenangan berikutnya akan dihitung pada tanggal yang baru.
+4. Peluang yang menang atau kalah mempertahankan dasar keputusannya: pelanggan, pipeline, tahap, mata uang dan nilai transaksi, perkiraan pendapatan, probabilitas, kategori prakiraan, serta **Expected Close**. Data lain tetap bisa diubah, misalnya **Next Step**, peran kontak, tag, dan kolom dari aplikasi lain. Tanggal penutupan tidak bergeser. Pada peluang yang menang, **Sales Manager** juga bisa mengoreksi **Sales Team** dan tenaga penjual yang berhak atas hasilnya. Tanggal penutupan dan nilai kemenangan tetap sama. Untuk koreksi lain, pilih **Reopen**. Kemenangan berikutnya akan dihitung pada tanggal yang baru.
 
 ![CRM Pipeline melacak peluang terbuka, pelanggan, tahap, perkiraan pendapatan, tanggal penutupan, dan status kesepakatan pada tampilan daftar maupun kanban.](../../../assets/user-manual/sales/crm-pipeline.webp)
 

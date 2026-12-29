@@ -15,10 +15,28 @@ const MANAGED: &[&str] = &[
     "won_user_id",
     "won_team_id",
     "won_rate",
+    "won_count",
     "history_ids",
     "weighted_revenue",
     "next_activity_date",
 ];
+
+/// What a closed deal was decided on. All other fields stay editable, also those of other addons:
+/// an addon whose own field must stay fixed overrides `write`.
+const DECIDED: &[&str] = &[
+    "partner_id",
+    "pipeline_id",
+    "stage_id",
+    "currency_id",
+    "deal_currency_id",
+    "deal_amount",
+    "expected_revenue",
+    "probability",
+    "forecast_category",
+    "date_deadline",
+];
+
+const CREDIT: &[&str] = &["salesperson_member_id", "user_id", "team_id"];
 
 pub(crate) fn clean_env(env: &Env) -> Env {
     let mut context = env.context().clone();
@@ -118,19 +136,27 @@ async fn membership(tx: &mut Transaction, env: &Env, team_id: i64, user: i64) ->
     .is_some())
 }
 
-/// Whether `vals` only correct who gets the credit for a won deal, which a sales manager may do.
-/// Reopening the deal for that would count the win again in the month of the correction.
-async fn corrects_credit(
+/// Whether `vals` give one of `fields` a new value. Forms and imports also send values that stay.
+async fn changes(
     tx: &mut Transaction,
-    env: &Env,
-    state: &Cell,
+    lead: &Records,
     vals: &RawVals,
+    fields: &[&str],
 ) -> Result<bool> {
+    for field in fields {
+        if let Some(value) = vals.get(field)
+            && *value != lead.cell(tx, field).await?
+        {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+/// A sales manager may correct who gets the credit for a won deal.
+/// Reopening the deal for that would count the win again in the month of the correction.
+async fn may_correct_credit(tx: &mut Transaction, env: &Env, state: &Cell) -> Result<bool> {
     Ok(*state == Cell::Str("won".into())
-        && vals.iter_commands().next().is_none()
-        && vals
-            .iter()
-            .all(|(field, _)| ["salesperson_member_id", "user_id", "team_id"].contains(&field))
         && (env.su() || tx.has_group(env, "sales_team.group_sale_manager").await?))
 }
 
@@ -606,15 +632,24 @@ impl CrmLead {
                 return Ok(());
             }
             let state = leads.cell(tx, "state").await?;
-            if corrects_credit(tx, this.env(), &state, &vals).await? {
-                credit_win(tx, leads, &mut vals).await?;
-                sup.call(tx, leads, (vals,)).await?;
-                return invalidate_quota_totals(tx).await;
-            }
             if state != Cell::Str("open".into()) {
-                return Err(Error::user(
-                    "Reopen the opportunity before changing its details.",
-                ));
+                let credit = changes(tx, leads, &vals, CREDIT).await?;
+                if changes(tx, leads, &vals, DECIDED).await?
+                    || (credit && !may_correct_credit(tx, this.env(), &state).await?)
+                {
+                    return Err(Error::user(
+                        "Reopen the opportunity before changing its customer, pipeline, stage, amount, forecast, expected close or salesperson.",
+                    ));
+                }
+                if credit {
+                    credit_win(tx, leads, &mut vals).await?;
+                }
+                sup.call(tx, leads, (vals,)).await?;
+                return if credit {
+                    invalidate_quota_totals(tx).await
+                } else {
+                    Ok(())
+                };
             }
             routing::apply_member(this.env(), tx, Some(leads), &mut vals).await?;
             if let Some(owner) = vals.get("user_id")

@@ -47,7 +47,7 @@ Clicking **CRM** in the sidebar opens **CRM Overview** (`CRM → Overview`), giv
    * Use **Chatter** and **Activities** on any lead or opportunity to log call notes, schedule follow-ups, and attach proposals (supporting streaming HTTP uploads up to 128 MiB).
    * Use **Actions → Duplicate** to prepare a similar deal. The copy is open in the first stage of the pipeline and has the same customer, contacts and deal amount, without the outcome of the original.
 3. Ask a **Sales Manager** to delete duplicate, test or spam records, so that they do not count in the conversion and win rates. A won opportunity must be reopened first, and one with quotations or orders cannot be deleted: mark it **Lost**.
-4. A won opportunity is closed for changes. A **Sales Manager** can still correct its **Sales Team** and salesperson: the credit moves to them, and the closing date and won amount stay. Any other correction needs **Reopen**, which makes the next win count on its own date.
+4. A won or lost opportunity keeps what it was decided on: customer, pipeline, stage, deal currency and amount, expected revenue, probability, forecast category and **Expected Close**. Everything else stays editable, such as **Next Step**, contact roles, tags and fields added by other apps, and the closing date does not move. A **Sales Manager** can also correct the **Sales Team** and salesperson of a won opportunity: the credit moves to them, and the closing date and won amount stay. Any other correction needs **Reopen**, which makes the next win count on its own date.
 
 ![The CRM Pipeline tracks open deals, customers, stages, expected revenue, closing dates, and deal state across list and kanban views.](../assets/user-manual/sales/crm-pipeline.webp)
 
