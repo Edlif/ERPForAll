@@ -301,16 +301,18 @@ impl CrmLead {
                 [id] => Some(*id),
                 ids => {
                     // An account and its contact share an address: the contact wrote the enquiry.
-                    let accounts = lead
+                    // An invoice or delivery address of the account is not a person.
+                    let partners = lead
                         .env()
                         .records("res.partner")?
-                        .browse(ids.iter().copied())?
-                        .related(tx, "commercial_partner_id")
-                        .await?
-                        .ids();
-                    let mut people = ids.iter().filter(|id| !accounts.contains(id));
+                        .browse(ids.iter().copied())?;
+                    let accounts = partners.related(tx, "commercial_partner_id").await?.ids();
+                    let types = partners.cells(tx, "type").await?;
+                    let mut people = ids.iter().zip(types).filter(|(id, kind)| {
+                        !accounts.contains(id) && *kind == Cell::Str("contact".into())
+                    });
                     match (accounts.len(), people.next(), people.next()) {
-                        (1, Some(person), None) => Some(*person),
+                        (1, Some((person, _)), None) => Some(*person),
                         _ => None,
                     }
                 }

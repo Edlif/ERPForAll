@@ -8,7 +8,7 @@ kind: "task"
 module: "crm"
 version: "next"
 lang: "id"
-source_hash: "81e9ff495dfc17396c90f9adebd2e8ba4ecbc1a6a9dfd82dd168224b0669cb7b"
+source_hash: "f09caf891e59b0f0ea90780dc4eab08f37c962f082eaf3b58ec752d547450b82"
 models: []
 rpc: []
 spec_ids: []
@@ -43,7 +43,7 @@ Mengklik **CRM** di bilah samping langsung membuka **CRM Overview** (`CRM → Ov
 
 1. Buka **CRM → Leads** untuk menyaring pertanyaan masuk berdasarkan **Lead Score**, **Source**, **Sales Team**, dan **Next Activity**. Ubah prospek terkualifikasi menjadi peluang agar masuk ke pipeline penjualan. Daftar dibuka dengan filter **Open**. Pilih **Lost** untuk menemukan dan membuka kembali prospek yang kalah.
    * Catat data calon pelanggan sebelum kontaknya dibuat: **Mobile** di dekat **Phone**, serta alamat, **Salutation**, **Job Title**, dan **Website** di tab **Contact Details**. **Priority** menandai mana yang perlu didahulukan. Nilainya tidak mengubah **Lead Score** maupun penugasan. Filter **High Priority** menampilkan prospek dengan prioritas High atau Urgent.
-   * **Qualify** menyalin data tersebut ke pelanggan baru. **Create Business Customer** membuat data perusahaan beserta narahubungnya. Keduanya memakai email, telepon, dan alamat dari prospek sehingga penawaran untuk perusahaan sudah memiliki penerima. Situs web disimpan pada perusahaan, sedangkan nomor ponsel, jabatan, dan sapaan disimpan pada narahubung. **Use Existing Customer** tidak pernah mengubah kontak yang sudah ada. Datanya tetap tersimpan di peluang.
+   * **Qualify** menyalin data tersebut ke pelanggan baru. **Create Business Customer** membuat data perusahaan dan, jika nama kontak diisi, narahubungnya. Keduanya memakai email, telepon, dan alamat dari prospek sehingga penawaran untuk perusahaan sudah memiliki penerima. Situs web disimpan pada perusahaan, sedangkan nomor ponsel, jabatan, dan sapaan disimpan pada narahubung. **Use Existing Customer** tidak pernah mengubah kontak yang sudah ada. Datanya tetap tersimpan di peluang.
    * **Qualify** mengusulkan kontak yang sudah ada jika email, nomor telepon, atau nomor ponselnya sama dengan data prospek.
 2. Buka **CRM → Pipeline** (atau **CRM → All Opportunities**) untuk mengelola kesepakatan aktif melalui tampilan **Kanban**, **List**, **Pivot**, dan **Graph**:
    * Pantau **Expected Revenue**, **Probability**, **Stage** (misalnya *Prospecting*, *Qualification*, *Proposal*, *Negotiation*), **Expected Close**, dan **Salesperson**.

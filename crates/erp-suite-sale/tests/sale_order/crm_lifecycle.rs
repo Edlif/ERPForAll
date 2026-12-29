@@ -139,6 +139,55 @@ async fn qualify_business_twice(tx: &mut Transaction, env: &erp_sdk::Env) {
     );
 }
 
+/// Several contacts share the email of each enquiry. The first is an individual account; the
+/// others are its contacts or addresses, or an account of their own (no type).
+async fn qualify_proposes_only_the_one_person_of_an_account(
+    tx: &mut Transaction,
+    env: &erp_sdk::Env,
+) {
+    for (case, others, proposed) in [
+        ("address", vec![Some("delivery")], None),
+        ("person", vec![Some("delivery"), Some("contact")], Some(1)),
+        ("people", vec![Some("contact"), Some("contact")], None),
+        ("accounts", vec![Some("contact"), None], None),
+    ] {
+        let named = || {
+            RawVals::new()
+                .set_cell("name", Cell::Str(case.into()))
+                .set_cell("email", Cell::Str(format!("{case}@example.test").into()))
+        };
+        let account = partner(tx, named()).await;
+        let mut matching = Vec::new();
+        for kind in others {
+            let vals = match kind {
+                Some(kind) => named()
+                    .set_cell("parent_id", Cell::Id(account))
+                    .set_cell("type", Cell::Str(kind.into())),
+                None => named(),
+            };
+            matching.push(partner(tx, vals).await);
+        }
+        let lead = env
+            .records("crm.lead")
+            .unwrap()
+            .create(tx, vec![named()])
+            .await
+            .unwrap();
+        let action: Value = lead.call(tx, "action_qualify", ()).await.unwrap();
+        let wizard = env
+            .records("crm.qualify.wizard")
+            .unwrap()
+            .browse([action_record(&action)])
+            .unwrap();
+        assert_eq!(text(tx, &wizard, "choice").await, "existing", "{case}");
+        assert_eq!(
+            many2one(tx, &wizard, "partner_id").await,
+            proposed.map(|index: usize| matching[index]),
+            "{case}"
+        );
+    }
+}
+
 #[test]
 fn qualification_preserves_the_deal_and_enforces_stage_requirements_on_write() {
     run(async {
@@ -150,6 +199,7 @@ fn qualification_preserves_the_deal_and_enforces_stage_requirements_on_write() {
         let env = tx.env().with_company(world.company).unwrap();
         let leads = env.records("crm.lead").unwrap();
         qualify_business_twice(&mut tx, &env).await;
+        qualify_proposes_only_the_one_person_of_an_account(&mut tx, &env).await;
         let expected_stage = xmlid(&mut tx, "crm", "stage_prospect").await;
         let expected_pipeline = xmlid(&mut tx, "crm", "pipeline_direct").await;
         let Cell::Id(currency) = env
