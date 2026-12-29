@@ -234,7 +234,7 @@ async function checkShell() {
   await admin.locator(".user-button").waitFor();
   evidence.scenarios.push("Invalid email corrected and preferences saved");
   phase = "reader-login";
-  const reader = await signIn("shell-reader","fixture-shell-reader",390,"Asia/Jakarta"); // the zone of this user
+  const reader = await signIn("shell-reader","fixture-shell-reader",390,"Asia/Jakarta"); // the zone of this user in crates/erp-cli/tests/installed_shell_browser.rs
   await reader.goto(url(fixture.dashboard));
   await reader.locator(".personal-placeholder").waitFor();
   assert.equal(await reader.locator(".personal-card").count(), 0);
