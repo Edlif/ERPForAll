@@ -7,6 +7,7 @@ erp_sdk::addon!(
 mod applicant;
 mod job;
 mod onboarding;
+mod rejection;
 mod resume;
 
 use erp_sdk::{Operation, PrincipalKind, prelude::*};

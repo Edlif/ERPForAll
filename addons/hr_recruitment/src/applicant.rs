@@ -77,6 +77,27 @@ pub struct Applicant {
     pub state: Option<Arc<str>>,
     #[field(
         many2one,
+        comodel = "hr.applicant.reject.reason",
+        ondelete = "restrict",
+        index,
+        readonly,
+        copy = false,
+        tracking = true,
+        groups = "hr.group_hr_user",
+        string = "Rejection reason"
+    )]
+    pub reject_reason_id: Option<RecId>,
+    #[field(
+        text,
+        readonly,
+        copy = false,
+        tracking = true,
+        groups = "hr.group_hr_user",
+        string = "Rejection note"
+    )]
+    pub reject_note: Option<Arc<str>>,
+    #[field(
+        many2one,
         comodel = "hr.employee",
         ondelete = "restrict",
         index,
@@ -121,12 +142,33 @@ const INTAKE_FIELDS: &[&str] = &[
     "cv",
 ];
 
-async fn advance(tx: &mut Transaction, row: &Records, target: &'static str) -> Result<()> {
+/// Fields that only a stage action sets.
+const STAGE_FIELDS: &[&str] = &["state", "employee_id", "reject_reason_id", "reject_note"];
+
+pub(super) struct Rejection {
+    pub(super) reason: i64,
+    pub(super) note: Option<Arc<str>>,
+}
+
+/// `rejection` comes with the target "rejected" only. Every other move clears an earlier one.
+pub(super) async fn advance(
+    tx: &mut Transaction,
+    row: &Records,
+    target: &'static str,
+    rejection: Option<Rejection>,
+) -> Result<()> {
     let row = row.ensure_one()?;
     require_hr(tx, row.env()).await?;
-    lock_for_write(tx, row, &["state", "employee_id"]).await?;
+    lock_for_write(tx, row, STAGE_FIELDS).await?;
     let current = state(tx, row).await?;
+    let (reason, note) = rejection.map_or((Cell::Null, None), |r| (Cell::Id(r.reason), r.note));
     if current.as_ref() == target {
+        // A repeated call changes nothing. Another rejection reason is a new decision.
+        if row.cell(tx, "reject_reason_id").await? != reason {
+            return Err(Error::validation(
+                "This application is already rejected. Reopen it first to record another reason.",
+            ));
+        }
         return Ok(());
     }
     let allowed = matches!(
@@ -146,7 +188,10 @@ async fn advance(tx: &mut Transaction, row: &Records, target: &'static str) -> R
     // One savepoint also protects callers that catch a failed action and continue their transaction.
     let row = row.clone();
     tx.savepoint(async move |tx| {
-        let mut vals = RawVals::new().set_cell("state", Cell::Str(target.into()));
+        let mut vals = RawVals::new()
+            .set_cell("state", Cell::Str(target.into()))
+            .set_cell("reject_reason_id", reason)
+            .set_cell("reject_note", note.map_or(Cell::Null, Cell::Str));
         let employee = if target == "hired" {
             let emp = hire(tx, &row).await?;
             vals.insert("employee_id".into(), Cell::Id(emp));
@@ -431,6 +476,11 @@ impl Applicant {
                     "Hire the applicant to link an employee and onboarding tasks.",
                 ));
             }
+            if vals.contains("reject_reason_id") || vals.contains("reject_note") {
+                return Err(Error::validation(
+                    "Use Reject on the application to record a rejection reason.",
+                ));
+            }
             let Some(Cell::Id(job)) = vals.get("job_id") else {
                 return Err(Error::validation("Choose an open position."));
             };
@@ -489,7 +539,7 @@ impl Applicant {
                 "A submitted application retains its position and company.",
             ));
         }
-        if (vals.contains("state") || vals.contains("employee_id"))
+        if STAGE_FIELDS.iter().any(|field| vals.contains(field))
             && !(r.len() == 1 && tx.extension::<HireWrite>().0 == Some(r.int()?))
         {
             return Err(Error::validation(
@@ -515,26 +565,21 @@ impl Applicant {
     #[method]
     #[rpc(effect=write)]
     async fn action_screen(this: &RecordSet<Applicant>, tx: &mut Transaction) -> Result<()> {
-        advance(tx, this.as_records(), "screening").await
+        advance(tx, this.as_records(), "screening", None).await
     }
     #[method]
     #[rpc(effect=write)]
     async fn action_interview(this: &RecordSet<Applicant>, tx: &mut Transaction) -> Result<()> {
-        advance(tx, this.as_records(), "interview").await
+        advance(tx, this.as_records(), "interview", None).await
     }
     #[method]
     #[rpc(effect=write)]
     async fn action_offer(this: &RecordSet<Applicant>, tx: &mut Transaction) -> Result<()> {
-        advance(tx, this.as_records(), "offer").await
+        advance(tx, this.as_records(), "offer", None).await
     }
     #[method]
     #[rpc(effect=write)]
     async fn action_hire(this: &RecordSet<Applicant>, tx: &mut Transaction) -> Result<()> {
-        advance(tx, this.as_records(), "hired").await
-    }
-    #[method]
-    #[rpc(effect=write)]
-    async fn action_reject(this: &RecordSet<Applicant>, tx: &mut Transaction) -> Result<()> {
-        advance(tx, this.as_records(), "rejected").await
+        advance(tx, this.as_records(), "hired", None).await
     }
 }

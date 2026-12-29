@@ -1,11 +1,16 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 use super::*;
 
-const APP: &str = "hr.applicant";
-const JOB: &str = "hr.job";
+pub(super) const APP: &str = "hr.applicant";
+pub(super) const JOB: &str = "hr.job";
 const TASK: &str = "hr.onboarding.task";
 
-async fn recruitment_user(tx: &mut Transaction, login: &str, company: i64, group: i64) -> i64 {
+pub(super) async fn recruitment_user(
+    tx: &mut Transaction,
+    login: &str,
+    company: i64,
+    group: i64,
+) -> i64 {
     create(
         tx,
         "res.users",
@@ -24,7 +29,11 @@ async fn recruitment_user(tx: &mut Transaction, login: &str, company: i64, group
     .await
 }
 
-async fn stage(tx: &mut Transaction, id: i64, action: &'static str) -> erp_fields::Result<()> {
+pub(super) async fn stage(
+    tx: &mut Transaction,
+    id: i64,
+    action: &'static str,
+) -> erp_fields::Result<()> {
     records(tx, APP, id).call(tx, action, ()).await
 }
 
@@ -55,8 +64,8 @@ fn position_applicant_subviews_load_with_role_scoped_cv_download() {
                 ("list_view_ref", Value::str("hr_recruitment.applicant_list")),
                 ("form_view_ref", Value::str("hr_recruitment.applicant_form")),
             ]);
-            let request =
-                ["list", "form"].map(|kind| Value::list([Value::False, Value::str(kind)]));
+            let request = ["list", "form", "search", "kanban", "pivot", "graph"]
+                .map(|kind| Value::list([Value::False, Value::str(kind)]));
             let described = erp_addon_web::metadata_test_support::test_get_views(
                 &env,
                 &mut tx,
@@ -66,7 +75,12 @@ fn position_applicant_subviews_load_with_role_scoped_cv_download() {
             )
             .await
             .unwrap();
-            assert_eq!(described.views.len(), 2);
+            assert_eq!(described.views.len(), 6);
+            // Why HR rejected somebody is for HR: the list, the form and the search offer it there.
+            for view in &described.views[..3] {
+                let nodes = serde_json::to_string(&view.nodes).unwrap();
+                assert_eq!(nodes.contains("reject_reason_id"), can_download, "{nodes}");
+            }
             let has_cv = described.views.iter().flat_map(|view| &view.nodes).any(|node|
                 matches!(node, ViewNode::Button { name, .. } if name == "action_download_cv")
             );
@@ -563,9 +577,14 @@ fn a_rejected_application_can_be_reopened() {
         .await;
         let file = cell(&mut tx, APP, id, "cv_attachment_id").await;
         assert_ne!(file, Cell::Null);
-        for action in ["action_screen", "action_interview", "action_reject"] {
+        for action in ["action_screen", "action_interview"] {
             stage(&mut tx, id, action).await.unwrap();
         }
+        let reason = xid(&db, "hr_recruitment", "reject_no_response").await;
+        records(&tx, APP, id)
+            .call::<_, ()>(&mut tx, "action_reject", (reason, None::<String>))
+            .await
+            .unwrap();
         assert!(
             tx.savepoint(async |tx| stage(tx, id, "action_offer").await)
                 .await
@@ -1107,7 +1126,7 @@ async fn on_application(
 }
 
 /// What the chatter of the application receives.
-async fn thread(tx: &mut Transaction, application: i64) -> String {
+pub(super) async fn thread(tx: &mut Transaction, application: i64) -> String {
     let map = |items: Vec<(&str, Value)>| {
         let items = items.into_iter().map(|(name, value)| (name.into(), value));
         Value::Map(Arc::new(erp_sdk::ValueMap::from_iter(items)))

@@ -110,6 +110,7 @@ async fn policy_orm(db: &TestDb) -> Orm {
         .policy(Arc::new(source) as Arc<dyn erp_orm::PolicyProvider>)
         .impls(erp_modules::base_models::IMPLS.iter().copied())
         .constraints(erp_modules::base_models::CONSTRAINTS.iter().copied())
+        .precommit_hook(erp_addon_mail::TRACKING_HOOK)
         .build()
         .unwrap()
 }
@@ -1355,3 +1356,5 @@ fn employee_work_contact_preserves_login_and_company_boundaries() {
 
 #[path = "hr_actions/recruitment.rs"]
 mod recruitment;
+#[path = "hr_actions/rejection.rs"]
+mod rejection;

@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: MIT OR Apache-2.0 -->
+<erp noupdate="1">
+  <record id="reject_requirements" model="hr.applicant.reject.reason">
+    <field name="name">Requirements not met</field><field name="sequence">10</field>
+  </record>
+  <record id="reject_other_candidate" model="hr.applicant.reject.reason">
+    <field name="name">Another candidate chosen</field><field name="sequence">20</field>
+  </record>
+  <record id="reject_salary" model="hr.applicant.reject.reason">
+    <field name="name">Salary expectations</field><field name="sequence">30</field>
+  </record>
+  <record id="reject_availability" model="hr.applicant.reject.reason">
+    <field name="name">Not available in time</field><field name="sequence">40</field>
+  </record>
+  <record id="reject_no_response" model="hr.applicant.reject.reason">
+    <field name="name">No response</field><field name="sequence">50</field>
+  </record>
+  <record id="reject_withdrew" model="hr.applicant.reject.reason">
+    <field name="name">Candidate withdrew</field><field name="sequence">60</field>
+  </record>
+</erp>
