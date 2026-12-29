@@ -209,6 +209,24 @@ fn colleagues_open_the_directory_without_private_fields() {
             for pay in ["wage", "bank_account_number"] {
                 assert!(!opened.fields["hr.employee"].contains_key(pay), "{pay}");
             }
+
+            // Colleagues are listed, and every field the views show can be read.
+            let fields: serde_json::Map<_, _> = opened.fields["hr.employee"]
+                .keys()
+                .map(|name| (name.clone(), serde_json::json!({})))
+                .collect();
+            let args = erp_orm::ir_default::json_to_value(&serde_json::json!({
+                "domain": [["name", "=", "Other"]],
+                "specification": fields,
+            }));
+            let people = env.records("hr.employee").unwrap();
+            let listed = people
+                .web_call(&mut tx, "web_search_read", &args)
+                .await
+                .unwrap();
+            let listed = erp_fields::convert::value_to_json(&listed).unwrap();
+            assert_eq!(listed["length"], 1, "{listed}");
+            assert_eq!(listed["records"][0]["active"], true, "{listed}");
             tx.rollback().await.unwrap();
         }
     });
