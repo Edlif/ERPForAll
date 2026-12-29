@@ -5,6 +5,7 @@ import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { configureClientTemplates, registerClientAction, type ClientActionEnvironment } from "../src/client/registry.js";
 import { ErrorDialog } from "../src/client/error-dialog.js";
 import { HumanApp } from "../src/client/app.js";
+import { NotificationService } from "../src/client/notifications.js";
 
 /** Match the bundled navigation RPC while keeping standalone discovery fixtures. */
 function actionMetadata(path: string, action: unknown, views: unknown): unknown {
@@ -368,6 +369,17 @@ test("notification text closes the wizard and refreshes caller once", async () =
   expect(root.querySelector(".client-notification-message")?.textContent).toBe("<b>Done</b>");
   expect(root.querySelector("[data-client-notice] b")).toBeNull();
   await vi.waitFor(() => expect(calls.filter(c => c.path.includes("test.book/web_read")).length).toBe(before + 1));
+});
+
+test("a sticky answer of a form button stays on the page until it is closed", async () => {
+  const add = vi.spyOn(NotificationService.prototype, "add");
+  const { root } = await start(path => path.endsWith("erp_normalize_action_result")
+    ? json({ wire_major: 1, result: { kind: "notification", title: "Preview", message: "Closing stock 4 units", level: "info", then_close: false, sticky: true } }) : undefined);
+  root.querySelector<HTMLButtonElement>(".form-header-btn")!.click();
+  await vi.waitFor(() => expect(document.querySelector("dialog")?.textContent).toContain("Lend this book?"));
+  choice("Lend");
+  await vi.waitFor(() => expect(add).toHaveBeenCalledWith("Closing stock 4 units", { title: "Preview", level: "info", sticky: true }));
+  expect(presented).toEqual([]);
 });
 
 test("explicit permission error keeps wizard and edits, allows a corrected operation", async () => {
@@ -1716,6 +1728,20 @@ test.each([
   const { entries, sent } = await openRecords(undefined, model, allowed);
   expect(entries().map(entry => entry.textContent)).toEqual(expected);
   expect(sent("change.password.wizard/has_access").map(call => call.body["operation"])).toEqual(model === "res.users" ? ["create"] : []);
+  expect(presented).toEqual([]);
+});
+
+test.each([
+  ["stays when it reports failures", { level: "warning", sticky: true }],
+  ["closes on its timer when it does not", { level: "success" }],
+])("the notice of an action on a selection %s", async (_case, shown) => {
+  const add = vi.spyOn(NotificationService.prototype, "add");
+  const { root, entries } = await openRecords(path => path.endsWith("erp_run") ? json({ type: "ir.actions.client" })
+    : path.endsWith("erp_normalize_action_result") ? json({ wire_major: 1, result: { kind: "notification", title: "Closes", message: "Processed", then_close: false, ...shown } }) : undefined);
+  root.querySelector<HTMLInputElement>(".list-row-select")!.click();
+  root.querySelector<HTMLButtonElement>(".bound-actions-toggle-btn")!.click();
+  entries().find(entry => entry.textContent === "Flag")!.click();
+  await vi.waitFor(() => expect(add).toHaveBeenCalledWith("Processed", { title: "Closes", ...shown }));
   expect(presented).toEqual([]);
 });
 

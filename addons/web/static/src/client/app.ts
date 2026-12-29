@@ -1837,7 +1837,7 @@ export class HumanApp {
     await refresh();
     if (!result || result.kind === "none" || result.kind === "close") return;
     if (result.kind !== "notification") throw new ClientError("unsupported", `"${action.name}" ran, but it answered with a ${result.kind} result, which the Actions button does not open.`);
-    this.messages.notifications.add(result.message, { ...(result.title ? { title: result.title } : {}), level: result.level });
+    this.announce(result);
   }
 
   /** Navigation and prefetch share one caller-bound action/view metadata producer. */
@@ -6425,12 +6425,17 @@ export class HumanApp {
     return this.current.action === undefined && anchor ? { ...this.current, ...anchor } : { ...this.current };
   }
 
+  /** Show a notification result on the page; a sticky one stays until the user closes it. */
+  private announce(result: Extract<ActionResult, { kind: "notification" }>): void {
+    this.messages.notifications.add(result.message, { ...(result.title ? { title: result.title } : {}), level: result.level, ...(result.sticky ? { sticky: true } : {}) });
+  }
+
   private async consumeAction(result: ActionResult, caller: RecordState, binding: Binding, refresh: () => Promise<void>, source?: WizardDialog, callerContext = this.context, resubmit?: Resubmission): Promise<void> {
     if (!this.live(binding)) return;
     const anchor = source && this.dialogAnchors.get(source);
     if (result.kind === "notification") {
       if (source && !result.then_close) source.notify(result);
-      else this.messages.notifications.add(result.message, { ...(result.title ? { title: result.title } : {}), level: result.level });
+      else this.announce(result);
       if (!result.then_close) { if (!source) await refresh(); return; }
       if (!source) throw new ClientError("validation", "Invalid transition: no action dialog to close.");
       await source.close(true); return;
@@ -6520,7 +6525,7 @@ export class HumanApp {
     if (!this.live(binding)) return;
     if (normalized.kind === "close" || normalized.kind === "none") { await refresh(); return; }
     if (normalized.kind === "notification") {
-      this.messages.notifications.add(normalized.message, { ...(normalized.title ? { title: normalized.title } : {}), level: normalized.level });
+      this.announce(normalized);
       await refresh(); return;
     }
     await this.consumeAction(normalized, caller, binding, refresh, undefined, callerContext, resubmit);

@@ -1493,6 +1493,10 @@ pub enum ActionResult {
         level: NotificationLevel,
         /// Whether the dialog closes after the notification.
         then_close: bool,
+        /// Whether the notice stays until the user closes it; absent when it closes on its timer.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[cfg_attr(feature = "schema-gen", ts(optional))]
+        sticky: Option<bool>,
     },
     /// Mount a registered client action screen (`ir.actions.client`): `tag` names the screen the
     /// browser's registry binds; `params` are the tag's validated parameters.

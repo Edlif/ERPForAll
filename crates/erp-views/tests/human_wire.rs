@@ -234,6 +234,7 @@ fn wizard_footer_and_action_result_shapes_are_closed() {
         json!({"kind":"window","name":"Lend","model":"library.loan","res_id":null,
                "views":[{"id":null,"type":"form"}],"context":{"default_book_id":7}}),
         json!({"kind":"notification","title":null,"message":"Done","level":"success","then_close":true}),
+        json!({"kind":"notification","title":null,"message":"Failed","level":"warning","then_close":false,"sticky":true}),
         json!({"kind":"client","id":30,"name":"Board","tag":"demo.board","params":{"report":7}}),
         json!({"kind":"client","id":null,"name":"Board","tag":"demo.board","params":{}}),
     ] {

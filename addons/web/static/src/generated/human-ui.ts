@@ -1576,7 +1576,11 @@ level: NotificationLevel,
 /**
  * Whether the dialog closes after the notification.
  */
-then_close: boolean, } | { "kind": "client",
+then_close: boolean,
+/**
+ * Whether the notice stays until the user closes it; absent when it closes on its timer.
+ */
+sticky?: boolean, } | { "kind": "client",
 /**
  * The action's id when it was opened by id (menu, URL); null for a method result.
  */

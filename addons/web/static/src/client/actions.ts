@@ -118,12 +118,16 @@ export function actionResult(raw: unknown): ActionResult {
       return { kind: "window", name, model, res_id, views: [{ id, type: "form" }], context };
     }
     case "notification": {
-      closed(value, ["kind", "title", "message", "level", "then_close"]);
+      // `sticky` (the notice stays until it is closed) is the only optional member.
+      const flagged = Object.hasOwn(value, "sticky");
+      closed(value, ["kind", "title", "message", "level", "then_close", ...flagged ? ["sticky"] : []]);
       const title = value["title"] === null ? null : bounded(value["title"], "notification title", 256);
       const message = bounded(value["message"], "notification message", 4096), level = value["level"];
       if (level !== "info" && level !== "success" && level !== "warning" && level !== "danger") throw new ClientError("server", "Invalid notification level.");
       if (typeof value["then_close"] !== "boolean") throw new ClientError("server", "Invalid notification close flag.");
-      return { kind: "notification", title, message, level, then_close: value["then_close"] };
+      const sticky = value["sticky"];
+      if (flagged && typeof sticky !== "boolean") throw new ClientError("server", "Invalid notification sticky flag.");
+      return { kind: "notification", title, message, level, then_close: value["then_close"], ...typeof sticky === "boolean" ? { sticky } : {} };
     }
     case "client": {
       closed(value, ["kind", "id", "name", "tag", "params"]);

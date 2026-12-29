@@ -44,6 +44,9 @@ mod moves;
 #[path = "sale_order/prices.rs"]
 mod prices;
 
+#[path = "sale_order/quotation_mail.rs"]
+mod quotation_mail;
+
 #[path = "sale_order/saved_edits.rs"]
 mod saved_edits;
 

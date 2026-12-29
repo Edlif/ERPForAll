@@ -67,6 +67,13 @@ test("result version, nested depth and notification flags fail precisely", () =>
   refused({...windowResult,model:"../arbitrary"},"server","Invalid dialog title or model.");
 });
 
+test("a notification keeps its sticky flag and one without the flag gains none", () => {
+  const notice = {kind:"notification",title:null,message:"done",level:"warning",then_close:false};
+  expect(decode(notice)).toEqual(notice);
+  expect(decode({...notice,sticky:true})).toEqual({...notice,sticky:true});
+  refused({...notice,sticky:"yes"},"server","Invalid notification sticky flag.");
+});
+
 /// (partial: strict client context grammar)
 test("branch archive context admits booleans only on current windows", () => {
   for (const active_test of [true, false]) {
