@@ -49,5 +49,11 @@ test("new rows are mounted before the old ones leave, so removing a focused row 
   const shown = indexes(body);
   expect(shown).toEqual(Array.from({ length: shown.length }, (_, i) => shown[0]! + i));
   expect(shown).toContain(60);
+  viewport.scrollTop = 0;
+  viewport.dispatchEvent(new Event("scroll"));
+  await vi.waitFor(() => expect(indexes(body)[0]).toBe(0));
+  const back = indexes(body);
+  expect(back).toEqual(Array.from({ length: back.length }, (_, i) => i));
+  expect(back).not.toContain(60);
   list.dispose();
 });
