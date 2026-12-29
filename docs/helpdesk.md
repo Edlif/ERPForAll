@@ -37,6 +37,26 @@ reminders are unchanged. If the owner changes while the dialog is open, open **A
 again to review the new owner. An agent with several companies selected can assign an agent
 who belongs only to the ticket company.
 
+### Classify tickets by type
+
+A type records what kind of request a ticket is, for example a question, a problem or a change request.
+A Helpdesk manager keeps the list under **Helpdesk → Configuration → Ticket types**. It starts empty, and
+all teams and companies share it. The lowest sequence comes first. Archive a type that agents should no
+longer choose: its tickets keep it. A type that a ticket uses cannot be deleted.
+
+Agents choose the **Type** on the ticket. It is optional, and a new request from a customer or an email
+starts without one. The type does not affect routing or service commitments, it stays when the ticket
+moves to another team, and the ticket's history records each change. Customers do not see it.
+
+Search tickets by type, or choose **Group By → Type** in the list, board, pivot and graph. The
+ticket reports under **Reporting** offer the same grouping. A ticket has at most one type, so the counts
+add up; a ticket can carry several routing tags.
+
+To keep the classification of an earlier system, create the types first and include a type column in the
+ticket import. A column with the type's name finds active types only. For an archived type, use its
+database or external ID. To set the type of a restored case, see
+[Continue service on an original open ticket](#continue-service-on-an-original-open-ticket).
+
 ### Resolve requests after waiting
 
 Upgrade the Helpdesk addon, deploy the matching assets and run the job worker. Leave **Resolve
@@ -144,6 +164,10 @@ Use `restore_closed_history` for cases whose final resolution is known. Both met
 original reference, identity, opening time, company, team, mapped stage and dated observations.
 Repeat the same original identity and evidence to retrieve the existing ticket, even after its
 current service state changes.
+
+Add `type_id`, the ID of a ticket type, to record the original classification. It is optional and may name
+an archived type. A case that was already restored without it refuses an envelope that adds it, because the
+evidence differs. Set the type of such a ticket on its form or with an ordinary import.
 
 For an open case, include its original `response_due_at` and `resolution_due_at` and a
 `service_clock` object with the following fields.

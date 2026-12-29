@@ -114,6 +114,22 @@ pub struct Stage {
     pub state: Option<Arc<str>>,
 }
 
+/// Ticket Type. One list for every company and team, so that counts per type compare.
+#[model(
+    name = "helpdesk.type",
+    description = "Ticket Type",
+    order = "sequence, id",
+    constraints = [("_name_unique", "unique(name)", "This ticket type already exists.")]
+)]
+pub struct Type {
+    #[field(char, string = "Type", required = true)]
+    pub name: Option<Arc<str>>,
+    #[field(integer, string = "Sequence", default = 10)]
+    pub sequence: i32,
+    #[field(boolean, string = "Active", default = true)]
+    pub active: bool,
+}
+
 /// Routing Tag.
 #[model(name = "helpdesk.tag", description = "Routing Tag", company_access = parent(edge = "team_id"), constraints = [("_team_name", "unique(team_id, name)", "This tag already exists on this team.")])]
 pub struct Tag {
@@ -299,6 +315,16 @@ pub struct Ticket {
         copy = false
     )]
     pub stage_id: Option<RecId>,
+    /// What kind of request this is, for reports. Unlike the tags it never affects routing.
+    #[field(
+        many2one,
+        comodel = "helpdesk.type",
+        string = "Type",
+        index = true,
+        ondelete = "restrict",
+        tracking = true
+    )]
+    pub type_id: Option<RecId>,
     #[field(
         many2many,
         comodel = "helpdesk.tag",

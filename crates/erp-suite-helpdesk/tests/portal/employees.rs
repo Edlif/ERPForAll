@@ -15,7 +15,7 @@ pub(super) struct World {
     /// Accepts employees only.
     pub(super) desk: i64,
     /// Accepts portal accounts only.
-    support: i64,
+    pub(super) support: i64,
     /// A company of the colleague without any team for employees.
     branch: i64,
     pub(super) writer: i64,

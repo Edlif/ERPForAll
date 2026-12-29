@@ -5,6 +5,8 @@ team_agent,Support teams,helpdesk.model_helpdesk_team,helpdesk.group_helpdesk_ag
 team_manager,Manage support teams,helpdesk.model_helpdesk_team,helpdesk.group_helpdesk_manager,crud,
 stage_agent,Ticket stages,helpdesk.model_helpdesk_stage,helpdesk.group_helpdesk_agent,r,
 stage_manager,Manage ticket stages,helpdesk.model_helpdesk_stage,helpdesk.group_helpdesk_manager,crud,
+type_agent,Ticket types,helpdesk.model_helpdesk_type,helpdesk.group_helpdesk_agent,r,
+type_manager,Manage ticket types,helpdesk.model_helpdesk_type,helpdesk.group_helpdesk_manager,crud,
 tag_agent,Ticket routing tags,helpdesk.model_helpdesk_tag,helpdesk.group_helpdesk_agent,r,
 tag_manager,Manage routing tags,helpdesk.model_helpdesk_tag,helpdesk.group_helpdesk_manager,crud,
 holiday_agent,Service holidays,helpdesk.model_helpdesk_holiday,helpdesk.group_helpdesk_agent,r,

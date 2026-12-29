@@ -23,6 +23,7 @@ struct Original {
     company_id: i64,
     team_id: i64,
     stage_id: i64,
+    type_id: Option<i64>,
     original_stage: String,
     partner_id: Option<i64>,
     organization_id: Option<i64>,
@@ -97,6 +98,7 @@ impl Original {
             company_id: f.take("company_id")?,
             team_id: f.take("team_id")?,
             stage_id: f.take("stage_id")?,
+            type_id: f.take("type_id")?,
             original_stage: f.take("original_stage")?,
             partner_id: f.take("partner_id")?,
             organization_id: f.take("organization_id")?,
@@ -219,6 +221,7 @@ impl Original {
             ("partner_id", self.partner_id),
             ("organization_id", self.organization_id),
             ("user_id", self.user_id),
+            ("type_id", self.type_id),
         ] {
             if let Some(id) = id {
                 vals.insert(field.into(), Cell::Id(id));
@@ -374,6 +377,9 @@ async fn restore(
                 "Map the open assignment to an eligible agent.",
             ));
         }
+    }
+    if let Some(id) = data.type_id {
+        related(tx, &scope, "helpdesk.type", id).await?;
     }
     if let Some(id) = data.partner_id {
         let reporter = related(tx, &scope, "res.partner", id).await?;
