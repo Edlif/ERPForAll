@@ -17,6 +17,7 @@ test("a document tells what waits for a review and leads to all its exceptions",
   const openAction = vi.fn(async () => {});
   const { node, dispose } = notice({ openAction });
   try {
+    expect(node.className).toBe("exception-notice");
     expect(node.getAttribute("role")).toBe("status");
     expect(node.querySelector("p")?.textContent).toBe(text);
     const button = node.querySelector("button")!;

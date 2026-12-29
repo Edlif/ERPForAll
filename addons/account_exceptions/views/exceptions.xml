@@ -202,6 +202,7 @@
         <field name="scan_from"/>
         <field name="sensitivity"/>
         <field name="last_scan"/>
+        <field name="last_error"/>
       </list>
     </field>
   </record>
@@ -246,7 +247,7 @@
     <field name="view_id" ref="exception_list"/>
     <field name="search_view_id" ref="exception_search"/>
     <field name="domain">[('state', '=', 'open')]</field>
-    <field name="help">Nothing to review. Entries are checked every hour.</field>
+    <field name="help">Nothing to review. Entries are checked every hour in companies where Exception Detection is set up and turned on.</field>
   </record>
   <record id="action_exception_overview" model="ir.actions.act_window">
     <field name="name">Exceptions Overview</field>

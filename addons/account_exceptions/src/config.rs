@@ -261,7 +261,8 @@ impl Config {
     }
 
     /// The open exceptions of each company: one figure for each kind and one for those with a
-    /// high confidence, all from one grouped read under the reader's own rights.
+    /// high confidence, all from one grouped read under the reader's own rights. "High confidence"
+    /// is English only, like the sentences of `texts`.
     #[compute(depends = ["company_id"], depends_context = ["uid", "allowed_company_ids", "lang"])]
     async fn _compute_dashboard_card(
         this: &RecordSet<Config>,
