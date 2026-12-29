@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
-//! Balances that company closures, corrections and cancellations change after the fact.
+//! The balance that a draft shows, and balances that company closures, corrections and
+//! cancellations change after the fact.
 use super::*;
-use erp_sdk::UserId;
+use erp_sdk::{UserId, ValueMap};
 
 struct Leave {
     db: TestDb,
@@ -444,5 +445,246 @@ fn collective_leave_taken_keeps_the_schedule_and_location_of_its_day() {
         tx.commit().await.unwrap();
         drop(tx);
         assert_eq!(leave.my_balance(leave.annual).await, 5040);
+    });
+}
+
+/// The answer to an edit of the form of a draft, saved (`id`) or not.
+async fn edit(tx: &mut Transaction, id: Option<i64>, values: ValueMap, changed: &[&str]) -> Value {
+    let mut spec = erp_orm::Spec::new();
+    for field in FORM {
+        spec = spec.field(*field);
+    }
+    let model = tx.env().records("hr.leave.request").unwrap();
+    model
+        .browse(id)
+        .unwrap()
+        .onchange(
+            tx,
+            values,
+            changed.iter().map(|f| (*f).to_owned()).collect(),
+            spec,
+        )
+        .await
+        .unwrap()
+}
+const FORM: &[&str] = &[
+    "company_id",
+    "employee_id",
+    "type_id",
+    "start_on",
+    "end_on",
+    "unit",
+    "start_minute",
+    "end_minute",
+    "state",
+    "minutes",
+    "summary",
+];
+/// The text that the form shows after the edit, empty when it shows none.
+fn shown(answer: &Value) -> String {
+    let Value::Map(value) = key(answer, "value") else {
+        panic!("expected form values: {answer:?}")
+    };
+    match value.get("summary") {
+        Some(Value::Str(text)) => text.to_string(),
+        None | Some(Value::False) => String::new(),
+        other => panic!("not a summary: {other:?}"),
+    }
+}
+async fn stored_requests(tx: &mut Transaction) -> i64 {
+    tx.query("SELECT count(*) FROM hr_leave_request", &[])
+        .await
+        .unwrap()[0]
+        .get(0)
+}
+
+#[test]
+fn a_new_request_shows_its_duration_and_balance_without_being_saved() {
+    run(|| async {
+        let leave = Leave::new().await;
+        let mut tx = leave.begin(leave.admin).await;
+        let grant = once(date(2027, 1, 1), 1440);
+        leave.grant(&mut tx, leave.annual, grant).await;
+        let holiday = named("Office closure")
+            .set_cell("company_id", Cell::Id(leave.company))
+            .set_cell("day", Cell::Date(date(2027, 8, 4)));
+        create(&mut tx, "hr.leave.holiday", holiday).await;
+        tx.commit().await.unwrap();
+        drop(tx);
+
+        let mut tx = leave.begin(leave.worker).await;
+        // A form that was just opened knows the employee and has nothing to say yet.
+        let opened = edit(&mut tx, None, ValueMap::new(), &[]).await;
+        assert_eq!(shown(&opened), "");
+        let Value::Map(mut form) = key(&opened, "value").clone() else {
+            panic!("expected defaults")
+        };
+        let form = Arc::make_mut(&mut form);
+        assert_eq!(form.get("employee_id"), Some(&Value::Int(leave.person)));
+        form.insert("type_id".into(), Value::Int(leave.annual));
+        form.insert("start_on".into(), Value::str("2027-08-02"));
+        assert_eq!(
+            shown(&edit(&mut tx, None, form.clone(), &["type_id", "start_on"]).await),
+            ""
+        );
+        // The same edit again shows the same text and leaves nothing behind either.
+        for (last, text) in [
+            (
+                "2027-08-03",
+                "Requested: 16 h 00 min. Balance after request on 2027-08-03: 8 h 00 min.",
+            ),
+            (
+                "2027-08-03",
+                "Requested: 16 h 00 min. Balance after request on 2027-08-03: 8 h 00 min.",
+            ),
+            (
+                "2027-08-05",
+                "Requested: 24 h 00 min. Balance after request on 2027-08-05: 0 h 00 min.\n\
+                 Excluded days:\n2027-08-04 · Office closure",
+            ),
+            (
+                "2027-08-06",
+                "Requested: 32 h 00 min. The leave balance is short by 480 minutes on 2027-08-06. \
+                 Ask HR to check the allocation.\nExcluded days:\n2027-08-04 · Office closure",
+            ),
+            (
+                "2027-08-01",
+                "Use one date for partial or hourly leave, or up to 366 days for full-day leave.",
+            ),
+        ] {
+            form.insert("end_on".into(), Value::str(last));
+            let answer = edit(&mut tx, None, form.clone(), &["end_on"]).await;
+            assert_eq!(shown(&answer), text, "{last}");
+        }
+        form.insert("start_on".into(), Value::str("2027-08-07"));
+        form.insert("end_on".into(), Value::str("2027-08-08"));
+        assert_eq!(
+            shown(&edit(&mut tx, None, form.clone(), &["start_on", "end_on"]).await),
+            "This request contains no working minutes. Check the schedule and holidays."
+        );
+        assert_eq!(stored_requests(&mut tx).await, 0);
+
+        // A saved draft follows the dates that were changed last, and submission keeps the text.
+        let first = date(2027, 8, 2);
+        let long = date(2027, 8, 6);
+        let id = request(&mut tx, leave.person, leave.annual, first, long).await;
+        let text = cell(&mut tx, "hr.leave.request", id, "summary").await;
+        assert!(
+            matches!(&text, Cell::Str(text) if text.contains("short by 480 minutes")),
+            "{text:?}"
+        );
+        for _ in 0..2 {
+            let refused = call(&mut tx, "hr.leave.request", id, "action_submit")
+                .await
+                .unwrap_err();
+            assert_eq!(refused.kind(), ErrorKind::Validation);
+            assert_eq!(
+                cell(&mut tx, "hr.leave.request", id, "state").await,
+                Cell::Str("draft".into())
+            );
+        }
+        let covered = "Requested: 16 h 00 min. Balance after request on 2027-08-03: 8 h 00 min.";
+        form.insert("start_on".into(), Value::str("2027-08-02"));
+        form.insert("end_on".into(), Value::str("2027-08-03"));
+        let answer = edit(&mut tx, Some(id), form.clone(), &["end_on"]).await;
+        assert_eq!(shown(&answer), covered);
+        assert_eq!(
+            cell(&mut tx, "hr.leave.request", id, "end_on").await,
+            Cell::Date(long)
+        );
+        records(&tx, "hr.leave.request", id)
+            .write(
+                &mut tx,
+                RawVals::new().set_cell("end_on", Cell::Date(date(2027, 8, 3))),
+            )
+            .await
+            .unwrap();
+        let text = cell(&mut tx, "hr.leave.request", id, "summary").await;
+        assert_eq!(text, Cell::Str(covered.into()));
+        call(&mut tx, "hr.leave.request", id, "action_submit")
+            .await
+            .unwrap();
+        let repeated = call(&mut tx, "hr.leave.request", id, "action_submit")
+            .await
+            .unwrap_err();
+        assert_eq!(repeated.kind(), ErrorKind::Access);
+        assert_eq!(cell(&mut tx, "hr.leave.request", id, "summary").await, text);
+        assert_eq!(
+            cell(&mut tx, "hr.leave.request", id, "minutes").await,
+            Cell::Int(960)
+        );
+        assert_eq!(stored_requests(&mut tx).await, 1);
+        tx.rollback().await.unwrap();
+    });
+}
+
+/// Everybody can choose a colleague in the form, because the directory of employees is open.
+#[test]
+fn the_form_of_a_request_does_not_show_the_balance_of_a_colleague() {
+    run(|| async {
+        let leave = Leave::new().await;
+        let mut tx = leave.begin(leave.admin).await;
+        let office = xid(&leave.db, "hr_leave", "office_schedule").await;
+        let colleague: i64 = tx
+            .query(
+                "SELECT e.id::bigint FROM hr_employee e JOIN res_users u ON u.id=e.user_id
+                  WHERE u.login='att-other'",
+                &[],
+            )
+            .await
+            .unwrap()[0]
+            .get(0);
+        schedule(&mut tx, colleague, office).await;
+        let grant = once(date(2027, 1, 1), 1440)
+            .set_cell("name", Cell::Str("Grant".into()))
+            .set_cell("employee_id", Cell::Id(colleague))
+            .set_cell("company_id", Cell::Id(leave.company))
+            .set_cell("type_id", Cell::Id(leave.annual));
+        create(&mut tx, "hr.leave.allocation", grant).await;
+        tx.commit().await.unwrap();
+        drop(tx);
+
+        let mut tx = leave.begin(leave.worker).await;
+        let day = date(2027, 8, 2);
+        let own = request(&mut tx, leave.person, leave.annual, day, day).await;
+        tx.commit().await.unwrap();
+        drop(tx);
+        let form = ValueMap::from([
+            ("company_id".into(), Value::Int(leave.company)),
+            ("employee_id".into(), Value::Int(colleague)),
+            ("type_id".into(), Value::Int(leave.annual)),
+            ("start_on".into(), Value::str("2027-08-02")),
+            ("end_on".into(), Value::str("2027-08-02")),
+            ("unit".into(), Value::str("day")),
+            ("state".into(), Value::str("draft")),
+        ]);
+        let balance = "Balance after request on 2027-08-02: 16 h 00 min.";
+        let mut tx = leave.begin(leave.worker).await;
+        for id in [None, Some(own)] {
+            let answer = edit(&mut tx, id, form.clone(), &["employee_id"]).await;
+            assert_eq!(shown(&answer), "", "{id:?}");
+        }
+        tx.rollback().await.unwrap();
+        drop(tx);
+        // HR and the line manager may read the allocation, so the form tells them.
+        let mut tx = leave.begin(leave.officer).await;
+        let answer = edit(&mut tx, None, form.clone(), &["employee_id"]).await;
+        assert!(shown(&answer).contains(balance), "{answer:?}");
+        tx.rollback().await.unwrap();
+        drop(tx);
+        let mut tx = leave.begin(leave.admin).await;
+        records(&tx, "hr.employee", colleague)
+            .write(
+                &mut tx,
+                RawVals::new().set_cell("parent_id", Cell::Id(leave.person)),
+            )
+            .await
+            .unwrap();
+        tx.commit().await.unwrap();
+        drop(tx);
+        let mut tx = leave.begin(leave.worker).await;
+        let answer = edit(&mut tx, None, form, &["employee_id"]).await;
+        assert!(shown(&answer).contains(balance), "{answer:?}");
+        tx.rollback().await.unwrap();
     });
 }

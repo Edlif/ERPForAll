@@ -197,6 +197,34 @@ async fn evaluate(
     })
 }
 
+/// What a draft asks for, read from the form as it is, so nobody has to save it to see this.
+async fn draft_summary(tx: &mut Transaction, rec: &Records) -> Result<Option<Arc<str>>> {
+    for field in ["type_id", "start_on", "end_on"] {
+        if rec.cell(tx, field).await? == Cell::Null {
+            return Ok(None);
+        }
+    }
+    let Cell::Id(person) = rec.cell(tx, "employee_id").await? else {
+        return Ok(None);
+    };
+    let current = company(tx, rec.env()).await?;
+    if rec.cell(tx, "company_id").await? != Cell::Id(current) {
+        return Ok(None);
+    }
+    let who = actor(tx, rec.env(), person).await?;
+    // A form that is not saved can name any employee, and the balance of a colleague is private.
+    if !(who.owns || who.hr || who.manages) {
+        return Ok(None);
+    }
+    match evaluate(tx, rec, &who, person, true).await {
+        Ok(preview) => Ok(Some(preview.summary.into())),
+        Err(error) if error.kind() == erp_sdk::ErrorKind::Validation => {
+            Ok(Some(error.message().into()))
+        }
+        Err(error) => Err(error),
+    }
+}
+
 fn owned(rec: &Records, company: i64) -> Result<Records> {
     Ok(rec.with_env(
         rec.env()
@@ -276,7 +304,6 @@ async fn apply(tx: &mut Transaction, rec: &Records, command: &str, reason: &str)
         && can_decide(tx, rec, person, &state, &who).await?;
     let may_cancel = command == "cancel" && can_cancel(tx, rec, &state, &who).await?;
     let next = match command {
-        "preview" if state == "draft" && (who.owns || who.hr) => "draft",
         "submit" if state == "draft" && (who.owns || who.hr) => "submitted",
         "approve" if may_decide => {
             if state == "submitted" && rec.cell(tx, "additional_hr").await? == Cell::Bool(true) {
@@ -301,8 +328,8 @@ async fn apply(tx: &mut Transaction, rec: &Records, command: &str, reason: &str)
     fence(tx, person).await?;
     let managed = owned(rec, who.company)?;
     let mut vals = RawVals::new().set_cell("state", Cell::Str(next.into()));
-    if matches!(command, "preview" | "submit" | "approve") {
-        let result = evaluate(tx, rec, &who, person, command == "preview").await?;
+    if matches!(command, "submit" | "approve") {
+        let result = evaluate(tx, rec, &who, person, false).await?;
         vals = vals
             .set_cell("minutes", Cell::Int(result.minutes))
             .set_cell("private_summary", Cell::Str(result.summary.into()));
@@ -394,7 +421,7 @@ async fn protect_leave_summary(
 
 #[methods(Request, addon = "hr_leave")]
 impl Request {
-    #[compute(depends=["minutes","employee_id.user_id","employee_id.parent_id"],depends_context=["uid","allowed_company_ids"])]
+    #[compute(depends=["minutes","employee_id","employee_id.user_id","employee_id.parent_id","company_id","type_id","start_on","end_on","unit","start_minute","end_minute","state"],depends_context=["uid","allowed_company_ids"])]
     async fn _request_summary(
         this: &RecordSet<Request>,
         tx: &mut Transaction,
@@ -407,14 +434,15 @@ impl Request {
             records.check_access(tx, Operation::Read).await?;
             let hr = this.env().su() || tx.has_group(this.env(), "hr.group_hr_user").await?;
             tx.flush_model(records.model_id()).await?;
-            // Read the protected preview only for the original balance readers. A reviewer
+            // Read the text recorded at submission only for the original balance readers. A reviewer
             // may see the duration of this request without seeing the remaining entitlement.
             let rows = tx
                 .query(
                     "SELECT r.id::bigint,r.private_summary FROM hr_leave_request r
                  JOIN hr_employee e ON e.id=r.employee_id AND e.company_id=r.company_id
                  LEFT JOIN hr_employee m ON m.id=e.parent_id AND m.company_id=r.company_id
-                 WHERE r.id=ANY($1::bigint[]) AND r.minutes>0 AND r.private_summary IS NOT NULL
+                 WHERE r.id=ANY($1::bigint[]) AND r.state<>'draft'
+                   AND r.minutes>0 AND r.private_summary IS NOT NULL
                    AND ($2 OR e.user_id=$3 OR m.user_id=$3)",
                     &[&ids, &hr, &this.env().uid()],
                 )
@@ -427,8 +455,13 @@ impl Request {
                 );
             }
         }
-        for (index, id) in records.rec_ids().iter().enumerate() {
-            out.set(index, Request::SUMMARY, summaries.get(&id.get()).cloned())?;
+        for (index, rec) in records.iter().enumerate() {
+            let summary = if text(tx, &rec, "state").await? == "draft" {
+                draft_summary(tx, &rec).await?
+            } else {
+                summaries.get(&rec.rec_ids()[0].get()).cloned()
+            };
+            out.set(index, Request::SUMMARY, summary)?;
         }
         Ok(())
     }
@@ -596,12 +629,6 @@ impl Request {
         Ok(Value::Json(Arc::new(
             json!({"employee_id":person,"balances":balances,"date":today.to_string()}),
         )))
-    }
-    #[method]
-    #[rpc(effect=write)]
-    async fn action_preview(this: &RecordSet<Request>, tx: &mut Transaction) -> Result<Value> {
-        tx.savepoint(async |tx| apply(tx, this.as_records(), "preview", "").await)
-            .await
     }
     #[method]
     #[rpc(effect=write)]

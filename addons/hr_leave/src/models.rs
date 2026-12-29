@@ -82,7 +82,7 @@ pub struct Holiday {
     pub source: Option<Arc<str>>,
 }
 
-#[model(name = "hr.leave.import", description = "Holiday Calendar Import", check_company_auto = true, company_access = direct(field = "company_id", branch = "exact", empty = "deny"))]
+#[model(name = "hr.leave.import", description = "Holiday Calendar Import", kind = "transient", transient_max_age_seconds = 3600, check_company_auto = true, company_access = direct(field = "company_id", branch = "exact", empty = "deny"))]
 pub struct Import {
     #[field(char, required, default = "Import holidays")]
     pub name: Option<Arc<str>>,

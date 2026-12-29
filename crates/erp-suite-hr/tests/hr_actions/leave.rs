@@ -35,6 +35,8 @@ pub(super) async fn ui_views(tx: &mut Transaction, model: &str, kinds: &[&str]) 
             .unwrap();
         assert_eq!(history["modifiers"]["invisible"]["schema"], 1);
         assert!(nodes.iter().any(|node| node["name"] == "action_submit"));
+        // Every object button saves the form first, so a preview must not be one.
+        assert!(nodes.iter().all(|node| node["name"] != "action_preview"));
     }
 }
 
@@ -677,16 +679,13 @@ fn approved_leave_respects_holidays_balances_calendar_privacy_and_cancellation()
                 .set_cell("end_on", Cell::Date(date(2037, 12, 16))),
         )
         .await;
-        call(&mut tx, "hr.leave.request", req, "action_preview")
+        call(&mut tx, "hr.leave.request", req, "action_submit")
             .await
             .unwrap();
         assert_eq!(
             cell(&mut tx, "hr.leave.request", req, "minutes").await,
             Cell::Int(960)
         );
-        call(&mut tx, "hr.leave.request", req, "action_submit")
-            .await
-            .unwrap();
         assert!(
             call(&mut tx, "hr.leave.request", req, "action_approve")
                 .await
@@ -992,9 +991,6 @@ fn approved_leave_respects_holidays_balances_calendar_privacy_and_cancellation()
                 .set_cell("end_on", Cell::Date(date(2027, 1, 4))),
         )
         .await;
-        call(&mut tx, "hr.leave.request", req, "action_preview")
-            .await
-            .unwrap();
         let Cell::Str(description) = cell(&mut tx, "hr.leave.request", req, "summary").await else {
             panic!("missing preview")
         };
@@ -1192,7 +1188,8 @@ fn approved_leave_respects_holidays_balances_calendar_privacy_and_cancellation()
         legacy
             .batch(
                 "ALTER TABLE hr_leave_request RENAME COLUMN private_summary TO summary; \
-                 ALTER TABLE hr_leave_type DROP COLUMN unpaid",
+                 ALTER TABLE hr_leave_type DROP COLUMN unpaid; \
+                 UPDATE ir_model SET transient=false WHERE model='hr.leave.import'",
             )
             .await
             .unwrap();
@@ -1210,6 +1207,19 @@ fn approved_leave_respects_holidays_balances_calendar_privacy_and_cancellation()
         assert_eq!(
             cell(&mut legacy, "hr.leave.request", req, "summary").await,
             preview
+        );
+        // Import forms that were left behind are kept, and the cleanup of dialogs may now remove them.
+        let imports = legacy
+            .query(
+                "SELECT m.transient,(SELECT count(*) FROM hr_leave_import) FROM ir_model m \
+                 WHERE m.model='hr.leave.import'",
+                &[],
+            )
+            .await
+            .unwrap();
+        assert_eq!(
+            (imports[0].get::<_, bool>(0), imports[0].get::<_, i64>(1)),
+            (true, 1)
         );
         let unpaid = legacy
             .query(
