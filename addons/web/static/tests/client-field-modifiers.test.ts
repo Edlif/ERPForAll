@@ -23,7 +23,17 @@ test("a field modifier reads only its expression operands", () => {
   const visible = effectiveField({...field, modifiers: {readonly: null, required: null, invisible: boolean(false)}}, [field, models], values);
   expect(visible.invisible).toBe(false);
   const operand = decodeAst(parseBoundedJson(JSON.stringify({schema: 1, nodes: [{kind: "name", name: "allowed_models"}]})));
-  expect(() => effectiveField({...field, modifiers: {readonly: null, required: null, invisible: operand}}, [field, models], values)).toThrowError(expect.objectContaining({kind: "validation", message: "Cannot evaluate invisible for Name: Field allowed_models cannot be used in a button expression."}));
+  // A list is no value of a char field: the condition is refused, not guessed.
+  const code: Field = {...models, kind: "char"};
+  expect(() => effectiveField({...field, modifiers: {readonly: null, required: null, invisible: operand}}, [field, code], values)).toThrowError(expect.objectContaining({kind: "validation", message: "Cannot evaluate invisible for Name: Field allowed_models cannot be used in a button expression."}));
+});
+
+test("a condition tests whether a JSON field holds something", () => {
+  const document: Field = {...field, name: "document", kind: "text"};
+  const empty = decodeAst(parseBoundedJson(JSON.stringify({schema: 1, nodes: [{kind: "name", name: "document"}, {kind: "unary", op: "not", operand: 0}]})));
+  const hidden = (value: unknown): boolean => effectiveField({...field, modifiers: {readonly: null, required: null, invisible: empty}}, [field, document], {document: value}).invisible === true;
+  for (const filled of [{lines: [{date: "2025-01-31", amount: "10.00"}]}, [{id: 7}], {"4": 100}]) expect(hidden(filled)).toBe(false);
+  for (const nothing of [false, null, undefined, {}, []]) expect(hidden(nothing)).toBe(true);
 });
 
 test("scalar operands keep server readonly restrictions", () => {

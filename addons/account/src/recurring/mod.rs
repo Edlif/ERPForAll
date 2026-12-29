@@ -410,7 +410,7 @@ pub struct AccountRecurringEntry {
     )]
     pub issued_schedule: Option<erp_sdk::serde_json::Value>,
     /// Adopted with its original journals, so it is neither reset nor stopped. The form's buttons
-    /// read this, because a condition of a view cannot use a JSON value.
+    /// read this instead of the whole original schedule.
     #[field(boolean, compute = "_compute_adopted", string = "Adopted")]
     pub adopted: bool,
     #[field(

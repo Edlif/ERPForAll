@@ -518,6 +518,12 @@ registerFieldWidget("list.code", { kinds: ["text"], render: environment => {
   node.setAttribute("aria-label", environment.field.label); return { node, dispose: () => {} };
 } });
 
+// The default of JSON fields: read-only, because a text box would save a string in place of the document.
+registerFieldWidget("json", { kinds: ["text"], render: ({ field, value, viewContext = "form" }) => {
+  const shown = value === false || value === null || value === undefined ? "" : JSON.stringify(value, null, viewContext === "form" ? 2 : 0);
+  return { node: fieldShell({ ...field, readonly: true }, el("span", shown, "field-read-value"), viewContext).node, dispose: () => {} };
+} });
+
 // Additive registration: html rich-text editing is available for html fields (W-29).
 registerFieldWidget("html", { kinds: ["html"], render: renderHtmlField });
 // List cells have no RecordForm draft lifecycle: they display safe read-only plain text.

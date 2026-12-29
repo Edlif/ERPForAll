@@ -1,7 +1,14 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
+#![allow(clippy::unwrap_used, reason = "integration fixture")]
+#[allow(dead_code, reason = "shared installation fixture")]
+mod installed;
 #[path = "../../../testdata/native_view_layouts.rs"]
 #[allow(dead_code, reason = "shared fixture also supports complete XML files")]
 mod native_view_layouts;
+
+use erp_addon_web::metadata_test_support::test_get_views;
+use erp_sdk::{SUPERUSER_ID, UserId, Value, serde_json::json};
+use installed::xml_id;
 
 #[test]
 fn recurring_period_and_manual_deferral_run_views_render() -> Result<(), Box<dyn std::error::Error>>
@@ -34,41 +41,46 @@ fn recurring_period_and_manual_deferral_run_views_render() -> Result<(), Box<dyn
     )
 }
 
-/// The web client refuses a JSON value in the condition of a button and shows the button as
-/// unavailable, which no server-side view check notices.
+/// The original installments of an imported invoice are a JSON document, which only the `json` widget draws.
 #[test]
-fn schedule_buttons_have_no_json_field_in_their_conditions() {
-    let registry = erp_sdk::RegistryBuilder::new([
-        &erp_addon_base::ADDON,
-        &erp_addon_web::ADDON,
-        &erp_addon_uom::ADDON,
-        &erp_addon_product::ADDON,
-        &erp_addon_analytic::ADDON,
-        &erp_addon_account::ADDON,
-    ])
-    .require_sql_objects([&erp_addon_account::reconcile::history_guard::MANIFEST])
-    .build()
-    .unwrap();
-    let model = registry.model("account.recurring.entry").unwrap();
-    let xml = include_str!("../../../addons/account/views/account_recurring_views.xml");
-    let mut seen = 0;
-    for button in xml.split("<button ").skip(1) {
-        let button = button.split("/>").next().unwrap();
-        let Some((_, condition)) = button.split_once(" invisible=\"") else {
-            continue;
-        };
-        let condition = condition.split('"').next().unwrap();
-        for name in condition.split(|c: char| !(c.is_ascii_alphanumeric() || c == '_')) {
-            if let Some(field) = model.field(name) {
-                assert!(
-                    !matches!(field.ty, erp_sdk::FieldType::Json),
-                    "{name} in {condition:?}"
-                );
-                seen += 1;
-            }
+fn accounting_managers_see_the_original_installments_of_an_invoice() {
+    installed::big_stack(|| async {
+        let (db, orm) = installed::install("account").await;
+        let mut tx = erp_testkit::begin_audited_fixture(&orm, SUPERUSER_ID)
+            .await
+            .unwrap();
+        let company = xml_id(&mut tx, "base", "main_company").await;
+        let form = xml_id(&mut tx, "account", "view_invoice_form").await;
+        let mut users = Vec::new();
+        for (role, widget) in [("manager", Some("json")), ("user", None)] {
+            let group = xml_id(&mut tx, "account", &format!("group_account_{role}")).await;
+            let user = installed::user(&mut tx, company, group, role).await;
+            users.push((user, widget));
         }
-    }
-    assert!(seen > 0, "no button condition found");
+        tx.commit().await.unwrap();
+        drop(tx);
+        let policy = installed::policy_orm(&db, &orm).await;
+        for (user, widget) in users {
+            let mut tx = policy.begin(UserId::new(user).unwrap()).await.unwrap();
+            let views = test_get_views(
+                &tx.env(),
+                &mut tx,
+                "account.move",
+                vec![Value::list([Value::Int(form), Value::str("form")])],
+                32 * 1024 * 1024,
+            )
+            .await
+            .unwrap();
+            let nodes = json!(views.views[0].nodes);
+            let shown = nodes
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|node| node["field"]["name"] == "issued_installments");
+            assert_eq!(shown.map(|node| node["widget"].as_str().unwrap()), widget);
+            tx.rollback().await.unwrap();
+        }
+    });
 }
 
 /// Every view of invoices and bills, with the service period and the taxes at their own rate, and the company's

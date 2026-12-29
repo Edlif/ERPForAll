@@ -314,6 +314,11 @@ static TAGS_DOT_WIDGET: erp_sdk::views::WidgetDecl =
 #[linkme(crate = erp_sdk::__private::linkme)]
 static CODE_WIDGET: erp_sdk::views::WidgetDecl = erp_sdk::views::WidgetDecl::new("code", &["text"]);
 
+/// `json`: a JSON document as read-only text, the default of JSON fields.
+#[erp_sdk::__private::linkme::distributed_slice(erp_sdk::views::FIELD_WIDGETS)]
+#[linkme(crate = erp_sdk::__private::linkme)]
+static JSON_WIDGET: erp_sdk::views::WidgetDecl = erp_sdk::views::WidgetDecl::new("json", &["text"]);
+
 /// `html`: rich text editor with server sanitization authority (W-29).
 #[erp_sdk::__private::linkme::distributed_slice(erp_sdk::views::FIELD_WIDGETS)]
 #[linkme(crate = erp_sdk::__private::linkme)]

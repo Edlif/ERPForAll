@@ -45,7 +45,7 @@ const INLINE_EDIT_KINDS = new Set([
   "char", "text", "integer", "float", "monetary", "selection", "boolean", "date", "datetime", "many2one", "many2many",
 ]);
 const INLINE_UNSUPPORTED_WIDGETS = new Set([
-  "password", "html", "code", "image", "binary", "image_url", "many2many_tags_avatar", "one2many",
+  "password", "html", "code", "json", "image", "binary", "image_url", "many2many_tags_avatar", "one2many",
 ]);
 
 function rowIdentity(line: Line, index: number): string {

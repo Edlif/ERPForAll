@@ -353,6 +353,8 @@ fn widget<'a>(
     let kind = field_type_name(field)?;
     let key = match node.attr("widget") {
         Some(key) => key,
+        // The text box holds text only, and saving one would replace the document.
+        None if matches!(field.ty, FieldType::Json) => "json",
         None => kind,
     };
     let built_in = matches!(
@@ -2961,6 +2963,11 @@ mod tests {
         FieldDecl::integer("count"),
     ]);
 
+    static DOCUMENTS: ModelDecl = ModelDecl::new("base", "h18.documents").fields(&[
+        FieldDecl::json("source").help("As received."),
+        FieldDecl::text("note"),
+    ]);
+
     // Fixture-only mixins: no registered model inherits mail.thread until.
     static THREAD: ModelDecl =
         ModelDecl::new("base", "mail.thread").kind(erp_sdk::ModelKind::Abstract);
@@ -2992,7 +2999,9 @@ mod tests {
         budget: &DescriptionBudget,
     ) -> Result<Value, ViewError> {
         let registry = RegistryBuilder::new([&erp_addon_base::ADDON, &crate::ADDON])
-            .with_decls([&MODEL, &THREAD, &ACTIVITY, &THREADED, &SCHEDULED, &FILES])
+            .with_decls([
+                &MODEL, &THREAD, &ACTIVITY, &THREADED, &SCHEDULED, &FILES, &DOCUMENTS,
+            ])
             .build()
             .unwrap();
         fixture_spec(registry.model(model).unwrap(), xml, kind, budget)
@@ -3842,6 +3851,28 @@ mod tests {
             files_refused(r#"<form><field name="count" widget="binary"/></form>"#),
             "Field widget 'binary' does not support type 'integer'."
         );
+    }
+
+    /// A JSON field without a widget gets the read-only `json` widget, which draws objects and lists; a widget the view
+    /// names stays, and a text field keeps its text box.
+    #[test]
+    fn json_field_defaults_to_json_widget() {
+        for (field, attrs, expected) in [
+            ("source", "", "json"),
+            ("source", r#"widget="code""#, "code"),
+            ("note", "", "text"),
+        ] {
+            for kind in ["form", "list"] {
+                let value = fixture_model(
+                    "h18.documents",
+                    &format!(r#"<{kind}><field name="{field}" {attrs}/></{kind}>"#),
+                    kind,
+                    &DescriptionBudget::new(),
+                )
+                .unwrap();
+                assert_eq!(value["nodes"][1]["widget"], expected, "{kind} {field}");
+            }
+        }
     }
 
     /// `filename` names the char field holding the file's name, as an attribute or an option; anything else is refused.

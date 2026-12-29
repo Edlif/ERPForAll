@@ -27,6 +27,14 @@ fn sales_and_hr_manager_can_open_order_line_delivery_history() {
             &[sales, hr, project],
         )
         .await;
+        let finance = xid(&mut setup, "account", "group_account_user").await;
+        let accountant = user(
+            &mut setup,
+            company,
+            "delivery-accountant",
+            &[sales, hr, project, finance],
+        )
+        .await;
         setup.commit().await.unwrap();
 
         let orm = support::policy_orm(&db, &installed).await;
@@ -52,6 +60,22 @@ fn sales_and_hr_manager_can_open_order_line_delivery_history() {
             )
             .await;
         }
+        tx.rollback().await.unwrap();
+        drop(tx);
+
+        // An accountant also sees the original invoice references, a JSON document.
+        let mut tx = orm
+            .begin(erp_orm::UserId::new(accountant).unwrap())
+            .await
+            .unwrap();
+        form(
+            &mut tx,
+            "sale.timesheet.history.delivery",
+            Value::False,
+            "form",
+            r#""widget":"json""#,
+        )
+        .await;
         tx.rollback().await.unwrap();
         db.cleanup().await.unwrap();
     });

@@ -1294,6 +1294,27 @@ test("opening a readonly one2many row evaluates modifiers that reference the inv
   }
 });
 
+test("a JSON column stays one line of text while its row is edited", () => {
+  const source = field("source", "text", { label: "Source", widget: "json" });
+  const fields = [title, source];
+  const lineForm: View = { type: "form", mode: "record", fields,
+    nodes: [{ kind: "root", children: [{ kind: "sheet", children: [{ kind: "field", field: title, label: "Title", widget: "char" }, { kind: "field", field: source, label: "Source", widget: "json" }] }] }] };
+  const owner = field("line_ids", "one2many", { label: "Lines", relation: "test.line", relationField: null,
+    subview: { model: "test.line", list: fields, form: lineForm, fields: new Map(fields.map(f => [f.name, f])) } });
+  const messages = new MessageServices(document.body, error => { reports.push(error); });
+  const host = document.createElement("div"); document.body.append(host);
+  const mounted = fieldWidgets.get("one2many").render({ field: owner, value: [{ id: 11, title: "Desk", source: { ref: [1, 2] } }], rpc: rpcWith(() => ({})), context: {}, messages, run, report: error => { reports.push(error); }, change: () => {} });
+  host.append(mounted.node);
+  try {
+    const cell = (): HTMLElement => host.querySelector<HTMLElement>('tbody tr td[data-column="source"]')!;
+    expect(cell().textContent).toBe('{"ref":[1,2]}');
+    host.querySelector<HTMLTableCellElement>('tbody tr td[data-column="title"]')!.click();
+    expect(host.querySelector("tbody tr.x2many-row-editing input")).not.toBeNull();
+    expect(cell().textContent).toBe('{"ref":[1,2]}');
+    expect(reports).toEqual([]);
+  } finally { mounted.dispose(); messages.dispose(); }
+});
+
 test("clicking an existing editable row edits inline without a dialog, merges live onchange across parent rerenders, and exits on Escape", async () => {
   const qty = field("qty", "float", { label: "Quantity" });
   const subtotal = field("subtotal", "float", { label: "Subtotal", readonly: true });
