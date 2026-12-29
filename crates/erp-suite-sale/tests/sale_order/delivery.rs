@@ -10,6 +10,8 @@ use super::*;
 mod admission;
 #[path = "delivery_changes.rs"]
 mod changes;
+#[path = "company_locations.rs"]
+mod company_locations;
 #[path = "shipping.rs"]
 mod shipping;
 

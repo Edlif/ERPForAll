@@ -9,7 +9,7 @@ import type { MessageLevel } from "./message-widgets.js";
 import { codeEditorMode } from "./code-editor-session.js";
 import { validateSelectionTabField } from "./list-tabs.js";
 import { readFieldOptions, type FieldPresentationOptions } from "./field-options.js";
-import type { FieldDescription, RestrictedCard, ButtonDetails as WireButtonDetails, ButtonPrompt, ButtonTarget as WireButtonTarget } from "../generated/human-ui.js";
+import type { CompanyRule, FieldDescription, RestrictedCard, ButtonDetails as WireButtonDetails, ButtonPrompt, ButtonTarget as WireButtonTarget } from "../generated/human-ui.js";
 import { fieldWidgets, serviceControllers } from "./registry.js";
 import { ClientError } from "./transport.js";
 import { decodeAst, parseBoundedJson, type ValidatedAst } from "../../../../../web/packages/expr/src/index.js";
@@ -46,6 +46,12 @@ function boolean(value: unknown, label: string): boolean {
   if (typeof value !== "boolean") throw new ClientError("server", `Invalid ${label}.`);
   return value;
 }
+function companyRule(raw: unknown): CompanyRule {
+  const rule = object(raw, "company rule"); closed(rule, ["field", "parents", "current"], "company rule");
+  const field = rule["field"];
+  if (field !== "company_id" && field !== "company_ids") throw new ClientError("server", "Invalid company rule field.");
+  return { field, parents: boolean(rule["parents"], "company rule parent companies"), current: boolean(rule["current"], "company rule current company") };
+}
 export function unsupported(message: string): never { throw new ClientError("unsupported", message); }
 export function noExpression(value: unknown, label: string): void {
   if (value !== null) unsupported(`Dynamic ${label} is not supported by the current human UI slice.`);
@@ -71,6 +77,8 @@ export interface Field {
   selection: readonly (readonly [string, string])[] | null; relation: string | null;
   /** The comodel's inverse many2one of a one2many (`relation_field` on the wire), else null. */
   relationField: string | null;
+  /** What the company check of a save asks of the records a picker offers; absent: nothing it could compare. */
+  companyRule?: CompanyRule | undefined;
   /** The comodel views a one2many renders its lines with, attached by the form controller. */
   subview?: Subview;
   /** Why the comodel views could not be attached; the widget shows it in place of the lines. */
@@ -293,7 +301,7 @@ export function describeViews(raw: unknown, model: string, registryVersion: stri
   const fields = new Map<string, Field>();
   for (const [name, value] of Object.entries(object(object(data["fields"])[model], "fields"))) {
     const f = object(value, "field");
-    closed(f, ["type", "label", "required", "readonly", "selection", "relation", "relation_field"], "field description");
+    closed(f, ["type", "label", "required", "readonly", "selection", "relation", "relation_field", ...(Object.hasOwn(f, "company_rule") ? ["company_rule"] : [])], "field description");
     const kind = text(f["type"], "field type");
     if (!/^[a-zA-Z_][a-zA-Z0-9_]*$/.test(name) || !kinds.has(kind)) unsupported(`Unsupported field: ${name} (${kind}).`);
     const selection = f["selection"] === null ? null : array(f["selection"], "selection").map((pair): readonly [string, string] => {
@@ -305,7 +313,7 @@ export function describeViews(raw: unknown, model: string, registryVersion: stri
     const relationField = f["relation_field"] === null ? null : text(f["relation_field"], "relation field");
     if (kind === "selection" && !selection || (kind === "many2one" || kind === "one2many" || kind === "many2many") && !relation
       || (kind === "one2many") !== (relationField !== null)) throw new ClientError("server", `Incomplete field metadata: ${name}.`);
-    fields.set(name, { name, kind: kind as FieldDescription["type"], label: text(f["label"], "field label"), required: boolean(f["required"], "required"), readonly: boolean(f["readonly"], "readonly"), selection, relation, relationField });
+    fields.set(name, { name, kind: kind as FieldDescription["type"], label: text(f["label"], "field label"), required: boolean(f["required"], "required"), readonly: boolean(f["readonly"], "readonly"), selection, relation, relationField, ...(Object.hasOwn(f, "company_rule") ? { companyRule: companyRule(f["company_rule"]) } : {}) });
   }
   const views = new Map<string, View>();
   let totalNodes = 0;
@@ -486,6 +494,8 @@ export function describeViews(raw: unknown, model: string, registryVersion: stri
           }
         }
 
+        // The picker compares with the company of the record, shown or not.
+        if (type === "form" && occurrence.companyRule && !occurrence.companyRule.current && fields.has("company_id")) contextFields.add("company_id");
         // The host has authorized AST references too; request their values even without a visible occurrence.
         const documents: (ValidatedAst | null)[] = Object.values(occurrence.modifiers ?? {});
         for (const document of [occurrence.options?.domain, occurrence.options?.context]) if (document) documents.push(decodeAst(parseBoundedJson(JSON.stringify(document))));

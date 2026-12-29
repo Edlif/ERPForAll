@@ -39,6 +39,8 @@ fn main() -> Result<(), Box<dyn Error>> {
         ViewDescription,
         RestrictedCard,
         FieldKind,
+        CompanyField,
+        CompanyRule,
         FieldDescription,
         ViewIdentity,
         View,

@@ -45,8 +45,27 @@ export function constantRelationContext(field: Field): Record<string, unknown> |
   if (value === null || typeof value !== "object" || Array.isArray(value)) throw new ClientError("validation", "Relation context must evaluate to a dictionary.");
   return value as Record<string, unknown>;
 }
-/** Effective domain and context are shared by autocomplete and the existing expanded picker. */
-export function relationQuery(field: Field, values: Readonly<Record<string, unknown>>, context: Record<string, unknown>, fields: readonly Field[] = [], parts: "both" | "context" = "both"): { domain: unknown[]; context: Record<string, unknown> } {
+function companyId(value: unknown): number | undefined {
+  const id = Array.isArray(value) ? value[0] : value !== null && typeof value === "object" && "id" in value ? value.id : value;
+  return typeof id === "number" && Number.isSafeInteger(id) && id > 0 ? id : undefined;
+}
+/** The company check of a save as a search, so a picker offers only what the save accepts (`CompanyRule`). It adds
+ *  nothing while the company is unknown. The company of the document comes first in the request, so its account codes
+ *  show and a quick-created record is its own; no company leaves the list, because records of the other ones may fit. */
+function companyDomain(rule: NonNullable<Field["companyRule"]>, record: unknown, context: Record<string, unknown>): { domain: unknown[]; context: Record<string, unknown> } {
+  const active: unknown[] = Array.isArray(context["allowed_company_ids"]) ? context["allowed_company_ids"] : [];
+  const company = companyId(rule.current ? active[0] : record), member = active.includes(company);
+  // `parent_of` on a list of companies starts at companies the user works in; from another one it finds nothing.
+  if (company === undefined || rule.field === "company_ids" && rule.parents && !member) return { domain: [], context };
+  return {
+    domain: rule.field === "company_ids" ? [rule.parents ? ["company_ids", "parent_of", company] : ["company_ids", "in", [company]]]
+      : ["|", ["company_id", "=", false], ["company_id", rule.parents ? "parent_of" : "=", company]],
+    context: member ? { ...context, allowed_company_ids: [company, ...active.filter(id => id !== company)] } : context,
+  };
+}
+/** Effective domain and context are shared by autocomplete and the existing expanded picker. `parentValues` is the
+ *  document of a line that does not know its company yet. */
+export function relationQuery(field: Field, values: Readonly<Record<string, unknown>>, context: Record<string, unknown>, fields: readonly Field[] = [], parts: "both" | "context" = "both", parentValues?: Readonly<Record<string, unknown>>): { domain: unknown[]; context: Record<string, unknown> } {
   const documents = {
     // "context" leaves the domain unread: a caller that never searches must not fail on a domain it does not use.
     domain: parts === "both" && field.options?.domain ? decodeAst(parseBoundedJson(JSON.stringify(field.options.domain))) : undefined,
@@ -67,5 +86,8 @@ export function relationQuery(field: Field, values: Readonly<Record<string, unkn
   if (!Array.isArray(domain)) throw new ClientError("validation", "Relation domain must evaluate to a list.");
   if (extra === null || typeof extra !== "object" || Array.isArray(extra)) throw new ClientError("validation", "Relation context must evaluate to a dictionary.");
   if (Object.hasOwn(extra, "group_by")) throw new ClientError("unsupported", "Relation group_by context is not supported.");
-  return { domain, context: { ...context, ...extra } };
+  const query = { domain, context: { ...context, ...extra } };
+  if (parts === "context" || !field.companyRule) return query;
+  const company = companyDomain(field.companyRule, values["company_id"] ?? parentValues?.["company_id"], query.context);
+  return { domain: [...domain, ...company.domain], context: company.context };
 }

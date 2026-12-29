@@ -308,3 +308,36 @@ test("form view metadata admits create, edit and delete attributes", () => {
   expect(view.canEdit).toBe(true);
   expect(view.canDelete).toBe(false);
 });
+
+const checkedForm = (rule: unknown) => ({ ...fixture(),
+  fields: { "test.note": {
+    account_id: { type: "many2one", label: "Account", required: true, readonly: false, selection: null, relation: "test.account", relation_field: null, company_rule: rule },
+    company_id: { type: "many2one", label: "Company", required: true, readonly: false, selection: null, relation: "res.company", relation_field: null },
+  } },
+  views: (["form", "list"] as const).map((type, index) => ({ identity: { kind: "stored", id: index + 1 }, type, schema_major: 1, renderer: `web.${type}`, root: 0, nodes: [
+    type === "form" ? { kind: type, record_mode: "record", children: [1] } : { kind: type, children: [1] },
+    { kind: "field", field: { model: "test.note", name: "account_id" }, widget: "many2one", options: {}, modifiers: { readonly: null, required: null, invisible: null }, force_save: false, label: "Account" },
+  ] })) });
+test("a company rule is admitted and its form reads the company it compares with", () => {
+  const rule = { field: "company_ids", parents: true, current: false };
+  const view = describeViews(checkedForm(rule), "test.note", "r1"), form = view.views.get("form")!;
+  expect(view.fields.get("account_id")?.companyRule).toEqual(rule);
+  expect(view.fields.get("company_id")).not.toHaveProperty("companyRule");
+  expect(form.fields.find(field => field.name === "account_id")?.companyRule).toEqual(rule);
+  // read, not shown, never required and never written
+  expect(form.fields.find(field => field.name === "company_id")).toMatchObject({ invisible: true, readonly: true, required: false, forceSave: false });
+  // a list searches nothing, so it reads nothing more
+  expect(view.views.get("list")!.fields.map(field => field.name)).toEqual(["account_id"]);
+  // a value per company is compared with the current company, not with the record's
+  const current = describeViews(checkedForm({ ...rule, current: true }), "test.note", "r1");
+  expect(current.views.get("form")!.fields.map(field => field.name)).toEqual(["account_id"]);
+});
+test.each([
+  [null, "Invalid company rule."],
+  [{ field: "company_ids", parents: true }, "Missing company rule member: current."],
+  [{ field: "company_ids", parents: true, current: false, extra: 1 }, "Unknown company rule member: extra."],
+  [{ field: "owner_id", parents: true, current: false }, "Invalid company rule field."],
+  [{ field: "company_ids", parents: "yes", current: false }, "Invalid company rule parent companies."],
+])("a malformed company rule %j is refused", (rule, message) => {
+  expect(() => describeViews(checkedForm(rule), "test.note", "r1")).toThrow(message);
+});

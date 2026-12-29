@@ -268,10 +268,22 @@ choice!(FieldKind {
     Binary,
     Json
 });
+choice!(CompanyField {
+    CompanyId,
+    CompanyIds
+});
+object!(/// The company check of a save, for the search of the field's picker: which related records fit.
+    CompanyRule { /// The company field of the related model.
+        field: CompanyField,
+        /// Records of a parent company fit too.
+        parents: bool,
+        /// Compared with the current company (a value per company) instead of the record's `company_id`.
+        current: bool });
 object!(/// Accessible model field metadata; field types never silently fall back.
     FieldDescription { #[serde(rename="type")] field_type: FieldKind, label: String,
         required: bool, readonly: bool, #[serde(deserialize_with="required_nullable")] selection: Option<Vec<(String,String)>>, #[serde(deserialize_with="required_nullable")] relation: Option<String>,
-        #[serde(deserialize_with="required_nullable")] relation_field: Option<String> });
+        #[serde(deserialize_with="required_nullable")] relation_field: Option<String>,
+        #[serde(default, deserialize_with="present_optional", skip_serializing_if="Option::is_none")] #[cfg_attr(feature="schema-gen", ts(optional))] company_rule: Option<CompanyRule> });
 /// A selected persisted view or a genuinely generated view.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema-gen", erp_macros::wire_ts)]
@@ -1960,9 +1972,20 @@ impl WindowActionViews {
         Self { action, views }
     }
 }
+impl CompanyRule {
+    /// The rule of a field whose company check is on; see the members.
+    pub fn new(field: CompanyField, parents: bool, current: bool) -> Self {
+        Self {
+            field,
+            parents,
+            current,
+        }
+    }
+}
 impl FieldDescription {
     /// Describe a field only after caller field-read authorization succeeds. `relation_field` is
-    /// the comodel's inverse many2one of a one2many, and `None` for every other kind.
+    /// the comodel's inverse many2one of a one2many, and `None` for every other kind. The field has
+    /// no company rule until the caller sets one.
     #[allow(clippy::too_many_arguments)]
     pub fn new(
         field_type: FieldKind,
@@ -1981,6 +2004,7 @@ impl FieldDescription {
             selection,
             relation,
             relation_field,
+            company_rule: None,
         }
     }
 }

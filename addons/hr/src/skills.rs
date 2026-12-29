@@ -50,6 +50,8 @@ pub struct HrResumeLine {
         many2one,
         comodel = "res.company",
         compute = "_compute_company_id",
+        // read by the employee picker too, which offers every employee: the entry follows the choice
+        depends = ["employee_id", "employee_id.company_id"],
         store = true,
         index = true,
         string = "Company"
@@ -284,6 +286,8 @@ pub struct HrEmployeeSkill {
         many2one,
         comodel = "res.company",
         compute = "_compute_company_id",
+        // read by the employee picker too, which offers every employee: the entry follows the choice
+        depends = ["employee_id", "employee_id.company_id"],
         store = true,
         index = true,
         string = "Company"

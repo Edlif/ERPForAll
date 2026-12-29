@@ -73,6 +73,8 @@ export interface FieldControlOptions {
   numericLocale?: NumericLocale;
   currencies?: CurrencyDisplayCache;
   values?: Readonly<Record<string, unknown>>;
+  /** The document of a line, for a picker on a line that does not know its company yet. */
+  parentValues?: Readonly<Record<string, unknown>> | undefined;
   /** The model of the record `values` belongs to; a widget that reads more of the record (a picture read with `bin_size`) needs it. */
   model?: string;
   /** The record holds an unsaved change of this field (a widget may then skip a preview of the saved value). */
@@ -348,7 +350,7 @@ function many2oneControl(options: FieldControlOptions): FieldControl {
   buttonsDiv.append(clearBtn);
 
   area.append(input);
-  const complete = relationAutocomplete({ field, input, host: area, rpc, run, exclude: () => new Set(), representedValue: () => currentName, editor, relation: () => relationQuery(field, options.values ?? {}, context, authorizedFields), pick: item => {
+  const complete = relationAutocomplete({ field, input, host: area, rpc, run, exclude: () => new Set(), representedValue: () => currentName, editor, relation: () => relationQuery(field, options.values ?? {}, context, authorizedFields, "both", options.parentValues), pick: item => {
     currentId = item.id;
     displaySelection(item.display_name);
     clearBtn.style.display = "inline-flex";
@@ -379,7 +381,7 @@ function many2manyControl(options: FieldControlOptions): FieldControl {
   const values = value ? array(value, "relations") : [];
   /** The records chosen by now: the form draws the tags again only later. */
   const chosen = (): unknown[] => { const held = options.values?.[field.name]; return held === undefined ? values : held ? array(held, "relations") : []; };
-  const relation = (): ReturnType<typeof relationQuery> => relationQuery(field, options.values ?? {}, context, authorizedFields);
+  const relation = (): ReturnType<typeof relationQuery> => relationQuery(field, options.values ?? {}, context, authorizedFields, "both", options.parentValues);
   const idOf = (item: unknown): number => typeof item === "number" ? integer(item, "relation id") : integer(object(item)["id"], "relation id");
   const area = el(viewContext === "list" ? "span" : "div", undefined, "many2many-tags");
   const tags = el(viewContext === "list" ? "span" : "div", undefined, "tag-list");
@@ -478,7 +480,7 @@ function many2manyControl(options: FieldControlOptions): FieldControl {
 for (const kind of ["char", "text", "boolean", "integer", "float", "monetary", "date", "datetime", "selection", "many2one", "many2many"] as const) {
   registerFieldWidget(kind, { kinds: kind === "char" ? ["char", "text"] : kind === "float" ? ["float", "monetary"] : kind === "monetary" ? ["integer", "float", "monetary"] : [kind], render: environment =>
     withRelationPicker(createFieldControl({
-      viewContext: environment.viewContext, field: { ...environment.field, widget: environment.field.widget ?? kind }, value: environment.value, numericLocale: environment.numericLocale, currencies: environment.currencies, get values() { return environment.values; }, fields: environment.fields, changeValues: environment.changeValues, rpc: environment.rpc, context: environment.context,
+      viewContext: environment.viewContext, field: { ...environment.field, widget: environment.field.widget ?? kind }, value: environment.value, numericLocale: environment.numericLocale, currencies: environment.currencies, get values() { return environment.values; }, get parentValues() { return environment.parentValues; }, fields: environment.fields, changeValues: environment.changeValues, rpc: environment.rpc, context: environment.context,
       change: environment.change, run: environment.run,
       ...(environment.openRecord ? { openRecord: environment.openRecord } : {}),
       ...(environment.messages ? { editor: environment.field.kind === "date" || environment.field.kind === "datetime"
@@ -492,7 +494,7 @@ for (const kind of ["char", "text", "boolean", "integer", "float", "monetary", "
 
 for (const [widget, kinds] of Object.entries({ password: ["char", "text"], email: ["char"], phone: ["char"], url: ["char"], percentage: ["integer", "float"], progressbar: ["integer", "float"], boolean_checkbox: ["boolean"], boolean_toggle: ["boolean"], boolean_favorite: ["boolean"], boolean_icon: ["boolean"], badge: ["selection", "char", "many2one"], label_selection: ["selection"], badges_selection: ["selection"], filterable_selection: ["selection"], radio: ["selection", "many2one"], priority: ["selection"], color: ["char"], color_picker: ["integer"], image: ["binary"], binary: ["binary"], image_url: ["char"], CopyClipboardChar: ["char"], CopyClipboardText: ["text"], CopyClipboardURL: ["char"], many2one_avatar: ["many2one"], many2many_tags: ["many2many"], many2many_tags_avatar: ["many2many"], many2many_tags_color_dot: ["many2many"] } as const)) {
   registerFieldWidget(widget, { kinds, render: environment => {
-    const control = createFieldControl({ viewContext: environment.viewContext, field: { ...environment.field, widget }, value: environment.value, rpc: environment.rpc, context: environment.context, numericLocale: environment.numericLocale, currencies: environment.currencies, get values() { return environment.values; }, ...(environment.model === undefined ? {} : { model: environment.model }), fields: environment.fields, changeValues: environment.changeValues, change: environment.change, run: environment.run, openRecord: environment.openRecord, changed: environment.changed, ...(environment.messages ? { editor: { messages: environment.messages, report: environment.report, signal: environment.signal } } : {}) });
+    const control = createFieldControl({ viewContext: environment.viewContext, field: { ...environment.field, widget }, value: environment.value, rpc: environment.rpc, context: environment.context, numericLocale: environment.numericLocale, currencies: environment.currencies, get values() { return environment.values; }, get parentValues() { return environment.parentValues; }, ...(environment.model === undefined ? {} : { model: environment.model }), fields: environment.fields, changeValues: environment.changeValues, change: environment.change, run: environment.run, openRecord: environment.openRecord, changed: environment.changed, ...(environment.messages ? { editor: { messages: environment.messages, report: environment.report, signal: environment.signal } } : {}) });
     return widget === "many2one_avatar" ? withRelationPicker(control, environment) : control;
   } });
 }

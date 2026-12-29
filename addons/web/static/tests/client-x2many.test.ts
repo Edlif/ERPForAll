@@ -865,6 +865,34 @@ test("a new inline row without an amount offers a relation whose domain reads th
   dispose(); messages.dispose();
 });
 
+test.each(["inline", "dialog"] as const)("the account of a new line is searched in the company of its document (%s)", async where => {
+  for (const name of ["showPopover", "hidePopover"]) {
+    Object.defineProperty(HTMLElement.prototype, name, { configurable: true, value() {} });
+    onTestFinished(() => { Reflect.deleteProperty(HTMLElement.prototype, name); });
+  }
+  const account = field("account_id", "many2one", { label: "Account", relation: "account.account", companyRule: { field: "company_ids", parents: true, current: false } });
+  const company = field("company_id", "many2one", { label: "Company", relation: "res.company", readonly: true, invisible: true });
+  const form: View = { ...formView, fields: [title, account, company], nodes: [{ kind: "root", children: [
+    { kind: "field", field: title, label: "Title", widget: "char" }, { kind: "field", field: account, label: "Account", widget: "many2one" }
+  ] }] };
+  const owner = books(); owner.relationField = null;
+  owner.subview = { ...subview, list: [title, account], form, fields: new Map([[title.name, title], [account.name, account], [company.name, company]]) };
+  const calls: { path: string; body: Record<string, unknown> }[] = [];
+  // default_get knows no company: the line takes it from its document only when it is computed
+  const rpc = rpcWith(path => path.endsWith("/default_get") ? { title: "" } : path.endsWith("/web_name_search") ? [] : { value: {} }, calls);
+  const messages = new MessageServices(document.body, error => { throw error; });
+  const { node, dispose } = fieldWidgets.get("one2many").render({ field: owner, value: [], values: { company_id: { id: 2, display_name: "Second" } }, fields: [], rpc, change: vi.fn(), run, context: { allowed_company_ids: [1, 2] }, messages, report: error => { throw error; } });
+  document.body.append(node);
+  node.querySelector<HTMLButtonElement>(where === "inline" ? ".x2many-add" : ".x2many-detail-add")!.click();
+  const input = (): HTMLInputElement | null => document.querySelector(where === "inline" ? 'tr.x2many-row-editing td[data-column="account_id"] input' : "dialog .many2one-input");
+  await vi.waitFor(() => expect(input()).not.toBeNull());
+  input()!.click();
+  await vi.waitFor(() => expect(calls.find(call => call.path.endsWith("/web_name_search"))?.body).toMatchObject({ domain: [["company_ids", "parent_of", 2]], context: { allowed_company_ids: [2, 1] } }));
+  // the line itself is made in the companies of the page
+  expect(calls.find(call => call.path.endsWith("/default_get"))?.body["context"]).toEqual({ allowed_company_ids: [1, 2] });
+  dispose(); messages.dispose();
+});
+
 test("an inline row keeps field help as the control's description and the cell tooltip, not as text in the row", async () => {
   const help = "Blocks are placed left to right, top to bottom in this order.";
   const helped = { ...title, options: { help } };

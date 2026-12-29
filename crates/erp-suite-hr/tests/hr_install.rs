@@ -576,6 +576,15 @@ async fn install() {
             "failed to lower {model} views {kinds:?}: {:?}",
             lowered.err()
         );
+        let lowered = lowered.unwrap();
+        // These entries take the company of their employee, so an employee of any active company
+        // stays a choice; a department has to fit the company of the employee record.
+        let bound = |field: &str| lowered.fields[model][field].company_rule.is_some();
+        match model {
+            "hr.resume.line" | "hr.employee.skill" => assert!(!bound("employee_id"), "{model}"),
+            "hr.employee" => assert!(bound("department_id")),
+            _ => {}
+        }
     }
     tx.rollback().await.unwrap();
 }

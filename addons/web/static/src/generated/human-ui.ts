@@ -346,6 +346,23 @@ language: string,
  */
 plan: string, };
 export type FieldKind = "char" | "text" | "html" | "boolean" | "integer" | "float" | "monetary" | "date" | "datetime" | "selection" | "many2one" | "one2many" | "many2many" | "binary" | "json";
+export type CompanyField = "company_id" | "company_ids";
+export type CompanyRule = {
+/**
+ *Wire member `field`.
+ * The company field of the related model.
+ */
+field: CompanyField,
+/**
+ *Wire member `parents`.
+ * Records of a parent company fit too.
+ */
+parents: boolean,
+/**
+ *Wire member `current`.
+ * Compared with the current company (a value per company) instead of the record's `company_id`.
+ */
+current: boolean, };
 export type FieldDescription = {
 /**
  *Wire member `field_type`.
@@ -374,7 +391,11 @@ relation: string | null,
 /**
  *Wire member `relation_field`.
  */
-relation_field: string | null, };
+relation_field: string | null,
+/**
+ *Wire member `company_rule`.
+ */
+company_rule?: CompanyRule, };
 export type ViewIdentity = { "kind": "stored",
 /**
  * Positive identity.
