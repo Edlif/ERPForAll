@@ -24,6 +24,7 @@ mod copies;
 mod detect;
 mod finding;
 mod history;
+mod notice;
 mod review;
 pub mod rules;
 mod scan;

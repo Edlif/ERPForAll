@@ -155,6 +155,27 @@
     </field>
   </record>
 
+  <!-- the journal items an exception was compared with; the priority keeps it from being the
+       default list of journal items -->
+  <record id="similar_list" model="ir.ui.view">
+    <field name="name">account.move.line.similar.list</field>
+    <field name="model">account.move.line</field>
+    <field name="priority" eval="99"/>
+    <field name="arch" type="xml">
+      <list string="Similar Entries" create="0" edit="0" delete="0">
+        <field name="date"/>
+        <field name="move_name"/>
+        <field name="partner_id"/>
+        <field name="product_id"/>
+        <field name="account_id"/>
+        <field name="quantity"/>
+        <field name="price_unit"/>
+        <field name="company_currency_id" invisible="1"/>
+        <field name="balance"/>
+      </list>
+    </field>
+  </record>
+
   <record id="config_kanban" model="ir.ui.view">
     <field name="name">account.exception.config.kanban</field>
     <field name="model">account.exception.config</field>

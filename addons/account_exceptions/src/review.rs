@@ -151,6 +151,19 @@ async fn take(
 const DECIDED: &str = "This exception no longer waits for a review. Reload the page to see what was \
                        decided, and reopen it to decide again.";
 
+async fn shipped_view(tx: &mut Transaction, addon: &str, name: &str) -> Result<i64> {
+    tx.query(
+        "SELECT res_id::int8 FROM ir_model_data \
+         WHERE module = $1 AND name = $2 AND model = 'ir.ui.view'",
+        &[&addon, &name],
+    )
+    .await?
+    .first()
+    .ok_or_else(|| Error::invariant(format!("The view {addon}.{name} is missing.")))?
+    .try_get(0)
+    .map_err(db)
+}
+
 /// Opens the entry in `field` with the form of its type: the one of invoices or of journal
 /// entries.
 async fn open_entry(
@@ -169,18 +182,7 @@ async fn open_entry(
         Cell::Str(kind) if &*kind == "entry" => "view_move_form",
         _ => "view_invoice_form",
     };
-    let rows = tx
-        .query(
-            "SELECT res_id::int8 FROM ir_model_data \
-             WHERE module = 'account' AND name = $1 AND model = 'ir.ui.view'",
-            &[&form],
-        )
-        .await?;
-    let view: i64 = rows
-        .first()
-        .ok_or_else(|| Error::invariant(format!("The accounting view {form} is missing.")))?
-        .try_get(0)
-        .map_err(db)?;
+    let view = shipped_view(tx, "account", form).await?;
     Ok(Value::Json(Arc::new(json!({
         "type": "ir.actions.act_window",
         "name": title,
@@ -324,6 +326,8 @@ impl Exception {
                 .is_some_and(|key| key.ends_with(":-1"));
             items.push(json!(["balance", if credit { "<" } else { ">" }, 0]));
         }
+        let list = shipped_view(tx, "account_exceptions", "similar_list").await?;
+        let item = shipped_view(tx, "account", "view_move_line_readonly_form").await?;
         let context = if by_account {
             json!({"create": false, "search_default_groupby_account": true})
         } else {
@@ -334,7 +338,7 @@ impl Exception {
             "name": "Similar Entries",
             "res_model": "account.move.line",
             "target": "current",
-            "views": [[false, "list"], [false, "form"]],
+            "views": [[list, "list"], [item, "form"]],
             "domain": items,
             "context": context,
         }))))

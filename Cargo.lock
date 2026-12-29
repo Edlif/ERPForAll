@@ -1591,6 +1591,7 @@ dependencies = [
 name = "erp-addon-account-exceptions"
 version = "1.2.2"
 dependencies = [
+ "erp-addon-account",
  "erp-addon-base",
  "erp-sdk",
  "toml 0.8.23",

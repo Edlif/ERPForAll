@@ -8,4 +8,4 @@ category = "Accounting"
 depends = ["base", "web", "account"]
 exact_only = true
 icon = "lucide:shield-check"
-data = ["security/ir.access.csv", "data/res.partner.csv", "data/res.users.csv", "data/ir_actions_server.xml", "views/exceptions.xml"]
+data = ["security/ir.access.csv", "data/res.partner.csv", "data/res.users.csv", "data/ir_actions_server.xml", "views/exceptions.xml", "views/documents.xml"]

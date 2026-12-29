@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
-//! The screens of Accounting Exceptions: who finds which menu, what each one opens, and what the
-//! form of an exception offers for its type and state.
+//! The screens of Accounting Exceptions: who finds which menu, what each one opens, what the form
+//! of an exception offers for its type and state, and what a document shows of its exceptions.
 #![recursion_limit = "256"]
 #![allow(clippy::unwrap_used, clippy::panic, reason = "tests")]
 
@@ -14,14 +14,14 @@ mod native_view_layouts;
 use erp_addon_web::metadata_test_support::{
     test_get_views, test_load_action_views, test_load_menus,
 };
-use erp_sdk::SUPERUSER_ID;
 use erp_sdk::expr::{EvalContext, ExprValue, eval_ast, wire::ValidatedAst};
 use erp_sdk::prelude::*;
-use erp_sdk::serde_json::{Value as Json, to_value, to_vec};
+use erp_sdk::serde_json::{Value as Json, json, to_value, to_vec};
+use erp_sdk::{ErrorKind, SUPERUSER_ID};
 use exception_fixture::{
-    CONFIG, Shop, answer, begin, exceptions, finding, install, leg, one, person, shop,
+    CONFIG, Shop, answer, begin, bulk, exceptions, finding, install, leg, one, person, shop,
 };
-use installed::{big_stack, policy_orm, user, xml_id};
+use installed::{big_stack, policy_orm, rec, text, user, xml_id};
 
 const BYTES: usize = 32 * 1024 * 1024;
 
@@ -46,21 +46,45 @@ fn every_screen_renders() -> Result<(), Box<dyn std::error::Error>> {
     ])
     .require_sql_objects([&erp_addon_account::reconcile::history_guard::MANIFEST])
     .build()?;
-    native_view_layouts::check(
+    native_view_layouts::check_matching(
         registry,
         &[
+            (
+                "base",
+                "data/bootstrap_groups.xml",
+                include_str!("../../../addons/base/data/bootstrap_groups.xml"),
+            ),
             (
                 "account",
                 "security/account_security.xml",
                 include_str!("../../../addons/account/security/account_security.xml"),
             ),
             (
+                "account",
+                "views/account_move_views.xml",
+                include_str!("../../../addons/account/views/account_move_views.xml"),
+            ),
+            (
+                "account",
+                "views/account_invoice_views.xml",
+                include_str!("../../../addons/account/views/account_invoice_views.xml"),
+            ),
+            (
                 "account_exceptions",
                 "views/exceptions.xml",
                 include_str!("../../../addons/account_exceptions/views/exceptions.xml"),
             ),
+            (
+                "account_exceptions",
+                "views/documents.xml",
+                include_str!("../../../addons/account_exceptions/views/documents.xml"),
+            ),
         ],
-        8,
+        13,
+        |name| {
+            name.starts_with("account_exceptions.")
+                || matches!(name, "account.view_move_form" | "account.view_invoice_form")
+        },
     )
 }
 
@@ -325,7 +349,7 @@ async fn queue_body() {
         .unwrap();
     assert_eq!(
         history.cells(&mut tx, "note").await.unwrap(),
-        ["Paid for two years.", "Asked the buyer."].map(installed::text)
+        ["Paid for two years.", "Asked the buyer."].map(text)
     );
     tx.rollback().await.unwrap();
 }
@@ -412,6 +436,286 @@ async fn form_body() {
     ] {
         let expected = [first, &["action_open_document"], last].concat();
         assert_eq!(shown(&screen, kind, state).0, expected, "{kind} {state}");
+    }
+    tx.rollback().await.unwrap();
+}
+
+/// Lets everybody of the group read journal entries, as an addon for sales does for its users.
+async fn let_read_entries(tx: &mut Transaction, group: i64) {
+    let model: i64 = tx
+        .query(
+            "SELECT id::int8 FROM ir_model WHERE model = 'account.move'",
+            &[],
+        )
+        .await
+        .unwrap()[0]
+        .get(0);
+    let right = RawVals::new()
+        .set_cell("name", text("Entries without accounting"))
+        .set_cell("model_id", Cell::Id(model))
+        .set_cell("group_id", Cell::Id(group))
+        .set_cell("operation", text("r"));
+    tx.env()
+        .records("ir.access")
+        .unwrap()
+        .create(tx, vec![right])
+        .await
+        .unwrap();
+}
+
+/// The notice of an entry and the number of its exceptions.
+async fn shown_on(tx: &mut Transaction, entry: i64) -> Result<(String, Cell)> {
+    let entry = tx.env().records("account.move")?.browse([entry])?;
+    let notice = match entry.cell(tx, "exception_notice").await? {
+        Cell::Str(notice) => notice.replace('\u{a0}', " "),
+        Cell::Null => String::new(),
+        other => panic!("a notice is a text, not {other:?}"),
+    };
+    Ok((notice, entry.cell(tx, "exception_count").await?))
+}
+
+#[test]
+fn a_posted_document_tells_what_waits_and_counts_all_its_exceptions() {
+    big_stack(document_body);
+}
+
+async fn document_body() {
+    let (db, orm) = install().await;
+    let mut tx = begin(&orm, SUPERUSER_ID.get()).await;
+    let s = shop(&mut tx, "Contoh Retail").await;
+    s.allow_reset(&mut tx).await;
+    let reader = person(&mut tx, s.company, "group_account_readonly", "reader").await;
+    let accountant = person(&mut tx, s.company, "group_account_user", "accountant").await;
+    let internal = xml_id(&mut tx, "base", "group_user").await;
+    let employee = user(&mut tx, s.company, internal, "employee").await;
+    let_read_entries(&mut tx, internal).await;
+    let entry = accrual(&mut tx, &s).await;
+    let clean = accrual(&mut tx, &s).await;
+    let taken_back = accrual(&mut tx, &s).await;
+    let (expense, usual) = (s.expense.to_string(), s.other_expense.to_string());
+    let amount = [
+        ("signature", "'a:1'"),
+        ("score", "60"),
+        ("amount", "100"),
+        ("expected_amount", "10"),
+        ("ratio", "10"),
+        ("basis_level", "'journal'"),
+        ("basis_count", "12"),
+    ];
+    let account = [
+        ("signature", "'c:1'"),
+        ("kind", "'account'"),
+        ("score", "88"),
+        ("account_id", expense.as_str()),
+        ("expected_account_id", usual.as_str()),
+        ("basis_level", "'partner'"),
+        ("basis_count", "30"),
+    ];
+    // the most certain one is neither the first nor the last
+    let first = finding(&mut tx, s.company, entry, &amount).await;
+    let second = finding(&mut tx, s.company, entry, &account).await;
+    for (signature, state) in [("'a:2'", "'closed'"), ("'a:3'", "'corrected'")] {
+        let decided = [("signature", signature), ("state", state), ("score", "99")];
+        finding(&mut tx, s.company, entry, &decided).await;
+    }
+    finding(&mut tx, s.company, taken_back, &[("signature", "'a:4'")]).await;
+    s.entries(&tx, &[taken_back])
+        .call::<_, ()>(&mut tx, "button_draft", ())
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+    let orm = policy_orm(&db, &orm).await;
+
+    let account = "2 exceptions to review. A line is posted to 600000 600000. The usual account for \
+                   this partner is 610000 610000 (30 entries). The entry is not blocked.";
+    let mut tx = begin(&orm, reader).await;
+    assert_eq!(
+        shown_on(&mut tx, entry).await.unwrap(),
+        (account.to_owned(), Cell::Int(4))
+    );
+    // one read is enough for a posted entry without exceptions
+    let posted = tx.env().records("account.move").unwrap();
+    let posted = posted.browse([clean]).unwrap();
+    assert_eq!(posted.cell(&mut tx, "state").await.unwrap(), text("posted"));
+    let before = tx.query_count();
+    assert_eq!(
+        shown_on(&mut tx, clean).await.unwrap(),
+        (String::new(), Cell::Int(0))
+    );
+    assert_eq!(tx.query_count() - before, 1);
+    let entries = tx.env().records("account.move").unwrap();
+    // the copy that a form works on while somebody edits the reference
+    let edited = tx.new_record(&entries, RawVals::new(), Some(rec(entry)), None);
+    let edited = edited.await.unwrap();
+    assert_eq!(
+        edited.cell(&mut tx, "exception_count").await.unwrap(),
+        Cell::Int(4)
+    );
+    // an entry that is not posted, and one that is not saved, ask the database nothing
+    let draft = entries.browse([taken_back]).unwrap();
+    assert_eq!(draft.cell(&mut tx, "state").await.unwrap(), text("draft"));
+    let new = tx.new_record(&entries, RawVals::new(), None, None);
+    let new = new.await.unwrap();
+    for entry in [draft, new] {
+        entry.cell(&mut tx, "state").await.unwrap();
+        let before = tx.query_count();
+        assert_eq!(
+            entry.cell(&mut tx, "exception_notice").await.unwrap(),
+            Cell::Null
+        );
+        assert_eq!(
+            entry.cell(&mut tx, "exception_count").await.unwrap(),
+            Cell::Int(0)
+        );
+        assert_eq!(tx.query_count(), before);
+    }
+    tx.rollback().await.unwrap();
+
+    // who reads the entry but no accounts learns nothing of it
+    let mut tx = begin(&orm, employee).await;
+    let refused = shown_on(&mut tx, entry).await.unwrap_err();
+    assert_eq!(refused.kind(), ErrorKind::Access);
+    tx.rollback().await.unwrap();
+
+    // each decision shows at once
+    let mut tx = begin(&orm, accountant).await;
+    assert_eq!(shown_on(&mut tx, entry).await.unwrap().0, account);
+    answer(&mut tx, second, "action_no_action", "As agreed.")
+        .await
+        .unwrap();
+    let amount = "1 exception to review. A line is $ 100.00: 10 times the usual $ 10.00 for this \
+                  account and journal (12 entries). The entry is not blocked.";
+    assert_eq!(
+        shown_on(&mut tx, entry).await.unwrap(),
+        (amount.to_owned(), Cell::Int(4))
+    );
+    bulk(&mut tx, "action_mark_corrected", &[first])
+        .await
+        .unwrap();
+    assert_eq!(
+        shown_on(&mut tx, entry).await.unwrap(),
+        (String::new(), Cell::Int(4))
+    );
+    tx.rollback().await.unwrap();
+}
+
+#[test]
+fn the_forms_of_entries_and_invoices_lead_to_their_exceptions() {
+    big_stack(document_forms_body);
+}
+
+async fn document_forms_body() {
+    let (db, orm) = install().await;
+    let mut tx = begin(&orm, SUPERUSER_ID.get()).await;
+    let s = shop(&mut tx, "Contoh Retail").await;
+    let reader = person(&mut tx, s.company, "group_account_readonly", "reader").await;
+    let internal = xml_id(&mut tx, "base", "group_user").await;
+    let employee = user(&mut tx, s.company, internal, "employee").await;
+    let_read_entries(&mut tx, internal).await;
+    let one_finding = accrual(&mut tx, &s).await;
+    let two_findings = accrual(&mut tx, &s).await;
+    let only = finding(&mut tx, s.company, one_finding, &[]).await;
+    for (signature, state) in [("'a:2'", "'open'"), ("'a:3'", "'closed'")] {
+        let extra = [("signature", signature), ("state", state)];
+        finding(&mut tx, s.company, two_findings, &extra).await;
+    }
+    tx.commit().await.unwrap();
+    let orm = policy_orm(&db, &orm).await;
+
+    for (who, offered) in [(reader, true), (employee, false)] {
+        let mut tx = begin(&orm, who).await;
+        for form in ["view_move_form", "view_invoice_form"] {
+            let id = xml_id(&mut tx, "account", form).await;
+            let view = vec![Value::list([Value::Int(id), Value::str("form")])];
+            let view = test_get_views(&tx.env(), &mut tx, "account.move", view, BYTES).await;
+            let view = to_value(view.unwrap()).unwrap();
+            let nodes = view["views"][0]["nodes"].as_array().unwrap();
+            let at = |found: &dyn Fn(&Json) -> bool| nodes.iter().position(found);
+            let notice = at(&|node| {
+                node["field"]["name"] == "exception_notice"
+                    && node["widget"] == "account_exceptions.notice"
+            });
+            let button = at(&|node| node["name"] == "action_view_exceptions");
+            let count = at(&|node| node["field"]["name"] == "exception_count");
+            assert_eq!(
+                [notice, button, count].map(|node| node.is_some()),
+                [offered; 3],
+                "{form}: {view}"
+            );
+            if offered {
+                assert!(notice < at(&|node| node["kind"] == "title"), "{form}");
+            }
+        }
+        tx.rollback().await.unwrap();
+    }
+
+    let mut tx = begin(&orm, reader).await;
+    for (entry, single) in [(one_finding, true), (two_findings, false)] {
+        let entries = tx.env().records("account.move").unwrap();
+        let action: Value = entries
+            .browse([entry])
+            .unwrap()
+            .call(&mut tx, "action_view_exceptions", ())
+            .await
+            .unwrap();
+        let Value::Json(shown) = entries
+            .call(&mut tx, "erp_normalize_action_result", (1_u64, action))
+            .await
+            .unwrap()
+        else {
+            panic!("a web action envelope");
+        };
+        let window = &shown["result"];
+        assert_eq!(window["kind"], "current_window", "{shown}");
+        assert_eq!(window["model"], "account.exception");
+        if single {
+            assert_eq!(window["res_id"], only);
+        } else {
+            assert_eq!(window["domain"], json!([["move_id", "=", entry]]));
+        }
+    }
+    tx.rollback().await.unwrap();
+}
+
+#[test]
+fn similar_entries_have_a_list_of_their_own() {
+    big_stack(similar_body);
+}
+
+async fn similar_body() {
+    let (_db, orm) = install().await;
+    let mut tx = begin(&orm, SUPERUSER_ID.get()).await;
+    let own = xml_id(&mut tx, "account_exceptions", "similar_list").await;
+    let usual = xml_id(&mut tx, "account", "view_move_line_lines").await;
+    for (asked, id) in [(Value::Int(own), own), (Value::False, usual)] {
+        let view = vec![Value::list([asked, Value::str("list")])];
+        let view = test_get_views(&tx.env(), &mut tx, "account.move.line", view, BYTES).await;
+        let view = to_value(view.unwrap()).unwrap();
+        // it does not replace the list that journal items have elsewhere
+        assert_eq!(view["views"][0]["identity"]["id"], id);
+        if id != own {
+            continue;
+        }
+        let columns: Vec<&str> = view["views"][0]["nodes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|node| node["kind"] == "field" && node["modifiers"]["invisible"].is_null())
+            .map(|node| node["field"]["name"].as_str().unwrap())
+            .collect();
+        assert_eq!(
+            columns,
+            [
+                "date",
+                "move_name",
+                "partner_id",
+                "product_id",
+                "account_id",
+                "quantity",
+                "price_unit",
+                "balance",
+            ]
+        );
     }
     tx.rollback().await.unwrap();
 }

@@ -264,11 +264,16 @@ pub(crate) async fn stays_decided(
     }))
 }
 
-/// Drops the cached findings, and what the settings show of them.
+/// Drops the cached findings, and what the settings and the documents show of them.
 async fn changed(tx: &mut Transaction) -> Result<()> {
     for model in ["account.exception", "account.exception.event"] {
         tx.invalidate_model(model, None).await?;
     }
     tx.invalidate_model("account.exception.config", Some(&["dashboard_card"]))
-        .await
+        .await?;
+    tx.invalidate_model(
+        "account.move",
+        Some(&["exception_notice", "exception_count"]),
+    )
+    .await
 }

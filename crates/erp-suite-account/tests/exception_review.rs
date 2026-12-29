@@ -542,6 +542,8 @@ async fn open_body() {
     }
     let invoice = xml_id(&mut tx, "account", "view_invoice_form").await;
     let journal = xml_id(&mut tx, "account", "view_move_form").await;
+    let list = xml_id(&mut tx, "account_exceptions", "similar_list").await;
+    let item = xml_id(&mut tx, "account", "view_move_line_readonly_form").await;
     for (n, (document, id, count)) in found.iter().enumerate() {
         let form = if n == 3 { journal } else { invoice };
         let action = opened(&mut tx, *id, "action_open_document").await.unwrap();
@@ -551,6 +553,7 @@ async fn open_body() {
         // the items it was compared with and its own
         let action = opened(&mut tx, *id, "action_open_similar").await.unwrap();
         assert_eq!(action["res_model"], "account.move.line");
+        assert_eq!(action["views"], json!([[list, "list"], [item, "form"]]));
         let grouped = if n < 4 { json!(null) } else { json!(true) };
         assert_eq!(action["context"]["search_default_groupby_account"], grouped);
         let domain = Domain::from_json(&action["domain"]).unwrap();
