@@ -270,8 +270,8 @@ fn sentences(
                     format!("It ends in {number}, and no earlier number is known."),
                 ),
                 Some(before) if Some(before) == facts.text("bank_number") => (
-                    "has another holder since a change",
-                    format!("Other holder, account ending in {number}"),
+                    "has another holder or owner since a change",
+                    format!("Other holder or owner, account ending in {number}"),
                     format!("It ends in {number}."),
                 ),
                 Some(before) => {

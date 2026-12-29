@@ -43,7 +43,7 @@ You see an exception only if you may read the entry it is about.
 | **Unusual amount** | The price or amount of a line is far from what is usual. A line with a product is judged by its price for one unit, before the line discount. Any other line is judged by its amount. | The difference between the line and the usual amount for its quantity and discount |
 | **Unusual account** | A line is posted to another account than similar lines, and this partner has not used that account before. | The amount posted to that account |
 | **Possible duplicate** | A vendor bill, purchase receipt or vendor credit note has the same vendor, currency and total as one entered earlier, and the two are dated at most 31 days apart. | The total of the later document |
-| **Vendor bank account changed** | A posted vendor bill or purchase receipt is not fully paid, and a bank account of its vendor has another number, holder name or partner, or was added after the vendor had already sent a bill. | What is still to pay on the bill |
+| **Vendor bank account changed** | A posted vendor bill or purchase receipt is not fully paid, and a bank account of its vendor has another number, holder name or partner, came with a contact that was filed under the vendor, or was added after the vendor had already sent a bill. | What is still to pay on the bill |
 
 **Potential Impact** is an amount in the company currency. It means something different for each type, so add it up within one type only. One mistake can also appear under two types.
 
@@ -120,7 +120,7 @@ An exception gets the state **Closed automatically** when there is nothing left 
 * The document was reset to draft or canceled, or it was corrected, posted again and is no longer unusual.
 * An invoice or bill was credited in full. A journal entry was reversed in full in the same month. If you reverse an accrual in the next month, its exception stays open because the first month is still wrong.
 * The other document of a possible duplicate was taken back.
-* The bank account has its verified number, holder name and partner again.
+* The bank account has its verified number, holder name and partner again, and this partner is filed under the same company as before.
 
 **Accounting → More → Exceptions → All Exceptions** lists these and the ones you decided on. Use the filters **To review**, **Corrected**, **No action needed**, **Closed automatically** and **With note**.
 
@@ -145,7 +145,7 @@ With the ERX app installed, **My work** shows the group **Exceptions to review**
 3. If the account is right, click **No action needed** and write how you confirmed it. This verifies the account for the company and settles the other exceptions of the same change. It cannot be reopened. A later change raises a new exception.
 4. If the account is wrong, do not pay to it. Put the previous values back, and the exceptions close automatically. Any other correction of the account is a new change that somebody has to confirm. An account that was added has no previous values, so correct it and have it confirmed. **Mark as corrected** is refused while the new values wait to be confirmed, because they are still on the account.
 
-The user who changed the bank account cannot confirm it. Another accountant must do that.
+Nobody who wrote to the bank account while its change waits can confirm it, and neither can the user who filed its contact under another company. Another accountant must do that. The summary names the user who made the latest change.
 
 The change is reported on every posted bill and purchase receipt of the vendor that is still to be paid, because you can choose any account of the vendor when you register a payment. The summary says whether the document names the changed account. The confidence is lower if the document names another active account. Choosing another **Recipient Bank** on the bill therefore does not close the exception. Until somebody confirms the change, each further bill of this vendor is reported too.
 
@@ -157,7 +157,7 @@ The change is reported on every posted bill and purchase receipt of the vendor t
 | **Unusual amount** | Values within 10% of the accepted one. With a product: the same product and account, for every partner. Without a product: the same partner and account. In a journal entry: the same journal, account and side. |
 | **Unusual account** | This account for the same partner, whatever the product. |
 | **Possible duplicate** | This pair of documents. They count as two real charges, so another document after the same number of days is taken as a recurring charge. |
-| **Vendor bank account changed** | This account with its present number, holder name and partner. |
+| **Vendor bank account changed** | This account with its present number, holder name and partner, as long as the partner is filed under the same company. |
 
 What you accept for sales does not count for purchases. The check learns only from exceptions that are in the state **No action needed** when it runs, so **Reopen** takes the lesson back.
 
@@ -188,5 +188,5 @@ An empty list does not prove that the books are right. These cases are not repor
 * **"A check is running, try again in a minute."**: The hourly check is reading this company at the moment.
 * **Check now says that entries are still waiting**: It reads up to 300 entries at a time. Entries posted in the last 15 minutes also wait.
 * **The first check finds too much**: Choose **Fewer**, raise **Ignore below**, or add journals with generated entries to **Journals not checked**. Then turn **Check entries** off, save, and turn it on again. The next checks read the entries again and close the exceptions that the new settings no longer report, except those about changed bank accounts. Of the rest, select those that are right and choose **Actions → No action needed**.
-* **"You changed this bank account yourself."**: Ask another accountant to confirm the account with the vendor.
+* **"You changed this bank account or its contact yourself."**: You did so while the change waited, even if somebody else wrote to the account later. Ask another accountant to confirm it with the vendor.
 * **"This bank account still has values that nobody verified."**: You cannot mark such an exception as corrected. Put the previous values back, or let another accountant [confirm the new ones](#confirm-bank-account).

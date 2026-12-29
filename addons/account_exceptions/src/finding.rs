@@ -336,8 +336,10 @@ pub struct Event {
     pub note: Option<Arc<str>>,
 }
 
-/// The verified number, holder and owner of a bank account, and a change nobody verified yet. No
-/// access row: only the check and the review use it.
+/// The verified number, holder and owner of a bank account, and a change nobody verified yet. The
+/// entity is the commercial partner of the owner: accounting goes by it to say whose account it
+/// is, and it changes when the owner is filed under another contact. No access row: only the check
+/// and the review use it.
 #[model(
     name = "account.exception.bank",
     description = "Verified Vendor Bank Account",
@@ -375,6 +377,14 @@ pub struct VerifiedBank {
         string = "Partner"
     )]
     pub partner_id: Option<RecId>,
+    #[field(
+        many2one,
+        comodel = "res.partner",
+        readonly = true,
+        index = false,
+        string = "Commercial Partner"
+    )]
+    pub entity_id: Option<RecId>,
     /// Without separators, in capitals. Empty for an account that was never verified.
     #[field(char, readonly = true, string = "Account Number")]
     pub number: Option<Arc<str>>,
@@ -392,9 +402,18 @@ pub struct VerifiedBank {
         string = "Unverified Partner"
     )]
     pub pending_partner_id: Option<RecId>,
+    #[field(
+        many2one,
+        comodel = "res.partner",
+        readonly = true,
+        index = false,
+        string = "Unverified Commercial Partner"
+    )]
+    pub pending_entity_id: Option<RecId>,
     /// Empty when nothing waits to be verified.
     #[field(datetime, readonly = true, string = "Changed On")]
     pub changed_on: Option<DateTime>,
+    /// Who made the latest change of the values above.
     #[field(
         many2one,
         comodel = "res.users",
@@ -403,4 +422,14 @@ pub struct VerifiedBank {
         string = "Changed By"
     )]
     pub changed_by: Option<RecId>,
+    /// Everybody who was seen writing the account or moving its owner while the change waits.
+    #[field(
+        many2many,
+        comodel = "res.users",
+        check_company = false,
+        readonly = true,
+        copy = false,
+        string = "Written By"
+    )]
+    pub writer_ids: Vec<RecId>,
 }

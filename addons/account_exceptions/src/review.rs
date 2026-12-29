@@ -5,7 +5,7 @@
 //! People hold no right to write findings. Each method checks the group and that its caller may
 //! read the finding, and then writes by SQL ([`store::review`]). "No action needed" teaches the
 //! check, which looks up the findings that are in that state when it runs. For a changed bank
-//! account it says that the account was verified, which the person who changed it cannot say; while
+//! account it says that the account was verified, which the people who changed it cannot say; while
 //! the change waits, nobody can say that it was corrected ([`banks::held`]).
 
 use erp_addon_base::ir_actions::IrActionsServer;
@@ -98,8 +98,8 @@ async fn decide_chosen(mut ctx: RunnerCtx<'_>, step: Step) -> Result<Option<Acti
         message.push_str(&format!(" {held} left out: "));
         message.push_str(match step {
             Step::NoAction => {
-                "you changed the bank account yourself, so another accountant must confirm it with \
-                 the vendor."
+                "you changed the bank account or its contact yourself, so another accountant must \
+                 confirm it with the vendor."
             }
             _ => {
                 "the bank account still has values that nobody verified. Put the verified values \

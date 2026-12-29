@@ -859,10 +859,10 @@ async fn texts_body() {
                 ("bank_named", "true"),
             ],
             "Vendor bank account changed",
-            "Other holder, account ending in 5678",
-            "The bank account of Contoh Supplier has another holder since a change. It ends in \
-             5678. This document names it as the recipient bank. Confirm the account with the \
-             vendor through a known contact before you pay.",
+            "Other holder or owner, account ending in 5678",
+            "The bank account of Contoh Supplier has another holder or owner since a change. It \
+             ends in 5678. This document names it as the recipient bank. Confirm the account with \
+             the vendor through a known contact before you pay.",
         ),
     ];
     for (index, (facts, kind, reason, summary)) in cases.into_iter().enumerate() {

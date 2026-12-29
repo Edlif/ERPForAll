@@ -1,12 +1,14 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 //! Vendor bank accounts that changed while bills wait to be paid. Nothing keeps the history of a
 //! bank account, so the check keeps the values it knows as verified (`account.exception.bank`) and
-//! compares each account that was written since its last run with them. A change waits there until
-//! a reviewer verifies it or the known values come back.
+//! compares every account with them: its number, its holder, its owner, and the commercial entity
+//! of its owner, which says whose account it is. A change waits there until a reviewer verifies it
+//! or the known values come back.
 //!
 //! While it waits, every posted vendor bill or receipt that is still to be paid and could be paid
-//! to the account has an open finding: those that name the account, and those of the vendor it
-//! belongs to, because a payment chooses its own bank account.
+//! to the account has an open finding: those that name the account, and those of the entity it
+//! belongs to, because a payment chooses its own bank account. Nobody takes such a finding off a
+//! bill alone ([`held`]).
 
 use std::sync::LazyLock;
 
@@ -28,14 +30,17 @@ pub const BILLS: &str = "('in_invoice', 'in_receipt')";
 /// nor the same one made again.
 const SIGNATURE: &str = "'bank:' || s.bank_id || ':' || m.id || ':' || \
      md5(concat(s.pending_number, '|', s.pending_holder, '|', s.pending_partner_id, '|', \
-                extract(epoch FROM s.changed_on)))";
+                s.pending_entity_id, '|', extract(epoch FROM s.changed_on)))";
+
+/// The table of `writer_ids`: who wrote an account or moved its owner while a change waits.
+const WRITERS: &str = "account_exception_bank_res_users_rel";
 
 /// Why nobody takes `step` on a finding whose change waits ([`held`]).
 pub(crate) fn refusal(step: Step) -> Error {
     if step == Step::NoAction {
         Error::access(
-            "You changed this bank account yourself. Another accountant must confirm it with the \
-             vendor.",
+            "You changed this bank account or its contact yourself. Another accountant must \
+             confirm it with the vendor.",
         )
     } else {
         Error::user(
@@ -62,13 +67,13 @@ pub(crate) fn refusal(step: Step) -> Error {
 /// time.
 static ADDED: LazyLock<String> = LazyLock::new(|| {
     format!(
-        "INSERT INTO account_exception_bank (company_id, bank_id, partner_id, number, holder, \
-                create_uid, create_date, write_uid, write_date) \
-         SELECT $1, b.id, v.partner_id, v.number, v.holder, $2, {NOW}, $2, {NOW} \
+        "INSERT INTO account_exception_bank (company_id, bank_id, partner_id, entity_id, number, \
+                holder, create_uid, create_date, write_uid, write_date) \
+         SELECT $1, b.id, v.partner_id, v.entity_id, v.number, v.holder, $2, {NOW}, $2, {NOW} \
          FROM res_partner_bank b JOIN res_partner p ON p.id = b.partner_id \
          LEFT JOIN LATERAL ( \
-           SELECT b.partner_id, b.sanitized_account_number AS number, \
-                  NULLIF(b.holder_name, '') AS holder \
+           SELECT b.partner_id, p.commercial_partner_id AS entity_id, \
+                  b.sanitized_account_number AS number, NULLIF(b.holder_name, '') AS holder \
            WHERE b.write_date < $3::timestamp OR NOT EXISTS ( \
              SELECT 1 FROM account_move m JOIN res_partner f ON f.id = m.partner_id \
              WHERE f.commercial_partner_id = p.commercial_partner_id AND m.company_id = $1 \
@@ -90,52 +95,81 @@ static ADDED: LazyLock<String> = LazyLock::new(|| {
     )
 });
 
-/// Keeps the values of an account that differ from the verified ones as a change, with the time
-/// and the user of the write, and drops the change when the verified values are back. A write that
-/// leaves number, holder and owner alone (its order, the bank's name, archiving) changes nothing.
+/// Compares every account with its verified values. Those of an account that differs are kept as a
+/// change, with the time and the user of the write; the change is dropped when the verified values
+/// are back. A write that leaves the compared values alone (the order, the bank's name, archiving)
+/// is no change.
+///
+/// The entity changes without a write of the account when its owner, or a contact above it, is
+/// filed elsewhere. That stamps the owner as written by the same user, so the change then has the
+/// time and the user of the later write of the two, the account or its owner.
+///
+/// Everybody who is seen writing the account while a change waits, or moving its owner, is kept
+/// until the change is verified or dropped. The check sees the last writer of each hour only, and
+/// of an account it reads for the first time it cannot tell whether the owner was moved.
 ///
 /// A change that no bill can be paid to, such as one of the account customers pay to, waits here
 /// without a finding until there is such a bill or the verified values are back.
 ///
-/// Accounts have no index on the time they were written. They are read one after the other: a
-/// small table, once in a run. Parameters: company, user, the time up to which accounts were read.
+/// All accounts are read one after the other: a small table, once in a run. Parameters: company,
+/// user, the time up to which accounts were read.
 static CHANGED: LazyLock<String> = LazyLock::new(|| {
     let differs = |values: &str| {
-        format!("ROW(b.number, b.holder, b.partner_id) IS DISTINCT FROM ROW({values})")
+        format!(
+            "ROW(b.sanitized_account_number, NULLIF(b.holder_name, ''), b.partner_id, \
+                 p.commercial_partner_id) IS DISTINCT FROM ROW({values})"
+        )
     };
     let (new, unverified) = (
-        differs("s.pending_number, s.pending_holder, s.pending_partner_id"),
-        differs("s.number, s.holder, s.partner_id"),
+        differs("s.pending_number, s.pending_holder, s.pending_partner_id, s.pending_entity_id"),
+        differs("s.number, s.holder, s.partner_id, s.entity_id"),
     );
     format!(
-        "UPDATE account_exception_bank s \
-         SET (pending_number, pending_holder, pending_partner_id, changed_on, changed_by) = \
-               (SELECT b.number, b.holder, b.partner_id, b.write_date, b.write_uid \
-                WHERE {unverified}), \
-             write_uid = $2, write_date = {NOW} \
-         FROM (SELECT id, sanitized_account_number AS number, NULLIF(holder_name, '') AS holder, \
-                      partner_id, write_date, write_uid \
-               FROM res_partner_bank WHERE write_date >= $3::timestamp) b \
-         WHERE s.company_id = $1 AND s.bank_id = b.id AND {new} \
-           AND (s.changed_on IS NOT NULL OR {unverified})"
+        "WITH seen AS ( \
+           SELECT s.id, b.sanitized_account_number AS number, NULLIF(b.holder_name, '') AS holder, \
+                  b.partner_id, p.commercial_partner_id AS entity_id, b.write_date, b.write_uid, \
+                  o.moved_on, o.moved_by, {new} AS new, {unverified} AS unverified \
+           FROM account_exception_bank s JOIN res_partner_bank b ON b.id = s.bank_id \
+           JOIN res_partner p ON p.id = b.partner_id \
+           LEFT JOIN LATERAL ( \
+             SELECT p.write_date AS moved_on, p.write_uid AS moved_by \
+             WHERE p.commercial_partner_id <> COALESCE(s.pending_entity_id, s.entity_id)) o ON true \
+           WHERE s.company_id = $1 AND (s.changed_on IS NOT NULL OR {unverified})), \
+         kept AS ( \
+           UPDATE account_exception_bank s \
+           SET (pending_number, pending_holder, pending_partner_id, pending_entity_id, \
+                changed_on, changed_by) = \
+                 (SELECT c.number, c.holder, c.partner_id, c.entity_id, \
+                         GREATEST(c.write_date, c.moved_on), \
+                         CASE WHEN c.moved_on > c.write_date THEN c.moved_by ELSE c.write_uid END \
+                  WHERE c.unverified), \
+               write_uid = $2, write_date = {NOW} \
+           FROM seen c WHERE s.id = c.id AND c.new), \
+         dropped AS ( \
+           DELETE FROM {WRITERS} w USING seen c \
+           WHERE w.account_exception_bank_id = c.id AND NOT c.unverified) \
+         INSERT INTO {WRITERS} (account_exception_bank_id, res_users_id) \
+         SELECT c.id, w.uid FROM seen c CROSS JOIN LATERAL ( \
+           VALUES (c.write_date, c.write_uid), (c.moved_on, c.moved_by)) w(written, uid) \
+         WHERE c.unverified AND w.written >= $3::timestamp AND w.uid IS NOT NULL \
+         ON CONFLICT DO NOTHING"
     )
 });
 
 /// Snapshot rows `s` with the vendor documents `m` that could be paid to their account while a
-/// change waits: those that name the account (`named`), and all others of the vendor it belongs to
+/// change waits: those that name the account (`named`), and all others of the entity it belongs to
 /// now, because a payment can choose another account than its document.
 ///
 /// shortcut: reads all vendor documents of a changed account or vendor, paid ones too; narrow it
 /// when one vendor has very many
 static REACHED: LazyLock<String> = LazyLock::new(|| {
     format!(
-        "account_exception_bank s JOIN res_partner w ON w.id = s.pending_partner_id \
-         CROSS JOIN LATERAL ( \
+        "account_exception_bank s CROSS JOIN LATERAL ( \
            SELECT m.*, true AS named FROM account_move m \
            WHERE m.partner_bank_id = s.bank_id AND m.move_type IN {BILLS} \
            UNION ALL \
            SELECT m.*, false FROM res_partner v JOIN account_move m ON m.partner_id = v.id \
-           WHERE v.commercial_partner_id = w.commercial_partner_id AND m.move_type IN {BILLS} \
+           WHERE v.commercial_partner_id = s.pending_entity_id AND m.move_type IN {BILLS} \
              AND m.partner_bank_id IS DISTINCT FROM s.bank_id) m"
     )
 });
@@ -176,10 +210,11 @@ static BILLS_TO_PAY: LazyLock<String> = LazyLock::new(|| {
     )
 });
 
-/// Compares the bank accounts written since `mark` with their verified values, keeps a finding on
-/// each bill that could be paid to a changed one ([`BILLS_TO_PAY`]) and closes the findings of
-/// changes that are gone, or that cannot reach the bill any more. The first time, when there is no
-/// `mark` yet, it looks back to the day the checks start from. Returns how many findings are new.
+/// Compares the bank accounts with their verified values, keeps a finding on each bill that could
+/// be paid to a changed one ([`BILLS_TO_PAY`]) and closes the findings of changes that are gone,
+/// or that cannot reach the bill any more. `mark` is the time up to which the last run read them;
+/// the first time there is none, and it looks back to the day the checks start from. Returns how
+/// many findings are new.
 ///
 /// A finding stays open when its bill is paid before anybody looked: the money may have gone to an
 /// account that nobody verified.
@@ -242,8 +277,9 @@ pub(crate) async fn changed(
 }
 
 /// Those of the open `exceptions` on which the caller cannot take `step` because their change still
-/// waits. Who changed a bank account cannot also verify it. Nobody marks the change as corrected:
-/// a correction brings the verified values back, and then the check closes the finding itself.
+/// waits. Who wrote the account or moved its owner since cannot verify it, not even when somebody
+/// else wrote it later. Nobody marks the change as corrected: a correction brings the verified
+/// values back, and then the check closes the finding itself.
 pub(crate) async fn held(
     tx: &mut Transaction,
     exceptions: &Records,
@@ -260,7 +296,9 @@ pub(crate) async fn held(
              JOIN account_exception_bank s \
                ON s.company_id = e.company_id AND s.bank_id = e.partner_bank_id \
              WHERE e.id = ANY($1::int8[]) AND e.kind = 'bank' AND e.state = 'open' \
-               AND ($3 OR s.changed_by = $2) AND e.signature = {SIGNATURE}"
+               AND e.signature = {SIGNATURE} \
+               AND ($3 OR EXISTS (SELECT 1 FROM {WRITERS} w \
+                                  WHERE w.account_exception_bank_id = s.id AND w.res_users_id = $2))"
         ),
         &[&exceptions.ids(), &exceptions.env().uid(), &everybody],
     )
@@ -292,10 +330,13 @@ pub(crate) async fn verify(tx: &mut Transaction, decided: &[i64]) -> Result<()> 
              verified AS ( \
                UPDATE account_exception_bank s \
                SET number = s.pending_number, holder = s.pending_holder, \
-                   partner_id = s.pending_partner_id, pending_number = NULL, \
-                   pending_holder = NULL, pending_partner_id = NULL, changed_on = NULL, \
-                   changed_by = NULL, write_uid = $2, write_date = {NOW} \
+                   partner_id = s.pending_partner_id, entity_id = s.pending_entity_id, \
+                   pending_number = NULL, pending_holder = NULL, pending_partner_id = NULL, \
+                   pending_entity_id = NULL, changed_on = NULL, changed_by = NULL, \
+                   write_uid = $2, write_date = {NOW} \
                FROM change c WHERE s.id = c.id), \
+             settled AS ( \
+               DELETE FROM {WRITERS} w USING change c WHERE w.account_exception_bank_id = c.id), \
              others AS ( \
                UPDATE account_exception e \
                SET state = 'valid', reviewed_by = $2, reviewed_on = {NOW}, note = c.note, \

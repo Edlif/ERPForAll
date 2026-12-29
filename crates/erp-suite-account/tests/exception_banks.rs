@@ -9,7 +9,7 @@ mod exception_fixture;
 #[allow(dead_code, reason = "shared installation fixture")]
 mod installed;
 use erp_sdk::prelude::*;
-use erp_sdk::{Command, ErrorKind, SUPERUSER_ID};
+use erp_sdk::{Command, ErrorKind, Orm, SUPERUSER_ID};
 use exception_fixture::{
     Shop, answer, begin, bulk, change, day, events, exceptions, facts, finding, hide, install, leg,
     named, next, num, one, person, reopen, reverse, shop, sold,
@@ -52,6 +52,18 @@ async fn contact(tx: &mut Transaction, vendor: i64) -> i64 {
         .await
         .unwrap();
     id
+}
+
+/// Writes `field` of the contact.
+async fn edit(tx: &mut Transaction, contact: i64, field: &'static str, value: Cell) {
+    tx.env()
+        .records("res.partner")
+        .unwrap()
+        .browse([contact])
+        .unwrap()
+        .write(tx, RawVals::new().set_cell(field, value))
+        .await
+        .unwrap();
 }
 
 async fn set(tx: &mut Transaction, bank: i64, field: &'static str, value: Cell) {
@@ -598,7 +610,7 @@ async fn verified_body() {
         let Cell::Str(reason) = first.cell(&mut tx, "reason").await.unwrap() else {
             panic!("a finding says why");
         };
-        assert_eq!(&*reason, "Other holder, account ending in 222");
+        assert_eq!(&*reason, "Other holder or owner, account ending in 222");
         // from the list, for some of them
         tx.commit().await.unwrap();
         let mut list = begin(&people, accountant).await;
@@ -863,8 +875,8 @@ async fn own_change_body() {
     tx.commit().await.unwrap();
 
     let mut tx = begin(&people, clerk).await;
-    let alone = "You changed this bank account yourself. Another accountant must confirm it with \
-                 the vendor.";
+    let alone = "You changed this bank account or its contact yourself. Another accountant must \
+                 confirm it with the vendor.";
     let chosen = "action_no_action_needed";
     for refused in [
         answer(&mut tx, ids[0], "action_no_action", "I called them.")
@@ -880,7 +892,8 @@ async fn own_change_body() {
         bulk(&mut tx, chosen, &ids).await.unwrap(),
         "1 exception marked as no action needed. The same patterns will not be flagged again. \
          Reopen an exception to undo this, unless it verified a bank account. 2 left out: you \
-         changed the bank account yourself, so another accountant must confirm it with the vendor."
+         changed the bank account or its contact yourself, so another accountant must confirm it \
+         with the vendor."
     );
     assert_eq!(states(&mut tx, &bills).await, ["open", "open", "valid"]);
     // a note verifies nothing
@@ -956,6 +969,229 @@ async fn uncorrected_body() {
             assert_eq!(state.unwrap(), text("open"));
         }
     }
+    tx.rollback().await.unwrap();
+}
+
+/// An accountant who may also edit contacts, which only an administrator may in this installation.
+async fn editor(tx: &mut Transaction, s: &Shop, name: &str) -> i64 {
+    let id = person(tx, s.company, "group_account_user", name).await;
+    let system = xml_id(tx, "base", "group_system").await;
+    tx.env()
+        .records("res.users")
+        .unwrap()
+        .browse([id])
+        .unwrap()
+        .write(
+            tx,
+            RawVals::new().set_commands("group_ids", [Command::link(rec(system))]),
+        )
+        .await
+        .unwrap();
+    id
+}
+
+/// Sees that `who` cannot confirm the change of the finding, alone or among others.
+async fn refused(people: &Orm, tx: &mut Transaction, who: i64, finding: i64) -> Transaction {
+    let mut tx = next(people, tx, who).await;
+    for refused in [
+        answer(&mut tx, finding, "action_no_action", "It is right.")
+            .await
+            .unwrap_err(),
+        bulk(&mut tx, "action_no_action_needed", &[finding])
+            .await
+            .unwrap_err(),
+    ] {
+        assert_eq!(refused.kind(), ErrorKind::Access);
+        assert!(refused.message().contains("yourself"), "{refused}");
+    }
+    tx
+}
+
+#[test]
+fn an_account_whose_contact_is_filed_under_a_vendor_has_to_be_confirmed() {
+    big_stack(moved_body);
+}
+
+async fn moved_body() {
+    let (db, orm) = install().await;
+    let mut tx = begin(&orm, ME).await;
+    let s = shop(&mut tx, "Contoh Retail").await;
+    let clerk = editor(&mut tx, &s, "clerk").await;
+    let accountant = editor(&mut tx, &s, "accountant").await;
+    let vendor = named(&mut tx, "res.partner", "Contoh Supplier").await;
+    bank(&mut tx, vendor, "111").await;
+    let entry = bill(&mut tx, &s, vendor, "100", None).await;
+    // a contact of nobody, and one that is moved together with the firm it is filed under
+    let single = named(&mut tx, "res.partner", "Contoh Kontak").await;
+    let firm = named(&mut tx, "res.partner", "Contoh Firma").await;
+    let below = contact(&mut tx, firm).await;
+    let accounts = [
+        bank(&mut tx, single, "777").await,
+        bank(&mut tx, below, "888").await,
+    ];
+    assert_eq!(s.check(&mut tx).await, 0);
+    tx.commit().await.unwrap();
+
+    let people = policy_orm(&db, &orm).await;
+    let mut tx = begin(&people, clerk).await;
+    for contact in [single, firm] {
+        edit(&mut tx, contact, "parent_id", Cell::Id(vendor)).await;
+    }
+    tx = next(&orm, &mut tx, ME).await;
+    assert_eq!(s.check(&mut tx).await, 2);
+    let evidence = "partner_bank_id state score bank_named bank_number bank_previous changed_by";
+    let mut shown = facts(&mut tx, &[entry], evidence).await;
+    shown.sort();
+    let who = clerk.to_string();
+    let [first, second] = accounts.map(|account| account.to_string());
+    assert_eq!(
+        shown,
+        [
+            [&*first, "open", "70", "false", "777", "777", &*who],
+            [&*second, "open", "70", "false", "888", "888", &*who],
+        ]
+    );
+    assert_eq!(s.check(&mut tx).await, 0);
+    let ids: Vec<i64> = tx
+        .query(
+            "SELECT id::int8 FROM account_exception WHERE move_id = $1 ORDER BY partner_bank_id",
+            &[&entry],
+        )
+        .await
+        .unwrap()
+        .iter()
+        .map(|row| row.get(0))
+        .collect();
+    let Cell::Str(summary) = exceptions(&tx, &ids[..1])
+        .cell(&mut tx, "summary")
+        .await
+        .unwrap()
+    else {
+        panic!("a finding has a summary");
+    };
+    assert!(
+        summary.contains("has another holder or owner since a change on"),
+        "{summary}"
+    );
+    for id in &ids {
+        tx = refused(&people, &mut tx, clerk, *id).await;
+    }
+    // `states` lists them in the order they were made, which the check does not promise
+    let decided = |other| {
+        if ids[0] < ids[1] {
+            ["valid", other]
+        } else {
+            [other, "valid"]
+        }
+    };
+    tx = next(&people, &mut tx, accountant).await;
+    answer(&mut tx, ids[0], "action_no_action", "Called them.")
+        .await
+        .unwrap();
+    assert_eq!(states(&mut tx, &[entry]).await, decided("open"));
+
+    // the firm is on its own again, as it was verified
+    tx = next(&people, &mut tx, clerk).await;
+    edit(&mut tx, firm, "parent_id", Cell::Null).await;
+    tx = next(&orm, &mut tx, ME).await;
+    assert_eq!(s.check(&mut tx).await, 0);
+    assert_eq!(states(&mut tx, &[entry]).await, decided("closed"));
+    tx.rollback().await.unwrap();
+}
+
+#[test]
+fn nobody_who_wrote_the_account_while_its_change_waits_confirms_it() {
+    big_stack(writers_body);
+}
+
+async fn writers_body() {
+    let (db, orm) = install().await;
+    let mut tx = begin(&orm, ME).await;
+    let s = shop(&mut tx, "Contoh Retail").await;
+    let clerk = editor(&mut tx, &s, "clerk").await;
+    let colleague = editor(&mut tx, &s, "colleague").await;
+    let accountant = editor(&mut tx, &s, "accountant").await;
+    let vendor = named(&mut tx, "res.partner", "Contoh Supplier").await;
+    let account = bank(&mut tx, vendor, "111").await;
+    let entry = bill(&mut tx, &s, vendor, "100", None).await;
+    assert_eq!(s.check(&mut tx).await, 0);
+    tx.commit().await.unwrap();
+    let people = policy_orm(&db, &orm).await;
+    let last = "state bank_number changed_by";
+
+    // one changes the number, another one corrects the holder before anybody looked
+    let mut tx = begin(&people, clerk).await;
+    set(&mut tx, account, "account_number", text("222")).await;
+    tx = next(&orm, &mut tx, ME).await;
+    assert_eq!(s.check(&mut tx).await, 1);
+    tx = next(&people, &mut tx, colleague).await;
+    set(&mut tx, account, "holder_name", text("Contoh Holding")).await;
+    tx = next(&orm, &mut tx, ME).await;
+    assert_eq!(s.check(&mut tx).await, 1);
+    assert_eq!(
+        facts(&mut tx, &[entry], last).await,
+        [
+            ["closed", "222", &clerk.to_string()],
+            ["open", "222", &colleague.to_string()]
+        ]
+    );
+    let id = finding_of(&mut tx, entry, "open").await;
+    for who in [clerk, colleague] {
+        tx = refused(&people, &mut tx, who, id).await;
+    }
+    tx = next(&people, &mut tx, accountant).await;
+    answer(&mut tx, id, "action_no_action", "Called the vendor.")
+        .await
+        .unwrap();
+
+    // The next change is one of its own, whoever wrote the account before it was confirmed. Who
+    // only edits the contact has not changed the account.
+    tx = next(&people, &mut tx, accountant).await;
+    set(&mut tx, account, "account_number", text("333")).await;
+    tx = next(&people, &mut tx, colleague).await;
+    edit(&mut tx, vendor, "phone", text("021 555")).await;
+    tx = next(&orm, &mut tx, ME).await;
+    assert_eq!(s.check(&mut tx).await, 1);
+    let id = finding_of(&mut tx, entry, "open").await;
+    assert_eq!(
+        facts(&mut tx, &[entry], last).await[2],
+        ["open", "333", &accountant.to_string()]
+    );
+    // a write of the account that changes nothing the check compares
+    tx = next(&people, &mut tx, clerk).await;
+    set(&mut tx, account, "bank_name", text("Bank Contoh")).await;
+    tx = next(&orm, &mut tx, ME).await;
+    assert_eq!(s.check(&mut tx).await, 0);
+    let kept: Vec<i64> = tx
+        .query(
+            "SELECT res_users_id::int8 FROM account_exception_bank_res_users_rel ORDER BY 1",
+            &[],
+        )
+        .await
+        .unwrap()
+        .iter()
+        .map(|row| row.get(0))
+        .collect();
+    assert_eq!(kept, [clerk, accountant]);
+    for who in [accountant, clerk] {
+        tx = refused(&people, &mut tx, who, id).await;
+    }
+
+    // the verified values come back, and then somebody makes another change
+    tx = next(&people, &mut tx, accountant).await;
+    set(&mut tx, account, "account_number", text("222")).await;
+    tx = next(&orm, &mut tx, ME).await;
+    assert_eq!(s.check(&mut tx).await, 0);
+    tx = next(&people, &mut tx, clerk).await;
+    set(&mut tx, account, "account_number", text("444")).await;
+    tx = next(&orm, &mut tx, ME).await;
+    assert_eq!(s.check(&mut tx).await, 1);
+    let id = finding_of(&mut tx, entry, "open").await;
+    tx = refused(&people, &mut tx, clerk, id).await;
+    tx = next(&people, &mut tx, accountant).await;
+    answer(&mut tx, id, "action_no_action", "Called the vendor.")
+        .await
+        .unwrap();
     tx.rollback().await.unwrap();
 }
 
