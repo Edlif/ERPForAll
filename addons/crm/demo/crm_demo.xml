@@ -41,6 +41,16 @@
     <field name="contact_name">Rudi Hartono</field>
     <field name="email">rudi@bintang-logistik.example</field>
     <field name="phone">+62 21 555 0301</field>
+    <field name="mobile">+62 811 555 0301</field>
+    <field name="job_title">Manajer Operasional</field>
+    <field name="salutation">Bapak</field>
+    <field name="website">https://bintang-logistik.example</field>
+    <field name="street">Jl. Raya Cakung Cilincing No. 12</field>
+    <field name="zip">13910</field>
+    <field name="city">Jakarta Timur</field>
+    <field name="state_id" ref="base.state_id_jk"/>
+    <field name="country_id" ref="base.id"/>
+    <field name="priority">2</field>
     <field name="source">Referral</field>
     <field name="region">Jabodetabek</field>
     <field name="deal_amount">18500</field>

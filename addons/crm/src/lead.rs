@@ -93,6 +93,38 @@ pub struct CrmLead {
     pub email: Option<Arc<str>>,
     #[field(char, size = 64, string = "Phone")]
     pub phone: Option<Arc<str>>,
+    #[field(char, size = 64, string = "Mobile")]
+    pub mobile: Option<Arc<str>>,
+    #[field(char, size = 128, string = "Job Title")]
+    pub job_title: Option<Arc<str>>,
+    #[field(char, size = 64, string = "Salutation")]
+    pub salutation: Option<Arc<str>>,
+    #[field(char, size = 256, string = "Website")]
+    pub website: Option<Arc<str>>,
+    #[field(char, size = 256, string = "Street")]
+    pub street: Option<Arc<str>>,
+    #[field(char, size = 256, string = "Street 2")]
+    pub street2: Option<Arc<str>>,
+    #[field(char, size = 32, string = "ZIP")]
+    pub zip: Option<Arc<str>>,
+    #[field(char, size = 256, string = "City")]
+    pub city: Option<Arc<str>>,
+    #[field(
+        many2one,
+        comodel = "res.country.state",
+        ondelete = "restrict",
+        string = "State"
+    )]
+    pub state_id: Option<RecId>,
+    #[field(
+        many2one,
+        comodel = "res.country",
+        ondelete = "restrict",
+        string = "Country"
+    )]
+    pub country_id: Option<RecId>,
+    #[field(selection, selection = [("0","Normal"),("1","Medium"),("2","High"),("3","Urgent")], default = "0", required = true, tracking = true)]
+    pub priority: Option<Arc<str>>,
     #[field(char, size = 128, string = "Source", index = true)]
     pub source: Option<Arc<str>>,
     #[field(char, size = 128, string = "Region", index = true)]

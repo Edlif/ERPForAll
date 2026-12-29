@@ -1385,6 +1385,203 @@ fn a_submitted_lead_finds_its_customer_and_its_campaign_source() {
     });
 }
 
+/// Qualify `lead` with the proposed choice: its customer and the person in its contact roles.
+async fn qualify(tx: &mut Transaction, lead: &Records) -> (Records, Records) {
+    let action: Value = lead.call(tx, "action_qualify", ()).await.unwrap();
+    let wizard = lead
+        .env()
+        .records("crm.qualify.wizard")
+        .unwrap()
+        .browse([action_record(&action)])
+        .unwrap();
+    let _: Value = wizard.call(tx, "action_convert", ()).await.unwrap();
+    let customer = lead.related(tx, "partner_id").await.unwrap();
+    let roles = lead.related(tx, "contact_role_ids").await.unwrap();
+    (customer, roles.related(tx, "partner_id").await.unwrap())
+}
+
+async fn holds(tx: &mut Transaction, record: &Records, expected: &[(&str, Cell)]) {
+    for (field, value) in expected {
+        assert_eq!(record.cell(tx, field).await.unwrap(), *value, "{field}");
+    }
+}
+
+/// Runs as a salesperson, who may create contacts but not change them.
+#[test]
+fn qualify_carries_the_address_and_personal_details_of_a_lead_to_new_contacts_only() {
+    run(async {
+        let (db, installed) = install_crm().await;
+        let mut setup = erp_testkit::begin_audited_fixture(&installed, SUPERUSER_ID)
+            .await
+            .unwrap();
+        let w = world(&mut setup).await;
+        admin(&mut setup).await;
+        let seller = user(&mut setup, "crm.details", "group_sale_salesman").await;
+        team(&mut setup, "Details", seller).await;
+        let country = Cell::Id(xmlid(&mut setup, "base", "id").await);
+        let jakarta = Cell::Id(xmlid(&mut setup, "base", "state_id_jk").await);
+        let own = xmlid(&mut setup, "base", "main_partner").await;
+        setup
+            .env()
+            .with_company(w.company)
+            .unwrap()
+            .records("res.partner")
+            .unwrap()
+            .browse([own])
+            .unwrap()
+            .write(
+                &mut setup,
+                RawVals::new().set_cell("country_id", country.clone()),
+            )
+            .await
+            .unwrap();
+        let known = partner(
+            &mut setup,
+            RawVals::new()
+                .set_cell("name", Cell::Str("Toko Lama".into()))
+                .set_cell("phone", Cell::Str("0813 1111 2222".into()))
+                .set_cell("city", Cell::Str("Bandung".into())),
+        )
+        .await;
+        setup.commit().await.unwrap();
+        drop(setup);
+        let orm = policy_orm(&db, &installed).await;
+        let mut tx = orm
+            .begin_with(
+                erp_orm::UserId::new(seller).unwrap(),
+                Context::new().with_company_id(w.company),
+            )
+            .await
+            .unwrap();
+        let env = tx.env();
+        let leads = env.records("crm.lead").unwrap();
+        let str = |value: &str| Cell::Str(value.into());
+        let address = [
+            ("street", str("Jl. Sudirman 1")),
+            ("street2", str("Lantai 3")),
+            ("zip", str("10220")),
+            ("city", str("Jakarta")),
+            ("state_id", jakarta),
+            ("country_id", country),
+        ];
+        let person = [("job_title", str("Buyer")), ("salutation", str("Mrs."))];
+        let without_person = person.clone().map(|(field, _)| (field, Cell::Null));
+        let enquiry = |mobile: &str, names: &[(&'static str, &str)]| {
+            let mut vals = RawVals::new()
+                .set_cell("name", str("Office equipment"))
+                .set_cell("mobile", str(mobile))
+                .set_cell("website", str("toko.example.test"));
+            for (field, value) in address.iter().chain(&person) {
+                vals = vals.set_cell(*field, value.clone());
+            }
+            for (field, value) in names {
+                vals = vals.set_cell(*field, str(value));
+            }
+            vec![vals]
+        };
+        let website = ("website", str("http://toko.example.test"));
+
+        let mobile = "+62 812-7000-0001";
+        let lead = leads
+            .create(&mut tx, enquiry(mobile, &[("contact_name", "Sari")]))
+            .await
+            .unwrap();
+        assert_eq!(text(&mut tx, &lead, "priority").await, "0");
+        let (sari, role) = qualify(&mut tx, &lead).await;
+        assert!(role.is_empty());
+        holds(&mut tx, &sari, &address).await;
+        holds(&mut tx, &sari, &person).await;
+        holds(&mut tx, &sari, &[website.clone(), ("mobile", str(mobile))]).await;
+
+        // The company gets the address and website, the person the personal details.
+        let mobile = "+62 812-7000-0002";
+        let names = [("company_name", "Toko Baru"), ("contact_name", "Dewi")];
+        let lead = leads
+            .create(&mut tx, enquiry(mobile, &names))
+            .await
+            .unwrap();
+        let (account, dewi) = qualify(&mut tx, &lead).await;
+        holds(&mut tx, &account, &address).await;
+        holds(&mut tx, &account, &without_person).await;
+        holds(
+            &mut tx,
+            &account,
+            &[website.clone(), ("mobile", Cell::Null)],
+        )
+        .await;
+        holds(&mut tx, &dewi, &address).await;
+        holds(&mut tx, &dewi, &person).await;
+        holds(
+            &mut tx,
+            &dewi,
+            &[
+                ("mobile", str(mobile)),
+                ("website", Cell::Null),
+                ("type", str("contact")),
+            ],
+        )
+        .await;
+
+        // Without a person the company gets the mobile number; the rest stays on the lead.
+        let mobile = "+62 812-7000-0003";
+        let lead = leads
+            .create(
+                &mut tx,
+                enquiry(mobile, &[("company_name", "Toko Sendiri")]),
+            )
+            .await
+            .unwrap();
+        let (account, role) = qualify(&mut tx, &lead).await;
+        assert!(role.is_empty());
+        holds(&mut tx, &account, &address).await;
+        holds(&mut tx, &account, &without_person).await;
+        holds(&mut tx, &account, &[website, ("mobile", str(mobile))]).await;
+        holds(&mut tx, &lead, &person).await;
+
+        // A mobile number finds the contact by its mobile or phone, in either spelling. The
+        // contact keeps its own details and the lead what was entered on it.
+        let lead = leads
+            .create(
+                &mut tx,
+                enquiry("+62 813-1111-2222", &[("company_name", "Toko")]),
+            )
+            .await
+            .unwrap();
+        let (customer, _) = qualify(&mut tx, &lead).await;
+        assert_eq!(customer.int().unwrap(), known);
+        holds(
+            &mut tx,
+            &customer,
+            &[
+                ("phone", str("0813 1111 2222")),
+                ("mobile", Cell::Null),
+                ("city", str("Bandung")),
+                ("street", Cell::Null),
+                ("website", Cell::Null),
+            ],
+        )
+        .await;
+        holds(&mut tx, &customer, &without_person).await;
+        holds(&mut tx, &lead, &address).await;
+        for field in ["phone", "mobile"] {
+            let lead = leads
+                .create(
+                    &mut tx,
+                    vec![
+                        RawVals::new()
+                            .set_cell("name", str("Second enquiry"))
+                            .set_cell(field, str("0812 7000 0001")),
+                    ],
+                )
+                .await
+                .unwrap();
+            let (customer, _) = qualify(&mut tx, &lead).await;
+            assert_eq!(customer.int().unwrap(), sari.int().unwrap(), "{field}");
+        }
+        tx.rollback().await.unwrap();
+    });
+}
+
 #[test]
 fn the_text_of_an_enquiry_stays_in_the_internal_notes_and_off_the_quotation() {
     run(async {

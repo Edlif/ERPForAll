@@ -26,7 +26,7 @@ Clean master data keeps Sales, Purchasing, Inventory, and Accounting consistent.
 3. Click **New** (or open an existing contact) to edit:
    * **Type**: Choose whether the record is a company or an individual contact (individuals can be linked under a parent company so they inherit company billing and shipping addresses).
    * **Address & Tax ID**: Maintain street, city, postal code, country, and Tax ID so invoices and tax reports populate accurately.
-   * **Contact Details**: Store phone, mobile, email, website, and tags for segmentation.
+   * **Contact Details**: Store phone, mobile, email, website, the salutation and job title of a person, and tags for segmentation.
    * **Accounting & Payment Defaults**: Assign default payment terms, fiscal position, and bank accounts when working with AR/AP.
    * **Chatter & Activities**: Log internal notes, send messages/external emails, and click **Activity** to schedule follow-up reminders directly on the contact.
 4. Click **Save**. All modules immediately share the updated contact information.

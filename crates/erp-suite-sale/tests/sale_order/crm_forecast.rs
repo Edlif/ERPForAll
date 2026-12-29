@@ -826,6 +826,17 @@ fn the_opportunity_form_locks_only_what_the_decision_fixed() {
                 "contact_role_ids",
                 "source_id",
                 "tag_ids",
+                "priority",
+                "mobile",
+                "job_title",
+                "salutation",
+                "website",
+                "street",
+                "street2",
+                "zip",
+                "city",
+                "state_id",
+                "country_id",
             ] {
                 assert_eq!(form.get(field), Some(&false), "{state} {field}");
             }

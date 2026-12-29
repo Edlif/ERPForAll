@@ -8,7 +8,7 @@ kind: "task"
 module: "product"
 version: "next"
 lang: "id"
-source_hash: "80b3829104372af1055bf3dd169ffa698293fba65862102f77da9ded95c21e63"
+source_hash: "32f3b08f08beee8adcc2aa07700501a231be5dc90993b4c1e2dbff0c5235ff7b"
 models: []
 rpc: []
 spec_ids: []
@@ -27,7 +27,7 @@ Data master yang rapi menjaga konsistensi antara Penjualan, Pembelian, Inventari
 3. Klik **New** (atau buka kontak yang ada) untuk mengisi:
    * **Type**: Tentukan apakah kontak berupa perusahaan atau perorangan (kontak perorangan dapat dikaitkan ke perusahaan induk agar mewarisi alamat penagihan dan pengiriman).
    * **Alamat & NPWP/Tax ID**: Lengkapi jalan, kota, kode pos, negara, dan Tax ID agar faktur dan laporan pajak terisi akurat.
-   * **Detail Kontak**: Simpan nomor telepon, ponsel, email, situs web, dan tag untuk pengelompokan.
+   * **Detail Kontak**: Simpan nomor telepon, ponsel, email, situs web, sapaan dan jabatan seseorang, serta tag untuk pengelompokan.
    * **Default Akuntansi & Pembayaran**: Tetapkan termin pembayaran, posisi fiskal, dan rekening bank untuk transaksi piutang/utang.
    * **Chatter & Aktivitas**: Catat memo internal, kirim pesan/email eksternal, dan klik **Activity** untuk menjadwalkan pengingat tindak lanjut langsung pada kontak.
 4. Klik **Save**. Seluruh modul langsung menggunakan data kontak terbaru ini.

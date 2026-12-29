@@ -70,7 +70,25 @@ fn registry_composes_crm_with_its_real_sales_and_mail_parents() {
             "importable lifecycle field: {field}"
         );
     }
-    assert!(!lead.field("kind").expect("importable CRM kind").readonly);
+    for field in [
+        "kind",
+        "priority",
+        "mobile",
+        "job_title",
+        "salutation",
+        "website",
+        "street",
+        "street2",
+        "zip",
+        "city",
+        "state_id",
+        "country_id",
+    ] {
+        assert!(
+            !lead.field(field).expect("importable CRM field").readonly,
+            "{field}"
+        );
+    }
     for model in [
         "crm.stage.history",
         "crm.lead.contact",

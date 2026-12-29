@@ -502,7 +502,7 @@ async fn check_category_depth(tx: &mut Transaction, parents: &[i64], moved: &[i6
     rec_names_search = ["complete_name", "email", "ref", "vat"],
     constraints = [
         ("_name_required_for_contact", "CHECK(type != 'contact' OR name IS NOT NULL)", "Contacts require a name"),
-        ("_private_archive_data", "CHECK(type IS DISTINCT FROM 'archived_private' OR (name IS NOT DISTINCT FROM 'Private archived party' AND active IS FALSE AND company_id IS NOT NULL AND parent_id IS NULL AND ref IS NULL AND vat IS NULL AND email IS NULL AND phone IS NULL AND street IS NULL AND street2 IS NULL AND city IS NULL AND zip IS NULL AND website IS NULL AND user_id IS NULL))", "A private archived party must remain anonymous, inactive and company-bound.")
+        ("_private_archive_data", "CHECK(type IS DISTINCT FROM 'archived_private' OR (name IS NOT DISTINCT FROM 'Private archived party' AND active IS FALSE AND company_id IS NOT NULL AND parent_id IS NULL AND ref IS NULL AND vat IS NULL AND email IS NULL AND phone IS NULL AND mobile IS NULL AND job_title IS NULL AND salutation IS NULL AND street IS NULL AND street2 IS NULL AND city IS NULL AND zip IS NULL AND website IS NULL AND user_id IS NULL))", "A private archived party must remain anonymous, inactive and company-bound.")
     ]
 )]
 pub struct ResPartner {
@@ -617,6 +617,15 @@ pub struct ResPartner {
     /// Contact phone.
     #[field(char)]
     pub phone: Option<Arc<str>>,
+    /// Contact mobile phone.
+    #[field(char)]
+    pub mobile: Option<Arc<str>>,
+    /// Position of the person at their company.
+    #[field(char)]
+    pub job_title: Option<Arc<str>>,
+    /// Form of address.
+    #[field(char)]
+    pub salutation: Option<Arc<str>>,
     /// Declared organization or individual, independent of tax registration.
     #[field(boolean, default = false, string = "Organization")]
     pub is_company: bool,

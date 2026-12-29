@@ -232,6 +232,7 @@ fn crm_combined_layouts_render_with_the_native_view_contract()
     let mut roots = Vec::new();
     for (addon, file, only) in [
         ("base", "data/partner_views.xml", Some("partner_form")),
+        ("base", "data/partner_views.xml", Some("partner_search")),
         (
             "sales_team",
             "views/crm_team_views.xml",
