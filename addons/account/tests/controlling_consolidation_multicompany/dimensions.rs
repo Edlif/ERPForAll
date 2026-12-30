@@ -75,6 +75,109 @@ async fn entry(
 }
 
 #[tokio::test]
+async fn posting_batches_analytic_checks_without_sharing_assignments_or_locks() {
+    let h = harness().await;
+    let mut tx = h.begin().await.unwrap();
+    seed_security_groups(&mut tx).await;
+    let usd = ensure_currency(&mut tx, "USD", "$").await;
+    let company = make_company(&mut tx, "Contoh", usd).await;
+    let journal = make_journal(&mut tx, company, "General", "GEN").await;
+    let expense = make_account(&mut tx, company, "Materials", "6300", "expense").await;
+    let income = make_account(&mut tx, company, "Sales", "4100", "income").await;
+    let plan = make_plan(&mut tx, "Department").await;
+    let plant = account_value(&mut tx, company, plan, "Plant").await;
+    let shop = account_value(&mut tx, company, plan, "Shop").await;
+    let env = co_env(&tx, company);
+    env.records("account.analytic.plan")
+        .unwrap()
+        .browse([plan])
+        .unwrap()
+        .write(
+            &mut tx,
+            RawVals::new().set_cell("default_applicability", Cell::Str("mandatory".into())),
+        )
+        .await
+        .unwrap();
+    env.records("account.analytic.account")
+        .unwrap()
+        .browse([plant])
+        .unwrap()
+        .write(
+            &mut tx,
+            RawVals::new().set_cell("lock_revenues", Cell::Bool(true)),
+        )
+        .await
+        .unwrap();
+
+    let moves = env.records("account.move").unwrap();
+    let draft = |last_expense: Cell, revenue: i64| {
+        let item = |account, amount: i64| {
+            RawVals::new()
+                .set_cell("account_id", Cell::Id(account))
+                .set_cell("balance", Cell::Decimal(Decimal::from(amount)))
+        };
+        let charges = (0..32).map(|i| {
+            let share = 40 + i % 5;
+            let split = json!({plant.to_string(): share, shop.to_string(): 100 - share});
+            Command::create(
+                item(expense, 100).set_cell("analytic_distribution", Cell::Json(split.into())),
+            )
+        });
+        let lines = charges.chain([
+            Command::create(item(expense, 100).set_cell("analytic_account_id", last_expense)),
+            Command::create(item(income, -3300).set_cell("analytic_account_id", Cell::Id(revenue))),
+        ]);
+        RawVals::new()
+            .set_cell("move_type", Cell::Str("entry".into()))
+            .set_cell("journal_id", Cell::Id(journal))
+            .set_cell("date", Cell::Date(d(2026, 6, 15)))
+            .set_commands("line_ids", lines)
+    };
+    // A coded expense cannot cover its uncoded peer. Plant accepts costs but not revenue.
+    for (vals, reason) in [
+        (draft(Cell::Null, shop), "Department"),
+        (draft(Cell::Id(plant), plant), "direct revenue postings"),
+    ] {
+        let entry = moves.create(&mut tx, vec![vals]).await.unwrap();
+        let error = tx
+            .savepoint(async |tx| entry.call::<_, ()>(tx, "action_post", ()).await)
+            .await
+            .unwrap_err();
+        assert!(error.message().contains(reason), "{error}");
+    }
+
+    let entry = moves
+        .create(&mut tx, vec![draft(Cell::Id(plant), shop)])
+        .await
+        .unwrap();
+    tx.capture_statements(true);
+    entry
+        .call::<_, ()>(&mut tx, "action_post", ())
+        .await
+        .unwrap();
+    // One company and accounting date, with only two uses (expense and revenue).
+    for source in [
+        "FROM account_analytic_plan ",
+        "FROM account_analytic_account ",
+        "FROM account_analytic_combination_rule ",
+    ] {
+        let reads = tx
+            .captured()
+            .iter()
+            .filter(|sql| sql.contains(source) && sql.contains("FOR SHARE"))
+            .count();
+        assert!(
+            (1..=2).contains(&reads),
+            "{source} had {reads} locking reads"
+        );
+    }
+    tx.capture_statements(false);
+    tx.rollback().await.unwrap();
+    drop(tx);
+    h.cleanup().await.unwrap();
+}
+
+#[tokio::test]
 async fn split_by_three_dimensions_conserves_one_total_and_reverses_immutable_facts() {
     let h = harness().await;
     let mut tx = h.begin().await.unwrap();

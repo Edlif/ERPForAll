@@ -134,7 +134,17 @@ pub async fn apply_default_cost_centers(tx: &mut Transaction, move_ids: &[i64]) 
 
 /// A partial credit note or edited draft is a fresh posting under today's policy. An
 /// exact opposite journal item reverses the immutable original facts.
-pub(crate) const EXACT_REVERSAL_JOIN:&str="LEFT JOIN account_move_line original ON original.id=l.analytic_reversal_line_id AND original.parent_state='posted'
+/// Keep the lookup by item id separate from the comparisons. Without the OFFSET 0
+/// boundary PostgreSQL can scan the company's posted items for every input row,
+/// even those with no reversal reference.
+pub(crate) const EXACT_REVERSAL_JOIN: &str = "LEFT JOIN LATERAL (
+    SELECT id, parent_state, account_id, company_id, balance, currency_id, amount_currency,
+           product_id, product_uom_id, quantity, analytic_account_id, analytic_distribution,
+           trading_partner_company_id
+    FROM account_move_line
+    WHERE l.analytic_reversal_line_id IS NOT NULL AND id=l.analytic_reversal_line_id
+    OFFSET 0
+) original ON original.parent_state='posted'
     AND original.account_id=l.account_id AND original.company_id=l.company_id AND original.balance=-l.balance
     AND (m.move_type NOT IN ('in_invoice','in_refund','in_receipt') OR
         (original.currency_id=l.currency_id AND original.amount_currency=-l.amount_currency AND
@@ -162,7 +172,8 @@ pub(crate) async fn validate_unsplit_move_cost_centers(
     move_dates: &[(i64, Date)],
     projected_sources: &[i64],
 ) -> Result<()> {
-    use erp_addon_analytic::dimensions::{Usage, parse_distribution, validate_distribution};
+    use erp_addon_analytic::dimensions::{Usage, parse_distribution, validate_combinations};
+    use std::collections::{BTreeMap, BTreeSet};
     if move_dates.is_empty() {
         return Ok(());
     }
@@ -174,6 +185,7 @@ pub(crate) async fn validate_unsplit_move_cost_centers(
         JOIN account_move_line l ON l.move_id=m.id JOIN account_account a ON a.id=l.account_id
         {EXACT_REVERSAL_JOIN} WHERE {HAS_COST_AMOUNT} AND l.bill_source_line_id IS NULL AND original.id IS NULL
         AND NOT (l.id=ANY($3::int8[])) ORDER BY l.id"), &[&moves,&dates,&projected_sources]).await?;
+    let mut batches = BTreeMap::new();
     for row in rows {
         let company: i64 = row.try_get(0).map_err(db)?;
         let date: Date = row.try_get(1).map_err(db)?;
@@ -207,9 +219,23 @@ pub(crate) async fn validate_unsplit_move_cost_centers(
             "income" => Usage::Revenue,
             _ => Usage::Assignment,
         };
-        if !shares.is_empty() || required && usage != Usage::Assignment && policy != "forbidden" {
-            validate_distribution(tx, env, company, date, &shares, usage).await?;
+        if shares.is_empty() {
+            // An assignment on a different line cannot satisfy a mandatory plan.
+            if required && usage != Usage::Assignment && policy != "forbidden" {
+                validate_combinations(tx, env, company, date, &[], usage).await?;
+            }
+            continue;
         }
+        // parse_distribution checked the percentages for this line. The remaining
+        // checks and locks depend only on the combination and posting context.
+        batches
+            .entry((company, date, usage))
+            .or_insert_with(BTreeSet::new)
+            .extend(shares.into_iter().map(|share| share.accounts));
+    }
+    for ((company, date, usage), combinations) in batches {
+        let members: Vec<_> = combinations.iter().map(Vec::as_slice).collect();
+        validate_combinations(tx, env, company, date, &members, usage).await?;
     }
     Ok(())
 }
