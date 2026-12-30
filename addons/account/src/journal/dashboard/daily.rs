@@ -60,7 +60,8 @@ pub(super) async fn available(tx: &mut Transaction, env: &Env) -> Result<bool> {
     Ok(tx.query("SELECT 1 WHERE 'erp_htap' = ANY(current_schemas(false))
         AND NOT EXISTS (
             SELECT FROM unnest(ARRAY['account_move','account_move_line','account_bank_statement_line']) t
-            WHERE NOT coalesce(has_table_privilege(to_regclass('erp_htap.'||t||'_daily'),'SELECT'),false)
+            WHERE NOT EXISTS (SELECT FROM pg_class WHERE oid=to_regclass('erp_htap.'||t||'_daily')
+                   AND NOT relrowsecurity AND has_table_privilege(oid,'SELECT'))
                OR NOT EXISTS (SELECT FROM pg_class WHERE oid=to_regclass('public.'||t)
                    AND NOT relrowsecurity AND has_table_privilege(oid,'SELECT'))
         )", &[]).await?.len() == 1)

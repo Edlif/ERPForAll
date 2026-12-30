@@ -253,7 +253,7 @@ async fn check_routing() {
     // the generated company restriction of a real accounting reader.
     let client = db.client().await.unwrap();
     let mut expected = None;
-    for pass in 0..5 {
+    for pass in 0..6 {
         if pass == 3 {
             // Compaction must invalidate the cached 100 and include the later 25.
             client
@@ -261,10 +261,19 @@ async fn check_routing() {
                 .await
                 .unwrap();
         } else if pass == 4 {
+            // A cached baseline cannot represent policies on the summary itself.
+            client
+                .batch_execute(
+                    "ALTER TABLE erp_htap.account_move_line_daily ENABLE ROW LEVEL SECURITY",
+                )
+                .await
+                .unwrap();
+        } else if pass == 5 {
             // Simulate an older deployment and compare the entire ORM result.
             client
                 .batch_execute(
-                    "ALTER TABLE erp_htap.account_move_line_daily RENAME TO hidden_daily",
+                    "ALTER TABLE erp_htap.account_move_line_daily DISABLE ROW LEVEL SECURITY;
+                     ALTER TABLE erp_htap.account_move_line_daily RENAME TO hidden_daily",
                 )
                 .await
                 .unwrap();
@@ -303,7 +312,7 @@ async fn check_routing() {
                     .captured()
                     .iter()
                     .any(|s| s.contains(&format!("FROM erp_htap.{table}"))),
-                pass != 4,
+                pass < 4,
                 "unexpected routing for {table} on pass {pass}"
             );
         }
