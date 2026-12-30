@@ -2530,6 +2530,11 @@ const SUDO_SITES: &[(&str, usize, &str)] = &[
         "after the caller's own create or write of the tasks: makes each new assignee a follower with a personal notification and removes each removed assignee as a follower, also when the same change ended the caller's access to a task; reads only the contacts of those users and returns nothing (test: access.rs, an_assignee_is_told_about_the_task_and_follows_it_until_somebody_removes_them)",
     ),
     (
+        "project/task/schedule.rs::invalidate",
+        1,
+        "after a caller-authorized task write, reset only the server-managed schedule_published flag on affected tasks, even if the change removed the caller's access. No data is returned. Publishing still requires project manager and task access (test in access.rs, schedule_publication_is_reserved_for_managers_and_notifies_once_per_revision)",
+    ),
+    (
         "project/settings.rs::read_setting",
         1,
         "reads declared global Project settings (`project.auto_copy_default_stages`, `project.default_deadline_days`) with framework rights during project creation and task default_get; both keys are declared readable by `base.group_user` and return only the single typed setting value",
