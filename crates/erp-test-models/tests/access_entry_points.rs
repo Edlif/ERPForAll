@@ -231,6 +231,7 @@ const ENTRY_POINTS: &[(&str, Class)] = &[
     ("Records::search_after", Checked(Hidden(Read))),
     ("Records::web_search_read", Checked(Hidden(Read))),
     ("Records::web_name_search", Checked(Hidden(Read))),
+    ("Records::prepare_company_summary", Checked(Asked(Read))),
     ("Records::_read_group", Checked(Hidden(Read))),
     ("Records::read_group", Checked(Hidden(Read))),
     ("Records::_read_grouping_sets", Checked(Hidden(Read))),
@@ -3963,6 +3964,14 @@ async fn probe(name: &str, tx: &mut Transaction, f: &Fixture) -> Option<erp_fiel
                 )
                 .await
                 .map(|v| Seen::Text(format!("{v:?}"))),
+            "Records::prepare_company_summary" => objs(tx)
+                .prepare_company_summary(tx, &ReadGroup::new(everything.clone()).groupby(["name"]))
+                .await
+                .map(|scope| {
+                    // The user's val > 0 rule cannot be represented by company IDs.
+                    assert_eq!(scope, env.su().then(Vec::new));
+                    Seen::Done
+                }),
             "Records::_read_group" => objs(tx)
                 ._read_group(tx, ReadGroup::new(everything.clone()).groupby(["name"]))
                 .await
