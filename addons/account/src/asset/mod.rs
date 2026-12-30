@@ -2,6 +2,7 @@
 //! Fixed Assets, Asset Classes, Construction in Progress (CIP), Multi-Receiver Settlement,
 //! Periodic Depreciation Runs, and Asset Disposal.
 
+pub(crate) mod bills;
 pub mod cip;
 pub(crate) mod history;
 pub mod settlement;
@@ -15,13 +16,14 @@ use crate::fiscal::settings::FiscalCalendar;
 use crate::moves::post_moves;
 
 /// What the board and the entries of an asset are built from: fixed once it is confirmed.
-const TERMS: [&str; 17] = [
+const TERMS: [&str; 18] = [
     "account_asset_id",
     "account_depreciation_expense_id",
     "account_depreciation_id",
     "acquisition_date",
     "first_depreciation_date",
     "opening_depreciation",
+    "depreciate_at_period_end",
     "asset_type",
     "category_id",
     "company_id",
@@ -57,6 +59,22 @@ fn first_period_share(year_end: FiscalYearEnd, start: Date, months: i32) -> Resu
     Ok(Decimal::from(days + 30 * whole) / Decimal::from(30 * months))
 }
 
+/// Count from the original period, so a short February cannot move later installments.
+fn installment_date(
+    start: Date,
+    months: i32,
+    index: i32,
+    end: Option<FiscalYearEnd>,
+) -> Result<Date> {
+    let Some(calendar) = end else {
+        return add_months(start, index * months);
+    };
+    let period = calendar.period_of(start)?;
+    let offset = months - 1 - (period.number as i32 - 1) % months;
+    let (year, month, _) = add_months(period.date_to, offset + index * months)?.ymd();
+    calendar.end_in(year, month)
+}
+
 /// The installments still to post after `posted` ones, straight line or declining balance.
 /// `depreciable` is the amount left and `first` the share of the first period in use: below 1 that
 /// installment is smaller and one more follows at the end. The amounts add up to `depreciable`.
@@ -71,6 +89,7 @@ fn build_depreciation_schedule(
     first: Decimal,
     posted: i32,
     scale: u32,
+    end: Option<FiscalYearEnd>,
 ) -> Result<Vec<DepreciationRow>> {
     if depreciable <= Decimal::ZERO {
         return Err(Error::user(
@@ -118,8 +137,7 @@ fn build_depreciation_schedule(
         cumulative += amount;
         remaining -= amount;
         rows.push(DepreciationRow {
-            // counted from the start, so a board from the 31st does not stay on the 28th
-            date: add_months(start_date, (i - 1) * months_per_period)?,
+            date: installment_date(start_date, months_per_period, i - 1, end)?,
             amount,
             cumulative,
             remaining,
@@ -537,6 +555,14 @@ pub struct AccountAsset {
         help = "The first installment covers the acquisition date to the end of its period, with 30 days to a month, and one more installment takes the rest at the end. Periods of several months follow the fiscal year."
     )]
     pub prorata_temporis: bool,
+    /// Keep acquisition-day schedules unchanged unless the draft opts in.
+    #[field(
+        boolean,
+        default = false,
+        string = "Depreciate at Period End",
+        help = "Use the last day of each fiscal depreciation period. Leave off to use the acquisition day."
+    )]
+    pub depreciate_at_period_end: bool,
     /// Journal used to post depreciation, settlement, and disposal entries.
     #[field(
         many2one,
@@ -602,7 +628,7 @@ pub struct AccountAsset {
         string = "Disposal Entry"
     )]
     pub disposal_move_id: Option<RecId>,
-    /// Capital acquisition items associated with a historical asset. A shared item
+    /// Capital acquisition items of a bill-generated or historical asset. A shared item
     /// can document multiple purchased units without assigning its value twice.
     #[field(
         many2many,
@@ -685,6 +711,36 @@ pub struct AccountAsset {
     pub cip_unsettled_amount: Decimal,
 }
 
+/// The editor and automatically created drafts use the same asset class terms.
+async fn class_values(tx: &mut Transaction, cat: &Records) -> Result<RawVals> {
+    let mut vals = RawVals::new();
+    for field in [
+        "asset_type",
+        "journal_id",
+        "account_asset_id",
+        "method",
+        "method_number",
+        "method_period",
+        "method_progress_factor",
+        "prorata_temporis",
+    ] {
+        let cell = cat.cell(tx, field).await?;
+        if !matches!(cell, Cell::Null) {
+            vals.insert(field.into(), cell);
+        }
+    }
+    // Switching classes on the form must also clear stale accounts.
+    for field in [
+        "account_depreciation_id",
+        "account_depreciation_expense_id",
+        "account_disposal_gain_loss_id",
+    ] {
+        let cell = cat.cell(tx, field).await?;
+        vals.insert(field.into(), cell);
+    }
+    Ok(vals)
+}
+
 async fn check_asset_assignment(
     tx: &mut Transaction,
     row: &Records,
@@ -712,6 +768,31 @@ async fn check_asset_assignment(
 
 #[methods(AccountAsset, addon = "account")]
 impl AccountAsset {
+    #[constrains("company_id", "account_asset_id", "asset_type", "original_value")]
+    async fn _check_bill_acquisition(
+        this: &RecordSet<AccountAsset>,
+        tx: &mut Transaction,
+    ) -> Result<()> {
+        tx.flush_model(this.as_records().model_id()).await?;
+        let changed = tx.query(
+            "SELECT 1 FROM account_asset a
+             JOIN account_asset_acquisition_item source ON source.asset_id=a.id
+             JOIN account_move_line l ON l.id=source.line_id
+             WHERE a.id=ANY($1::bigint[]) AND a.history_board IS NULL
+               AND (a.asset_type IS DISTINCT FROM 'normal' OR a.company_id IS DISTINCT FROM l.company_id
+                    OR a.account_asset_id IS DISTINCT FROM l.account_id
+                    OR a.original_value IS DISTINCT FROM l.balance)
+             LIMIT 1",
+            &[&this.ids()],
+        ).await?;
+        if !changed.is_empty() {
+            return Err(Error::validation(
+                "A fixed asset from a vendor bill must keep its company, acquisition account and original cost. Remove the draft before correcting the bill.",
+            ));
+        }
+        Ok(())
+    }
+
     #[constrains(
         "opening_depreciation",
         "first_depreciation_date",
@@ -835,32 +916,7 @@ impl AccountAsset {
             .env()
             .records("account.asset.category")?
             .browse([cat_id])?;
-        let mut vals = RawVals::new();
-        for field in [
-            "asset_type",
-            "journal_id",
-            "account_asset_id",
-            "method",
-            "method_number",
-            "method_period",
-            "method_progress_factor",
-            "prorata_temporis",
-        ] {
-            let cell = cat.cell(tx, field).await?;
-            if !matches!(cell, Cell::Null) {
-                vals.insert(field.into(), cell);
-            }
-        }
-        // Nullable depreciation/disposal accounts must also clear stale values when switching
-        // from a depreciable Asset Class to a CIP class.
-        for field in [
-            "account_depreciation_id",
-            "account_depreciation_expense_id",
-            "account_disposal_gain_loss_id",
-        ] {
-            let cell = cat.cell(tx, field).await?;
-            vals.insert(field.into(), cell);
-        }
+        let vals = class_values(tx, &cat).await?;
         if !vals.is_empty() {
             entry.write_base(tx, vals).await?;
         }
@@ -1141,7 +1197,7 @@ impl AccountAsset {
                         COALESCE(original_value, 0), COALESCE(salvage_value, 0), acquisition_date, method_number, \
                         method_period, method::text, COALESCE(method_progress_factor, 0.30), \
                         COALESCE(prorata_temporis, false), currency_id::int8, company_id::int8, \
-                        COALESCE(opening_depreciation,0), first_depreciation_date \
+                        COALESCE(opening_depreciation,0), first_depreciation_date, COALESCE(depreciate_at_period_end,false) \
                  FROM account_asset WHERE id = $1 FOR UPDATE",
                 &[&aid],
             )
@@ -1213,14 +1269,20 @@ impl AccountAsset {
                 )));
             }
         };
-        let first = if prorata {
+        let at_end: bool = arow.try_get(14).map_err(db)?;
+        let mut first = Decimal::ONE;
+        let mut end = None;
+        if prorata || at_end {
             let company: i64 = arow.try_get(11).map_err(db)?;
             let (root, _) = crate::fiscal::ensure::company_tree(tx, company).await?;
             let year_end = FiscalCalendar::read(tx, root).await?.year_end();
-            first_period_share(year_end, start, months)?
-        } else {
-            Decimal::ONE
-        };
+            if prorata {
+                first = first_period_share(year_end, start, months)?;
+            }
+            if at_end {
+                end = Some(year_end);
+            }
+        }
         let opening: Decimal = arow.try_get(12).map_err(db)?;
         let cutoff: Option<Date> = arow.try_get(13).map_err(db)?;
         let mut skipped = 0;
@@ -1236,7 +1298,7 @@ impl AccountAsset {
                 ));
             }
             let count = periods + i32::from(first < Decimal::ONE);
-            while skipped < count && add_months(start, skipped * months)? < cutoff {
+            while skipped < count && installment_date(start, months, skipped, end)? < cutoff {
                 skipped += 1;
             }
             if skipped == count && opening < orig - salvage {
@@ -1259,6 +1321,7 @@ impl AccountAsset {
                 first,
                 posted_count + skipped,
                 scale,
+                end,
             )?
         };
 
@@ -2256,6 +2319,7 @@ mod tests {
             first,
             posted,
             2,
+            None,
         )
         .unwrap();
         assert_eq!(rows.iter().map(|r| r.amount).sum::<Decimal>(), dec(left));
@@ -2277,6 +2341,7 @@ mod tests {
             Decimal::ONE,
             0,
             2,
+            None,
         )
         .unwrap();
         assert_eq!(degressive.len(), 4);

@@ -628,3 +628,249 @@ async fn a_large_depreciation_run_posts_in_several_steps() {
     drop(tx);
     h.cleanup().await.unwrap();
 }
+
+#[tokio::test]
+async fn a_bill_creates_draft_assets_only_for_configured_fixed_asset_debits() {
+    let h = harness().await;
+    let mut tx = h.begin().await.unwrap();
+    let b = books(&mut tx).await;
+    let env = co_env(&tx, b.company);
+    let other = make_account(&mut tx, b.company, "Equipment", "1520", "asset_fixed").await;
+    make_account(&mut tx, b.company, "Payable", "2100", "liability_payable").await;
+    let journal = make_journal(&mut tx, b.company, "Bills", "BIL").await;
+    tx.execute(
+        "UPDATE account_journal SET type='purchase',default_account_id=$2 WHERE id=$1",
+        &[&journal, &b.expense],
+    )
+    .await
+    .unwrap();
+    let vendor = env
+        .records("res.partner")
+        .unwrap()
+        .create(
+            &mut tx,
+            vec![RawVals::new().set_cell("name", Cell::Str("Contoh".into()))],
+        )
+        .await
+        .unwrap();
+    let class = env
+        .records("account.asset.category")
+        .unwrap()
+        .create(
+            &mut tx,
+            vec![
+                RawVals::new()
+                    .set_cell("name", Cell::Str("Machines".into()))
+                    .set_cell("code", Cell::Str("MACH".into()))
+                    .set_cell("company_id", Cell::Id(b.company))
+                    .set_cell("journal_id", Cell::Id(b.journal))
+                    .set_cell("account_asset_id", Cell::Id(b.fixed))
+                    .set_cell("account_depreciation_id", Cell::Id(b.accum))
+                    .set_cell("account_depreciation_expense_id", Cell::Id(b.expense))
+                    .set_cell("method_number", Cell::Int(3))
+                    .set_cell("method_period", Cell::Int(1)),
+            ],
+        )
+        .await
+        .unwrap();
+    let setting = RawVals::new().set_cell("bill_asset_category_id", Cell::Id(class.int().unwrap()));
+    let accounts = env.records("account.account").unwrap();
+    let wrong = accounts.browse([other]).unwrap();
+    let err = tx
+        .savepoint(async |tx| wrong.write(tx, setting.clone()).await)
+        .await
+        .unwrap_err();
+    assert_eq!(err.kind(), ErrorKind::Validation);
+    accounts
+        .browse([b.fixed])
+        .unwrap()
+        .write(&mut tx, setting)
+        .await
+        .unwrap();
+    // Account types are shared, but the class is visible only in the configuring company.
+    let usd = ensure_currency(&mut tx, "USD", "$").await;
+    let second = make_company(&mut tx, "Other Works", usd).await;
+    let fixed = accounts.browse([b.fixed]).unwrap();
+    fixed
+        .write(
+            &mut tx,
+            RawVals::new().set_commands(
+                "company_ids",
+                [Command::link(RecId::from_real(second).unwrap())],
+            ),
+        )
+        .await
+        .unwrap();
+    let shared = fixed.with_env(co_env(&tx, second));
+    assert_eq!(
+        shared
+            .cell(&mut tx, "bill_asset_category_id")
+            .await
+            .unwrap(),
+        Cell::Null
+    );
+    let reclassify = RawVals::new().set_cell("account_type", Cell::Str("expense".into()));
+    let error = tx
+        .savepoint(async |tx| shared.write(tx, reclassify).await)
+        .await
+        .unwrap_err();
+    assert!(error.message().contains("every company"), "{error}");
+
+    let line = |account, name: &str, price| {
+        Command::create(
+            RawVals::new()
+                .set_cell("account_id", Cell::Id(account))
+                .set_cell("name", Cell::Str(name.into()))
+                .set_cell("quantity", Cell::Decimal(dec("2")))
+                .set_cell("price_unit", Cell::Decimal(dec(price))),
+        )
+    };
+    let bill = env
+        .records("account.move")
+        .unwrap()
+        .create(
+            &mut tx,
+            vec![
+                RawVals::new()
+                    .set_cell("move_type", Cell::Str("in_invoice".into()))
+                    .set_cell("partner_id", Cell::Id(vendor.int().unwrap()))
+                    .set_cell("journal_id", Cell::Id(journal))
+                    .set_cell("invoice_date", Cell::Date(d(2026, 11, 1)))
+                    .set_commands(
+                        "invoice_line_ids",
+                        [
+                            line(b.fixed, "Press", "600"),
+                            line(b.fixed, "Lathe", "300"),
+                            line(b.fixed, "Discount", "-5"),
+                            line(other, "Manual", "100"),
+                        ],
+                    ),
+            ],
+        )
+        .await
+        .unwrap();
+    let assets = env.records("account.asset").unwrap();
+    let domain = Domain::condition("category_id", Operator::Eq, class.int().unwrap()).unwrap();
+    assert!(assets.search(&mut tx, &domain).await.unwrap().is_empty());
+    // If the class changed after configuration the whole post fails, including numbering.
+    let active = |v| RawVals::new().set_cell("active", Cell::Bool(v));
+    class.write(&mut tx, active(false)).await.unwrap();
+    assert!(
+        refused(&mut tx, &bill, "action_post")
+            .await
+            .contains("active fixed asset class")
+    );
+    assert_eq!(state(&mut tx, &bill).await, "draft");
+    assert!(assets.search(&mut tx, &domain).await.unwrap().is_empty());
+    class.write(&mut tx, active(true)).await.unwrap();
+    act(&mut tx, &bill, "action_post").await;
+    assert_eq!(state(&mut tx, &bill).await, "posted");
+    assert!(!refused(&mut tx, &bill, "action_post").await.is_empty());
+    let drafts = assets.search(&mut tx, &domain).await.unwrap();
+    assert_eq!(drafts.len(), 2);
+    // A full credit must not leave a draft which could still be depreciated.
+    let reversal = env
+        .records("account.move.reversal")
+        .unwrap()
+        .create(
+            &mut tx,
+            vec![
+                RawVals::new()
+                    .set_cell("move_id", Cell::Id(bill.int().unwrap()))
+                    .set_cell("date", Cell::Date(d(2026, 11, 2)))
+                    .set_cell("refund_method", Cell::Str("cancel".into())),
+            ],
+        )
+        .await
+        .unwrap();
+    let error = tx
+        .savepoint(async |tx| reversal.call::<(), Value>(tx, "reverse_moves", ()).await)
+        .await
+        .unwrap_err();
+    assert!(
+        error.message().contains("linked to a fixed asset"),
+        "{error}"
+    );
+    assert_eq!(state(&mut tx, &bill).await, "posted");
+
+    let draft = drafts.browse([drafts.ids()[0]]).unwrap();
+    for (field, value) in [
+        ("account_asset_id", Cell::Id(other)),
+        ("asset_type", Cell::Str("cip".into())),
+        ("original_value", Cell::Decimal(dec("1"))),
+    ] {
+        let error = tx
+            .savepoint(async |tx| draft.write(tx, RawVals::new().set_cell(field, value)).await)
+            .await
+            .unwrap_err();
+        assert_eq!(error.kind(), ErrorKind::Validation, "{field}: {error}");
+    }
+    for draft in drafts.iter() {
+        let source = draft
+            .related(&mut tx, "acquisition_line_ids")
+            .await
+            .unwrap();
+        assert_eq!(
+            source.related(&mut tx, "move_id").await.unwrap().ids(),
+            bill.ids()
+        );
+        assert_eq!(state(&mut tx, &draft).await, "draft");
+        assert_eq!(
+            draft.cell(&mut tx, "name").await.unwrap(),
+            source.cell(&mut tx, "name").await.unwrap()
+        );
+        assert_eq!(
+            draft.cell(&mut tx, "original_value").await.unwrap(),
+            source.cell(&mut tx, "balance").await.unwrap()
+        );
+        assert_eq!(
+            draft.cell(&mut tx, "account_asset_id").await.unwrap(),
+            Cell::Id(b.fixed)
+        );
+        assert_eq!(
+            draft.cell(&mut tx, "company_id").await.unwrap(),
+            Cell::Id(b.company)
+        );
+        act(&mut tx, &draft, "action_validate").await;
+        let dates: Vec<_> = board(&mut tx, &draft)
+            .await
+            .into_iter()
+            .map(|r| r.1)
+            .collect();
+        assert_eq!(dates, [d(2026, 11, 30), d(2026, 12, 31), d(2027, 1, 31)]);
+    }
+    tx.rollback().await.unwrap();
+    drop(tx);
+    h.cleanup().await.unwrap();
+}
+
+#[tokio::test]
+async fn period_ends_are_opt_in_and_use_the_opening_cutoff_on_the_same_dates() {
+    let h = harness().await;
+    let mut tx = h.begin().await.unwrap();
+    let b = books(&mut tx).await;
+    let press = b.asset(&mut tx, "300", d(2028, 1, 1), 3).await;
+    act(&mut tx, &press, "action_compute_depreciation_board").await;
+    assert_eq!(board(&mut tx, &press).await[0].1, d(2028, 1, 1));
+    press
+        .write(
+            &mut tx,
+            RawVals::new()
+                .set_cell("depreciate_at_period_end", Cell::Bool(true))
+                .set_cell("opening_depreciation", Cell::Decimal(dec("100")))
+                .set_cell("first_depreciation_date", Cell::Date(d(2028, 2, 29))),
+        )
+        .await
+        .unwrap();
+    act(&mut tx, &press, "action_validate").await;
+    let expected = vec![
+        (1, d(2028, 2, 29), dec("100"), "draft".to_owned()),
+        (2, d(2028, 3, 31), dec("100"), "draft".to_owned()),
+    ];
+    assert_eq!(board(&mut tx, &press).await, expected);
+    act(&mut tx, &press, "action_compute_depreciation_board").await;
+    assert_eq!(board(&mut tx, &press).await, expected);
+    tx.rollback().await.unwrap();
+    drop(tx);
+    h.cleanup().await.unwrap();
+}

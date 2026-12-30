@@ -393,7 +393,10 @@ pub(super) async fn check_posting(
                 OR (m.move_type='in_refund' AND s.move_type IN ('in_invoice','in_receipt'))
                 OR (m.move_type='out_invoice' AND s.move_type='out_refund')
                 OR (m.move_type='in_invoice' AND s.move_type='in_refund'))
-              AND (NOT m.price_only_credit OR m.amount_total<>0)) IS TRUE
+              AND (NOT m.price_only_credit OR m.amount_total<>0)) IS TRUE,
+             m.move_type='in_refund' AND EXISTS (
+                 SELECT 1 FROM account_asset_acquisition_item acq JOIN account_asset a ON a.id=acq.asset_id
+                 WHERE acq.line_id=o.id AND a.history_board IS NULL)
          FROM account_move m
          LEFT JOIN account_move_line l ON l.move_id=m.id AND l.move_id=ANY($1::bigint[]) AND l.display_type='product'
          LEFT JOIN account_move_line o ON o.id=l.analytic_reversal_line_id
@@ -409,6 +412,12 @@ pub(super) async fn check_posting(
         if !row.try_get::<_, bool>(2).map_err(decode)? {
             return Err(Error::validation(
                 "Check the original credit lines, product, unit, partner, currency and correction amount.",
+            ));
+        }
+        // A partial credit may refer only to other items of the same bill.
+        if row.try_get::<_, bool>(3).map_err(decode)? {
+            return Err(Error::user(
+                "This vendor bill item is linked to a fixed asset. Remove its draft or correct the asset before crediting the item.",
             ));
         }
         let id = row.try_get(0).map_err(decode)?;

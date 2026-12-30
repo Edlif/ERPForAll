@@ -808,6 +808,15 @@ async fn post_authorized(
         if assets && inputs.asset {
             crate::asset::cip::record_cip_lines_for_moves(tx, moves.env(), ids).await?;
         }
+        if assets {
+            let bills: Vec<_> = headers.iter()
+                .filter(|h| h.move_type == "in_invoice" && h.full_reversal_of.is_none())
+                .map(|h| h.id)
+                .collect();
+            if !bills.is_empty() {
+                crate::asset::bills::create_drafts(tx, moves.env(), &bills).await?;
+            }
+        }
         if !avc_touched.is_empty() {
             crate::budget::refresh_budget_lines(tx, &avc_touched).await?;
         }

@@ -419,6 +419,7 @@
               <field name="method_number" readonly="state != 'draft'" invisible="asset_type == 'cip' or method == 'none'"/>
               <field name="method_period" readonly="state != 'draft'" invisible="asset_type == 'cip' or method == 'none'"/>
               <field name="method_progress_factor" readonly="state != 'draft'" invisible="asset_type == 'cip' or method != 'degressive'"/>
+              <field name="depreciate_at_period_end" readonly="state != 'draft'" invisible="asset_type == 'cip' or method == 'none'"/>
               <field name="prorata_temporis" readonly="state != 'draft'" invisible="asset_type == 'cip' or method == 'none'"/>
               <field name="disposal_date" readonly="state == 'disposed'" invisible="asset_type == 'cip' or state not in ('open', 'close', 'disposed')"/>
               <field name="disposal_move_id" readonly="1" invisible="state != 'disposed'"/>

@@ -150,6 +150,18 @@ pub struct AccountAccount {
         string = "Cost Center Policy"
     )]
     pub cost_center_policy: Option<Arc<str>>,
+    /// Optional draft asset class for vendor bills in the current company.
+    #[field(
+        many2one,
+        comodel = "account.asset.category",
+        company_dependent = true,
+        groups = "account.group_account_readonly",
+        check_company = true,
+        copy = false,
+        string = "Draft Asset Class on Vendor Bills",
+        help = "Choose a fixed asset class for this account in the current company. Posting a vendor bill creates a draft asset for each positive product line. Leave empty to enter assets manually."
+    )]
+    pub bill_asset_category_id: Option<RecId>,
     /// Companies that use the account.
     #[field(
         many2many,
@@ -258,6 +270,24 @@ async fn check_reclassification(
 
 #[methods(AccountAccount, addon = "account")]
 impl AccountAccount {
+    #[constrains("bill_asset_category_id")]
+    async fn _check_bill_asset_class(
+        this: &RecordSet<AccountAccount>,
+        tx: &mut Transaction,
+    ) -> Result<()> {
+        let configured = crate::asset::bills::templates(tx, this.as_records()).await?;
+        for account in this.as_records().iter() {
+            if configured.contains_key(&account.int()?)
+                && account.cell(tx, "account_type").await? != Cell::Str("asset_fixed".into())
+            {
+                return Err(Error::validation(
+                    "Only fixed asset accounts can create assets from bills.",
+                ));
+            }
+        }
+        Ok(())
+    }
+
     /// The computed company accounts resolve dated chart mappings. Invalidate their cached
     /// results whenever an account's suitability changes.
     #[method(override)]
@@ -270,11 +300,30 @@ impl AccountAccount {
         if let Some(Cell::Str(kind)) = vals.get("account_type") {
             check_reclassification(tx, this.as_records(), kind).await?;
         }
+        let non_asset = matches!(vals.get("account_type"), Some(Cell::Str(kind)) if kind.as_ref() != "asset_fixed");
         let chart_changed = vals.contains("account_type")
             || vals.contains("company_ids")
             || vals.commands("company_ids").is_some();
         let suitability_changed = chart_changed || vals.contains("active");
         sup.call(tx, this.as_records(), (vals,)).await?;
+        if non_asset {
+            // The type is shared. Check every company's stored setting after any simultaneous
+            // clearing of the current company's class, without exposing other companies' IDs.
+            tx.flush_model(this.as_records().model_id()).await?;
+            if !tx
+                .query(
+                    "SELECT 1 FROM account_account WHERE id=ANY($1::bigint[])
+                 AND jsonb_strip_nulls(bill_asset_category_id) <> '{}'::jsonb LIMIT 1",
+                    &[&this.ids()],
+                )
+                .await?
+                .is_empty()
+            {
+                return Err(Error::validation(
+                    "Clear the vendor bill asset class in every company before changing this fixed asset account's type.",
+                ));
+            }
+        }
         if chart_changed {
             crate::tax::check_inventory_accounts(tx, &[], &this.ids()).await?;
         }
