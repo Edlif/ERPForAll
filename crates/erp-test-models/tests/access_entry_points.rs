@@ -398,6 +398,12 @@ const ENTRY_POINTS: &[(&str, Class)] = &[
         ),
     ),
     (
+        "Transaction::job_payload_max_bytes",
+        Unchecked(
+            "reads only the byte limit from the job policy snapshot, without reading jobs or model records; enqueue checks the policy again at admission",
+        ),
+    ),
+    (
         "Transaction::job_queue_health",
         Unchecked(
             "counts entries in the core job queue for the selected company and job kind; requires System or jobs.admin before reading queue state (jobs_admin_ui.rs)",
