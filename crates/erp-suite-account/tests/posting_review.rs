@@ -578,6 +578,90 @@ async fn queued_invoices() {
 }
 
 #[test]
+fn queued_posting_rechecks_a_new_workflow_before_a_batch_starts() {
+    big_stack(queued_review_change);
+}
+
+async fn queued_review_change() {
+    use erp_sdk::jobs::{StepArgs, StepOutcome};
+
+    async fn set_workflow(orm: &Orm, id: i64, active: bool) {
+        let mut tx = erp_testkit::begin_audited_fixture(orm, SUPERUSER_ID)
+            .await
+            .unwrap();
+        tx.env()
+            .records("ir.approval.policy")
+            .unwrap()
+            .browse([id])
+            .unwrap()
+            .write(
+                &mut tx,
+                RawVals::new().set_cell("active", Cell::Bool(active)),
+            )
+            .await
+            .unwrap();
+        tx.commit().await.unwrap();
+    }
+
+    let (db, installed) = install("account_approvals").await;
+    let b = setup(&installed, false).await;
+    let orm = policy_orm(&db, &installed).await;
+    set_workflow(&installed, b.workflow, false).await;
+    let mut tx = begin(&orm, b.accountant).await;
+    let docs = tx
+        .env()
+        .records("account.move")
+        .unwrap()
+        .create(
+            &mut tx,
+            vec![
+                document(&b, "out_refund", 100),
+                document(&b, "out_refund", 200),
+            ],
+        )
+        .await
+        .unwrap();
+    let ids = docs.ids();
+    docs.call::<(), Value>(&mut tx, "action_queue_post", ())
+        .await
+        .unwrap();
+    let rows = tx
+        .query(
+            "SELECT payload FROM erp_job WHERE kind='account.post_invoices'",
+            &[],
+        )
+        .await
+        .unwrap();
+    assert_eq!(rows.len(), 1);
+    let args = StepArgs {
+        payload: rows[0].get(0),
+        progress: None,
+        attempt: 1,
+    };
+    assert_eq!(args.payload.as_array().unwrap().len(), 2);
+    tx.commit().await.unwrap();
+
+    set_workflow(&installed, b.workflow, true).await;
+    let mut tx = begin(&orm, b.accountant).await;
+    let model = tx.env().records("account.move").unwrap();
+    let err = tx
+        .savepoint(async |tx| {
+            model
+                .call::<_, StepOutcome>(tx, "_post_queued_invoices", (args,))
+                .await
+        })
+        .await
+        .unwrap_err();
+    assert!(err.to_string().contains("Posting review changed"), "{err}");
+    let docs = model.browse(ids).unwrap();
+    assert_eq!(
+        docs.cells(&mut tx, "state").await.unwrap(),
+        vec![text("draft"), text("draft")]
+    );
+    tx.rollback().await.unwrap();
+}
+
+#[test]
 fn queued_posting_preserves_the_callers_authority_and_checks_current_policy() {
     big_stack(queued_policy);
 }

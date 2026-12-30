@@ -271,6 +271,20 @@ UPDATE erp_job j SET run_after = LEAST(j.run_after, \
    AND j.id = x.id";
 
 impl Transaction {
+    /// Current per-job JSONB byte limit for producers that split a request into jobs.
+    /// Enqueue still checks the committed policy at admission.
+    ///
+    /// # Errors
+    /// Propagates errors reading the job settings.
+    pub async fn job_payload_max_bytes(&mut self) -> Result<usize> {
+        Ok(self
+            .shared
+            .job_snapshot()
+            .await?
+            .settings()
+            .payload_max_bytes())
+    }
+
     /// Add one job in this transaction: it exists after the commit, never after a rollback. See
     /// [`Transaction::enqueue_many`] for the checks.
     ///

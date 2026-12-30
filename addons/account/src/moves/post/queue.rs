@@ -9,6 +9,7 @@ use erp_addon_base::{
     ir_approval_policy::{ApprovalCall, require_background_call},
     server_action::{ActionResult, RunnerCtx},
 };
+use erp_sdk::blob::{digests, to_hex};
 use erp_sdk::jobs::{
     EnqueueRequest, HandlerRef, JobKey, JobKindDecl, JobKindRequirement, OnDuplicate, StepArgs,
     StepOutcome,
@@ -23,7 +24,10 @@ use super::{
 };
 
 const KIND: &str = "account.post_invoices";
-const BATCH: usize = 5;
+const BATCH: usize = 50;
+const MAX_ITEMS: i64 = 1_000;
+// JSONB text per [positive bigint, "64 hex digits"], including the outer separators.
+const DOCUMENT_BYTES: usize = 19 + 64 + 8;
 const MAX_SELECTION: usize = 250;
 
 erp_sdk::jobs::register_job_kind!(
@@ -107,10 +111,10 @@ async fn check_policy(
 async fn revisions(tx: &mut Transaction, ids: &[i64]) -> Result<Vec<Row>> {
     let rows = tx.query(
         "SELECT m.id, encode(sha256(convert_to(concat_ws(':', m.id, m.xmin, m.cmin, v.items), 'UTF8')), 'hex'),
-                m.state, m.move_type, m.company_id, coalesce(v.taxed, false)
+                m.state, m.move_type, m.company_id, coalesce(v.taxed, false), coalesce(v.item_count, 0)
          FROM account_move m
          LEFT JOIN (
-             SELECT l.move_id,
+             SELECT l.move_id, count(*) AS item_count,
                     string_agg(concat_ws(':', l.id, l.xmin, l.cmin, t.account_tax_id),
                                ',' ORDER BY l.id, t.account_tax_id) AS items,
                     bool_or(l.tax_line_id IS NOT NULL OR l.tax_repartition_line_id IS NOT NULL
@@ -126,6 +130,46 @@ async fn revisions(tx: &mut Transaction, ids: &[i64]) -> Result<Vec<Row>> {
         return Err(Error::missing("A queued invoice no longer exists."));
     }
     Ok(rows)
+}
+
+async fn individual_posting(tx: &mut Transaction, moves: &Records) -> Result<bool> {
+    if tx
+        .exposure()
+        .get(moves.model_id(), "_review_posting")
+        .is_none()
+    {
+        return Ok(false);
+    }
+    // Review integrations without a batching decision still get one draft at a time.
+    if tx
+        .exposure()
+        .get(moves.model_id(), "_individual_posting_required")
+        .is_none()
+    {
+        return Ok(true);
+    }
+    moves.call(tx, "_individual_posting_required", ()).await
+}
+
+fn request(uid: i64, key: &JobKey, batch: &[(i64, String)]) -> Result<EnqueueRequest> {
+    let mut dedup = uid.to_string();
+    if batch.len() <= 5 {
+        // Match jobs still live from the previous five-document worker.
+        for (_, revision) in batch {
+            dedup.push(':');
+            dedup.extend(revision.chars().take(32));
+        }
+    } else {
+        // Revisions include the invoice ID, are fixed width and ordered by ID.
+        // Hash all of them together to keep the key under 200 bytes.
+        let revisions: String = batch.iter().map(|(_, rev)| rev.as_str()).collect();
+        dedup.push_str(":batch:");
+        dedup.push_str(&to_hex(&digests(revisions.as_bytes()).0));
+    }
+    EnqueueRequest::new(KIND)
+        .singleton(key.clone())
+        .dedup(JobKey::new(&dedup)?, OnDuplicate::Keep)
+        .payload(&batch)
 }
 
 async fn enqueue(
@@ -164,7 +208,7 @@ async fn enqueue(
     }
     let dates = accounting_dates(tx, moves.env(), &headers, &taxed).await?;
     let mut calendars = BTreeMap::new();
-    let mut groups = BTreeMap::<String, Vec<(i64, String)>>::new();
+    let mut groups = BTreeMap::<_, Vec<_>>::new();
     for ((header, date), row) in headers.iter().zip(dates).zip(rows) {
         let calendar = match calendars.entry(header.root_company) {
             std::collections::btree_map::Entry::Vacant(slot) => {
@@ -179,38 +223,46 @@ async fn enqueue(
             Some(&year),
         )?;
         let key = format!("{KIND}:{}:{}", header.journal, period.as_str());
+        let revision: String = row.try_get(1).map_err(db)?;
+        let items: i64 = row.try_get(6).map_err(db)?;
         groups
-            .entry(key)
+            .entry((header.company, key))
             .or_default()
-            .push((header.id, row.try_get(1).map_err(db)?));
+            .push((header.id, revision, items));
     }
-    // The approval service can submit just one document at a time.
-    let limit = if tx
-        .exposure()
-        .get(moves.model_id(), "_review_posting")
-        .is_some()
+    // Eleven documents fit even the minimum permitted payload of 1 KiB.
+    let capacity = if groups
+        .values()
+        .any(|group| group.len() * DOCUMENT_BYTES > 1_024)
     {
-        1
+        BATCH.min(tx.job_payload_max_bytes().await? / DOCUMENT_BYTES)
     } else {
         BATCH
     };
     let mut requests = Vec::new();
-    for (key, documents) in groups {
-        for batch in documents.chunks(limit) {
-            let mut dedup = moves.env().uid().to_string();
-            // Each revision includes its invoice ID. Five 128-bit prefixes
-            // and the user fit the job key. Check the full digest in the worker.
-            for (_, revision) in batch {
-                dedup.push(':');
-                dedup.extend(revision.chars().take(32));
+    let uid = moves.env().uid();
+    for ((_, key), documents) in groups {
+        let key = JobKey::new(&key)?;
+        let limit = if documents.len() > 1
+            && individual_posting(tx, &moves.browse(documents.iter().map(|d| d.0))?).await?
+        {
+            1
+        } else {
+            capacity
+        };
+        let mut batch = Vec::new();
+        let mut items = 0;
+        for (id, revision, count) in documents {
+            // Never split an invoice. An oversized invoice gets a job to itself.
+            if !batch.is_empty() && (batch.len() == limit || items + count > MAX_ITEMS) {
+                requests.push(request(uid, &key, &batch)?);
+                batch.clear();
+                items = 0;
             }
-            requests.push(
-                EnqueueRequest::new(KIND)
-                    .singleton(JobKey::new(&key)?)
-                    .dedup(JobKey::new(&dedup)?, OnDuplicate::Keep)
-                    .payload(&json!(batch))?,
-            );
+            batch.push((id, revision));
+            items += count;
         }
+        requests.push(request(uid, &key, &batch)?);
     }
     let jobs = tx.enqueue_many(moves.env(), requests).await?;
     let added = jobs.iter().filter(|j| j.is_new()).count();
@@ -273,11 +325,14 @@ impl AccountMove {
         }
         if !pending.is_empty() {
             check_policy(tx, moves.env(), &companies, false).await?;
+            let drafts = moves.browse(pending.iter().copied())?;
+            if pending.len() > 1 && individual_posting(tx, &drafts).await? {
+                return Err(Error::validation(
+                    "Posting review changed after queueing. Queue these invoices again for individual review.",
+                ));
+            }
             // Re-enter the complete override chain under the original principal.
-            moves
-                .browse(pending.iter().copied())?
-                .call::<_, ()>(tx, "action_post", ())
-                .await?;
+            drafts.call::<_, ()>(tx, "action_post", ()).await?;
         }
         Ok(StepOutcome::done(
             json!({"processed": pending.len(), "already_posted": ids.len()-pending.len()}),

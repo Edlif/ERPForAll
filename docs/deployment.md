@@ -932,9 +932,20 @@ A journal and its projected numbering period share one worker slot across nodes.
 groups can run at once when the database worker budget permits. The posting service still decides
 the final date and number under its normal locks. Synchronous posts can contend with queued posts.
 
-Each batch commits independently and contains at most five documents. Installations with
-posting review hooks use one document per job to allow individual approval requests.
-Identical live batches from the same user coalesce. Already posted documents are skipped.
+Each batch commits independently and contains up to 50 documents from one company,
+journal and numbering period. A batch stops at 1,000 journal items (counting a line once
+per linked tax, or once if untaxed). A larger invoice runs alone. The configured
+`jobs.payload_max_bytes` can reduce the document limit further.
+
+With `account_approvals` installed, an active posting workflow for the company or a pending
+or approved review for a selected document makes that group run one document per job.
+Other review hooks default to individual jobs. If review becomes necessary while a batch
+is waiting, the worker stops before posting multiple drafts. Queue them again for review.
+
+Upgrade workers before allowing nodes to enqueue larger batches. New workers accept
+the previous five-document jobs. Drain pending work before resubmitting selections
+that the new limits may group differently. Identical live batches from the same user
+coalesce. Already posted documents are skipped.
 A cancelled or edited draft invalidates its batch. Inspect failed jobs of kind
 `account.post_invoices`, correct the drafts and queue the affected batch again.
 Drain or cancel pending jobs before a database restore or rollback. Draft revisions are

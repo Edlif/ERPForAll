@@ -1046,7 +1046,7 @@ async fn queued_posting_groups_journals_and_periods_and_rejects_stale_drafts() {
     let b = books(&mut tx, "Queued posting").await;
     let model = moves(&tx, b.company);
     let draft = |kind| invoice(kind, b.customer, vec![product_line("1", "10", "0", &[])]);
-    let mut drafts: Vec<_> = (0..6).map(|_| draft("out_invoice")).collect();
+    let mut drafts: Vec<_> = (0..55).map(|_| draft("out_invoice")).collect();
     drafts.push(draft("in_invoice"));
     drafts.push(draft("out_invoice").set_cell(
         "invoice_date",
@@ -1065,7 +1065,7 @@ async fn queued_posting_groups_journals_and_periods_and_rejects_stale_drafts() {
             .iter()
             .all(|s| *s == text("draft"))
     );
-    let jobs = tx.query("SELECT singleton_key, payload FROM erp_job WHERE kind='account.post_invoices' ORDER BY jsonb_array_length(payload) DESC", &[]).await.unwrap();
+    let jobs = tx.query("SELECT singleton_key, payload, dedup_key FROM erp_job WHERE kind='account.post_invoices' ORDER BY jsonb_array_length(payload) DESC", &[]).await.unwrap();
     assert_eq!(jobs.len(), 4);
     let keys: std::collections::BTreeSet<_> = jobs.iter().map(|j| j.get::<_, String>(0)).collect();
     assert_eq!(keys.len(), 3);
@@ -1074,18 +1074,26 @@ async fn queued_posting_groups_journals_and_periods_and_rejects_stale_drafts() {
         progress: None,
         attempt: 1,
     };
-    assert_eq!(args(0).payload.as_array().unwrap().len(), 5);
+    assert_eq!(args(0).payload.as_array().unwrap().len(), 50);
+    assert_eq!(args(1).payload.as_array().unwrap().len(), 5);
+    // A live five-document request from the previous worker must still coalesce.
+    let mut legacy = model.env().uid().to_string();
+    for row in args(1).payload.as_array().unwrap() {
+        legacy.push(':');
+        legacy.extend(row[1].as_str().unwrap().chars().take(32));
+    }
+    assert_eq!(jobs[1].get::<_, String>(2), legacy);
     let posted: StepOutcome = model
         .call(&mut tx, "_post_queued_invoices", (args(0),))
         .await
         .unwrap();
-    assert_eq!(posted.progress["processed"], 5);
+    assert_eq!(posted.progress["processed"], 50);
     let replay: StepOutcome = model
         .call(&mut tx, "_post_queued_invoices", (args(0),))
         .await
         .unwrap();
-    assert_eq!(replay.progress["already_posted"], 5);
-    let id = args(1).payload[0][0].as_i64().unwrap();
+    assert_eq!(replay.progress["already_posted"], 50);
+    let id = args(1).payload[4][0].as_i64().unwrap();
     tx.commit().await.unwrap();
     let mut tx = h.begin().await.unwrap();
     let model = moves(&tx, b.company);
@@ -1108,6 +1116,60 @@ async fn queued_posting_groups_journals_and_periods_and_rejects_stale_drafts() {
     );
     assert_eq!(changed.cell(&mut tx, "state").await.unwrap(), text("draft"));
     tx.rollback().await.unwrap();
+    h.cleanup().await.unwrap();
+}
+
+#[tokio::test]
+async fn queued_posting_bounds_line_work_and_fits_the_job_policy() {
+    use erp_sdk::jobs::{JobSettings, Setting};
+
+    let h = harness().await;
+    let settings = JobSettings::builder()
+        .set(Setting::PayloadMaxBytes, 1_024)
+        .build()
+        .unwrap();
+    let orm = h
+        .orm()
+        .rebuild(Arc::clone(h.registry()))
+        .job_settings(settings)
+        .build()
+        .unwrap();
+    let mut tx = orm.begin(erp_sdk::SUPERUSER_ID).await.unwrap();
+    posting_groups::seed(&mut tx, false).await;
+    let b = books(&mut tx, "Queue limits").await;
+    // The minimum payload permits eleven documents. Each invoice adds a term
+    // line, so even the twelfth small invoice cannot join the next 999 items.
+    let drafts = std::iter::repeat_n(1, 12)
+        .chain([998, 1_001, 1, 1])
+        .map(|n| {
+            invoice(
+                "out_invoice",
+                b.customer,
+                (0..n).map(|_| product_line("1", "10", "0", &[])).collect(),
+            )
+        })
+        .collect();
+    let docs = moves(&tx, b.company).create(&mut tx, drafts).await.unwrap();
+    docs.call::<(), Value>(&mut tx, "action_queue_post", ())
+        .await
+        .unwrap();
+    let rows = tx
+        .query(
+            "SELECT jsonb_array_length(payload), octet_length(payload::text)
+           FROM erp_job WHERE kind='account.post_invoices' ORDER BY (payload->0->>0)::bigint",
+            &[],
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        rows.iter()
+            .map(|row| row.get::<_, i32>(0))
+            .collect::<Vec<_>>(),
+        vec![11, 1, 1, 1, 2]
+    );
+    assert!(rows.iter().all(|row| row.get::<_, i32>(1) <= 1_024));
+    tx.rollback().await.unwrap();
+    drop(orm);
     h.cleanup().await.unwrap();
 }
 

@@ -73,6 +73,21 @@ impl PostingReview {
         require_closed(tx, this.as_records(), Operation::Write).await
     }
 
+    /// A workflow or an outstanding document review needs its own posting transaction.
+    #[method]
+    async fn _individual_posting_required(
+        this: &RecordSet<AccountMove>,
+        tx: &mut Transaction,
+    ) -> Result<bool> {
+        let records = this.as_records();
+        for company in records.related(tx, "company_id").await?.ids() {
+            if routing::enabled(tx, records, "action_post", company).await? {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
     /// Called by the posting service after invoice sync and accounting lock checks.
     #[method]
     async fn _review_posting(this: &RecordSet<AccountMove>, tx: &mut Transaction) -> Result<bool> {
