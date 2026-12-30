@@ -1111,6 +1111,77 @@ async fn queued_posting_groups_journals_and_periods_and_rejects_stale_drafts() {
     h.cleanup().await.unwrap();
 }
 
+#[tokio::test]
+async fn queued_posting_rejects_an_edited_line_and_accepts_a_fresh_request() {
+    use erp_sdk::jobs::{StepArgs, StepOutcome};
+    let h = harness().await;
+    let mut tx = h.begin().await.unwrap();
+    posting_groups::seed(&mut tx, false).await;
+    let b = books(&mut tx, "Queued line edits").await;
+    let draft = invoice(
+        "out_invoice",
+        b.customer,
+        vec![product_line("1", "10", "0", &[])],
+    );
+    let doc = moves(&tx, b.company)
+        .create(&mut tx, vec![draft])
+        .await
+        .unwrap();
+    let id = doc.int().unwrap();
+    doc.call::<(), Value>(&mut tx, "action_queue_post", ())
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+
+    // A direct edit to a label does not write the invoice header.
+    let mut tx = h.begin().await.unwrap();
+    let doc = moves(&tx, b.company).browse([id]).unwrap();
+    doc.related(&mut tx, "invoice_line_ids")
+        .await
+        .unwrap()
+        .write(
+            &mut tx,
+            RawVals::new().set_cell("name", text("Revised service")),
+        )
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+
+    let mut tx = h.begin().await.unwrap();
+    let model = moves(&tx, b.company);
+    let doc = model.browse([id]).unwrap();
+    let jobs = "SELECT payload FROM erp_job WHERE kind='account.post_invoices' ORDER BY id";
+    let args = |payload| StepArgs {
+        payload,
+        progress: None,
+        attempt: 1,
+    };
+    let old = args(tx.query(jobs, &[]).await.unwrap()[0].get(0));
+    let err = tx
+        .savepoint(async |tx| {
+            model
+                .call::<_, StepOutcome>(tx, "_post_queued_invoices", (old,))
+                .await
+        })
+        .await
+        .unwrap_err();
+    assert!(err.to_string().contains("changed after queueing"), "{err}");
+    assert_eq!(doc.cell(&mut tx, "state").await.unwrap(), text("draft"));
+    doc.call::<(), Value>(&mut tx, "action_queue_post", ())
+        .await
+        .unwrap();
+    let rows = tx.query(jobs, &[]).await.unwrap();
+    assert_eq!(rows.len(), 2);
+    let fresh = args(rows[1].get(0));
+    let result: StepOutcome = model
+        .call(&mut tx, "_post_queued_invoices", (fresh,))
+        .await
+        .unwrap();
+    assert_eq!(result.progress["processed"], 1);
+    tx.rollback().await.unwrap();
+    h.cleanup().await.unwrap();
+}
+
 /// A bill of a hard-locked month is booked on a later accounting date and keeps its bill date; a
 /// customer invoice takes a later invoice date.
 #[tokio::test]

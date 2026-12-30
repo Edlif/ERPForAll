@@ -6,9 +6,9 @@ use std::num::NonZeroU32;
 
 use erp_addon_base::{
     ir_actions::IrActionsServer,
+    ir_approval_policy::{ApprovalCall, require_background_call},
     server_action::{ActionResult, RunnerCtx},
 };
-use erp_sdk::BoxFuture;
 use erp_sdk::jobs::{
     EnqueueRequest, HandlerRef, JobKey, JobKindDecl, JobKindRequirement, OnDuplicate, StepArgs,
     StepOutcome,
@@ -16,6 +16,7 @@ use erp_sdk::jobs::{
 use erp_sdk::prelude::*;
 use erp_sdk::sequence::{SequenceReset, resolve_period_key};
 use erp_sdk::serde_json::{self, json};
+use erp_sdk::{BoxFuture, CompanyId, PrincipalKind, Row};
 
 use super::{
     AccountMove, FiscalCalendar, accounting_dates, authorize, db, read_headers, sorted_ids,
@@ -67,11 +68,71 @@ fn queue_selected(mut ctx: RunnerCtx<'_>) -> BoxFuture<'_, Result<Option<ActionR
         if moves.model_name() != "account.move" {
             return Err(Error::validation("Select invoices or bills to queue."));
         }
-        Ok(Some(ActionResult::new(enqueue(ctx.tx(), moves).await?)?))
+        Ok(Some(ActionResult::new(
+            enqueue(ctx.tx(), moves, true).await?,
+        )?))
     })
 }
 
-async fn enqueue(tx: &mut Transaction, moves: &Records) -> Result<serde_json::Value> {
+// The worker re-enters the model directly, outside the RPC policy check.
+// Resolve the same companies at request time and again when the batch runs.
+async fn check_policy(
+    tx: &mut Transaction,
+    env: &Env,
+    companies: &[Option<CompanyId>],
+    via_server_action: bool,
+) -> Result<()> {
+    let caller = env.principal();
+    if caller.kind() == PrincipalKind::System && env.su() {
+        return Ok(());
+    }
+    // A stored user job cannot represent a scoped key or impersonation.
+    if caller.kind() != PrincipalKind::User || caller.actor().is_some() || caller.scope().is_some()
+    {
+        return Err(Error::access(
+            "Queue invoice posting from a direct user session.",
+        ));
+    }
+    if via_server_action {
+        let call = ApprovalCall::on_records("account.move", "action_queue_post", companies)?;
+        require_background_call(env, tx, &call).await?;
+    }
+    let call = ApprovalCall::on_records("account.move", "action_post", companies)?;
+    require_background_call(env, tx, &call).await
+}
+
+// Labels and due dates can be edited without touching the draft header. Include
+// line versions and tax links in a single ordered read. The command ID also
+// catches a later write in the transaction that enqueued the batch.
+async fn revisions(tx: &mut Transaction, ids: &[i64]) -> Result<Vec<Row>> {
+    let rows = tx.query(
+        "SELECT m.id, encode(sha256(convert_to(concat_ws(':', m.id, m.xmin, m.cmin, v.items), 'UTF8')), 'hex'),
+                m.state, m.move_type, m.company_id, coalesce(v.taxed, false)
+         FROM account_move m
+         LEFT JOIN (
+             SELECT l.move_id,
+                    string_agg(concat_ws(':', l.id, l.xmin, l.cmin, t.account_tax_id),
+                               ',' ORDER BY l.id, t.account_tax_id) AS items,
+                    bool_or(l.tax_line_id IS NOT NULL OR l.tax_repartition_line_id IS NOT NULL
+                            OR t.account_tax_id IS NOT NULL) AS taxed
+             FROM account_move_line l
+             LEFT JOIN account_move_line_account_tax_rel t ON t.account_move_line_id=l.id
+             WHERE l.move_id=ANY($1::int8[]) GROUP BY l.move_id
+         ) v ON v.move_id=m.id
+         WHERE m.id=ANY($1::int8[]) ORDER BY m.id",
+        &[&ids],
+    ).await?;
+    if rows.len() != ids.len() {
+        return Err(Error::missing("A queued invoice no longer exists."));
+    }
+    Ok(rows)
+}
+
+async fn enqueue(
+    tx: &mut Transaction,
+    moves: &Records,
+    via_server_action: bool,
+) -> Result<serde_json::Value> {
     let ids = sorted_ids(moves);
     if ids.is_empty() || ids.len() > MAX_SELECTION {
         return Err(Error::validation(format!(
@@ -89,28 +150,22 @@ async fn enqueue(tx: &mut Transaction, moves: &Records) -> Result<serde_json::Va
             "Only draft invoice documents can be queued.",
         ));
     }
-    // Draft line mutations also touch the header through hold_draft_entries.
-    // A later edit, cancellation or reset must invalidate the original request.
-    let mut revisions = BTreeMap::new();
+    let companies = headers
+        .iter()
+        .map(|h| CompanyId::new(h.company).map(Some))
+        .collect::<std::result::Result<Vec<_>, _>>()?;
+    check_policy(tx, moves.env(), &companies, via_server_action).await?;
+    let rows = revisions(tx, &ids).await?;
     let mut taxed = BTreeSet::new();
-    for row in tx.query(
-        "SELECT m.id, m.xmin::text::int8, EXISTS (
-            SELECT FROM account_move_line l WHERE l.move_id=m.id AND
-              (l.tax_line_id IS NOT NULL OR l.tax_repartition_line_id IS NOT NULL OR
-               EXISTS (SELECT FROM account_move_line_account_tax_rel t WHERE t.account_move_line_id=l.id)))
-         FROM account_move m WHERE m.id=ANY($1::int8[])",
-        &[&ids],
-    ).await? {
-        let id: i64 = row.try_get(0).map_err(db)?;
-        revisions.insert(id, row.try_get::<_, i64>(1).map_err(db)?);
-        if row.try_get::<_, bool>(2).map_err(db)? {
-            taxed.insert(id);
+    for row in &rows {
+        if row.try_get::<_, bool>(5).map_err(db)? {
+            taxed.insert(row.try_get::<_, i64>(0).map_err(db)?);
         }
     }
     let dates = accounting_dates(tx, moves.env(), &headers, &taxed).await?;
     let mut calendars = BTreeMap::new();
-    let mut groups = BTreeMap::<String, Vec<(i64, i64)>>::new();
-    for (header, date) in headers.iter().zip(dates) {
+    let mut groups = BTreeMap::<String, Vec<(i64, String)>>::new();
+    for ((header, date), row) in headers.iter().zip(dates).zip(rows) {
         let calendar = match calendars.entry(header.root_company) {
             std::collections::btree_map::Entry::Vacant(slot) => {
                 slot.insert(FiscalCalendar::read(tx, header.root_company).await?)
@@ -124,10 +179,10 @@ async fn enqueue(tx: &mut Transaction, moves: &Records) -> Result<serde_json::Va
             Some(&year),
         )?;
         let key = format!("{KIND}:{}:{}", header.journal, period.as_str());
-        let revision = revisions
-            .get(&header.id)
-            .ok_or_else(|| Error::missing("Invoice no longer exists."))?;
-        groups.entry(key).or_default().push((header.id, *revision));
+        groups
+            .entry(key)
+            .or_default()
+            .push((header.id, row.try_get(1).map_err(db)?));
     }
     // The approval service can submit just one document at a time.
     let limit = if tx
@@ -143,10 +198,11 @@ async fn enqueue(tx: &mut Transaction, moves: &Records) -> Result<serde_json::Va
     for (key, documents) in groups {
         for batch in documents.chunks(limit) {
             let mut dedup = moves.env().uid().to_string();
-            for (id, revision) in batch {
-                use std::fmt::Write;
-                write!(dedup, ":{id}:{revision}")
-                    .map_err(|_| Error::internal("Cannot build posting key."))?;
+            // Each revision includes its invoice ID. Five 128-bit prefixes
+            // and the user fit the job key. Check the full digest in the worker.
+            for (_, revision) in batch {
+                dedup.push(':');
+                dedup.extend(revision.chars().take(32));
             }
             requests.push(
                 EnqueueRequest::new(KIND)
@@ -163,7 +219,7 @@ async fn enqueue(tx: &mut Transaction, moves: &Records) -> Result<serde_json::Va
         "tag": "display_notification",
         "params": {
             "type": "info",
-            "message": format!("Posting requested for {} documents. New batches: {added}. Already queued: {}. Refresh to check posting or approval.", ids.len(), jobs.len() - added)
+            "message": format!("Posting requested for {} documents. New batches: {added}. Already queued: {}. Processing requires an active invoice worker. Refresh to check posting or approval.", ids.len(), jobs.len() - added)
         }
     }))
 }
@@ -177,7 +233,9 @@ impl AccountMove {
         this: &RecordSet<AccountMove>,
         tx: &mut Transaction,
     ) -> Result<Value> {
-        Ok(Value::Json(Arc::new(enqueue(tx, this.as_records()).await?)))
+        Ok(Value::Json(Arc::new(
+            enqueue(tx, this.as_records(), false).await?,
+        )))
     }
 
     #[method]
@@ -186,7 +244,7 @@ impl AccountMove {
         tx: &mut Transaction,
         args: StepArgs,
     ) -> Result<StepOutcome> {
-        let batch: Vec<(i64, i64)> = serde_json::from_value(args.payload)
+        let batch: Vec<(i64, String)> = serde_json::from_value(args.payload)
             .map_err(|_| Error::validation("Invalid invoice posting job."))?;
         if batch.is_empty() || batch.len() > BATCH || batch.windows(2).any(|w| w[0].0 >= w[1].0) {
             return Err(Error::validation("Invalid invoice posting batch."));
@@ -194,16 +252,8 @@ impl AccountMove {
         let ids: Vec<_> = batch.iter().map(|row| row.0).collect();
         let moves = this.as_records().browse(ids.iter().copied())?;
         authorize(tx, &moves, "post").await?;
-        let rows = tx
-            .query(
-                "SELECT id, xmin::text::int8, state, move_type FROM account_move
-             WHERE id=ANY($1::int8[]) ORDER BY id",
-                &[&ids],
-            )
-            .await?;
-        if rows.len() != ids.len() {
-            return Err(Error::missing("A queued invoice no longer exists."));
-        }
+        let rows = revisions(tx, &ids).await?;
+        let mut companies = Vec::new();
         let mut pending = Vec::new();
         for ((id, revision), row) in batch.iter().zip(rows) {
             let state: String = row.try_get(2).map_err(db)?;
@@ -211,16 +261,18 @@ impl AccountMove {
                 continue;
             }
             if state != "draft"
-                || row.try_get::<_, i64>(1).map_err(db)? != *revision
+                || row.try_get::<_, &str>(1).map_err(db)? != revision
                 || !crate::invoice::is_invoice(row.try_get::<_, &str>(3).map_err(db)?)
             {
                 return Err(Error::validation(format!(
                     "Invoice {id} changed after queueing. Review and queue the batch again."
                 )));
             }
+            companies.push(Some(CompanyId::new(row.try_get(4).map_err(db)?)?));
             pending.push(*id);
         }
         if !pending.is_empty() {
+            check_policy(tx, moves.env(), &companies, false).await?;
             // Re-enter the complete override chain under the original principal.
             moves
                 .browse(pending.iter().copied())?

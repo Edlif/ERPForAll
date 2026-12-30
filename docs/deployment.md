@@ -923,10 +923,13 @@ invoices, bills, receipts or credit notes. The JSON-2 method is `account.move/ac
 with `{"ids":[17,18]}`. The response acknowledges queueing. Refresh the document to check
 posting or a pending review. **Confirm** and `action_post` still run synchronously.
 
-Each job runs as the requesting user and rechecks write access. A journal and its projected
-numbering period share one worker slot across nodes. Two independent groups can run at once
-when the database worker budget permits. The posting service still decides the final date
-and number under its normal locks. Synchronous posts can contend with queued posts.
+Use a direct user session. Queued jobs cannot retain an API key scope or impersonation.
+The worker rechecks write access and the current posting policy. If a policy requires interactive
+approval of the operation, use **Confirm** instead. Document review workflows still run as usual.
+
+A journal and its projected numbering period share one worker slot across nodes. Two independent
+groups can run at once when the database worker budget permits. The posting service still decides
+the final date and number under its normal locks. Synchronous posts can contend with queued posts.
 
 Each batch commits independently and contains at most five documents. Installations with
 posting review hooks use one document per job to allow individual approval requests.

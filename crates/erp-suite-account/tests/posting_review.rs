@@ -12,6 +12,7 @@ fn day() -> Date {
 }
 
 struct Books {
+    workflow: i64,
     company: i64,
     journal: i64,
     general: i64,
@@ -111,7 +112,8 @@ async fn setup(orm: &Orm, automatic: bool) -> Books {
         {"name":"Finance","user_ids":[finance],"group_ids":[],"include_when":[["company_amount",">=",10000000]]},
         {"name":"Director","user_ids":[director],"group_ids":[],"include_when":[["company_amount",">=",50000000]]}
     ]);
-    env.records("ir.approval.policy")
+    let workflow = env
+        .records("ir.approval.policy")
         .unwrap()
         .create(
             &mut tx,
@@ -136,6 +138,7 @@ async fn setup(orm: &Orm, automatic: bool) -> Books {
     tx.commit().await.unwrap();
     periods(orm, company).await;
     Books {
+        workflow: workflow.int().unwrap(),
         company,
         journal,
         general,
@@ -534,6 +537,7 @@ async fn queued_invoices() {
             vec![
                 document(&b, "out_refund", 100),
                 document(&b, "out_refund", 200),
+                document(&b, "out_invoice", 300),
             ],
         )
         .await
@@ -544,7 +548,7 @@ async fn queued_invoices() {
         .unwrap();
     tx.commit().await.unwrap();
     drop(tx);
-    for _ in 0..2 {
+    for _ in &ids {
         let mut claimed = runner
             .claim(8)
             .await
@@ -557,15 +561,141 @@ async fn queued_invoices() {
     }
     let mut tx = begin(&orm, b.accountant).await;
     for id in ids {
-        assert_eq!(request(&mut tx, id).await.1, "pending");
         let doc = tx
             .env()
             .records("account.move")
             .unwrap()
             .browse([id])
             .unwrap();
-        assert_eq!(doc.cell(&mut tx, "state").await.unwrap(), text("draft"));
+        if doc.cell(&mut tx, "move_type").await.unwrap() == text("out_invoice") {
+            assert_eq!(doc.cell(&mut tx, "state").await.unwrap(), text("posted"));
+        } else {
+            assert_eq!(request(&mut tx, id).await.1, "pending");
+            assert_eq!(doc.cell(&mut tx, "state").await.unwrap(), text("draft"));
+        }
     }
+    tx.rollback().await.unwrap();
+}
+
+#[test]
+fn queued_posting_preserves_the_callers_authority_and_checks_current_policy() {
+    big_stack(queued_policy);
+}
+
+async fn queued_policy() {
+    use erp_orm::{ApiKeyId, BeginOptions, MethodAllow, ModelAllow, PrincipalBuilder, Scope};
+    use erp_sdk::jobs::{StepArgs, StepOutcome};
+
+    let (db, installed) = install("account_approvals").await;
+    let b = setup(&installed, false).await;
+    let orm = policy_orm(&db, &installed).await;
+    let mut tx = begin(&orm, b.accountant).await;
+    let doc = tx
+        .env()
+        .records("account.move")
+        .unwrap()
+        .create(&mut tx, vec![document(&b, "out_invoice", 100)])
+        .await
+        .unwrap();
+    let id = doc.int().unwrap();
+    doc.call::<(), Value>(&mut tx, "action_queue_post", ())
+        .await
+        .unwrap();
+    let payload = tx
+        .query(
+            "SELECT payload FROM erp_job WHERE kind='account.post_invoices'",
+            &[],
+        )
+        .await
+        .unwrap()[0]
+        .get(0);
+    let env = tx.env();
+    let user = env.principal();
+    let scope = Scope::builder(ApiKeyId::new(1).unwrap(), "Contoh key")
+        .models(ModelAllow::All)
+        .methods(MethodAllow::All)
+        .build()
+        .unwrap();
+    let scoped = PrincipalBuilder::user(user.subject())
+        .resolution(user.resolution().as_ref().clone())
+        .companies(user.companies().allowed().to_vec())
+        .scope(scope)
+        .build()
+        .unwrap();
+    tx.commit().await.unwrap();
+
+    // A caller job cannot carry a key's scope over to the worker.
+    let mut tx = erp_testkit::begin_audited_fixture_with(&orm, BeginOptions::for_principal(scoped))
+        .await
+        .unwrap();
+    let doc = tx
+        .env()
+        .records("account.move")
+        .unwrap()
+        .browse([id])
+        .unwrap();
+    let err = doc
+        .call::<(), Value>(&mut tx, "action_queue_post", ())
+        .await
+        .unwrap_err();
+    assert!(err.to_string().contains("direct user session"), "{err}");
+    tx.rollback().await.unwrap();
+
+    // A native operation policy may be installed while the job is waiting.
+    let mut tx = erp_testkit::begin_audited_fixture(&installed, SUPERUSER_ID)
+        .await
+        .unwrap();
+    let policies = tx.env().records("ir.approval.policy").unwrap();
+    policies
+        .browse([b.workflow])
+        .unwrap()
+        .write(
+            &mut tx,
+            RawVals::new().set_cell("active", Cell::Bool(false)),
+        )
+        .await
+        .unwrap();
+    policies
+        .create(
+            &mut tx,
+            vec![
+                RawVals::new()
+                    .set_cell("name", text("Stop posting"))
+                    .set_cell("company_id", Cell::Id(b.company))
+                    .set_cell("principal_kind", text("user"))
+                    .set_cell("effect", text("write"))
+                    .set_cell("model", text("account.move"))
+                    .set_cell("method", text("action_post"))
+                    .set_cell("outcome", text("deny")),
+            ],
+        )
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+
+    let mut tx = begin(&orm, b.accountant).await;
+    let model = tx.env().records("account.move").unwrap();
+    let args = StepArgs {
+        payload,
+        progress: None,
+        attempt: 1,
+    };
+    let err = tx
+        .savepoint(async |tx| {
+            model
+                .call::<_, StepOutcome>(tx, "_post_queued_invoices", (args,))
+                .await
+        })
+        .await
+        .unwrap_err();
+    assert!(err.to_string().contains("denies this operation"), "{err}");
+    let doc = model.browse([id]).unwrap();
+    assert_eq!(doc.cell(&mut tx, "state").await.unwrap(), text("draft"));
+    let err = doc
+        .call::<(), Value>(&mut tx, "action_queue_post", ())
+        .await
+        .unwrap_err();
+    assert!(err.to_string().contains("denies this operation"), "{err}");
     tx.rollback().await.unwrap();
 }
 
