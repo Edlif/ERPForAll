@@ -498,20 +498,6 @@ async fn accounting_documents_body() {
     let b = books(&mut tx, company).await;
     let on = d(2024, 2, 10);
 
-    // Both reports are in the Print menu of journal entries.
-    let listed = erp_addon_base::report_print::printable(&mut tx, "account.move")
-        .await
-        .unwrap();
-    for (report, label) in [
-        ("account.report_invoice", "Invoice"),
-        ("account.report_move", "Journal Entry"),
-    ] {
-        assert!(
-            listed.contains(&(report.to_owned(), label.to_owned())),
-            "{listed:?}"
-        );
-    }
-
     // A posted customer invoice: a section, two product lines (one discounted, one with two
     // taxes of two groups) and a note.
     let invoice = new_move(
@@ -959,6 +945,29 @@ async fn accounting_documents_body() {
     let outsider = report_access::user(&mut tx, "report-account-outsider", company, &[]).await;
     tx.commit().await.unwrap();
     let users = report_access::policy_orm(&db, &orm).await;
+
+    // The Print menu checks group membership for every action bound to journal entries.
+    let mut menu = users
+        .begin_with(
+            erp_orm::UserId::new(accountant).unwrap(),
+            Context::new().with_company_id(company),
+        )
+        .await
+        .unwrap();
+    let listed = erp_addon_base::report_print::printable(&mut menu, "account.move")
+        .await
+        .unwrap();
+    for (report, label) in [
+        ("account.report_invoice", "Invoice"),
+        ("account.report_move", "Journal Entry"),
+    ] {
+        assert!(
+            listed.contains(&(report.to_owned(), label.to_owned())),
+            "{listed:?}"
+        );
+    }
+    menu.rollback().await.unwrap();
+
     for (report, ids, title) in [
         (
             "account.report_invoice",
