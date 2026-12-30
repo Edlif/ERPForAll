@@ -21,6 +21,7 @@ mod sync;
 pub(crate) use header::{clear_salesperson_on_type_change, fill_create_salesperson};
 pub(crate) use sync::{
     ancestor_path, company_line, company_with_parents, fallback_account as partner_account,
+    fill_create_amounts,
 };
 pub use sync::{sync_lines, sync_lines_redated};
 

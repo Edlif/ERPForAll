@@ -512,6 +512,86 @@ async fn repeated_product_amounts_use_bounded_writes_and_preserve_line_taxes() {
 }
 
 #[tokio::test]
+async fn distinct_product_prices_are_batched_on_draft_creation() {
+    let h = harness().await;
+    let mut tx = h.begin().await.unwrap();
+    let b = books(&mut tx, "Contoh").await;
+    tx.commit().await.unwrap();
+
+    let mut counts = Vec::new();
+    for n in [3, 80] {
+        let mut tx = h.begin().await.unwrap();
+        let lines = (1..=n)
+            .map(|i| product_line("2", &format!("{i}.25"), "10", &[]))
+            .collect();
+        let vals = invoice("out_invoice", b.customer, lines);
+        let before = tx.query_count();
+        let entry = moves(&tx, b.company)
+            .create(&mut tx, vec![vals])
+            .await
+            .unwrap();
+        tx.flush().await.unwrap();
+        counts.push(tx.query_count() - before);
+
+        let products = entry.related(&mut tx, "invoice_line_ids").await.unwrap();
+        let expected: Vec<_> = (1..=n)
+            .map(|i| (Decimal::from(i) + d("0.25")) * d("1.8"))
+            .collect();
+        let total: Decimal = expected.iter().sum();
+        let amounts: Vec<_> = expected.iter().map(|v| Cell::Decimal(-*v)).collect();
+        for field in ["balance", "amount_currency"] {
+            assert_eq!(products.cells(&mut tx, field).await.unwrap(), amounts);
+        }
+        let prices: Vec<_> = expected.into_iter().map(Cell::Decimal).collect();
+        for field in ["price_subtotal", "price_total"] {
+            assert_eq!(products.cells(&mut tx, field).await.unwrap(), prices);
+        }
+        assert_eq!(
+            products.cells(&mut tx, "partner_id").await.unwrap(),
+            vec![Cell::Id(b.customer); n]
+        );
+        assert_eq!(decimal(&entry, &mut tx, "amount_total").await, total);
+        let rows = items(&entry, &mut tx).await;
+        assert!(rows.contains(&("payment_term".into(), b.receivable, total)));
+        sync_lines(&mut tx, entry.env(), &entry.ids())
+            .await
+            .unwrap();
+        assert_eq!(items(&entry, &mut tx).await, rows);
+        tx.rollback().await.unwrap();
+    }
+    h.cleanup().await.unwrap();
+    assert!(counts[1] <= counts[0] + 8, "per-price SQL: {counts:?}");
+}
+
+#[tokio::test]
+async fn draft_batch_keeps_explicit_amounts_for_currency_validation() {
+    let h = harness().await;
+    let mut tx = h.begin().await.unwrap();
+    let b = books(&mut tx, "Contoh").await;
+    let Command::Create(line) = product_line("1", "30", "0", &[]) else {
+        unreachable!()
+    };
+    let conflicting = line
+        .set_cell("amount_currency", Cell::Decimal(d("-30")))
+        .set_cell("balance", Cell::Decimal(d("-31")));
+    let vals = invoice(
+        "out_invoice",
+        b.customer,
+        vec![
+            product_line("1", "10", "0", &[]),
+            Command::create(conflicting),
+        ],
+    );
+    let error = try_create(&moves(&tx, b.company), &mut tx, vals)
+        .await
+        .unwrap_err();
+    assert_eq!(error.kind(), ErrorKind::Validation);
+    assert!(error.to_string().contains("company currency"), "{error}");
+    tx.rollback().await.unwrap();
+    h.cleanup().await.unwrap();
+}
+
+#[tokio::test]
 async fn invoice_currency_selects_the_default_journal() {
     let h = harness().await;
     let mut tx = h.begin().await.unwrap();

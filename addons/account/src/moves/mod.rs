@@ -627,6 +627,7 @@ impl AccountMove {
             crate::invoice::bank::fill_create_bank(tx, &env, vals, &mut bank_defaults).await?;
             crate::invoice::fill_create_salesperson(tx, &env, vals).await?;
         }
+        crate::invoice::fill_create_amounts(tx, &env, &mut vals_list).await?;
         let records = unchecked(this.as_records());
         tx.with_monthly_point_plans(
             &["account.move", "account.move.line"],

@@ -365,18 +365,13 @@ async fn check_journals(tx: &mut Transaction, env: &Env, invoices: &[Invoice]) -
     Ok(())
 }
 
-/// The rounding increment of each invoice currency and company currency.
+/// The rounding increment of each distinct currency in a batch.
 async fn load_increments(
     tx: &mut Transaction,
     env: &Env,
-    invoices: &[Invoice],
+    currencies: BTreeSet<i64>,
 ) -> Result<BTreeMap<i64, Increment>> {
-    let currencies: Vec<i64> = invoices
-        .iter()
-        .flat_map(|i| [i.currency, i.company_currency])
-        .collect::<BTreeSet<_>>()
-        .into_iter()
-        .collect();
+    let currencies: Vec<_> = currencies.into_iter().collect();
     let mut increments = BTreeMap::new();
     for chunk in currencies.chunks(MAX_CURRENCIES_PER_CALL) {
         let ids = chunk
@@ -822,6 +817,128 @@ pub(super) fn compute_line(
     compute::compute(&line)
 }
 
+/// Explicit ledger inputs must reach normal currency validation unchanged. Leave taxes
+/// to sync, which knows about repartitions, historical amounts and fiscal positions.
+fn plain_product(line: &RawVals) -> bool {
+    use erp_sdk::Command;
+    let untaxed = match line.commands("tax_ids") {
+        None | Some([]) => !line.contains("tax_ids"),
+        Some([Command::Set(ids)]) => ids.is_empty(),
+        _ => false,
+    };
+    untaxed
+        && super::is_product_line(line)
+        && !line.iter().any(|(field, _)| {
+            matches!(
+                field,
+                "balance"
+                    | "amount_currency"
+                    | "debit"
+                    | "credit"
+                    | "entry_debit"
+                    | "entry_credit"
+                    | "price_subtotal"
+                    | "price_total"
+            )
+        })
+}
+
+/// Put untaxed amounts in the original batch insert. The regular line create still derives
+/// balances and checks access. Sync recomputes from stored values after defaults and overrides.
+pub(crate) async fn fill_create_amounts(
+    tx: &mut Transaction,
+    env: &Env,
+    drafts: &mut [RawVals],
+) -> Result<()> {
+    let mut batches = Vec::new();
+    for draft in drafts {
+        let Some(kind) = super::text_of(draft.get("move_type")).filter(|t| is_invoice(t)) else {
+            continue;
+        };
+        if let Some(currency) = id_cell(draft.get("currency_id"), "currency_id")?
+            && super::LINE_FIELDS
+                .iter()
+                .any(|f| draft.commands(f).is_some_and(|cmds| cmds.len() > 1))
+        {
+            batches.push((draft, currency, direction_sign(&kind)));
+        }
+    }
+    // Nested creates discard the parent's default_* context. Do not shadow stored
+    // defaults for the ledger fields or assume an implicit line is a product.
+    let fields = [
+        "display_type",
+        "quantity",
+        "discount",
+        "amount_currency",
+        "balance",
+        "price_subtotal",
+        "price_total",
+        "tax_ids",
+    ];
+    if batches.is_empty()
+        || env
+            .context()
+            .default_field_names()
+            .any(|f| fields.contains(&f))
+    {
+        return Ok(());
+    }
+    let lines = env.records("account.move.line")?;
+    let defaults = lines.vals_from_values(&lines.default_get(tx, &fields).await?)?;
+    if !matches!(defaults.get("display_type"), Some(Cell::Str(t)) if t.as_ref() == "product")
+        || !plain_product(&defaults)
+    {
+        return Ok(());
+    }
+    let currencies = batches.iter().map(|(_, currency, _)| *currency).collect();
+    let increments = load_increments(tx, env, currencies).await?;
+    for (draft, currency, sign) in batches {
+        let increment = increments
+            .get(&currency)
+            .ok_or_else(|| Error::invariant("a draft currency has no loaded rounding"))?;
+        for field in super::LINE_FIELDS {
+            let Some(mut commands) = draft.remove_commands(field) else {
+                continue;
+            };
+            for cmd in &mut commands {
+                let erp_sdk::Command::Create(line) = cmd else {
+                    continue;
+                };
+                let Some(unit) = line.get("price_unit") else {
+                    continue;
+                };
+                if !plain_product(line)
+                    || id_cell(line.get("currency_id"), "currency_id")?
+                        .is_some_and(|id| id != currency)
+                {
+                    continue;
+                }
+                let value = |name| {
+                    line.get(name)
+                        .or_else(|| defaults.get(name))
+                        .map_or(Ok(Decimal::ZERO), |v| amount(v, name))
+                };
+                let result = compute_line(
+                    false,
+                    BaseLine {
+                        price_unit: amount(unit, "price_unit")?,
+                        quantity: value("quantity")?,
+                        discount: value("discount")?,
+                        taxes: &[],
+                        increment,
+                    },
+                )?;
+                let net = result.total_excluded;
+                line.insert("amount_currency".into(), Cell::Decimal(sign * net));
+                line.insert("price_subtotal".into(), Cell::Decimal(net));
+                line.insert("price_total".into(), Cell::Decimal(net));
+            }
+            draft.insert_commands(field.into(), commands);
+        }
+    }
+    Ok(())
+}
+
 async fn sync(tx: &mut Transaction, env: &Env, move_ids: &[i64], mode: SyncMode) -> Result<()> {
     let invoices = load_invoices(tx, env, move_ids).await?;
     if invoices.is_empty() {
@@ -841,7 +958,11 @@ async fn sync(tx: &mut Transaction, env: &Env, move_ids: &[i64], mode: SyncMode)
         BTreeSet::new()
     };
     check_journals(tx, env, &invoices).await?;
-    let increments = load_increments(tx, env, &invoices).await?;
+    let currencies = invoices
+        .iter()
+        .flat_map(|i| [i.currency, i.company_currency])
+        .collect();
+    let increments = load_increments(tx, env, currencies).await?;
     let lines = load_lines(tx, env, &invoices).await?;
     let reversed_accounts = reversed_tax_accounts(tx, env, &invoices).await?;
     let foreign_bills: Vec<_> = invoices
@@ -1046,8 +1167,11 @@ async fn sync(tx: &mut Transaction, env: &Env, move_ids: &[i64], mode: SyncMode)
                 // Only merge identical writes: equal totals can need different currency, partner
                 // or historical balance changes. Keep the first occurrence's write order.
                 let key = (
-                    amount_currency,
-                    effective_price_total,
+                    (update.contains("amount_currency") || update.contains("price_subtotal"))
+                        .then_some(amount_currency),
+                    update
+                        .contains("price_total")
+                        .then_some(effective_price_total),
                     original.map(|h| h.balance),
                 );
                 let groups = by_amount.entry(key).or_default();
