@@ -558,8 +558,9 @@ async fn move_spend(
             &[&move_ids, &dates],
         )
         .await?;
-    let mut postings =
-        std::collections::BTreeMap::<i64, (Decimal, std::collections::BTreeSet<i64>)>::new();
+    // Lines with identical dimensions share locked budget matches for this
+    // evaluation. Keep the percentages in the key and round each amount separately.
+    let mut groups = std::collections::BTreeMap::new();
     for row in lines {
         let company_id: i64 = row.try_get(1).map_err(db)?;
         let date: Date = row.try_get(2).map_err(db)?;
@@ -570,6 +571,14 @@ async fn move_spend(
         let move_id: i64 = row.try_get(8).map_err(db)?;
         let raw: Option<Json> = row.try_get(9).map_err(db)?;
         let shares = parse_distribution(raw.as_ref(), analytic_id)?;
+        groups
+            .entry((company_id, date, account_id, asset_id, shares))
+            .or_insert_with(Vec::new)
+            .push((move_id, spend));
+    }
+    let mut postings =
+        std::collections::BTreeMap::<i64, (Decimal, std::collections::BTreeSet<i64>)>::new();
+    for ((company_id, date, account_id, asset_id, shares), amounts) in groups {
         for bl in matching_budget_lines(
             tx,
             company_id,
@@ -582,8 +591,10 @@ async fn move_spend(
         .await?
         {
             let (sum, docs) = postings.entry(bl.id).or_default();
-            *sum += bl.basis.amount(spend, bl.rounding)?;
-            docs.insert(move_id);
+            for &(move_id, spend) in &amounts {
+                *sum += bl.basis.amount(spend, bl.rounding)?;
+                docs.insert(move_id);
+            }
         }
     }
     Ok(postings)

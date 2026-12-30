@@ -2931,6 +2931,25 @@ async fn budget_intersections_encumber_and_consume_each_distribution_slice_once(
         .unwrap();
     let moves = env.records("account.move").unwrap();
     let make_move = |total: Decimal| {
+        // Each 49.99 charge allocates 29.99 to Sales. Combining them before
+        // rounding would charge 60.01 with the last two cents and hit the hard stop.
+        let charge = |amount: Decimal, pct: i64| {
+            let split = erp_sdk::serde_json::json!({key(sales,java):pct,key(service,bali):100-pct});
+            Command::create(
+                RawVals::new()
+                    .set_cell("name", Cell::Str("Project cost".into()))
+                    .set_cell("account_id", Cell::Id(expense))
+                    .set_cell("analytic_distribution", Cell::Json(split.into()))
+                    .set_cell("balance", Cell::Decimal(amount))
+                    .set_cell("amount_currency", Cell::Decimal(amount)),
+            )
+        };
+        let cents = if total > Decimal::ZERO {
+            dec("0.02")
+        } else {
+            dec("-0.02")
+        };
+        let half = (total - cents) / Decimal::from(2);
         RawVals::new()
             .set_cell("move_type", Cell::Str("entry".into()))
             .set_cell("journal_id", Cell::Id(journal))
@@ -2940,17 +2959,9 @@ async fn budget_intersections_encumber_and_consume_each_distribution_slice_once(
             .set_commands(
                 "line_ids",
                 [
-                    Command::create(
-                        RawVals::new()
-                            .set_cell("name", Cell::Str("Project cost".into()))
-                            .set_cell("account_id", Cell::Id(expense))
-                            .set_cell(
-                                "analytic_distribution",
-                                Cell::Json(Arc::new(distribution.clone())),
-                            )
-                            .set_cell("balance", Cell::Decimal(total))
-                            .set_cell("amount_currency", Cell::Decimal(total)),
-                    ),
+                    charge(half, 60),
+                    charge(half, 60),
+                    charge(cents, 90),
                     Command::create(
                         RawVals::new()
                             .set_cell("name", Cell::Str("Offset".into()))
@@ -2969,10 +2980,18 @@ async fn budget_intersections_encumber_and_consume_each_distribution_slice_once(
             .create(&mut tx, vec![make_move(amount)])
             .await
             .unwrap();
+        tx.capture_statements(true);
         posted
             .call::<(), ()>(&mut tx, "action_post", ())
             .await
             .unwrap();
+        let lookups = tx
+            .captured()
+            .iter()
+            .filter(|sql| sql.contains("matched.slices") && sql.contains("FOR UPDATE OF l"))
+            .count();
+        tx.capture_statements(false);
+        assert_eq!(lookups, 3, "two distributions and one cash offset");
         let actual: Vec<Decimal> = tx
             .query(&totals("practical_amount"), &[&budgets])
             .await

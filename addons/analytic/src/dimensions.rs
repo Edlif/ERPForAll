@@ -6,13 +6,13 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::str::FromStr;
 
 /// A single portion of a source line. The account ids are sorted and unique.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Share {
     pub accounts: Vec<i64>,
     pub percentage: Decimal,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Usage {
     Assignment,
     Expense,
