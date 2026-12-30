@@ -305,6 +305,71 @@ async fn assigned_timesheet_review(
 }
 
 #[test]
+fn tasks_and_planning_share_one_header_for_time_and_scheduling() {
+    support::run(|| async {
+        let (db, installed) = support::installed(&["hr_timesheet"], false).await;
+        let mut tx = erp_testkit::begin_audited_fixture(&installed, SUPERUSER_ID)
+            .await
+            .unwrap();
+        let company = xid(&mut tx, "base", "main_company").await;
+        support::ensure_admin(&mut tx, company).await;
+        let internal = xid(&mut tx, "base", "group_user").await;
+        let project = xid(&mut tx, "project", "group_project_user").await;
+        let manager = xid(&mut tx, "project", "group_project_manager").await;
+        let member = user(&mut tx, company, "task-member", &[internal, project]).await;
+        let lead = user(&mut tx, company, "task-manager", &[internal, manager]).await;
+        let tasks = xid(&mut tx, "project", "project_task_action").await;
+        let planning = xid(&mut tx, "project", "project_task_planning_action").await;
+        tx.commit().await.unwrap();
+        drop(tx);
+
+        let orm = support::policy_orm(&db, &installed).await;
+        for uid in [member, lead] {
+            let mut tx = orm.begin(erp_orm::UserId::new(uid).unwrap()).await.unwrap();
+            let actions = tx.env().records("ir.actions.act_window").unwrap();
+            for id in [tasks, planning] {
+                let Value::Json(bundle) = actions
+                    .browse([id])
+                    .unwrap()
+                    .call(
+                        &mut tx,
+                        "erp_load_web_action_views",
+                        (1_u64, None::<erp_fields::ValueMap>, None::<bool>),
+                    )
+                    .await
+                    .unwrap()
+                else {
+                    panic!("expected task action views");
+                };
+                let form = bundle["views"]["views"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .find(|view| view["type"] == "form")
+                    .unwrap();
+                let nodes = form["nodes"].as_array().unwrap();
+                let mut headers = nodes.iter().filter(|node| node["kind"] == "header");
+                let header = headers.next().expect("task header");
+                assert!(headers.next().is_none());
+                let buttons: Vec<_> = header["children"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|index| {
+                        nodes[index.as_u64().unwrap() as usize]["name"]
+                            .as_str()
+                            .unwrap()
+                    })
+                    .collect();
+                assert!(buttons.contains(&"action_log_time"));
+                assert_eq!(buttons.contains(&"action_publish_schedule"), uid == lead);
+            }
+            tx.rollback().await.unwrap();
+        }
+    });
+}
+
+#[test]
 fn weekly_requires_an_employee_for_time_entries_but_not_for_setup() {
     support::run(|| async {
         let (db, installed) = support::installed(&["hr_timesheet"], false).await;
