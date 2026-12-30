@@ -831,6 +831,88 @@ fn cancel_reset_lock_and_unlock() {
 }
 
 #[test]
+fn a_salesperson_can_maintain_customer_contacts_but_not_delete_them_or_edit_internal_identities() {
+    run(async {
+        let (db, orm) = cloned_sale().await;
+        let mut tx = erp_testkit::begin_audited_fixture(&orm, SUPERUSER_ID)
+            .await
+            .unwrap();
+        admin(&mut tx).await;
+        let salesman = user(&mut tx, "seller", "group_sale_salesman").await;
+        let other = user(&mut tx, "colleague", "group_sale_salesman").await;
+        let Cell::Id(internal) = tx
+            .env()
+            .records("res.users")
+            .unwrap()
+            .browse([other])
+            .unwrap()
+            .cell(&mut tx, "partner_id")
+            .await
+            .unwrap()
+        else {
+            panic!("missing partner")
+        };
+        tx.commit().await.unwrap();
+        drop(tx);
+        let orm = policy_orm(&db, &orm).await;
+        let uid = erp_orm::UserId::new(salesman).unwrap();
+        let mut tx = orm.begin(uid).await.unwrap();
+        let company = partner(
+            &mut tx,
+            RawVals::new()
+                .set_cell("name", Cell::Str("Contoh".into()))
+                .set_cell("is_company", Cell::Bool(true)),
+        )
+        .await;
+        tx.commit().await.unwrap();
+        drop(tx);
+        let mut tx = orm.begin(uid).await.unwrap();
+        let partners = tx.env().records("res.partner").unwrap();
+        let organization = partners.browse([company]).unwrap();
+        organization
+            .write(
+                &mut tx,
+                RawVals::new().set_cell("phone", Cell::Str("123".into())),
+            )
+            .await
+            .unwrap();
+        let person = partner(
+            &mut tx,
+            RawVals::new()
+                .set_cell("name", Cell::Str("Contoh Contact".into()))
+                .set_cell("parent_id", Cell::Id(company)),
+        )
+        .await;
+        assert_eq!(
+            partners
+                .browse([person])
+                .unwrap()
+                .cell(&mut tx, "parent_id")
+                .await
+                .unwrap(),
+            Cell::Id(company)
+        );
+        assert!(
+            !organization
+                .has_access(&mut tx, erp_sdk::Operation::Unlink)
+                .await
+                .unwrap()
+        );
+        assert!(
+            !partners
+                .browse([internal])
+                .unwrap()
+                .has_access(&mut tx, erp_sdk::Operation::Write)
+                .await
+                .unwrap()
+        );
+        tx.rollback().await.unwrap();
+        drop(tx);
+        db.cleanup().await.unwrap();
+    });
+}
+
+#[test]
 fn only_a_sales_administrator_locks_and_unlocks() {
     run(async {
         let (db, orm) = cloned_sale().await;
