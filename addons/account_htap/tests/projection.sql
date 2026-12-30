@@ -29,6 +29,10 @@ BEGIN
     UPDATE account_move SET date = '2024-03-01' WHERE id=1;
     UPDATE account_move_line SET date = '2024-03-01', balance = -9.87 WHERE move_id=1;
     ASSERT (SELECT sum(credit)=19.74 AND sum(debit)=0 FROM erp_htap.account_move_line);
+    -- A writer owns its live shard even when another backend shares its PID modulo 32.
+    ASSERT (SELECT count(*)=1 FROM erp_htap.account_move_line_daily
+            WHERE key_id=5 AND day='2024-03-01' AND shard=pg_backend_pid()
+              AND qty=1 AND amount=-9.87);
     ASSERT (SELECT sum(qty)=1 AND sum(amount)=-9.87 FROM erp_htap.account_move_line_daily
             WHERE key_id=5 AND day='2024-03-01');
     ASSERT (SELECT sum(qty)=0 AND sum(amount)=0 FROM erp_htap.account_move_line_daily

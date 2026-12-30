@@ -26,8 +26,10 @@ uses the public ledger.
 Upgrade `account_htap` and republish runtime grants before using the daily summaries.
 Provisioning groups the ledger into a historical baseline for each company and day.
 Statement triggers aggregate old and new rows before adding net changes in the
-posting transaction. The 32 live shards per key spread concurrent writes across
-backends. Sessions can still contend on the same shard. Monthly provisioning
+posting transaction. Each PostgreSQL backend uses its own PID for live changes.
+Concurrent sessions updating the same journal and day write separate rows.
+A pool reuses these rows. Frequent reconnects can increase the number of
+live rows per key until the next compaction. Monthly provisioning
 rereads each source under its write lock, compacts changes and rotates the
 baseline UUID. Allow for this scan when scheduling maintenance.
 

@@ -4,8 +4,8 @@ CREATE SCHEMA IF NOT EXISTS erp_htap;
 REVOKE ALL ON SCHEMA erp_htap FROM PUBLIC;
 
 -- A frozen baseline (shard -1) and live, additive daily buckets. Each statement
--- folds its transition rows before touching the index. Separate writer shards
--- reduce contention between sessions posting into the same journal and day.
+-- folds its transition rows before touching the index. Each backend owns its live rows so
+-- concurrent postings to the same journal and day never share a summary row.
 CREATE OR REPLACE FUNCTION erp_htap.provision_daily(src text) RETURNS void
 LANGUAGE plpgsql SET search_path = pg_catalog AS $body$
 DECLARE
@@ -70,7 +70,7 @@ BEGIN
                 INSERT INTO %1$s (shard,qty,amount,generation) VALUES (-2,0,0,gen_random_uuid());',dst);
         ELSE
             changes := format('INSERT INTO %s AS bucket (company_id,key_id,day,state,kind,shard,qty,amount)
-                SELECT c,k,d,s,t,pg_backend_pid() %% 32,sum(n),sum(n*a)
+                SELECT c,k,d,s,t,pg_backend_pid(),sum(n),sum(n*a)
                 FROM (%s) delta(n,c,k,d,s,t,a)
                 GROUP BY c,k,d,s,t HAVING sum(n)<>0 OR sum(n*a)<>0
                 ORDER BY k,c,d,s,t
