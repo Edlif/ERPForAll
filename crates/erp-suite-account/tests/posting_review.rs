@@ -507,6 +507,69 @@ async fn run() {
 }
 
 #[test]
+fn queued_invoices_share_a_singleton_and_keep_the_callers_approval_workflow() {
+    big_stack(queued_invoices);
+}
+
+async fn queued_invoices() {
+    let (db, installed) = install("account_approvals").await;
+    let b = setup(&installed, false).await;
+    let orm = policy_orm(&db, &installed).await;
+    let runner = erp_orm::jobs::JobRunner::builder(
+        orm.clone(),
+        erp_security::jobs::SecurityJobPrincipalResolver,
+    )
+    .exclude_elevated()
+    .only_caller_kinds(&["account.post_invoices".to_owned()])
+    .unwrap()
+    .build()
+    .unwrap();
+    let mut tx = begin(&orm, b.accountant).await;
+    let docs = tx
+        .env()
+        .records("account.move")
+        .unwrap()
+        .create(
+            &mut tx,
+            vec![
+                document(&b, "out_refund", 100),
+                document(&b, "out_refund", 200),
+            ],
+        )
+        .await
+        .unwrap();
+    let ids = docs.ids();
+    docs.call::<(), Value>(&mut tx, "action_queue_post", ())
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+    drop(tx);
+    for _ in 0..2 {
+        let mut claimed = runner
+            .claim(8)
+            .await
+            .unwrap()
+            .into_iter()
+            .filter(|job| job.kind().name == "account.post_invoices");
+        let job = claimed.next().unwrap();
+        assert!(claimed.next().is_none());
+        runner.run_claimed(job).await.unwrap();
+    }
+    let mut tx = begin(&orm, b.accountant).await;
+    for id in ids {
+        assert_eq!(request(&mut tx, id).await.1, "pending");
+        let doc = tx
+            .env()
+            .records("account.move")
+            .unwrap()
+            .browse([id])
+            .unwrap();
+        assert_eq!(doc.cell(&mut tx, "state").await.unwrap(), text("draft"));
+    }
+    tx.rollback().await.unwrap();
+}
+
+#[test]
 fn credit_notes_can_be_posted_or_cancelled_automatically() {
     big_stack(automatic_actions);
 }

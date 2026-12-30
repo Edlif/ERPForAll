@@ -27,6 +27,7 @@ mod reversal;
 pub use line::AccountMoveLine;
 pub(crate) use line::{Conversion, convert_amounts};
 use post::db;
+pub use post::posting_job_kinds;
 pub(crate) use post::refuse_locked_items;
 pub use post::{POSTED_LINE_WRITABLE, POSTED_MOVE_WRITABLE};
 pub use post::{POSTER_GROUP, cancel_document_drafts, cancel_moves, post_moves, reset_moves};

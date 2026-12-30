@@ -986,6 +986,131 @@ async fn action_post_runs_the_invoice_checks() {
     h.cleanup().await.unwrap();
 }
 
+#[tokio::test]
+async fn posting_plain_invoices_uses_the_updated_rows_and_rejects_a_retry() {
+    let h = harness().await;
+    let mut tx = h.begin().await.unwrap();
+    posting_groups::seed(&mut tx, false).await;
+    let b = books(&mut tx, "Batch posting").await;
+    let drafts = [("10", "2026-11-16"), ("0", "2026-12-01")]
+        .into_iter()
+        .map(|(price, date)| {
+            invoice(
+                "out_invoice",
+                b.customer,
+                vec![product_line("1", price, "0", &[])],
+            )
+            .set_cell("invoice_date", Cell::Date(Date::parse_odoo(date).unwrap()))
+        })
+        .collect();
+    let batch = moves(&tx, b.company).create(&mut tx, drafts).await.unwrap();
+    tx.capture_statements(true);
+    batch
+        .call::<(), ()>(&mut tx, "action_post", ())
+        .await
+        .unwrap();
+    assert!(!tx.captured().iter().any(|sql| {
+        sql.contains("LEFT JOIN account_recurring_entry terms")
+            || sql.contains("SELECT DISTINCT m.id, o.move_id")
+            || sql.contains("AND amount_total = 0 ORDER BY id")
+    }));
+    assert!(tx.captured().iter().any(|sql| {
+        sql.starts_with("UPDATE account_move SET name = v.name")
+            && sql.contains("account_move.date = ANY($3::date[])")
+    }));
+    tx.capture_statements(false);
+    let states = "SELECT name, payment_state FROM account_move \
+                  WHERE id = ANY($1::int8[]) AND state = 'posted' ORDER BY amount_total";
+    let rows = tx.query(states, &[&batch.ids()]).await.unwrap();
+    assert_eq!(rows.len(), 2);
+    assert_eq!(rows[0].get::<_, String>(1), "paid");
+    assert_eq!(rows[1].get::<_, String>(1), "not_paid");
+    tx.savepoint(async |tx| batch.call::<(), ()>(tx, "action_post", ()).await)
+        .await
+        .unwrap_err();
+    let retried = tx.query(states, &[&batch.ids()]).await.unwrap();
+    assert_eq!(retried.len(), 2);
+    for (before, after) in rows.iter().zip(retried) {
+        assert_eq!(before.get::<_, String>(0), after.get::<_, String>(0));
+    }
+    tx.rollback().await.unwrap();
+    h.cleanup().await.unwrap();
+}
+
+#[tokio::test]
+async fn queued_posting_groups_journals_and_periods_and_rejects_stale_drafts() {
+    use erp_sdk::jobs::{StepArgs, StepOutcome};
+    let h = harness().await;
+    let mut tx = h.begin().await.unwrap();
+    posting_groups::seed(&mut tx, false).await;
+    let b = books(&mut tx, "Queued posting").await;
+    let model = moves(&tx, b.company);
+    let draft = |kind| invoice(kind, b.customer, vec![product_line("1", "10", "0", &[])]);
+    let mut drafts: Vec<_> = (0..6).map(|_| draft("out_invoice")).collect();
+    drafts.push(draft("in_invoice"));
+    drafts.push(draft("out_invoice").set_cell(
+        "invoice_date",
+        Cell::Date(Date::from_ymd(2026, 12, 1).unwrap()),
+    ));
+    let docs = model.create(&mut tx, drafts).await.unwrap();
+    for _ in 0..2 {
+        docs.call::<(), Value>(&mut tx, "action_queue_post", ())
+            .await
+            .unwrap();
+    }
+    assert!(
+        docs.cells(&mut tx, "state")
+            .await
+            .unwrap()
+            .iter()
+            .all(|s| *s == text("draft"))
+    );
+    let jobs = tx.query("SELECT singleton_key, payload FROM erp_job WHERE kind='account.post_invoices' ORDER BY jsonb_array_length(payload) DESC", &[]).await.unwrap();
+    assert_eq!(jobs.len(), 4);
+    let keys: std::collections::BTreeSet<_> = jobs.iter().map(|j| j.get::<_, String>(0)).collect();
+    assert_eq!(keys.len(), 3);
+    let args = |i: usize| StepArgs {
+        payload: jobs[i].get(1),
+        progress: None,
+        attempt: 1,
+    };
+    assert_eq!(args(0).payload.as_array().unwrap().len(), 5);
+    let posted: StepOutcome = model
+        .call(&mut tx, "_post_queued_invoices", (args(0),))
+        .await
+        .unwrap();
+    assert_eq!(posted.progress["processed"], 5);
+    let replay: StepOutcome = model
+        .call(&mut tx, "_post_queued_invoices", (args(0),))
+        .await
+        .unwrap();
+    assert_eq!(replay.progress["already_posted"], 5);
+    let id = args(1).payload[0][0].as_i64().unwrap();
+    tx.commit().await.unwrap();
+    let mut tx = h.begin().await.unwrap();
+    let model = moves(&tx, b.company);
+    let changed = model.browse([id]).unwrap();
+    changed
+        .write(
+            &mut tx,
+            RawVals::new().set_cell("ref", text("Check before posting")),
+        )
+        .await
+        .unwrap();
+    tx.flush().await.unwrap();
+    let error = model
+        .call::<_, StepOutcome>(&mut tx, "_post_queued_invoices", (args(1),))
+        .await
+        .unwrap_err();
+    assert!(
+        error.to_string().contains("changed after queueing"),
+        "{error}"
+    );
+    assert_eq!(changed.cell(&mut tx, "state").await.unwrap(), text("draft"));
+    tx.rollback().await.unwrap();
+    h.cleanup().await.unwrap();
+}
+
 /// A bill of a hard-locked month is booked on a later accounting date and keeps its bill date; a
 /// customer invoice takes a later invoice date.
 #[tokio::test]
