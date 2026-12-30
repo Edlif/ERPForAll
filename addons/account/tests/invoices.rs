@@ -447,6 +447,71 @@ async fn a_customer_invoice_gets_its_tax_and_receivable_lines_and_totals() {
 }
 
 #[tokio::test]
+async fn repeated_product_amounts_use_bounded_writes_and_preserve_line_taxes() {
+    let h = harness().await;
+    let mut tx = h.begin().await.unwrap();
+    let b = books(&mut tx, "Contoh").await;
+    tx.commit().await.unwrap();
+
+    let mut counts = Vec::new();
+    for repeats in [2, 20] {
+        let mut tx = h.begin().await.unwrap();
+        // Same totals but different writes: only the second line needs its partner set.
+        let Command::Create(priced) = product_line("1", "10", "0", &[]) else {
+            unreachable!()
+        };
+        let with_partner = priced.set_cell("partner_id", Cell::Id(b.customer));
+        let lines = (0..repeats)
+            .flat_map(|_| {
+                [
+                    Command::create(with_partner.clone()),
+                    product_line("1", "10", "0", &[]),
+                    product_line("1", "10", "0", &[b.sale_tax]),
+                    product_line("2", "10", "0", &[]),
+                ]
+            })
+            .collect();
+        let vals = invoice("out_invoice", b.customer, lines);
+        let before = tx.query_count();
+        let entry = moves(&tx, b.company)
+            .create(&mut tx, vec![vals])
+            .await
+            .unwrap();
+        tx.flush().await.unwrap();
+        counts.push(tx.query_count() - before);
+
+        let total = Decimal::from(repeats) * d("51.50");
+        assert_eq!(decimal(&entry, &mut tx, "amount_total").await, total);
+        let rows = items(&entry, &mut tx).await;
+        assert_eq!(rows.len(), 4 * repeats + 2);
+        assert!(rows.contains(&("payment_term".into(), b.receivable, total)));
+        let lines = entry.related(&mut tx, "invoice_line_ids").await.unwrap();
+        let totals = lines.cells(&mut tx, "price_total").await.unwrap();
+        assert_eq!(totals.len(), 4 * repeats);
+        assert_eq!(
+            lines.cells(&mut tx, "partner_id").await.unwrap(),
+            vec![Cell::Id(b.customer); 4 * repeats]
+        );
+        for (i, amount) in totals.iter().enumerate() {
+            assert_eq!(
+                amount,
+                &Cell::Decimal(d(["10", "10", "11.50", "20"][i % 4]))
+            );
+        }
+        sync_lines(&mut tx, entry.env(), &entry.ids())
+            .await
+            .unwrap();
+        assert_eq!(items(&entry, &mut tx).await, rows);
+        tx.rollback().await.unwrap();
+    }
+    h.cleanup().await.unwrap();
+    assert!(
+        counts[1] <= counts[0] + 8,
+        "invoice sync repeated SQL for the same product updates: {counts:?}"
+    );
+}
+
+#[tokio::test]
 async fn invoice_currency_selects_the_default_journal() {
     let h = harness().await;
     let mut tx = h.begin().await.unwrap();

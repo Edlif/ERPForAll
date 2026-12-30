@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 //! Reads are one query per field for all the invoices together. New lines are created in one call
-//! and stale ones deleted in one call. A changed line is written with one write per line (product,
-//! tax and receivable/payable lines) and the header once per invoice whose totals, payment state
-//! or due date changed; lines and headers whose stored values already match are not written.
+//! and stale ones deleted in one call. Product lines with identical changes share a write within
+//! each invoice. Tax and payment term lines are updated individually. Headers and lines whose
+//! stored values already match are not written.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -913,6 +913,8 @@ async fn sync(tx: &mut Transaction, env: &Env, move_ids: &[i64], mode: SyncMode)
                     .or_insert(line);
             }
         }
+        let mut product_writes: Vec<(RawVals, Vec<i64>)> = Vec::new();
+        let mut by_amount = BTreeMap::<_, Vec<usize>>::new();
         for line in own.iter().filter(|l| l.kind.as_ref() == "product") {
             let defs = line
                 .taxes
@@ -1040,10 +1042,25 @@ async fn sync(tx: &mut Transaction, env: &Env, move_ids: &[i64], mode: SyncMode)
                 );
             }
             if !update.is_empty() {
-                // shortcut: one write per changed line; a batched multi-row update needs an ORM
-                // bulk-write API, add it when invoices with hundreds of lines show up in a profile
-                items.browse([line.id])?.write(tx, update).await?;
+                // Index by amounts to find even non-adjacent matches without scanning all lines.
+                // Only merge identical writes: equal totals can need different currency, partner
+                // or historical balance changes. Keep the first occurrence's write order.
+                let key = (
+                    amount_currency,
+                    effective_price_total,
+                    original.map(|h| h.balance),
+                );
+                let groups = by_amount.entry(key).or_default();
+                if let Some(&index) = groups.iter().find(|&&i| product_writes[i].0 == update) {
+                    product_writes[index].1.push(line.id);
+                } else {
+                    groups.push(product_writes.len());
+                    product_writes.push((update, vec![line.id]));
+                }
             }
+        }
+        for (update, ids) in product_writes {
+            items.browse(ids)?.write(tx, update).await?;
         }
         if let Some(proof) = invoice.issued_tax.as_deref() {
             historical_tax::verify_original_keys(
