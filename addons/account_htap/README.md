@@ -21,6 +21,47 @@ runtime checks viewer access and resolves options before choosing a source. The 
 policy covers options, lines, expansions, drill actions and exports. Opening a document
 uses the public ledger.
 
+## Accounting Dashboard
+
+Upgrade `account_htap` and republish runtime grants before using the daily summaries.
+Provisioning groups the ledger into a historical baseline for each company and day.
+Statement triggers aggregate old and new rows before adding net changes in the
+posting transaction. The 32 live shards per key spread concurrent writes across
+backends. Sessions can still contend on the same shard. Monthly provisioning
+rereads each source under its write lock, compacts changes and rotates the
+baseline UUID. Allow for this scan when scheduling maintenance.
+
+| Table in erp_htap | Dashboard fragment |
+| --- | --- |
+| account_move_daily | Journal counts by state and move type |
+| account_move_line_daily | Posted account balances, opening balance and daily chart across all journals |
+| account_bank_statement_line_daily | Unreconciled statement count and amount by journal |
+
+The process-local cache admits a historical fragment on its second read in a
+128-key LRU window. The key includes source, IDs, company scope and chart dates.
+Each query verifies the baseline UUID and reads live changes in one snapshot.
+Rollback and reprovisioning require no cache flush. Keys with more than 128 IDs
+or companies and fragments larger than 1024 rows bypass result storage.
+
+Group planning checks model and field access and flushes pending writes.
+Custom group overrides, unsupported record rules and missing daily storage
+use ordinary grouped queries. Document residuals, overdue installments, draft
+totals and invoice charts continue to use the ORM. Drilldowns read the sources.
+
+### Measuring the dashboard
+
+With the test kit configured for a disposable PostgreSQL cluster, run
+
+```sh
+ERP_HTAP_BENCH_ROWS=500000 cargo test -p erp-suite-account --test htap compare_dashboard -- --ignored --nocapture
+```
+
+Each synthetic move has two lines. The benchmark verifies ledger counts and
+balance, then compares five independent reads of all journal cards per path.
+It checks the full card payload and the executed SQL. Times include ORM and
+card computation and exclude the browser, network to the client and backfill.
+For a smaller test of only the SQL balance aggregate use `tests/dashboard.sql`.
+
 ## Report routing
 
 With this addon installed, the following single-company, single-period reports use
