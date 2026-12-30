@@ -213,6 +213,8 @@ async fn reporting_projection_grants_follow_source_permissions_and_role_changes(
          CREATE SCHEMA erp_htap;
          CREATE TABLE public.account_move(id bigint, name text);
          CREATE TABLE public.account_move_line(id bigint);
+         CREATE TABLE erp_htap.account_move_daily(id bigint);
+         CREATE TABLE erp_htap.account_move_line_daily(id bigint);
          CREATE TABLE erp_htap.account_move(LIKE public.account_move);
          CREATE TABLE erp_htap.account_move_line(LIKE public.account_move_line);
          GRANT INSERT,SELECT(name) ON public.account_move TO {a};"
@@ -221,12 +223,16 @@ async fn reporting_projection_grants_follow_source_permissions_and_role_changes(
     .unwrap();
     let check = "SELECT has_table_privilege($1::text::name,'erp_htap.account_move','SELECT'),
                         has_table_privilege($1::text::name,'erp_htap.account_move_line','SELECT'),
-                        has_schema_privilege($1::text::name,'erp_htap','USAGE')";
+                        has_schema_privilege($1::text::name,'erp_htap','USAGE'),
+                        has_table_privilege($1::text::name,'erp_htap.account_move_daily','SELECT'),
+                        has_table_privilege($1::text::name,'erp_htap.account_move_line_daily','SELECT')";
     grant_ordinary(&mut tx, &first, &registry).await.unwrap();
     let rows = tx.query(check, &[&first]).await.unwrap();
     assert!(!rows[0].get::<_, bool>(0));
     assert!(rows[0].get::<_, bool>(1));
     assert!(rows[0].get::<_, bool>(2));
+    assert!(!rows[0].get::<_, bool>(3));
+    assert!(rows[0].get::<_, bool>(4));
 
     tx.batch(&format!("GRANT SELECT ON public.account_move TO {a}"))
         .await
@@ -251,6 +257,7 @@ async fn reporting_projection_grants_follow_source_permissions_and_role_changes(
     let rows = tx.query(check, &[&next]).await.unwrap();
     assert!(!rows[0].get::<_, bool>(1));
     assert!(!rows[0].get::<_, bool>(2));
+    assert!(!rows[0].get::<_, bool>(4));
     tx.rollback().await.unwrap();
     drop(tx);
     h.cleanup().await.unwrap();

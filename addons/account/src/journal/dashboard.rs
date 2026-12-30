@@ -19,6 +19,7 @@ use erp_sdk::serde_json::{self, Value as Json, json};
 use erp_sdk::settings::{ScopeKind, SettingDecl};
 use erp_sdk::views::wire::SettingsScope;
 
+mod daily;
 mod installments;
 
 use super::AccountJournal;
@@ -413,25 +414,28 @@ async fn figures(
 
     // 1. Entries by journal, state and move type (drafts across every type; the plain entries of
     // a liquidity journal).
-    let groups = grouped(
-        tx,
-        env,
-        "account.move",
-        Domain::field("journal_id")?.in_(ids_where(|_| true)),
-        &["journal_id", "state", "move_type"],
-        &["__count"],
-    )
-    .await?;
-    for r in 0..groups.len() {
-        let journal = group_id(&groups.column(0)[r], "journal")?;
-        let state = group_str(&groups.column(1)[r])?.to_owned();
-        let move_type = group_str(&groups.column(2)[r])?.to_owned();
-        f.entries.insert(
-            (journal, state, move_type),
-            group_int(&groups.column(3)[r])?,
-        );
+    let summary = daily::available(tx, env).await?;
+    if !summary || !daily::read(tx, env, "account.move", &ids_where(|_| true), None, &mut f).await?
+    {
+        let groups = grouped(
+            tx,
+            env,
+            "account.move",
+            Domain::field("journal_id")?.in_(ids_where(|_| true)),
+            &["journal_id", "state", "move_type"],
+            &["__count"],
+        )
+        .await?;
+        for r in 0..groups.len() {
+            let journal = group_id(&groups.column(0)[r], "journal")?;
+            let state = group_str(&groups.column(1)[r])?.to_owned();
+            let move_type = group_str(&groups.column(2)[r])?.to_owned();
+            f.entries.insert(
+                (journal, state, move_type),
+                group_int(&groups.column(3)[r])?,
+            );
+        }
     }
-
     // 2-4. Sales and purchases: lines on receivable and payable accounts.
     let documents = ids_where(Kind::is_document);
     if !documents.is_empty() {
@@ -521,83 +525,106 @@ async fn figures(
         .filter(|j| j.kind.is_liquidity())
         .filter_map(|j| j.default_account.map(|a| (a, j.company)))
         .collect();
-    if !pairs.is_empty() {
+    if let Some(&(_, company)) = pairs.first() {
         let mut accounts: Vec<i64> = pairs.iter().map(|(a, _)| *a).collect();
         accounts.sort_unstable();
         accounts.dedup();
-        let mut companies: Vec<i64> = pairs.iter().map(|(_, c)| *c).collect();
-        companies.sort_unstable();
-        companies.dedup();
-        let base = || -> Result<Domain> {
-            Ok(Domain::and([
-                Domain::field("account_id")?.in_(accounts.clone()),
-                Domain::field("company_id")?.in_(companies.clone()),
-                Domain::field("parent_state")?.eq("posted"),
-            ]))
-        };
-        let pair_of = |groups: &Groups, r: usize| -> Result<(i64, i64)> {
-            Ok((
-                group_id(&groups.column(0)[r], "account")?,
-                group_id(&groups.column(1)[r], "company")?,
-            ))
-        };
         let start = day(today, 1 - settings.balance_days);
-        let groups = grouped(
-            tx,
-            env,
-            "account.move.line",
-            base()?,
-            &["account_id", "company_id"],
-            &["balance:sum", "__count"],
-        )
-        .await?;
-        for r in 0..groups.len() {
-            f.balance.insert(
-                pair_of(&groups, r)?,
-                Sum {
-                    amount: group_decimal(&groups.column(2)[r])?,
-                    count: group_int(&groups.column(3)[r])?,
-                },
-            );
-        }
-        let groups = grouped(
-            tx,
-            env,
-            "account.move.line",
-            Domain::and([base()?, Domain::field("date")?.lt(start.to_string())]),
-            &["account_id", "company_id"],
-            &["balance:sum"],
-        )
-        .await?;
-        for r in 0..groups.len() {
-            f.opening
-                .insert(pair_of(&groups, r)?, group_decimal(&groups.column(2)[r])?);
-        }
-        let groups = grouped(
-            tx,
-            env,
-            "account.move.line",
-            Domain::and([
+        if !summary
+            || !daily::read(
+                tx,
+                env,
+                "account.move.line",
+                &accounts,
+                Some((company, start, today)),
+                &mut f,
+            )
+            .await?
+        {
+            let mut companies: Vec<i64> = pairs.iter().map(|(_, c)| *c).collect();
+            companies.sort_unstable();
+            companies.dedup();
+            let base = || -> Result<Domain> {
+                Ok(Domain::and([
+                    Domain::field("account_id")?.in_(accounts.clone()),
+                    Domain::field("company_id")?.in_(companies.clone()),
+                    Domain::field("parent_state")?.eq("posted"),
+                ]))
+            };
+            let pair_of = |groups: &Groups, r: usize| -> Result<(i64, i64)> {
+                Ok((
+                    group_id(&groups.column(0)[r], "account")?,
+                    group_id(&groups.column(1)[r], "company")?,
+                ))
+            };
+            let groups = grouped(
+                tx,
+                env,
+                "account.move.line",
                 base()?,
-                Domain::field("date")?.ge(start.to_string()),
-                Domain::field("date")?.le(today.to_string()),
-            ]),
-            &["account_id", "company_id", "date:day"],
-            &["balance:sum"],
-        )
-        .await?;
-        for r in 0..groups.len() {
-            let (account, company) = pair_of(&groups, r)?;
-            if let Some(date) = group_date(&groups.column(2)[r])? {
-                f.daily.insert(
-                    (account, company, date),
-                    group_decimal(&groups.column(3)[r])?,
+                &["account_id", "company_id"],
+                &["balance:sum", "__count"],
+            )
+            .await?;
+            for r in 0..groups.len() {
+                f.balance.insert(
+                    pair_of(&groups, r)?,
+                    Sum {
+                        amount: group_decimal(&groups.column(2)[r])?,
+                        count: group_int(&groups.column(3)[r])?,
+                    },
                 );
+            }
+            let groups = grouped(
+                tx,
+                env,
+                "account.move.line",
+                Domain::and([base()?, Domain::field("date")?.lt(start.to_string())]),
+                &["account_id", "company_id"],
+                &["balance:sum"],
+            )
+            .await?;
+            for r in 0..groups.len() {
+                f.opening
+                    .insert(pair_of(&groups, r)?, group_decimal(&groups.column(2)[r])?);
+            }
+            let groups = grouped(
+                tx,
+                env,
+                "account.move.line",
+                Domain::and([
+                    base()?,
+                    Domain::field("date")?.ge(start.to_string()),
+                    Domain::field("date")?.le(today.to_string()),
+                ]),
+                &["account_id", "company_id", "date:day"],
+                &["balance:sum"],
+            )
+            .await?;
+            for r in 0..groups.len() {
+                let (account, company) = pair_of(&groups, r)?;
+                if let Some(date) = group_date(&groups.column(2)[r])? {
+                    f.daily.insert(
+                        (account, company, date),
+                        group_decimal(&groups.column(3)[r])?,
+                    );
+                }
             }
         }
     }
     let liquidity_ids = ids_where(Kind::is_liquidity);
-    if !liquidity_ids.is_empty() {
+    if !liquidity_ids.is_empty()
+        && (!summary
+            || !daily::read(
+                tx,
+                env,
+                "account.bank.statement.line",
+                &liquidity_ids,
+                None,
+                &mut f,
+            )
+            .await?)
+    {
         let groups = grouped(
             tx,
             env,

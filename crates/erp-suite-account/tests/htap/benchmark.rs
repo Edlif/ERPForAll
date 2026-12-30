@@ -23,7 +23,13 @@ const REPORTS: [&str; 13] = [
 #[test]
 #[ignore = "loads two million posted moves into an isolated PostgreSQL test database"]
 fn compare_all_reports() {
-    big_stack(compare);
+    big_stack(|| compare(false));
+}
+
+#[test]
+#[ignore = "loads a synthetic ledger into an isolated PostgreSQL test database"]
+fn compare_dashboard() {
+    big_stack(|| compare(true));
 }
 
 #[derive(Debug, PartialEq)]
@@ -48,7 +54,7 @@ async fn render(tx: &mut Transaction, options: &Json) -> Output {
     Output::Report(result)
 }
 
-async fn compare() {
+async fn compare(dashboard: bool) {
     let n = std::env::var("ERP_HTAP_BENCH_ROWS").map_or(2_000_000, |v| v.parse::<i32>().unwrap());
     assert!((1000..=2_000_000).contains(&n));
     let (db, orm, company) = install_reports().await;
@@ -56,6 +62,11 @@ async fn compare() {
         .await
         .unwrap();
     let b = books(&mut tx, company).await;
+    let bank = if dashboard {
+        Some(journal(&mut tx, company, "DAILY", "bank", Some(b.bank)).await)
+    } else {
+        None
+    };
     let cash = account(&mut tx, company, "102901", "asset_cash").await;
     let vat = account(&mut tx, company, "251901", "liability_current").await;
     let country = xml_id(&mut tx, "base", "fr").await;
@@ -211,6 +222,51 @@ async fn compare() {
         started.elapsed()
     );
     let secured = policy_orm(&db, &orm).await;
+    if let Some(bank) = bank {
+        // Toggle the daily optimization alone. Both paths retain the same
+        // monthly HTAP projections, reader permissions and posted ledger.
+        let mut expected = None;
+        for daily in [false, true] {
+            conn.batch_execute(if daily {
+                "ALTER TABLE erp_htap.hidden_daily RENAME TO account_move_line_daily"
+            } else {
+                "ALTER TABLE erp_htap.account_move_line_daily RENAME TO hidden_daily"
+            })
+            .await
+            .unwrap();
+            for round in 0..5 {
+                let mut tx = secured
+                    .begin(erp_orm::UserId::new(reader).unwrap())
+                    .await
+                    .unwrap();
+                let journals = tx
+                    .env()
+                    .records("account.journal")
+                    .unwrap()
+                    .search(&mut tx, &Domain::TRUE)
+                    .await
+                    .unwrap();
+                assert!(journals.ids().contains(&bank));
+                tx.capture_statements(true);
+                let start = Instant::now();
+                let cards = journals.cells(&mut tx, "dashboard_card").await.unwrap();
+                let ms = start.elapsed().as_secs_f64() * 1000.;
+                assert_eq!(
+                    tx.captured()
+                        .iter()
+                        .any(|s| s.contains("FROM erp_htap.account_move_line_daily")),
+                    daily
+                );
+                assert_eq!(expected.get_or_insert_with(|| cards.clone()), &cards);
+                eprintln!(
+                    "dashboard journals={} round={round} daily={daily} {ms:.2}ms",
+                    journals.len()
+                );
+                tx.rollback().await.unwrap();
+            }
+        }
+        return;
+    }
     let mut expected = Vec::new();
     let mut filtered = Vec::new();
     let mut samples = vec![[Vec::<f64>::new(), Vec::new()]; REPORTS.len()];
