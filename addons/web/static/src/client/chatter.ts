@@ -40,6 +40,8 @@ export interface ChatterOptions {
   readonly model: string;
   /** The record id, or undefined if unsaved. */
   readonly recordId?: number;
+  /** Start the record's attachment panel expanded. */
+  readonly openAttachments?: boolean;
   readonly threadSocket?: { company: number; companies?: readonly number[]; csrf: string; retry: readonly [number, number] };
   /** The RPC client to fetch store topics and post messages. */
   readonly rpc: RpcClient;
@@ -276,6 +278,8 @@ export class Chatter {
   #pager?: ThreadPager;
   #ref?: ThreadRef;
   #locate?: (id: number) => Promise<void>;
+  /** The same upload and refresh path as the file picker, available only on saved records. */
+  readonly attachFiles?: (files: readonly File[]) => Promise<void>;
   private statusArea?: HTMLElement;
   private disposed = false;
   readonly #uploads = new AbortController();
@@ -331,7 +335,8 @@ export class Chatter {
     recordFileInput.hidden = true;
 
     const filesPanel = el("div", undefined, "erp-mail-chatter-files-panel");
-    filesPanel.hidden = true;
+    filesPanel.hidden = !options.openAttachments;
+    paperclipBtn.setAttribute("aria-expanded", String(!filesPanel.hidden));
 
     const filesToolbar = el("div", undefined, "erp-mail-chatter-files-toolbar");
     const attachFilesBtn = el("button", "Attach files", "erp-mail-chatter-attach-files-btn erp-chatter-btn");
@@ -480,10 +485,14 @@ export class Chatter {
       recordFileInput.click();
     });
 
-    recordFileInput.addEventListener("change", async () => {
-      const files = Array.from(recordFileInput.files ?? []);
-      recordFileInput.value = "";
-      if (files.length === 0) return;
+    this.attachFiles = async files => {
+      if (this.disposed || files.length === 0) return;
+      filesPanel.hidden = false;
+      paperclipBtn.setAttribute("aria-expanded", "true");
+      if (attachFilesBtn.disabled) {
+        showInline(new ClientError("validation", "Wait for the current upload to finish."));
+        return;
+      }
       attachFilesBtn.disabled = true;
       // Files that went through are shown even when a later one failed, or the user would upload them again.
       let attached = 0;
@@ -507,6 +516,11 @@ export class Chatter {
         clearInline();
       }
       attachFilesBtn.disabled = false;
+    };
+    recordFileInput.addEventListener("change", () => {
+      const files = Array.from(recordFileInput.files ?? []);
+      recordFileInput.value = "";
+      void this.attachFiles!(files);
     });
 
     // One delete at a time; the buttons lock only once the user confirmed, so the keyboard focus stays on the one pressed.

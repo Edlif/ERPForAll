@@ -7282,7 +7282,7 @@ export class HumanApp {
       debug: this.debug,
       composeEmail: () => runFormAction(() => clickButton({ kind: "button", name: "action_open_external_email", label: "Email", variant: "secondary", confirm: null, invisible: null })),
       numericLocale: this.numericLocale, signal: this.lifetime.signal, form, state, view, headerHost, smartHost, asideHost, chatterHost, rpc: this.rpc, context: context,
-      canEdit, recordEvents: true,
+      canEdit, recordEvents: true, ...(hasChatter ? { saveForAttachments: trySave } : {}),
       ...(this.threadReconnect && { threadSocket: this.threadPolicy(this.threadReconnect) }),
       messagingStore: this.getMessagingStore(), uid: this.userId, userName: this.userName,
       run: job => changes.run(job), hold: work => changes.hold(work), report: error => this.reportError(error), messages: this.messages, editorLocale: this.editorLocale,

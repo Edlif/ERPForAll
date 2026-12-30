@@ -67,7 +67,7 @@ function over(kind: "inputBytes" | "outputBytes" | "nodes" | "depth"): never {
 function escaped(text: string): string { return text.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;"); }
 
 /** Reconstruct a fresh safe clone; no parsed node can become live editor content. */
-function reconstruct(document: Document, source: Node, limits: HtmlEditorLimits, mode: Mode): { fragment: DocumentFragment; simplified: boolean } {
+function reconstruct(document: Document, source: Node, limits: HtmlEditorLimits, mode: Mode, imageSources?: string[]): { fragment: DocumentFragment; simplified: boolean } {
   const fragment = document.createDocumentFragment();
   const strict = mode === "initial" || mode === "export";
   const stack: { node: ChildNode; parent: Node; depth: number }[] = [];
@@ -104,6 +104,8 @@ function reconstruct(document: Document, source: Node, limits: HtmlEditorLimits,
     const known = (name === "span" ? inlineSpan : vocabulary.has(name)) || (mode === "preview" && tableTags.has(name));
     if (element.namespaceURI !== "http://www.w3.org/1999/xhtml" || !known) {
       if (strict) unsupported(mode);
+      // The host may offer local images as separate attachments. Never copy an image into the live tree.
+      if (mode === "paste" && name === "img" && element.namespaceURI === "http://www.w3.org/1999/xhtml") imageSources?.push(element.getAttribute("src") ?? "");
       simplified = true;
       // Active/foreign subtrees disappear; ordinary unknown wrappers lose formatting only.
       if (element.namespaceURI === "http://www.w3.org/1999/xhtml" && !active.has(name) && node.firstChild !== null) {
@@ -186,7 +188,7 @@ export function assertStableHtml(document: Document, html: string, limits: HtmlE
 }
 
 /** Admit an ordinary untrusted string through one inert parser and fresh allowlist reconstruction. */
-export function admitHtml(document: Document, source: unknown, limits: HtmlEditorLimits, mode: "initial" | "paste"): { fragment: DocumentFragment; html: string; simplified: boolean } {
+export function admitHtml(document: Document, source: unknown, limits: HtmlEditorLimits, mode: "initial" | "paste", imageSources?: string[]): { fragment: DocumentFragment; html: string; simplified: boolean } {
   const checked = htmlEditorLimits(limits);
   if (typeof source !== "string") throw new ClientError("validation", "HTML editor value must be a string.");
   if (mode !== "initial" && mode !== "paste") throw new ClientError("validation", "HTML editor admission mode must be initial or paste.");
@@ -209,7 +211,7 @@ export function admitHtml(document: Document, source: unknown, limits: HtmlEdito
     if (cursor < source.length && source[cursor] !== ">") omittedMarkup = true;
   }
   if (omittedMarkup && mode === "initial") unsupported(mode);
-  const result = reconstruct(document, parseInert(document, source), checked, mode);
+  const result = reconstruct(document, parseInert(document, source), checked, mode, imageSources);
   result.simplified ||= omittedMarkup;
   const html = serialize(result.fragment);
   if (html === "") result.fragment.replaceChildren();

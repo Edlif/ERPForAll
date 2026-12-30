@@ -91,7 +91,7 @@
             </page>
           </notebook>
         </sheet>
-        <chatter/>
+        <chatter open_attachments="1"/>
       </form>
     </field>
   </record>

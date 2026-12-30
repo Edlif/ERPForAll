@@ -5,6 +5,7 @@ import { RpcClient } from "../src/client/transport.js";
 import { Chatter } from "../src/client/chatter.js";
 import { RecordForm } from "../src/client/record-form.js";
 import { RecordState } from "../src/client/record.js";
+import { MessageServices } from "../src/client/messages.js";
 import { refuseInvalidAttachmentRequest } from "./fixtures/attachment-upload.js";
 import "../src/client/fields.js";
 import type { Field, Node, View } from "../src/client/metadata.js";
@@ -239,6 +240,72 @@ test("a file over the upload cap is refused before it is read", async () => {
   expect(calls.some((c) => c.endsWith("/thread_attach"))).toBe(false);
   expect(alertText()).toContain("upload limit");
   chatter.dispose();
+});
+
+test("project update screenshots require confirmation, a successful save and the saved thread", async () => {
+  HTMLDialogElement.prototype.showModal ??= function () { this.open = true; };
+  HTMLDialogElement.prototype.close ??= function () { this.open = false; };
+  const field: Field = { name: "description", kind: "html", label: "Description", readonly: false, required: false, selection: null, relation: null, relationField: null };
+  const nodes: Node[] = [{ kind: "root", children: [
+    { kind: "sheet", children: [{ kind: "field", field, label: field.label, widget: "html" }] },
+    { kind: "chatter", reloadOnPost: false, reloadOnAttachment: false, reloadOnActivity: false, reloadOnFollower: false, openAttachments: true, hasActivities: false },
+  ] }];
+  const view: View = { type: "form", mode: "record", nodes, fields: [field] };
+  const report = vi.fn(), attachments: Att[] = [], writes: unknown[] = [];
+  const rpc = new RpcClient(async (p, init) => {
+    if (path(p).endsWith("/project.update/web_save")) { writes.push("save"); return json([{ id: 7, description: false }]); }
+    if (path(p).endsWith("/ir.attachment/erp_upload_limits")) return json({ max_file_bytes: 32, inline_max_bytes: 32 });
+    if (path(p).endsWith("/project.update/thread_attach")) {
+      const args = JSON.parse(String(init?.body));
+      writes.push(args);
+      const id = 91 + attachments.length;
+      attachments.push({ id, name: args.name, mimetype: args.mimetype });
+      return json({ attachment_id: id, name: args.name, mimetype: args.mimetype, file_size: 1 });
+    }
+    return threadAnswer([], attachments);
+  }, report);
+  const state = new RecordState(rpc, "project.update", [field], {});
+  const form = document.createElement("form"), chatterHost = document.createElement("aside");
+  host.append(form, chatterHost);
+  const messages = new MessageServices(document.body, report);
+  let valid = false;
+  const surface = new RecordForm({
+    form, state, view, rpc, context: {}, chatterHost, messagingStore: freshStore(), messages,
+    run: job => { void job().catch(report); }, report, openRecord: async () => {}, change: () => {}, button: () => {},
+    stage: (key, value) => state.change(key, value), commit: async () => {},
+    saveForAttachments: async () => { if (!valid) return false; await state.save(); surface.render(); return true; },
+  });
+  const drop = () => {
+    const event = new Event("drop", { bubbles: true, cancelable: true });
+    Object.defineProperty(event, "dataTransfer", { value: { files: [new File(["x"], "plan.png", { type: "image/png" })] } });
+    form.querySelector(".html-editor-content")!.dispatchEvent(event);
+    return [...document.querySelectorAll<HTMLButtonElement>(".message-dialog-footer button")];
+  };
+  try {
+    surface.render();
+    drop()[0]!.click();
+    await settle();
+    expect(writes).toEqual([]);
+    drop().at(-1)!.click();
+    await settle();
+    expect(writes).toEqual([]);
+    valid = true;
+    const save = drop().at(-1)!;
+    expect(save.textContent).toBe("Save and attach");
+    save.click();
+    await vi.waitFor(() => expect(chatterHost.querySelector('img[src="/erp/content/91"]')).not.toBeNull());
+    expect(chatterHost.querySelector<HTMLElement>(".erp-mail-chatter-files-panel")!.hidden).toBe(false);
+    const attach = drop().at(-1)!;
+    expect(attach.textContent).toBe("Attach");
+    attach.click();
+    await vi.waitFor(() => expect(writes).toHaveLength(3));
+    const upload = expect.objectContaining({ ids: [7], name: "plan.png", mimetype: "image/png", data: "eA==" });
+    expect(writes).toEqual(["save", upload, upload]);
+    expect(report).not.toHaveBeenCalled();
+  } finally {
+    surface.dispose();
+    messages.dispose();
+  }
 });
 
 function formFixture(opts: { dirty: boolean; notify?: (message: string) => void }) {

@@ -822,8 +822,10 @@ export function richNotes(environment: EditorEnvironment, changed: (html: string
 
 The public-contract test and compiled browser fixture exercise this factory shape. The component
 returns an ordinary untrusted HTML string, never runtime `Markup` or a server sanitizer token.
-The caller owns record validation, save/discard, transport and error presentation. HTML metadata
-and general field-widget admission remain unavailable until the canonical field integration.
+The caller owns record validation, save/discard, transport and error presentation. The optional
+`attachImages(files)` handler receives pasted or dropped PNG, JPEG, GIF and WebP files separately
+from the document. Rich paste can extract up to ten embedded base64 images within the input limit.
+The editor never loads external images or includes images in exported HTML.
 A failed owner callback retains the draft. Pending asynchronous notifications keep one in-flight
 callback and one latest draft; replacement and disposal suppress stale completion presentation.
 A callback's completion is not a saved-record acknowledgment, and uncertain writes are not retried.

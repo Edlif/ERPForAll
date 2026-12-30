@@ -378,6 +378,13 @@ fn the_deadline_report_is_named_after_what_it_shows() {
     }
 }
 
+#[test]
+fn project_updates_show_report_images_alongside_the_summary() {
+    let views = include_str!("../views/project_update_views.xml");
+    assert!(views.contains(r#"<field name="description" widget="html"/>"#));
+    assert!(views.contains(r#"<chatter open_attachments="1"/>"#));
+}
+
 /// The task board shows the selected project's own stages.
 #[test]
 fn the_task_board_is_scoped_by_project() {

@@ -90,6 +90,7 @@ export class RecordForm {
     uid?: number;
     userName?: string;
     composeEmail?: () => void;
+    saveForAttachments?(): Promise<boolean>;
     run(job: () => Promise<void>): void; report(error: unknown): void;
     /** Handed to the field widgets (`hold` of the widget environment). */
     hold?(work: Promise<void>): void;
@@ -158,6 +159,28 @@ export class RecordForm {
     const mount = this.chatterMount;
     if (!mount || this.chatterReloading || mount.id !== this.env.state.id) return;
     mount.chatter.refresh().catch(error => { if (!this.dead) this.env.report(error); });
+  }
+  /** The user must agree to saving a draft and sharing files with readers of the record. */
+  private attachImages(files: readonly File[]): void {
+    const { state, messages, saveForAttachments } = this.env;
+    if (!messages || !saveForAttachments || !this.chatterMount) throw new ClientError("unsupported", "This form cannot attach images.");
+    const epoch = this.epoch, id = state.id;
+    const current = () => !this.dead && !this.disabled && !this.saving && !this.readMode && epoch === this.epoch && id === state.id;
+    this.env.run(async () => {
+      if (!current()) return;
+      const save = id === undefined || state.dirty || this.needsCommit();
+      const decision = await messages.dialogs.confirm({
+        title: "Attach images?",
+        message: `${save ? "Save this record and attach" : "Attach"} ${files.length} ${files.length === 1 ? "image" : "images"} in the attachments panel? Anyone who can read the record can see the files.`,
+        confirmLabel: save ? "Save and attach" : "Attach",
+      }).result;
+      if (decision !== "confirm" || !current()) return;
+      if (save && !await saveForAttachments()) return;
+      if (this.dead) return;
+      const mount = this.chatterMount;
+      if (!state.id || mount?.id !== state.id || !mount.chatter.attachFiles) throw new ClientError("validation", "Save this record before attaching images.");
+      await mount.chatter.attachFiles(files);
+    });
   }
   /** Whether the form shows its saved record read-first; the owner renders again after a change. */
   get mode(): "read" | "edit" { return this.readMode ? "read" : "edit"; }
@@ -363,6 +386,7 @@ export class RecordForm {
         },
         openRecord: this.env.openRecord, ...(this.env.views ? { views: this.env.views } : {}),
         ...(this.env.navigation ? { navigate: this.env.navigation.navigate, openAction: this.env.navigation.openAction } : {}),
+        ...(this.env.saveForAttachments && node.field.kind === "html" ? { attachImages: (files: readonly File[]) => this.attachImages(files) } : {}),
         draft: {
           stage: value => {
             const current = this.effective.get(source) ?? node;
@@ -463,6 +487,7 @@ export class RecordForm {
         host: slot,
         model: state.model,
         recordId: state.id,
+        openAttachments: node.openAttachments,
         rpc: this.env.rpc,
         ...(this.env.composeEmail && state.model !== "discuss.channel" ? { composeEmail: this.env.composeEmail } : {}),
         store: this.env.messagingStore,

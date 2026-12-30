@@ -83,6 +83,8 @@ export interface WidgetEnvironment extends FieldWidgetProps {
   onRecordEvent?(listener: (event: RecordEvent) => void): () => void;
   /** Draft editors stage synchronously; their owner commits onchange on blur or Save. */
   draft?: { stage(value: unknown): void; commit(): void };
+  /** Offer screenshots as record attachments without embedding arbitrary HTML. */
+  attachImages?(files: readonly File[]): void;
   messages?: MessageServices;
   /** Validated bootstrap display settings; kept separate from the RPC context. */
   editorLocale?: EditorLocale;
