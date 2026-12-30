@@ -6,7 +6,7 @@
 mod installed;
 
 use erp_addon_web::metadata_test_support::{test_get_views, test_load_action_views};
-use erp_orm::WebReadGroup;
+use erp_orm::{UserId, WebReadGroup};
 use erp_sdk::{
     Cell, Command, Date, Decimal, Domain, Env, Operator, RawVals, Records, SUPERUSER_ID,
     Transaction, Value, serde_json::json,
@@ -139,14 +139,30 @@ fn headings(result: Value, field: &str) -> Vec<(Value, Value)> {
 #[test]
 fn chart_groups_accounts_by_category_then_type_without_parent_accounts() {
     big_stack(|| async {
-        let (_db, orm) = install("account").await;
+        let (db, orm) = install("account").await;
         let mut tx = erp_testkit::begin_audited_fixture(&orm, SUPERUSER_ID)
             .await
             .unwrap();
         let company = xml_id(&mut tx, "base", "main_company").await;
-        let env = tx.env().with_company(company).unwrap();
         let action = xml_id(&mut tx, "account", "action_account_form").await;
         let search = xml_id(&mut tx, "account", "view_account_search").await;
+        let group = xml_id(&mut tx, "account", "group_account_readonly").await;
+        let reader = installed::user(&mut tx, company, group, "chart-reader").await;
+        for (code, kind) in [
+            ("3000", "equity"),
+            ("2000", "liability_current"),
+            ("1200", "asset_current"),
+            ("1100", "asset_cash"),
+        ] {
+            account(&mut tx, company, code, kind).await;
+        }
+        tx.commit().await.unwrap();
+
+        let orm = installed::policy_orm(&db, &orm).await;
+        let mut tx = erp_testkit::begin_audited_fixture(&orm, UserId::new(reader).unwrap())
+            .await
+            .unwrap();
+        let env = tx.env().with_company(company).unwrap();
         let chart = test_load_action_views(&env, &mut tx, action, 32 * 1024 * 1024)
             .await
             .unwrap();
@@ -193,14 +209,6 @@ fn chart_groups_accounts_by_category_then_type_without_parent_accounts() {
             );
         }
 
-        for (code, kind) in [
-            ("3000", "equity"),
-            ("2000", "liability_current"),
-            ("1200", "asset_current"),
-            ("1100", "asset_cash"),
-        ] {
-            account(&mut tx, company, code, kind).await;
-        }
         let accounts = env.records("account.account").unwrap();
         let groups = accounts
             .web_read_group(
