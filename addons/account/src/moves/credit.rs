@@ -395,7 +395,7 @@ pub(super) async fn check_posting(
                 OR (m.move_type='in_invoice' AND s.move_type='in_refund'))
               AND (NOT m.price_only_credit OR m.amount_total<>0)) IS TRUE
          FROM account_move m
-         LEFT JOIN account_move_line l ON l.move_id=m.id AND l.display_type='product'
+         LEFT JOIN account_move_line l ON l.move_id=m.id AND l.move_id=ANY($1::bigint[]) AND l.display_type='product'
          LEFT JOIN account_move_line o ON o.id=l.analytic_reversal_line_id
          LEFT JOIN account_move s ON s.id=o.move_id
          WHERE m.id=ANY($1::bigint[]) AND m.move_type<>'entry'

@@ -34,6 +34,9 @@ use crate::locking::{
 };
 use crate::numbering::{LockWait, NumberRequest, assign_numbers};
 
+mod queue;
+pub use queue::posting_job_kinds;
+
 /// Strips only `default_*` keys from `env`, preserving caller `allowed_company_ids`, `tz`, `lang`,
 /// and `active_test`.
 pub(crate) fn strip_default_context(env: &Env) -> Env {
@@ -364,6 +367,7 @@ struct Header {
     historical_depreciation: bool,
     issued_recognition: bool,
     full_reversal_of: Option<i64>,
+    credit_control: bool,
     tax_rate_note: Option<String>,
     closing: bool,
 }
@@ -409,6 +413,7 @@ impl Header {
 /// What the posting reads of the lines of one entry.
 #[derive(Default)]
 struct LineFacts {
+    linked_product: bool,
     native_allocations: bool,
     controlling_input: bool,
     asset_input: bool,
@@ -682,7 +687,14 @@ async fn post_authorized(
         }
         if headers.iter().any(|h| crate::invoice::is_invoice(&h.move_type)) {
             let () = moves.call(tx, "_prepare_order_advances", (false,)).await?;
-            super::credit::check_posting(tx, moves, ids).await?;
+            // Only a controlled credit or a product referencing an original
+            // can reach the credit checks. Keep the complete batch for the
+            // cumulative limits, even when only one invoice has a link.
+            if headers.iter().any(|h| h.credit_control || h.full_reversal_of.is_some())
+                || facts.values().any(|f| f.linked_product)
+            {
+                super::credit::check_posting(tx, moves, ids).await?;
+            }
         }
         let mut vendor_dates = BTreeMap::<Date, Vec<i64>>::new();
         let mut customer_dates = BTreeMap::<Date, Vec<i64>>::new();
@@ -810,25 +822,19 @@ async fn post_authorized(
             .map(|h| h.id)
             .collect();
         crate::partner_rank::increase_ranks(tx, &documents).await?;
-        crate::recurring::origin::generate_for_moves(tx, moves.env(), &documents).await?;
+        if inputs.service_period {
+            crate::recurring::origin::generate_for_moves(tx, moves.env(), &documents).await?;
+        }
         invalidate(tx, moves).await?;
-        if !documents.is_empty() {
-            // A document without a total has nothing to match, so no settlement sets its status.
-            let settled = tx
-                .query(
-                    "SELECT id::int8 FROM account_move \
-                     WHERE id = ANY($1::int8[]) AND amount_total = 0 ORDER BY id",
-                    &[&documents],
-                )
-                .await?
-                .iter()
-                .map(|row| row.try_get(0).map_err(db))
-                .collect::<Result<Vec<i64>>>()?;
-            if !settled.is_empty() {
-                crate::reconcile::refresh_moves(tx, &settled).await?;
-                tx.invalidate_model("account.move", Some(&["amount_residual", "payment_state"]))
-                    .await?;
-            }
+        // Only zero-total documents need a status refresh without a settlement.
+        let settled: Vec<_> = documents
+            .into_iter()
+            .filter(|id| inputs.zero_totals.binary_search(id).is_ok())
+            .collect();
+        if !settled.is_empty() {
+            crate::reconcile::refresh_moves(tx, &settled).await?;
+            tx.invalidate_model("account.move", Some(&["amount_residual", "payment_state"]))
+                .await?;
         }
         for header in &headers {
             if let Some(original) = header.full_reversal_of {
@@ -2253,7 +2259,8 @@ async fn read_headers(tx: &mut Transaction, ids: &[i64]) -> Result<Vec<Header>> 
              m.origin_payment_id IS NOT NULL, COALESCE(co.allow_posted_reset, false), \
              EXISTS (SELECT 1 FROM account_asset_depreciation_line dl WHERE dl.move_id=m.id AND dl.history_ref IS NOT NULL), \
              EXISTS (SELECT 1 FROM account_recurring_period rp WHERE rp.move_id=m.id), m.full_reversal_of_id::int8, \
-             m.tax_rate_note::text, COALESCE(m.is_closing_entry, false) \
+             m.tax_rate_note::text, COALESCE(m.is_closing_entry, false), \
+             m.reversal_control_account_id IS NOT NULL OR COALESCE(m.price_only_credit, false) \
              FROM account_move m \
              JOIN res_company co ON co.id = m.company_id \
              JOIN account_journal j ON j.id = m.journal_id \
@@ -2297,6 +2304,7 @@ async fn read_headers(tx: &mut Transaction, ids: &[i64]) -> Result<Vec<Header>> 
             full_reversal_of: row.try_get(20).map_err(db)?,
             tax_rate_note: row.try_get(21).map_err(db)?,
             closing: row.try_get(22).map_err(db)?,
+            credit_control: row.try_get(23).map_err(db)?,
         });
     }
     Ok(headers)
@@ -2339,7 +2347,8 @@ async fn line_facts(tx: &mut Transaction, headers: &[Header]) -> Result<BTreeMap
                        l.display_type='product' AND coalesce(a.internal_group,'')='expense')),false), \
              COALESCE(bool_or(l.asset_id IS NOT NULL),false), \
              COALESCE(bool_or(l.trading_partner_company_id IS NOT NULL AND \
-                  l.trading_partner_company_id IS DISTINCT FROM original.trading_partner_company_id),false) \
+                  l.trading_partner_company_id IS DISTINCT FROM original.trading_partner_company_id),false), \
+             COALESCE(bool_or(l.display_type='product' AND l.analytic_reversal_line_id IS NOT NULL),false) \
              FROM unnest($1::int8[], $3::int8[], $4::text[]) AS m(id, company_id, move_type) \
              JOIN res_company co ON co.id = m.company_id \
              LEFT JOIN account_move_line l ON l.move_id = m.id AND l.move_id = ANY($1::int8[]) \
@@ -2364,6 +2373,7 @@ async fn line_facts(tx: &mut Transaction, headers: &[Header]) -> Result<BTreeMap
                 controlling_input: row.try_get(8).map_err(db)?,
                 asset_input: row.try_get(9).map_err(db)?,
                 consolidation_input: row.try_get(10).map_err(db)?,
+                linked_product: row.try_get(11).map_err(db)?,
             },
         );
     }
@@ -2747,6 +2757,9 @@ pub(super) fn text_cell(text: &str) -> Cell {
 }
 
 struct PostedInputs {
+    // Either endpoint must trigger validation, including incomplete periods.
+    service_period: bool,
+    zero_totals: Vec<i64>,
     analytic: bool,
     asset: bool,
 }
@@ -2772,14 +2785,17 @@ async fn set_state(
                                    WHEN $3::varchar = 'draft' THEN NULLIF(tax_date, invoice_date) \
                                    ELSE tax_date END, \
                    write_date = (now() AT TIME ZONE 'UTC') \
-                   FROM v WHERE account_move.id = v.id AND account_move.id = ANY($1::int8[]) RETURNING account_move.id), \
+                   FROM v WHERE account_move.id = v.id AND account_move.id = ANY($1::int8[]) RETURNING account_move.id, account_move.amount_total), \
              l AS (UPDATE account_move_line SET parent_state = $3, date = v.date, write_uid = $4, \
                    write_date = (now() AT TIME ZONE 'UTC') \
                    FROM v WHERE account_move_line.move_id = v.id AND account_move_line.move_id = ANY($1::int8[]) \
                    RETURNING analytic_account_id IS NOT NULL OR analytic_distribution IS NOT NULL \
-                             OR analytic_reversal_line_id IS NOT NULL AS analytic, asset_id IS NOT NULL AS asset) \
+                             OR analytic_reversal_line_id IS NOT NULL AS analytic, asset_id IS NOT NULL AS asset, \
+                             display_type = 'product' AND (service_start_date IS NOT NULL \
+                                 OR service_end_date IS NOT NULL) AS service_period) \
              SELECT (SELECT count(*) FROM m)::int8, COALESCE(bool_or(analytic),false), \
-                    COALESCE(bool_or(asset),false) FROM l",
+                    COALESCE(bool_or(asset),false), COALESCE(bool_or(service_period),false), \
+                    ARRAY(SELECT id::int8 FROM m WHERE amount_total = 0 ORDER BY id) FROM l",
             &[&ids, &dates, &state, &uid],
         )
         .await?;
@@ -2794,6 +2810,8 @@ async fn set_state(
         )));
     }
     Ok(PostedInputs {
+        service_period: row.try_get(3).map_err(db)?,
+        zero_totals: row.try_get(4).map_err(db)?,
         analytic: row.try_get(1).map_err(db)?,
         asset: row.try_get(2).map_err(db)?,
     })
@@ -2885,11 +2903,16 @@ async fn number(
     } else {
         let ids: Vec<i64> = assigned.iter().map(|a| a.document_id).collect();
         let names: Vec<&str> = assigned.iter().map(|a| a.name.as_str()).collect();
+        // Restrict numbering to the destination partitions even for a batch
+        // spanning multiple journals or shifted out of a locked period.
+        let mut posted_dates: Vec<_> = requests.iter().map(|r| r.date).collect();
+        posted_dates.sort_unstable();
+        posted_dates.dedup();
         tx.execute(
             "UPDATE account_move SET name = v.name \
              FROM unnest($1::int8[], $2::text[]) AS v(id, name) WHERE account_move.id = v.id \
-             AND account_move.id = ANY($1::int8[])",
-            &[&ids, &names],
+             AND account_move.id = ANY($1::int8[]) AND account_move.date = ANY($3::date[])",
+            &[&ids, &names, &posted_dates],
         )
         .await?
     };

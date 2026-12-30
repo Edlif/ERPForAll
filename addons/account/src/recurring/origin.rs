@@ -168,6 +168,8 @@ pub(crate) async fn generate_for_moves(
     if move_ids.is_empty() {
         return Ok(());
     }
+    // Bound both partitioned tables explicitly. PostgreSQL need not propagate
+    // the item array predicate through the join to the journal headers.
     let rows = tx
         .query(
             "SELECT l.id::int8, m.id::int8, m.move_type::text, m.date, COALESCE(m.name, '')::text, \
@@ -199,7 +201,8 @@ pub(crate) async fn generate_for_moves(
              LEFT JOIN account_recurring_entry terms ON terms.id = o.id \
               AND source.service_start_date = l.service_start_date \
               AND source.service_end_date = l.service_end_date \
-             WHERE l.move_id = ANY($1::int8[]) AND l.display_type = 'product' \
+             WHERE l.move_id = ANY($1::int8[]) AND m.id = ANY($1::int8[]) \
+               AND l.display_type = 'product' \
                AND (l.service_start_date IS NOT NULL OR l.service_end_date IS NOT NULL) \
                AND CASE WHEN l.analytic_reversal_line_id IS NULL THEN co.deferral_from_lines \
                         ELSE o.id IS NOT NULL END \

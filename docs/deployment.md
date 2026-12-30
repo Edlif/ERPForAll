@@ -900,6 +900,46 @@ duplicate name, unknown kind, or elevated kind is refused. Omitting the selector
 existing general runner behavior. Provide other workers for any other job kinds you need.
 Remove the new selector before rolling back to a binary that predates it.
 
+#### Invoice posting worker
+
+Upgrade the installed `account` addon with its matching server binary and views. On a separate
+serving node for the same database, use the normal protected server configuration with these
+top-level settings. Give the node its own bind address and node name. Keep it out of the
+interactive load balancer.
+
+```toml
+node_name = "invoice-posting"
+bind = "127.0.0.1:8078"
+jobs_run_in_app = true
+jobs_in_app_kinds = ["account.post_invoices"]
+```
+
+Start it with `erp server --config /etc/erp/posting.toml`. Verify readiness before offering queued
+posting. Keep the interactive nodes' built-in runner disabled or limit their existing job lists
+to other kinds. An unrestricted runner can also claim invoice jobs. Preserve a runner for
+other work such as approval decisions. Without an eligible runner, requests remain queued.
+
+Use **Queue Posting** on a draft or **Actions → Queue Invoice Posting** on up to 250 selected
+invoices, bills, receipts or credit notes. The JSON-2 method is `account.move/action_queue_post`
+with `{"ids":[17,18]}`. The response acknowledges queueing. Refresh the document to check
+posting or a pending review. **Confirm** and `action_post` still run synchronously.
+
+Use a direct user session. Queued jobs cannot retain an API key scope or impersonation.
+The worker rechecks write access and the current posting policy. If a policy requires interactive
+approval of the operation, use **Confirm** instead. Document review workflows still run as usual.
+
+A journal and its projected numbering period share one worker slot across nodes. Two independent
+groups can run at once when the database worker budget permits. The posting service still decides
+the final date and number under its normal locks. Synchronous posts can contend with queued posts.
+
+Each batch commits independently and contains at most five documents. Installations with
+posting review hooks use one document per job to allow individual approval requests.
+Identical live batches from the same user coalesce. Already posted documents are skipped.
+A cancelled or edited draft invalidates its batch. Inspect failed jobs of kind
+`account.post_invoices`, correct the drafts and queue the affected batch again.
+Drain or cancel pending jobs before a database restore or rollback. Draft revisions are
+local to the PostgreSQL database and do not survive a logical restore.
+
 ### Company SMTP relays
 
 On existing databases, follow the deployment upgrade procedure for `base`, `mail`, and the
