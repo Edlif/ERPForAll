@@ -133,6 +133,24 @@ async fn can_send(tx: &mut Transaction, env: &Env, campaign: &Records) -> Result
 #[methods(Mailing, addon = "mass_mailing")]
 impl Mailing {
     #[method(override)]
+    async fn default_get(
+        this: &RecordSet<Mailing>,
+        tx: &mut Transaction,
+        fields: Vec<String>,
+        sup: Super,
+    ) -> Result<erp_sdk::ValueMap> {
+        let wants_company = fields.iter().any(|field| field == "company_id");
+        let mut values: erp_sdk::ValueMap = sup.call(tx, this.as_records(), (fields,)).await?;
+        if wants_company
+            && !values.contains_key("company_id")
+            && let Some(id) = this.env().company_id()?
+        {
+            values.insert("company_id".into(), Value::Int(id));
+        }
+        Ok(values)
+    }
+
+    #[method(override)]
     async fn create(
         this: &RecordSet<Mailing>,
         tx: &mut Transaction,

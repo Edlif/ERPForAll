@@ -837,7 +837,7 @@ impl HrEmployee {
         Ok(())
     }
 
-    /// `tz` defaults to the creating user's time zone, else the current company's.
+    /// Use the active company and the user's time zone unless a default was supplied.
     #[method(override)]
     async fn default_get(
         this: &RecordSet<HrEmployee>,
@@ -846,7 +846,14 @@ impl HrEmployee {
         sup: Super,
     ) -> Result<ValueMap> {
         let wants_tz = names.iter().any(|name| name == "tz");
-        let values = sup.call(tx, this.as_records(), (names,)).await?;
+        let wants_company = names.iter().any(|name| name == "company_id");
+        let mut values: ValueMap = sup.call(tx, this.as_records(), (names,)).await?;
+        if wants_company
+            && !values.contains_key("company_id")
+            && let Some(id) = this.env().company_id()?
+        {
+            values.insert("company_id".into(), Value::Int(id));
+        }
         crate::with_default_tz(tx, this.env(), wants_tz, values).await
     }
 

@@ -232,6 +232,45 @@ fn run<F: Future<Output = ()> + 'static>(test: impl FnOnce() -> F + Send + 'stat
         .unwrap();
 }
 
+#[test]
+fn employee_form_defaults_to_the_active_company_without_replacing_action_defaults() {
+    run(|| async {
+        let (db, orm) = cloned_installed().await;
+        let (company, _, officer, _, _) = attendance::people(&db, &orm).await;
+        let mut tx = orm
+            .begin(erp_sdk::UserId::new(officer).unwrap())
+            .await
+            .unwrap();
+        let employees = tx.env().records("hr.employee").unwrap();
+        let defaults = employees
+            .default_get(&mut tx, &["company_id", "tz"])
+            .await
+            .unwrap();
+        assert_eq!(defaults.get("company_id"), Some(&Value::Int(company)));
+        let explicit = employees
+            .with_context([("default_company_id", Value::False)])
+            .default_get(&mut tx, &["company_id"])
+            .await
+            .unwrap();
+        assert_eq!(explicit.get("company_id"), Some(&Value::False));
+        assert!(
+            !employees
+                .default_get(&mut tx, &["name"])
+                .await
+                .unwrap()
+                .contains_key("company_id")
+        );
+        let employee = create(&mut tx, "hr.employee", named("Contoh")).await;
+        assert_eq!(
+            cell(&mut tx, "hr.employee", employee, "company_id").await,
+            Cell::Id(company)
+        );
+        tx.rollback().await.unwrap();
+        drop(tx);
+        db.cleanup().await.unwrap();
+    });
+}
+
 /// `get_org_chart` lists the manager chain and at most `hr.max_org_chart_rows` direct reports,
 /// and reports how many there are and whether the list was cut.
 #[test]

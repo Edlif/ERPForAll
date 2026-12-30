@@ -562,6 +562,51 @@ fn run(body: impl Future<Output = ()> + Send + 'static) {
 }
 
 #[test]
+fn campaign_form_follows_the_active_company_and_honours_action_defaults() {
+    run(async {
+        let world = World::new().await;
+        let mut tx = world.begin(world.author).await;
+        let campaigns = tx.env().records("mailing.mailing").unwrap();
+        assert_eq!(
+            campaigns
+                .default_get(&mut tx, &["company_id"])
+                .await
+                .unwrap()
+                .get("company_id"),
+            Some(&Value::Int(world.company))
+        );
+        assert!(
+            !campaigns
+                .default_get(&mut tx, &["name"])
+                .await
+                .unwrap()
+                .contains_key("company_id")
+        );
+        tx.rollback().await.unwrap();
+        drop(tx);
+        let mut tx = world.office(&[world.second, world.company]).await;
+        let campaigns = tx.env().records("mailing.mailing").unwrap();
+        assert_eq!(
+            campaigns
+                .default_get(&mut tx, &["company_id"])
+                .await
+                .unwrap()
+                .get("company_id"),
+            Some(&Value::Int(world.second))
+        );
+        let explicit = campaigns
+            .with_context([("default_company_id", Value::Int(world.company))])
+            .default_get(&mut tx, &["company_id"])
+            .await
+            .unwrap();
+        assert_eq!(explicit.get("company_id"), Some(&Value::Int(world.company)));
+        tx.rollback().await.unwrap();
+        drop(tx);
+        world.db.cleanup().await.unwrap();
+    });
+}
+
+#[test]
 fn operators_check_cancel_resume_and_retry_a_campaign_themselves() {
     run(async {
         let world = World::new().await;
