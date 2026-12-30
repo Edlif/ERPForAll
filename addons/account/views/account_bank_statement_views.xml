@@ -40,7 +40,7 @@
               <field name="currency_id" readonly="1"/>
             </group>
             <group>
-              <field name="journal_id" readonly="1"/>
+              <field name="journal_id" readonly="1" domain="[('type','in',['bank','cash','credit'])]"/>
               <field name="partner_id" readonly="is_reconciled or move_id"/>
               <field name="matched_move_id" widget="account.bank_document_match" readonly="is_reconciled or move_id" invisible="matched_batch_id or matched_payment_id"/>
               <field name="more_move_ids" widget="many2many_tags" readonly="is_reconciled or move_id" invisible="not matched_move_id and not more_move_ids" domain="[('state','=','posted'),('payment_state','in',['not_paid','partial']),('move_type','in',['out_invoice','out_refund','in_invoice','in_refund','out_receipt','in_receipt'])]"/>
@@ -78,7 +78,7 @@
           <group>
             <group>
               <field name="statement_id" readonly="is_reconciled or move_id" domain="[('state','=','open'),('journal_id','=',journal_id)]"/>
-              <field name="journal_id" readonly="is_reconciled or move_id or statement_id"/>
+              <field name="journal_id" readonly="is_reconciled or move_id or statement_id" domain="[('type','in',['bank','cash','credit'])]"/>
               <field name="date" readonly="is_reconciled or move_id"/>
               <field name="ref" readonly="is_reconciled or move_id"/>
               <field name="amount" readonly="is_reconciled or move_id"/>
@@ -160,7 +160,7 @@
           </div>
           <group>
             <group>
-              <field name="journal_id" readonly="state != 'open'"/>
+              <field name="journal_id" readonly="state != 'open'" domain="[('type','in',['bank','cash','credit'])]"/>
               <field name="date" readonly="state != 'open'"/>
               <field name="company_id" readonly="1"/>
               <field name="currency_id" readonly="1"/>

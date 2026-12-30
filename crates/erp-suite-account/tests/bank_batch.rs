@@ -31,6 +31,11 @@ fn a_bank_line_settles_a_dollar_invoice_and_books_the_exchange_difference() {
 }
 
 #[test]
+fn cash_with_a_direct_counterpart_books_on_save_only_once() {
+    accounting::big_stack(book_direct_cash);
+}
+
+#[test]
 fn a_statement_keeps_its_transactions_in_its_account_and_continues_the_previous_one() {
     accounting::big_stack(keep_statements_apart);
 }
@@ -113,6 +118,148 @@ async fn refusal(record: &Records, tx: &mut Transaction, vals: RawVals) -> Strin
         .unwrap_err()
         .message()
         .to_owned()
+}
+
+async fn book_direct_cash() {
+    use accounting::*;
+    let (db, orm) = install().await;
+    let (mut tx, r) = rupiah_books(&orm, &[(d(2024, 1, 1), "16000")]).await;
+    let b = &r.books;
+    let cash = account(&mut tx, b.company, "101900", "asset_cash").await;
+    let till = journal(&mut tx, b.company, "CSH", "cash", Some(cash)).await;
+    let sale = journal(&mut tx, b.company, "SAL", "sale", Some(b.income)).await;
+    let (bank_journal, bank_account) = bank(&mut tx, b.company, "BNK", None, None).await;
+    tx.commit().await.unwrap();
+    drop(tx);
+    let mut tx = erp_testkit::begin_audited_fixture(&orm, erp_orm::SUPERUSER_ID)
+        .await
+        .unwrap();
+    let system = xml_id(&mut tx, "base", "group_system").await;
+    user(&mut tx, "cash-admin", b.company, &[system]).await;
+    let group = xml_id(&mut tx, "account", "group_account_user").await;
+    let accountant = user(&mut tx, "cash-accountant", b.company, &[group]).await;
+    tx.commit().await.unwrap();
+    drop(tx);
+    let policy = policy_orm(&db, &orm).await;
+    let mut tx = policy
+        .begin(erp_orm::UserId::new(accountant).unwrap())
+        .await
+        .unwrap();
+    let env = tx.env().with_company(b.company).unwrap();
+    let lines = env.records("account.bank.statement.line").unwrap();
+    let day = d(2024, 2, 5);
+    let payment = |journal| {
+        row(day, "Sale", "100")
+            .set_cell("journal_id", Cell::Id(journal))
+            .set_cell("counterpart_account_id", Cell::Id(b.income))
+    };
+    let invalid = refusal(&lines, &mut tx, payment(sale)).await;
+    assert!(invalid.contains("bank, cash or credit"), "{invalid}");
+    let invalid = refusal(
+        &env.records("account.bank.statement").unwrap(),
+        &mut tx,
+        RawVals::new()
+            .set_cell("journal_id", Cell::Id(sale))
+            .set_cell("date", Cell::Date(day)),
+    )
+    .await;
+    assert!(invalid.contains("bank, cash or credit"), "{invalid}");
+
+    // A self-offset would reconcile without changing cash. Reject the entire save,
+    // including the first receipt and the journal entry it already generated.
+    let invalid = tx
+        .savepoint(async |tx| {
+            lines
+                .create(
+                    tx,
+                    vec![
+                        payment(till),
+                        payment(till).set_cell("counterpart_account_id", Cell::Id(cash)),
+                    ],
+                )
+                .await
+        })
+        .await
+        .unwrap_err();
+    assert!(invalid.message().contains("cash journal's default account"));
+    let till_rows = Domain::field("journal_id").unwrap().eq(till);
+    for records in [&lines, &env.records("account.move").unwrap()] {
+        assert!(
+            records
+                .search(&mut tx, &till_rows)
+                .await
+                .unwrap()
+                .is_empty()
+        );
+    }
+    assert_eq!(account_balance(&mut tx, cash).await, Decimal::ZERO);
+
+    let saved = lines
+        .create(
+            &mut tx,
+            vec![
+                payment(till),
+                row(day, "Coffee", "-10").set_cell("journal_id", Cell::Id(till)),
+                payment(bank_journal),
+            ],
+        )
+        .await
+        .unwrap();
+    let receipt = saved.browse([saved.ids()[0]]).unwrap();
+    let fee = saved.browse([saved.ids()[1]]).unwrap();
+    let bank_row = saved.browse([saved.ids()[2]]).unwrap();
+    assert_eq!(
+        receipt.cell(&mut tx, "is_reconciled").await.unwrap(),
+        Cell::Bool(true)
+    );
+    let entry = receipt.related(&mut tx, "move_id").await.unwrap();
+    assert_eq!(string(&entry, &mut tx, "state").await, "posted");
+    assert_eq!(account_balance(&mut tx, cash).await, num("100"));
+    assert_eq!(account_balance(&mut tx, b.income).await, num("-100"));
+    assert_eq!(account_balance(&mut tx, bank_account).await, Decimal::ZERO);
+    for line in [&fee, &bank_row] {
+        assert_eq!(line.cell(&mut tx, "move_id").await.unwrap(), Cell::Null);
+    }
+    // A Reconcile button click saves the edits first. Do not post a second entry.
+    try_call(&receipt, &mut tx, "action_reconcile_line")
+        .await
+        .unwrap();
+    assert_eq!(
+        receipt.related(&mut tx, "move_id").await.unwrap().ids(),
+        entry.ids()
+    );
+    assert_eq!(account_balance(&mut tx, cash).await, num("100"));
+    let same_account = RawVals::new().set_cell("counterpart_account_id", Cell::Id(cash));
+    let invalid = write(&fee, &mut tx, same_account).await.unwrap_err();
+    assert!(invalid.message().contains("cash journal's default account"));
+    for field in ["counterpart_account_id", "move_id"] {
+        assert_eq!(fee.cell(&mut tx, field).await.unwrap(), Cell::Null);
+    }
+    write(
+        &fee,
+        &mut tx,
+        RawVals::new().set_cell("counterpart_account_id", Cell::Id(b.expense)),
+    )
+    .await
+    .unwrap();
+    assert_eq!(account_balance(&mut tx, cash).await, num("90"));
+    assert_eq!(account_balance(&mut tx, b.expense).await, num("10"));
+    try_call(&fee, &mut tx, "action_unreconcile_line")
+        .await
+        .unwrap();
+    write(
+        &fee,
+        &mut tx,
+        RawVals::new().set_cell("payment_ref", text("Updated")),
+    )
+    .await
+    .unwrap();
+    assert_eq!(fee.cell(&mut tx, "move_id").await.unwrap(), Cell::Null);
+    assert_eq!(account_balance(&mut tx, cash).await, num("100"));
+    tx.rollback().await.unwrap();
+    drop(policy);
+    drop(orm);
+    db.cleanup().await.unwrap();
 }
 
 async fn keep_statements_apart() {
@@ -297,6 +444,10 @@ async fn keep_statements_apart() {
                 .with_var("amount", amount)
                 .with_var("journal_id", ExprValue::Int(second));
             for (field, expected) in [
+                (
+                    "journal_id",
+                    "[('type','in',['bank','cash','credit'])]".to_owned(),
+                ),
                 (
                     "matched_payment_id",
                     format!(

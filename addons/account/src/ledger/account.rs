@@ -48,7 +48,12 @@ pub struct AccountAccount {
     )]
     pub name: Option<Arc<str>>,
     /// Display name combining the company-scoped code and the account name.
-    #[field(char, compute = "_compute_display_name", string = "Display Name")]
+    #[field(
+        char,
+        compute = "_compute_display_name",
+        search_method = "_search_display_name",
+        string = "Display Name"
+    )]
     pub display_name: Option<Arc<str>>,
     /// Description.
     #[field(text, translate = true)]
@@ -444,6 +449,40 @@ impl AccountAccount {
             out.set(index, AccountAccount::DISPLAY_NAME, label)?;
         }
         Ok(())
+    }
+
+    /// Match either component as before, and a pasted "code name" as a pair. Search the
+    /// code through its normal company-scoped field and the name in the caller's language.
+    #[search_method]
+    fn _search_display_name(
+        req: &FieldSearchRequest<'_>,
+        _ctx: &mut FieldSearchContext<'_>,
+    ) -> Result<Domain> {
+        use erp_sdk::domain::Value as D;
+        let op = req.operator().positive();
+        let value = req.operand();
+        let mut found = Domain::condition("name", op, value.clone())?
+            | Domain::condition("code", op, value.clone())?;
+        if matches!(op, Operator::Like | Operator::ILike) && !value.is_truthy() {
+            found = Domain::TRUE;
+        } else if let D::Str(label) = value
+            && let Some((code, name)) = label.trim().split_once(' ')
+            && super::code::code_is_valid(code)
+        {
+            let exact = if matches!(op, Operator::ILike | Operator::EqILike) {
+                Operator::EqILike
+            } else {
+                Operator::Eq
+            };
+            found = found
+                | (Domain::condition("code", exact, code)?
+                    & Domain::condition("name", op, name.trim_start())?);
+        }
+        Ok(if req.operator().is_negative() {
+            !found
+        } else {
+            found
+        })
     }
 
     /// A condition on the code matches the code row of the active company's tree: the row of an

@@ -1209,5 +1209,28 @@ async fn accounts_are_searched_by_their_code_in_the_active_company() {
         found.iter().map(|(id, _)| *id).collect::<Vec<_>>(),
         [shared]
     );
+    // The picker also accepts its complete label. Both parts must belong to the
+    // same account and the code must be from the active company's tree.
+    let label = found[0].1.as_deref().unwrap();
+    assert_eq!(label, "111201 Shared");
+    for (company, query, expected) in [
+        (root, label, vec![shared]),
+        (branch, "111201 shared", vec![shared]),
+        (other, label, vec![]),
+        (other, "222201 Shared", vec![shared]),
+        (root, "111201 Second", vec![]),
+        (root, "Second", vec![second]),
+        (root, "Without code", vec![plain]),
+    ] {
+        let results = accounts(&tx, company)
+            .name_search(&mut tx, query)
+            .await
+            .unwrap();
+        assert_eq!(
+            results.iter().map(|(id, _)| *id).collect::<Vec<_>>(),
+            expected,
+            "{query}"
+        );
+    }
     tx.rollback().await.unwrap();
 }

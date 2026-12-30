@@ -151,6 +151,19 @@ async fn display_name(tx: &mut Transaction, record: &Records) -> Result<String> 
     }
 }
 
+// Picker domains do not constrain imports or direct model calls.
+async fn check_liquidity_journals(tx: &mut Transaction, records: &Records) -> Result<()> {
+    let journals = records.related(tx, "journal_id").await?;
+    for kind in journals.cells(tx, "type").await? {
+        if !matches!(kind, Cell::Str(kind) if crate::journal::is_liquidity(&kind)) {
+            return Err(Error::validation(
+                "Choose a bank, cash or credit card journal for a statement or transaction.",
+            ));
+        }
+    }
+    Ok(())
+}
+
 /// `account.bank.statement`: periodic bank or cash statement grouping statement lines.
 #[model(
     name = "account.bank.statement",
@@ -305,6 +318,14 @@ async fn previous_statement(
 
 #[methods(AccountBankStatement, addon = "account")]
 impl AccountBankStatement {
+    #[constrains("journal_id")]
+    async fn _check_statement_journal(
+        this: &RecordSet<AccountBankStatement>,
+        tx: &mut Transaction,
+    ) -> Result<()> {
+        check_liquidity_journals(tx, this.as_records()).await
+    }
+
     #[method(override)]
     async fn default_get(
         this: &RecordSet<AccountBankStatement>,
@@ -1135,12 +1156,13 @@ pub struct AccountBankStatementLine {
         string = "Difference Account"
     )]
     pub difference_account_id: Option<RecId>,
-    /// Counterpart account (e.g. Bank Charges, Revenue, Suspense) when not matching an invoice.
+    /// Choosing a direct counterpart in a cash journal books the transaction on save.
     #[field(
         many2one,
         comodel = "account.account",
         check_company = true,
         ondelete = "restrict",
+        copy = false,
         string = "Counterpart Account"
     )]
     pub counterpart_account_id: Option<RecId>,
@@ -1179,6 +1201,42 @@ static BANK_DOCUMENT_MATCH: erp_sdk::views::WidgetDecl =
 
 /// What only reconciling and adoption set.
 const MANAGED_FIELDS: [&str; 3] = ["is_reconciled", "move_id", "history_adoption"];
+
+fn chooses_counterpart(vals: &RawVals) -> bool {
+    matches!(
+        vals.get("counterpart_account_id"),
+        Some(Cell::Id(_) | Cell::Int(_))
+    )
+}
+
+/// Only an explicit account selection books cash. Imported rows waiting for a match,
+/// document and payment matches, and edits after Undo still require a user decision.
+async fn book_cash(tx: &mut Transaction, lines: &Records, ids: &[i64]) -> Result<()> {
+    if ids.is_empty() {
+        return Ok(());
+    }
+    tx.flush().await?;
+    let rows = tx.query(
+        "SELECT l.id::int8 FROM account_bank_statement_line l \
+         JOIN account_journal j ON j.id = l.journal_id \
+         WHERE l.id = ANY($1::int8[]) AND j.type = 'cash' \
+           AND l.counterpart_account_id IS NOT NULL AND l.move_id IS NULL \
+           AND NOT COALESCE(l.is_reconciled, false) AND l.history_adoption IS NULL \
+           AND l.matched_move_id IS NULL AND l.matched_payment_id IS NULL \
+           AND l.matched_batch_id IS NULL AND l.difference_account_id IS NULL \
+           AND NOT EXISTS (SELECT FROM account_bank_statement_line_move_rel r WHERE r.line_id = l.id) \
+         ORDER BY l.id",
+        &[&ids],
+    ).await?;
+    for row in rows {
+        let id: i64 = row.try_get(0).map_err(db)?;
+        lines
+            .browse([id])?
+            .call::<_, ()>(tx, "action_reconcile_line", ())
+            .await?;
+    }
+    Ok(())
+}
 
 /// The journal of a statement the caller may read, with changes that are not stored yet.
 async fn statement_journal(tx: &mut Transaction, env: &Env, statement: i64) -> Result<i64> {
@@ -1320,7 +1378,16 @@ impl AccountBankStatementLine {
                 vals.insert("journal_id".into(), Cell::Id(journal));
             }
         }
-        sup.call(tx, this.as_records(), (vals_list,)).await
+        let direct: Vec<bool> = vals_list.iter().map(chooses_counterpart).collect();
+        let created: Records = sup.call(tx, this.as_records(), (vals_list,)).await?;
+        let ids: Vec<_> = created
+            .ids()
+            .into_iter()
+            .zip(direct)
+            .filter_map(|(id, chosen)| chosen.then_some(id))
+            .collect();
+        book_cash(tx, &created, &ids).await?;
+        Ok(created)
     }
 
     /// A transaction belongs to the bank account of its statement, and a posted statement
@@ -1330,6 +1397,7 @@ impl AccountBankStatementLine {
         this: &RecordSet<AccountBankStatementLine>,
         tx: &mut Transaction,
     ) -> Result<()> {
+        check_liquidity_journals(tx, this.as_records()).await?;
         // constraints run elevated; the superuser stays one
         let env = this.env().sudo(false);
         tx.flush().await?;
@@ -1385,7 +1453,12 @@ impl AccountBankStatementLine {
                 }
             }
         }
-        sup.call(tx, this.as_records(), (vals,)).await
+        let direct = chooses_counterpart(&vals);
+        let _: () = sup.call(tx, this.as_records(), (vals,)).await?;
+        if direct {
+            book_cash(tx, this.as_records(), &this.as_records().ids()).await?;
+        }
+        Ok(())
     }
 
     #[method(override)]
@@ -1440,7 +1513,8 @@ impl AccountBankStatementLine {
                             (l.history_adoption->>'suspense_item')::int8, l.matched_batch_id::int8, \
                             l.matched_payment_id::int8, l.difference_account_id::int8, \
                             ARRAY(SELECT r.move_id::int8 FROM account_bank_statement_line_move_rel r \
-                                  WHERE r.line_id = l.id ORDER BY r.move_id), l.analytic_distribution \
+                                  WHERE r.line_id = l.id ORDER BY r.move_id), l.analytic_distribution, \
+                            j.type = 'cash' AND l.history_adoption IS NULL \
                      FROM account_bank_statement_line l \
                      JOIN account_journal j ON j.id = l.journal_id \
                      JOIN res_company c ON c.id = j.company_id \
@@ -1464,6 +1538,7 @@ impl AccountBankStatementLine {
             let matched_move_id: Option<i64> = row.try_get(10).map_err(db)?;
             let counterpart_account_opt: Option<i64> = row.try_get(11).map_err(db)?;
             let is_reconciled: bool = row.try_get(12).map_err(db)?;
+            let native_cash: bool = row.try_get(20).map_err(db)?;
 
             let payments = match (
                 row.try_get::<_, Option<i64>>(15).map_err(db)?,
@@ -1479,6 +1554,14 @@ impl AccountBankStatementLine {
                 (None, None) => None,
             };
             if is_reconciled {
+                // A click on Reconcile first saves the form. For direct cash the save
+                // already posted the entry, so that second call has no work left.
+                if native_cash
+                    && row.try_get::<_, Option<i64>>(13).map_err(db)?.is_some()
+                    && counterpart_account_opt.is_some() && payments.is_none() && matched_move_id.is_none()
+                {
+                    return Ok(());
+                }
                 return Err(Error::user(
                     "This bank statement line is already reconciled.",
                 ));
@@ -1534,6 +1617,11 @@ impl AccountBankStatementLine {
                 };
                 documents::offsets(tx, &env, &documents, &transfer).await?
             } else if let Some(account) = counterpart_account_opt {
+                if native_cash && account == bank_account {
+                    return Err(Error::validation(
+                        "Choose a counterpart account different from the cash journal's default account.",
+                    ));
+                }
                 vec![Offset {
                     account,
                     partner: own_partner,
