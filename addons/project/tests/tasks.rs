@@ -675,6 +675,29 @@ async fn a_stage_change_resets_the_state_unless_the_task_is_closed() {
 }
 
 #[tokio::test]
+async fn schedule_requires_a_complete_positive_interval_and_allows_overnight_work() {
+    let h = harness().await;
+    let mut tx = begin(&h).await;
+    let evening = Cell::DateTime(DateTime::parse_odoo("2027-01-04 22:00:00").unwrap());
+    let morning = Cell::DateTime(DateTime::parse_odoo("2027-01-05 06:00:00").unwrap());
+    let shift = task_vals("Night shift").set_cell("scheduled_start", evening.clone());
+    for invalid in [
+        shift.clone(),
+        shift.clone().set_cell("scheduled_end", evening.clone()),
+        task_vals("Reversed shift")
+            .set_cell("scheduled_start", morning.clone())
+            .set_cell("scheduled_end", evening),
+    ] {
+        assert_refused(try_task(&mut tx, invalid).await, "scheduled times");
+    }
+    let id = task(&mut tx, shift.set_cell("scheduled_end", morning.clone())).await;
+    assert_eq!(task_cell(&mut tx, id, "scheduled_end").await, morning);
+    assert_eq!(task_cell(&mut tx, id, "date_deadline").await, Cell::Null);
+    tx.rollback().await.unwrap();
+    h.cleanup().await.unwrap();
+}
+
+#[tokio::test]
 async fn the_last_stage_update_is_server_managed() {
     let h = harness().await;
     let mut tx = begin(&h).await;

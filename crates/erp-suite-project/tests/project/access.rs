@@ -7,13 +7,13 @@
 //! that creates projects and tasks but edits neither adds a project's first task inline, and a
 //! create grant whose domain reads `task_ids` is decided with the project's first tasks in place.
 
-use erp_fields::{Cell, ErrorKind, Value};
+use erp_fields::{Cell, Date, DateTime, ErrorKind, Value};
 use erp_orm::{Command, Context, Orm, RawVals, SUPERUSER_ID, Transaction, UserId};
 use erp_sdk::{BeginOptions, Domain, OperationIdentity, Operator};
 use serde_json::json;
 
 use crate::support::{
-    cell, cloned_installed, create, ids, kickoff_context, load_args, loaded_id, named,
+    cell, cloned_installed, create, get_view, ids, kickoff_context, load_args, loaded_id, named,
     other_company, policy_orm, projects_named, real, records, rpc_on, run, tasks_with_stage, user,
     xid,
 };
@@ -806,6 +806,291 @@ where
     };
     tx.rollback().await.unwrap();
     outcome
+}
+
+fn slot(start: u32, end: u32) -> RawVals {
+    let day = Date::from_ymd(2027, 1, 4).unwrap();
+    let at = |hour| Cell::DateTime(DateTime::from_parts(day, hour, 0, 0, 0).unwrap());
+    RawVals::new()
+        .set_cell("scheduled_start", at(start))
+        .set_cell("scheduled_end", at(end))
+}
+
+async fn publish_schedule(tx: &mut Transaction, task: i64) -> erp_fields::Result<()> {
+    let task = records(tx, "project.task", task);
+    rpc_on(
+        tx,
+        task,
+        "action_publish_schedule",
+        erp_sdk::ValueMap::new(),
+    )
+    .await?;
+    Ok(())
+}
+
+/// One recipient per publication here. Keep a missing recipient visible as a failed assertion.
+async fn publication_recipients(tx: &mut Transaction, task: i64) -> Vec<Option<i64>> {
+    tx.flush().await.unwrap();
+    tx.query(
+        "SELECT u.id::int8 FROM mail_message m
+         LEFT JOIN mail_message_notified_rel r ON r.message_id = m.id
+         LEFT JOIN res_users u ON u.partner_id = r.partner_id
+         WHERE m.model = 'project.task' AND m.res_id = $1 AND m.subject LIKE 'Schedule published%'
+         ORDER BY m.id, u.id",
+        &[&task],
+    )
+    .await
+    .unwrap()
+    .iter()
+    .map(|row| row.get(0))
+    .collect()
+}
+
+#[test]
+fn schedule_views_keep_deadlines_separate_and_offer_publish_only_to_managers() {
+    run(|| async {
+        let (db, installed) = cloned_installed().await;
+        let client = db.client().await.unwrap();
+        let seed = seed(&client, &installed).await;
+        let form = xid(&client, "project", "project_task_view_form").await;
+        let schedule = xid(&client, "project", "project_task_schedule_calendar").await;
+        let deadlines = xid(&client, "project", "project_task_view_calendar").await;
+        drop(client);
+        let orm = policy_orm(&db, &installed).await;
+        for uid in [seed.manager, seed.project_user] {
+            let mut tx = begin(&orm, uid).await;
+            let load = async |tx: &mut Transaction, view, kind| {
+                get_view(tx, "project.task", view, kind).await.unwrap()["views"][0].to_string()
+            };
+            let task = load(&mut tx, form, "form").await;
+            assert!(task.contains("scheduled_start") && task.contains("scheduled_end"));
+            assert_eq!(
+                task.contains("action_publish_schedule"),
+                uid == seed.manager
+            );
+            let timed = load(&mut tx, schedule, "calendar").await;
+            assert!(timed.contains("scheduled_start") && timed.contains("scheduled_end"));
+            let due = load(&mut tx, deadlines, "calendar").await;
+            assert!(due.contains("date_deadline") && !due.contains("scheduled_start"));
+            tx.rollback().await.unwrap();
+        }
+        drop(orm);
+        drop(installed);
+        db.cleanup().await.unwrap();
+    });
+}
+
+#[test]
+fn schedule_publication_is_reserved_for_managers_and_notifies_once_per_revision() {
+    run(|| async {
+        let (db, installed) = cloned_installed().await;
+        let client = db.client().await.unwrap();
+        let seed = seed(&client, &installed).await;
+        drop(client);
+        let orm = policy_orm(&db, &installed).await;
+        let (manager, worker, task) = (seed.manager, seed.project_user, seed.own_task);
+        let mut tx = begin(&orm, manager).await;
+        records(&tx, "project.task", task)
+            .write(
+                &mut tx,
+                slot(9, 11).set_commands("user_ids", [Command::set([real(worker)])]),
+            )
+            .await
+            .unwrap();
+        assert!(publication_recipients(&mut tx, task).await.is_empty());
+        tx.commit().await.unwrap();
+        drop(tx);
+
+        refused(
+            attempt(&orm, worker, async |tx| publish_schedule(tx, task).await).await,
+            "an assignee publishing their task",
+        );
+        let forged = attempt(&orm, manager, async |tx| {
+            records(tx, "project.task", task)
+                .write(
+                    tx,
+                    RawVals::new().set_cell("schedule_published", Cell::Bool(true)),
+                )
+                .await
+        })
+        .await;
+        assert!(
+            forged.is_err(),
+            "even a manager must publish through the action"
+        );
+
+        let mut tx = begin(&orm, manager).await;
+        publish_schedule(&mut tx, task).await.unwrap();
+        tx.commit().await.unwrap();
+        drop(tx);
+        // A retry after the original response was lost must not send a second notification.
+        let mut tx = begin(&orm, manager).await;
+        publish_schedule(&mut tx, task).await.unwrap();
+        assert_eq!(
+            cell(&mut tx, "project.task", task, "schedule_published").await,
+            Cell::Bool(true)
+        );
+        assert_eq!(publication_recipients(&mut tx, task).await, [Some(worker)]);
+        let own = records(&tx, "project.task", task);
+        own.write(
+            &mut tx,
+            slot(9, 11).set_commands("user_ids", [Command::set([real(worker)])]),
+        )
+        .await
+        .unwrap();
+        publish_schedule(&mut tx, task).await.unwrap();
+        assert_eq!(publication_recipients(&mut tx, task).await, [Some(worker)]);
+        own.write(
+            &mut tx,
+            RawVals::new().set_commands("user_ids", [Command::link(real(worker))]),
+        )
+        .await
+        .unwrap();
+        let another = records(&tx, "project.task", seed.shared_task);
+        another.write(&mut tx, slot(8, 10)).await.unwrap();
+        own.browse([task, seed.shared_task])
+            .unwrap()
+            .write(&mut tx, slot(9, 11))
+            .await
+            .unwrap();
+        assert_eq!(
+            own.cell(&mut tx, "schedule_published").await.unwrap(),
+            Cell::Bool(true)
+        );
+        own.write(&mut tx, slot(10, 12)).await.unwrap();
+        assert_eq!(
+            own.cell(&mut tx, "schedule_published").await.unwrap(),
+            Cell::Bool(false)
+        );
+        publish_schedule(&mut tx, task).await.unwrap();
+        assert_eq!(
+            publication_recipients(&mut tx, task).await,
+            [Some(worker), Some(worker)]
+        );
+        own.write(
+            &mut tx,
+            RawVals::new().set_commands("user_ids", [Command::set([real(manager)])]),
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            own.cell(&mut tx, "schedule_published").await.unwrap(),
+            Cell::Bool(false)
+        );
+        tx.rollback().await.unwrap();
+        drop(tx);
+        drop(orm);
+        drop(installed);
+        db.cleanup().await.unwrap();
+    });
+}
+
+#[test]
+fn schedule_publication_requires_an_open_task_a_window_and_an_assignee() {
+    run(|| async {
+        let (db, installed) = cloned_installed().await;
+        let client = db.client().await.unwrap();
+        let seed = seed(&client, &installed).await;
+        drop(client);
+        let orm = policy_orm(&db, &installed).await;
+        let assign = |values: RawVals| {
+            values.set_commands("user_ids", [Command::set([real(seed.project_user)])])
+        };
+        for (why, values) in [
+            ("unassigned", slot(9, 11)),
+            ("no time", assign(RawVals::new())),
+            (
+                "done",
+                assign(slot(9, 11)).set_cell("state", Cell::Str("done".into())),
+            ),
+        ] {
+            let mut tx = begin(&orm, seed.manager).await;
+            records(&tx, "project.task", seed.own_task)
+                .write(&mut tx, values)
+                .await
+                .unwrap();
+            assert!(
+                publish_schedule(&mut tx, seed.own_task).await.is_err(),
+                "{why}"
+            );
+            tx.rollback().await.unwrap();
+        }
+        drop(orm);
+        drop(installed);
+        db.cleanup().await.unwrap();
+    });
+}
+
+#[test]
+fn schedule_conflicts_apply_to_published_work_for_the_same_assignee_and_project() {
+    run(|| async {
+        let (db, installed) = cloned_installed().await;
+        let client = db.client().await.unwrap();
+        let seed = seed(&client, &installed).await;
+        drop(client);
+        let orm = policy_orm(&db, &installed).await;
+        let worker = seed.project_user;
+        let assigned =
+            |start, end| slot(start, end).set_commands("user_ids", [Command::set([real(worker)])]);
+        let mut tx = begin(&orm, seed.manager).await;
+        let first = records(&tx, "project.task", seed.own_task);
+        first.write(&mut tx, assigned(9, 11)).await.unwrap();
+        let next = create(
+            &mut tx,
+            "project.task",
+            assigned(10, 12)
+                .set_cell("name", Cell::Str("Second shift".into()))
+                .set_cell("project_id", Cell::Id(seed.own_project)),
+        )
+        .await;
+        // The overlapping draft does not reserve time.
+        let both = first.browse([seed.own_task, next]).unwrap();
+        assert!(
+            rpc_on(
+                &mut tx,
+                both,
+                "action_publish_schedule",
+                erp_sdk::ValueMap::new()
+            )
+            .await
+            .is_err()
+        );
+        assert!(
+            publication_recipients(&mut tx, seed.own_task)
+                .await
+                .is_empty()
+        );
+        assert!(publication_recipients(&mut tx, next).await.is_empty());
+        publish_schedule(&mut tx, seed.own_task).await.unwrap();
+        records(&tx, "project.task", seed.shared_task)
+            .write(&mut tx, assigned(9, 11))
+            .await
+            .unwrap();
+        publish_schedule(&mut tx, seed.shared_task).await.unwrap();
+        tx.commit().await.unwrap();
+        drop(tx);
+
+        let conflict = attempt(&orm, seed.manager, async |tx| {
+            publish_schedule(tx, next).await
+        })
+        .await;
+        assert!(
+            conflict.is_err(),
+            "the second publication would double-book the worker"
+        );
+        let mut tx = begin(&orm, seed.manager).await;
+        records(&tx, "project.task", next)
+            .write(&mut tx, slot(11, 12))
+            .await
+            .unwrap();
+        publish_schedule(&mut tx, next).await.unwrap();
+        assert_eq!(publication_recipients(&mut tx, next).await, [Some(worker)]);
+        tx.rollback().await.unwrap();
+        drop(tx);
+        drop(orm);
+        drop(installed);
+        db.cleanup().await.unwrap();
+    });
 }
 
 #[test]

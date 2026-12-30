@@ -15,8 +15,10 @@ use crate::project::{fence, publish_row_versions};
 use crate::stage::first_stage;
 use crate::{CLOSED_STATES, MailActivityMixin, MailThread};
 
+mod schedule;
+
 /// Fields only the server writes.
-const MANAGED: &[&str] = &["date_last_stage_update"];
+const MANAGED: &[&str] = &["date_last_stage_update", "schedule_published"];
 
 /// Private context key: true while a task `write` changes `parent_id`, so the hierarchy
 /// constraint fences the ancestors it walked. A `create` or `write` through the model always
@@ -143,6 +145,21 @@ pub struct ProjectTask {
     /// Due date.
     #[field(date, index = true, tracking = true, string = "Deadline")]
     pub date_deadline: Option<Date>,
+    /// A timed assignment is independent of the date-only Gantt and deadline.
+    #[field(datetime, index = true, copy = false, string = "Scheduled Start")]
+    pub scheduled_start: Option<DateTime>,
+    /// Exclusive end of the assignment. Overnight work is allowed.
+    #[field(datetime, copy = false, string = "Scheduled End")]
+    pub scheduled_end: Option<DateTime>,
+    /// Whether the current assignment has been announced to its recipients.
+    #[field(
+        boolean,
+        default = false,
+        readonly = true,
+        copy = false,
+        string = "Schedule Published"
+    )]
+    pub schedule_published: bool,
     /// Estimated effort in hours for planning and workload tracking.
     #[field(float, digits = (8, 2), default = 0.0, string = "Allocated Time (h)")]
     pub allocated_hours: Decimal,
@@ -220,10 +237,10 @@ fn refuse_managed(env: &Env, vals: &RawVals, creating: bool) -> Result<()> {
         if vals.contains(field)
             || (creating && env.context().get(&format!("default_{field}")).is_some())
         {
-            return Err(Error::validation(format!(
-                "Projects maintain {field} themselves: it is set when a task enters a stage."
-            ))
-            .with_fields([*field]));
+            return Err(
+                Error::validation(format!("Projects maintain {field} themselves."))
+                    .with_fields([*field]),
+            );
         }
     }
     Ok(())
@@ -460,10 +477,17 @@ async fn assignees_changed(
     tx: &mut Transaction,
     tasks: &Records,
     former: &BTreeSet<(i64, i64)>,
+    mut changed: BTreeSet<i64>,
 ) -> Result<()> {
     // whoever assigns a task may lose access to it with the same change
     let tasks = tasks.sudo(true);
     let current = assignments(tx, &tasks).await?;
+    // A published task always had an assignee. Compare actual links, so a
+    // repeated link or a set of commands that restores the original is a no-op.
+    if !former.is_empty() {
+        changed.extend(current.symmetric_difference(former).map(|(task, _)| *task));
+    }
+    schedule::invalidate(tx, &tasks, changed).await?;
     let by_user = |pairs: &mut dyn Iterator<Item = &(i64, i64)>| {
         let mut users: BTreeMap<i64, Vec<i64>> = BTreeMap::new();
         for (task, user) in pairs {
@@ -581,6 +605,7 @@ impl ProjectTask {
         let mut cache = ProjectCache::default();
         for vals in &mut vals_list {
             refuse_managed(env, vals, true)?;
+            vals.insert("schedule_published".into(), Cell::Bool(false));
             complete_new_task(env, tx, vals, &mut cache).await?;
             vals.insert("date_last_stage_update".into(), Cell::DateTime(now));
         }
@@ -591,7 +616,7 @@ impl ProjectTask {
         fence(tx, &projects).await?;
         // the private key stays inside this call
         let created = created.with_env(env.clone());
-        assignees_changed(tx, &created, &BTreeSet::new()).await?;
+        assignees_changed(tx, &created, &BTreeSet::new(), BTreeSet::new()).await?;
         Ok(created)
     }
 
@@ -618,12 +643,17 @@ impl ProjectTask {
         let tasks = operation.as_records();
         let assigns = vals.contains("user_ids") || vals.commands("user_ids").is_some();
         if tasks.is_empty() || !(vals.contains("stage_id") || vals.contains("project_id")) {
-            if !assigns {
-                return sup.call(tx, tasks, (vals,)).await;
-            }
-            let former = assignments(tx, tasks).await?;
+            let former = if assigns {
+                Some(assignments(tx, tasks).await?)
+            } else {
+                None
+            };
+            let changed = schedule::changed_windows(tx, tasks, &vals).await?;
             let (): () = sup.call(tx, tasks, (vals,)).await?;
-            return assignees_changed(tx, this.as_records(), &former).await;
+            return match former {
+                Some(former) => assignees_changed(tx, this.as_records(), &former, changed).await,
+                None => schedule::invalidate(tx, tasks, changed).await,
+            };
         }
         let env = operation.env();
         tx.savepoint(async move |tx| {
@@ -688,16 +718,35 @@ impl ProjectTask {
             } else {
                 None
             };
+            let changed = schedule::changed_windows(tx, tasks, &vals).await?;
             let (): () = sup.call(tx, tasks, (vals,)).await?;
             if let Some(project) = entered {
                 fence(tx, &[project]).await?;
             }
             match former {
-                Some(former) => assignees_changed(tx, this.as_records(), &former).await,
-                None => Ok(()),
+                Some(former) => assignees_changed(tx, this.as_records(), &former, changed).await,
+                None => schedule::invalidate(tx, tasks, changed).await,
             }
         })
         .await
+    }
+
+    #[constrains("scheduled_start", "scheduled_end")]
+    async fn _check_schedule(this: &RecordSet<ProjectTask>, tx: &mut Transaction) -> Result<()> {
+        for task in this.as_records().iter() {
+            schedule::window(tx, &task).await?;
+        }
+        Ok(())
+    }
+
+    /// Announce the current assignment once, atomically for the selected tasks.
+    #[method]
+    #[rpc(effect = write)]
+    async fn action_publish_schedule(
+        this: &RecordSet<ProjectTask>,
+        tx: &mut Transaction,
+    ) -> Result<()> {
+        schedule::publish(tx, this.as_records()).await
     }
 
     /// A task of a project uses one of that project's stages, so it is on the project's board; a
