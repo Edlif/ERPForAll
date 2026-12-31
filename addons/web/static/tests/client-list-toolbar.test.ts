@@ -89,7 +89,8 @@ test("a list offers the registered action beside New on the page whose context i
   ] };
   const root = host(); app = new HumanApp(root, bootstrap); await app.start();
   await vi.waitFor(() => expect(root.textContent).toContain("Meeting Notes"));
-  expect(actionLabels(root)).toEqual(["New", "Import notes"]);
+  // the registered action sits beside New, before the pin every switchable page offers
+  expect(actionLabels(root)).toEqual(["New", "Import notes", "Add to My Dashboard"]);
   [...root.querySelectorAll<HTMLButtonElement>("[data-control-actions] > button")][1]!.click();
   await vi.waitFor(() => expect(opened).toHaveLength(1));
   expect(opened[0]).toMatchObject({ xml_id: "test.action_import" });
@@ -99,7 +100,7 @@ test("a list offers the registered action beside New on the page whose context i
 test("another page of the same model keeps New alone", async () => {
   const root = host(); app = new HumanApp(root, bootstrap); await app.start();
   await vi.waitFor(() => expect(root.textContent).toContain("Meeting Notes"));
-  expect(actionLabels(root)).toEqual(["New"]);
+  expect(actionLabels(root)).toEqual(["New", "Add to My Dashboard"]);
 });
 
 test("an action without a condition is offered on every page of its view type only", () => {

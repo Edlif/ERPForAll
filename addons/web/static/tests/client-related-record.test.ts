@@ -564,7 +564,7 @@ test("a rejected inline onchange cancels Save and keeps the draft until correcte
   expect(JSON.stringify(writes[0])).toContain("Corrected line");
 });
 
-test("text typed in a line while the previous line's onchange redraws the form is saved too", async () => {
+test("text typed in a line while the previous line's onchange runs is saved too", async () => {
   editableLines = true; twoLines = true;
   let answerLine!: () => void;
   lineOnchange = new Promise<void>(resolve => { answerLine = resolve; });
@@ -586,11 +586,16 @@ test("text typed in a line while the previous line's onchange redraws the form i
   second.value = "Second typed";
   second.dispatchEvent(new Event("input", { bubbles: true }));
   answerLine();
-  // the form is drawn again with a new input that shows the typed text
+  await vi.waitFor(() => expect(calls.filter(call => call === "test.note.line/onchange")).toHaveLength(1));
+  // the form is not drawn again while the line is being typed
+  await new Promise(resolve => setTimeout(resolve, 50));
+  expect(second.isConnected).toBe(true);
+  expect(second.value).toBe("Second typed");
+  // leaving the cell draws the form again; the typed text must reach the record, also when it was put back by code
+  second.blur();
   await vi.waitFor(() => expect(second.isConnected).toBe(false));
   const redrawn = await editor(41);
   expect(redrawn.value).toBe("Second typed");
-  // a browser sends no change event for a value set by code: leaving the cell must commit it
   redrawn.focus();
   redrawn.blur();
   button(root, "Save")!.click();
@@ -599,7 +604,7 @@ test("text typed in a line while the previous line's onchange redraws the form i
   expect(JSON.stringify(writes[0])).toContain("Second typed");
 });
 
-test("text put back in a line after a redraw is dropped with Escape", async () => {
+test("text typed in a line while the previous line's onchange runs is dropped with Escape", async () => {
   editableLines = true; twoLines = true;
   let answerLine!: () => void;
   lineOnchange = new Promise<void>(resolve => { answerLine = resolve; });
@@ -619,12 +624,12 @@ test("text put back in a line after a redraw is dropped with Escape", async () =
   second.value = "Dropped text";
   second.dispatchEvent(new Event("input", { bubbles: true }));
   answerLine();
-  await vi.waitFor(() => expect(second.isConnected).toBe(false));
-  const redrawn = root.querySelector<HTMLInputElement>('tbody tr.x2many-row-editing input[data-focus-key="x2many:line_ids:i:41:name"]')!;
-  expect(redrawn.value).toBe("Dropped text");
-  redrawn.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+  await vi.waitFor(() => expect(calls.filter(call => call === "test.note.line/onchange")).toHaveLength(1));
+  await new Promise(resolve => setTimeout(resolve, 50));
+  expect(second.value).toBe("Dropped text");
+  second.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
   // Chrome sends blur to a focused control that is taken out of the page: it must not commit the dropped text
-  redrawn.dispatchEvent(new FocusEvent("blur"));
+  second.dispatchEvent(new FocusEvent("blur"));
   button(root, "Save")!.click();
   await vi.waitFor(() => expect(writes).toHaveLength(1));
   expect(JSON.stringify(writes[0])).toContain("First typed");
