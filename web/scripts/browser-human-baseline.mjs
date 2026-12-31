@@ -10,6 +10,7 @@ import { hostname, tmpdir, platform } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { browserEvaluator, clientButton, fillInput, inputReady } from "./browser-cdp-evaluate.mjs";
+import "./browser-utc.mjs";
 
 const args = process.argv.slice(2);
 const option = name => { const index = args.indexOf(name); return index < 0 ? undefined : args[index + 1]; };

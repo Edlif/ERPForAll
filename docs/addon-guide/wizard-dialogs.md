@@ -97,10 +97,14 @@ and due date, creates a durable loan and marks the book unavailable. It returns
 `ir.actions.client` with tag `display_notification`, text `params.message`,
 optional `params.title`, `params.type = "success"`, and
 `params.next = {"type":"ir.actions.act_window_close"}`. Levels also admit
-`info`, `warning` and `danger`. HTML rendering, links, sticky notifications and arbitrary
-action chains are outside this contract. An explicit close admits no additional
-members. Scalar results (null, booleans, numbers, strings) mean no action; arrays
-are refused.
+`info`, `warning` and `danger`. `params.sticky = true` keeps the notice until the
+user closes it; without it the notice closes on its timer. An optional
+`source_record = {"res_model": ..., "res_id": ...}` beside `params` names the record
+the notice is about, so that the Assistant can open it: the model must be registered
+and the id positive. It is checked and never sent to the browser. HTML rendering,
+links and arbitrary action chains are outside this contract. An explicit close admits
+no additional members. Scalar results (null, booleans, numbers, strings) mean no
+action; arrays are refused.
 
 <a id="lifetime-errors-and-limitations"></a>
 ## Lifetime, errors and limitations

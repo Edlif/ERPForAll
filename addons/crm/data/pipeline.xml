@@ -1,5 +1,11 @@
 <?xml version="1.0" encoding="utf-8"?>
 <erp noupdate="1">
+  <record id="loss_price" model="crm.loss.reason"><field name="name">Price</field><field name="sequence">10</field></record>
+  <record id="loss_competitor" model="crm.loss.reason"><field name="name">Competitor chosen</field><field name="sequence">20</field></record>
+  <record id="loss_no_budget" model="crm.loss.reason"><field name="name">No budget</field><field name="sequence">30</field></record>
+  <record id="loss_no_response" model="crm.loss.reason"><field name="name">No response</field><field name="sequence">40</field></record>
+  <record id="loss_requirements" model="crm.loss.reason"><field name="name">Requirements not met</field><field name="sequence">50</field></record>
+  <record id="loss_postponed" model="crm.loss.reason"><field name="name">Postponed</field><field name="sequence">60</field></record>
   <record id="pipeline_direct" model="crm.pipeline"><field name="name">Direct Sales</field><field name="sequence">10</field></record>
   <record id="stage_prospect" model="crm.stage">
     <field name="name">Prospecting</field><field name="pipeline_id" ref="pipeline_direct"/><field name="sequence">10</field><field name="probability">10</field>

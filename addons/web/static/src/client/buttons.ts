@@ -3,6 +3,7 @@ import { FALSE, NONE, boolVal, createContext, decodeAst, dictVal, evalAst, float
 import type { ButtonNode, ButtonPrompt, CancelNode, Field } from "./metadata.js";
 import type { PromptAnswer } from "./button-prompt.js";
 import { passwordResubmitted, type Resubmission } from "./password-flow.js";
+import { expressionValue as jsonExpressionValue } from "./field-relations.js";
 import { ClientError } from "./transport.js";
 
 /** Lock a caller-selected surface for one serialized invocation, retaining its prior disabled state. */
@@ -26,6 +27,14 @@ export function recordExpressionValue(field: Field, value: unknown): ExprValue {
   if (field.kind === "many2one" && typeof value === "object" && !Array.isArray(value) && typeof (value as { id?: unknown }).id === "number") return intVal((value as { id: number }).id);
   if ((field.kind === "one2many" || field.kind === "many2many") && Array.isArray(value)) {
     return listVal(value.map(item => lineId(field, item)));
+  }
+  // A JSON field arrives as kind text with an object or a list.
+  if (field.kind === "text" && typeof value === "object") {
+    try { return jsonExpressionValue(value, 0, undefined, false); }
+    catch (error) {
+      if (!(error instanceof ClientError)) throw error;
+      throw new ClientError(error.kind, `Field ${field.name} is too large or too deeply nested to be used in a condition.`);
+    }
   }
   throw new ClientError("unsupported", `Field ${field.name} cannot be used in a button expression.`);
 }

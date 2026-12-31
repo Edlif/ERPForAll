@@ -22,6 +22,7 @@ import { ClientErrorReporter, type ReportKind } from "./client-report.js";
 import { ErrorDialog } from "./error-dialog.js";
 import { loginReturnUrl } from "./login-return.js";
 import { ClientError, RpcClient, type Fetcher } from "./transport.js";
+import { showZoneNotice } from "./zone-notice.js";
 
 /** One client action the portal user may open, as the bootstrap lists it. */
 export interface PortalAction { readonly id: number; readonly name: string; readonly tag: string }
@@ -189,6 +190,8 @@ export class PortalApp {
 
   /** Open the action the address names when it is listed, the first one otherwise. */
   async start(): Promise<void> {
+    // Only internal users may write their own user record, so this notice offers no change.
+    showZoneNotice(this.messages.notifications, this.userId, this.editorLocale.tz);
     const named = ACTION_ADDRESS.exec(window.location.pathname)?.[1];
     const listed = this.actions.find(action => String(action.id) === named);
     await this.open((listed ?? this.actions[0]!).id);

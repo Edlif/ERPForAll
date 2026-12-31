@@ -2,7 +2,7 @@
 WITH ledger AS (
   SELECT d.sale_line_id AS sale, d.product_id AS product,d.counterpart_account_id AS account,
          d.id AS delivery,NULL::bigint AS estimated_line,
-         -d.value + coalesce((SELECT sum(s.amount) FROM stock_cost_issue_restatement s
+         -d.value + coalesce((SELECT sum(s.amount-coalesce(s.returned_amount,0)) FROM stock_cost_issue_restatement s
                             WHERE s.distribution_id=d.id),0)
                   - coalesce((SELECT sum(a.value) FROM stock_cost_allocation a
                             WHERE a.kind='return' AND a.source_id=d.id),0) AS balance

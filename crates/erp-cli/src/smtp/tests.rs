@@ -11,7 +11,7 @@ use tokio::{
     net::TcpListener,
 };
 
-fn relay(port: u16) -> Relay {
+pub(crate) fn relay(port: u16) -> Relay {
     configured_relay(port, "tls='loopback'")
 }
 fn configured_relay(port: u16, security: &str) -> Relay {
@@ -37,6 +37,7 @@ fn configured_relay(port: u16, security: &str) -> Relay {
         .unwrap();
     Relay {
         profile,
+        name: "Kopi Susu".into(),
         sender: address("sender@example.test").unwrap(),
         reply: Some(address("reply@example.test").unwrap()),
     }
@@ -45,6 +46,7 @@ fn configured_relay(port: u16, security: &str) -> Relay {
 fn fixture_message() -> Message {
     Message {
         html: None,
+        unsubscribe: None,
         reply_to: None,
         to: "reader@example.test".into(),
         subject: "Your quotation".into(),
@@ -191,4 +193,37 @@ fn frozen_reply_address_overrides_the_default_company_reply_mailbox() {
     let text = String::from_utf8(raw).unwrap();
     assert!(text.contains("Reply-To: support@example.test\r\n"));
     assert!(!text.contains("Reply-To: reply@example.test"));
+}
+
+#[test]
+fn the_sender_name_stays_inside_the_from_header() {
+    for (name, shown) in [
+        (
+            "Kopi Susu",
+            Some("From: \"Kopi Susu\" <sender@example.test>\r\n"),
+        ),
+        ("Kopi, Susu \"PT\" <x@example.test>", None),
+        ("Caf\u{e9}\r\nBcc: other@example.test", None),
+    ] {
+        let mut relay = relay(25000);
+        relay.name = name.into();
+        let raw = message(
+            &relay,
+            fixture_message(),
+            address("reader@example.test").unwrap(),
+        )
+        .unwrap();
+        let text = String::from_utf8(raw).unwrap();
+        let headers = text.split_once("\r\n\r\n").unwrap().0;
+        assert!(!headers.contains("\r\nBcc:"), "{headers}");
+        assert_eq!(
+            headers.matches("\r\nFrom: ").count() + usize::from(headers.starts_with("From: ")),
+            1
+        );
+        assert!(headers.contains("<sender@example.test>"), "{headers}");
+        assert!(!headers.contains("From: sender@example.test"), "{headers}");
+        if let Some(shown) = shown {
+            assert!(text.contains(shown), "{headers}");
+        }
+    }
 }

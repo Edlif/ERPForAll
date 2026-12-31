@@ -128,6 +128,62 @@ async fn create(tx: &mut Transaction, model: &str, values: RawVals) -> Records {
         .await
         .unwrap()
 }
+/// Press a button and pass its answer through the check of the web client, as a form does.
+async fn open(
+    tx: &mut Transaction,
+    on: &Records,
+    action: &'static str,
+) -> erp_fields::Result<serde_json::Value> {
+    let answer: Value = on.call(tx, action, ()).await?;
+    let model = on.env().records(on.model_name())?;
+    let shown: Value = model
+        .call(tx, "erp_normalize_action_result", (1_u64, answer))
+        .await?;
+    Ok(erp_fields::convert::value_to_json(&shown)?["result"].take())
+}
+/// Press an accounting button twice, as a repeated request does. Both times it opens the entry
+/// that the document keeps in `field`.
+async fn opens_entry(tx: &mut Transaction, on: &Records, action: &'static str, field: &str) {
+    let mut entries = Vec::new();
+    for _ in 0..2 {
+        let shown = open(tx, on, action).await.unwrap();
+        assert_eq!(shown["kind"], "current_window", "{action}: {shown}");
+        assert_eq!(shown["model"], "account.move", "{action}: {shown}");
+        let entry = on.related(tx, field).await.unwrap().int().unwrap();
+        assert_eq!(shown["res_id"], entry, "{action}: {shown}");
+        entries.push(entry);
+    }
+    assert_eq!(entries[0], entries[1], "{action}");
+}
+/// Read every field that the list and the form show this user, as the web client does.
+async fn read_views(tx: &mut Transaction, on: &Records) {
+    let model = on.model_name();
+    let views = ["list", "form"].map(|kind| Value::list([Value::False, Value::str(kind)]));
+    let shown = erp_addon_web::metadata_test_support::test_get_views(
+        &tx.env(),
+        tx,
+        model,
+        views.to_vec(),
+        32 * 1024 * 1024,
+    )
+    .await
+    .unwrap();
+    let fields: serde_json::Map<_, _> = shown.fields[model]
+        .keys()
+        .map(|name| (name.clone(), serde_json::json!({})))
+        .collect();
+    let args = erp_orm::ir_default::json_to_value(&serde_json::json!({ "specification": fields }));
+    on.web_call(tx, "web_read", &args).await.unwrap();
+}
+/// Without Accounting rights the journal item behind an amount stays closed.
+async fn journal_item_refused(tx: &mut Transaction, on: &Records, field: &str) {
+    let item = on.related(tx, field).await.unwrap();
+    assert_eq!(item.len(), 1);
+    for column in ["amount_residual", "name"] {
+        let refused = item.cell(tx, column).await.unwrap_err();
+        assert_eq!(refused.kind(), erp_fields::ErrorKind::Access, "{refused}");
+    }
+}
 #[test]
 fn flat_reconciliation_matrix_never_offers_unfold_on_install_or_upgrade() {
     run(|| async {
@@ -273,6 +329,45 @@ fn million_advance_eight_hundred_thousand_claim_and_cash_return_clear_the_ledger
                 .set_cell("requires_receipt", Cell::Bool(false)),
         )
         .await;
+        // An employee travelling across the date line sees the company's date
+        // both on the form and when submitting a draft without an explicit date.
+        let business_date = erp_addon_base::company_calendar::business_date(&mut tx, company)
+            .await
+            .unwrap();
+        let zone = if business_date == Date::context_today("Pacific/Kiritimati").unwrap() {
+            "Pacific/Pago_Pago"
+        } else {
+            "Pacific/Kiritimati"
+        };
+        let expenses = tx
+            .env()
+            .records("hr.expense")
+            .unwrap()
+            .with_context([("tz", Value::str(zone))]);
+        let defaults: erp_sdk::ValueMap = expenses
+            .call(&mut tx, "default_get", (vec!["date".to_owned()],))
+            .await
+            .unwrap();
+        assert_eq!(defaults.get("date"), Some(&Value::Date(business_date)));
+        let draft = expenses
+            .create(
+                &mut tx,
+                vec![
+                    RawVals::new()
+                        .set_cell("employee_id", Cell::Id(alice))
+                        .set_cell("category_id", Cell::Id(category.int().unwrap()))
+                        .set_cell("currency_id", Cell::Id(currency))
+                        .set_cell("name", Cell::Str("Business day".into()))
+                        .set_cell("amount_total", amount(10)),
+                ],
+            )
+            .await
+            .unwrap();
+        assert_eq!(
+            draft.cell(&mut tx, "date").await.unwrap(),
+            Cell::Date(business_date)
+        );
+        draft.unlink(&mut tx).await.unwrap();
         let advance = create(
             &mut tx,
             "hr.expense.advance",
@@ -286,7 +381,7 @@ fn million_advance_eight_hundred_thousand_claim_and_cash_return_clear_the_ledger
                 .set_cell("liquidity_id", Cell::Id(bank)),
         )
         .await;
-        let _: Value = advance.call(&mut tx, "action_issue", ()).await.unwrap();
+        opens_entry(&mut tx, &advance, "action_issue", "move_id").await;
         let claim = create(
             &mut tx,
             "hr.expense",
@@ -308,12 +403,7 @@ fn million_advance_eight_hundred_thousand_claim_and_cash_return_clear_the_ledger
             .call::<_, ()>(&mut tx, "action_approve", ())
             .await
             .unwrap();
-        for _ in 0..2 {
-            claim
-                .call::<_, Value>(&mut tx, "action_post", ())
-                .await
-                .unwrap();
-        }
+        opens_entry(&mut tx, &claim, "action_post", "move_id").await;
         assert_eq!(
             advance.cell(&mut tx, "available_balance").await.unwrap(),
             amount(200000)
@@ -331,12 +421,7 @@ fn million_advance_eight_hundred_thousand_claim_and_cash_return_clear_the_ledger
                 .set_cell("liquidity_id", Cell::Id(bank)),
         )
         .await;
-        for _ in 0..2 {
-            settlement
-                .call::<_, Value>(&mut tx, "action_post", ())
-                .await
-                .unwrap();
-        }
+        opens_entry(&mut tx, &settlement, "action_post", "move_id").await;
         assert_eq!(
             advance.cell(&mut tx, "available_balance").await.unwrap(),
             amount(0)
@@ -369,18 +454,12 @@ fn million_advance_eight_hundred_thousand_claim_and_cash_return_clear_the_ledger
                 .await
                 .is_err()
         );
-        settlement
-            .call::<_, Value>(&mut tx, "action_reverse", ())
-            .await
-            .unwrap();
+        opens_entry(&mut tx, &settlement, "action_reverse", "reversal_id").await;
         assert_eq!(
             advance.cell(&mut tx, "available_balance").await.unwrap(),
             amount(200000)
         );
-        claim
-            .call::<_, Value>(&mut tx, "action_reverse", ())
-            .await
-            .unwrap();
+        opens_entry(&mut tx, &claim, "action_reverse", "reversal_id").await;
         assert_eq!(
             advance.cell(&mut tx, "available_balance").await.unwrap(),
             amount(1000000)
@@ -394,10 +473,7 @@ fn million_advance_eight_hundred_thousand_claim_and_cash_return_clear_the_ledger
             .unwrap()[0]
             .get(0);
         assert_eq!(after, Decimal::ZERO);
-        advance
-            .call::<_, Value>(&mut tx, "action_reverse", ())
-            .await
-            .unwrap();
+        opens_entry(&mut tx, &advance, "action_reverse", "reversal_id").await;
         assert_eq!(
             advance.cell(&mut tx, "available_balance").await.unwrap(),
             amount(0)
@@ -524,6 +600,32 @@ async fn ensure_admin(tx: &mut erp_orm::Transaction, company: i64) -> i64 {
         .unwrap()
 }
 
+/// The entry takes its date from the expense. A claim approved after that day was hard locked posts
+/// on a later date, because the accountant cannot give it another one.
+async fn verify_claim_after_a_hard_lock(tx: &mut Transaction, claim: &Records, company: i64) {
+    let day = Date::from_ymd(2026, 11, 30).unwrap();
+    let undone = tx
+        .savepoint(async |tx| {
+            tx.execute(
+                "UPDATE res_company SET hard_lock_date=$2 WHERE id=$1",
+                &[&company, &day],
+            )
+            .await?;
+            tx.invalidate_all().await?;
+            claim.call::<_, Value>(tx, "action_post", ()).await?;
+            let entry = claim.related(tx, "move_id").await?;
+            assert_eq!(entry.cell(tx, "state").await?, Cell::Str("posted".into()));
+            assert!(matches!(entry.cell(tx, "date").await?, Cell::Date(date) if date > day));
+            Err::<(), _>(erp_fields::Error::user("undo the late claim"))
+        })
+        .await
+        .unwrap_err();
+    assert!(
+        undone.to_string().contains("undo the late claim"),
+        "{undone}"
+    );
+}
+
 /// One invoice line at net actual cost, a reusable linked credit, and a partial cash reimbursement.
 async fn billing_and_partial_reimbursement(
     tx: &mut Transaction,
@@ -544,11 +646,14 @@ async fn billing_and_partial_reimbursement(
             .set_cell("partner_id", Cell::Id(customer)),
     )
     .await;
+    let purchase_tax = external(tx, "account", "tax_demo_purchase_11").await;
     let input = external(tx, "account", "account_demo_tax_receivable").await;
     category
         .write(
             tx,
-            RawVals::new().set_cell("tax_account_id", Cell::Id(input)),
+            RawVals::new()
+                .set_cell("tax_account_id", Cell::Id(input))
+                .set_cell("purchase_tax_id", Cell::Id(purchase_tax)),
         )
         .await
         .unwrap();
@@ -583,9 +688,25 @@ async fn billing_and_partial_reimbursement(
     claim.call::<_, ()>(tx, "action_approve", ()).await.unwrap();
     let preview: Value = claim.call(tx, "preview_posting", ()).await.unwrap();
     assert!(format!("{preview:?}").contains("Recoverable input tax"));
+    verify_claim_after_a_hard_lock(tx, &claim, company).await;
     claim.call::<_, Value>(tx, "action_post", ()).await.unwrap();
     assert_eq!(claim.cell(tx, "booked_cost").await.unwrap(), amount(100));
     assert_eq!(claim.cell(tx, "outstanding").await.unwrap(), amount(110));
+    // A retry keeps one tax amount and both slices of the same expense base.
+    claim.call::<_, Value>(tx, "action_post", ()).await.unwrap();
+    let entry = claim.related(tx, "move_id").await.unwrap().int().unwrap();
+    let report = tx
+        .query(
+            "SELECT sum(l.balance) FILTER (WHERE l.tax_line_id=$2), \
+         sum(l.balance) FILTER (WHERE t.account_tax_id=$2) FROM account_move_line l \
+         LEFT JOIN account_move_line_account_tax_rel t ON t.account_move_line_id=l.id \
+         WHERE l.move_id=$1",
+            &[&entry, &purchase_tax],
+        )
+        .await
+        .unwrap();
+    assert_eq!(report[0].get::<_, Decimal>(0), Decimal::from(10));
+    assert_eq!(report[0].get::<_, Decimal>(1), Decimal::from(100));
     let amounts = tx
         .query(
             "SELECT actual FROM hr_expense_posting WHERE expense_id=$1 ORDER BY actual",
@@ -648,6 +769,7 @@ async fn billing_and_partial_reimbursement(
     )
     .await;
     order.call::<_, ()>(tx, "action_confirm", ()).await.unwrap();
+    order.call::<_, ()>(tx, "action_lock", ()).await.unwrap();
     for withdraw in [true, false] {
         for _ in 0..2 {
             claim
@@ -671,13 +793,18 @@ async fn billing_and_partial_reimbursement(
             .unwrap();
         let line = charge.related(tx, "sale_line_id").await.unwrap();
         assert_eq!(line.cell(tx, "price_unit").await.unwrap(), amount(100));
+        assert_eq!(order.cell(tx, "amount_untaxed").await.unwrap(), amount(190));
         if withdraw {
+            // The order notes who took the expense back, so somebody with a contact does it.
+            let person = ensure_admin(tx, company).await;
             charge
+                .with_env(tx.env().with_user(person).sudo(true))
                 .call::<_, Value>(tx, "action_withdraw", ())
                 .await
                 .unwrap();
             assert_eq!(line.cell(tx, "product_uom_qty").await.unwrap(), amount(0));
             assert_eq!(line.cell(tx, "qty_delivered").await.unwrap(), amount(0));
+            assert_eq!(order.cell(tx, "amount_untaxed").await.unwrap(), amount(90));
         } else {
             for _ in 0..2 {
                 charge
@@ -701,6 +828,7 @@ async fn billing_and_partial_reimbursement(
                     .is_err()
             );
         }
+        assert_eq!(order.cell(tx, "locked").await.unwrap(), Cell::Bool(true));
     }
 }
 
@@ -1015,19 +1143,39 @@ async fn verify_separate_roles(
     tx.commit().await.unwrap();
     drop(tx);
     let mut tx = actor(people.claimant).await.unwrap();
-    let claim = create(
-        &mut tx,
-        "hr.expense",
+    let advance = tx
+        .env()
+        .records("hr.expense.advance")
+        .unwrap()
+        .browse([advance_id])
+        .unwrap();
+    read_views(&mut tx, &advance).await;
+    assert_eq!(
+        advance.cell(&mut tx, "available_balance").await.unwrap(),
+        amount(20)
+    );
+    let Cell::Date(issued) = date else {
+        unreachable!("the date of the advance")
+    };
+    let today = tx.env().context_today().unwrap();
+    assert_eq!(
+        advance.cell(&mut tx, "age_days").await.unwrap(),
+        Cell::Int((today.days() - issued.days()).max(0))
+    );
+    journal_item_refused(&mut tx, &advance, "asset_line_id").await;
+    let receipt = |name: &str| {
         RawVals::new()
-            .set_cell("name", Cell::Str("Real claimant supplies".into()))
+            .set_cell("name", Cell::Str(name.into()))
             .set_cell("employee_id", Cell::Id(people.employee))
             .set_cell("date", date.clone())
             .set_cell("advance_id", Cell::Id(advance_id))
             .set_cell("category_id", Cell::Id(category))
             .set_cell("currency_id", Cell::Id(currency))
-            .set_cell("amount_total", amount(50)),
-    )
-    .await;
+            .set_cell("amount_total", amount(50))
+    };
+    let draft = create(&mut tx, "hr.expense", receipt("Next trip")).await;
+    let draft = draft.int().unwrap();
+    let claim = create(&mut tx, "hr.expense", receipt("Real claimant supplies")).await;
     let id = claim.int().unwrap();
     claim
         .call::<_, ()>(&mut tx, "action_submit", ())
@@ -1279,6 +1427,34 @@ async fn verify_separate_roles(
         claim.cell(&mut tx, "approved_by").await.unwrap(),
         Cell::Id(people.manager)
     );
+    let notices = tx
+        .query(
+            "SELECT split_part(m.subject,':',1), array_agg(u.id::bigint) FROM mail_message m
+               JOIN mail_message_notified_rel n ON n.message_id=m.id
+               JOIN res_users u ON u.partner_id=n.partner_id
+              WHERE m.model='approval.request.view' AND m.subject LIKE $1
+              GROUP BY m.id ORDER BY m.id",
+            &[&format!("%: Expense #{id}")],
+        )
+        .await
+        .unwrap();
+    let notices: Vec<(String, Vec<i64>)> =
+        notices.iter().map(|row| (row.get(0), row.get(1))).collect();
+    let to = |event: &str, user: i64| (event.to_owned(), vec![user]);
+    assert_eq!(
+        notices,
+        [
+            // Submitted, withdrawn and submitted again. The upgrade that restored it was silent.
+            to("To review", people.manager),
+            to("To review", people.manager),
+            // Redirected to another reviewer and back.
+            to("To review", people.reviewer),
+            to("To review", people.manager),
+            to("Declined", people.claimant),
+            to("To review", people.manager),
+            to("Approved", people.claimant),
+        ]
+    );
     assert!(
         claim
             .call::<_, Value>(&mut tx, "action_post", ())
@@ -1294,10 +1470,7 @@ async fn verify_separate_roles(
         .unwrap()
         .browse([id])
         .unwrap();
-    claim
-        .call::<_, Value>(&mut tx, "action_post", ())
-        .await
-        .unwrap();
+    opens_entry(&mut tx, &claim, "action_post", "move_id").await;
     let item = claim.related(&mut tx, "payable_line_id").await.unwrap();
     assert_eq!(
         item.cell(&mut tx, "partner_id").await.unwrap(),
@@ -1307,6 +1480,36 @@ async fn verify_separate_roles(
         claim.cell(&mut tx, "outstanding").await.unwrap(),
         amount(30)
     );
+    tx.commit().await.unwrap();
+    drop(tx);
+    // The claimant and the line manager have no Accounting rights. Their lists hold a draft and
+    // the posted claim.
+    for reader in [people.claimant, people.manager] {
+        let mut tx = actor(reader).await.unwrap();
+        let claims = tx
+            .env()
+            .records("hr.expense")
+            .unwrap()
+            .browse([draft, id])
+            .unwrap();
+        read_views(&mut tx, &claims).await;
+        for (claim, left) in claims.iter().zip([0, 30]) {
+            assert_eq!(
+                claim.cell(&mut tx, "outstanding").await.unwrap(),
+                amount(left)
+            );
+        }
+        let posted = claims.browse([id]).unwrap();
+        journal_item_refused(&mut tx, &posted, "payable_line_id").await;
+        tx.rollback().await.unwrap();
+    }
+    let mut tx = actor(people.accountant).await.unwrap();
+    let claim = tx
+        .env()
+        .records("hr.expense")
+        .unwrap()
+        .browse([id])
+        .unwrap();
     let settlement = create(
         &mut tx,
         "hr.expense.settlement",
@@ -1336,6 +1539,16 @@ async fn verify_separate_roles(
             .is_err()
     );
     tx.commit().await.unwrap();
+    drop(tx);
+    let mut tx = actor(people.claimant).await.unwrap();
+    let claim = tx
+        .env()
+        .records("hr.expense")
+        .unwrap()
+        .browse([id])
+        .unwrap();
+    assert_eq!(claim.cell(&mut tx, "outstanding").await.unwrap(), amount(0));
+    tx.rollback().await.unwrap();
 }
 
 #[path = "expenses/dimensional_performance.rs"]
@@ -1348,3 +1561,6 @@ mod historical;
 
 #[path = "expenses/reimbursement_review.rs"]
 mod reimbursement_review;
+
+#[path = "expenses/rebilling.rs"]
+mod rebilling;

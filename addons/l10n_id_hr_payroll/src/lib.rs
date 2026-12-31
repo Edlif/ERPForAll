@@ -9,16 +9,22 @@ mod contract;
 mod declarations;
 mod history;
 mod statute;
-use erp_sdk::{Load, Operation, ValueMap, prelude::*};
+use erp_sdk::{ErrorKind, Load, Operation, ValueMap, prelude::*};
 use std::collections::{BTreeMap, BTreeSet};
 
 type Row = BTreeMap<String, Value>;
 erp_sdk::model_ref!(Run = "hr.payslip.run");
 erp_sdk::model_ref!(Structure = "hr.payroll.structure");
+erp_sdk::model_ref!(SalaryRule = "hr.salary.rule");
 #[extend(Run, addon = "l10n_id_hr_payroll")]
 pub struct IndonesiaRun {}
 #[extend(Structure, addon = "l10n_id_hr_payroll")]
 pub struct IndonesiaStructure {}
+#[extend(SalaryRule, addon = "l10n_id_hr_payroll")]
+pub struct IndonesiaSalaryRule {
+    #[field(selection, selection=[("taxable","Taxable income"),("not_taxable","Not taxable: tax-free pay, loans and other deductions")], string="PPh 21 treatment")]
+    pub id_tax_treatment: Option<Arc<str>>,
+}
 
 const RULES: &[(&str, &str, bool)] = &[
     ("ID_BASIC", "Gaji pokok", true),
@@ -71,6 +77,16 @@ pub(crate) fn text_of(v: Option<&Value>) -> Result<&str> {
         )),
     }
 }
+/// Payroll hours as whole minutes. A caller outside a batch gives no hours.
+fn minutes(hours: Option<&Value>) -> Result<i64> {
+    let Some(hours) = hours else { return Ok(0) };
+    let hours = match hours {
+        Value::Str(s) => Decimal::from_str_exact(s).ok(),
+        _ => None,
+    };
+    let minutes = hours.and_then(|h| h.checked_mul(Decimal::from(60)));
+    money(minutes.map(Value::Decimal).as_ref())
+}
 pub(crate) fn money(v: Option<&Value>) -> Result<i64> {
     let decimal = match v {
         Some(Value::Int(i)) => return Ok(*i),
@@ -117,8 +133,63 @@ fn opt_date(value: Option<&Value>) -> Result<Option<Date>> {
 fn valid<T>(r: std::result::Result<T, &'static str>) -> Result<T> {
     r.map_err(Error::validation)
 }
+fn month_end(day: Date) -> Result<Date> {
+    let (year, month, _) = day.ymd();
+    let next = if month == 12 {
+        Date::from_ymd(year + 1, 1, 1)
+    } else {
+        Date::from_ymd(year, month + 1, 1)
+    };
+    let next = next.ok_or_else(|| Error::validation("Invalid payroll month."))?;
+    Ok(Date::from_days(next.days() - 1))
+}
+/// Each message to the payroll staff, with the contracts that it concerns.
+type Problems = BTreeMap<String, BTreeSet<i64>>;
+/// Keep a validation error for the message that names everybody; any other error stops at once.
+fn note(problems: &mut Problems, contract: i64, error: Error) -> Result<()> {
+    if error.kind() != ErrorKind::Validation {
+        return Err(error);
+    }
+    problems
+        .entry(error.message().to_owned())
+        .or_default()
+        .insert(contract);
+    Ok(())
+}
+/// Stop with every problem, after the employees and contracts that it concerns.
+async fn refuse(tx: &mut Transaction, run: &Records, problems: Problems) -> Result<()> {
+    if problems.is_empty() {
+        return Ok(());
+    }
+    let contracts = problems.values().map(|c| c.iter().copied().collect());
+    let contracts: Vec<Vec<i64>> = contracts.collect();
+    let messages: Vec<String> = problems.into_keys().collect();
+    run.call(tx, "_refuse_payroll", (messages, contracts)).await
+}
+const MONTHS: [&str; 12] = [
+    "January",
+    "February",
+    "March",
+    "April",
+    "May",
+    "June",
+    "July",
+    "August",
+    "September",
+    "October",
+    "November",
+    "December",
+];
+/// December, and the month in which employment ends, settle the income tax of the year.
+fn settles_year(recipient: &str, employment_end: Option<Date>, period: Date) -> bool {
+    let month_of = |day: Date| (day.ymd().0, day.ymd().1);
+    recipient == "employee"
+        && (period.ymd().1 == 12
+            || employment_end.is_some_and(|end| month_of(end) == month_of(period)))
+}
 const PROFILE_FIELDS: &[&str] = &[
     "id",
+    "employee_id",
     "id_tax_recipient",
     "id_ptkp",
     "id_service_start",
@@ -133,7 +204,11 @@ const PROFILE_FIELDS: &[&str] = &[
     "id_jkp",
     "id_jkk_risk",
     "date_start",
+    "date_end",
+    "payroll_structure_id",
 ];
+/// Start and end of the contracts of an employee that count for payroll.
+type Terms = Vec<(Date, Option<Date>)>;
 fn months_milli(start: Date, end: Date) -> Result<i64> {
     let (sy, sm, sd) = start.ymd();
     let (ey, em, ed) = end.ymd();
@@ -145,18 +220,9 @@ fn months_milli(start: Date, end: Date) -> Result<i64> {
     let mut months = i64::from(ey - sy) * 12 + i64::from(em) - i64::from(sm);
     // Count full months on their calendar anniversary and use actual days for the residual.
     let month_end = |year: i32, month: u32| -> Result<u32> {
-        let next = if month == 12 {
-            Date::from_ymd(year + 1, 1, 1)
-        } else {
-            Date::from_ymd(year, month + 1, 1)
-        };
-        Ok(Date::from_days(
-            next.ok_or_else(|| Error::validation("Invalid anniversary."))?
-                .days()
-                - 1,
-        )
-        .ymd()
-        .2)
+        let first = Date::from_ymd(year, month, 1);
+        let first = first.ok_or_else(|| Error::validation("Invalid anniversary."))?;
+        Ok(month_end(first)?.ymd().2)
     };
     let mut year = ey;
     let mut month = em;
@@ -195,6 +261,33 @@ impl CalcRow<'_> {
             .map(|v| money(Some(v)))
             .transpose()
     }
+    /// The amounts of pay without an Indonesian payslip that the batch gives for this contract.
+    fn outside(&self, index: usize) -> Result<Option<[i64; 3]>> {
+        let codes = history::OUTSIDE[index];
+        let [gross, deducted, withheld] = codes;
+        let amounts = match (
+            self.input(gross)?,
+            self.input(deducted)?,
+            self.input(withheld)?,
+        ) {
+            (None, None, None) => return Ok(None),
+            (Some(gross), Some(deducted), Some(withheld)) => [gross, deducted, withheld],
+            _ => {
+                return Err(Error::validation(format!(
+                    "Enter {} together, including explicit zeroes.",
+                    codes.join(", ")
+                )));
+            }
+        };
+        let recipient = self.recipient()?;
+        if recipient == "employee" || recipient == "monthly_temp" && index == 1 {
+            return Ok(Some(amounts));
+        }
+        Err(Error::validation(format!(
+            "Remove {}: the income tax of this recipient type does not depend on that earlier pay.",
+            codes.join(", ")
+        )))
+    }
     fn prior_line(&self, key: &str) -> Result<i64> {
         let m = map(self.ctx.get("results"))?;
         money(m.get(key)).map_err(|_| {
@@ -203,8 +296,154 @@ impl CalcRow<'_> {
             ))
         })
     }
+    fn recipient(&self) -> Result<&str> {
+        text_of(self.profile.get("id_tax_recipient")).map_err(|_| {
+            Error::validation("Select the Indonesian PPh 21 recipient type on the contract.")
+        })
+    }
+    fn ptkp(&self) -> Result<&str> {
+        text_of(self.profile.get("id_ptkp"))
+            .map_err(|_| Error::validation("Select the PTKP status on the contract."))
+    }
+    fn minimum_wage(&self) -> Result<i64> {
+        let floor = money(self.profile.get("id_minimum_wage"))?;
+        if floor <= 0 {
+            return Err(Error::validation(
+                "Set the regional minimum wage on the contract for JKN.",
+            ));
+        }
+        Ok(floor)
+    }
+    /// The JKK contribution in basis points.
+    fn jkk_rate(&self) -> Result<i64> {
+        let risk = text_of(self.profile.get("id_jkk_risk"));
+        Ok(match risk.unwrap_or_default() {
+            "none" => 0,
+            "very_low" => 24,
+            "low" => 54,
+            "medium" => 89,
+            "high" => 127,
+            "very_high" => 174,
+            _ => {
+                return Err(Error::validation(
+                    "Select the JKK risk class on the contract. Choose Not enrolled for an employee without JKK.",
+                ));
+            }
+        })
+    }
+    fn agreement_start(&self) -> Result<Date> {
+        opt_date(self.profile.get("id_pkwt_start"))?.ok_or_else(|| {
+            Error::validation("Set the current fixed-term agreement start date for PKWT.")
+        })
+    }
+    /// The wage reported to BPJS: the input, or the monthly wage with the fixed allowances.
+    fn reported_wage(&self) -> Result<i64> {
+        let monthly = money(self.ctx.get("indonesian_monthly_wage"))?;
+        let fixed = money(self.profile.get("id_fixed_allowance"))?;
+        let input = self.input("ID_BPJS_WAGE")?;
+        valid(statute::nonnegative(input.unwrap_or(add(monthly, fixed)?)))
+    }
+    /// BPJS is collected once, on the segment that closes the month or the employment.
+    fn bpjs_due(&self) -> Result<bool> {
+        let last = history::record_date(self.ctx.get("indonesian_segment_to"))?;
+        let month_ends = Date::from_days(last.days() + 1).ymd().1 != last.ymd().1;
+        let leaves = opt_date(self.profile.get("id_employment_end"))? == Some(last);
+        Ok(self.regular() && (leaves || last == self.period && month_ends))
+    }
     fn regular(&self) -> bool {
         self.run_kind == "regular"
+    }
+    /// The contract settings that the rules `codes` need, checked before the first rule so that
+    /// one attempt names all that are missing. The conditions are those of the rules in `amount`.
+    fn check_settings(&self, codes: &[String]) -> [Result<()>; 4] {
+        let runs = |code: &str| codes.iter().any(|known| known == code);
+        let tax = || {
+            if runs("ID_PPH21") && matches!(self.recipient()?, "employee" | "monthly_temp") {
+                self.ptkp()?;
+            }
+            Ok(())
+        };
+        let health = || {
+            if (runs("ID_JKN_EE") || runs("ID_JKN_ER"))
+                && flag(self.profile.get("id_jkn"))
+                && self.bpjs_due()?
+            {
+                self.minimum_wage()?;
+            }
+            Ok(())
+        };
+        let accident = || {
+            if runs("ID_JKK")
+                && runs("ID_BPJS_BASE")
+                && self.bpjs_due()?
+                && self.reported_wage()? != 0
+            {
+                self.jkk_rate()?;
+            }
+            Ok(())
+        };
+        let compensation = || {
+            if runs("ID_PKWT")
+                && self.input("ID_PKWT_DUE")? == Some(1)
+                && self.input("ID_SERVICE_MONTHS_MILLI")?.is_none()
+            {
+                self.agreement_start()?;
+            }
+            Ok(())
+        };
+        [tax(), health(), accident(), compensation()]
+    }
+    /// Refuse contract dates that would pay, tax or insure the wrong days without a message.
+    fn check_dates(&self, terms: &[(Date, Option<Date>)]) -> Result<()> {
+        let recipient = self.recipient()?;
+        let last = history::record_date(self.ctx.get("indonesian_segment_to"))?;
+        let month_end = month_end(last)?;
+        let employment_end = opt_date(self.profile.get("id_employment_end"))?;
+        let followed = terms
+            .iter()
+            .any(|(start, _)| *start > last && *start <= month_end);
+        if let Some(end) = employment_end {
+            if end < last {
+                return Err(Error::validation(format!(
+                    "End of employment for final tax is {end}, but the contract goes on after that day. Enter the End Date of the contract, or clear the end of employment if the employee still works here."
+                )));
+            }
+            if end == last && followed {
+                return Err(Error::validation(format!(
+                    "End of employment for final tax is {end}, but another contract follows in the same month. Clear the end of employment on the earlier contract."
+                )));
+            }
+        }
+        let insured = ["id_jkn", "id_jht", "id_jp", "id_jkm", "id_jkp"]
+            .iter()
+            .any(|field| flag(self.profile.get(*field)))
+            || matches!(self.profile.get("id_jkk_risk"), Some(Value::Str(risk)) if risk.as_ref() != "none");
+        let leaves =
+            opt_date(self.profile.get("date_end"))? == Some(last) && last < month_end && !followed;
+        if self.regular()
+            && leaves
+            && employment_end != Some(last)
+            && (recipient == "employee" || insured)
+        {
+            return Err(Error::validation(format!(
+                "The contract ends on {last}, before the end of the month. If the employee leaves, register the departure or set End of employment for final tax to that day. If the employee stays, enter the next contract first."
+            )));
+        }
+        let since = history::record_date(self.profile.get("date_start"))?;
+        let needs_service = settles_year(recipient, employment_end, self.period)
+            || self.run_kind == "thr"
+                && recipient != "professional"
+                && self.input("ID_THR_ELIGIBLE")? != Some(0)
+                && self.input("ID_SERVICE_MONTHS_MILLI")?.is_none();
+        if needs_service
+            && opt_date(self.profile.get("id_service_start"))?.is_none()
+            && terms.iter().any(|(start, _)| *start < since)
+        {
+            return Err(Error::validation(format!(
+                "Set Continuous employment start on the contract from {since}. The employee has an earlier contract, and the holiday allowance and the yearly income tax depend on the whole time of service."
+            )));
+        }
+        Ok(())
     }
     fn amount(&self, code: &str, prior: &history::Prior, audit: &mut audit::Audit) -> Result<i64> {
         let monthly = money(self.ctx.get("indonesian_monthly_wage"))?;
@@ -216,14 +455,8 @@ impl CalcRow<'_> {
             == self.period
             || end == Some(history::record_date(self.ctx.get("indonesian_segment_to"))?);
         let regular = self.regular();
-        let segment_end = history::record_date(self.ctx.get("indonesian_segment_to"))?;
-        let calendar_month_ends =
-            Date::from_days(segment_end.days() + 1).ymd().1 != segment_end.ymd().1;
-        // Collect once on the closing segment, including a genuine mid-month departure.
-        let bpjs_due = regular && last_segment && (calendar_month_ends || end == Some(segment_end));
-        let recipient = text_of(self.profile.get("id_tax_recipient")).map_err(|_| {
-            Error::validation("Select the Indonesian PPh 21 recipient type on the contract.")
-        })?;
+        let bpjs_due = self.bpjs_due()?;
+        let recipient = self.recipient()?;
         audit.integer("monthly_basic_wage", monthly);
         audit.integer("fixed_allowances", fixed);
         audit.text("recipient", recipient);
@@ -234,7 +467,25 @@ impl CalcRow<'_> {
         let result = match code {
             "ID_BASIC" => {
                 if regular {
-                    money(self.ctx.get("wage"))?
+                    let wage = money(self.ctx.get("wage"))?;
+                    let unpaid = minutes(self.ctx.get("unpaid_leave_hours"))?;
+                    if unpaid == 0 {
+                        wage
+                    } else {
+                        let scheduled = minutes(self.ctx.get("scheduled_hours"))?;
+                        if scheduled == 0 {
+                            return Err(Error::validation(
+                                "Set a working schedule for the employee: the unpaid leave is deducted by scheduled hours.",
+                            ));
+                        }
+                        // The schedule can be shorter now than on the day of the approval.
+                        let deduction =
+                            valid(statute::ratio(wage, unpaid.min(scheduled), scheduled, true))?;
+                        audit.integer("unpaid_leave_minutes", unpaid);
+                        audit.integer("scheduled_minutes", scheduled);
+                        audit.integer("unpaid_leave_deduction", deduction);
+                        wage - deduction
+                    }
                 } else {
                     0
                 }
@@ -243,22 +494,10 @@ impl CalcRow<'_> {
                 if regular {
                     let a = history::record_date(self.ctx.get("indonesian_segment_from"))?;
                     let b = history::record_date(self.ctx.get("indonesian_segment_to"))?;
-                    let (y, m, _) = b.ymd();
-                    let next = if m == 12 {
-                        Date::from_ymd(y + 1, 1, 1)
-                    } else {
-                        Date::from_ymd(y, m + 1, 1)
-                    };
-                    let days = next
-                        .ok_or_else(|| Error::validation("Invalid payroll month."))?
-                        .days()
-                        - Date::from_ymd(y, m, 1)
-                            .ok_or_else(|| Error::validation("Invalid payroll month."))?
-                            .days();
                     valid(statute::ratio(
                         fixed,
                         i64::from(b.days() - a.days() + 1),
-                        i64::from(days),
+                        i64::from(month_end(b)?.ymd().2),
                         true,
                     ))?
                 } else {
@@ -272,6 +511,12 @@ impl CalcRow<'_> {
                 // PKWT requires an explicit event. Ending a dated wage revision alone is not a termination.
                 let event = if is_thr {
                     let eligible = match self.input("ID_THR_ELIGIBLE")? {
+                        // One allowance a year: a second one needs an explicit 1.
+                        None if let Some((slip, on)) = &prior.allowance => {
+                            audit.text("already_paid_by", slip);
+                            audit.text("already_paid_on", &on.to_string());
+                            false
+                        }
                         None => recipient != "professional",
                         Some(0) => false,
                         Some(1) if recipient != "professional" => true,
@@ -285,7 +530,8 @@ impl CalcRow<'_> {
                 } else {
                     self.input("ID_PKWT_DUE")? == Some(1)
                 };
-                if !event || !last_segment {
+                // The compensation input names its contract; the allowance is paid on the last one.
+                if !event || is_thr && !last_segment {
                     0
                 } else {
                     let base = self
@@ -295,12 +541,7 @@ impl CalcRow<'_> {
                         Some(n) => n,
                         None if is_thr => months_milli(start, self.period)?,
                         None => {
-                            let agreement = opt_date(self.profile.get("id_pkwt_start"))?
-                                .ok_or_else(|| {
-                                    Error::validation(
-                                        "Set the current fixed-term agreement start date for PKWT.",
-                                    )
-                                })?;
+                            let agreement = self.agreement_start()?;
                             let last = history::record_date(self.ctx.get("indonesian_segment_to"))?;
                             months_milli(agreement, Date::from_days(last.days() + 1))?
                         }
@@ -409,13 +650,7 @@ impl CalcRow<'_> {
                 if let Some(Value::Str(risk)) = self.profile.get("id_jkk_risk") {
                     audit.text("id_jkk_risk", risk);
                 }
-                if bpjs_due {
-                    valid(statute::nonnegative(
-                        self.input("ID_BPJS_WAGE")?.unwrap_or(add(monthly, fixed)?),
-                    ))?
-                } else {
-                    0
-                }
+                if bpjs_due { self.reported_wage()? } else { 0 }
             }
             "ID_JKN_EE" | "ID_JKN_ER" => {
                 audit.text(
@@ -431,12 +666,7 @@ impl CalcRow<'_> {
                 if !flag(self.profile.get("id_jkn")) || !bpjs_due {
                     0
                 } else {
-                    let floor = money(self.profile.get("id_minimum_wage"))?;
-                    if floor <= 0 {
-                        return Err(Error::validation(
-                            "Set the regional minimum wage on the contract for JKN.",
-                        ));
-                    }
+                    let floor = self.minimum_wage()?;
                     let employee = code == "ID_JKN_EE";
                     let rate = if employee { 100 } else { 400 };
                     let wage = base()?;
@@ -488,23 +718,7 @@ impl CalcRow<'_> {
                         5_000_000,
                         false,
                     ),
-                    "ID_JKK" => (
-                        match text_of(self.profile.get("id_jkk_risk"))? {
-                            "none" => 0,
-                            "very_low" => 24,
-                            "low" => 54,
-                            "medium" => 89,
-                            "high" => 127,
-                            "very_high" => 174,
-                            _ => {
-                                return Err(Error::validation(
-                                    "Select a JKK risk class on the contract.",
-                                ));
-                            }
-                        },
-                        i64::MAX,
-                        false,
-                    ),
+                    "ID_JKK" => (self.jkk_rate()?, i64::MAX, false),
                     _ => (0, i64::MAX, false),
                 };
                 audit.integer("basis", wage.min(cap));
@@ -515,29 +729,42 @@ impl CalcRow<'_> {
                 let v = valid(statute::contribution(wage, 0, cap, rate))?;
                 if negative { -v } else { v }
             }
-            "ID_TAX_GROSS" => [
-                "ID_BASIC",
-                "ID_FIXED",
-                "ID_VARIABLE",
-                "ID_THR",
-                "ID_PKWT",
-                "ID_OVERTIME",
-                "ID_JKN_ER",
-                "ID_JKK",
-                "ID_JKM",
-            ]
-            .iter()
-            .try_fold(0_i64, |sum, k| add(sum, self.prior_line(k)?))?
-            .checked_sub(self.prior_line("ID_SEVERANCE_BASE")?)
-            .ok_or_else(|| Error::validation("Taxable gross overflow."))?,
+            "ID_TAX_GROSS" => {
+                let own = match self.ctx.get("indonesian_taxable_rules") {
+                    Some(Value::List(codes)) => codes
+                        .iter()
+                        .map(|code| text_of(Some(code)))
+                        .collect::<Result<Vec<_>>>()?,
+                    _ => return Err(Error::validation("Missing payroll calculation context.")),
+                };
+                if !own.is_empty() {
+                    audit.text("own_taxable_rules", &own.join(", "));
+                }
+                [
+                    "ID_BASIC",
+                    "ID_FIXED",
+                    "ID_VARIABLE",
+                    "ID_THR",
+                    "ID_PKWT",
+                    "ID_OVERTIME",
+                    "ID_JKN_ER",
+                    "ID_JKK",
+                    "ID_JKM",
+                ]
+                .into_iter()
+                .chain(own)
+                .try_fold(0_i64, |sum, k| add(sum, self.prior_line(k)?))?
+                .checked_sub(self.prior_line("ID_SEVERANCE_BASE")?)
+                .ok_or_else(|| Error::validation("Taxable gross overflow."))?
+            }
             "ID_TAX_DEDUCTION" => ["ID_JHT_EE", "ID_JP_EE", "ID_ZAKAT"]
                 .iter()
                 .try_fold(0, |s, k| add(s, -self.prior_line(k)?))?,
             "ID_PPH21" => {
                 let gross = self.prior_line("ID_TAX_GROSS")?;
                 let (y, m, _) = self.period.ymd();
-                let final_month = recipient == "employee"
-                    && (m == 12 || end.is_some_and(|d| d.ymd().0 == y && d.ymd().1 == m));
+                let final_month = settles_year(recipient, end, self.period);
+                let paid = prior.paid(recipient);
                 if final_month && prior.unverified_year
                     || (recipient == "employee" || recipient == "monthly_temp")
                         && prior.unverified_month
@@ -545,6 +772,20 @@ impl CalcRow<'_> {
                     return Err(Error::validation(
                         "Reconcile outstanding payroll history tax bases before computing PPh 21.",
                     ));
+                }
+                if (recipient == "employee" || recipient == "monthly_temp") && prior.unsettled(m) {
+                    return Err(Error::validation(format!(
+                        "Earlier pay of {} {y} is on a salary structure without the Indonesian rules. Add the inputs {} with its taxable gross, tax deductions and withheld PPh 21, including explicit zeroes.",
+                        MONTHS[m as usize - 1],
+                        history::OUTSIDE[1].join(", ")
+                    )));
+                }
+                for (index, codes) in history::OUTSIDE.iter().enumerate() {
+                    if let Some(amounts) = self.outside(index)? {
+                        for (code, amount) in codes.iter().zip(amounts) {
+                            audit.integer(code, amount);
+                        }
+                    }
                 }
                 audit.integer("slip_gross", gross);
                 audit.text("service_start", &start.to_string());
@@ -560,12 +801,23 @@ impl CalcRow<'_> {
                                 "Service start is after this tax period.",
                             ));
                         }
-                        let months = i64::from(m - if sy == y { sm } else { 1 } + 1);
-                        let annual_gross = add(prior.annual.gross, gross)?;
+                        let first = prior.first_month(recipient, if sy == y { sm } else { 1 }, m);
+                        let unknown = prior.unknown_months(recipient, first, m);
+                        if !unknown.is_empty() {
+                            let unknown: Vec<&str> =
+                                unknown.iter().map(|m| MONTHS[*m as usize - 1]).collect();
+                            return Err(Error::validation(format!(
+                                "The yearly income tax needs the pay of {} {y}. Approve the payroll of these months first. For pay outside this payroll or on a salary structure without the Indonesian rules, add the inputs {} with the taxable gross, tax deductions and withheld PPh 21 of these months together, including explicit zeroes.",
+                                unknown.join(", "),
+                                history::OUTSIDE[0].join(", ")
+                            )));
+                        }
+                        let months = i64::from(m - first + 1);
+                        let annual_gross = add(paid.annual.gross, gross)?;
                         let deductions =
-                            add(prior.annual.deducted, self.prior_line("ID_TAX_DEDUCTION")?)?;
+                            add(paid.annual.deducted, self.prior_line("ID_TAX_DEDUCTION")?)?;
                         let calculation = valid(statute::annual_calculation(
-                            text_of(self.profile.get("id_ptkp"))?,
+                            self.ptkp()?,
                             annual_gross,
                             months,
                             deductions,
@@ -578,15 +830,15 @@ impl CalcRow<'_> {
                         audit.integer("ptkp", calculation.ptkp);
                         audit.integer("taxable_income", calculation.taxable);
                         audit.integer("annual_due", calculation.tax);
-                        audit.integer("already_withheld", prior.annual.withheld);
+                        audit.integer("already_withheld", paid.annual.withheld);
                         calculation
                             .tax
-                            .checked_sub(prior.annual.withheld)
+                            .checked_sub(paid.annual.withheld)
                             .ok_or_else(|| Error::validation("Annual withholding overflow."))?
                     }
                     "employee" | "monthly_temp" => {
-                        let ptkp = text_of(self.profile.get("id_ptkp"))?;
-                        let base = add(prior.monthly.gross, gross)?;
+                        let ptkp = self.ptkp()?;
+                        let base = add(paid.monthly.gross, gross)?;
                         let rate = valid(statute::monthly_rate(ptkp, base))?;
                         audit.text("ter_annex", valid(statute::ter_category(ptkp))?);
                         audit.text(
@@ -595,11 +847,12 @@ impl CalcRow<'_> {
                         );
                         audit.integer("basis", base);
                         audit.integer("rate_bps", rate);
-                        audit.integer("already_withheld", prior.monthly.withheld);
+                        audit.integer("already_withheld", paid.monthly.withheld);
                         valid(statute::monthly_tax(ptkp, base))?
-                            .checked_sub(prior.monthly.withheld)
+                            .checked_sub(paid.monthly.withheld)
                             .ok_or_else(|| Error::validation("Monthly withholding overflow."))?
                     }
+                    "daily" if gross == 0 && self.input("ID_PAY_DAYS")?.is_none() => 0,
                     "daily" => {
                         let days = self.input("ID_PAY_DAYS")?.ok_or_else(|| {
                             Error::validation("Set ID_PAY_DAYS for a non-monthly temporary worker.")
@@ -718,14 +971,16 @@ impl IndonesiaRun {
         sup: Super,
     ) -> Result<Value> {
         let applicable = codes.iter().any(|code| RULES.iter().any(|r| code == r.0));
-        let result: Value = sup.call(tx, this.as_records(), (codes, rows)).await?;
+        let result: Value = sup
+            .call(tx, this.as_records(), (codes.clone(), rows))
+            .await?;
         if !applicable {
             return Ok(result);
         }
         let Value::List(items) = result else {
             return Err(Error::validation("Expected a list of payroll contexts."));
         };
-        Ok(Value::List(prepare_rows(this, tx, items).await?))
+        Ok(Value::List(prepare_rows(this, tx, &codes, items).await?))
     }
     #[method(override)]
     async fn _compute_payroll_rule(
@@ -746,7 +1001,7 @@ impl IndonesiaRun {
         }
         if !map(items.first())?.contains_key("indonesian_payroll_header") {
             // Also support direct native callers of the scalar localization hook.
-            items = prepare_rows(this, tx, items).await?;
+            items = prepare_rows(this, tx, std::slice::from_ref(&code), items).await?;
         }
         let header = map(map(items.first())?.get("indonesian_payroll_header"))?;
         let company = id(header.get("company_id"))?;
@@ -763,14 +1018,15 @@ impl IndonesiaRun {
             .collect::<Result<Vec<_>>>()?;
         let mut history = if code == "ID_PPH21" {
             if !matches!(header.get("structure_id"), Some(Value::Int(_))) {
-                ensure_single_structure(tx, this.env(), company, start, period, &employees).await?;
+                ensure_single_structure(tx, this.as_records(), company, start, period, &employees)
+                    .await?;
             }
-            let (year, month, _) = period.ymd();
-            let mut annual = month == 12;
+            let mut annual = false;
             for context in &contexts {
                 let profile = map(context.get("indonesian_payroll_profile"))?;
-                annual |= opt_date(profile.get("id_employment_end"))?
-                    .is_some_and(|d| d.ymd().0 == year && d.ymd().1 == month);
+                let recipient = text_of(profile.get("id_tax_recipient"))?;
+                let end = opt_date(profile.get("id_employment_end"))?;
+                annual |= settles_year(recipient, end, period);
             }
             history::load(
                 tx,
@@ -782,23 +1038,54 @@ impl IndonesiaRun {
                 annual,
             )
             .await?
+        } else if code == "ID_THR" && kind == "thr" {
+            let run = this.as_records().int()?;
+            history::allowances(tx, this.env(), company, run, period, &employees).await?
         } else {
             BTreeMap::new()
         };
         let mut amounts = Vec::with_capacity(contexts.len());
         let empty_prior = history::Prior::default();
         let audit_template = audit::Audit::new(&code, period);
+        let mut problems = Problems::new();
+        let mut calcs = Vec::with_capacity(contexts.len());
         for (ctx, employee) in contexts.into_iter().zip(employees) {
-            let profile = map(ctx.get("indonesian_payroll_profile"))?;
             let calc = CalcRow {
                 ctx,
-                profile,
+                profile: map(ctx.get("indonesian_payroll_profile"))?,
                 run_kind: kind,
                 period,
             };
+            let contract = id(ctx.get("contract_id"))?;
+            if code == "ID_PPH21" {
+                // Amounts given on any contract of the employee answer for all of them.
+                for index in 0..history::OUTSIDE.len() {
+                    match calc.outside(index) {
+                        Ok(None) => {}
+                        Ok(Some(amounts)) => history.entry(employee).or_default().state(
+                            calc.recipient()?,
+                            index,
+                            amounts,
+                            (period.ymd().1, true),
+                            i64::MAX,
+                        )?,
+                        Err(error) => note(&mut problems, contract, error)?,
+                    }
+                }
+            }
+            calcs.push((calc, employee, contract));
+        }
+        refuse(tx, this.as_records(), std::mem::take(&mut problems)).await?;
+        for (calc, employee, contract) in calcs {
             let prior = history.get(&employee).unwrap_or(&empty_prior);
             let mut audit = audit_template.clone();
-            let value = calc.amount(&code, prior, &mut audit)?;
+            let value = match calc.amount(&code, prior, &mut audit) {
+                Ok(value) => value,
+                Err(error) => {
+                    note(&mut problems, contract, error)?;
+                    continue;
+                }
+            };
             if code == "ID_PPH21" {
                 let prior = history.entry(employee).or_default();
                 let gross = calc.prior_line("ID_TAX_GROSS")?;
@@ -807,21 +1094,179 @@ impl IndonesiaRun {
                     .checked_neg()
                     .ok_or_else(|| Error::validation("PPh 21 amount overflow."))?;
                 prior
-                    .annual
-                    .add(gross, deducted, withheld, period.ymd().1)?;
-                prior
-                    .monthly
-                    .add(gross, deducted, withheld, period.ymd().1)?;
+                    .paid_mut(calc.recipient()?)
+                    .add([gross, deducted, withheld], true)?;
             }
             amounts.push(audit.output(value));
         }
+        refuse(tx, this.as_records(), problems).await?;
         Ok(Value::list(amounts))
     }
+}
+
+/// The codes of the company's own rules that belong to the taxable gross, for each structure with
+/// the Indonesian tax rules. Stops when an own rule would be paid without a decision about its tax.
+async fn taxable_rules(
+    tx: &mut Transaction,
+    env: &Env,
+    structures: BTreeSet<i64>,
+    at: Date,
+) -> Result<BTreeMap<i64, Value>> {
+    let mut rules = env
+        .records("hr.salary.rule")?
+        .search(
+            tx,
+            &Domain::and([
+                Domain::condition(
+                    "structure_id",
+                    Operator::In,
+                    structures.into_iter().collect::<Vec<_>>(),
+                )?,
+                Domain::or([
+                    Domain::condition("effective_from", Operator::Eq, false)?,
+                    Domain::condition("effective_from", Operator::Le, at.to_string())?,
+                ]),
+                Domain::or([
+                    Domain::condition("effective_to", Operator::Eq, false)?,
+                    Domain::condition("effective_to", Operator::Ge, at.to_string())?,
+                ]),
+            ]),
+        )
+        .await?
+        .read_with(
+            tx,
+            &[
+                "id",
+                "structure_id",
+                "sequence",
+                "code",
+                "affects_net",
+                "id_tax_treatment",
+            ],
+            Load::Raw,
+        )
+        .await?;
+    // the order in which the batch computes them
+    rules.sort_by_key(|rule| (id(rule.get("sequence")).ok(), id(rule.get("id")).ok()));
+    let mut undecided = BTreeSet::new();
+    let mut late = BTreeSet::new();
+    let mut gross = BTreeSet::new();
+    let mut taxable = BTreeMap::<i64, Vec<Value>>::new();
+    for rule in &rules {
+        if text_of(rule.get("code"))? == "ID_TAX_GROSS" {
+            taxable.insert(id(rule.get("structure_id"))?, Vec::new());
+        }
+    }
+    for rule in &rules {
+        let structure = id(rule.get("structure_id"))?;
+        let Some(codes) = taxable.get_mut(&structure) else {
+            continue;
+        };
+        let code = text_of(rule.get("code"))?;
+        if code == "ID_TAX_GROSS" {
+            gross.insert(structure);
+        }
+        if RULES.iter().any(|known| known.0 == code) {
+            continue;
+        }
+        match text_of(rule.get("id_tax_treatment")) {
+            Ok("taxable") if gross.contains(&structure) => {
+                late.insert(code);
+            }
+            Ok("taxable") => codes.push(Value::str(code)),
+            Ok(_) => {}
+            Err(_) if flag(rule.get("affects_net")) => {
+                undecided.insert(code);
+            }
+            Err(_) => {}
+        }
+    }
+    let list = |codes: BTreeSet<&str>| codes.into_iter().collect::<Vec<_>>().join(", ");
+    if !undecided.is_empty() {
+        return Err(Error::validation(format!(
+            "Choose the PPh 21 treatment of these salary rules: {}. They count in the net pay, and the Indonesian income tax has to include or leave out each of them.",
+            list(undecided)
+        )));
+    }
+    if !late.is_empty() {
+        return Err(Error::validation(format!(
+            "These taxable salary rules run after ID_TAX_GROSS: {}. Give them a lower sequence, so that the income tax includes them.",
+            list(late)
+        )));
+    }
+    Ok(taxable
+        .into_iter()
+        .map(|(structure, codes)| (structure, Value::list(codes)))
+        .collect())
+}
+
+async fn contract_terms(
+    tx: &mut Transaction,
+    env: &Env,
+    employees: Vec<i64>,
+) -> Result<BTreeMap<i64, Terms>> {
+    let mut terms = BTreeMap::<i64, Terms>::new();
+    for contract in env
+        .records("hr.employee.version")?
+        .search(
+            tx,
+            &Domain::and([
+                Domain::condition("employee_id", Operator::In, employees)?,
+                Domain::condition("state", Operator::In, vec!["running", "expired"])?,
+            ]),
+        )
+        .await?
+        .read_with(tx, &["employee_id", "date_start", "date_end"], Load::Raw)
+        .await?
+    {
+        terms
+            .entry(id(contract.get("employee_id"))?)
+            .or_default()
+            .push((
+                history::record_date(contract.get("date_start"))?,
+                opt_date(contract.get("date_end"))?,
+            ));
+    }
+    Ok(terms)
+}
+
+/// The last working day of the employees with a registered departure: the end of their last
+/// contract. It is the end of employment of a contract that does not name another date.
+async fn last_days(
+    tx: &mut Transaction,
+    env: &Env,
+    terms: &BTreeMap<i64, Terms>,
+) -> Result<BTreeMap<i64, Date>> {
+    let departed = env
+        .records("hr.employee")?
+        .search(
+            tx,
+            &Domain::and([
+                Domain::condition(
+                    "id",
+                    Operator::In,
+                    terms.keys().copied().collect::<Vec<_>>(),
+                )?,
+                Domain::condition("departure_date", Operator::Ne, false)?,
+                Domain::condition("active", Operator::In, vec![true, false])?,
+            ]),
+        )
+        .await?;
+    Ok(departed
+        .ids()
+        .into_iter()
+        .filter_map(|employee| {
+            let ends: Option<Vec<Date>> =
+                terms.get(&employee)?.iter().map(|(_, end)| *end).collect();
+            Some((employee, ends?.into_iter().max()?))
+        })
+        .collect())
 }
 
 async fn prepare_rows(
     this: &RecordSet<Run>,
     tx: &mut Transaction,
+    codes: &[String],
     mut items: Arc<[Value]>,
 ) -> Result<Arc<[Value]>> {
     this.ensure_one()?;
@@ -838,6 +1283,7 @@ async fn prepare_rows(
     let company = id(header.get("company_id"))?;
     let period = history::record_date(header.get("date_to"))?;
     let start = history::record_date(header.get("date_from"))?;
+    let kind = text_of(header.get("kind"))?.to_owned();
     if start.ymd().0 != period.ymd().0 || start.ymd().1 != period.ymd().1 || start.ymd().0 < 2024 {
         return Err(Error::validation(
             "Select one Indonesian payroll tax month from January 2024 onward.",
@@ -861,7 +1307,7 @@ async fn prepare_rows(
         .iter()
         .map(|v| id(map(Some(v))?.get("contract_id")))
         .collect::<Result<Vec<_>>>()?;
-    let profiles: BTreeMap<i64, Row> = this
+    let mut profiles: BTreeMap<i64, Row> = this
         .env()
         .records("hr.employee.version")?
         .browse(ids)?
@@ -870,11 +1316,30 @@ async fn prepare_rows(
         .into_iter()
         .map(|r| Ok((id(r.get("id"))?, r)))
         .collect::<Result<_>>()?;
+    let employees = profiles
+        .values()
+        .map(|profile| id(profile.get("employee_id")))
+        .collect::<Result<_>>()?;
+    let terms = contract_terms(tx, this.env(), employees).await?;
+    let last_days = last_days(tx, this.env(), &terms).await?;
+    for profile in profiles.values_mut() {
+        if let Some(day) = last_days.get(&id(profile.get("employee_id"))?)
+            && opt_date(profile.get("id_employment_end"))?.is_none()
+        {
+            profile.insert("id_employment_end".into(), Value::Date(*day));
+        }
+    }
+    let structures = profiles
+        .values()
+        .map(|profile| id(profile.get("payroll_structure_id")))
+        .collect::<Result<_>>()?;
+    let taxable = taxable_rules(tx, this.env(), structures, period).await?;
     let header = Value::Map(Arc::new(header.into_iter().collect()));
     let profiles = profiles
         .into_iter()
         .map(|(id, row)| (id, Value::Map(Arc::new(row.into_iter().collect()))))
         .collect::<BTreeMap<_, _>>();
+    let mut problems = Problems::new();
     for item in Arc::make_mut(&mut items) {
         let Value::Map(row) = item else {
             return Err(Error::validation("Invalid payroll context."));
@@ -889,12 +1354,33 @@ async fn prepare_rows(
         }
         let monthly = money(fields.get("monthly_wage"))?;
         fields.insert("indonesian_monthly_wage".into(), Value::Int(monthly));
+        let contract = id(fields.get("contract_id"))?;
         let profile = profiles
-            .get(&id(fields.get("contract_id"))?)
+            .get(&contract)
             .ok_or_else(|| Error::validation("Contract payroll profile is inaccessible."))?;
         fields.insert("indonesian_payroll_profile".into(), profile.clone());
         fields.insert("indonesian_payroll_header".into(), header.clone());
+        let structure = id(map(Some(profile))?.get("payroll_structure_id"))?;
+        if let Some(codes) = taxable.get(&structure) {
+            fields.insert("indonesian_taxable_rules".into(), codes.clone());
+        }
+        let employee = id(fields.get("employee_id"))?;
+        let calc = CalcRow {
+            ctx: fields,
+            profile: map(Some(profile))?,
+            run_kind: &kind,
+            period,
+        };
+        let terms = terms
+            .get(&employee)
+            .ok_or_else(|| Error::validation("Contract payroll profile is inaccessible."))?;
+        for check in std::iter::once(calc.check_dates(terms)).chain(calc.check_settings(codes)) {
+            if let Err(error) = check {
+                note(&mut problems, contract, error)?;
+            }
+        }
     }
+    refuse(tx, run, problems).await?;
     Ok(items)
 }
 
@@ -902,7 +1388,7 @@ async fn prepare_rows(
 /// must be approved sequentially so the second payroll can include the first withholding.
 async fn ensure_single_structure(
     tx: &mut Transaction,
-    env: &Env,
+    run: &Records,
     company: i64,
     start: Date,
     end: Date,
@@ -919,25 +1405,35 @@ async fn ensure_single_structure(
             Domain::condition("date_end", Operator::Ge, start.to_string())?,
         ]),
     ]);
-    let rows = env
+    let rows = run
+        .env()
         .records("hr.employee.version")?
         .search(tx, &domain)
         .await?
-        .read_with(tx, &["employee_id", "payroll_structure_id"], Load::Raw)
+        .read_with(
+            tx,
+            &["id", "employee_id", "payroll_structure_id"],
+            Load::Raw,
+        )
         .await?;
-    let mut assignments = BTreeMap::new();
+    // the contracts of each employee by structure
+    let mut assignments = BTreeMap::<i64, BTreeMap<i64, BTreeSet<i64>>>::new();
     for row in rows {
-        let structure = id(row.get("payroll_structure_id"))?;
-        if assignments
-            .insert(id(row.get("employee_id"))?, structure)
-            .is_some_and(|old| old != structure)
-        {
-            return Err(Error::validation(
-                "A worker changed salary structures within this period. Create a batch per structure and approve the worker’s contract segments chronologically for PPh 21.",
-            ));
-        }
+        assignments
+            .entry(id(row.get("employee_id"))?)
+            .or_default()
+            .entry(id(row.get("payroll_structure_id"))?)
+            .or_default()
+            .insert(id(row.get("id"))?);
     }
-    Ok(())
+    assignments.retain(|_, structures| structures.len() > 1);
+    if assignments.is_empty() {
+        return Ok(());
+    }
+    let contracts = assignments.into_values().flat_map(BTreeMap::into_values);
+    let problem = "The salary structure changed within this period. Create a batch per structure and approve the contract segments of the employee chronologically for PPh 21.";
+    let problems = Problems::from([(problem.to_owned(), contracts.flatten().collect())]);
+    refuse(tx, run, problems).await
 }
 
 #[cfg(test)]

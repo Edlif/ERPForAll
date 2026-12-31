@@ -29,12 +29,18 @@ pub(super) async fn ui_views(tx: &mut Transaction, model: &str, kinds: &[&str]) 
             .find(|view| view["type"] == "form")
             .unwrap();
         let nodes = form["nodes"].as_array().unwrap();
-        let history = nodes
-            .iter()
-            .find(|node| node["field"]["name"] == "audit")
-            .unwrap();
-        assert_eq!(history["modifiers"]["invisible"]["schema"], 1);
+        let hidden = |name: &str| {
+            let node = nodes.iter().find(|node| node["field"]["name"] == name);
+            let when = &node.unwrap()["modifiers"]["invisible"];
+            assert_eq!(when["schema"], 1, "{name}");
+            when
+        };
+        // A draft has no history and no recorded minutes, but it shows what it asks for.
+        assert_eq!(hidden("minutes"), hidden("audit"));
+        assert_ne!(hidden("summary"), hidden("audit"));
         assert!(nodes.iter().any(|node| node["name"] == "action_submit"));
+        // Every object button saves the form first, so a preview must not be one.
+        assert!(nodes.iter().all(|node| node["name"] != "action_preview"));
     }
 }
 
@@ -191,6 +197,437 @@ fn manager_in_another_company_leaves_review_to_hr_on_form_and_inbox() {
             Cell::Str("declined".into())
         );
         tx.commit().await.unwrap();
+    });
+}
+
+/// The personal notices about the approval request with this title, oldest first: the subject,
+/// the author and who is told.
+async fn notices(tx: &mut Transaction, title: &str) -> Vec<(String, i64, Vec<i64>)> {
+    let subject = format!("%: {title}");
+    tx.query(
+        "SELECT m.subject::text, a.id::bigint, array_agg(u.id::bigint ORDER BY u.id)
+           FROM mail_message m JOIN ir_approval_request r ON r.id=m.res_id
+           JOIN res_users a ON a.partner_id=m.author_id
+           JOIN mail_message_notified_rel n ON n.message_id=m.id
+           JOIN res_users u ON u.partner_id=n.partner_id
+          WHERE m.model='approval.request.view' AND m.message_type='user_notification'
+            AND m.subject LIKE $1 GROUP BY m.id, a.id ORDER BY m.id",
+        &[&subject],
+    )
+    .await
+    .unwrap()
+    .iter()
+    .map(|row| (row.get(0), row.get(1), row.get(2)))
+    .collect()
+}
+
+#[test]
+fn reviewers_hear_of_a_leave_request_and_the_employee_hears_the_decision() {
+    run(|| async {
+        let (db, orm) = installed("erp-suite-hr:hr_leave:v1", "hr_leave").await;
+        let (company, worker, officer, reviewer, person) = attendance::people(&db, &orm).await;
+        let schedule = xid(&db, "hr_leave", "office_schedule").await;
+        let group = xid(&db, "hr", "group_hr_user").await;
+        let model = "hr.leave.request";
+        let mut tx = erp_testkit::begin_audited_fixture(&orm, SUPERUSER_ID)
+            .await
+            .unwrap();
+        let colleague = create(
+            &mut tx,
+            "res.users",
+            named("Second officer")
+                .set_cell("login", Cell::Str("second-officer".into()))
+                .set_cell("company_id", Cell::Id(company))
+                .set_commands(
+                    "company_ids",
+                    [Command::Set(vec![RecId::from_real(company).unwrap()])],
+                )
+                .set_commands(
+                    "group_ids",
+                    [Command::Set(vec![RecId::from_real(group).unwrap()])],
+                ),
+        )
+        .await;
+        records(&tx, "hr.employee", person)
+            .write(
+                &mut tx,
+                RawVals::new()
+                    .set_cell("work_schedule_id", Cell::Id(schedule))
+                    .set_cell("leave_reviewer_id", Cell::Id(reviewer)),
+            )
+            .await
+            .unwrap();
+        let kind = create(
+            &mut tx,
+            "hr.leave.type",
+            named("Two reviews")
+                .set_cell("company_id", Cell::Id(company))
+                .set_cell("needs_balance", Cell::Bool(false))
+                .set_cell("needs_hr", Cell::Bool(true)),
+        )
+        .await;
+        tx.commit().await.unwrap();
+        drop(tx);
+
+        let title = |id: i64| format!("Leave request #{id}");
+        let begin = async |uid| orm.begin(erp_sdk::UserId::new(uid).unwrap()).await.unwrap();
+        let mut tx = begin(worker).await;
+        let mut requests = Vec::new();
+        for day in [14, 15] {
+            let values = named("Family leave")
+                .set_cell("employee_id", Cell::Id(person))
+                .set_cell("type_id", Cell::Id(kind))
+                .set_cell("start_on", Cell::Date(date(2037, 1, day)))
+                .set_cell("end_on", Cell::Date(date(2037, 1, day)));
+            let id = create(&mut tx, model, values).await;
+            assert!(
+                notices(&mut tx, &title(id)).await.is_empty(),
+                "a draft tells nobody"
+            );
+            call(&mut tx, model, id, "action_submit").await.unwrap();
+            // A second click finds the request submitted.
+            let _ = call(&mut tx, model, id, "action_submit").await;
+            requests.push(id);
+        }
+        let [granted, refused] = requests[..] else {
+            unreachable!("two requests")
+        };
+        let notice = |event: &str, id: i64, author: i64, told: &[i64]| {
+            (format!("{event}: {}", title(id)), author, told.to_vec())
+        };
+        let mut expected = vec![notice("To review", granted, worker, &[reviewer])];
+        assert_eq!(notices(&mut tx, &title(granted)).await, expected);
+        tx.commit().await.unwrap();
+        drop(tx);
+
+        // Everybody who can take the second step is told, but not the one who signed the first.
+        let mut tx = begin(reviewer).await;
+        let (_, receipt) = approval_receipt(&mut tx, granted).await;
+        for first in [true, false] {
+            // The first reviewer can no longer open the leave request after the first signature.
+            let answer = receipt.call::<_, ()>(&mut tx, "action_approve", ()).await;
+            assert!(answer.is_ok() || !first, "{answer:?}");
+        }
+        // An administrator is an HR officer too.
+        let administrator: i64 = tx
+            .query(
+                "SELECT id::bigint FROM res_users WHERE login='att-admin'",
+                &[],
+            )
+            .await
+            .unwrap()[0]
+            .get(0);
+        let mut officers = [administrator, officer, colleague];
+        officers.sort_unstable();
+        expected.push(notice("To review", granted, reviewer, &officers));
+        assert_eq!(notices(&mut tx, &title(granted)).await, expected);
+        let (_, receipt) = approval_receipt(&mut tx, refused).await;
+        for first in [true, false] {
+            let reason = ("Reschedule".to_owned(),);
+            let answer = receipt
+                .call::<_, ()>(&mut tx, "action_deny_document", reason)
+                .await;
+            assert!(answer.is_ok() || !first, "{answer:?}");
+        }
+        assert_eq!(
+            notices(&mut tx, &title(refused)).await,
+            [
+                notice("To review", refused, worker, &[reviewer]),
+                notice("Declined", refused, reviewer, &[worker]),
+            ]
+        );
+        tx.commit().await.unwrap();
+        drop(tx);
+
+        let mut tx = begin(officer).await;
+        let (_, receipt) = approval_receipt(&mut tx, granted).await;
+        for first in [true, false] {
+            // The first reviewer can no longer open the leave request after the first signature.
+            let answer = receipt.call::<_, ()>(&mut tx, "action_approve", ()).await;
+            assert!(answer.is_ok() || !first, "{answer:?}");
+        }
+        expected.push(notice("Approved", granted, officer, &[worker]));
+        assert_eq!(notices(&mut tx, &title(granted)).await, expected);
+        tx.commit().await.unwrap();
+        drop(tx);
+
+        // Whoever is told can open the request that the notice names.
+        let mut tx = begin(worker).await;
+        let receipt: i64 = tx
+            .query(
+                "SELECT max(res_id)::bigint FROM mail_message WHERE subject=$1",
+                &[&format!("Approved: Leave request #{granted}")],
+            )
+            .await
+            .unwrap()[0]
+            .get(0);
+        assert_eq!(
+            cell(&mut tx, "approval.request.view", receipt, "state").await,
+            Cell::Str("approved".into())
+        );
+        tx.rollback().await.unwrap();
+    });
+}
+
+#[test]
+fn people_hear_of_an_operation_that_an_approval_policy_holds_back() {
+    use erp_addon_base::approval_request::{Admission, Call, admit};
+    run(|| async {
+        let (db, orm) = installed("erp-suite-hr:hr_leave:v1", "hr_leave").await;
+        let (_, worker, officer, reviewer, _) = attendance::people(&db, &orm).await;
+        let mut tx = erp_testkit::begin_audited_fixture(&orm, SUPERUSER_ID)
+            .await
+            .unwrap();
+        create(
+            &mut tx,
+            "ir.approval.policy",
+            named("Contact changes")
+                .set_cell("principal_kind", Cell::Str("user".into()))
+                .set_cell("effect", Cell::Str("write".into()))
+                .set_cell("outcome", Cell::Str("approve".into()))
+                .set_cell("model", Cell::Str("res.partner".into()))
+                .set_cell("method", Cell::Str("write".into()))
+                .set_commands(
+                    "approver_user_ids",
+                    [Command::Set(
+                        [officer, reviewer]
+                            .map(|id| RecId::from_real(id).unwrap())
+                            .to_vec(),
+                    )],
+                ),
+        )
+        .await;
+        tx.commit().await.unwrap();
+        drop(tx);
+        let mut told = [officer, reviewer];
+        told.sort_unstable();
+        for (key, approve, decision) in [("first", true, "Approved"), ("second", false, "Declined")]
+        {
+            let mut tx = orm
+                .begin(erp_sdk::UserId::new(worker).unwrap())
+                .await
+                .unwrap();
+            // The caller repeats the call while it waits.
+            for _ in 0..2 {
+                let call = Call {
+                    model: "res.partner",
+                    method: "write",
+                    effect: erp_sdk::rpc::Effect::Write,
+                    key: Some(key),
+                    payload: Some(&[4; 32]),
+                    binding: Some(&[5; 32]),
+                };
+                let admission = admit(&mut tx, call).await.unwrap();
+                assert!(matches!(admission, Admission::Defer(_)), "{admission:?}");
+            }
+            let id: i64 = tx
+                .query(
+                    "SELECT id::bigint FROM ir_approval_request WHERE request_key=$1",
+                    &[&key],
+                )
+                .await
+                .unwrap()[0]
+                .get(0);
+            tx.commit().await.unwrap();
+            drop(tx);
+            let mut tx = orm
+                .begin(erp_sdk::UserId::new(officer).unwrap())
+                .await
+                .unwrap();
+            for _ in 0..2 {
+                let requests = tx.env().records("ir.approval.request").unwrap();
+                requests
+                    .call::<_, Value>(
+                        &mut tx,
+                        "erp_decide",
+                        (id, approve, None::<String>, None::<i64>),
+                    )
+                    .await
+                    .unwrap();
+            }
+            let title = format!("Request #{id}");
+            assert_eq!(
+                notices(&mut tx, &title).await,
+                [
+                    (format!("To review: {title}"), worker, told.to_vec()),
+                    (format!("{decision}: {title}"), officer, vec![worker]),
+                ]
+            );
+            tx.commit().await.unwrap();
+        }
+    });
+}
+
+#[test]
+fn leave_of_a_team_goes_to_hr_when_the_manager_or_their_user_leaves() {
+    run(|| async {
+        let (db, orm) = installed("erp-suite-hr:hr_leave:v1", "hr_leave").await;
+        let (company, worker, officer, other, person) = attendance::people(&db, &orm).await;
+        let schedule = xid(&db, "hr_leave", "office_schedule").await;
+        let model = "hr.leave.request";
+        let begin = async |uid| orm.begin(erp_sdk::UserId::new(uid).unwrap()).await.unwrap();
+        let mut tx = erp_testkit::begin_audited_fixture(&orm, SUPERUSER_ID)
+            .await
+            .unwrap();
+        let row = tx
+            .query(
+                "SELECT e.id::bigint, u.id::bigint FROM hr_employee e, res_users u
+                  WHERE e.user_id=$1 AND u.login='att-admin'",
+                &[&other],
+            )
+            .await
+            .unwrap();
+        let (manager, admin): (i64, i64) = (row[0].get(0), row[0].get(1));
+        records(&tx, "hr.employee", person)
+            .write(
+                &mut tx,
+                RawVals::new()
+                    .set_cell("work_schedule_id", Cell::Id(schedule))
+                    .set_cell("parent_id", Cell::Id(manager)),
+            )
+            .await
+            .unwrap();
+        let kind = create(
+            &mut tx,
+            "hr.leave.type",
+            named("Family leave")
+                .set_cell("company_id", Cell::Id(company))
+                .set_cell("needs_balance", Cell::Bool(false)),
+        )
+        .await;
+        let currency = cell(&mut tx, "res.company", company, "currency_id").await;
+        let second_company = create(
+            &mut tx,
+            "res.company",
+            named("Second company").set_cell("currency_id", currency),
+        )
+        .await;
+        // An unavailable reviewer on the manager's own request must not block
+        // closing the account or transferring the team's reviews.
+        let internal = xid(&db, "base", "group_user").await;
+        let reviewer = create(
+            &mut tx,
+            "res.users",
+            named("Leave reviewer")
+                .set_cell("login", Cell::Str("reviewer".into()))
+                .set_cell("company_id", Cell::Id(company))
+                .set_commands(
+                    "company_ids",
+                    [Command::Set(vec![RecId::from_real(company).unwrap()])],
+                )
+                .set_commands(
+                    "group_ids",
+                    [Command::Set(vec![RecId::from_real(internal).unwrap()])],
+                ),
+        )
+        .await;
+        records(&tx, "hr.employee", manager)
+            .write(
+                &mut tx,
+                RawVals::new()
+                    .set_cell("work_schedule_id", Cell::Id(schedule))
+                    .set_cell("leave_reviewer_id", Cell::Id(reviewer)),
+            )
+            .await
+            .unwrap();
+        tx.commit().await.unwrap();
+        let request = async |uid, employee, day| {
+            let mut tx = begin(uid).await;
+            let values = named("Family leave")
+                .set_cell("employee_id", Cell::Id(employee))
+                .set_cell("type_id", Cell::Id(kind))
+                .set_cell("start_on", Cell::Date(date(2037, 1, day)))
+                .set_cell("end_on", Cell::Date(date(2037, 1, day)));
+            let id = create(&mut tx, model, values).await;
+            call(&mut tx, model, id, "action_submit").await.unwrap();
+            tx.commit().await.unwrap();
+            id
+        };
+        // HR approves when it is their turn: the answer.
+        let hr_approves = async |id| {
+            let mut tx = begin(officer).await;
+            let turn = cell(&mut tx, model, id, "may_review").await == Cell::Bool(true);
+            if turn {
+                call(&mut tx, model, id, "action_approve").await.unwrap();
+                assert_eq!(
+                    cell(&mut tx, model, id, "state").await,
+                    Cell::Str("approved".into())
+                );
+                tx.commit().await.unwrap();
+            }
+            turn
+        };
+        let account = async |active| {
+            let mut tx = begin(admin).await;
+            records(&tx, "res.users", other)
+                .write(
+                    &mut tx,
+                    RawVals::new().set_cell("active", Cell::Bool(active)),
+                )
+                .await
+                .unwrap();
+            tx.commit().await.unwrap();
+        };
+
+        let own = request(other, manager, 5).await;
+        let mut tx = begin(admin).await;
+        records(&tx, "res.users", reviewer)
+            .write(
+                &mut tx,
+                RawVals::new().set_cell("active", Cell::Bool(false)),
+            )
+            .await
+            .unwrap();
+        tx.commit().await.unwrap();
+        drop(tx);
+        let submit = async |day| request(worker, person, day).await;
+        let change_company = async |cid| {
+            let mut tx = erp_testkit::begin_audited_fixture(&orm, SUPERUSER_ID)
+                .await
+                .unwrap();
+            records(&tx, "res.users", other)
+                .write(
+                    &mut tx,
+                    RawVals::new()
+                        .set_cell("company_id", Cell::Id(cid))
+                        .set_commands(
+                            "company_ids",
+                            [Command::Set(vec![RecId::from_real(cid).unwrap()])],
+                        ),
+                )
+                .await
+                .unwrap();
+            tx.commit().await.unwrap();
+        };
+        let moved = submit(9).await;
+        assert!(!hr_approves(moved).await);
+        change_company(second_company).await;
+        assert!(hr_approves(moved).await);
+        change_company(company).await;
+        let first = submit(5).await;
+        let second = submit(6).await;
+        assert!(!hr_approves(first).await, "the manager decides");
+        account(false).await;
+        assert!(hr_approves(first).await);
+        let while_archived = submit(7).await;
+        assert!(hr_approves(while_archived).await);
+        account(true).await;
+        assert!(!hr_approves(second).await, "the manager is back");
+
+        let dialog = departure::wizard(&db, &orm, admin, manager, &[]).await;
+        assert_eq!(
+            departure::confirm(&orm, admin, dialog).await.unwrap(),
+            "The employee is archived. The linked user is archived. One employee still has this person as the manager. Choose a new manager."
+        );
+        assert!(hr_approves(second).await);
+        let mut tx = begin(officer).await;
+        assert_eq!(
+            cell(&mut tx, model, own, "state").await,
+            Cell::Str("submitted".into())
+        );
+        drop(tx);
+        let after = submit(8).await;
+        assert!(hr_approves(after).await);
     });
 }
 
@@ -464,6 +901,7 @@ fn approved_leave_respects_holidays_balances_calendar_privacy_and_cancellation()
             )
             .await
             .unwrap();
+        // Approved leave can be withdrawn by its employee only before it starts.
         create(
             &mut tx,
             "hr.leave.allocation",
@@ -472,8 +910,8 @@ fn approved_leave_respects_holidays_balances_calendar_privacy_and_cancellation()
                 .set_cell("company_id", Cell::Id(company))
                 .set_cell("type_id", Cell::Id(ty))
                 .set_cell("minutes", Cell::Int(1440))
-                .set_cell("start_on", Cell::Date(date(2026, 10, 1)))
-                .set_cell("end_on", Cell::Date(date(2026, 12, 31))),
+                .set_cell("start_on", Cell::Date(date(2037, 10, 1)))
+                .set_cell("end_on", Cell::Date(date(2037, 12, 31))),
         )
         .await;
         create(
@@ -481,7 +919,7 @@ fn approved_leave_respects_holidays_balances_calendar_privacy_and_cancellation()
             "hr.leave.holiday",
             named("Public closure")
                 .set_cell("company_id", Cell::Id(company))
-                .set_cell("day", Cell::Date(date(2026, 12, 15))),
+                .set_cell("day", Cell::Date(date(2037, 12, 15))),
         )
         .await;
         tx.commit().await.unwrap();
@@ -499,20 +937,17 @@ fn approved_leave_respects_holidays_balances_calendar_privacy_and_cancellation()
                 .set_cell("reason", Cell::Str("PRIVATE REASON".into()))
                 .set_cell("employee_id", Cell::Id(person))
                 .set_cell("type_id", Cell::Id(ty))
-                .set_cell("start_on", Cell::Date(date(2026, 12, 14)))
-                .set_cell("end_on", Cell::Date(date(2026, 12, 16))),
+                .set_cell("start_on", Cell::Date(date(2037, 12, 14)))
+                .set_cell("end_on", Cell::Date(date(2037, 12, 16))),
         )
         .await;
-        call(&mut tx, "hr.leave.request", req, "action_preview")
+        call(&mut tx, "hr.leave.request", req, "action_submit")
             .await
             .unwrap();
         assert_eq!(
             cell(&mut tx, "hr.leave.request", req, "minutes").await,
             Cell::Int(960)
         );
-        call(&mut tx, "hr.leave.request", req, "action_submit")
-            .await
-            .unwrap();
         assert!(
             call(&mut tx, "hr.leave.request", req, "action_approve")
                 .await
@@ -544,7 +979,7 @@ fn approved_leave_respects_holidays_balances_calendar_privacy_and_cancellation()
             .call(
                 &mut tx,
                 "calendar_blocks",
-                ("2026-12-14".to_owned(), "2026-12-16".to_owned()),
+                ("2037-12-14".to_owned(), "2037-12-16".to_owned()),
             )
             .await
             .unwrap();
@@ -560,7 +995,7 @@ fn approved_leave_respects_holidays_balances_calendar_privacy_and_cancellation()
             .begin(erp_sdk::UserId::new(worker).unwrap())
             .await
             .unwrap();
-        let args = (person, "2026-12-14".to_owned(), "2026-12-16".to_owned());
+        let args = (person, "2037-12-14".to_owned(), "2037-12-16".to_owned());
         let model = tx.env().records("hr.leave.request").unwrap();
         let Value::Json(booked) = model
             .call::<_, Value>(&mut tx, "capacity", args.clone())
@@ -596,11 +1031,11 @@ fn approved_leave_respects_holidays_balances_calendar_privacy_and_cancellation()
                 .set_cell("employee_id", Cell::Id(person))
                 .set_cell(
                     "start_at",
-                    Cell::DateTime(erp_sdk::DateTime::parse_odoo("2026-12-14 02:00:00").unwrap()),
+                    Cell::DateTime(erp_sdk::DateTime::parse_odoo("2037-12-14 02:00:00").unwrap()),
                 )
                 .set_cell(
                     "end_at",
-                    Cell::DateTime(erp_sdk::DateTime::parse_odoo("2026-12-14 05:00:00").unwrap()),
+                    Cell::DateTime(erp_sdk::DateTime::parse_odoo("2037-12-14 05:00:00").unwrap()),
                 ),
         )
         .await;
@@ -617,7 +1052,7 @@ fn approved_leave_respects_holidays_balances_calendar_privacy_and_cancellation()
             .call::<_, Value>(
                 &mut tx,
                 "capacity",
-                (person, "2026-12-14".to_owned(), "2026-12-14".to_owned()),
+                (person, "2037-12-14".to_owned(), "2037-12-14".to_owned()),
             )
             .await
             .unwrap()
@@ -639,8 +1074,8 @@ fn approved_leave_respects_holidays_balances_calendar_privacy_and_cancellation()
             named("Filed by HR")
                 .set_cell("type_id", Cell::Id(ty))
                 .set_cell("employee_id", Cell::Id(person))
-                .set_cell("start_on", Cell::Date(date(2026, 12, 21)))
-                .set_cell("end_on", Cell::Date(date(2026, 12, 21))),
+                .set_cell("start_on", Cell::Date(date(2037, 12, 21)))
+                .set_cell("end_on", Cell::Date(date(2037, 12, 21))),
         )
         .await;
         call(
@@ -818,9 +1253,6 @@ fn approved_leave_respects_holidays_balances_calendar_privacy_and_cancellation()
                 .set_cell("end_on", Cell::Date(date(2027, 1, 4))),
         )
         .await;
-        call(&mut tx, "hr.leave.request", req, "action_preview")
-            .await
-            .unwrap();
         let Cell::Str(description) = cell(&mut tx, "hr.leave.request", req, "summary").await else {
             panic!("missing preview")
         };
@@ -1016,7 +1448,11 @@ fn approved_leave_respects_holidays_balances_calendar_privacy_and_cancellation()
             .await
             .unwrap();
         legacy
-            .batch("ALTER TABLE hr_leave_request RENAME COLUMN private_summary TO summary")
+            .batch(
+                "ALTER TABLE hr_leave_request RENAME COLUMN private_summary TO summary; \
+                 ALTER TABLE hr_leave_type DROP COLUMN unpaid; \
+                 UPDATE ir_model SET transient=false WHERE model='hr.leave.import'",
+            )
             .await
             .unwrap();
         legacy.commit().await.unwrap();
@@ -1033,6 +1469,31 @@ fn approved_leave_respects_holidays_balances_calendar_privacy_and_cancellation()
         assert_eq!(
             cell(&mut legacy, "hr.leave.request", req, "summary").await,
             preview
+        );
+        // Import forms that were left behind are kept, and the cleanup of dialogs may now remove them.
+        let imports = legacy
+            .query(
+                "SELECT m.transient,(SELECT count(*) FROM hr_leave_import) FROM ir_model m \
+                 WHERE m.model='hr.leave.import'",
+                &[],
+            )
+            .await
+            .unwrap();
+        assert_eq!(
+            (imports[0].get::<_, bool>(0), imports[0].get::<_, i64>(1)),
+            (true, 1)
+        );
+        let unpaid = legacy
+            .query(
+                "SELECT string_agg(d.name, ',') FROM hr_leave_type t JOIN ir_model_data d \
+                 ON d.model='hr.leave.type' AND d.res_id=t.id WHERE t.unpaid",
+                &[],
+            )
+            .await
+            .unwrap();
+        assert_eq!(
+            unpaid[0].get::<_, Option<String>>(0).as_deref(),
+            Some("type_unpaid")
         );
         let signed=legacy.query("SELECT r.current_step,d.reviewer_id FROM ir_approval_request r JOIN ir_approval_decision d ON r.id=d.request_id WHERE r.target_model='hr.leave.request' AND r.document_id=$1",&[&req]).await.unwrap();
         assert_eq!(signed.len(), 1);

@@ -22,12 +22,40 @@ pub struct StaffChange {
     pub ticket_id: Option<RecId>,
     #[field(char, string = "Agent")]
     pub agent_key: Option<Arc<str>>,
+    // Compare the selected ticket's owner again under lock. Do not expose a relation
+    // to res.users on a wizard designed for agents without user-directory access.
+    #[field(char, readonly = true, copy = false)]
+    pub original_agent_key: Option<Arc<str>>,
     #[field(text, readonly = true)]
     pub directory: Option<Arc<str>>,
     #[field(text, string = "Current agents", readonly = true)]
     pub current_staff: Option<Arc<str>>,
     #[field(boolean, string = "Remove this agent")]
     pub remove: bool,
+}
+
+/// Moves a ticket to another team. A form reads its ticket again after saving, which is refused
+/// when only the new team's members may read it, so this dialog then ends on the ticket list.
+#[model(name = "helpdesk.handover", description = "Move Ticket to Another Team", kind = "transient",
+    company_access = parent(edge = "ticket_id"), transient_max_age_seconds = 3600)]
+pub struct Handover {
+    #[field(
+        many2one,
+        comodel = "helpdesk.ticket",
+        required = true,
+        ondelete = "cascade"
+    )]
+    pub ticket_id: Option<RecId>,
+    #[field(many2one, comodel = "res.company", related = "ticket_id.company_id")]
+    pub company_id: Option<RecId>,
+    #[field(
+        many2one,
+        comodel = "helpdesk.team",
+        string = "New team",
+        required = true,
+        ondelete = "cascade"
+    )]
+    pub team_id: Option<RecId>,
 }
 
 async fn choices(tx: &mut Transaction, target: &Records, team: &Records) -> Result<Vec<i64>> {
@@ -80,6 +108,11 @@ async fn picker(tx: &mut Transaction, target: &Records, field: &str) -> Result<V
     let title = match target.model_name() {
         "helpdesk.ticket" => {
             vals = vals.set_cell("ticket_id", Cell::Id(one(target)?));
+            if let Cell::Id(uid) = target.cell(tx, "user_id").await? {
+                vals = vals.set_cell("original_agent_key", Cell::Str(uid.to_string().into()));
+            } else {
+                vals = vals.set_cell("original_agent_key", Cell::Null);
+            }
             "Assign ticket"
         }
         "helpdesk.tag" => {
@@ -125,6 +158,41 @@ impl Ticket {
     async fn action_staff(this: &RecordSet<Ticket>, tx: &mut Transaction) -> Result<Value> {
         picker(tx, this.as_records(), "user_id").await
     }
+
+    #[method]
+    #[rpc(effect=read)]
+    async fn action_move(this: &RecordSet<Ticket>, tx: &mut Transaction) -> Result<Value> {
+        let ticket = this.ensure_one()?.as_records();
+        ticket.check_access(tx, Operation::Write).await?;
+        Ok(Value::Json(Arc::new(
+            json!({"type":"ir.actions.act_window","name":"Move to another team",
+            "res_model":"helpdesk.handover","views":[[false,"form"]],"target":"new",
+            "context":{"default_ticket_id":ticket.int()?}}),
+        )))
+    }
+}
+#[methods(Handover, addon = "helpdesk")]
+impl Handover {
+    #[method]
+    #[rpc(effect=write)]
+    async fn action_apply(this: &RecordSet<Handover>, tx: &mut Transaction) -> Result<Value> {
+        let handover = this.ensure_one()?.as_records();
+        handover.check_access(tx, Operation::Write).await?;
+        let ticket = handover.related(tx, "ticket_id").await?;
+        let team = handover.cell(tx, "team_id").await?;
+        ticket
+            .write(tx, RawVals::new().set_cell("team_id", team))
+            .await?;
+        Ok(Value::Json(Arc::new(
+            if ticket.has_access(tx, Operation::Read).await? {
+                json!({"type":"ir.actions.act_window_close"})
+            } else {
+                json!({"type":"ir.actions.act_window","name":"Support tickets",
+                "res_model":"helpdesk.ticket","views":[[false,"list"],[false,"form"]],"domain":[],
+                "target":"current"})
+            },
+        )))
+    }
 }
 #[methods(StaffChange, addon = "helpdesk")]
 impl StaffChange {
@@ -154,30 +222,48 @@ impl StaffChange {
             return Err(Error::validation("Choose the team that owns this record."));
         }
         fence_team(tx, &team).await?;
-        let id = match change.cell(tx, "agent_key").await? {
-            Cell::Str(key) => key.parse::<i64>().ok(),
-            _ => None,
-        }
-        .ok_or_else(|| Error::validation("Choose a Helpdesk agent."))?;
-        if !choices(tx, target, &team).await?.contains(&id) {
-            return Err(Error::validation(
-                "Choose an active Helpdesk agent in this team and company.",
-            ));
-        }
-        let env = change
-            .env()
-            .with_context_replaced(Context::new())
-            .sudo(true)
-            .with_company(one(&team.related(tx, "company_id").await?)?)?;
         let remove = change.cell(tx, "remove").await? == Cell::Bool(true);
-        if field == "user_id" {
-            if remove {
-                return Err(Error::validation("Choose an agent to assign this ticket."));
-            }
-            target
-                .write(tx, RawVals::new().set_cell(field, Cell::Id(id)))
-                .await?;
+        // Only a ticket can be cleared without naming an agent. Team and tag changes
+        // always add or remove one specific eligible user.
+        let selected = if field == "user_id" && remove {
+            None
         } else {
+            let id = match change.cell(tx, "agent_key").await? {
+                Cell::Str(key) => key.parse::<i64>().ok(),
+                _ => None,
+            }
+            .ok_or_else(|| Error::validation("Choose a Helpdesk agent."))?;
+            if !choices(tx, target, &team).await?.contains(&id) {
+                return Err(Error::validation(
+                    "Choose an active Helpdesk agent in this team and company.",
+                ));
+            }
+            Some(id)
+        };
+        if field == "user_id" {
+            let requested = selected.map_or(Cell::Null, Cell::Id);
+            let current = target.cell(tx, "user_id").await?;
+            if current != requested {
+                let key = match current {
+                    Cell::Id(id) => Cell::Str(id.to_string().into()),
+                    _ => Cell::Null,
+                };
+                if key != change.cell(tx, "original_agent_key").await? {
+                    return Err(Error::lock(
+                        "The ticket assignee changed. Reopen Assign agent to review the current owner.",
+                    ));
+                }
+                target
+                    .write(tx, RawVals::new().set_cell(field, requested))
+                    .await?;
+            }
+        } else {
+            let id = selected.ok_or_else(|| Error::invariant("Missing team agent."))?;
+            let env = change
+                .env()
+                .with_context_replaced(Context::new())
+                .sudo(true)
+                .with_company(one(&team.related(tx, "company_id").await?)?)?;
             let uid = RecId::from_real(id)
                 .ok_or_else(|| Error::invariant("Invalid Helpdesk user identity."))?;
             let command = if remove {

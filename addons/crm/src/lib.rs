@@ -22,6 +22,7 @@ mod attainment;
 mod history;
 mod intake;
 mod lifecycle;
+mod loss;
 mod overview;
 mod pipeline;
 mod qualification;

@@ -41,6 +41,10 @@ pub struct Category {
         string = "Recoverable input tax account"
     )]
     pub tax_account_id: Option<RecId>,
+    /// The receipt supplies the amount. The purchase tax identifies it on the tax report.
+    #[field(many2one, comodel = "account.tax", ondelete = "restrict", check_company = true,
+        domain = [("type_tax_use", "=", "purchase")], string = "Purchase tax for reporting")]
+    pub purchase_tax_id: Option<RecId>,
     #[field(
         many2one,
         comodel = "account.account",
@@ -81,9 +85,19 @@ pub struct Expense {
     #[field(boolean, compute = "_review_roles", string = "May review")]
     pub may_review: bool,
     #[field(
+        text,
+        compute = "_duplicate_warning",
+        compute_sudo = false,
+        readonly,
+        string = "Possible duplicate"
+    )]
+    pub duplicate_warning: Option<Arc<str>>,
+    /// Computed elevated: whoever may read the claim sees the amount, without reading journal items.
+    #[field(
         monetary,
         currency_field = "company_currency_id",
         compute = "_outstanding",
+        compute_sudo = true,
         string = "To reimburse"
     )]
     pub outstanding: Decimal,
@@ -316,14 +330,21 @@ pub struct Split {
 
 #[model(name = "hr.expense.advance", description = "Travel advance", company_access = direct(field = "company_id", branch = "exact", empty = "deny"), inherit = [MailThread], check_company_auto = true, order = "date desc, id desc", constraints = [("_positive","CHECK(amount > 0)","Enter a positive advance.")])]
 pub struct Advance {
+    /// Computed elevated, like the open amount of a claim.
     #[field(
         monetary,
         currency_field = "company_currency_id",
         compute = "_balance",
+        compute_sudo = true,
         string = "Unsettled amount"
     )]
     pub available_balance: Decimal,
-    #[field(integer, compute = "_balance", string = "Days outstanding")]
+    #[field(
+        integer,
+        compute = "_balance",
+        compute_sudo = true,
+        string = "Days outstanding"
+    )]
     pub age_days: i32,
     #[field(char, required, string = "Description")]
     pub name: Option<Arc<str>>,

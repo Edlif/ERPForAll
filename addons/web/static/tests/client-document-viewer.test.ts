@@ -280,7 +280,7 @@ test("the viewer reads this server's attachment and report routes only", () => {
   expect(() => reportViewerFile("/report/pdf/sale.order.document/1", "Order")).toThrow("attachment and report routes only");
   expect(() => openDocumentViewer({ rpc: rpc.rpc, dialogs }, [])).toThrow("There is no file to show.");
   expect(() => openDocumentViewer({ rpc: rpc.rpc, dialogs }, [order], 1)).toThrow("The file to show first is not one of the files.");
-  expect(() => openDocumentViewer({ rpc: rpc.rpc, dialogs }, [{ name: "a.html", kind: "html" as "pdf", url: "/erp/content/5" }])).toThrow("The viewer shows PDF documents and pictures only.");
+  expect(() => openDocumentViewer({ rpc: rpc.rpc, dialogs }, [{ name: "a.html", kind: "html" as "pdf", url: "/erp/content/5" }])).toThrow("The viewer shows PDF documents, XLSX workbooks and pictures only.");
   expect(rpc.getFile).not.toHaveBeenCalled();
   expect(rpc.call).not.toHaveBeenCalled();
   expect(document.querySelector("dialog")).toBeNull();
@@ -498,4 +498,72 @@ test("a thumbnail reads the authorized attachment and renders only the first bou
   expect(overflow.draws).toHaveLength(0);
   expect(overflow.doc.close).toHaveBeenCalledOnce();
   expect(placeholder.childElementCount).toBe(0);
+});
+
+const workbookType = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
+const workbook = attachmentViewerFile({ id: 18, name: "test.xlsx", mimetype: workbookType })!;
+
+test("only stored workbook candidates use the XLSX viewer, without speculative thumbnail downloads", async () => {
+  expect(viewerKind(workbookType)).toBe("xlsx");
+  for (const mimetype of ["application/zip", "application/octet-stream"]) {
+    expect(attachmentViewerFile({ id: 1, name: "BOOK.XLSX", mimetype })?.kind).toBe("xlsx");
+    expect(attachmentViewerFile({ id: 1, name: "book.zip", mimetype })).toBeUndefined();
+  }
+  for (const mimetype of ["text/html", "application/vnd.ms-excel.sheet.macroEnabled.12"]) {
+    expect(attachmentViewerFile({ id: 1, name: "book.xlsx", mimetype })).toBeUndefined();
+  }
+  const files = fakeFiles();
+  for (const url of ["/erp/report/pdf/report", "/erp/content/18?download=true", "/erp/content/model/18/field"]) {
+    expect(() => openDocumentViewer({ rpc: files.rpc, dialogs }, [{ ...workbook, url }])).toThrow("stored attachment");
+  }
+  await showFileThumbnail(document.createElement("div"), workbook, { rpc: files.rpc, limits: vi.fn() }, new AbortController().signal);
+  expect(files.getFile).not.toHaveBeenCalled();
+});
+
+test.each([401, 403, 404])("XLSX session, parent and company refusals never reach the reader (%s)", async status => {
+  const fetcher = vi.fn(async () => new Response("hidden", { status }));
+  const expired = vi.fn(), worker = vi.fn(), report = vi.fn();
+  vi.stubGlobal("Worker", worker);
+  const { dialog } = openDocumentViewer({ rpc: new RpcClient(fetcher, expired), dialogs, report }, [workbook]);
+  await vi.waitFor(() => expect(q(dialog, ".document-viewer-problem").hidden).toBe(false));
+  expect(fetcher).toHaveBeenCalledWith("/erp/content/18", expect.objectContaining({
+    method: "GET", credentials: "same-origin", redirect: "error", cache: "no-store", signal: expect.anything(),
+  }));
+  expect(expired).toHaveBeenCalledTimes(status === 401 ? 1 : 0);
+  expect(q(dialog, ".document-viewer-problem").textContent).not.toContain("hidden");
+  expect(q(dialog, ".document-viewer-download").hidden).toBe(true);
+  expect(q(dialog, ".document-viewer-problem-link").hidden).toBe(true);
+  expect(dialog.querySelector("table")).toBeNull();
+  expect(worker).not.toHaveBeenCalled();
+  expect(report).not.toHaveBeenCalled();
+});
+
+test("the attachment limit checks declared and actual streamed bytes", async () => {
+  for (const length of ["1", "100"]) {
+    const rpc = new RpcClient(async () => new Response(new Uint8Array(50), {
+      headers: { "Content-Length": length, "Content-Type": workbookType },
+    }), () => {});
+    await expect(rpc.getFile("/erp/content/18", workbookType, { signal: new AbortController().signal, maxBytes: 49 })).rejects.toThrow("Preview supports");
+  }
+});
+
+test("closing or changing files aborts the XLSX request and ignores a late refusal", async () => {
+  const signals: AbortSignal[] = [], finish: Array<() => void> = [];
+  const rpc = new RpcClient((_input, init) => new Promise(resolve => {
+    signals.push(init!.signal!);
+    finish.push(() => resolve(new Response("no", { status: 404 })));
+  }), () => {});
+  const picture = attachmentViewerFile({ id: 19, name: "logo.png", mimetype: "image/png" })!;
+  const { dialog, close } = openDocumentViewer({ rpc, dialogs }, [workbook, picture]);
+  labelled(dialog, "Next file").click();
+  expect(signals[0]?.aborted).toBe(true);
+  finish[0]!();
+  await new Promise(resolve => setTimeout(resolve, 0));
+  expect(q(dialog, ".document-viewer-problem").hidden).toBe(true);
+  expect(q(dialog, ".document-viewer-name").textContent).toBe("logo.png");
+  labelled(dialog, "Previous file").click();
+  expect(signals[1]?.aborted).toBe(false);
+  close();
+  expect(signals[1]?.aborted).toBe(true);
+  finish[1]!();
 });

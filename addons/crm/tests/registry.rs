@@ -40,6 +40,7 @@ fn registry_composes_crm_with_its_real_sales_and_mail_parents() {
         "stage_id",
         "won_amount",
         "next_activity_date",
+        "description",
         "score",
         "source_id",
         "medium_id",
@@ -53,6 +54,7 @@ fn registry_composes_crm_with_its_real_sales_and_mail_parents() {
         "originated_as_lead",
         "stage_since",
         "close_reason",
+        "lost_reason_id",
         "closed_date",
         "won_amount",
         "won_count",
@@ -69,7 +71,25 @@ fn registry_composes_crm_with_its_real_sales_and_mail_parents() {
             "importable lifecycle field: {field}"
         );
     }
-    assert!(!lead.field("kind").expect("importable CRM kind").readonly);
+    for field in [
+        "kind",
+        "priority",
+        "mobile",
+        "job_title",
+        "salutation",
+        "website",
+        "street",
+        "street2",
+        "zip",
+        "city",
+        "state_id",
+        "country_id",
+    ] {
+        assert!(
+            !lead.field(field).expect("importable CRM field").readonly,
+            "{field}"
+        );
+    }
     for model in [
         "crm.stage.history",
         "crm.lead.contact",
@@ -77,6 +97,8 @@ fn registry_composes_crm_with_its_real_sales_and_mail_parents() {
         "crm.quota",
         "crm.qualify.wizard",
         "crm.submit.wizard",
+        "crm.loss.reason",
+        "crm.lose.wizard",
     ] {
         assert!(registry.model(model).is_some(), "missing {model}");
     }

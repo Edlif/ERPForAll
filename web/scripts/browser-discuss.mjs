@@ -2,6 +2,7 @@
 import { chromium } from "playwright";
 import assert from "node:assert/strict";
 import { join } from "node:path";
+import "./browser-utc.mjs";
 
 let input = "";
 for await (const part of process.stdin) input += part;

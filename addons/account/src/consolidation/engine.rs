@@ -3,20 +3,40 @@
 //! (`account.consolidation.adjustment`), and Posting-Level Lines (`account.consolidation.line`):
 //! 4-stage Multi-Rate Translation + CTA, IC Eliminations, Manual Adjustments, and NCI Carve-Out.
 
+use std::collections::btree_map::Entry;
 use std::collections::{BTreeMap, BTreeSet};
 
-use erp_addon_base::money::{CURRENCY_ROUNDING_MODE, RateBook, RoundingTable};
-use erp_sdk::money::{Increment, RateDateRule};
+use erp_addon_base::money::{CURRENCY_ROUNDING_MODE, RoundingTable};
+use erp_sdk::Operation;
+use erp_sdk::money::{FxSnapshot, Increment};
 use erp_sdk::prelude::*;
-use erp_sdk::{ErrorKind, Operation};
 
+use super::rates::{EARLIER_PROFIT, RunRates};
 use super::{
-    AccountConsolidationGroup, db, default_fs_code_for_account_type, ensure_group_company_access,
-    strip_default_context,
+    AccountConsolidationGroup, ITEM_CONTACT, db, default_fs_code_for_account_type,
+    ensure_group_company_access, partner_company_sql, reopen_runs, strip_default_context,
 };
 
 fn quantize_inc(value: Decimal, inc: &Increment) -> Result<Decimal> {
     Ok(inc.quantize(value, CURRENCY_ROUNDING_MODE)?)
+}
+
+/// An amount in the group currency and the rate of one unit; without a rate it is in that currency.
+fn translate(
+    amount: Decimal,
+    rate: Option<&FxSnapshot>,
+    group_inc: &Increment,
+) -> Result<(Decimal, Decimal)> {
+    let Some(rate) = rate else {
+        return Ok((quantize_inc(amount, group_inc)?, Decimal::ONE));
+    };
+    let converted = rate
+        .convert_exact(amount)?
+        .quantize(group_inc, CURRENCY_ROUNDING_MODE)?;
+    let unit_rate = rate
+        .convert_exact(Decimal::ONE)?
+        .quantize(&Increment::new(Decimal::new(1, 6))?, CURRENCY_ROUNDING_MODE)?;
+    Ok((converted, unit_rate))
 }
 
 async fn resolve_default_today(tx: &mut Transaction, env: &Env) -> Result<Date> {
@@ -78,6 +98,282 @@ pub fn pair_ic_balances_inc(
     Ok((matched, variance))
 }
 
+/// The figures of a run that only an execution writes.
+const RUN_RESULTS: [&str; 10] = [
+    "total_assets",
+    "total_liabilities_equity",
+    "balance_check_diff",
+    "total_cta",
+    "total_nci_equity",
+    "total_nci_profit",
+    "group_net_profit",
+    "review_notes",
+    "source_company_ids",
+    "source_unverified",
+];
+
+fn ensure_no_results(vals: &RawVals) -> Result<()> {
+    if RUN_RESULTS.iter().any(|name| vals.contains(name))
+        || vals.commands("source_company_ids").is_some()
+    {
+        return Err(Error::validation(
+            "The totals of a consolidation run are calculated by Execute Consolidation and cannot be entered.",
+        ));
+    }
+    Ok(())
+}
+
+/// The accounts as `company` names them, separated by commas.
+async fn account_names(
+    env: &Env,
+    tx: &mut Transaction,
+    company: i64,
+    accounts: impl IntoIterator<Item = i64>,
+) -> Result<String> {
+    let names = env
+        .with_company(company)?
+        .records("account.account")?
+        .browse(accounts)?
+        .cells(tx, "display_name")
+        .await?;
+    Ok(names
+        .iter()
+        .filter_map(|name| match name {
+            Cell::Str(name) => Some(name.as_ref()),
+            _ => None,
+        })
+        .collect::<Vec<_>>()
+        .join(", "))
+}
+
+/// The debits and the credits of the posted adjustments of a run on the variance item. An
+/// adjustment and its exact reversal explain nothing, so both are left out.
+async fn variance_adjustments(tx: &mut Transaction, run_id: i64) -> Result<(Decimal, Decimal)> {
+    let rows = tx
+        .query(
+            "SELECT a.id::int8, f.id::int8, COALESCE(l.amount, 0), f.ic_role = 'ic_variance' \
+             FROM account_consolidation_adjustment_line l \
+             JOIN account_consolidation_adjustment a ON a.id = l.adjustment_id \
+             JOIN account_consolidation_account f ON f.id = l.consolidation_account_id \
+             WHERE a.run_id = $1 AND a.state = 'posted'",
+            &[&run_id],
+        )
+        .await?;
+    let mut posted = BTreeMap::<i64, Vec<(i64, Decimal, bool)>>::new();
+    for row in rows {
+        let adjustment: i64 = row.try_get(0).map_err(db)?;
+        posted.entry(adjustment).or_default().push((
+            row.try_get(1).map_err(db)?,
+            row.try_get(2).map_err(db)?,
+            row.try_get(3).map_err(db)?,
+        ));
+    }
+    let mut standing = Vec::<Vec<(i64, Decimal, bool)>>::new();
+    for mut lines in posted.into_values() {
+        let mut reversal: Vec<_> = lines
+            .iter()
+            .map(|&(f, amount, v)| (f, -amount, v))
+            .collect();
+        lines.sort_unstable();
+        reversal.sort_unstable();
+        // One adjustment with both sides on the variance item is an explanation, not a reversal.
+        let reversed = standing.iter().position(|other| *other == reversal);
+        match reversed.filter(|_| lines != reversal) {
+            Some(index) => {
+                standing.swap_remove(index);
+            }
+            None => standing.push(lines),
+        }
+    }
+    let (mut debit, mut credit) = (Decimal::ZERO, Decimal::ZERO);
+    for (_, amount, _) in standing.into_iter().flatten().filter(|(_, _, v)| *v) {
+        debit += amount.max(Decimal::ZERO);
+        credit += (-amount).max(Decimal::ZERO);
+    }
+    Ok((debit, credit))
+}
+
+/// The intercompany differences of an executed run that exceed the tolerance, unless its posted
+/// adjustments against the variance item explain them. Each pair and kind counts by itself: a
+/// missing bill leaves a receivable and a revenue that cancel out on the variance item. An
+/// adjustment that is too large, or whose difference is gone, leaves an amount on that item.
+async fn open_ic_differences(
+    tx: &mut Transaction,
+    run_id: i64,
+    tolerance: Decimal,
+) -> Result<Option<String>> {
+    let pairs = tx
+        .query(
+            "SELECT a.name::text, b.name::text, p.kind, p.variance \
+             FROM ( \
+                 SELECT CASE WHEN f.ic_role IN ('ic_receivable', 'ic_payable') \
+                             THEN 'receivables and payables' ELSE 'revenue and cost' END AS kind, \
+                        CASE WHEN f.ic_role IN ('ic_receivable', 'ic_revenue') \
+                             THEN l.company_id ELSE l.trading_partner_company_id END AS seller, \
+                        CASE WHEN f.ic_role IN ('ic_receivable', 'ic_revenue') \
+                             THEN l.trading_partner_company_id ELSE l.company_id END AS buyer, \
+                        SUM(l.group_amount) AS variance \
+                 FROM account_consolidation_line l \
+                 JOIN account_consolidation_account f ON f.id = l.consolidation_account_id \
+                 WHERE l.run_id = $1 AND l.posting_level = '00_translated' \
+                   AND l.trading_partner_company_id IS NOT NULL \
+                   AND f.ic_role IN ('ic_receivable', 'ic_payable', 'ic_revenue', 'ic_expense') \
+                 GROUP BY 1, 2, 3 \
+             ) p \
+             JOIN res_company a ON a.id = p.seller \
+             JOIN res_company b ON b.id = p.buyer \
+             ORDER BY a.name, b.name, p.kind",
+            &[&run_id],
+        )
+        .await?;
+    let (mut debit, mut credit) = (Decimal::ZERO, Decimal::ZERO);
+    let mut tolerated = Decimal::ZERO;
+    let mut listed = Vec::new();
+    for row in pairs {
+        let (seller, buyer): (String, String) =
+            (row.try_get(0).map_err(db)?, row.try_get(1).map_err(db)?);
+        let kind: String = row.try_get(2).map_err(db)?;
+        let variance: Decimal = row.try_get(3).map_err(db)?;
+        if variance.abs() <= tolerance {
+            tolerated += variance;
+            continue;
+        }
+        if variance > Decimal::ZERO {
+            debit += variance;
+        } else {
+            credit -= variance;
+        }
+        listed.push(format!(
+            "{seller} and {buyer} differ by {} in {kind}",
+            variance.abs().normalize()
+        ));
+    }
+    let (adjusted_debit, adjusted_credit) = variance_adjustments(tx, run_id).await?;
+    // Adjustments may settle the differences within the tolerance or leave them.
+    let left = debit - credit + adjusted_debit - adjusted_credit;
+    let left = left.abs().min((left + tolerated).abs());
+    // A credit on the variance item clears a debit difference and the other way round.
+    let debit = debit - adjusted_credit;
+    let credit = credit - adjusted_debit;
+    listed.push(if debit > tolerance || credit > tolerance {
+        format!(
+            "not explained by adjustments: {}",
+            (debit.max(Decimal::ZERO) + credit.max(Decimal::ZERO)).normalize()
+        )
+    } else if left > tolerance {
+        format!(
+            "the adjustments leave {} on Intercompany Elimination Variance",
+            left.normalize()
+        )
+    } else {
+        return Ok(None);
+    });
+    Ok(Some(format!(
+        "{}. Post the missing documents, or settle the amount with an adjustment against \
+         Intercompany Elimination Variance. Then execute the run again.",
+        listed.join("; ")
+    )))
+}
+
+/// Replace the evidence together with the results, never when the group or period changes.
+/// A later carry can skip a company when its adjustment lines net to zero. Keep the complete
+/// source of the locked period, including any earlier carries, even in that case.
+async fn replace_run_sources(
+    tx: &mut Transaction,
+    run_id: i64,
+    sources: BTreeSet<i64>,
+) -> Result<()> {
+    tx.execute(
+        "DELETE FROM account_consolidation_run_source_rel WHERE run_id = $1",
+        &[&run_id],
+    )
+    .await?;
+    tx.execute(
+        "INSERT INTO account_consolidation_run_source_rel (run_id, company_id) \
+         SELECT $1::int8, unnest($2::int8[]) \
+         UNION SELECT $1, rel.company_id \
+         FROM account_consolidation_adjustment c \
+         JOIN account_consolidation_adjustment a ON a.id = c.carried_from_id \
+         JOIN account_consolidation_run_source_rel rel ON rel.run_id = a.run_id \
+         WHERE c.run_id = $1",
+        &[&run_id, &sources.into_iter().collect::<Vec<_>>()],
+    )
+    .await?;
+    Ok(())
+}
+
+/// Older runs folded branches into their entities. Company parentage is immutable, so the
+/// descendants of the units on the surviving entries are a conservative bound. A free-text
+/// review or totals without source entries cannot establish such a bound. Keep those results
+/// private until a privileged re-execution. Never rewrite accounting entries or audit fields.
+#[erp_sdk::migration(addon = "account", version = "1.52", stage = post)]
+pub async fn backfill_run_sources(
+    tx: &mut Transaction,
+    _from: &erp_sdk::migrations::SemverVersion,
+) -> Result<()> {
+    tx.execute(
+        "UPDATE account_consolidation_run r SET source_unverified = true \
+         WHERE NOT EXISTS (SELECT 1 FROM account_consolidation_run_source_rel s WHERE s.run_id = r.id) \
+           AND (NULLIF(r.review_notes, '') IS NOT NULL OR \
+             EXISTS (SELECT 1 FROM account_consolidation_line l WHERE l.run_id = r.id \
+                     AND l.posting_level <> '10_manual_adjustment' AND l.company_id IS NULL) OR \
+             ((r.state <> 'draft' OR EXISTS (SELECT 1 FROM account_consolidation_line l WHERE l.run_id = r.id) \
+                OR 0 <> ANY(ARRAY[r.total_assets, r.total_liabilities_equity, r.balance_check_diff, \
+                                  r.total_cta, r.total_nci_equity, r.total_nci_profit, r.group_net_profit])) \
+              AND NOT EXISTS (SELECT 1 FROM account_consolidation_line l \
+                              WHERE l.run_id = r.id AND l.posting_level = '00_translated' AND l.company_id IS NOT NULL)))",
+        &[],
+    ).await?;
+    tx.execute(
+        "WITH RECURSIVE sources(run_id, company_id) AS ( \
+            SELECT l.run_id, src.id FROM account_consolidation_line l \
+            CROSS JOIN LATERAL (VALUES (l.company_id), (l.trading_partner_company_id)) src(id) \
+            WHERE src.id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM account_consolidation_run_source_rel s WHERE s.run_id = l.run_id) \
+            UNION SELECT s.run_id, c.id FROM sources s JOIN res_company c ON c.parent_id = s.company_id \
+         ) INSERT INTO account_consolidation_run_source_rel (run_id, company_id) \
+         SELECT run_id, company_id FROM sources \
+         UNION SELECT a.run_id, l.company_id FROM account_consolidation_adjustment_line l \
+         JOIN account_consolidation_adjustment a ON a.id = l.adjustment_id \
+         WHERE a.state = 'posted' AND l.company_id IS NOT NULL \
+           AND NOT EXISTS (SELECT 1 FROM account_consolidation_run_source_rel s WHERE s.run_id = a.run_id) \
+         ON CONFLICT DO NOTHING",
+        &[],
+    ).await?;
+    tx.execute(
+        "WITH RECURSIVE carries(target, source, posted) AS ( \
+            SELECT c.run_id, a.run_id, a.state = 'posted' FROM account_consolidation_adjustment c \
+            JOIN account_consolidation_adjustment a ON a.id = c.carried_from_id \
+            UNION SELECT p.target, a.run_id, a.state = 'posted' FROM carries p \
+            JOIN account_consolidation_adjustment c ON c.run_id = p.source \
+            JOIN account_consolidation_adjustment a ON a.id = c.carried_from_id \
+         ), copied AS ( \
+            INSERT INTO account_consolidation_run_source_rel (run_id, company_id) \
+            SELECT p.target, s.company_id FROM carries p \
+            JOIN account_consolidation_run_source_rel s ON s.run_id = p.source ON CONFLICT DO NOTHING \
+         ) UPDATE account_consolidation_run r SET source_unverified = true FROM carries p \
+           JOIN account_consolidation_run s ON s.id = p.source \
+           WHERE r.id = p.target AND (NOT p.posted OR s.source_unverified OR s.state <> 'locked' OR r.group_id <> s.group_id)",
+        &[],
+    ).await?;
+    Ok(())
+}
+
+/// 1.51 calculates a run in another way: with the rates of each month and day, investments at every
+/// level, and the adjustments that were posted after the execution. An executed run would be locked
+/// with the figures of the old way, so it has to be executed again. Locked runs stay as they are.
+#[erp_sdk::migration(addon = "account", version = "1.51", stage = post)]
+pub async fn reopen_executed_runs(
+    tx: &mut Transaction,
+    _from: &erp_sdk::migrations::SemverVersion,
+) -> Result<()> {
+    tx.execute(
+        "UPDATE account_consolidation_run SET state = 'draft' WHERE state = 'executed'",
+        &[],
+    )
+    .await?;
+    Ok(())
+}
+
 /// `account.consolidation.run`: persisted, auditable group financial consolidation run for a
 /// Consolidation Group and reporting period.
 #[model(
@@ -87,6 +383,22 @@ pub fn pair_ic_balances_inc(
     order = "date_to desc, id desc"
 )]
 pub struct AccountConsolidationRun {
+    /// Sources of the last execution, including branches folded into a unit and carried entries.
+    #[field(
+        many2many,
+        comodel = "res.company",
+        relation = "account_consolidation_run_source_rel",
+        column1 = "run_id",
+        column2 = "company_id",
+        ondelete = "restrict",
+        groups = ".",
+        readonly = true,
+        copy = false
+    )]
+    pub source_company_ids: Vec<RecId>,
+    /// A legacy result whose sources could not be recovered safely.
+    #[field(boolean, groups = ".", readonly = true, copy = false, default = false)]
+    pub source_unverified: bool,
     /// Run name (e.g. "FY2026 Consolidated Financial Statements").
     #[field(char, required = true, string = "Run Name")]
     pub name: Option<Arc<str>>,
@@ -135,6 +447,7 @@ pub struct AccountConsolidationRun {
         monetary,
         currency_field = "currency_id",
         readonly = true,
+        copy = false,
         string = "Consolidated Assets"
     )]
     pub total_assets: Decimal,
@@ -143,6 +456,7 @@ pub struct AccountConsolidationRun {
         monetary,
         currency_field = "currency_id",
         readonly = true,
+        copy = false,
         string = "Consolidated Liabilities & Equity"
     )]
     pub total_liabilities_equity: Decimal,
@@ -151,6 +465,7 @@ pub struct AccountConsolidationRun {
         monetary,
         currency_field = "currency_id",
         readonly = true,
+        copy = false,
         string = "Balance Check Diff"
     )]
     pub balance_check_diff: Decimal,
@@ -159,6 +474,7 @@ pub struct AccountConsolidationRun {
         monetary,
         currency_field = "currency_id",
         readonly = true,
+        copy = false,
         string = "Total CTA"
     )]
     pub total_cta: Decimal,
@@ -167,6 +483,7 @@ pub struct AccountConsolidationRun {
         monetary,
         currency_field = "currency_id",
         readonly = true,
+        copy = false,
         string = "NCI (Equity)"
     )]
     pub total_nci_equity: Decimal,
@@ -175,6 +492,7 @@ pub struct AccountConsolidationRun {
         monetary,
         currency_field = "currency_id",
         readonly = true,
+        copy = false,
         string = "NCI (Net Profit)"
     )]
     pub total_nci_profit: Decimal,
@@ -183,9 +501,13 @@ pub struct AccountConsolidationRun {
         monetary,
         currency_field = "currency_id",
         readonly = true,
+        copy = false,
         string = "Group Net Profit"
     )]
     pub group_net_profit: Decimal,
+    /// What the last execution could not settle by itself, for the accountant to check.
+    #[field(text, readonly = true, copy = false, string = "Check Before Locking")]
+    pub review_notes: Option<Arc<str>>,
     /// Top-side manual consolidation journal adjustments attached to this run.
     #[field(
         one2many,
@@ -242,6 +564,7 @@ impl AccountConsolidationRun {
     ) -> Result<Records> {
         if !this.env().su() {
             for vals in &vals_list {
+                ensure_no_results(vals)?;
                 if let Some(Cell::Str(st)) = vals.get("state")
                     && st.as_ref() != "draft"
                 {
@@ -261,10 +584,12 @@ impl AccountConsolidationRun {
     async fn write(
         this: &RecordSet<AccountConsolidationRun>,
         tx: &mut Transaction,
-        vals: RawVals,
+        mut vals: RawVals,
         sup: Super,
     ) -> Result<()> {
         if !this.env().su() {
+            this.as_records().check_access(tx, Operation::Write).await?;
+            ensure_no_results(&vals)?;
             if vals.contains("state") {
                 return Err(Error::validation(
                     "Consolidation run status must be changed through Execute or Lock actions.",
@@ -275,27 +600,45 @@ impl AccountConsolidationRun {
                 tx.flush().await?;
                 let rows = tx
                     .query(
-                        "SELECT id::int8, group_id::int8, state::text \
-                         FROM account_consolidation_run WHERE id = ANY($1::int8[])",
+                        "SELECT r.group_id::int8, r.state::text, \
+                                EXISTS (SELECT 1 FROM account_consolidation_adjustment a \
+                                        WHERE a.run_id = r.id) \
+                         FROM account_consolidation_run r WHERE r.id = ANY($1::int8[]) \
+                         ORDER BY r.id FOR UPDATE",
                         &[&ids],
                     )
                     .await?;
+                let new_gid = match vals.get("group_id") {
+                    Some(Cell::Id(id)) => Some(*id),
+                    _ => None,
+                };
                 let mut gids = BTreeSet::new();
                 for r in rows {
-                    let gid: i64 = r.try_get(1).map_err(db)?;
-                    let st: String = r.try_get(2).map_err(db)?;
+                    let gid: i64 = r.try_get(0).map_err(db)?;
+                    let st: String = r.try_get(1).map_err(db)?;
+                    let adjusted: bool = r.try_get(2).map_err(db)?;
                     gids.insert(gid);
                     if st == "locked" {
                         return Err(Error::user(
                             "A locked consolidation run cannot be modified.",
                         ));
                     }
+                    if adjusted && new_gid.is_some_and(|new| new != gid) {
+                        return Err(Error::user(
+                            "This run has adjustments on the financial statement items of its group. Create a new run for the other group.",
+                        ));
+                    }
                 }
-                if let Some(Cell::Id(new_gid)) = vals.get("group_id") {
-                    gids.insert(*new_gid);
-                }
+                gids.extend(new_gid);
                 for gid in gids {
                     ensure_group_company_access(tx, this.env(), gid).await?;
+                }
+                // The stored figures belong to the old scope: the run has to be executed again.
+                if ["group_id", "date_from", "date_to"]
+                    .iter()
+                    .any(|name| vals.contains(name))
+                {
+                    vals.insert("state".into(), Cell::Str("draft".into()));
                 }
             }
         }
@@ -309,6 +652,9 @@ impl AccountConsolidationRun {
         sup: Super,
     ) -> Result<()> {
         if !this.env().su() {
+            this.as_records()
+                .check_access(tx, Operation::Unlink)
+                .await?;
             let ids: Vec<i64> = this.as_records().ids().to_vec();
             if !ids.is_empty() {
                 tx.flush().await?;
@@ -438,7 +784,9 @@ impl AccountConsolidationRun {
             .map(|c| c.get())
             .collect();
         let mut units = Vec::with_capacity(unit_rows.len());
-        let mut group_company_ids = BTreeSet::new();
+        // The part of each company that is consolidated: nothing of an associate, the group's
+        // share of a joint venture.
+        let mut consolidated_share = BTreeMap::<i64, Decimal>::new();
         for urow in unit_rows {
             let cid: i64 = urow.try_get(0).map_err(db)?;
             if !run.env().su() && !allowed_companies.contains(&cid) {
@@ -452,16 +800,78 @@ impl AccountConsolidationRun {
                     "Unsupported consolidation method '{method}' for company {cid}."
                 )));
             }
-            group_company_ids.insert(cid);
+            let ownership_pct: Decimal = urow.try_get(5).map_err(db)?;
+            consolidated_share.insert(
+                cid,
+                match method.as_str() {
+                    "equity" => Decimal::ZERO,
+                    "proportional" => ownership_pct / Decimal::from(100),
+                    _ => Decimal::ONE,
+                },
+            );
             units.push(UnitInfo {
                 company_id: cid,
                 company_name: urow.try_get(1).map_err(db)?,
                 local_currency_id: urow.try_get(2).map_err(db)?,
                 is_parent: urow.try_get(3).map_err(db)?,
                 method,
-                ownership_pct: urow.try_get(5).map_err(db)?,
+                ownership_pct,
                 investment_account_id: urow.try_get(6).map_err(db)?,
             });
+        }
+        let company_name: BTreeMap<i64, &str> = units
+            .iter()
+            .map(|u| (u.company_id, u.company_name.as_str()))
+            .collect();
+        if units.len() > 1 && !units.iter().any(|u| u.is_parent) {
+            return Err(Error::user(
+                "Tick Parent Entity on the holding company in the units of the consolidation group. Investments in subsidiaries can only be eliminated when the holding is known. If the companies have no holding, tick the leading company.",
+            ));
+        }
+
+        // The entity of each company whose entries are consolidated. A branch belongs to the nearest
+        // company above it that is an entity.
+        let mut entity_of: BTreeMap<i64, i64> =
+            units.iter().map(|u| (u.company_id, u.company_id)).collect();
+        let mut sources: BTreeSet<i64> = entity_of.keys().copied().collect();
+        let branches = tx
+            .query(
+                "SELECT c.id::int8, c.name::text, COALESCE(c.active, true), e.company_id::int8 \
+                 FROM res_company c \
+                 JOIN LATERAL ( \
+                     SELECT u.company_id FROM account_consolidation_unit u \
+                     JOIN res_company uc ON uc.id = u.company_id \
+                     WHERE u.group_id = $1 AND c.parent_path LIKE uc.parent_path || '%' \
+                     ORDER BY length(uc.parent_path) DESC LIMIT 1 \
+                 ) e ON e.company_id <> c.id ORDER BY c.id",
+                &[&group_id],
+            )
+            .await?;
+        for row in branches {
+            let branch: i64 = row.try_get(0).map_err(db)?;
+            let active: bool = row.try_get(2).map_err(db)?;
+            let entity: i64 = row.try_get(3).map_err(db)?;
+            // Archived branches still contribute. Refuse before replacing results that
+            // the caller could no longer read with the resulting company scope.
+            let included = units
+                .iter()
+                .any(|u| u.company_id == entity && u.method != "equity");
+            if included {
+                sources.insert(branch);
+            }
+            if included && !run.env().su() && !allowed_companies.contains(&branch) {
+                if !active {
+                    return Err(Error::access(
+                        "This run includes an archived branch. Ask an administrator to review its access before consolidating.",
+                    ));
+                }
+                return Err(Error::access(format!(
+                    "The run includes the entries of {}, a branch of {}. Select this branch in the company switcher too, or ask for access to it.",
+                    row.try_get::<_, String>(1).map_err(db)?,
+                    company_name[&entity]
+                )));
+            }
+            entity_of.insert(branch, entity);
         }
 
         // Ensure Group FS Chart exists.
@@ -632,11 +1042,12 @@ impl AccountConsolidationRun {
         let mut unit_translated_pnl = BTreeMap::<i64, Decimal>::new(); // signed: credit negative => profit is -sum
         let mut unit_equity_components = BTreeMap::<i64, BTreeMap<i64, Decimal>>::new(); // company_id -> (eq_fs_id -> signed sum)
         let mut unit_share_capital_group = BTreeMap::<i64, (i64, Decimal)>::new(); // (fs_id, credit magnitude > 0)
-        // Parent investments keyed by optional subsidiary company_id -> (inv_fs_id, amount)
-        let mut parent_inv_by_sub = BTreeMap::<i64, (i64, Decimal)>::new();
-        let mut parent_inv_untagged = Decimal::ZERO;
-        let mut parent_investment_fs_id: Option<i64> = None;
-        let mut parent_company_id: Option<i64> = None;
+        let mut unit_capital_accounts = BTreeMap::<i64, BTreeSet<i64>>::new();
+        let mut unmapped_equity: Vec<String> = Vec::new();
+        // Tagged investments: (subsidiary, holder) -> (inv_fs_id, amount)
+        let mut investments = BTreeMap::<(i64, i64), (i64, Decimal)>::new();
+        // The parent's investment without a trading partner: (parent, inv_fs_id, amount)
+        let mut parent_untagged: Option<(i64, i64, Decimal)> = None;
 
         // Intercompany pair buckets (signed net balances so credit notes / contra entries net cleanly).
         let mut ic_ar_by_pair = BTreeMap::<(i64, i64), (i64, Decimal)>::new(); // (holder_co, tp_co) -> (fs_id, debit_net)
@@ -651,322 +1062,386 @@ impl AccountConsolidationRun {
             .unwrap_or(units[0].company_id);
         let rate_co_rec = real_id(rate_company_id)?;
 
-        // Load RateBooks once for closing, average, historical, and spot fallback.
-        // Propagate real errors loudly; only tolerate Missing rate type when fallback_to_spot is enabled.
-        let spot_book = RateBook::load(
+        let mut rates = RunRates::load(
             run.env(),
             tx,
             rate_co_rec,
+            group_cur_rec,
+            currency_vec,
             date_to,
-            RateDateRule::OnOrBefore,
-            &currency_vec,
+            [closing_code, average_code, historical_code],
+            fallback_to_spot,
         )
         .await?;
-        let load_typed_opt = |res: Result<RateBook>| -> Result<Option<RateBook>> {
-            match res {
-                Ok(book) => Ok(Some(book)),
-                Err(err) if fallback_to_spot && err.kind() == ErrorKind::Missing => Ok(None),
-                Err(err) => Err(err),
-            }
-        };
-        let closing_book = load_typed_opt(
-            RateBook::load_typed(
-                run.env(),
-                tx,
-                rate_co_rec,
-                date_to,
-                &closing_code,
-                &currency_vec,
-            )
-            .await,
-        )?;
-        let average_book = load_typed_opt(
-            RateBook::load_typed(
-                run.env(),
-                tx,
-                rate_co_rec,
-                date_to,
-                &average_code,
-                &currency_vec,
-            )
-            .await,
-        )?;
-        let historical_book = load_typed_opt(
-            RateBook::load_typed(
-                run.env(),
-                tx,
-                rate_co_rec,
-                date_to,
-                &historical_code,
-                &currency_vec,
-            )
-            .await,
-        )?;
 
-        let translate_amount = |local_cur_id: i64,
-                                amount: Decimal,
-                                rate_method: &str|
-         -> Result<(Decimal, Decimal)> {
-            if local_cur_id == group_currency_id || amount.is_zero() {
-                return Ok((quantize_inc(amount, group_inc)?, Decimal::ONE));
-            }
-            let from_cur = real_id(local_cur_id)?;
-            let typed_book = match rate_method {
-                "closing" => closing_book.as_ref(),
-                "average" => average_book.as_ref(),
-                "historical" => historical_book.as_ref(),
-                "computed_cta" => {
-                    return Err(Error::validation(
-                        "Cannot directly translate a local GL balance using rate method 'computed_cta'.",
-                    ));
-                }
-                other => {
-                    return Err(Error::validation(format!(
-                        "Unsupported translation rate method '{other}'."
-                    )));
-                }
-            };
-            let snap = if let Some(book) = typed_book {
-                match book.snapshot(from_cur, group_cur_rec) {
-                    Ok(s) => s,
-                    Err(e)
-                        if fallback_to_spot
-                            && matches!(e.kind(), ErrorKind::Missing | ErrorKind::UserError) =>
-                    {
-                        spot_book.snapshot(from_cur, group_cur_rec)?
-                    }
-                    Err(e) => return Err(e),
-                }
-            } else if fallback_to_spot {
-                spot_book.snapshot(from_cur, group_cur_rec)?
-            } else {
-                return Err(Error::user(format!(
-                    "Missing '{rate_method}' currency rate for conversion on {date_to}."
-                )));
-            };
-            let exact = snap.convert_exact(amount)?;
-            let converted = exact.quantize(group_inc, CURRENCY_ROUNDING_MODE)?;
-            let rate_inc = Increment::new(Decimal::new(1, 6))?;
-            let unit_rate = snap
-                .convert_exact(Decimal::ONE)?
-                .quantize(&rate_inc, CURRENCY_ROUNDING_MODE)?;
-            Ok((converted, unit_rate))
+        // The item of an account type in the default chart.
+        let default_item = |atype: &str| -> Result<Option<i64>> {
+            let code = default_fs_code_for_account_type(atype)?;
+            Ok(fs_by_code.get(code).copied())
         };
+        // The item of an account, and the item that its balances with group companies go to instead.
+        // Mappings to an item with an elimination role and investments keep their item.
+        let items_of = |unit: &UnitInfo, account: i64, atype: &str| -> Result<_> {
+            if unit.investment_account_id == Some(account) {
+                let item = fs_by_role
+                    .get("investment_in_sub")
+                    .or_else(|| fs_by_code.get("1550"));
+                return Ok((item.copied(), None));
+            }
+            let explicit = explicit_map.get(&(unit.company_id, account)).copied();
+            let item = match explicit {
+                Some(item) => Some(item),
+                None => default_item(atype)?,
+            };
+            let intercompany = match atype {
+                _ if explicit
+                    .and_then(|id| fs_by_id.get(&id))
+                    .is_some_and(|item| item.ic_role != "none") =>
+                {
+                    None
+                }
+                "asset_receivable" => ic_ar_fs_id,
+                "liability_payable" => ic_ap_fs_id,
+                "income" | "income_other" => ic_rev_fs_id,
+                "expense" | "expense_direct_cost" | "expense_other" => ic_exp_fs_id,
+                _ => None,
+            };
+            Ok((item, intercompany))
+        };
+        // Profit and loss is read per month. Accounts that may go to an item with historical rates,
+        // and balance sheet accounts that may go to one with average rates, are read per day.
+        let mut accounts = Vec::<(i64, String, bool)>::new();
+        if units
+            .iter()
+            .any(|u| u.local_currency_id != group_currency_id)
+        {
+            let rows = tx
+                .query(
+                    "SELECT id::int8, account_type::text, COALESCE(include_initial_balance, true) \
+                     FROM account_account WHERE account_type <> 'off_balance'",
+                    &[],
+                )
+                .await?;
+            for row in rows {
+                accounts.push((
+                    row.try_get(0).map_err(db)?,
+                    row.try_get(1).map_err(db)?,
+                    row.try_get(2).map_err(db)?,
+                ));
+            }
+        }
 
         // =====================================================================
         // STAGE 1 (Posting Level 00): Local Extraction, Multi-Rate Translation & CTA
         // =====================================================================
+        let mut notes: Vec<String> = Vec::new();
+        // Debts to group companies outside the intercompany items: (debtor, creditor, account)
+        let mut other_debts = BTreeMap::<(i64, i64, i64), Decimal>::new();
         for unit in &units {
-            if unit.is_parent {
-                parent_company_id = Some(unit.company_id);
-            }
             if unit.method == "equity" {
                 // Equity method associates do not consolidate line-by-line (handled via manual or investment).
                 continue;
             }
-            let scale_factor = if unit.method == "proportional" {
-                unit.ownership_pct / Decimal::from(100)
-            } else {
-                Decimal::ONE
-            };
+            let scale_factor = consolidated_share[&unit.company_id];
             let local_inc = rounding_table
                 .get(real_id(unit.local_currency_id)?)?
                 .increment();
 
-            // Read posted journal item balances for this unit:
+            // Read posted journal item balances for this unit and its branches:
             // - Exclude journal groups (e.g. tax-only/excluded journals) via j.journal_group_id IS NULL
-            // - Use LATERAL LIMIT 1 on res_company.partner_id to prevent duplicate-row fan-out
             // - Balance sheet accounts (include_initial_balance = true): cumulative <= date_to
             // - P&L accounts (include_initial_balance = false): period [date_from, date_to]
             // - Prior-year P&L (date < date_from) rolls into Retained Earnings!
+            // - A foreign entity: per month or day where the rate depends on it
+            let foreign = unit.local_currency_id != group_currency_id;
+            let mut daily = Vec::<i64>::new();
+            for (account, atype, cumulative) in accounts.iter().filter(|_| foreign) {
+                let (item, intercompany) = items_of(unit, *account, atype)?;
+                let by_day = [item, intercompany, default_item(atype)?]
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|id| fs_by_id.get(&id))
+                    .any(|item| match item.rate_method.as_str() {
+                        "historical" => true,
+                        "average" => *cumulative,
+                        _ => false,
+                    });
+                if by_day {
+                    daily.push(*account);
+                }
+            }
+            let companies: Vec<i64> = entity_of
+                .iter()
+                .filter(|(_, entity)| **entity == unit.company_id)
+                .map(|(company, _)| *company)
+                .collect();
             let rows = tx
                 .query(
-                    "SELECT l.account_id::int8, a.account_type::text, \
-                            COALESCE(a.include_initial_balance, true), \
-                            COALESCE(l.trading_partner_company_id, p.trading_partner_company_id, rc.id)::int8, \
-                            SUM(CASE WHEN COALESCE(a.include_initial_balance, true) THEN l.balance \
-                                     WHEN l.date >= $2 THEN l.balance ELSE 0 END), \
-                            SUM(CASE WHEN NOT COALESCE(a.include_initial_balance, true) AND l.date < $2 \
-                                     THEN l.balance ELSE 0 END) \
-                     FROM account_move_line l \
-                     JOIN account_move m ON m.id = l.move_id \
-                     JOIN account_journal j ON j.id = m.journal_id \
-                     JOIN account_account a ON a.id = l.account_id \
-                     LEFT JOIN res_partner p ON p.id = l.partner_id \
-                     LEFT JOIN LATERAL ( \
-                         SELECT id FROM res_company WHERE partner_id = l.partner_id ORDER BY id LIMIT 1 \
-                     ) rc ON TRUE \
-                     WHERE l.company_id = $1 AND l.parent_state = 'posted' \
-                       AND j.journal_group_id IS NULL \
-                       AND l.date <= $3 AND a.account_type <> 'off_balance' \
-                     GROUP BY l.account_id, a.account_type, a.include_initial_balance, \
-                              COALESCE(l.trading_partner_company_id, p.trading_partner_company_id, rc.id)",
-                    &[&unit.company_id, &date_from, &date_to],
+                    &format!(
+                        "SELECT t.account_id::int8, t.account_type::text, \
+                                COALESCE(t.tagged, {})::int8, t.day, SUM(t.balance), SUM(t.earlier) \
+                         FROM ( \
+                             SELECT l.account_id, a.account_type, \
+                                    l.trading_partner_company_id AS tagged, \
+                                    {ITEM_CONTACT} AS contact_id, \
+                                    CASE WHEN l.account_id = ANY($4::int8[]) THEN l.date \
+                                         WHEN $5 AND NOT COALESCE(a.include_initial_balance, true) \
+                                         THEN date_trunc('month', l.date)::date \
+                                         ELSE $3 END AS day, \
+                                    SUM(CASE WHEN COALESCE(a.include_initial_balance, true) \
+                                                  OR l.date >= $2 THEN l.balance ELSE 0 END) AS balance, \
+                                    SUM(CASE WHEN NOT COALESCE(a.include_initial_balance, true) \
+                                                  AND l.date < $2 THEN l.balance ELSE 0 END) AS earlier \
+                             FROM account_move_line l \
+                             JOIN account_move m ON m.id = l.move_id \
+                             LEFT JOIN res_partner h ON h.id = m.partner_id \
+                             JOIN account_journal j ON j.id = m.journal_id \
+                             JOIN account_account a ON a.id = l.account_id \
+                             WHERE l.company_id = ANY($1::int8[]) AND l.parent_state = 'posted' \
+                               AND j.journal_group_id IS NULL \
+                               AND l.date <= $3 AND a.account_type <> 'off_balance' \
+                             GROUP BY 1, 2, 3, 4, 5 \
+                         ) t GROUP BY 1, 2, 3, 4",
+                        partner_company_sql("t.contact_id")
+                    ),
+                    &[&companies, &date_from, &date_to, &daily, &foreign],
                 )
                 .await?;
+            // Per account and trading partner: the balance of each day that has its own rate.
+            let mut balances =
+                BTreeMap::<(i64, Option<i64>), (String, BTreeMap<Date, Decimal>)>::new();
+            let mut earlier_profit = BTreeMap::<Date, Decimal>::new();
+            for row in rows {
+                let partner: Option<i64> = row.try_get(2).map_err(db)?;
+                // A branch as the partner stands for its entity.
+                let partner = partner.map(|tp| entity_of.get(&tp).copied().unwrap_or(tp));
+                let key = (row.try_get(0).map_err(db)?, partner);
+                let atype: String = row.try_get(1).map_err(db)?;
+                let day: Date = row.try_get(3).map_err(db)?;
+                let (_, days) = balances
+                    .entry(key)
+                    .or_insert_with(|| (atype, BTreeMap::new()));
+                *days.entry(day).or_default() += row.try_get::<_, Decimal>(4).map_err(db)?;
+                *earlier_profit.entry(day).or_default() +=
+                    row.try_get::<_, Decimal>(5).map_err(db)?;
+            }
 
             let mut unit_translated_sum = Decimal::ZERO;
-            let mut prior_retained_local = Decimal::ZERO;
+            let mut equity_accounts = BTreeSet::<i64>::new();
+            let mut own_branch = false;
 
-            for row in rows {
-                let acc_id: i64 = row.try_get(0).map_err(db)?;
-                let atype: String = row.try_get(1).map_err(db)?;
-                let _is_bs: bool = row.try_get(2).map_err(db)?;
-                let raw_tp: Option<i64> = row.try_get(3).map_err(db)?;
-                let main_local: Decimal = row.try_get(4).map_err(db)?;
-                let prior_pl_local: Decimal = row.try_get(5).map_err(db)?;
-
-                prior_retained_local += prior_pl_local;
-                if main_local.is_zero() {
+            for ((acc_id, raw_tp), (atype, days)) in balances {
+                if days.values().all(Decimal::is_zero) {
                     continue;
                 }
-                let scaled_local = quantize_inc(main_local * scale_factor, local_inc)?;
-
                 // Resolve Trading Partner only when it is another company inside this consolidation group.
-                let tp_co =
-                    raw_tp.filter(|tp| *tp != unit.company_id && group_company_ids.contains(tp));
+                let tp_co = raw_tp
+                    .filter(|tp| *tp != unit.company_id && consolidated_share.contains_key(tp));
 
                 // Determine Group FS Item. Respect explicit IC/investment mappings; auto-route
                 // standard third-party AR/AP/Rev/Exp accounts when tagged with an intercompany TP.
-                let explicit_id = explicit_map.get(&(unit.company_id, acc_id)).copied();
-                let base_fs_id = if Some(acc_id) == unit.investment_account_id {
-                    fs_by_role
-                        .get("investment_in_sub")
-                        .copied()
-                        .or_else(|| fs_by_code.get("1550").copied())
-                } else if let Some(eid) = explicit_id {
-                    Some(eid)
-                } else {
-                    let def_code = default_fs_code_for_account_type(&atype)?;
-                    fs_by_code.get(def_code).copied()
-                };
-                let mut fs_id = base_fs_id.ok_or_else(|| {
+                let no_item = || {
                     Error::validation(format!(
                         "No Group FS Item mapping found for account {acc_id} (type '{atype}') in company '{}'.",
                         unit.company_name
                     ))
-                })?;
+                };
+                let (item, ic_item) = items_of(unit, acc_id, &atype)?;
+                let base_fs_id = item.ok_or_else(no_item)?;
+                let fs_id = tp_co.and(ic_item).unwrap_or(base_fs_id);
+                own_branch |=
+                    companies.len() > 1 && raw_tp == Some(unit.company_id) && ic_item.is_some();
 
-                let explicit_has_role = explicit_id
-                    .and_then(|id| fs_by_id.get(&id))
-                    .is_some_and(|item| item.ic_role != "none");
-
-                if tp_co.is_some()
-                    && !explicit_has_role
-                    && Some(acc_id) != unit.investment_account_id
-                {
-                    if atype == "asset_receivable"
-                        && let Some(id) = ic_ar_fs_id
-                    {
-                        fs_id = id;
-                    } else if atype == "liability_payable"
-                        && let Some(id) = ic_ap_fs_id
-                    {
-                        fs_id = id;
-                    } else if matches!(atype.as_str(), "income" | "income_other")
-                        && let Some(id) = ic_rev_fs_id
-                    {
-                        fs_id = id;
-                    } else if matches!(
-                        atype.as_str(),
-                        "expense" | "expense_direct_cost" | "expense_other"
-                    ) && let Some(id) = ic_exp_fs_id
-                    {
-                        fs_id = id;
-                    }
-                }
-
-                let fs_item = fs_by_id
-                    .get(&fs_id)
-                    .ok_or_else(|| Error::invariant("Missing Group FS item in map"))?;
-                let (grp_amt, eff_rate) =
-                    translate_amount(unit.local_currency_id, scaled_local, &fs_item.rate_method)?;
-
-                unit_translated_sum += grp_amt;
-
-                // Track P&L vs Equity components for NCI & Investment Elimination.
-                if matches!(fs_item.section.as_str(), "income" | "cogs" | "expense") {
-                    *unit_translated_pnl
-                        .entry(unit.company_id)
-                        .or_insert(Decimal::ZERO) += grp_amt;
-                }
-                if matches!(
-                    fs_item.section.as_str(),
-                    "equity_capital" | "equity_retained" | "equity_cta"
-                ) {
-                    *unit_equity_components
-                        .entry(unit.company_id)
-                        .or_default()
-                        .entry(fs_id)
-                        .or_insert(Decimal::ZERO) += grp_amt;
-                }
-                if fs_item.section == "equity_capital" && !unit.is_parent {
-                    let entry = unit_share_capital_group
-                        .entry(unit.company_id)
-                        .or_insert((fs_id, Decimal::ZERO));
-                    entry.1 += -grp_amt; // credit magnitude
-                }
-                if fs_item.ic_role == "investment_in_sub" && unit.is_parent {
-                    parent_investment_fs_id = Some(fs_id);
-                    if let Some(tp) = tp_co {
-                        let e = parent_inv_by_sub
-                            .entry(tp)
-                            .or_insert((fs_id, Decimal::ZERO));
-                        e.1 += grp_amt;
-                    } else {
-                        parent_inv_untagged += grp_amt;
-                    }
-                }
-
-                // Collect Intercompany Elimination buckets (all non-zero balances including contra notes).
-                if let Some(tp) = tp_co {
-                    match fs_item.ic_role.as_str() {
-                        "ic_receivable" if !grp_amt.is_zero() => {
-                            let e = ic_ar_by_pair
-                                .entry((unit.company_id, tp))
-                                .or_insert((fs_id, Decimal::ZERO));
-                            e.1 += grp_amt;
-                        }
-                        "ic_payable" if !grp_amt.is_zero() => {
-                            let e = ic_ap_by_pair
-                                .entry((unit.company_id, tp))
-                                .or_insert((fs_id, Decimal::ZERO));
-                            e.1 += -grp_amt;
-                        }
-                        "ic_revenue" if !grp_amt.is_zero() => {
-                            let e = ic_rev_by_pair
-                                .entry((unit.company_id, tp))
-                                .or_insert((fs_id, Decimal::ZERO));
-                            e.1 += -grp_amt;
-                        }
-                        "ic_expense" if !grp_amt.is_zero() => {
-                            let e = ic_exp_by_pair
-                                .entry((unit.company_id, tp))
-                                .or_insert((fs_id, Decimal::ZERO));
-                            e.1 += grp_amt;
-                        }
-                        _ => {}
-                    }
-                }
-
-                out_lines.push(OutLine {
-                    fs_id,
-                    company_id: Some(unit.company_id),
-                    trading_partner_company_id: tp_co,
-                    posting_level: "00_translated",
-                    local_currency_id: unit.local_currency_id,
-                    local_amount: scaled_local,
-                    exchange_rate: eff_rate,
-                    group_amount: grp_amt,
-                    label: format!("{} ({})", unit.company_name, fs_item.code),
+                // Both sides of a pair hold the part that both companies bring into the group. The
+                // rest is owed by or to outside owners and stays on the ordinary item.
+                let intercompany = fs_by_id.get(&fs_id).is_some_and(|item| {
+                    matches!(
+                        item.ic_role.as_str(),
+                        "ic_receivable" | "ic_payable" | "ic_revenue" | "ic_expense"
+                    )
                 });
+                let partner_share = tp_co
+                    .filter(|_| intercompany)
+                    .map_or(Decimal::ONE, |tp| consolidated_share[&tp]);
+                let mut parts = vec![(fs_id, true)];
+                if partner_share != Decimal::ONE {
+                    let ordinary = if fs_id == base_fs_id {
+                        default_item(&atype)?.ok_or_else(no_item)?
+                    } else {
+                        base_fs_id
+                    };
+                    parts.push((ordinary, false));
+                }
+
+                let mut lines = Vec::new();
+                for (fs_id, inside) in parts {
+                    let fs_item = fs_by_id
+                        .get(&fs_id)
+                        .ok_or_else(|| Error::invariant("Missing Group FS item in map"))?;
+                    let method = fs_item.rate_method.as_str();
+                    let per_rate = rates
+                        .per_rate(tx, method, real_id(unit.local_currency_id)?, &days)
+                        .await?;
+                    for (rate, local) in per_rate {
+                        let local = local * scale_factor;
+                        let shared = quantize_inc(local * partner_share, local_inc)?;
+                        let part_local = if inside {
+                            shared
+                        } else {
+                            quantize_inc(local, local_inc)? - shared
+                        };
+                        if !part_local.is_zero() {
+                            lines.push((fs_id, fs_item, part_local, rate));
+                        }
+                    }
+                }
+                if atype == "equity" && !unit.is_parent && !lines.is_empty() {
+                    equity_accounts.insert(acc_id);
+                }
+
+                for (fs_id, fs_item, part_local, rate) in lines {
+                    let (grp_amt, eff_rate) = translate(part_local, rate.as_ref(), group_inc)?;
+
+                    unit_translated_sum += grp_amt;
+
+                    if let Some(tp) = tp_co
+                        && fs_item.section.starts_with("liability_")
+                        && fs_item.ic_role == "none"
+                        && partner_share == Decimal::ONE
+                        && !consolidated_share[&tp].is_zero()
+                    {
+                        *other_debts
+                            .entry((unit.company_id, tp, acc_id))
+                            .or_default() -= grp_amt;
+                    }
+
+                    // Track P&L vs Equity components for NCI & Investment Elimination.
+                    if matches!(fs_item.section.as_str(), "income" | "cogs" | "expense") {
+                        *unit_translated_pnl
+                            .entry(unit.company_id)
+                            .or_insert(Decimal::ZERO) += grp_amt;
+                    }
+                    if matches!(
+                        fs_item.section.as_str(),
+                        "equity_capital" | "equity_retained" | "equity_cta"
+                    ) {
+                        *unit_equity_components
+                            .entry(unit.company_id)
+                            .or_default()
+                            .entry(fs_id)
+                            .or_insert(Decimal::ZERO) += grp_amt;
+                    }
+                    if fs_item.section == "equity_capital" && !unit.is_parent {
+                        let entry = unit_share_capital_group
+                            .entry(unit.company_id)
+                            .or_insert((fs_id, Decimal::ZERO));
+                        entry.1 += -grp_amt; // credit magnitude
+                        unit_capital_accounts
+                            .entry(unit.company_id)
+                            .or_default()
+                            .insert(acc_id);
+                    }
+                    if fs_item.ic_role == "investment_in_sub" {
+                        match tp_co {
+                            Some(sub) => {
+                                let held = investments
+                                    .entry((sub, unit.company_id))
+                                    .or_insert((fs_id, Decimal::ZERO));
+                                held.1 += grp_amt;
+                            }
+                            // An investment in a company outside the group stays.
+                            None if unit.is_parent
+                                && raw_tp.is_none_or(|tp| tp == unit.company_id) =>
+                            {
+                                parent_untagged
+                                    .get_or_insert((unit.company_id, fs_id, Decimal::ZERO))
+                                    .2 += grp_amt;
+                            }
+                            None => {}
+                        }
+                    }
+
+                    // Collect Intercompany Elimination buckets (all non-zero balances including contra notes).
+                    if let Some(tp) = tp_co {
+                        match fs_item.ic_role.as_str() {
+                            "ic_receivable" if !grp_amt.is_zero() => {
+                                let e = ic_ar_by_pair
+                                    .entry((unit.company_id, tp))
+                                    .or_insert((fs_id, Decimal::ZERO));
+                                e.1 += grp_amt;
+                            }
+                            "ic_payable" if !grp_amt.is_zero() => {
+                                let e = ic_ap_by_pair
+                                    .entry((unit.company_id, tp))
+                                    .or_insert((fs_id, Decimal::ZERO));
+                                e.1 += -grp_amt;
+                            }
+                            "ic_revenue" if !grp_amt.is_zero() => {
+                                let e = ic_rev_by_pair
+                                    .entry((unit.company_id, tp))
+                                    .or_insert((fs_id, Decimal::ZERO));
+                                e.1 += -grp_amt;
+                            }
+                            "ic_expense" if !grp_amt.is_zero() => {
+                                let e = ic_exp_by_pair
+                                    .entry((unit.company_id, tp))
+                                    .or_insert((fs_id, Decimal::ZERO));
+                                e.1 += grp_amt;
+                            }
+                            _ => {}
+                        }
+                    }
+
+                    out_lines.push(OutLine {
+                        fs_id,
+                        company_id: Some(unit.company_id),
+                        trading_partner_company_id: tp_co,
+                        posting_level: "00_translated",
+                        local_currency_id: unit.local_currency_id,
+                        local_amount: part_local,
+                        exchange_rate: eff_rate,
+                        group_amount: grp_amt,
+                        label: format!("{} ({})", unit.company_name, fs_item.code),
+                    });
+                }
             }
 
-            // Prior-year P&L rolls into Retained Earnings at historical rate.
-            if !prior_retained_local.is_zero() {
-                let scaled_prior = quantize_inc(prior_retained_local * scale_factor, local_inc)?;
-                let (grp_amt, eff_rate) =
-                    translate_amount(unit.local_currency_id, scaled_prior, "historical")?;
+            if own_branch {
+                notes.push(format!(
+                    "Invoices between {} and its branches are not eliminated. To eliminate them, add the branch as an entity of its own with the same method and ownership. Then execute the run again.",
+                    unit.company_name
+                ));
+            }
+            // The account type does not tell share capital, which is eliminated, from earnings.
+            if equity_accounts.len() > 1 {
+                let unmapped: Vec<i64> = equity_accounts
+                    .into_iter()
+                    .filter(|account| !explicit_map.contains_key(&(unit.company_id, *account)))
+                    .collect();
+                if !unmapped.is_empty() {
+                    unmapped_equity.push(format!(
+                        "{} ({})",
+                        account_names(run.env(), tx, unit.company_id, unmapped).await?,
+                        unit.company_name
+                    ));
+                }
+            }
+            // Prior-year P&L rolls into Retained Earnings at the average rate of its month, as in the
+            // run of its own year.
+            let earlier_profit = rates
+                .per_rate(
+                    tx,
+                    EARLIER_PROFIT,
+                    real_id(unit.local_currency_id)?,
+                    &earlier_profit,
+                )
+                .await?;
+            for (rate, local) in earlier_profit {
+                let scaled_prior = quantize_inc(local * scale_factor, local_inc)?;
+                if scaled_prior.is_zero() {
+                    continue;
+                }
+                let (grp_amt, eff_rate) = translate(scaled_prior, rate.as_ref(), group_inc)?;
                 unit_translated_sum += grp_amt;
                 *unit_equity_components
                     .entry(unit.company_id)
@@ -1036,6 +1511,44 @@ impl AccountConsolidationRun {
             }
         }
 
+        if !unmapped_equity.is_empty() {
+            return Err(Error::user(format!(
+                "Share capital is eliminated against the investment and retained earnings are not, so companies with several equity accounts need a choice. On the Entity Account Mappings tab of the group, map each of these accounts to Share Capital or to Retained Earnings & Reserves: {}.",
+                unmapped_equity.join("; ")
+            )));
+        }
+
+        // Loans, dividends and advances can be on any account, so only the accountant can tell which
+        // accounts are intercompany. The tax on an invoice names the customer, not the creditor.
+        let accounts: Vec<i64> = other_debts.keys().map(|(_, _, account)| *account).collect();
+        let tax_accounts = tx
+            .query(
+                "SELECT DISTINCT account_id::int8 FROM account_tax_repartition_line \
+                 WHERE account_id = ANY($1::int8[])",
+                &[&accounts],
+            )
+            .await?
+            .iter()
+            .map(|row| row.try_get(0).map_err(db))
+            .collect::<Result<BTreeSet<i64>>>()?;
+        let mut debts = BTreeMap::<(i64, i64), (Decimal, Vec<i64>)>::new();
+        for ((debtor, creditor, account), amount) in other_debts {
+            if amount > Decimal::ZERO && !tax_accounts.contains(&account) {
+                let (total, accounts) = debts.entry((debtor, creditor)).or_default();
+                *total += amount;
+                accounts.push(account);
+            }
+        }
+        for ((debtor, creditor), (amount, accounts)) in debts {
+            notes.push(format!(
+                "{0} owes {1} {2} on {3}, which is not eliminated. For a loan, a dividend or an advance, map this account of {0} to Intercompany Payables and the account of {1} to Intercompany Receivables on the Entity Account Mappings tab of the group. Then execute the run again.",
+                company_name[&debtor],
+                company_name[&creditor],
+                amount.normalize(),
+                account_names(run.env(), tx, debtor, accounts).await?
+            ));
+        }
+
         // =====================================================================
         // STAGE 2 (Posting Level 20): Automatic Intercompany & Investment Eliminations
         // =====================================================================
@@ -1057,11 +1570,6 @@ impl AccountConsolidationRun {
                 .copied()
                 .unwrap_or((ic_ap_fs_id.unwrap_or(ic_var_fs_id), Decimal::ZERO));
             let (matched, variance) = pair_ic_balances_inc(ar_net, ap_net, group_inc)?;
-            if variance.abs() > ic_tolerance {
-                return Err(Error::user(format!(
-                    "Intercompany AR/AP variance between company {creditor_co} and company {debtor_co} ({variance}) exceeds IC Variance Tolerance ({ic_tolerance})."
-                )));
-            }
             if !matched.is_zero() {
                 // Eliminate AR (credit = -matched) & AP (debit = +matched)
                 out_lines.push(OutLine {
@@ -1088,7 +1596,7 @@ impl AccountConsolidationRun {
                 });
             }
             if !variance.is_zero() {
-                // Eliminate remaining within-tolerance IC balance to explicit IC Elimination Variance
+                // Move the unmatched balance to IC Elimination Variance; locking checks its size.
                 let ar_rem = quantize_inc(ar_net - matched, group_inc)?;
                 let ap_rem = quantize_inc(ap_net - matched, group_inc)?;
                 if !ar_rem.is_zero() {
@@ -1168,11 +1676,6 @@ impl AccountConsolidationRun {
                 .copied()
                 .unwrap_or((ic_exp_fs_id.unwrap_or(ic_var_fs_id), Decimal::ZERO));
             let (matched, variance) = pair_ic_balances_inc(exp_net, rev_net, group_inc)?;
-            if variance.abs() > ic_tolerance {
-                return Err(Error::user(format!(
-                    "Intercompany Revenue/Expense variance between seller company {seller_co} and buyer company {buyer_co} ({variance}) exceeds IC Variance Tolerance ({ic_tolerance})."
-                )));
-            }
             if !matched.is_zero() {
                 // Eliminate IC Revenue (debit = +matched) & IC Expense (credit = -matched)
                 out_lines.push(OutLine {
@@ -1260,166 +1763,158 @@ impl AccountConsolidationRun {
             }
         }
 
-        // 2c. Parent Investment in Subsidiary vs Subsidiary Share Capital Elimination + Goodwill
-        // Eliminate per subsidiary so Goodwill of one entity never nets against Bargain Purchase of another
-        // and Equity-method associates are never wiped out.
-        let full_subs: Vec<&UnitInfo> = units
-            .iter()
-            .filter(|u| !u.is_parent && u.method == "full")
-            .collect();
-        let mut eliminated_subs = BTreeSet::<i64>::new();
-        for unit in &full_subs {
-            let Some(&(inv_fs, sub_inv)) = parent_inv_by_sub.get(&unit.company_id) else {
+        // 2c. Investments vs subsidiary share capital + goodwill, per subsidiary so that goodwill of
+        // one entity never nets against a bargain purchase of another. Associates are left alone.
+        notes.extend(rates.note());
+        for (company, accounts) in &unit_capital_accounts {
+            if accounts.len() > 1 {
+                notes.push(format!(
+                    "Counted as share capital of {}: {}. Map accounts with earlier profits to Retained Earnings & Reserves on the Entity Account Mappings tab of the group. Then execute the run again.",
+                    company_name[company],
+                    account_names(run.env(), tx, *company, accounts.iter().copied()).await?
+                ));
+            }
+        }
+        // The capital that the group's own investment stands for. A joint venture brings in no more
+        // than the group's share of its capital.
+        let own_capital = |unit: &UnitInfo| -> Result<Option<(i64, Decimal)>> {
+            let Some(&(cap_fs, capital)) = unit_share_capital_group.get(&unit.company_id) else {
+                return Ok(None);
+            };
+            let own = if unit.method == "proportional" {
+                capital
+            } else {
+                quantize_inc(capital * unit.ownership_pct / Decimal::from(100), group_inc)?
+            };
+            Ok((own > Decimal::ZERO).then_some((cap_fs, own)))
+        };
+        // Per subsidiary: its capital item and amount, and the (holder, inv_fs_id, amount) against it.
+        let mut eliminations = Vec::<(&UnitInfo, (i64, Decimal), Vec<(i64, i64, Decimal)>)>::new();
+        let mut uninvested = Vec::<(&UnitInfo, (i64, Decimal))>::new();
+        for unit in units.iter().filter(|u| !u.is_parent) {
+            let Some(capital) = own_capital(unit)? else {
                 continue;
             };
-            if sub_inv <= Decimal::ZERO {
+            // The parent comes first. Outside owners of a holder would share its investment.
+            let held: Vec<_> = units
+                .iter()
+                .filter(|h| {
+                    h.is_parent || (h.method == "full" && h.ownership_pct >= Decimal::from(100))
+                })
+                .filter_map(|h| {
+                    investments
+                        .get(&(unit.company_id, h.company_id))
+                        .map(|&(fs, amount)| (h.company_id, fs, amount))
+                })
+                .collect();
+            if held.iter().map(|(_, _, amount)| *amount).sum::<Decimal>() > Decimal::ZERO {
+                eliminations.push((unit, capital, held));
+            } else if !investments
+                .iter()
+                .any(|((sub, _), (_, amount))| *sub == unit.company_id && !amount.is_zero())
+            {
+                uninvested.push((unit, capital));
+            }
+        }
+        if let Some(untagged) = parent_untagged.filter(|(_, _, amount)| *amount > Decimal::ZERO) {
+            let full = uninvested.iter().any(|(u, _)| u.method == "full");
+            let candidates: Vec<usize> = (0..uninvested.len())
+                .filter(|i| !full || uninvested[*i].0.method == "full")
+                .collect();
+            match candidates.as_slice() {
+                [] => notes.push(format!(
+                    "An investment of {} ({}) has no partner and is not eliminated, which is right only for a company outside the group. Otherwise use the company that was bought as the partner of the investment entry and execute the run again.",
+                    company_name[&untagged.0],
+                    untagged.2.normalize()
+                )),
+                [only] => {
+                    let (unit, capital) = uninvested.remove(*only);
+                    eliminations.push((unit, capital, vec![untagged]));
+                }
+                _ => {
+                    return Err(Error::user(
+                        "Several subsidiaries have untagged Parent Investment balances; tag each Parent Investment journal line with the subsidiary's Trading Partner Company so Goodwill / Bargain Purchase is calculated per subsidiary.",
+                    ));
+                }
+            }
+        }
+        for (unit, _) in &uninvested {
+            notes.push(format!(
+                "The share capital of {0} is not eliminated, because no investment in it was found. Select the Investment in Subsidiary Account on the unit of the company that holds {0}, and use {0} as the partner of the investment entry. Then execute the run again.",
+                unit.company_name
+            ));
+        }
+        for (&(held, holder), &(_, amount)) in &investments {
+            if amount.is_zero()
+                || consolidated_share[&held].is_zero()
+                || eliminations.iter().any(|(unit, _, holders)| {
+                    unit.company_id == held && holders.iter().any(|(h, _, _)| *h == holder)
+                })
+            {
                 continue;
             }
-            let Some(&(cap_fs, cap_mag)) = unit_share_capital_group.get(&unit.company_id) else {
-                continue;
-            };
-            if cap_mag <= Decimal::ZERO {
-                continue;
-            }
-            let parent_portion =
-                quantize_inc(cap_mag * unit.ownership_pct / Decimal::from(100), group_inc)?;
-            if parent_portion <= Decimal::ZERO {
-                continue;
-            }
-            eliminated_subs.insert(unit.company_id);
+            notes.push(format!(
+                "The investment of {} in {} ({}) is not eliminated. Only investments of the parent entity and of subsidiaries that it owns completely are eliminated, against the share capital of the company. Post an adjustment for this one.",
+                company_name[&holder],
+                company_name[&held],
+                amount.normalize()
+            ));
+        }
+        for (unit, (cap_fs, own_capital), holders) in eliminations {
+            let first_holder = holders[0].0;
             out_lines.push(OutLine {
                 fs_id: cap_fs,
                 company_id: Some(unit.company_id),
-                trading_partner_company_id: parent_company_id,
+                trading_partner_company_id: Some(first_holder),
                 posting_level: "20_ic_elimination",
                 local_currency_id: group_currency_id,
-                local_amount: parent_portion,
+                local_amount: own_capital,
                 exchange_rate: Decimal::ONE,
-                group_amount: parent_portion,
+                group_amount: own_capital,
                 label: format!(
                     "Subsidiary Share Capital Elimination ({}, {}%)",
                     unit.company_name, unit.ownership_pct
                 ),
             });
-            out_lines.push(OutLine {
-                fs_id: inv_fs,
-                company_id: parent_company_id,
-                trading_partner_company_id: Some(unit.company_id),
-                posting_level: "20_ic_elimination",
-                local_currency_id: group_currency_id,
-                local_amount: -sub_inv,
-                exchange_rate: Decimal::ONE,
-                group_amount: -sub_inv,
-                label: format!(
-                    "Investment in Subsidiary Elimination ({})",
-                    unit.company_name
-                ),
-            });
-            let goodwill = quantize_inc(sub_inv - parent_portion, group_inc)?;
+            let mut goodwill = -own_capital;
+            for (holder, inv_fs, amount) in holders {
+                goodwill += amount;
+                if amount.is_zero() {
+                    continue;
+                }
+                out_lines.push(OutLine {
+                    fs_id: inv_fs,
+                    company_id: Some(holder),
+                    trading_partner_company_id: Some(unit.company_id),
+                    posting_level: "20_ic_elimination",
+                    local_currency_id: group_currency_id,
+                    local_amount: -amount,
+                    exchange_rate: Decimal::ONE,
+                    group_amount: -amount,
+                    label: format!(
+                        "Investment in Subsidiary Elimination ({})",
+                        unit.company_name
+                    ),
+                });
+            }
+            let goodwill = quantize_inc(goodwill, group_inc)?;
             if !goodwill.is_zero() {
-                let target_fs = if goodwill > Decimal::ZERO {
-                    goodwill_fs_id
+                let (fs_id, label) = if goodwill > Decimal::ZERO {
+                    (goodwill_fs_id, "Goodwill on Consolidation")
                 } else {
-                    retained_fs_id
+                    (retained_fs_id, "Bargain Purchase / Consolidation Reserve")
                 };
                 out_lines.push(OutLine {
-                    fs_id: target_fs,
-                    company_id: parent_company_id,
+                    fs_id,
+                    company_id: Some(first_holder),
                     trading_partner_company_id: Some(unit.company_id),
                     posting_level: "20_ic_elimination",
                     local_currency_id: group_currency_id,
                     local_amount: goodwill,
                     exchange_rate: Decimal::ONE,
                     group_amount: goodwill,
-                    label: if goodwill > Decimal::ZERO {
-                        format!("Goodwill on Consolidation ({})", unit.company_name)
-                    } else {
-                        format!(
-                            "Bargain Purchase / Consolidation Reserve ({})",
-                            unit.company_name
-                        )
-                    },
+                    label: format!("{label} ({})", unit.company_name),
                 });
-            }
-        }
-        if parent_inv_untagged > Decimal::ZERO
-            && let Some(inv_fs) = parent_investment_fs_id
-        {
-            let remaining_subs: Vec<&UnitInfo> = full_subs
-                .iter()
-                .copied()
-                .filter(|u| {
-                    !eliminated_subs.contains(&u.company_id)
-                        && unit_share_capital_group
-                            .get(&u.company_id)
-                            .is_some_and(|(_, m)| *m > Decimal::ZERO)
-                })
-                .collect();
-            if remaining_subs.len() == 1 {
-                let unit = remaining_subs[0];
-                let (cap_fs, cap_mag) = unit_share_capital_group[&unit.company_id];
-                let parent_portion =
-                    quantize_inc(cap_mag * unit.ownership_pct / Decimal::from(100), group_inc)?;
-                if parent_portion > Decimal::ZERO {
-                    out_lines.push(OutLine {
-                        fs_id: cap_fs,
-                        company_id: Some(unit.company_id),
-                        trading_partner_company_id: parent_company_id,
-                        posting_level: "20_ic_elimination",
-                        local_currency_id: group_currency_id,
-                        local_amount: parent_portion,
-                        exchange_rate: Decimal::ONE,
-                        group_amount: parent_portion,
-                        label: format!(
-                            "Subsidiary Share Capital Elimination ({}, {}%)",
-                            unit.company_name, unit.ownership_pct
-                        ),
-                    });
-                    out_lines.push(OutLine {
-                        fs_id: inv_fs,
-                        company_id: parent_company_id,
-                        trading_partner_company_id: Some(unit.company_id),
-                        posting_level: "20_ic_elimination",
-                        local_currency_id: group_currency_id,
-                        local_amount: -parent_inv_untagged,
-                        exchange_rate: Decimal::ONE,
-                        group_amount: -parent_inv_untagged,
-                        label: format!(
-                            "Investment in Subsidiary Elimination ({})",
-                            unit.company_name
-                        ),
-                    });
-                    let goodwill = quantize_inc(parent_inv_untagged - parent_portion, group_inc)?;
-                    if !goodwill.is_zero() {
-                        let target_fs = if goodwill > Decimal::ZERO {
-                            goodwill_fs_id
-                        } else {
-                            retained_fs_id
-                        };
-                        out_lines.push(OutLine {
-                            fs_id: target_fs,
-                            company_id: parent_company_id,
-                            trading_partner_company_id: Some(unit.company_id),
-                            posting_level: "20_ic_elimination",
-                            local_currency_id: group_currency_id,
-                            local_amount: goodwill,
-                            exchange_rate: Decimal::ONE,
-                            group_amount: goodwill,
-                            label: if goodwill > Decimal::ZERO {
-                                format!("Goodwill on Consolidation ({})", unit.company_name)
-                            } else {
-                                format!(
-                                    "Bargain Purchase / Consolidation Reserve ({})",
-                                    unit.company_name
-                                )
-                            },
-                        });
-                    }
-                }
-            } else if remaining_subs.len() > 1 {
-                return Err(Error::user(
-                    "Multiple full-consolidated subsidiaries have untagged Parent Investment balances; tag each Parent Investment journal line with the subsidiary's Trading Partner Company so Goodwill / Bargain Purchase is calculated per subsidiary.",
-                ));
             }
         }
 
@@ -1440,6 +1935,7 @@ impl AccountConsolidationRun {
         for arow in adj_rows {
             let fs_id: i64 = arow.try_get(1).map_err(db)?;
             let co_id: Option<i64> = arow.try_get(2).map_err(db)?;
+            sources.extend(co_id);
             let amt = quantize_inc(arow.try_get(3).map_err(db)?, group_inc)?;
             let lbl: String = arow.try_get(4).map_err(db)?;
             if amt.is_zero() {
@@ -1638,6 +2134,14 @@ impl AccountConsolidationRun {
                 .create(tx, vals_list)
                 .await?;
         }
+        tx.flush().await?;
+        if let Some(open) = open_ic_differences(tx, run_id, ic_tolerance).await? {
+            notes.insert(
+                0,
+                format!("Intercompany differences exceed the tolerance: {open}"),
+            );
+        }
+        let review_notes = (!notes.is_empty()).then(|| notes.join("\n"));
 
         let total_liabilities_equity = quantize_inc(-total_liab_eq_signed, group_inc)?;
         let total_assets = quantize_inc(total_assets, group_inc)?;
@@ -1652,8 +2156,14 @@ impl AccountConsolidationRun {
             .execute(
                 "UPDATE account_consolidation_run \
                  SET state = 'executed', total_assets = $2, total_liabilities_equity = $3, \
+                     source_unverified = EXISTS ( \
+                         SELECT 1 FROM account_consolidation_adjustment c \
+                         JOIN account_consolidation_adjustment a ON a.id = c.carried_from_id \
+                         JOIN account_consolidation_run s ON s.id = a.run_id \
+                         WHERE c.run_id = $1 AND (s.source_unverified OR a.state <> 'posted' \
+                            OR s.state <> 'locked' OR s.group_id <> account_consolidation_run.group_id)), \
                      balance_check_diff = $4, total_cta = $5, total_nci_equity = $6, \
-                     total_nci_profit = $7, group_net_profit = $8, \
+                     total_nci_profit = $7, group_net_profit = $8, review_notes = $10, \
                      write_uid = $9, write_date = now() AT TIME ZONE 'UTC' \
                  WHERE id = $1 AND state <> 'locked'",
                 &[
@@ -1666,6 +2176,7 @@ impl AccountConsolidationRun {
                     &total_nci_profit,
                     &group_net_profit,
                     &uid,
+                    &review_notes,
                 ],
             )
             .await?;
@@ -1674,21 +2185,154 @@ impl AccountConsolidationRun {
                 "Consolidation run was locked concurrently and cannot be re-executed.",
             ));
         }
+        replace_run_sources(tx, run_id, sources).await?;
         tx.invalidate_records(
             run.as_records(),
-            Some(&[
-                "state",
-                "total_assets",
-                "total_liabilities_equity",
-                "balance_check_diff",
-                "total_cta",
-                "total_nci_equity",
-                "total_nci_profit",
-                "group_net_profit",
-                "line_ids",
-            ]),
+            Some(&[&["state", "line_ids"], &RUN_RESULTS[..]].concat()),
         )
         .await
+    }
+
+    /// Copies the posted adjustments of the last locked run before this one as drafts, so that they
+    /// are reviewed and posted here. The profit and loss of an earlier period is part of retained
+    /// earnings by now. Adjustments that this run already has from there are left out.
+    #[method]
+    #[rpc(effect = write)]
+    pub async fn action_carry_adjustments(
+        this: &RecordSet<AccountConsolidationRun>,
+        tx: &mut Transaction,
+    ) -> Result<()> {
+        crate::require_feature(tx, crate::CONSOLIDATION_GROUP).await?;
+        let run = this.ensure_one()?;
+        run.as_records().check_access(tx, Operation::Write).await?;
+        tx.flush().await?;
+        let id = run.as_records().ids()[0];
+        // The lock keeps a second click from copying the same adjustments.
+        let rows = tx
+            .query(
+                "SELECT group_id::int8, state::text, date_from, date_to \
+                 FROM account_consolidation_run WHERE id = $1 FOR UPDATE",
+                &[&id],
+            )
+            .await?;
+        let Some(row) = rows.first() else {
+            return Err(Error::missing("Consolidation run does not exist."));
+        };
+        let group_id: i64 = row.try_get(0).map_err(db)?;
+        let state: String = row.try_get(1).map_err(db)?;
+        let date_from: Date = row.try_get(2).map_err(db)?;
+        let date_to: Date = row.try_get(3).map_err(db)?;
+        ensure_group_company_access(tx, run.env(), group_id).await?;
+        if state == "locked" {
+            return Err(Error::user(
+                "Cannot add consolidation adjustments to a locked run.",
+            ));
+        }
+        // An earlier run that began before this period and ends in it mixes both periods.
+        let rows = tx
+            .query(
+                "SELECT id::int8, name::text, date_to < $3 FROM account_consolidation_run \
+                 WHERE group_id = $1 AND state = 'locked' AND id <> $2 AND date_to <= $4 \
+                   AND (date_to < $3 OR date_from >= $3) \
+                 ORDER BY date_to DESC, date_from, id DESC LIMIT 1",
+                &[&group_id, &id, &date_from, &date_to],
+            )
+            .await?;
+        let Some(row) = rows.first() else {
+            return Err(Error::user(
+                "This group has no locked run before this one. Lock the run of the earlier period first; its adjustments can then be carried forward.",
+            ));
+        };
+        let source: i64 = row.try_get(0).map_err(db)?;
+        run.as_records()
+            .browse([source])?
+            .check_access(tx, Operation::Read)
+            .await?;
+        let source_name: String = row.try_get(1).map_err(db)?;
+        let earlier: bool = row.try_get(2).map_err(db)?;
+        let rows = tx
+            .query(
+                "SELECT id::int8 FROM account_consolidation_account \
+                 WHERE group_id = $1 AND section = 'equity_retained' \
+                 ORDER BY sequence, code, id LIMIT 1",
+                &[&group_id],
+            )
+            .await?;
+        let retained: i64 = rows
+            .first()
+            .ok_or_else(|| Error::validation("Group FS Chart requires an equity_retained item."))?
+            .try_get(0)
+            .map_err(db)?;
+        let rows = tx
+            .query(
+                "SELECT a.id::int8, a.name::text, a.memo::text, \
+                        x.item::int8, x.company_id::int8, x.name::text, x.amount \
+                 FROM account_consolidation_adjustment a \
+                 JOIN LATERAL ( \
+                     SELECT CASE WHEN $3 AND f.section IN ('income', 'cogs', 'expense', 'nci_profit') \
+                                 THEN $4::int8 ELSE f.id END AS item, \
+                            l.company_id, string_agg(DISTINCT l.name, ', ') AS name, \
+                            SUM(l.amount) AS amount \
+                     FROM account_consolidation_adjustment_line l \
+                     JOIN account_consolidation_account f ON f.id = l.consolidation_account_id \
+                     WHERE l.adjustment_id = a.id \
+                     GROUP BY 1, 2 HAVING SUM(l.amount) <> 0 \
+                 ) x ON TRUE \
+                 WHERE a.run_id = $1 AND a.state = 'posted' AND NOT EXISTS ( \
+                     SELECT 1 FROM account_consolidation_adjustment c \
+                     WHERE c.run_id = $2 AND c.carried_from_id = a.id) \
+                 ORDER BY a.id, x.item, x.company_id",
+                &[&source, &id, &earlier, &retained],
+            )
+            .await?;
+        let mut copies = BTreeMap::<i64, (RawVals, Vec<Command>)>::new();
+        for row in rows {
+            let adjustment: i64 = row.try_get(0).map_err(db)?;
+            if let Entry::Vacant(entry) = copies.entry(adjustment) {
+                let name: String = row.try_get(1).map_err(db)?;
+                let memo: Option<String> = row.try_get(2).map_err(db)?;
+                let mut copy = RawVals::new()
+                    .set_cell("name", Cell::Str(name.into()))
+                    .set_cell("run_id", Cell::Id(id))
+                    .set_cell("date", Cell::Date(date_to))
+                    .set_cell("carried_from_id", Cell::Id(adjustment));
+                if let Some(memo) = memo {
+                    copy.insert("memo".into(), Cell::Str(memo.into()));
+                }
+                entry.insert((copy, Vec::new()));
+            }
+            let company: Option<i64> = row.try_get(4).map_err(db)?;
+            let name: Option<String> = row.try_get(5).map_err(db)?;
+            let line = RawVals::new()
+                .set_cell(
+                    "consolidation_account_id",
+                    Cell::Id(row.try_get(3).map_err(db)?),
+                )
+                .set_cell("company_id", company.map_or(Cell::Null, Cell::Id))
+                .set_cell(
+                    "name",
+                    name.map_or(Cell::Null, |name| Cell::Str(name.into())),
+                )
+                .set_cell("amount", Cell::Decimal(row.try_get(6).map_err(db)?));
+            if let Some((_, lines)) = copies.get_mut(&adjustment) {
+                lines.push(Command::create(line));
+            }
+        }
+        if copies.is_empty() {
+            return Err(Error::user(format!(
+                "{source_name} has no posted adjustments left to carry forward to this run."
+            )));
+        }
+        let copies: Vec<RawVals> = copies
+            .into_values()
+            .map(|(copy, lines)| copy.set_commands("line_ids", lines))
+            .collect();
+        strip_default_context(run.env())
+            .records("account.consolidation.adjustment")?
+            .create(tx, copies)
+            .await?;
+        tx.invalidate_records(run.as_records(), Some(&["adjustment_ids"]))
+            .await
     }
 
     /// Locks an executed consolidation run after verifying exact double-entry balance (`diff == 0.00`).
@@ -1705,8 +2349,11 @@ impl AccountConsolidationRun {
         let id = run.as_records().ids()[0];
         let rows = tx
             .query(
-                "SELECT group_id::int8, state::text, COALESCE(balance_check_diff, 0) \
-                 FROM account_consolidation_run WHERE id = $1 FOR UPDATE",
+                "SELECT r.group_id::int8, r.state::text, COALESCE(r.balance_check_diff, 0), \
+                        COALESCE(g.ic_tolerance, 0) \
+                 FROM account_consolidation_run r \
+                 JOIN account_consolidation_group g ON g.id = r.group_id \
+                 WHERE r.id = $1 FOR UPDATE OF r",
                 &[&id],
             )
             .await?;
@@ -1725,6 +2372,13 @@ impl AccountConsolidationRun {
         if !diff.is_zero() {
             return Err(Error::user(format!(
                 "Cannot lock consolidation run: Consolidated Balance Sheet is out of balance by {diff}."
+            )));
+        }
+        let tolerance: Decimal = row.try_get(3).map_err(db)?;
+        if let Some(open) = open_ic_differences(tx, id, tolerance).await? {
+            return Err(Error::user(format!(
+                "Cannot lock consolidation run: intercompany differences exceed the tolerance of {}: {open}",
+                tolerance.normalize()
             )));
         }
         let uid = run.env().uid();
@@ -1794,6 +2448,17 @@ pub struct AccountConsolidationAdjustment {
         string = "Status"
     )]
     pub state: Option<Arc<str>>,
+    /// The adjustment of an earlier run that this one repeats.
+    #[field(
+        many2one,
+        comodel = "account.consolidation.adjustment",
+        readonly = true,
+        copy = false,
+        ondelete = "set null",
+        index = "btree_not_null",
+        string = "Carried Forward From"
+    )]
+    pub carried_from_id: Option<RecId>,
     /// Balanced adjustment lines.
     #[field(
         one2many,
@@ -1806,6 +2471,43 @@ pub struct AccountConsolidationAdjustment {
 
 #[methods(AccountConsolidationAdjustment, addon = "account")]
 impl AccountConsolidationAdjustment {
+    /// A carry can only refer to a readable, final source in this group.
+    #[constrains("run_id", "carried_from_id")]
+    async fn _check_carry_source(
+        this: &RecordSet<AccountConsolidationAdjustment>,
+        tx: &mut Transaction,
+    ) -> Result<()> {
+        tx.flush().await?;
+        let rows = tx.query(
+            "SELECT a.id::int8, a.state = 'posted' AND s.state = 'locked' AND s.group_id = t.group_id \
+             FROM account_consolidation_adjustment c \
+             JOIN account_consolidation_adjustment a ON a.id = c.carried_from_id \
+             JOIN account_consolidation_run s ON s.id = a.run_id \
+             JOIN account_consolidation_run t ON t.id = c.run_id \
+             WHERE c.id = ANY($1::int8[])",
+            &[&this.as_records().ids()],
+        ).await?;
+        if rows.is_empty() {
+            return Ok(());
+        }
+        let sources = rows
+            .iter()
+            .map(|r| r.try_get::<_, i64>(0).map_err(db))
+            .collect::<Result<Vec<_>>>()?;
+        this.as_records()
+            .browse(sources)?
+            .check_access(tx, Operation::Read)
+            .await?;
+        for row in rows {
+            if !row.try_get::<_, bool>(1).map_err(db)? {
+                return Err(Error::validation(
+                    "Carry a posted adjustment from a locked run of the same group.",
+                ));
+            }
+        }
+        Ok(())
+    }
+
     #[method(override)]
     async fn default_get(
         this: &RecordSet<AccountConsolidationAdjustment>,
@@ -1845,6 +2547,11 @@ impl AccountConsolidationAdjustment {
             }
             if !run_ids.is_empty() {
                 let ids: Vec<i64> = run_ids.into_iter().collect();
+                this.env()
+                    .records("account.consolidation.run")?
+                    .browse(ids.iter().copied())?
+                    .check_access(tx, Operation::Read)
+                    .await?;
                 let rows = tx
                     .query(
                         "SELECT group_id::int8, state::text FROM account_consolidation_run WHERE id = ANY($1::int8[])",
@@ -1874,6 +2581,12 @@ impl AccountConsolidationAdjustment {
         sup: Super,
     ) -> Result<()> {
         if !this.env().su() {
+            this.as_records().check_access(tx, Operation::Write).await?;
+            if vals.contains("carried_from_id") {
+                return Err(Error::validation(
+                    "An adjustment's carry source cannot be changed.",
+                ));
+            }
             if vals.contains("state") {
                 return Err(Error::validation(
                     "Consolidation adjustment status must be changed through the Post action.",
@@ -1882,13 +2595,26 @@ impl AccountConsolidationAdjustment {
             let ids: Vec<i64> = this.as_records().ids().to_vec();
             if !ids.is_empty() {
                 tx.flush().await?;
+                let target = match vals.get("run_id") {
+                    Some(Cell::Id(run)) => Some(*run),
+                    _ => None,
+                };
+                if let Some(id) = target {
+                    this.env()
+                        .records("account.consolidation.run")?
+                        .browse([id])?
+                        .check_access(tx, Operation::Read)
+                        .await?;
+                }
                 let rows = tx
                     .query(
-                        "SELECT a.state::text, r.group_id::int8, r.state::text \
+                        "SELECT a.state::text, r.group_id::int8, r.state::text, \
+                                COALESCE(t.state::text, ''), COALESCE(t.group_id <> r.group_id, false) \
                          FROM account_consolidation_adjustment a \
                          JOIN account_consolidation_run r ON r.id = a.run_id \
+                         LEFT JOIN account_consolidation_run t ON t.id = $2 \
                          WHERE a.id = ANY($1::int8[])",
-                        &[&ids],
+                        &[&ids, &target],
                     )
                     .await?;
                 for r in rows {
@@ -1896,6 +2622,16 @@ impl AccountConsolidationAdjustment {
                     let gid: i64 = r.try_get(1).map_err(db)?;
                     let rst: String = r.try_get(2).map_err(db)?;
                     ensure_group_company_access(tx, this.env(), gid).await?;
+                    if r.try_get(4).map_err(db)? {
+                        return Err(Error::user(
+                            "An adjustment can only move to another run of the same consolidation group.",
+                        ));
+                    }
+                    if r.try_get::<_, String>(3).map_err(db)? == "locked" {
+                        return Err(Error::user(
+                            "Cannot add consolidation adjustments to a locked run.",
+                        ));
+                    }
                     if ast != "draft" {
                         return Err(Error::user(
                             "A posted consolidation adjustment cannot be modified.",
@@ -1919,6 +2655,9 @@ impl AccountConsolidationAdjustment {
         sup: Super,
     ) -> Result<()> {
         if !this.env().su() {
+            this.as_records()
+                .check_access(tx, Operation::Unlink)
+                .await?;
             let ids: Vec<i64> = this.as_records().ids().to_vec();
             if !ids.is_empty() {
                 tx.flush().await?;
@@ -1979,6 +2718,7 @@ impl AccountConsolidationAdjustment {
             return Err(Error::missing("Consolidation adjustment does not exist."));
         };
         let state: String = arow.try_get(0).map_err(db)?;
+        let run_id: i64 = arow.try_get(1).map_err(db)?;
         let group_id: i64 = arow.try_get(2).map_err(db)?;
         let run_state: String = arow.try_get(3).map_err(db)?;
         let currency_id: i64 = arow.try_get(4).map_err(db)?;
@@ -2036,7 +2776,8 @@ impl AccountConsolidationAdjustment {
             ));
         }
         tx.invalidate_records(adj.as_records(), Some(&["state"]))
-            .await
+            .await?;
+        reopen_runs(tx, adj.env(), &[run_id], &[]).await
     }
 }
 
@@ -2046,7 +2787,7 @@ impl AccountConsolidationAdjustment {
     inherit = [crate::feature_gates::AccountingFeatureMixin],
     description = "Consolidation Adjustment Line",
     order = "id",
-    company_access = unrestricted(reason = "Adjustment lines inherit scope from their parent consolidation run.")
+    company_access = unrestricted(reason = "Access row consolidation_adjustment_line_scope limits lines to adjustments that the user may read.")
 )]
 pub struct AccountConsolidationAdjustmentLine {
     /// Parent adjustment.
@@ -2095,7 +2836,7 @@ pub struct AccountConsolidationAdjustmentLine {
 
 #[methods(AccountConsolidationAdjustmentLine, addon = "account")]
 impl AccountConsolidationAdjustmentLine {
-    #[constrains("adjustment_id", "consolidation_account_id")]
+    #[constrains("adjustment_id", "consolidation_account_id", "company_id")]
     async fn _check_line_group(
         this: &RecordSet<AccountConsolidationAdjustmentLine>,
         tx: &mut Transaction,
@@ -2105,6 +2846,8 @@ impl AccountConsolidationAdjustmentLine {
         if ids.is_empty() {
             return Ok(());
         }
+        // A newly attributed line must not move its run outside the editor's scope.
+        this.as_records().check_access(tx, Operation::Read).await?;
         let bad = tx
             .query(
                 "SELECT l.id::int8 \
@@ -2141,6 +2884,11 @@ impl AccountConsolidationAdjustmentLine {
             }
             if !adj_ids.is_empty() {
                 let ids: Vec<i64> = adj_ids.into_iter().collect();
+                this.env()
+                    .records("account.consolidation.adjustment")?
+                    .browse(ids.iter().copied())?
+                    .check_access(tx, Operation::Read)
+                    .await?;
                 let rows = tx
                     .query(
                         "SELECT a.state::text, r.group_id::int8, r.state::text \
@@ -2174,12 +2922,13 @@ impl AccountConsolidationAdjustmentLine {
         sup: Super,
     ) -> Result<()> {
         if !this.env().su() {
+            this.as_records().check_access(tx, Operation::Write).await?;
             let ids: Vec<i64> = this.as_records().ids().to_vec();
             if !ids.is_empty() {
                 tx.flush().await?;
                 let rows = tx
                     .query(
-                        "SELECT a.state::text, r.group_id::int8, r.state::text \
+                        "SELECT a.state::text, r.group_id::int8, r.state::text, a.id::int8 \
                          FROM account_consolidation_adjustment_line l \
                          JOIN account_consolidation_adjustment a ON a.id = l.adjustment_id \
                          JOIN account_consolidation_run r ON r.id = a.run_id \
@@ -2192,6 +2941,13 @@ impl AccountConsolidationAdjustmentLine {
                     let gid: i64 = r.try_get(1).map_err(db)?;
                     let rst: String = r.try_get(2).map_err(db)?;
                     ensure_group_company_access(tx, this.env(), gid).await?;
+                    if let Some(Cell::Id(target)) = vals.get("adjustment_id")
+                        && *target != r.try_get::<_, i64>(3).map_err(db)?
+                    {
+                        return Err(Error::user(
+                            "A line cannot move to another adjustment. Delete it and add it there.",
+                        ));
+                    }
                     if ast != "draft" || rst == "locked" {
                         return Err(Error::user(
                             "Cannot edit lines of a posted adjustment or locked consolidation run.",
@@ -2210,6 +2966,9 @@ impl AccountConsolidationAdjustmentLine {
         sup: Super,
     ) -> Result<()> {
         if !this.env().su() {
+            this.as_records()
+                .check_access(tx, Operation::Unlink)
+                .await?;
             let ids: Vec<i64> = this.as_records().ids().to_vec();
             if !ids.is_empty() {
                 tx.flush().await?;
@@ -2247,7 +3006,7 @@ impl AccountConsolidationAdjustmentLine {
     inherit = [crate::feature_gates::AccountingFeatureMixin],
     description = "Consolidation Ledger Line",
     order = "consolidation_account_id, posting_level, id",
-    company_access = unrestricted(reason = "Consolidation lines are generated from authorized unit reads inside a consolidation run."),
+    company_access = unrestricted(reason = "Access row consolidation_line_scope limits lines to runs that the user may read."),
     indexes = [
         ("_run_level", "(run_id, posting_level)"),
         ("_run_account", "(run_id, consolidation_account_id)"),

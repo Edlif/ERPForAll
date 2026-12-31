@@ -2,11 +2,12 @@
 use crate::{
     entitlement::projected,
     models::Request,
-    schedule::{Actor, actor, company, days, db, fence, minutes, portion},
+    schedule::{Actor, actor, company, days, db, fence, minutes, portion, today},
 };
 use erp_addon_hr::employee::{ReviewKind, reviewer_for};
 use erp_sdk::prelude::*;
 use erp_sdk::{Context, Operation, ValueMap, client_actions::ClientActionDecl, serde_json::json};
+use std::collections::BTreeMap;
 
 fn actions() -> Result<Vec<ClientActionDecl>> {
     Ok(vec![ClientActionDecl::new(
@@ -62,6 +63,14 @@ async fn integer(tx: &mut Transaction, rec: &Records, field: &str) -> Result<i32
         _ => Err(Error::validation(format!("Enter {field}."))),
     }
 }
+const OVERLAP: &str = "This employee already has approved leave during the requested working time.";
+
+/// Collective leave ahead of the allocation makes a balance negative.
+fn duration(minutes: i64) -> String {
+    let sign = if minutes < 0 { "-" } else { "" };
+    let minutes = minutes.abs();
+    format!("{sign}{} h {:02} min", minutes / 60, minutes % 60)
+}
 struct Preview {
     minutes: i32,
     summary: String,
@@ -97,6 +106,7 @@ async fn evaluate(
     }
     let mut slots = Vec::new();
     let mut charges = Vec::new();
+    let mut scheduled = BTreeMap::new();
     let mut excluded = Vec::new();
     for day in days(tx, person, who.company, start, end, from, to, false).await? {
         if let Some(holiday) = day.holiday {
@@ -110,6 +120,7 @@ async fn evaluate(
             continue;
         }
         charges.push((day.date, used));
+        scheduled.insert(day.date, minutes(&day.work));
         slots.extend(intervals.into_iter().map(|(a, b)| (day.date, a, b)));
     }
     let total: i64 = charges.iter().map(|(_, n)| n).sum();
@@ -129,18 +140,37 @@ async fn evaluate(
         let a: i64 = r.try_get(0).map_err(db)?;
         let b: i64 = r.try_get(1).map_err(db)?;
         if slots.iter().any(|(_, x, y)| a < *y && b > *x) {
-            return Err(Error::validation(
-                "This employee already has approved leave during the requested working time.",
-            ));
+            return Err(Error::validation(OVERLAP));
         }
     }
-    let mut summary = format!("Requested: {} h {:02} min.", total / 60, total % 60);
+    // Leave taken over from another system has minutes but no time of day: all leave of a day has
+    // to fit into its working time.
+    let rows = tx.query(
+        "SELECT d.day, sum(d.minutes)::bigint + COALESCE((
+                    SELECT sum(extract(epoch FROM s.end_at-s.start_at)/60)::bigint
+                      FROM hr_leave_slot s JOIN hr_leave_request q ON q.id=s.request_id
+                     WHERE q.employee_id=$1 AND q.company_id=$2 AND q.state='approved' AND s.day=d.day),0)
+           FROM hr_leave_history_debit d JOIN hr_leave_history_request r ON r.id=d.request_id
+          WHERE r.employee_id=$1 AND r.company_id=$2 AND r.activation_id IS NOT NULL AND d.day BETWEEN $3 AND $4
+          GROUP BY d.day",
+        &[&person, &who.company, &start, &end],
+    ).await?;
+    for r in rows {
+        let day: Date = r.try_get(0).map_err(db)?;
+        let taken: i64 = r.try_get(1).map_err(db)?;
+        if charges
+            .iter()
+            .any(|(date, used)| *date == day && taken + used > scheduled[date])
+        {
+            return Err(Error::validation(OVERLAP));
+        }
+    }
+    let mut summary = format!("Requested: {}.", duration(total));
     if kind.cell(tx, "needs_balance").await? == Cell::Bool(true) {
         match projected(tx, person, who.company, kind.int()?, end, &charges).await {
             Ok(remaining) => summary.push_str(&format!(
-                " Balance after request on {end}: {} h {:02} min.",
-                remaining / 60,
-                remaining % 60
+                " Balance after request on {end}: {}.",
+                duration(remaining)
             )),
             Err(error) if preview_only && error.kind() == erp_sdk::ErrorKind::Validation => {
                 summary.push(' ');
@@ -165,6 +195,34 @@ async fn evaluate(
         summary,
         slots,
     })
+}
+
+/// What a draft asks for, read from the form as it is, so nobody has to save it to see this.
+async fn draft_summary(tx: &mut Transaction, rec: &Records) -> Result<Option<Arc<str>>> {
+    for field in ["type_id", "start_on", "end_on"] {
+        if rec.cell(tx, field).await? == Cell::Null {
+            return Ok(None);
+        }
+    }
+    let Cell::Id(person) = rec.cell(tx, "employee_id").await? else {
+        return Ok(None);
+    };
+    let current = company(tx, rec.env()).await?;
+    if rec.cell(tx, "company_id").await? != Cell::Id(current) {
+        return Ok(None);
+    }
+    let who = actor(tx, rec.env(), person).await?;
+    // A form that is not saved can name any employee, and the balance of a colleague is private.
+    if !(rec.env().su() || who.owns || who.hr || who.manages) {
+        return Ok(None);
+    }
+    match evaluate(tx, rec, &who, person, true).await {
+        Ok(preview) => Ok(Some(preview.summary.into())),
+        Err(error) if error.kind() == erp_sdk::ErrorKind::Validation => {
+            Ok(Some(error.message().into()))
+        }
+        Err(error) => Err(error),
+    }
 }
 
 fn owned(rec: &Records, company: i64) -> Result<Records> {
@@ -194,6 +252,17 @@ async fn can_decide(
             .map_or(who.hr, |user| user == rec.env().uid())),
         _ => Ok(false),
     }
+}
+/// Leave that has started was taken, so only HR may give its time back, and never their own.
+async fn can_cancel(tx: &mut Transaction, rec: &Records, state: &str, who: &Actor) -> Result<bool> {
+    Ok(match state {
+        "draft" | "submitted" | "hr" => who.owns || who.hr,
+        "approved" if who.owns || who.hr => {
+            (who.hr && !who.owns)
+                || date(tx, rec, "start_on").await? > today(tx, rec.env(), who.company).await?
+        }
+        _ => false,
+    })
 }
 
 async fn decide_from_form(
@@ -233,8 +302,8 @@ async fn apply(tx: &mut Transaction, rec: &Records, command: &str, reason: &str)
     }
     let may_decide = matches!(command, "approve" | "decline")
         && can_decide(tx, rec, person, &state, &who).await?;
+    let may_cancel = command == "cancel" && can_cancel(tx, rec, &state, &who).await?;
     let next = match command {
-        "preview" if state == "draft" && (who.owns || who.hr) => "draft",
         "submit" if state == "draft" && (who.owns || who.hr) => "submitted",
         "approve" if may_decide => {
             if state == "submitted" && rec.cell(tx, "additional_hr").await? == Cell::Bool(true) {
@@ -244,11 +313,11 @@ async fn apply(tx: &mut Transaction, rec: &Records, command: &str, reason: &str)
             }
         }
         "decline" if may_decide => "declined",
-        "cancel"
-            if (who.owns || who.hr)
-                && matches!(state.as_str(), "draft" | "submitted" | "hr" | "approved") =>
-        {
-            "cancelled"
+        "cancel" if may_cancel => "cancelled",
+        "cancel" if who.owns && state == "approved" => {
+            return Err(Error::access(
+                "This leave has started. Ask HR to cancel it.",
+            ));
         }
         _ => {
             return Err(Error::access(
@@ -259,8 +328,8 @@ async fn apply(tx: &mut Transaction, rec: &Records, command: &str, reason: &str)
     fence(tx, person).await?;
     let managed = owned(rec, who.company)?;
     let mut vals = RawVals::new().set_cell("state", Cell::Str(next.into()));
-    if matches!(command, "preview" | "submit" | "approve") {
-        let result = evaluate(tx, rec, &who, person, command == "preview").await?;
+    if matches!(command, "submit" | "approve") {
+        let result = evaluate(tx, rec, &who, person, false).await?;
         vals = vals
             .set_cell("minutes", Cell::Int(result.minutes))
             .set_cell("private_summary", Cell::Str(result.summary.into()));
@@ -352,7 +421,7 @@ async fn protect_leave_summary(
 
 #[methods(Request, addon = "hr_leave")]
 impl Request {
-    #[compute(depends=["minutes","employee_id.user_id","employee_id.parent_id"],depends_context=["uid","allowed_company_ids"])]
+    #[compute(depends=["minutes","employee_id","employee_id.user_id","employee_id.parent_id","company_id","type_id","start_on","end_on","unit","start_minute","end_minute","state"],depends_context=["uid","allowed_company_ids"])]
     async fn _request_summary(
         this: &RecordSet<Request>,
         tx: &mut Transaction,
@@ -365,14 +434,15 @@ impl Request {
             records.check_access(tx, Operation::Read).await?;
             let hr = this.env().su() || tx.has_group(this.env(), "hr.group_hr_user").await?;
             tx.flush_model(records.model_id()).await?;
-            // Read the protected preview only for the original balance readers. A reviewer
+            // Read the text recorded at submission only for the original balance readers. A reviewer
             // may see the duration of this request without seeing the remaining entitlement.
             let rows = tx
                 .query(
                     "SELECT r.id::bigint,r.private_summary FROM hr_leave_request r
                  JOIN hr_employee e ON e.id=r.employee_id AND e.company_id=r.company_id
                  LEFT JOIN hr_employee m ON m.id=e.parent_id AND m.company_id=r.company_id
-                 WHERE r.id=ANY($1::bigint[]) AND r.minutes>0 AND r.private_summary IS NOT NULL
+                 WHERE r.id=ANY($1::bigint[]) AND r.state<>'draft'
+                   AND r.minutes>0 AND r.private_summary IS NOT NULL
                    AND ($2 OR e.user_id=$3 OR m.user_id=$3)",
                     &[&ids, &hr, &this.env().uid()],
                 )
@@ -385,13 +455,18 @@ impl Request {
                 );
             }
         }
-        for (index, id) in records.rec_ids().iter().enumerate() {
-            out.set(index, Request::SUMMARY, summaries.get(&id.get()).cloned())?;
+        for (index, rec) in records.iter().enumerate() {
+            let summary = if text(tx, &rec, "state").await? == "draft" {
+                draft_summary(tx, &rec).await?
+            } else {
+                summaries.get(&rec.rec_ids()[0].get()).cloned()
+            };
+            out.set(index, Request::SUMMARY, summary)?;
         }
         Ok(())
     }
 
-    #[compute(depends=["company_id","employee_id","employee_id.user_id","employee_id.parent_id","state","hr_first","first_approver_id"],depends_context=["uid","allowed_company_ids"])]
+    #[compute(depends=["company_id","employee_id","employee_id.user_id","employee_id.parent_id","state","start_on","hr_first","first_approver_id"],depends_context=["uid","allowed_company_ids"])]
     async fn _role_actions(
         this: &RecordSet<Request>,
         tx: &mut Transaction,
@@ -410,8 +485,7 @@ impl Request {
                 let who = actor(tx, this.env(), person).await?;
                 let state = text(tx, &rec, "state").await?;
                 submit = (who.owns || who.hr) && state == "draft";
-                cancel = (who.owns || who.hr)
-                    && matches!(state.as_str(), "draft" | "submitted" | "hr" | "approved");
+                cancel = can_cancel(tx, &rec, &state, &who).await?;
                 review = eligible.contains(&rec.rec_ids()[0].get())
                     && can_decide(tx, &rec, person, &state, &who).await?;
             }
@@ -532,8 +606,7 @@ impl Request {
                 json!({"employee_id":null,"balances":[]}),
             )));
         };
-        let tz = text(tx, &this.env().records("res.company")?.browse([cid])?, "tz").await?;
-        let today = Date::context_today_at(&tz, tx.now().unwrap_or_else(DateTime::now))?;
+        let today = today(tx, this.env(), cid).await?;
         let kinds = this
             .env()
             .records("hr.leave.type")?
@@ -556,12 +629,6 @@ impl Request {
         Ok(Value::Json(Arc::new(
             json!({"employee_id":person,"balances":balances,"date":today.to_string()}),
         )))
-    }
-    #[method]
-    #[rpc(effect=write)]
-    async fn action_preview(this: &RecordSet<Request>, tx: &mut Transaction) -> Result<Value> {
-        tx.savepoint(async |tx| apply(tx, this.as_records(), "preview", "").await)
-            .await
     }
     #[method]
     #[rpc(effect=write)]
@@ -656,5 +723,16 @@ impl Request {
         tx: &mut Transaction,
     ) -> Result<Value> {
         erp_addon_approvals::documents::open(tx, this.as_records()).await
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn a_negative_balance_keeps_one_sign() {
+        assert_eq!(duration(-510), "-8 h 30 min");
+        assert_eq!(duration(-30), "-0 h 30 min");
+        assert_eq!(duration(125), "2 h 05 min");
     }
 }

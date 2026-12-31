@@ -1,0 +1,8 @@
+id,name,model_id/id,group_id/id,operation,domain
+config_reader,Read the detection settings,model_account_exception_config,account.group_account_readonly,r,
+config_manager,Manage the detection settings,model_account_exception_config,account.group_account_manager,cru,
+scan_reader,Read the progress of the checks,model_account_exception_scan,account.group_account_readonly,r,
+exception_reader,Read exceptions,model_account_exception,account.group_account_readonly,r,
+exception_document,Only exceptions of readable entries,model_account_exception,,crud,"[('move_id', 'access', 'read')]"
+event_reader,Read the history of exceptions,model_account_exception_event,account.group_account_readonly,r,
+event_exception,Only the history of readable exceptions,model_account_exception_event,,crud,"[('exception_id', 'access', 'read')]"

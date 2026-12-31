@@ -30,9 +30,10 @@ const noteViews = {
   views: [
     { identity: { kind: "stored", id: 1 }, type: "form", schema_major: 1, renderer: "web.form", root: 0,
       nodes: [{ kind: "form", record_mode: "record", children: [3, 1, 2] }, char("test.note"), link("company_id", "Company", "test.note"),
-        { kind: "header", children: [4, 5] },
+        { kind: "header", children: [4, 5, 6] },
         { kind: "button", name: "action_view_companies", button_type: "object", label: "Note companies", variant: "secondary", confirm: null, modifiers, details },
-        { kind: "button", name: "action_view_company", button_type: "object", label: "Open company", variant: "secondary", confirm: null, modifiers, details }] },
+        { kind: "button", name: "action_view_company", button_type: "object", label: "Open company", variant: "secondary", confirm: null, modifiers, details },
+        { kind: "button", name: "action_new_note", button_type: "object", label: "New note", variant: "secondary", confirm: null, modifiers, details }] },
     { identity: { kind: "stored", id: 2 }, type: "list", schema_major: 1, renderer: "web.list", root: 0, nodes: [{ kind: "list", children: [1] }, char("test.note")] }
   ]
 };
@@ -65,6 +66,8 @@ let expireOn: string | undefined;
 const calls: string[] = [];
 /** The results sent to the server's admission, in order. */
 const admitted: unknown[] = [];
+/** What `web_save` received, in order. */
+const saves: unknown[] = [];
 const showModal = Object.getOwnPropertyDescriptor(HTMLDialogElement.prototype, "showModal");
 const closeDialog = Object.getOwnPropertyDescriptor(HTMLDialogElement.prototype, "close");
 
@@ -77,6 +80,7 @@ beforeEach(() => {
   expireOn = undefined;
   calls.length = 0;
   admitted.length = 0;
+  saves.length = 0;
   configureClientTemplates([{
     name: "web.HumanControlPanel",
     render: () => {
@@ -105,6 +109,7 @@ beforeEach(() => {
     else if (call.endsWith("erp_load_web_action_views")) value = (body["ids"] as number[])[0] === 21 ? { action: companiesAction, views: companyViews } : { action: notesAction, views: noteViews };
     else if (call === "test.note/action_view_companies") value = { type: "ir.actions.act_window", name: "Note companies", res_model: "res.company", target: "current", views: [[false, "list"], [false, "form"]], domain: [["id", "=", 9]] };
     else if (call === "test.note/action_view_company") value = { type: "ir.actions.act_window", name: "Company", res_model: "res.company", target: "current", res_id: 9, views: [[3, "form"]], context: { create: false } };
+    else if (call === "test.note/action_new_note") value = { type: "ir.actions.act_window", name: "New note", res_model: "test.note", target: "current", views: [[1, "form"]], context: { default_name: "Drafted note" } };
     else if (call.endsWith("erp_normalize_action_result")) {
       admitted.push(body["result"]);
       const one = (body["result"] as { res_id?: number }).res_id;
@@ -117,10 +122,17 @@ beforeEach(() => {
       }
       if (refuseList) return new Response(JSON.stringify({ name: "erp.exceptions.AccessError", message: "You may not read these records." }), { status: 403, headers: { "Content-Type": "application/json" } });
       // The server's admission of a window result, reduced to what these cases send.
-      const result = body["result"] as { name: string; res_model: string; views: [number | false, string][]; domain?: unknown[] };
-      value = { wire_major: 1, result: { kind: "current_window", name: result.name, model: result.res_model, views: result.views.map(([id, type]) => ({ id: id === false ? null : id, type })), domain: result.domain ?? [], context: {} } };
+      const result = body["result"] as { name: string; res_model: string; views: [number | false, string][]; domain?: unknown[]; context?: Record<string, unknown> };
+      value = { wire_major: 1, result: { kind: "current_window", name: result.name, model: result.res_model, views: result.views.map(([id, type]) => ({ id: id === false ? null : id, type })), domain: result.domain ?? [], context: result.context ?? {} } };
     }
     else if (call === "res.company/get_views") value = companyViews;
+    else if (call === "test.note/get_views") value = noteViews;
+    else if (call === "test.note/default_get") value = { name: (body["context"] as Record<string, unknown>)["default_name"] };
+    else if (call === "test.note/onchange") value = { value: {} };
+    else if (call === "test.note/web_save") {
+      saves.push(body["vals"]);
+      value = [{ id: 12, name: "Drafted note", company_id: false }];
+    }
     else if (call === "res.company/web_search_read") value = { length: 1, records: [{ id: 9, name: "Company record" }] };
     else if (call === "test.note/web_search_read") value = { length: 2, records: [{ id: 5, name: "Source record" }, { id: 6, name: "Parent record" }] };
     else if (call === "test.note/web_read" || call === "res.company/web_read") {
@@ -395,6 +407,46 @@ test("a button that returns one record opens its form on top of the page, and a 
   back();
   await opened("Source record");
   expect(trail()).toEqual(["Notes", "Source record"]);
+});
+
+test("a button that returns a new record opens its unsaved form on top of the page, and only Save stores it", async () => {
+  history.replaceState(null, "", "/erp/action-20");
+  await load();
+  root.querySelector<HTMLElement>("tbody tr[data-id='5']")!.click();
+  await opened("Source record");
+  const draft = async (): Promise<void> => {
+    await vi.waitFor(() => expect(headerButton("New note").disabled).toBe(false));
+    headerButton("New note").click();
+    await opened("Drafted note");
+    expect(trail()).toEqual(["Notes", "Source record", "New"]);
+  };
+  await draft();
+  const params = new URLSearchParams(entryUrl().search);
+  expect([params.get("id"), params.get("view_type"), params.get("model")]).toEqual([null, "form", "test.note"]);
+  // The form opens straight away, without a list in between.
+  expect(calls.slice(calls.indexOf("test.note/action_new_note"))).not.toContain("test.note/web_search_read");
+
+  // A reload opens the same new form again, admitted by the server with its defaults.
+  admitted.length = 0;
+  await load();
+  await opened("Drafted note");
+  expect(trail()).toEqual(["Notes", "Source record", "New"]);
+  expect(admitted).toEqual([{ type: "ir.actions.act_window", name: "New note", res_model: "test.note", target: "current", views: [[1, "form"]], domain: [], context: { default_name: "Drafted note" } }]);
+
+  // Discard goes back to the page the button is on.
+  root.querySelector<HTMLButtonElement>(".status-btn-discard")!.click();
+  await opened("Source record");
+  expect(trail()).toEqual(["Notes", "Source record"]);
+  expect(saves).toEqual([]);
+
+  await draft();
+  root.querySelector<HTMLButtonElement>(".status-btn-save")!.click();
+  await vi.waitFor(() => expect(trail()).toEqual(["Notes", "Source record", "Drafted note"]));
+  expect(saves).toEqual([{ name: "Drafted note" }]);
+  expect(new URLSearchParams(entryUrl().search).get("id")).toBe("12");
+  back();
+  await opened("Source record");
+  expect(saves).toHaveLength(1);
 });
 
 test("a one-record result the server refuses opens nothing, and a kept one this client did not write is not sent", async () => {

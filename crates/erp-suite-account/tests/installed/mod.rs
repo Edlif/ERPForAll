@@ -63,6 +63,7 @@ pub(super) fn system(pool: erp_testkit::deadpool_postgres::Pool) -> ModuleSystem
             &erp_addon_account_deferral_scheduler::ADDON,
             &erp_addon_reporting::ADDON,
             &erp_addon_account_dividend::ADDON,
+            &erp_addon_account_exceptions::ADDON,
         ])
         .require_sql_objects([&erp_addon_account::reconcile::history_guard::MANIFEST])
         .require_sql_uninstall_guards([&erp_addon_account::reconcile::history_guard::UNINSTALL])
@@ -207,6 +208,39 @@ pub async fn company(tx: &mut Transaction, main: i64, name: &str) -> i64 {
         .await
         .unwrap()
         .ids()[0]
+}
+
+/// A user of `company` in one group, who signs in as `<name>@example.invalid`.
+#[allow(dead_code, reason = "not every suite needs a second user")]
+pub async fn user(tx: &mut Transaction, company: i64, group: i64, name: &str) -> i64 {
+    let partner = tx
+        .env()
+        .records("res.partner")
+        .unwrap()
+        .create(tx, vec![RawVals::new().set_cell("name", text(name))])
+        .await
+        .unwrap()
+        .int()
+        .unwrap();
+    tx.env()
+        .records("res.users")
+        .unwrap()
+        .create(
+            tx,
+            vec![
+                RawVals::new()
+                    .set_cell("name", text(name))
+                    .set_cell("login", text(&format!("{name}@example.invalid")))
+                    .set_cell("partner_id", Cell::Id(partner))
+                    .set_cell("company_id", Cell::Id(company))
+                    .set_commands("company_ids", vec![Command::link(rec(company))])
+                    .set_commands("group_ids", vec![Command::link(rec(group))]),
+            ],
+        )
+        .await
+        .unwrap()
+        .int()
+        .unwrap()
 }
 
 /// Monthly periods of 2024 for `company`, committed.

@@ -46,6 +46,7 @@ members = [
     "addons/account_mail",
     "addons/account_deferral_scheduler",
     "addons/account_dividend",
+    "addons/account_exceptions",
     "addons/purchase",
     "addons/purchase_mail",
     "addons/purchase_payment_status",
@@ -96,6 +97,7 @@ members = [
     "addons/account_approvals",
     "addons/documents_business",
     "addons/documents_hr",
+    "addons/documents_mail",
     "addons/documents_sign",
     "addons/web_grid",
     "addons/mrp",
@@ -126,10 +128,10 @@ members = [
     "crates/erp-test-models/addons/test_wasm_refs",
 ]
 # Vendored third-party crates are path crates, not members (no workspace lints, own edition).
-exclude = ["vendor/hyper", "vendor/tokio-postgres"]
+exclude = ["vendor/citationberg", "vendor/hyper", "vendor/tokio-postgres"]
 
 [workspace.package]
-version = "1.2.1"
+version = "1.2.2"
 edition = "2024"
 rust-version = "1.98"
 license = "MIT OR Apache-2.0"
@@ -227,6 +229,7 @@ erp-addon-account = { path = "addons/account" }
 erp-addon-account-mail = { path = "addons/account_mail" }
 erp-addon-account-deferral-scheduler = { path = "addons/account_deferral_scheduler" }
 erp-addon-account-dividend = { path = "addons/account_dividend" }
+erp-addon-account-exceptions = { path = "addons/account_exceptions" }
 erp-addon-purchase = { path = "addons/purchase" }
 erp-addon-purchase-mail = { path = "addons/purchase_mail" }
 erp-addon-purchase-payment-status = { path = "addons/purchase_payment_status" }
@@ -274,6 +277,7 @@ erp-addon-purchase-hr = { path = "addons/purchase_hr" }
 erp-addon-account-approvals = { path = "addons/account_approvals" }
 erp-addon-documents-business = { path = "addons/documents_business" }
 erp-addon-documents-hr = { path = "addons/documents_hr" }
+erp-addon-documents-mail = { path = "addons/documents_mail" }
 erp-addon-documents-sign = { path = "addons/documents_sign" }
 # Fixture addon crates (tests only)
 erp-addon-test_ext_a = { path = "crates/erp-test-models/addons/test_ext_a" }
@@ -309,7 +313,7 @@ semver = "1"
 
 # WASM addon host runtime: wasmtime with the component model, async calls, epoch
 # interruption and the pooling allocator, no WASI and no disk cache. Apache-2.0 WITH LLVM-exception.
-wasmtime = { version = "50", default-features = false, features = ["runtime", "component-model", "async", "cranelift", "pooling-allocator"] }
+wasmtime = { version = "50.0.5", default-features = false, features = ["runtime", "component-model", "async", "cranelift", "pooling-allocator"] }
 # Text-format WASM components for the host's tests (same wasm-tools family and pin as above).
 wat = "=1.261.0"
 
@@ -333,7 +337,7 @@ object_store = { version = "0.14", default-features = false, features = ["aws"] 
 futures-util = { version = "0.3", default-features = false, features = ["std"] }
 tokio-util = { version = "0.7", default-features = false, features = ["io"] }
 # SMTP envelope submission and MIME encoding (MIT), with mandatory TLS for remote relays.
-lettre = { version = "0.11.24", default-features = false, features = ["smtp-transport", "tokio1-rustls-tls", "builder"] }
+lettre = { version = "0.11.26", default-features = false, features = ["smtp-transport", "tokio1-rustls-tls", "builder"] }
 # Packages (erpaddon format; MIT).
 zip = { version = "9.1", default-features = false, features = ["deflate"] }
 # Spreadsheet download of the pivot view (MIT OR Apache-2.0). No optional features.
@@ -357,7 +361,7 @@ datamatrix = "=0.3.3"
 # through erp-bench and tempfile): the node registry's suspend-counting clock (CLOCK_BOOTTIME on
 # Linux, CLOCK_MONOTONIC on Apple), the dev-folder walk by directory descriptor, gethostname
 # (SCALE.NODES review round 1). No `unsafe` in our code.
-rustix = { version = "1.1", default-features = false, features = ["std"] }
+rustix = { version = "1.1.6", default-features = false, features = ["std"] }
 
 # Integer text for the JSON-2 result writer without a String per number (MIT OR Apache-2.0;
 # already in the graph through serde_json)
@@ -393,8 +397,8 @@ oxc_span = "=0.154.0"
 oxc_syntax = "=0.154.0"
 # Pure-Rust WebAssembly interpreter (MIT OR Apache-2.0) for the pinned restricted-card compiler
 # and native/WASM identity tests. The portable loop interpreter also works in debug builds.
-wasmi_core = { version = "=2.0.0", default-features = false }
-wasmi = { version = "=2.0.0", default-features = false, features = ["std", "validate", "portable-dispatch"] }
+wasmi_core = { version = "=2.0.6", default-features = false }
+wasmi = { version = "=2.0.6", default-features = false, features = ["std", "validate", "portable-dispatch"] }
 # HTML5 parser (MIT OR Apache-2.0, Servo): the static-HTML round-trip test of the template compiler
 # parses what codegen serialises and compares it to the IR (design note §8); erp-html uses the
 # vendored fork (see `[patch.crates-io]`) with feature `budget` as its bounded parser.
@@ -449,7 +453,7 @@ tracing = { version = "0.1", default-features = false, features = ["std"] }
 # Errors, serialization, CLI, system info
 thiserror = "2.0"
 serde = { version = "1.0", features = ["derive"] }
-serde_json = "1.0"
+serde_json = "1.0.157"
 toml = "0.8"
 clap = { version = "4.6", features = ["derive", "env"] }
 sysinfo = { version = "0.39", default-features = false, features = ["system"] }
@@ -515,6 +519,8 @@ debug = "line-tables-only"
 # graph (reqwest's client included); without `http1::Builder::buffer_provider` hyper behaves as
 # released. Provenance and the patch: vendor/README.md.
 [patch.crates-io]
+# Keep the report bibliography parser on the workspace XML reader. See vendor/README.md.
+citationberg = { path = "vendor/citationberg" }
 hyper = { path = "vendor/hyper" }
 # tokio-postgres 0.7.18, vendored for the opt-in raw-row read: rows handed over as their
 # `DataRow` body so the ORM decodes them without the driver's per-row range vector. It replaces

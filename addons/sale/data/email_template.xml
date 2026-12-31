@@ -7,6 +7,8 @@
 
 Please find attached your quotation {document} totaling {total}.
 
-Best regards,</field>
+Best regards,
+{sender}
+{company}</field>
   </record>
 </data></erp>

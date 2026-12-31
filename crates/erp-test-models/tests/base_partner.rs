@@ -76,6 +76,9 @@ async fn spec_partner_001_base_field_set() {
         "email",
         "email_formatted",
         "phone",
+        "mobile",
+        "job_title",
+        "salutation",
         "is_company",
         "industry_id",
         "company_id",
@@ -595,6 +598,25 @@ async fn invalid_partner_timezone_is_not_silently_presented_as_utc() {
         .unwrap_err();
     assert_eq!(error.kind(), erp_fields::ErrorKind::Validation);
     assert_eq!(error.message(), "res.partner.tz: unknown timezone");
+}
+
+/// The database refuses personal details on an archived party, also outside the model's `create`.
+#[tokio::test]
+async fn a_private_archived_party_holds_no_personal_details() {
+    let h = partner_harness().await;
+    let mut tx = h.begin().await.unwrap();
+    for column in ["phone", "mobile", "job_title", "salutation"] {
+        let insert = format!(
+            "INSERT INTO res_partner(name, type, active, partner_share, is_company, company_id, {column})
+             VALUES ('Private archived party', 'archived_private', false, true, false, 1, 'x')"
+        );
+        let error = tx
+            .savepoint(async |tx: &mut erp_orm::Transaction| tx.execute(&insert, &[]).await)
+            .await
+            .unwrap_err();
+        let chain = erp_testkit::error_chain(&error);
+        assert!(chain.contains("_private_archive_data"), "{column}: {chain}");
+    }
 }
 
 #[tokio::test]

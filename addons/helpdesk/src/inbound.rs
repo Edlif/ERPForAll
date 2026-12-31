@@ -2,7 +2,7 @@
 //! Durable receipts for IMAP deliveries and customer notifications through the company mail queue.
 use erp_sdk::prelude::*;
 use erp_sdk::serde_json::Value as Json;
-use erp_sdk::{Context, Operation, RawVals, Records, UserId};
+use erp_sdk::{Context, ErrorKind, Operation, RawVals, Records, UserId};
 
 mod delivery;
 mod review;
@@ -64,6 +64,10 @@ pub struct Incoming {
     pub disposition: Option<Arc<str>>,
     #[field(text, readonly = true)]
     pub reason: Option<Arc<str>>,
+    /// The files of a message that waits for review, by name and base64 content, until they are
+    /// published with it. Its reason names them; no user reads them here.
+    #[field(json, readonly = true, copy = false, groups = ".")]
+    pub files: Option<Json>,
     #[field(
         many2one,
         comodel = "helpdesk.ticket",
@@ -172,10 +176,47 @@ impl Mailbox {
     }
 }
 
+/// Email the reporter that an agent opened `ticket` for them, when the team asks for it. A ticket is
+/// also opened when its reporter cannot be reached, so what the mail path refuses is skipped here.
+pub(crate) async fn confirm_opened(tx: &mut Transaction, ticket: &Records) -> Result<()> {
+    let env = ticket.env();
+    let importing = env
+        .context()
+        .get("import_file")
+        .is_some_and(|v| v.is_truthy());
+    // requests from the portal and work of the system run in superuser mode
+    if env.su() || importing {
+        return Ok(());
+    }
+    tx.flush().await?;
+    let rows = tx
+        .query(
+            "SELECT trim(p.email), t.name::text FROM helpdesk_ticket t
+             JOIN helpdesk_team m ON m.id=t.team_id AND m.email_opened
+             JOIN res_partner p ON p.id=t.partner_id
+             WHERE t.id=$1 AND p.id IS DISTINCT FROM (SELECT partner_id FROM res_users WHERE id=$2)",
+            &[&ticket.int()?, &env.uid()],
+        )
+        .await?;
+    let Some(row) = rows.first() else {
+        return Ok(());
+    };
+    let address: Option<String> = row.try_get(0).map_err(|_| bad())?;
+    let usable = address.is_some_and(|a| erp_addon_mail::outgoing::single_address(&a).is_ok());
+    // the mail is sent with the rights of the agent, who can open a ticket for a closed team
+    if !usable || !ticket.has_access(tx, Operation::Write).await? {
+        return Ok(());
+    }
+    let name: String = row.try_get(1).map_err(|_| bad())?;
+    let body = format!("We received your request and opened a ticket for it.\n\n{name}");
+    notify_customer(tx, ticket, "We received your request", &body, None).await
+}
+
 /// Queue the public reply and its selected file, using the team mailbox as Reply-To.
 pub(crate) async fn notify_customer(
     tx: &mut Transaction,
     ticket: &Records,
+    event: &str,
     body: &str,
     upload: Option<i64>,
 ) -> Result<()> {
@@ -213,11 +254,14 @@ pub(crate) async fn notify_customer(
                 &[&partner, &company],
             )
             .await?;
+        let env = ticket.env().sudo(true);
+        // An employee finds the answer through the menu, which is there while a team accepts them.
+        let menu = env.records("res.company")?.browse([company])?;
+        let employees = menu.cell(tx, "helpdesk_employee_tickets").await? == Cell::Bool(true);
         for row in users {
             let uid = UserId::new(row.try_get(0).map_err(|_| bad())?)?;
-            if tx
-                .user_has_group(&ticket.env().sudo(true), uid, "base.group_portal")
-                .await?
+            if tx.user_has_group(&env, uid, "base.group_portal").await?
+                || (employees && tx.user_has_group(&env, uid, "base.group_user").await?)
             {
                 return Ok(());
             }
@@ -255,7 +299,7 @@ pub(crate) async fn notify_customer(
             "_send_customer_email",
             (
                 recipient,
-                format!("[{reference}] Support update"),
+                format!("[{reference}] {event}"),
                 body.to_owned(),
                 reply.unwrap_or_default(),
                 attachment,
@@ -270,8 +314,10 @@ pub(super) async fn create_ticket(
     team: i64,
     subject: &str,
     body: &str,
+    sender: &str,
 ) -> Result<Records> {
-    env.records("helpdesk.ticket")?
+    let ticket = env
+        .records("helpdesk.ticket")?
         .create(
             tx,
             vec![
@@ -281,5 +327,12 @@ pub(super) async fn create_ticket(
                     .set_cell("description", Cell::Str(body.into())),
             ],
         )
-        .await
+        .await?;
+    crate::workflow::managed_write(
+        tx,
+        &ticket,
+        RawVals::new().set_cell("email_from", Cell::Str(sender.into())),
+    )
+    .await?;
+    Ok(ticket)
 }

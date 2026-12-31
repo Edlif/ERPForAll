@@ -1,0 +1,20 @@
+/*! SPDX-License-Identifier: MIT OR Apache-2.0 */
+/* Above the title of a document, over both columns of the form. The button moves under the text when they do not fit. */
+.exception-notice {
+  grid-column: 1 / -1;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px 16px;
+  padding: 8px 12px;
+  color: var(--warning);
+  background: var(--warning-bg);
+  border: 1px solid var(--warning-line);
+  border-radius: var(--radius-control);
+}
+.exception-notice:empty { display: none; }
+.exception-notice > p { flex: 1 1 20rem; min-width: 0; margin: 0; overflow-wrap: anywhere; }
+@media (max-width: 700px) {
+  .exception-notice > button { min-height: 44px; }
+}

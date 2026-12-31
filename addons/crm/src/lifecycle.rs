@@ -2,7 +2,7 @@
 //! The same lifecycle guards cover native forms, board moves, imports and JSON-2.
 use crate::{CrmLead, history, pipeline, reporting, routing};
 use erp_sdk::prelude::*;
-use erp_sdk::{Operation, ValueMap};
+use erp_sdk::{Operation, UserId, ValueMap};
 
 const MANAGED: &[&str] = &[
     "state",
@@ -10,15 +10,34 @@ const MANAGED: &[&str] = &[
     "stage_since",
     "closed_date",
     "close_reason",
+    "lost_reason_id",
     "won_amount",
     "won_currency_id",
     "won_user_id",
     "won_team_id",
     "won_rate",
+    "won_count",
     "history_ids",
     "weighted_revenue",
     "next_activity_date",
 ];
+
+/// What a closed deal was decided on. All other fields stay editable, also those of other addons:
+/// an addon whose own field must stay fixed overrides `write`.
+const DECIDED: &[&str] = &[
+    "partner_id",
+    "pipeline_id",
+    "stage_id",
+    "currency_id",
+    "deal_currency_id",
+    "deal_amount",
+    "expected_revenue",
+    "probability",
+    "forecast_category",
+    "date_deadline",
+];
+
+const CREDIT: &[&str] = &["salesperson_member_id", "user_id", "team_id"];
 
 pub(crate) fn clean_env(env: &Env) -> Env {
     let mut context = env.context().clone();
@@ -50,15 +69,21 @@ fn refuse_managed(env: &Env, values: &RawVals, creating: bool) -> Result<()> {
             )));
         }
     }
-    if values.get("forecast_category") == Some(&Cell::Str("closed_won".into()))
-        || (creating
-            && env.context().get("default_forecast_category") == Some(Value::str("closed_won")))
+    if creating
+        && (closed_won(values)
+            || env.context().get("default_forecast_category") == Some(Value::str("closed_won")))
     {
-        return Err(Error::validation(
-            "Use Win to record a closed-won opportunity.",
-        ));
+        return Err(use_win());
     }
     Ok(())
+}
+
+fn closed_won(values: &RawVals) -> bool {
+    values.get("forecast_category") == Some(&Cell::Str("closed_won".into()))
+}
+
+fn use_win() -> Error {
+    Error::validation("Use Win to record a closed-won opportunity.")
 }
 
 fn context_id(env: &Env, field: &str) -> Option<i64> {
@@ -116,6 +141,105 @@ async fn membership(tx: &mut Transaction, env: &Env, team_id: i64, user: i64) ->
     )
     .await?
     .is_some())
+}
+
+/// Whether `vals` give one of `fields` a new value. Forms and imports also send values that stay.
+async fn changes(
+    tx: &mut Transaction,
+    lead: &Records,
+    vals: &RawVals,
+    fields: &[&str],
+) -> Result<bool> {
+    for field in fields {
+        if let Some(value) = vals.get(field)
+            && *value != lead.cell(tx, field).await?
+        {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+/// A sales manager may correct who gets the credit for a won deal.
+/// Reopening the deal for that would count the win again in the month of the correction.
+async fn may_correct_credit(tx: &mut Transaction, env: &Env, state: &Cell) -> Result<bool> {
+    Ok(*state == Cell::Str("won".into())
+        && (env.su() || tx.has_group(env, "sales_team.group_sale_manager").await?))
+}
+
+async fn credit_win(tx: &mut Transaction, lead: &Records, vals: &mut RawVals) -> Result<()> {
+    let env = lead.env();
+    // The form empties the membership when only the team changes. The salesperson stays.
+    if vals.contains("team_id")
+        && !vals.contains("user_id")
+        && vals.get("salesperson_member_id") == Some(&Cell::Null)
+    {
+        vals.remove("salesperson_member_id");
+    }
+    routing::apply_member(env, tx, Some(lead), vals).await?;
+    let company = as_id(lead.cell(tx, "company_id").await?, "company")?;
+    if let Some(Cell::Id(team)) = vals.get("team_id") {
+        let team = env.records("crm.team")?.browse([*team])?;
+        pipeline::assert_company(tx, &team, company).await?;
+    }
+    if let Some(user) = vals.get("user_id") {
+        let Cell::Id(user) = user else {
+            return Err(Error::validation(
+                "Choose the salesperson who gets the credit for this win.",
+            ));
+        };
+        if !routing::user_in_company(env, tx, *user, company).await? {
+            return Err(Error::validation(
+                "The salesperson does not work for this company.",
+            ));
+        }
+    }
+    for (current, credited) in [("user_id", "won_user_id"), ("team_id", "won_team_id")] {
+        if let Some(value) = vals.get(current).cloned() {
+            vals.insert(credited.into(), value);
+        }
+    }
+    Ok(())
+}
+
+/// The leads of one call are saved one at a time. Their number goes along, because a call for more
+/// leads than one transaction may announce tells nobody about each of them.
+fn counted(leads: &Records) -> Records {
+    let count = i64::try_from(leads.len()).unwrap_or(i64::MAX);
+    leads.with_context([("mail_assigned_count", Value::Int(count))])
+}
+
+/// Called after a change of `lead`, whose salesperson was `former`. A new salesperson follows the
+/// lead and is told about it. The former one stops following unless they may read every lead:
+/// followers also receive the comments on a lead that they may no longer open.
+async fn salesperson_changed(tx: &mut Transaction, lead: &Records, former: Cell) -> Result<()> {
+    // A salesperson can submit a lead that is routed to a colleague, and then cannot read it.
+    let lead = lead.sudo(true);
+    let current = lead.cell(tx, "user_id").await?;
+    // Data files tell nobody, and nobody's groups can be asked for while addons are installed.
+    let loading = lead.env().context().get("install_mode");
+    if current == former || loading.is_some_and(|value| value.is_truthy()) {
+        return Ok(());
+    }
+    if let Cell::Id(id) = former {
+        let user = lead.env().records("res.users")?.browse([id])?;
+        // Groups can only be asked of an active user.
+        let reads_all = user.cell(tx, "active").await? == Cell::Bool(true)
+            && tx
+                .user_has_group(
+                    lead.env(),
+                    UserId::new(id)?,
+                    "sales_team.group_sale_salesman_all_leads",
+                )
+                .await?;
+        if !reads_all && let Cell::Id(contact) = user.cell(tx, "partner_id").await? {
+            lead.call::<_, ()>(tx, "unfollow", (vec![contact],)).await?;
+        }
+    }
+    if let Cell::Id(user) = current {
+        lead.call::<_, ()>(tx, "_notify_assigned", (user,)).await?;
+    }
+    Ok(())
 }
 
 pub(crate) async fn validate_lead(tx: &mut Transaction, lead: &Records) -> Result<()> {
@@ -244,7 +368,12 @@ impl CrmLead {
         {
             result = result.value("salesperson_member_id", Value::False);
         }
-        if team.is_empty() {
+        // A closed deal keeps its pipeline when only its team is corrected.
+        let closed = matches!(
+            this.get(tx, Self::STATE).await?.as_deref(),
+            Some("won" | "lost")
+        );
+        if team.is_empty() || closed {
             return Ok(result);
         }
         let selected = this.get(tx, Self::PIPELINE_ID).await?;
@@ -353,9 +482,12 @@ impl CrmLead {
         }
         let team = match context_id(env, "team_id") {
             Some(id) => Some(id),
-            None => pipeline::default_team(env, tx, company).await?,
+            None => pipeline::default_team(env, tx, company, None).await?,
         };
+        // The form saves its defaults like entered values, and a team on a new lead limits the
+        // assignment rules to that team. So a lead shows no team until one is chosen or assigned.
         if wants("team_id")
+            && env.context().get("default_kind") == Some(Value::str("opportunity"))
             && let Some(id) = team
         {
             vals.entry("team_id".into()).or_insert(Value::Int(id));
@@ -446,28 +578,44 @@ impl CrmLead {
                         "Ask a sales manager to assign a lead to another salesperson.",
                     ));
                 }
+                let requested = vals.get("team_id").cloned();
                 if !direct {
                     routing::route_new(env, tx, vals).await?;
                 }
+                let routed = vals.get("team_id") != requested.as_ref();
                 // A lead without an assignee stays in its queue. The base ORM's second
                 // default_get must not replace the intake decision with a form default.
                 if !vals.contains("user_id") {
                     vals.insert("user_id".into(), Cell::Null);
                 }
+                // An empty team on the lead form is no choice either: the salesperson's team, or
+                // the one of the submitter, takes what no rule matches.
                 if !vals.contains("team_id")
-                    && let Some(team) = pipeline::default_team(env, tx, company).await?
+                    || (!direct && vals.get("team_id") == Some(&Cell::Null))
                 {
-                    vals.insert("team_id".into(), Cell::Id(team));
+                    let seller = selected_id(vals, env, "user_id");
+                    if let Some(team) = pipeline::default_team(env, tx, company, seller).await? {
+                        vals.insert("team_id".into(), Cell::Id(team));
+                        routing::apply_member(env, tx, None, vals).await?;
+                    }
                 }
                 let team = selected_id(vals, env, "team_id");
-                let pipe = match selected_id(vals, env, "pipeline_id") {
-                    Some(id) => id,
-                    None => pipeline::default_pipeline(env, tx, company, team, None).await?,
+                let selected = selected_id(vals, env, "pipeline_id");
+                let pipe = match selected {
+                    Some(id) if !routed => id,
+                    _ => pipeline::default_pipeline(env, tx, company, team, selected).await?,
                 };
                 vals.insert("pipeline_id".into(), Cell::Id(pipe));
+                // The team of the rule may not use the pipeline that the form proposed. Its own
+                // pipeline then brings its stage, as a change of the pipeline on the form does.
+                let moved = selected.is_some_and(|id| id != pipe);
+                if moved {
+                    vals.remove("probability");
+                    vals.remove("forecast_category");
+                }
                 let stage = match selected_id(vals, env, "stage_id") {
-                    Some(id) => id,
-                    None => pipeline::first_stage(env, tx, pipe).await?,
+                    Some(id) if !moved => id,
+                    _ => pipeline::first_stage(env, tx, pipe).await?,
                 };
                 vals.insert("stage_id".into(), Cell::Id(stage));
                 vals.insert("stage_since".into(), Cell::DateTime(now));
@@ -481,13 +629,14 @@ impl CrmLead {
                 reporting::prepare_amounts(tx, env, None, vals).await?;
             }
             let rows: Records = sup.call(tx, this.as_records(), (vals_list,)).await?;
-            for lead in rows.iter() {
+            for lead in counted(&rows).iter() {
                 // Own-document users can submit a lead routed to a colleague. Only extract
                 // the just-created CRM row with elevation; linked records use the caller's rights.
                 let created = lead.sudo(true);
                 validate_lead_as(tx, &created, env).await?;
                 let stage = as_id(created.cell(tx, "stage_id").await?, "stage")?;
                 history::open(tx, &lead, stage, now).await?;
+                salesperson_changed(tx, &lead, Cell::Null).await?;
             }
             Ok(rows)
         })
@@ -512,7 +661,7 @@ impl CrmLead {
             if leads.len() > 1 {
                 leads.check_access(tx, Operation::Write).await?;
                 leads.lock_for_update(tx, true).await?;
-                for lead in leads.iter() {
+                for lead in counted(leads).iter() {
                     lead.write(tx, vals.clone()).await?;
                 }
                 return Ok(());
@@ -530,10 +679,36 @@ impl CrmLead {
             if vals.is_empty() {
                 return Ok(());
             }
-            if leads.cell(tx, "state").await? != Cell::Str("open".into()) {
-                return Err(Error::user(
-                    "Reopen the opportunity before changing its details.",
-                ));
+            let salesperson = leads.cell(tx, "user_id").await?;
+            let state = leads.cell(tx, "state").await?;
+            // Only a won deal holds this value, and an import of it sends the value along.
+            if closed_won(&vals) && changes(tx, leads, &vals, &["forecast_category"]).await? {
+                return Err(use_win());
+            }
+            if state != Cell::Str("open".into()) {
+                if changes(tx, leads, &vals, DECIDED).await? {
+                    return Err(Error::user(
+                        "Reopen the opportunity before changing its customer, pipeline, stage, amount, forecast or expected close.",
+                    ));
+                }
+                let credit = changes(tx, leads, &vals, CREDIT).await?;
+                if credit && !may_correct_credit(tx, this.env(), &state).await? {
+                    return Err(Error::user(if state == Cell::Str("won".into()) {
+                        "Ask a sales manager to correct the sales team or salesperson of a won opportunity."
+                    } else {
+                        "Reopen the opportunity before changing its sales team or salesperson."
+                    }));
+                }
+                if credit {
+                    credit_win(tx, leads, &mut vals).await?;
+                }
+                sup.call(tx, leads, (vals,)).await?;
+                return if credit {
+                    salesperson_changed(tx, leads, salesperson).await?;
+                    invalidate_quota_totals(tx).await
+                } else {
+                    Ok(())
+                };
             }
             routing::apply_member(this.env(), tx, Some(leads), &mut vals).await?;
             if let Some(owner) = vals.get("user_id")
@@ -589,7 +764,28 @@ impl CrmLead {
                 tx.flush().await?;
                 history::open(tx, leads, id, now).await?;
             }
-            Ok(())
+            salesperson_changed(tx, leads, salesperson).await
+        })
+        .await
+    }
+
+    /// Duplicates and test records may go; a win stays, because quotas and reports count it.
+    #[method(override)]
+    async fn unlink(this: &RecordSet<CrmLead>, tx: &mut Transaction, sup: Super) -> Result<()> {
+        let leads = this.as_records();
+        tx.savepoint(async move |tx| {
+            leads.check_access(tx, Operation::Unlink).await?;
+            leads.lock_for_update(tx, true).await?;
+            if leads
+                .cells(tx, "state")
+                .await?
+                .contains(&Cell::Str("won".into()))
+            {
+                return Err(Error::user(
+                    "A won opportunity counts in quotas and reports. Reopen it before deleting it.",
+                ));
+            }
+            sup.call(tx, leads, ()).await
         })
         .await
     }
@@ -635,14 +831,43 @@ impl CrmLead {
         close(tx, this.as_records(), Outcome::Won, reason(&prompt_value)?).await
     }
 
+    /// `lost_reason_id` is an active record of `crm.loss.reason`, `note` an optional explanation.
+    /// Repeating the call with the same reason changes nothing, also when that reason is archived
+    /// by then, and keeps the first note: only `action_reopen` makes way for another one.
     #[method]
     #[rpc(effect = write)]
     async fn action_lose(
         this: &RecordSet<CrmLead>,
         tx: &mut Transaction,
-        prompt_value: String,
+        lost_reason_id: i64,
+        note: Option<String>,
     ) -> Result<()> {
-        close(tx, this.as_records(), Outcome::Lost, reason(&prompt_value)?).await
+        let reason = this
+            .env()
+            .records("crm.loss.reason")?
+            .browse([lost_reason_id])?;
+        reason.check_access(tx, Operation::Read).await?;
+        let Cell::Str(name) = reason.cell(tx, "name").await? else {
+            return Err(Error::invariant("A loss reason needs a name."));
+        };
+        let lead = this.as_records();
+        if reason.cell(tx, "active").await? != Cell::Bool(true)
+            && lead.cell(tx, "state").await? == Cell::Str("open".into())
+        {
+            return Err(Error::validation(format!(
+                "The loss reason \"{name}\" is archived. Choose an active one."
+            )));
+        }
+        let note = note.as_deref().unwrap_or_default().trim();
+        if note.chars().count() > 500 {
+            return Err(Error::validation("Shorten the note to 500 characters."));
+        }
+        let text = if note.is_empty() {
+            name.to_string()
+        } else {
+            format!("{name}: {note}")
+        };
+        close(tx, lead, Outcome::Lost(lost_reason_id), &text).await
     }
 
     #[method]
@@ -679,6 +904,7 @@ impl CrmLead {
             for field in [
                 "closed_date",
                 "close_reason",
+                "lost_reason_id",
                 "won_currency_id",
                 "won_user_id",
                 "won_team_id",
@@ -701,7 +927,7 @@ impl CrmLead {
 
 enum Outcome {
     Won,
-    Lost,
+    Lost(i64),
     Order(Option<i64>),
 }
 
@@ -711,16 +937,25 @@ async fn invalidate_quota_totals(tx: &mut Transaction) -> Result<()> {
 }
 
 async fn close(tx: &mut Transaction, lead: &Records, outcome: Outcome, reason: &str) -> Result<()> {
-    let won = !matches!(outcome, Outcome::Lost);
+    let won = !matches!(outcome, Outcome::Lost(_));
     let from_order = matches!(outcome, Outcome::Order(_));
     tx.savepoint(async |tx| {
         locked(tx, lead).await?;
         let target = if won { "won" } else { "lost" };
         let state = lead.cell(tx, "state").await?;
-        if state == Cell::Str(target.into()) || (from_order && state == Cell::Str("lost".into())) {
+        // A repeated call changes nothing. Another loss reason is a new decision, refused below.
+        if state == Cell::Str(target.into())
+            && match outcome {
+                Outcome::Lost(id) => lead.cell(tx, "lost_reason_id").await? == Cell::Id(id),
+                Outcome::Won | Outcome::Order(_) => true,
+            }
+        {
             return Ok(());
         }
-        if state != Cell::Str("open".into()) {
+        if from_order && state == Cell::Str("lost".into()) {
+            // The customer took the offer after all: the sale counts, not the earlier loss.
+            let _: () = lead.call(tx, "action_reopen", ()).await?;
+        } else if state != Cell::Str("open".into()) {
             return Err(Error::user("Reopen the deal before changing its outcome."));
         }
         if won
@@ -740,6 +975,9 @@ async fn close(tx: &mut Transaction, lead: &Records, outcome: Outcome, reason: &
                 Cell::Str(if won { "closed_won" } else { "omitted" }.into()),
             )
             .set_cell("probability", Cell::Int(if won { 100 } else { 0 }));
+        if let Outcome::Lost(id) = outcome {
+            vals.insert("lost_reason_id".into(), Cell::Id(id));
+        }
         if won {
             for (dest, src) in [
                 ("won_currency_id", "currency_id"),
@@ -767,7 +1005,9 @@ async fn close(tx: &mut Transaction, lead: &Records, outcome: Outcome, reason: &
             reporting::snapshot_rate(tx, lead, &mut vals).await?;
         }
         history::close(tx, lead, DateTime::now(), Some(&vals)).await?;
+        let salesperson = lead.cell(tx, "user_id").await?;
         lead.write_base(tx, vals).await?;
+        salesperson_changed(tx, lead, salesperson).await?;
         if won {
             invalidate_quota_totals(tx).await?;
         }

@@ -66,6 +66,25 @@ const HAS_COST_AMOUNT: &str = "(l.balance<>0 OR (l.amount_currency<>0 AND l.disp
         WHERE bill.id=l.move_id AND co.native_bill_dimensions AND bill.move_type IN ('in_invoice','in_refund','in_receipt')
     )))";
 
+/// A default belongs to one company, even when a branch shares its chart of accounts.
+/// A partner alone describes income and expenses. Coding a balance sheet account requires
+/// an explicit prefix or a rule for the product on the line.
+const DEFAULT_RULE: &str = "COALESCE(m.active, true) = true \
+    AND m.company_id = l.company_id \
+    AND (a.internal_group IN ('income', 'expense') OR m.product_id IS NOT NULL \
+         OR COALESCE(m.account_prefix, '') <> '') \
+    AND (m.partner_id IS NULL OR m.partner_id = l.partner_id \
+         OR EXISTS (SELECT 1 FROM account_move doc JOIN res_partner contact ON contact.id = doc.partner_id \
+                    WHERE doc.id = l.move_id AND contact.id = m.partner_id \
+                      AND contact.commercial_partner_id = l.partner_id)) \
+    AND (m.product_id IS NULL OR m.product_id = l.product_id) \
+    AND (m.account_prefix IS NULL OR m.account_prefix = '' \
+         OR starts_with(COALESCE(cm.code, ''), m.account_prefix))";
+
+/// SQL: the code `cm` of the account of `l` in its company `comp`.
+const ACCOUNT_CODE: &str = "LEFT JOIN account_account_code cm ON cm.account_id = l.account_id \
+    AND cm.company_id = COALESCE(NULLIF(split_part(comp.parent_path, '/', 1), '')::int8, l.company_id)";
+
 /// Applies default cost center assignment rules (`account.analytic.distribution.model`) to
 /// accountable lines of `move_ids` that do not yet specify an analytic account.
 ///
@@ -83,32 +102,18 @@ pub async fn apply_default_cost_centers(tx: &mut Transaction, move_ids: &[i64]) 
                FROM account_move_line l \
                JOIN account_account a ON a.id = l.account_id \
                JOIN res_company comp ON comp.id = l.company_id \
-               LEFT JOIN account_account_code cm \
-                 ON cm.account_id = l.account_id \
-                AND cm.company_id = COALESCE(NULLIF(split_part(comp.parent_path, '/', 1), '')::int8, l.company_id) \
-               JOIN account_analytic_distribution_model m \
-                 ON COALESCE(m.active, true) = true \
-                AND (m.company_id = l.company_id \
-                     OR (comp.parent_path IS NOT NULL \
-                         AND EXISTS (SELECT 1 FROM res_company mc \
-                                     WHERE mc.id = m.company_id \
-                                       AND mc.parent_path IS NOT NULL \
-                                       AND starts_with(comp.parent_path, mc.parent_path)))) \
-                AND (m.partner_id IS NULL OR m.partner_id = l.partner_id) \
-                AND (m.product_id IS NULL OR m.product_id = l.product_id) \
-                AND (m.account_prefix IS NULL OR m.account_prefix = '' \
-                     OR starts_with(COALESCE(cm.code, ''), m.account_prefix)) \
+               {ACCOUNT_CODE} \
+               JOIN account_analytic_distribution_model m ON {DEFAULT_RULE} \
                WHERE l.move_id = ANY($1::int8[]) \
                  AND l.bill_dimension_allocation IS NULL AND l.analytic_account_id IS NULL AND COALESCE(l.analytic_distribution,'{{}}'::jsonb)='{{}}'::jsonb AND l.analytic_reversal_line_id IS NULL \
                  AND l.account_id IS NOT NULL \
                  AND {HAS_COST_AMOUNT} \
                  AND COALESCE(a.cost_center_policy, 'optional') <> 'forbidden' \
                ORDER BY l.id, \
-                 (CASE WHEN m.company_id = l.company_id THEN 1 ELSE 0 END) DESC, \
                  (CASE WHEN m.product_id IS NOT NULL THEN 4 ELSE 0 END \
                 + CASE WHEN m.partner_id IS NOT NULL THEN 2 ELSE 0 END \
                 + CASE WHEN m.account_prefix IS NOT NULL AND m.account_prefix <> '' THEN 1 ELSE 0 END) DESC, \
-                 m.sequence ASC, m.id ASC \
+                 COALESCE(m.partner_id = l.partner_id, false), m.sequence ASC, m.id ASC \
              ) \
              UPDATE account_move_line l \
              SET analytic_account_id = matched.analytic_account_id, analytic_distribution=matched.analytic_distribution \
@@ -129,7 +134,17 @@ pub async fn apply_default_cost_centers(tx: &mut Transaction, move_ids: &[i64]) 
 
 /// A partial credit note or edited draft is a fresh posting under today's policy. An
 /// exact opposite journal item reverses the immutable original facts.
-pub(crate) const EXACT_REVERSAL_JOIN:&str="LEFT JOIN account_move_line original ON original.id=l.analytic_reversal_line_id AND original.parent_state='posted'
+/// Keep the lookup by item id separate from the comparisons. Without the OFFSET 0
+/// boundary PostgreSQL can scan the company's posted items for every input row,
+/// even those with no reversal reference.
+pub(crate) const EXACT_REVERSAL_JOIN: &str = "LEFT JOIN LATERAL (
+    SELECT id, parent_state, account_id, company_id, balance, currency_id, amount_currency,
+           product_id, product_uom_id, quantity, analytic_account_id, analytic_distribution,
+           trading_partner_company_id
+    FROM account_move_line
+    WHERE l.analytic_reversal_line_id IS NOT NULL AND id=l.analytic_reversal_line_id
+    OFFSET 0
+) original ON original.parent_state='posted'
     AND original.account_id=l.account_id AND original.company_id=l.company_id AND original.balance=-l.balance
     AND (m.move_type NOT IN ('in_invoice','in_refund','in_receipt') OR
         (original.currency_id=l.currency_id AND original.amount_currency=-l.amount_currency AND
@@ -157,7 +172,8 @@ pub(crate) async fn validate_unsplit_move_cost_centers(
     move_dates: &[(i64, Date)],
     projected_sources: &[i64],
 ) -> Result<()> {
-    use erp_addon_analytic::dimensions::{Usage, parse_distribution, validate_distribution};
+    use erp_addon_analytic::dimensions::{Usage, parse_distribution, validate_combinations};
+    use std::collections::{BTreeMap, BTreeSet};
     if move_dates.is_empty() {
         return Ok(());
     }
@@ -169,6 +185,7 @@ pub(crate) async fn validate_unsplit_move_cost_centers(
         JOIN account_move_line l ON l.move_id=m.id JOIN account_account a ON a.id=l.account_id
         {EXACT_REVERSAL_JOIN} WHERE {HAS_COST_AMOUNT} AND l.bill_source_line_id IS NULL AND original.id IS NULL
         AND NOT (l.id=ANY($3::int8[])) ORDER BY l.id"), &[&moves,&dates,&projected_sources]).await?;
+    let mut batches = BTreeMap::new();
     for row in rows {
         let company: i64 = row.try_get(0).map_err(db)?;
         let date: Date = row.try_get(1).map_err(db)?;
@@ -202,9 +219,121 @@ pub(crate) async fn validate_unsplit_move_cost_centers(
             "income" => Usage::Revenue,
             _ => Usage::Assignment,
         };
-        if !shares.is_empty() || required && usage != Usage::Assignment && policy != "forbidden" {
-            validate_distribution(tx, env, company, date, &shares, usage).await?;
+        if shares.is_empty() {
+            // An assignment on a different line cannot satisfy a mandatory plan.
+            if required && usage != Usage::Assignment && policy != "forbidden" {
+                validate_combinations(tx, env, company, date, &[], usage).await?;
+            }
+            continue;
         }
+        // parse_distribution checked the percentages for this line. The remaining
+        // checks and locks depend only on the combination and posting context.
+        batches
+            .entry((company, date, usage))
+            .or_insert_with(BTreeSet::new)
+            .extend(shares.into_iter().map(|share| share.accounts));
+    }
+    for ((company, date, usage), combinations) in batches {
+        let members: Vec<_> = combinations.iter().map(Vec::as_slice).collect();
+        validate_combinations(tx, env, company, date, &members, usage).await?;
+    }
+    Ok(())
+}
+
+/// Refuses to start a schedule that was entered by hand when its journals could not be posted with
+/// its cost center from `date`: nothing is posted at the start, and a running schedule cannot be
+/// corrected. The later periods are checked again when they are posted.
+pub(crate) async fn validate_schedule(
+    tx: &mut Transaction,
+    env: &Env,
+    schedule: i64,
+    date: Date,
+) -> Result<()> {
+    use erp_addon_analytic::dimensions::{Usage, parse_distribution, validate_distribution};
+    let rows = tx
+        .query(
+            &format!(
+                "SELECT l.company_id::int8, l.analytic_distribution, l.analytic_account_id::int8, \
+                        COALESCE(a.internal_group, '')::text, \
+                        COALESCE(a.cost_center_policy, 'optional')::text, COALESCE(cm.code, '')::text, \
+                        EXISTS (SELECT 1 FROM account_analytic_distribution_model m \
+                                WHERE {DEFAULT_RULE}), \
+                        EXISTS (SELECT 1 FROM account_analytic_plan p \
+                                WHERE (p.company_id IS NULL OR p.company_id = l.company_id) \
+                                  AND p.default_applicability = 'mandatory') \
+                 FROM (SELECT e.company_id, e.partner_id, NULL::int8 AS product_id, NULL::int8 AS move_id, \
+                              e.analytic_distribution, e.analytic_account_id, side.account_id \
+                       FROM account_recurring_entry e \
+                       CROSS JOIN unnest(ARRAY[e.debit_account_id, e.credit_account_id]) \
+                         AS side(account_id) WHERE e.id = $1) l \
+                 JOIN account_account a ON a.id = l.account_id \
+                 JOIN res_company comp ON comp.id = l.company_id {ACCOUNT_CODE} \
+                 ORDER BY a.id"
+            ),
+            &[&schedule],
+        )
+        .await?;
+    let Some(row) = rows.first() else {
+        return Err(Error::missing("Recurring schedule not found."));
+    };
+    let raw: Option<erp_sdk::serde_json::Value> = row.try_get(1).map_err(db)?;
+    let entered = parse_distribution(raw.as_ref(), row.try_get(2).map_err(db)?)?;
+    if !entered.is_empty() {
+        crate::require_feature(tx, crate::COST_CENTER_GROUP).await?;
+    } else if !erp_addon_base::feature_gate::group_enabled(tx, crate::COST_CENTER_GROUP).await? {
+        return Ok(());
+    }
+    let mut carried = false;
+    for row in &rows {
+        let usage = match row.try_get::<_, String>(3).map_err(db)?.as_str() {
+            "expense" => Usage::Expense,
+            "income" => Usage::Revenue,
+            _ => Usage::Assignment,
+        };
+        let shares = if usage == Usage::Assignment {
+            &[][..]
+        } else {
+            carried = true;
+            entered.as_slice()
+        };
+        let policy: String = row.try_get(4).map_err(db)?;
+        let code: String = row.try_get(5).map_err(db)?;
+        let default: bool = row.try_get(6).map_err(db)?;
+        match policy.as_str() {
+            "mandatory" if shares.is_empty() && !default => {
+                return Err(Error::user(if usage == Usage::Assignment {
+                    format!(
+                        "Account {code} requires a cost center, which a schedule gives only to its \
+                         income or expense account. Add an analytic assignment rule for the account."
+                    )
+                } else {
+                    format!(
+                        "Account {code} requires a cost center. Enter it on the schedule before you \
+                         start it."
+                    )
+                }));
+            }
+            "forbidden" if !shares.is_empty() => {
+                return Err(Error::user(format!(
+                    "Account {code} does not allow a cost center. Clear it on the schedule before \
+                     you start it."
+                )));
+            }
+            _ => (),
+        }
+        let required: bool = row.try_get(7).map_err(db)?;
+        if !shares.is_empty()
+            || (required && !default && usage != Usage::Assignment && policy != "forbidden")
+        {
+            let company: i64 = row.try_get(0).map_err(db)?;
+            validate_distribution(tx, env, company, date, shares, usage).await?;
+        }
+    }
+    if !entered.is_empty() && !carried {
+        return Err(Error::user(
+            "Neither account of this schedule is an income or expense account, so no entry would \
+             carry its cost center. Clear the cost center or change an account.",
+        ));
     }
     Ok(())
 }
@@ -261,6 +390,36 @@ pub async fn validate_center_for_commitment(
 #[extend(AccountCostAllocationRun, addon = "account", inherit = [crate::feature_gates::AccountingFeatureMixin])]
 pub struct CostAllocationRunBudgetHook {}
 
+async fn check_allocation_period(
+    tx: &mut Transaction,
+    this: &RecordSet<AccountCostAllocationRun>,
+) -> Result<()> {
+    use crate::locking::{JournalClass, LockCheck, LockVerdict, TaxImpact, check_lock_dates};
+    let run = this.ensure_one()?;
+    run.as_records()
+        .check_access(tx, erp_sdk::Operation::Write)
+        .await?;
+    let company = run
+        .get(tx, AccountCostAllocationRun::COMPANY_ID)
+        .await?
+        .ok_or_else(|| Error::validation("Select an allocation company."))?
+        .get();
+    let date = run
+        .get(tx, AccountCostAllocationRun::POSTING_DATE)
+        .await?
+        .ok_or_else(|| Error::validation("Select an allocation posting date."))?;
+    let check = LockCheck::new(company, date, JournalClass::Other, TaxImpact::None)?;
+    crate::fiscal::ensure::ensure_for_rows(tx, run.env(), &[(company, date)]).await?;
+    for verdict in check_lock_dates(tx, &[check]).await? {
+        if let LockVerdict::Refused(reason) = verdict {
+            return Err(Error::user(format!(
+                "Cannot change the cost allocation. {reason}"
+            )));
+        }
+    }
+    Ok(())
+}
+
 #[methods(AccountCostAllocationRun, addon = "account")]
 impl CostAllocationRunBudgetHook {
     #[method(override)]
@@ -272,6 +431,7 @@ impl CostAllocationRunBudgetHook {
         crate::require_feature(tx, crate::COST_CENTER_GROUP).await?;
         let run_ids = this.as_records().ids();
         tx.savepoint(async |tx| {
+            check_allocation_period(tx, this).await?;
             sup.call(tx, this.as_records(), ()).await?;
             refresh_budgets_for_allocation_runs(tx, &run_ids, None).await
         })
@@ -287,6 +447,7 @@ impl CostAllocationRunBudgetHook {
         crate::require_feature(tx, crate::COST_CENTER_GROUP).await?;
         let run_ids = this.as_records().ids();
         tx.savepoint(async |tx| {
+            check_allocation_period(tx, this).await?;
             let pre_targets = read_allocation_run_budget_targets(tx, &run_ids).await?;
             sup.call(tx, this.as_records(), ()).await?;
             refresh_budgets_for_allocation_runs(tx, &run_ids, Some(pre_targets)).await

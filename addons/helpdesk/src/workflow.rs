@@ -23,6 +23,7 @@ const MANAGED: &[&str] = &[
     "resolved_at",
     "next_update_at",
     "paused_at",
+    "waiting_since",
     "cycle_started_at",
     "next_action",
     "assignment_reason",
@@ -35,6 +36,8 @@ const MANAGED: &[&str] = &[
     "resolution_met",
     "response_met",
     "cycle_ids",
+    "customer_replied",
+    "email_from",
 ];
 const INTERNAL: &str = "__helpdesk_managed_write";
 
@@ -122,7 +125,7 @@ async fn reporter_organization(
         && owner != company
     {
         return Err(Error::validation(
-            "Choose a customer belonging to the ticket's company.",
+            "The ticket's contact belongs to another company. Choose another contact, or ask an administrator to clear the contact's company.",
         ));
     }
     let org = partner.related(tx, "commercial_partner_id").await?;
@@ -151,7 +154,8 @@ async fn initial(tx: &mut Transaction, model: &Records, vals: &mut RawVals) -> R
     if team.cell(tx, "active").await? != Cell::Bool(true) {
         return Err(Error::validation("Choose an active support team."));
     }
-    let company_id = one(&team.related(tx, "company_id").await?)?;
+    let company = team.related(tx, "company_id").await?;
+    let company_id = one(&company)?;
     if as_id(vals.get("company_id")).is_some_and(|id| id != company_id) {
         return Err(Error::validation(
             "The ticket must belong to the team's company.",
@@ -178,12 +182,13 @@ async fn initial(tx: &mut Transaction, model: &Records, vals: &mut RawVals) -> R
             "Open the ticket in a new or in-progress stage before handling or resolving it.",
         ));
     }
+    let zone = string(tx, &company, "tz").await?;
     let reference = erp_sdk::sequence::draw_by_code(
         tx,
         env,
         "helpdesk.ticket",
         CompanyId::new(company_id)?,
-        Some(created.date()),
+        Some(Date::context_today_at(&zone, created)?),
     )
     .await?;
     vals.insert("company_id".into(), Cell::Id(company_id));
@@ -250,6 +255,7 @@ async fn transition(
         _ => None,
     };
     vals.insert("paused_at".into(), Cell::Null);
+    vals.insert("waiting_since".into(), Cell::Null);
     vals.insert("state".into(), Cell::Str(new.into()));
     let due = if old.as_ref() == "resolved" {
         vals.insert("sla_team_id".into(), Cell::Id(one(&team)?));
@@ -291,8 +297,12 @@ async fn transition(
     };
     match new {
         "waiting" => {
+            // Moving a ticket is not a reply to an unanswered customer message.
+            timestamp(vals, "waiting_since", current);
             if policy.pause {
                 timestamp(vals, "paused_at", current);
+                // The customer acts next, so support owes no update.
+                vals.insert("next_update_at".into(), Cell::Null);
             }
             vals.insert(
                 "next_action".into(),
@@ -300,6 +310,16 @@ async fn transition(
             );
         }
         "new" | "open" => {
+            // A date that an agent promised while waiting stays.
+            if old.as_ref() == "waiting"
+                && !matches!(ticket.cell(tx, "next_update_at").await?, Cell::DateTime(at) if at > current)
+            {
+                timestamp(
+                    vals,
+                    "next_update_at",
+                    policy.calendar.deadline(current, policy.update)?,
+                );
+            }
             vals.insert(
                 "next_action".into(),
                 Cell::Str("The support team is working on your request.".into()),
@@ -319,6 +339,7 @@ async fn transition(
                 Cell::Str("Review the resolution and rate your experience.".into()),
             );
             vals.insert("next_update_at".into(), Cell::Null);
+            vals.insert("customer_replied".into(), Cell::Bool(false));
             ticket
                 .env()
                 .sudo(true)
@@ -388,6 +409,8 @@ pub(crate) async fn public_reply(
     }
     let state = string(tx, ticket, "state").await?;
     if !agent {
+        let replied = RawVals::new().set_cell("customer_replied", Cell::Bool(true));
+        managed_write(tx, ticket, replied).await?;
         if state.as_ref() == "waiting" {
             move_to(tx, ticket, "open").await?;
         }
@@ -403,8 +426,12 @@ pub(crate) async fn public_reply(
     }
     let policy = Policy::load(tx, &team).await?;
     let at = now(tx);
-    let mut vals = RawVals::new();
-    if state.as_ref() != "resolved" {
+    let mut vals = RawVals::new().set_cell("customer_replied", Cell::Bool(false));
+    if state.as_ref() == "waiting" {
+        timestamp(&mut vals, "waiting_since", at);
+    }
+    let paused = state.as_ref() == "waiting" && policy.pause;
+    if state.as_ref() != "resolved" && !paused {
         timestamp(
             &mut vals,
             "next_update_at",
@@ -423,8 +450,7 @@ pub(crate) async fn public_reply(
             Cell::Int(minutes(policy.calendar.work_between(start, at)?)?),
         );
         vals.insert("response_met".into(), Cell::Bool(at <= due));
-        let risk = if state.as_ref() == "resolved" || (state.as_ref() == "waiting" && policy.pause)
-        {
+        let risk = if state.as_ref() == "resolved" || paused {
             Cell::Null
         } else {
             let resolution = date(tx, ticket, "resolution_due_at").await?;
@@ -436,10 +462,7 @@ pub(crate) async fn public_reply(
         };
         vals.insert("risk_at".into(), risk);
     }
-    if !vals.is_empty() {
-        managed_write(tx, ticket, vals).await?;
-    }
-    Ok(())
+    managed_write(tx, ticket, vals).await
 }
 pub(crate) async fn promise(
     tx: &mut Transaction,
@@ -460,8 +483,11 @@ pub(crate) async fn promise(
         tx,
         ticket,
         RawVals::new()
+            // The agent owes a promised update. Do not resolve while it is pending.
+            .set_cell("waiting_since", Cell::Null)
             .set_cell("next_update_at", Cell::DateTime(at))
-            .set_cell("next_action", Cell::Str(next_action.trim().into())),
+            .set_cell("next_action", Cell::Str(next_action.trim().into()))
+            .set_cell("customer_replied", Cell::Bool(false)),
     )
     .await
 }
@@ -481,6 +507,13 @@ pub(crate) async fn rate(tx: &mut Transaction, ticket: &Records, stars: i32) -> 
         RawVals::new().set_cell("rating", Cell::Int(stars)),
     )
     .await
+}
+
+/// The tickets of one call are assigned one at a time. Their number goes along, because a call for
+/// more tickets than one transaction may announce tells nobody about each of them.
+fn counted(tickets: &Records) -> Records {
+    let count = i64::try_from(tickets.len()).unwrap_or(i64::MAX);
+    tickets.with_context([("mail_assigned_count", Value::Int(count))])
 }
 
 #[methods(Ticket, addon = "helpdesk")]
@@ -534,12 +567,17 @@ impl Ticket {
                 initial(tx, model, vals).await?;
             }
             let tickets: Records = sup.call(tx, model, (rows,)).await?;
-            for ticket in tickets.iter() {
+            for ticket in counted(&tickets).iter() {
                 let initial_status = string(tx, &ticket, "state").await?;
                 crate::portal::record_status(tx, &ticket, &initial_status).await?;
                 if ticket.related(tx, "user_id").await?.is_empty() {
                     assign(tx, &ticket).await?;
                 }
+                if matches!(ticket.cell(tx, "user_id").await?, Cell::Id(_)) {
+                    crate::automation::assignment(tx, &ticket).await?;
+                    crate::automation::tell_agent(tx, &ticket).await?;
+                }
+                crate::inbound::confirm_opened(tx, &ticket).await?;
             }
             Ok(tickets)
         })
@@ -561,7 +599,7 @@ impl Ticket {
         records.check_access(tx, Operation::Write).await?;
         tx.savepoint(async move |tx| {
             if records.len() != 1 {
-                for ticket in records.iter() {
+                for ticket in counted(records).iter() {
                     ticket.write(tx, vals.clone()).await?;
                 }
                 return Ok(());
@@ -594,6 +632,11 @@ impl Ticket {
                     if vals.commands("tag_ids").is_none() && !vals.contains("tag_ids") {
                         vals = vals.set_commands("tag_ids", [erp_sdk::Command::clear()]);
                     }
+                    if records.cell(tx, "state").await? == Cell::Str("waiting".into())
+                        && records.cell(tx, "waiting_since").await? != Cell::Null
+                    {
+                        timestamp(&mut vals, "waiting_since", now(tx));
+                    }
                     reroute = as_id(vals.get("user_id")).is_none();
                     if reroute {
                         vals.insert("user_id".into(), Cell::Null);
@@ -608,11 +651,9 @@ impl Ticket {
             if let Some(stage_id) = as_id(vals.get("stage_id")) {
                 let stage = this.env().records("helpdesk.stage")?.browse([stage_id])?;
                 let state = string(tx, &stage, "state").await?;
-                let previous = string(tx, records, "state").await?;
-                if state != previous {
-                    // A closed historical assignment need not be an eligible assignment today.
-                    if previous.as_ref() == "resolved" && !vals.contains("user_id")
-                        && records.cell(tx, "sla_team_id").await? == Cell::Null
+                if state != string(tx, records, "state").await? {
+                    // The owner of a closed or waiting ticket may have left the team meanwhile.
+                    if matches!(state.as_ref(), "new" | "open") && !vals.contains("user_id")
                         && let Cell::Id(owner) = records.cell(tx, "user_id").await?
                     {
                         let team = records.related(tx, "team_id").await?;
@@ -644,12 +685,31 @@ impl Ticket {
             {
                 reroute = true;
             }
+            let check_followers = reroute || vals.contains("team_id") || vals.contains("user_id");
+            let previous_agent = records.cell(tx, "user_id").await?;
+            let reopening = status.is_some() && records.cell(tx, "state").await? == Cell::Str("resolved".into());
             let (): () = sup.call(tx, records, (vals,)).await?;
+            // The caller could write this ticket, and the write may have moved it to a team whose
+            // tickets they do not read.
+            let written = records.sudo(true);
             if reroute {
-                assign(tx, records).await?;
+                assign(tx, &written).await?;
+            }
+            let reassigned = written.cell(tx, "user_id").await? != previous_agent;
+            if reassigned
+                || status.as_deref() == Some("resolved")
+                || reopening
+            {
+                crate::automation::assignment(tx, &written).await?;
+            }
+            if reassigned {
+                crate::automation::tell_agent(tx, &written).await?;
+            }
+            if check_followers {
+                crate::policy::restrict_followers(tx, &written).await?;
             }
             if let Some(state) = status {
-                crate::portal::record_status(tx, records, &state).await?;
+                crate::portal::record_status(tx, &written, &state).await?;
             }
             Ok(())
         })
@@ -685,6 +745,25 @@ impl Ticket {
         Ok(())
     }
 
+    /// A portal contact gets nothing from the share, so it is refused instead of ignored. The
+    /// refusal names the contact, which can also be a colleague who left after the share.
+    #[constrains("shared_partner_ids")]
+    async fn _check_shared(this: &RecordSet<Ticket>, tx: &mut Transaction) -> Result<()> {
+        for ticket in this.as_records().iter() {
+            for contact in ticket.related(tx, "shared_partner_ids").await?.iter() {
+                if contact.cell(tx, "partner_share").await? == Cell::Bool(true) {
+                    let Cell::Str(name) = contact.cell(tx, "display_name").await? else {
+                        return Err(Error::invariant("A contact has no display name."));
+                    };
+                    return Err(Error::validation(format!(
+                        "Remove {name} from Shared with: this contact has no active internal user."
+                    )));
+                }
+            }
+        }
+        Ok(())
+    }
+
     #[method]
     #[rpc(effect=write)]
     pub async fn action_take(this: &RecordSet<Ticket>, tx: &mut Transaction) -> Result<()> {
@@ -703,6 +782,50 @@ impl Ticket {
             RawVals::new().set_cell("user_id", Cell::Id(this.env().uid())),
         )
         .await
+    }
+    /// The organization is fixed when the reporter is linked: a contact who moves must not open the
+    /// ticket to another customer's supervisors. A manager decides it for a corrected contact, and
+    /// the history records the change.
+    #[method]
+    #[rpc(effect=write)]
+    async fn action_update_organization(
+        this: &RecordSet<Ticket>,
+        tx: &mut Transaction,
+    ) -> Result<()> {
+        let ticket = this.as_records();
+        ticket_lock(tx, ticket).await?;
+        if !ticket.env().su()
+            && !tx
+                .has_group(ticket.env(), "helpdesk.group_helpdesk_manager")
+                .await?
+        {
+            return Err(Error::access(
+                "Only a Helpdesk manager can change the reporting organization.",
+            ));
+        }
+        let Cell::Id(reporter) = ticket.cell(tx, "partner_id").await? else {
+            return Err(Error::user("Link the reporter first."));
+        };
+        let company = one(&ticket.related(tx, "company_id").await?)?;
+        let organization = reporter_organization(tx, ticket.env(), reporter, company).await?;
+        if ticket.cell(tx, "organization_id").await? == Cell::Id(organization) {
+            return Err(Error::user(
+                "The ticket already has the organization of its reporter. To change it, first correct the company on the contact.",
+            ));
+        }
+        let linked = tx
+            .query(
+                "SELECT FROM helpdesk_followup WHERE ticket_id=$1 LIMIT 1",
+                &[&ticket.int()?],
+            )
+            .await?;
+        if !linked.is_empty() {
+            return Err(Error::user(
+                "This ticket has linked documents of its present organization. Open a new ticket for the other organization.",
+            ));
+        }
+        let vals = RawVals::new().set_cell("organization_id", Cell::Id(organization));
+        managed_write(tx, ticket, vals).await
     }
     #[method]
     #[rpc(effect=write)]

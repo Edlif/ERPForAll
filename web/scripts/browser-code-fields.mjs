@@ -8,6 +8,7 @@ import { hostname, homedir } from "node:os";
 import { createRequire } from "node:module";
 import { fileURLToPath } from "node:url";
 import path from "node:path";
+import "./browser-utc.mjs";
 const qa = path.join(homedir(), ".local/share/erpforall-qa"), qaStat = await lstat(qa);
 assert.ok(qaStat.isDirectory() && !qaStat.isSymbolicLink() && qaStat.uid === process.getuid(), "Browser tooling must be an operator-owned directory.");
 assert.equal(qaStat.mode & 0o777, 0o700, "Browser tooling directory must be private.");

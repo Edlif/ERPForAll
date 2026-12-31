@@ -153,14 +153,34 @@ async fn scenario() {
     drop(tx);
 
     // The replacement has no accounting grants or employee record. They may
-    // see this claim only once it is submitted and only in its own company.
+    // see this claim only once it is submitted and only in its own company. The line manager
+    // has moved to another company, whose employees nobody here may read.
     let mut tx = erp_testkit::begin_audited_fixture(&orm, SUPERUSER_ID)
         .await
         .unwrap();
+    let abroad = create(
+        &mut tx,
+        "hr.employee",
+        RawVals::new()
+            .set_cell("name", Cell::Str("Former manager".into()))
+            .set_cell("company_id", Cell::Id(company)),
+    )
+    .await
+    .int()
+    .unwrap();
     record(&tx, "hr.employee", people.employee)
         .write(
             &mut tx,
-            RawVals::new().set_cell("expense_reviewer_id", Cell::Id(people.reviewer)),
+            RawVals::new()
+                .set_cell("expense_reviewer_id", Cell::Id(people.reviewer))
+                .set_cell("parent_id", Cell::Id(abroad)),
+        )
+        .await
+        .unwrap();
+    record(&tx, "hr.employee", abroad)
+        .write(
+            &mut tx,
+            RawVals::new().set_cell("company_id", Cell::Id(other)),
         )
         .await
         .unwrap();
@@ -176,10 +196,28 @@ async fn scenario() {
     tx.rollback().await.unwrap();
     drop(tx);
     let mut tx = actor(people.claimant).await.unwrap();
-    record(&tx, "hr.expense", id)
+    let hidden = record(&tx, "hr.employee", abroad);
+    assert!(hidden.cell(&mut tx, "name").await.is_err());
+    let claim = record(&tx, "hr.expense", id);
+    for (field, shown) in [
+        ("may_submit", true),
+        ("may_review", false),
+        ("approval_visible", false),
+    ] {
+        assert_eq!(
+            claim.cell(&mut tx, field).await.unwrap(),
+            Cell::Bool(shown),
+            "{field}"
+        );
+    }
+    claim
         .call::<_, ()>(&mut tx, "action_submit", ())
         .await
         .unwrap();
+    assert_eq!(
+        claim.cell(&mut tx, "approval_visible").await.unwrap(),
+        Cell::Bool(true)
+    );
     tx.commit().await.unwrap();
     drop(tx);
 

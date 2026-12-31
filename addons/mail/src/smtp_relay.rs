@@ -20,10 +20,23 @@ pub struct MailSmtpRelay {
     pub profile: Option<Arc<str>>,
     #[field(char, required = true)]
     pub sender: Option<Arc<str>>,
+    #[field(
+        char,
+        string = "Sender name",
+        help = "Shown as the sender of every email. Without it, the name of the company is shown."
+    )]
+    pub sender_name: Option<Arc<str>>,
     #[field(char)]
     pub reply_to: Option<Arc<str>>,
     #[field(char)]
     pub test_recipient: Option<Arc<str>>,
+    /// Send this company's users their chatter notifications over this relay.
+    #[field(
+        boolean,
+        string = "Send notifications by email",
+        help = "Users of this company who receive notifications by email get the author, the record, the message and a link. A private conversation sends only the author and the link."
+    )]
+    pub send_notifications: bool,
 }
 
 #[methods(MailSmtpRelay, addon = "mail")]

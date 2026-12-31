@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 //! Explicit external mail shares only the composer text and its selected documents.
+pub use erp_addon_base::money_text;
 use erp_addon_base::{attachments, report_job, report_print};
 use erp_sdk::prelude::*;
 use erp_sdk::{Operation, Records};
@@ -21,11 +22,13 @@ pub struct DocumentTemplate {
 }
 
 /// Resolve an editable plain-text template in the recipient's language.
-/// Only the named placeholders are interpreted; record text is never evaluated.
+/// Only the named placeholders are interpreted; record text is never evaluated. `{sender}` is the
+/// user who sends and `{company}` the company of `record`, which sends the email.
 pub async fn document_text(
     tx: &mut Transaction,
     code: &str,
     language: Option<&str>,
+    record: &Records,
     name: &str,
     total: &str,
 ) -> Result<(String, String)> {
@@ -39,15 +42,59 @@ pub async fn document_text(
         .search(tx, &Domain::condition("code", Operator::Eq, code)?)
         .await?;
     let template = templates.ensure_one()?;
+    let company = sending_company(tx, record).await?;
+    let rows = tx
+        .query(
+            "SELECT u.name::text,c.name::text FROM res_users u, res_company c
+              WHERE u.id=$1::bigint AND c.id=$2::bigint",
+            &[&env.uid(), &company],
+        )
+        .await?;
+    let invalid = || Error::invariant("Invalid sender or company of a document email.");
+    let row = rows.first().ok_or_else(invalid)?;
+    let sender: String = row.try_get(0).map_err(|_| invalid())?;
+    let company: String = row.try_get(1).map_err(|_| invalid())?;
+    let values = [
+        ("{document}", name),
+        ("{total}", total),
+        ("{sender}", &sender),
+        ("{company}", &company),
+    ];
+    // One pass, so that a name that looks like a placeholder stays as it is.
     let render = |text: &str| {
-        text.split("{document}")
-            .map(|part| part.replace("{total}", total))
-            .collect::<Vec<_>>()
-            .join(name)
+        let mut out = String::new();
+        let mut rest = text;
+        while let Some(at) = rest.find('{') {
+            out.push_str(&rest[..at]);
+            rest = &rest[at..];
+            let (key, value) = values
+                .iter()
+                .find(|(key, _)| rest.starts_with(key))
+                .copied()
+                .unwrap_or(("{", "{"));
+            out.push_str(value);
+            rest = &rest[key.len()..];
+        }
+        out + rest
     };
     let subject = text_field(tx, template, "subject").await?;
     let body = text_field(tx, template, "body").await?;
     Ok((render(&subject), render(&body)))
+}
+
+/// The company whose relay sends an email of `record`: its own, else the current one.
+async fn sending_company(tx: &mut Transaction, record: &Records) -> Result<i64> {
+    if record.spec().field("company_id").is_some() {
+        match record.cell(tx, "company_id").await? {
+            Cell::Id(id) => Some(id),
+            Cell::Null => None,
+            _ => return Err(Error::invariant("Invalid document company.")),
+        }
+    } else {
+        None
+    }
+    .or(record.env().company_id()?)
+    .ok_or_else(|| Error::user("Choose a sender company."))
 }
 
 /// Return an optional contact language, falling back to the sender's language if unset.
@@ -128,17 +175,7 @@ pub(crate) async fn send_customer_update(
             "Choose a business record with a message thread.",
         ));
     }
-    let company = if record.spec().field("company_id").is_some() {
-        match record.cell(tx, "company_id").await? {
-            Cell::Id(id) => Some(id),
-            Cell::Null => None,
-            _ => return Err(Error::invariant("Invalid document company.")),
-        }
-    } else {
-        None
-    }
-    .or(record.env().company_id()?)
-    .ok_or_else(|| Error::user("Choose a sender company."))?;
+    let company = sending_company(tx, record).await?;
     let recipients = draft
         .email_to
         .split(',')

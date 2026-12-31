@@ -25,6 +25,8 @@ use erp_sdk::{BeginOptions, Command, Context, Orm, SUPERUSER_ID};
 use erp_testkit::TestDb;
 use tokio_postgres::types::ToSql;
 
+#[path = "support/document_layout.rs"]
+mod document_layout;
 #[path = "support/report_access.rs"]
 mod report_access;
 #[path = "support/report_frame.rs"]
@@ -496,20 +498,6 @@ async fn accounting_documents_body() {
     let b = books(&mut tx, company).await;
     let on = d(2024, 2, 10);
 
-    // Both reports are in the Print menu of journal entries.
-    let listed = erp_addon_base::report_print::printable(&mut tx, "account.move")
-        .await
-        .unwrap();
-    for (report, label) in [
-        ("account.report_invoice", "Invoice"),
-        ("account.report_move", "Journal Entry"),
-    ] {
-        assert!(
-            listed.contains(&(report.to_owned(), label.to_owned())),
-            "{listed:?}"
-        );
-    }
-
     // A posted customer invoice: a section, two product lines (one discounted, one with two
     // taxes of two groups) and a note.
     let invoice = new_move(
@@ -901,6 +889,28 @@ async fn accounting_documents_body() {
     ] {
         assert!(!page.contains(absent), "{absent}: {page}");
     }
+    // The document layout of the first company shows on its own invoice only, and is gone once
+    // cleared.
+    let foreign = printed.html;
+    let plain = print(&mut tx, "account.report_invoice", &invoice.ids(), "invoice").await;
+    document_layout::check(&plain.html, None);
+    for style in ["shaded", "bordered"] {
+        document_layout::set(&mut tx, company, Some(style)).await;
+        let keep = format!("invoice-{style}");
+        let styled = print(&mut tx, "account.report_invoice", &invoice.ids(), &keep).await;
+        document_layout::check(&styled.html, Some(style));
+        let other = print(
+            &mut tx,
+            "account.report_invoice",
+            &foreign_invoice.ids(),
+            "company-b",
+        )
+        .await;
+        assert_eq!(other.html, foreign);
+    }
+    document_layout::set(&mut tx, company, None).await;
+    let cleared = print(&mut tx, "account.report_invoice", &invoice.ids(), "invoice").await;
+    assert_eq!(cleared.html, plain.html);
     // A selection of both companies prints company by company, in the order given; one document
     // never mixes two letterheads.
     let action = erp_addon_base::report_print::find(&mut tx, "account.report_invoice")
@@ -935,6 +945,29 @@ async fn accounting_documents_body() {
     let outsider = report_access::user(&mut tx, "report-account-outsider", company, &[]).await;
     tx.commit().await.unwrap();
     let users = report_access::policy_orm(&db, &orm).await;
+
+    // The Print menu checks group membership for every action bound to journal entries.
+    let mut menu = users
+        .begin_with(
+            erp_orm::UserId::new(accountant).unwrap(),
+            Context::new().with_company_id(company),
+        )
+        .await
+        .unwrap();
+    let listed = erp_addon_base::report_print::printable(&mut menu, "account.move")
+        .await
+        .unwrap();
+    for (report, label) in [
+        ("account.report_invoice", "Invoice"),
+        ("account.report_move", "Journal Entry"),
+    ] {
+        assert!(
+            listed.contains(&(report.to_owned(), label.to_owned())),
+            "{listed:?}"
+        );
+    }
+    menu.rollback().await.unwrap();
+
     for (report, ids, title) in [
         (
             "account.report_invoice",

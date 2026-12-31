@@ -2,10 +2,18 @@
 
 Open Report Center and search by report title, a question such as “Which customers owe us money today?” or a metric such as “available funds”. Choose a business area to narrow the results. Each result opens the installed report for the current company and the selected period. Switch companies in the application header. The report screen still owns its filters, calculations, exports and drill-down actions.
 
-- **Aged Receivable** groups today's open receivables by customer and due date. It cannot reconstruct an earlier balance from the current residual. Open an aging bucket to see matching journal items.
+- **Aged Receivable** groups balances outstanding at the selected date by customer and due date. Historical balances require complete, dated reconciliation evidence in company currency. Expand a customer to see the amount at that date. Opening a bucket lists its source journal items with their current balances.
 - **Budget Availability Control** includes budgets and lines overlapping the period. It uses the amounts for each full line. Available funds equal released budget less open request reservations, outstanding order commitments and actual spending. Expand a budget and open its figures to review the source records.
 
 The report's computation time and the source's last refresh are different. Both guides explain where the data comes from. Neither source supplies a reliable refresh timestamp, so the center shows it as unknown.
+
+## Payment planning in aging
+
+The optional `provider.draft_payments` boolean applies to Aged Receivable and Aged Payable for Today or an explicit cutoff equal to the caller's current date. The report advertises `filters.draft_payments` when the option is available. Omit the option to keep the original columns and values. The [report screen](user/read-financial-reports.md#checking-payments-in-preparation), PDF and XLSX use the same provider.
+
+The measure sums each readable positive draft once by its recorded partner and original currency in the selected company. Receivables use inbound customer payments and payables use outbound vendor payments. A payment needs a readable partner and no journal entry. The date on a scheduled draft does not determine eligibility. Batch membership does not add another amount. The section has no converted grand total and contributes nothing to posted balances, invoice allocations or reminders. Its partner cells open eligible `account.payment` records. Access and eligibility are checked again at drill time.
+
+Upgrade `account_reporting` to 1.28.0 and refresh browser assets to install both optional columns. The upgrade preserves existing labels and stops on a conflicting custom provider or reserved `draft_payments` column so an administrator can review the definition.
 
 ## Assistant and MCP
 

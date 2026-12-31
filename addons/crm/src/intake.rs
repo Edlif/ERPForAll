@@ -31,6 +31,8 @@ pub struct SubmitLead {
     pub region: Option<Arc<str>>,
     #[field(char, size = 512)]
     pub next_step: Option<Arc<str>>,
+    #[field(html, string = "Internal Notes")]
+    pub description: Option<Arc<str>>,
     #[field(boolean, readonly = true)]
     pub submitted: bool,
 }
@@ -112,10 +114,26 @@ impl SubmitLead {
                     "source",
                     "region",
                     "next_step",
+                    "description",
                 ] {
                     let value = wizard.cell(tx, field).await?;
                     if !value.is_null() {
                         prospect.insert(field.into(), value);
+                    }
+                }
+                // Campaign Attribution counts by source record: use the one of this name.
+                if let Some(Cell::Str(name)) = prospect.get("source") {
+                    let pattern = name
+                        .trim()
+                        .replace('\\', "\\\\")
+                        .replace('%', "\\%")
+                        .replace('_', "\\_");
+                    let known = env
+                        .records("utm.source")?
+                        .search(tx, &Domain::condition("name", Operator::EqILike, pattern)?)
+                        .await?;
+                    if let [id] = known.ids()[..] {
+                        prospect.insert("source_id".into(), Cell::Id(id));
                     }
                 }
                 env.records("crm.lead")?.create(tx, vec![prospect]).await?;

@@ -14,6 +14,7 @@ All font bytes and each family's OFL notice come from `google/fonts` at the immu
 | Family | Included font files | Original axis suffix |
 |---|---|---|
 | Noto Sans | `NotoSans.ttf`, `NotoSans-Italic.ttf` | `[wdth,wght]` |
+| Noto Serif | `NotoSerif.ttf`, `NotoSerif-Italic.ttf` | `[wdth,wght]` |
 | Amiri | `Amiri-Regular.ttf` | None (static Regular face) |
 | Noto Naskh Arabic | `NotoNaskhArabic.ttf` | `[wght]` |
 | Noto Sans Arabic | `NotoSansArabic.ttf` | `[wdth,wght]` |
@@ -28,6 +29,9 @@ Font parser validation, actual face metadata inspection, addon-install validatio
 Noto Naskh Arabic is an additional candidate family; Noto Sans Arabic remains packaged. Its acquisition script and tool-stamped raw output are kept in the project's acquisition records, which are not part of the public source tree. No parser, shaping or text-extraction result is claimed for this candidate.
 
 A current full saved-byte verification is reproducible with `python3 addons/report_fonts/tools/verify-assets.py`. Its raw tool-stamped output, the original acquisition script and the source API responses are kept in the same acquisition records. The initial script has its original temporary-input/workspace paths and records no historical execution timestamp; the current verification supplies fresh provenance without inventing one. These are acquisition/integrity records, not rendering tests.
+
+Noto Serif is the **Serif** font of a company's Document Layout (`res.company.document_font`). A document that prints with
+it also loads Noto Sans, for the characters Noto Serif lacks.
 
 Amiri Regular is an additional Arabic candidate from the same pinned source, without replacing existing assets. Only its Regular face is packaged; Bold, Italic and BoldItalic are not included. Its acquisition evidence is kept in the same acquisition records. No shaping or extraction fix is claimed.
 

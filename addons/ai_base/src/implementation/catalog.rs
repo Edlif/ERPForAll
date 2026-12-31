@@ -306,6 +306,12 @@ pub fn coverage(addon: &str) -> Coverage {
             "Choose on the company accounting form which companies have their due recognition periods posted automatically.",
             "Start a test deferral schedule with a due period and verify that the hourly job posts it, or records its reason on the schedule.",
         ),
+        "account_exceptions" => (
+            "Accounting exceptions",
+            "account.exception.config",
+            "Choose for each company the date to check entries from, the number of findings, the amount to ignore and the journals to leave out.",
+            "Post a test entry in the company and verify that Last checked moves with the next hourly check.",
+        ),
         "purchase_mail" => (
             "Purchase collaboration",
             "purchase.order",
@@ -366,12 +372,6 @@ pub fn coverage(addon: &str) -> Coverage {
             "Associate delivery methods with the carrier dispatch process.",
             "Prepare a test transfer for its carrier and verify the shipment status in the transfer.",
         ),
-        "stock_dropshipping" => (
-            "Drop shipping",
-            "stock.route",
-            "Configure drop-ship routes and supplier information on relevant products.",
-            "Trace a test sale through supplier purchase and direct shipment to the customer.",
-        ),
         "stock_fleet" => (
             "Fleet dispatch",
             "fleet.vehicle",
@@ -387,8 +387,8 @@ pub fn coverage(addon: &str) -> Coverage {
         "stock_sms" => (
             "Delivery notifications",
             "stock.picking",
-            "Configure transfer notification channels, recipients and templates.",
-            "Validate a test transfer to an approved recipient and verify the notification outcome.",
+            "Choose the channels for which each validated delivery logs a customer text. Nothing is sent.",
+            "Validate a test delivery and check the logged text and address. Tell the customer another way.",
         ),
         "web_map" => (
             "Contact maps",
@@ -461,6 +461,12 @@ pub fn coverage(addon: &str) -> Coverage {
             "account.move",
             "Choose a test invoice and configure access to its supporting document folder.",
             "Link a supporting document to the invoice and verify the document reference on the invoice.",
+        ),
+        "documents_mail" => (
+            "File request collaboration",
+            "documents.request",
+            "Give the pilot users the Documents user right and a contact for their notifications.",
+            "Assign a test file request to a colleague and verify their to-do, then submit the file and verify that the to-do is gone.",
         ),
         "documents_hr" => (
             "Employee documents",
@@ -638,6 +644,8 @@ pub fn coverage(addon: &str) -> Coverage {
         ),
         // Monthly reporting projections have no independent business records or setup view.
         "account_htap" => return Coverage::Platform,
+        // It only marks transfers from a vendor to a customer; there is nothing to set up or to test.
+        "stock_dropshipping" => return Coverage::Platform,
         // Shared design tools and additional view types have no independent business workflow.
         "web" | "web_gantt" | "web_grid" | "theme_office_blue" | "report_fonts" | "ai_base"
         | "account_map" | "crm_grid" | "mass_mailing_grid" | "report_designer" | "view_editor"

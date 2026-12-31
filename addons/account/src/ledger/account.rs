@@ -48,7 +48,12 @@ pub struct AccountAccount {
     )]
     pub name: Option<Arc<str>>,
     /// Display name combining the company-scoped code and the account name.
-    #[field(char, compute = "_compute_display_name", string = "Display Name")]
+    #[field(
+        char,
+        compute = "_compute_display_name",
+        search_method = "_search_display_name",
+        string = "Display Name"
+    )]
     pub display_name: Option<Arc<str>>,
     /// Description.
     #[field(text, translate = true)]
@@ -150,6 +155,18 @@ pub struct AccountAccount {
         string = "Cost Center Policy"
     )]
     pub cost_center_policy: Option<Arc<str>>,
+    /// Optional draft asset class for vendor bills in the current company.
+    #[field(
+        many2one,
+        comodel = "account.asset.category",
+        company_dependent = true,
+        groups = "account.group_account_readonly",
+        check_company = true,
+        copy = false,
+        string = "Draft Asset Class on Vendor Bills",
+        help = "Choose a fixed asset class for this account in the current company. Posting a vendor bill creates a draft asset for each positive product line. Leave empty to enter assets manually."
+    )]
+    pub bill_asset_category_id: Option<RecId>,
     /// Companies that use the account.
     #[field(
         many2many,
@@ -212,8 +229,70 @@ fn text_of(value: &Option<Arc<str>>) -> &str {
     value.as_deref().unwrap_or_default()
 }
 
+/// Statements group historical postings by the account's current type. A change must
+/// satisfy the lock policy of every company whose posted items it would reclassify.
+async fn check_reclassification(
+    tx: &mut Transaction,
+    accounts: &Records,
+    kind: &str,
+) -> Result<()> {
+    use crate::locking::{JournalClass, LockCheck, LockVerdict, TaxImpact, check_lock_dates};
+    accounts.check_access(tx, Operation::Write).await?;
+    tx.flush().await?;
+    let rows = tx
+        .query(
+            "SELECT DISTINCT l.company_id,l.date
+         FROM account_move_line l JOIN account_account a ON a.id=l.account_id
+         WHERE l.account_id=ANY($1::bigint[]) AND l.parent_state='posted' AND a.account_type<>$2
+         ORDER BY l.company_id,l.date",
+            &[&accounts.ids(), &kind],
+        )
+        .await?;
+    let mut checks = Vec::with_capacity(rows.len());
+    for row in rows {
+        let company = row
+            .try_get(0)
+            .map_err(|e| Error::db(format!("Reading posting company: {e}")))?;
+        let date = row
+            .try_get(1)
+            .map_err(|e| Error::db(format!("Reading posting date: {e}")))?;
+        checks.push(LockCheck::new(
+            company,
+            date,
+            JournalClass::Other,
+            TaxImpact::None,
+        )?);
+    }
+    for verdict in check_lock_dates(tx, &checks).await? {
+        if let LockVerdict::Refused(reason) = verdict {
+            return Err(Error::validation(format!(
+                "Cannot change the account type of posted items in a closed period. {reason} Reclassify the balance with an entry in an open period."
+            )));
+        }
+    }
+    Ok(())
+}
+
 #[methods(AccountAccount, addon = "account")]
 impl AccountAccount {
+    #[constrains("bill_asset_category_id")]
+    async fn _check_bill_asset_class(
+        this: &RecordSet<AccountAccount>,
+        tx: &mut Transaction,
+    ) -> Result<()> {
+        let configured = crate::asset::bills::templates(tx, this.as_records()).await?;
+        for account in this.as_records().iter() {
+            if configured.contains_key(&account.int()?)
+                && account.cell(tx, "account_type").await? != Cell::Str("asset_fixed".into())
+            {
+                return Err(Error::validation(
+                    "Only fixed asset accounts can create assets from bills.",
+                ));
+            }
+        }
+        Ok(())
+    }
+
     /// The computed company accounts resolve dated chart mappings. Invalidate their cached
     /// results whenever an account's suitability changes.
     #[method(override)]
@@ -223,10 +302,36 @@ impl AccountAccount {
         vals: RawVals,
         sup: Super,
     ) -> Result<()> {
-        let suitability_changed = ["active", "account_type", "company_ids"]
-            .iter()
-            .any(|field| vals.contains(field) || vals.commands(field).is_some());
+        if let Some(Cell::Str(kind)) = vals.get("account_type") {
+            check_reclassification(tx, this.as_records(), kind).await?;
+        }
+        let non_asset = matches!(vals.get("account_type"), Some(Cell::Str(kind)) if kind.as_ref() != "asset_fixed");
+        let chart_changed = vals.contains("account_type")
+            || vals.contains("company_ids")
+            || vals.commands("company_ids").is_some();
+        let suitability_changed = chart_changed || vals.contains("active");
         sup.call(tx, this.as_records(), (vals,)).await?;
+        if non_asset {
+            // The type is shared. Check every company's stored setting after any simultaneous
+            // clearing of the current company's class, without exposing other companies' IDs.
+            tx.flush_model(this.as_records().model_id()).await?;
+            if !tx
+                .query(
+                    "SELECT 1 FROM account_account WHERE id=ANY($1::bigint[])
+                 AND jsonb_strip_nulls(bill_asset_category_id) <> '{}'::jsonb LIMIT 1",
+                    &[&this.ids()],
+                )
+                .await?
+                .is_empty()
+            {
+                return Err(Error::validation(
+                    "Clear the vendor bill asset class in every company before changing this fixed asset account's type.",
+                ));
+            }
+        }
+        if chart_changed {
+            crate::tax::check_inventory_accounts(tx, &[], &this.ids()).await?;
+        }
         if suitability_changed {
             // Invalidate every caller-context slot without reading or exposing other companies.
             tx.invalidate_model("res.company", Some(&crate::company::valuation::ROLE_FIELDS))
@@ -344,6 +449,40 @@ impl AccountAccount {
             out.set(index, AccountAccount::DISPLAY_NAME, label)?;
         }
         Ok(())
+    }
+
+    /// Match either component as before, and a pasted "code name" as a pair. Search the
+    /// code through its normal company-scoped field and the name in the caller's language.
+    #[search_method]
+    fn _search_display_name(
+        req: &FieldSearchRequest<'_>,
+        _ctx: &mut FieldSearchContext<'_>,
+    ) -> Result<Domain> {
+        use erp_sdk::domain::Value as D;
+        let op = req.operator().positive();
+        let value = req.operand();
+        let mut found = Domain::condition("name", op, value.clone())?
+            | Domain::condition("code", op, value.clone())?;
+        if matches!(op, Operator::Like | Operator::ILike) && !value.is_truthy() {
+            found = Domain::TRUE;
+        } else if let D::Str(label) = value
+            && let Some((code, name)) = label.trim().split_once(' ')
+            && super::code::code_is_valid(code)
+        {
+            let exact = if matches!(op, Operator::ILike | Operator::EqILike) {
+                Operator::EqILike
+            } else {
+                Operator::Eq
+            };
+            found = found
+                | (Domain::condition("code", exact, code)?
+                    & Domain::condition("name", op, name.trim_start())?);
+        }
+        Ok(if req.operator().is_negative() {
+            !found
+        } else {
+            found
+        })
     }
 
     /// A condition on the code matches the code row of the active company's tree: the row of an

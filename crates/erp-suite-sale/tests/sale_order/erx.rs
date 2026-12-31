@@ -708,6 +708,217 @@ fn erx_keeps_local_openings_and_private_coverage_when_an_order_changes_hands() {
     });
 }
 
+/// A campaign that still waits after its time, or without one, may have lost its sending job.
+#[test]
+fn my_work_shows_every_campaign_that_should_have_been_sent() {
+    run(async {
+        let (db, system, _) = cloned_sale_system().await;
+        let loaded = Box::pin(system.button_immediate_install(
+            &system.system_env(Context::new()),
+            &["erx", "mass_mailing"].map(|name| ModuleName::new(name).unwrap()),
+        ))
+        .await
+        .unwrap();
+        assert!(loaded.post_commit.is_clean());
+        let installed = loaded.orm;
+        let mut setup = erp_testkit::begin_audited_fixture(&installed, SUPERUSER_ID)
+            .await
+            .unwrap();
+        let company = world(&mut setup).await.company;
+        admin(&mut setup).await;
+        let operator = super::report_access::user(
+            &mut setup,
+            "campaign-operator",
+            company,
+            &[("erx", "group_work"), ("mass_mailing", "group_marketer")],
+        )
+        .await;
+        let campaigns = setup
+            .query(
+                "WITH list AS (INSERT INTO mailing_list(name,company_id) VALUES ('News',$1::bigint) RETURNING id,company_id),
+                 template AS (INSERT INTO mail_document_template(name,code,subject,body)
+                   VALUES ('News','mailing.news','{\"en_US\":\"News\"}','{\"en_US\":\"Hello\"}') RETURNING id)
+                 INSERT INTO mailing_mailing(name,company_id,list_id,template_id,state,scheduled_at)
+                 SELECT v.name,list.company_id,list.id,template.id,v.state,v.at FROM list,template,(VALUES
+                   ('At once','scheduled',NULL),('An hour ago','scheduled',(now() AT TIME ZONE 'UTC')-interval '1 hour'),
+                   ('Tomorrow','scheduled',(now() AT TIME ZONE 'UTC')+interval '1 day'),('Draft','draft',NULL),('Sent','queued',NULL)
+                 ) v(name,state,at) RETURNING id::bigint,name::text",
+                &[&company],
+            )
+            .await
+            .unwrap();
+        let campaign = |name: &str| {
+            campaigns
+                .iter()
+                .find(|row| row.get::<_, String>(1) == name)
+                .unwrap()
+                .get::<_, i64>(0)
+        };
+        setup.commit().await.unwrap();
+        drop(setup);
+        let orm = policy_orm(&db, &installed).await;
+        let mut tx = orm.begin(UserId::new(operator).unwrap()).await.unwrap();
+        let view = overview(&mut tx).await.unwrap();
+        let groups = view["groups"].as_array().unwrap();
+        assert_eq!(groups.len(), 1, "{view}");
+        assert_eq!(groups[0]["key"], "marketing_due");
+        assert_eq!(groups[0]["count"], 2);
+        let source = open_source(&mut tx, "marketing_due").await.unwrap();
+        assert_eq!(source["res_model"], "mailing.mailing");
+        let mut due = [campaign("An hour ago"), campaign("At once")];
+        assert_eq!(source["domain"][0], serde_json::json!(["id", "in", due]));
+        // The list that opens applies the same conditions again.
+        let listed = tx
+            .env()
+            .records("mailing.mailing")
+            .unwrap()
+            .search(
+                &mut tx,
+                &erp_sdk::Domain::from_json(&source["domain"]).unwrap(),
+            )
+            .await
+            .unwrap();
+        let mut listed = listed.ids();
+        listed.sort_unstable();
+        due.sort_unstable();
+        assert_eq!(listed, due);
+        tx.rollback().await.unwrap();
+        drop((tx, orm, installed, system));
+        db.cleanup().await.unwrap();
+    });
+}
+
+/// A journal entry of `company` with one accounting exception in each of the `states`, the last
+/// one the most certain. Returns the exceptions in that order.
+async fn exceptions(tx: &mut Transaction, company: i64, states: &[&str]) -> Vec<i64> {
+    let env = tx.env().with_company(company).unwrap();
+    let journal = RawVals::new()
+        .set_cell("name", Cell::Str("Adjustments".into()))
+        .set_cell("code", Cell::Str("ADJ".into()))
+        .set_cell("type", Cell::Str("general".into()))
+        .set_cell("company_id", Cell::Id(company));
+    let journals = env.records("account.journal").unwrap();
+    let journal = journals.create(tx, vec![journal]).await.unwrap();
+    let entry = RawVals::new().set_cell("journal_id", Cell::Id(journal.ids()[0]));
+    let entries = env.records("account.move").unwrap();
+    let entry = entries.create(tx, vec![entry]).await.unwrap();
+    tx.flush().await.unwrap();
+    tx.query(
+        "WITH found AS (INSERT INTO account_exception
+           (company_id,currency_id,move_id,kind,state,confidence,score,signature)
+           SELECT c.id,c.currency_id,$2,'amount',v.state,'high',v.n,'amount:'||v.n
+           FROM res_company c,unnest($3::text[]) WITH ORDINALITY v(state,n) WHERE c.id=$1
+           RETURNING id,score)
+         SELECT id::int8 FROM found ORDER BY score",
+        &[&company, &entry.ids()[0], &states],
+    )
+    .await
+    .unwrap()
+    .iter()
+    .map(|row| row.get(0))
+    .collect()
+}
+
+/// Exceptions wait in the finance area of their company, for those who may read them.
+#[test]
+fn my_work_counts_the_accounting_exceptions_to_review() {
+    run(async {
+        let (db, system, base) = cloned_sale_system().await;
+        // the checks ship a user, and a database takes one once it has its administrator
+        let mut setup = erp_testkit::begin_audited_fixture(&base, SUPERUSER_ID)
+            .await
+            .unwrap();
+        admin(&mut setup).await;
+        setup.commit().await.unwrap();
+        drop(setup);
+        let loaded = Box::pin(system.button_immediate_install(
+            &system.system_env(Context::new()),
+            &["erx", "account_exceptions"].map(|name| ModuleName::new(name).unwrap()),
+        ))
+        .await
+        .unwrap();
+        assert!(loaded.post_commit.is_clean());
+        let installed = loaded.orm;
+        let mut setup = erp_testkit::begin_audited_fixture(&installed, SUPERUSER_ID)
+            .await
+            .unwrap();
+        let company = world(&mut setup).await.company;
+        let companies = setup.env().records("res.company").unwrap();
+        let main = companies.browse([company]).unwrap();
+        let currency = many2one(&mut setup, &main, "currency_id").await.unwrap();
+        let second = RawVals::new()
+            .set_cell("name", Cell::Str("Second company".into()))
+            .set_cell("currency_id", Cell::Id(currency));
+        let other = companies
+            .create(&mut setup, vec![second])
+            .await
+            .unwrap()
+            .ids()[0];
+        let work = ("erx", "group_work");
+        let reader = [work, ("account", "group_account_readonly")];
+        let controller =
+            super::report_access::user(&mut setup, "controller", company, &reader).await;
+        setup
+            .env()
+            .records("res.users")
+            .unwrap()
+            .browse([controller])
+            .unwrap()
+            .write(
+                &mut setup,
+                RawVals::new().set_commands("company_ids", [Command::link(id(other))]),
+            )
+            .await
+            .unwrap();
+        let colleague = super::report_access::user(&mut setup, "colleague", company, &[work]).await;
+        // two on one document, next to those that nobody has to review any more
+        let states = ["open", "corrected", "valid", "closed", "open"];
+        let found = exceptions(&mut setup, company, &states).await;
+        exceptions(&mut setup, other, &["open"]).await;
+        setup.commit().await.unwrap();
+        drop(setup);
+
+        let orm = policy_orm(&db, &installed).await;
+        let uid = UserId::new(controller).unwrap();
+        let mut tx = orm.begin(uid).await.unwrap();
+        let view = overview(&mut tx).await.unwrap();
+        let groups = view["groups"].as_array().unwrap();
+        assert_eq!(groups.len(), 1, "{view}");
+        assert_eq!(groups[0]["key"], "finance_exceptions");
+        assert_eq!(groups[0]["domain"], "Finance");
+        assert_eq!(groups[0]["priority"], "ready");
+        assert_eq!(groups[0]["count"], 2);
+        let source = open_source(&mut tx, "finance_exceptions").await.unwrap();
+        assert_eq!(source["res_model"], "account.exception");
+        // the most certain one first, as in the review
+        let waiting = [found[4], found[0]];
+        assert_eq!(
+            source["domain"][0],
+            serde_json::json!(["id", "in", waiting])
+        );
+        let domain = erp_sdk::Domain::from_json(&source["domain"]).unwrap();
+        let listed = tx.env().records("account.exception").unwrap();
+        let listed = listed.search(&mut tx, &domain).await.unwrap();
+        assert_eq!(listed.ids(), waiting);
+        tx.rollback().await.unwrap();
+        drop(tx);
+
+        let there = Context::new().with_company_id(other);
+        let mut tx = orm.begin_with(uid, there).await.unwrap();
+        let view = overview(&mut tx).await.unwrap();
+        assert_eq!(view["groups"][0]["count"], 1, "{view}");
+        tx.rollback().await.unwrap();
+        drop(tx);
+
+        let mut tx = orm.begin(UserId::new(colleague).unwrap()).await.unwrap();
+        let view = overview(&mut tx).await.unwrap();
+        assert_eq!(view["groups"], serde_json::json!([]));
+        tx.rollback().await.unwrap();
+        drop((tx, orm, installed, base, system));
+        db.cleanup().await.unwrap();
+    });
+}
+
 async fn inbox(tx: &mut Transaction, action: Option<(i64, &str)>) -> erp_fields::Result<Json> {
     let work = tx.env().records("erx.work")?;
     let result: Value = match action {

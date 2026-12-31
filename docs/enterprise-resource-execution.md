@@ -16,7 +16,7 @@ When the Approvals menu is available, the review count opens the same approval i
 
 The top of **My work** shows groups of records that match [server-side rules](../addons/erx/src/work.rs), even if nobody assigned a reminder. Filter by business area or select work that is due or ready for review. The counts come directly from the ERP and require no AI provider.
 
-ERP ranks visible, nonempty groups starting at 1. Due work comes first, then work ready for review. Each tier follows the order of the business rules. Filtering preserves the original rank. A single group may contain several documents, and a document can match several rules. Use each group's `document_count` and `priority_rank` in integrations. Adding group counts can double-count documents.
+ERP ranks visible, nonempty groups starting at 1. Due work comes first, then work ready for review. Each tier follows the order of the business rules. Filtering preserves the original rank. A single group may contain several documents, and a document can match several rules. Use each group's `document_count` and `priority_rank` in integrations. Adding group counts can double-count documents. The accounting exceptions group counts one for each finding, so its `document_count` can be higher than the number of documents.
 
 | Business area | Due | Ready for review or action |
 | --- | --- | --- |
@@ -24,10 +24,10 @@ ERP ranks visible, nonempty groups starting at 1. Due work comes first, then wor
 | Purchasing | | Purchase orders awaiting approval, submitted purchase requests |
 | Inventory and valuation | Scheduled transfers still waiting or confirmed | Assigned transfers, submitted cost adjustments and posting changes, landed costs awaiting approval |
 | Manufacturing and quality | Released production orders and proposed supply at their scheduled start | Produced orders and pending quality checks |
-| Accounting | Posted customer invoices and vendor bills with outstanding balances, draft depreciation runs, recurring entries | |
+| Accounting | Posted customer invoices and vendor bills with outstanding balances, draft depreciation runs, recurring entries | Open [accounting exceptions](user/accounting-exceptions.md) |
 | Projects and support | Unfinished tasks and tickets due for an update | Submitted timesheet weeks |
 | People | Applicant follow-ups and my onboarding tasks | Leave requests, expense submissions and computed payroll runs |
-| Sales channels and marketing | Open point-of-sale sessions past their end time, scheduled mailings | |
+| Sales channels and marketing | Open point-of-sale sessions past their end time, campaigns still scheduled at or after their send time, or queued without one | |
 | Documents and signatures | My open file requests | Signature requests I sent that were declined |
 
 Only nonempty groups from installed, readable models appear. Most groups cover all matching documents you can read in the active company. Personal groups are marked above. Dates use the local work day and timestamps use the current instant. Other apps can still contribute assigned activities and approval requests.

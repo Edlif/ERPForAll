@@ -12,6 +12,7 @@ export interface HtmlEditorOptions {
   environment: EditorEnvironment; label: string; value: string;
   readonly?: boolean; disabled?: boolean; required?: boolean; invalid?: string;
   clipboardMode?: "rich" | "plain-text"; limits?: Partial<HtmlEditorLimits>;
+  attachImages?(files: readonly File[]): void;
   change(html: string): void | Promise<void>;
 }
 export interface HtmlEditorHandle {
@@ -30,6 +31,21 @@ const HINT = 'Type "/" for commands';
 const MARK_ORDER: Record<string, true> = {bold: true, italic: true, underline: true, strike: true};
 let menuCount = 0;
 const PRIVATE_MIME = "application/vnd.erpforall.html-editor+json";
+const imageType = /^image\/(png|jpeg|gif|webp)$/i;
+/** Only decode local raster data from the bounded, inert clipboard parse. Never request a URL. */
+function pastedImages(sources: readonly string[]): File[] {
+  const files: File[] = [];
+  for (const source of sources) {
+    const match = /^data:([^;,]+);base64,([A-Za-z0-9+/]+={0,2})$/i.exec(source);
+    if (!match || !imageType.test(match[1]!)) continue;
+    let binary: string;
+    try { binary = atob(match[2]!); } catch { continue; }
+    if (files.length >= 10) throw new ClientError("validation", "Paste up to ten embedded images at a time.");
+    const type = match[1]!.toLowerCase();
+    files.push(new File([Uint8Array.from(binary, char => char.charCodeAt(0))], `image-${files.length + 1}.${type.slice(6)}`, { type }));
+  }
+  return files;
+}
 const utf8 = (value: string): number => new TextEncoder().encode(value).length;
 const BLOCKS = "p,div,blockquote,pre,ul,ol,li,h1,h2,h3,h4,h5,h6";
 const PARAGRAPHS = new Set(["p", "pre", "h1", "h2", "h3", "h4", "h5", "h6"]);
@@ -126,7 +142,7 @@ function insertFragment(root: HTMLElement, range: Range, fragment: DocumentFragm
  * Declaration and parent import failures throw ClientError. User-event failures retain the accepted
  * document and are shown/reported through the owner's environment. Dispose with the owning view. */
 export function createHtmlEditor(options: HtmlEditorOptions): HtmlEditorHandle {
-  editorOptions(options, ["environment", "label", "value", "readonly", "disabled", "required", "invalid", "clipboardMode", "limits", "change"], "HTML editor");
+  editorOptions(options, ["environment", "label", "value", "readonly", "disabled", "required", "invalid", "clipboardMode", "limits", "change", "attachImages"], "HTML editor");
   options = {...options};
   editorEnvironment(options.environment);
   options.environment = {...options.environment};
@@ -135,6 +151,7 @@ export function createHtmlEditor(options: HtmlEditorOptions): HtmlEditorHandle {
   for (const key of ["readonly", "disabled", "required"] as const) if (options[key] !== undefined && typeof options[key] !== "boolean") throw new ClientError("validation", `HTML editor ${key} must be a boolean.`);
   if (options.invalid !== undefined) editorText(options.invalid, "HTML editor invalid message");
   if (typeof options.change !== "function") throw new ClientError("validation", "HTML editor change must be a function.");
+  if (options.attachImages !== undefined && typeof options.attachImages !== "function") throw new ClientError("validation", "HTML editor attachImages must be a function.");
   if (options.clipboardMode !== undefined && options.clipboardMode !== "rich" && options.clipboardMode !== "plain-text") throw new ClientError("validation", "HTML editor clipboard mode must be rich or plain-text.");
   const limits = htmlEditorLimits(options.limits), admitted = admitHtml(document, options.value, limits, "initial");
   const node = el("section", undefined, "html-editor"), toolbar = el("div", undefined, "html-editor-toolbar");
@@ -427,16 +444,24 @@ export function createHtmlEditor(options: HtmlEditorOptions): HtmlEditorHandle {
     safe(() => { if (!dead && current && current.generation === generation) accept(current.edit.before, undefined, current.edit.protectedContent); });
     update();
   });
-  const attachmentFailure = (): never => { throw new ClientError("unsupported", "HTML editor file paste and drop are not available here."); };
-  listen(editable, "drop", event => { event.preventDefault(); if (!dead && !options.readonly && !options.disabled) safe(attachmentFailure); });
+  const offerImages = (files: readonly File[]): void => {
+    if (!options.attachImages || !files.length) throw new ClientError("unsupported", "HTML editor file paste and drop are not available here.");
+    if (files.some(file => !file.size || !imageType.test(file.type) || /\.svgz?$/i.test(file.name))) throw new ClientError("validation", "Attach a nonempty PNG, JPEG, GIF or WebP image.");
+    options.attachImages(files);
+  };
+  listen(editable, "drop", event => {
+    event.preventDefault();
+    if (!dead && !options.readonly && !options.disabled && !composition) safe(() => offerImages(Array.from(event.dataTransfer?.files ?? [])));
+  });
   listen(editable, "dragover", event => event.preventDefault());
   listen(editable, "paste", event => {
     event.preventDefault();
     if (dead || options.readonly || options.disabled || composition || !editableRange(editable)) return;
     safe(() => {
       const data = event.clipboardData; if (!data) throw new ClientError("unsupported", "HTML clipboard data is unavailable.");
-      if (data.files.length) attachmentFailure();
+      let files = Array.from(data.files);
       let source = data.getData("text/html"), simplified = false;
+      if (files.length && (!options.attachImages || !source || options.clipboardMode === "plain-text")) { offerImages(files); return; }
       if (options.clipboardMode !== "plain-text" && data.types.includes(PRIVATE_MIME)) {
         const raw = data.getData(PRIVATE_MIME); let payload: unknown;
         if (raw.length > limits.inputBytes || utf8(raw) > limits.inputBytes) throw new ClientError("validation", "Invalid ERPForAll HTML clipboard payload.");
@@ -445,15 +470,24 @@ export function createHtmlEditor(options: HtmlEditorOptions): HtmlEditorHandle {
         source = payload.html;
       }
       let fragment: DocumentFragment;
+      const sources: string[] = [];
       if (options.clipboardMode === "plain-text" || !source) fragment = plainHtml(document, data.getData("text/plain"), limits);
-      else { const result = admitHtml(document, source, limits, "paste"); fragment = result.fragment; simplified = result.simplified; }
-      if (!fragment.childNodes.length) { if (simplified) { notice = "Pasted formatting was simplified."; update(); } return; }
-      accept(currentBefore(), () => {
+      else {
+        const result = admitHtml(document, source, limits, "paste", options.attachImages ? sources : undefined);
+        fragment = result.fragment; simplified = result.simplified;
+        // Browsers may supply the same image as both a file and HTML.
+        if (!files.length) files = pastedImages(sources);
+      }
+      if (fragment.childNodes.length) accept(currentBefore(), () => {
         const range = editableRange(editable); if (!range) return false;
         insertFragment(editable, range, fragment);
         return true;
       });
-      if (simplified) { notice = "Pasted formatting was simplified."; update(); }
+      if (simplified) {
+        notice = sources.length > files.length ? "Some images were omitted. Paste the image files to attach them." : "Pasted formatting was simplified.";
+        update();
+      }
+      if (files.length) offerImages(files);
     });
   });
   const clipboardOut = (event: ClipboardEvent, cut: boolean): void => {

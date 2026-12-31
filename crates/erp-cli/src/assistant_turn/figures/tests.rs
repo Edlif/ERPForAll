@@ -210,6 +210,18 @@ fn mixed_prose_keeps_complete_observations_between_erp_summary_and_table() {
 }
 
 #[test]
+fn dashboard_observations_keep_dotted_names_and_reject_whole_numeric_claims() {
+    let answer = super::narrative::observations(
+        "Review orders in sale.order by month. The records in project.task total 12. Follow up open orders.",
+        false,
+    );
+    assert_eq!(
+        answer,
+        "Review orders in sale.order by month. Follow up open orders."
+    );
+}
+
+#[test]
 fn numeric_fragments_code_and_tables_do_not_become_interpretation() {
     use super::narrative::interpretation;
     for unsafe_prose in [

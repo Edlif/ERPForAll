@@ -21,7 +21,9 @@ use erp_sdk::views::{
     ViewCatalogue,
     record::{ViewMode, ViewRow},
 };
-use erp_sdk::{ErrorKind, FieldSpec, FieldType, Load, ModelSpec, Operation, ValueMap, extend};
+use erp_sdk::{
+    CompanyScope, ErrorKind, FieldSpec, FieldType, Load, ModelSpec, Operation, ValueMap, extend,
+};
 
 #[extend(IrUiMenu, addon = "web")]
 struct WebIrUiMenu {}
@@ -1277,7 +1279,7 @@ async fn visible_client_actions(
 
 /// Open one client action by id (3): caller read access, a declared tag, `target = current`,
 /// no context, validated parameters.
-async fn load_client_action(
+pub(crate) async fn load_client_action(
     this: &Records,
     tx: &mut Transaction,
     wire_major: u64,
@@ -2023,6 +2025,51 @@ pub(crate) fn field_kind<'a>(model: &str, field: &'a FieldSpec) -> Result<FieldW
     Ok((kind, selection, relation, relation_field))
 }
 
+/// What the company check of a save asks of the records `field` links, as the registry resolved it,
+/// after the related model and its company field. `None` when nothing is checked, and when the check
+/// gives a picker no company to compare with: the record is a company or lists its companies, or its
+/// own company is the one of the picked record, so every choice fits. `related` says so (a batch payment
+/// has the company of its journal), or `depends` of the company field, also without a compute (a
+/// manufacturing order takes the company of its definition).
+fn company_rule<'a>(
+    env: &'a Env,
+    spec: &ModelSpec,
+    field: &FieldSpec,
+) -> Option<(&'a str, &'a str, wire::CompanyRule)> {
+    if !spec.check_company_auto || !field.check_company.is_on() {
+        return None;
+    }
+    if !field.company_dependent {
+        let Some(CompanyScope::Single { field: company, .. }) = spec.company_scope else {
+            return None;
+        };
+        let company = spec.field_by_id(company);
+        let decides = |path: &str| {
+            path.strip_prefix(field.name)
+                .is_some_and(|rest| rest.starts_with('.'))
+        };
+        if company.related.is_some_and(decides)
+            || company
+                .depends
+                .is_some_and(|paths| paths.iter().any(|path| decides(path)))
+        {
+            return None;
+        }
+    }
+    let comodel = env.registry().model(field.ty.comodel()?)?;
+    let (company, matching) = match (comodel.company_scope, comodel.company_delegation) {
+        (Some(scope), _) => (scope.field()?, scope.matching()?),
+        (None, delegation) => delegation.map(|by| (by.field, by.matching.into()))?,
+    };
+    let form = if matching.single().is_some() {
+        wire::CompanyField::CompanyId
+    } else {
+        wire::CompanyField::CompanyIds
+    };
+    let rule = wire::CompanyRule::new(form, matching.needs_parent_path(), field.company_dependent);
+    Some((comodel.name, comodel.field_by_id(company).name, rule))
+}
+
 #[derive(Serialize)]
 struct FieldMetadataPreview<'a> {
     #[serde(rename = "type")]
@@ -2033,9 +2080,15 @@ struct FieldMetadataPreview<'a> {
     selection: Option<&'a [(String, String)]>,
     relation: Option<&'a str>,
     relation_field: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    company_rule: Option<&'a wire::CompanyRule>,
 }
 
-fn preview_field<'a>(model: &str, field: &'a FieldSpec) -> Result<FieldMetadataPreview<'a>> {
+fn preview_field<'a>(
+    model: &str,
+    field: &'a FieldSpec,
+    company_rule: Option<&'a wire::CompanyRule>,
+) -> Result<FieldMetadataPreview<'a>> {
     let (kind, selection, relation, relation_field) = field_kind(model, field)?;
     Ok(FieldMetadataPreview {
         kind,
@@ -2045,6 +2098,7 @@ fn preview_field<'a>(model: &str, field: &'a FieldSpec) -> Result<FieldMetadataP
         selection,
         relation,
         relation_field,
+        company_rule,
     })
 }
 
@@ -2052,6 +2106,7 @@ struct FieldMapPreview<'a> {
     model: &'a str,
     spec: &'a ModelSpec,
     names: &'a BTreeSet<String>,
+    rules: &'a BTreeMap<&'static str, wire::CompanyRule>,
 }
 
 impl Serialize for FieldMapPreview<'_> {
@@ -2066,7 +2121,8 @@ impl Serialize for FieldMapPreview<'_> {
                 .spec
                 .field(name)
                 .ok_or_else(|| S::Error::custom("metadata field missing from registry"))?;
-            let preview = preview_field(self.model, field).map_err(S::Error::custom)?;
+            let preview = preview_field(self.model, field, self.rules.get(name.as_str()))
+                .map_err(S::Error::custom)?;
             map.serialize_entry(name, &preview)?;
         }
         map.end()
@@ -3387,6 +3443,32 @@ async fn describe_views(
         admission.extend(&mut notices, selected_notices)?;
         admission.phase("views:notices:copied");
     }
+    // What the company check of a save asks of each picker, and the record's company it compares
+    // with: the client reads that one with a form, whether or not the view shows it.
+    let mut rules = BTreeMap::new();
+    for field in all_fields.iter().filter_map(|name| spec.field(name)) {
+        let Some((comodel, company, rule)) = company_rule(env, spec, field) else {
+            continue;
+        };
+        let read = erp_sdk::FieldOp::Read;
+        if tx.has_field_access(env, comodel, company, read).await? {
+            rules.insert(field.name, rule);
+        }
+    }
+    admission.charge(crate::h18_storage::btree_storage_bytes::<
+        &'static str,
+        wire::CompanyRule,
+    >(rules.len())?)?;
+    if rules.values().any(|rule| !rule.current)
+        && serialized
+            .iter()
+            .any(|view| view.view_type == wire::ViewType::Form)
+        && tx
+            .has_field_access(env, model, "company_id", erp_sdk::FieldOp::Read)
+            .await?
+    {
+        admission.fields(&mut all_fields, vec!["company_id".to_owned()])?;
+    }
     let mut readable_fields = admission.vector::<&str>(all_fields.len())?;
     readable_fields.extend(all_fields.iter().map(String::as_str));
     if !readable_fields.is_empty() {
@@ -3444,6 +3526,7 @@ async fn describe_views(
             model,
             spec,
             names: &all_fields,
+            rules: &rules,
         }),
     )?;
     let mut catalogue_text = 0usize;
@@ -3494,34 +3577,33 @@ async fn describe_views(
             .field(&name)
             .ok_or_else(|| fail(format!("View references unknown field '{model}.{name}'.")))?;
         let (kind, selection, relation, relation_field) = field_kind(model, field)?;
-        field_descriptions.insert(
-            name.clone(),
-            wire::FieldDescription::new(
-                kind,
-                field.string.clone(),
-                field.required,
-                match field_access
-                    .get(&name)
-                    .and_then(|description| description.get("readonly"))
-                {
-                    Some(Value::Bool(_)) if create_only => {
-                        field.readonly
-                            || !tx
-                                .has_field_access(env, model, &name, erp_sdk::FieldOp::Write)
-                                .await?
-                    }
-                    Some(Value::Bool(value)) => *value,
-                    _ => {
-                        return Err(Error::invariant(
-                            "fields_get omitted the readonly access mask",
-                        ));
-                    }
-                },
-                selection.map(<[(String, String)]>::to_vec),
-                relation.map(str::to_owned),
-                relation_field.map(str::to_owned),
-            ),
+        let mut description = wire::FieldDescription::new(
+            kind,
+            field.string.clone(),
+            field.required,
+            match field_access
+                .get(&name)
+                .and_then(|description| description.get("readonly"))
+            {
+                Some(Value::Bool(_)) if create_only => {
+                    field.readonly
+                        || !tx
+                            .has_field_access(env, model, &name, erp_sdk::FieldOp::Write)
+                            .await?
+                }
+                Some(Value::Bool(value)) => *value,
+                _ => {
+                    return Err(Error::invariant(
+                        "fields_get omitted the readonly access mask",
+                    ));
+                }
+            },
+            selection.map(<[(String, String)]>::to_vec),
+            relation.map(str::to_owned),
+            relation_field.map(str::to_owned),
         );
+        description.company_rule = rules.remove(name.as_str());
+        field_descriptions.insert(name, description);
     }
     admission.charge(crate::h18_storage::btree_storage_bytes::<
         String,
@@ -3651,6 +3733,28 @@ pub(crate) async fn dashboard_description(
     })
 }
 
+/// A dashboard may only restore a menu paired with the same visible action.
+pub(crate) async fn personal_dashboard_menus(
+    env: &Env,
+    tx: &mut Transaction,
+) -> Result<std::collections::HashMap<i64, i64>> {
+    let tree = load_menus(env, tx, &mut ResponseAdmission::new()).await?;
+    Ok(tree
+        .nodes
+        .into_iter()
+        .filter_map(|node| Some((u64::from(node.id) as i64, u64::from(node.action_id?) as i64)))
+        .collect())
+}
+
+/// Load a persisted source under the same rights and view selection as a browser navigation.
+pub(crate) async fn personal_dashboard_source(
+    records: &Records,
+    tx: &mut Transaction,
+) -> Result<wire::WindowAction> {
+    let source = load_action_views(records, tx, 1, None, &mut ResponseAdmission::new()).await?;
+    Ok(source.action)
+}
+
 async fn load_action_views(
     this: &Records,
     tx: &mut Transaction,
@@ -3744,7 +3848,7 @@ struct RecordAction {
 
 /// Whether a candidate action that failed to load is passed over by [`resolve_record_action`]: one the caller may
 /// not open or whose data cannot be described; a database, concurrency or internal failure ends the call.
-fn passable(kind: ErrorKind) -> bool {
+pub(crate) fn passable(kind: ErrorKind) -> bool {
     matches!(
         kind,
         ErrorKind::Access
@@ -3753,6 +3857,34 @@ fn passable(kind: ErrorKind) -> bool {
             | ErrorKind::Missing
             | ErrorKind::ResourceExhausted
     )
+}
+
+/// Visible (menu, window action) pairs in menu order, keeping each action's first occurrence.
+fn record_action_candidates(menus: wire::MenuTree) -> Result<Vec<(i64, i64)>> {
+    let (mut order, mut seen) = (Vec::new(), BTreeSet::new());
+    // load_menus stores nodes by id. Only roots and children carry the menu sequence.
+    let mut pending = menus.roots;
+    pending.reverse();
+    while let Some(id) = pending.pop() {
+        let index = menus
+            .nodes
+            .binary_search_by_key(&id, |node| node.id)
+            .map_err(|_| Error::invariant("menu tree references a missing node"))?;
+        let node = &menus.nodes[index];
+        pending.extend(node.children.iter().rev().copied());
+        let (Some(action), Some(wire::MenuActionKind::Window)) = (node.action_id, node.action_kind)
+        else {
+            continue;
+        };
+        let action = i64::try_from(u64::from(action))
+            .map_err(|_| Error::invariant("menu action identity exceeds i64"))?;
+        if seen.insert(action) {
+            let menu = i64::try_from(u64::from(node.id))
+                .map_err(|_| Error::invariant("menu identity exceeds i64"))?;
+            order.push((menu, action));
+        }
+    }
+    Ok(order)
 }
 
 /// The first window action of the caller's visible menus (in menu order) that targets the current page, has a form
@@ -3787,21 +3919,7 @@ async fn resolve_record_action(
         Err(error) if error.kind() == ErrorKind::Access => return Ok(None),
         Err(error) => return Err(error),
     };
-    // (menu, action) in the order the client lists menus, each action once.
-    let (mut order, mut seen) = (Vec::new(), BTreeSet::new());
-    for node in &menus.nodes {
-        let (Some(action), Some(wire::MenuActionKind::Window)) = (node.action_id, node.action_kind)
-        else {
-            continue;
-        };
-        let action = i64::try_from(u64::from(action))
-            .map_err(|_| Error::invariant("menu action identity exceeds i64"))?;
-        if seen.insert(action) {
-            let menu = i64::try_from(u64::from(node.id))
-                .map_err(|_| Error::invariant("menu identity exceeds i64"))?;
-            order.push((menu, action));
-        }
-    }
+    let order = record_action_candidates(menus)?;
     if order.is_empty() {
         return Ok(None);
     }
@@ -4265,7 +4383,7 @@ mod tests {
     #[test]
     fn recovery_metadata_preview_matches_the_owned_wire_shape() {
         let pairs = vec![("normal".to_owned(), "Normal".to_owned())];
-        let preview = FieldMetadataPreview {
+        let mut preview = FieldMetadataPreview {
             kind: wire::FieldKind::Selection,
             label: "Priority",
             required: false,
@@ -4273,8 +4391,9 @@ mod tests {
             selection: Some(&pairs),
             relation: None,
             relation_field: None,
+            company_rule: None,
         };
-        let owned = wire::FieldDescription::new(
+        let mut owned = wire::FieldDescription::new(
             wire::FieldKind::Selection,
             "Priority".to_owned(),
             false,
@@ -4283,10 +4402,14 @@ mod tests {
             None,
             None,
         );
-        assert_eq!(
-            erp_sdk::serde_json::to_value(&preview).unwrap(),
-            erp_sdk::serde_json::to_value(&owned).unwrap()
-        );
+        let rule = wire::CompanyRule::new(wire::CompanyField::CompanyIds, true, false);
+        for company_rule in [None, Some(&rule)] {
+            preview.company_rule = company_rule;
+            owned.company_rule = company_rule.cloned();
+            let json = erp_sdk::serde_json::to_value(&preview).unwrap();
+            assert_eq!(json, erp_sdk::serde_json::to_value(&owned).unwrap());
+            assert_eq!(json.get("company_rule").is_some(), company_rule.is_some());
+        }
     }
 
     #[test]
@@ -4321,6 +4444,7 @@ mod tests {
             selection: None,
             relation: None,
             relation_field: None,
+            company_rule: None,
         };
         let admission = ResponseAdmission::new();
         let error = admit_field_metadata(&admission, &preview).unwrap_err();
@@ -5295,6 +5419,25 @@ mod tests {
                 .to_string()
                 .contains("Button type 'action' is unsupported")
         );
+    }
+
+    #[test]
+    fn related_actions_follow_root_and_child_sequence_before_deduplication() {
+        use wire::{MenuNode, MenuTree};
+
+        let id = |n| wire_id(n).unwrap();
+        let sales = Some(id(4));
+        let menus = MenuTree::new(
+            "1".into(),
+            vec![id(4), id(1)],
+            vec![
+                MenuNode::new(id(1), None, vec![], "Billing".into(), None, Some(id(10))),
+                MenuNode::new(id(2), sales, vec![], "Orders".into(), None, Some(id(20))),
+                MenuNode::new(id(3), sales, vec![], "Recent".into(), None, Some(id(20))),
+                MenuNode::new(id(4), None, vec![id(3), id(2)], "Sales".into(), None, None),
+            ],
+        );
+        assert_eq!(record_action_candidates(menus).unwrap(), [(3, 20), (1, 10)]);
     }
 
     #[test]

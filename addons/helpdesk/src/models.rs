@@ -21,9 +21,40 @@ pub struct Team {
     pub active: bool,
     #[field(boolean, string = "Accept portal tickets", default = false)]
     pub portal_enabled: bool,
+    #[field(boolean, string = "Accept employee tickets", default = false)]
+    pub employee_enabled: bool,
+    #[field(
+        boolean,
+        string = "Email the customer about a new ticket",
+        default = false,
+        help = "Sends a confirmation when an agent opens a ticket for a linked customer who has an email address."
+    )]
+    pub email_opened: bool,
+    #[field(
+        boolean,
+        string = "Only members see the tickets",
+        default = false,
+        help = "Agents outside the team cannot read or answer its tickets. Helpdesk managers can."
+    )]
+    pub members_only: bool,
+    #[field(
+        boolean,
+        string = "Assign tickets manually",
+        default = false,
+        help = "Leave the queue unassigned until an agent takes or assigns a ticket. Existing assignments stay in place."
+    )]
+    pub manual_assignment: bool,
+    #[field(
+        integer,
+        string = "Resolve after waiting (days)",
+        default = 0,
+        help = "Zero keeps resolution manual. Count calendar days from entering Waiting for customer or the latest support reply. A customer reply cancels the countdown."
+    )]
+    pub waiting_days: i32,
     #[field(
         many2many,
         comodel = "res.users",
+        bypass_search_access,
         relation = "helpdesk_team_user_rel",
         column1 = "team_id",
         column2 = "user_id",
@@ -88,6 +119,22 @@ pub struct Stage {
     pub sequence: i32,
     #[field(selection, selection = [("new","New"),("open","In progress"),("waiting","Waiting for customer"),("resolved","Resolved")], required = true, default = "new", index = true)]
     pub state: Option<Arc<str>>,
+}
+
+/// Ticket Type. One list for every company and team, so that counts per type compare.
+#[model(
+    name = "helpdesk.type",
+    description = "Ticket Type",
+    order = "sequence, id",
+    constraints = [("_name_unique", "unique(name)", "This ticket type already exists. It may be archived: use the Archived filter to find it.")]
+)]
+pub struct Type {
+    #[field(char, string = "Type", required = true)]
+    pub name: Option<Arc<str>>,
+    #[field(integer, string = "Sequence", default = 10)]
+    pub sequence: i32,
+    #[field(boolean, string = "Active", default = true)]
+    pub active: bool,
 }
 
 /// Routing Tag.
@@ -209,6 +256,39 @@ pub struct Ticket {
         ondelete = "restrict"
     )]
     pub partner_id: Option<RecId>,
+    /// The From address of the email that opened the ticket. It proves nothing; an agent verifies
+    /// it and links the reporter.
+    #[field(char, string = "Sent from (unverified)", readonly = true, copy = false)]
+    pub email_from: Option<Arc<str>>,
+    /// Employees who may read and answer the ticket besides its reporter. The chatter's followers
+    /// cannot say this: agents follow the tickets they work on.
+    #[field(
+        many2many,
+        comodel = "res.partner",
+        relation = "helpdesk_ticket_shared_rel",
+        column1 = "ticket_id",
+        column2 = "partner_id",
+        tracking = true,
+        copy = false,
+        string = "Shared with"
+    )]
+    pub shared_partner_ids: Vec<RecId>,
+    /// The reporter's latest message has no public answer yet.
+    #[field(
+        boolean,
+        string = "Customer replied",
+        default = false,
+        readonly = true,
+        copy = false
+    )]
+    pub customer_replied: bool,
+    /// Shows the share on the form only where it has an effect.
+    #[field(
+        boolean,
+        related = "team_id.employee_enabled",
+        string = "Team accepts employee tickets"
+    )]
+    pub team_employee_enabled: bool,
     /// Billing organization when the reporter was linked. Moving a contact to another customer
     /// organization must never grant its supervisors access to an existing support case.
     #[field(
@@ -218,6 +298,7 @@ pub struct Ticket {
         index = true,
         copy = false,
         readonly = true,
+        tracking = true,
         string = "Reporting organization"
     )]
     pub organization_id: Option<RecId>,
@@ -241,6 +322,16 @@ pub struct Ticket {
         copy = false
     )]
     pub stage_id: Option<RecId>,
+    /// What kind of request this is, for reports. Unlike the tags it never affects routing.
+    #[field(
+        many2one,
+        comodel = "helpdesk.type",
+        string = "Type",
+        index = true,
+        ondelete = "restrict",
+        tracking = true
+    )]
+    pub type_id: Option<RecId>,
     #[field(
         many2many,
         comodel = "helpdesk.tag",
@@ -305,6 +396,14 @@ pub struct Ticket {
         string = "Resolution paused at"
     )]
     pub paused_at: Option<DateTime>,
+    #[field(
+        datetime,
+        string = "Waiting since",
+        index = true,
+        readonly = true,
+        copy = false
+    )]
+    pub waiting_since: Option<DateTime>,
     #[field(
         datetime,
         readonly = true,

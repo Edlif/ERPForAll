@@ -62,6 +62,29 @@ class ApprovalChallenge extends ClientError {
   }
 }
 export type Fetcher = (input: RequestInfo | URL, init?: RequestInit) => Promise<Response>;
+interface FileReadLimit { signal: AbortSignal; maxBytes: number }
+
+/** Do not buffer an entire attachment to learn it is too large for a preview. */
+async function boundedFile(response: Response, limit: FileReadLimit): Promise<Blob> {
+  const reader = response.body?.getReader();
+  if (!reader) throw new ClientError("server", "This file has no content.");
+  const tooLarge = new ClientError("validation", `Preview supports files up to ${limit.maxBytes / 1048576} MiB.`);
+  let total = 0;
+  try {
+    if (Number(response.headers.get("Content-Length")) > limit.maxBytes) throw tooLarge;
+    // A fixed destination also bounds overhead if the response arrives in very small chunks.
+    const bytes = new Uint8Array(limit.maxBytes);
+    for (;;) {
+      limit.signal.throwIfAborted();
+      const { value, done } = await reader.read();
+      if (done) break;
+      if (total + value.byteLength > limit.maxBytes) throw tooLarge;
+      bytes.set(value, total);
+      total += value.byteLength;
+    }
+    return new Blob([bytes.subarray(0, total)], { type: response.headers.get("Content-Type") ?? "" });
+  } finally { await reader.cancel(); }
+}
 export interface CallOptions {
   readonly write?: boolean;
   readonly signal?: AbortSignal;
@@ -167,10 +190,10 @@ export class RpcClient {
     return this.file(`/erp/impex/${action}`, type, { method: "POST", headers: { "Content-Type": "application/json", "X-CSRF-Token": csrf }, body: JSON.stringify(document) });
   }
   /** GET a file of this server (a printed report, a stored attachment); a refusal is thrown with the server's sentence. */
-  getFile(path: string, type: string): Promise<{ blob: Blob; fileName: string }> {
-    return this.file(path, type, { method: "GET" });
+  getFile(path: string, type: string, limit?: FileReadLimit): Promise<{ blob: Blob; fileName: string }> {
+    return this.file(path, type, { method: "GET" }, limit);
   }
-  private async file(path: string, type: string, init: { method: string; headers?: Record<string, string>; body?: string }): Promise<{ blob: Blob; fileName: string }> {
+  private async file(path: string, type: string, init: { method: string; headers?: Record<string, string>; body?: string }, limit?: FileReadLimit): Promise<{ blob: Blob; fileName: string }> {
     const finish = this.activity?.();
     const requestId = newRequestId();
     const diagnostic = (status: number): ErrorDiagnostics => ({ endpoint: path.split("?")[0] ?? path, status, requestId });
@@ -178,7 +201,7 @@ export class RpcClient {
       let response: Response;
       try {
         response = await this.fetcher(path, {
-          ...init, credentials: "same-origin", redirect: "error", cache: "no-store",
+          ...init, ...(limit && { signal: limit.signal }), credentials: "same-origin", redirect: "error", cache: "no-store",
           headers: { ...init.headers, "Accept": type, "X-Request-Id": requestId },
         });
       } catch {
@@ -186,6 +209,10 @@ export class RpcClient {
       }
       if (response.status === 401) { this.expired(); throw new ClientError("session", "Your session has expired. Sign in again.", 401, diagnostic(401)); }
       if (!response.ok) {
+        if (limit) {
+          await response.body?.cancel();
+          throw new ClientError(response.status === 403 ? "permission" : "server", "This file is unavailable or you do not have permission to read it.", response.status, diagnostic(response.status));
+        }
         // A refusal below 500 is the server's JSON error (`message`) or a plain-text sentence, shown as sent and bounded; anything else
         // (an HTML error page, a 5xx) gets the fixed sentence, never the raw body.
         const sent = response.headers.get("Content-Type") ?? "";
@@ -201,7 +228,7 @@ export class RpcClient {
         throw new ClientError(response.status === 403 ? "permission" : response.status < 500 ? "validation" : "server", message
           || (response.status >= 500 ? "The server is temporarily unavailable. Please try again shortly." : "The download was refused. Please reload and try again."), response.status, diagnostic(response.status));
       }
-      const blob = await response.blob();
+      const blob = limit ? await boundedFile(response, limit) : await response.blob();
       if (blob.type.split(";")[0] !== type) throw new ClientError("server", "The server returned an invalid response.", response.status, diagnostic(response.status));
       return { blob, fileName: fileNameOf(response.headers.get("Content-Disposition")) };
     } finally { finish?.(); }

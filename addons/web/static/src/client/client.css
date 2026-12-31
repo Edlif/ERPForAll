@@ -1680,6 +1680,9 @@ mark.highlight { color: var(--highlight-text); }
   .client-notification-content { padding-block: 12px; }
 }
 dialog .client-notifications { position: fixed; inset-block-end: max(16px, env(safe-area-inset-bottom)); inset-inline-end: 16px; inset-block-start: auto; inset-inline-start: auto; width: auto; margin: 0; max-width: calc(100vw - 32px); max-height: min(45dvh, calc(100dvh - 32px)); }
+/* Above the footer, without taking room: on its buttons a notice hides the one just pressed, and stays while the pointer is on it. */
+.message-dialog > .client-notifications, .wizard-dialog > .client-notifications { position: relative; inset: auto 16px 12px auto; order: 1; flex: none; block-size: 0; align-content: end; overflow: visible; }
+.message-dialog > .message-dialog-footer, .wizard-dialog > .wizard-footer { order: 2; }
 .message-modal-open { overflow: hidden; }
 /* One dialog anatomy: header (title + close), body, footer with the actions right-aligned and the primary last.
    Widths: sm 420 (confirm), md 560 (form, choice), lg 760. */
@@ -2522,6 +2525,9 @@ button:has(> .button-hotkey-hint) { position: relative; }
 .erp-mail-tracking-field { font-weight: 600; }
 .erp-mail-tracking-old { text-decoration: line-through; }
 .erp-mail-tracking-arrow { display: inline-flex; align-items: center; vertical-align: middle; margin: 0 4px; color: var(--muted); }
+.erp-mail-delivery { list-style: none; margin: 4px 0 0; padding: 0; font-size: 0.85em; color: var(--muted); overflow-wrap: anywhere; }
+.erp-mail-message.is-own .erp-mail-delivery { color: var(--selected-text); }
+.erp-mail-delivery [data-state="failed"], .erp-mail-delivery [data-state="uncertain"] { color: var(--danger); }
 .erp-mail-body-failed, .erp-mail-message-error, .erp-mail-composer-error, .erp-mail-pending-error { color: var(--danger); }
 .erp-mail-message-error { margin-top: 4px; }
 
@@ -4738,6 +4744,8 @@ button.statusbar-step.is-passed:hover, button.statusbar-step:not(.is-current):ho
   .list-table th.column-choices-anchor, .x2many-table th.column-choices-anchor {
     --chooser-size: var(--column-touch-size);
   }
+  /* The touch controls give the header row its height; the default theme's text padding would come on top of it. */
+  :root:not([data-office-theme]) .list-table:has(> thead > tr > .column-choices-anchor) > thead > tr > th { padding-block: 2px; }
   .column-choices label { min-height: 44px; }
 }
 
@@ -6407,6 +6415,18 @@ button.statusbar-step.is-passed:hover, button.statusbar-step:not(.is-current):ho
 .document-viewer-stage:focus-visible { outline-offset: -3px; }
 .document-viewer-pages { display: flex; flex-direction: column; align-items: center; gap: 12px; width: max-content; min-width: 100%; min-height: 100%; padding: 16px; }
 .document-viewer-pages[hidden] { display: none; }
+.document-viewer .document-viewer-btn[hidden], .document-viewer-sheets[hidden], .document-viewer-problem [hidden] { display: none; }
+.document-viewer-sheets { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; padding: 8px 16px; background: var(--surface); border-bottom: 1px solid var(--line); }
+.document-viewer-sheets label { display: flex; align-items: center; gap: 10px; font-weight: 600; }
+.document-viewer-sheets select { width: auto; max-width: min(70vw, 20rem); min-height: 44px; }
+.document-viewer-sheets span { flex: 1 1 20rem; color: var(--muted); font-size: 13px; }
+.document-viewer-sheet { width: auto; border-spacing: 0; border-collapse: separate; background: var(--surface); font-size: 14px; font-variant-numeric: tabular-nums; }
+.document-viewer-sheet :is(td, th) { padding: 7px 10px; text-align: start; border-bottom: 1px solid var(--line); border-inline-end: 1px solid var(--line); }
+.document-viewer-sheet td { min-width: 7rem; max-width: 22rem; white-space: pre-wrap; overflow-wrap: anywhere; vertical-align: top; }
+.document-viewer-sheet th { position: sticky; background: var(--surface-subtle); font-weight: 600; text-align: center; }
+.document-viewer-sheet thead th { top: 0; z-index: 1; }
+.document-viewer-sheet tr th:first-child { inset-inline-start: 0; }
+.document-viewer-sheet thead th:first-child { z-index: 2; }
 .document-viewer-page { position: relative; flex: none; background: var(--surface); border: 1px solid var(--line); box-shadow: var(--shadow-sm); box-sizing: content-box; }
 .document-viewer-page > canvas { display: block; width: 100%; height: 100%; }
 .document-viewer-page-problem { margin: 0; padding: 16px; color: var(--danger); font-size: 13px; }
@@ -7152,12 +7172,41 @@ select.styled-select::picker-icon { display: none; }
   .settings-blocks { grid-template-columns: minmax(0, 1fr); }
 }
 
+/* Account Security uses the same controls as the parent preferences dialog. */
+.form-tab-panel > .account-security { grid-column: 1 / -1; }
+.account-security, .rpc-keys, .rpc-key-body { min-width: 0; overflow-wrap: anywhere; }
+.account-security-actions, .rpc-key-actions, .rpc-key-header, .rpc-key-list li {
+  display: flex; align-items: center; flex-wrap: wrap; gap: 8px;
+}
+.account-security-actions button { display: inline-flex; align-items: center; justify-content: center; gap: 6px; }
+.account-security-actions button[aria-expanded="true"] {
+  background: var(--selected); border-color: var(--selected-line); color: var(--selected-text);
+}
+.account-security .mcp-panel:not([hidden]), .rpc-keys { margin-block-start: 12px; padding-block-start: 12px; border-block-start: 1px solid var(--line); }
+.rpc-key-body, .rpc-key-fields { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; }
+.rpc-keys p, .rpc-key-list { margin: 0; }
+.rpc-key-body small, .rpc-key-list span { color: var(--muted); font-size: .875em; }
+.rpc-key-header, .rpc-key-list li { justify-content: space-between; }
+.rpc-key-list { list-style: none; padding: 0; }
+.rpc-key-list li { padding-block: 8px; border-block-end: 1px solid var(--line); }
+.rpc-key-list li > div { display: grid; gap: 3px; min-width: 0; flex: 1 1 14rem; }
+.rpc-keys input { min-width: 0; }
+.rpc-keys summary { cursor: pointer; color: var(--label); }
+.rpc-keys pre { white-space: pre-wrap; overflow-wrap: anywhere; font-size: .875em; margin: 8px 0 0; }
+.rpc-key-status:empty { display: none; }
+.rpc-keys .rpc-key-status:not(:empty) { margin-block-start: 8px; }
+.rpc-key-actions button.danger { color: var(--danger); border-color: var(--danger-line); background: var(--danger-bg); }
+@media (max-width: 540px) {
+  .account-security-actions button { width: 100%; }
+  .rpc-key-list li > div { flex-basis: 10rem; }
+}
+
 .mcp-connections { display: grid; gap: 8px; min-width: 0; }
 .mcp-connections [hidden] { display: none; }
-.mcp-panel, .mcp-editor, .mcp-editor label, .mcp-receipt label { display: grid; gap: 6px; }
+.mcp-panel, .mcp-editor label, .mcp-receipt label { display: grid; gap: 6px; }
 .mcp-panel { gap: 12px; }
 .mcp-connections button { justify-self: start; }
-.mcp-editor { max-width: 34rem; }
+.mcp-editor { display: flex; flex-direction: column; gap: 6px; max-width: 34rem; }
 .mcp-editor label, .mcp-receipt label { color: var(--label); }
 .mcp-editor small, .mcp-list span, .mcp-list small { color: var(--muted); }
 .mcp-editor input, .mcp-editor select, .mcp-receipt input { width: 100%; min-width: 0; }
@@ -7170,7 +7219,16 @@ select.styled-select::picker-icon { display: none; }
 .mcp-list li > div { flex: 1; display: grid; min-width: 12rem; overflow-wrap: anywhere; }
 .mcp-receipt { padding: 12px; border: 1px solid var(--selected-line); border-radius: var(--radius-panel); background: var(--selected); }
 .mcp-receipt button { margin: 6px 4px 0 0; }
-.mcp-status { margin: 0; }
+.mcp-status, .mcp-editor p { margin: 0; }
+.mcp-editor details > :not(summary) { margin: 8px 0 0; }
+.mcp-editor .mcp-step { margin-top: 8px; font-weight: 600; }
+.mcp-starts small { flex-basis: 100%; }
+.mcp-starts button { padding-inline: 9px; font-size: .86rem; }
+.mcp-editor .field-error { font-size: inherit; }
+/* A form taller than the window keeps its message in view while the field that caused it has the focus. */
+.mcp-problem:not(:empty) { position: sticky; bottom: 0; padding-block: 6px; background: var(--surface); box-shadow: 0 1.5rem var(--surface); }
+.mcp-editor :is(input, select, button) { scroll-margin-block: 3rem; }
+.mcp-editor [aria-invalid="true"] { border-color: var(--danger); }
 
 /* Managed identity and password dialogs */
 .wizard-dialog.password-dialog { width: min(28rem, calc(100vw - 1.5rem)); color: var(--text); }
@@ -7188,6 +7246,9 @@ select.styled-select::picker-icon { display: none; }
 .managed-password-reveal[aria-pressed=true] .password-eye::before { content: ""; position: absolute; width: 20px; height: 2px; background: currentColor; }
 .password-dialog .password-reset-rows { display: grid; gap: .85rem; min-width: 0; }
 .password-dialog .password-reset-rows > p { margin: 0; color: var(--muted); }
+.password-dialog .password-reset-tools { display: grid; grid-template-columns: 1fr 1fr; gap: .5rem; }
+.password-dialog .password-reset-tools > :first-child { grid-column: 1 / -1; }
+.password-dialog .password-reset-target input[type=text] { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
 .password-dialog .password-reset-target { min-inline-size: 0; margin: 0; padding: 0; border: 0; }
 .password-dialog .password-reset-target legend { font-weight: 600; padding: 0; margin-bottom: .65rem; overflow-wrap: anywhere; }
 .password-dialog > .content-sheet { padding-bottom: 1.25rem; }
@@ -7695,6 +7756,9 @@ select.styled-select::picker-icon { display: none; }
   :root:not([data-office-theme]) .list-table tbody td {
     padding-block: 8px;
   }
+  /* The toggle fills a group row and makes it as tall as a record row: 28px row action and 8px above and below. */
+  :root:not([data-office-theme]) .list-table tbody tr.list-group-row > td { padding-block: 0; }
+  :root:not([data-office-theme]) .list-group-toggle { min-height: max(44px, var(--list-row-height)); }
 
   /* Status badges, facet chips & relation tags optical refinement */
   :root:not([data-office-theme]) .status-badge {
@@ -7940,7 +8004,7 @@ select.styled-select::picker-icon { display: none; }
   :root:not([data-office-theme]) .home-menu-overlay {
     padding: 20px 16px calc(28px + env(safe-area-inset-bottom, 0px));
   }
-  :root:not([data-office-theme]) .client-notifications {
+  :root:not([data-office-theme]) :not(dialog) > .client-notifications {
     inset-inline: 12px;
     bottom: calc(12px + env(safe-area-inset-bottom, 0px));
     max-width: none;
@@ -9301,6 +9365,7 @@ select.styled-select::picker-icon { display: none; }
   }
   :root:not([data-office-theme]) .home-menu-search {
     flex: 1 1 auto;
+    min-width: 0; /* an input keeps some 20 characters of width otherwise, which pushes the buttons out of the drawer on a phone */
     width: auto;
     max-width: none;
     height: 36px;
@@ -11289,8 +11354,10 @@ select.styled-select::picker-icon { display: none; }
 }
 
 /* The current server page is also the accessible fallback for small result sets. */
-:root .table-scroll.list-results.list-window { max-height: min(70dvh, 760px); overflow: auto; overflow-anchor: none; scroll-padding-block-start: 52px; }
+/* Windowing needs a bounded box: the window below the sticky bars less the box's own margins, never under 70dvh. */
+:root .table-scroll.list-results.list-window { max-height: max(70dvh, calc(100dvh - var(--app-bar-height) - var(--control-panel-height, 61px) - 48px)); overflow: auto; overflow-anchor: none; scroll-padding-block-start: 52px; }
 :root .list-results.list-window .list-table thead th { top: 0; }
+.search-panel-main:has(> .list-window) { padding-bottom: 0; }
 .list-table .list-spacer td { padding: 0; border: 0; }
 .list-table td[tabindex]:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 .list-table th.list-filterable > .sort-button { width: calc(100% - var(--column-touch-size, 28px)); vertical-align: middle; }

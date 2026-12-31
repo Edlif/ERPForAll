@@ -55,6 +55,17 @@ This reference catalogs **every menu, ledger tool, configuration table, and fina
 
 ![A posted Cost Allocation Run distributes IT Shared Services overhead ($5,250.00) to Manufacturing Plant A and Commercial Sales based on SKF drivers.](../assets/user-manual/accounting/cost-allocation-run.webp)
 
+<a id="exceptions-menus"></a>
+## Exceptions (`Accounting → More → Exceptions`)
+
+Available when the addon **Accounting Exceptions** is installed. See [Accounting Exceptions](accounting-exceptions.md) for the types of exceptions and the review.
+
+| Menu Path | Purpose |
+| --- | --- |
+| **To Review** | Posted entries that may be wrong and wait for a decision: unusual amounts and accounts, possible duplicates of vendor documents, and changed vendor bank accounts |
+| **Overview** | A card for each company with the number and potential impact of its open exceptions |
+| **All Exceptions** | Every exception with its state, including those that were corrected, needed no action or were closed automatically |
+
 <a id="all-17-reports"></a>
 ## All 17 Accounting Reports (`Accounting → More → Reporting`)
 
@@ -72,10 +83,12 @@ This reference catalogs **every menu, ledger tool, configuration table, and fina
 | **General Ledger** | Full account-by-account transaction detail with running balances and one-click `Records behind` drill-down | Fiscal-year opening, Unfold, Show more, PDF/XLSX |
 | **Cash Flow Statement** | Operating, Investing, and Financing cash movements reconciled from opening to closing Bank & Cash balances | Single-company scope, Period, PDF/XLSX |
 | **Partner Ledger** | Receivable and payable movement and net balance grouped by Customer and Vendor | Period, Partner unfold, Drill-down, PDF/XLSX |
-| **Aged Receivable** | Open customer invoices bucketed by overdue aging intervals (`Current`, `1–30`, `31–60`, `61–90`, `>90` days) | As-of Date, Drill-down, PDF/XLSX |
+| **Aged Receivable** | Open customer invoices bucketed by overdue aging intervals (`At Date`, `1–30`, `31–60`, `61–90`, `91–120`, `Older` by default) | As-of Date, Drill-down, PDF/XLSX |
 | **Aged Payable** | Open vendor bills bucketed by overdue aging intervals for AP payment scheduling | As-of Date, Drill-down, PDF/XLSX |
 | **Tax Report** | Sales output taxes, purchase input taxes, and net tax payable/receivable grouped by tax code | Period, Tax grid breakdown, PDF/XLSX |
 | **Invoice Analysis** | Interactive **List**, **Pivot**, and **Graph** views plus summary breakdown of Customer Invoices, Credit Notes, Vendor Bills, and Refunds (`Untaxed`, `Tax`, `Total`) | Pivot/Graph switcher, Period, Company scope, PDF/XLSX |
+
+For **Aged Receivable** and **Aged Payable**, choose a past cutoff and expand a partner to see the open amount at that date, including payments already matched then. Opening the underlying journal items shows their current balances. Historical aging requires reliable dated matching records in company currency. The report refuses dates before recorded coverage, unsupported foreign currency items and ambiguous matches.
 
 ![Trial Balance confirms balanced total Debits and Credits across every statutory account.](../assets/user-manual/accounting/trial-balance.webp)
 
@@ -90,8 +103,8 @@ This reference catalogs **every menu, ledger tool, configuration table, and fina
 
 | Report | Feature Toggle | What It Shows |
 | --- | --- | --- |
-| **Analytic Report** | Controlling | Revenues and costs grouped by Analytic Plan and Cost/Profit Center |
-| **Cost Center Performance** | Controlling + Budgets | Compares **Primary/Total Actual**, **Committed**, **Budget Released**, and **Available** per Cost Center |
+| **Primary Assignment Report** | Controlling | Revenues and costs grouped by analytic dimension and Cost/Profit Center |
+| **Cost Center Performance** | Controlling + Budgets | Compares actual costs and commitments with the full amount released for each overlapping budget period. Sales do not increase **Available**. Select the entire budget period to check the remaining balance. |
 | **Asset & CIP History Sheet** | Fixed Assets & CIP | Rollforward schedule of acquisition cost, CIP additions/settlements, accumulated depreciation, and net book value with full unfold and export |
 | **Budget Availability Control** | Budgeting & AVC | Live company-wide budget table showing **Original**, **Revisions**, **Released**, **Committed**, **Actual**, **Available**, and **Utilization %** |
 
@@ -119,19 +132,22 @@ Available when **Group Consolidation** is enabled in Accounting Settings:
 | **Chart of Accounts** | Define ledger account codes, account types, currencies, and reconciliation flags |
 | **Account Tags** | Tag accounts for Cash Flow classification, tax grids, or custom dynamic report expressions |
 | **Journals** | Configure Sales, Purchase, Bank, Cash, and Miscellaneous journals with default accounts and sequences |
-| **Fiscal Periods** | Open, review, and close accounting periods by fiscal year |
-| **Ledgers** | Configure statutory and parallel management reporting ledgers (for example, `Management Reporting`) |
+| **Exception Detection** | With **Accounting Exceptions** installed: turn on the hourly check of posted entries for each company and choose what it reports. Only an Accounting Administrator sees this menu |
+| **Fiscal Periods** | Review the accounting periods of each fiscal year and whether the lock dates closed them |
+| **Ledgers** | Configure statutory and parallel management reporting ledgers (for example, `Management Reporting`). Choose the ledger of a journal before its first entry: a journal with posted entries stays in its ledger |
 | **Taxes** & **Tax groups** | Maintain percentage/fixed VAT, withholding, and sales/purchase tax rules and invoice display groupings |
+| **Exchange Rates** | Enter the ordinary (spot) exchange rates of the company, for documents, payments and expenses in another currency. Only an Accounting manager sees this menu |
+| **Tax Exchange Rates** | Enter the exchange rates that the tax authority publishes, for taxes calculated at the tax rate |
 | **Fiscal Positions** | Map domestic taxes and accounts to export, tax-exempt, or regional equivalents |
 | **Payment Terms** | Configure due-date rules and multi-installment schedules |
 | **Follow-up Levels** | Configure overdue reminder stages (for example, `First Reminder` 15d, `Second Reminder` 30d, `Final Notice` 60d) |
 | **Cash Roundings** | Define invoice/cash rounding precision, strategy, and rounding profit/loss accounts |
 | **Incoterms** | Standard international trade delivery terms (`EXW`, `FCA`, `FOB`, `CIF`, `DDP`, etc.) shown on invoices and orders |
 | **Asset Classes** | Define Fixed Asset / CIP categories with default asset, accumulated depreciation, and expense accounts plus depreciation method |
-| **Analytic Plans** | Define multi-dimensional analytic axes (for example, `Departments`, `Projects`) |
+| **Analytic Dimensions** | Define multi-dimensional analytic axes (for example, `Departments`, `Projects`) |
 | **Budget Control Profiles** | Define AVC warning and hard-stop percentage rules (for example, `80% Warn / 100% Block`) |
 | **Cost & Profit Centers** | Maintain departmental cost centers and revenue-bearing profit centers |
-| **Default Cost Center Rules** | Automatically derive default analytic/cost center splits by account prefix, partner, or product |
+| **Analytic Assignment Rules** | Automatically derive default analytic/cost center splits by account prefix, partner, or product |
 | **Statistical Key Figures** | Maintain non-financial allocation drivers (for example, `Employee Headcount (FTE)` or floor area) |
 | **Cost Allocation Cycles** | Define recurring overhead assessment/distribution cycles mapping sender cost centers to receivers via SKF or fixed shares |
 

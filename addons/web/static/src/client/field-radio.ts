@@ -151,7 +151,7 @@ export function radioControl(options: FieldControlOptions): FieldControl {
   if (field.kind === "many2one" && field.relation && options.rpc) {
     const relation = field.relation;
     options.run(async () => {
-      const effective = relationQuery(field, options.values ?? {}, options.context, options.fields);
+      const effective = relationQuery(field, options.values ?? {}, options.context, options.fields, "both", options.parentValues);
       const result = object(await options.rpc.call(relation, "web_search_read", {
         domain: effective.domain,
         specification: { display_name: {} },

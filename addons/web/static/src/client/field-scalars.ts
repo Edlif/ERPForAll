@@ -3,7 +3,7 @@ import { button, el } from "./dom.js";
 import { absentPlaceholderInput, badgeTones } from "./field-options.js";
 import { passwordModels } from "./password-flow.js";
 import { wrapPassword } from "./password-editor.js";
-import { fieldShell } from "./field-shell.js";
+import { controlDraft, fieldShell } from "./field-shell.js";
 import { icon } from "./icons.js";
 import { ClientError } from "./transport.js";
 import { t } from "./translate.js";
@@ -182,6 +182,7 @@ export function scalarControl(options: FieldControlOptions, validateAmount?: (am
     input.value = result; result = undefined; preview?.remove();
     validate(true);
   };
+  const accept = (next: unknown): void => { change(next); represented = input.value; shell.node.classList.remove("field-dirty"); };
   const validate = (commit: boolean): void => {
     result = undefined;
     shell.clear(); shell.node.classList.toggle("field-dirty", input.value !== represented);
@@ -225,12 +226,12 @@ export function scalarControl(options: FieldControlOptions, validateAmount?: (am
         const percent = parseNumeric(parsed, "float", numericLocale);
         const fraction = percent === false ? false : fractionFromPercent(percent);
         if (fraction !== false && numericKind === "integer" && !Number.isSafeInteger(fraction)) throw new ClientError("validation", "Enter a whole percentage that is a multiple of 100 for an integer field.");
-        if (commit && !field.readonly) { change(fraction); represented = input.value; }
+        if (commit && !field.readonly) accept(fraction);
         return;
       }
       const next = numeric ? numericLocale ? parseNumeric(input.value, numericKind, numericLocale) : input.value === "" ? false : Number(input.value) : input.value === "" ? false : input.value;
       if (numeric && next !== false && (typeof next !== "number" || !Number.isFinite(next) || numericKind === "integer" && !Number.isSafeInteger(next))) throw new ClientError("validation", "Enter a valid number.");
-      if (commit && !field.readonly) { change(next); represented = input.value; }
+      if (commit && !field.readonly) accept(next);
     } catch (error) { preview?.remove(); if (!(error instanceof ClientError)) throw error; shell.invalid(error.message); }
   };
   input.addEventListener("input", () => validate(false)); input.addEventListener("change", () => validate(true));
@@ -260,7 +261,7 @@ export function scalarControl(options: FieldControlOptions, validateAmount?: (am
     shell.node.append(link);
   }
   return { node: shell.node, dispose: reset,
-    captureDraft: () => input.value !== represented || !input.validity.valid ? { value: input.value, message: input.validationMessage } : undefined,
+    captureDraft: () => input.value !== represented || !input.validity.valid ? controlDraft(input) : undefined,
     restoreDraft: draft => {
       restoreTyped(input, draft.value);
       if (draft.message && input.validity.valid) shell.invalid(draft.message);

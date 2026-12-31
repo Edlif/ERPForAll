@@ -117,6 +117,165 @@ async fn book(tx: &mut Transaction, company: i64, date: Date, method: &str) {
 }
 
 #[test]
+fn a_new_book_needs_a_variance_account_under_every_costing_method() {
+    run(|| async {
+        let (db, initial) = installed(&["valuation"], false).await;
+        let mut tx = erp_testkit::begin_audited_fixture(&initial, SUPERUSER_ID)
+            .await
+            .unwrap();
+        let company = xid(&mut tx, "base", "main_company").await;
+        let first = Date::from_ymd(2024, 1, 31).unwrap();
+        book(&mut tx, company, first, "fifo").await;
+        let row = tx
+            .query(
+                "SELECT id,journal_id::int8,asset_id::int8,grni_id::int8,cogs_id::int8,adjustment_id::int8,variance_id::int8
+                 FROM stock_posting_book WHERE company_id=$1 AND published",
+                &[&company],
+            )
+            .await
+            .unwrap()
+            .remove(0);
+        let (ledger, variance): (i64, i64) = (row.get(0), row.get(6));
+        // A book published before the rule has no variance account. It can still be retired.
+        tx.execute(
+            "UPDATE stock_posting_book SET variance_id=NULL WHERE id=$1",
+            &[&ledger],
+        )
+        .await
+        .unwrap();
+        tx.invalidate_all().await.unwrap();
+        let old = tx
+            .env()
+            .records("stock.posting.book")
+            .unwrap()
+            .browse([ledger])
+            .unwrap();
+        old.write(
+            &mut tx,
+            RawVals::new()
+                .set_cell("effective_to", Cell::Date(first))
+                .set_cell("change_reason", Cell::Str("Retire the old book".into())),
+        )
+        .await
+        .unwrap();
+
+        let next = Date::from_ymd(2024, 2, 1).unwrap();
+        // The rule comes before the checks of a primary book's opening balance.
+        let mut live = RawVals::new()
+            .set_cell("name", Cell::Str("Next live book".into()))
+            .set_cell("company_id", Cell::Id(company))
+            .set_cell("effective_from", Cell::Date(next))
+            .set_cell("method", Cell::Str("fifo".into()));
+        for (index, field) in [
+            "journal_id",
+            "asset_id",
+            "grni_id",
+            "cogs_id",
+            "adjustment_id",
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            live.insert(field.into(), Cell::Id(row.get(index + 1)));
+        }
+        let live = create(&mut tx, "stock.posting.book", live).await;
+        let refused = tx
+            .savepoint(async |tx| live.call::<_, ()>(tx, "action_publish", ()).await)
+            .await
+            .unwrap_err();
+        assert!(
+            refused.to_string().contains("Cost variance account"),
+            "{refused}"
+        );
+        // The older book names the account it lacks. A draft cannot do without it, so its hint about
+        // optional accounts leaves it out.
+        for (book, lacks) in [(&old, true), (&live, false)] {
+            let guidance = book.cell(&mut tx, "account_guidance").await.unwrap();
+            assert!(
+                matches!(&guidance, Cell::Str(text)
+                    if text.contains("Vendor returns need Cost variance.") == lacks),
+                "{guidance:?}"
+            );
+        }
+        for method in [
+            "standard",
+            "average",
+            "fifo",
+            "specific",
+            "periodic_average",
+        ] {
+            let mut values = RawVals::new()
+                .set_cell("name", Cell::Str(format!("Next {method} book").into()))
+                .set_cell("company_id", Cell::Id(company))
+                .set_cell("purpose", Cell::Str("simulation".into()))
+                .set_cell("effective_from", Cell::Date(next))
+                .set_cell("method", Cell::Str(method.into()));
+            for (index, field) in [
+                "journal_id",
+                "asset_id",
+                "grni_id",
+                "cogs_id",
+                "adjustment_id",
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                values.insert(field.into(), Cell::Id(row.get(index + 1)));
+            }
+            let draft = create(&mut tx, "stock.posting.book", values).await;
+            let refused = tx
+                .savepoint(async |tx| draft.call::<_, ()>(tx, "action_publish", ()).await)
+                .await
+                .unwrap_err();
+            // Standard cost was already guarded by the table constraint, with its own message.
+            assert!(
+                method == "standard" || refused.to_string().contains("Cost variance account"),
+                "{method}: {refused}"
+            );
+            assert_eq!(
+                draft.cell(&mut tx, "published").await.unwrap(),
+                Cell::Bool(false)
+            );
+            draft
+                .write(
+                    &mut tx,
+                    RawVals::new().set_cell("variance_id", Cell::Id(variance)),
+                )
+                .await
+                .unwrap();
+            draft
+                .call::<_, ()>(&mut tx, "action_publish", ())
+                .await
+                .unwrap();
+            let today = erp_addon_base::company_calendar::business_date(&mut tx, company)
+                .await
+                .unwrap();
+            let refused = tx
+                .savepoint(async |tx| {
+                    draft
+                        .write(
+                            tx,
+                            RawVals::new()
+                                .set_cell("variance_id", Cell::Null)
+                                .set_cell("change_reason", Cell::Str("Remove the account".into()))
+                                .set_cell("change_from", Cell::Date(today)),
+                        )
+                        .await
+                })
+                .await
+                .unwrap_err();
+            assert!(
+                refused.to_string().contains("Cost variance account"),
+                "{method}: {refused}"
+            );
+        }
+        tx.rollback().await.unwrap();
+        drop(tx);
+        db.cleanup().await.unwrap();
+    });
+}
+
+#[test]
 fn adjustment_inbox_uses_the_real_manager_and_preserves_the_preparer() {
     run(|| async {
         let (db, initial) = installed(&["valuation", "approvals"], false).await;
@@ -170,6 +329,69 @@ fn adjustment_inbox_uses_the_real_manager_and_preserves_the_preparer() {
                 .await
                 .is_err()
         );
+        tx.commit().await.unwrap();
+        drop(tx);
+        // The system has no manager role and cannot withdraw this user's submission.
+        let mut tx = orm.begin(SUPERUSER_ID).await.unwrap();
+        let other = tx
+            .env()
+            .with_company(company)
+            .unwrap()
+            .records("stock.cost.adjustment")
+            .unwrap()
+            .browse([id])
+            .unwrap();
+        let denied = other
+            .call::<_, ()>(&mut tx, "action_withdraw", ())
+            .await
+            .unwrap_err();
+        assert_eq!(denied.kind(), erp_fields::ErrorKind::Validation);
+        assert!(denied.to_string().contains("Only the preparer"));
+        tx.rollback().await.unwrap();
+
+        let mut tx = orm.begin(UserId::new(manager).unwrap()).await.unwrap();
+        let pending = tx
+            .env()
+            .records("stock.cost.adjustment")
+            .unwrap()
+            .browse([id])
+            .unwrap();
+        pending
+            .call::<_, ()>(&mut tx, "action_withdraw", ())
+            .await
+            .unwrap();
+        assert_eq!(
+            tx.query(
+                "SELECT 1 FROM stock_cost_adjustment a JOIN ir_approval_request r
+             ON r.document_id=a.id AND r.target_model='stock.cost.adjustment'
+             WHERE a.id=$1 AND a.state='draft' AND a.submitted_by IS NULL AND a.write_uid=$2
+               AND r.state='cancelled' AND r.decider_id=$2 AND r.requester_id=$3",
+                &[&id, &manager, &preparer],
+            )
+            .await
+            .unwrap()
+            .len(),
+            1
+        );
+        assert!(
+            pending
+                .call::<_, ()>(&mut tx, "action_withdraw", ())
+                .await
+                .is_err()
+        );
+        tx.commit().await.unwrap();
+        drop(tx);
+        let mut tx = orm.begin(UserId::new(preparer).unwrap()).await.unwrap();
+        let draft = tx
+            .env()
+            .records("stock.cost.adjustment")
+            .unwrap()
+            .browse([id])
+            .unwrap();
+        draft
+            .call::<_, ()>(&mut tx, "action_submit", ())
+            .await
+            .unwrap();
         let row=tx.query("SELECT id,document_title,payload FROM ir_approval_request WHERE target_model='stock.cost.adjustment' AND document_id=$1 AND state='pending' AND requester_id=$2 AND document_company_id=$3",&[&id,&preparer,&company]).await.unwrap();
         assert_eq!(row.len(), 1);
         assert!(row[0].get::<_, String>(1).contains("45"));

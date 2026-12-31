@@ -16,6 +16,7 @@ PNPM_VERSION="10.34.7"
 # SHA-256 of the official tarballs (https://nodejs.org/dist/v24.22.0/SHASUMS256.txt) and of the pnpm npm
 # tarball (whose sha512 matches the registry's dist.integrity).
 NODE_SHA256_LINUX_X64="28ea0a438de9a13bd7891fd758eee6c7819ee8af5442dfd8d45bd65e56d4228c"
+NODE_SHA256_LINUX_ARM64="b7e7991d5407815adfa74a2a9cd4db683552c8ce32ff4a295c22e972849c3f5d"
 NODE_SHA256_DARWIN_ARM64="6a9724d9b50a5f22b4816cded441b5a8d9ddae546191a5e5b7efa5a5e2ee26d5"
 PNPM_SHA256="c729f6538e005d234889910466fd1c4c44affb0b28ea86d93fcf88aa1aefa694"
 
@@ -33,14 +34,16 @@ platform() {
   arch="$(uname -m)"
   case "$os/$arch" in
     Linux/x86_64) echo "linux-x64" ;;
+    Linux/aarch64|Linux/arm64) echo "linux-arm64" ;;
     Darwin/arm64) echo "darwin-arm64" ;;
-    *) die "unsupported platform $os/$arch (pinned for Linux x86_64 and macOS arm64)" ;;
+    *) die "unsupported platform $os/$arch (pinned for Linux x86_64/arm64 and macOS arm64)" ;;
   esac
 }
 
 node_sha() {
   case "$1" in
     linux-x64) echo "$NODE_SHA256_LINUX_X64" ;;
+    linux-arm64) echo "$NODE_SHA256_LINUX_ARM64" ;;
     darwin-arm64) echo "$NODE_SHA256_DARWIN_ARM64" ;;
   esac
 }

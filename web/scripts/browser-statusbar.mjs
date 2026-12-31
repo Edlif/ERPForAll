@@ -68,7 +68,7 @@ const browser = await chromium.connectOverCDP(endpoint);
 const result = { status: "FAIL", scope: "compiled client assets with explicit HTTP fixtures; not backend/auth/database acceptance", host: hostname(), time_utc: new Date().toISOString(), node: process.version, source_revision: (await readFile(path.join(root, "REVISION"), "utf8")).trim(), browser: browser.version(), browser_transport: "Moli CDP", assets: manifest.assets, checks, screenshots };
 let activePage;
 try {
-  const page = await browser.newPage(); activePage = page; page.on("pageerror", error => errors.push(error.message));
+  const page = await browser.newPage({ timezoneId: "UTC" }); activePage = page; page.on("pageerror", error => errors.push(error.message));
   for (const width of [1440, 820, 390]) {
     await page.setViewportSize({ width, height: 900 });
     persisted.phase = "review";

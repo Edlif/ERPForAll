@@ -1121,6 +1121,13 @@ The closed `mode` vocabulary is `xml`, `python`, `javascript`, `json`, `qweb`, `
 
 The widget supports Text, not Html or Char. Effective required/readonly field modifiers apply. Draft changes update record dirty state immediately; blur or Save commits pending onchange before persistence. The form retains code-editor handles across identical value echoes so typing, cursor and history remain local. Save/readback, Discard and reload establish authoritative baselines. Code contents are ordinary untrusted text; highlighting does not authorize or execute source.
 
+<a id="json-fields"></a>
+## JSON fields
+
+A Json field without a `widget` attribute gets the `json` widget: the document as read-only text, indented in a form and on one line in a list, on a card and in the lines of a one2many. It is never a text box, because a saved text would take the place of the document. To let people edit a document, ship a widget of your own for it, declared for the field type `text` (the kind a Json field has in a view description), and name it in the view. The built-in text widgets (`char`, `text`, `password`, `code` and `CopyClipboardText`) hold text only, so a view that names one on a Json field is refused.
+
+Dynamic modifiers and button conditions can read a Json field. `invisible="not issued_installments"` hides a field while the document is unset, `{}` or `[]`. A document read by a condition is limited to 4096 values, 262144 bytes of text and 16 levels of nesting; a larger one is an error, not a guess.
+
 <a id="rich-html-fields"></a>
 ## Rich HTML fields
 

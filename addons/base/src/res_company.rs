@@ -24,8 +24,9 @@ pub struct ResCompany {
     /// Active direct branches.
     #[field(one2many, comodel = "res.company", inverse_name = "parent_id")]
     pub child_ids: Vec<RecId>,
-    /// Direct branches, including archived companies.
-    #[field(one2many, comodel = "res.company", inverse_name = "parent_id", context = [("active_test", false)])]
+    /// Direct branches, including archived companies. Read-only: `child_ids` takes the edits, and
+    /// a form that holds both lists would save every new branch twice.
+    #[field(one2many, comodel = "res.company", inverse_name = "parent_id", context = [("active_test", false)], readonly = true)]
     pub all_child_ids: Vec<RecId>,
     /// Materialized path of the company hierarchy.
     #[field(char, index = true)]
@@ -143,6 +144,37 @@ pub struct ResCompany {
         string = "Paper format"
     )]
     pub paperformat_id: Option<RecId>,
+    /// The look of the title and the tables of the company's printed documents; empty: standard.
+    #[field(
+        selection,
+        selection = [("shaded", "Shaded title"), ("bordered", "Bordered tables")],
+        string = "Layout Style",
+        help = "Shaded title puts the title on a light grey band. Bordered tables draws a line around every cell. Leave empty for the standard layout."
+    )]
+    pub document_style: Option<Arc<str>>,
+    /// The font of the company's printed documents; empty: the standard sans-serif font.
+    #[field(
+        selection,
+        selection = [("serif", "Serif")],
+        string = "Font",
+        help = "Serif prints the documents in Noto Serif. Leave empty for the standard font, Noto Sans."
+    )]
+    pub document_font: Option<Arc<str>>,
+    /// A line printed under the company's name and address on every page.
+    #[field(
+        char,
+        size = 100,
+        string = "Header Text",
+        help = "One line of up to 100 characters under the company name and address on every page."
+    )]
+    pub document_header: Option<Arc<str>>,
+    /// The accent colour of printed documents as `#rrggbb`; empty: the standard colour.
+    #[field(
+        char,
+        string = "Brand Colour",
+        help = "Colour of the document title and the total. Leave empty for the standard colour."
+    )]
+    pub document_color: Option<Arc<str>>,
 }
 
 // `logo` mirrors the partner's picture the same way and declares `compute_sudo = true` for the same
@@ -180,6 +212,25 @@ async fn link_to_creators(tx: &mut Transaction, created: &Records) -> Result<()>
         .browse(users)?
         .write(tx, RawVals::new().set_commands("company_ids", links))
         .await
+}
+
+/// The contacts of those of `companies` that `name` renames: documents print the contact's name as
+/// the address of the company. Elevated like the company's address fields, which are the contact's
+/// as well: whoever may write the company need not have rights on contacts.
+async fn contacts_to_rename(
+    companies: &Records,
+    tx: &mut Transaction,
+    name: &Cell,
+) -> Result<Records> {
+    let companies = companies.sudo(true);
+    let held = companies.cells(tx, "name").await?;
+    let renamed = companies
+        .ids()
+        .into_iter()
+        .zip(held)
+        .filter(|(_, held)| held != name)
+        .map(|(id, _)| id);
+    companies.browse(renamed)?.related(tx, "partner_id").await
 }
 
 #[methods(ResCompany, addon = "base")]
@@ -450,7 +501,21 @@ impl ResCompany {
             }
             None => records.browse([])?,
         };
+        let name = vals.get("name").filter(|_| !vals.contains("partner_id"));
+        let contacts = match name {
+            Some(name) => Some((contacts_to_rename(records, tx, name).await?, name)),
+            None => None,
+        };
         sup.call(tx, records, (vals.clone(),)).await?;
+        if let Some((contacts, name)) = contacts {
+            for ids in contacts.ids().chunks(1000) {
+                let vals = RawVals::new().set_cell("name", name.clone());
+                contacts
+                    .browse(ids.iter().copied())?
+                    .write(tx, vals)
+                    .await?;
+            }
+        }
         if archives && !descendants.is_empty() {
             // Direct children recurse through normal overrides; preflight above included the entire tree.
             let direct = records.related(tx, "all_child_ids").await?;
@@ -493,6 +558,32 @@ impl ResCompany {
                 }
                 Cell::Bool(true) => {}
                 _ => return Err(Error::validation("Company active must be a boolean.")),
+            }
+        }
+        Ok(())
+    }
+
+    /// The colour goes into the style of a printed document and the header text has one line there.
+    #[constrains("document_color", "document_header")]
+    async fn _check_document_layout(
+        this: &RecordSet<ResCompany>,
+        tx: &mut Transaction,
+    ) -> Result<()> {
+        for color in this.mapped(tx, ResCompany::DOCUMENT_COLOR).await? {
+            let Some(color) = color.filter(|color| !color.is_empty()) else {
+                continue;
+            };
+            let hex = color.strip_prefix('#').unwrap_or_default();
+            if hex.len() != 6 || !hex.bytes().all(|c| c.is_ascii_hexdigit()) {
+                return Err(Error::validation(format!(
+                    "Brand Colour: \"{color}\" is not a colour. Write # and six hexadecimal \
+                     digits, for example #086d71."
+                )));
+            }
+        }
+        for header in this.mapped(tx, ResCompany::DOCUMENT_HEADER).await? {
+            if header.is_some_and(|header| header.contains(char::is_control)) {
+                return Err(Error::validation("Header Text must be one line of text."));
             }
         }
         Ok(())

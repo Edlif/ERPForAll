@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 //! Business documents use the native approval receipt, stage signatures and inbox. Source
 //! adapters validate their own transition before applying it in the review transaction.
+use erp_addon_base::approval_request::announce;
 use erp_sdk::{
-    Operation, PrincipalKind, ValueMap,
+    Operation, PrincipalKind, SUPERUSER_ID, ValueMap,
     prelude::*,
     serde_json::{Value as Json, json},
 };
@@ -117,6 +118,7 @@ async fn user_identity(tx: &mut Transaction, id: i64) -> Result<Option<i64>> {
 }
 
 /// Publish the source's current submitted cycle; callers authorize the submission on the source.
+/// The reviewers of the first stage are told when a person submits.
 pub async fn submit(
     tx: &mut Transaction,
     source: &Records,
@@ -124,6 +126,20 @@ pub async fn submit(
     requester: i64,
     title: &str,
     stages: &[Stage],
+) -> Result<i64> {
+    submit_bound(tx, source, company, requester, title, stages, None).await
+}
+
+/// A fixed-stage adapter may bind a review to the precise source revision.
+/// Other reviews keep the random per-cycle payload.
+pub(crate) async fn submit_bound(
+    tx: &mut Transaction,
+    source: &Records,
+    company: i64,
+    requester: i64,
+    title: &str,
+    stages: &[Stage],
+    fingerprint: Option<&str>,
 ) -> Result<i64> {
     let submitter =
         (source.env().principal().kind() != PrincipalKind::System).then(|| source.env().uid());
@@ -134,6 +150,7 @@ pub async fn submit(
         Origin {
             requester,
             submitter,
+            fingerprint,
         },
         title,
         stages,
@@ -159,6 +176,7 @@ pub async fn restore(
         Origin {
             requester,
             submitter: None,
+            fingerprint: None,
         },
         title,
         stages,
@@ -167,16 +185,17 @@ pub async fn restore(
     .await
 }
 
-struct Origin {
+struct Origin<'a> {
     requester: i64,
     submitter: Option<i64>,
+    fingerprint: Option<&'a str>,
 }
 
 async fn publish(
     tx: &mut Transaction,
     source: &Records,
     company: i64,
-    origin: Origin,
+    origin: Origin<'_>,
     title: &str,
     stages: &[Stage],
     completed: &[(i64, i64)],
@@ -207,14 +226,13 @@ async fn publish(
         let steps = Json::Array(stages_json(tx, stages).await?);
         let position = i32::try_from(completed.len() + 1).map_err(db)?;
         let inserted = tx.query(
-            "WITH seed AS (SELECT gen_random_uuid()::text AS token)
-             INSERT INTO ir_approval_request(
+            "INSERT INTO ir_approval_request(
                 requester_id,document_owner_id,document_id,document_company_id,document_title,
                 document_stages,payload,target_model,target_method,companies,excluded,current_step,state,document_submitter_id)
-             SELECT $1,$1,$2,$3,$4,$5,encode(sha256(convert_to(token,'UTF8')),'hex'),
+             VALUES ($1,$1,$2,$3,$4,$5,coalesce($9::text,encode(sha256(convert_to(gen_random_uuid()::text,'UTF8')),'hex')),
                 $6,'_approval_apply',jsonb_build_array($3::bigint),'[]',$7,'pending',$8
-               FROM seed RETURNING id",
-            &[&owner, &id, &company, &title, &steps, &model, &position, &origin.submitter],
+             ) RETURNING id",
+            &[&owner, &id, &company, &title, &steps, &model, &position, &origin.submitter, &origin.fingerprint],
         ).await?;
         let request: i64 = inserted[0].try_get(0).map_err(db)?;
         let mut signers = std::collections::BTreeSet::new();
@@ -229,6 +247,9 @@ async fn publish(
             ).await?;
         }
         invalidate(tx).await?;
+        if origin.submitter.is_some() {
+            announce(tx, request).await?;
+        }
         Ok(request)
     }).await
 }
@@ -261,6 +282,7 @@ pub async fn refresh(
             return Err(Error::invariant("Invalid current approval stage."));
         }
         next[..signed].clone_from_slice(&old[..signed]);
+        let reassigned = next[signed] != old[signed];
         let owner = user_identity(tx, owner.unwrap_or_default()).await?;
         tx.execute(
             "UPDATE ir_approval_request SET document_stages=$2,document_owner_id=$3 WHERE id=$1",
@@ -268,6 +290,9 @@ pub async fn refresh(
         )
         .await?;
         invalidate(tx).await?;
+        if reassigned {
+            announce(tx, req).await?;
+        }
     }
     Ok(())
 }
@@ -493,6 +518,9 @@ pub(crate) async fn decide_request(
             crate::native::ensure_no_overlap(tx,model,company).await?;
             source.call::<_, ()>(tx, "_approval_apply", (i64::from(step), approve, reason.to_owned())).await?;
         }
+        if approve && revision.is_some() {
+            keep_later_reviewers(tx, id, step, actor).await?;
+        }
         let next=(step+1..=stage_count).find(|n|skipped.as_ref().and_then(|s|s.get(n.to_string())).is_none());
         let next_state = match (approve, next.is_none()) {
             (false, _) => "denied",
@@ -513,6 +541,59 @@ pub(crate) async fn decide_request(
         if revision.is_some() && next_state != "pending" {
             erp_addon_base::approval_request::automation::schedule(tx, id).await?;
         }
-        invalidate(tx).await
+        invalidate(tx).await?;
+        announce(tx, id).await
     }).await
+}
+
+/// Refuse a signature when the later steps can only be completed with this reviewer. Nobody signs
+/// twice, so the request would wait for a reviewer who does not exist. The candidates are those
+/// the inbox will offer (`document_scopes.sql` in Base).
+async fn keep_later_reviewers(tx: &mut Transaction, id: i64, step: i32, actor: i64) -> Result<()> {
+    let rows = tx
+        .query(
+            "WITH RECURSIVE stages(n,stage) AS (
+                SELECT e.n,e.stage FROM ir_approval_request r,
+                     jsonb_array_elements(r.document_stages) WITH ORDINALITY e(stage,n)
+                WHERE r.id=$1 AND e.n>$2::int AND r.skipped_steps->>(e.n::text) IS NULL
+             ), roles(n,gid) AS (
+                SELECT n,(stage->>'group')::bigint FROM stages WHERE stage->>'group' IS NOT NULL
+                UNION SELECT n,jsonb_array_elements_text(stage->'group_ids')::bigint FROM stages
+                UNION SELECT g.n,i.gid FROM roles g JOIN res_groups_implied_rel i ON i.hid=g.gid
+             )
+             SELECT ARRAY(SELECT u.id FROM res_users u
+                    JOIN res_company_users_rel m ON m.user_id=u.id AND m.cid=r.document_company_id
+                    WHERE u.active AND NOT u.share AND u.id<>$3 AND u.id IS DISTINCT FROM r.requester_id
+                      AND u.id IS DISTINCT FROM r.document_owner_id AND u.id IS DISTINCT FROM r.document_submitter_id
+                      AND NOT EXISTS(SELECT FROM ir_approval_decision d WHERE d.request_id=r.id AND d.reviewer_id=u.id)
+                      AND (coalesce(s.stage->'user_ids' @> to_jsonb(u.id),false) OR EXISTS(
+                          SELECT FROM roles g JOIN res_groups_users_rel rel ON rel.gid=g.gid
+                          WHERE g.n=s.n AND rel.uid=u.id)))
+             FROM stages s JOIN ir_approval_request r ON r.id=$1 ORDER BY s.n",
+            &[&id, &step, &SUPERUSER_ID.get()],
+        )
+        .await?;
+    let candidates = rows
+        .iter()
+        .map(|row| row.try_get::<_, Vec<i64>>(0).map_err(db))
+        .collect::<Result<Vec<_>>>()?;
+    let others = candidates
+        .iter()
+        .map(|users| {
+            users
+                .iter()
+                .copied()
+                .filter(|user| *user != actor)
+                .collect()
+        })
+        .collect::<Vec<Vec<i64>>>();
+    let complete = |steps: &[Vec<i64>]| {
+        crate::routing::independent_reviewers(&steps.iter().map(Vec::as_slice).collect::<Vec<_>>())
+    };
+    if complete(&candidates) && !complete(&others) {
+        return Err(Error::validation(
+            "You are also needed for a later step of this request. Ask another reviewer to sign this step.",
+        ));
+    }
+    Ok(())
 }

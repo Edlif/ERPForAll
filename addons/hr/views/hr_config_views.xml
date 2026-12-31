@@ -581,7 +581,10 @@
           </group>
           <group>
             <field name="update_contract_end"/>
-            <field name="archive_employee"/>
+            <field name="archive_employee" readonly="linked_user == 'admin' and not archive_employee" force_save="1"/>
+            <field name="archive_user" invisible="linked_user not in ('archive', 'shared', 'required')"
+                   readonly="linked_user == 'required' and archive_employee" force_save="1"/>
+            <field name="linked_user" invisible="not linked_user or linked_user == 'archive'"/>
           </group>
         </group>
         <group string="Departure Notes">

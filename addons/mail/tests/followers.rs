@@ -1218,6 +1218,224 @@ async fn insert_followers_update_adds_subtypes_and_never_removes() {
     h.cleanup().await.unwrap();
 }
 
+/// The partners that follow ticket `id`, and the personal notifications about it as subject, body,
+/// author, notified partner, fan-out requests and explicit recipients, who may read the message.
+async fn assigned_state(tx: &mut Transaction, id: i64) -> (Vec<i64>, Vec<Notice>) {
+    let rows = tx
+        .query(
+            "SELECT partner_id::int8 FROM mail_followers WHERE res_model = $1 AND res_id = $2 \
+             ORDER BY 1",
+            &[&TICKET, &id],
+        )
+        .await
+        .unwrap();
+    let followers = rows.iter().map(|row| row.get(0)).collect();
+    let rows = tx
+        .query(
+            "SELECT m.subject::text, m.body::text, m.author_id::int8, r.partner_id::int8, \
+             (SELECT count(*) FROM mail_delivery_request d WHERE d.message_id = m.id), \
+             (SELECT count(*) FROM mail_message_res_partner_rel e WHERE e.mail_message_id = m.id) \
+             FROM mail_message m JOIN mail_message_notified_rel r ON r.message_id = m.id \
+             WHERE m.model = $1 AND m.res_id = $2 AND m.message_type = 'user_notification' \
+             ORDER BY m.id",
+            &[&TICKET, &id],
+        )
+        .await
+        .unwrap();
+    let notices = rows
+        .iter()
+        .map(|row| {
+            (
+                row.get(0),
+                row.get(1),
+                row.get(2),
+                row.get(3),
+                row.get(4),
+                row.get(5),
+            )
+        })
+        .collect();
+    (followers, notices)
+}
+
+type Notice = (String, String, Option<i64>, i64, i64, i64);
+
+#[tokio::test]
+async fn an_assignee_follows_the_record_and_is_notified_unless_it_is_their_own_choice() {
+    let h = Harness::builder([
+        &erp_addon_base::ADDON,
+        &erp_addon_mail::ADDON,
+        &support::ADDON,
+    ])
+    .precommit_hook(erp_addon_mail::notification::DELIVERY_HOOK)
+    .build()
+    .await
+    .unwrap();
+    let mut tx = h.begin_audited().await.unwrap();
+    tx.install_event_schema().await.unwrap();
+    let assignee = user_with_partner(&mut tx).await;
+    let colleague = partner(&mut tx, "Colleague").await;
+    tx.flush().await.unwrap();
+    tx.execute(
+        "INSERT INTO res_users (id, name, login, active, partner_id, share) VALUES \
+         (43, 'Colleague', 'colleague', true, $1, false), (44, 'Gone', 'gone', false, $1, false)",
+        &[&colleague],
+    )
+    .await
+    .unwrap();
+    let mut tickets = Vec::new();
+    for name in [
+        "Repair <A>",
+        "By a colleague",
+        "Own",
+        "Import",
+        "Data",
+        "Quiet",
+        "Gone",
+        "Large handover",
+    ] {
+        tickets.push(ticket(&mut tx, name).await);
+    }
+    let flag = |key: &'static str| vec![(key, Value::Bool(true))];
+    for (index, actor, user, context) in [
+        // the superuser has no contact, and a default of the caller's screen is not for these rows
+        (
+            0,
+            1_i64,
+            42_i64,
+            vec![
+                ("default_name", Value::str("Renamed")),
+                ("default_partner_ids", Value::list([Value::Int(colleague)])),
+            ],
+        ),
+        (1, 43, 42, Vec::new()),
+        (2, 42, 42, Vec::new()),
+        (3, 1, 42, flag("import_file")),
+        (4, 1, 42, flag("install_mode")),
+        (5, 1, 42, flag("tracking_disable")),
+        (6, 1, 44, Vec::new()),
+        (7, 1, 42, vec![("mail_assigned_count", Value::Int(4097))]),
+    ] {
+        let env = tx.env().with_user(actor).with_context(context);
+        ticket_of(&env, tickets[index])
+            .call::<_, ()>(&mut tx, "_notify_assigned", (user,))
+            .await
+            .unwrap();
+    }
+    tx.commit().await.unwrap();
+    drop(tx);
+    let mut tx = h.begin().await.unwrap();
+    let notice = |subject: &str, body: &str, author| -> Vec<Notice> {
+        vec![(subject.into(), body.into(), author, assignee, 1, 0)]
+    };
+    let expected = [
+        (
+            vec![assignee],
+            notice(
+                "Assigned to you: Repair <A>",
+                "<p>Assigned to you: Repair &lt;A&gt;</p>",
+                None,
+            ),
+        ),
+        (
+            vec![assignee],
+            notice(
+                "Assigned to you: By a colleague",
+                "<p>Assigned to you: By a colleague</p>",
+                Some(colleague),
+            ),
+        ),
+        (vec![assignee], Vec::new()),
+        (vec![assignee], Vec::new()),
+        (Vec::new(), Vec::new()),
+        (Vec::new(), Vec::new()),
+        (Vec::new(), Vec::new()),
+        (vec![assignee], Vec::new()),
+    ];
+    for (id, expected) in tickets.iter().zip(expected) {
+        assert_eq!(assigned_state(&mut tx, *id).await, expected, "ticket {id}");
+    }
+    tx.rollback().await.unwrap();
+    drop(tx);
+    h.cleanup().await.unwrap();
+}
+
+#[tokio::test]
+async fn the_assignee_of_more_records_than_one_transaction_may_announce_follows_them_silently() {
+    let h = harness().await;
+    let mut tx = h.begin().await.unwrap();
+    let assignee = user_with_partner(&mut tx).await;
+    let rows = tx
+        .query(
+            "INSERT INTO test_mail_ticket (name) SELECT 'Bulk' FROM generate_series(1, 4097) \
+             RETURNING id::int8",
+            &[],
+        )
+        .await
+        .unwrap();
+    let ids: Vec<i64> = rows.iter().map(|row| row.get(0)).collect();
+    let tickets = tx.env().records(TICKET).unwrap().browse(ids).unwrap();
+    tickets
+        .call::<_, ()>(&mut tx, "_notify_assigned", (42_i64,))
+        .await
+        .unwrap();
+    tx.flush().await.unwrap();
+    let row = tx
+        .query(
+            "SELECT (SELECT count(*) FROM mail_followers WHERE partner_id = $1), \
+             (SELECT count(*) FROM mail_message WHERE message_type = 'user_notification')",
+            &[&assignee],
+        )
+        .await
+        .unwrap();
+    assert_eq!((row[0].get(0), row[0].get(1)), (4097_i64, 0_i64));
+    tx.rollback().await.unwrap();
+    drop(tx);
+    h.cleanup().await.unwrap();
+}
+
+/// A call may submit more approval requests than one transaction may announce. The requests are
+/// saved and the notices above the limit are left out.
+#[tokio::test]
+async fn approval_requests_above_the_limit_of_one_transaction_are_not_announced() {
+    let h = Harness::builder([
+        &erp_addon_base::ADDON,
+        &erp_addon_mail::ADDON,
+        &support::ADDON,
+    ])
+    .precommit_hook(erp_addon_mail::notification::DELIVERY_HOOK)
+    .build()
+    .await
+    .unwrap();
+    let mut tx = h.begin_audited().await.unwrap();
+    tx.install_event_schema().await.unwrap();
+    user_with_partner(&mut tx).await;
+    tx.flush().await.unwrap();
+    let requests = tx.env().records("approval.request.view").unwrap();
+    for id in 1..=4097_i64 {
+        requests
+            .browse([id])
+            .unwrap()
+            .call::<_, ()>(
+                &mut tx,
+                "_notify_users",
+                (vec![42_i64], format!("To review: {id}")),
+            )
+            .await
+            .unwrap();
+    }
+    tx.commit().await.unwrap();
+    let told: i64 = tx
+        .query("SELECT count(*) FROM mail_delivery_request", &[])
+        .await
+        .unwrap()[0]
+        .get(0);
+    assert_eq!(told, 4096);
+    tx.rollback().await.unwrap();
+    drop(tx);
+    h.cleanup().await.unwrap();
+}
+
 #[tokio::test]
 async fn writing_message_partner_ids_follows_and_unfollows() {
     let h = harness().await;

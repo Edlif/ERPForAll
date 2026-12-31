@@ -143,6 +143,7 @@
         <field name="measure"/>
         <field name="control_date"/>
         <field name="quality_state" widget="badge" options="{'tone_warning': ['none'], 'tone_success': ['pass'], 'tone_danger': ['fail']}"/>
+        <field name="release_status" widget="badge" options="{'tone_warning': ['pending'], 'tone_success': ['released'], 'tone_danger': ['held', 'denied'], 'tone_muted': ['cancelled']}"/>
       </list>
     </field>
   </record>
@@ -154,9 +155,14 @@
       <form string="Quality Check">
         <header>
           <button name="do_measure" type="object" string="Check Measurement" class="oe_highlight" invisible="test_type != 'measure' or quality_state != 'none'"/>
-          <button name="do_pass" type="object" string="Pass" class="oe_highlight" invisible="quality_state != 'none'"/>
+          <button name="do_pass" type="object" string="Pass" class="oe_highlight" invisible="test_type == 'measure' or quality_state != 'none'"/>
           <button name="do_fail" type="object" string="Fail" invisible="quality_state != 'none'"/>
-          <button name="action_release_hold" type="object" string="Release Quality Hold" groups="stock.group_stock_manager" invisible="quality_state != 'fail' or released_at"/>
+          <button name="action_release_hold" type="object" string="Release Quality Hold" groups="stock.group_stock_manager" invisible="quality_state != 'fail' or released_at or release_status == 'pending'"/>
+          <button name="action_approve_release" type="object" string="Approve Release" class="oe_highlight" groups="stock.group_stock_manager"
+                  invisible="not can_review_release" context="{'release_cycle': release_cycle}" confirm="Release this hold for the documented correction?"/>
+          <button name="action_withdraw_release" type="object" string="Withdraw Release" groups="stock.group_stock_manager"
+                  invisible="release_status != 'pending'" context="{'release_cycle': release_cycle}" confirm="Withdraw this review and keep the transfer on hold?"/>
+          <button name="action_approval_history" type="object" string="Release History" invisible="not release_cycle"/>
           <button name="action_create_alert" type="object" string="Create Quality Alert" invisible="quality_state != 'fail'"/>
           <field name="quality_state" widget="statusbar" statusbar_visible="none,pass,fail"/>
         </header>
@@ -175,26 +181,29 @@
               <field name="point_id" readonly="1"/>
             </group>
             <group>
-              <field name="test_type" readonly="quality_state != 'none'"/>
+              <field name="test_type" readonly="point_id or quality_state != 'none'"/>
               <field name="team_id" readonly="quality_state != 'none'"/>
               <field name="company_id" readonly="quality_state != 'none'"/>
               <field name="measure" readonly="quality_state != 'none'" invisible="test_type != 'measure'"/>
-              <field name="norm" readonly="1" invisible="test_type != 'measure'"/>
-              <field name="tolerance_min" readonly="1" invisible="test_type != 'measure'"/>
-              <field name="tolerance_max" readonly="1" invisible="test_type != 'measure'"/>
+              <field name="norm" readonly="point_id or quality_state != 'none'" invisible="test_type != 'measure'"/>
+              <field name="tolerance_min" readonly="point_id or quality_state != 'none'" invisible="test_type != 'measure'"/>
+              <field name="tolerance_max" readonly="point_id or quality_state != 'none'" invisible="test_type != 'measure'"/>
               <field name="control_date" readonly="1"/>
               <field name="user_id" readonly="1"/>
             </group>
           </group>
           <group>
-            <field name="release_note" invisible="quality_state != 'fail'" readonly="released_at" placeholder="Record the corrective action and reason for release"/>
+            <field name="release_cycle" invisible="1"/>
+            <field name="can_review_release" invisible="1"/>
+            <field name="release_status" invisible="quality_state != 'fail'" widget="badge" options="{'tone_warning': ['pending'], 'tone_success': ['released'], 'tone_danger': ['held', 'denied'], 'tone_muted': ['cancelled']}"/>
+            <field name="release_note" invisible="quality_state != 'fail'" readonly="released_at or release_status == 'pending'" placeholder="Record the corrective action and reason for release"/>
             <field name="released_by" readonly="1" invisible="not released_at"/>
             <field name="released_at" readonly="1" invisible="not released_at"/>
           </group>
           <notebook>
             <page name="worksheet" string="Worksheet &amp; Notes">
               <group>
-                <field name="worksheet_notes" placeholder="Record inspection findings, measurements or defect notes..."/>
+                <field name="worksheet_notes" readonly="release_status == 'pending'" placeholder="Record inspection findings, measurements or defect notes..."/>
               </group>
             </page>
           </notebook>

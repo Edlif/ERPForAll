@@ -43,6 +43,10 @@ async fn login_http_verifies_proxy_and_form_csrf() {
         .await
         .unwrap();
     assert_eq!(broken_response.status(), StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(
+        broken_response.headers()["strict-transport-security"],
+        "max-age=86400"
+    );
     // The public error renderer intentionally hides the internal startup detail. Assert its
     // complete user message; surrounding branded HTML/layout belongs to the renderer's tests.
     let broken_html = String::from_utf8(
@@ -329,7 +333,7 @@ async fn login_http_verifies_proxy_and_form_csrf() {
 /// The proxy token written into the fixture configuration.
 const PROXY_TOKEN: &str = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
 
-/// The fixture server configuration (authenticated proxy, `https://erp.example.test`), the
+/// The fixture server configuration (authenticated HTTPS proxy by default), the
 /// published fixture assets, the hashed path of the first blob and its gzip form.
 struct Fixture {
     _dir: tempfile::TempDir,
@@ -340,6 +344,15 @@ struct Fixture {
 }
 
 fn fixture() -> Fixture {
+    fixture_with_transport(
+        "public_origin='https://erp.example.test'\n\
+         proxy_mode='authenticated'\n\
+         trusted_proxies=['127.0.0.1']\n\
+         proxy_token_file='proxy'",
+    )
+}
+
+fn fixture_with_transport(transport: &str) -> Fixture {
     let dir = tempfile::tempdir().unwrap();
     for (file, text) in [
         ("runtime", "postgres://runtime:dummy@127.0.0.1/test"),
@@ -349,7 +362,17 @@ fn fixture() -> Fixture {
         fs::write(dir.path().join(file), text).unwrap();
         fs::set_permissions(dir.path().join(file), fs::Permissions::from_mode(0o600)).unwrap();
     }
-    fs::write(dir.path().join("server.toml"), "database='test'\ndatabase_url_file='runtime'\nowner_database_url_file='owner'\nbind='127.0.0.1:0'\npublic_origin='https://erp.example.test'\nportal_return_paths=['/portal/tickets/']\nproxy_mode='authenticated'\ntrusted_proxies=['127.0.0.1']\nproxy_token_file='proxy'\naddons_path=['addons']\nassets_manifest='manifest.json'\n").unwrap();
+    let config = format!(
+        "database='test'\n\
+         database_url_file='runtime'\n\
+         owner_database_url_file='owner'\n\
+         bind='127.0.0.1:0'\n\
+         {transport}\n\
+         portal_return_paths=['/portal/tickets/']\n\
+         addons_path=['addons']\n\
+         assets_manifest='manifest.json'\n"
+    );
+    fs::write(dir.path().join("server.toml"), config).unwrap();
     let digest = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855";
     let entries: Vec<_> = [("js", "text/javascript; charset=utf-8"), ("css", "text/css; charset=utf-8")].into_iter().map(|(ext, mime)| {
         let path = format!("client.{digest}.{ext}");
@@ -513,31 +536,32 @@ fn assert_no_cleanup(headers: &axum::http::HeaderMap) {
 }
 
 #[tokio::test]
+async fn direct_http_does_not_enable_strict_transport_security() {
+    let world = support::world().await;
+    let fixture = fixture_with_transport("public_origin='http://localhost'\nproxy_mode='direct'");
+    let router = published_app(&fixture, &Arc::new(world.auth));
+    let request = Request::builder()
+        .uri("/erp/login")
+        .body(Body::empty())
+        .unwrap();
+    let (status, headers, _) = send(&router, request).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(!headers.contains_key("strict-transport-security"));
+}
+
+#[tokio::test]
 async fn logout_and_login_pages_send_their_header_classes() {
     let world = support::world().await;
     let alice = support::user_with_password(&world.h, "alice", "alice-pw").await;
     let fixture = fixture();
     let origin = fixture.config.origin().to_owned();
     let auth = Arc::new(world.auth);
-    let app = Arc::new(
-        WebApp::new_with_store(
-            Arc::clone(&fixture.config),
-            Arc::clone(&auth),
-            asset_store(),
-        )
-        .unwrap()
-        .with_assets(
-            "elang-1",
-            erp_server::web::AssetAdmission::Published(Arc::clone(&fixture.published)),
-        )
-        .unwrap(),
-    );
-    app.set_login_available(true);
-    let router = app.router("127.0.0.1".parse().unwrap());
+    let router = published_app(&fixture, &auth);
 
     // An anonymous workspace request can only reach the login document.
     let (status, headers, _) = send(&router, get("/erp", None)).await;
     assert_eq!(status, StatusCode::SEE_OTHER);
+    assert_eq!(headers["strict-transport-security"], "max-age=86400");
     let destination = headers["location"].to_str().unwrap();
     assert_eq!(destination, "/erp/login?redirect=%2Ferp");
 
@@ -546,6 +570,11 @@ async fn logout_and_login_pages_send_their_header_classes() {
     for address in ["/erp/login", destination] {
         let (status, headers, html) = send(&router, get(address, None)).await;
         assert_eq!(status, StatusCode::OK);
+        assert_eq!(
+            headers.get_all("strict-transport-security").iter().count(),
+            1
+        );
+        assert_eq!(headers["strict-transport-security"], "max-age=86400");
         let nonce = import_map_nonce(&html);
         assert_eq!(
             headers["content-security-policy"],

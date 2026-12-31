@@ -23,13 +23,20 @@ Tax amount and repartition percentages use exact decimal values. Send decimal st
 
 Creating a tax without distributions generates one base and one tax row for each document kind. Supply both invoice and refund changes in one parent operation: each side needs exactly one base row, at least one tax row, matching ordered types and percentages, and the required positive/negative totals. Direct child operations must leave the owning definitions valid too. A repartition row always has an owning tax, and its company follows that owner.
 
+The **Include in Inventory Cost** flag (`capitalize_stock_tax`) defaults to false. It applies only to
+fully non-recoverable purchase taxes with a non-negative rate. Both distributions must exclude tax closing
+and negative shares. A tax item needs either no account or an expense account available to the tax's company.
+Once `_is_used` reports a reference, including a purchase order, duplicate the tax for a different setting.
+
 The database-wide System Parameter `account.tax_repartition_lines_max` defaults to 16 lines per tax and document kind, including the base row. Its floor is 2 and hard bound 64. An administrator can change it in Technical > System Parameters. Account 1.10 carries an existing global Taxes setting into that parameter during upgrade.
 
 Company fiscal country and the price-inclusion default are fields on the company. The address-country fallback follows `company.partner_id.country_id`, because the current base model stores the address country on its company contact. A tax may override price inclusion.
 
 No standalone taxes or groups are installed: chart/localization packs supply jurisdiction-specific definitions. Create a matching tax group before a tax when no chart has been loaded. Reference data is described in `odoo/addons/account/data/template/account.tax-generic_coa.csv` and `account.tax.group-generic_coa.csv`; these reference records are not copied into the addon.
 
-The used probe is an overridable model method. A referencing addon must extend it before introducing a relation that makes a tax used. The delete guard calls it and advises archiving a used definition. The foundation has no move or reconciliation references, so real usage detection remains incomplete until the journal-item and reconciliation integrations extend it.
+The used probe is an overridable model method. A referencing addon must extend it before introducing a relation that makes a tax used. The delete guard calls it and advises archiving a used definition. Accounting reports the taxes of journal items and of the tax items they made; Sales and Purchase add the taxes of their order lines. The three `tax_ids` relations also restrict the deletion in the database, and they read archived taxes, so an archived tax stays on every order, draft and posted entry that has it. Give a new relation to `account.tax` on a document line the same two attributes: `context = [("active_test", false)]` and `ondelete = "restrict"`.
+
+While a posted entry carries a tax, a write that changes how it calculates is refused: the amount, the amount type, price inclusion (also through the company default), the two base flags, the percentages of its distribution and, when a tax of the company tree affects the base of later ones, the sequence. A credit note calculates the tax again and has to repeat the original. The accounts, tags and labels may change. For a new rate, copy the tax, change the copy and archive the old one. `copy` repeats the distribution and gives the copy a name of its own, such as `VAT 11% (copy)`; it does not copy the taxes that the original replaces.
 
 The audit trail records call identity, actor and targets through the existing core. Durable old/new repartition history belongs to the tax change-history integration and the core value-carrying change record. The current registry cannot track translated fields; translated tax-name capture is deferred explicitly. Do not claim tax change history from the foundation alone.
 
@@ -39,6 +46,17 @@ The audit trail records call identity, actor and targets through the existing co
 Install or upgrade `account` through the normal module lifecycle and verified addon identity receipts. Schema sync creates the new tables and source-name index; existing companies receive the excluded-price default. This does not load a chart. Configure the company's fiscal country, create an appropriate tax group, then create taxes. A missing country or group is refused rather than replaced by invented jurisdiction data.
 
 Existing account/journal records remain in place. This foundation requires no accounting-private history migration. If schema sync finds duplicate active source keys in a later imported database, repair the definitions explicitly before retrying; do not disable the index or silently rename records. A serialization failure during concurrent distribution edits is handled by the existing transaction retry boundary.
+
+<a id="exchange-rate-of-a-tax"></a>
+## Exchange rate of a tax
+
+`exchange_rate` says how the tax reaches company currency on a document in another currency: `document` (the default, also when empty) or `tax`, the rate of type `tax` that is valid on the document's `tax_date`, else on its invoice date. See [Rate types](money-currency.md#rate-types) for how long a rate is valid.
+
+For `tax` the invoice line sync calculates each line once more with its price, and the amount of a fixed tax, at the tax rate, and rounds like the company currency. The amounts in the document currency do not change. The tax items store `tax_rate`, `tax_rate_date` (the first day of the rate) and `tax_rate_base`; one item of type `tax_exchange` books the difference from the document rate on the company's exchange gain or loss account. The sync writes these fields and this item as the system and refuses them from everybody else.
+
+`own_tax_rate` tells whether a document has such a tax. While the rate or an account is missing, the tax stays at the document rate and `tax_rate_note` holds the reason, which posting returns as its error. The value at the document rate is converted again only when the amounts, the currency or the accounting date change, like every other item. A credit note linked to an original takes the rate and the amounts from the original's tax items. A document with verified issued tax items keeps those items, so its taxes must use `document`.
+
+Accountants (`account.group_account_user`) enter these rates in the action `account.action_tax_exchange_rates`, whose context sets the type. Their access row on `res.currency.rate` covers rates of type `tax` that belong to a company. A permission is checked before a write only, so the `write` of the rate checks it once more when the type or the company changes. Rates of other types, rates without a company and the rate types themselves need `base.group_system`.
 
 <a id="extension-boundaries"></a>
 ## Extension boundaries

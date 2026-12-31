@@ -33,6 +33,8 @@ Clicking **Project** in the app switcher opens **Project Overview** (`Project �
 2. Click any KPI card to filter the grouped task table immediately; click it again to clear the filter.
 3. Expand any project group (for example, *Website Redesign* or *Warehouse Move*) to inspect task **Priority**, **Title**, **Project**, **Assignees**, **Customer**, **Deadline**, **Tags**, **Stage**, and **Status**, or click **+ New** to create a task directly.
 
+Tasks of an archived project leave the Overview, **Tasks**, **My Tasks** and **Planning**. The **Tasks** button of the archived project still opens them.
+
 ![Project Overview combines open, overdue, unassigned, and priority KPI cards with a task table grouped by project.](../assets/user-manual/project/project-overview.webp)
 
 <a id="projects-and-stages"></a>
@@ -41,6 +43,7 @@ Clicking **Project** in the app switcher opens **Project Overview** (`Project �
 1. Open **Project → Projects** to browse active projects in **Kanban** or **List** view, each displaying its customer, planned start and end dates, tags, open task count, and total task count.
 2. Click **+ New** (Project Managers only) to create a project:
    * Enter the project **Name**, optional **Customer**, **Project Manager**, **Start Date**, **End Date**, **Tags**, **Color**, **Company**, and rich-text **Description**.
+   * **Company** starts as your active company, and **Project Manager** starts as your own user. Change or clear either one before you save.
    * When saved without custom stages, ERPForAll automatically copies the template stages (**New**, **In Progress**, **Done**, and **Cancelled**, with the last two marked folded) so every project owns its own stage sequence independently.
 3. Open **Project → Configuration → Stages** to adjust template stages (stages without a project) or customize a specific project's stages and sort order. Open **Project → Configuration → Tags** to manage unique project and task tags (such as *Design*, *Operations*, or *Customer Review*).
 4. On any project form, click the **Tasks** smart button to inspect all tasks belonging to that project.
@@ -54,11 +57,13 @@ Clicking **Project** in the app switcher opens **Project Overview** (`Project �
    * ERPForAll records **Last Stage Update** automatically.
    * Moving an open task to a new stage resets its status back to **In Progress**, while **Done** and **Cancelled** tasks preserve their terminal status.
    * Every task belonging to a project must stay in one of that project's own stages; clearing the stage or picking a stage from another project is refused.
+   * Moving a task to another project puts it in that project's first unfolded stage and clears its milestone, because a milestone belongs to one project. A milestone moves to another project only when none of its tasks stay behind.
 
 ![The Project Tasks Kanban board groups tasks by each project's workflow stages with live status counters and card actions.](../assets/user-manual/project/project-tasks-kanban.webp)
 
 4. Open any task form (for example, *Draw the page wireframes*) to edit full details and manage **Subtasks**:
    * Set **Priority** (star icon for important tasks), **Assignees**, **Customer**, **Deadline**, **Tags**, **Stage**, **Status**, and **Description**.
+   * Open the **Blocked By** tab to list the tasks that must finish first. While one of them is open, the card, the list and the form show a red **Blocked** mark, and the **Blocked** filter finds the task. The mark only informs: you can still move or finish the task.
    * Open the **Subtasks** tab to add child tasks. A new subtask without an explicit project automatically inherits its parent task's project and company, starts in that project's first unfolded stage, and inherits its customer from the parent task or project. Circular parent-child chains are blocked automatically.
 
 ![A task form combines stage, status, assignees, deadline, tags, chatter, and a dedicated Subtasks tab for breaking down deliverables.](../assets/user-manual/project/project-task-form.webp)
@@ -68,8 +73,10 @@ Clicking **Project** in the app switcher opens **Project Overview** (`Project �
 
 * **Deadline Calendar**: Switch to the **Calendar** view from **Project → Tasks** to review upcoming task deadlines across days, weeks, or months.
 * **Chatter & Activities**: Both projects and tasks include a chatter pane for team messages, followers, scheduled follow-up activities, file attachments, and automatic field-change history (tracking changes to project, stage, assignees, customer, priority, status, and deadline).
+* **Assignees**: Whoever is assigned to a task follows it from then on and gets the notification *Assigned to you* with its name, unless they assigned themselves. A person who is removed from **Assignees** stops following the task. Tasks from an imported file, and the tasks of one change that makes more than 4096 assignments, get their followers without a notification for each one.
+* **Restricted Projects**: A project whose **Visibility** is **Invited followers** opens only for its followers and for Project Managers. Add the person named as **Project Manager**, and everybody who updates its tasks, as followers. An assignee who does not follow the project can read the assigned task and log time on it, but not change it.
 * **Multi-Company Visibility**:
-  * A project or task with no **Company** set is visible across all companies.
+  * A project or task with no **Company** set is visible across all companies. To share a new project this way, clear its **Company**.
   * A project with a **Company** set—and every task belonging to that project—is visible only within that company. Changing a project's company keeps all of its tasks synchronized to the same company.
 
 <a id="troubleshooting"></a>

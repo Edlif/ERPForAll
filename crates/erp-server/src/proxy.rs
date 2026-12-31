@@ -28,6 +28,10 @@ impl ProxyGate {
     pub fn direct() -> Self {
         Self(Mode::Direct)
     }
+    /// ServerConfig only admits authenticated proxies with an HTTPS public origin.
+    pub(crate) fn requires_https(&self) -> bool {
+        matches!(&self.0, Mode::Authenticated { .. })
+    }
     /// Construct the trusted-peer boundary with a dedicated 32-byte lowercase hex token.
     /// # Errors
     /// Empty/duplicate peers or invalid secret material.

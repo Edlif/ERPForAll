@@ -48,6 +48,10 @@ fn addons_dir() -> PathBuf {
 
 /// A fresh database with `account` installed.
 async fn install() -> (TestDb, Orm) {
+    install_with("account").await
+}
+
+async fn install_with(module: &str) -> (TestDb, Orm) {
     let db = TestDb::create().await.unwrap();
     let mut index = AddonIndex::new(true);
     index.add_dev_path(addons_dir());
@@ -76,6 +80,7 @@ async fn install() -> (TestDb, Orm) {
             &erp_addon_product::ADDON,
             &erp_addon_analytic::ADDON,
             &erp_addon_account::ADDON,
+            &erp_addon_account_htap::ADDON,
         ])
         .require_core_tables(erp_addon_base::partner_hierarchy::core_tables())
         .require_core_tables(erp_security::auth::core_tables())
@@ -86,7 +91,7 @@ async fn install() -> (TestDb, Orm) {
         .unwrap();
     let env = init.orm.env(SUPERUSER_ID, Context::new());
     let outcome =
-        Box::pin(system.button_immediate_install(&env, &[ModuleName::new("account").unwrap()]))
+        Box::pin(system.button_immediate_install(&env, &[ModuleName::new(module).unwrap()]))
             .await
             .unwrap();
     (db, outcome.orm)
@@ -287,6 +292,67 @@ async fn books(tx: &mut Transaction, company: i64) -> Books {
         bank: journal(tx, company, "Dash Bank", "bank", Some(bank_account)).await,
         general: journal(tx, company, "Dash Misc", "general", None).await,
     }
+}
+
+#[test]
+fn bank_transactions_to_reconcile_are_in_the_currency_of_their_journal() {
+    big_stack(foreign_bank_card);
+}
+
+async fn foreign_bank_card() {
+    let (db, orm) = install().await;
+    let mut tx = orm.begin(SUPERUSER_ID).await.unwrap();
+    let main = xml_id(&mut tx, "base", "main_company").await;
+    let own = id_of(
+        &mut tx,
+        &format!("SELECT currency_id::int8 FROM res_company WHERE id = {main}"),
+    )
+    .await;
+    let foreign = id_of(
+        &mut tx,
+        &format!("SELECT min(id)::int8 FROM res_currency WHERE id <> {own}"),
+    )
+    .await;
+    for (name, code, currency) in [
+        ("Home bank", "HOMEBANK", None),
+        ("Foreign bank", "FOREIGNBANK", Some(foreign)),
+    ] {
+        let cash = account(&mut tx, main, code, "asset_cash").await;
+        let id = journal(&mut tx, main, name, "bank", Some(cash)).await;
+        if let Some(currency) = currency {
+            records(&tx, main, "account.journal")
+                .browse(vec![id])
+                .unwrap()
+                .write(
+                    &mut tx,
+                    RawVals::new().set_cell("currency_id", Cell::Id(currency)),
+                )
+                .await
+                .unwrap();
+        }
+        let rows = [12_000, 500]
+            .map(|amount| {
+                RawVals::new()
+                    .set_cell("journal_id", Cell::Id(id))
+                    .set_cell("payment_ref", text("Transfer"))
+                    .set_cell("amount", dec(amount))
+            })
+            .to_vec();
+        create(
+            &records(&tx, main, "account.bank.statement.line"),
+            &mut tx,
+            rows,
+        )
+        .await;
+        let card = card(&mut tx, main, id).await.unwrap();
+        let open = stat(&card, "To Reconcile");
+        assert_eq!(open["count"], 2);
+        assert_eq!(amount(&open["amount"]), Decimal::from(12_500));
+        assert_eq!(open["currency_id"], currency.unwrap_or(own), "{card}");
+        assert_eq!(stat(&card, "Balance")["currency_id"], own, "{card}");
+    }
+    tx.rollback().await.unwrap();
+    db.cleanup().await.unwrap();
 }
 
 #[test]
@@ -520,11 +586,16 @@ async fn user(tx: &mut Transaction, main: i64, login: &str, company: i64, groups
 
 #[test]
 fn cards_follow_the_reader_company_and_access() {
-    big_stack(cards_follow_the_reader_company_and_access_body);
+    big_stack(|| cards_follow_the_reader_company_and_access_body("account"));
 }
 
-async fn cards_follow_the_reader_company_and_access_body() {
-    let (db, orm) = install().await;
+#[test]
+fn daily_cards_follow_the_reader_company_and_access() {
+    big_stack(|| cards_follow_the_reader_company_and_access_body("account_htap"));
+}
+
+async fn cards_follow_the_reader_company_and_access_body(module: &str) {
+    let (db, orm) = install_with(module).await;
     let mut tx = erp_testkit::begin_audited_fixture(&orm, SUPERUSER_ID)
         .await
         .unwrap();

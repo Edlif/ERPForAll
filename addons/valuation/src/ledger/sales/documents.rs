@@ -141,17 +141,14 @@ pub(crate) async fn invoice(invoices: &Records, tx: &mut Transaction, date: Date
                 let mut part = Part {
                     delivery: credit.try_get(0).map_err(decode)?,
                     lot: credit.try_get(1).map_err(decode)?,
-                    qty: credit.try_get(3).map_err(decode)?,
-                    value: credit.try_get(4).map_err(decode)?,
+                    qty: credit.try_get(8).map_err(decode)?,
+                    value: credit.try_get(9).map_err(decode)?,
                 };
-                let mut take = remaining.min(part.qty);
-                if part.delivery.is_some() {
-                    let returned: Decimal = credit.try_get(8).map_err(decode)?;
-                    if returned <= Decimal::ZERO {
-                        continue;
-                    }
-                    take = take.min(returned);
+                if part.qty <= Decimal::ZERO {
+                    continue;
                 }
+                let billed: Decimal = credit.try_get(3).map_err(decode)?;
+                let mut take = remaining.min(billed).min(part.qty);
                 if let Some(selection) = &mut choices {
                     take = selection
                         .take(credit.try_get::<_, Option<&str>>(2).map_err(decode)?, take)?;
@@ -159,15 +156,15 @@ pub(crate) async fn invoice(invoices: &Records, tx: &mut Transaction, date: Date
                 if take.is_zero() {
                     continue;
                 }
-                if credit.try_get::<_, Date>(9).map_err(decode)? > date {
+                if credit.try_get::<_, Date>(7).map_err(decode)? > date {
                     return Err(Error::validation(
                         "The credit date precedes a cost posting on the billed units.",
                     ));
                 }
                 let historical = Accounts {
-                    interim: credit.try_get(5).map_err(decode)?,
-                    cogs: credit.try_get(6).map_err(decode)?,
-                    center: credit.try_get(7).map_err(decode)?,
+                    interim: credit.try_get(4).map_err(decode)?,
+                    cogs: credit.try_get(5).map_err(decode)?,
+                    center: credit.try_get(6).map_err(decode)?,
                     ..accounts
                 };
                 sale.post(
@@ -289,7 +286,12 @@ async fn estimates(
         let qty: Decimal = row.try_get(0).map_err(decode)?;
         let value: Decimal = row.try_get(1).map_err(decode)?;
         if qty > Decimal::ZERO {
-            average = Some(value.checked_div(qty).ok_or_else(arithmetic)?);
+            average = Some(
+                value
+                    .max(Decimal::ZERO)
+                    .checked_div(qty)
+                    .ok_or_else(arithmetic)?,
+            );
         }
     }
     let average = match average {

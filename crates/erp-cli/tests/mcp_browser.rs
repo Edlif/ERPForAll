@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
-//! The account owner reviews, checks and revokes a connection on an isolated tenant.
+//! The account owner creates, uses and revokes MCP and JSON-2 credentials on an isolated tenant.
 #![allow(
     clippy::unwrap_used,
     clippy::expect_used,
@@ -48,6 +48,10 @@ fn connect_ai_lifecycle() {
             .unwrap();
         runtime.block_on(f.native.client.execute("INSERT INTO ir_config_parameter(key,value) VALUES ('base.enable_programmatic_api_keys','True') ON CONFLICT (key) DO UPDATE SET value=EXCLUDED.value",&[])).unwrap();
         let mut browser = node("browser-mcp-connections.mjs")
+            // Disable inherited Playwright and HTTP diagnostics while credentials are in use.
+            .env_remove("DEBUG")
+            .env_remove("PWDEBUG")
+            .env_remove("NODE_DEBUG")
             .stdin(Stdio::piped())
             .spawn()
             .unwrap();
@@ -62,7 +66,7 @@ fn connect_ai_lifecycle() {
         .unwrap();
         assert!(
             browser.wait().unwrap().success(),
-            "Failed MCP browser lifecycle"
+            "Failed MCP or JSON-2 browser lifecycle"
         );
     });
 }

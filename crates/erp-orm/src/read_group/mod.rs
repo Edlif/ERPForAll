@@ -204,6 +204,63 @@ impl ReadGroupingSets {
 }
 
 impl Records {
+    /// Validate a grouped read before substituting a company-keyed aggregate.
+    /// Returns None for unsupported restrictions or overrides. An empty successful
+    /// scope means unrestricted. The caller must still apply the query domain.
+    ///
+    /// # Errors
+    /// Propagates normal group planning, access and flush errors.
+    pub async fn prepare_company_summary(
+        &self,
+        tx: &mut Transaction,
+        args: &ReadGroup,
+    ) -> Result<Option<Vec<i64>>> {
+        use erp_domain::{Operator, Value as Literal};
+        if !tx.dispatch().is_base_method(self.model_id(), "_read_group")
+            || self.spec().field("active").is_some()
+            || self.spec().field("x_active").is_some()
+        {
+            return Ok(None);
+        }
+        let Plan::Statement(prepared) = plan(tx, self, args).await? else {
+            return Ok(None);
+        };
+        let rule =
+            tx.access_predicate(self.env(), self.model_id(), crate::access::Operation::Read)?;
+        let companies = if rule.is_true() {
+            Vec::new()
+        } else {
+            let Some(c) = rule
+                .as_condition()
+                .filter(|c| c.field_expr() == "company_id")
+            else {
+                return Ok(None);
+            };
+            let positive = |v: &Literal| match v {
+                Literal::Int(id) if *id > 0 => Some(*id),
+                _ => None,
+            };
+            let ids: Option<Vec<i64>> = match (c.operator(), c.value()) {
+                (Operator::In, Literal::Param(erp_domain::PrincipalParam::CompanyIds)) => Some(
+                    tx.companies_now(self.env())?
+                        .iter()
+                        .map(|id| id.get())
+                        .collect(),
+                ),
+                (Operator::Eq, v) => positive(v).map(|id| vec![id]),
+                (Operator::In, Literal::List(v)) => v.iter().map(positive).collect(),
+                (Operator::In, Literal::Set(v)) => v.iter().map(positive).collect(),
+                _ => None,
+            };
+            let Some(ids) = ids.filter(|ids| !ids.is_empty()) else {
+                return Ok(None);
+            };
+            ids
+        };
+        flush_read_inputs(tx, &prepared.fields).await?;
+        Ok(Some(companies))
+    }
+
     /// `_read_group`: grouped values and aggregates in one statement, through the method chain
     /// (an addon may override it). Relational group values are one-record recordsets (empty for
     /// the empty group) sharing one prefetch set per column.

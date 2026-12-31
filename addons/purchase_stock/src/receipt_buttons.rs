@@ -3,11 +3,16 @@
 //! "Purchase Order" on the receipt. Both show only documents the caller may read; backorders of
 //! the linked receipt count with it.
 
+use std::collections::{BTreeMap, BTreeSet};
+
+use erp_addon_purchase::line::PurchaseOrderLine;
 use erp_addon_purchase::order::PurchaseOrder;
 use erp_addon_purchase::{counts, flat, readable_links, window};
 use erp_addon_stock::StockPicking;
 use erp_sdk::Operation;
 use erp_sdk::prelude::*;
+
+use super::received_quantity::{order_lines, unreceived};
 
 /// Order id, receipt id: the linked receipt and its backorders.
 const ORDER_PICKINGS: &str = "SELECT l.order_id::int8, l.picking_id::int8 FROM purchase_stock_receipt_link l \
@@ -34,16 +39,105 @@ const PICKING_ORDERS: &str = "SELECT l.picking_id::int8, l.order_id::int8 FROM p
     JOIN stock_warehouse_transfer_stage stage ON stage.root_id=l.picking_id
     WHERE stage.picking_id=ANY($1)";
 
+/// Evaluate each line in its own unit. Surplus on one line cannot cover another one.
+fn receipt_status(lines: impl Iterator<Item = (Decimal, Decimal)>) -> Option<&'static str> {
+    let mut any = false;
+    let mut received = false;
+    let mut outstanding = false;
+    for (ordered, actual) in lines {
+        if ordered > Decimal::ZERO {
+            any = true;
+            received |= actual > Decimal::ZERO;
+            outstanding |= actual < ordered;
+        }
+    }
+    match (any, received, outstanding) {
+        (false, _, _) => None,
+        (_, false, _) => Some("pending"),
+        (_, _, true) => Some("partial"),
+        _ => Some("full"),
+    }
+}
+
 /// `purchase.order` with the count of its receipts.
 #[extend(PurchaseOrder, addon = "purchase_stock")]
 pub struct PurchaseOrderReceipts {
+    /// Progress of stock receipts, independent of invoice status and the order lock.
+    #[field(
+        selection,
+        selection = [
+            ("pending", "Pending Receipt"),
+            ("partial", "Partially Received"),
+            ("full", "Fully Received")
+        ],
+        compute = "_compute_receipt_status",
+        string = "Receipt Status"
+    )]
+    pub receipt_status: Option<Arc<str>>,
     /// How many readable receipts the order has, backorders included.
     #[field(integer, compute = "_compute_receipt_count", string = "Receipt Count")]
     pub receipt_count: i32,
+    /// Goods of the confirmed order are neither received nor on an open receipt.
+    #[field(
+        boolean,
+        compute = "_compute_receipt_missing",
+        string = "Goods Without Receipt"
+    )]
+    pub receipt_missing: bool,
 }
 
 #[methods(PurchaseOrder, addon = "purchase_stock")]
 impl PurchaseOrderReceipts {
+    #[compute(depends = [
+        "state",
+        "order_line",
+        "order_line.qty_received_method",
+        "order_line.product_qty",
+        "order_line.qty_received"
+    ])]
+    async fn _compute_receipt_status(
+        this: &RecordSet<PurchaseOrder>,
+        tx: &mut Transaction,
+        out: &mut Assign<'_, PurchaseOrder>,
+    ) -> Result<()> {
+        let states = this.mapped(tx, PurchaseOrder::STATE).await?;
+        let orders = this.mapped(tx, PurchaseOrder::ORDER_LINE).await?;
+        let lines = RecordSet::<PurchaseOrderLine>::try_from(
+            this.env()
+                .records("purchase.order.line")?
+                .browse_ids(orders.iter().flatten().copied()),
+        )?;
+        let methods = lines
+            .mapped(tx, PurchaseOrderLine::QTY_RECEIVED_METHOD)
+            .await?;
+        let ordered = lines.mapped(tx, PurchaseOrderLine::PRODUCT_QTY).await?;
+        let received = lines.mapped(tx, PurchaseOrderLine::QTY_RECEIVED).await?;
+        let stock: BTreeMap<_, _> = lines
+            .as_records()
+            .rec_ids()
+            .iter()
+            .copied()
+            .zip(methods)
+            .zip(ordered.into_iter().zip(received))
+            .filter_map(|((id, method), quantities)| {
+                (method.as_deref() == Some("stock_moves")).then_some((id, quantities))
+            })
+            .collect();
+        for (index, (state, ids)) in states.into_iter().zip(orders).enumerate() {
+            let status = if state.as_deref() == Some("purchase") {
+                receipt_status(ids.iter().filter_map(|id| stock.get(id).copied()))
+            } else {
+                None
+            };
+            out.set(
+                index,
+                PurchaseOrderReceipts::RECEIPT_STATUS,
+                status.map(Arc::<str>::from),
+            )?;
+        }
+        Ok(())
+    }
+
     /// A completed receipt changes the received quantities, and a backorder is only made then;
     /// the link row itself is written by SQL, which drops this value ([`crate::receipt`]).
     #[compute(depends = ["state", "company_id", "order_line.qty_received"], depends_context = ["uid", "allowed_company_ids"])]
@@ -58,6 +152,49 @@ impl PurchaseOrderReceipts {
             out.set(index, PurchaseOrderReceipts::RECEIPT_COUNT, count)?;
         }
         Ok(())
+    }
+
+    #[compute(depends = ["state", "company_id", "warehouse_id", "order_line.product_id", "order_line.product_qty", "order_line.qty_received"])]
+    async fn _compute_receipt_missing(
+        this: &RecordSet<PurchaseOrder>,
+        tx: &mut Transaction,
+        out: &mut Assign<'_, PurchaseOrder>,
+    ) -> Result<()> {
+        let records = this.as_records();
+        let lines = order_lines(tx, &records.origin().ids()).await?;
+        let missing: BTreeSet<i64> = unreceived(tx, &lines).await?.into_values().collect();
+        for (index, id) in records.rec_ids().iter().enumerate() {
+            let found = id
+                .as_real()
+                .or(id.origin())
+                .is_some_and(|id| missing.contains(&id.get()));
+            out.set(index, PurchaseOrderReceipts::RECEIPT_MISSING, found)?;
+        }
+        Ok(())
+    }
+
+    /// Create the receipt of ordered goods that are neither received nor on an open receipt, for
+    /// example after the warehouse cancelled a receipt or closed the remainder.
+    #[method]
+    #[rpc(effect = write)]
+    async fn action_create_receipt(
+        this: &RecordSet<PurchaseOrder>,
+        tx: &mut Transaction,
+    ) -> Result<()> {
+        let orders = this.as_records();
+        orders.check_access(tx, Operation::Write).await?;
+        tx.flush().await?;
+        let lines = order_lines(tx, &orders.ids()).await?;
+        let missing = unreceived(tx, &lines).await?;
+        if missing.is_empty() {
+            return Err(Error::user(
+                "All goods of this order are received or on an open receipt. Raise a quantity to receive more.",
+            ));
+        }
+        let orders = orders.browse(missing.values().copied().collect::<BTreeSet<_>>())?;
+        let lines: Vec<i64> = missing.into_keys().collect();
+        tx.savepoint(async |tx| crate::receipt::receive_missing(tx, &orders, &lines).await)
+            .await
     }
 
     /// Open the order's receipts in the receipt list and form.
@@ -120,5 +257,26 @@ impl PurchasePickingOrders {
             Vec::new(),
             flat(found),
         ))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn receipt_progress_uses_net_quantities_per_stock_line() {
+        let status = |rows: &[(i32, i32)]| {
+            receipt_status(
+                rows.iter()
+                    .map(|&(ordered, actual)| (ordered.into(), actual.into())),
+            )
+        };
+        assert_eq!(status(&[]), None);
+        assert_eq!(status(&[(0, 0)]), None);
+        assert_eq!(status(&[(2, 0)]), Some("pending"));
+        assert_eq!(status(&[(2, 1)]), Some("partial"));
+        assert_eq!(status(&[(2, 4), (2, 0)]), Some("partial"));
+        assert_eq!(status(&[(2, 4), (2, 2)]), Some("full"));
     }
 }

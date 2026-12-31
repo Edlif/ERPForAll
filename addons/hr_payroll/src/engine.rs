@@ -2,9 +2,12 @@
 //! Pure calculation primitives. All money crosses the Luau boundary as exact decimal text.
 use erp_sdk::prelude::*;
 use erp_sdk::script::{
-    HostError, LuauSandbox, PreparedScript, ScriptContext, ScriptLimits, ScriptValue,
+    HostError, LuauSandbox, PreparedScript, ScriptContext, ScriptError, ScriptLimits, ScriptValue,
 };
-use std::{collections::BTreeMap, time::Duration};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    time::Duration,
+};
 
 #[derive(Default)]
 pub struct FormulaContext {
@@ -23,13 +26,17 @@ pub struct FormulaContext {
     pub worked_hours: Decimal,
     pub worked_days: Decimal,
     pub leave_hours: Decimal,
+    pub unpaid_leave_hours: Decimal,
 }
 fn script_decimal(v: &ScriptValue) -> Result<Decimal> {
     match v {
         ScriptValue::String(value) => Decimal::from_str_exact(value)
             .map_err(|_| Error::validation("Payroll expects an exact decimal string.")),
+        ScriptValue::Nil => Err(Error::validation(
+            "A value that is not set (nil) was used as an amount.",
+        )),
         _ => Err(Error::validation(
-            "Return an exact decimal string from a payroll formula.",
+            "An amount must be an exact decimal string.",
         )),
     }
 }
@@ -44,13 +51,58 @@ fn amount_map(values: &BTreeMap<String, Decimal>) -> ScriptValue {
 fn invalid_script(e: impl std::fmt::Display) -> Error {
     Error::validation(format!("Payroll formula failed: {e}"))
 }
-struct SalaryFormula {
+/// Where the formula reads a code of `table` that `known` does not have and gives no default (`or`).
+// shortcut: this reads the text of the formula. A code that is put together while it runs is not
+// found, and one in a branch that did not run is; let the sandbox record the reads if that misleads.
+fn unset_codes<'a>(
+    source: &'a str,
+    table: &str,
+    known: &BTreeMap<String, Decimal>,
+) -> Vec<&'a str> {
+    let in_name = |c: char| c.is_ascii_alphanumeric() || c == '_';
+    let read = |at: usize| {
+        let line = source[..at].rsplit('\n').next().unwrap_or_default();
+        if line.contains("--") || line.ends_with(|c| in_name(c) || c == '.') {
+            return None;
+        }
+        let key = &source[at + table.len()..];
+        let (code, after) = if let Some(key) = key.strip_prefix('.') {
+            key.split_at(key.find(|c| !in_name(c)).unwrap_or(key.len()))
+        } else {
+            let key = key.strip_prefix('[')?.strip_prefix(['"', '\''])?;
+            let (code, after) = key.split_once(['"', '\''])?;
+            (code, after.strip_prefix(']')?)
+        };
+        let default = after.trim_start().strip_prefix("or");
+        let default = default.is_some_and(|rest| !rest.starts_with(in_name));
+        (!default && !known.contains_key(code)).then(|| &source[at..source.len() - after.len()])
+    };
+    let places = source.match_indices(table);
+    places.filter_map(|(at, _)| read(at)).collect()
+}
+/// A formula can put pay into the text of an error, and a message must not show pay.
+fn without_numbers(text: &str) -> String {
+    let mut shown = String::with_capacity(text.len());
+    for c in text.chars() {
+        if !c.is_ascii_digit() {
+            shown.push(c);
+        } else if !shown.ends_with('#') {
+            shown.push('#');
+        }
+    }
+    shown
+}
+/// The amount for one employee, or why the formula gave none.
+pub type Outcome = std::result::Result<Decimal, String>;
+
+struct SalaryFormula<'a> {
+    source: &'a str,
     program: PreparedScript,
     money: ScriptContext,
 }
 
-impl SalaryFormula {
-    fn compile(source: &str) -> Result<Self> {
+impl<'a> SalaryFormula<'a> {
+    fn compile(source: &'a str) -> Result<Self> {
         if source.trim().is_empty() {
             return Err(Error::validation(
                 "Enter Luau code that returns a payroll amount.",
@@ -113,15 +165,18 @@ impl SalaryFormula {
             .with_time(Duration::from_millis(100))
             .map_err(invalid_script)?;
         let program = LuauSandbox::new(limits)
-            .prepare(&format!("math.randomseed(0)\n{source}"))
+            // on the first line of the formula, so that a message counts its lines
+            .prepare(&format!("math.randomseed(0); {source}"))
             .map_err(invalid_script)?;
         Ok(Self {
+            source,
             program,
             money: ctx,
         })
     }
 
-    fn eval(&self, data: &FormulaContext) -> Result<Decimal> {
+    /// An error of the formula itself, such as a time limit, stops the whole batch.
+    fn eval(&self, data: &FormulaContext, show_numbers: bool) -> Result<Outcome> {
         let mut ctx = self.money.clone();
         for (name, value) in [
             ("wage", data.wage),
@@ -131,6 +186,7 @@ impl SalaryFormula {
             ("worked_hours", data.worked_hours),
             ("worked_days", data.worked_days),
             ("leave_hours", data.leave_hours),
+            ("unpaid_leave_hours", data.unpaid_leave_hours),
         ] {
             ctx.set_value(name, ScriptValue::String(value.to_string()))
                 .map_err(invalid_script)?;
@@ -153,17 +209,72 @@ impl SalaryFormula {
             .map_err(invalid_script)?;
         ctx.set_value("results", amount_map(&data.results))
             .map_err(invalid_script)?;
-        script_decimal(&self.program.eval(&ctx).map_err(invalid_script)?)
+        let (place, cause) = match self.program.eval(&ctx) {
+            Ok(value) => match script_decimal(&value) {
+                Ok(amount) => return Ok(Ok(amount)),
+                Err(error) => ("result".to_owned(), error.to_string()),
+            },
+            Err(ScriptError::Host { function, source }) => (function, source.to_string()),
+            Err(ScriptError::Type { path, message }) => {
+                ("type error".to_owned(), format!("{path}: {message}"))
+            }
+            Err(ScriptError::Runtime { message, .. }) => {
+                let position = message.strip_prefix("script:");
+                match position.and_then(|text| text.split_once(": ")) {
+                    Some((line, text)) => (format!("line {line}"), text.to_owned()),
+                    None => ("runtime error".to_owned(), message),
+                }
+            }
+            Err(error) => return Err(invalid_script(error)),
+        };
+        let cause = if show_numbers {
+            cause
+        } else {
+            without_numbers(&cause)
+        };
+        let cause = cause.trim_end_matches('.');
+        let mut text = format!("Payroll formula failed: {place}: {cause}.");
+        if cause.contains("nil") {
+            text.push_str(&self.not_set(data));
+        }
+        Ok(Err(text))
     }
 
-    fn chunk(&self, people: &[&FormulaContext]) -> Result<Vec<Decimal>> {
-        people.iter().map(|context| self.eval(context)).collect()
+    /// The codes that this employee does not have, and where to enter them.
+    fn not_set(&self, data: &FormulaContext) -> String {
+        let codes: BTreeSet<&str> = [
+            ("contract_values", &data.contract_values),
+            ("inputs", &data.inputs),
+            ("parameters", &data.parameters),
+            ("results", &data.results),
+            ("categories", &data.categories),
+        ]
+        .into_iter()
+        .flat_map(|(table, known)| unset_codes(self.source, table, known))
+        .collect();
+        if codes.is_empty() {
+            return String::new();
+        }
+        let entry = if codes.iter().any(|code| code.starts_with("contract_values")) {
+            " Enter contract values under Contract payroll values on the contract."
+        } else {
+            ""
+        };
+        let codes = codes.into_iter().collect::<Vec<_>>().join(", ");
+        format!(" Not set: {codes}.{entry}")
+    }
+
+    fn chunk(&self, people: &[&FormulaContext]) -> Result<Vec<Outcome>> {
+        let outcomes = people.iter().map(|context| self.eval(context, false));
+        outcomes.collect()
     }
 }
 
-/// Evaluate a single rule for a preview.
+/// Evaluate a single rule for a preview. The sample holds no pay, so an error keeps its numbers.
 pub fn formula(source: &str, data: &FormulaContext) -> Result<Decimal> {
-    SalaryFormula::compile(source)?.eval(data)
+    SalaryFormula::compile(source)?
+        .eval(data, true)?
+        .map_err(Error::validation)
 }
 
 // Long-running batches share a bounded number of additional CPU workers across the process.
@@ -194,7 +305,7 @@ impl Drop for FormulaWorkers {
 }
 
 /// Compile once per rule. Each employee's result comes from a separate, resource-bounded VM.
-pub fn formula_batch(source: &str, employees: &[&FormulaContext]) -> Result<Vec<Decimal>> {
+pub fn formula_batch(source: &str, employees: &[&FormulaContext]) -> Result<Vec<Outcome>> {
     let formula = SalaryFormula::compile(source)?;
     let workers = FormulaWorkers::reserve(employees.len());
     if workers.0 == 0 {

@@ -6,6 +6,7 @@ import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { chromium } from "playwright";
+import "./browser-utc.mjs";
 
 let config = "";
 for await (const chunk of process.stdin) config += chunk;

@@ -21,6 +21,20 @@
       </footer></form>
     </field>
   </record>
+  <record id="lose_form" model="ir.ui.view">
+    <field name="name">crm.lose.wizard.form</field>
+    <field name="model">crm.lose.wizard</field>
+    <field name="arch" type="xml">
+      <form string="Mark Lost"><sheet><group>
+        <field name="lead_id" readonly="1"/>
+        <field name="lost_reason_id" options="{'no_create': True, 'no_open': True}"/>
+        <field name="note" placeholder="Optional explanation"/>
+      </group></sheet><footer>
+        <button name="action_confirm" type="object" string="Mark Lost" class="btn-primary"/>
+        <button string="Cancel" data-hotkey="x" special="cancel"/>
+      </footer></form>
+    </field>
+  </record>
   <record id="submit_lead_form" model="ir.ui.view">
     <field name="name">crm.submit.wizard.form</field><field name="model">crm.submit.wizard</field>
     <field name="arch" type="xml"><form string="Submit Lead"><sheet>
@@ -31,6 +45,7 @@
         <group string="Assignment"><field name="company_id"/><field name="source"/><field name="region"/></group>
       </group>
       <group><field name="next_step"/></group>
+      <group string="Internal Notes"><field name="description" widget="html"/></group>
     </sheet><footer>
       <button name="action_submit" type="object" string="Submit Lead" class="btn-primary"/>
       <button string="Cancel" data-hotkey="x" special="cancel"/>

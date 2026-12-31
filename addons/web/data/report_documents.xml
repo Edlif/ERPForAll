@@ -5,16 +5,17 @@ The parts of a printed business document (invoice, order, delivery slip), for an
      report to call inside `web.external_layout`. Each part
      takes its values as call arguments (`label.translate="..."` for a label, so it is translated
      like text) and, where it holds other parts or a value, its body. The accent colour of the
-     document title and grand total is this layout's one colour token (#086d71); an addon that
-     wants another inherits these templates. 
+     document title and grand total is the brand colour of the document's company, else #086d71;
+     its layout style shades the title or draws the borders of the tables. 
 -->
 <erp>
     <!-- Kind and number of the document as its title, and its status when it matters.
          Arguments: `title` (the kind), `number` and `status` (each a value or False). -->
     <template id="document_title">
-        <div class="row align-items-end mb-4">
+        <div t-att-class="'row align-items-end mb-4' + (' p-2' if company.document_style == 'shaded' else '')"
+             t-att-style="'background-color: #f1f3f5' if company.document_style == 'shaded' else None">
             <div class="col-8">
-                <div style="font-size: 17pt; font-weight: bold; color: #086d71"><t t-out="title"/><t t-if="number"> <span style="color: #1f2328" t-out="number"/></t></div>
+                <div t-attf-style="font-size: 17pt; font-weight: bold; color: {{ company.document_color or '#086d71' }}"><t t-out="title"/><t t-if="number"> <span style="color: #1f2328" t-out="number"/></t></div>
             </div>
             <div class="col-4 text-end">
                 <strong t-if="status" style="font-size: 11pt; color: #b42318" t-out="status"/>
@@ -57,7 +58,7 @@ The parts of a printed business document (invoice, order, delivery slip), for an
     <!-- The lines table: its body is the caller's `thead` (repeated on every page) and `tbody`.
          Number columns take `text-end` on their `th` and `td`. -->
     <template id="document_lines">
-        <table class="table table-sm mb-4">
+        <table t-att-class="'table table-sm mb-4' + (' table-bordered' if company.document_style == 'bordered' else '')">
             <t t-out="0"/>
         </table>
     </template>
@@ -83,7 +84,7 @@ The parts of a printed business document (invoice, order, delivery slip), for an
         <div class="row mb-4 avoid-page-break-inside">
             <div class="col-6"/>
             <div class="col-6">
-                <table class="table table-sm">
+                <table t-att-class="'table table-sm' + (' table-bordered' if company.document_style == 'bordered' else '')">
                     <tbody>
                         <t t-out="0"/>
                     </tbody>
@@ -105,7 +106,7 @@ The parts of a printed business document (invoice, order, delivery slip), for an
     <template id="document_total_grand">
         <tr>
             <td class="fw-bold" style="font-size: 11pt" t-out="label"/>
-            <td class="text-end fw-bold" style="font-size: 11pt; color: #086d71"><t t-out="0"/></td>
+            <td class="text-end fw-bold" t-attf-style="font-size: 11pt; color: {{ company.document_color or '#086d71' }}"><t t-out="0"/></td>
         </tr>
     </template>
 

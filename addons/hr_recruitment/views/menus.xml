@@ -15,4 +15,14 @@
   <menuitem id="onboarding_menu" parent="recruitment_menu" name="Onboarding" sequence="40"
             groups="hr.group_hr_user" action="onboarding"/>
   <record id="onboarding_menu" model="ir.ui.menu"><field name="web_icon">lucide:user-check</field></record>
+  <menuitem id="configuration_menu" parent="recruitment_menu" name="Configuration" sequence="90"
+            groups="hr.group_hr_manager"/>
+  <record id="configuration_menu" model="ir.ui.menu"><field name="web_icon">lucide:sliders-horizontal</field></record>
+  <menuitem id="reject_reasons_menu" parent="configuration_menu" name="Rejection Reasons" sequence="10"
+            action="reject_reasons"/>
+  <record id="reject_reasons_menu" model="ir.ui.menu"><field name="web_icon">lucide:tags</field></record>
+  <!-- Recruitment is hidden from most assignees, Employees is not. -->
+  <menuitem id="my_onboarding_menu" parent="hr.hr_menu_root" name="My Onboarding Tasks" sequence="27"
+            groups="base.group_user" action="my_onboarding"/>
+  <record id="my_onboarding_menu" model="ir.ui.menu"><field name="web_icon">lucide:list-todo</field></record>
 </erp>

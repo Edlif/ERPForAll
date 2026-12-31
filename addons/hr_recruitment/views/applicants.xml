@@ -6,6 +6,7 @@
     <field name="arch" type="xml">
       <search string="Applications">
         <field name="name"/><field name="job_id"/><field name="recruiter_id"/><field name="interviewer_id"/>
+        <field name="reject_reason_id" groups="hr.group_hr_user"/>
         <filter name="mine" string="My Applications" domain="[('recruiter_id', '=', uid)]"/>
         <separator/>
         <filter name="active" string="In Progress" domain="[('state', 'not in', ['hired', 'rejected'])]"/>
@@ -19,6 +20,8 @@
           <filter name="by_job" string="Position" context="{'group_by': 'job_id'}"/>
           <filter name="by_recruiter" string="Recruiter" context="{'group_by': 'recruiter_id'}"/>
           <filter name="by_interviewer" string="Interviewer" context="{'group_by': 'interviewer_id'}"/>
+          <filter name="by_reject_reason" string="Rejection Reason" groups="hr.group_hr_user"
+                  context="{'group_by': 'reject_reason_id'}"/>
         </group>
       </search>
     </field>
@@ -45,6 +48,7 @@
         <field name="name"/><field name="job_id"/><field name="state" widget="badge"/>
         <field name="recruiter_id"/><field name="interviewer_id"/><field name="next_action"/>
         <field name="next_action_date"/>
+        <field name="reject_reason_id" groups="hr.group_hr_user" optional="hide"/>
       </list>
     </field>
   </record>
@@ -63,8 +67,10 @@
           <button name="action_hire" type="object" string="Hire" class="btn-primary"
                   groups="hr.group_hr_user" invisible="state != 'offer'"
                   confirm="Hire this applicant and start their onboarding?"/>
-          <button name="action_reject" type="object" string="Reject" groups="hr.group_hr_user"
-                  invisible="state in ('hired', 'rejected')" confirm="Reject this application?"/>
+          <button name="action_open_reject_wizard" type="object" string="Reject" groups="hr.group_hr_user"
+                  invisible="state in ('hired', 'rejected')"/>
+          <button name="action_screen" type="object" string="Reopen" groups="hr.group_hr_user"
+                  invisible="state != 'rejected'" confirm="Reopen this application and continue with screening?"/>
           <button name="action_download_cv" type="object" string="Download submitted CV"
                   groups="hr.group_hr_user" invisible="not cv_attachment_id"/>
           <field name="state" widget="statusbar" readonly="1"/>
@@ -75,9 +81,13 @@
             <group string="Vacancy">
               <field name="company_id"/><field name="job_id"/><field name="recruiter_id"/>
               <field name="interviewer_id"/>
+              <field name="existing_employee_id" invisible="state != 'offer'"
+                     domain="[('company_id', '=', company_id), ('active', 'in', [True, False])]"/>
             </group>
             <group string="Follow-up">
               <field name="next_action"/><field name="next_action_date"/>
+              <field name="reject_reason_id" groups="hr.group_hr_user" readonly="1" invisible="state != 'rejected'"/>
+              <field name="reject_note" groups="hr.group_hr_user" readonly="1" invisible="not reject_note"/>
             </group>
           </group>
           <notebook groups="hr.group_hr_user">

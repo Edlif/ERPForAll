@@ -8,7 +8,7 @@ kind: "task"
 module: "sale"
 version: "next"
 lang: "id"
-source_hash: "e614a9b489d42a6c7f2595cbc8ccb0653698fabcaac0e872a29391d1ecead680"
+source_hash: "1101fd50ce1096f0aaa7a21b43fb3bc4cdf83a5616450ae9cd5eb672f56d1819"
 models: []
 rpc: []
 spec_ids: []
@@ -25,7 +25,7 @@ Aplikasi **Sales** mengelola seluruh siklus **Order-to-Cash**: menyusun penawara
 * **Sales User (Own Documents / All Documents)**: Menyiapkan penawaran, menyunting baris draf, dan mengonfirmasi pesanan penjualan.
 * **Sales Administrator**: Mengatur Pengaturan Penjualan, Template Penawaran, Daftar Harga, Diskon & Loyalitas, Tim Penjualan, serta mengunci/membuka pesanan terkonfirmasi.
 * **Inventory User**: Memvalidasi Pengiriman Keluar (Delivery Order) dan penerimaan retur pelanggan.
-* **Accounting User**: Menjalankan wizard **Create Invoice** dari Pesanan Penjualan, memposting Faktur Pelanggan, mencatat pembayaran, dan menerbitkan Nota Kredit.
+* **Accounting User** dapat membuka pesanan terkonfirmasi melalui **Accounting → Customers → Sales Orders**, membuat faktur dan menagih uang muka, memposting faktur pelanggan, mencatat pembayaran, serta menerbitkan nota kredit. Untuk mengubah ketentuan penjualan atau melihat rincian harga pokok yang dibatasi, pengguna memerlukan izin Sales yang sesuai.
 
 <a id="create-quote"></a>
 ## Membuat Penawaran dengan Daftar Harga, Template, dan Produk Opsional
@@ -37,7 +37,7 @@ Aplikasi **Sales** mengelola seluruh siklus **Order-to-Cash**: menyusun penawara
    * Masukkan **Quantity**, periksa **Unit Price** dari daftar harga, dan tambahkan **Discount (%)** bila disetujui (misalnya `5%`).
    * Tinjau perhitungan langsung **Subtotal**, **Tax**, **Total**, dan **Margin** (`$382.50 / 29.82%`).
 5. Secara opsional buka tab **Optional Products** untuk menawarkan produk pelengkap pada penawaran.
-6. Klik **Save**. ERPForAll memberikan nomor penawaran (misalnya `S00021`). Anda dapat mengklik **Send by Email** (dengan **Preview PDF**) untuk mengirimkan penawaran berformat PDF langsung ke pelanggan.
+6. Klik **Save**. ERPForAll memberikan nomor penawaran (misalnya `S00021`). Anda dapat mengklik **Send by Email** (dengan **Preview PDF**) untuk mengirimkan penawaran berformat PDF langsung ke pelanggan. Jika Anda sudah mengirim penawaran melalui saluran lain, pilih **Mark as Sent**. Penawaran yang perlu ditandatangani akan terlihat di portal pelanggan tanpa mengirim email lagi.
 
 ![Daftar Penawaran Penjualan dilengkapi strip dasbor satu baris dengan kartu Quotations, Sales Orders, To Invoice, serta pemilih periode inline.](../../../assets/user-manual/sales/quotations-dashboard-strip.webp)
 
@@ -74,13 +74,24 @@ Aplikasi **Sales** mengelola seluruh siklus **Order-to-Cash**: menyusun penawara
 <a id="invoicing-and-credit-notes"></a>
 ## Penagihan Faktur (Reguler vs. Uang Muka) dan Nota Kredit
 
-1. Buka Pesanan Penjualan terkonfirmasi lalu klik **Create Invoice** (membutuhkan hak akses Accounting).
+Untuk menagih beberapa pesanan sekaligus, pilih pesanan terkonfirmasi pada daftar, lalu klik **Actions → Create Combined Invoice**.
+Perusahaan, pelanggan, alamat faktur, mata uang, syarat pembayaran, dan tenaga penjual harus sama pada semua pesanan.
+Setiap pesanan harus memiliki baris yang dapat ditagih. Proses nota kredit dan pesanan yang masih memiliki saldo uang muka secara terpisah.
+Draf faktur memuat satu bagian untuk setiap pesanan. Jika ada pesanan yang tidak memenuhi syarat, semua pesanan yang dipilih tetap seperti semula.
+
+Untuk menagih satu pesanan, ikuti langkah berikut.
+
+1. Buka Pesanan Penjualan terkonfirmasi lalu klik **Create Invoice** (membutuhkan hak akses Accounting, atau pengaturan yang dijelaskan di bawah).
 2. Pada wizard **Create Invoice**, pilih metode penagihan (dengan mengklik lingkaran radio maupun labelnya):
    * **Regular Invoice**: Menagih seluruh kuantitas dipesan atau terkirim yang belum difakturkan (sesuai Invoicing Policy produk).
    * **Down Payment (percentage)**: Menagih uang muka persentase (misalnya `30%`) sebelum pengiriman; otomatis diperhitungkan sebagai pengurang pada faktur reguler akhir.
    * **Down Payment (fixed amount)**: Menagih uang muka nominal tetap.
 3. Klik **Create Draft Invoice**, tinjau Faktur Pelanggan (`INV/...`), klik **Confirm** untuk memposting, kirimkan ke pelanggan lewat **Send by Email** (dengan **Preview PDF**) bila perlu, lalu klik **Register Payment** saat pembayaran diterima.
 4. Bila pelanggan meretur sebagian kiriman, buka faktur terposting, klik **Credit Note**, isi alasan retur, sesuaikan kuantitas baris retur (misalnya `1` unit), lalu posting Nota Kredit parsial (`RINV/...`).
+
+Secara bawaan, tenaga penjual tidak dapat membuat faktur. Untuk mengizinkannya, administrator sistem mengaktifkan **Salespeople create draft invoices** di **Sales → Configuration → Settings → Invoicing**. Pengaturan ini berlaku untuk semua perusahaan. Tenaga penjual kemudian melihat **Create Invoice** pada pesanan terkonfirmasi yang boleh ia ubah, dan dapat membuat draf faktur reguler atau uang muka. Jika tagihan yang sudah dibuat melebihi yang kini harus ditagih, misalnya setelah retur barang yang ditagih menurut jumlah terkirim, **Regular Invoice** membuat draf nota kredit. Draf itu diteruskan ke Accounting: tenaga penjual menerima konfirmasi, bukan fakturnya, lalu Accounting User meninjau dan mempostingnya. Draf uang muka sudah dihitung sebagai uang muka pesanan.
+
+Jika Anda sepakat untuk tidak menagih sebagian pesanan yang sudah dikonfirmasi, pilih **Close Invoicing**. Faktur yang sudah ada tetap berlaku. Pilih **Reopen Invoicing** untuk menagih lagi. Saat pesanan yang dibatalkan diubah kembali menjadi penawaran, penagihan dibuka kembali dan tanda tangan lama dihapus.
 
 ![Wizard Create Invoice mendukung Faktur Reguler maupun Uang Muka persentase atau nominal tetap langsung dari Pesanan Penjualan.](../../../assets/user-manual/sales/create-invoice-wizard.webp)
 

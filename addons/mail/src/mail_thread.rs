@@ -217,8 +217,8 @@ impl MailThread {
     /// `Validation` for anything but one saved record, a `user_notification` or unknown message
     /// type, an HTML body, a body over the limits, bad mentions or ids, an unknown subtype or
     /// partner, and a `client_uid` used for another post (also when another transaction posted it
-    /// at the same moment, through the unique key); `Access` without the post access; `Invariant`
-    /// when the user has no `res.users` row or no partner (a message needs an author).
+    /// at the same moment, through the unique key); `Access` without the post access; `UserError`
+    /// when the user has no contact (a message needs an author), `Invariant` for the superuser.
     #[method]
     async fn message_post(
         this: &RecordSet<MailThread>,
@@ -259,7 +259,7 @@ impl MailThread {
     ///
     /// # Errors
     /// See [`crate::post`]: `Validation` for an unsaved or repeated record id, a body of another
-    /// record, too many records or a body over the limit; `Invariant` for a user without a partner.
+    /// record, too many records or a body over the limit; `UserError` for a user without a contact.
     #[method]
     async fn _message_log_batch(
         this: &RecordSet<MailThread>,
@@ -510,6 +510,72 @@ impl MailThread {
             SubtypeChoice::Explicit(explicit)
         };
         insert_followers(tx, records, &partner_ids, &choice, policy).await
+    }
+
+    /// `user_id` is now responsible for the records: their contact follows them with the default
+    /// subtypes and receives a personal notification about each, unless the user made the change.
+    /// The rows of an imported file (`import_file`) notify nobody, nor does a call that assigns more
+    /// records than one transaction may announce: code that calls this for one record at a time puts
+    /// their number in the context key `mail_assigned_count`. Data files (`install_mode`) and quiet
+    /// writes (`tracking_disable`) do nothing here, nor does an archived user or contact.
+    /// Private (not callable by RPC) and without access checks: the caller has checked access.
+    #[method]
+    async fn _notify_assigned(
+        this: &RecordSet<MailThread>,
+        tx: &mut Transaction,
+        user_id: i64,
+    ) -> Result<()> {
+        // `default_*` values of the caller's screen are not meant for followers and messages
+        let records = this
+            .as_records()
+            .with_env(this.env().without_default_overrides());
+        let env = records.env();
+        let set = |key| env.context().get(key).is_some_and(|v| v.is_truthy());
+        if records.is_empty() || set("install_mode") || set("tracking_disable") {
+            return Ok(());
+        }
+        tx.flush().await?;
+        let rows = tx
+            .query(
+                "SELECT p.id::int8, (SELECT a.partner_id::int8 FROM res_users a WHERE a.id = $2::int8) \
+                 FROM res_users u JOIN res_partner p ON p.id = u.partner_id AND p.active \
+                 WHERE u.id = $1::int8 AND u.active",
+                &[&user_id, &env.uid()],
+            )
+            .await?;
+        let Some(row) = rows.first() else {
+            return Ok(());
+        };
+        let contact = |error| Error::db(format!("the contact of an assignee: {error}"));
+        let assignee: i64 = row.try_get(0).map_err(contact)?;
+        let author: Option<i64> = row.try_get(1).map_err(contact)?;
+        insert_followers(
+            tx,
+            &records,
+            &[assignee],
+            &SubtypeChoice::Defaults,
+            ExistingPolicy::Skip,
+        )
+        .await?;
+        let together = match env.context().get("mail_assigned_count") {
+            Some(Value::Int(count)) => usize::try_from(count).unwrap_or(0),
+            _ => 0,
+        };
+        if user_id == env.uid()
+            || set("import_file")
+            || records.len().max(together) > crate::notification::MAX_FAN_OUT
+        {
+            return Ok(());
+        }
+        for record in records.iter() {
+            let name = match record.cell(tx, "display_name").await? {
+                Cell::Str(name) => name.to_string(),
+                _ => format!("{} {}", record.spec().description, record.int()?),
+            };
+            let subject = format!("Assigned to you: {name}");
+            crate::notification::notify(tx, &record, &[assignee], author, &subject).await?;
+        }
+        Ok(())
     }
 
     /// Removing another partner needs write access to the records; a user removing only their own

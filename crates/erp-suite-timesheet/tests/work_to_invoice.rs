@@ -7,6 +7,8 @@
 )]
 #[path = "work_to_invoice/history_delivery.rs"]
 mod history_delivery;
+#[path = "work_to_invoice/hours.rs"]
+mod hours;
 mod support;
 use erp_fields::{Cell, Decimal, ErrorKind, RecId, Value};
 use erp_orm::{Command, Context, RawVals, Records, SUPERUSER_ID, Transaction};
@@ -89,8 +91,15 @@ async fn create(tx: &mut Transaction, model: &str, vals: RawVals) -> Records {
         .await
         .unwrap()
 }
-/// Compile each view with the human web contract and its real user's access rules.
-async fn form(tx: &mut Transaction, model: &str, view: Value, kind: &str, control: &str) {
+/// Compile each view with the human web contract and its real user's access rules, check that it holds `control` and
+/// return its description.
+async fn form(
+    tx: &mut Transaction,
+    model: &str,
+    view: Value,
+    kind: &str,
+    control: &str,
+) -> std::sync::Arc<erp_sdk::serde_json::Value> {
     let r = tx.env().records(model).unwrap();
     let views = vec![Value::list([view, Value::str(kind)])];
     let Value::Json(result) = r
@@ -108,6 +117,7 @@ async fn form(tx: &mut Transaction, model: &str, view: Value, kind: &str, contro
         result.to_string().contains(control),
         "{model} {kind} has no {control}"
     );
+    result
 }
 async fn user(tx: &mut Transaction, company: i64, name: &str, roles: &[i64]) -> i64 {
     let contact = create(
@@ -140,6 +150,32 @@ async fn user(tx: &mut Transaction, company: i64, name: &str, roles: &[i64]) -> 
     .await
     .int()
     .unwrap()
+}
+/// Send weekly timesheets of the company to My approvals.
+async fn share_reviews(tx: &mut Transaction, company: i64) {
+    use erp_addon_base::ir_config_setting::{read_values, write_values};
+    use erp_sdk::views::wire::{SettingsScope, WireId};
+    let env = tx.env().with_company(company).unwrap();
+    let scope = || SettingsScope::Company {
+        company_id: WireId::try_from(u64::try_from(company).unwrap()).unwrap(),
+    };
+    let key = "approvals.timesheets";
+    let current = read_values(&env, tx, scope(), vec![key.into()])
+        .await
+        .unwrap();
+    let revision = erp_sdk::serde_json::json!(current)["revision"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    write_values(
+        &env,
+        tx,
+        scope(),
+        revision,
+        vec![(key.into(), Value::Bool(true))],
+    )
+    .await
+    .unwrap();
 }
 async fn assigned_timesheet_review(
     orm: &erp_orm::Orm,
@@ -269,6 +305,71 @@ async fn assigned_timesheet_review(
 }
 
 #[test]
+fn tasks_and_planning_share_one_header_for_time_and_scheduling() {
+    support::run(|| async {
+        let (db, installed) = support::installed(&["hr_timesheet"], false).await;
+        let mut tx = erp_testkit::begin_audited_fixture(&installed, SUPERUSER_ID)
+            .await
+            .unwrap();
+        let company = xid(&mut tx, "base", "main_company").await;
+        support::ensure_admin(&mut tx, company).await;
+        let internal = xid(&mut tx, "base", "group_user").await;
+        let project = xid(&mut tx, "project", "group_project_user").await;
+        let manager = xid(&mut tx, "project", "group_project_manager").await;
+        let member = user(&mut tx, company, "task-member", &[internal, project]).await;
+        let lead = user(&mut tx, company, "task-manager", &[internal, manager]).await;
+        let tasks = xid(&mut tx, "project", "project_task_action").await;
+        let planning = xid(&mut tx, "project", "project_task_planning_action").await;
+        tx.commit().await.unwrap();
+        drop(tx);
+
+        let orm = support::policy_orm(&db, &installed).await;
+        for uid in [member, lead] {
+            let mut tx = orm.begin(erp_orm::UserId::new(uid).unwrap()).await.unwrap();
+            let actions = tx.env().records("ir.actions.act_window").unwrap();
+            for id in [tasks, planning] {
+                let Value::Json(bundle) = actions
+                    .browse([id])
+                    .unwrap()
+                    .call(
+                        &mut tx,
+                        "erp_load_web_action_views",
+                        (1_u64, None::<erp_fields::ValueMap>, None::<bool>),
+                    )
+                    .await
+                    .unwrap()
+                else {
+                    panic!("expected task action views");
+                };
+                let form = bundle["views"]["views"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .find(|view| view["type"] == "form")
+                    .unwrap();
+                let nodes = form["nodes"].as_array().unwrap();
+                let mut headers = nodes.iter().filter(|node| node["kind"] == "header");
+                let header = headers.next().expect("task header");
+                assert!(headers.next().is_none());
+                let buttons: Vec<_> = header["children"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|index| {
+                        nodes[index.as_u64().unwrap() as usize]["name"]
+                            .as_str()
+                            .unwrap()
+                    })
+                    .collect();
+                assert!(buttons.contains(&"action_log_time"));
+                assert_eq!(buttons.contains(&"action_publish_schedule"), uid == lead);
+            }
+            tx.rollback().await.unwrap();
+        }
+    });
+}
+
+#[test]
 fn weekly_requires_an_employee_for_time_entries_but_not_for_setup() {
     support::run(|| async {
         let (db, installed) = support::installed(&["hr_timesheet"], false).await;
@@ -343,31 +444,7 @@ fn ticket_hours_are_reviewed_privately_valued_and_invoiced_once() {
             .unwrap();
         let c = xid(&mut tx, "base", "main_company").await;
         support::ensure_admin(&mut tx, c).await;
-        {
-            use erp_addon_base::ir_config_setting::{read_values, write_values};
-            use erp_sdk::views::wire::{SettingsScope, WireId};
-            let env = tx.env().with_company(c).unwrap();
-            let scope = || SettingsScope::Company {
-                company_id: WireId::try_from(u64::try_from(c).unwrap()).unwrap(),
-            };
-            let key = "approvals.timesheets";
-            let current = read_values(&env, &mut tx, scope(), vec![key.into()])
-                .await
-                .unwrap();
-            let revision = erp_sdk::serde_json::json!(current)["revision"]
-                .as_str()
-                .unwrap()
-                .to_owned();
-            write_values(
-                &env,
-                &mut tx,
-                scope(),
-                revision,
-                vec![(key.into(), erp_fields::Value::Bool(true))],
-            )
-            .await
-            .unwrap();
-        }
+        share_reviews(&mut tx, c).await;
         // Releasing the cost allocation uses the accounting controlling feature.
         let internal = xid(&mut tx, "base", "group_user").await;
         let controlling = xid(&mut tx, "account", "group_cost_center_controlling").await;
@@ -513,6 +590,98 @@ fn ticket_hours_are_reviewed_privately_valued_and_invoiced_once() {
         )
         .await;
         let ticket_id = ticket.int().unwrap();
+        // A ticket without its own follow-up uses the service team's project and task.
+        let default_task = create(
+            &mut tx,
+            "project.task",
+            RawVals::new()
+                .set_cell("name", Cell::Str("Service queue".into()))
+                .set_cell("project_id", Cell::Id(pid)),
+        )
+        .await
+        .int()
+        .unwrap();
+        tx.env()
+            .records("helpdesk.team")
+            .unwrap()
+            .browse([team])
+            .unwrap()
+            .write(
+                &mut tx,
+                RawVals::new()
+                    .set_cell("timesheet_project_id", Cell::Id(pid))
+                    .set_cell("timesheet_task_id", Cell::Id(default_task)),
+            )
+            .await
+            .unwrap();
+        // Clearing the team project must also clear the task in the form. An
+        // inconsistent write from an API is still refused by the team constraint.
+        let queue = tx
+            .env()
+            .records("helpdesk.team")
+            .unwrap()
+            .browse([team])
+            .unwrap();
+        let changed = queue
+            .onchange(
+                &mut tx,
+                erp_fields::ValueMap::from([
+                    ("timesheet_project_id".into(), Value::False),
+                    ("timesheet_task_id".into(), Value::Int(default_task)),
+                ]),
+                vec!["timesheet_project_id".into()],
+                erp_sdk::web::Spec::new()
+                    .field("timesheet_project_id")
+                    .field("timesheet_task_id"),
+            )
+            .await
+            .unwrap();
+        let change = erp_fields::convert::value_to_json(&changed).unwrap();
+        assert_eq!(change["value"]["timesheet_task_id"], false, "{change}");
+        let conflict = tx
+            .savepoint(async |tx| {
+                queue
+                    .write(
+                        tx,
+                        RawVals::new().set_cell("timesheet_project_id", Cell::Null),
+                    )
+                    .await
+            })
+            .await
+            .unwrap_err();
+        assert!(conflict.message().contains("default project"), "{conflict}");
+        let unlinked = create(
+            &mut tx,
+            "helpdesk.ticket",
+            RawVals::new()
+                .set_cell("name", Cell::Str("Service question".into()))
+                .set_cell("partner_id", Cell::Id(customer))
+                .set_cell("team_id", Cell::Id(team)),
+        )
+        .await
+        .int()
+        .unwrap();
+        let unrelated = create(
+            &mut tx,
+            "helpdesk.ticket",
+            RawVals::new()
+                .set_cell("name", Cell::Str("Another organization".into()))
+                .set_cell("team_id", Cell::Id(team)),
+        )
+        .await
+        .int()
+        .unwrap();
+        let stale_link = create(
+            &mut tx,
+            "helpdesk.ticket",
+            RawVals::new()
+                .set_cell("name", Cell::Str("Missing customer".into()))
+                .set_cell("team_id", Cell::Id(team))
+                .set_cell("followup_task_id", Cell::Id(default_task)),
+        )
+        .await
+        .int()
+        .unwrap();
         let template_id = xid(&mut tx, "product", "product_demo_konsultasi").await;
         let template = tx
             .env()
@@ -579,6 +748,51 @@ fn ticket_hours_are_reviewed_privately_valued_and_invoiced_once() {
         ] {
             form(&mut tx, model, Value::False, "form", control).await;
         }
+        // These records take the company of their project, and their forms show it read-only: a
+        // project of any active company stays a choice.
+        for model in ["project.task", "project.milestone", "project.update"] {
+            let shown = form(&mut tx, model, Value::False, "form", "project_id").await;
+            let project = &shown["fields"][model]["project_id"];
+            assert_eq!(project["relation"], "project.project", "{model}");
+            assert!(project["company_rule"].is_null(), "{model}: {project}");
+        }
+        let entries = tx.env().records("hr.timesheet.entry").unwrap();
+        let trial = (
+            "2020-02-05".to_owned(),
+            "helpdesk.ticket".to_owned(),
+            unlinked,
+            "Check the service queue".to_owned(),
+            15_i64,
+            false,
+        );
+        let posted: i64 = entries.call(&mut tx, "log_work", trial).await.unwrap();
+        let row = entries.browse([posted]).unwrap();
+        for (field, expected) in [
+            ("project_id", Cell::Id(pid)),
+            ("task_id", Cell::Id(default_task)),
+            ("ticket_id", Cell::Id(unlinked)),
+            ("minutes", Cell::Int(15)),
+        ] {
+            assert_eq!(row.cell(&mut tx, field).await.unwrap(), expected);
+        }
+        for unverified in [unrelated, stale_link] {
+            assert!(
+                entries
+                    .call::<_, RawVals>(
+                        &mut tx,
+                        "_timesheet_source",
+                        ("helpdesk.ticket".to_owned(), unverified)
+                    )
+                    .await
+                    .is_err()
+            );
+        }
+        tx.rollback().await.unwrap();
+        drop(tx);
+        let mut tx = orm
+            .begin(erp_orm::UserId::new(user_id).unwrap())
+            .await
+            .unwrap();
         let entries = tx.env().records("hr.timesheet.entry").unwrap();
         let args = (
             "2020-02-05".to_string(),

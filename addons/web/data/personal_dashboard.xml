@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<erp>
+  <record id="personal_dashboard" model="ir.actions.client">
+    <field name="name">My Dashboard</field>
+    <field name="tag">web.personal_dashboard</field>
+  </record>
+  <menuitem id="menu_personal_dashboard" name="My Dashboard" action="personal_dashboard" groups="base.group_user" sequence="95"
+            web_icon="base,static/description/icons/personal_dashboard.svg"/>
+</erp>

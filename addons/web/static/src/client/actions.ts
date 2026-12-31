@@ -34,12 +34,14 @@ export function actionResult(raw: unknown): ActionResult {
       if (res_id === 0) throw new ClientError("server", "Invalid current-window record id.");
       const rawViews = array(value["views"], "current-window views");
       const shape = single ? "A current window that opens one record requires exactly one form view." : "A current window requires list, optionally followed by form.";
+      // One form without `res_id` opens a new record with the context's defaults.
+      const fresh = !single && rawViews.length === 1 && object(rawViews[0], "current-window view")["type"] === "form";
       const grid = !single && rawViews.length === 3 && object(rawViews[0], "current-window view")["type"] === "grid";
       if (rawViews.length < 1 || rawViews.length > (single ? 1 : grid ? 3 : 2)) throw new ClientError("unsupported", shape);
       const views = rawViews.map((rawView, index): ActionView => {
         const view = object(rawView, "current-window view"); closed(view, ["id", "type"]);
         const type = view["type"];
-        const wanted = grid ? ["grid", "list", "form"][index] : single || index === 1 ? "form" : "list";
+        const wanted = grid ? ["grid", "list", "form"][index] : single || fresh || index === 1 ? "form" : "list";
         if ((type !== "list" && type !== "form" && type !== "grid") || type !== wanted) throw new ClientError("unsupported", shape);
         const id = view["id"] === null ? null : integer(view["id"], "current-window view id");
         if (id === 0) throw new ClientError("server", "Invalid current-window view id.");
@@ -48,6 +50,7 @@ export function actionResult(raw: unknown): ActionResult {
       const domain = value["domain"];
       if (!Array.isArray(domain)) throw new ClientError("server", "Invalid current-window domain.");
       if (single && JSON.stringify(domain) !== JSON.stringify([["id", "=", res_id]])) throw new ClientError("server", "A current window that opens one record must be scoped to that record.");
+      if (fresh && domain.length) throw new ClientError("server", "A current window that opens a new record takes no domain.");
       let terms = 0;
       for (const token of [...domain].reverse()) {
         if (token === "!" || token === "&" || token === "|") {
@@ -118,12 +121,16 @@ export function actionResult(raw: unknown): ActionResult {
       return { kind: "window", name, model, res_id, views: [{ id, type: "form" }], context };
     }
     case "notification": {
-      closed(value, ["kind", "title", "message", "level", "then_close"]);
+      // `sticky` (the notice stays until it is closed) is the only optional member.
+      const flagged = Object.hasOwn(value, "sticky");
+      closed(value, ["kind", "title", "message", "level", "then_close", ...flagged ? ["sticky"] : []]);
       const title = value["title"] === null ? null : bounded(value["title"], "notification title", 256);
       const message = bounded(value["message"], "notification message", 4096), level = value["level"];
       if (level !== "info" && level !== "success" && level !== "warning" && level !== "danger") throw new ClientError("server", "Invalid notification level.");
       if (typeof value["then_close"] !== "boolean") throw new ClientError("server", "Invalid notification close flag.");
-      return { kind: "notification", title, message, level, then_close: value["then_close"] };
+      const sticky = value["sticky"];
+      if (flagged && typeof sticky !== "boolean") throw new ClientError("server", "Invalid notification sticky flag.");
+      return { kind: "notification", title, message, level, then_close: value["then_close"], ...typeof sticky === "boolean" ? { sticky } : {} };
     }
     case "client": {
       closed(value, ["kind", "id", "name", "tag", "params"]);
