@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
 name = "Recruitment"
 summary = "Manage vacancies, applicant interviews and hiring, and employee onboarding"
-version = "1.2.0"
+version = "1.2.1"
 required_migrations = ["migrations/1.1/pre-existing-employees.sql"]
 license = "MIT OR Apache-2.0"
 author = "ERPForAll"

@@ -691,6 +691,52 @@ fn a_position_fills_the_application_and_its_copy_starts_closed() {
     });
 }
 
+#[test]
+fn personal_onboarding_opens_read_only_even_for_an_hr_officer() {
+    run(|| async {
+        let (db, orm) = installed("erp-suite-hr:recruitment:v3", "hr_recruitment").await;
+        let company = xid(&db, "base", "main_company").await;
+        let mut setup = erp_testkit::begin_audited_fixture(&orm, SUPERUSER_ID)
+            .await
+            .unwrap();
+        let admin = xid(&db, "base", "group_system").await;
+        recruitment_user(&mut setup, "Recruitment administrator", company, admin).await;
+        let hr = xid(&db, "hr", "group_hr_user").await;
+        let staff = xid(&db, "base", "group_user").await;
+        let officer = recruitment_user(&mut setup, "Hiring officer", company, hr).await;
+        let colleague = recruitment_user(&mut setup, "Colleague", company, staff).await;
+        setup.commit().await.unwrap();
+
+        let mine = xid(&db, "hr_recruitment", "my_onboarding").await;
+        let planning = xid(&db, "hr_recruitment", "onboarding").await;
+        for (user, action) in [(colleague, mine), (officer, mine), (officer, planning)] {
+            let mut tx = orm
+                .begin(erp_orm::UserId::new(user).unwrap())
+                .await
+                .unwrap();
+            let Value::Json(bundle) = records(&tx, "ir.actions.act_window", action)
+                .call(
+                    &mut tx,
+                    "erp_load_web_action_views",
+                    (1_u64, None::<erp_fields::ValueMap>, None::<bool>),
+                )
+                .await
+                .unwrap()
+            else {
+                panic!("expected onboarding action views");
+            };
+            assert_eq!(bundle["action"]["model"], TASK);
+            let views = bundle["views"]["views"].as_array().unwrap();
+            for kind in ["list", "form"] {
+                let view = views.iter().find(|view| view["type"] == kind).unwrap();
+                let root = &view["nodes"][view["root"].as_u64().unwrap() as usize];
+                assert_eq!(root["create"] == false, action == mine, "{kind}");
+            }
+            tx.rollback().await.unwrap();
+        }
+    });
+}
+
 /// The person who gets an onboarding task sees it and completes it, and nothing else of it.
 #[test]
 fn an_assignee_completes_the_own_onboarding_task() {
