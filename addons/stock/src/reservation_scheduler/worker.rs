@@ -6,7 +6,7 @@ use erp_sdk::jobs::{JobKey, RecurringSpec};
 use erp_sdk::prelude::*;
 use erp_sdk::{PrincipalKind, UserId};
 
-use super::{KIND, decode};
+use super::{KINDS, decode};
 
 const LOGIN: &str = "stock.reservation@example.invalid";
 
@@ -42,27 +42,37 @@ fn record(id: i64) -> Result<RecId> {
 
 /// An active internal user must have exactly one default among its allowed companies. When
 /// nothing opts in it retains only a required home and the job cannot select any moves.
-async fn memberships(tx: &mut Transaction) -> Result<RawVals> {
+async fn memberships(tx: &mut Transaction) -> Result<Vec<i64>> {
     let rows = tx
         .query(
             "WITH enabled AS (
                 SELECT DISTINCT c.id FROM res_company c JOIN stock_picking_type t ON t.company_id=c.id
-                WHERE c.active AND t.active AND t.reservation_method='by_date')
+                WHERE c.active AND t.active AND t.reservation_method='by_date'
+                UNION SELECT c.id FROM res_company c
+                JOIN stock_warehouse_orderpoint p ON p.company_id=c.id
+                WHERE c.active AND p.active AND p.trigger='auto')
              SELECT id FROM enabled UNION ALL
              (SELECT id FROM res_company WHERE active AND NOT EXISTS (SELECT 1 FROM enabled)
               ORDER BY id LIMIT 1) ORDER BY id",
             &[],
         )
         .await?;
-    let default = rows
+    rows.iter()
+        .map(|row| row.try_get(0).map_err(decode))
+        .collect()
+}
+
+fn company_values(companies: &[i64]) -> Result<RawVals> {
+    let default = companies
         .first()
         .ok_or_else(|| Error::user("The reservation scheduler needs an active company."))?;
-    let allowed = rows
+    let allowed = companies
         .iter()
-        .map(|row| record(row.try_get(0).map_err(decode)?))
+        .copied()
+        .map(record)
         .collect::<Result<Vec<_>>>()?;
     Ok(RawVals::new()
-        .set_cell("company_id", Cell::Id(default.try_get(0).map_err(decode)?))
+        .set_cell("company_id", Cell::Id(*default))
         .set_commands("company_ids", [Command::set(allowed)]))
 }
 
@@ -100,13 +110,45 @@ pub(crate) async fn sync(tx: &mut Transaction, env: &Env) -> Result<()> {
             "Upgrade Inventory to restore the automatic reservation scheduler.",
         ));
     };
-    let vals = memberships(tx).await?;
+    let companies = memberships(tx).await?;
+    write_companies(tx, env, uid, &companies).await
+}
+
+async fn write_companies(
+    tx: &mut Transaction,
+    env: &Env,
+    uid: i64,
+    companies: &[i64],
+) -> Result<()> {
     env.sudo(true)
         .without_default_overrides()
         .records("res.users")?
         .browse([uid])?
-        .write(tx, vals)
+        .write(tx, company_values(companies)?)
         .await
+}
+
+/// Rules that order by themselves make their company one of the scheduler's. The next
+/// synchronization drops a company that no longer needs it.
+pub(crate) async fn cover(tx: &mut Transaction, env: &Env, rules: &[i64]) -> Result<()> {
+    tx.flush().await?;
+    if env.registry().model("ir.model.data").is_none()
+        || tx
+            .query(
+                "SELECT 1 FROM stock_warehouse_orderpoint p
+                 JOIN ir_model_data d ON d.module='stock' AND d.name='user_reservation'
+                                     AND d.model='res.users'
+                 WHERE p.id=ANY($1) AND p.active AND p.trigger='auto' AND NOT EXISTS (
+                     SELECT 1 FROM res_company_users_rel r
+                     WHERE r.user_id=d.res_id AND r.cid=p.company_id) LIMIT 1",
+                &[&rules],
+            )
+            .await?
+            .is_empty()
+    {
+        return Ok(());
+    }
+    sync(tx, env).await
 }
 
 pub(crate) async fn provision(tx: &mut Transaction, env: &Env) -> Result<()> {
@@ -117,7 +159,20 @@ pub(crate) async fn provision(tx: &mut Transaction, env: &Env) -> Result<()> {
     }
     tx.flush().await?;
     let uid = if let Some(uid) = identity(tx).await? {
-        sync(tx, env).await?;
+        // Installation replays this step on every upgrade. Preserve the user's
+        // audit fields when both its home and all memberships are already right.
+        // Live policy changes still serialize on the user write in sync().
+        let companies = memberships(tx).await?;
+        let unchanged = tx
+            .query(
+                "SELECT 1 FROM res_users u WHERE u.id=$1 AND u.company_id=($2::bigint[])[1]
+               AND ARRAY(SELECT cid FROM res_company_users_rel WHERE user_id=u.id ORDER BY cid)=$2",
+                &[&uid, &companies],
+            )
+            .await?;
+        if unchanged.is_empty() {
+            write_companies(tx, env, uid, &companies).await?;
+        }
         uid
     } else {
         let rows = tx
@@ -137,8 +192,7 @@ pub(crate) async fn provision(tx: &mut Transaction, env: &Env) -> Result<()> {
         };
         let contact = row.try_get(0).map_err(decode)?;
         let group = record(row.try_get(1).map_err(decode)?)?;
-        let vals = memberships(tx)
-            .await?
+        let vals = company_values(&memberships(tx).await?)?
             .set_cell("name", Cell::Str("Stock Reservation Scheduler".into()))
             .set_cell("login", Cell::Str(LOGIN.into()))
             .set_cell("partner_id", Cell::Id(contact))
@@ -162,17 +216,19 @@ pub(crate) async fn provision(tx: &mut Transaction, env: &Env) -> Result<()> {
             .await?;
         uid
     };
-    let jobs = tx
-        .query(
-            "SELECT 1 FROM erp_job WHERE kind=$1 AND dedup_key=$1 AND run_as_user=$2
-             AND run_as_kind='user' AND state<>'dead'",
-            &[&KIND, &uid],
-        )
-        .await?;
-    if jobs.is_empty() {
-        let user = UserId::new(uid).map_err(|e| Error::validation(e.to_string()))?;
-        let spec = RecurringSpec::new(KIND, JobKey::new(KIND)?).run_as(user);
-        tx.job_upsert_recurring(env, spec).await?;
+    for kind in KINDS {
+        let jobs = tx
+            .query(
+                "SELECT 1 FROM erp_job WHERE kind=$1 AND dedup_key=$1 AND run_as_user=$2
+                 AND run_as_kind='user' AND state<>'dead'",
+                &[&kind, &uid],
+            )
+            .await?;
+        if jobs.is_empty() {
+            let user = UserId::new(uid).map_err(|e| Error::validation(e.to_string()))?;
+            let spec = RecurringSpec::new(kind, JobKey::new(kind)?).run_as(user);
+            tx.job_upsert_recurring(env, spec).await?;
+        }
     }
     Ok(())
 }

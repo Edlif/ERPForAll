@@ -57,6 +57,25 @@ async fn restore(tx: &mut Transaction, original: &Json) -> erp_fields::Result<i6
         .call(tx, "restore_original", (original.to_string(),))
         .await
 }
+/// The widget that draws the original document on the report's form, when the form shows it to this user.
+async fn original_widget(tx: &mut Transaction) -> Option<String> {
+    let shown = erp_addon_web::metadata_test_support::test_get_views(
+        &tx.env(),
+        tx,
+        "hr.expense.history",
+        vec![Value::list([Value::False, Value::str("form")])],
+        32 * 1024 * 1024,
+    )
+    .await
+    .unwrap();
+    let nodes = json!(shown.views[0].nodes);
+    let node = nodes
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|node| node["field"]["name"] == "original")?;
+    Some(node["widget"].as_str().unwrap().to_owned())
+}
 #[test]
 fn completed_expense_evidence_binds_existing_books_and_keeps_the_receipt_private() {
     run(|| async {
@@ -105,11 +124,14 @@ fn completed_expense_evidence_binds_existing_books_and_keeps_the_receipt_private
         let importer_group = external(&mut tx, "hr_expense", "group_history_importer").await;
         let finance = external(&mut tx, "account", "group_account_manager").await;
         let internal = external(&mut tx, "base", "group_user").await;
+        let accounting = external(&mut tx, "account", "group_account_user").await;
+        let auditor = external(&mut tx, "hr_expense", "group_history_auditor").await;
         let mut users = Vec::new();
         for (login, roles) in [
             ("legacy-import", vec![finance, importer_group]),
             ("ordinary-staff", vec![internal]),
             ("claimant", vec![internal]),
+            ("accountant", vec![accounting, auditor]),
         ] {
             let p = create(
                 &mut tx,
@@ -274,6 +296,23 @@ fn completed_expense_evidence_binds_existing_books_and_keeps_the_receipt_private
             .browse([id])
             .unwrap();
         assert!(report.cell(&mut tx, "original").await.is_err());
+        assert_eq!(original_widget(&mut tx).await, None);
+        drop(tx);
+        // An accountant who audits these reports opens it with its original document, which only the `json`
+        // widget draws.
+        let mut tx = start(users[3]).await.unwrap();
+        let report = tx
+            .env()
+            .records("hr.expense.history")
+            .unwrap()
+            .browse([id])
+            .unwrap();
+        read_views(&mut tx, &report).await;
+        assert_eq!(original_widget(&mut tx).await.as_deref(), Some("json"));
+        assert!(matches!(
+            report.cell(&mut tx, "original").await.unwrap(),
+            Cell::Json(document) if document.is_object()
+        ));
         drop(tx);
         let mut tx = start(users[0]).await.unwrap();
         let mut unproven = personal.clone();
@@ -321,7 +360,7 @@ fn completed_expense_evidence_binds_existing_books_and_keeps_the_receipt_private
     })
 }
 
-async fn person(tx: &mut Transaction, name: &str, group: i64, company: i64) -> i64 {
+pub(super) async fn person(tx: &mut Transaction, name: &str, group: i64, company: i64) -> i64 {
     create(
         tx,
         "res.users",

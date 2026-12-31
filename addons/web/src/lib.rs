@@ -91,6 +91,7 @@ mod kanban_settings;
 mod metadata;
 mod model_choices;
 pub use metadata::{VIEW_LAYOUTS, ViewLayoutExtension, installed_view};
+mod personal_dashboard;
 pub mod pivot_export;
 pub mod portal;
 pub mod restricted_card;
@@ -148,7 +149,13 @@ static PREFERENCE_CHOICE_WIDGET: erp_sdk::views::WidgetDecl =
 static STATUSBAR_WIDGET: erp_sdk::views::WidgetDecl =
     erp_sdk::views::WidgetDecl::new("statusbar", &["selection"]);
 
-/// My Preferences control for delegations owned by the authenticated user.
+/// My Preferences groups personal API keys and assistant connections under one account.
+#[erp_sdk::__private::linkme::distributed_slice(erp_sdk::views::FIELD_WIDGETS)]
+#[linkme(crate = erp_sdk::__private::linkme)]
+static ACCOUNT_SECURITY_WIDGET: erp_sdk::views::WidgetDecl =
+    erp_sdk::views::WidgetDecl::new("web.account_security", &["char"]);
+
+/// Standalone assistant connections remain available to existing views.
 #[erp_sdk::__private::linkme::distributed_slice(erp_sdk::views::FIELD_WIDGETS)]
 #[linkme(crate = erp_sdk::__private::linkme)]
 static MCP_CONNECTIONS_WIDGET: erp_sdk::views::WidgetDecl =
@@ -332,6 +339,11 @@ static TAGS_DOT_WIDGET: erp_sdk::views::WidgetDecl =
 #[erp_sdk::__private::linkme::distributed_slice(erp_sdk::views::FIELD_WIDGETS)]
 #[linkme(crate = erp_sdk::__private::linkme)]
 static CODE_WIDGET: erp_sdk::views::WidgetDecl = erp_sdk::views::WidgetDecl::new("code", &["text"]);
+
+/// `json`: a JSON document as read-only text, the default of JSON fields.
+#[erp_sdk::__private::linkme::distributed_slice(erp_sdk::views::FIELD_WIDGETS)]
+#[linkme(crate = erp_sdk::__private::linkme)]
+static JSON_WIDGET: erp_sdk::views::WidgetDecl = erp_sdk::views::WidgetDecl::new("json", &["text"]);
 
 /// `html`: rich text editor with server sanitization authority (W-29).
 #[erp_sdk::__private::linkme::distributed_slice(erp_sdk::views::FIELD_WIDGETS)]

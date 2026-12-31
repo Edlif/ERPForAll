@@ -696,6 +696,16 @@ write and unlink cannot bypass these APIs, including under sudo. Only native
 unrestricted user keys with `rpc` scope are admitted in this slice. Agent/service
 and imported legacy credential support retain their existing future-task gates.
 
+Browser self-service uses the authenticated, non-elevated owner's session.
+`res.users.erp_rpc_keys(before?)` returns the session user id, database, login, policy expiry preview
+and up to 50 personal key summaries in descending id order. Use `next` as the next cursor until it
+is null. Items contain only id, name, creation time, expiry, last use and expired state.
+`res.users.erp_revoke_rpc_key(key_id)` locks and revokes an owned key by id, including expired keys
+or after new issuance is disabled. Missing, previously revoked, foreign and out-of-scope ids receive
+the same refusal. Both methods exclude restricted integrations, intake forms, MCP, service and legacy
+credentials. Bearers cannot call either method, even with a browser cookie.
+Personal JSON-2 API keys in **My Preferences → Account Security** use the password exchange below.
+
 The public model methods are `res.users.apikeys.generate(key, scope, name,
 expiration_date)` and `res.users.apikeys.revoke(key)`. Generation returns the new
 credential string once; revoke returns `true`. A refused key answers `AccessDenied`:

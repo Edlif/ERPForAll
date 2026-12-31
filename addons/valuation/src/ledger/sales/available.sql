@@ -13,7 +13,7 @@ LEFT JOIN LATERAL (
     WHERE x.source_id=d.id AND x.kind='return'
 ) r ON true
 LEFT JOIN LATERAL (
-    SELECT sum(s.amount) value,max(t.date) last_change
+    SELECT sum(s.amount-COALESCE(s.returned_amount,0)) value,max(t.date) last_change
     FROM stock_cost_issue_restatement s JOIN stock_cost_adjustment t ON t.id=s.adjustment_id
     WHERE s.distribution_id=d.id
 ) a ON true

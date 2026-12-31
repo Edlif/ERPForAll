@@ -5,6 +5,7 @@ import { mkdir, writeFile } from "node:fs/promises";
 import { hostname } from "node:os";
 import path from "node:path";
 import { chromium } from "playwright";
+import "./browser-utc.mjs";
 let input = "";
 for await (const chunk of process.stdin) input += chunk;
 const { origin, cookies, action, company, companiesAction } = JSON.parse(input);

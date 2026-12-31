@@ -93,6 +93,55 @@
     <field name="view_mode">list,form</field>
     <field name="view_id" ref="stage_list"/>
   </record>
+  <record id="loss_reason_list" model="ir.ui.view">
+    <field name="name">crm.loss.reason.list</field>
+    <field name="model">crm.loss.reason</field>
+    <field name="arch" type="xml">
+      <list string="Loss Reasons">
+        <field name="sequence"/>
+        <field name="name"/>
+        <field name="active"/>
+      </list>
+    </field>
+  </record>
+  <record id="loss_reason_form" model="ir.ui.view">
+    <field name="name">crm.loss.reason.form</field>
+    <field name="model">crm.loss.reason</field>
+    <field name="arch" type="xml">
+      <form string="Loss Reasons">
+        <sheet>
+          <field name="active" invisible="1"/>
+          <widget name="web_ribbon" title="Archived" bg_color="bg-danger" invisible="active"/>
+          <div class="oe_title">
+            <h1>
+              <field name="name"/>
+            </h1>
+          </div>
+          <group>
+            <field name="sequence"/>
+          </group>
+        </sheet>
+      </form>
+    </field>
+  </record>
+  <record id="loss_reason_search" model="ir.ui.view">
+    <field name="name">crm.loss.reason.search</field>
+    <field name="model">crm.loss.reason</field>
+    <field name="arch" type="xml">
+      <search string="Loss Reasons">
+        <field name="name"/>
+        <filter name="inactive" string="Archived" domain="[('active','=',False)]"/>
+      </search>
+    </field>
+  </record>
+  <record id="loss_reason_window" model="ir.actions.act_window">
+    <field name="name">Loss Reasons</field>
+    <field name="res_model">crm.loss.reason</field>
+    <field name="view_mode">list,form</field>
+    <field name="view_id" ref="loss_reason_list"/>
+    <field name="search_view_id" ref="loss_reason_search"/>
+    <field name="help">Add the reasons that salespeople choose from when they mark a deal as lost. Archive a reason that is no longer used: the deals lost for it keep it.</field>
+  </record>
   <record id="rule_list" model="ir.ui.view">
     <field name="name">crm.rule.list</field>
     <field name="model">crm.rule</field>

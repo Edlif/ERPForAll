@@ -168,6 +168,56 @@ fn quota_report_binds_both_readonly_views() -> Result<(), Box<dyn std::error::Er
     Ok(())
 }
 
+/// A closed record keeps its stage and has a Reopen button, so Leads and Pipeline must be able to
+/// show it: their open filter is a default of the search, not a part of the action.
+#[test]
+fn leads_and_pipeline_open_with_open_records_and_can_show_closed_ones()
+-> Result<(), Box<dyn std::error::Error>> {
+    use erp_data::{DataOperation, FieldValue, parse_xml_str};
+    let source = include_str!("../../../addons/crm/views/leads.xml");
+    let mut found = 0;
+    for op in parse_xml_str(source, "views/leads.xml", "crm", false)? {
+        let DataOperation::Record(record) = op else {
+            continue;
+        };
+        let text = |key| match record.field(key).map(|field| field.value()) {
+            Some(FieldValue::Text(value) | FieldValue::Xml(value)) => value.as_str(),
+            _ => "",
+        };
+        match record.id().map(|id| id.name()) {
+            Some("lead_window") => {
+                assert_eq!(text("domain"), "[('kind','=','lead')]");
+                assert_eq!(
+                    text("context"),
+                    "{'default_kind':'lead','search_default_open':1}"
+                );
+            }
+            Some("pipeline_window") => {
+                assert_eq!(text("domain"), "[('kind','=','opportunity')]");
+                assert_eq!(
+                    text("context"),
+                    "{'default_kind':'opportunity','search_default_open':1}"
+                );
+            }
+            Some("lead_search") => {
+                assert!(text("arch").contains(
+                    "<filter name=\"by_outcome\" string=\"Outcome\" context=\"{'group_by':'state'}\"/>"
+                ));
+                for state in ["open", "won", "lost"] {
+                    assert!(
+                        text("arch").contains(&format!("domain=\"[('state','=','{state}')]\""))
+                    );
+                    assert!(text("arch").contains(&format!("name=\"{state}\"")));
+                }
+            }
+            _ => continue,
+        }
+        found += 1;
+    }
+    assert_eq!(found, 3);
+    Ok(())
+}
+
 /// Import the addon's actual data files with the installer XML reader. Combine every inherited
 /// form with its real parent before passing the layouts through the native metadata builder.
 #[test]
@@ -193,6 +243,7 @@ fn crm_combined_layouts_render_with_the_native_view_contract()
     let mut roots = Vec::new();
     for (addon, file, only) in [
         ("base", "data/partner_views.xml", Some("partner_form")),
+        ("base", "data/partner_views.xml", Some("partner_search")),
         (
             "sales_team",
             "views/crm_team_views.xml",
@@ -262,6 +313,8 @@ fn crm_combined_layouts_render_with_the_native_view_contract()
         "crm.lead_list",
         "crm.lead_form",
         "crm.qualify_lead_form",
+        "crm.lose_form",
+        "crm.loss_reason_form",
         "crm.quota_attainment_list",
         "crm.quota_attainment_form",
         "crm.partner_opportunity_button",
@@ -320,6 +373,14 @@ fn crm_combined_layouts_render_with_the_native_view_contract()
     Ok(())
 }
 
+/// `action_create_quotation` stores a draft at once, also for a user who then leaves the form.
+#[test]
+fn the_button_of_a_deal_opens_a_quotation_without_storing_it() {
+    let views = include_str!("../../../addons/sale_crm/views/sale_crm_views.xml");
+    assert!(views.contains("<button name=\"action_new_quotation\""));
+    assert!(!views.contains("action_create_quotation"));
+}
+
 #[test]
 fn assistant_offers_the_native_quotation_workflow_without_customer_signature() {
     let registry = std::sync::Arc::new(crm_and_sales(true).build().expect("CRM/Sales composition"));
@@ -333,6 +394,8 @@ fn assistant_offers_the_native_quotation_workflow_without_customer_signature() {
         orm.exposure().assistant_offered(id, method).is_ok()
     };
     assert!(offered("crm.lead", "action_create_quotation"));
+    // The button's form is for a person to fill in: the assistant stores the draft it goes on with.
+    assert!(!offered("crm.lead", "action_new_quotation"));
     assert!(offered("sale.order", "action_draft_quotation"));
     assert!(offered("sale.order", "action_add_quotation_product"));
     assert!(offered("sale.order", "action_prepare_quotation_email"));

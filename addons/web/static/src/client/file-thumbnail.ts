@@ -10,7 +10,7 @@ export async function showFileThumbnail(
   services: Pick<ViewerServices, "rpc" | "openPdf"> & { limits: () => Promise<ViewerLimits> },
   signal: AbortSignal,
 ): Promise<void> {
-  if (signal.aborted) return;
+  if (signal.aborted || file.kind === "xlsx") return;
   if (file.kind === "image") {
     const image = el("img");
     image.alt = "";

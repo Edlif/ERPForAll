@@ -4,7 +4,7 @@ use crate::{CrmLead, lifecycle, pipeline};
 use erp_sdk::prelude::*;
 use erp_sdk::{Operation, serde_json::json};
 
-erp_sdk::model_ref!(pub Partner = "res.partner" { email: Option<Arc<str>>, phone: Option<Arc<str>> });
+erp_sdk::model_ref!(pub Partner = "res.partner" { email: Option<Arc<str>>, phone: Option<Arc<str>>, mobile: Option<Arc<str>> });
 
 #[extend(Partner, addon = "crm")]
 pub struct PartnerMatching {
@@ -34,6 +34,14 @@ pub struct PartnerMatching {
         string = "CRM Phone Match"
     )]
     pub crm_phone_key: Option<Arc<str>>,
+    #[field(
+        char,
+        compute = "_compute_crm_match_keys",
+        store = true,
+        index = "btree_not_null",
+        string = "CRM Mobile Match"
+    )]
+    pub crm_mobile_key: Option<Arc<str>>,
 }
 
 fn email_key(input: Option<&str>) -> Option<Arc<str>> {
@@ -46,6 +54,19 @@ fn phone_key(input: Option<&str>) -> Option<Arc<str>> {
     let digits: String = input?.chars().filter(char::is_ascii_digit).collect();
     let digits = digits.strip_prefix("00").unwrap_or(&digits);
     (digits.len() >= 6).then(|| digits.into())
+}
+/// The spellings of one number: people write it with a leading 0 or with the dialling code.
+fn phone_variants(key: &str, dialling_code: Option<i32>) -> Vec<String> {
+    let mut variants = vec![key.to_owned()];
+    if let Some(code) = dialling_code.filter(|code| *code > 0) {
+        let code = code.to_string();
+        if let Some(rest) = key.strip_prefix('0') {
+            variants.push(format!("{code}{rest}"));
+        } else if let Some(rest) = key.strip_prefix(&code) {
+            variants.push(format!("0{rest}"));
+        }
+    }
+    variants
 }
 
 #[methods(Partner, addon = "crm")]
@@ -75,13 +96,15 @@ impl PartnerMatching {
         }
         Ok(())
     }
-    #[compute(depends = ["email","phone"])]
+    #[compute(depends = ["email","phone","mobile"])]
     fn _compute_crm_match_keys(batch: &mut Batch<'_, Partner>) -> Result<()> {
         for i in batch.indices() {
             let email = batch.get(i, Partner::EMAIL)?;
             let phone = batch.get(i, Partner::PHONE)?;
+            let mobile = batch.get(i, Partner::MOBILE)?;
             batch.set(i, Self::CRM_EMAIL_KEY, email_key(email.as_deref()))?;
             batch.set(i, Self::CRM_PHONE_KEY, phone_key(phone.as_deref()))?;
+            batch.set(i, Self::CRM_MOBILE_KEY, phone_key(mobile.as_deref()))?;
         }
         Ok(())
     }
@@ -189,20 +212,47 @@ async fn matching(tx: &mut Transaction, lead: &Records, company: i64) -> Result<
         Cell::Str(s) => email_key(Some(&s)),
         _ => None,
     };
-    let phone = match lead.cell(tx, "phone").await? {
-        Cell::Str(s) => phone_key(Some(&s)),
-        _ => None,
-    };
-    let mut any = None;
-    for (key, value) in [("crm_email_key", email), ("crm_phone_key", phone)] {
-        if let Some(value) = value {
-            let term = Domain::condition(key, Operator::Eq, value.to_string())?;
-            any =
-                Some(any.map_or_else(|| term.clone(), |previous: Domain| previous | term.clone()));
+    let mut numbers = Vec::new();
+    for field in ["phone", "mobile"] {
+        if let Cell::Str(s) = lead.cell(tx, field).await? {
+            numbers.extend(phone_key(Some(&s)));
         }
     }
-    let Some(any) = any else {
-        return Ok(Vec::new());
+    let email = email
+        .map(|key| Domain::condition("crm_email_key", Operator::Eq, key.to_string()))
+        .transpose()?;
+    let phone = match numbers.as_slice() {
+        [] => None,
+        numbers => {
+            let country = lead
+                .related(tx, "company_id")
+                .await?
+                .related(tx, "partner_id")
+                .await?
+                .related(tx, "country_id")
+                .await?;
+            let code = if country.is_empty() {
+                None
+            } else {
+                match country.cell(tx, "phone_code").await? {
+                    Cell::Int(code) => Some(code),
+                    _ => None,
+                }
+            };
+            let written: Vec<String> = numbers
+                .iter()
+                .flat_map(|key| phone_variants(key, code))
+                .collect();
+            Some(
+                Domain::condition("crm_phone_key", Operator::In, written.clone())?
+                    | Domain::condition("crm_mobile_key", Operator::In, written)?,
+            )
+        }
+    };
+    let any = match (email, phone) {
+        (Some(email), Some(phone)) => email | phone,
+        (Some(only), None) | (None, Some(only)) => only,
+        (None, None) => return Ok(Vec::new()),
     };
     let scope = Domain::condition("company_id", Operator::Eq, company)?
         | Domain::condition("company_id", Operator::Eq, false)?;
@@ -247,8 +297,27 @@ impl CrmLead {
         let chosen = match lead.cell(tx, "partner_id").await? {
             Cell::Id(id) => Some(id),
             _ => match candidates.as_slice() {
+                [] => None,
                 [id] => Some(*id),
-                _ => None,
+                ids => {
+                    // An account and its contact share an address: the contact wrote the enquiry.
+                    // An invoice or delivery address of the account is not a person; a match without
+                    // a type, which an import can leave empty, is.
+                    let partners = lead
+                        .env()
+                        .records("res.partner")?
+                        .browse(ids.iter().copied())?;
+                    let accounts = partners.related(tx, "commercial_partner_id").await?.ids();
+                    let types = partners.cells(tx, "type").await?;
+                    let mut people = ids.iter().zip(types).filter(|(id, kind)| {
+                        !accounts.contains(id)
+                            && (kind.is_null() || *kind == Cell::Str("contact".into()))
+                    });
+                    match (accounts.len(), people.next(), people.next()) {
+                        (1, Some((person, _)), None) => Some(*person),
+                        _ => None,
+                    }
+                }
             },
         };
         let business = lead.cell(tx, "company_name").await?;
@@ -287,6 +356,36 @@ fn nonblank(cell: Cell, label: &str) -> Result<Cell> {
     } else {
         Err(Error::validation(format!("Enter a {label}.")))
     }
+}
+
+/// Both a business and its contact get these. With different addresses the contact's create would
+/// write to the business, which a salesperson may not do.
+const SHARED: &[&str] = &[
+    "email",
+    "phone",
+    "street",
+    "street2",
+    "zip",
+    "city",
+    "state_id",
+    "country_id",
+];
+const PERSONAL: &[&str] = &["mobile", "job_title", "salutation"];
+
+/// Add the filled `fields` of the lead. An empty one keeps the default of a new contact.
+async fn with_details(
+    tx: &mut Transaction,
+    mut vals: RawVals,
+    lead: &Records,
+    fields: &[&'static str],
+) -> Result<RawVals> {
+    for field in fields {
+        let value = lead.cell(tx, field).await?;
+        if !value.is_null() {
+            vals.insert((*field).into(), value);
+        }
+    }
+    Ok(vals)
 }
 
 /// Resolve a buyer to their business account while retaining their role on the opportunity.
@@ -342,10 +441,9 @@ impl QualifyWizard {
             };
             let contacts = env.records("res.partner")?;
             let choice = this.get(tx, Self::CHOICE).await?;
-            let person = RawVals::new()
-                .set_cell("company_id", company.clone())
-                .set_cell("email", lead.cell(tx, "email").await?)
-                .set_cell("phone", lead.cell(tx, "phone").await?);
+            let shared = RawVals::new().set_cell("company_id", company);
+            let shared = with_details(tx, shared, &lead, SHARED).await?;
+            let person = with_details(tx, shared.clone(), &lead, PERSONAL).await?;
             let (account, contact_role) = match choice.as_deref() {
                 Some("existing") => {
                     let selected = wiz.related(tx, "partner_id").await?;
@@ -353,6 +451,7 @@ impl QualifyWizard {
                 }
                 Some("person") => {
                     let name = nonblank(wiz.cell(tx, "contact_name").await?, "contact name")?;
+                    let person = with_details(tx, person, &lead, &["website"]).await?;
                     let individual = contacts
                         .create(tx, vec![person.set_cell("name", name)])
                         .await?;
@@ -362,17 +461,20 @@ impl QualifyWizard {
                     let company_name =
                         nonblank(wiz.cell(tx, "company_name").await?, "company name")?;
                     let contact = wiz.cell(tx, "contact_name").await?;
-                    let header = if contact.is_null() {
-                        person.clone()
+                    let own: &[&'static str] = if contact.is_null() {
+                        &["website", "mobile"]
                     } else {
-                        RawVals::new().set_cell("company_id", company)
+                        &["website"]
                     };
+                    // Quotations and invoices go to the account, so it needs the address too.
+                    let business = with_details(tx, shared, &lead, own).await?;
                     let account = contacts
                         .create(
                             tx,
                             vec![
-                                header
+                                business
                                     .set_cell("name", company_name)
+                                    .set_cell("is_company", Cell::Bool(true))
                                     .set_cell("crm_is_business", Cell::Bool(true)),
                             ],
                         )
@@ -447,6 +549,18 @@ mod tests {
             phone_key(Some("+62 (812) 345-678"))
         );
         assert!(phone_key(Some("123")).is_none());
+        let written = |phone: &str, code| {
+            let key = phone_key(Some(phone)).unwrap_or_default();
+            phone_variants(&key, code)
+        };
+        let international = written("+62 812-3456-7890", Some(62));
+        assert_eq!(international, ["6281234567890", "081234567890"]);
+        assert_eq!(
+            written("0812 3456 7890", Some(62)),
+            ["081234567890", "6281234567890"]
+        );
+        assert_eq!(written("0812 3456 7890", None), ["081234567890"]);
+        assert_eq!(written("812 3456 7890", Some(62)), ["81234567890"]);
         assert!(email_key(Some(" ")).is_none());
     }
 }

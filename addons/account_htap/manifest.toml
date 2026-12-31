@@ -3,6 +3,6 @@ summary = "Transactional monthly projections for financial reports"
 category = "Accounting"
 author = "ERPForAll"
 license = "MIT OR Apache-2.0"
-version = "1.1.0"
+version = "1.2.0"
 depends = ["base", "account"]
 exact_only = true

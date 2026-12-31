@@ -21,6 +21,8 @@ pub const GROUP_PRICELIST: &str = "sale.group_pricelist";
 pub const QUOTATION_VALIDITY_DAYS: &str = "sale.quotation_validity_days";
 /// Automatically generate a draft invoice upon order confirmation.
 pub const AUTOMATIC_INVOICE: &str = "sale.automatic_invoice";
+/// Salespeople may draft invoices and down payments of orders they may edit.
+pub const SALESPERSON_DRAFT_INVOICES: &str = "sale.salesperson_draft_invoices";
 /// Allow customers to sign quotations online via portal.
 pub const PORTAL_CONFIRMATION_SIGN: &str = "sale.portal_confirmation_sign";
 /// Allow customers to confirm/pay quotations online via portal.
@@ -132,6 +134,15 @@ fn settings() -> Result<Vec<SettingDecl>> {
             SettingDecl::boolean(
                 AUTOMATIC_INVOICE,
                 "Automatic invoice on confirmation",
+                ScopeKind::Global,
+                false,
+            )?
+            .block("Invoicing")?,
+        )?,
+        admin(
+            SettingDecl::boolean(
+                SALESPERSON_DRAFT_INVOICES,
+                "Salespeople create draft invoices",
                 ScopeKind::Global,
                 false,
             )?
@@ -318,6 +329,11 @@ pub(crate) async fn lock_confirmed(tx: &mut Transaction) -> Result<bool> {
 /// The value of [`AUTOMATIC_INVOICE`].
 pub async fn automatic_invoice(tx: &mut Transaction) -> Result<bool> {
     read_bool(tx, AUTOMATIC_INVOICE).await
+}
+
+/// The value of [`SALESPERSON_DRAFT_INVOICES`].
+pub(crate) async fn salesperson_drafts(tx: &mut Transaction) -> Result<bool> {
+    read_bool(tx, SALESPERSON_DRAFT_INVOICES).await
 }
 
 /// The value of [`QUOTATION_VALIDITY_DAYS`].

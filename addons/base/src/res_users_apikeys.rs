@@ -1,6 +1,34 @@
 //! API key metadata. Native credentials are inserted only by the security store.
 use erp_sdk::prelude::*;
 
+/// Browser self-service is tied to the session, never to a supplied user id.
+#[extend(ResUsers)]
+struct RpcKeys {}
+
+#[methods(ResUsers, addon = "base")]
+impl RpcKeys {
+    #[method(sealed)]
+    #[rpc(effect = read, model)]
+    async fn erp_rpc_keys(
+        _this: &RecordSet<ResUsers>,
+        tx: &mut Transaction,
+        before: Option<i64>,
+    ) -> Result<Value> {
+        let page = erp_sdk::auth::apikey_manage::rpc_key_metadata(tx, before).await?;
+        Ok(Value::Json(Arc::new(page)))
+    }
+
+    #[method(sealed)]
+    #[rpc(effect = write, model)]
+    async fn erp_revoke_rpc_key(
+        _this: &RecordSet<ResUsers>,
+        tx: &mut Transaction,
+        key_id: i64,
+    ) -> Result<bool> {
+        erp_sdk::auth::apikey_manage::revoke_rpc_key(tx, key_id).await
+    }
+}
+
 /// Model-owned columns of the key store; the digest is a private SQL column.
 #[model(
     name = "res.users.apikeys",

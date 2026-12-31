@@ -15,6 +15,7 @@ import { hostname, platform, tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { browserEvaluator } from "./browser-cdp-evaluate.mjs";
+import "./browser-utc.mjs";
 
 const args = process.argv.slice(2);
 const known = new Set(["--origin", "--login", "--password-file", "--output", "--technical-xml", "--mail-technical-xml"]);

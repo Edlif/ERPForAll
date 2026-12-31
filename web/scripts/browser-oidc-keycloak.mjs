@@ -7,6 +7,7 @@ import { readFile } from "node:fs/promises";
 import { request } from "node:https";
 import { join } from "node:path";
 import { chromium } from "playwright";
+import "./browser-utc.mjs";
 
 let raw = "";
 for await (const part of process.stdin) raw += part;

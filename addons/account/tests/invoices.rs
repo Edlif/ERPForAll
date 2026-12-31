@@ -16,6 +16,8 @@ use erp_testkit::Harness;
 
 #[path = "support/external_ids.rs"]
 mod external_ids;
+#[path = "support/onchange.rs"]
+mod onchange;
 #[path = "support/posting_groups.rs"]
 mod posting_groups;
 
@@ -440,6 +442,151 @@ async fn a_customer_invoice_gets_its_tax_and_receivable_lines_and_totals() {
     assert!(
         subtotals.contains(&Cell::Decimal(d("180"))) && totals.contains(&Cell::Decimal(d("207")))
     );
+    tx.rollback().await.unwrap();
+    h.cleanup().await.unwrap();
+}
+
+#[tokio::test]
+async fn repeated_product_amounts_use_bounded_writes_and_preserve_line_taxes() {
+    let h = harness().await;
+    let mut tx = h.begin().await.unwrap();
+    let b = books(&mut tx, "Contoh").await;
+    tx.commit().await.unwrap();
+
+    let mut counts = Vec::new();
+    for repeats in [2, 20] {
+        let mut tx = h.begin().await.unwrap();
+        // Same totals but different writes: only the second line needs its partner set.
+        let Command::Create(priced) = product_line("1", "10", "0", &[]) else {
+            unreachable!()
+        };
+        let with_partner = priced.set_cell("partner_id", Cell::Id(b.customer));
+        let lines = (0..repeats)
+            .flat_map(|_| {
+                [
+                    Command::create(with_partner.clone()),
+                    product_line("1", "10", "0", &[]),
+                    product_line("1", "10", "0", &[b.sale_tax]),
+                    product_line("2", "10", "0", &[]),
+                ]
+            })
+            .collect();
+        let vals = invoice("out_invoice", b.customer, lines);
+        let before = tx.query_count();
+        let entry = moves(&tx, b.company)
+            .create(&mut tx, vec![vals])
+            .await
+            .unwrap();
+        tx.flush().await.unwrap();
+        counts.push(tx.query_count() - before);
+
+        let total = Decimal::from(repeats) * d("51.50");
+        assert_eq!(decimal(&entry, &mut tx, "amount_total").await, total);
+        let rows = items(&entry, &mut tx).await;
+        assert_eq!(rows.len(), 4 * repeats + 2);
+        assert!(rows.contains(&("payment_term".into(), b.receivable, total)));
+        let lines = entry.related(&mut tx, "invoice_line_ids").await.unwrap();
+        let totals = lines.cells(&mut tx, "price_total").await.unwrap();
+        assert_eq!(totals.len(), 4 * repeats);
+        assert_eq!(
+            lines.cells(&mut tx, "partner_id").await.unwrap(),
+            vec![Cell::Id(b.customer); 4 * repeats]
+        );
+        for (i, amount) in totals.iter().enumerate() {
+            assert_eq!(
+                amount,
+                &Cell::Decimal(d(["10", "10", "11.50", "20"][i % 4]))
+            );
+        }
+        sync_lines(&mut tx, entry.env(), &entry.ids())
+            .await
+            .unwrap();
+        assert_eq!(items(&entry, &mut tx).await, rows);
+        tx.rollback().await.unwrap();
+    }
+    h.cleanup().await.unwrap();
+    assert!(
+        counts[1] <= counts[0] + 8,
+        "invoice sync repeated SQL for the same product updates: {counts:?}"
+    );
+}
+
+#[tokio::test]
+async fn distinct_product_prices_are_batched_on_draft_creation() {
+    let h = harness().await;
+    let mut tx = h.begin().await.unwrap();
+    let b = books(&mut tx, "Contoh").await;
+    tx.commit().await.unwrap();
+
+    let mut counts = Vec::new();
+    for n in [3, 80] {
+        let mut tx = h.begin().await.unwrap();
+        let lines = (1..=n)
+            .map(|i| product_line("2", &format!("{i}.25"), "10", &[]))
+            .collect();
+        let vals = invoice("out_invoice", b.customer, lines);
+        let before = tx.query_count();
+        let entry = moves(&tx, b.company)
+            .create(&mut tx, vec![vals])
+            .await
+            .unwrap();
+        tx.flush().await.unwrap();
+        counts.push(tx.query_count() - before);
+
+        let products = entry.related(&mut tx, "invoice_line_ids").await.unwrap();
+        let expected: Vec<_> = (1..=n)
+            .map(|i| (Decimal::from(i) + d("0.25")) * d("1.8"))
+            .collect();
+        let total: Decimal = expected.iter().sum();
+        let amounts: Vec<_> = expected.iter().map(|v| Cell::Decimal(-*v)).collect();
+        for field in ["balance", "amount_currency"] {
+            assert_eq!(products.cells(&mut tx, field).await.unwrap(), amounts);
+        }
+        let prices: Vec<_> = expected.into_iter().map(Cell::Decimal).collect();
+        for field in ["price_subtotal", "price_total"] {
+            assert_eq!(products.cells(&mut tx, field).await.unwrap(), prices);
+        }
+        assert_eq!(
+            products.cells(&mut tx, "partner_id").await.unwrap(),
+            vec![Cell::Id(b.customer); n]
+        );
+        assert_eq!(decimal(&entry, &mut tx, "amount_total").await, total);
+        let rows = items(&entry, &mut tx).await;
+        assert!(rows.contains(&("payment_term".into(), b.receivable, total)));
+        sync_lines(&mut tx, entry.env(), &entry.ids())
+            .await
+            .unwrap();
+        assert_eq!(items(&entry, &mut tx).await, rows);
+        tx.rollback().await.unwrap();
+    }
+    h.cleanup().await.unwrap();
+    assert!(counts[1] <= counts[0] + 8, "per-price SQL: {counts:?}");
+}
+
+#[tokio::test]
+async fn draft_batch_keeps_explicit_amounts_for_currency_validation() {
+    let h = harness().await;
+    let mut tx = h.begin().await.unwrap();
+    let b = books(&mut tx, "Contoh").await;
+    let Command::Create(line) = product_line("1", "30", "0", &[]) else {
+        unreachable!()
+    };
+    let conflicting = line
+        .set_cell("amount_currency", Cell::Decimal(d("-30")))
+        .set_cell("balance", Cell::Decimal(d("-31")));
+    let vals = invoice(
+        "out_invoice",
+        b.customer,
+        vec![
+            product_line("1", "10", "0", &[]),
+            Command::create(conflicting),
+        ],
+    );
+    let error = try_create(&moves(&tx, b.company), &mut tx, vals)
+        .await
+        .unwrap_err();
+    assert_eq!(error.kind(), ErrorKind::Validation);
+    assert!(error.to_string().contains("company currency"), "{error}");
     tx.rollback().await.unwrap();
     h.cleanup().await.unwrap();
 }
@@ -980,6 +1127,327 @@ async fn action_post_runs_the_invoice_checks() {
     assert_eq!(err.kind(), ErrorKind::UserError);
     let message = err.to_string();
     assert!(message.contains("enter the bill date"), "{message}");
+    tx.rollback().await.unwrap();
+    h.cleanup().await.unwrap();
+}
+
+#[tokio::test]
+async fn posting_plain_invoices_uses_the_updated_rows_and_rejects_a_retry() {
+    let h = harness().await;
+    let mut tx = h.begin().await.unwrap();
+    posting_groups::seed(&mut tx, false).await;
+    let b = books(&mut tx, "Batch posting").await;
+    let drafts = [("10", "2026-11-16"), ("0", "2026-12-01")]
+        .into_iter()
+        .map(|(price, date)| {
+            invoice(
+                "out_invoice",
+                b.customer,
+                vec![product_line("1", price, "0", &[])],
+            )
+            .set_cell("invoice_date", Cell::Date(Date::parse_odoo(date).unwrap()))
+        })
+        .collect();
+    let batch = moves(&tx, b.company).create(&mut tx, drafts).await.unwrap();
+    tx.capture_statements(true);
+    batch
+        .call::<(), ()>(&mut tx, "action_post", ())
+        .await
+        .unwrap();
+    assert!(!tx.captured().iter().any(|sql| {
+        sql.contains("LEFT JOIN account_recurring_entry terms")
+            || sql.contains("SELECT DISTINCT m.id, o.move_id")
+            || sql.contains("AND amount_total = 0 ORDER BY id")
+    }));
+    assert!(tx.captured().iter().any(|sql| {
+        sql.starts_with("UPDATE account_move SET name = v.name")
+            && sql.contains("account_move.date = ANY($3::date[])")
+    }));
+    tx.capture_statements(false);
+    let states = "SELECT name, payment_state FROM account_move \
+                  WHERE id = ANY($1::int8[]) AND state = 'posted' ORDER BY amount_total";
+    let rows = tx.query(states, &[&batch.ids()]).await.unwrap();
+    assert_eq!(rows.len(), 2);
+    assert_eq!(rows[0].get::<_, String>(1), "paid");
+    assert_eq!(rows[1].get::<_, String>(1), "not_paid");
+    tx.savepoint(async |tx| batch.call::<(), ()>(tx, "action_post", ()).await)
+        .await
+        .unwrap_err();
+    let retried = tx.query(states, &[&batch.ids()]).await.unwrap();
+    assert_eq!(retried.len(), 2);
+    for (before, after) in rows.iter().zip(retried) {
+        assert_eq!(before.get::<_, String>(0), after.get::<_, String>(0));
+    }
+    tx.rollback().await.unwrap();
+    h.cleanup().await.unwrap();
+}
+
+#[tokio::test]
+async fn queued_posting_groups_journals_and_periods_and_rejects_stale_drafts() {
+    use erp_sdk::jobs::{StepArgs, StepOutcome};
+    let h = harness().await;
+    let mut tx = h.begin().await.unwrap();
+    posting_groups::seed(&mut tx, false).await;
+    let b = books(&mut tx, "Queued posting").await;
+    let model = moves(&tx, b.company);
+    let draft = |kind| invoice(kind, b.customer, vec![product_line("1", "10", "0", &[])]);
+    let mut drafts: Vec<_> = (0..55).map(|_| draft("out_invoice")).collect();
+    drafts.push(draft("in_invoice"));
+    drafts.push(draft("out_invoice").set_cell(
+        "invoice_date",
+        Cell::Date(Date::from_ymd(2026, 12, 1).unwrap()),
+    ));
+    let docs = model.create(&mut tx, drafts).await.unwrap();
+    for _ in 0..2 {
+        docs.call::<(), Value>(&mut tx, "action_queue_post", ())
+            .await
+            .unwrap();
+    }
+    assert!(
+        docs.cells(&mut tx, "state")
+            .await
+            .unwrap()
+            .iter()
+            .all(|s| *s == text("draft"))
+    );
+    let jobs = tx.query("SELECT singleton_key, payload, dedup_key FROM erp_job WHERE kind='account.post_invoices' ORDER BY jsonb_array_length(payload) DESC", &[]).await.unwrap();
+    assert_eq!(jobs.len(), 4);
+    let keys: std::collections::BTreeSet<_> = jobs.iter().map(|j| j.get::<_, String>(0)).collect();
+    assert_eq!(keys.len(), 3);
+    let args = |i: usize| StepArgs {
+        payload: jobs[i].get(1),
+        progress: None,
+        attempt: 1,
+    };
+    assert_eq!(args(0).payload.as_array().unwrap().len(), 50);
+    assert_eq!(args(1).payload.as_array().unwrap().len(), 5);
+    // A live five-document request from the previous worker must still coalesce.
+    let mut legacy = model.env().uid().to_string();
+    for row in args(1).payload.as_array().unwrap() {
+        legacy.push(':');
+        legacy.extend(row[1].as_str().unwrap().chars().take(32));
+    }
+    assert_eq!(jobs[1].get::<_, String>(2), legacy);
+    let posted: StepOutcome = model
+        .call(&mut tx, "_post_queued_invoices", (args(0),))
+        .await
+        .unwrap();
+    assert_eq!(posted.progress["processed"], 50);
+    let replay: StepOutcome = model
+        .call(&mut tx, "_post_queued_invoices", (args(0),))
+        .await
+        .unwrap();
+    assert_eq!(replay.progress["already_posted"], 50);
+    let id = args(1).payload[4][0].as_i64().unwrap();
+    tx.commit().await.unwrap();
+    let mut tx = h.begin().await.unwrap();
+    let model = moves(&tx, b.company);
+    let changed = model.browse([id]).unwrap();
+    changed
+        .write(
+            &mut tx,
+            RawVals::new().set_cell("ref", text("Check before posting")),
+        )
+        .await
+        .unwrap();
+    tx.flush().await.unwrap();
+    let error = model
+        .call::<_, StepOutcome>(&mut tx, "_post_queued_invoices", (args(1),))
+        .await
+        .unwrap_err();
+    assert!(
+        error.to_string().contains("changed after queueing"),
+        "{error}"
+    );
+    assert_eq!(changed.cell(&mut tx, "state").await.unwrap(), text("draft"));
+    tx.rollback().await.unwrap();
+    h.cleanup().await.unwrap();
+}
+
+#[tokio::test]
+async fn queued_posting_bounds_line_work_and_fits_the_job_policy() {
+    use erp_sdk::jobs::{JobSettings, Setting};
+
+    let h = harness().await;
+    let settings = JobSettings::builder()
+        .set(Setting::PayloadMaxBytes, 1_024)
+        .build()
+        .unwrap();
+    let orm = h
+        .orm()
+        .rebuild(Arc::clone(h.registry()))
+        .job_settings(settings)
+        .build()
+        .unwrap();
+    let mut tx = orm.begin(erp_sdk::SUPERUSER_ID).await.unwrap();
+    posting_groups::seed(&mut tx, false).await;
+    let b = books(&mut tx, "Queue limits").await;
+    // The minimum payload permits eleven documents. Each invoice adds a term
+    // line, so even the twelfth small invoice cannot join the next 999 items.
+    let drafts = std::iter::repeat_n(1, 12)
+        .chain([998, 1_001, 1, 1])
+        .map(|n| {
+            invoice(
+                "out_invoice",
+                b.customer,
+                (0..n).map(|_| product_line("1", "10", "0", &[])).collect(),
+            )
+        })
+        .collect();
+    let docs = moves(&tx, b.company).create(&mut tx, drafts).await.unwrap();
+    docs.call::<(), Value>(&mut tx, "action_queue_post", ())
+        .await
+        .unwrap();
+    let rows = tx
+        .query(
+            "SELECT jsonb_array_length(payload), octet_length(payload::text)
+           FROM erp_job WHERE kind='account.post_invoices' ORDER BY (payload->0->>0)::bigint",
+            &[],
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        rows.iter()
+            .map(|row| row.get::<_, i32>(0))
+            .collect::<Vec<_>>(),
+        vec![11, 1, 1, 1, 2]
+    );
+    assert!(rows.iter().all(|row| row.get::<_, i32>(1) <= 1_024));
+    tx.rollback().await.unwrap();
+    drop(orm);
+    h.cleanup().await.unwrap();
+}
+
+#[tokio::test]
+async fn queued_posting_rejects_an_edited_line_and_accepts_a_fresh_request() {
+    use erp_sdk::jobs::{StepArgs, StepOutcome};
+    let h = harness().await;
+    let mut tx = h.begin().await.unwrap();
+    posting_groups::seed(&mut tx, false).await;
+    let b = books(&mut tx, "Queued line edits").await;
+    let draft = invoice(
+        "out_invoice",
+        b.customer,
+        vec![product_line("1", "10", "0", &[])],
+    );
+    let doc = moves(&tx, b.company)
+        .create(&mut tx, vec![draft])
+        .await
+        .unwrap();
+    let id = doc.int().unwrap();
+    doc.call::<(), Value>(&mut tx, "action_queue_post", ())
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+
+    // A direct edit to a label does not write the invoice header.
+    let mut tx = h.begin().await.unwrap();
+    let doc = moves(&tx, b.company).browse([id]).unwrap();
+    doc.related(&mut tx, "invoice_line_ids")
+        .await
+        .unwrap()
+        .write(
+            &mut tx,
+            RawVals::new().set_cell("name", text("Revised service")),
+        )
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+
+    let mut tx = h.begin().await.unwrap();
+    let model = moves(&tx, b.company);
+    let doc = model.browse([id]).unwrap();
+    let jobs = "SELECT payload FROM erp_job WHERE kind='account.post_invoices' ORDER BY id";
+    let args = |payload| StepArgs {
+        payload,
+        progress: None,
+        attempt: 1,
+    };
+    let old = args(tx.query(jobs, &[]).await.unwrap()[0].get(0));
+    let err = tx
+        .savepoint(async |tx| {
+            model
+                .call::<_, StepOutcome>(tx, "_post_queued_invoices", (old,))
+                .await
+        })
+        .await
+        .unwrap_err();
+    assert!(err.to_string().contains("changed after queueing"), "{err}");
+    assert_eq!(doc.cell(&mut tx, "state").await.unwrap(), text("draft"));
+    doc.call::<(), Value>(&mut tx, "action_queue_post", ())
+        .await
+        .unwrap();
+    let rows = tx.query(jobs, &[]).await.unwrap();
+    assert_eq!(rows.len(), 2);
+    let fresh = args(rows[1].get(0));
+    let result: StepOutcome = model
+        .call(&mut tx, "_post_queued_invoices", (fresh,))
+        .await
+        .unwrap();
+    assert_eq!(result.progress["processed"], 1);
+    tx.rollback().await.unwrap();
+    h.cleanup().await.unwrap();
+}
+
+/// A bill of a hard-locked month is booked on a later accounting date and keeps its bill date; a
+/// customer invoice takes a later invoice date.
+#[tokio::test]
+async fn a_hard_locked_bill_posts_on_a_later_accounting_date() {
+    let h = harness().await;
+    let mut tx = h.begin().await.unwrap();
+    posting_groups::seed(&mut tx, false).await;
+    let b = books(&mut tx, "Late bill").await;
+    let day = |text: &str| Cell::Date(Date::parse_odoo(text).unwrap());
+    let line = || vec![product_line("1", "10", "0", &[])];
+    let bill = moves(&tx, b.company)
+        .create(&mut tx, vec![invoice("in_invoice", b.customer, line())])
+        .await
+        .unwrap();
+    let sale = moves(&tx, b.company)
+        .create(&mut tx, vec![invoice("out_invoice", b.customer, line())])
+        .await
+        .unwrap();
+    tx.execute(
+        "UPDATE res_company SET hard_lock_date='2026-11-30' WHERE id=$1",
+        &[&b.company],
+    )
+    .await
+    .unwrap();
+    tx.invalidate_all().await.unwrap();
+    for (entry, field, label, booked) in [
+        (&bill, "date", "accounting", "2026-11-16"),
+        (&sale, "invoice_date", "invoice", "2026-12-01"),
+    ] {
+        let error = tx
+            .savepoint(async |tx| entry.call::<(), ()>(tx, "action_post", ()).await)
+            .await
+            .unwrap_err();
+        assert_eq!(error.kind(), ErrorKind::Validation, "{error}");
+        assert!(
+            error.to_string().contains(&format!(
+                "is dated 2026-11-16, on or before the hard lock date 2026-11-30. Choose a later \
+                 {label} date."
+            )),
+            "{error}"
+        );
+        entry
+            .write(&mut tx, RawVals::new().set_cell(field, day("2026-12-01")))
+            .await
+            .unwrap();
+        entry
+            .call::<(), ()>(&mut tx, "action_post", ())
+            .await
+            .unwrap();
+        assert_eq!(entry.cell(&mut tx, "state").await.unwrap(), text("posted"));
+        assert_eq!(
+            entry.cell(&mut tx, "date").await.unwrap(),
+            day("2026-12-01")
+        );
+        assert_eq!(
+            entry.cell(&mut tx, "invoice_date").await.unwrap(),
+            day(booked)
+        );
+    }
     tx.rollback().await.unwrap();
     h.cleanup().await.unwrap();
 }
@@ -1833,6 +2301,106 @@ async fn syncing_an_unchanged_invoice_does_not_write_its_header() {
 }
 
 #[tokio::test]
+async fn a_partner_rule_assigns_the_income_or_expense_in_its_company_only() {
+    let h = harness().await;
+    let mut tx = h.begin().await.unwrap();
+    posting_groups::seed(&mut tx, true).await;
+    let b = books(&mut tx, "Support services").await;
+    let env = tx.env().with_company(b.company).unwrap();
+    let named = || RawVals::new().set_cell("name", text("Service desk"));
+    let plan = env
+        .records("account.analytic.plan")
+        .unwrap()
+        .create(&mut tx, vec![named()])
+        .await
+        .unwrap()
+        .int()
+        .unwrap();
+    let company = || named().set_cell("company_id", Cell::Id(b.company));
+    let center = env
+        .records("account.analytic.account")
+        .unwrap()
+        .create(&mut tx, vec![company().set_cell("plan_id", Cell::Id(plan))])
+        .await
+        .unwrap()
+        .int()
+        .unwrap();
+    let rule = company()
+        .set_cell("partner_id", Cell::Id(b.customer))
+        .set_cell("analytic_account_id", Cell::Id(center));
+    let rules = env.records("account.analytic.distribution.model").unwrap();
+    let err = try_create(
+        &rules,
+        &mut tx,
+        rule.clone().set_cell("percentage", Cell::Decimal(d("50"))),
+    )
+    .await
+    .unwrap_err();
+    assert!(
+        err.to_string().contains("Use Analytic Distribution"),
+        "{err}"
+    );
+    rules.create(&mut tx, vec![rule]).await.unwrap();
+
+    for (kind, tax, qty, expected, units) in [
+        ("out_invoice", b.sale_tax, "2", "1000", "2"),
+        ("in_invoice", b.purchase_tax, "2", "-1000", "2"),
+        ("out_refund", b.sale_tax, "1", "-500", "-1"),
+        ("in_refund", b.purchase_tax, "1", "500", "-1"),
+    ] {
+        let line = product_line(qty, "500", "0", &[tax]);
+        let entry = moves(&tx, b.company)
+            .create(&mut tx, vec![invoice(kind, b.customer, vec![line])])
+            .await
+            .unwrap();
+        entry
+            .call::<(), ()>(&mut tx, "action_post", ())
+            .await
+            .unwrap();
+        tx.flush().await.unwrap();
+        let facts = tx
+            .query(
+                "SELECT l.display_type::text, l.analytic_account_id, f.amount, f.unit_amount
+             FROM account_move_line l LEFT JOIN account_analytic_line f ON f.move_line_id=l.id
+             WHERE l.move_id=$1 AND (l.analytic_account_id IS NOT NULL OR f.id IS NOT NULL)",
+                &[&entry.int().unwrap()],
+            )
+            .await
+            .unwrap();
+        assert_eq!(facts.len(), 1, "{kind}");
+        assert_eq!(facts[0].get::<_, String>(0), "product");
+        assert_eq!(facts[0].get::<_, i64>(1), center);
+        assert_eq!(facts[0].get::<_, Decimal>(2), d(expected));
+        assert_eq!(facts[0].get::<_, Decimal>(3), d(units));
+    }
+
+    let child = branch(&mut tx, "Service branch", b.company).await;
+    journal(&mut tx, child, "BR", "sale", Some(b.income)).await;
+    let vals = invoice(
+        "out_invoice",
+        b.customer,
+        vec![product_line("1", "10", "0", &[])],
+    );
+    let entry = moves(&tx, child).create(&mut tx, vec![vals]).await.unwrap();
+    entry
+        .call::<(), ()>(&mut tx, "action_post", ())
+        .await
+        .unwrap();
+    tx.flush().await.unwrap();
+    assert!(
+        tx.query(
+            "SELECT FROM account_move_line WHERE move_id=$1 AND analytic_account_id IS NOT NULL",
+            &[&entry.int().unwrap()],
+        )
+        .await
+        .unwrap()
+        .is_empty()
+    );
+    tx.rollback().await.unwrap();
+    h.cleanup().await.unwrap();
+}
+
+#[tokio::test]
 async fn a_branch_uses_the_receivable_account_of_its_parent_company() {
     let h = harness().await;
     let mut tx = h.begin().await.unwrap();
@@ -1981,6 +2549,55 @@ async fn live_onchange_computes_draft_invoice_line_and_header_totals_before_save
         Value::Decimal(d("200"))
     );
     assert_eq!(lmap.get("price_total").unwrap(), Value::Decimal(d("230")));
+
+    // A currency with three decimals: 100 at 0.01168 is proposed with the digits of a unit price,
+    // which is what the line can store.
+    let foreign = foreign_currency(&mut tx, b.company, &[("2026-01-01", "0.01168")]).await;
+    env.records("res.currency")
+        .unwrap()
+        .browse([foreign])
+        .unwrap()
+        .write(
+            &mut tx,
+            RawVals::new().set_cell("rounding", Cell::Decimal(d("0.001"))),
+        )
+        .await
+        .unwrap();
+    let abroad = obj(vec![
+        ("id", Value::False),
+        ("move_type", Value::str("out_invoice")),
+        ("company_id", Value::Int(b.company)),
+        ("currency_id", Value::Int(foreign)),
+        ("journal_id", Value::Int(b.sale)),
+        ("partner_id", Value::Int(b.customer)),
+    ]);
+    let res = env
+        .records("account.move.line")
+        .unwrap()
+        .web_call(
+            &mut tx,
+            "onchange",
+            &obj(vec![
+                (
+                    "values",
+                    obj(vec![
+                        ("move_id", abroad),
+                        ("display_type", Value::str("product")),
+                        ("product_id", Value::Int(prod)),
+                        ("quantity", Value::Decimal(d("2"))),
+                    ]),
+                ),
+                ("field_names", Value::list([Value::str("product_id")])),
+                ("fields_spec", line_spec.clone()),
+            ]),
+        )
+        .await
+        .unwrap();
+    let lval = res.dict().unwrap().get("value").unwrap();
+    assert_eq!(
+        lval.dict().unwrap().get("price_unit").unwrap(),
+        Value::Decimal(d("1.17"))
+    );
 
     // Selecting a product uses its company-scoped posting account on a virtual bill.
     let product_expense = account(&mut tx, b.company, "529072", "expense_direct_cost").await;
@@ -2230,6 +2847,37 @@ async fn live_onchange_computes_draft_invoice_line_and_header_totals_before_save
         Value::Decimal(d("150"))
     );
 
+    // 4. The accounting date of an invoice follows its invoice date; an entry keeps its own.
+    let day = |text: &str| Value::Date(Date::parse_odoo(text).unwrap());
+    for (kind, expected) in [("in_invoice", Some(day("2026-11-26"))), ("entry", None)] {
+        let changed = env
+            .records("account.move")
+            .unwrap()
+            .web_call(
+                &mut tx,
+                "onchange",
+                &obj(vec![
+                    (
+                        "values",
+                        obj(vec![
+                            ("move_type", Value::str(kind)),
+                            ("state", Value::str("draft")),
+                            ("company_id", Value::Int(b.company)),
+                            ("currency_id", Value::Int(currency)),
+                            ("invoice_date", day("2026-11-26")),
+                            ("date", day("2026-12-01")),
+                        ]),
+                    ),
+                    ("field_names", Value::list([Value::str("invoice_date")])),
+                    ("fields_spec", obj(vec![("date", obj(vec![]))])),
+                ]),
+            )
+            .await
+            .unwrap();
+        let changed = changed.dict().unwrap().get("value").unwrap();
+        assert_eq!(changed.dict().unwrap().get("date").ok(), expected, "{kind}");
+    }
+
     // SYNC_OWNED_FIELDS are still refused on real persistence writes.
     let err = tx
         .savepoint(async |tx| {
@@ -2255,6 +2903,69 @@ async fn live_onchange_computes_draft_invoice_line_and_header_totals_before_save
     h.cleanup().await.unwrap();
 }
 
+/// A journal without a currency of its own keeps the one that the user chose for the document: no
+/// price is converted, so another currency would change what the customer owes.
+#[tokio::test]
+async fn another_journal_keeps_the_chosen_currency() {
+    let h = harness().await;
+    let mut tx = h.begin().await.unwrap();
+    let b = books(&mut tx, "Exporter").await;
+    let sister = books(&mut tx, "Exporter Branch").await;
+    let foreign = foreign_currency(&mut tx, b.company, &[("2026-01-01", "0.5")]).await;
+    let env = tx.env().with_company(b.company).unwrap();
+    let home = match env
+        .records("res.company")
+        .unwrap()
+        .browse([b.company])
+        .unwrap()
+        .cell(&mut tx, "currency_id")
+        .await
+        .unwrap()
+    {
+        Cell::Id(id) => Value::Int(id),
+        other => panic!("company currency is {other:?}"),
+    };
+    let export = journal(&mut tx, b.company, "EXP", "sale", Some(b.income)).await;
+    let priced = journal(&mut tx, b.company, "XEU", "sale", Some(b.income)).await;
+    env.records("account.journal")
+        .unwrap()
+        .browse([priced])
+        .unwrap()
+        .write(
+            &mut tx,
+            RawVals::new().set_cell("currency_id", Cell::Id(foreign)),
+        )
+        .await
+        .unwrap();
+    let chosen = Value::Int(foreign);
+    let model = moves(&tx, b.company);
+    for (company, journal, currency, changed, expected) in [
+        (b.company, export, &chosen, "journal_id", None),
+        (b.company, priced, &home, "journal_id", Some(&chosen)),
+        (b.company, export, &Value::False, "journal_id", Some(&home)),
+        // the journal is still the one of the former company
+        (sister.company, export, &chosen, "company_id", Some(&home)),
+    ] {
+        let [shown] = onchange::onchange(
+            &model,
+            &mut tx,
+            vec![
+                ("move_type", Value::str("out_invoice")),
+                ("state", Value::str("draft")),
+                ("company_id", Value::Int(company)),
+                ("journal_id", Value::Int(journal)),
+                ("currency_id", currency.clone()),
+            ],
+            changed,
+            ["currency_id"],
+        )
+        .await;
+        assert_eq!(shown.as_ref(), expected, "{changed} {journal} {currency:?}");
+    }
+    tx.rollback().await.unwrap();
+    h.cleanup().await.unwrap();
+}
+
 #[path = "invoices/receipts.rs"]
 mod receipts;
 
@@ -2271,3 +2982,12 @@ mod issued_commercial_parent;
 
 #[path = "invoices/analytic_tax.rs"]
 mod analytic_tax;
+
+#[path = "invoices/tax_rate.rs"]
+mod tax_rate;
+
+#[path = "invoices/credits.rs"]
+mod credits;
+
+#[path = "invoices/vendor_numbers.rs"]
+mod vendor_numbers;

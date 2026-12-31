@@ -136,6 +136,18 @@ test("malformed portal actions are refused by name", () => {
     .toThrow("A portal bootstrap must name a portal user.");
 });
 
+test("a portal user in another zone than the device is told to ask an administrator", async () => {
+  vi.spyOn(Intl.DateTimeFormat.prototype, "resolvedOptions").mockReturnValue({ timeZone: "Asia/Jakarta" } as Intl.ResolvedDateTimeFormatOptions);
+  const calls: unknown[][] = [];
+  const root = host();
+  await portal(root, bootstrap(), { rpc: fakeRpc(calls) }).start();
+  expect(root.querySelector(".client-notification-message")?.textContent)
+    .toBe("Times are shown in UTC, but this device is set to Asia/Jakarta. Ask an administrator to change your time zone.");
+  // A portal user may not write the own user record: no control offers it.
+  expect([...root.querySelectorAll(".client-notification-actions button")].map(node => node.textContent)).toEqual(["Keep UTC"]);
+  expect(calls.map(call => call[1])).toEqual(["erp_load_web_client_action"]);
+});
+
 test("the portal shell shows the brand, one tab per portal action and a sign-out form, and opens the first action", async () => {
   const calls: unknown[][] = [];
   const root = host();

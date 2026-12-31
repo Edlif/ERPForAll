@@ -8,7 +8,7 @@
         <templates><t t-name="card">
           <main><field name="name"/><field name="partner_id"/><field name="expected_revenue"/><field name="currency_id" invisible="1"/></main>
           <aside><field name="user_id" widget="many2one_avatar"/></aside>
-          <footer><field name="next_activity_date"/><field name="date_deadline"/><field name="forecast_category" widget="badge"/></footer>
+          <footer><field name="next_activity_date"/><field name="date_deadline"/><field name="forecast_category" widget="badge"/><field name="priority" widget="priority"/></footer>
         </t></templates>
       </kanban>
     </field>
@@ -17,10 +17,11 @@
     <field name="name">crm.lead.list</field><field name="model">crm.lead</field>
     <field name="arch" type="xml">
       <list string="Leads and Opportunities">
-        <field name="name" width="[200px]"/><field name="partner_id"/><field name="stage_id"/>
+        <field name="name" width="[200px]"/><field name="priority" widget="priority"/><field name="partner_id"/><field name="stage_id"/>
         <field name="expected_revenue"/><field name="currency_id" invisible="1"/>
         <field name="next_activity_date"/><field name="date_deadline"/><field name="user_id" widget="many2one_avatar"/>
         <field name="state" widget="badge" options="{'tone_success':['won'],'tone_muted':['lost']}"/>
+        <field name="city" optional="hide"/><field name="mobile" optional="hide"/>
         <field name="source_id" optional="hide"/><field name="medium_id" optional="hide"/><field name="campaign_id" optional="hide"/>
       </list>
     </field>
@@ -29,9 +30,10 @@
     <field name="name">crm.lead.queue.list</field><field name="model">crm.lead</field><field name="priority" eval="30"/>
     <field name="arch" type="xml">
       <list string="Lead Queue">
-        <field name="name" width="[180px]"/><field name="company_name"/><field name="contact_name"/>
+        <field name="name" width="[180px]"/><field name="priority" widget="priority"/><field name="company_name"/><field name="contact_name"/>
         <field name="source"/><field name="score"/><field name="team_id"/><field name="user_id" widget="many2one_avatar"/>
-        <field name="next_activity_date"/>
+        <field name="next_activity_date"/><field name="state" widget="badge" options="{'tone_muted':['lost']}"/>
+        <field name="city" optional="hide"/><field name="mobile" optional="hide"/>
         <field name="source_id" optional="hide"/><field name="medium_id" optional="hide"/><field name="campaign_id" optional="hide"/>
       </list>
     </field>
@@ -45,8 +47,7 @@
           <button name="action_claim" type="object" string="Assign to Me" invisible="user_id or state != 'open'"/>
           <button name="action_win" type="object" string="Mark Won" invisible="kind != 'opportunity' or state != 'open'"
                   prompt="text" prompt-label="Contract or reason for winning" prompt-required="1" prompt-max="500"/>
-          <button name="action_lose" type="object" string="Mark Lost" invisible="state != 'open'"
-                  prompt="text" prompt-label="Reason for losing" prompt-required="1" prompt-max="500"/>
+          <button name="action_open_lose_wizard" type="object" string="Mark Lost" invisible="state != 'open'"/>
           <button name="action_reopen" type="object" string="Reopen" invisible="state == 'open'" confirm="Return this record to the open pipeline?"/>
           <field name="state" widget="statusbar"/>
         </header>
@@ -55,29 +56,45 @@
           <div class="oe_title"><h1><field name="name" placeholder="Opportunity or lead name"/></h1></div>
           <group>
             <group string="Customer and ownership">
-              <field name="partner_id"/><field name="company_name" invisible="kind != 'lead'"/>
+              <field name="partner_id" readonly="state != 'open'"/><field name="company_name" invisible="kind != 'lead'"/>
               <field name="contact_name" invisible="kind != 'lead'"/>
               <field name="email" widget="email" invisible="kind != 'lead'"/><field name="phone" widget="phone" invisible="kind != 'lead'"/>
-              <field name="team_id"/><field name="user_id" widget="many2one_avatar" readonly="1" force_save="1"/>
+              <field name="mobile" widget="phone" invisible="kind != 'lead'"/>
+              <field name="team_id" readonly="state == 'lost'"/><field name="user_id" widget="many2one_avatar" readonly="1" force_save="1"/>
               <field name="salesperson_member_id" groups="sales_team.group_sale_salesman_all_leads"
                      domain="[('active','=',True),('crm_team_id','=',team_id)]" options="{'no_create': True, 'no_open': True}" invisible="not team_id or state != 'open'"/>
+              <field name="salesperson_member_id" string="Correct Salesperson" groups="sales_team.group_sale_manager"
+                     domain="[('active','=',True),('crm_team_id','=',team_id)]" options="{'no_create': True, 'no_open': True}" invisible="not team_id or state != 'won'"/>
             </group>
             <group string="Deal outlook">
-              <field name="pipeline_id"/><field name="stage_id" domain="[('pipeline_id', '=', pipeline_id)]"/>
-              <field name="deal_currency_id"/><field name="deal_amount"/><field name="date_deadline"/>
+              <field name="pipeline_id" readonly="state != 'open'"/><field name="stage_id" domain="[('pipeline_id', '=', pipeline_id)]" readonly="state != 'open'"/>
+              <field name="deal_currency_id" readonly="state != 'open'"/><field name="deal_amount" readonly="state != 'open'"/>
+              <field name="date_deadline" readonly="state != 'open'"/>
+              <field name="priority" widget="priority"/>
               <field name="next_step"/><field name="next_activity_date" readonly="1"/>
             </group>
           </group>
           <notebook>
+            <page name="notes" string="Internal Notes"><field name="description" widget="html"/></page>
+            <page name="contact_details" string="Contact Details">
+              <group>
+                <group string="Address"><field name="street"/><field name="street2"/><field name="zip"/><field name="city"/>
+                  <field name="state_id"/><field name="country_id"/></group>
+                <group string="Contact"><field name="salutation" placeholder="e.g. Mr., Mrs., Dr."/><field name="job_title"/>
+                  <field name="email" widget="email" invisible="kind == 'lead'"/><field name="phone" widget="phone" invisible="kind == 'lead'"/>
+                  <field name="mobile" widget="phone" invisible="kind == 'lead'"/><field name="website" widget="url"/></group>
+              </group>
+            </page>
             <page name="forecast" string="Forecast">
               <group>
-                <group string="Forecast"><field name="forecast_category"/><field name="probability"/>
+                <group string="Forecast"><field name="forecast_category" readonly="state != 'open'"/><field name="probability" readonly="state != 'open'"/>
                   <field name="expected_revenue" readonly="1"/><field name="weighted_revenue" readonly="1"/><field name="currency_id" readonly="1"/></group>
               </group>
             </page>
             <page name="outcome" string="Outcome" invisible="state == 'open'">
               <group>
-                <group string="Resolution"><field name="closed_date" readonly="1"/><field name="close_reason" readonly="1"/></group>
+                <group string="Resolution"><field name="closed_date" readonly="1"/>
+                  <field name="lost_reason_id" readonly="1" invisible="state != 'lost'"/><field name="close_reason" readonly="1"/></group>
                 <group><field name="won_amount" invisible="state != 'won'" readonly="1"/><field name="won_currency_id" invisible="1"/>
                   <field name="won_rate" invisible="state != 'won'" readonly="1"/></group>
               </group>
@@ -106,12 +123,19 @@
     <field name="arch" type="xml">
       <search>
         <field name="name"/><field name="partner_id"/><field name="team_id"/><field name="user_id"/><field name="source"/>
-        <field name="source_id"/><field name="medium_id"/><field name="campaign_id"/>
+        <field name="city"/><field name="country_id"/>
+        <field name="source_id"/><field name="medium_id"/><field name="campaign_id"/><field name="lost_reason_id"/>
+        <filter name="open" string="Open" domain="[('state','=','open')]"/>
+        <filter name="won" string="Won" domain="[('state','=','won')]"/>
+        <filter name="lost" string="Lost" domain="[('state','=','lost')]"/>
+        <separator/>
         <filter name="mine" string="My Pipeline" domain="[('user_id','=',uid)]"/>
         <filter name="unassigned" string="Unassigned" domain="[('user_id','=',False)]"/>
         <separator/>
         <filter name="overdue" string="Overdue Activity" domain="[('state','=','open'),('next_activity_date','&lt;','today')]"/>
         <filter name="no_followup" string="No Scheduled Activity" domain="[('state','=','open'),('next_activity_date','=',False)]"/>
+        <separator/>
+        <filter name="high_priority" string="High Priority" domain="[('priority','in',['2','3'])]"/>
         <separator/>
         <filter name="closing_month" string="Closing This Month" domain="[('date_deadline','&gt;=','today =1d'),('date_deadline','&lt;','today =1d +1m')]"/>
         <group>
@@ -121,6 +145,10 @@
           <filter name="by_team" string="Sales Team" context="{'group_by':'team_id'}"/>
           <filter name="by_owner" string="Salesperson" context="{'group_by':'user_id'}"/>
           <filter name="by_stage" string="Stage" context="{'group_by':'stage_id'}"/>
+          <filter name="by_outcome" string="Outcome" context="{'group_by':'state'}"/>
+          <filter name="by_loss_reason" string="Loss Reason" context="{'group_by':'lost_reason_id'}"/>
+          <filter name="by_priority" string="Priority" context="{'group_by':'priority'}"/>
+          <filter name="by_country" string="Country" context="{'group_by':'country_id'}"/>
         </group>
       </search>
     </field>
@@ -128,14 +156,14 @@
   <record id="pipeline_window" model="ir.actions.act_window">
     <field name="name">Pipeline</field><field name="res_model">crm.lead</field><field name="view_mode">kanban,list,form,activity,pivot,graph</field>
     <field name="view_id" ref="lead_board"/><field name="search_view_id" ref="lead_search"/>
-    <field name="domain">[('kind','=','opportunity'),('state','=','open')]</field><field name="context">{'default_kind':'opportunity'}</field>
+    <field name="domain">[('kind','=','opportunity')]</field><field name="context">{'default_kind':'opportunity','search_default_open':1}</field>
   </record>
   <record id="lead_window_pivot" model="ir.ui.view">
     <field name="name">crm.lead.window.pivot</field>
     <field name="priority" eval="40"/>
     <field name="model">crm.lead</field>
     <field name="arch" type="xml">
-      <pivot string="Open Leads" display_quantity="1">
+      <pivot string="Leads" display_quantity="1">
         <field name="team_id" type="row"/>
         <field name="source_id" type="col"/>
       </pivot>
@@ -146,7 +174,7 @@
     <field name="priority" eval="40"/>
     <field name="model">crm.lead</field>
     <field name="arch" type="xml">
-      <graph string="Open Leads" type="bar">
+      <graph string="Leads" type="bar">
         <field name="team_id"/>
         <field name="source_id"/>
       </graph>
@@ -155,7 +183,7 @@
   <record id="lead_window" model="ir.actions.act_window">
     <field name="name">Leads</field><field name="res_model">crm.lead</field><field name="view_mode">list,form,activity,pivot,graph</field>
     <field name="view_id" ref="lead_queue_list"/><field name="search_view_id" ref="lead_search"/>
-    <field name="domain">[('kind','=','lead'),('state','=','open')]</field><field name="context">{'default_kind':'lead'}</field>
+    <field name="domain">[('kind','=','lead')]</field><field name="context">{'default_kind':'lead','search_default_open':1}</field>
   </record>
   <record id="lead_window_list" model="ir.actions.act_window.view">
     <field name="act_window_id" ref="lead_window"/>
@@ -259,7 +287,7 @@
     <field name="name">crm.lead.lost.list</field><field name="model">crm.lead</field><field name="priority" eval="40"/>
     <field name="arch" type="xml"><list string="Lost Opportunities" create="0">
       <field name="name"/><field name="partner_id"/><field name="closed_date"/><field name="stage_id"/>
-      <field name="close_reason"/><field name="user_id"/>
+      <field name="lost_reason_id"/><field name="close_reason"/><field name="user_id"/>
     </list></field>
   </record>
   <record id="loss_window_pivot" model="ir.ui.view">
@@ -268,6 +296,7 @@
     <field name="model">crm.lead</field>
     <field name="arch" type="xml">
       <pivot string="Lost Opportunities" display_quantity="1">
+        <field name="lost_reason_id" type="row"/>
         <field name="closed_date" type="row" interval="month"/>
         <field name="team_id" type="col"/>
       </pivot>
@@ -279,7 +308,7 @@
     <field name="model">crm.lead</field>
     <field name="arch" type="xml">
       <graph string="Lost Opportunities" type="bar">
-        <field name="closed_date" interval="month"/>
+        <field name="lost_reason_id"/>
         <field name="team_id"/>
       </graph>
     </field>

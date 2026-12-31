@@ -73,10 +73,11 @@ with `View element <chatter> requires model '<model>' to inherit 'mail.thread'.`
 served, not when the XML view is saved. Placement under `sheet`, `aside`, `group` or `page` and in service
 forms refuses.
 
-This slice delivers the node and an empty slot only (side column under the aside on wide Office Blue, after
-the sheet on narrow screens and the Default theme; none in dialogs, x2many forms or the relation editor).
-Messages, followers and activities are planned, and no registered model inherits `mail.thread`
-yet. Older clients refuse the unknown `chatter` node, so ship the client with the server.
+The main record form hosts the chatter. Set `open_attachments="1"` to show its file panel by default.
+Pasting or dropping a screenshot into an editable HTML field asks to attach it to the record.
+For a new or changed record, confirmation saves the form first. If validation fails, correct the
+form and paste or drop the file again. The image appears in the file panel and opens in the viewer.
+Dialogs, x2many forms and the relation editor have no chatter slot.
 A `<chatter>` inside a conditional wrapper (`<t groups="...">`) is refused. The side-column placement (wide Office Blue only) has no browser check yet: Playwright check not run.
 Spec cases: SPEC-FORMXML-008, -009, -010; ADR 0104 addendum.
 

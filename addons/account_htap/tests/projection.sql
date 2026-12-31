@@ -1,5 +1,8 @@
 -- Run with psql -X -v ON_ERROR_STOP=1 in a disposable PostgreSQL 18 database.
 BEGIN;
+CREATE TABLE account_bank_statement_line(company_id bigint,journal_id bigint,date date,
+    amount numeric,is_reconciled boolean);
+INSERT INTO account_bank_statement_line VALUES (1,1,'2024-02-29',105.65,false);
 CREATE TABLE account_move(id bigint PRIMARY KEY, company_id bigint, state text, date date, journal_id bigint);
 CREATE TABLE account_move_line(id bigint PRIMARY KEY, move_id bigint REFERENCES account_move ON DELETE CASCADE,
     company_id bigint, parent_state text, date date, account_id bigint, journal_id bigint,
@@ -7,7 +10,9 @@ CREATE TABLE account_move_line(id bigint PRIMARY KEY, move_id bigint REFERENCES 
     credit numeric GENERATED ALWAYS AS (-least(balance,0)) VIRTUAL, balance numeric);
 INSERT INTO account_move VALUES (1,1,'posted','2024-02-29',1);
 INSERT INTO account_move_line VALUES (1,1,1,'posted','2024-02-29',5,1,1,DEFAULT,DEFAULT,1.23);
-ALTER TABLE account_move_line ADD COLUMN tax_line_id bigint, ADD COLUMN bill_commercial_only boolean;
+ALTER TABLE account_move_line ADD COLUMN tax_line_id bigint, ADD COLUMN bill_commercial_only boolean,
+    ADD COLUMN date_maturity date, ADD COLUMN display_type text, ADD COLUMN full_reconcile_id bigint,
+    ADD COLUMN amount_currency numeric;
 ALTER TABLE account_move ADD COLUMN move_type text, ADD COLUMN partner_id bigint,
     ADD COLUMN amount_untaxed numeric, ADD COLUMN amount_tax numeric,
     ADD COLUMN amount_total numeric, ADD COLUMN amount_residual numeric;
@@ -24,15 +29,39 @@ BEGIN
     UPDATE account_move SET date = '2024-03-01' WHERE id=1;
     UPDATE account_move_line SET date = '2024-03-01', balance = -9.87 WHERE move_id=1;
     ASSERT (SELECT sum(credit)=19.74 AND sum(debit)=0 FROM erp_htap.account_move_line);
+    -- A writer owns its live shard even when another backend shares its PID modulo 32.
+    ASSERT (SELECT count(*)=1 FROM erp_htap.account_move_line_daily
+            WHERE key_id=5 AND day='2024-03-01' AND shard=pg_backend_pid()
+              AND qty=1 AND amount=-9.87);
+    ASSERT (SELECT sum(qty)=1 AND sum(amount)=-9.87 FROM erp_htap.account_move_line_daily
+            WHERE key_id=5 AND day='2024-03-01');
+    ASSERT (SELECT sum(qty)=0 AND sum(amount)=0 FROM erp_htap.account_move_line_daily
+            WHERE key_id=5 AND day='2024-02-29');
+    ASSERT (SELECT sum(qty)=1 FROM erp_htap.account_move_daily WHERE key_id=1 AND day='2024-03-01');
     PERFORM erp_htap.provision('account_move');
     PERFORM erp_htap.provision('account_move_line');
     ASSERT (SELECT count(*)=2 FROM erp_htap.account_move_line_202403);
     ASSERT (SELECT count(*)=1 FROM erp_htap.account_move_202403);
 END $$;
 SAVEPOINT posting;
+UPDATE account_bank_statement_line SET is_reconciled=true;
+DO $$ BEGIN
+    ASSERT (SELECT sum(qty)=0 AND sum(amount)=0 FROM erp_htap.account_bank_statement_line_daily WHERE key_id=1);
+END $$;
 DELETE FROM account_move;
 DO $$ BEGIN ASSERT NOT EXISTS (SELECT FROM erp_htap.account_move_line); END $$;
+DO $$ BEGIN
+    ASSERT (SELECT sum(qty)=0 FROM erp_htap.account_move_line_daily WHERE key_id=5);
+END $$;
 ROLLBACK TO posting;
+DO $$ BEGIN
+    ASSERT (SELECT sum(qty)=1 AND sum(amount)=105.65 FROM erp_htap.account_bank_statement_line_daily WHERE key_id=1);
+    ASSERT (SELECT sum(qty)=1 FROM erp_htap.account_move_line_daily WHERE key_id=5);
+END $$;
+TRUNCATE account_bank_statement_line;
+DO $$ BEGIN
+    ASSERT NOT EXISTS (SELECT FROM erp_htap.account_bank_statement_line_daily WHERE key_id=1);
+END $$;
 CREATE ROLE projection_reader NOLOGIN;
 CREATE ROLE former_reader NOLOGIN;
 GRANT SELECT ON public.account_move, public.account_move_line TO projection_reader;

@@ -353,8 +353,21 @@ fn widget<'a>(
     let kind = field_type_name(field)?;
     let key = match node.attr("widget") {
         Some(key) => key,
+        // The text box holds text only, and saving one would replace the document.
+        None if matches!(field.ty, FieldType::Json) => "json",
         None => kind,
     };
+    if matches!(field.ty, FieldType::Json)
+        && matches!(
+            key,
+            "char" | "text" | "password" | "code" | "CopyClipboardText"
+        )
+    {
+        return Err(invalid(format!(
+            "Widget '{key}' holds text only and cannot render JSON field '{}.{}'.",
+            spec.name, field.name
+        )));
+    }
     let built_in = matches!(
         key,
         "char"
@@ -2961,6 +2974,11 @@ mod tests {
         FieldDecl::integer("count"),
     ]);
 
+    static DOCUMENTS: ModelDecl = ModelDecl::new("base", "h18.documents").fields(&[
+        FieldDecl::json("source").help("As received."),
+        FieldDecl::text("note"),
+    ]);
+
     // Fixture-only mixins: no registered model inherits mail.thread until.
     static THREAD: ModelDecl =
         ModelDecl::new("base", "mail.thread").kind(erp_sdk::ModelKind::Abstract);
@@ -2992,7 +3010,9 @@ mod tests {
         budget: &DescriptionBudget,
     ) -> Result<Value, ViewError> {
         let registry = RegistryBuilder::new([&erp_addon_base::ADDON, &crate::ADDON])
-            .with_decls([&MODEL, &THREAD, &ACTIVITY, &THREADED, &SCHEDULED, &FILES])
+            .with_decls([
+                &MODEL, &THREAD, &ACTIVITY, &THREADED, &SCHEDULED, &FILES, &DOCUMENTS,
+            ])
             .build()
             .unwrap();
         fixture_spec(registry.model(model).unwrap(), xml, kind, budget)
@@ -3211,6 +3231,7 @@ mod tests {
             FieldDecl::selection("level", &[("low", "Low"), ("high", "High")])
                 .compute("_compute_level")
                 .store(false),
+            FieldDecl::integer("percent").aggregator("avg"),
         ]);
         let registry = RegistryBuilder::new([&erp_addon_base::ADDON, &crate::ADDON])
             .with_decls([&COMPUTED])
@@ -3235,6 +3256,10 @@ mod tests {
         assert_eq!(
             refused(r#"<graph><field name="score" type="measure"/></graph>"#),
             "Graph measure 'h18.graph_computed.score' must be a stored integer, float or monetary field that adds up."
+        );
+        assert_eq!(
+            refused(r#"<graph><field name="percent" type="measure"/></graph>"#),
+            "Graph measure 'h18.graph_computed.percent' must be a stored integer, float or monetary field that adds up."
         );
         assert_eq!(
             refused(r#"<graph><field name="level"/></graph>"#),
@@ -3837,6 +3862,41 @@ mod tests {
             files_refused(r#"<form><field name="count" widget="binary"/></form>"#),
             "Field widget 'binary' does not support type 'integer'."
         );
+    }
+
+    /// A JSON field without a widget gets the read-only `json` widget, which draws objects and lists; a widget that
+    /// holds text only is refused, and a text field keeps its text box.
+    #[test]
+    fn json_field_is_drawn_by_the_json_widget_and_never_by_a_text_box() {
+        let documents = |kind: &str, field: &str| {
+            fixture_model(
+                "h18.documents",
+                &format!("<{kind}><field {field}/></{kind}>"),
+                kind,
+                &DescriptionBudget::new(),
+            )
+        };
+        for kind in ["form", "list"] {
+            for (field, expected) in [
+                (r#"name="source""#, "json"),
+                (r#"name="source" widget="json""#, "json"),
+                (r#"name="note""#, "text"),
+                (r#"name="note" widget="code""#, "code"),
+            ] {
+                let value = documents(kind, field).unwrap();
+                assert_eq!(value["nodes"][1]["widget"], expected, "{kind} {field}");
+            }
+            for widget in ["char", "text", "password", "code", "CopyClipboardText"] {
+                let error =
+                    documents(kind, &format!(r#"name="source" widget="{widget}""#)).unwrap_err();
+                assert!(
+                    matches!(&error, ViewError::InvalidDescription(message) if *message == format!(
+                        "Widget '{widget}' holds text only and cannot render JSON field 'h18.documents.source'."
+                    )),
+                    "{kind} {widget}: {error:?}"
+                );
+            }
+        }
     }
 
     /// `filename` names the char field holding the file's name, as an attribute or an option; anything else is refused.

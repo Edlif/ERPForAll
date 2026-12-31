@@ -54,7 +54,8 @@ pub struct ProjectProject {
         string = "Customer"
     )]
     pub partner_id: Option<RecId>,
-    /// The person responsible for the project.
+    /// The person responsible for the project. A new project gets its creator, unless the creator
+    /// is the superuser.
     #[field(
         many2one,
         comodel = "res.users",
@@ -73,7 +74,8 @@ pub struct ProjectProject {
     /// Planned end.
     #[field(date, string = "End Date")]
     pub date: Option<Date>,
-    /// Empty: the project is shared by every company.
+    /// A new project gets the creator's current company. Empty: the project is shared by every
+    /// company.
     #[field(many2one, comodel = "res.company", index = true, string = "Company")]
     pub company_id: Option<RecId>,
     /// The project's own stages, copied from the template stages when the project is created. A
@@ -116,12 +118,13 @@ pub struct ProjectProject {
         ],
         default = "to_define",
         required = true,
+        copy = false,
         tracking = true,
         string = "Status"
     )]
     pub last_update_status: Option<Arc<str>>,
     /// Completion percentage mirrored from the latest project update (0 to 100).
-    #[field(integer, default = 0, string = "Progress (%)")]
+    #[field(integer, default = 0, copy = false, string = "Progress (%)")]
     pub last_update_progress: i32,
     /// Project milestones.
     #[field(
@@ -418,6 +421,32 @@ pub(crate) async fn publish_row_versions(
 
 #[methods(ProjectProject, addon = "project")]
 impl ProjectProject {
+    /// A new project belongs to the user's current company and is managed by the user, unless
+    /// given. The superuser (data files, system jobs) manages no project.
+    #[method(override)]
+    async fn default_get(
+        this: &RecordSet<ProjectProject>,
+        tx: &mut Transaction,
+        fields: Vec<String>,
+        sup: Super,
+    ) -> Result<ValueMap> {
+        let mut vals: ValueMap = sup.call(tx, this.as_records(), (fields.clone(),)).await?;
+        let env = this.env();
+        if fields.iter().any(|field| field == "company_id")
+            && !vals.contains_key("company_id")
+            && let Some(company) = env.company_id()?
+        {
+            vals.insert("company_id".into(), Value::Int(company));
+        }
+        if fields.iter().any(|field| field == "user_id")
+            && !vals.contains_key("user_id")
+            && env.uid() != erp_sdk::SUPERUSER_ID.get()
+        {
+            vals.insert("user_id".into(), Value::Int(env.uid()));
+        }
+        Ok(vals)
+    }
+
     /// Create the projects with their stages and first tasks in one base create, so the
     /// project's constraints and its create access check see both.
     ///
@@ -525,17 +554,7 @@ impl ProjectProject {
             fence(tx, &ids).await?;
             // Integrity, not access: a task, milestone or update of a project has the project's
             // company, also records a record rule hides from the caller, who was authorized above.
-            let tasks = env
-                .sudo(true)
-                .records("project.task")?
-                .with_context([("active_test", Value::Bool(false))])
-                .search(tx, &Domain::field("project_id")?.in_(ids.clone()))
-                .await?;
-            if !tasks.is_empty() {
-                tasks
-                    .write(tx, RawVals::new().set_cell("company_id", company.clone()))
-                    .await?;
-            }
+            // The milestones come first: a task and its milestone have the same company.
             for child_model in ["project.milestone", "project.update"] {
                 let children = env
                     .sudo(true)
@@ -547,6 +566,17 @@ impl ProjectProject {
                         .write(tx, RawVals::new().set_cell("company_id", company.clone()))
                         .await?;
                 }
+            }
+            let tasks = env
+                .sudo(true)
+                .records("project.task")?
+                .with_context([("active_test", Value::Bool(false))])
+                .search(tx, &Domain::field("project_id")?.in_(ids.clone()))
+                .await?;
+            if !tasks.is_empty() {
+                tasks
+                    .write(tx, RawVals::new().set_cell("company_id", company))
+                    .await?;
             }
             Ok(())
         })

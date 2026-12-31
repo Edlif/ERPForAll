@@ -92,6 +92,13 @@ What the reader checks, beyond well-formed XML:
 `uid` and `context` stack: the innermost `uid` wins and contexts are merged from the outer container
 inwards. `auto_sequence="1"` applies to the records directly in that container, not to nested containers.
 
+For root menus shipped in this repository, give each app a coloured SVG in
+`addons/base/static/description/icons/`. Register its path in `static_files` in
+`addons/base/static/dist/manifest.json` and set the root's `web_icon` to a value such as
+`base,static/description/icons/calendar.svg`. Keep Lucide glyphs for child menus, including in
+later `ir.ui.menu` updates. The web test checks these bundled menus only. External addons and
+users can still choose their own icons.
+
 <a id="csv-files"></a>
 ## CSV files
 

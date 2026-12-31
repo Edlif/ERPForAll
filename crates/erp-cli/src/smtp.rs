@@ -7,7 +7,7 @@ use lettre::{
     Address,
     message::{
         self, Mailbox, MultiPart, SinglePart,
-        header::{ContentTransferEncoding, ContentType},
+        header::{ContentTransferEncoding, ContentType, HeaderName, HeaderValue},
     },
     transport::smtp::{
         authentication::{Credentials, Mechanism},
@@ -29,6 +29,7 @@ impl RelayConfig {
 }
 pub(crate) struct Relay {
     profile: Arc<SmtpProfile>,
+    name: String,
     sender: Address,
     reply: Option<Address>,
 }
@@ -38,6 +39,7 @@ pub(crate) struct Message {
     pub subject: String,
     pub text: String,
     pub html: Option<String>,
+    pub unsubscribe: Option<String>,
     pub message_id: String,
     pub attachments: Vec<Attachment>,
 }
@@ -75,8 +77,9 @@ pub(crate) async fn resolve(
 ) -> Result<Relay> {
     let rows = tx
         .query(
-            "SELECT profile::text, sender::text, reply_to::text
-         FROM mail_smtp_relay WHERE company_id = $1::bigint
+            "SELECT r.profile::text, r.sender::text, r.reply_to::text,
+                COALESCE(NULLIF(btrim(r.sender_name), ''), c.name)::text
+         FROM mail_smtp_relay r JOIN res_company c ON c.id = r.company_id WHERE r.company_id = $1::bigint
            AND NOT EXISTS (SELECT 1 FROM ir_config_parameter
                             WHERE key = 'database.neutralized' AND value = 'true')",
             &[&company],
@@ -99,6 +102,7 @@ pub(crate) async fn resolve(
         .transpose()?;
     Ok(Relay {
         profile,
+        name: row.try_get(3).map_err(invalid)?,
         sender,
         reply,
     })
@@ -126,13 +130,28 @@ fn message(relay: &Relay, msg: Message, to: Address) -> Result<Vec<u8>> {
         return Err(invalid());
     }
     let mut builder = lettre::Message::builder()
-        .from(Mailbox::new(None, relay.sender.clone()))
+        .from(Mailbox::new(Some(relay.name.clone()), relay.sender.clone()))
         .to(Mailbox::new(None, to))
         .message_id(Some(format!("<{}>", msg.message_id)))
         .subject(msg.subject);
     let reply_to = msg.reply_to.as_deref().map(address).transpose()?;
     if let Some(reply) = reply_to.as_ref().or(relay.reply.as_ref()) {
         builder = builder.reply_to(Mailbox::new(None, reply.clone()));
+    }
+    if let Some(url) = msg.unsubscribe {
+        // RFC 8058: with both headers a mail program posts the withdrawal itself.
+        for (name, value) in [
+            ("List-Unsubscribe", format!("<{url}>")),
+            (
+                "List-Unsubscribe-Post",
+                "List-Unsubscribe=One-Click".to_owned(),
+            ),
+        ] {
+            builder = builder.raw_header(HeaderValue::new(
+                HeaderName::new_from_ascii_str(name),
+                value,
+            ));
+        }
     }
     let body = SinglePart::builder()
         .header(ContentType::TEXT_PLAIN)

@@ -16,7 +16,9 @@ FROM generate_series(1,:rows) i;
 CREATE INDEX ON account_move_line(company_id,date) WHERE parent_state='posted';
 CREATE INDEX ON account_move_line(account_id,date) WHERE parent_state='posted';
 ANALYZE account_move_line;
-ALTER TABLE account_move_line ADD COLUMN tax_line_id bigint, ADD COLUMN bill_commercial_only boolean;
+ALTER TABLE account_move_line ADD COLUMN tax_line_id bigint, ADD COLUMN bill_commercial_only boolean,
+    ADD COLUMN date_maturity date, ADD COLUMN display_type text, ADD COLUMN full_reconcile_id bigint,
+    ADD COLUMN amount_currency numeric;
 \ir ../src/schema.sql
 SELECT erp_htap.provision('account_move_line');
 \if :{?large}

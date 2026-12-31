@@ -1,9 +1,14 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 //! Explicitly authorized external email. Each frozen message has one durable job per recipient.
 
+mod notice;
+mod notification;
 mod worker;
+pub use notice::recover_stopped;
+pub(crate) use notification::plain_text;
+pub use notification::queue_notifications;
 pub(crate) use worker::link_kind;
-pub use worker::{Delivery, Envelope, PreparedSender, Transport, TransportService};
+pub use worker::{Delivery, Envelope, Prepared, PreparedSender, Transport, TransportService};
 
 use erp_sdk::jobs::EnqueueRequest;
 use erp_sdk::prelude::*;
@@ -45,6 +50,15 @@ pub struct MailOutgoing {
     pub source_id: erp_sdk::BigInt,
     #[field(selection, selection = [("pending","Pending"),("sending","Submitting to relay"),("accepted","Accepted by relay"),("failed","Failed"),("uncertain","Outcome uncertain")], required = true)]
     pub state: Option<Arc<str>>,
+    /// The receipt of a chatter notification, which is written when it is sent; empty for a document.
+    #[field(
+        many2one,
+        comodel = "mail.notification",
+        ondelete = "cascade",
+        index = "btree_not_null",
+        readonly = true
+    )]
+    pub notification_id: Option<RecId>,
     #[field(integer)]
     pub attempts: i32,
     #[field(char, index = true)]
@@ -125,6 +139,7 @@ pub async fn own_delivery_status(tx: &mut Transaction, source: &erp_sdk::Records
             "SELECT o.state::text,count(*)::bigint FROM mail_outgoing o
         JOIN mail_message m ON m.id=o.message_id JOIN res_users u ON u.partner_id=m.author_id
         WHERE o.company_id=$1 AND o.source_model=$2 AND o.source_id=$3 AND u.id=$4
+          AND o.notification_id IS NULL
         GROUP BY o.state ORDER BY o.state",
             &[&company, &model, &id, &uid],
         )
@@ -232,7 +247,11 @@ pub(super) fn invalid_row() -> Error {
 pub async fn enqueue(tx: &mut Transaction, request: OutgoingRequest<'_>) -> Result<Vec<i64>> {
     let addresses = recipients(&request)?;
     let env = tx.env();
-    if env.company_id()? != Some(request.company_id) {
+    if !env
+        .companies()?
+        .iter()
+        .any(|company| company.get() == request.company_id)
+    {
         return Err(Error::access("Select the company that owns this email."));
     }
     tx.savepoint(async |tx| enqueue_message(tx, &env, &request, &addresses).await)
@@ -271,7 +290,7 @@ async fn enqueue_message(
         .check_access(tx, Operation::Write)
         .await?;
     let existing = tx.query(
-        "SELECT id::bigint, recipient::text FROM mail_outgoing WHERE message_id=$1::bigint ORDER BY id",
+        "SELECT id::bigint, recipient::text FROM mail_outgoing WHERE message_id=$1::bigint AND notification_id IS NULL ORDER BY id",
         &[&request.message_id],
     ).await?;
     if !existing.is_empty() {
@@ -309,10 +328,38 @@ async fn enqueue_message(
             &[first, &file.filename, &file.mime_type, &file.bytes],
         ).await?;
     }
-    let requests = ids
-        .iter()
-        .map(|id| EnqueueRequest::new(KIND).payload(&json!({"id":id})))
-        .collect::<Result<Vec<_>>>()?;
+    arm(tx, env, &ids).await?;
+    Ok(ids)
+}
+
+/// Give each delivery its own job, run as the caller in the company of the email.
+async fn arm(tx: &mut Transaction, env: &Env, ids: &[i64]) -> Result<()> {
+    let companies = tx
+        .query(
+            "SELECT company_id::bigint,array_agg(id::bigint ORDER BY id) FROM mail_outgoing
+              WHERE id=ANY($1::bigint[]) GROUP BY company_id ORDER BY company_id",
+            &[&ids],
+        )
+        .await?;
+    for row in &companies {
+        let env = env.with_company(row.try_get(0).map_err(|_| invalid_row())?)?;
+        let ids: Vec<i64> = row.try_get(1).map_err(|_| invalid_row())?;
+        let requests = ids
+            .iter()
+            .map(|id| EnqueueRequest::new(KIND).payload(&json!({"id":id})))
+            .collect::<Result<Vec<_>>>()?;
+        start(tx, &env, &ids, requests).await?;
+    }
+    Ok(())
+}
+
+/// Enqueue the `requests` of the deliveries `ids`, in the same order.
+async fn start(
+    tx: &mut Transaction,
+    env: &Env,
+    ids: &[i64],
+    requests: Vec<EnqueueRequest>,
+) -> Result<()> {
     let jobs = tx.enqueue_many(env, requests).await?;
     let uuids = jobs
         .iter()
@@ -322,19 +369,27 @@ async fn enqueue_message(
         "UPDATE mail_outgoing m SET job_uuid=p.job_uuid FROM unnest($1::bigint[],$2::text[]) p(id,job_uuid) WHERE m.id=p.id",
         &[&ids,&uuids],
     ).await?;
-    Ok(ids)
+    Ok(())
 }
 
-async fn arm(tx: &mut Transaction, env: &Env, id: i64) -> Result<()> {
-    let job = tx
-        .enqueue(env, EnqueueRequest::new(KIND).payload(&json!({"id":id}))?)
-        .await?
-        .job();
-    tx.execute(
-        "UPDATE mail_outgoing SET job_uuid=$2::text WHERE id=$1::bigint",
-        &[&id, &job.uuid().to_string()],
-    )
-    .await?;
+/// Send failed deliveries again for an addon that has checked the caller's access to their source
+/// records. An uncertain outcome is skipped: only an administrator can compare the relay's log.
+pub async fn retry_failed(tx: &mut Transaction, env: &Env, ids: &[i64]) -> Result<()> {
+    // one enqueue takes at most 1,024 jobs
+    for ids in ids.chunks(1000) {
+        let rows = tx
+            .query(
+                "UPDATE mail_outgoing SET state='pending',last_error=NULL,attempts=0
+                 WHERE id=ANY($1::bigint[]) AND state='failed' RETURNING id::bigint",
+                &[&ids],
+            )
+            .await?;
+        let ids = rows
+            .iter()
+            .map(|row| row.try_get(0).map_err(|_| invalid_row()))
+            .collect::<Result<Vec<i64>>>()?;
+        arm(tx, env, &ids).await?;
+    }
     Ok(())
 }
 
@@ -358,7 +413,7 @@ impl MailOutgoing {
         let Cell::BigInt(id) = id else {
             return Err(invalid_row());
         };
-        open_form(tx, this.env(), &model, id.get()).await
+        open_form(tx, this.env(), "Source document", &model, id.get()).await
     }
 
     #[method]
@@ -384,6 +439,7 @@ impl MailOutgoing {
         open_form(
             tx,
             this.env(),
+            "Job history",
             row.try_get(0).map_err(|_| invalid_row())?,
             row.try_get(1).map_err(|_| invalid_row())?,
         )
@@ -404,6 +460,18 @@ impl MailOutgoing {
             ));
         }
         this.as_records().check_access(tx, Operation::Read).await?;
+        // It is written with the rights of its recipient, and this job would run as the caller.
+        let notices = tx
+            .query(
+                "SELECT 1 FROM mail_outgoing WHERE id=ANY($1::bigint[]) AND notification_id IS NOT NULL LIMIT 1",
+                &[&this.as_records().ids()],
+            )
+            .await?;
+        if !notices.is_empty() {
+            return Err(Error::user(
+                "A notification is not sent again. Its recipient reads the message in ERPForAll.",
+            ));
+        }
         for id in this.as_records().ids() {
             let rows=tx.query("UPDATE mail_outgoing m SET state='pending',last_error=NULL,attempts=0 WHERE id=$1::bigint AND (state IN ('pending','sending','uncertain','failed') AND NOT EXISTS (SELECT FROM erp_job j WHERE j.job_uuid=m.job_uuid::uuid AND j.state IN ('running','ready','held'))) RETURNING id",&[&id]).await?;
             if rows.is_empty() {
@@ -411,19 +479,25 @@ impl MailOutgoing {
                     "This delivery is already active or accepted by its relay.",
                 ));
             }
-            arm(tx, env, id).await?;
+            arm(tx, env, &[id]).await?;
         }
         Ok(true)
     }
 }
 
-async fn open_form(tx: &mut Transaction, env: &Env, model: &str, id: i64) -> Result<Value> {
+async fn open_form(
+    tx: &mut Transaction,
+    env: &Env,
+    name: &str,
+    model: &str,
+    id: i64,
+) -> Result<Value> {
     env.records(model)?
         .browse([id])?
         .check_access(tx, Operation::Read)
         .await?;
     Ok(Value::Json(Arc::new(
-        json!({"type":"ir.actions.act_window","res_model":model,"res_id":id,"view_mode":"form","views":[[false,"form"]]}),
+        json!({"type":"ir.actions.act_window","name":name,"res_model":model,"res_id":id,"views":[[false,"form"]],"target":"current"}),
     )))
 }
 

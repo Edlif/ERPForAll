@@ -13,10 +13,10 @@ const bundle = await build({
     import { configureClientTemplates } from "../addons/web/static/src/client/registry.ts";
     configureClientTemplates([{ name: "web.HumanControlPanel", render() {
       const node = document.createElement("section");
-      node.dataset.controlPanel = "";
-      for (const key of ["breadcrumbs", "search", "actions", "extension", "tools"]) {
-        const slot = document.createElement("div"); slot.setAttribute("data-control-" + key, ""); node.append(slot);
-      }
+      node.className = "control-panel"; node.dataset.controlPanel = "";
+      node.innerHTML = \`<div class="control-panel-heading"><nav class="breadcrumbs" data-control-breadcrumbs></nav>
+        <div class="control-panel-search-area" data-control-search></div><div class="control-panel-tools" data-control-tools></div></div>
+        <div class="control-panel-actions-row"><div class="actions" data-control-actions></div><div class="actions" data-control-extension></div></div>\`;
       return node;
     } }]);
     const app = new HumanApp(document.getElementById("app"), {
@@ -59,7 +59,8 @@ try {
       if (path === "/entry.js") return route.fulfill({ contentType: "text/javascript", body: bundle.outputFiles[0].text });
       if (path === "/client.css") return route.fulfill({ contentType: "text/css", body: css });
       if (request.isNavigationRequest()) return route.fulfill({ contentType: "text/html", body: `<!doctype html><link rel="stylesheet" href="/client.css">
-        <div id="app"><div data-client-header></div><div data-client-navigation></div><div data-client-notice></div><div data-client-content></div></div>
+        <div id="app" class="erp-client"><header class="app-bar" data-client-header></header><nav class="app-navigation" data-client-navigation></nav>
+          <div class="client-notice" data-client-notice></div><main id="erp-content" tabindex="-1" data-client-content></main></div>
         <script type="module" src="/entry.js"></script>` });
       const body = request.postDataJSON() ?? {};
       let json = [];
@@ -82,6 +83,30 @@ try {
     const first = page.locator("tr[data-id='1'] .list-row-select");
     await first.check();
     assert.ok(await page.locator("tbody tr[data-id]").count() < 80);
+    // The list ends just above the window's bottom edge and the page itself does not scroll.
+    const geometry = () => page.evaluate(() => {
+      const box = document.querySelector(".list-results").getBoundingClientRect(), root = document.documentElement;
+      return { gap: innerHeight - box.bottom, toolbar: box.top - document.querySelector(".control-panel-host").getBoundingClientRect().bottom,
+        overflow: root.scrollHeight - innerHeight };
+    });
+    const fills = async note => {
+      const { gap, overflow } = await geometry();
+      assert.ok(gap >= 0 && gap <= 48, `the list ends ${gap}px above the window's bottom ${note}`);
+      assert.equal(overflow, 0, `the page does not scroll ${note}`);
+    };
+    await fills("at 1200x800");
+    await page.setViewportSize({ width: 1600, height: 1400 });
+    await page.locator("tr[data-id='30']").waitFor();
+    await fills("at 1600x1400");
+    await page.setViewportSize({ width: 1200, height: 800 });
+    // Cards above the list scroll away with the page; the list keeps its height and then fills the window.
+    await page.evaluate(() => { document.querySelector(".list-headers").append(Object.assign(document.createElement("div"), { style: "height: 160px" })); });
+    const above = await geometry();
+    assert.ok(above.overflow >= 160, `the page scrolls by the cards' height, not ${above.overflow}px`);
+    await page.evaluate(() => scrollTo(0, document.documentElement.scrollHeight));
+    const below = await geometry();
+    assert.ok(below.gap >= 0 && below.gap <= 48 && below.toolbar >= 0 && below.toolbar <= 48, `the list fills the window below the toolbar: ${JSON.stringify(below)}`);
+    await page.evaluate(() => { document.querySelector(".list-headers").replaceChildren(); scrollTo(0, 0); });
     await viewport.evaluate(box => { box.scrollTop = box.scrollHeight; });
     await page.locator("tr[data-id='80']").waitFor();
     assert.equal(await first.count(), 0);

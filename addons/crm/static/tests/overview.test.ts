@@ -45,10 +45,13 @@ test("CRM counts, pipeline stages, and follow-ups open their exact scoped record
   expect(s.host.textContent).toContain("Direct");
   await s.click("Open leads");
   expect(s.openAction).toHaveBeenLastCalledWith({ xmlId: "crm.lead_window", viewMode: "list", context: {},
-    domain: [["company_id", "=", 5]] });
+    domain: [["company_id", "=", 5], ["state", "=", "open"]] });
   await s.click("Negotiation");
   expect(s.openAction).toHaveBeenLastCalledWith({ xmlId: "crm.pipeline_window", viewMode: "list", context: {},
-    domain: [["company_id", "=", 5], ["stage_id", "=", 11]] });
+    domain: [["company_id", "=", 5], ["state", "=", "open"], ["stage_id", "=", 11]] });
+  await s.click("Open opportunities");
+  expect(s.openAction).toHaveBeenLastCalledWith({ xmlId: "crm.pipeline_window", viewMode: "list", context: {},
+    domain: [["company_id", "=", 5], ["state", "=", "open"]] });
   const queue = s.call.mock.calls.find(([, method]) => method === "web_search_read")![2];
   expect(queue).toMatchObject({ order: "next_activity_date asc, id asc", limit: 8,
     domain: expect.arrayContaining([["user_id", "=", 19], ["next_activity_date", "<=", "today"]]) });

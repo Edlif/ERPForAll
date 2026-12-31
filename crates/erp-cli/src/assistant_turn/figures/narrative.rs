@@ -48,6 +48,19 @@ fn safe(sentence: &str, order_count: bool) -> bool {
 
 /// Empty when the provider supplied no safe standalone interpretation.
 pub(super) fn interpretation(raw: &str, id: bool, order_count: bool) -> String {
+    let text = observations(raw, order_count);
+    if text.is_empty() {
+        return text;
+    }
+    let heading = if id {
+        "Analisis AI"
+    } else {
+        "AI interpretation"
+    };
+    format!("\n\n**{heading}**\n\n{text}")
+}
+
+pub(in crate::assistant_turn) fn observations(raw: &str, order_count: bool) -> String {
     let mut kept = Vec::new();
     let mut paragraph = String::new();
     let mut fenced = false;
@@ -75,8 +88,16 @@ pub(super) fn interpretation(raw: &str, id: bool, order_count: bool) -> String {
             || line.contains(['|', '`', '<', '>', '[', ']'])
             || plain.ends_with(':');
         if skip || bullet.is_some() {
-            for sentence in paragraph.split_inclusive(['.', '!', '?']) {
-                let sentence = sentence.trim();
+            // A dot inside a model name or decimal does not end the claim. Vet
+            // the whole sentence so a rejected suffix never leaves a fragment.
+            let mut start = 0;
+            for (offset, mark) in paragraph.match_indices(['.', '!', '?']) {
+                let end = offset + mark.len();
+                if end < paragraph.len() && !paragraph[end..].starts_with(char::is_whitespace) {
+                    continue;
+                }
+                let sentence = paragraph[start..end].trim();
+                start = end;
                 if safe(sentence, order_count) && !kept.iter().any(|s| s == sentence) {
                     kept.push(sentence.to_owned());
                     if kept.len() == 3 {
@@ -95,13 +116,5 @@ pub(super) fn interpretation(raw: &str, id: bool, order_count: bool) -> String {
             paragraph.push(' ');
         }
     }
-    if kept.is_empty() {
-        return String::new();
-    }
-    let heading = if id {
-        "Analisis AI"
-    } else {
-        "AI interpretation"
-    };
-    format!("\n\n**{heading}**\n\n{}", kept.join(" "))
+    kept.join(" ")
 }

@@ -94,6 +94,30 @@ async fn login_makes_a_session_the_check_accepts() {
     begun.tx.commit().await.unwrap();
 }
 
+/// A zone cleared with an empty text is no zone for a login either: not in its answer and not on
+/// the session row.
+#[tokio::test]
+async fn a_login_with_a_cleared_zone_has_no_zone() {
+    let w = world().await;
+    let password = erp_testkit::fixtures::password();
+    let bob = user_with_password(&w.h, "bob", &password).await;
+    sql(
+        &w,
+        &format!("UPDATE res_users SET tz = '' WHERE id = {bob}"),
+    )
+    .await;
+    let ok = login(&w.auth, "bob", &password).await.unwrap();
+    assert_eq!(ok.context().tz(), None);
+    assert_eq!(
+        count(
+            &w.h,
+            &format!("erp_session WHERE user_id = {bob} AND context->'tz' = 'null'::jsonb")
+        )
+        .await,
+        1
+    );
+}
+
 /// `res.users.context_get` (design note §14.9; `crates/erp-rpc/src/pending.rs` entry removed):
 /// the calling user's `lang`, `tz` and `uid`.
 #[tokio::test]
@@ -106,6 +130,16 @@ async fn context_get() {
     assert_eq!(context.get("lang"), Some(&Value::str("en_US")));
     assert_eq!(context.get("tz"), Some(&Value::False));
     assert_eq!(context.get("uid"), Some(&Value::Int(bob)));
+    // a zone cleared with an empty text is no zone either
+    users
+        .browse([bob])
+        .unwrap()
+        .write_values(&mut tx, &map(&[("tz", s(""))]))
+        .await
+        .unwrap();
+    tx.flush().await.unwrap();
+    let context: ValueMap = users.call(&mut tx, "context_get", ()).await.unwrap();
+    assert_eq!(context.get("tz"), Some(&Value::False));
     tx.rollback().await.unwrap();
 }
 

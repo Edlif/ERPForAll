@@ -464,7 +464,7 @@ fn shipped_language_fixtures_use_their_fonts() {
     use Order::{LeftToRight, RightToLeft, Shaped};
     let mixed = mixed_hebrew();
     let arabic = "مرحبا بالعالم";
-    let fixtures: [(&str, &str, &str, Order); 8] = [
+    let fixtures: [(&str, &str, &str, Order); 9] = [
         ("he", "Noto Sans Hebrew", "שלום עולם", RightToLeft),
         ("he", "Noto Sans Hebrew", mixed.as_str(), LeftToRight),
         // The two Noto Arabic families draw the dot of a letter as a glyph of its own.
@@ -474,6 +474,7 @@ fn shipped_language_fixtures_use_their_fonts() {
         ("th", "Noto Sans Thai", "สวัสดีชาวโลก", LeftToRight),
         ("hi", "Noto Sans Devanagari", "नमस्ते दुनिया", LeftToRight),
         ("en", "Noto Sans", "Invoice total 1,250.00", LeftToRight),
+        ("en", "Noto Serif", "Invoice total 1,250.00", LeftToRight),
     ];
     assert_fixtures(engine, &fixtures);
 }
@@ -1291,4 +1292,51 @@ fn a_kept_block_taller_than_a_page_breaks() {
     let on = pages_of(&pages, "note", 900);
     assert!(on[0] < on[899], "the note spans pages: {on:?}");
     assert_eq!(on[899], pages.len() - 1, "its end is on the last page");
+}
+
+/// The serif family of a company's document layout has a face of its own for upright, bold, italic
+/// and bold italic text, and draws an amount with its separators in each.
+#[test]
+fn the_serif_family_prints_bold_and_italic_faces() {
+    let mut b = DocumentBuilder::new(Limits::default());
+    let mut rows = Vec::new();
+    for (bold, italic) in [(false, false), (true, false), (false, true), (true, true)] {
+        let text = b.add(Node::Text("Total 1,250.00".into())).unwrap();
+        let style = Style::default().with_bold(bold).with_italic(italic);
+        rows.push(
+            b.add(Node::Block {
+                children: vec![text],
+                style,
+            })
+            .unwrap(),
+        );
+    }
+    let body = b.add(Node::Flow { children: rows }).unwrap();
+    let options = options().with_fonts(vec!["Noto Serif".into()]).unwrap();
+    let output = engine().render(&b.finish(body, options).unwrap()).unwrap();
+    assert!(output.warnings().is_empty(), "{:?}", output.warnings());
+    let pdf = lopdf::Document::load_mem(output.bytes()).unwrap();
+    let page = pdf.get_pages()[&1];
+    // A weight is an instance of the upright or of the italic file, embedded apart from the other.
+    let mut faces: Vec<String> = pdf
+        .get_page_fonts(page)
+        .unwrap()
+        .values()
+        .map(|font| {
+            let base = String::from_utf8_lossy(font.get(b"BaseFont").unwrap().as_name().unwrap());
+            base.split('+').next_back().unwrap().to_owned()
+        })
+        .collect();
+    faces.sort();
+    assert_eq!(
+        faces,
+        [
+            "NotoSerif-Italic",
+            "NotoSerif-Italic",
+            "NotoSerif-Regular",
+            "NotoSerif-Regular"
+        ]
+    );
+    let text = &page_texts(output.bytes())[0];
+    assert_eq!(text.matches("1,250.00").count(), 4, "{text:?}");
 }

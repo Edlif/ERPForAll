@@ -15,6 +15,8 @@ import path from "node:path";
 import { crc32, deflateSync } from "node:zlib";
 import { build, version as esbuildVersion } from "esbuild";
 import { chromium } from "playwright";
+import { xlsxWorker } from "./xlsx-worker.mjs";
+import { makeZip, workbookParts } from "../testing/xlsx-fixture.ts";
 
 const root = fileURLToPath(new URL("../../", import.meta.url));
 const client = path.join(root, "addons/web/static/src/client");
@@ -66,9 +68,14 @@ function samplePng(width, height, rgb) {
   return Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), chunk("IHDR", header), chunk("IDAT", deflateSync(pixels)), chunk("IEND", Buffer.alloc(0))]);
 }
 const extraPath = process.argv[2];
+const xlsx = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
+const workbook = makeZip(workbookParts());
 const files = new Map([
   ["/erp/content/1", { type: "application/pdf", data: samplePdf(7), name: "fixture-seven-pages.pdf" }],
   ["/erp/content/2", { type: "image/png", data: samplePng(2, 1, [8, 109, 113]), name: "fixture.png" }],
+  ["/erp/content/5", { type: xlsx, data: workbook, name: "sample.xlsx" }],
+  ["/erp/content/6", { type: "application/zip", data: makeZip(workbookParts(12000)), name: "large.xlsx" }],
+  ["/erp/content/7", { type: xlsx, data: Buffer.from("bad package"), name: "invalid.xlsx" }],
   ...(extraPath ? [["/erp/content/4", { type: "application/pdf", data: await readFile(extraPath), name: path.basename(extraPath) }]] : []),
 ]);
 
@@ -88,7 +95,7 @@ window.viewerFixture = {
 };
 document.documentElement.dataset.ready = "1";
 `;
-const bundle = await build({ stdin: { contents: entry, resolveDir: client, sourcefile: "document-viewer-fixture.ts", loader: "ts" }, bundle: true, write: false, format: "esm", platform: "browser", target: "es2023", minify: true, logLevel: "silent" });
+const bundle = await build({ define: await xlsxWorker(), stdin: { contents: entry, resolveDir: client, sourcefile: "document-viewer-fixture.ts", loader: "ts" }, bundle: true, write: false, format: "esm", platform: "browser", target: "es2023", minify: true, logLevel: "silent" });
 const script = Buffer.from(bundle.outputFiles[0].contents);
 const stylesheet = await readFile(path.join(client, "client.css"));
 
@@ -108,7 +115,7 @@ const server = createServer((req, res) => {
   if (file) {
     // The headers of the attachment route: its own policy, nosniff, inline (or a download when asked).
     const download = new URL(req.url, "http://fixture").searchParams.get("download") === "true";
-    res.writeHead(200, { "Content-Type": file.type, "Content-Security-Policy": attachmentPolicy, "X-Content-Type-Options": "nosniff", "Content-Disposition": `${download ? "attachment" : "inline"}; filename="${file.name}"` });
+    res.writeHead(200, { "Content-Type": file.type, "Content-Security-Policy": attachmentPolicy, "X-Content-Type-Options": "nosniff", "Content-Disposition": `${download || file.name.endsWith(".xlsx") ? "attachment" : "inline"}; filename="${file.name}"` });
     res.end(file.data);
     return;
   }
@@ -147,6 +154,7 @@ try {
   const open = (specs, index) => page.evaluate(([list, at]) => window.viewerFixture.open(list, at), [specs, index ?? 0]);
   const pdf = { id: 1, name: "fixture-seven-pages.pdf", mimetype: "application/pdf" };
   const picture = { id: 2, name: "fixture.png", mimetype: "image/png" };
+  const excel = { id: 5, name: "sample.xlsx", mimetype: xlsx };
   const shot = async (name) => { const file = `${name}.png`; await page.screenshot({ path: path.join(output, file) }); screenshots.push(file); };
   /** Pixels of the page's canvas that are not white: a drawn page has text and a filled rectangle. */
   const ink = (number) => page.evaluate((at) => {
@@ -248,6 +256,54 @@ try {
     await shot("refused-1440-light");
     await page.getByRole("button", { name: "Close" }).click();
   });
+  await check("an XLSX uses the attachment route and the same viewer as the PDF and picture", async () => {
+    await open([pdf, excel, picture], 1);
+    const table = page.getByRole("table", { name: "Overview" });
+    await table.waitFor();
+    assert.equal(await text(".document-viewer-name"), "sample.xlsx");
+    assert.equal(await page.getByRole("combobox", { name: "Sheet" }).inputValue(), "Overview");
+    assert.equal(await table.locator("tbody tr").count(), 2);
+    assert.equal(await table.getByRole("cell", { name: "Plain & simple" }).count(), 1);
+    assert.match(await text(".document-viewer-sheets [role=status]"), /saved results only/);
+    assert.equal(await table.getByText("[No cached value]").count(), 1);
+    assert.equal(await page.getByRole("link", { name: "Download", exact: true }).getAttribute("href"), "/erp/content/5?download=true");
+    assert.equal(await page.getByRole("button", { name: "Print" }).count(), 0);
+    await page.locator(".document-viewer-stage").focus();
+    await page.keyboard.press("ArrowRight");
+    assert.equal(await table.isVisible(), true);
+    await page.keyboard.press("Shift+ArrowRight");
+    await page.waitForSelector(".document-viewer-image");
+    assert.equal(await table.count(), 0);
+    await page.getByRole("button", { name: "Next file" }).click();
+    await page.waitForSelector(".document-viewer-page[data-page='1'] canvas");
+    await page.keyboard.press("Escape");
+    await page.waitForFunction(() => document.activeElement?.id === "opener");
+  });
+  await check("invalid workbook offers authorized download and retry, denied attachment does not", async () => {
+    await open([{ ...excel, id: 7, name: "invalid.xlsx" }, { ...excel, id: 8 }]);
+    await page.getByRole("alert").waitFor();
+    assert.match(await text(".document-viewer-problem p"), /not a readable XLSX/);
+    assert.equal(await page.getByRole("link", { name: "Download the file" }).getAttribute("href"), "/erp/content/7?download=true");
+    await page.getByRole("button", { name: "Next file" }).click();
+    await page.getByText(/unavailable or you do not have permission/).waitFor();
+    assert.equal(await page.getByRole("table").count(), 0);
+    assert.equal(await page.getByRole("link", { name: /Download/ }).count(), 0);
+    await page.getByRole("button", { name: "Close" }).click();
+  });
+  await check("a sheet change rechecks access and clears cells after revocation, retry reads again", async () => {
+    await open([excel]);
+    await page.getByRole("table", { name: "Overview" }).waitFor();
+    const old = files.get("/erp/content/5");
+    files.delete("/erp/content/5");
+    await page.getByRole("combobox", { name: "Sheet" }).selectOption("Details");
+    await page.getByText(/unavailable or you do not have permission/).waitFor();
+    assert.equal(await page.getByRole("table").count(), 0);
+    assert.equal(await page.getByRole("combobox").count(), 0);
+    files.set("/erp/content/5", old);
+    await page.getByRole("button", { name: "Retry" }).click();
+    await page.getByRole("table", { name: "Overview" }).waitFor();
+    await page.keyboard.press("Escape");
+  });
   if (extraPath) {
     await check(`the document given on the command line draws (${path.basename(extraPath)})`, async () => {
       await open([{ id: 4, name: path.basename(extraPath), mimetype: "application/pdf" }]);
@@ -273,6 +329,29 @@ try {
     await page.evaluate(() => { document.documentElement.dataset.theme = "dark"; });
     await shot("pdf-390-dark");
     await page.keyboard.press("Escape");
+  });
+  await check("phone workbook truncates rows and columns, permits sheet switching and scrolls in its stage", async () => {
+    const before = requests.length;
+    await open([{ id: 6, name: "large.xlsx", mimetype: "application/zip" }]);
+    await page.getByRole("table", { name: "Overview" }).waitFor();
+    assert.equal(await page.locator(".document-viewer-sheet tbody tr").count(), 100);
+    assert.match(await text(".document-viewer-sheets [role=status]"), /truncated.*100 rows.*26 columns/);
+    const sheets = page.getByRole("combobox", { name: "Sheet" });
+    assert.ok((await sheets.boundingBox()).height >= 44);
+    await sheets.focus();
+    // Type-ahead works with native selects even on platforms where ArrowDown opens a popup.
+    await page.keyboard.press("d");
+    const table = page.getByRole("table", { name: "Details" });
+    await table.waitFor({ timeout: 8000 });
+    assert.equal(await table.locator("td").count(), 26);
+    assert.equal(await table.locator("img, a, script").count(), 0);
+    assert.match(await table.locator("td").first().textContent(), /^<img/);
+    assert.ok(await page.locator(".document-viewer-stage").evaluate(stage => {
+      stage.scrollLeft = 120;
+      return stage.scrollLeft > 0 && document.documentElement.scrollWidth <= 390;
+    }));
+    await page.getByRole("button", { name: "Close" }).click();
+    assert.deepEqual(requests.slice(before), ["GET /erp/content/6", "GET /erp/content/6"]);
   });
   await check("no error, no policy violation; the viewer asked for the attachment route and its settings only", async () => {
     const fixtureErrors = await page.evaluate(() => window.viewerFixture.errors);

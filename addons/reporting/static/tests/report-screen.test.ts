@@ -45,6 +45,21 @@ test("the first opening asks for options, then lines, and shows the table", asyn
   expect(r.env.host.querySelector(".report-name-head")?.textContent).toBe("Contacts by Country");
 });
 
+test("saved companies must remain available both in the shell and when resolving report options", async () => {
+  const saved = { options: wireOptions({ companies: [1, 2] }) };
+  current = rig(standard(), { report: REPORT }, saved);
+  screen = new ReportScreen({ ...current.env, activeCompanyIds: [1] });
+  await settle();
+  expect(current.calls).toHaveLength(0);
+  expect(current.env.host.textContent).toContain("saved report companies");
+  screen.dispose(); current.dispose();
+
+  const changed = mount(standard({ erp_report_options: () => optionsAnswer(wireOptions({ companies: [1] })) }), { report: REPORT }, saved);
+  await settle();
+  expect(changed.calls.map(c => c.method)).toEqual(["erp_report_options"]);
+  expect(changed.env.host.textContent).toContain("saved report companies");
+});
+
 test("report reads and company choices follow the shell selection", async () => {
   const options = wireOptions({ companies: [2] });
   current = rig(standard({ erp_report_options: () => optionsAnswer(options), erp_report_lines: () => linesAnswer([top()], options) }));
@@ -53,6 +68,9 @@ test("report reads and company choices follow the shell selection", async () => 
   expect(current.calls.map(call => call.args["context"])).toEqual(Array(2).fill({ allowed_company_ids: [2], lang: "en_US", tz: "UTC" }));
   expect(current.env.host.querySelector(".report-company")?.textContent).toBe("Beta");
   expect(current.env.host.querySelector('[data-filter="companies"]')).toBeNull();
+  current.postFile.mockRejectedValue(new Error("stop after inspecting the export request"));
+  click(current.env.host.querySelector("[data-action=pdf]")); await settle();
+  expect(current.postFile.mock.calls[0]?.[1]).toEqual({ report: REPORT, options, format: "pdf", context: { allowed_company_ids: [2], lang: "en_US", tz: "UTC" } });
 });
 
 test("a click on a line's name unfolds it and a second one folds it", async () => {
@@ -250,6 +268,7 @@ test("loaded pages travel to export and breadcrumbs, and folding drops them", as
   r.postFile.mockRejectedValue(new Error("stop after inspecting the export request"));
   click(r.env.host.querySelector("[data-action=xlsx]")); await settle();
   expect(r.postFile.mock.calls[0]?.[1]).toMatchObject({ format: "xlsx", options: { loaded_pages: { [root]: 1 } } });
+  expect(r.env.host.querySelector<HTMLButtonElement>("[data-action=xlsx-all]")?.hidden).toBe(true);
   click(rows(r)[0]?.querySelector(".report-toggle"));
   expect((screen!.captureState() as { options: Record<string, unknown> }).options["loaded_pages"]).toEqual({});
 });
@@ -383,6 +402,27 @@ test("ledger date changes and Refresh renew scoped options before fetching lines
   click(r.env.host.querySelector("[data-action=refresh]")); await settle();
   expect(screen!.captureState()).toMatchObject({ options: { provider: { epoch: "4" } } });
   expect(r.env.host.querySelector(".report-error")).toBeNull();
+});
+
+test("Retry after the ledger changed renews its options and unfolds the account that was asked for", async () => {
+  let epoch = 1;
+  const r = mount(standard({
+    erp_report_options: args => optionsAnswer({ ...(args["previous"] || wireOptions({ unfolded: [], loaded_pages: {} })) as Record<string, unknown>, provider: { epoch: String(epoch) } }),
+    erp_report_lines: args => {
+      const options = args["options"] as Record<string, unknown>;
+      if ((options["provider"] as Record<string, unknown>)["epoch"] !== String(epoch)) throw new Error("The ledger source or access changed.");
+      const open = (options["unfolded"] as string[]).includes(root);
+      return linesAnswer(open ? [top({ unfolded: true }), country(belgium, "Belgium", "4")] : [top()], options);
+    }
+  }));
+  await settle();
+  epoch++;
+  click(rows(r)[0]?.querySelector(".report-toggle")); await settle();
+  expect(r.env.host.querySelector(".report-error")?.textContent).toContain("The ledger source or access changed.");
+  click([...r.env.host.querySelectorAll(".report-status button")].find(node => node.textContent === "Retry")); await settle();
+  expect(r.env.host.querySelector(".report-error")).toBeNull();
+  expect(names(r)).toEqual(["Contacts", "Belgium"]);
+  expect(r.calls.at(-1)).toMatchObject({ method: "erp_report_lines", args: { options: { provider: { epoch: "2" }, unfolded: [root] } } });
 });
 
 /// (partial: single-date reports offer Today)
@@ -555,6 +595,17 @@ test("a deferral schedule offers its own record and its journal entries", async 
   click(actions[1]);
   await settle();
   expect(r.calls.at(-1)?.args["target"]).toEqual({ item: "entries" });
+});
+
+test("a report with rows left to load offers an XLSX of all rows", async () => {
+  const more = wireLine(`${root}|more~~`, "More", { kind: "more", remaining: 30, next_offset: 2 });
+  const r = mount(standard({ erp_report_lines: () => linesAnswer([top({ unfolded: true }), country(belgium, "Belgium", "4"), more]) }));
+  r.postFile.mockRejectedValue(new Error("stop after inspecting the export request"));
+  await settle();
+  const all = r.env.host.querySelector<HTMLButtonElement>("[data-action=xlsx-all]")!;
+  expect(all.hidden).toBe(false);
+  click(all); await settle();
+  expect(r.postFile.mock.calls[0]?.[1]).toEqual({ report: REPORT, options: wireOptions(), format: "xlsx", all_rows: true });
 });
 
 /// (partial: a click on a cell drills with the column's index)
@@ -741,6 +792,38 @@ test("Stock Position can narrow and replace a refused initial product set", asyn
   }
 });
 
+test("accounting reports show fiscal year labels for the server's annual presets", async () => {
+  const r = mount(standard({
+    erp_report_options: () => optionsAnswer(wireOptions(), wireFilters({ fiscal_year: true }))
+  }));
+  await settle();
+  const date = r.env.host.querySelector("[data-filter=date]");
+  expect(date?.querySelector("button")?.textContent).toContain("This fiscal year");
+  expect(date?.querySelector('option[value="last_year"]')?.textContent).toBe("Last fiscal year");
+});
+
+test("adding and removing a parallel ledger resets its pages and preserves fiscal opening", async () => {
+  const defaults = wireOptions({ provider: { epoch: "now", fiscal_opening: true } });
+  const controls = wireFilters({ provider: "account_reporting.general_ledger", ledgers: [{ id: 12, name: "Management" }] });
+  const r = mount(standard({
+    erp_report_options: args => optionsAnswer((args["previous"] || defaults) as Record<string, unknown>, controls),
+    erp_report_lines: args => linesAnswer([top()], args["options"] as Record<string, unknown>)
+  }));
+  await settle();
+  for (const id of [12, null]) {
+    click(r.env.host.querySelector("[data-filter=ledger] .report-filter-button"));
+    const picker = r.env.host.querySelector<HTMLSelectElement>('select[name="ledger_id"]')!;
+    expect(picker.value).toBe(id === null ? "12" : "");
+    picker.value = id === null ? "" : String(id);
+    picker.dispatchEvent(new Event("change", { bubbles: true }));
+    await settle();
+    expect(r.calls.at(-1)?.args["options"]).toMatchObject({
+      provider: { epoch: "now", fiscal_opening: true, ledger_id: id }, unfolded: [], loaded_pages: {}
+    });
+    expect(r.env.host.querySelector("[data-filter=ledger] button")?.textContent).toBe(id === null ? "Statutory" : "Statutory + Management");
+  }
+});
+
 test("General Ledger can switch fiscal opening and restores the raw opening", async () => {
   const defaults = wireOptions({ provider: { epoch: "current", fiscal_opening: false } });
   const filters = wireFilters({ provider: "account_reporting.general_ledger", unfold_all: false, hide_zero: "never" });
@@ -832,4 +915,74 @@ test("assistant controls respect the report filters, use the normal patch path a
   expect(actions()).toEqual([]);
   await settle();
   expect(r.calls.at(-1)?.args["options"]).toMatchObject({unfold_all:true, hide_zero:true});
+});
+
+test.each(["aged_receivable", "aged_payable"])("%s keeps draft planning separate in the grid, drill and export", async report => {
+  const filters = wireFilters({ provider: "account_reporting." + report, date_mode: "single", draft_payments: true });
+  const date = { mode: "single", preset: "today", from: null, to: "2026-11-19" };
+  const period = { from: null, to: date.to };
+  const total = { group: 0, name: "Total", label: "total", kind: "monetary", sortable: false };
+  const draft = { ...total, name: "Unposted drafts", label: "draft_payments" };
+  const defaults = wireOptions({ date, column_groups: [period], columns: [total], provider: { interval_days: 7 } });
+  const group = groupId("root~reporting.report~7", "currency_id", "res.currency", 4);
+  const item = groupId(group, "partner_id", "res.partner", 2);
+  const action = { type: "ir.actions.act_window", res_model: "account.payment" };
+  const r = mount(standard({
+    erp_report_options: args => {
+      const previous = (args["previous"] || defaults) as Record<string, unknown>;
+      const enabled = (previous["provider"] as Record<string, unknown>)["draft_payments"];
+      return optionsAnswer({ ...previous, columns: enabled ? [total, draft] : [total] }, filters);
+    },
+    erp_report_lines: args => {
+      const options = args["options"] as Record<string, unknown>;
+      const plan = (options["provider"] as Record<string, unknown>)["draft_payments"];
+      const blank = cell(null, "empty");
+      const posted = cell("100000000", "monetary");
+      const pending = cell("30000000", "monetary");
+      return linesAnswer([
+        wireLine(root, "Total", { kind: "total", cells: plan ? [posted, blank] : [posted] }),
+        ...(plan ? [
+          wireLine(group, "Unposted, unallocated drafts · IDR total", { cells: [blank, { ...pending, drillable: false }] }),
+          wireLine(item, "Contoh · IDR", { kind: "detail", cells: [blank, { ...pending, drillable: true }] })
+        ] : [])
+      ], options);
+    },
+    erp_report_drill: () => action
+  }));
+  await settle();
+  expect(names(r)).toEqual(["Total"]);
+  const toggle = async (): Promise<void> => {
+    click(r.env.host.querySelector("[data-filter=options] .report-filter-button"));
+    const input = r.env.host.querySelector<HTMLInputElement>("input[name=draft_payments]")!;
+    expect(input.labels?.[0]?.textContent).toBe("Show unposted, unallocated draft payments (today only)");
+    input.click();
+    await settle();
+  };
+  await toggle();
+  expect(names(r)).toEqual(["Total", "Unposted, unallocated drafts · IDR total", "Contoh · IDR"]);
+  expect(rows(r)[0]?.textContent).toContain("100,000,000");
+  const source = rows(r)[2]?.querySelector('[data-drill="true"]');
+  expect(source?.textContent).toContain("30,000,000");
+  expect(rows(r)[1]?.querySelector("[data-drill]")).toBeNull();
+  click(source);
+  await settle();
+  const provider = { interval_days: 7, draft_payments: true };
+  expect(r.calls.at(-1)).toMatchObject({ method: "erp_report_drill", args: { line_id: item, target: { cell: 1 }, options: { provider } } });
+  expect(r.open).toHaveBeenCalledWith(action);
+  r.postFile.mockRejectedValue(new Error("stop after inspecting the export request"));
+  for (const format of ["xlsx", "pdf"]) {
+    click(r.env.host.querySelector("[data-action=" + format + "]")); await settle();
+    expect(r.postFile.mock.calls.at(-1)?.[1]).toMatchObject({ format, options: { provider } });
+  }
+  await toggle();
+  expect(names(r)).toEqual(["Total"]);
+  expect(screen!.captureState()).toMatchObject({ options: { provider: { interval_days: 7, draft_payments: false } } });
+});
+
+test("historical aging and readers without payment access have no draft option", async () => {
+  const filters = wireFilters({ provider: "account_reporting.aged_receivable", date_mode: "single" });
+  const r = mount(standard({ erp_report_options: () => optionsAnswer(wireOptions(), filters) }));
+  await settle();
+  click(r.env.host.querySelector("[data-filter=options] .report-filter-button"));
+  expect(r.env.host.querySelector("input[name=draft_payments]")).toBeNull();
 });

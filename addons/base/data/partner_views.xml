@@ -43,7 +43,10 @@ Contact views (partner part).
             <group string="Reach">
               <field name="email" widget="email"/>
               <field name="phone" widget="phone"/>
+              <field name="mobile" widget="phone"/>
               <field name="website" widget="url"/>
+              <field name="salutation" placeholder="e.g. Mr., Mrs., Dr." invisible="is_company"/>
+              <field name="job_title" invisible="is_company"/>
             </group>
           </group>
           <notebook>
@@ -86,6 +89,7 @@ Contact views (partner part).
         <field name="complete_name" string="Name" filter_domain="['|', '|', '|', ('complete_name', 'ilike', self), ('email', 'ilike', self), ('ref', 'ilike', self), ('vat', 'ilike', self)]"/>
         <field name="email"/>
         <field name="phone"/>
+        <field name="mobile"/>
         <field name="parent_id" string="Company"/>
         <field name="category_id" string="Tag"/>
         <field name="industry_id"/>

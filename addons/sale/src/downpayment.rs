@@ -11,7 +11,7 @@ use crate::order::{SaleOrder, strip_default_context};
 
 pub(super) const POLICY: advance::Policy = advance::Policy {
     customer: true,
-    lines: "SELECT l.id, l.price_total::text,
+    lines: "SELECT l.id, l.price_total, l.price_subtotal,
                    ARRAY(SELECT r.account_tax_id::bigint FROM account_tax_sale_order_line_rel r
                          WHERE r.sale_order_line_id=l.id ORDER BY 1)
             FROM sale_order_line l
@@ -21,13 +21,9 @@ pub(super) const POLICY: advance::Policy = advance::Policy {
                    s.product_uom_id AS unit_id
             FROM sale_invoice_item k JOIN sale_order_line s ON s.id=k.sale_line_id
             WHERE s.is_downpayment",
-    billed: "SELECT COALESCE(SUM(CASE WHEN m.move_type='out_refund' THEN -i.price_total
-                                      ELSE i.price_total END),0)::text
-             FROM sale_invoice_item k JOIN sale_order_line s ON s.id=k.sale_line_id
-             JOIN account_move_line i ON i.id=k.invoice_item_id
-             JOIN account_move m ON m.id=i.move_id
-             WHERE s.order_id=$1 AND NOT COALESCE(s.is_downpayment,false)
-             AND m.id<>$2 AND m.state IN ('draft','posted') AND i.display_type='product'",
+    goods: "SELECT s.order_id, k.invoice_item_id AS item_id, s.id AS line_id
+            FROM sale_invoice_item k JOIN sale_order_line s ON s.id=k.sale_line_id
+            WHERE NOT COALESCE(s.is_downpayment,false)",
 };
 
 #[methods(SaleOrder, addon = "sale")]
@@ -181,9 +177,48 @@ pub struct SaleAdvancePaymentInv {
     pub deduction: Decimal,
 }
 
+/// A request names only an order that its author may read.
+async fn check_order(tx: &mut Transaction, requests: &Records) -> Result<()> {
+    requests
+        .related(tx, "sale_order_id")
+        .await?
+        .check_access(tx, Operation::Read)
+        .await
+}
+
 #[methods(SaleAdvancePaymentInv, addon = "sale")]
 impl SaleAdvancePaymentInv {
-    /// Executes the chosen invoicing method and opens the created draft customer invoice.
+    #[method(override)]
+    async fn create(
+        this: &RecordSet<SaleAdvancePaymentInv>,
+        tx: &mut Transaction,
+        vals_list: Vec<RawVals>,
+        sup: Super,
+    ) -> Result<Records> {
+        tx.savepoint(async |tx| {
+            let requests: Records = sup.call(tx, this.as_records(), (vals_list,)).await?;
+            check_order(tx, &requests).await?;
+            Ok(requests)
+        })
+        .await
+    }
+
+    #[method(override)]
+    async fn write(
+        this: &RecordSet<SaleAdvancePaymentInv>,
+        tx: &mut Transaction,
+        vals: RawVals,
+        sup: Super,
+    ) -> Result<()> {
+        tx.savepoint(async |tx| {
+            sup.call(tx, this.as_records(), (vals,)).await?;
+            check_order(tx, this.as_records()).await
+        })
+        .await
+    }
+
+    /// Executes the chosen invoicing method and opens the created draft customer invoice. A
+    /// salesperson, who may not read it, gets a notification.
     #[method]
     #[rpc(effect = write)]
     pub async fn action_create_invoices(
@@ -217,20 +252,40 @@ impl SaleAdvancePaymentInv {
         let confirmed = wizard
             .get(tx, SaleAdvancePaymentInv::CONFIRM_EXCESS)
             .await?;
-        let clean_env = strip_default_context(wizard.env());
-        let order_raw = clean_env.records("sale.order")?.browse([order_id])?;
-        order_raw.check_access(tx, Operation::Write).await?;
+        let overridden = wizard
+            .get(tx, SaleAdvancePaymentInv::OVERRIDE_DEDUCTION)
+            .await?;
+        let order_raw = strip_default_context(wizard.env())
+            .records("sale.order")?
+            .browse([order_id])?;
+        let order_raw = crate::create_invoice::billing_order(tx, &order_raw).await?;
+        let clean_env = order_raw.env();
+        // A salesperson may not read the invoice that this drafts for Accounting.
+        let drafted = (clean_env.su() && !wizard.env().su()).then(|| {
+            Value::Json(Arc::new(json!({
+                "type": "ir.actions.client",
+                "tag": "display_notification",
+                "source_record": {"res_model": "sale.order", "res_id": order_id},
+                "params": {
+                    "message": "Draft created. Accounting reviews and posts it.",
+                    "type": "success",
+                    "next": {"type": "ir.actions.act_window_close"},
+                },
+            })))
+        });
+        if drafted.is_some() && (confirmed || overridden) {
+            return Err(Error::access(
+                "Only an Accounting User can allow advances above the order total or change the proportional deduction.",
+            ));
+        }
 
         if method.as_ref() == "delivered" {
-            let requested = if wizard
-                .get(tx, SaleAdvancePaymentInv::OVERRIDE_DEDUCTION)
-                .await?
-            {
+            let requested = if overridden {
                 Some(wizard.get(tx, SaleAdvancePaymentInv::DEDUCTION).await?)
             } else {
                 None
             };
-            return tx
+            let action = tx
                 .savepoint(async |tx| {
                     wizard.as_records().unlink(tx).await?;
                     if requested.is_some() {
@@ -240,7 +295,8 @@ impl SaleAdvancePaymentInv {
                         order_raw.call(tx, "action_create_draft_invoice", ()).await
                     }
                 })
-                .await;
+                .await?;
+            return Ok(drafted.unwrap_or(action));
         }
 
         let inv_id = tx
@@ -262,7 +318,7 @@ impl SaleAdvancePaymentInv {
                 };
                 if !clean_env.su()
                     && !tx
-                        .companies(&clean_env)
+                        .companies(clean_env)
                         .await?
                         .iter()
                         .any(|c| c.get() == company_id)
@@ -335,10 +391,12 @@ impl SaleAdvancePaymentInv {
                     format!("Down payment ({order_name})")
                 };
 
-                // Record a 0-qty down-payment tracking line on the sales order (including on locked
-                // confirmed orders, atomically inside this savepoint under FOR UPDATE).
+                // For Accounting, only the fixed, zero-quantity tracking rows and the temporary
+                // lock toggle use Sales authority. Its invoice operations retain the caller.
+                let tracking=env.without_default_overrides().sudo(true);
+                let source=order_raw.with_env(tracking.clone());
                 if was_locked {
-                    order_raw
+                    source
                         .write_base(tx, RawVals::new().set_cell("locked", Cell::Bool(false)))
                         .await?;
                 }
@@ -351,7 +409,7 @@ impl SaleAdvancePaymentInv {
                             .set_cell("product_uom_qty", Cell::Decimal(Decimal::ZERO))
                             .set_cell("product_uom_id", Cell::Id(uom_id)),
                     );
-                    let line = env.records("sale.order.line")?.create(tx, vec![vals]).await?;
+                    let line = tracking.records("sale.order.line")?.create(tx, vec![vals]).await?;
                     line.write_base(
                         tx,
                         RawVals::new().set_cell("is_downpayment", Cell::Bool(true)),
@@ -363,7 +421,7 @@ impl SaleAdvancePaymentInv {
                     items.push(Command::create(item));
                 }
                 if was_locked {
-                    order_raw
+                    source
                         .write_base(tx, RawVals::new().set_cell("locked", Cell::Bool(true)))
                         .await?;
                 }
@@ -396,6 +454,9 @@ impl SaleAdvancePaymentInv {
                 Ok(inv_id)
             })
             .await?;
+        if let Some(action) = drafted {
+            return Ok(action);
+        }
 
         let views = tx
             .query(
@@ -438,7 +499,7 @@ impl SaleOrder {
         tx: &mut Transaction,
     ) -> Result<Value> {
         let rec = this.ensure_one()?;
-        rec.as_records().check_access(tx, Operation::Write).await?;
+        crate::create_invoice::billing_order(tx, rec.as_records()).await?;
         let oid = rec.as_records().ids()[0];
         Ok(Value::Json(Arc::new(json!({
             "type": "ir.actions.act_window",

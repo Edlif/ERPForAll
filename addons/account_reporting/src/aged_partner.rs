@@ -8,6 +8,8 @@
 
 use std::collections::BTreeMap;
 
+pub(super) mod planning;
+
 use erp_addon_reporting::{
     definition::ReportDef,
     line::{
@@ -21,7 +23,7 @@ use erp_sdk::prelude::*;
 use erp_sdk::serde_json::{Value as Json, json};
 use erp_sdk::{BoxFuture, Load, Operation, StreamOptions};
 
-use crate::partner_ledger::{ItemPage, item_pages, partner_filter};
+use crate::partner_ledger::{ItemPage, historical_residuals, item_pages, partner_filter};
 
 /// The bucket column labels, oldest last, then the total.
 const BUCKETS: [&str; 7] = [
@@ -49,13 +51,13 @@ pub(crate) struct Aged {
 }
 
 pub(crate) static AGED_RECEIVABLE: Aged = Aged {
-    spec: ProviderSpec::new("account_reporting.aged_receivable", 2)
+    spec: ProviderSpec::new("account_reporting.aged_receivable", 3)
         .guide(&crate::discovery::RECEIVABLE),
     account_type: "asset_receivable",
     negate: false,
 };
 pub(crate) static AGED_PAYABLE: Aged = Aged {
-    spec: ProviderSpec::new("account_reporting.aged_payable", 2),
+    spec: ProviderSpec::new("account_reporting.aged_payable", 3),
     account_type: "liability_payable",
     negate: true,
 };
@@ -201,9 +203,11 @@ fn partner_domain(partner: i64) -> Result<Domain> {
 /// What every call of one report shares: the scope, the layout and the currency.
 struct Scope<'r> {
     report: &'r ReportDef,
+    company: i64,
     as_of: Date,
     width: i32,
     base: Domain,
+    history: Option<BTreeMap<i64, Decimal>>,
     currency: i64,
     scale: u32,
     negate: bool,
@@ -215,12 +219,15 @@ impl Aged {
         cx: &mut ReportCx<'_>,
         report: &'r ReportDef,
         options: &Options,
+        lines: &[LineId],
     ) -> Result<Scope<'r>> {
         let name = &report.name;
         for column in &report.columns {
             let ok = match column.label.as_str() {
                 "due_date" => column.kind == CellKind::Date,
-                label if BUCKETS.contains(&label) => column.kind == CellKind::Monetary,
+                label if BUCKETS.contains(&label) || label == planning::COLUMN => {
+                    column.kind == CellKind::Monetary
+                }
                 _ => false,
             };
             if !ok {
@@ -242,24 +249,38 @@ impl Aged {
         };
         let as_of = options.period.to;
         let today = cx.env().context_today()?;
-        if as_of < today {
-            // shortcut: refuses past dates; wire the dated residual evidence of the Partner
-            // Ledger here to age as of a past cutoff
-            return Err(invalid(format!(
-                "{name} shows today's open amounts, so it cannot be dated before today: the \
-                 residuals as of a past date are not computed yet. Choose today or a later date."
-            )));
-        }
         let width = interval(report, options.provider.get(INTERVAL))?;
-        let base = cond(json!([
+        let mut base = cond(json!([
             ["company_id", "=", company],
             ["parent_state", "=", "posted"],
+            ["bill_commercial_only", "!=", true],
             ["date", "<=", day(as_of)],
             ["journal_id.journal_group_id", "=", false],
             ["account_id.account_type", "=", self.account_type],
-            ["full_reconcile_id", "=", false],
             ["balance", "!=", 0]
         ]))?;
+        let history = if as_of < today {
+            if !lines.is_empty() {
+                let partners = lines
+                    .iter()
+                    .map(|line| match locate(report, line)? {
+                        Located::Partner(id) | Located::Item(id, _) => Ok(id),
+                    })
+                    .collect::<Result<Vec<_>>>()?;
+                base = base & partner_filter(&partners)?;
+            }
+            let open = historical_residuals(cx, *company, as_of, &base).await?;
+            base = base
+                & cond(json!([[
+                    "id",
+                    "in",
+                    open.keys().copied().collect::<Vec<_>>()
+                ]]))?;
+            Some(open)
+        } else {
+            base = base & cond(json!([["full_reconcile_id", "=", false]]))?;
+            None
+        };
         let env = cx.env().clone();
         let rows = env
             .records("res.company")?
@@ -286,9 +307,11 @@ impl Aged {
             .map_err(|_| invalid(format!("The {name} currency precision is invalid.")))?;
         Ok(Scope {
             report,
+            company: *company,
             as_of,
             width,
             base,
+            history,
             currency,
             scale,
             negate: self.negate,
@@ -315,7 +338,7 @@ impl Scope<'_> {
                         ReportCell::monetary(Some(amounts[index]), self.scale, Some(self.currency))
                             .with_drillable(drillable)
                     }
-                    // due_date, the only other label `scope` admits
+                    None if column.label == planning::COLUMN => ReportCell::empty(),
                     None => due.map_or_else(ReportCell::empty, |d| {
                         ReportCell::date(d).with_danger(d < self.as_of)
                     }),
@@ -336,6 +359,19 @@ impl Scope<'_> {
         amounts
     }
 
+    fn amount(&self, row: &Value) -> Result<Decimal> {
+        let residual = match &self.history {
+            Some(open) => {
+                let id = int_of(row, "id", &self.report.name)?;
+                *open
+                    .get(&id)
+                    .ok_or_else(|| Error::invariant("Missing historical journal item balance."))?
+            }
+            None => dec_of(row, "amount_residual", &self.report.name)?,
+        };
+        Ok(if self.negate { -residual } else { residual })
+    }
+
     fn item(&self, row: &Value) -> Result<Item> {
         let what = format!("{} journal items", self.report.name);
         let id = int_of(row, "id", &what)?;
@@ -350,12 +386,11 @@ impl Scope<'_> {
         };
         let date = opt_date_of(row, "date", &what)?
             .ok_or_else(|| Error::internal(format!("Reading {what}: {id} has no date.")))?;
-        let residual = dec_of(row, "amount_residual", &what)?;
         Ok(Item {
             id,
             label,
             due: opt_date_of(row, "date_maturity", &what)?.unwrap_or(date),
-            amount: if self.negate { -residual } else { residual },
+            amount: self.amount(row)?,
         })
     }
 
@@ -435,6 +470,35 @@ fn locate(report: &ReportDef, id: &LineId) -> Result<Located> {
     }
 }
 
+async fn partner_names(
+    cx: &mut ReportCx<'_>,
+    real: Vec<i64>,
+    name: &str,
+) -> Result<BTreeMap<i64, String>> {
+    let env = cx.env().clone();
+    let mut names: BTreeMap<i64, String> = BTreeMap::new();
+    if !real.is_empty() {
+        let what = format!("{name} partners");
+        let visible = env
+            .records("res.partner")?
+            .browse(real)?
+            .filtered_access(cx.tx(), Operation::Read)
+            .await?;
+        // Do not prefetch denied partners while computing visible display names.
+        let rows = visible
+            .browse_ids(visible.rec_ids().iter().copied())
+            .read_rows(cx.tx(), &["id", "display_name"], Load::Raw)
+            .await?;
+        for row in rows.iter().map(Value::Row) {
+            names.insert(
+                int_of(&row, "id", &what)?,
+                text_of(&row, "display_name", &what)?,
+            );
+        }
+    }
+    Ok(names)
+}
+
 async fn top_lines(scope: &Scope<'_>, cx: &mut ReportCx<'_>) -> Result<Expansion> {
     let name = &scope.report.name;
     let env = cx.env().clone();
@@ -445,7 +509,11 @@ async fn top_lines(scope: &Scope<'_>, cx: &mut ReportCx<'_>) -> Result<Expansion
         .stream(
             cx.tx(),
             &scope.base,
-            &["partner_id", "date_maturity", "date", "amount_residual"],
+            if scope.history.is_some() {
+                &["partner_id", "date_maturity", "date", "id"]
+            } else {
+                &["partner_id", "date_maturity", "date", "amount_residual"]
+            },
             &StreamOptions::new().order("id").load(Load::Raw),
         )
         .await?;
@@ -459,31 +527,14 @@ async fn top_lines(scope: &Scope<'_>, cx: &mut ReportCx<'_>) -> Result<Expansion
                     Error::internal(format!("Reading {name}: missing journal date."))
                 })?,
             };
-            let residual = dec_of(&row, "amount_residual", name)?;
-            let amount = if scope.negate { -residual } else { residual };
+            let amount = scope.amount(&row)?;
             let sums = by_partner.entry(partner).or_default();
             sums[bucket(due, scope.as_of, scope.width)] += amount;
             sums[TOTAL] += amount;
         }
     }
     let real: Vec<i64> = by_partner.keys().copied().filter(|p| *p > 0).collect();
-    let mut names: BTreeMap<i64, String> = BTreeMap::new();
-    if !real.is_empty() {
-        let what = format!("{name} partners");
-        let rows = env
-            .records("res.partner")?
-            .browse(real)?
-            .filtered_access(cx.tx(), Operation::Read)
-            .await?
-            .read_rows(cx.tx(), &["id", "display_name"], Load::Raw)
-            .await?;
-        for row in rows.iter().map(Value::Row) {
-            names.insert(
-                int_of(&row, "id", &what)?,
-                text_of(&row, "display_name", &what)?,
-            );
-        }
-    }
+    let names = partner_names(cx, real, name).await?;
     let mut ordered: Vec<(bool, String, i64, [Decimal; 7])> = by_partner
         .into_iter()
         .map(|(pid, sums)| {
@@ -532,6 +583,7 @@ async fn top_lines(scope: &Scope<'_>, cx: &mut ReportCx<'_>) -> Result<Expansion
         LineKind::Total,
         scope.cells(None, &grand, false),
     ));
+    planning::append(scope, cx, &mut lines).await?;
     Ok(Expansion::new(lines))
 }
 
@@ -559,7 +611,11 @@ async fn expand_partners(
         &partners,
         "date_maturity, date, id",
         page,
-        &ITEM_FIELDS,
+        if scope.history.is_some() {
+            &ITEM_FIELDS[..ITEM_FIELDS.len() - 1]
+        } else {
+            &ITEM_FIELDS
+        },
     )
     .await?;
     let mut result = Vec::with_capacity(ids.len());
@@ -690,7 +746,7 @@ impl ReportProvider for Aged {
         options: &'a Options,
     ) -> BoxFuture<'a, Result<Expansion>> {
         Box::pin(async move {
-            let scope = self.scope(cx, report, options).await?;
+            let scope = self.scope(cx, report, options, &[]).await?;
             top_lines(&scope, cx).await
         })
     }
@@ -704,7 +760,9 @@ impl ReportProvider for Aged {
     ) -> BoxFuture<'a, Result<Expansion>> {
         Box::pin(async move {
             locate(report, line)?;
-            let scope = self.scope(cx, report, options).await?;
+            let scope = self
+                .scope(cx, report, options, std::slice::from_ref(line))
+                .await?;
             expand_partners(&scope, cx, std::slice::from_ref(line), page)
                 .await?
                 .pop()
@@ -723,7 +781,7 @@ impl ReportProvider for Aged {
             for line in lines {
                 locate(report, line)?;
             }
-            let scope = self.scope(cx, report, options).await?;
+            let scope = self.scope(cx, report, options, lines).await?;
             expand_partners(&scope, cx, lines, page).await.map(Some)
         })
     }
@@ -736,8 +794,13 @@ impl ReportProvider for Aged {
         target: &'a DrillTarget,
     ) -> BoxFuture<'a, Result<Json>> {
         Box::pin(async move {
+            if let Some(key) = planning::locate(report, line, target)? {
+                return planning::drill(self, cx, options, key).await;
+            }
             locate(report, line)?;
-            let scope = self.scope(cx, report, options).await?;
+            let scope = self
+                .scope(cx, report, options, std::slice::from_ref(line))
+                .await?;
             drill_line(&scope, cx, line, target).await
         })
     }

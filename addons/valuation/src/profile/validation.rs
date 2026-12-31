@@ -2,9 +2,10 @@
 //! Publication is serialized with both competing configuration edits and postings in the book.
 use super::history;
 use super::models::{PostingClass, PostingVersion};
+use super::on_hand;
 use super::resolve::db;
 use erp_sdk::{Operation, ValueMap, prelude::*};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 fn is_book(records: &Records) -> Result<bool> {
     match records.model_name() {
@@ -93,6 +94,9 @@ impl PostingVersion {
         tx.savepoint(async move |tx| {
             let created: Records = sup.call(tx, records, (vals,)).await?;
             verify(&created, tx, &BTreeMap::new()).await?;
+            if !is_book(&created)? {
+                on_hand::check_rules(tx, created.ids(), &BTreeSet::new()).await?;
+            }
             history::record(
                 tx,
                 &created,
@@ -149,8 +153,17 @@ impl PostingVersion {
             } else {
                 None
             };
+            let switched = !book && (vals.contains("published") || vals.contains("effective_to"));
+            let displaced = if switched {
+                on_hand::displaced(tx, None, Some(records.ids())).await?
+            } else {
+                BTreeSet::new()
+            };
             sup.call(tx, records, (vals,)).await?;
             verify(records, tx, &old_ends).await?;
+            if switched {
+                on_hand::check_rules(tx, records.ids(), &displaced).await?;
+            }
             history::record(tx,records,name,before,change,false).await
         })
         .await
@@ -273,8 +286,8 @@ async fn verify(
     let published = tx
         .query(
             &format!(
-                "SELECT id::bigint, company_id::bigint,analytic_account_id IS NOT NULL FROM {table}
-                   WHERE id=ANY($1) AND published ORDER BY company_id,id"
+                "SELECT id::bigint, company_id::bigint,analytic_account_id IS NOT NULL,variance_id IS NULL
+                   FROM {table} WHERE id=ANY($1) AND published ORDER BY company_id,id"
             ),
             &[&ids],
         )
@@ -285,6 +298,14 @@ async fn verify(
         super::resolve::policy_lock(tx, company, true).await?;
         let new_version = !previous.contains_key(&id);
         if book {
+            // Under every costing method a vendor return can leave stock at another cost than the
+            // price it settles. The table constraint cannot ask for this account: books published
+            // before this check may lack it and must keep posting.
+            if new_version && row.try_get::<_, bool>(3).map_err(db)? {
+                return Err(Error::validation(
+                    "Choose a Cost variance account before publishing the book. A vendor return at another price than its stock cost needs it.",
+                ));
+            }
             verify_cutover(tx, id, company, new_version).await?;
         }
         let issue = if book {

@@ -5,14 +5,16 @@ import type { DialogHandle, DialogService } from "./dialog-service.js";
 import { saveFile } from "./file-save.js";
 import { PdfOpenError, type PdfDocument, type PdfOpen, type PdfPageSize, type PdfRotation } from "./pdf-document.js";
 import { ClientError, type RpcClient } from "./transport.js";
+import { XLSX_MIME } from "./xlsx-preview.js";
+import { showWorkbook } from "./xlsx-view.js";
 
 /**
- * The document viewer (docs/design/pdf-viewer.md, ADR 0231): a full-window dialog that shows PDF documents and
- * pictures of this server without leaving the page. PDF pages are drawn on canvases by the bundled renderer from
+ * The document viewer shows PDF documents, pictures and workbook previews of this server without leaving
+ * the page. PDF pages are drawn on canvases by the bundled renderer from
  * bytes the client fetched itself, so nothing of the document runs as a page of this origin.
  */
 
-export type ViewerKind = "pdf" | "image";
+export type ViewerKind = "pdf" | "image" | "xlsx";
 
 /** One file the viewer can show. Build it with {@link attachmentViewerFile} or {@link reportViewerFile}. */
 export interface ViewerFile {
@@ -21,6 +23,8 @@ export interface ViewerFile {
   /** Where the bytes are read: a path of this server's attachment or report route, never an outside address. */
   readonly url: string;
   readonly kind: ViewerKind;
+  /** Byte detection can report a ZIP container for an XLSX. The worker validates the actual package. */
+  readonly workbookMime?: string;
   /** The path that offers the file as a download; `url` when omitted. */
   readonly downloadUrl?: string;
 }
@@ -73,15 +77,17 @@ const PICTURE_TYPES: ReadonlySet<string> = new Set(["image/png", "image/jpeg", "
 /** What the viewer shows for a stored content type, `undefined` when it shows nothing for it. */
 export function viewerKind(mimetype: string | null | undefined): ViewerKind | undefined {
   const type = (mimetype ?? "").split(";")[0]!.trim().toLowerCase();
-  return type === "application/pdf" ? "pdf" : PICTURE_TYPES.has(type) ? "image" : undefined;
+  return type === "application/pdf" ? "pdf" : PICTURE_TYPES.has(type) ? "image" : type === XLSX_MIME ? "xlsx" : undefined;
 }
 
 /** The viewer file of attachment `id`, `undefined` when its type is one the viewer does not show. */
 export function attachmentViewerFile(attachment: { readonly id: number; readonly name: string; readonly mimetype?: string | null | undefined }): ViewerFile | undefined {
-  const kind = viewerKind(attachment.mimetype);
+  const type = attachment.mimetype?.split(";")[0]?.trim().toLowerCase();
+  const container = (type === "application/zip" || type === "application/octet-stream") && /\.xlsx$/i.test(attachment.name);
+  const kind = container ? "xlsx" : viewerKind(type);
   if (!kind) return undefined;
   if (!Number.isSafeInteger(attachment.id) || attachment.id <= 0) throw new ClientError("validation", "An attachment to show has no valid id.");
-  return { name: attachment.name, kind, url: `/erp/content/${attachment.id}`, downloadUrl: `/erp/content/${attachment.id}?download=true` };
+  return { name: attachment.name, kind, ...(container && { workbookMime: type }), url: `/erp/content/${attachment.id}`, downloadUrl: `/erp/content/${attachment.id}?download=true` };
 }
 
 /** A saved binary field is always read again under the active user's field and record access. */
@@ -186,7 +192,11 @@ export function openDocumentViewer(services: ViewerServices, files: readonly Vie
   for (const file of files) {
     servedPath(file.url);
     if (file.downloadUrl !== undefined) servedPath(file.downloadUrl);
-    if (file.kind !== "pdf" && file.kind !== "image") throw new ClientError("validation", "The viewer shows PDF documents and pictures only.");
+    if (file.kind === "xlsx") {
+      if (!/^\/erp\/content\/[1-9]\d*$/.test(file.url) || (file.downloadUrl !== undefined && file.downloadUrl !== file.url + "?download=true")) {
+        throw new ClientError("validation", "The workbook viewer requires a stored attachment.");
+      }
+    } else if (file.kind !== "pdf" && file.kind !== "image") throw new ClientError("validation", "The viewer shows PDF documents, XLSX workbooks and pictures only.");
     if (typeof file.name !== "string" || !file.name) throw new ClientError("validation", "A file to show has no name.");
   }
   // Without a reporter the failure is still kept: the reader sees it in place, the console has the detail.
@@ -253,12 +263,16 @@ export function openDocumentViewer(services: ViewerServices, files: readonly Vie
   const status = el("p", undefined, "document-viewer-status"); status.setAttribute("role", "status");
   const problemText = el("p");
   const problemLink = el("a", "Download the file", "document-viewer-problem-link");
+  const retry = el("button", "Retry", "erp-button");
+  retry.type = "button";
+  retry.addEventListener("click", () => { stage.focus(); showFile(index); });
   const problem = el("div", undefined, "document-viewer-problem");
-  problem.setAttribute("role", "alert"); problem.append(problemText, problemLink); problem.hidden = true;
+  problem.setAttribute("role", "alert"); problem.append(problemText, problemLink, retry); problem.hidden = true;
+  const sheetControls = el("div", undefined, "document-viewer-sheets");
   const stage = el("div", undefined, "document-viewer-stage");
   stage.tabIndex = 0; stage.setAttribute("autofocus", ""); stage.setAttribute("aria-label", "Document");
   stage.append(status, problem, column);
-  dialog.append(header, toolbar, notice, stage);
+  dialog.append(header, toolbar, sheetControls, notice, stage);
 
   let index = start;
   let shown: Shown | undefined;
@@ -469,6 +483,14 @@ export function openDocumentViewer(services: ViewerServices, files: readonly Vie
 
   async function load(current: Shown): Promise<void> {
     const file = current.file;
+    if (file.kind === "xlsx") {
+      showWorkbook(services.rpc, file.url, file.workbookMime, current.draws.signal, sheetControls, column, stage, status, error => {
+        if (!live(current)) return;
+        downloadLink.hidden = problemLink.hidden = [401, 403, 404].includes(error.status);
+        fail(current, error.message);
+      });
+      return;
+    }
     if (file.kind === "image") {
       const image = el("img", undefined, "document-viewer-image");
       image.alt = file.name;
@@ -538,11 +560,15 @@ export function openDocumentViewer(services: ViewerServices, files: readonly Vie
     const download = file.downloadUrl ?? file.url;
     downloadLink.href = download; downloadLink.download = file.name;
     problemLink.href = download; problemLink.download = file.name;
+    downloadLink.hidden = problemLink.hidden = false;
+    retry.hidden = file.kind !== "xlsx";
+    printButton.hidden = tabButton.hidden = file.kind === "xlsx";
+    sheetControls.replaceChildren(); sheetControls.hidden = true;
     column.replaceChildren(); column.hidden = false;
     problem.hidden = true; notice.hidden = true;
     status.textContent = `Loading ${file.name}…`; status.hidden = false;
-    toolbar.hidden = file.kind === "pdf"; printButton.disabled = true;
-    stage.scrollTop = 0;
+    toolbar.hidden = file.kind !== "image"; printButton.disabled = true;
+    stage.scrollTop = stage.scrollLeft = 0;
     refreshControls();
     void load(current);
   }
@@ -610,6 +636,8 @@ export function openDocumentViewer(services: ViewerServices, files: readonly Vie
     const target = event.target;
     if (target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement || target instanceof HTMLSelectElement) return;
     const pdf = Boolean(shown?.doc), several = files.length > 1;
+    // Leave ordinary scrolling keys to the wide sheet. Shift+arrow still changes files.
+    if (shown?.file.kind === "xlsx" && !event.shiftKey) return;
     const act = (action: () => void): void => { event.preventDefault(); action(); };
     switch (event.key) {
       case "PageDown": if (pdf) act(() => goToPage(page + 1)); break;
@@ -635,6 +663,7 @@ export function openDocumentViewer(services: ViewerServices, files: readonly Vie
       printing?.abort();
       resize?.disconnect();
       leave(shown);
+      column.replaceChildren(); sheetControls.replaceChildren();
       forget([...printAddresses]);
       for (const frame of document.querySelectorAll(".document-viewer-print-frame")) frame.remove();
     },

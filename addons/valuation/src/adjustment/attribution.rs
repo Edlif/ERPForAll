@@ -42,6 +42,13 @@ pub(crate) struct IssueRestatement {
     account_id: Option<RecId>,
     #[field(float, digits = 0, required = true)]
     amount: Decimal,
+    /// The part of `amount` that is posted to the cost of sales and never waits in interim.
+    #[field(
+        float,
+        digits = 0,
+        string = "Share of units returned to another warehouse"
+    )]
+    returned_amount: Decimal,
 }
 pub(super) async fn restate(
     tx: &mut Transaction,
@@ -50,11 +57,38 @@ pub(super) async fn restate(
     issue: i64,
     account: i64,
     amount: Decimal,
+    returned: Decimal,
 ) -> Result<()> {
     if !amount.is_zero() {
-        tx.execute("INSERT INTO stock_cost_issue_restatement (company_id,adjustment_id,distribution_id,account_id,amount) VALUES ($1,$2,$3,$4,$5)",&[&company,&doc,&issue,&account,&amount]).await?;
+        tx.execute("INSERT INTO stock_cost_issue_restatement (company_id,adjustment_id,distribution_id,account_id,amount,returned_amount) VALUES ($1,$2,$3,$4,$5,$6)",&[&company,&doc,&issue,&account,&amount,&returned]).await?;
     }
     Ok(())
+}
+
+/// Of a correction of these units of an issue, the share of the units that came back to another
+/// warehouse. They keep the cost they returned at, so their share is a cost of sales. Also returns
+/// the account for it when the issue itself was not posted to the cost of sales.
+pub(super) async fn returned_share(
+    tx: &mut Transaction,
+    issue: i64,
+    qty: Decimal,
+    amount: Decimal,
+    inc: Decimal,
+) -> Result<(Decimal, Option<i64>)> {
+    let rows = tx
+        .query(
+            "SELECT -d.quantity-COALESCE((SELECT SUM(a.quantity) FROM stock_cost_allocation a
+                 WHERE a.source_id=d.id AND a.kind='return'),0),d.delivered_cogs_id::bigint
+             FROM stock_cost_distribution d WHERE d.id=$1",
+            &[&issue],
+        )
+        .await?;
+    let row = rows
+        .first()
+        .ok_or_else(|| Error::invariant("Missing issue for inventory cost propagation."))?;
+    let elsewhere = super::posting::add(qty, -row.try_get::<_, Decimal>(0).map_err(db)?)?;
+    let share = costing::cost_adjustment(qty, elsewhere, amount, inc)?.inventory_value;
+    Ok((share, row.try_get(1).map_err(db)?))
 }
 
 #[derive(Default, Copy, Clone)]
@@ -272,17 +306,19 @@ async fn replay(
     Ok(state)
 }
 
-pub(super) async fn estimate(
+/// Replay a correction of this receipt without posting it. Standard costs keep their value.
+async fn preview(
     tx: &mut Transaction,
     src: i64,
+    event: &str,
     delta: Decimal,
     inc: Decimal,
-) -> Result<(Decimal, Decimal, Decimal)> {
+) -> Result<Option<Replay>> {
     use costing::Method;
-    let rows = tx.query("SELECT company_id,book_id,product_id,cost_site_id,quantity,method FROM stock_cost_distribution WHERE id=$1 AND event='receipt'", &[&src]).await?;
+    let rows = tx.query("SELECT company_id,book_id,product_id,cost_site_id,quantity,method FROM stock_cost_distribution WHERE id=$1 AND (event=$2 OR ($2='receipt' AND event='opening' AND method IN ('fifo','average')))", &[&src, &event]).await?;
     let r = rows
         .first()
-        .ok_or_else(|| Error::validation("Expected a receipt for this landed cost."))?;
+        .ok_or_else(|| Error::validation("Expected a receipt for this cost correction."))?;
     let u = Pool {
         company: r.try_get(0).map_err(db)?,
         book: r.try_get(1).map_err(db)?,
@@ -291,53 +327,71 @@ pub(super) async fn estimate(
     };
     let method = Method::parse(r.try_get::<_, &str>(5).map_err(db)?)?;
     if method == Method::Standard || delta.is_zero() {
-        return Ok((Decimal::ZERO, Decimal::ZERO, Decimal::ZERO));
+        return Ok(None);
     }
     let pooled = matches!(method, Method::MovingAverage | Method::PeriodicAverage);
-    let state = replay(
-        tx,
-        u,
-        src,
-        r.try_get(4).map_err(db)?,
-        delta,
-        inc,
-        pooled,
-        false,
-        0,
-    )
-    .await?;
+    let receipt = r.try_get(4).map_err(db)?;
+    replay(tx, u, src, receipt, delta, inc, pooled, false, 0)
+        .await
+        .map(Some)
+}
+
+/// The part of a correction of this production receipt that these later issues would take.
+pub(crate) async fn returned(
+    tx: &mut Transaction,
+    src: i64,
+    issues: &[i64],
+    delta: Decimal,
+    inc: Decimal,
+) -> Result<Decimal> {
+    let Some(state) = preview(tx, src, "production_receipt", delta, inc).await? else {
+        return Ok(Decimal::ZERO);
+    };
+    issues
+        .iter()
+        .filter_map(|id| state.issues.get(id))
+        .try_fold(Decimal::ZERO, |sum, (_, part)| {
+            super::posting::add(sum, part.value)
+        })
+}
+
+pub(super) async fn estimate(
+    tx: &mut Transaction,
+    src: i64,
+    delta: Decimal,
+    inc: Decimal,
+) -> Result<(Decimal, Decimal, Decimal)> {
+    let Some(state) = preview(tx, src, "receipt", delta, inc).await? else {
+        return Ok((Decimal::ZERO, Decimal::ZERO, Decimal::ZERO));
+    };
     let ids: Vec<_> = state.issues.keys().copied().collect();
     let mut cogs = Decimal::ZERO;
     let mut interim = Decimal::ZERO;
     for row in tx
         .query(
-            "SELECT d.id, to_jsonb(d)->>'delivered_cogs_id' IS NOT NULL,
-                -d.quantity-coalesce((SELECT sum(a.quantity) FROM stock_cost_allocation a
-                    WHERE a.source_id=d.id AND a.kind='return'),0)
+            "SELECT d.id, to_jsonb(d)->>'delivered_cogs_id' IS NOT NULL
              FROM stock_cost_distribution d WHERE d.id=ANY($1) AND d.event='delivery'",
             &[&ids],
         )
         .await?
     {
         let id: i64 = row.try_get(0).map_err(db)?;
-        let amount = state.issues[&id].1.value;
+        let Portion { qty, value: amount } = state.issues[&id].1;
+        if amount.is_zero() {
+            continue;
+        }
         if !row.try_get::<_, bool>(1).map_err(db)? {
             cogs = super::posting::add(cogs, amount)?;
             continue;
         }
         // The optional sales bridge records this marker only for interim deliveries.
-        // Take billed portions in settlement order to preserve per-line rounding.
-        let mut retained: Decimal = row.try_get(2).map_err(db)?;
-        let mut pending = amount;
-        for r in tx.query("SELECT sum(quantity) FROM stock_cost_sale_clearing
-            WHERE distribution_id=$1 AND NOT retired GROUP BY coalesce(original_line_id,invoice_line_id)
-            HAVING sum(quantity)>0 ORDER BY min(id)", &[&id]).await? {
-            if retained <= Decimal::ZERO { break; }
-            let taken = retained.min(r.try_get(0).map_err(db)?);
-            let part = costing::cost_adjustment(retained,taken,pending,inc)?.inventory_value;
-            retained = super::posting::add(retained,-taken)?;
-            pending = super::posting::add(pending,-part)?;
-            cogs = super::posting::add(cogs,part)?;
+        // The posting takes the same shares.
+        let (returned, _) = returned_share(tx, id, qty, amount, inc).await?;
+        cogs = super::posting::add(cogs, returned)?;
+        let mut pending = super::posting::add(amount, -returned)?;
+        for (_, _, share) in crate::ledger::sales::billed_shares(tx, id, pending, inc).await? {
+            cogs = super::posting::add(cogs, share)?;
+            pending = super::posting::add(pending, -share)?;
         }
         interim = super::posting::add(interim, pending)?;
     }
@@ -383,7 +437,7 @@ pub(super) async fn propagate(
         if part.value.is_zero() {
             continue;
         }
-        let current=tx.query("SELECT abs(d.value)+coalesce((SELECT SUM(s.amount) FROM stock_cost_issue_restatement s WHERE s.distribution_id=d.id),0)-coalesce((SELECT SUM(a.value) FROM stock_cost_allocation a WHERE a.source_id=d.id AND a.kind='return'),0) FROM stock_cost_distribution d WHERE d.id=$1",&[&id]).await?;
+        let current=tx.query("SELECT abs(d.value)+coalesce((SELECT SUM(s.amount) FROM stock_cost_issue_restatement s WHERE s.distribution_id=d.id),0)-coalesce((SELECT SUM(a.value) FROM stock_cost_allocation a JOIN stock_cost_distribution r ON r.id=a.distribution_id AND r.cost_site_id IS NOT DISTINCT FROM d.cost_site_id WHERE a.source_id=d.id AND a.kind='return'),0) FROM stock_cost_distribution d WHERE d.id=$1",&[&id]).await?;
         let base: Decimal = current[0].try_get(0).map_err(db)?;
         if super::posting::add(base, part.value)? < Decimal::ZERO {
             return Err(Error::validation(
@@ -402,8 +456,12 @@ pub(super) async fn propagate(
             inc,
         )
         .await?;
-        restate(tx, u.company, doc, id, account, part.value).await?;
-        balances.push((account, part.value));
+        // shortcut: goods that came back to another warehouse keep the cost they returned at, and the
+        // correction of these units is a cost of sales. Carry it on like a transfer when needed.
+        let (returned, cogs) = returned_share(tx, id, part.qty, part.value, inc).await?;
+        restate(tx, u.company, doc, id, account, part.value, returned).await?;
+        balances.push((account, super::posting::add(part.value, -returned)?));
+        balances.push((cogs.unwrap_or(account), returned));
         assigned = super::posting::add(assigned, part.value)?;
     }
     if assigned != delta {

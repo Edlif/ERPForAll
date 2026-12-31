@@ -7,6 +7,7 @@ import {hostname} from "node:os";
 import path from "node:path";
 import {createHash} from "node:crypto";
 import {chromium} from "playwright";
+import "./browser-utc.mjs";
 let input="";for await(const chunk of process.stdin)input+=chunk;
 const {origin,cookies,action,oldAssets}=JSON.parse(input);
 const output=process.env.PANEL_BROWSER_OUTPUT;

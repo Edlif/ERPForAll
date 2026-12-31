@@ -189,7 +189,7 @@ fn dictionary(members: &Map<String, Json>, lookup: &dyn ModelLookup) -> Result<w
         }
         ACT_WINDOW => window(members, lookup),
         ACT_CLIENT => match members.get("tag") {
-            Some(Json::String(tag)) if tag == NOTIFY_TAG => notification(members),
+            Some(Json::String(tag)) if tag == NOTIFY_TAG => notification(members, lookup),
             _ => client(members),
         },
         "ir.actions.act_url" => attachment_download(members),
@@ -412,6 +412,21 @@ fn single_form() -> Error {
     )
 }
 
+/// The view of a window of exactly one `[id|false, 'form']`; `None` for any other `views`.
+fn only_form(views: Option<&Json>) -> Result<Option<wire::ActionView>> {
+    let Some([Json::Array(pair)]) = views.and_then(Json::as_array).map(Vec::as_slice) else {
+        return Ok(None);
+    };
+    let id = match pair.as_slice() {
+        [Json::Null | Json::Bool(false), Json::String(kind)] if kind == "form" => None,
+        [id, Json::String(kind)] if kind == "form" => {
+            Some(positive_id(id, "Current-window view identity")?)
+        }
+        _ => return Ok(None),
+    };
+    Ok(Some(wire::ActionView::new(id, wire::ViewType::Form)))
+}
+
 fn current_window(
     members: &Map<String, Json>,
     lookup: &dyn ModelLookup,
@@ -468,25 +483,38 @@ fn current_window(
                 "A current window that opens one record (res_id) takes no domain.",
             ));
         }
-        let view = match members.get("views") {
-            Some(Json::Array(entries)) => match entries.as_slice() {
-                [Json::Array(pair)] => match pair.as_slice() {
-                    [Json::Null | Json::Bool(false), Json::String(kind)] if kind == "form" => None,
-                    [id, Json::String(kind)] if kind == "form" => {
-                        Some(positive_id(id, "Current-window view identity")?)
-                    }
-                    _ => return Err(single_form()),
-                },
-                _ => return Err(single_form()),
-            },
-            _ => return Err(single_form()),
-        };
         return Ok(wire::ActionResult::CurrentWindow {
             name: name.to_owned(),
             model: model.to_owned(),
-            views: vec![wire::ActionView::new(view, wire::ViewType::Form)],
+            views: vec![only_form(members.get("views"))?.ok_or_else(single_form)?],
             domain: vec![serde_json::json!(["id", "=", u64::from(res_id)])],
             res_id: Some(res_id),
+            context: context(members.get("context"), model, lookup, true)?,
+        });
+    }
+    // One form without a record: a new record, stored only when the user saves it. Its defaults
+    // pass the same admission as those of a list; its create right is checked by the save.
+    if let Some(view) = only_form(members.get("views"))? {
+        // An empty res_id is a method that found no record to open, not one that wants a new one.
+        if members.contains_key("res_id") {
+            return Err(fail(
+                "A current window that opens a new record names no res_id.",
+            ));
+        }
+        if members
+            .get("domain")
+            .is_some_and(|domain| domain.as_array().is_none_or(|terms| !terms.is_empty()))
+        {
+            return Err(fail(
+                "A current window that opens a new record (one form, no res_id) takes no domain.",
+            ));
+        }
+        return Ok(wire::ActionResult::CurrentWindow {
+            name: name.to_owned(),
+            model: model.to_owned(),
+            views: vec![view],
+            domain: Vec::new(),
+            res_id: None,
             context: context(members.get("context"), model, lookup, true)?,
         });
     }
@@ -830,8 +858,42 @@ pub(crate) fn bounded_params(params: Map<String, Json>) -> Result<BTreeMap<Strin
     Ok(params.into_iter().collect())
 }
 
-fn notification(members: &Map<String, Json>) -> Result<wire::ActionResult> {
-    reject_members(members, &["type", "tag", "params"], "notification")?;
+/// The record a notification is about, for a caller that opens it (the Assistant). It is checked
+/// here and left out of the typed result: the browser has no use for it.
+fn check_source_record(source: &Json, lookup: &dyn ModelLookup) -> Result<()> {
+    let Json::Object(source) = source else {
+        return Err(fail("A notification 'source_record' must be an object."));
+    };
+    let what = "A notification source_record";
+    reject_members(
+        source,
+        &["res_model", "res_id"],
+        "notification source_record",
+    )?;
+    let model = text(source, "res_model", MAX_MODEL_BYTES, what)?;
+    if !lookup.has_model(model) {
+        return Err(fail(format!(
+            "{what} names model '{}', which is not registered.",
+            shown(model)
+        )));
+    }
+    let id = source.get("res_id").unwrap_or(&Json::Null);
+    positive_id(id, &format!("{what} 'res_id'"))?;
+    Ok(())
+}
+
+fn notification(
+    members: &Map<String, Json>,
+    lookup: &dyn ModelLookup,
+) -> Result<wire::ActionResult> {
+    reject_members(
+        members,
+        &["type", "tag", "params", "source_record"],
+        "notification",
+    )?;
+    if let Some(source) = members.get("source_record") {
+        check_source_record(source, lookup)?;
+    }
     match members.get("tag") {
         Some(Json::String(tag)) if tag == NOTIFY_TAG => {}
         Some(Json::String(tag)) => {
@@ -850,12 +912,11 @@ fn notification(members: &Map<String, Json>) -> Result<wire::ActionResult> {
         &["title", "message", "type", "sticky", "next"],
         "notification params",
     )?;
-    if params
-        .get("sticky")
-        .is_some_and(|sticky| sticky != &Json::Bool(false))
-    {
-        return Err(fail("A sticky notification is not supported."));
-    }
+    let sticky = match params.get("sticky") {
+        None | Some(Json::Bool(false)) => None,
+        Some(Json::Bool(true)) => Some(true),
+        Some(_) => return Err(fail("A notification 'sticky' must be a boolean.")),
+    };
     let message = text(params, "message", MAX_TEXT_BYTES, "A notification")?;
     let title = match params.get("title") {
         None | Some(Json::Null) => None,
@@ -898,6 +959,7 @@ fn notification(members: &Map<String, Json>) -> Result<wire::ActionResult> {
         message: message.to_owned(),
         level,
         then_close,
+        sticky,
     })
 }
 
@@ -1125,6 +1187,53 @@ mod tests {
     }
 
     #[test]
+    fn current_window_opens_a_new_record_as_one_form_with_its_defaults() {
+        let new = json!({"type": ACT_WINDOW, "name": "Lend", "res_model": "library.loan",
+            "target": "current", "views": [[12, "form"]], "context": {"default_book_id": 7}});
+        let value = serde_json::to_value(run(new.clone()).unwrap()).unwrap();
+        assert_eq!(
+            value,
+            json!({"kind": "current_window", "name": "Lend", "model": "library.loan",
+                "views": [{"id": 12, "type": "form"}], "domain": [], "context": {"default_book_id": 7}})
+        );
+        // An empty domain filters nothing: a declared button action always sends one.
+        let mut declared = new.clone();
+        declared["domain"] = json!([]);
+        assert_eq!(serde_json::to_value(run(declared).unwrap()).unwrap(), value);
+        let names_none = "A current window that opens a new record names no res_id.";
+        for (key, bad, expected) in [
+            ("res_id", json!(null), names_none),
+            ("res_id", json!(false), names_none),
+            (
+                "domain",
+                json!([["book_id", "=", 7]]),
+                "A current window that opens a new record (one form, no res_id) takes no domain.",
+            ),
+            (
+                "domain",
+                json!("[]"),
+                "A current window that opens a new record (one form, no res_id) takes no domain.",
+            ),
+            (
+                "views",
+                json!([[0, "form"]]),
+                "Current-window view identity must be a positive JSON-safe integer.",
+            ),
+            (
+                "context",
+                json!({"default_missing": 1}),
+                "Context key 'default_missing' names no field of 'library.loan'.",
+            ),
+        ] {
+            let mut value = new.clone();
+            value[key] = bad;
+            let error = run(value).unwrap_err();
+            assert_eq!(error.kind(), erp_sdk::ErrorKind::Validation, "{key}");
+            assert_eq!(error.message(), expected, "{key}");
+        }
+    }
+
+    #[test]
     fn scoped_period_grid_preserves_its_domain_and_view_order() {
         let raw = json!({"type":ACT_WINDOW,"name":"Forecasts","res_model":"library.loan","target":"current","views":[[false,"grid"],[false,"list"],[false,"form"]],"domain":[["id","=",42]]});
         let result = serde_json::to_value(run(raw).unwrap()).unwrap();
@@ -1139,7 +1248,7 @@ mod tests {
         for (key, value, expected) in [
             (
                 "views",
-                json!([[false, "form"]]),
+                json!([[false, "form"], [false, "list"]]),
                 "A current window requires list, optionally followed by form.",
             ),
             (
@@ -1344,8 +1453,8 @@ mod tests {
         ));
         for (params, expected) in [
             (
-                json!({"message": "m", "sticky": true}),
-                "A sticky notification is not supported.",
+                json!({"message": "m", "sticky": "yes"}),
+                "A notification 'sticky' must be a boolean.",
             ),
             (
                 json!({"message": "m", "links": []}),
@@ -1377,6 +1486,71 @@ mod tests {
                 expected
             );
         }
+    }
+
+    #[test]
+    fn a_sticky_notification_says_so_and_any_other_leaves_the_member_out() {
+        let wire = |sticky: Json| {
+            let params = json!({"message": "Failed 2.", "type": "warning", "sticky": sticky});
+            serde_json::to_value(
+                run(json!({"type": ACT_CLIENT, "tag": NOTIFY_TAG, "params": params})).unwrap(),
+            )
+            .unwrap()
+        };
+        let mut expected = json!({"kind": "notification", "title": null, "message": "Failed 2.",
+            "level": "warning", "then_close": false});
+        assert_eq!(wire(json!(false)), expected);
+        expected["sticky"] = json!(true);
+        assert_eq!(wire(json!(true)), expected);
+    }
+
+    #[test]
+    fn a_notification_names_its_source_record_without_sending_it_to_the_browser() {
+        let mut notice = json!({"type": ACT_CLIENT, "tag": NOTIFY_TAG,
+            "params": {"message": "Queued.", "type": "success", "next": {"type": ACT_CLOSE}}});
+        let plain = serde_json::to_value(run(notice.clone()).unwrap()).unwrap();
+        notice["source_record"] = json!({"res_model": "library.loan", "res_id": 7});
+        assert_eq!(
+            serde_json::to_value(run(notice.clone()).unwrap()).unwrap(),
+            plain
+        );
+        for (source, expected) in [
+            (
+                json!(7),
+                "A notification 'source_record' must be an object.",
+            ),
+            (
+                json!({"res_id": 7}),
+                "A notification source_record requires a nonempty text 'res_model'.",
+            ),
+            (
+                json!({"res_model": "no.such", "res_id": 7}),
+                "A notification source_record names model 'no.such', which is not registered.",
+            ),
+            (
+                json!({"res_model": "library.loan"}),
+                "A notification source_record 'res_id' must be a positive JSON-safe integer.",
+            ),
+            (
+                json!({"res_model": "library.loan", "res_id": 0}),
+                "A notification source_record 'res_id' must be a positive JSON-safe integer.",
+            ),
+            (
+                json!({"res_model": "library.loan", "res_id": 7, "name": "x"}),
+                "Member 'name' is not supported in a notification source_record result.",
+            ),
+        ] {
+            notice["source_record"] = source;
+            assert_eq!(message(notice.clone()), expected);
+        }
+        // Any other member of the action stays a named refusal.
+        let mut unknown = notice;
+        unknown.as_object_mut().unwrap().remove("source_record");
+        unknown["infos"] = json!({});
+        assert_eq!(
+            message(unknown),
+            "Member 'infos' is not supported in a notification result."
+        );
     }
 
     /// registry and validator run in `crates/erp-cli/tests/client_actions.rs`)

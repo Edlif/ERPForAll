@@ -45,7 +45,12 @@ pub struct UserContext {
 
 impl UserContext {
     pub(crate) fn new(uid: UserId, lang: String, tz: Option<String>) -> Self {
-        Self { uid, lang, tz }
+        Self {
+            uid,
+            lang,
+            // a cleared field may hold an empty text
+            tz: tz.filter(|zone| !zone.is_empty()),
+        }
     }
 
     /// The user.

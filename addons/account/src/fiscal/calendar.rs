@@ -108,7 +108,7 @@ impl FiscalYearEnd {
     }
 
     /// The end of a period whose last day falls in `year`-`month`.
-    fn end_in(&self, year: i32, month: u32) -> Result<Date> {
+    pub(crate) fn end_in(&self, year: i32, month: u32) -> Result<Date> {
         ymd(year, month, fix_day(year, month, self.day))
     }
 

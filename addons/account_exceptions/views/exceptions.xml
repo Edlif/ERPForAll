@@ -1,0 +1,285 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: MIT OR Apache-2.0 -->
+<!-- The screens of the exceptions: the review queue, all exceptions, the overview and the settings. -->
+<erp>
+  <record id="event_list" model="ir.ui.view">
+    <field name="name">account.exception.event.list</field>
+    <field name="model">account.exception.event</field>
+    <field name="arch" type="xml">
+      <list string="History" create="0" edit="0" delete="0">
+        <field name="date"/>
+        <field name="action"/>
+        <field name="user_id"/>
+        <field name="note"/>
+      </list>
+    </field>
+  </record>
+  <record id="event_form" model="ir.ui.view">
+    <field name="name">account.exception.event.form</field>
+    <field name="model">account.exception.event</field>
+    <field name="arch" type="xml">
+      <form string="History" create="0" edit="0" delete="0">
+        <sheet>
+          <group>
+            <field name="date"/>
+            <field name="action"/>
+            <field name="user_id"/>
+            <field name="note"/>
+          </group>
+        </sheet>
+      </form>
+    </field>
+  </record>
+
+  <record id="exception_list" model="ir.ui.view">
+    <field name="name">account.exception.list</field>
+    <field name="model">account.exception</field>
+    <field name="arch" type="xml">
+      <list string="Exceptions" create="0" edit="0" delete="0">
+        <dashboard>
+          <count name="high" string="High confidence" domain="[('state', '=', 'open'), ('confidence', '=', 'high')]" color="danger"/>
+          <count name="duplicate" string="Possible duplicate" domain="[('state', '=', 'open'), ('kind', '=', 'duplicate')]" color="warning"/>
+          <count name="bank" string="Vendor bank account changed" domain="[('state', '=', 'open'), ('kind', '=', 'bank')]" color="warning"/>
+        </dashboard>
+        <field name="move_id"/>
+        <field name="kind" widget="badge" width="[235px]"/>
+        <field name="confidence" widget="badge" width="[115px]" options="{'tone_danger': ['high'], 'tone_warning': ['medium'], 'tone_muted': ['low']}"/>
+        <field name="currency_id" invisible="1"/>
+        <field name="impact" string="Impact"/>
+        <field name="partner_id" width="[130px]"/>
+        <field name="date"/>
+        <field name="reason" width="[180px]"/>
+        <field name="period" optional="hide"/>
+        <field name="amount" optional="hide"/>
+        <field name="journal_id" optional="hide"/>
+        <field name="company_id" optional="hide"/>
+        <field name="reviewed_by" optional="hide"/>
+        <field name="state" widget="badge" options="{'tone_warning': ['open'], 'tone_success': ['corrected'], 'tone_muted': ['valid'], 'tone_info': ['closed']}"/>
+      </list>
+    </field>
+  </record>
+  <record id="exception_form" model="ir.ui.view">
+    <field name="name">account.exception.form</field>
+    <field name="model">account.exception</field>
+    <field name="arch" type="xml">
+      <form string="Exception" create="0" edit="0" delete="0">
+        <header>
+          <button name="action_mark_corrected" type="object" string="Mark as corrected" class="btn-primary" groups="account.group_account_user"
+                  invisible="state != 'open'" prompt="text" prompt-label="Note" prompt-max="2000"/>
+          <button name="action_no_action" type="object" string="No action needed" groups="account.group_account_user"
+                  invisible="state != 'open'" prompt="text" prompt-label="Why is this entry correct?" prompt-required="1" prompt-max="2000"/>
+          <button name="action_add_note" type="object" string="Add note" groups="account.group_account_user"
+                  prompt="text" prompt-label="Note" prompt-required="1" prompt-max="2000"/>
+          <button name="action_reopen" type="object" string="Reopen" groups="account.group_account_user"
+                  invisible="state == 'open' or (kind == 'bank' and state == 'valid')"/>
+          <button name="action_open_document" type="object" string="Open document" groups="account.group_account_user"/>
+          <button name="action_open_related" type="object" string="Open other document" groups="account.group_account_user"
+                  invisible="kind != 'duplicate' or not related_move_id"/>
+          <button name="action_open_similar" type="object" string="Similar entries" groups="account.group_account_user"
+                  invisible="kind not in ('amount', 'account')"/>
+        </header>
+        <sheet>
+          <field name="currency_id" invisible="1"/>
+          <div class="oe_title"><h1><field name="display_name"/></h1></div>
+          <field name="summary"/>
+          <group>
+            <group string="Review">
+              <field name="state" widget="badge" options="{'tone_warning': ['open'], 'tone_success': ['corrected'], 'tone_muted': ['valid'], 'tone_info': ['closed']}"/>
+              <field name="kind"/>
+              <field name="confidence" widget="badge" options="{'tone_danger': ['high'], 'tone_warning': ['medium'], 'tone_muted': ['low']}"/>
+              <field name="impact"/>
+              <field name="note" invisible="not note"/>
+              <field name="reviewed_by" invisible="not reviewed_by"/>
+              <field name="reviewed_on" invisible="not reviewed_on"/>
+            </group>
+            <group string="Evidence">
+              <field name="expected_amount" invisible="kind != 'amount'"/>
+              <field name="ratio" invisible="kind != 'amount'"/>
+              <field name="basis_level" invisible="kind != 'amount'"/>
+              <field name="basis_count" invisible="kind != 'amount'"/>
+              <field name="basis_from" invisible="kind != 'amount'"/>
+              <field name="expected_account_id" invisible="kind != 'account'"/>
+              <field name="related_move_id" invisible="kind != 'duplicate'"/>
+              <field name="partner_bank_id" invisible="kind != 'bank'"/>
+              <field name="bank_number" invisible="kind != 'bank'"/>
+              <field name="bank_previous" invisible="kind != 'bank'"/>
+              <field name="changed_on" invisible="kind != 'bank'"/>
+              <field name="changed_by" invisible="kind != 'bank'"/>
+            </group>
+            <group string="Entry">
+              <field name="move_id"/>
+              <field name="date"/>
+              <field name="journal_id"/>
+              <field name="partner_id" invisible="not partner_id"/>
+              <field name="account_id" invisible="not account_id"/>
+              <field name="product_id" invisible="not product_id"/>
+              <field name="amount"/>
+              <field name="company_id"/>
+            </group>
+          </group>
+          <notebook>
+            <page name="history" string="History">
+              <field name="event_ids" nolabel="1" context="{'list_view_ref': 'account_exceptions.event_list', 'form_view_ref': 'account_exceptions.event_form'}"/>
+            </page>
+          </notebook>
+        </sheet>
+      </form>
+    </field>
+  </record>
+  <record id="exception_search" model="ir.ui.view">
+    <field name="name">account.exception.search</field>
+    <field name="model">account.exception</field>
+    <field name="arch" type="xml">
+      <search string="Exceptions">
+        <field name="move_id"/>
+        <field name="partner_id"/>
+        <field name="account_id"/>
+        <field name="product_id"/>
+        <filter name="to_review" string="To review" domain="[('state', '=', 'open')]"/>
+        <filter name="corrected" string="Corrected" domain="[('state', '=', 'corrected')]"/>
+        <filter name="no_action" string="No action needed" domain="[('state', '=', 'valid')]"/>
+        <filter name="closed" string="Closed automatically" domain="[('state', '=', 'closed')]"/>
+        <separator/>
+        <filter name="with_note" string="With note" domain="[('note', '!=', False)]"/>
+        <group>
+          <filter name="groupby_document" string="Document" context="{'group_by': 'move_id'}"/>
+          <filter name="groupby_type" string="Type" context="{'group_by': 'kind'}"/>
+          <filter name="groupby_partner" string="Partner" context="{'group_by': 'partner_id'}"/>
+          <filter name="groupby_period" string="Period" context="{'group_by': 'period'}"/>
+          <filter name="groupby_journal" string="Journal" context="{'group_by': 'journal_id'}"/>
+          <filter name="groupby_company" string="Company" context="{'group_by': 'company_id'}"/>
+          <filter name="groupby_confidence" string="Confidence" context="{'group_by': 'confidence'}"/>
+          <filter name="groupby_reviewer" string="Reviewed by" context="{'group_by': 'reviewed_by'}"/>
+        </group>
+      </search>
+    </field>
+  </record>
+
+  <!-- the journal items an exception was compared with; the priority keeps it from being the
+       default list of journal items -->
+  <record id="similar_list" model="ir.ui.view">
+    <field name="name">account.move.line.similar.list</field>
+    <field name="model">account.move.line</field>
+    <field name="priority" eval="99"/>
+    <field name="arch" type="xml">
+      <list string="Similar Entries" create="0" edit="0" delete="0">
+        <field name="date"/>
+        <field name="move_name"/>
+        <field name="partner_id"/>
+        <field name="product_id"/>
+        <field name="account_id"/>
+        <field name="quantity"/>
+        <field name="price_unit"/>
+        <field name="company_currency_id" invisible="1"/>
+        <field name="balance"/>
+      </list>
+    </field>
+  </record>
+
+  <record id="config_kanban" model="ir.ui.view">
+    <field name="name">account.exception.config.kanban</field>
+    <field name="model">account.exception.config</field>
+    <field name="arch" type="xml">
+      <kanban string="Exceptions Overview" create="0">
+        <templates>
+          <t t-name="card">
+            <main>
+              <field name="display_name" string="Company"/>
+              <field name="check_status"/>
+              <field name="last_error"/>
+              <field name="dashboard_card" widget="dashboard_card"/>
+            </main>
+          </t>
+        </templates>
+      </kanban>
+    </field>
+  </record>
+  <record id="config_list" model="ir.ui.view">
+    <field name="name">account.exception.config.list</field>
+    <field name="model">account.exception.config</field>
+    <field name="arch" type="xml">
+      <list string="Exception Detection">
+        <field name="company_id"/>
+        <field name="enabled"/>
+        <field name="scan_from"/>
+        <field name="sensitivity"/>
+        <field name="last_scan"/>
+        <field name="last_error"/>
+      </list>
+    </field>
+  </record>
+  <record id="config_form" model="ir.ui.view">
+    <field name="name">account.exception.config.form</field>
+    <field name="model">account.exception.config</field>
+    <field name="arch" type="xml">
+      <form string="Exception Detection">
+        <header>
+          <button name="action_check_now" type="object" string="Check now" class="btn-primary" groups="account.group_account_user"/>
+        </header>
+        <sheet>
+          <field name="currency_id" invisible="1"/>
+          <div class="oe_title"><h1><field name="display_name"/></h1></div>
+          <group>
+            <group string="Hourly check">
+              <field name="company_id"/>
+              <field name="enabled"/>
+              <field name="scan_from"/>
+              <field name="last_scan"/>
+              <field name="last_error" invisible="not last_error"/>
+            </group>
+            <group string="What to report · changes apply to entries checked afterwards">
+              <field name="sensitivity"/>
+              <field name="min_impact"/>
+              <field name="check_amount"/>
+              <field name="check_account"/>
+              <field name="check_duplicate"/>
+              <field name="check_bank"/>
+              <field name="excluded_journal_ids" widget="many2many_tags"/>
+            </group>
+          </group>
+        </sheet>
+      </form>
+    </field>
+  </record>
+
+  <record id="action_exception_review" model="ir.actions.act_window">
+    <field name="name">Exceptions to review</field>
+    <field name="res_model">account.exception</field>
+    <field name="view_mode">list,form</field>
+    <field name="view_id" ref="exception_list"/>
+    <field name="search_view_id" ref="exception_search"/>
+    <field name="domain">[('state', '=', 'open')]</field>
+    <field name="help">Nothing to review. Entries are checked every hour in companies where Exception Detection is set up and turned on.</field>
+  </record>
+  <record id="action_exception_overview" model="ir.actions.act_window">
+    <field name="name">Exceptions Overview</field>
+    <field name="res_model">account.exception.config</field>
+    <field name="view_mode">kanban,form</field>
+    <field name="view_id" ref="config_kanban"/>
+    <field name="help">Detection is not set up for this company. An accounting manager sets it up in Accounting &gt; Configuration &gt; Exception Detection.</field>
+  </record>
+  <record id="action_exception_all" model="ir.actions.act_window">
+    <field name="name">All Exceptions</field>
+    <field name="res_model">account.exception</field>
+    <field name="view_mode">list,form</field>
+    <field name="view_id" ref="exception_list"/>
+    <field name="search_view_id" ref="exception_search"/>
+  </record>
+  <record id="action_exception_detection" model="ir.actions.act_window">
+    <field name="name">Exception Detection</field>
+    <field name="res_model">account.exception.config</field>
+    <field name="view_mode">list,form</field>
+    <field name="view_id" ref="config_list"/>
+  </record>
+
+  <menuitem id="menu_exceptions" name="Exceptions" parent="account.menu_finance" groups="account.group_account_readonly" sequence="50"/>
+  <menuitem id="menu_exception_review" name="To Review" parent="menu_exceptions" action="action_exception_review" groups="account.group_account_readonly" sequence="10"/>
+  <menuitem id="menu_exception_overview" name="Overview" parent="menu_exceptions" action="action_exception_overview" groups="account.group_account_readonly" sequence="20"/>
+  <menuitem id="menu_exception_all" name="All Exceptions" parent="menu_exceptions" action="action_exception_all" groups="account.group_account_readonly" sequence="30"/>
+  <menuitem id="menu_exception_detection" name="Exception Detection" parent="account.menu_finance_configuration" action="action_exception_detection" groups="account.group_account_manager" sequence="86"/>
+  <record id="menu_exceptions" model="ir.ui.menu"><field name="web_icon">lucide:shield-check</field></record>
+  <record id="menu_exception_review" model="ir.ui.menu"><field name="web_icon">lucide:clipboard-check</field></record>
+  <record id="menu_exception_overview" model="ir.ui.menu"><field name="web_icon">lucide:panels-top-left</field></record>
+  <record id="menu_exception_all" model="ir.ui.menu"><field name="web_icon">lucide:list</field></record>
+  <record id="menu_exception_detection" model="ir.ui.menu"><field name="web_icon">lucide:sliders-horizontal</field></record>
+</erp>

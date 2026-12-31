@@ -23,6 +23,8 @@ use erp_sdk::Decimal;
 use erp_sdk::prelude::*;
 use erp_testkit::TestDb;
 
+#[path = "support/document_layout.rs"]
+mod document_layout;
 #[path = "support/report_access.rs"]
 mod report_access;
 #[path = "support/report_frame.rs"]
@@ -136,6 +138,18 @@ fn page_texts(bytes: &[u8]) -> Vec<String> {
 /// Print `orders` through the report `key` and render the PDF; the file is kept under the test's
 /// temporary directory as `name` for a look at the page.
 async fn print(orm: &Orm, key: &str, orders: &[i64], name: &str) -> Vec<String> {
+    print_styled(orm, key, orders, name, None).await.1
+}
+
+/// [`print()`] with the document layout style `style` set on the company for this print only; the
+/// HTML preview and the pages.
+async fn print_styled(
+    orm: &Orm,
+    key: &str,
+    orders: &[i64],
+    name: &str,
+    style: Option<&str>,
+) -> (String, Vec<String>) {
     let main = {
         let mut tx = orm.begin(SUPERUSER_ID).await.unwrap();
         let main = id_of(&mut tx, "base", "main_company").await;
@@ -146,11 +160,15 @@ async fn print(orm: &Orm, key: &str, orders: &[i64], name: &str) -> Vec<String> 
         .begin_with(SUPERUSER_ID, Context::new().with_company_id(main))
         .await
         .unwrap();
+    if style.is_some() {
+        document_layout::set(&mut tx, main, style).await;
+    }
     let report = report_print::find(&mut tx, key).await.unwrap();
     let document = report_print::prepare(&mut tx, &report, orders)
         .await
         .unwrap();
     tx.rollback().await.unwrap();
+    let html = erp_report::render_html(&document, &[]).unwrap();
     let engine = erp_report_typst::TypstEngine::new(
         addons_dir().join("report_fonts"),
         erp_report::Limits::default(),
@@ -164,7 +182,7 @@ async fn print(orm: &Orm, key: &str, orders: &[i64], name: &str) -> Vec<String> 
         pdf.bytes(),
     )
     .unwrap();
-    page_texts(pdf.bytes())
+    (html, page_texts(pdf.bytes()))
 }
 
 /// The request for quotation and the purchase order of a short order and of a 60-line order print
@@ -452,6 +470,15 @@ fn rfq_and_purchase_order_print() {
             let found =
                 page.contains(needle) || page.to_lowercase().contains(&needle.to_lowercase());
             assert!(found, "{needle}: {page}");
+        }
+
+        // the document layout of the company shows on its purchase order and its request
+        for key in ["purchase.report_order", "purchase.report_rfq"] {
+            for style in [None, Some("shaded"), Some("bordered")] {
+                let name = format!("{key}-{}.pdf", style.unwrap_or("standard"));
+                let (html, _) = print_styled(&orm, key, &[short], &name, style).await;
+                document_layout::check(&html, style);
+            }
         }
 
         // 60 lines: the header repeats on every page, the closing blocks print once at the end

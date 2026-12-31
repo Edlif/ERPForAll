@@ -133,5 +133,32 @@
     "license": "OFL-1.1",
     "bytes": 4389,
     "upstream_filename": "OFL.txt"
+  },
+  {
+    "family": "Noto Serif",
+    "file": "NotoSerif-Italic.ttf",
+    "sha256": "e87acbc6c0efd0d9a20d6a8cbbda2b266c14be3a3a6f5af8ec9d7b2460570ad1",
+    "source": "https://raw.githubusercontent.com/google/fonts/cc39c4c2c304bc368c9b7c311ea2bcc6013299fe/ofl/notoserif/NotoSerif-Italic%5Bwdth%2Cwght%5D.ttf",
+    "license": "OFL-1.1",
+    "bytes": 2448496,
+    "upstream_filename": "NotoSerif-Italic[wdth,wght].ttf"
+  },
+  {
+    "family": "Noto Serif",
+    "file": "NotoSerif.ttf",
+    "sha256": "4d8e6761424656867019081a1a01336f3cb086982682698714054fc33f782713",
+    "source": "https://raw.githubusercontent.com/google/fonts/cc39c4c2c304bc368c9b7c311ea2bcc6013299fe/ofl/notoserif/NotoSerif%5Bwdth%2Cwght%5D.ttf",
+    "license": "OFL-1.1",
+    "bytes": 1887192,
+    "upstream_filename": "NotoSerif[wdth,wght].ttf"
+  },
+  {
+    "family": "Noto Serif",
+    "file": "licenses/notoserif-OFL.txt",
+    "sha256": "cee9892f9f0cc8fe882c9e9537ee6a89621d86ee7ceaf70b02e2b2b1c25c061a",
+    "source": "https://raw.githubusercontent.com/google/fonts/cc39c4c2c304bc368c9b7c311ea2bcc6013299fe/ofl/notoserif/OFL.txt",
+    "license": "OFL-1.1",
+    "bytes": 4396,
+    "upstream_filename": "OFL.txt"
   }
 ]

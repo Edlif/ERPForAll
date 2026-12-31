@@ -1,7 +1,10 @@
 /*! SPDX-License-Identifier: MIT OR Apache-2.0 */
 import { afterEach, expect, test, vi } from "vitest";
 import { createFieldControl } from "../src/client/fields.js";
-import type { Field } from "../src/client/metadata.js";
+import { describeViews, type Field } from "../src/client/metadata.js";
+import { RecordForm } from "../src/client/record-form.js";
+import { RecordState } from "../src/client/record.js";
+import { resolveFieldWidget } from "../src/client/registry.js";
 import { RpcClient } from "../src/client/transport.js";
 
 const rpc = new RpcClient(async () => { throw new Error("Unexpected RPC"); }, () => {});
@@ -212,4 +215,50 @@ test("selection and text placeholder fields consume only declared text values", 
 /// (partial: non-editor boolean placeholders fail visibly instead of being silently ignored)
 test("boolean placeholders are an invalid widget option", () => {
   expect(() => control({ ...field("boolean", false, { placeholder: "Ignored" }), kind: "boolean" }, false)).toThrowError(expect.objectContaining({ kind: "validation", message: "Widget 'boolean' does not support placeholder options." }));
+});
+
+test("a JSON document is read-only text: indented in a form, on one line in a list or on a card", () => {
+  const f: Field = { ...field("json"), kind: "text" };
+  const show = (value: unknown, viewContext: "form" | "list" | "card" = "form"): HTMLElement => {
+    const handle = resolveFieldWidget("json", viewContext).render({ field: f, value, viewContext, rpc, context: {}, change: () => { throw new Error("A JSON document is not edited here."); }, run: () => {}, report: () => {} });
+    document.body.append(handle.node); handle.dispose(); return handle.node;
+  };
+  const source = { name: "Taxi <b>12</b>", amounts: [10, 2.5] };
+  const form = show(source);
+  expect(form.querySelector(".field-read-value")?.textContent).toBe(`{
+  "name": "Taxi <b>12</b>",
+  "amounts": [
+    10,
+    2.5
+  ]
+}`);
+  expect(form.querySelector("label")?.textContent).toBe("Name");
+  expect(form.querySelector("b,input,textarea")).toBeNull();
+  for (const context of ["list", "card"] as const) {
+    expect(show(source, context).querySelector(".field-read-value")?.textContent).toBe('{"name":"Taxi <b>12</b>","amounts":[10,2.5]}');
+  }
+  expect(show([1, "two"], "list").querySelector(".field-read-value")?.textContent).toBe('[1,"two"]');
+  for (const nothing of [false, null, undefined]) expect(show(nothing).querySelector(".field-read-value")?.textContent).toBe("");
+});
+
+test("a form opens with a JSON document that is hidden only while it is empty", () => {
+  const wire = (type: string, label: string) => ({ type, label, required: false, readonly: true, relation: null, relation_field: null, selection: null });
+  const node = (name: string, widget: string, label: string, invisible: unknown = null) => ({ kind: "field", force_save: false, field: { model: "test.move", name }, widget, options: {}, modifiers: { readonly: null, required: null, invisible }, label });
+  const description = describeViews({ wire_major: 1, registry_version: "r1", description_version: "d1", model: "test.move",
+    fields: { "test.move": { name: wire("char", "Number"), installments: wire("text", "Original Installments") } }, notices: [],
+    views: [{ identity: { kind: "stored", id: 1 }, type: "form", schema_major: 1, renderer: "web.form", root: 0, nodes: [
+      { kind: "form", record_mode: "record", children: [1] }, { kind: "sheet", children: [2, 3] }, node("name", "char", "Number"),
+      node("installments", "json", "Original Installments", { schema: 1, nodes: [{ kind: "name", name: "installments" }, { kind: "unary", op: "not", operand: 0 }] })] }] }, "test.move", "r1");
+  const view = description.views.get("form")!;
+  const state = new RecordState(rpc, "test.move", view.fields, {});
+  const form = document.createElement("form"); document.body.append(form);
+  const surface = new RecordForm({ form, state, view, rpc, context: {}, run: () => {}, report: () => {}, notify: () => {}, openRecord: async () => {}, change: () => {}, button: () => {} });
+  const shown = (installments: unknown): string | null | undefined => {
+    state.values = { name: "INV/0001", installments }; surface.render();
+    expect(form.textContent).toContain("INV/0001");
+    return form.querySelector('[data-field="installments"] .field-read-value')?.textContent;
+  };
+  expect(shown([{ date: "2025-01-31" }])).toBe('[\n  {\n    "date": "2025-01-31"\n  }\n]');
+  expect(shown(false)).toBeUndefined();
+  surface.dispose();
 });

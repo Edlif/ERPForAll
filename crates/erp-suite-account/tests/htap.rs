@@ -230,9 +230,14 @@ async fn check_routing() {
         .await
         .unwrap();
     let b = books(&mut tx, company).await;
+    let bank = journal(&mut tx, company, "DAILY", "bank", Some(b.bank)).await;
     let equity = account(&mut tx, company, "301900", "equity").await;
     draft_entry(&mut tx, &b, equity).await;
     posted_entry(&mut tx, &b, b.bank, equity, None, "100", d(2024, 1, 31)).await;
+    // A nonempty historical baseline plus a subsequent posting.
+    tx.batch("SELECT erp_htap.provision_daily('account_move_line')")
+        .await
+        .unwrap();
     posted_entry(&mut tx, &b, b.bank, equity, None, "25", d(2024, 2, 29)).await;
     let bs = xml_id(&mut tx, "account_reporting", "report_balance_sheet").await;
     let tb = xml_id(&mut tx, "account_reporting", "report_ledger_trial_balance").await;
@@ -244,6 +249,80 @@ async fn check_routing() {
     tx.install_audit_schema().await.unwrap();
     tx.commit().await.unwrap();
     let orm = policy_orm(&db, &orm).await;
+    // Separate transactions exercise cold, admission and cached reads with
+    // the generated company restriction of a real accounting reader.
+    let client = db.client().await.unwrap();
+    let mut expected = None;
+    for pass in 0..6 {
+        if pass == 3 {
+            // Compaction must invalidate the cached 100 and include the later 25.
+            client
+                .batch_execute("SELECT erp_htap.provision_daily('account_move_line')")
+                .await
+                .unwrap();
+        } else if pass == 4 {
+            // A cached baseline cannot represent policies on the summary itself.
+            client
+                .batch_execute(
+                    "ALTER TABLE erp_htap.account_move_line_daily ENABLE ROW LEVEL SECURITY",
+                )
+                .await
+                .unwrap();
+        } else if pass == 5 {
+            // Simulate an older deployment and compare the entire ORM result.
+            client
+                .batch_execute(
+                    "ALTER TABLE erp_htap.account_move_line_daily DISABLE ROW LEVEL SECURITY;
+                     ALTER TABLE erp_htap.account_move_line_daily RENAME TO hidden_daily",
+                )
+                .await
+                .unwrap();
+        }
+        let mut card_tx = orm
+            .begin(erp_orm::UserId::new(reader).unwrap())
+            .await
+            .unwrap();
+        card_tx.capture_statements(true);
+        let record = card_tx
+            .env()
+            .records("account.journal")
+            .unwrap()
+            .browse(vec![bank])
+            .unwrap();
+        let Cell::Str(text) = record.cell(&mut card_tx, "dashboard_card").await.unwrap() else {
+            panic!("card")
+        };
+        let card: erp_sdk::serde_json::Value = erp_sdk::serde_json::from_str(&text).unwrap();
+        assert_eq!(expected.get_or_insert_with(|| card.clone()), &card);
+        let balance = card["stats"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|s| s["label"] == "Balance")
+            .unwrap();
+        assert_eq!(balance["count"], 2);
+        assert_eq!(num(balance["amount"].as_str().unwrap()), num("125"));
+        for table in [
+            "account_move_daily",
+            "account_move_line_daily",
+            "account_bank_statement_line_daily",
+        ] {
+            assert_eq!(
+                card_tx
+                    .captured()
+                    .iter()
+                    .any(|s| s.contains(&format!("FROM erp_htap.{table}"))),
+                pass < 4,
+                "unexpected routing for {table} on pass {pass}"
+            );
+        }
+        card_tx.rollback().await.unwrap();
+    }
+    client
+        .batch_execute("ALTER TABLE erp_htap.hidden_daily RENAME TO account_move_line_daily")
+        .await
+        .unwrap();
+    drop(client);
     let mut tx = orm
         .begin_opts(
             BeginOptions::new(erp_orm::UserId::new(reader).unwrap())

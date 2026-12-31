@@ -198,7 +198,44 @@ test("plain destinations insert literal text and detached foreign protected sele
   editor.node.remove(); paste(root, {"text/plain":"detached"}); expect(change).toHaveBeenCalledTimes(1);
 });
 
-test("file paste drop and native rich insertion paths are explicitly blocked", () => {
+test("an attachment host receives pasted and dropped raster files only while editing", () => {
+  const attachImages = vi.fn();
+  const {editor, report, change} = setup("", {attachImages});
+  const root = editor.editable, file = new File(["x"], "progress.png", {type:"image/png"});
+  select(root, root, 0);
+  expect(paste(root, {}, [file]).defaultPrevented).toBe(true);
+  expect(attachImages).toHaveBeenCalledWith([file]);
+  const drop = new Event("drop", {bubbles:true, cancelable:true});
+  Object.defineProperty(drop, "dataTransfer", {value:{files:[file]}});
+  root.dispatchEvent(drop);
+  expect(drop.defaultPrevented).toBe(true);
+  expect(attachImages).toHaveBeenCalledTimes(2);
+  paste(root, {}, [new File(["<svg/>"], "vector.svg", {type:"image/svg+xml"})]);
+  expect(report).toHaveBeenCalledWith(expect.objectContaining({kind:"validation"}));
+  editor.setReadonly(true);
+  root.dispatchEvent(drop);
+  paste(root, {}, [file]);
+  expect(attachImages).toHaveBeenCalledTimes(2);
+  expect(change).not.toHaveBeenCalled();
+});
+
+test("HTML paste keeps text, separates embedded images and never imports external URLs", () => {
+  const attachImages = vi.fn();
+  const {editor, report} = setup("", {attachImages});
+  const root = editor.editable;
+  select(root, root, 0);
+  paste(root, {"text/html":'<b>Plan</b><img src="data:image/png;base64,eA=="><img src="https://erpforall.example.id/report.png">'});
+  expect(editor.exportHtml()).toBe("<strong>Plan</strong>");
+  expect(root.querySelector("img")).toBeNull();
+  expect(attachImages).toHaveBeenCalledWith([expect.objectContaining({name:"image-1.png", type:"image/png", size:1})]);
+  expect(editor.node.querySelector(".html-editor-status")?.textContent).toContain("images were omitted");
+  const file = new File(["x"], "plan.png", {type:"image/png"});
+  paste(root, {"text/html":'<img src="data:image/png;base64,eA==">'}, [file]);
+  expect(attachImages).toHaveBeenLastCalledWith([file]);
+  expect(report).not.toHaveBeenCalled();
+});
+
+test("without a host, file paste drop and native rich insertion paths are explicitly blocked", () => {
   const {editor, report, change} = setup(), root=editor.editable; select(root, root.firstChild!.firstChild!, 0);
   paste(root, {}, [new File(["x"],"image.png",{type:"image/png"})]); expect(report).toHaveBeenLastCalledWith(expect.objectContaining({kind:"unsupported", message:"HTML editor file paste and drop are not available here."}));
   const drop=new Event("drop",{bubbles:true,cancelable:true}); root.dispatchEvent(drop); expect(drop.defaultPrevented).toBe(true);

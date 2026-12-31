@@ -400,10 +400,16 @@ async function startApp(path: string, entry: unknown = null) {
   vi.stubGlobal("fetch", vi.fn(async (url: string, init: RequestInit) => {
     const method = url.split("/").pop()!, body = init.body ? JSON.parse(String(init.body)) as Record<string, unknown> : {};
     calls.push({ method, body });
-    if (method === "erp_load_web_menus") return reply({ wire_major: 1, registry_version: "r1", roots: [10, 11], nodes: [
+    if (method === "erp_load_web_menus") return reply({ wire_major: 1, registry_version: "r1", roots: [10, 11, 12], nodes: [
       { module: null, id: 10, parent_id: null, label: "Notes", action_id: 20, children: [], icon: null },
-      { module: null, id: 11, parent_id: null, label: "Other", action_id: 21, children: [], icon: null }
+      { module: null, id: 11, parent_id: null, label: "Other", action_id: 21, children: [], icon: null },
+      { module: "web", id: 12, parent_id: null, label: "My Dashboard", action_id: 30, action_kind: "client", children: [], icon: null }
     ] });
+    if (method === "erp_load_web_client_action") return reply({ wire_major: 1, result: { kind: "client", id: 30, name: "My Dashboard", tag: "web.personal_dashboard", params: {} } });
+    if (method === "erp_load_personal_dashboard") return reply({ revision: 1, cards: [{
+      id: "00000000-0000-4000-8000-000000000008", title: "Notes", model: "t.note", width: 6, height: 5,
+      route: { action: "20", view_type: "graph", graph_mode: "bar", graph_stacked: "0" }
+    }] });
     if (method === "erp_load_web_action" || method === "erp_load_web_action_views") {
       const action = { wire_major: 1, id: 20, name: "Notes", model: "t.note", target: "current", views: [{ id: 2, type: "list" }, { id: 6, type: "graph" }], domain: null, context: null };
       return reply(method === "erp_load_web_action_views" ? { action, views: full } : action);
@@ -539,6 +545,19 @@ test("a dashboard card chosen on the list stays applied when the graph opens", a
   expect(of("formatted_read_grouping_sets").at(-1)!.body["domain"]).toEqual([["priority", "=", "high"]]);
   expect(labels(root)).toEqual(["High"]);
   expect(query().get("search_filters")).toBe('["dashboard_high"]');
+});
+
+test("a dashboard graph opens its matching records outside the card", async () => {
+  const { root, of } = await startApp("/erp/action-30");
+  await ready(root);
+  const bar = [...root.querySelectorAll<SVGRectElement>(".personal-card .graph-bar")].find(node => node.querySelector("title")!.textContent === "Normal / Draft: 10")!;
+  bar.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+  await vi.waitFor(() => expect(root.querySelector(".list-table")).not.toBeNull());
+  expect(root.querySelector(".personal-dashboard")).toBeNull();
+  expect(of("web_search_read").at(-1)?.body["domain"]).toEqual([["priority", "=", "normal"], ["state", "=", "draft"]]);
+  root.querySelector<HTMLButtonElement>(".breadcrumb-origin")!.click();
+  await ready(root);
+  expect(root.querySelector(".personal-card .graph-bar")).not.toBeNull();
 });
 
 /// (a bar opens the list of its records; the breadcrumb back restores the chart as it was left)

@@ -5,18 +5,26 @@
 #[path = "portal/archived.rs"]
 mod archived;
 mod common;
+#[path = "portal/company_routes.rs"]
+mod company_routes;
 #[path = "portal/correspondence.rs"]
 mod correspondence;
+#[path = "portal/employees.rs"]
+mod employees;
+#[path = "portal/handling.rs"]
+mod handling;
 #[path = "portal/open_history.rs"]
 mod open_history;
 #[path = "portal/original_files.rs"]
 mod original_files;
+#[path = "portal/types.rs"]
+mod types;
 #[path = "portal/work_statement.rs"]
 mod work_statement;
 use erp_fields::{Cell, ErrorKind, RecId, Value, ValueMap};
 use erp_orm::{
-    BeginOptions, Command, Operation, OperationIdentity, Orm, RawVals, SUPERUSER_ID, Transaction,
-    UserId,
+    BeginOptions, Command, Env, Operation, OperationIdentity, Orm, RawVals, Records, SUPERUSER_ID,
+    Transaction, UserId,
     rpc::{BindError, Exposure, RpcArgs},
 };
 use serde_json::Value as Json;
@@ -78,15 +86,24 @@ async fn call(
     method: &str,
     args: &[(&str, Value)],
 ) -> erp_fields::Result<Json> {
-    let model = tx.env().records("helpdesk.ticket")?;
-    let Some(Exposure::Exposed(exposed)) = tx.exposure().get(model.model_id(), method).cloned()
+    let tickets = tx.env().records("helpdesk.ticket")?;
+    call_on(tx, tickets, method, args).await
+}
+
+async fn call_on(
+    tx: &mut Transaction,
+    records: Records,
+    method: &str,
+    args: &[(&str, Value)],
+) -> erp_fields::Result<Json> {
+    let Some(Exposure::Exposed(exposed)) = tx.exposure().get(records.model_id(), method).cloned()
     else {
         return Err(erp_fields::Error::invariant(format!(
             "Missing RPC {method}"
         )));
     };
     let vals = ValueMap::from_iter(args.iter().map(|(k, v)| ((*k).to_owned(), v.clone())));
-    let out = match exposed.call(tx, model, RpcArgs::new(vals)).await {
+    let out = match exposed.call(tx, records, RpcArgs::new(vals)).await {
         Ok(v) => v,
         Err(BindError::Call(err)) => return Err(err),
         Err(e) => {
@@ -201,6 +218,8 @@ fn reporter_can_reply_and_download_while_pic_can_monitor_until_revoked() {
         )
         .await
         .unwrap();
+        // A portal account answers as the customer, not under a name.
+        assert!(reply["events"][0]["author"].is_null());
         let file = reply["events"][0]["files"][0]["id"].as_i64().unwrap();
         assert_eq!(
             call(
@@ -410,13 +429,21 @@ fn a_manager_restores_closed_evidence_without_live_service_effects() {
             user(&mut tx, "history-customer", company, org, portal_group).await;
         let (outsider, _) =
             user(&mut tx, "history-other-contact", company, org, portal_group).await;
+        let kind = create(
+            &mut tx,
+            "helpdesk.type",
+            RawVals::new()
+                .set_cell("name", Cell::Str("Incident".into()))
+                .set_cell("active", Cell::Bool(false)),
+        )
+        .await;
         tx.commit().await.unwrap();
         drop(tx);
         let orm = common::policy_orm(&db, &installed).await;
         let source = serde_json::json!({"source":"prior service desk","key":"source-7","reference":"PRIOR-731",
             "name":"Resolved request","company_id":company,"team_id":team,"stage_id":resolved,
             "original_stage":"Archived resolution","priority":"1","partner_id":contact,"organization_id":org,
-            "user_id":agent,"opened_at":"2021-06-01 10:00:00","first_response_at":"2021-06-01 10:15:00",
+            "user_id":agent,"type_id":kind,"opened_at":"2021-06-01 10:00:00","first_response_at":"2021-06-01 10:15:00",
             "response_due_at":"2021-06-01 12:00:00","resolved_at":"2021-06-04 18:00:00",
             "events":[{"key":"e1","kind":"first resolution","at":"2021-06-02 17:30:00","actor_id":agent},
             {"key":"e2","kind":"reopened","at":"2021-06-03 08:00:00","actor_id":customer},
@@ -439,6 +466,15 @@ fn a_manager_restores_closed_evidence_without_live_service_effects() {
             call(&mut tx, "restore_closed_history", &[arg(&wrong)])
                 .await
                 .is_err()
+        );
+        let mut wrong = source.clone();
+        wrong["type_id"] = 999_999.into();
+        assert!(
+            call(&mut tx, "restore_closed_history", &[arg(&wrong)])
+                .await
+                .unwrap_err()
+                .message()
+                .contains("relation does not exist")
         );
         let mut wrong = source.clone();
         wrong["company_id"] = 999_999.into();
@@ -502,6 +538,7 @@ fn a_manager_restores_closed_evidence_without_live_service_effects() {
             row.cell(&mut tx, "reference").await.unwrap(),
             Cell::Str("PRIOR-731".into())
         );
+        assert_eq!(row.cell(&mut tx, "type_id").await.unwrap(), Cell::Id(kind));
         for field in [
             "opened_at",
             "resolved_at",
@@ -554,6 +591,7 @@ fn a_manager_restores_closed_evidence_without_live_service_effects() {
             .await
             .unwrap();
         assert!(!detail.to_string().contains("first resolution"));
+        assert!(!detail.to_string().contains("Incident"));
         assert!(
             call(&mut tx, "restore_closed_history", &[arg(&source)])
                 .await
@@ -583,6 +621,7 @@ fn a_manager_restores_closed_evidence_without_live_service_effects() {
         let header = unknown_response.as_object_mut().unwrap();
         header.remove("first_response_at");
         header.remove("response_due_at");
+        header.remove("type_id");
         header.insert("key".into(), "source-8".into());
         header.insert("reference".into(), "PRIOR-732".into());
         let second = call(&mut tx, "restore_closed_history", &[arg(&unknown_response)])
@@ -605,6 +644,7 @@ fn a_manager_restores_closed_evidence_without_live_service_effects() {
             .unwrap()
             .browse([second])
             .unwrap();
+        assert_eq!(row.cell(&mut tx, "type_id").await.unwrap(), Cell::Null);
         assert_eq!(
             row.cell(&mut tx, "response_started_at").await.unwrap(),
             row.cell(&mut tx, "cycle_started_at").await.unwrap()

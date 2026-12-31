@@ -289,6 +289,8 @@ async fn quotation(
         ["state", "in", ["draft", "sent"]],
         ["company_id", "=", company],
         ["currency_id", "=", currency],
+        ["requisition_id", "=", false],
+        ["rfq_group_key", "=", false],
         ["partner_id", "=", vendor]
     ]))?;
     let order = orders
@@ -342,12 +344,14 @@ async fn append_line(
     quantity: Decimal,
     price: Decimal,
 ) -> Result<()> {
+    // with the last price 0 the approved price stays when the order takes another quantity
     let mut vals = RawVals::new()
         .set_cell("order_id", Cell::Id(order))
         .set_cell("product_id", Cell::Id(source.product))
         .set_cell("uom_id", Cell::Id(unit))
         .set_cell("product_qty", Cell::Decimal(quantity))
-        .set_cell("price_unit", Cell::Decimal(price));
+        .set_cell("price_unit", Cell::Decimal(price))
+        .set_cell("technical_price_unit", Cell::Decimal(Decimal::ZERO));
     let reservation = &source.reservation;
     if let Some(cc) = reservation.analytic_account_id {
         vals.insert("analytic_account_id".into(), Cell::Id(cc));
@@ -365,10 +369,18 @@ async fn append_line(
         .records("purchase.order.line")?
         .create(tx, vec![vals])
         .await?;
+    link_source(tx, &line, reservation.source_id).await
+}
+
+/// Only a conversion or a copy of its items may assign the source request.
+pub(super) async fn link_source(
+    tx: &mut Transaction,
+    line: &Records,
+    request_line: i64,
+) -> Result<()> {
     line.write_base(
         tx,
-        RawVals::new().set_cell("request_line_id", Cell::Id(reservation.source_id)),
+        RawVals::new().set_cell("request_line_id", Cell::Id(request_line)),
     )
-    .await?;
-    Ok(())
+    .await
 }

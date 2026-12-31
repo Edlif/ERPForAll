@@ -294,8 +294,54 @@ fn out(answer: Json) -> Value {
     Value::Json(Arc::new(answer))
 }
 
+/// Module upgrades replay shipped definitions, even for an unchanged addon.
+/// Preserve their edit history while still validating them in the final registry.
+async fn unchanged_definition(
+    records: &Records,
+    tx: &mut Transaction,
+    vals: &RawVals,
+) -> Result<bool> {
+    if !runtime::loading_module_data(records.env(), tx)
+        || records.len() != 1
+        || vals.is_empty()
+        || vals.iter_commands().next().is_some()
+    {
+        return Ok(false);
+    }
+    let fields: Vec<_> = vals.iter().map(|(name, _)| name).collect();
+    for name in &fields {
+        let Some(field) = records.spec().field(name) else {
+            return Ok(false);
+        };
+        if !field.has_column() || field.is_computed() || field.is_generated() {
+            return Ok(false);
+        }
+    }
+    records.fetch(tx, Some(&fields)).await?;
+    for (name, value) in vals.iter() {
+        if &records.cell(tx, name).await? != value {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
 #[methods(ReportingReport, addon = "reporting")]
 impl ReportingReport {
+    #[method(override)]
+    async fn write(
+        this: &RecordSet<ReportingReport>,
+        tx: &mut Transaction,
+        vals: RawVals,
+        sup: Super,
+    ) -> Result<()> {
+        let records = this.as_records();
+        if unchanged_definition(records, tx, &vals).await? {
+            return runtime::check_saved(this.env(), tx, &records.ids()).await;
+        }
+        sup.call(tx, records, (vals,)).await
+    }
+
     /// Validate module data when fields and native functions from dependent addons are available.
     #[method(override, sealed)]
     async fn _register_hook(
@@ -554,6 +600,21 @@ impl ReportingReportLine {
 
 #[methods(ReportingReportColumn, addon = "reporting")]
 impl ReportingReportColumn {
+    #[method(override)]
+    async fn write(
+        this: &RecordSet<ReportingReportColumn>,
+        tx: &mut Transaction,
+        vals: RawVals,
+        sup: Super,
+    ) -> Result<()> {
+        let records = this.as_records();
+        if unchanged_definition(records, tx, &vals).await? {
+            let reports = ids_of(records, tx, "report_id").await?;
+            return runtime::check_saved(this.env(), tx, &reports).await;
+        }
+        sup.call(tx, records, (vals,)).await
+    }
+
     /// The report is checked again.
     #[constrains("report_id", "label", "kind", "scale", "rollup", "rollup_field")]
     async fn _check_definition(

@@ -16,12 +16,24 @@ use erp_orm::{Command, Context, Env, Orm, RawVals, Records, SUPERUSER_ID, Transa
 use erp_sdk::Value;
 use erp_testkit::{TemplateDb, TestDb};
 
+#[path = "invoice_salesperson/accountant_form.rs"]
+mod accountant_form;
+#[path = "invoice_salesperson/advance_credits.rs"]
+mod advance_credits;
+#[path = "invoice_salesperson/advance_rates.rs"]
+mod advance_rates;
 #[path = "invoice_salesperson/advances.rs"]
 mod advances;
 #[path = "invoice_salesperson/credit_limits.rs"]
 mod credit_limits;
 #[path = "invoice_salesperson/credit_races.rs"]
 mod credit_races;
+#[path = "invoice_salesperson/purchase_billing.rs"]
+mod purchase_billing;
+#[path = "invoice_salesperson/salesperson_drafts.rs"]
+mod salesperson_drafts;
+#[path = "invoice_salesperson/tax_changes.rs"]
+mod tax_changes;
 
 fn system_for_pool(pool: erp_testkit::deadpool_postgres::Pool) -> ModuleSystem {
     build_system(pool, false)
@@ -85,6 +97,9 @@ fn build_system(pool: erp_testkit::deadpool_postgres::Pool, history: bool) -> Mo
             &erp_addon_analytic::ADDON,
             &erp_addon_account::ADDON,
             &erp_addon_account_mail::ADDON,
+            &erp_addon_approvals::ADDON,
+            &erp_addon_account_approvals::ADDON,
+            &erp_addon_purchase_three_way_match::ADDON,
             &erp_addon_reporting::ADDON,
             &erp_addon_sales_team::ADDON,
             &erp_addon_sale::ADDON,
@@ -706,7 +721,7 @@ fn opening_a_blank_invoice_then_selecting_a_customer_uses_the_customers_salesper
 }
 
 #[test]
-fn purchase_order_bill_carries_the_order_number() {
+fn purchase_order_bill_leaves_the_vendors_number_open() {
     run(async {
         let f = setup().await;
         let mut tx = f.installed.begin(SUPERUSER_ID).await.unwrap();
@@ -718,7 +733,7 @@ fn purchase_order_bill_carries_the_order_number() {
         let (order, bill) = vendor_bill(&f, &mut tx, details).await;
         let name = order.cell(&mut tx, "name").await.unwrap();
         assert_eq!(bill.cell(&mut tx, "invoice_origin").await.unwrap(), name);
-        assert_eq!(bill.cell(&mut tx, "ref").await.unwrap(), name);
+        assert_eq!(bill.cell(&mut tx, "ref").await.unwrap(), Cell::Null);
         assert_eq!(
             order.cell(&mut tx, "partner_ref").await.unwrap(),
             text("Vendor order 7")
@@ -775,6 +790,64 @@ fn credit_note_keeps_salesperson_and_source_document() {
         assert_eq!(
             credit.cell(&mut tx, "invoice_origin").await.unwrap(),
             order.cell(&mut tx, "name").await.unwrap()
+        );
+        tx.rollback().await.unwrap();
+        drop(tx);
+        f.db.cleanup().await.unwrap();
+    });
+}
+
+#[test]
+fn posted_credit_notes_use_their_own_email_template() {
+    run(async {
+        let f = setup().await;
+        let mut tx = f.installed.begin(SUPERUSER_ID).await.unwrap();
+        let env = env_of(&tx, f.company);
+        let (_, invoice) = posted_invoice(&f, &mut tx).await;
+        let reverse = invoice.call(&mut tx, "action_reverse", ()).await.unwrap();
+        let credit = opened(&env, reverse, "account.move");
+        let open = "action_open_invoice_email";
+        let error = credit
+            .call::<(), Value>(&mut tx, open, ())
+            .await
+            .unwrap_err();
+        assert!(error.to_string().contains("Post the customer credit note"));
+        credit
+            .call::<(), ()>(&mut tx, "action_post", ())
+            .await
+            .unwrap();
+        for (document, label) in [
+            (&invoice, "Invoice"),
+            (&credit, "Credit note"),
+            (&credit, "Credit note"),
+        ] {
+            let Value::Json(action) = document.call(&mut tx, open, ()).await.unwrap() else {
+                panic!("expected a mail composer")
+            };
+            let defaults = &action["context"];
+            let Cell::Str(number) = document.cell(&mut tx, "name").await.unwrap() else {
+                panic!("posted document must have a number")
+            };
+            assert_eq!(defaults["default_move_id"], document.ids()[0]);
+            assert_eq!(defaults["default_subject"], format!("{label} {number}"));
+            assert!(
+                defaults["default_body"]
+                    .as_str()
+                    .unwrap()
+                    .contains(&format!("your {} {number}", label.to_lowercase()))
+            );
+            // The sender and the company sign below the closing words.
+            let signed = defaults["default_body"].as_str().unwrap();
+            let signature = signed.split_once("Best regards,\n").unwrap().1;
+            assert_eq!(signature.lines().count(), 2, "{signed}");
+            assert!(!signed.contains('{'), "{signed}");
+        }
+        let (_, bill) = vendor_bill(&f, &mut tx, RawVals::new()).await;
+        let error = bill.call::<(), Value>(&mut tx, open, ()).await.unwrap_err();
+        assert!(
+            error
+                .to_string()
+                .contains("Only customer invoices and credit notes")
         );
         tx.rollback().await.unwrap();
         drop(tx);

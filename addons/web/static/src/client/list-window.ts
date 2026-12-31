@@ -34,7 +34,7 @@ export function listWindow(viewport: HTMLElement, body: HTMLTableSectionElement,
         if (measured > 0) heights.set(i, measured);
       }
       let top = 0;
-      const y = viewport.scrollTop, limit = y + (viewport.clientHeight || 760);
+      const y = viewport.scrollTop, limit = y + (viewport.clientHeight || innerHeight);
       while (start + 1 < count && top + height(start) < y) top += height(start++);
       end = start;
       while (end < count && top < limit) top += height(end++);
@@ -46,7 +46,6 @@ export function listWindow(viewport: HTMLElement, body: HTMLTableSectionElement,
       for (let i = 0; i < start; i++) lead += height(i);
       for (let i = end; i < count; i++) tail += height(i);
       before!.style.height = `${lead}px`; after!.style.height = `${tail}px`;
-      for (const i of mounted.keys()) if (i < start || i >= end) drop(i);
     }
     let next = after?.parentElement ?? null;
     for (let i = end - 1; i >= start; i--) {
@@ -59,6 +58,8 @@ export function listWindow(viewport: HTMLElement, body: HTMLTableSectionElement,
       }
       next = item.row;
     }
+    // Only now: removing a focused row lays the page out, and a body still missing its new rows would pull the scroll position back.
+    for (const i of mounted.keys()) if (i < start || i >= end) drop(i);
     if (!body.querySelector("td[tabindex='0']")) {
       const first = body.querySelector<HTMLElement>("tr[data-id] > td[tabindex]");
       if (first) first.tabIndex = 0;

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 //! Owner-side M3 consumer. The only network notification is a coalesced, payload-free wake.
-//! Maildir is a local handoff. External SMTP and platform push adapters can consume separately.
+//! Maildir is a local handoff. A company that sends notifications over its SMTP relay has them
+//! queued with their receipts; platform push adapters can consume separately.
 
 use erp_fields::{Error, Result};
 use erp_orm::{Orm, OutboxReplay, SUPERUSER_ID};
@@ -11,7 +12,7 @@ pub(crate) async fn replay(owner: &Orm) -> Result<OutboxReplay> {
     owner.replay_outbox("mail.notifications", 16, |tx, events| Box::pin(async move {
         let ids: Vec<_> = events.into_iter().filter(|event| event.model == "mail.delivery.request" && event.kind == "create").flat_map(|event|event.record_ids).collect();
         if ids.is_empty() { return Ok(()); }
-        tx.execute("WITH recipients AS (
+        let rows = tx.query("WITH recipients AS (
            SELECT msg.id, p.id AS partner, msg.silent,
                EXISTS (SELECT 1 FROM res_users u WHERE u.partner_id=p.id AND u.active AND NOT u.share AND u.notification_type='inbox') AS inbox,
                EXISTS (SELECT 1 FROM res_users u WHERE u.partner_id=p.id AND u.active AND NOT u.share) AS internal,
@@ -23,7 +24,11 @@ pub(crate) async fn replay(owner: &Orm) -> Result<OutboxReplay> {
           INSERT INTO mail_notification (message_id,partner_id,transport,state)
           SELECT id,partner,kind,CASE WHEN kind<>'email' THEN 'delivered' WHEN addressed THEN 'pending' ELSE 'failed' END FROM recipients
           CROSS JOIN LATERAL (SELECT CASE WHEN inbox THEN 'inbox' ELSE 'email' END AS kind UNION ALL SELECT 'push' WHERE internal AND NOT COALESCE(silent,false)) kinds
-          ON CONFLICT (message_id,partner_id,transport) DO NOTHING", &[&ids]).await?;
+          ON CONFLICT (message_id,partner_id,transport) DO NOTHING RETURNING id::bigint", &[&ids]).await?;
+        // Only what this fan-out wrote: a replay, or a relay switched on later, sends nothing again.
+        let written = rows.iter().map(|row| row.try_get(0)).collect::<std::result::Result<Vec<i64>, _>>()
+            .map_err(|_| Error::invariant("Invalid mail delivery row."))?;
+        erp_addon_mail::outgoing::queue_notifications(tx, &written).await?;
         tx.notify_once(&erp_orm::NotifyChannel::new("erp_thread_changed")?).await?;
         Ok(())
     })).await
@@ -39,6 +44,7 @@ pub(crate) async fn handoff(owner: &Orm, maildir: &Path) -> Result<()> {
         WHERE cm.channel_id=msg.res_id AND u.partner_id=p.id AND u.active AND NOT u.share))),msg.message_id::text, to_char(CURRENT_TIMESTAMP AT TIME ZONE 'UTC', 'Dy, DD Mon YYYY HH24:MI:SS') || ' +0000'
         FROM mail_notification n JOIN res_partner p ON p.id=n.partner_id JOIN mail_message msg ON msg.id=n.message_id WHERE n.transport='email' AND n.state='pending'
         AND NOT EXISTS (SELECT 1 FROM ir_config_parameter WHERE key='database.neutralized' AND value='true')
+        AND NOT EXISTS (SELECT 1 FROM mail_outgoing o WHERE o.message_id=n.message_id AND o.notification_id IS NOT NULL AND o.recipient=p.email)
         ORDER BY n.id LIMIT 16 FOR UPDATE OF n SKIP LOCKED", &[]).await?;
     for row in rows {
         let invalid = |_| Error::invariant("Invalid mail delivery row.");

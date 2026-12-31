@@ -29,6 +29,7 @@
       <menuitem id="menu_pipeline_config" name="Pipelines" action="config_pipeline_window" sequence="10"/>
       <menuitem id="menu_stages" name="Stages" action="stage_window" sequence="20"/>
       <menuitem id="menu_teams" name="Sales Teams" action="sales_team.crm_team_action_config" sequence="30"/>
+      <menuitem id="menu_loss_reason_config" name="Loss Reasons" action="loss_reason_window" sequence="35"/>
       <menuitem id="menu_rules" name="Assignment and Scoring Rules" action="rule_window" sequence="40"/>
       <menuitem id="menu_utm_source" name="Sources" action="utm.source_window" sequence="60"/>
       <menuitem id="menu_utm_medium" name="Media" action="utm.medium_window" sequence="61"/>
@@ -55,6 +56,7 @@
   <record id="menu_pipeline_config" model="ir.ui.menu"><field name="web_icon">lucide:folder-kanban</field></record>
   <record id="menu_stages" model="ir.ui.menu"><field name="web_icon">lucide:layers</field></record>
   <record id="menu_teams" model="ir.ui.menu"><field name="web_icon">lucide:users</field></record>
+  <record id="menu_loss_reason_config" model="ir.ui.menu"><field name="web_icon">lucide:tags</field></record>
   <record id="menu_rules" model="ir.ui.menu"><field name="web_icon">lucide:workflow</field></record>
   <record id="menu_quotas" model="ir.ui.menu"><field name="web_icon">lucide:target</field></record>
   <record id="menu_attribution" model="ir.ui.menu"><field name="web_icon">lucide:chart-pie</field></record>

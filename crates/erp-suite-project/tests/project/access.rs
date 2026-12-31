@@ -7,12 +7,13 @@
 //! that creates projects and tasks but edits neither adds a project's first task inline, and a
 //! create grant whose domain reads `task_ids` is decided with the project's first tasks in place.
 
-use erp_fields::{Cell, ErrorKind, Value};
-use erp_orm::{Command, Orm, RawVals, SUPERUSER_ID, Transaction, UserId};
+use erp_fields::{Cell, Date, DateTime, ErrorKind, Value};
+use erp_orm::{Command, Context, Orm, RawVals, SUPERUSER_ID, Transaction, UserId};
 use erp_sdk::{BeginOptions, Domain, OperationIdentity, Operator};
+use serde_json::json;
 
 use crate::support::{
-    cell, cloned_installed, create, ids, kickoff_context, load_args, loaded_id, named,
+    cell, cloned_installed, create, get_view, ids, kickoff_context, load_args, loaded_id, named,
     other_company, policy_orm, projects_named, real, records, rpc_on, run, tasks_with_stage, user,
     xid,
 };
@@ -47,7 +48,12 @@ async fn seed(client: &tokio_postgres::Client, orm: &Orm) -> Seed {
         named("Own Project").set_cell("company_id", Cell::Id(company)),
     )
     .await;
-    let shared_project = create(&mut tx, "project.project", named("Shared Project")).await;
+    let shared_project = create(
+        &mut tx,
+        "project.project",
+        named("Shared Project").set_cell("company_id", Cell::Null),
+    )
+    .await;
     let task = |name: &str, project: i64| named(name).set_cell("project_id", Cell::Id(project));
     let own_task = create(&mut tx, "project.task", task("Own Task", own_project)).await;
     let shared_task = create(&mut tx, "project.task", task("Shared Task", shared_project)).await;
@@ -229,6 +235,55 @@ fn follower_projects_follow_the_current_partner_without_opening_other_threads() 
                 }
             }
         }
+        // A subtask stays open to the user when its parent is not: choosing a project proposes the
+        // customer of the project and does not fail on the parent.
+        let mut setup = erp_testkit::begin_audited_fixture(&installed, SUPERUSER_ID)
+            .await
+            .unwrap();
+        let hidden = create(&mut setup, "res.partner", named("Customer of the parent")).await;
+        let customer = create(&mut setup, "res.partner", named("Customer of the project")).await;
+        let subtask = create(
+            &mut setup,
+            "project.task",
+            named("Open subtask").set_cell("parent_id", Cell::Id(task)),
+        )
+        .await;
+        for (model, id, field, value) in [
+            ("project.task", subtask, "project_id", Cell::Null),
+            ("project.task", task, "partner_id", Cell::Id(hidden)),
+            (
+                "project.project",
+                seed.shared_project,
+                "partner_id",
+                Cell::Id(customer),
+            ),
+        ] {
+            records(&setup, model, id)
+                .write(&mut setup, RawVals::new().set_cell(field, value))
+                .await
+                .unwrap();
+        }
+        setup.commit().await.unwrap();
+        drop(setup);
+        let mut tx = begin(&orm, seed.project_user).await;
+        let proposed = records(&tx, "project.task", subtask)
+            .web_call(
+                &mut tx,
+                "onchange",
+                &erp_orm::ir_default::json_to_value(&json!({
+                    "values": {"project_id": seed.shared_project},
+                    "field_names": ["project_id"],
+                    "fields_spec": {"partner_id": {}},
+                })),
+            )
+            .await
+            .unwrap();
+        assert_eq!(
+            erp_fields::convert::value_to_json(&proposed).unwrap()["value"]["partner_id"],
+            json!(customer)
+        );
+        tx.rollback().await.unwrap();
+        drop(tx);
         let mut setup = installed.begin(SUPERUSER_ID).await.unwrap();
         let tf = create(
             &mut setup,
@@ -308,6 +363,153 @@ fn follower_projects_follow_the_current_partner_without_opening_other_threads() 
                 .is_empty()
         );
         assert_eq!(search(&mut tx, "project.task", &[task]).await, [task]);
+    });
+}
+
+/// The users who follow `task`, and who was personally told that it is assigned to them, in order.
+async fn followed_and_notified(tx: &mut Transaction, task: i64) -> (Vec<i64>, Vec<i64>) {
+    tx.flush().await.unwrap();
+    let mut users = Vec::new();
+    for sql in [
+        "SELECT u.id::int8 FROM mail_followers f JOIN res_users u ON u.partner_id = f.partner_id
+         WHERE f.res_model = 'project.task' AND f.res_id = $1 ORDER BY 1",
+        "SELECT u.id::int8 FROM mail_message m
+         JOIN mail_message_notified_rel r ON r.message_id = m.id
+         JOIN res_users u ON u.partner_id = r.partner_id
+         WHERE m.model = 'project.task' AND m.res_id = $1
+           AND m.message_type = 'user_notification' AND m.subject LIKE 'Assigned to you: %'
+         ORDER BY m.id, 1",
+    ] {
+        let rows = tx.query(sql, &[&task]).await.unwrap();
+        users.push(rows.iter().map(|row| row.get(0)).collect());
+    }
+    let notified = users.pop().unwrap();
+    (users.pop().unwrap(), notified)
+}
+
+#[test]
+fn an_assignee_is_told_about_the_task_and_follows_it_until_somebody_removes_them() {
+    run(|| async {
+        let (db, installed) = cloned_installed().await;
+        let client = db.client().await.unwrap();
+        let seed = seed(&client, &installed).await;
+        let stages = stage_ids(&client, Some(seed.own_project)).await;
+        drop(client);
+        let mut setup = installed.begin(SUPERUSER_ID).await.unwrap();
+        records(&setup, "project.project", seed.own_project)
+            .write(
+                &mut setup,
+                RawVals::new().set_cell("privacy_visibility", Cell::Str("followers".into())),
+            )
+            .await
+            .unwrap();
+        setup.commit().await.unwrap();
+        drop(setup);
+        let orm = policy_orm(&db, &installed).await;
+        let (manager, worker) = (seed.manager, seed.project_user);
+        let assign = |users: &[i64]| {
+            RawVals::new()
+                .set_commands("user_ids", [Command::set(users.iter().map(|id| real(*id)))])
+        };
+        let mut both = [manager, worker];
+        both.sort_unstable();
+
+        let mut tx = begin(&orm, manager).await;
+        let task = create(
+            &mut tx,
+            "project.task",
+            assign(&both)
+                .set_cell("name", Cell::Str("Pack the server room".into()))
+                .set_cell("project_id", Cell::Id(seed.own_project)),
+        )
+        .await;
+        // The manager also assigned themselves and is not told about their own choice.
+        let expected = (both.to_vec(), vec![worker]);
+        assert_eq!(followed_and_notified(&mut tx, task).await, expected);
+        // Saving the same people again, or anything else, is no new assignment.
+        for values in [assign(&both), named("Pack both server rooms")] {
+            records(&tx, "project.task", task)
+                .write(&mut tx, values)
+                .await
+                .unwrap();
+            assert_eq!(followed_and_notified(&mut tx, task).await, expected);
+        }
+        tx.commit().await.unwrap();
+        drop(tx);
+
+        // Following a task opens it in a restricted project, so this must end with the assignment.
+        let mut tx = begin(&orm, worker).await;
+        assert_eq!(search(&mut tx, "project.task", &[task]).await, [task]);
+        tx.rollback().await.unwrap();
+        drop(tx);
+        let mut tx = begin(&orm, manager).await;
+        records(&tx, "project.task", task)
+            .write(&mut tx, assign(&[manager]))
+            .await
+            .unwrap();
+        assert_eq!(
+            followed_and_notified(&mut tx, task).await,
+            (vec![manager], vec![worker])
+        );
+        tx.commit().await.unwrap();
+        drop(tx);
+        let mut tx = begin(&orm, worker).await;
+        assert!(search(&mut tx, "project.task", &[task]).await.is_empty());
+        tx.rollback().await.unwrap();
+        drop(tx);
+
+        // Several tasks at once, also when the same write moves them to another stage.
+        let mut tx = begin(&orm, manager).await;
+        let tasks = [task, seed.own_task];
+        records(&tx, "project.task", task)
+            .env()
+            .records("project.task")
+            .unwrap()
+            .browse(tasks)
+            .unwrap()
+            .write(
+                &mut tx,
+                assign(&[worker]).set_cell("stage_id", Cell::Id(stages[1])),
+            )
+            .await
+            .unwrap();
+        assert_eq!(
+            followed_and_notified(&mut tx, task).await,
+            (vec![worker], vec![worker, worker])
+        );
+        let (_, notified) = followed_and_notified(&mut tx, seed.own_task).await;
+        assert_eq!(notified, [worker]);
+        // The rows of an imported file get their follower without a notice for each.
+        let imported = tx
+            .env()
+            .with_context([("import_file", Value::Bool(true))])
+            .records("project.task")
+            .unwrap()
+            .create(
+                &mut tx,
+                vec![
+                    assign(&[worker])
+                        .set_cell("name", Cell::Str("From a file".into()))
+                        .set_cell("project_id", Cell::Id(seed.own_project)),
+                ],
+            )
+            .await
+            .unwrap()
+            .ids()[0];
+        let (followers, notified) = followed_and_notified(&mut tx, imported).await;
+        assert!(followers.contains(&worker), "{followers:?}");
+        assert!(notified.is_empty(), "{notified:?}");
+        // So do the tasks of one call that would announce more than a transaction may: 4096 tasks
+        // with one new assignee each are possible, with two they are not.
+        for (count, users) in [(1_i64, vec![]), (4096, both.to_vec())] {
+            records(&tx, "project.task", imported)
+                .with_context([("mail_assigned_count", Value::Int(count))])
+                .write(&mut tx, assign(&users))
+                .await
+                .unwrap();
+        }
+        assert!(followed_and_notified(&mut tx, imported).await.1.is_empty());
+        tx.rollback().await.unwrap();
     });
 }
 
@@ -402,6 +604,104 @@ fn a_project_user_works_on_tasks_and_a_manager_configures_projects() {
             .unwrap()
             .get(0);
         assert_eq!(left, 0, "the manager deleted the task");
+
+        drop(orm);
+        drop(installed);
+        drop(client);
+        db.cleanup().await.unwrap();
+    });
+}
+
+/// Company and Project Manager of a project.
+async fn owner(tx: &mut Transaction, project: i64) -> (Cell, Cell) {
+    (
+        cell(tx, "project.project", project, "company_id").await,
+        cell(tx, "project.project", project, "user_id").await,
+    )
+}
+
+#[test]
+fn a_new_project_belongs_to_the_active_company_and_its_creator() {
+    run(|| async {
+        let (db, installed) = cloned_installed().await;
+        let client = db.client().await.unwrap();
+        let seed = seed(&client, &installed).await;
+        let company = xid(&client, "base", "main_company").await;
+        let mut setup = installed.begin(SUPERUSER_ID).await.unwrap();
+        let customer = create(
+            &mut setup,
+            "res.partner",
+            named("Customer of the main company").set_cell("company_id", Cell::Id(company)),
+        )
+        .await;
+        setup.commit().await.unwrap();
+        drop(setup);
+        let orm = policy_orm(&db, &installed).await;
+
+        // the new form
+        let mut tx = begin(&orm, seed.manager).await;
+        let projects = tx.env().records("project.project").unwrap();
+        let fields = ["company_id", "user_id"];
+        let proposed = projects.default_get(&mut tx, &fields).await.unwrap();
+        assert_eq!(proposed.get("company_id"), Some(&Value::Int(company)));
+        assert_eq!(proposed.get("user_id"), Some(&Value::Int(seed.manager)));
+        // a default of the action wins
+        let proposed = projects
+            .with_context([
+                ("default_company_id", Value::False),
+                ("default_user_id", Value::Int(seed.project_user)),
+            ])
+            .default_get(&mut tx, &fields)
+            .await
+            .unwrap();
+        assert_eq!(proposed.get("company_id"), Some(&Value::False));
+        assert_eq!(
+            proposed.get("user_id"),
+            Some(&Value::Int(seed.project_user))
+        );
+
+        // a create that names neither, for a customer of the active company
+        let project = create(
+            &mut tx,
+            "project.project",
+            named("For a customer").set_cell("partner_id", Cell::Id(customer)),
+        )
+        .await;
+        assert_eq!(
+            owner(&mut tx, project).await,
+            (Cell::Id(company), Cell::Id(seed.manager))
+        );
+        // both cleared: shared by every company and without a manager
+        let project = create(
+            &mut tx,
+            "project.project",
+            named("Cleared")
+                .set_cell("company_id", Cell::Null)
+                .set_cell("user_id", Cell::Null),
+        )
+        .await;
+        assert_eq!(owner(&mut tx, project).await, (Cell::Null, Cell::Null));
+        tx.rollback().await.unwrap();
+        drop(tx);
+
+        // the superuser manages no project
+        let mut tx = installed
+            .begin_with(SUPERUSER_ID, Context::new().with_company_id(company))
+            .await
+            .unwrap();
+        let project = create(&mut tx, "project.project", named("By the system")).await;
+        assert_eq!(
+            owner(&mut tx, project).await,
+            (Cell::Id(company), Cell::Null)
+        );
+        tx.rollback().await.unwrap();
+        drop(tx);
+        // without an active company its project is shared by every company
+        let mut tx = installed.begin(SUPERUSER_ID).await.unwrap();
+        let project = create(&mut tx, "project.project", named("By a system job")).await;
+        assert_eq!(owner(&mut tx, project).await, (Cell::Null, Cell::Null));
+        tx.rollback().await.unwrap();
+        drop(tx);
 
         drop(orm);
         drop(installed);
@@ -506,6 +806,291 @@ where
     };
     tx.rollback().await.unwrap();
     outcome
+}
+
+fn slot(start: u32, end: u32) -> RawVals {
+    let day = Date::from_ymd(2027, 1, 4).unwrap();
+    let at = |hour| Cell::DateTime(DateTime::from_parts(day, hour, 0, 0, 0).unwrap());
+    RawVals::new()
+        .set_cell("scheduled_start", at(start))
+        .set_cell("scheduled_end", at(end))
+}
+
+async fn publish_schedule(tx: &mut Transaction, task: i64) -> erp_fields::Result<()> {
+    let task = records(tx, "project.task", task);
+    rpc_on(
+        tx,
+        task,
+        "action_publish_schedule",
+        erp_sdk::ValueMap::new(),
+    )
+    .await?;
+    Ok(())
+}
+
+/// One recipient per publication here. Keep a missing recipient visible as a failed assertion.
+async fn publication_recipients(tx: &mut Transaction, task: i64) -> Vec<Option<i64>> {
+    tx.flush().await.unwrap();
+    tx.query(
+        "SELECT u.id::int8 FROM mail_message m
+         LEFT JOIN mail_message_notified_rel r ON r.message_id = m.id
+         LEFT JOIN res_users u ON u.partner_id = r.partner_id
+         WHERE m.model = 'project.task' AND m.res_id = $1 AND m.subject LIKE 'Schedule published%'
+         ORDER BY m.id, u.id",
+        &[&task],
+    )
+    .await
+    .unwrap()
+    .iter()
+    .map(|row| row.get(0))
+    .collect()
+}
+
+#[test]
+fn schedule_views_keep_deadlines_separate_and_offer_publish_only_to_managers() {
+    run(|| async {
+        let (db, installed) = cloned_installed().await;
+        let client = db.client().await.unwrap();
+        let seed = seed(&client, &installed).await;
+        let form = xid(&client, "project", "project_task_view_form").await;
+        let schedule = xid(&client, "project", "project_task_schedule_calendar").await;
+        let deadlines = xid(&client, "project", "project_task_view_calendar").await;
+        drop(client);
+        let orm = policy_orm(&db, &installed).await;
+        for uid in [seed.manager, seed.project_user] {
+            let mut tx = begin(&orm, uid).await;
+            let load = async |tx: &mut Transaction, view, kind| {
+                get_view(tx, "project.task", view, kind).await.unwrap()["views"][0].to_string()
+            };
+            let task = load(&mut tx, form, "form").await;
+            assert!(task.contains("scheduled_start") && task.contains("scheduled_end"));
+            assert_eq!(
+                task.contains("action_publish_schedule"),
+                uid == seed.manager
+            );
+            let timed = load(&mut tx, schedule, "calendar").await;
+            assert!(timed.contains("scheduled_start") && timed.contains("scheduled_end"));
+            let due = load(&mut tx, deadlines, "calendar").await;
+            assert!(due.contains("date_deadline") && !due.contains("scheduled_start"));
+            tx.rollback().await.unwrap();
+        }
+        drop(orm);
+        drop(installed);
+        db.cleanup().await.unwrap();
+    });
+}
+
+#[test]
+fn schedule_publication_is_reserved_for_managers_and_notifies_once_per_revision() {
+    run(|| async {
+        let (db, installed) = cloned_installed().await;
+        let client = db.client().await.unwrap();
+        let seed = seed(&client, &installed).await;
+        drop(client);
+        let orm = policy_orm(&db, &installed).await;
+        let (manager, worker, task) = (seed.manager, seed.project_user, seed.own_task);
+        let mut tx = begin(&orm, manager).await;
+        records(&tx, "project.task", task)
+            .write(
+                &mut tx,
+                slot(9, 11).set_commands("user_ids", [Command::set([real(worker)])]),
+            )
+            .await
+            .unwrap();
+        assert!(publication_recipients(&mut tx, task).await.is_empty());
+        tx.commit().await.unwrap();
+        drop(tx);
+
+        refused(
+            attempt(&orm, worker, async |tx| publish_schedule(tx, task).await).await,
+            "an assignee publishing their task",
+        );
+        let forged = attempt(&orm, manager, async |tx| {
+            records(tx, "project.task", task)
+                .write(
+                    tx,
+                    RawVals::new().set_cell("schedule_published", Cell::Bool(true)),
+                )
+                .await
+        })
+        .await;
+        assert!(
+            forged.is_err(),
+            "even a manager must publish through the action"
+        );
+
+        let mut tx = begin(&orm, manager).await;
+        publish_schedule(&mut tx, task).await.unwrap();
+        tx.commit().await.unwrap();
+        drop(tx);
+        // A retry after the original response was lost must not send a second notification.
+        let mut tx = begin(&orm, manager).await;
+        publish_schedule(&mut tx, task).await.unwrap();
+        assert_eq!(
+            cell(&mut tx, "project.task", task, "schedule_published").await,
+            Cell::Bool(true)
+        );
+        assert_eq!(publication_recipients(&mut tx, task).await, [Some(worker)]);
+        let own = records(&tx, "project.task", task);
+        own.write(
+            &mut tx,
+            slot(9, 11).set_commands("user_ids", [Command::set([real(worker)])]),
+        )
+        .await
+        .unwrap();
+        publish_schedule(&mut tx, task).await.unwrap();
+        assert_eq!(publication_recipients(&mut tx, task).await, [Some(worker)]);
+        own.write(
+            &mut tx,
+            RawVals::new().set_commands("user_ids", [Command::link(real(worker))]),
+        )
+        .await
+        .unwrap();
+        let another = records(&tx, "project.task", seed.shared_task);
+        another.write(&mut tx, slot(8, 10)).await.unwrap();
+        own.browse([task, seed.shared_task])
+            .unwrap()
+            .write(&mut tx, slot(9, 11))
+            .await
+            .unwrap();
+        assert_eq!(
+            own.cell(&mut tx, "schedule_published").await.unwrap(),
+            Cell::Bool(true)
+        );
+        own.write(&mut tx, slot(10, 12)).await.unwrap();
+        assert_eq!(
+            own.cell(&mut tx, "schedule_published").await.unwrap(),
+            Cell::Bool(false)
+        );
+        publish_schedule(&mut tx, task).await.unwrap();
+        assert_eq!(
+            publication_recipients(&mut tx, task).await,
+            [Some(worker), Some(worker)]
+        );
+        own.write(
+            &mut tx,
+            RawVals::new().set_commands("user_ids", [Command::set([real(manager)])]),
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            own.cell(&mut tx, "schedule_published").await.unwrap(),
+            Cell::Bool(false)
+        );
+        tx.rollback().await.unwrap();
+        drop(tx);
+        drop(orm);
+        drop(installed);
+        db.cleanup().await.unwrap();
+    });
+}
+
+#[test]
+fn schedule_publication_requires_an_open_task_a_window_and_an_assignee() {
+    run(|| async {
+        let (db, installed) = cloned_installed().await;
+        let client = db.client().await.unwrap();
+        let seed = seed(&client, &installed).await;
+        drop(client);
+        let orm = policy_orm(&db, &installed).await;
+        let assign = |values: RawVals| {
+            values.set_commands("user_ids", [Command::set([real(seed.project_user)])])
+        };
+        for (why, values) in [
+            ("unassigned", slot(9, 11)),
+            ("no time", assign(RawVals::new())),
+            (
+                "done",
+                assign(slot(9, 11)).set_cell("state", Cell::Str("done".into())),
+            ),
+        ] {
+            let mut tx = begin(&orm, seed.manager).await;
+            records(&tx, "project.task", seed.own_task)
+                .write(&mut tx, values)
+                .await
+                .unwrap();
+            assert!(
+                publish_schedule(&mut tx, seed.own_task).await.is_err(),
+                "{why}"
+            );
+            tx.rollback().await.unwrap();
+        }
+        drop(orm);
+        drop(installed);
+        db.cleanup().await.unwrap();
+    });
+}
+
+#[test]
+fn schedule_conflicts_apply_to_published_work_for_the_same_assignee_and_project() {
+    run(|| async {
+        let (db, installed) = cloned_installed().await;
+        let client = db.client().await.unwrap();
+        let seed = seed(&client, &installed).await;
+        drop(client);
+        let orm = policy_orm(&db, &installed).await;
+        let worker = seed.project_user;
+        let assigned =
+            |start, end| slot(start, end).set_commands("user_ids", [Command::set([real(worker)])]);
+        let mut tx = begin(&orm, seed.manager).await;
+        let first = records(&tx, "project.task", seed.own_task);
+        first.write(&mut tx, assigned(9, 11)).await.unwrap();
+        let next = create(
+            &mut tx,
+            "project.task",
+            assigned(10, 12)
+                .set_cell("name", Cell::Str("Second shift".into()))
+                .set_cell("project_id", Cell::Id(seed.own_project)),
+        )
+        .await;
+        // The overlapping draft does not reserve time.
+        let both = first.browse([seed.own_task, next]).unwrap();
+        assert!(
+            rpc_on(
+                &mut tx,
+                both,
+                "action_publish_schedule",
+                erp_sdk::ValueMap::new()
+            )
+            .await
+            .is_err()
+        );
+        assert!(
+            publication_recipients(&mut tx, seed.own_task)
+                .await
+                .is_empty()
+        );
+        assert!(publication_recipients(&mut tx, next).await.is_empty());
+        publish_schedule(&mut tx, seed.own_task).await.unwrap();
+        records(&tx, "project.task", seed.shared_task)
+            .write(&mut tx, assigned(9, 11))
+            .await
+            .unwrap();
+        publish_schedule(&mut tx, seed.shared_task).await.unwrap();
+        tx.commit().await.unwrap();
+        drop(tx);
+
+        let conflict = attempt(&orm, seed.manager, async |tx| {
+            publish_schedule(tx, next).await
+        })
+        .await;
+        assert!(
+            conflict.is_err(),
+            "the second publication would double-book the worker"
+        );
+        let mut tx = begin(&orm, seed.manager).await;
+        records(&tx, "project.task", next)
+            .write(&mut tx, slot(11, 12))
+            .await
+            .unwrap();
+        publish_schedule(&mut tx, next).await.unwrap();
+        assert_eq!(publication_recipients(&mut tx, next).await, [Some(worker)]);
+        tx.rollback().await.unwrap();
+        drop(tx);
+        drop(orm);
+        drop(installed);
+        db.cleanup().await.unwrap();
+    });
 }
 
 #[test]
@@ -762,6 +1347,69 @@ fn the_tasks_of_an_archived_project_keep_their_stage() {
         )
         .await
         .unwrap();
+        tx.rollback().await.unwrap();
+        drop(tx);
+
+        // The general screens leave the task out. An assignee keeps the tasks of an active project
+        // that is not open to them.
+        let mut setup = installed.begin(SUPERUSER_ID).await.unwrap();
+        records(&setup, "project.project", seed.shared_project)
+            .write(
+                &mut setup,
+                RawVals::new().set_cell("privacy_visibility", Cell::Str("followers".into())),
+            )
+            .await
+            .unwrap();
+        records(&setup, "project.task", seed.shared_task)
+            .write(
+                &mut setup,
+                RawVals::new().set_commands("user_ids", [Command::link(real(seed.project_user))]),
+            )
+            .await
+            .unwrap();
+        let loose = create(&mut setup, "project.task", named("Task without a project")).await;
+        setup.commit().await.unwrap();
+        drop(setup);
+        let mut tx = begin(&orm, seed.project_user).await;
+        for action in [
+            "project_overview_action",
+            "project_task_action",
+            "project_task_action_my",
+            "project_task_planning_action",
+        ] {
+            let domain: String = client
+                .query_one(
+                    "SELECT a.domain FROM ir_act_window a JOIN ir_model_data d \
+                     ON d.res_id = a.id AND d.model = 'ir.actions.act_window' \
+                     WHERE d.module = 'project' AND d.name = $1",
+                    &[&action],
+                )
+                .await
+                .unwrap()
+                .get(0);
+            let domain = domain
+                .replace('(', "[")
+                .replace(')', "]")
+                .replace('\'', "\"")
+                .replace("False", "false");
+            let domain = Domain::from_json(&serde_json::from_str(&domain).unwrap()).unwrap();
+            let among = Domain::condition(
+                "id",
+                Operator::In,
+                vec![seed.own_task, seed.shared_task, loose],
+            )
+            .unwrap();
+            let mut shown = tx
+                .env()
+                .records("project.task")
+                .unwrap()
+                .search(&mut tx, &(domain & among))
+                .await
+                .unwrap()
+                .ids();
+            shown.sort_unstable();
+            assert_eq!(shown, [seed.shared_task, loose], "{action}");
+        }
         tx.rollback().await.unwrap();
         drop(tx);
 
@@ -1150,6 +1798,241 @@ fn a_role_that_creates_projects_but_cannot_edit_them_adds_the_first_task_inline(
         assert_eq!(
             projects_named(&client, "Shared Project").await,
             [seed.shared_project]
+        );
+
+        drop(orm);
+        drop(installed);
+        drop(client);
+        db.cleanup().await.unwrap();
+    });
+}
+
+/// A project manager hands a task to a colleague and everybody on the project sees who works on it:
+/// in the form, the search, a copy, a saved form with changed tags and an exported list. The
+/// colleague's account stays closed.
+#[test]
+fn a_manager_assigns_a_colleague_and_the_team_sees_the_name() {
+    run(|| async {
+        let (db, installed) = cloned_installed().await;
+        let client = db.client().await.unwrap();
+        let seed = seed(&client, &installed).await;
+        let mut setup = erp_testkit::begin_audited_fixture(&installed, SUPERUSER_ID)
+            .await
+            .unwrap();
+        let export = xid(&client, "base", "group_allow_export").await;
+        records(&setup, "res.users", seed.manager)
+            .write(
+                &mut setup,
+                RawVals::new().set_commands("group_ids", [Command::link(real(export))]),
+            )
+            .await
+            .unwrap();
+        setup.commit().await.unwrap();
+        drop(setup);
+        let orm = policy_orm(&db, &installed).await;
+        let web = async |tx: &mut Transaction, records: erp_orm::Records, method: &str, args| {
+            let answer = records
+                .web_call(tx, method, &erp_orm::ir_default::json_to_value(&args))
+                .await?;
+            erp_fields::convert::value_to_json(&answer)
+        };
+        let task = seed.own_task;
+        let assignee = json!([{"id": seed.project_user, "display_name": "project-user"}]);
+        let shown = json!({"name": {}, "user_ids": {"fields": {"display_name": {}}}});
+
+        // the picker offers the colleague and nobody of the other company
+        let mut tx = begin(&orm, seed.manager).await;
+        let users = tx.env().records("res.users").unwrap();
+        for (typed, expected) in [
+            ("project-user", assignee.clone()),
+            ("project-foreign", json!([])),
+        ] {
+            let ask = json!({"name": typed, "specification": {"display_name": {}}});
+            let mut offered = web(&mut tx, users.clone(), "web_name_search", ask)
+                .await
+                .unwrap();
+            for row in offered.as_array_mut().unwrap() {
+                row.as_object_mut()
+                    .unwrap()
+                    .remove("__formatted_display_name");
+            }
+            assert_eq!(offered, expected);
+        }
+
+        // the chosen tag is saved, and the answer shows the name
+        let own = records(&tx, "project.task", task);
+        let saved = web(
+            &mut tx,
+            own.clone(),
+            "web_save",
+            json!({"vals": {"user_ids": [[4, seed.project_user]]}, "specification": shown}),
+        )
+        .await
+        .unwrap();
+        assert_eq!(saved[0]["user_ids"], assignee);
+        tx.flush().await.unwrap();
+        // the form goes on with the assignee in it
+        let changed = web(
+            &mut tx,
+            own.clone(),
+            "onchange",
+            json!({
+                "values": {"project_id": seed.shared_project, "user_ids": []},
+                "field_names": ["project_id"],
+                "fields_spec": {"user_ids": {"fields": {"display_name": {}}}, "stage_id": {}},
+            }),
+        )
+        .await
+        .unwrap();
+        assert!(changed["value"]["stage_id"].is_i64(), "{changed}");
+        // the search bar finds the task by the assignee's name, a copy keeps the assignee
+        for (domain, found) in [
+            (json!([["user_ids", "ilike", "project-user"]]), vec![task]),
+            (json!([["user_ids", "in", [seed.project_user]]]), vec![task]),
+            // the login is not told by the way round the tasks
+            (json!([["user_ids.login", "=", "project-user"]]), vec![]),
+        ] {
+            let tasks = tx.env().records("project.task").unwrap();
+            let domain = Domain::from_json(&domain).unwrap();
+            assert_eq!(tasks.search(&mut tx, &domain).await.unwrap().ids(), found);
+        }
+        let copy = own.copy(&mut tx, None).await.unwrap().ids()[0];
+        assert_eq!(
+            ids(&cell(&mut tx, "project.task", copy, "user_ids").await),
+            [seed.project_user]
+        );
+        tx.commit().await.unwrap();
+        drop(tx);
+
+        // a user of another company cannot be put on the company's task, whatever the caller sends
+        let outcome = attempt(&orm, seed.manager, async |tx: &mut Transaction| {
+            let vals =
+                RawVals::new().set_commands("user_ids", [Command::link(real(seed.foreign_user))]);
+            records(tx, "project.task", task).write(tx, vals).await
+        })
+        .await;
+        assert!(outcome.is_err(), "a foreign user was assigned");
+
+        // an exported list carries the name, and no other column of the account
+        let export = async |tx: &mut Transaction, compat: bool, columns: &[&str]| {
+            let own = records(tx, "project.task", task)
+                .with_context([("import_compat", Value::Bool(compat))]);
+            let columns = Value::list(columns.iter().map(|column| Value::str(*column)));
+            let args = erp_sdk::ValueMap::from_iter([("fields_to_export".into(), columns)]);
+            rpc_on(tx, own, "export_data", args).await
+        };
+        for compat in [true, false] {
+            let sheet = attempt(&orm, seed.manager, async |tx: &mut Transaction| {
+                export(tx, compat, &["name", "user_ids"]).await
+            })
+            .await
+            .unwrap();
+            assert_eq!(sheet["datas"], json!([["Own Task", "project-user"]]));
+        }
+        let sheet = attempt(&orm, seed.manager, async |tx: &mut Transaction| {
+            export(tx, false, &["user_ids", "user_ids/login"]).await
+        })
+        .await;
+        refused(sheet, "exporting a colleague's login");
+
+        // such a list is imported again: the colleague is found, a user of another company is not
+        let mut tx = begin(&orm, seed.manager).await;
+        let columns = ["name", "project_id", "user_ids"];
+        let mut answers = Vec::new();
+        for assignee in ["project-user", "project-foreign-user"] {
+            let tasks = tx.env().records("project.task").unwrap();
+            let rows = load_args(&columns, &[&["Imported", "Own Project", assignee]]);
+            answers.push(rpc_on(&mut tx, tasks, "load", rows).await.unwrap());
+        }
+        let imported = loaded_id(&answers[0]);
+        assert_eq!(
+            ids(&cell(&mut tx, "project.task", imported, "user_ids").await),
+            [seed.project_user]
+        );
+        assert_eq!(answers[1]["ids"], json!(false), "{}", answers[1]);
+        tx.rollback().await.unwrap();
+        drop(tx);
+
+        // the assignee, who reads no other account either, sees the own name and may hand it back
+        let mut tx = begin(&orm, seed.project_user).await;
+        let own = records(&tx, "project.task", task);
+        let saved = web(
+            &mut tx,
+            own,
+            "web_save",
+            json!({
+                "vals": {"user_ids": [[3, seed.project_user], [4, seed.manager]]},
+                "specification": shown,
+            }),
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            saved[0]["user_ids"],
+            json!([{"id": seed.manager, "display_name": "project-manager"}])
+        );
+        tx.commit().await.unwrap();
+        drop(tx);
+
+        // the link opens nothing else of the account: no value of it, and not the order in which
+        // the accounts stand by such a value
+        let names = json!({"display_name": {}});
+        for (tags, shown_as) in [
+            (
+                json!({"fields": names, "order": "name desc"}),
+                Some("display_name"),
+            ),
+            (json!({"fields": {"name": {}}}), Some("name")),
+            (json!({"fields": names, "order": "login"}), None),
+            (json!({"fields": names, "order": "name, email desc"}), None),
+            (json!({"fields": {"name": {}, "email": {}}}), None),
+            (json!({"fields": {"login": {}}}), None),
+            (json!({"fields": {"phone": {}}}), None),
+        ] {
+            let outcome = attempt(&orm, seed.project_user, async |tx: &mut Transaction| {
+                let own = records(tx, "project.task", task);
+                web(
+                    tx,
+                    own,
+                    "web_read",
+                    json!({"specification": {"user_ids": tags}}),
+                )
+                .await
+            })
+            .await;
+            if let Some(field) = shown_as {
+                assert_eq!(
+                    outcome.unwrap()[0]["user_ids"],
+                    json!([{"id": seed.manager, (field): "project-manager"}])
+                );
+            } else {
+                refused(outcome, "reading a colleague's account through a task");
+            }
+        }
+        // and changes nothing of it: such a command runs with the caller's right on accounts
+        for command in [
+            json!([1, seed.manager, {"name": "Renamed"}]),
+            json!([2, seed.manager]),
+            json!([0, 0, {"name": "Made up", "login": "made-up"}]),
+        ] {
+            let outcome = attempt(&orm, seed.project_user, async |tx: &mut Transaction| {
+                let own = records(tx, "project.task", task);
+                let save = json!({"vals": {"user_ids": [command]}, "specification": shown});
+                web(tx, own, "web_save", save).await
+            })
+            .await;
+            refused(outcome, "changing accounts through a task");
+        }
+        let account = client
+            .query_one(
+                "SELECT name, active FROM res_users WHERE id = $1::int8",
+                &[&seed.manager],
+            )
+            .await
+            .unwrap();
+        assert_eq!(
+            (account.get::<_, &str>(0), account.get::<_, bool>(1)),
+            ("project-manager", true)
         );
 
         drop(orm);

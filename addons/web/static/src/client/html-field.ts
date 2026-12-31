@@ -40,6 +40,7 @@ export function renderHtmlField(env: WidgetEnvironment): WidgetHandle {
     return createHtmlEditor({
       environment: { messages, report: env.report, ...(env.signal ? { signal: env.signal } : {}) },
       label: field.label, value, readonly: field.readonly, required: field.required, disabled,
+      ...(env.attachImages ? { attachImages: env.attachImages } : {}),
       change: html => {
         if (dead) return;
         presented = html;

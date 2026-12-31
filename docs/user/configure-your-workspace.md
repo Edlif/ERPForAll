@@ -47,16 +47,52 @@ You can open configuration settings from the **Settings** app or directly via **
 
 From the **Settings** top menu, open **Users & Companies**:
 
-1. **Users** (**Settings → Users & Companies → Users**): Create internal users, assign allowed companies, set default company, and configure per-application access roles (for example, Accounting Read-Only vs Accountant, Purchase User vs Administrator, HR User vs Officer).
-2. **Companies** (**Settings → Users & Companies → Companies**): Maintain legal name, currency, address, tax ID, logo, and parent/subsidiary hierarchy for multi-company setups.
+1. **Users** (**Settings → Users & Companies → Users**): Create internal users, assign allowed companies, set default company, and configure per-application access roles (for example, Accounting Read-Only vs Accountant, Purchase User vs Administrator, HR User vs Officer). **Time Zone** decides how the user reads and enters dates and times: a new user starts in the zone of the default company. The list shows the zone of every user. A user without one works in UTC, so set it. When the time zone of the device has another UTC offset than the user's zone, a notice offers **Use** to store the zone of the device on the user, or **Keep** to stay with the current one; a portal user asks an administrator. Times that were entered earlier keep their moment and are then shown in the new zone. Each new user without a **Contact** also gets one with their name and email address, which is shown as the author of their messages.
+2. **Companies** (**Settings → Users & Companies → Companies**): Maintain legal name, currency, address, tax ID, logo, and parent/subsidiary hierarchy for multi-company setups. A new name also goes to the company's contact, which documents print as the address. Check the currency before the first transaction: it cannot change once the company or one of its branches has a journal entry, drafts included. For books in another currency, create a new company.
+   The page **Document Layout** of a company changes its printed documents, such as quotations, sales orders, invoices, and purchase orders, and the PDFs attached to emails. Only administrators can edit it, and each company has its own values. A field left empty keeps the standard look.
+   * **Layout Style**: **Shaded title** puts the document title on a light grey band. **Bordered tables** draws a line around every cell of the lines and the totals.
+   * **Font**: **Serif** prints the documents in Noto Serif. Leave it empty for the standard font, Noto Sans.
+   * **Header Text**: One line of up to 100 characters under the company name and address on every page, for example a slogan or a licence number.
+   * **Brand Colour**: Colour of the document title and the total. Choose a dark colour, because both print on a light background.
 3. **Groups** (**Settings → Users & Companies → Groups**): Review or audit feature-level permission groups (such as Lot and Serial Tracking, Budgeting & AVC, or Group Consolidation).
 4. **Personal Preferences, Identity Confirmation & Password Changes**:
-   * Click your profile name in the top-right corner and choose **My preferences** to change your interface language, light/dark/system theme, notification preference, or password.
+   * Click your profile name in the top-right corner and choose **My preferences** to change your interface language, light/dark/system theme, notification preference, time zone (on the **Calendar** page), or password.
+   * For integrations, open **Account Security → Manage JSON-2 API keys → New API key**. Name the integration, enter your current password and select **Create API key**. The key has your permissions. Copy it to a secure location before leaving the panel. **Connection details** shows how to use it. To stop access, select the key by name and choose **Revoke → Revoke key**.
+   * To connect an AI client, open **Account Security → Manage MCP connections → New MCP connection**. A **Read only** connection needs a name and your ERP password. A **Read and write** connection takes two steps:
+     1. **Review access**: enter a name and list the models and methods the client may use. The buttons **Read only**, **Read, create and write** and **All standard methods** fill in the methods, and you can edit the list afterwards. The review shows every operation; remove the ones marked **Unavailable**.
+     2. **Create connection**: check the reviewed list, enter your ERP password and copy the token, which is shown only once.
+   * If something is missing or refused, the message appears below the buttons of the form and the field to correct is marked.
    * Sensitive security actions prompt a dedicated **Confirm identity** dialog (with an inline show/hide eye button).
-   * Administrators resetting accounts via **Users → Reset passwords** see each selected user in an individual labeled section; leaving a user's password blank keeps their current password unchanged.
+   * To reset the passwords of up to 100 accounts, administrators open **Settings → Users & Companies → Users**, select the users and choose **Actions → Reset passwords**. The dialog shows each selected user in an individual labeled section; leaving a user's password blank keeps their current password unchanged.
+   * **Generate passwords** in that dialog gives every selected user a different random password that is easy to read aloud. Typing passwords by hand still works, and you can edit a generated one before saving.
+   * **Copy list** and **Download list** give one line per user (login and password) for your password manager. Generated passwords are shown only in this dialog: take the list before you press **Reset passwords**, and delete the downloaded file once it is imported. In the list, a login that starts with `=`, `+`, `-` or `@` gets a leading apostrophe so that a spreadsheet does not run it as a formula.
+   * ERPForAll does not force a password change at the first sign-in. Ask each person to change the password under **My preferences**.
 5. **SSO Identity Providers & MCP Connections**: Settings administrators can configure **OpenID Connect (OIDC)** single sign-on providers (with built-in diagnostics), audit active user sessions, and review delegated **MCP Connections** under **Settings → Technical**.
 
 ![The Users list shows every active account, login identifier, and assigned company scope.](../assets/user-manual/getting-started/users-list.webp)
+
+<a id="give-a-customer-portal-access"></a>
+### Give a customer portal access
+
+A portal account sees the documents of one contact, such as the quotations sent to it for an online signature and its support tickets. Link the account to the customer's existing contact. With a new contact the customer finds none of them.
+
+1. Open the customer in **Contacts** and check the **Email**. Ticket updates go to that address, and creating the account does not fill it in on an existing contact.
+2. Open **Settings → Users & Companies → Users** and create a user with the customer's name and a login. A login that is an email address is proposed as the email address of the account.
+3. In **Contact**, choose the contact that the quotations and tickets name. On a new user, an empty field creates a new contact. Do not clear the field on an existing account: the account then has no contact and cannot post messages or tickets until you choose one again.
+4. Under **Access Rights**, choose the companies. In **Groups**, clear **Internal User** and any other selected group, then select **Portal**. Save.
+5. Set a password with **Change password** and hand it over privately, together with the address of your ERP.
+
+Several accounts can use the same contact and then see the same documents. When you choose another contact on an account, it sees the documents of that contact instead. While the name or email address of the account is the same as the contact's, changing it on the account also changes the contact.
+
+For many accounts:
+
+1. Import the contacts with their email addresses, as described in [Guided Data Import](data-import-and-export.md#guided-import).
+2. In the **Users** list, import the accounts with the columns `name`, `login`, `email`, `partner_id` (the contact), `company_id`, `company_ids` and `group_ids` (`Portal`). When several contacts have the same name, use `partner_id/id` with the External ID of the contact.
+3. Select up to 100 of the new users, choose **Actions → Reset passwords** and use **Generate passwords**. Take the list and hand each password over privately. Repeat this for the next users.
+
+When the accounts share one email domain, the server operator can turn on provisioning for single sign-on instead. A person with a verified address of that domain then gets a portal account in one company at the first sign-in. That account has a new contact, so choose the customer's contact on it afterwards.
+
+ERPForAll does not send an invitation email, and there is no self-service password recovery. A customer who forgot the password asks you for a new one. With single sign-on, the identity provider handles the password.
 
 <a id="switch-active-company"></a>
 ## Switching Companies and Preserving Edits
@@ -67,6 +103,47 @@ In multi-company databases, switch or combine companies from the top-right compa
 2. Click a company name directly to switch to that single company, or toggle checkboxes beside multiple companies to view records across subsidiaries simultaneously.
 3. Click **Confirm** to reload the workspace with the chosen company scope.
 4. **Unsaved-Edit Guard**: If you have unsaved edits on a form or settings page, switching companies prompts you to **Remain** (keep editing) or **Discard** (abandon edits and switch).
+
+A document belongs to one company, also while you view several. Its fields offer only the records that this company can use: its own, those shared by a parent company, and those of no company. For example, the **Account** field of a bill line does not list accounts of another company. A field that decides the company, such as the project of a task, lists the records of every company you view, and the document follows your choice. To use records of another company, switch to that company before you create the document.
+
+<a id="building-my-dashboard"></a>
+## Building My Dashboard
+
+Each internal user has a private **My Dashboard** for each current company. The first company in the switcher owns the layout. Changing the selected companies changes which records you can see. Your saved cards follow you to another device.
+
+1. Open a menu view, set the search, groups, columns or pivot measures, and choose **Add to My Dashboard**. Check the title and choose **Add**. For a new form, save the record first.
+2. Open **My Dashboard**. Use **Keep view** to remember subsequent view changes. Use **Open source** for the original saved screen. Cards read records again under your current access rights.
+3. Select **Edit layout**. Drag **Move card** onto another card to change their order. Drag the bottom corner to resize in grid steps. Press Escape to cancel a drag. Both handles support the arrow keys. You can also use **Earlier**, **Later** and the size buttons. **Save dashboard layout** keeps the arrangement. **Cancel** restores the saved one. Narrow screens stack the cards in reading order.
+4. To remove a card, finish any edits on it, choose **Remove** in layout mode and save. The underlying document stays in the ERP.
+
+You can pin list, form, Kanban, pivot, graph, calendar, Gantt, hierarchy, activity, map and grid views from saved window actions. Interactive reports and dimension analysis can also save their own options. Temporary action results, dialogs, downloads and client actions without a dashboard adapter cannot be pinned.
+
+<a id="trying-dashboard-filters"></a>
+### Trying filters and editing several records
+
+Use **Add filter** to try a period or an exact field value. For a relation, enter its record ID. Dates use your time zone and include the last selected day. Periods apply automatically when there is one eligible date field. For example, if a card has both order and invoice dates, select the right one in **Settings**. Other filters match by name, field type and related model.
+
+The default **Temporarily replace** takes the place of a saved search condition on the same field. Removing the chip restores the condition. **Combine** requires both conditions. **Ignore** exempts that card. A mixed condition such as an order date **or** a branch stays intact and the card warns you when replacement is ambiguous. Fixed action restrictions and access rules always apply. Field mappings persist with the card. Filter chips survive a trip to the source records in the same tab and clear on page reload. Reports marked **Period · not applicable** use their own report dates.
+
+You can edit two cards independently. **Refresh pending** means the card will update after you save or discard its draft. A form save checks the values read when editing began. If another person changed them, review your draft before reloading. A separate conflict warning protects layout changes made in another tab. Drafts live in the current browser tab and cannot be recovered after a forced close. Document actions still use the original validation and approval process.
+
+<a id="turning-a-pivot-into-a-chart"></a>
+### Turning a pivot into a chart
+
+Choose **Visualize** on a list, pivot or graph. Preview a recommendation, select a category and optional breakdown, then adjust measures, labels, colors, legend and axis assignments. For example, use bars for order totals and a line on the other axis for order counts. Remove the groups to show totals. Keep different currencies separate. A missing unit or incompatible scale can prevent a chart from being applied.
+
+Choose **Apply chart**. Select a KPI value, chart point or pivot cell to open its matching records in the main window. The list respects the card's filters, any applicable dashboard filters and the selected group. Use the **My Dashboard** breadcrumb to return. **Original view** switches the card back to the saved view and its filters.
+
+To display one figure, choose **Visualize** and set **Presentation** to **Number card**. Pick a count or sum, number format, text size and optional prefix or suffix. The preview uses the filters already on the card. For amounts, filter to one currency or unit. The card shows a zero count when no records match. Select the arrow next to the title to change settings or return to the original view. Resize the card in **Edit layout**.
+
+<a id="asking-about-dashboard-data"></a>
+### Asking the assistant about dashboard data
+
+With the AI Assistant enabled, select a single company. Choose **Ask AI** on a card, select several cards, or leave the selection empty to ask about all eligible cards. The assistant receives grouped figures and filters. It can request other readable ERP aggregates in the same company. The answer links to the data behind the figures. Unavailable or unsupported cards are identified separately.
+
+For eligible grouped data the ERP compares a verified earlier reading with a fresh reading. If the earlier reading has expired or can no longer be verified, only current figures are available. A difference alone does not identify which transaction caused it. Inspect the source records before drawing conclusions.
+
+Use **Design with AI** even on an empty dashboard. Describe the cards, filters, charts and layout you want. The assistant receives card titles and a menu selection. Review **Preview**, then choose **Apply** to save the design. Closing the preview leaves the dashboard unchanged. You can still use the manual editor if the assistant is unavailable.
 
 <a id="preserve-chat-and-chatter"></a>
 ## Collaborating in Chatter, Activities, Discuss, and Outbound Email
@@ -95,7 +172,11 @@ Click **Discuss** in the top navigation bar (or open **Discuss** from the App Sw
 ### Sending Documents & External Email
 * **External Email from Chatter**: Users with write access to a record can click **Email…** in Chatter, pick recipient contacts or type email addresses, attach files from that record, and click **Queue email**.
 * **Send Quotations & Invoices by Email**: Confirmed or draft **Quotations** and posted **Customer Invoices** offer **Send by Email**, attaching the document's formatted PDF automatically. Use **Preview PDF** to inspect the exact PDF bytes that will be queued (if you edit the document after previewing, discard and reopen the composer to regenerate the PDF).
-* **Email Templates, SMTP Relays & Queue Health**: Administrators configure company SMTP relays, edit **Document Email Templates** (supporting `{document}` and `{total}` placeholders translated per recipient language), and monitor delivery attempts or retry queued messages under **Settings → Technical → Mail → Outgoing Email / Outgoing Mail Queue**.
+* **Send Requests & Purchase Orders by Email**: A request for quotation and a confirmed purchase order offer **Send by Email** to the vendor, with the PDF of the document. The request becomes **RFQ Sent** only when the email was queued.
+* **Email Templates, SMTP Relays & Queue Health**: Administrators configure company SMTP relays, edit **Document Email Templates** (supporting `{document}`, `{total}` with its currency, `{sender}` for the user who sends and `{company}`, translated per recipient language), and monitor delivery attempts or retry queued messages under **Settings → Technical → Messaging → Outgoing Email / Outgoing Mail Queue**.
+* **Notifications by Email**: Users choose under **My Preferences → Notifications** how they hear of new messages. When an administrator switches on **Send notifications by email** in **Settings → Technical → Messaging → Outgoing Mail Servers**, users of that company who receive notifications by email get the author, the record, the message and a link. A private conversation sends only the author and a link. Nothing is sent about a record you may no longer read. Answer in ERPForAll: a reply to the email does not reach the record.
+* **Sender Name & Email Layout**: Recipients see the **Sender name** of the relay, or the name of your company when it is empty. Each document email has the approved text in plain form and as simple HTML. The layout style, font, header text, and colour of the attached PDF come from the page **Document Layout** of the company.
+* **Emails that Do Not Arrive**: Below your own message in Chatter you see for each address whether the email was sent, is waiting, or failed. A temporary refusal is tried again for about five hours. When an email fails for good or may not have arrived, you get an activity on the document that says why and what to do next.
 
 <a id="ai-workspace-safe-drafts"></a>
 ## Using the AI Assistant, Canvas Studio, Saved Insights, and Implementation Projects

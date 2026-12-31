@@ -35,3 +35,13 @@
 .helpdesk-work caption { font-size: 1.1rem; font-weight: 600; text-align: start; }
 .helpdesk-work :is(td,th) { padding: .5rem; text-align: start; border-bottom: 1px solid var(--border-color, #c9d2d8); }
 .helpdesk-work :is(td,th):last-child { text-align: end; font-variant-numeric: tabular-nums; }
+
+/* The public conversation occupies its own notebook page. Let file names wrap inside it. */
+.helpdesk-customer-history { grid-column: 1 / -1; grid-template-columns: minmax(0, 1fr); min-width: 0; }
+.helpdesk-customer-history > :is(ol, p):empty, .helpdesk-customer-history > button[hidden] { display: none; }
+.helpdesk-customer-history .helpdesk-timeline li { grid-template-columns: minmax(0, 1fr); border-color: var(--line); }
+.helpdesk-customer-history .helpdesk-timeline small { color: var(--muted); }
+.helpdesk-customer-history .helpdesk-timeline a { color: var(--accent); justify-self: start; }
+.helpdesk-customer-history :is(a, button, small, strong, p) { min-width: 0; max-width: 100%; overflow-wrap: anywhere; }
+.helpdesk-customer-history :is(a, button) { white-space: normal; text-align: start; }
+.helpdesk-customer-history li:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }

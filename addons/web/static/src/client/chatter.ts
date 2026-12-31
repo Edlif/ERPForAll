@@ -40,6 +40,8 @@ export interface ChatterOptions {
   readonly model: string;
   /** The record id, or undefined if unsaved. */
   readonly recordId?: number;
+  /** Start the record's attachment panel expanded. */
+  readonly openAttachments?: boolean;
   readonly threadSocket?: { company: number; companies?: readonly number[]; csrf: string; retry: readonly [number, number] };
   /** The RPC client to fetch store topics and post messages. */
   readonly rpc: RpcClient;
@@ -85,7 +87,7 @@ export interface ChatterOptions {
   /** Asks the user to confirm a deletion; resolves true to go on. Deleting attachments fails loudly without it. */
   readonly confirm?: (message: string) => Promise<boolean>;
   /**
-   * Shows the record's PDF documents and pictures in the document viewer, starting with `files[index]`. Without it
+   * Shows the record's previewable attachments in the document viewer, starting with `files[index]`. Without it
    * a file name downloads the file, as every other file type does.
    */
   readonly openFiles?: (files: readonly ViewerFile[], index: number) => void;
@@ -276,6 +278,8 @@ export class Chatter {
   #pager?: ThreadPager;
   #ref?: ThreadRef;
   #locate?: (id: number) => Promise<void>;
+  /** The same upload and refresh path as the file picker, available only on saved records. */
+  readonly attachFiles?: (files: readonly File[]) => Promise<void>;
   private statusArea?: HTMLElement;
   private disposed = false;
   readonly #uploads = new AbortController();
@@ -331,7 +335,8 @@ export class Chatter {
     recordFileInput.hidden = true;
 
     const filesPanel = el("div", undefined, "erp-mail-chatter-files-panel");
-    filesPanel.hidden = true;
+    filesPanel.hidden = !options.openAttachments;
+    paperclipBtn.setAttribute("aria-expanded", String(!filesPanel.hidden));
 
     const filesToolbar = el("div", undefined, "erp-mail-chatter-files-toolbar");
     const attachFilesBtn = el("button", "Attach files", "erp-mail-chatter-attach-files-btn erp-chatter-btn");
@@ -480,10 +485,14 @@ export class Chatter {
       recordFileInput.click();
     });
 
-    recordFileInput.addEventListener("change", async () => {
-      const files = Array.from(recordFileInput.files ?? []);
-      recordFileInput.value = "";
-      if (files.length === 0) return;
+    this.attachFiles = async files => {
+      if (this.disposed || files.length === 0) return;
+      filesPanel.hidden = false;
+      paperclipBtn.setAttribute("aria-expanded", "true");
+      if (attachFilesBtn.disabled) {
+        showInline(new ClientError("validation", "Wait for the current upload to finish."));
+        return;
+      }
       attachFilesBtn.disabled = true;
       // Files that went through are shown even when a later one failed, or the user would upload them again.
       let attached = 0;
@@ -507,6 +516,11 @@ export class Chatter {
         clearInline();
       }
       attachFilesBtn.disabled = false;
+    };
+    recordFileInput.addEventListener("change", () => {
+      const files = Array.from(recordFileInput.files ?? []);
+      recordFileInput.value = "";
+      void this.attachFiles!(files);
     });
 
     // One delete at a time; the buttons lock only once the user confirmed, so the keyboard focus stays on the one pressed.
@@ -555,7 +569,7 @@ export class Chatter {
       }
       const groups = Array.from(groupMap.values());
       selectFilesBtn.hidden = groups.length <= 1;
-      // The files the viewer shows (PDF documents and pictures), in the order of the panel: it moves between them.
+      // The viewer moves between files in the order of the panel.
       const viewable = new Map<number, ViewerFile>();
       // A row without a usable id still lists and downloads; it is only left out of the viewer.
       if (options.openFiles) for (const group of groups) {
@@ -623,7 +637,7 @@ export class Chatter {
         const link = el("a", primary.name, "erp-mail-chatter-file-name");
         link.setAttribute("href", `/erp/content/${primary.id}?download=true`);
         link.setAttribute("download", primary.name);
-        // A PDF or a picture opens in the viewer (which offers the download); the address stays for "open in a new tab".
+        // Previewable files open in the viewer. The download address stays available in the context menu.
         if (viewable.has(primary.id)) { link.removeAttribute("download"); link.setAttribute("aria-haspopup", "dialog"); link.addEventListener("click", view(primary.id)); }
         groupEl.append(link);
 
@@ -723,15 +737,17 @@ export class Chatter {
       bodyArea.append(this.thread.element);
     };
 
-    // Answers of overlapping loads arrive in any order: only the latest request may replace the thread state.
+    // Answers of overlapping loads arrive in any order: only the latest request may replace the thread state. One that
+    // was overtaken settles with the newest, so whoever waited for it goes on with a thread that was read.
     let latestLoad = 0;
+    let newestLoad = Promise.resolve();
     let reloadLatest = false;
     jumpLatest.addEventListener("click", () => {
       reloadLatest = true;
       void pager.loadLatest(ref).catch(error => showInline(error));
     });
     const pager: ThreadPager = {
-      loadLatest: async (threadRef) => {
+      loadLatest: (threadRef) => (newestLoad = (async () => {
         const request = ++latestLoad;
         const fetchLatest = async (withSchema: boolean): Promise<Record<string, unknown>> => {
           const topics: Array<{ name: string; params?: Record<string, unknown> }> = [];
@@ -741,13 +757,17 @@ export class Chatter {
             params: { model: threadRef.model, id: threadRef.id, messages: true, attachments: !chat, limit: 30 },
           });
           return requireRecord(
-            await options.rpc.call("mail.store", "store_fetch", { wire: 1, topics, ...scoped }),
+            await options.rpc.call("mail.store", "store_fetch", { wire: 1, topics, ...scoped }).catch((error: unknown) => {
+              if (request === latestLoad) throw error;
+              return {};
+            }),
             "store_fetch"
           );
         };
 
         let res = await fetchLatest(store.generation === null);
-        if (this.disposed || request !== latestLoad) return;
+        if (this.disposed) return;
+        if (request !== latestLoad) return newestLoad;
         // An install, upgrade or uninstall that changes the threaded models gives the server a new schema
         // generation: renew the schema once; a second mismatch is refused when the payload is applied.
         let renew = false;
@@ -755,7 +775,8 @@ export class Chatter {
         if (store.generation !== null && answered !== undefined && answered !== store.generation) {
           renew = true;
           res = await fetchLatest(true);
-          if (this.disposed || request !== latestLoad) return;
+          if (this.disposed) return;
+          if (request !== latestLoad) return newestLoad;
         }
         const topicNamed = topicsOf(res);
 
@@ -829,7 +850,7 @@ export class Chatter {
         if (result.status !== "applied") {
           throw new ClientError("server", `The thread could not be updated: the store answer was ${result.status}.`);
         }
-      },
+      })()),
 
       loadOlder: (threadRef, before) => loadPage(threadRef, before, false),
     };

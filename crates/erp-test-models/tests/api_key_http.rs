@@ -1,5 +1,7 @@
 //! Native bearer transport against a real tenant Auth, WebApp and RpcService.
 #![allow(clippy::unwrap_used, clippy::expect_used, reason = "tests")]
+#[path = "api_key_http/rpc_keys.rs"]
+mod rpc_keys;
 #[path = "auth_support/mod.rs"]
 mod support;
 

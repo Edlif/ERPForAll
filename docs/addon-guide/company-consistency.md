@@ -226,6 +226,41 @@ doing so on a model without `company_id`/`company_ids` makes the registry refuse
 field linked to res.company`. Abstract mixins may declare checks; they apply to the models that use
 them.
 
+<a id="pickers-offer-what-the-check-accepts"></a>
+### Pickers offer what the check accepts
+
+The web client adds the check to the search of every checked many2one and many2many field, so a user picks from
+records the save accepts. You write no `domain` for it. A `domain` in the view stays and is combined with it.
+`get_views` describes the check as the field's `company_rule`, taken from the target's `company_match`:
+
+| `company_match` of the target | The picker's search for a record of company `c` |
+|---|---|
+| `"exact"` | `['\|', ('company_id', '=', False), ('company_id', '=', c)]` |
+| `"parent_of"` | `['\|', ('company_id', '=', False), ('company_id', 'parent_of', c)]` |
+| `"any_of"` | `[('company_ids', 'in', [c])]` |
+| `"parent_of_any"` | `[('company_ids', 'parent_of', c)]` |
+
+`c` is the record's `company_id`, which a form reads even when the view does not show it. A new line that has no
+company yet uses the one of its document. For a company-dependent field `c` is the current company. When the user works in
+`c`, the request names it first in `allowed_company_ids` and keeps the other companies.
+
+The search is not narrowed, and only the save decides, when:
+
+- the company is unknown or empty;
+- the record is scoped by `company_ids`, or is a company itself;
+- the target is `"parent_of_any"` and `c` is not one of the active companies;
+- the company of the record is read from the picked record. A batch payment takes the company of its journal
+  (`company_id` is `related = "journal_id.company_id"`), so another journal moves the batch. For a computed
+  `company_id`, name the path in the field's own `depends` (`depends = ["employee_id", "employee_id.company_id"]`):
+  the dependencies of the compute method are not looked at.
+
+The code of an `#[onchange]`, a `create` or a `write` is not looked at either. When it takes the company from the
+picked record, say so on the stored `company_id`: a manufacturing order has `depends = ["bom_id.company_id"]`,
+because its bill of materials decides the company. Without a `compute` nothing is recalculated from it, and it only
+lets the picker offer every record. Without the `depends` the picker offers records of the company the form shows,
+and a form that shows it read-only leaves the user no way to the others. Declare it only when the company always
+follows the choice: a choice that the save compares with a company set elsewhere needs the narrowed search.
+
 <a id="4-messages-and-cost"></a>
 ## 4. Messages and cost
 

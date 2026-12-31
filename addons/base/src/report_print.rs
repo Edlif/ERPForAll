@@ -447,6 +447,32 @@ async fn prepare_runs_with(
     Ok(documents)
 }
 
+/// The font families of a document of `company`, from the font of its Document Layout: the chosen
+/// family, then the standard one for the characters the chosen family lacks. `None`: the standard
+/// family alone.
+async fn fonts_of(tx: &mut Transaction, company: Option<i64>) -> Result<Option<Vec<String>>> {
+    let Some(company) = company else {
+        return Ok(None);
+    };
+    // the layout of a company's documents is configuration, not data of the caller
+    let rows = tx
+        .env()
+        .sudo(true)
+        .records("res.company")?
+        .browse([company])?
+        .read(tx, &["document_font"])
+        .await?;
+    match rows.first().and_then(|row| row.get("document_font")) {
+        Some(Value::Str(font)) if font.as_ref() == "serif" => {
+            Ok(Some(vec!["Noto Serif".into(), "Noto Sans".into()]))
+        }
+        Some(Value::Str(font)) if !font.is_empty() => Err(Error::invariant(format!(
+            "res.company.document_font read as {font:?}"
+        ))),
+        _ => Ok(None),
+    }
+}
+
 /// Evaluate one document per company run, returning the compiled program for the next run.
 async fn evaluate_run(
     tx: &mut Transaction,
@@ -460,6 +486,7 @@ async fn evaluate_run(
     let companies: Vec<i64> = company.into_iter().collect();
     let store = load(tx, report, &program, ids, &companies, &[], mcp_models).await?;
     let page = page_of(tx, report, company).await?;
+    let fonts = fonts_of(tx, company).await?;
     let options = locale.options.clone();
     let pictures = locale.pictures;
     let model = report.model.clone();
@@ -470,7 +497,10 @@ async fn evaluate_run(
         let context = EvalContext::standard()
             .with_var("docs", store.recordset(&model, &ids))
             .with_var("company", store.recordset("res.company", &companies));
-        let document = DocumentOptions::new(id, name, page).with_pictures(pictures);
+        let mut document = DocumentOptions::new(id, name, page).with_pictures(pictures);
+        if let Some(fonts) = fonts {
+            document = document.with_fonts(fonts)?;
+        }
         let evaluated = program.evaluate(&context, &store, &options, document)?;
         Ok((program, evaluated))
     })

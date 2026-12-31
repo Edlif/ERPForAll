@@ -268,10 +268,22 @@ choice!(FieldKind {
     Binary,
     Json
 });
+choice!(CompanyField {
+    CompanyId,
+    CompanyIds
+});
+object!(/// The company check of a save, for the search of the field's picker: which related records fit.
+    CompanyRule { /// The company field of the related model.
+        field: CompanyField,
+        /// Records of a parent company fit too.
+        parents: bool,
+        /// Compared with the current company (a value per company) instead of the record's `company_id`.
+        current: bool });
 object!(/// Accessible model field metadata; field types never silently fall back.
     FieldDescription { #[serde(rename="type")] field_type: FieldKind, label: String,
         required: bool, readonly: bool, #[serde(deserialize_with="required_nullable")] selection: Option<Vec<(String,String)>>, #[serde(deserialize_with="required_nullable")] relation: Option<String>,
-        #[serde(deserialize_with="required_nullable")] relation_field: Option<String> });
+        #[serde(deserialize_with="required_nullable")] relation_field: Option<String>,
+        #[serde(default, deserialize_with="present_optional", skip_serializing_if="Option::is_none")] #[cfg_attr(feature="schema-gen", ts(optional))] company_rule: Option<CompanyRule> });
 /// A selected persisted view or a genuinely generated view.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema-gen", erp_macros::wire_ts)]
@@ -1438,21 +1450,21 @@ choice!(NotificationLevel {
 pub enum ActionResult {
     /// The method returned null/true/false: nothing to dispatch.
     None {},
-    /// Open a caller-scoped related list in the main action stack.
+    /// Open a caller-scoped related list, one record or a new record in the main action stack.
     CurrentWindow {
         /// Action title, displayed as text.
         name: String,
         /// Authorized registered target model.
         model: String,
-        /// List, optionally followed by form; service views are not admitted. With `res_id`,
-        /// exactly one form.
+        /// List, optionally followed by form; service views are not admitted. Exactly one form
+        /// opens one record: the one of `res_id`, else a new one.
         views: Vec<ActionView>,
         /// Literal base domain. Later ORM requests still apply caller access rules. With
-        /// `res_id`, exactly `[["id", "=", res_id]]`.
+        /// `res_id`, exactly `[["id", "=", res_id]]`; for a new record, empty.
         #[cfg_attr(feature = "schema-gen", ts(type = "unknown[]"))]
         domain: Vec<serde_json::Value>,
         /// The one record to open as a form, readable by the caller when admitted; absent for a
-        /// list.
+        /// list and for a new record.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         #[cfg_attr(feature = "schema-gen", ts(optional))]
         res_id: Option<WireId>,
@@ -1493,6 +1505,10 @@ pub enum ActionResult {
         level: NotificationLevel,
         /// Whether the dialog closes after the notification.
         then_close: bool,
+        /// Whether the notice stays until the user closes it; absent when it closes on its timer.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[cfg_attr(feature = "schema-gen", ts(optional))]
+        sticky: Option<bool>,
     },
     /// Mount a registered client action screen (`ir.actions.client`): `tag` names the screen the
     /// browser's registry binds; `params` are the tag's validated parameters.
@@ -1956,9 +1972,20 @@ impl WindowActionViews {
         Self { action, views }
     }
 }
+impl CompanyRule {
+    /// The rule of a field whose company check is on; see the members.
+    pub fn new(field: CompanyField, parents: bool, current: bool) -> Self {
+        Self {
+            field,
+            parents,
+            current,
+        }
+    }
+}
 impl FieldDescription {
     /// Describe a field only after caller field-read authorization succeeds. `relation_field` is
-    /// the comodel's inverse many2one of a one2many, and `None` for every other kind.
+    /// the comodel's inverse many2one of a one2many, and `None` for every other kind. The field has
+    /// no company rule until the caller sets one.
     #[allow(clippy::too_many_arguments)]
     pub fn new(
         field_type: FieldKind,
@@ -1977,6 +2004,7 @@ impl FieldDescription {
             selection,
             relation,
             relation_field,
+            company_rule: None,
         }
     }
 }

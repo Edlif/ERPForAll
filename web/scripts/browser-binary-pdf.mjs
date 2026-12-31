@@ -2,6 +2,7 @@
 // Exercises ordinary installed form and content routes with two independent cookie jars.
 import assert from "node:assert/strict";
 import { chromium } from "playwright";
+import "./browser-utc.mjs";
 
 let input = "";
 for await (const chunk of process.stdin) input += chunk;

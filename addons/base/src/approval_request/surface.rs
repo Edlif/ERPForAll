@@ -384,6 +384,18 @@ impl ApprovalRequestView {
         Ok(())
     }
 
+    /// Tell users something about this request. Base has no messages, so nothing happens here; the
+    /// mail addon overrides it to notify them.
+    #[method(sealed)]
+    async fn _notify_users(
+        _this: &RecordSet<ApprovalRequestView>,
+        _tx: &mut Transaction,
+        _user_ids: Vec<i64>,
+        _subject: String,
+    ) -> Result<()> {
+        Ok(())
+    }
+
     #[method]
     #[rpc(effect=write)]
     async fn action_approve(

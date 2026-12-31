@@ -25,6 +25,21 @@ test("invalid numeric draft survives an unrelated represented change", () => {
   expect(restored.value).toBe("invalid"); expect(restored.validity.valid).toBe(false); expect(surface.valid(false)).toBe(false);
   expect(state.values["amount"]).toBe(2); state.discard(); surface.render(); expect(form.querySelector<HTMLInputElement>('[name="amount"]')?.value).not.toBe("invalid"); surface.dispose();
 });
+test("a widget that stays on the page reads its record as it is now", async () => {
+  const { fieldWidgets } = await import("../src/client/registry.js");
+  let seen!: { value: unknown; values?: Readonly<Record<string, unknown>> };
+  fieldWidgets.add("live_test", { kinds: ["char"], render: env => { seen = env; return { node: document.createElement("span"), dispose() {} }; } });
+  try {
+    const watched = { ...base("name", "char"), widget: "live_test" }, fields = [watched, base("note", "char")];
+    const rpc = new RpcClient(async () => { throw new Error("Unexpected RPC"); }, () => {});
+    const state = new RecordState(rpc, "fixture.record", fields, {}); state.values = { name: "Before", note: "" };
+    const form = document.createElement("form"); document.body.append(form);
+    const surface = new RecordForm({ form, state, view: view(fields), rpc, context: {}, run: job => { void job(); }, report: error => { throw error; }, openRecord: async () => {}, change: () => {}, button: () => {} });
+    surface.render(); state.changeMany({ name: "After", note: "Later" });
+    expect(seen.value).toBe("After"); expect(seen.values).toMatchObject({ name: "After", note: "Later" });
+    surface.dispose();
+  } finally { fieldWidgets.remove("live_test"); }
+});
 /// (partial: parent serialization respects dynamic line policy in the line value scope)
 test("parent line writes use effective readonly and required policy", () => {
   const locked = base("locked", "boolean"), title = { ...base("title", "char"), modifiers: { readonly: nameExpression, required: null, invisible: null } };
@@ -233,4 +248,114 @@ test("an IDR calculation only reaches onchange and save after explicit confirmat
   await state.load(7); surface.render(); await new Promise(done => setTimeout(done, 0));
   expect(form.querySelector<HTMLInputElement>('[name="amount"]')?.value).toBe("3.000.000");
   surface.dispose();
+});
+
+/** What a save compares: a picker of accounts, of locations, of users and of a value per company. */
+const checked = (rule: NonNullable<Field["companyRule"]>, extra: Partial<Field> = {}): Field =>
+  ({ ...base("target_id", "many2one"), relation: "fixture.target", companyRule: rule, ...extra });
+const accounts = { field: "company_ids", parents: true, current: false } as const, locations = { field: "company_id", parents: true, current: false } as const;
+
+test("a picker searches what the company check of the record accepts", async () => {
+  const { relationQuery } = await import("../src/client/field-relations.js");
+  const record = { company_id: { id: 2, display_name: "Branch" } }, context = { allowed_company_ids: [1, 2, 3], lang: "en_US" };
+  const domain = (rule: NonNullable<Field["companyRule"]>): unknown[] => relationQuery(checked(rule), record, context).domain;
+  expect(domain(accounts)).toEqual([["company_ids", "parent_of", 2]]);
+  expect(domain({ field: "company_ids", parents: false, current: false })).toEqual([["company_ids", "in", [2]]]);
+  // a location of a parent company, or of no company, stays a choice
+  expect(domain(locations)).toEqual(["|", ["company_id", "=", false], ["company_id", "parent_of", 2]]);
+  expect(domain({ field: "company_id", parents: false, current: false })).toEqual(["|", ["company_id", "=", false], ["company_id", "=", 2]]);
+  // a value per company belongs to the current company, whatever the company of the record is
+  expect(relationQuery(checked({ ...accounts, current: true }), record, context)).toEqual({ domain: [["company_ids", "parent_of", 1]], context });
+  // no rule, no restriction
+  expect(relationQuery({ ...checked(accounts), companyRule: undefined }, record, context)).toEqual({ domain: [], context });
+});
+
+test("the company of the document comes first in a picker's request, and none is left out", async () => {
+  const { relationQuery } = await import("../src/client/field-relations.js");
+  const context = { allowed_company_ids: [1, 2, 3], lang: "en_US" }, record = { company_id: 3 };
+  expect(relationQuery(checked(locations), record, context).context).toEqual({ allowed_company_ids: [3, 1, 2], lang: "en_US" });
+  expect(context.allowed_company_ids).toEqual([1, 2, 3]);
+  // the user does not work in the document's company: the list stays, and a search that would have to start at an unreadable company is not sent
+  expect(relationQuery(checked(locations), { company_id: 9 }, context)).toEqual({ domain: ["|", ["company_id", "=", false], ["company_id", "parent_of", 9]], context });
+  expect(relationQuery(checked(accounts), { company_id: 9 }, context)).toEqual({ domain: [], context });
+  // a caller that only wants the context of the lines gets the page's
+  expect(relationQuery(checked(accounts), record, context, [], "context")).toEqual({ domain: [], context });
+});
+
+test("a picker without a known company keeps its choices", async () => {
+  const { relationQuery } = await import("../src/client/field-relations.js");
+  const context = { allowed_company_ids: [1, 2] }, parent = { company_id: { id: 2 } };
+  // whatever the rule: `parent_of` refuses an empty value, so none may be sent
+  for (const field of ["company_id", "company_ids"] as const) for (const parents of [true, false]) for (const values of [{}, { company_id: false }, { company_id: null }]) {
+    expect(relationQuery(checked({ field, parents, current: false }), values, context)).toEqual({ domain: [], context });
+  }
+  // a line that does not know its company yet takes the one of its document
+  expect(relationQuery(checked(accounts), {}, context, [], "both", parent).domain).toEqual([["company_ids", "parent_of", 2]]);
+  expect(relationQuery(checked(accounts), { company_id: 1 }, context, [], "both", parent).domain).toEqual([["company_ids", "parent_of", 1]]);
+  // a line known to have no company is not given one
+  expect(relationQuery(checked(accounts), { company_id: false }, context, [], "both", parent)).toEqual({ domain: [], context });
+  // no current company in the context
+  for (const rule of [accounts, locations]) expect(relationQuery(checked({ ...rule, current: true }), {}, {})).toEqual({ domain: [], context: {} });
+});
+
+test("the company rule is added to the domain of the view", async () => {
+  const { relationQuery } = await import("../src/client/field-relations.js");
+  const str = (value: string) => ({ kind: "literal" as const, value: { kind: "str" as const, value } });
+  // ['|', ('type', '=', 'a'), ('type', '=', 'b')]
+  const domain = { schema: 1, nodes: [str("|"), str("type"), str("="), str("a"), { kind: "tuple" as const, items: [1, 2, 3] }, str("type"), str("="), str("b"), { kind: "tuple" as const, items: [5, 6, 7] }, { kind: "list" as const, items: [0, 4, 8] }] };
+  expect(relationQuery(checked(accounts, { options: { domain } }), { company_id: 1 }, { allowed_company_ids: [1] }).domain)
+    .toEqual(["|", ["type", "=", "a"], ["type", "=", "b"], ["company_ids", "parent_of", 1]]);
+});
+
+test.each(["many2one", "many2many"] as const)("a %s picker sends the company rule with its search, its full picker and a new name", async kind => {
+  const { resolveFieldWidget } = await import("../src/client/registry.js");
+  const { MessageServices } = await import("../src/client/messages.js");
+  Object.defineProperty(HTMLDialogElement.prototype, "showModal", { configurable: true, value: function (this: HTMLDialogElement) { this.open = true; } });
+  Object.defineProperty(HTMLDialogElement.prototype, "close", { configurable: true, value: function (this: HTMLDialogElement) { this.open = false; } });
+  const calls: { path: string; body: Record<string, unknown> }[] = [];
+  const rpc = new RpcClient(async (path, init) => {
+    calls.push({ path: String(path), body: JSON.parse(String(init?.body)) as Record<string, unknown> });
+    const answer = String(path).endsWith("/name_create") ? [8, "Paper"] : String(path).endsWith("/web_name_search") ? [{ id: 7, display_name: "Paperclips" }] : {};
+    return new Response(JSON.stringify(answer), { headers: { "Content-Type": "application/json" } });
+  }, () => {});
+  const messages = new MessageServices(document.body, () => {});
+  const field = { ...checked(accounts), kind, name: "target_id" };
+  const handle = resolveFieldWidget(kind, "form").render({ messages, field, value: false, values: {}, parentValues: { company_id: { id: 2 } }, fields: [field], rpc, context: { allowed_company_ids: [1, 2] }, change: () => {}, run: job => { void job(); }, report: () => {} });
+  document.body.append(handle.node);
+  const sent = { domain: [["company_ids", "parent_of", 2]], context: { allowed_company_ids: [2, 1] } };
+  const input = handle.node.querySelector<HTMLInputElement>("input")!; input.value = "Paper"; input.dispatchEvent(new Event("input"));
+  const option = async (label: string): Promise<HTMLElement> => {
+    let found: HTMLElement | undefined;
+    for (let tries = 0; !found && tries < 100; tries++) {
+      await new Promise(done => setTimeout(done, 10));
+      found = [...document.querySelectorAll<HTMLElement>("[role=option]")].find(item => item.textContent?.includes(label));
+    }
+    return found!;
+  };
+  (await option('Create "Paper"')).click();
+  await new Promise(done => setTimeout(done, 20));
+  const searches = (): Record<string, unknown>[] => calls.filter(call => call.path.endsWith("/web_name_search")).map(call => call.body);
+  expect(searches()[0]).toMatchObject(sent);
+  // a quick-created record belongs to the company of the document
+  expect(calls.find(call => call.path.endsWith("/name_create"))?.body).toMatchObject({ name: "Paper", context: sent.context });
+  input.value = "Paper"; input.dispatchEvent(new Event("input"));
+  (await option("Search more…")).click();
+  const full = (): Record<string, unknown> | undefined => searches().find(body => body["limit"] === 80);
+  for (let tries = 0; !full() && tries < 100; tries++) await new Promise(done => setTimeout(done, 10));
+  expect(full()).toMatchObject(sent);
+  handle.dispose(); messages.dispose();
+});
+
+test("radio choices follow the company rule", async () => {
+  const { resolveFieldWidget } = await import("../src/client/registry.js");
+  const bodies: Record<string, unknown>[] = [];
+  const rpc = new RpcClient(async (_path, init) => {
+    bodies.push(JSON.parse(String(init?.body)) as Record<string, unknown>);
+    return new Response(JSON.stringify({ length: 0, records: [] }), { headers: { "Content-Type": "application/json" } });
+  }, () => {});
+  const field = checked(accounts, { widget: "radio" });
+  const handle = resolveFieldWidget("radio", "form").render({ field, value: false, values: {}, parentValues: { company_id: 2 }, fields: [field], rpc, context: { allowed_company_ids: [1, 2] }, change: () => {}, run: job => { void job(); }, report: error => { throw error; } });
+  await new Promise(done => setTimeout(done, 10));
+  expect(bodies[0]).toMatchObject({ domain: [["company_ids", "parent_of", 2]], context: { allowed_company_ids: [2, 1] } });
+  handle.dispose();
 });

@@ -22,6 +22,9 @@ pub struct LeaveType {
     pub needs_balance: bool,
     #[field(boolean, string = "Additional HR approval")]
     pub needs_hr: bool,
+    /// Payroll reads the approved hours of these types apart from paid leave.
+    #[field(boolean, default = false)]
+    pub unpaid: bool,
 }
 
 #[model(name = "hr.leave.interval", description = "Weekly Working Interval", company_access = parent(edge = "schedule_id"), rec_name = "schedule_id", constraints=[("_bounds","CHECK(weekday BETWEEN 1 AND 7 AND start_minute >= 0 AND end_minute <= 1440 AND start_minute < end_minute)","Enter a valid working interval and weekday.")])]
@@ -79,7 +82,7 @@ pub struct Holiday {
     pub source: Option<Arc<str>>,
 }
 
-#[model(name = "hr.leave.import", description = "Holiday Calendar Import", check_company_auto = true, company_access = direct(field = "company_id", branch = "exact", empty = "deny"))]
+#[model(name = "hr.leave.import", description = "Holiday Calendar Import", kind = "transient", transient_max_age_seconds = 3600, check_company_auto = true, company_access = direct(field = "company_id", branch = "exact", empty = "deny"))]
 pub struct Import {
     #[field(char, required, default = "Import holidays")]
     pub name: Option<Arc<str>>,

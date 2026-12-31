@@ -133,7 +133,8 @@ async fn grant_reporting_projections(tx: &mut Transaction, role: &str) -> Result
              UNION ALL
              SELECT c.relacl, c.relowner FROM pg_catalog.pg_class c
              JOIN pg_catalog.pg_namespace n ON n.oid=c.relnamespace
-             WHERE n.nspname='erp_htap' AND c.relname IN ('account_move','account_move_line')
+             WHERE n.nspname='erp_htap' AND c.relname IN ('account_move','account_move_line',
+                'account_move_daily','account_move_line_daily','account_bank_statement_line_daily')
          )
          SELECT DISTINCT r.rolname::text FROM grants g
          CROSS JOIN LATERAL pg_catalog.aclexplode(g.acl) a
@@ -156,6 +157,32 @@ async fn grant_reporting_projections(tx: &mut Transaction, role: &str) -> Result
         "REVOKE ALL ON SCHEMA erp_htap FROM {readers};
          REVOKE ALL ON erp_htap.account_move, erp_htap.account_move_line FROM {readers};"
     );
+    // Older installations have only the partitioned projections.
+    for row in tx
+        .query(
+            "SELECT d.relname::text, NOT s.relrowsecurity AND
+                pg_catalog.has_table_privilege($1::text::name,s.oid,'SELECT')
+         FROM pg_catalog.pg_class d
+         JOIN pg_catalog.pg_class s ON d.relname::text=s.relname::text||'_daily'
+         WHERE d.relnamespace='erp_htap'::regnamespace AND s.relnamespace='public'::regnamespace
+           AND s.relname IN ('account_move','account_move_line','account_bank_statement_line')",
+            &[&role],
+        )
+        .await?
+    {
+        let table: String = row
+            .try_get(0)
+            .map_err(|e| erp_fields::Error::db("invalid daily projection").with_source(e))?;
+        let allowed: bool = row
+            .try_get(1)
+            .map_err(|e| erp_fields::Error::db("invalid daily grant").with_source(e))?;
+        let table = erp_sql::quote(&table);
+        grants.push_str(&format!("REVOKE ALL ON erp_htap.{table} FROM {readers};"));
+        if allowed {
+            let reader = erp_sql::quote(role);
+            grants.push_str(&format!("GRANT SELECT ON erp_htap.{table} TO {reader};"));
+        }
+    }
     let sources = tx
         .query(
             "SELECT c.relname::text FROM pg_catalog.pg_class c

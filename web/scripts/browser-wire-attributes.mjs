@@ -75,7 +75,7 @@ let browser,page;
 const count=method=>calls.filter(call=>call.path.endsWith('/'+method)).length;
 try{
  browser=await chromium.launch({headless:true,...(process.env.CHROME_BIN?{executablePath:process.env.CHROME_BIN}:{})});
- page=await browser.newPage();page.on('pageerror',error=>errors.push(error.message));
+ page=await browser.newPage({timezoneId:'UTC'});page.on('pageerror',error=>errors.push(error.message));
  // Emulate browser permission observation without requesting notification permission.
  await page.addInitScript(()=>{let permission='denied';Object.defineProperty(Notification,'permission',{configurable:true,get:()=>permission});window.fixturePermission=value=>{permission=value;window.dispatchEvent(new Event('focus'));};});
  for(const theme of ['light','dark'])for(const width of [1440,820,390]){

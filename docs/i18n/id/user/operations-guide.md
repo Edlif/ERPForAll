@@ -8,7 +8,7 @@ kind: "task"
 module: "base"
 version: "next"
 lang: "id"
-source_hash: "af9927713abf04b498013b8458e4b7f1732a31155d9831f25d0a6d77db346e94"
+source_hash: "b7b90a0b667e6f14d1946e297d1c9179a7aa4151b82c687451095036ecac59bb"
 models: []
 rpc: []
 spec_ids: []
@@ -42,6 +42,7 @@ Buka panah di sebelah kotak centang baris atau tekan Shift+F10 pada sel. Kelompo
 | **Akuntansi & Keuangan** | Mengatur Bagan Akun (Chart of Accounts), jurnal, pajak, periode fiskal, dan entri jurnal manual | [Pengaturan Akuntansi & Buku Besar](accounting-setup-and-ledger.md) |
 | **Akuntansi & Keuangan** | Membuat faktur pelanggan, tagihan pemasok, pembayaran parsial/penuh, nota kredit, pembayaran massal, dan penagihan | [Faktur, Tagihan, dan Pembayaran](record-and-settle-invoices.md) |
 | **Akuntansi & Keuangan** | Mengimpor atau mencatat rekening koran dan merekonsiliasi baris kas/bank | [Rekening Koran & Rekonsiliasi Bank](accounting-bank-reconciliation.md) |
+| **Akuntansi & Keuangan** | Meninjau entri terposting yang mungkin salah: jumlah dan akun yang tidak biasa, duplikat dokumen pemasok, serta rekening bank pemasok yang berubah | [Anomali Akuntansi](accounting-exceptions.md) |
 | **Akuntansi & Keuangan** | Menjalankan Neraca, Laba Rugi, Buku Besar, Arus Kas, Umur Piutang/Utang, drill-down, dan ekspor PDF/XLSX | [Laporan Keuangan & Pelaporan](read-financial-reports.md) |
 | **Akuntansi & Keuangan** | Mengelola Pusat Biaya (Cost Center), alokasi SKF, Anggaran dengan AVC real-time, serta Aset Tetap & CIP | [Controlling, Anggaran & Aset Tetap](accounting-controlling-budgets-assets.md) |
 | **Akuntansi & Keuangan** | Menjalankan konsolidasi grup multi-perusahaan lengkap dengan selisih kurs (CTA), eliminasi antarperusahaan, dan NCI | [Konsolidasi Multi-Perusahaan](accounting-consolidation.md) |

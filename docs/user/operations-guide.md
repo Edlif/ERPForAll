@@ -41,6 +41,7 @@ Open the arrow next to a row checkbox or press Shift+F10 on a cell. The Actions 
 | **Accounting & Finance** | Configure Chart of Accounts, journals, taxes, fiscal periods, and post manual journal entries | [Accounting Setup & General Ledger](accounting-setup-and-ledger.md) |
 | **Accounting & Finance** | Issue customer invoices, record vendor bills, register partial/full payments, credit notes, batch payments, and follow-ups | [Invoices, Bills, and Payments](record-and-settle-invoices.md) |
 | **Accounting & Finance** | Import or record bank statements and reconcile liquidity lines against open entries | [Bank Statements & Reconciliation](accounting-bank-reconciliation.md) |
+| **Accounting & Finance** | Review posted entries that may be wrong: unusual amounts and accounts, duplicate vendor documents, and changed vendor bank accounts | [Accounting Exceptions](accounting-exceptions.md) |
 | **Accounting & Finance** | Run Balance Sheet, Profit & Loss, General Ledger, Cash Flow, Aged Receivable/Payable, drill down, and export PDF/XLSX | [Financial Statements & Reporting](read-financial-reports.md) |
 | **Accounting & Finance** | Manage Cost Centers, SKF allocations, Budgets with real-time AVC, and Fixed Assets / CIP depreciation | [Controlling, Budgets & Fixed Assets](accounting-controlling-budgets-assets.md) |
 | **Accounting & Finance** | Run multi-company group consolidation with FX CTA, intercompany eliminations, and NCI | [Multi-Company Consolidation](accounting-consolidation.md) |

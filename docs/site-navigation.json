@@ -30,6 +30,7 @@
         {"page": "user/accounting-setup-and-ledger", "label": "Setup, CoA & journal entries"},
         {"page": "user/record-and-settle-invoices", "label": "Invoices, bills & payments"},
         {"page": "user/accounting-bank-reconciliation", "label": "Bank reconciliation"},
+        {"page": "user/accounting-exceptions", "label": "Accounting exceptions"},
         {"page": "user/read-financial-reports", "label": "Financial reports & export"},
         {"page": "user/accounting-controlling-budgets-assets", "label": "Controlling, budgets & assets"},
         {"page": "user/accounting-consolidation", "label": "Multi-company consolidation"},

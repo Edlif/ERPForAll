@@ -32,6 +32,8 @@
               <field name="tax_ids" widget="many2many_tags"/>
               <field name="non_trade"/>
               <field name="cost_center_policy" feature_group="account.group_cost_center_controlling"/>
+              <field name="bill_asset_category_id" feature_group="account.group_asset_cip" invisible="account_type != 'asset_fixed'"
+                     domain="[('account_asset_id', '=', id), ('asset_type', '=', 'normal'), ('active', '=', True)]"/>
               <field name="currency_id"/>
             </group>
             <group>

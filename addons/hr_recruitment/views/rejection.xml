@@ -1,0 +1,58 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: MIT OR Apache-2.0 -->
+<erp>
+  <record id="reject_form" model="ir.ui.view">
+    <field name="name">hr.applicant.reject.wizard.form</field><field name="model">hr.applicant.reject.wizard</field>
+    <field name="arch" type="xml">
+      <form string="Reject Application">
+        <sheet>
+          <group>
+            <field name="applicant_id"/>
+            <field name="reject_reason_id" options="{'no_create': True, 'no_open': True}"/>
+            <field name="note" placeholder="Optional explanation"/>
+          </group>
+        </sheet>
+        <footer>
+          <button name="action_confirm" type="object" string="Reject" class="btn-primary"/>
+          <button special="cancel" string="Cancel" data-hotkey="x" class="btn-secondary"/>
+        </footer>
+      </form>
+    </field>
+  </record>
+
+  <record id="reject_reason_list" model="ir.ui.view">
+    <field name="name">hr.applicant.reject.reason.list</field><field name="model">hr.applicant.reject.reason</field>
+    <field name="arch" type="xml">
+      <list string="Rejection Reasons">
+        <field name="sequence"/><field name="name"/><field name="active"/>
+      </list>
+    </field>
+  </record>
+  <record id="reject_reason_form" model="ir.ui.view">
+    <field name="name">hr.applicant.reject.reason.form</field><field name="model">hr.applicant.reject.reason</field>
+    <field name="arch" type="xml">
+      <form string="Rejection Reason">
+        <sheet>
+          <field name="active" invisible="1"/>
+          <widget name="web_ribbon" title="Archived" bg_color="bg-danger" invisible="active"/>
+          <div class="oe_title"><h1><field name="name"/></h1></div>
+          <group><field name="sequence"/></group>
+        </sheet>
+      </form>
+    </field>
+  </record>
+  <record id="reject_reason_search" model="ir.ui.view">
+    <field name="name">hr.applicant.reject.reason.search</field><field name="model">hr.applicant.reject.reason</field>
+    <field name="arch" type="xml">
+      <search string="Rejection Reasons">
+        <field name="name"/>
+        <filter name="inactive" string="Archived" domain="[('active', '=', False)]"/>
+      </search>
+    </field>
+  </record>
+  <record id="reject_reasons" model="ir.actions.act_window">
+    <field name="name">Rejection Reasons</field><field name="res_model">hr.applicant.reject.reason</field>
+    <field name="view_mode">list,form</field><field name="search_view_id" ref="reject_reason_search"/>
+    <field name="help">Add the reasons that HR staff choose from when they reject an application. Archive a reason that is no longer used: the applications rejected for it keep it.</field>
+  </record>
+</erp>

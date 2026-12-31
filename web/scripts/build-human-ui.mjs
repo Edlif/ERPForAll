@@ -6,6 +6,7 @@ import { createHash } from "node:crypto";
 import { fileURLToPath } from "node:url";
 import path from "node:path";
 import { build } from "esbuild";
+import { xlsxWorker } from "./xlsx-worker.mjs";
 const root = fileURLToPath(new URL("../../", import.meta.url));
 const args = process.argv.slice(2);
 const options = new Map();
@@ -93,6 +94,7 @@ if (diagnostics) process.stderr.write(diagnostics); // Source-mode builds report
 const templateEntry = [...modules.keys()].map((name, i) => `import * as t${i} from ${JSON.stringify(name)};`).join("\n") + `\nexport const templates = [${[...modules.keys()].map((_, i) => `t${i}`).join(",")}];`;
 const bootEntry = entries.map(entry => `import ${JSON.stringify(entry)};`).join("\n") + `\nimport {boot} from ${JSON.stringify(path.join(root, "addons/web/static/src/client/index.ts"))}; void boot();`;
 const output = await build({
+  define: await xlsxWorker(),
   entryPoints: ["@erpforall/human-entry"], alias: { "@erpforall/client": path.join(root, "addons/web/static/src/client/public.ts") }, bundle: true, write: false, format: "esm", platform: "browser", target: "es2023", minify: true,
   plugins: [{ name: "trusted-elang-templates", setup(plugin) {
     plugin.onResolve({ filter: /^@erpforall\/human-entry$/ }, () => ({ path: "boot", namespace: "elang-compiled" }));

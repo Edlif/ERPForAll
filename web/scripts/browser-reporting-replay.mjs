@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import { mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { chromium } from "playwright";
+import "./browser-utc.mjs";
 
 let input = "";
 for await (const chunk of process.stdin) input += chunk;
@@ -56,7 +57,8 @@ try {
     page.waitForResponse(response => new URL(response.url()).pathname.endsWith("/erp_report_drill")),
     row("Visible20").locator("[data-drill]").first().click(),
   ]);
-  assert.equal(drill.status(), 200, await drill.text());
+  // Chrome may already have dropped the body of an answer the client has used: read it only to explain a refusal.
+  if (drill.status() !== 200) assert.fail(`${drill.status()} ${await drill.text()}`);
   await page.locator(".report-table").waitFor({ state: "detached" });
   await page.getByText("Visible20", { exact: true }).waitFor();
   await page.locator(".breadcrumb-origin").click();
@@ -71,7 +73,7 @@ try {
     ]);
     assert.equal(exportResponse.status(), 200);
     const request = exportResponse.request().postDataJSON();
-    assert.deepEqual(Object.keys(request).sort(), ["format", "options", "report"]);
+    assert.deepEqual(Object.keys(request).sort(), ["context", "format", "options", "report"]);
     assert.equal(request.format, format);
     assert.deepEqual(request.options.loaded_pages, Object.fromEntries(branchKeys.map(key => [key, 1])));
     assert.equal(download.suggestedFilename(), "Fixture Stock." + format);

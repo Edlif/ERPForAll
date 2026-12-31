@@ -5,6 +5,7 @@ import { randomBytes, randomUUID } from "node:crypto";
 import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
 import { chromium } from "playwright";
+import "./browser-utc.mjs";
 
 let input = "";
 for await (const chunk of process.stdin) input += chunk;
@@ -106,7 +107,7 @@ async function staff(admin, company, schedule, role, groupIds, parent) {
     company_ids: [[6, 0, [company]]],
     group_ids: [[6, 0, groupIds]],
     lang: "en_US",
-    tz: "Asia/Jakarta",
+    tz: "UTC",
   });
   const employee = await create(admin, "hr.employee", {
     name,

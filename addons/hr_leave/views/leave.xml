@@ -9,7 +9,6 @@
     <field name="name">request_form</field><field name="model">hr.leave.request</field>
     <field name="arch" type="xml"><form string="Leave request">
       <header>
-        <button name="action_preview" type="object" string="Preview duration and balance" invisible="not may_submit"/>
         <button name="action_submit" type="object" string="Submit request" invisible="not may_submit"/>
         <button name="action_approve" type="object" string="Approve" invisible="not may_review"/>
         <button name="action_decline_with_reason" type="object" string="Decline" prompt="text" prompt-label="Reason for declining" prompt-required="1" prompt-max="2000" invisible="not may_review"/>
@@ -24,7 +23,7 @@
         <field name="start_on" readonly="state != 'draft'"/><field name="end_on" readonly="state != 'draft'"/><field name="unit" readonly="state != 'draft'"/>
         <field name="start_minute" string="From" widget="hr_leave.clock" invisible="unit != 'hours'" readonly="state != 'draft'"/><field name="end_minute" string="Until" widget="hr_leave.clock" invisible="unit != 'hours'" readonly="state != 'draft'"/>
         <field name="reason" readonly="state != 'draft'"/><field name="evidence" readonly="state != 'draft'"/>
-      </group><group string="Duration and balance"><field name="minutes" readonly="1"/><field name="summary" readonly="1" invisible="not summary"/></group>
+      </group><group string="Duration and balance"><field name="minutes" readonly="1" invisible="state == 'draft'"/><field name="summary" readonly="1" invisible="state != 'draft' and not summary"/></group>
       <group><field name="audit" readonly="1" invisible="state == 'draft'"/></group></sheet>
     </form></field>
   </record>
@@ -88,11 +87,11 @@
   </record>
   <record id="type_list" model="ir.ui.view">
     <field name="name">type_list</field><field name="model">hr.leave.type</field>
-    <field name="arch" type="xml"><list string="Leave types"><field name="name"/><field name="company_id"/><field name="needs_balance"/><field name="hr_first"/><field name="needs_hr"/></list></field>
+    <field name="arch" type="xml"><list string="Leave types"><field name="name"/><field name="company_id"/><field name="unpaid"/><field name="needs_balance"/><field name="hr_first"/><field name="needs_hr"/></list></field>
   </record>
   <record id="type_form" model="ir.ui.view">
     <field name="name">type_form</field><field name="model">hr.leave.type</field>
-    <field name="arch" type="xml"><form string="Leave types"><sheet><group><field name="name"/><field name="company_id"/><field name="needs_balance"/><field name="hr_first"/><field name="needs_hr"/><field name="active"/></group></sheet></form></field>
+    <field name="arch" type="xml"><form string="Leave types"><sheet><group><field name="name"/><field name="company_id"/><field name="unpaid" help="Payroll receives the approved hours of this type as unpaid leave. The Indonesian salary rules deduct them from the basic wage; in your own salary rules a formula deducts them."/><field name="needs_balance"/><field name="hr_first"/><field name="needs_hr"/><field name="active"/></group></sheet></form></field>
   </record>
   <record id="type_action" model="ir.actions.act_window">
     <field name="name">Leave types</field><field name="res_model">hr.leave.type</field>

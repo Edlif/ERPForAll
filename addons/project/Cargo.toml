@@ -8,6 +8,7 @@ publish = false
 
 [dependencies]
 erp-addon-base.workspace = true
+erp-addon-mail.workspace = true
 erp-sdk.workspace = true
 
 [lints]
@@ -17,7 +18,6 @@ workspace = true
 erp-addon-base.workspace = true
 erp-addon-web.workspace = true
 erp-addon-web-gantt.workspace = true
-erp-addon-mail.workspace = true
 erp-testkit.workspace = true
 tokio = { workspace = true, features = ["macros", "rt"] }
 toml.workspace = true

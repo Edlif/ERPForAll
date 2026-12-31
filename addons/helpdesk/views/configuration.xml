@@ -8,7 +8,9 @@
       <list string="Support teams">
         <field name="name"/>
         <field name="company_id"/>
-        <field name="portal_enabled"/>
+        <field name="portal_enabled" width="[200px]"/>
+        <field name="employee_enabled" width="[200px]"/>
+        <field name="members_only" width="[200px]"/>
         <field name="active"/>
       </list>
     </field>
@@ -21,6 +23,9 @@
         <field name="name"/>
         <field name="company_id"/>
         <field name="portal_enabled"/>
+        <field name="employee_enabled"/>
+        <field name="email_opened"/>
+        <field name="members_only"/>
         <field name="active"/>
         <field name="member_ids" widget="many2many_tags" readonly="1"/>
         <field name="timezone"/>
@@ -30,7 +35,9 @@
         <field name="response_minutes"/>
         <field name="resolution_minutes"/>
         <field name="update_minutes"/>
+        <field name="manual_assignment"/>
         <field name="pause_waiting"/>
+        <field name="waiting_days"/>
       </group></sheet></form>
     </field>
   </record>
@@ -67,6 +74,49 @@
     <field name="res_model">helpdesk.stage</field>
     <field name="view_mode">list,form</field>
     <field name="view_id" ref="view_stage_list"/>
+  </record>
+  <record id="view_type_list" model="ir.ui.view">
+    <field name="name">view_type_list</field>
+    <field name="model">helpdesk.type</field>
+    <field name="arch" type="xml">
+      <list string="Ticket types">
+        <field name="sequence"/>
+        <field name="name"/>
+        <field name="active"/>
+      </list>
+    </field>
+  </record>
+  <record id="view_type_form" model="ir.ui.view">
+    <field name="name">view_type_form</field>
+    <field name="model">helpdesk.type</field>
+    <field name="arch" type="xml">
+      <form string="Ticket types"><sheet>
+        <field name="active" invisible="1"/>
+        <widget name="web_ribbon" title="Archived" bg_color="bg-danger" invisible="active"/>
+        <group>
+          <field name="sequence"/>
+          <field name="name"/>
+        </group>
+      </sheet></form>
+    </field>
+  </record>
+  <record id="view_type_search" model="ir.ui.view">
+    <field name="name">view_type_search</field>
+    <field name="model">helpdesk.type</field>
+    <field name="arch" type="xml">
+      <search string="Ticket types">
+        <field name="name"/>
+        <filter name="inactive" string="Archived" domain="[('active','=',False)]"/>
+      </search>
+    </field>
+  </record>
+  <record id="action_type" model="ir.actions.act_window">
+    <field name="name">Ticket types</field>
+    <field name="res_model">helpdesk.type</field>
+    <field name="view_mode">list,form</field>
+    <field name="view_id" ref="view_type_list"/>
+    <field name="search_view_id" ref="view_type_search"/>
+    <field name="help">Add the kinds of request to report on, such as Question, Problem or Change request. Agents choose one on the ticket.</field>
   </record>
   <record id="view_tag_list" model="ir.ui.view">
     <field name="name">view_tag_list</field>
@@ -129,8 +179,17 @@
     <field name="arch" type="xml"><form><sheet><group>
       <field name="team_id" readonly="1"/><field name="ticket_id" invisible="1"/><field name="tag_id" invisible="1"/>
       <field name="directory" invisible="1" readonly="1"/><field name="current_staff" readonly="1"/>
-      <field name="agent_key" widget="helpdesk.agent_picker"/><field name="remove" invisible="ticket_id"/>
+      <field name="remove" invisible="ticket_id and not current_staff"/>
+      <field name="agent_key" widget="helpdesk.agent_picker" invisible="ticket_id and remove"/>
     </group></sheet><footer><button type="object" name="action_apply" string="Apply" class="btn-primary"/>
+      <button special="cancel" string="Cancel"/></footer></form></field>
+  </record>
+  <record id="view_handover_form" model="ir.ui.view">
+    <field name="name">Move to another team</field><field name="model">helpdesk.handover</field>
+    <field name="arch" type="xml"><form><sheet><group>
+      <field name="ticket_id" readonly="1"/><field name="company_id" invisible="1" readonly="1"/>
+      <field name="team_id" domain="[('company_id','=',company_id)]" options="{'no_create': True}"/>
+    </group></sheet><footer><button type="object" name="action_apply" string="Move" class="btn-primary"/>
       <button special="cancel" string="Cancel"/></footer></form></field>
   </record>
 </erp>

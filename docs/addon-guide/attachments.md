@@ -149,10 +149,10 @@ async fn attach(tx: &mut Transaction, partner: i64, upload: UploadId) -> Result<
 
 `create` checks write access to every parent record once per model, links the content, and inserts
 the rows. Linking is one set-based step per batch: the upload is consumed (unexpired, same subject and
-actor, single use), the blob row of the digest is found or inserted (a unique key on the SHA-256, so two
+actor, single use), the blob row of the digest is found or inserted (a unique index on the SHA-256, so two
 nodes storing the same bytes at once end with one blob and no race), and a blob that garbage collection
-had marked is revived only after its bytes are proved present. A rolled-back transaction leaves the
-upload usable again.
+had marked is revived only after its bytes are proved present. A blob that a sweep has started to remove
+is not used again: the file gets a new blob. A rolled-back transaction leaves the upload usable again.
 
 `create_unique` is Odoo's: it reuses an attachment of the same content and type that the caller may
 write, else creates one.
@@ -247,11 +247,20 @@ and `?download=true` for the download link. What the route does (SPEC-BASE-175):
 
 - it needs a signed-in browser session (`401` without one; an `Authorization` header is `401` for
   now, bearer reads come later); only `GET` and `HEAD` (`405` with `Allow: GET, HEAD`);
-- only internal users are served: a portal or public caller gets the `404` (SPEC-BASE-150; portal reads
-  come with link principals). The read check is the one of "Who may see a file" below, run under the
+- an internal user is served after the read check of "Who may see a file" below, run under the
   caller's principal in the session's transaction before anything else. No company selection is needed in the URL: a session
   reads with all of the user's allowed companies. A missing id, a refused read, a record of another
   company, a URL attachment and one without stored content all answer the same `404`;
+- a portal user is served only when the model of the parent record opts in with the private method
+  `_can_read_portal_attachment(attachment_id)` and it returns true for this file; any other portal or
+  public caller gets the `404` (SPEC-BASE-150). The method decides in the record's own company, if
+  that is one of the session's companies, and not in the first of them: a customer of two companies
+  would otherwise lose the files of the second. `addons/helpdesk/src/portal/original_files.rs` is an
+  example;
+- for an internal user whose read check fails, the same method decides, since an employee can be the
+  customer of a record they cannot open, or be named in a message on a record that keeps its files
+  private. It is asked only for a person's own session, never for an API
+  key or an agent;
 - the transaction ends before any byte is read; one byte range is `206`, several, malformed or
   unsatisfiable ranges are `416` naming the reason, and `If-Range` returns the whole file (there is
   no `ETag` yet);
@@ -271,6 +280,38 @@ caller's transaction, does the check itself and returns `ContentLookup::Found` w
 and opens the bytes). There is no entry that returns bytes by id without the check. Not in this
 route yet: `/web/image`, model/id/field paths, `access_token` and public files, URL-attachment
 redirects.
+
+<a id="preview-a-spreadsheet"></a>
+### Preview a spreadsheet
+
+Open a stored XLSX from the chatter attachment panel or **Preview** in Documents. The document
+viewer lists visible worksheets. Use **Sheet** to switch, scroll the table on narrow screens and
+choose **Download** for the original. Close or Escape returns focus to the opener. Shift with a
+left or right arrow moves between files while the document area has focus.
+
+The preview displays plain text, raw numbers (including date serials) and saved formula results,
+which can be stale. A formula without a saved result is labelled. The viewer never calculates,
+follows links, loads remote resources or executes macros. It omits formatting, charts and images.
+Only rows 1–100, columns A–Z and up to 512 UTF-16 units per cell are displayed. The viewer flags
+truncation. Hidden rows and columns inside a visible sheet are included. Hiding data in a workbook
+does not restrict access to the original file.
+
+Each open, sheet selection or retry reads the attachment again through the authenticated content
+route above. No business records are written and no workbook data is saved in browser storage.
+Switching files or closing the dialog cancels pending work. The server still serves XLSX as a
+download. A worker reads the bytes locally, including a file named `.xlsx` detected as ZIP or
+generic binary, only after validating the package structure. No separate preview service or
+database migration is needed. Rebuild the client assets to upgrade.
+
+The reader accepts ordinary UTF-8 XLSX parts in a single ZIP archive using stored or DEFLATE entries.
+It allows 8 MiB compressed, 32 MiB expanded, 12 MiB per part, 256 entries and 32 worksheets.
+The selected sheet may have up to 100,000 row records and 250,000 cells. The shared string table
+may have 100,000 entries. Each input string is limited to 32,768 UTF-16 units. A five-second worker
+deadline bounds parsing. For invalid, protected, unsupported or oversized files the viewer explains
+the failure and offers the original download where permitted. A refused or missing attachment
+shows no workbook contents. To exercise the viewer with synthetic files under the shell policy,
+run `CLIENT_BROWSER_OUTPUT="$(mktemp -d)" node scripts/browser-document-viewer.mjs` inside `web/`
+with the web toolchain enabled.
 
 <a id="move-copy-and-unlink"></a>
 ## Move, copy and unlink by record
@@ -301,7 +342,9 @@ attachment is allowed when the caller may read (write, for create, write and del
 field-bound one needs access to that field too, except for the system group; a standalone one belongs
 to its creator and the system group; a parent that no longer exists, whose model is not installed, or
 that is security data is denied, and a missing attachment looks the same as a refused one. Checks are
-explicit and batched, one per parent model per call.
+explicit and batched, one per parent model per call. A model whose records have more readers than its
+files may have registers its name in `attachments::PRIVATE_FILES`: then reading a file, listing the
+files of a record and the file panel of the chatter need write access on that record.
 
 Until the compiled parent-access rule lands, the generic ORM `search` and `read` of `ir.attachment`
 are limited: the system group sees everything, internal users see only the attachments they created,

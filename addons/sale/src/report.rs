@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 //! Sales Report provider (`sale.sales_report`): customer -> sales orders, read through the ORM as
-//! the caller (record rules and field groups apply), one company and one period, amounts in the
-//! company currency at each order's stored rate, orders paged per customer.
+//! the caller (record rules and field groups apply), one company and one period, confirmed orders
+//! only (quotations and cancelled orders are left out), amounts in the company currency at each
+//! order's stored rate, orders paged per customer. Also the line amounts and quantities that
+//! "Sales by Product" and the analysis views add up.
 //!
 //! Period: `date_order` is a datetime; the period's days are compared as dates, which the domain
 //! layer turns into midnight of the caller's timezone (`env.tz`), the ORM's own convention.
@@ -10,6 +12,7 @@ use std::collections::BTreeMap;
 
 use erp_addon_base::money::{CURRENCY_ROUNDING_MODE, CurrencyRounding, RoundingTable};
 use erp_addon_reporting::{
+    company_currency::company_amounts,
     definition::ReportDef,
     line::{
         Cell as ReportCell, CellKind, DrillTarget, ExpandPage, Expansion, Line, LineId, LineKind,
@@ -23,8 +26,10 @@ use erp_sdk::prelude::*;
 use erp_sdk::serde_json::{Value as Json, json};
 use erp_sdk::{BoxFuture, FieldType, Load, SearchOptions};
 
+use crate::line::SaleOrderLine;
+
 pub(crate) struct SalesReport;
-const SPEC: ProviderSpec = ProviderSpec::new("sale.sales_report", 3);
+const SPEC: ProviderSpec = ProviderSpec::new("sale.sales_report", 4);
 const ORDER: &str = "sale.order";
 
 fn invalid(msg: impl Into<String>) -> Error {
@@ -118,11 +123,11 @@ fn scope(options: &Options) -> Result<Scope> {
     })
 }
 
-/// The orders of the report (company, period, not cancelled), as a JSON domain.
+/// The orders of the report (company, period, confirmed), as a JSON domain.
 fn orders_json(s: &Scope) -> Json {
     json!([
         ["company_id", "=", s.company],
-        ["state", "!=", "cancel"],
+        ["state", "=", "sale"],
         ["date_order", ">=", day(s.from)],
         ["date_order", "<=", day(s.to)]
     ])
@@ -496,7 +501,7 @@ async fn top_lines(
             cx.tx(),
             ReadGroup::new(lines_domain(orders_json(&layout.scope))?)
                 .groupby(["order_partner_id"])
-                .aggregates(["product_uom_qty:sum"]),
+                .aggregates(["product_qty:sum"]),
         )
         .await?;
     for row in qty_groups.rows() {
@@ -612,7 +617,7 @@ async fn expand_partner(
                 cx.tx(),
                 ReadGroup::new(lines_domain(json!([["id", "in", ids]]))?)
                     .groupby(["order_id"])
-                    .aggregates(["product_uom_qty:sum"]),
+                    .aggregates(["product_qty:sum"]),
             )
             .await?;
         for row in groups.rows() {
@@ -792,6 +797,160 @@ impl ReportProvider for SalesReport {
 }
 
 erp_addon_reporting::provider_declarations!(SalesReport);
+
+#[methods(SaleOrderLine, addon = "sale")]
+impl SaleOrderLine {
+    #[compute(depends = ["product_id.uom_id", "product_uom_id", "product_uom_qty"])]
+    async fn _compute_product_qty(
+        this: &RecordSet<SaleOrderLine>,
+        tx: &mut Transaction,
+        out: &mut Assign<'_, SaleOrderLine>,
+    ) -> Result<()> {
+        let lines = this.as_records();
+        let quantities = erp_addon_product::packaging::product_quantities(
+            tx,
+            lines,
+            "product_uom_id",
+            "product_uom_qty",
+        )
+        .await?;
+        for (index, quantity) in quantities.into_iter().enumerate() {
+            out.set(index, SaleOrderLine::PRODUCT_QTY, quantity)?;
+        }
+        Ok(())
+    }
+
+    #[compute(depends = ["price_subtotal", "company_id", "order_id.currency_id", "order_id.currency_rate"])]
+    async fn _compute_price_subtotal_cc(
+        this: &RecordSet<SaleOrderLine>,
+        tx: &mut Transaction,
+        out: &mut Assign<'_, SaleOrderLine>,
+    ) -> Result<()> {
+        let amounts = company_amounts(tx, this.as_records(), "price_subtotal").await?;
+        for (index, amount) in amounts.into_iter().enumerate() {
+            out.set(index, SaleOrderLine::PRICE_SUBTOTAL_CC, amount)?;
+        }
+        Ok(())
+    }
+
+    #[compute(depends = ["margin", "company_id", "order_id.currency_id", "order_id.currency_rate"])]
+    async fn _compute_margin_cc(
+        this: &RecordSet<SaleOrderLine>,
+        tx: &mut Transaction,
+        out: &mut Assign<'_, SaleOrderLine>,
+    ) -> Result<()> {
+        let amounts = company_amounts(tx, this.as_records(), "margin").await?;
+        for (index, amount) in amounts.into_iter().enumerate() {
+            out.set(index, SaleOrderLine::MARGIN_CC, amount)?;
+        }
+        Ok(())
+    }
+}
+
+/// Add the columns before schema sync. Its ordinary stored compute would stamp
+/// the installer as the last editor of every historical order line.
+#[erp_sdk::migration(addon = "sale", version = "1.24", stage = pre)]
+async fn prepare_line_report_columns(
+    tx: &mut Transaction,
+    _from: &erp_sdk::migrations::SemverVersion,
+) -> Result<()> {
+    tx.execute(
+        "ALTER TABLE sale_order_line
+         ADD COLUMN IF NOT EXISTS product_qty numeric,
+         ADD COLUMN IF NOT EXISTS price_subtotal_cc numeric,
+         ADD COLUMN IF NOT EXISTS margin_cc numeric",
+        &[],
+    )
+    .await?;
+    Ok(())
+}
+
+/// Fill the new report columns after order rates gain their missing digits. A
+/// database already on 1.24 may have foreign amounts computed at the old rate.
+/// Only update report values, leaving manual prices and the line's audit intact.
+#[erp_sdk::migration(addon = "sale", version = "1.24.1", stage = post)]
+async fn revalue_foreign_lines(
+    tx: &mut Transaction,
+    _from: &erp_sdk::migrations::SemverVersion,
+) -> Result<()> {
+    tx.flush().await?;
+    let lines = tx.env().records("sale.order.line")?;
+    let mut after = 0_i64;
+    loop {
+        let rows = tx
+            .query(
+                "SELECT l.id FROM sale_order_line l
+             JOIN sale_order o ON o.id = l.order_id
+             JOIN res_company c ON c.id = o.company_id
+             WHERE l.id > $1 AND (l.product_qty IS NULL OR l.price_subtotal_cc IS NULL
+                 OR l.margin_cc IS NULL OR o.currency_id <> c.currency_id)
+             ORDER BY l.id LIMIT 512",
+                &[&after],
+            )
+            .await?;
+        let ids: Vec<i64> = rows
+            .iter()
+            .map(|row| {
+                row.try_get(0)
+                    .map_err(|e| Error::db("Reading sales report lines failed.").with_source(e))
+            })
+            .collect::<Result<_>>()?;
+        let Some(last) = ids.last() else { break };
+        after = *last;
+        let batch = lines.browse(ids.iter().copied())?;
+        let quantities = erp_addon_product::packaging::product_quantities(
+            tx,
+            &batch,
+            "product_uom_id",
+            "product_uom_qty",
+        )
+        .await?;
+        let subtotals = company_amounts(tx, &batch, "price_subtotal").await?;
+        let margins = company_amounts(tx, &batch, "margin").await?;
+        let updated = tx
+            .execute(
+                "UPDATE sale_order_line l SET product_qty = COALESCE(l.product_qty, v.qty),
+                    price_subtotal_cc = v.subtotal, margin_cc = v.margin
+             FROM unnest($1::bigint[], $2::numeric[], $3::numeric[], $4::numeric[])
+                AS v(id, qty, subtotal, margin)
+             WHERE l.id = v.id AND (l.product_qty IS NULL OR (l.price_subtotal_cc, l.margin_cc)
+                IS DISTINCT FROM (v.subtotal, v.margin))",
+                &[&ids, &quantities, &subtotals, &margins],
+            )
+            .await?;
+        if updated != 0 {
+            batch
+                .modified_external(tx, &["product_qty", "price_subtotal_cc", "margin_cc"])
+                .await?;
+        }
+    }
+    Ok(())
+}
+
+/// The definition of "Sales by Product" is `noupdate` data. Databases that installed it before get
+/// the order date instead of the day a line was typed, amounts in the company currency and
+/// quantities in the product's unit. A choice an administrator made instead stays.
+#[erp_sdk::migration(addon = "sale", version = "1.24", stage = post)]
+async fn correct_sales_by_product(
+    tx: &mut Transaction,
+    _from: &erp_sdk::migrations::SemverVersion,
+) -> Result<()> {
+    tx.execute(
+        "UPDATE reporting_report_expression e
+         SET date_field = CASE WHEN e.date_field = 'create_date' THEN 'date_order' ELSE e.date_field END,
+             field = CASE e.field WHEN 'product_uom_qty' THEN 'product_qty'
+                                  WHEN 'price_subtotal' THEN 'price_subtotal_cc'
+                                  WHEN 'margin' THEN 'margin_cc' ELSE e.field END
+         FROM ir_model_data d
+         WHERE d.module = 'sale' AND d.model = 'reporting.report.expression' AND d.res_id = e.id
+           AND e.model = 'sale.order.line'
+           AND d.name IN ('sale_prod_conf_qty', 'sale_prod_conf_unt', 'sale_prod_conf_mar',
+                          'sale_prod_quot_qty', 'sale_prod_quot_unt', 'sale_prod_quot_mar')",
+        &[],
+    )
+    .await?;
+    Ok(())
+}
 
 /// The report definitions are `noupdate` data: a database that installed them before the margin
 /// columns carried their field's group gets the group here, so the columns and their values exist
@@ -987,6 +1146,20 @@ async fn align_sales_by_product_margin(
              GROUP BY order_id \
          ) s ON s.order_id = o2.id \
          WHERE o.id = o2.id",
+        &[],
+    )
+    .await?;
+    // An upgrade fills this column before the statements above.
+    tx.execute(
+        "UPDATE sale_order_line l \
+         SET margin_cc = CASE \
+             WHEN o.currency_id = k.currency_id THEN l.margin \
+             WHEN o.currency_rate > 0 THEN ROUND(l.margin / o.currency_rate, c.decimal_places) \
+             ELSE 0 END \
+         FROM sale_order o \
+         JOIN res_company k ON k.id = o.company_id \
+         JOIN res_currency c ON c.id = k.currency_id \
+         WHERE o.id = l.order_id",
         &[],
     )
     .await?;

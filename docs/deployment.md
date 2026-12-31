@@ -153,9 +153,30 @@ inline content and binary fields. Scoped links and public reads stream through E
 or use the internal proxy so their grant checks apply on every external request.
 This release rejects encryption and non-off scanner modes at startup.
 
+### Personal JSON-2 API keys
+
+Upgrade Base and Web together and publish the matching web assets. Existing assistant-only views
+can still use `web.mcp_connections`. My Preferences uses `web.account_security`.
+
+Open **My Preferences → Account Security → Manage JSON-2 API keys → New API key**. Choose a
+recognizable name, confirm your password and store the key securely before choosing **Done**.
+The password exchange enforces the programmatic key policy, per-user limit and group lifetime.
+It cannot complete a second sign-in step. The key inherits your current permissions, including
+write access. Use a dedicated account with the permissions required by the integration.
+
+**Connection details** shows the database and endpoint format. Send the key using
+`Authorization: Bearer <API_KEY>` with `Content-Type: application/json` and
+`X-ERP-Database: <database>`. For a read-only check, POST `{"domain":[]}` to
+`/erp/json/2/res.partner/search_count` using an account that can read contacts.
+
+If creation is interrupted, check the list before trying again. Revoke any new key you could
+not save. For a lost key, choose **Revoke → Revoke key** next to its name. The integration
+loses access on the next authenticated request. Revocation does not require the secret.
+The list covers personal JSON-2 keys. Manage MCP connections and scoped form credentials separately.
+
 ### Assistant connections
 
-Open **My Preferences → Account Security → Connect AI → Manage MCP connections** to name a
+Open **My Preferences → Account Security → Manage MCP connections** to name a
 connection and copy its bearer token once. The default is read only. A connection
 may have exact model and method allowlists and an earlier expiry. An omitted expiry
 uses the maximum lifetime configured for the user's groups. Issuance uses the password
@@ -185,7 +206,8 @@ tool calls and resource reads per connection, with the authenticated company and
 request reference. These entries contain no arguments or results and disappear with
 the key. They supplement the ordinary audit trail.
 
-For write access in the browser, specify exact model and method lists. **Review access**
+For write access in the browser, specify exact model and method lists. The form can fill
+in common method lists, which you can edit and which grant nothing by themselves. **Review access**
 checks the requested pairs against current permissions and approval policies without
 opening a request. Record rules and business checks still run on every call. A client
 cannot approve its own changes. A native client can send the sorted `company_ids`
@@ -637,9 +659,33 @@ proxy_token_file = 'proxy-token'
 
 Create the token with `openssl rand -hex 32 > proxy-token` (mode 600). `public_origin` must use `https`. The server
 accepts a request only from a listed proxy address that sends the token in exactly one `X-Erp-Proxy-Token` header, and
-it rejects requests that carry the standardised `Forwarded` header (the example clears it). An nginx example (not run; adapt names and certificates):
+it rejects requests that carry the standardised `Forwarded` header (the example clears it).
+
+In authenticated proxy mode the application sends `Strict-Transport-Security: max-age=86400` on
+responses, including redirects and errors. Browsers remember HTTPS for this host across **all ports**
+for one day after each HTTPS response. Check other services on the host before upgrading. The default
+leaves subdomains and preload out. Direct loopback mode does not enable HSTS.
+
+If your TLS proxy already manages HSTS, keep its existing policy and suppress the upstream field
+with `proxy_hide_header Strict-Transport-Security` in nginx. Return exactly one HSTS field on HTTPS
+responses, including errors generated at the proxy. Keep HTTP redirects free of HSTS.
+See [RFC 6797 §7](https://www.rfc-editor.org/rfc/rfc6797.html#section-7).
+
+The example below forwards [WebSocket upgrades](https://nginx.org/en/docs/http/websocket.html)
+only for the bus endpoint. Keep the browser's original `Origin` header so the application can check
+it against `public_origin`. Adapt the names and certificates and validate the example with `nginx -t`
+before reloading. Place both maps in the `http` block.
 
 ```nginx
+map "$uri:$http_upgrade" $erp_upgrade {
+    default "";
+    ~^/erp/bus/websocket:(?i:websocket)$ websocket;
+}
+map $erp_upgrade $erp_connection {
+    default "";
+    websocket upgrade;
+}
+
 server {
     listen 443 ssl;
     server_name erp.example.com;
@@ -648,8 +694,12 @@ server {
 
     location / {
         proxy_pass http://127.0.0.1:8069;
+        proxy_http_version 1.1;
+        proxy_set_header Upgrade $erp_upgrade;
+        proxy_set_header Connection $erp_connection;
         proxy_set_header Host $host;
         proxy_set_header X-Forwarded-For $remote_addr;
+        proxy_set_header X-Forwarded-Host "";
         proxy_set_header X-Forwarded-Proto https;
         proxy_set_header Forwarded "";
         proxy_set_header X-Erp-Proxy-Token "the-64-hex-characters-from-proxy-token";
@@ -698,7 +748,7 @@ database. Rehearse it on a copy first:
 1. **Back up** (next section) and note the version you run.
 2. **Rehearse on a copy.** Restore the backup into a scratch database (`createdb` and `pg_restore`), point a copy of
    `server.toml` at it, and run the steps below against the copy. Only continue if they finish with exit code 0.
-3. Stop the server.
+3. Stop the server on every node.
 4. Install the new binary, addons directory and assets.
 5. Upgrade the modules with the protected configuration of the target database:
 
@@ -837,7 +887,8 @@ deliver e-mail notices to a local Maildir. Grant the server account write access
 directory and configure the same shared directory on each node that performs handoff. The notices
 contain a sign-in prompt. The database keeps addressed e-mail pending until a Maildir is
 configured, and marks recipients without a usable address as failed. Relaying Maildir messages to
-external mail systems is an operator transport choice.
+external mail systems is an operator transport choice. A company can instead send the notifications
+of its users over its SMTP relay, see "Notifications over the relay" below; those skip the Maildir.
 
 ### Dedicating a server job runner
 
@@ -848,6 +899,57 @@ The worker claims and recovers only the named caller-principal kinds. An empty l
 duplicate name, unknown kind, or elevated kind is refused. Omitting the selector keeps the
 existing general runner behavior. Provide other workers for any other job kinds you need.
 Remove the new selector before rolling back to a binary that predates it.
+
+#### Invoice posting worker
+
+Upgrade the installed `account` addon with its matching server binary and views. On a separate
+serving node for the same database, use the normal protected server configuration with these
+top-level settings. Give the node its own bind address and node name. Keep it out of the
+interactive load balancer.
+
+```toml
+node_name = "invoice-posting"
+bind = "127.0.0.1:8078"
+jobs_run_in_app = true
+jobs_in_app_kinds = ["account.post_invoices"]
+```
+
+Start it with `erp server --config /etc/erp/posting.toml`. Verify readiness before offering queued
+posting. Keep the interactive nodes' built-in runner disabled or limit their existing job lists
+to other kinds. An unrestricted runner can also claim invoice jobs. Preserve a runner for
+other work such as approval decisions. Without an eligible runner, requests remain queued.
+
+Use **Queue Posting** on a draft or **Actions → Queue Invoice Posting** on up to 250 selected
+invoices, bills, receipts or credit notes. The JSON-2 method is `account.move/action_queue_post`
+with `{"ids":[17,18]}`. The response acknowledges queueing. Refresh the document to check
+posting or a pending review. **Confirm** and `action_post` still run synchronously.
+
+Use a direct user session. Queued jobs cannot retain an API key scope or impersonation.
+The worker rechecks write access and the current posting policy. If a policy requires interactive
+approval of the operation, use **Confirm** instead. Document review workflows still run as usual.
+
+A journal and its projected numbering period share one worker slot across nodes. Two independent
+groups can run at once when the database worker budget permits. The posting service still decides
+the final date and number under its normal locks. Synchronous posts can contend with queued posts.
+
+Each batch commits independently and contains up to 50 documents from one company,
+journal and numbering period. A batch stops at 1,000 journal items (counting a line once
+per linked tax, or once if untaxed). A larger invoice runs alone. The configured
+`jobs.payload_max_bytes` can reduce the document limit further.
+
+With `account_approvals` installed, an active posting workflow for the company or a pending
+or approved review for a selected document makes that group run one document per job.
+Other review hooks default to individual jobs. If review becomes necessary while a batch
+is waiting, the worker stops before posting multiple drafts. Queue them again for review.
+
+Upgrade workers before allowing nodes to enqueue larger batches. New workers accept
+the previous five-document jobs. Drain pending work before resubmitting selections
+that the new limits may group differently. Identical live batches from the same user
+coalesce. Already posted documents are skipped.
+A cancelled or edited draft invalidates its batch. Inspect failed jobs of kind
+`account.post_invoices`, correct the drafts and queue the affected batch again.
+Drain or cancel pending jobs before a database restore or rollback. Draft revisions are
+local to the PostgreSQL database and do not survive a logical restore.
 
 ### Company SMTP relays
 
@@ -873,7 +975,9 @@ password_file = "credentials/sales-smtp"
 
 The password file must be a regular mode-600 file, relative to the server configuration or
 absolute. In **Technical → Messaging → Outgoing Mail Servers**, create a route for the
-company, enter its profile name, sender address and optional Reply-To address. A shared
+company, enter its profile name, sender address and optional Reply-To address. **Sender name** is
+the name that recipients see next to the sender address on every email of the route, test emails
+and notifications included; without one they see the name of the company. A shared
 deployment profile such as `default` requires an explicit route in each authorized company.
 
 Use **Test connection** to check the handshake and authentication. To verify delivery, enter a test
@@ -882,8 +986,36 @@ For document messages, SMTP acceptance records the relay's final successful resp
 connection closes after submission and that response is lost, check the relay log for the
 message ID before choosing to resend. Neutralized database copies disable outbound mail.
 
+#### Notifications over the relay
+
+**Send notifications by email** on the company's route is off by default. Switch it on to send
+chatter notifications to the active internal users whose home company it is and who receive
+notifications by email, which is the default choice of every user. Check `public_origin` first: the
+links in these emails start with it. Notifications that were already waiting are not sent.
+
+The email comes from the sender address of the route. The author and the name of the record make
+the subject. The text has the message as plain text and a link to the record. A private
+conversation sends only the author and a link. Attachments stay behind the link, the text around
+the message is in English, and a reply to the email does not reach the record. Two users with the
+same address get one email for a message.
+
+A notification is written when it leaves, with the access rights of its recipient at that moment.
+Nothing is sent when the recipient may no longer read the message or its record, has another
+address, or when the option was switched off meanwhile: the receipt is then **Revoked** and the
+delivery in **Outgoing Email** says why. Emails to customers go before waiting notifications. A
+temporary refusal is tried again as for documents; a failed or uncertain notification cannot be
+sent again by hand, because its recipient reads the message in ERPForAll. **Outgoing Email** does
+not show the emails of private conversations.
+
+Contacts without an internal user get no message text. Their notices wait for the Maildir as before.
+
 In **Settings → Technical → Messaging → Outgoing Mail Queue**, select a company to see its waiting
 jobs, the age of the oldest due email, and its most recent delivery error. Worker status refers
 to the server handling the request. The **Outgoing Email** form links a recipient's delivery
 to the source document, job, and individual attempts. Before enabling a second company, send a
 quotation and a posted invoice to a test mailbox and verify the sender, document, and PDF.
+
+The email of a document has the approved plain text and an HTML version of the same text. The HTML
+is made when the email leaves: it adds no wording, and only addresses that start with
+`public_origin` become links. Emails that were queued before an upgrade leave with both as well.
+There is no HTML editor for these texts.

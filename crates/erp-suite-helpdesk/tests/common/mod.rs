@@ -89,6 +89,21 @@ pub async fn installed(modules: &[&str], demo: bool) -> (TestDb, Orm) {
     .await
     .unwrap();
     assert!(init.data_notices.is_empty(), "{:?}", init.data_notices);
+    // Match normal database bootstrap before installing the non-admin scheduler account.
+    let mut tx = erp_testkit::begin_audited_fixture(&init.orm, SUPERUSER_ID)
+        .await
+        .unwrap();
+    let company: i64 = tx
+        .query(
+            "SELECT res_id::bigint FROM ir_model_data WHERE module='base' AND name='main_company'",
+            &[],
+        )
+        .await
+        .unwrap()[0]
+        .get(0);
+    ensure_admin(&mut tx, company).await;
+    tx.commit().await.unwrap();
+    drop(tx);
     let env = init.orm.env(SUPERUSER_ID, Context::new());
     let names = modules
         .iter()
@@ -164,7 +179,15 @@ pub async fn policy_orm(db: &TestDb, installed: &Orm) -> Orm {
     )
     .await
     .unwrap();
+    let published = installed
+        .env(SUPERUSER_ID, Context::new())
+        .generation_attachment::<erp_sdk::views::PublishedViewTypes>()
+        .unwrap();
     Orm::builder(Arc::clone(installed.registry()), db.pool().clone())
+        .generation_attachment(erp_orm::GenerationAttachment::new(
+            Arc::clone(installed.registry()),
+            published,
+        ))
         .require_core_tables(erp_security::auth::core_tables())
         .require_core_tables(erp_addon_base::partner_hierarchy::core_tables())
         .resolver(erp_security::resolver::Resolver::for_registry(installed.registry()).unwrap())
