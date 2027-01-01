@@ -57,3 +57,15 @@ test("new rows are mounted before the old ones leave, so removing a focused row 
   expect(back).not.toContain(60);
   list.dispose();
 });
+
+test("a record keeps its shade while the list scrolls by an odd number of rows", async () => {
+  const { viewport, body, list } = mount();
+  const shaded = (): number[] => [...body.querySelectorAll<HTMLElement>("tr.list-row-even")].map(row => Number(row.dataset["index"]));
+  for (const [top, first] of [[0, 0], [1000, 19], [1040, 20], [1080, 21]] as const) {
+    viewport.scrollTop = top;
+    viewport.dispatchEvent(new Event("scroll"));
+    await vi.waitFor(() => expect(indexes(body)[0]).toBe(first));
+    expect(shaded()).toEqual(indexes(body).filter(index => index % 2 === 1));
+  }
+  list.dispose();
+});
