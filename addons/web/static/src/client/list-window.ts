@@ -54,6 +54,7 @@ export function listWindow(viewport: HTMLElement, body: HTMLTableSectionElement,
         const stops: (() => void)[] = [], row = build(i, stops);
         item = { row, stops }; mounted.set(i, item);
         row.dataset["index"] = String(i); row.setAttribute("aria-rowindex", String(i + 2));
+        row.classList.toggle("list-row-even", i % 2 === 1); // the shade belongs to the record, not to its place among the mounted rows
         body.insertBefore(row, next); observer?.observe(row);
       }
       next = item.row;

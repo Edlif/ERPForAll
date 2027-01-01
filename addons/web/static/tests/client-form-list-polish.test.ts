@@ -283,8 +283,10 @@ test("field help inside an inline-edited sub-list cell is visually hidden instea
 
 test("every second list row is shaded, and hover, selection and group rows still win", () => {
   const row = ".list-table tbody tr";
-  expect(last(`${row}:nth-child(even)`)).toMatch(/background:\s*var\(--surface-subtle\)/);
+  // A windowed list counts the records (list-window.ts), every other table its rows.
+  for (const shaded of [`${row}:where(:not([data-index])):nth-child(even)`, `${row}.list-row-even`])
+    expect(last(shaded)).toMatch(/background:\s*var\(--surface-subtle\)/);
   // The same specificity each: the later rule wins, so the stripe has to come first.
-  const at = (selector: string) => clientCss.indexOf(`${selector} {`), stripe = at(`${row}:nth-child(even)`);
+  const at = (selector: string) => clientCss.indexOf(`${selector} {`), stripe = at(`${row}.list-row-even`);
   for (const selector of [`${row}:hover`, `${row}.row-selected`, `${row}.list-group-row`]) expect(at(selector)).toBeGreaterThan(stripe);
 });
