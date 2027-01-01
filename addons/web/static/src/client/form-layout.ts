@@ -70,7 +70,10 @@ function responsiveActions(host: HTMLElement, kind: "header" | "box"): () => voi
 }
 
 
-/** A tab row never wraps: the tabs that do not fit leave the row for a "More" menu (the selected tab always stays). */
+/**
+  Tabs that do not fit continue on the next row, so every page is one click away. A phone keeps one row, where the rest
+  leaves for a "More" menu (the selected tab always stays): wrapped there, the tabs would push the fields off the screen.
+*/
 function overflowTabs(tabs: HTMLElement, pages: readonly { tab: HTMLButtonElement; panel: HTMLElement }[], pick: (index: number) => void): { fit(): void; dispose(): void } {
   const opener = createButtonControl({ label: "More", action: () => {}, className: "form-tab-more" });
   const menu = el("div", undefined, "form-overflow-menu form-tab-overflow-menu");
@@ -87,11 +90,20 @@ function overflowTabs(tabs: HTMLElement, pages: readonly { tab: HTMLButtonElemen
   };
   const selectedIndex = (): number => pages.findIndex(({ tab }) => tab.getAttribute("aria-selected") === "true");
   const fit = (): void => {
-    // Show everything, then drop tabs from the end (never the selected one) until the row stops overflowing.
+    // 700px is the phone breakpoint of the header actions above.
+    const wraps = view.innerWidth > 700;
+    tabs.classList.toggle("form-tabs-wrapped", wraps);
+    // Show everything; in a single row, drop tabs from the end (never the selected one) until it stops overflowing.
     const active = tabs.ownerDocument.activeElement;
     const keep = active instanceof HTMLElement && more.contains(active) ? active : undefined;
     pages.forEach((_page, index) => hide(index, false));
     opener.hidden = true;
+    if (wraps) {
+      // Widened from a phone row: an open menu has nothing left to list, and its focus goes to the selected tab.
+      controller.close(false);
+      if (keep) pages[Math.max(0, selectedIndex())]!.tab.focus();
+      return;
+    }
     if (tabs.scrollWidth > tabs.clientWidth + 1) {
       opener.hidden = false;
       for (let index = pages.length - 1; index >= 1 && tabs.scrollWidth > tabs.clientWidth + 1; index--) if (index !== selectedIndex()) hide(index, true);
@@ -99,8 +111,8 @@ function overflowTabs(tabs: HTMLElement, pages: readonly { tab: HTMLButtonElemen
     // Hiding the opener for the measurement must not cost a focused More button its focus.
     if (keep && tabs.ownerDocument.activeElement !== keep && keep.isConnected && !keep.hidden && !keep.closest("[hidden]")) keep.focus();
   };
-  fit();
   const view = tabs.ownerDocument.defaultView!;
+  fit();
   let tabDisposed = false;
   let tabRafId: number | undefined;
   const scheduleFit = (): void => {

@@ -13,7 +13,7 @@ const rpc = new RpcClient(async () => { throw new Error("Unexpected RPC"); }, ()
 const field = (name: string) => ({ kind: "field", force_save: false, field: { name }, label: name, widget: "char" });
 const renderField = (node: Extract<Node, { kind: "field" }>, parent: HTMLElement): void => { const input = document.createElement("input"); input.name = node.field.name; parent.append(input); };
 const renderButton = (node: { label: string }, parent: HTMLElement): HTMLButtonElement => { const control = document.createElement("button"); control.type = "button"; control.textContent = node.label; parent.append(control); return control; };
-afterEach(() => document.body.replaceChildren());
+afterEach(() => { document.body.replaceChildren(); vi.unstubAllGlobals(); });
 
 /// (partial: the smart-button box lands in the control row's host and every button carries an icon)
 test("smart buttons render into the control row's host, each with an icon", () => {
@@ -63,8 +63,9 @@ test("the form stylesheet pins the 32px pitch, our radio, and hover-only edit af
   expect(css).toMatch(/--label: #3d4d59;/);
 });
 
-/// (partial: tabs that do not fit leave the row for a More menu and the selected tab stays)
-test("a notebook row that overflows moves its last tabs into a More menu and never wraps", () => {
+/// (partial: on a phone, tabs that do not fit leave the row for a More menu and the selected tab stays)
+test("a phone's notebook row that overflows moves its last tabs into a More menu and never wraps", () => {
+  vi.stubGlobal("innerWidth", 600);
   const pages = ["a", "b", "c", "d", "e"].map(name => ({ kind: "page", name, label: name.toUpperCase(), children: [field(name)] }));
   const nodes = [{ kind: "root", children: [{ kind: "sheet", children: [{ kind: "notebook", children: pages }] }] }] as unknown as Node[];
   // No layout in jsdom: a row is 100px per shown tab and 250px wide.
@@ -87,6 +88,7 @@ test("a notebook row that overflows moves its last tabs into a More menu and nev
 
 /// (partial: the tablist owns tabs only; More sits beside it and keeps focus through a fit)
 test("the tab overflow lives beside the tablist and keeps focus when the row is fitted again", () => {
+  vi.stubGlobal("innerWidth", 600);
   const pages = ["a", "b", "c", "d"].map(name => ({ kind: "page", name, label: name.toUpperCase(), children: [field(name)] }));
   const nodes = [{ kind: "root", children: [{ kind: "sheet", children: [{ kind: "notebook", children: pages }] }] }] as unknown as Node[];
   const widthOf = vi.spyOn(HTMLElement.prototype, "scrollWidth", "get").mockImplementation(function (this: HTMLElement) { return this.classList.contains("form-tabs") ? [...this.querySelectorAll<HTMLElement>(".form-tab")].filter(tab => !tab.hidden).length * 100 : 0; });
@@ -104,6 +106,35 @@ test("the tab overflow lives beside the tablist and keeps focus when the row is 
     expect(form.querySelectorAll(".form-tab-more")).toHaveLength(1);
     expect(form.querySelectorAll(".form-tab-overflow-menu")).toHaveLength(1);
   } finally { widthOf.mockRestore(); clientOf.mockRestore(); document.body.replaceChildren(); }
+});
+
+/// (partial: no layout in jsdom, so the rows themselves are the stylesheet's wrap rule)
+test("above the phone width every tab stays in the row, which wraps instead of opening a More menu", () => {
+  vi.stubGlobal("innerWidth", 600);
+  const pages = ["a", "b", "c", "d", "e"].map(name => ({ kind: "page", name, label: name.toUpperCase(), children: [field(name)] }));
+  const nodes = [{ kind: "root", children: [{ kind: "sheet", children: [{ kind: "notebook", children: pages }] }] }] as unknown as Node[];
+  const widthOf = vi.spyOn(HTMLElement.prototype, "scrollWidth", "get").mockImplementation(function (this: HTMLElement) { return this.classList.contains("form-tabs") ? [...this.querySelectorAll<HTMLElement>(".form-tab")].filter(tab => !tab.hidden).length * 100 : 0; });
+  const clientOf = vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockImplementation(function (this: HTMLElement) { return this.classList.contains("form-tabs") ? 250 : 0; });
+  try {
+    const form = document.createElement("form"); document.body.append(form);
+    renderFormLayout(form, nodes, renderField, new Map());
+    const tabs = form.querySelector<HTMLElement>(".form-tabs")!, more = form.querySelector<HTMLButtonElement>(".form-tab-more")!;
+    const shown = () => [...form.querySelectorAll<HTMLElement>(".form-tab")].filter(tab => !tab.hidden).map(tab => tab.textContent);
+    expect(shown()).toEqual(["A", "B"]);
+    expect(tabs.classList.contains("form-tabs-wrapped")).toBe(false);
+    // The window grows while the More button has the focus.
+    more.focus();
+    vi.stubGlobal("innerWidth", 1280);
+    window.dispatchEvent(new Event("resize"));
+    expect(shown()).toEqual(["A", "B", "C", "D", "E"]);
+    expect(more.hidden).toBe(true);
+    expect(tabs.classList.contains("form-tabs-wrapped")).toBe(true);
+    expect(document.activeElement?.textContent).toBe("A");
+    form.querySelectorAll<HTMLElement>(".form-tab")[4]!.click();
+    expect(form.querySelector("[role=tab][aria-selected=true]")!.textContent).toBe("E");
+    expect(shown()).toHaveLength(5);
+    expect(css).toMatch(/\.record-form:not\(\.settings-form\) \.form-tabs\.form-tabs-wrapped \{ flex-wrap: wrap; \}/);
+  } finally { widthOf.mockRestore(); clientOf.mockRestore(); }
 });
 
 /// (partial: Duplicate is a built-in action with its own icon)
